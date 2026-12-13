@@ -83,6 +83,29 @@ def test_load_and_record_never_probe_history(tmp_path, monkeypatch):
     assert store.data["recent_projects"] == controller.paths
 
 
+def test_record_preserves_external_changes_and_skips_unchanged_write(tmp_path, monkeypatch):
+    from krok_helper import settings
+    from krok_helper.subtitle_render.settings.bridge import KrokHelperSubtitleRenderSettingsBridge
+    from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+
+    path = tmp_path / "song.yurika"
+    settings.save_app_settings(settings.AppSettings(lyrics_timing={"preserve": [42]}))
+    host = settings.load_app_settings()
+    bridge = KrokHelperSubtitleRenderSettingsBridge(host, lambda: pytest.fail("GUI save"))
+    controller = _controller(SubtitleRenderSettingsStore(bridge))
+    settings.write_app_settings_namespace("subtitle_render", {"external": [1]})
+    controller.record(path, rebuild=lambda: None)
+    assert host.subtitle_render == {"external": [1], "recent_projects": [str(path)]}
+    assert settings.load_app_settings().subtitle_render == host.subtitle_render
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "_write_raw_settings", lambda *_: pytest.fail("unnecessary write"))
+        controller.record(path, rebuild=lambda: None)
+    settings.write_app_settings_namespace("subtitle_render", {"external": [2]})
+    settings.save_app_settings(host)
+    assert settings.load_app_settings().subtitle_render == {"external": [2]}
+    assert settings.load_app_settings().lyrics_timing == {"preserve": [42]}
+
+
 def test_recent_projects_controller_rebuilds_only_after_state_changes(
     tmp_path: Path,
 ) -> None:

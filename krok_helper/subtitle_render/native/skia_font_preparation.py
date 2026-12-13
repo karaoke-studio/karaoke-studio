@@ -16,6 +16,22 @@ from krok_helper.subtitle_render.engine.ruby.skia_timing import ruby_unit_clock
 from krok_helper.subtitle_render.engine.ruby.skia_reference import MAIN_REFERENCE, UPPER_REFERENCE, LOWER_REFERENCE
 
 
+def _font_track_key(track):
+    """Inputs used by fallback_requests, title expansion and face prewarming.
+
+    Retain ruby data in full because its visual units depend on authored
+    grouping and intervals. Body glyphs only need their text, role and whether
+    they are vector symbols. Never use this key for actual layout.
+    """
+    from ..engine.value_signature import value_signature
+    lines = tuple(
+        (line.track_line_index, line.layout_index, line.singer_id,
+         tuple((char.text, char.role_label, char.vector_glyph is not None) for char in line.chars))
+        for line in track.lines
+    )
+    return lines, value_signature(track.rubies), value_signature(track.meta), value_signature(track.display_timing)
+
+
 class SkiaFontPreparationCache:
     """One GUI owner's completed discovery, never a substitute for byte checks."""
     def __init__(self):
@@ -31,12 +47,11 @@ class SkiaFontPreparationCache:
         from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
         from krok_helper.subtitle_render.engine.layout.plan.skia_cache import _style_geometry_signature
         from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
-        from krok_helper.subtitle_render.engine.value_signature import track_signature_for_windows
         if not isinstance(track, TimingTrack) or not isinstance(style, Style):
             return None
         with layout_pass():
-            return (capabilities_generation(), _style_geometry_signature(style),
-                    tuple(track_signature_for_windows(source) for source in (track, *(extra_tracks or ()))))
+            return (capabilities_generation(), _style_geometry_signature(style, font_discovery=True),
+                    tuple(_font_track_key(source) for source in (track, *(extra_tracks or ()))))
 
     def matches(self, key):
         return key is not None and key == self._key

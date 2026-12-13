@@ -32,6 +32,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QPainterPath, QRawFont
 from krok_helper.subtitle_render.engine.text.font_resource import FontResourceError
+from .prepared_fonts import current_fonts
 
 from krok_helper.subtitle_render.engine.text.font_capabilities import (
     FontCapabilities,
@@ -56,6 +57,10 @@ _RESOURCE_ERRORS: dict[tuple, str] = {}
 _RESOURCE_GENERATION = -1
 
 
+def prepared_faces():
+    return _RESOURCE_INSTANCES.copy(), _RESOURCE_ERRORS.copy()
+
+
 def resolve_font_instance(
     family: str,
     weight: int,
@@ -64,6 +69,11 @@ def resolve_font_instance(
 ) -> ResolvedFontInstance:
     """(family, 字重, 斜体, 拉伸) → 字体实例决策（带字体库代际）。"""
     global _RESOURCE_GENERATION
+    if current_fonts.get() is not None:
+        instance = prepared_font_instance(family, weight, italic, stretch_pct)
+        if instance is None:
+            raise KeyError((family, weight, italic, stretch_pct))
+        return instance
     generation = capabilities_generation()
     if generation != _RESOURCE_GENERATION:
         _RESOURCE_INSTANCES.clear()
@@ -126,9 +136,13 @@ def prepared_font_instance(
     keeps its existing behaviour for every other caller.
     """
     generation = capabilities_generation()
+    key = (generation, family, weight, italic, stretch_pct)
+    if (snapshot := current_fonts.get()) is not None:
+        if key in snapshot.errors:
+            raise FontResourceError(snapshot.errors[key])
+        return snapshot.faces.get(key)
     if generation != _RESOURCE_GENERATION:
         return None
-    key = (generation, family, weight, italic, stretch_pct)
     if key in _RESOURCE_ERRORS:
         raise FontResourceError(_RESOURCE_ERRORS[key])
     return _RESOURCE_INSTANCES.get(key)

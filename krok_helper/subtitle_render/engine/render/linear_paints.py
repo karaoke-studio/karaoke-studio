@@ -23,6 +23,8 @@ def linear_paint_style(style):
         return ()
 
     def needs(value):
+        if value is None or isinstance(value, (str, int, float, bytes)):
+            return False
         if isinstance(value, PaintFill) and value.mode == 'solid' and linear_rgba(value.color) is not None:
             return True
         if isinstance(value, dict) and value.get('mode', 'solid') == 'solid' and linear_rgba(value.get('color')) is not None:

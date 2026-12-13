@@ -57,15 +57,25 @@ class RecentProjectsController:
 
     def persist(self, paths: list[str]) -> None:
         """Persist only the recent-project field within the module namespace."""
+        self._update(lambda _: list(paths))
+
+    def _update(self, change):
         try:
+            update = getattr(self._settings_store, "update_field", None)
+            if callable(update):
+                return update(self._settings_key, change)
             data = self._settings_store.load()
-            data[self._settings_key] = list(paths)
-            self._settings_store.save(data)
+            paths = change(data.get(self._settings_key))
+            if data.get(self._settings_key) != paths:
+                data[self._settings_key] = paths
+                self._settings_store.save(data)
+            return paths
         except Exception:
             logging.getLogger(__name__).warning(
                 "保存字幕渲染最近项目失败",
                 exc_info=True,
             )
+            return change(self._paths)
 
     def rebuild_menu(
         self,
@@ -128,8 +138,7 @@ class RecentProjectsController:
 
     def record(self, path: Path | str, *, rebuild: RebuildCallback) -> None:
         """Move one successfully opened native project to the front."""
-        paths = self._policy.record(self.load(), path)
-        self.persist(paths)
+        paths = self._update(lambda stored: self._policy.record(self._policy.normalize(stored), path))
         self.set_paths(paths, rebuild=rebuild)
 
     def clear(self, *, rebuild: RebuildCallback) -> None:

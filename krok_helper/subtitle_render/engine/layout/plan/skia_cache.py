@@ -2,7 +2,7 @@
 from collections import OrderedDict
 from dataclasses import fields, replace
 
-from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
+from krok_helper.subtitle_render.domain.models import LYRICS_LAYOUT_FIELDS, Style, SubtitleStyleScheme
 from ..layout_context import _LAYOUT_PASS, current_roll_shift_ms
 from ..line.style import entry_animation_ms, exit_animation_ms
 from ..display.skia_collision import SkiaCollisionGeometry
@@ -55,15 +55,26 @@ _DRAW_FIELDS = frozenset('''
 '''.split())
 
 
-def _style_geometry_signature(style):
+# These dimensions affect measurement, but never select a different physical
+# face. Keep ruby_font_size_px: its default value participates in inheritance.
+_FONT_NEUTRAL_FIELDS = frozenset(LYRICS_LAYOUT_FIELDS) | {
+    'font_size_px', 'latin_font_size_px', 'stroke_width_px', 'stroke2_enabled',
+    'stroke2_width_px', 'latin_stroke_width_px', 'latin_stroke2_enabled',
+    'latin_stroke2_width_px', 'ruby_stroke_width_px', 'ruby_stroke2_enabled',
+    'ruby_stroke2_width_px', 'ruby_latin_stroke_width_px', 'ruby_latin_stroke2_enabled',
+    'ruby_latin_stroke2_width_px', 'line_lead_in_ms', 'line_tail_ms', 'timing_offset_ms',
+}
+
+
+def _style_geometry_signature(style, *, font_discovery=False):
     cache = getattr(_LAYOUT_PASS, 'signatures', None)
-    key = ('skia-layout-style', id(style))
+    key = ('skia-layout-style', id(style), font_discovery)
     if cache is not None and key in cache:
         return cache[key]
 
     def nested(value):
         if isinstance(value, (Style, SubtitleStyleScheme)):
-            return _style_geometry_signature(value)
+            return _style_geometry_signature(value, font_discovery=font_discovery)
         if isinstance(value, dict):
             return tuple((key, nested(item)) for key, item in sorted(value.items(), key=lambda pair: str(pair[0])))
         return value_signature(value)
@@ -71,6 +82,8 @@ def _style_geometry_signature(style):
     result = []
     for item in fields(style):
         if item.name in _DRAW_FIELDS or item.name in {'entry_anim', 'exit_anim'}:
+            continue
+        if font_discovery and item.name in _FONT_NEUTRAL_FIELDS:
             continue
         value = getattr(style, item.name)
         if item.name == 'lower_ruby_style':

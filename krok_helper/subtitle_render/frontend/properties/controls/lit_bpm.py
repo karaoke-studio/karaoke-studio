@@ -12,7 +12,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, CheckBox, PushButton
 
-from krok_helper.ffmpeg import _build_subprocess_kwargs
+from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 from krok_helper.subtitle_render.domain.models import Style
 from .inputs import WheelFocusedComboBox, WheelFocusedDoubleSpinBox
 from ..text import add_choice, bind, caption, t
@@ -182,6 +182,16 @@ class LitBpmControls(QWidget):
         self.cancel()
         self._source = self._current_source()
         self._clear_candidates()
+        if self._source is not None:
+            path, ffmpeg, _ = self._source
+            # The workbench supplies a lazy directory lookup. Standalone
+            # providers may supply an already resolved executable.
+            if callable(ffmpeg):
+                try:
+                    ffmpeg = find_tool("ffmpeg", ffmpeg())
+                except Exception:
+                    self._source = None
+                    self._source_error = True
         if self._source is None:
             bind(self.status.setText,
                 "无法读取检测音源，请检查 FFmpeg 配置，也可手动输入 BPM"
@@ -191,7 +201,7 @@ class LitBpmControls(QWidget):
             return
         from strange_uta_game.frontend.editor.timing import task_runner
 
-        self._worker = MediaBpmWorker(self._source[0], self._source[1])
+        self._worker = MediaBpmWorker(path, ffmpeg)
         bind(self.detect.setText, "取消检测")
         bind(self.status.setText, "正在检测音轨 BPM，完成后自动填入…")
         task_runner.start_task(

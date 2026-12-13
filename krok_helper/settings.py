@@ -248,6 +248,12 @@ def load_app_settings() -> AppSettings:
     return _stamp_baseline(_read_app_settings())
 
 
+def read_ffmpeg_directory() -> Path | None:
+    """Resolve the current media tools preference without copying preset libraries."""
+    directory = _read_app_settings().ffmpeg_dir.strip()
+    return Path(directory) if directory else None
+
+
 # ── settings.json 原文缓存 ──
 # 停手防抖后的偏好落盘此前每次都要把 settings.json 完整读两遍（桥的 load +
 # save 各一次），外加两次旧路径修复全树遍历（实测合计 30~70ms，全在 GUI

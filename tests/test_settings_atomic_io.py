@@ -34,6 +34,16 @@ def _settings_path(tmp_path: Path) -> Path:
     return tmp_path / APP_NAME / "settings.json"
 
 
+def test_read_ffmpeg_directory_tracks_preference_without_save_baseline(monkeypatch):
+    from krok_helper import settings
+
+    for directory, expected in [(" tools ", Path("tools")), (".", None), ("", None)]:
+        save_app_settings(AppSettings(ffmpeg_dir=directory))
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, "_stamp_baseline", lambda *_: pytest.fail("copied settings"))
+            assert settings.read_ffmpeg_directory() == expected
+
+
 def test_save_uses_atomic_replace_and_writes_complete_json(tmp_path: Path):
     settings = AppSettings(
         ffmpeg_dir="D:/ffmpeg",

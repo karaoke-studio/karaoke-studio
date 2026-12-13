@@ -20,7 +20,7 @@ from pathlib import Path
 
 from krok_helper.app_paths import temp_dir
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
-from krok_helper.settings import load_app_settings
+from krok_helper.settings import read_ffmpeg_directory
 
 
 _VIDEO_CONTAINER_SUFFIXES = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv"}
@@ -383,11 +383,8 @@ def _should_prepare_proxy(path: Path) -> bool:
 
 
 def _resolve_ffmpeg_path() -> str | None:
-    ffmpeg_dir: Path | None = None
     try:
-        raw = (load_app_settings().ffmpeg_dir or "").strip()
-        if raw:
-            ffmpeg_dir = Path(raw)
+        ffmpeg_dir = read_ffmpeg_directory()
     except Exception:
         ffmpeg_dir = None
     try:

@@ -6,6 +6,8 @@ from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
 
+from krok_helper.subtitle_render.engine.layout.layout_context import cache_style_variant
+
 from krok_helper.subtitle_render.domain.paint import (
     KaraokeColors,
     KaraokeColorState,
@@ -116,6 +118,11 @@ def style_scheme_changes(scheme: SubtitleStyleScheme) -> dict[str, object]:
 def style_for_role(style: Style, role_label: str | None) -> Style:
     if not role_label:
         return style
+    return _role_style(style, role_label)
+
+
+@cache_style_variant
+def _role_style(style: Style, role_label: str) -> Style:
     scheme = style.custom_style_schemes.get(role_label)
     if scheme is None:
         return style
@@ -242,6 +249,11 @@ def uses_authored_decoration(style: Style, kind: str) -> bool:
 
 def style_for_role_in_layout(style: Style, role_label: str | None) -> Style:
     """Apply role visuals while retaining the active layout's spacing fields."""
+    return _layout_role_style(style, role_label)
+
+
+@cache_style_variant
+def _layout_role_style(style: Style, role_label: str | None) -> Style:
     role_style = style_for_role(style, role_label)
     return replace(
         role_style,

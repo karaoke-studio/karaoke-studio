@@ -6,6 +6,7 @@ import threading
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.engine.text.font_resource import FontResourceError
 from krok_helper.subtitle_render.engine.text.font_slots import body_symbol_family
+from krok_helper.subtitle_render.engine.text.prepared_fonts import current_fonts
 from krok_helper.subtitle_render.engine.text.font_weight import resolve_font_instance, prepared_font_instance
 from .sidecar import NativeRendererError
 from .skia_font_aliases import (
@@ -27,6 +28,8 @@ class SkiaFontResourceMissingError(SkiaFontNotPreparedError):
 
 
 def _on_gui_thread():
+    if current_fonts.get() is not None:
+        return False
     from PyQt6.QtCore import QThread
     from PyQt6.QtGui import QGuiApplication
     app = QGuiApplication.instance()
@@ -158,7 +161,17 @@ class SkiaFontResolver:
                 if style.font_family and safe.family.casefold() != style.font_family.casefold():
                     self.missing_fallbacks[style.font_family] = safe.family
                 return safe
-        instance = font_instance(style.font_family, style.font_weight, style.italic)
+        # Many cells share a face. Reuse its file check only inside this
+        # preparation, and never across a change to the font registry.
+        faces = getattr(self._local, 'faces', None)
+        if faces is None:
+            instance = font_instance(style.font_family, style.font_weight, style.italic)
+        else:
+            from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
+            key = (style.font_family, style.font_weight, style.italic, capabilities_generation())
+            if key not in faces:
+                faces[key] = font_instance(*key[:3])
+            instance = faces[key]
         self._note_missing_fallback(style.font_family, instance)
         return instance
 
@@ -208,11 +221,13 @@ class SkiaFontResolver:
         outer = getattr(self._local, 'digests', None) is None
         if outer:
             self._local.digests = {}
+            self._local.faces = {}
         try:
             yield self
         finally:
             if outer:
                 self._local.digests = None
+                self._local.faces = None
 
     def _export(self, instance, family):
         if not instance.resource_path:

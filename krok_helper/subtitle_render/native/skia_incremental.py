@@ -4,6 +4,7 @@ No full IR is built or diffed on the update path. Unsupported edits retain the
 canonical compiler. A candidate becomes reusable only after native acceptance.
 """
 from dataclasses import dataclass, fields, is_dataclass
+import json
 from threading import RLock
 from uuid import uuid4
 
@@ -26,6 +27,11 @@ from .skia_fonts import SkiaFontResolver
 _COLORS = frozenset({'base_color', 'fill_color', 'stroke_color', 'shadow_color', 'ruby_color'})
 _ENTRY = {'none', 'fade', 'slide_in', 'rise'}
 _EXIT = {'none', 'fade', 'slide_out', 'rise'}
+
+
+def encode_preview_scene(ir):
+    data = json.dumps(ir, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    return data, ir.get('skia_resource_id'), bool(ir.get('skia_update'))
 
 
 def _key(tracks, style, options):
@@ -122,6 +128,13 @@ class SkiaSceneCompiler:
         with self._lock:
             if self._candidate is not None and self._candidate.resource_id == resource_id:
                 self._base, self._candidate = self._candidate, None
+
+    def synchronize(self, resource_id):
+        """Only patch a base the host still has, including after a local retry."""
+        with self._lock:
+            self.accept(resource_id)
+            if self._base is None or self._base.resource_id != resource_id:
+                self.clear()
 
     def prepare(self, track, style, *, full_compile, force_full=False, **options):
         from ..engine.ruby.lower import snapshot_lower_romaji_options

@@ -2,6 +2,7 @@
 from dataclasses import replace
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import TimingLine
+from krok_helper.subtitle_render.engine.layout.layout_context import cache_style_variant
 from krok_helper.subtitle_render.engine.text.font_slots import is_n3_latin_text
 from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role_in_layout
 
@@ -12,12 +13,17 @@ def font_style_for_ruby_cell(style: Style, text: str) -> tuple[Style, float]:
     Follow-main ruby inherits the main Japanese weight, even for Latin units.
     An unset independent ruby Latin family prefers main Latin before ruby main.
     """
+    return _ruby_font_slot(style, is_n3_latin_text(text))
+
+
+@cache_style_variant
+def _ruby_font_slot(style: Style, latin: bool) -> tuple[Style, float]:
     follow = ruby_uses_main_font(style)
     family = style.font_family if follow else style.ruby_font_family or style.font_family
     weight = (style.ruby_font_weight if not follow and style.ruby_font_weight is not None
               and int(style.ruby_font_weight) > 0 else style.font_weight)
     size, italic, stretch = ruby_font_size(style), ruby_italic_value(style), 1.0
-    if is_n3_latin_text(text):
+    if latin:
         family = (style.font_family_latin or style.font_family) if follow else (
             style.ruby_font_family_latin or style.font_family_latin
             or style.ruby_font_family or style.font_family)

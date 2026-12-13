@@ -644,7 +644,7 @@ class _FilterableFontMenu(ComboBoxMenu):
         """
         return False
 
-    def add_font_actions(self, actions: Iterable[QAction]) -> None:
+    def add_font_actions(self, actions: Iterable[QAction], *, complete: bool = True) -> None:
         """Populate font rows in one pass, adjusting the layout once at the end.
 
         上游 RoundMenu.addAction 每条都做一次全列表 adjustSize 与图标扫描
@@ -669,7 +669,9 @@ class _FilterableFontMenu(ComboBoxMenu):
         finally:
             del view.adjustSize
             view.setUpdatesEnabled(True)
-        real_adjust_size()
+        # Hidden warmup batches need no layout until the final row is ready.
+        if complete:
+            real_adjust_size()
 
     def set_default_item(self, index: int) -> None:
         """Highlight the row bound to combo item ``index`` on open."""
@@ -892,7 +894,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
     #: 弹层条目数达到该值才启用筛选框，避免短列表出现无意义的输入框。
     filter_min_items = 12
 
-    _FONT_MENU_BATCH_SIZE = 80
+    _FONT_MENU_BATCH_SIZE = 32
 
     def __init__(
         self,
@@ -1067,7 +1069,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         for action, item in zip(actions, items):
             action.setEnabled(item.isEnabled)
         if isinstance(menu, _FilterableFontMenu):
-            menu.add_font_actions(actions)
+            menu.add_font_actions(actions, complete=end >= len(self.items))
         else:
             for action in actions:
                 menu.addAction(action)
@@ -1087,7 +1089,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         if isinstance(menu, _FilterableFontMenu):
             self._ensure_menu_populated(menu, self._FONT_MENU_BATCH_SIZE)
             if len(menu.menuActions()) < len(self.items) + menu._FIRST_ITEM_ROW:
-                self._warmup_timer.start(32)
+                self._warmup_timer.start(16)
 
     def _showComboMenu(self) -> None:  # noqa: N802 - qfluentwidgets hook
         """Open the popup, offsetting the default action past the filter rows."""

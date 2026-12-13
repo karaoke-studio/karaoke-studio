@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 
 from PyQt6.QtGui import QFont, QFontDatabase, QFontInfo, QPainterPath, QPainterPathStroker, QRawFont
 from PyQt6.QtCore import Qt
+from .prepared_fonts import current_fonts
 
 
 @dataclass(frozen=True)
@@ -132,8 +133,16 @@ _GENERATION = 0
 _WGHT = b"wght"
 
 
+def prepared_canonical_names():
+    with _LOCK:
+        return {key.removeprefix("__canon__"): value for key, value in _CACHE.items()
+                if key.startswith("__canon__")}
+
+
 def capabilities_generation() -> int:
     """当前字体库代际（缓存键的一部分）。"""
+    if (snapshot := current_fonts.get()) is not None:
+        return snapshot.generation
     from PyQt6.QtGui import QGuiApplication
     app = QGuiApplication.instance()
     if isinstance(app, QGuiApplication) and not getattr(app, "_font_capabilities_watch", False):
@@ -166,6 +175,8 @@ def canonical_family(family: str) -> str:
     face 时保留原名（调用方按缺字体处理）。
     """
     key = str(family)
+    if (snapshot := current_fonts.get()) is not None:
+        return snapshot.canonical[key]
     with _LOCK:
         cached = _CACHE.get("__canon__" + key, _MISSING)
     if cached is not _MISSING:

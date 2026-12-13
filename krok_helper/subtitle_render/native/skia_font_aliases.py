@@ -13,6 +13,7 @@ import sys
 import threading
 
 from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
+from krok_helper.subtitle_render.engine.text.prepared_fonts import current_fonts
 from krok_helper.subtitle_render.engine.text.font_resource import FontResourceError
 from krok_helper.subtitle_render.engine.text.font_weight import resolve_font_instance
 from krok_helper.subtitle_render.n3.font_catalog import (
@@ -92,8 +93,16 @@ def verify_alias(family: str):
     return alias
 
 
+def prepared_aliases():
+    with _LOCK:
+        _current()
+        return _ALIASES.copy(), _MISSING_FALLBACKS.copy()
+
+
 def prepared_alias(family: str):
     """Worker-safe lookup of a GUI-verified alias for the current generation."""
+    if (snapshot := current_fonts.get()) is not None:
+        return snapshot.aliases.get(family)
     with _LOCK:
         _current()
         return _ALIASES.get(family)
@@ -101,6 +110,8 @@ def prepared_alias(family: str):
 
 def prepared_missing_fallback(family: str):
     """Worker-safe lookup of a GUI-selected fallback for a missing family."""
+    if (snapshot := current_fonts.get()) is not None:
+        return snapshot.missing.get(family)
     with _LOCK:
         _current()
         return _MISSING_FALLBACKS.get(family)

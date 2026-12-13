@@ -5,7 +5,6 @@ from krok_helper.localization import localized_processing_message
 from krok_helper.messages import exception_message
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
-import json
 from time import monotonic
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
@@ -15,7 +14,7 @@ from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResourceMissin
 from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
 from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayoutCache
-from krok_helper.subtitle_render.native.skia_incremental import SkiaSceneCompiler
+from krok_helper.subtitle_render.native.skia_incremental import SkiaSceneCompiler, encode_preview_scene
 from krok_helper.subtitle_render.native.skia_font_preparation import SkiaFontPreparationCache
 from krok_helper.subtitle_render.native.skia_backend import is_scene_rejection
 from krok_helper.subtitle_render.engine.render import skia_omission
@@ -36,6 +35,9 @@ class _CloseMetrics(QRunnable):
 
 
 def _release_metrics(holder):
+    worker = holder.pop('worker', None)
+    if worker is not None:
+        worker.close()
     session = holder.pop('session', None)
     layout_cache = holder.pop('layout_cache', None)
     if session is not None:
@@ -50,7 +52,7 @@ class _SceneResult(QObject):
 
 class _PrepareScene(QRunnable):
     def __init__(self, revision, track, style, options, metrics_session, layout_cache, compiler=None,
-                 omission: OmissionState | None = None):
+                 omission: OmissionState | None = None, *, worker=None, fonts=None, accepted=None):
         super().__init__()
         self.omission = omission
         self.result = _SceneResult()
@@ -61,13 +63,22 @@ class _PrepareScene(QRunnable):
         self.metrics_session = metrics_session
         self.layout_cache = layout_cache
         self.compiler = compiler
+        self.worker, self.fonts, self.accepted = worker, fonts, accepted
 
     def _prepare(self, track, style, options):
+        if self.worker is not None:
+            result = self.worker.compute(self.fonts, 'scene', track, style, options, self.accepted)
+            if isinstance(result, Exception):
+                raise result
+            if result is not None:
+                return result
         if self.compiler is None:
-            return prepare_skia_scene_ir(track, style, metrics_session=self.metrics_session,
-                                         layout_cache=self.layout_cache, **options)
-        return self.compiler.prepare(track, style, full_compile=prepare_skia_scene_ir,
-            metrics_session=self.metrics_session, layout_cache=self.layout_cache, **options)
+            ir = prepare_skia_scene_ir(track, style, metrics_session=self.metrics_session,
+                                       layout_cache=self.layout_cache, **options)
+        else:
+            ir = self.compiler.prepare(track, style, full_compile=prepare_skia_scene_ir,
+                metrics_session=self.metrics_session, layout_cache=self.layout_cache, **options)
+        return encode_preview_scene(ir)
 
     def _prepare_with_omission(self):
         while True:
@@ -81,12 +92,10 @@ class _PrepareScene(QRunnable):
     def run(self):
         try:
             if self.omission is None:
-                ir = self._prepare(self.track, self.style, self.options)
+                result = self._prepare(self.track, self.style, self.options)
             else:
-                ir = self._prepare_with_omission()
-            self.resource_id = ir.get('skia_resource_id')
-            self.incremental = ir.get('skia_update', False)
-            data = json.dumps(ir, ensure_ascii=False, allow_nan=False).encode('utf-8')
+                result = self._prepare_with_omission()
+            data, self.resource_id, self.incremental = result
         except Exception as exc:
             self.result.finished.emit(
                 self.revision,
@@ -103,7 +112,7 @@ class SkiaQuickScene(QObject):
     # What Skia left out of the accepted scene because it cannot draw it (localized).
     omitted = pyqtSignal(str)
 
-    def __init__(self, canvas):
+    def __init__(self, canvas, *, isolate=False):
         super().__init__(canvas)
         self._canvas = canvas
         self._revision = 0
@@ -113,6 +122,8 @@ class SkiaQuickScene(QObject):
         self._running = None
         self._font_steps = None
         self._metrics_holder = {}
+        self._isolate = isolate
+        self._accepted = None
         self._fonts = SkiaFontPreparationCache()
         self._compiler = SkiaSceneCompiler()
         self._submitted = None
@@ -144,6 +155,7 @@ class SkiaQuickScene(QObject):
         self._timer.stop()
         self._fonts.clear()
         self._compiler.clear()
+        self._accepted = None
         self._submitted = None
         _release_metrics(self._metrics_holder)
         self._canvas.clear_scene(self._revision)
@@ -170,6 +182,7 @@ class SkiaQuickScene(QObject):
                 if session is not None and str(session.executable_path) != str(executable):
                     _release_metrics(self._metrics_holder)
                     self._compiler.clear()
+                    self._accepted = None
                     session = None
                 if session is None:
                     session = SkiaTextMetricsSession(executable)
@@ -181,8 +194,16 @@ class SkiaQuickScene(QObject):
                         SceneInputs(track, style, tuple(options.get('extra_tracks') or ())))
                 self._carried_omission = None
                 self._omission = omission
+                worker = fonts = None
+                if self._isolate:
+                    from krok_helper.subtitle_render.native.skia_preparation_worker import PreparationWorker, capture_fonts
+                    worker = self._metrics_holder.get('worker')
+                    if worker is None:
+                        worker = self._metrics_holder['worker'] = PreparationWorker(executable)
+                    fonts = capture_fonts(include_qt_names=True)
                 task = _PrepareScene(revision, track, style, options, session,
-                                     self._metrics_holder['layout_cache'], self._compiler, omission)
+                                     self._metrics_holder['layout_cache'], self._compiler, omission,
+                                     worker=worker, fonts=fonts, accepted=self._accepted)
                 self._running = task
                 task.result.finished.connect(self._python_prepared, Qt.ConnectionType.QueuedConnection)
                 QThreadPool.globalInstance().start(task)
@@ -195,6 +216,18 @@ class SkiaQuickScene(QObject):
             self._timer.start()
         if revision != self._revision:
             return
+        fonts = getattr(task, 'fonts', None)
+        if fonts is not None and self._active_source is not None:
+            from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
+            if fonts.generation != capabilities_generation():
+                # A font was installed/removed while the worker held the old
+                # registry. Keep the last frame and prepare the current revision again.
+                self._pending = self._active_source
+                self._fonts.clear()
+                self._compiler.clear()
+                self._accepted = None
+                self._timer.start()
+                return
         if error:
             self._fonts.clear()
             if (
@@ -207,6 +240,7 @@ class SkiaQuickScene(QObject):
                 self._pending = self._active_source
                 self._fonts.clear()
                 self._compiler.clear()
+                self._accepted = None
                 self._font_steps = None
                 self._timer.start()
                 return
@@ -222,13 +256,15 @@ class SkiaQuickScene(QObject):
         submitted = self._submitted
         if accepted:
             if submitted is not None and submitted[0] == revision:
-                self._compiler.accept(submitted[1])
+                self._compiler.synchronize(submitted[1])
+                self._accepted = submitted[1]
             if self._omission is not None and self._omission.notices:
                 self.omitted.emit(localized_processing_message(omission_summary(self._omission.notices)))
         elif submitted is not None and submitted[0] == revision and submitted[2] and self._active_source is not None:
             # The base may have been superseded before native prepared it.
             # Retry once with a fresh full configuration and a new revision.
             self._compiler.clear()
+            self._accepted = None
             _, track, style, options = self._active_source
             self.set_scene(track, style, **options)
         elif (self._omission is not None and self._active_source is not None

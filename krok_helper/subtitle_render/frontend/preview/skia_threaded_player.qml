@@ -200,6 +200,19 @@ Pane {
                 textRole: "display"
                 currentIndex: playerControls.filterIndex
                 implicitWidth: 112
+                // Basic's default editor toggles readOnly on every press,
+                // synchronously querying the Windows clipboard for canPaste.
+                // This selector only displays a label.
+                contentItem: Text {
+                    text: filterCombo.displayText
+                    textFormat: Text.PlainText
+                    font: filterCombo.font
+                    color: filterCombo.palette.buttonText
+                    leftPadding: filterCombo.mirrored ? 1 : 12
+                    rightPadding: filterCombo.mirrored ? 12 : 1
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                }
                 onActivated: function(index) { playerControls.setFilter(index) }
                 popup: Popup {
                     id: filterPopup

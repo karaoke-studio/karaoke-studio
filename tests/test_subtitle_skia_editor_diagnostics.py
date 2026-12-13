@@ -65,6 +65,26 @@ def test_timing_diagnostics_report_skia_collision_squeezes(editor, collisions):
     assert layout.timing_diagnostics(W, H, track, style) == diagnostics
 
 
+def test_isolated_editor_returns_same_windows_and_issues(editor, binary, collisions):
+    from krok_helper.subtitle_render.engine.layout.display.timeline_display import timeline_display_for_style
+    from krok_helper.subtitle_render.native.skia_preparation_worker import PreparationWorker, capture_fonts
+
+    track, style = collisions
+    style = replace(style, overlap_fallback_mode='displace')
+    _prepared(editor, track, style)
+    layout = SkiaEditorLayout(editor)
+    fonts = capture_fonts()
+    worker = PreparationWorker(binary)
+    try:
+        expected = layout.timeline_display(track, style, logical_w=W, logical_h=H, project=timeline_display_for_style)
+        assert worker.compute(fonts, 'timeline', track, style, W, H) == expected
+        assert worker.compute(fonts, 'margins', track, style, W, H) == layout.margin_warnings(track, style, W, H)
+        diagnostics = layout.timing_diagnostics(W, H, track, style)
+        assert diagnostics and worker.compute(fonts, 'timing', track, style, W, H) == diagnostics
+    finally:
+        worker.close()
+
+
 def test_fonts_prepare_once_per_content(editor, grid):
     track, style = grid
     assert not editor.fonts_ready([track], style)

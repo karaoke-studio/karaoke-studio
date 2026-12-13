@@ -42,11 +42,19 @@ def yield_to_gui() -> None:
     1ms 睡眠让调度器真正切换走本线程，等 GIL 的线程得以插队；代价是后台
     排版总时长约 +6%（1ms/15ms 节流间隔）。
     """
+    if getattr(_YIELD_STATE, "isolated", False):
+        return
     now = time.perf_counter()
     if now - getattr(_YIELD_STATE, "last_yield", 0.0) < _GIL_YIELD_INTERVAL_S:
         return
     _YIELD_STATE.last_yield = now
     time.sleep(0.001)
+
+
+def mark_isolated_layout_thread() -> None:
+    """A dedicated process shares no GIL with the GUI."""
+    _YIELD_STATE.isolated = True
+
 
 ProgressReporter = Callable[[str, int, int], None]
 

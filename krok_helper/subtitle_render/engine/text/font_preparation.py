@@ -108,27 +108,28 @@ def _iter_prewarm_font_fallback(
     from krok_helper.subtitle_render.native.protocol import apply_resolved_font_faces
 
     buckets: dict[tuple[str, int, bool], list[str]] = {}
-    prepared_roles: set[tuple[int, str | None]] = set()
     tracks: list[TimingTrack] = []
     if track is not None:
         tracks.append(track)
     tracks.extend(extra_tracks or ())
     for item in tracks:
         track_style = style_for_track(style, item)
+        prepared_roles: dict[str | None, Style] = {}
         for line in getattr(item, "lines", ()) or ():
             for char in getattr(line, "chars", ()) or ():
                 text = str(getattr(char, "text", "") or "")
                 if not text:
                     continue
-                char_style = style_for_role(track_style, getattr(char, "role_label", None))
-                role_key = (id(track_style), getattr(char, "role_label", None))
-                if role_key not in prepared_roles:
+                role = getattr(char, "role_label", None)
+                char_style = prepared_roles.get(role)
+                if char_style is None:
+                    char_style = style_for_role(track_style, role)
                     _prepare_one(lambda: apply_resolved_font_faces(style_to_dict(char_style)), "角色样式")
                     if char_style.lower_ruby_enabled:
                         from krok_helper.subtitle_render.engine.ruby.lower import lower_style
                         _prepare_one(lambda: apply_resolved_font_faces(
                             style_to_dict(lower_style(char_style))), "下层注音样式")
-                    prepared_roles.add(role_key)
+                    prepared_roles[role] = char_style
                     yield
                 slot = font_slot_for_text(char_style, text)
                 if slot is None:

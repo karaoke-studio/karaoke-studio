@@ -21,6 +21,7 @@ from krok_helper.subtitle_render.engine.text.font_weight import (
 )
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.n3.font_catalog import resolve_qt_font_family
+from .prepared_fonts import current_fonts
 
 
 FontSelector = Callable[[str], QFont]
@@ -102,6 +103,13 @@ def make_font_for(
     return font_for
 
 
+def _slot_family(name):
+    snapshot = current_fonts.get()
+    if snapshot is not None:
+        return snapshot.qt_names[name]
+    return resolve_qt_font_family(name)
+
+
 def latin_slot_differs(style: Style) -> bool:
     """拉丁槽位是否与主槽位不同（``make_font_for`` 的 same_text_fonts 判据）。
 
@@ -112,7 +120,7 @@ def latin_slot_differs(style: Style) -> bool:
     family_latin = str(style.font_family_latin or "").strip()
     if not family_latin:
         return False
-    if resolve_qt_font_family(family_latin) != resolve_qt_font_family(style.font_family):
+    if _slot_family(family_latin) != _slot_family(style.font_family):
         return True
     if latin_font_size(style) != int(style.font_size_px):
         return True
@@ -137,12 +145,12 @@ def font_slot_for_text(style: Style, text: str) -> tuple[str, int, bool] | None:
         return None
     if is_latin and latin_slot_differs(style):
         return (
-            resolve_qt_font_family(style.font_family_latin),
+            _slot_family(style.font_family_latin),
             latin_font_weight(style),
             latin_italic(style),
         )
     return (
-        resolve_qt_font_family(style.font_family),
+        _slot_family(style.font_family),
         int(style.font_weight),
         bool(style.italic),
     )

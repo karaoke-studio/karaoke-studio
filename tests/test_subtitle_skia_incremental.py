@@ -134,6 +134,73 @@ def test_font_discovery_reuse_invalidation_and_cancelled_preparation():
     assert len(calls) == 4
 
 
+def test_measurement_edits_reuse_font_discovery_but_not_geometry():
+    from krok_helper.subtitle_render.engine.layout.plan.skia_cache import _style_geometry_signature
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+
+    track, style = simple()
+    scheme = SubtitleStyleScheme(font_family='Role')
+    style = replace(style, custom_style_schemes={'lead': scheme}, ruby_font_size_px=45)
+    key = SkiaFontPreparationCache.key(track, style)
+    for edit in (dict(font_size_px=121), dict(stroke_width_px=37), dict(letter_spacing_px=12),
+                 dict(custom_style_schemes={'lead': replace(scheme, font_size_px=123)})):
+        other = replace(style, **edit)
+        assert key == SkiaFontPreparationCache.key(track, other)
+        assert _style_geometry_signature(style) != _style_geometry_signature(other)
+    for edit in (dict(font_weight=713), dict(italic=True), dict(ruby_font_size_px=46),
+                 dict(custom_style_schemes={'lead': replace(scheme, font_family='Changed')})):
+        assert key != SkiaFontPreparationCache.key(track, replace(style, **edit))
+    track.lines[0].chars[0] = replace(track.lines[0].chars[0], role_label='lead')
+    assert key != SkiaFontPreparationCache.key(track, style)
+
+
+def test_layout_variants_are_local_to_one_pass_and_source():
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+    from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role_in_layout
+    from krok_helper.subtitle_render.engine.text.font_slots import font_style_for_cell
+
+    style = Style(custom_style_schemes={'lead': SubtitleStyleScheme(font_family='Role')},
+                  font_family_latin='Latin')
+    with layout_pass():
+        role = style_for_role_in_layout(style, 'lead')
+        with layout_pass():
+            assert style_for_role_in_layout(style, 'lead') is role
+            assert font_style_for_cell(role, 'A')[0].font_family == 'Latin'
+            assert font_style_for_cell(role, '?')[0].font_family == 'Role'
+            assert style_for_role_in_layout(replace(style), 'lead') is not role
+    style.custom_style_schemes['lead'].font_family = 'Changed'
+    with layout_pass():
+        assert style_for_role_in_layout(style, 'lead').font_family == 'Changed'
+
+
+def test_isolated_scene_matches_local_and_rejects_unknown_base(binary, scene):
+    import json
+    from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
+    from krok_helper.subtitle_render.native.skia_preparation_worker import PreparationWorker, capture_fonts
+    from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
+
+    track, style = scene
+    list(iter_prepare_fonts(track, style, ()))
+    fonts = capture_fonts(include_qt_names=True)
+    options = dict(width=640, height=360, fps=60, executable=binary)
+    compiler = SkiaSceneCompiler()
+    expected = compiler.prepare(track, style, full_compile=prepare_skia_scene_ir, **options)
+    worker = PreparationWorker(binary)
+    try:
+        data, accepted, patch = worker.compute(fonts, 'scene', track, style, options, None)
+        assert accepted and not patch
+        expected['skia_resource_id'] = accepted
+        assert json.loads(data) == json.loads(json.dumps(expected))
+        edited = replace(style, entry_anim='rise')
+        _, resource, patch = worker.compute(fonts, 'scene', track, edited, options, accepted)
+        assert patch and resource == accepted
+        _, resource, patch = worker.compute(fonts, 'scene', track, edited, options, 'unknown')
+        assert not patch and resource != accepted
+    finally:
+        worker.close()
+
+
 def test_font_discovery_does_not_commit_inputs_changed_between_gui_ticks():
     track, style = simple()
     cache, calls = SkiaFontPreparationCache(), []
@@ -146,6 +213,33 @@ def test_font_discovery_does_not_commit_inputs_changed_between_gui_ticks():
     list(steps)
     list(cache.prepare(track, style, prepare_function=prepare))
     assert len(calls) == 2
+
+
+def test_isolated_preview_discards_font_generation_changed_during_prepare(application):
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
+    from krok_helper.subtitle_render.frontend.preview.skia_quick_scene import SkiaQuickScene
+
+    class Canvas(QObject):
+        scene_prepared = pyqtSignal(object, bool, str)
+
+        def reserve_scene(self, revision):
+            return True
+
+        def configure_scene(self, data, revision):
+            pytest.fail("preview used obsolete fonts")
+
+    canvas = Canvas()
+    owner = SkiaQuickScene(canvas)
+    revision = owner.set_scene(*simple())
+    owner._timer.stop()
+    owner._active_source, owner._pending = owner._pending, None
+    owner._running = SimpleNamespace(fonts=SimpleNamespace(generation=capabilities_generation() - 1))
+    owner._python_prepared(revision, b'{}', '')
+    assert owner._pending is owner._active_source
+    assert owner._timer.isActive()
+    owner._timer.stop()
 
 
 def test_quick_preview_waits_for_current_ack_and_recovers_lost_geometry(application, monkeypatch):

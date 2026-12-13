@@ -3,10 +3,28 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import wraps
 from threading import local as thread_local
 
 
 _LAYOUT_PASS = thread_local()
+
+
+def cache_style_variant(resolve):
+    """Reuse a role or script projection only within one immutable layout pass."""
+    @wraps(resolve)
+    def cached(style, selector):
+        variants = getattr(_LAYOUT_PASS, "style_variants", None)
+        if variants is None:
+            return resolve(style, selector)
+        key = (resolve, id(style), selector)
+        if key not in variants:
+            variants[key] = resolve(style, selector)
+            # A derived style can be temporary. Prevent id reuse until pass exit.
+            _LAYOUT_PASS.styles.append(style)
+        return variants[key]
+    return cached
+
 
 _ROLL_SHIFT = thread_local()
 """前黑展示层偏移（0 = 无前黑/关闭自动偏移）：本线程当前 layout pass 内
@@ -43,6 +61,7 @@ def layout_pass():
     if depth == 0:
         _LAYOUT_PASS.page_maps = {}
         _LAYOUT_PASS.line_styles = {}
+        _LAYOUT_PASS.style_variants = {}
         _LAYOUT_PASS.line_indices = {}
         _LAYOUT_PASS.active_rubies = {}
         _LAYOUT_PASS.ruby_gaps = {}
@@ -74,6 +93,7 @@ def layout_pass():
         if depth == 0:
             _LAYOUT_PASS.page_maps = None
             _LAYOUT_PASS.line_styles = None
+            _LAYOUT_PASS.style_variants = None
             _LAYOUT_PASS.line_indices = None
             _LAYOUT_PASS.active_rubies = None
             _LAYOUT_PASS.ruby_gaps = None
@@ -105,4 +125,4 @@ def layout_pass():
             _LAYOUT_PASS.signature_refs = []
 
 
-__all__ = ["current_roll_shift_ms", "layout_pass", "roll_shift_scope"]
+__all__ = ["cache_style_variant", "current_roll_shift_ms", "layout_pass", "roll_shift_scope"]

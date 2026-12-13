@@ -486,7 +486,9 @@ class _FontPreviewWidget(QWidget):
         self._sample_text = "LinK" if self._script == "latin" else "人"
         self._ruby_text = "リンク" if self._script == "latin" else "ひと"
         self._resolved_style = _resolve_font_preview_families(
-            style_for_role(self._style, role_label)
+            # The sample contains one unlabelled cell. The selected role
+            # has already been applied, so no other schemes participate.
+            replace(style_for_role(self._style, role_label), custom_style_schemes={})
         )
         if not self._has_preview_state:
             return

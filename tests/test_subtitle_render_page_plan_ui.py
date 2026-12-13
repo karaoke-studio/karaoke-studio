@@ -348,13 +348,12 @@ def test_sug_software_compensation_reads_timing_module_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """补偿值来自宿主 lyrics_timing 命名空间的 export.software_compensation_ms。"""
-    from types import SimpleNamespace
-
     from krok_helper.subtitle_render.frontend import main_window as render_window
 
     def fake_settings(value):
-        def load():
-            return SimpleNamespace(lyrics_timing=value)
+        def load(name):
+            assert name == "lyrics_timing"
+            return value
 
         return load
 
@@ -368,14 +367,14 @@ def test_sug_software_compensation_reads_timing_module_settings(
     ]
     for payload, expected in cases:
         monkeypatch.setattr(
-            render_window, "load_app_settings", fake_settings(payload)
+            render_window, "read_timing_collection", fake_settings(payload)
         )
         assert render_window._sug_software_compensation_ms() == expected, payload
 
-    def broken():
+    def broken(name):
         raise OSError("settings unreadable")
 
-    monkeypatch.setattr(render_window, "load_app_settings", broken)
+    monkeypatch.setattr(render_window, "read_timing_collection", broken)
     assert render_window._sug_software_compensation_ms() == 0
 
 

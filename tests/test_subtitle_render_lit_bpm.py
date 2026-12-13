@@ -163,6 +163,22 @@ def test_missing_ffmpeg_keeps_manual_bpm_available(qtbot):
     assert controls.bpm.value() == 140
 
 
+def test_source_refresh_defers_ffmpeg_search_until_detection(qtbot, tasks, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.controls import lit_bpm
+
+    controls = LitBpmControls()
+    qtbot.addWidget(controls)
+    calls = []
+    directory = lambda: Path("tools")
+    monkeypatch.setattr(lit_bpm, "find_tool", lambda name, path: calls.append((name, path)) or "resolved")
+    controls.set_source_provider(lambda: (Path("song.mp4"), directory, 1))
+    controls.source_changed()
+    assert calls == []
+    controls.start_detection()
+    assert calls == [("ffmpeg", Path("tools"))]
+    assert controls._worker.ffmpeg == "resolved"
+
+
 def test_completed_candidates_are_discarded_on_media_change(qtbot, tasks):
     controls = LitBpmControls()
     qtbot.addWidget(controls)

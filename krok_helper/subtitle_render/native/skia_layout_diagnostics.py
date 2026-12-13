@@ -45,11 +45,12 @@ def skia_editor_source(track, style):
 class SkiaEditorMetrics:
     """One editor's CPU metrics session and GUI-thread font preparation."""
 
-    def __init__(self, executable=None):
+    def __init__(self, executable=None, *, worker=None):
         self._executable = executable
         self._session = None
         self._session_lock = threading.Lock()
         self._fonts = SkiaFontPreparationCache()
+        self.worker = worker
 
     def session(self):
         with self._session_lock:
@@ -81,6 +82,8 @@ class SkiaEditorMetrics:
 
     def shutdown(self):
         """Interrupt any worker RPC without waiting for its lock."""
+        if self.worker is not None:
+            self.worker.close()
         with self._session_lock:
             session, self._session = self._session, None
         if session is not None:
@@ -99,6 +102,12 @@ class SkiaEditorLayout:
         self._cache = SkiaLayoutCache()
         self._cache_session = None
         self._lock = threading.RLock()
+
+    def _isolated(self, job, track, style, width, height):
+        worker = getattr(self._metrics, "worker", None)
+        if worker is None or threading.current_thread() is threading.main_thread():
+            return None
+        return worker.measure(job, track, style, width, height)
 
     def _geometry(self, track, style, logical_w, logical_h):
         return self._prepared(track, style, logical_w, logical_h).geometry
@@ -129,6 +138,11 @@ class SkiaEditorLayout:
         when it asks for display lines (multi-row layouts) or when Utopia lines
         have readings, whose cell windows then come from Skia's wipe clocks.
         """
+        from ..engine.layout.display.timeline_display import timeline_display_for_style
+        if project is timeline_display_for_style:
+            result = self._isolated('timeline', track, style, logical_w, logical_h)
+            if result is not None:
+                return result
         source_track, source_style = skia_editor_source(track, style)
         with self._lock:
             def display_lines(line_track, line_style, *, logical_w=None, logical_h=None):
@@ -146,6 +160,9 @@ class SkiaEditorLayout:
             return replace(display, utopia_windows=windows)
 
     def margin_warnings(self, track, style, logical_w, logical_h):
+        result = self._isolated('margins', track, style, logical_w, logical_h)
+        if result is not None:
+            return result
         source_track, source_style = skia_editor_source(track, style)
         if source_style.vertical or not source_track.lines:
             return []
@@ -155,6 +172,9 @@ class SkiaEditorLayout:
                 source_track, source_style, logical_w, ports=skia_margin_ports(geometry, logical_h))
 
     def timing_diagnostics(self, logical_w, logical_h, track, style):
+        result = self._isolated('timing', track, style, logical_w, logical_h)
+        if result is not None:
+            return result
         source_track, source_style = skia_editor_source(track, style)
         if not source_style.dual_line_layout:
             return []

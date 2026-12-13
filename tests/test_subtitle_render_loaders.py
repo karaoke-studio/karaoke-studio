@@ -329,7 +329,10 @@ def test_margin_check_waits_for_tracks_window_refresh(qapp, monkeypatch):
     )
 
     win._tracks_window_worker_busy = True
+    normal_delay = win._margin_check_timer.interval()
+    win._margin_check_timer.setInterval(0)
     win._check_layout_margins()
+    assert win._margin_check_timer.interval() == normal_delay > 0
     assert win._margin_check_waiting_for_tracks is True
     assert win._margin_check_busy is False, "占用中不得启动并行的余白检查线程"
 

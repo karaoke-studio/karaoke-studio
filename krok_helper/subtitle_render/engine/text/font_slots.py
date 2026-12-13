@@ -2,6 +2,7 @@
 from dataclasses import replace
 import sys
 from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.engine.layout.layout_context import cache_style_variant
 
 
 def body_symbol_family(text):
@@ -46,7 +47,12 @@ def is_emoji_text(text: str) -> bool:
 
 def font_style_for_cell(style: Style, text: str) -> tuple[Style, float]:
     """Keep the existing whole-authored-cell Latin classification and inheritance."""
-    if not is_n3_latin_text(text):
+    return _font_slot(style, is_n3_latin_text(text))
+
+
+@cache_style_variant
+def _font_slot(style: Style, latin: bool) -> tuple[Style, float]:
+    if not latin:
         return style, 1.0
     return replace(style, font_family=style.font_family_latin or style.font_family,
                    font_size_px=latin_font_size(style), font_weight=latin_font_weight(style),
@@ -55,7 +61,12 @@ def font_style_for_cell(style: Style, text: str) -> tuple[Style, float]:
 
 def main_script_stroke_style(style: Style, text: str) -> Style:
     """Materialize the active script font slot's outlines into common fields."""
-    if is_n3_latin_text(text):
+    return _stroke_slot(style, is_n3_latin_text(text))
+
+
+@cache_style_variant
+def _stroke_slot(style: Style, latin: bool) -> Style:
+    if latin:
         width = (
             style.stroke_width_px
             if style.latin_stroke_width_px is None

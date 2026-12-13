@@ -36,6 +36,7 @@ from krok_helper.subtitle_render.engine.text.font_capabilities import (
     clear_capabilities_cache,
 )
 from krok_helper.subtitle_render.engine.text.font_weight import build_weight_font
+from .prepared_fonts import current_fonts
 
 # ---------------------------------------------------------------------------
 # 文本簇
@@ -439,6 +440,11 @@ def prewarm_fallback(
     return written
 
 
+def prepared_fallbacks():
+    with _TABLE_LOCK:
+        return _FALLBACK_TABLE.copy(), _FALLBACK_FONT_TABLE.copy()
+
+
 def lookup_fallback(family: str, weight: int, italic: bool, text: str) -> str | None:
     """渲染线程：查该 (槽位, 文本) 的回退族名；纯 dict，不碰 Qt。
 
@@ -451,11 +457,15 @@ def lookup_fallback(family: str, weight: int, italic: bool, text: str) -> str | 
         _slot_key(family, weight, italic),
         text,
     )
+    if (snapshot := current_fonts.get()) is not None:
+        return snapshot.fallback_names.get(key)
     with _TABLE_LOCK:
         return _FALLBACK_TABLE.get(key)
 
 
 def lookup_fallback_instance(family: str, weight: int, italic: bool, text: str):
+    if (snapshot := current_fonts.get()) is not None:
+        return snapshot.fallback_faces.get((snapshot.generation, _slot_key(family, weight, italic), text))
     with _TABLE_LOCK:
         return _FALLBACK_FONT_TABLE.get((capabilities_generation(), _slot_key(family, weight, italic), text))
 

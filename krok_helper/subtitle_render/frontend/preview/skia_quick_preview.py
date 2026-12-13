@@ -30,7 +30,7 @@ class SkiaQuickPreview(QObject):
         self._canvas.graphics_reported.connect(self._check_graphics)
         self._canvas.frame_submitted.connect(self._frame_submitted)
         self.clock = SkiaQuickClock(self._canvas, fps=60)
-        self._scene = SkiaQuickScene(self._canvas)
+        self._scene = SkiaQuickScene(self._canvas, isolate=self._surface_widget is not self._canvas)
         self._scene.preparation_failed.connect(self.failed.emit)
         self._scene.omitted.connect(self.omitted.emit)
         self.active = False

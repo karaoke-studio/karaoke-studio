@@ -38,6 +38,22 @@ class SubtitleRenderSettingsStore:
         # 等价——那次 load 的基线就是盘上内容，合并后其余字段全部原样。
         write_app_settings_namespace("subtitle_render", data)
 
+    def update_field(self, key, update):
+        """Merge a small field into the latest preferences in one transaction."""
+        from copy import deepcopy
+        backend = self.background_backend()
+        target = backend or self
+        with target.transaction():
+            data = target.load()
+            updated = update(data.get(key))
+            if data.get(key) != updated:
+                data[key] = updated
+                target.save(data)
+        accept = getattr(self._provider, "accept_background_preferences", None)
+        if backend is not None and callable(accept):
+            accept(data, deepcopy(data))
+        return updated
+
     def transaction(self):
         from contextlib import nullcontext
         return settings_io_transaction() if self._provider is None else nullcontext()

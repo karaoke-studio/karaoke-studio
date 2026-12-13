@@ -1626,7 +1626,6 @@ class PropertyPanel(QWidget):
             # setValue/setCurrentIndex 和四个 _sync_* 分支，值没变时纯属白烧，
             # 还会把用户正在输入的那个框改写掉。
             self._style = replace(style)
-            self._sync_font_preview()
             return
         # 全量同步（外部灌入 / 撤销重做 / 恢复默认等）**不**清待取 scope：
         # 防抖窗口内先前编辑标记的 scope（如字号 "layout"）若被这里清掉，

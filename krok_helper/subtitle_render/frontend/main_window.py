@@ -96,7 +96,9 @@ from krok_helper.qfluent_compat import (
     apply_qfluent_tooltip_parent_patch,
 )
 from krok_helper.project_folder import current_project_folder
-from krok_helper.settings import get_settings_path, load_app_settings, save_app_settings
+from krok_helper.settings import (
+    get_settings_path, load_app_settings, read_ffmpeg_directory, read_timing_collection, save_app_settings,
+)
 from krok_helper.subtitle_render.domain.background import (
     BackgroundSource,
     background_sequence_frame_path,
@@ -513,8 +515,9 @@ SUBTITLE_FILTER = "SUG、LRC 等字幕文件 (*.sug *.lrc *.kra);;所有文件 (
 
 _UNDO_STACK_LIMIT = 200
 """撤销栈上限（字幕轨道显示/隐藏时间编辑）。"""
-_PREVIEW_STYLE_REFRESH_MS = 150
+_PREVIEW_STYLE_REFRESH_MS = 95
 """预览重刷的纯尾沿防抖窗口：属性面板连打停止后过这么久才渲一帧。"""
+_MARGIN_CHECK_DELAY_MS = 400
 _ENCODER_PROBE_DELAY_MS = 4_000
 """Background hardware-encoder trial encodes start once startup work has settled."""
 VIDEO_FILTER = "视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.flv);;所有文件 (*.*)"
@@ -909,34 +912,32 @@ _PAINT_ONLY_SCHEME_FIELDS: frozenset[str] = frozenset({
 })
 
 
+_NON_PAINT_STYLE_FIELDS = tuple(
+    field.name for field in dataclass_fields(Style)
+    if field.compare and field.name not in _PAINT_ONLY_STYLE_FIELDS and field.name != "custom_style_schemes"
+)
+_NON_PAINT_SCHEME_FIELDS = tuple(
+    field.name for field in dataclass_fields(SubtitleStyleScheme)
+    if field.compare and field.name not in _PAINT_ONLY_SCHEME_FIELDS
+)
+
+
 def _paint_only_style_delta(previous: Style, current: Style) -> bool:
-    """``current`` 与 ``previous`` 只差在纯上色字段上时为真。
-
-    实现方式是把 ``previous`` 的上色字段折到 ``current`` 的副本上再整体比较：
-    任何没被列进上色集合的字段仍然要逐字段相等，所以漏列一个字段只会让判定
-    更保守，不会放过真正的几何变化。
-    """
-
-    def _strip(style: Style) -> Style:
-        schemes = {
-            name: replace(
-                scheme,
-                **{
-                    field: getattr(previous_scheme, field)
-                    for field in _PAINT_ONLY_SCHEME_FIELDS
-                },
-            )
-            if (previous_scheme := previous.custom_style_schemes.get(name)) is not None
-            else scheme
-            for name, scheme in style.custom_style_schemes.items()
-        }
-        return replace(
-            style,
-            **{name: getattr(previous, name) for name in _PAINT_ONLY_STYLE_FIELDS},
-            custom_style_schemes=schemes,
-        )
-
-    return _strip(current) == _strip(previous)
+    """Compare all non-paint fields without cloning both complete role libraries."""
+    if any(getattr(previous, name) != getattr(current, name) for name in _NON_PAINT_STYLE_FIELDS):
+        return False
+    before, after = previous.custom_style_schemes, current.custom_style_schemes
+    if before is after:
+        return True
+    if before.keys() != after.keys():
+        return False
+    for name, scheme in after.items():
+        original = before[name]
+        if original is not scheme and any(
+            getattr(original, key) != getattr(scheme, key) for key in _NON_PAINT_SCHEME_FIELDS
+        ):
+            return False
+    return True
 
 
 # 渲染专属动画字段：不进入显示窗口 / 分页 / 排版的任何输入（调度只读出入场
@@ -1095,7 +1096,7 @@ def _sug_software_compensation_ms() -> int:
     """
 
     try:
-        sug_settings = load_app_settings().lyrics_timing
+        sug_settings = read_timing_collection("lyrics_timing")
     except Exception:  # noqa: BLE001 — 设置读取失败按无补偿处理
         return 0
     export = (
@@ -1587,7 +1588,7 @@ class SubtitleRenderWindow(QWidget):
         # 用单发定时器合并成一次检查，提示只在结果变化时弹出。
         self._margin_check_timer = QTimer(self)
         self._margin_check_timer.setSingleShot(True)
-        self._margin_check_timer.setInterval(400)
+        self._margin_check_timer.setInterval(_MARGIN_CHECK_DELAY_MS)
         self._margin_check_timer.timeout.connect(self._check_layout_margins)
         # 余白检查的整轨排版同样重（真实工程上百毫秒到几百毫秒），挪后台线程；
         # 代号守卫 + 忙时补跑与轨道窗口重算同一套模式。进度提示用 StateToolTip
@@ -5349,7 +5350,9 @@ class SubtitleRenderWindow(QWidget):
         if path is None:
             return None
         return (
-            path, find_tool("ffmpeg", self._resolve_ffmpeg_dir()),
+            # Reading the settings and searching PATH are only necessary
+            # if the user actually requests tempo detection.
+            path, self._resolve_ffmpeg_dir,
             id(self._project_document),
         )
 
@@ -7370,15 +7373,7 @@ class SubtitleRenderWindow(QWidget):
         return result
 
     def _resolve_ffprobe_path(self) -> str:
-        ffmpeg_dir: Optional[Path] = None
-        try:
-            settings = load_app_settings()
-            raw = (settings.ffmpeg_dir or "").strip()
-            if raw:
-                ffmpeg_dir = Path(raw)
-        except Exception:
-            ffmpeg_dir = None
-        return find_tool("ffprobe", ffmpeg_dir)
+        return find_tool("ffprobe", self._resolve_ffmpeg_dir())
 
     def _refresh_transport_duration(self) -> None:
         roll_plan = self._current_roll_plan()
@@ -8263,8 +8258,10 @@ class SubtitleRenderWindow(QWidget):
                 SkiaEditorLayout,
                 SkiaEditorMetrics,
             )
+            from krok_helper.subtitle_render.native.skia_preparation_worker import PreparationWorker
 
-            self._skia_editor_metrics = SkiaEditorMetrics()
+            worker = PreparationWorker() if self._workflow_context is not None else None
+            self._skia_editor_metrics = SkiaEditorMetrics(worker=worker)
             self._skia_editor_layouts = {
                 name: SkiaEditorLayout(self._skia_editor_metrics)
                 for name in ("windows", "diagnostics")
@@ -10056,6 +10053,10 @@ class SubtitleRenderWindow(QWidget):
         调字号/描边宽都僵一次。挪后台线程计算，结果经队列信号回来；连续
         调参时只有最后一次算得的结果作数，跑的过程中又来新请求就补跑一次。
         """
+        # QTimer.start(0) also changes the interval used by later start()
+        # calls. Only the check released by the timeline should run immediately.
+        if self._margin_check_timer.interval() == 0:
+            self._margin_check_timer.setInterval(_MARGIN_CHECK_DELAY_MS)
         if not self._all_tracks():
             self._set_layout_issues([])
             self._last_margin_warning_key = ""
@@ -13104,9 +13105,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _resolve_ffmpeg_dir(self) -> Optional[Path]:
         try:
-            settings = load_app_settings()
-            raw = (settings.ffmpeg_dir or "").strip()
-            return Path(raw) if raw else None
+            return read_ffmpeg_directory()
         except Exception:
             return None
 
