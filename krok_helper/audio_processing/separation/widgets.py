@@ -61,15 +61,57 @@ from krok_helper.project_folder import current_project_folder
 from krok_helper.project_folder_ui import choose_output_dir, output_override_hint
 from krok_helper.messages import SourceMessage
 from krok_helper.qt_ui_font import windows_ui_font
+from krok_helper.ui_kit import foreground_icon
 from .ui_text import Message, bind, caption, service_error, t
 
-_LEVEL_COLORS = {
-    StateLevel.INFO: "#3a7bd5",
-    StateLevel.BUSY: "#3a7bd5",
-    StateLevel.SUCCESS: "#2e9e5b",
-    StateLevel.WARNING: "#c07f1a",
-    StateLevel.ERROR: "#d64545",
-}
+def _level_colors(level: StateLevel) -> tuple[str, str]:
+    p = _palette()
+    if level == StateLevel.INFO:
+        return p.text_secondary, p.progress_bg
+    if level == StateLevel.SUCCESS:
+        return p.success_text, p.success_bg
+    if level == StateLevel.WARNING:
+        return ("#FFD18D", "#413324") if p.is_dark else ("#83500A", "#FFF1D8")
+    if level == StateLevel.ERROR:
+        return p.error_text, p.error_bg
+    return p.processing_text, p.processing_bg
+
+
+def _level_color(level: StateLevel) -> str:
+    return _level_colors(level)[0]
+
+
+def _level_label(label: QLabel, level: StateLevel | None, *, bold: bool = False) -> None:
+    """Register once, then refresh only when the level or the theme changes."""
+    from krok_helper.theme_workbench import detach_fluent_qss, themed
+
+    def rules() -> str:
+        current = label.property("separationLevel")
+        color = _level_color(StateLevel(current)) if current else _palette().text_secondary
+        weight = "font-weight: 600;" if bold else ""
+        return f"color: {color}; background: transparent; {weight}"
+
+    old = label.property("separationLevel")
+    value = level.value if level else ""
+    if old == value:
+        return
+    label.setProperty("separationLevel", value)
+    if old is None:
+        detach_fluent_qss(label)
+        themed(label, rules)
+    else:
+        label.setStyleSheet(rules())
+
+
+def _choice_style(name: str, selected: bool, selectable: bool = True) -> str:
+    p = _palette()
+    if selected:
+        return (f"#{name} {{ background: {p.accent_subtle_bg}; border: 1px solid {p.accent_primary}; "
+                f"border-radius: 10px; }}")
+    if selectable:
+        return (f"#{name}:hover {{ background: {p.secondary_button_hover_bg}; "
+                f"border-color: {p.secondary_button_hover_border}; }}")
+    return ""
 
 
 class CardWidget(QFrame):
@@ -94,10 +136,6 @@ class CardWidget(QFrame):
         layout.setContentsMargins(*self._default_padding)
         layout.setSpacing(self._default_spacing)
         return layout
-
-
-def _level_color(level: StateLevel) -> str:
-    return _LEVEL_COLORS.get(level, _LEVEL_COLORS[StateLevel.INFO])
 
 
 def _palette():
@@ -232,6 +270,10 @@ class OptionCard(CardWidget):
         self._description.setVisible(bool(description))
         text_col.addWidget(self._description)
         row.addLayout(text_col, 1)
+        from krok_helper.theme_workbench import style_description, themed
+
+        style_description(self._description)
+        themed(self, self._choice_qss)
 
     def is_checked(self) -> bool:
         return self._checked
@@ -241,25 +283,14 @@ class OptionCard(CardWidget):
             return
         self._checked = checked
         self._indicator.set_checked(checked)
-        self._apply_style()
+        self.setStyleSheet(self._choice_qss())
 
     def set_description(self, text: str, **fields) -> None:
         bind(self._description.setText, text, **fields)
         self._description.setVisible(bool(text))
 
-    def _apply_style(self) -> None:
-        """选中态自绘边框：全局 QSS 只管普通卡片，没有「选中」这一档。"""
-        p = _palette()
-        border = p.accent_primary if self._checked else p.card_border
-        width = 2 if self._checked else 1
-        self.setStyleSheet(
-            f"#SeparationOptionCard {{ background: {p.card_bg}; "
-            f"border: {width}px solid {border}; border-radius: 8px; }}"
-        )
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._apply_style()
+    def _choice_qss(self) -> str:
+        return _choice_style(self.objectName(), self._checked)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
@@ -348,7 +379,7 @@ class HintBox(QWidget):
         row.setContentsMargins(12, 10, 12, 10)
         row.setSpacing(10)
 
-        self._icon = IconWidget(FIF.INFO.icon(), self)
+        self._icon = IconWidget(foreground_icon(FIF.INFO.icon()), self)
         self._icon.setFixedSize(15, 15)
         row.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignTop)
 
@@ -362,18 +393,14 @@ class HintBox(QWidget):
             column.addWidget(label)
             self._labels.append(label)
         row.addLayout(column, 1)
-        self._apply_style()
+        from krok_helper.theme_workbench import themed
 
-    def _apply_style(self) -> None:
+        themed(self, self._hint_qss)
+
+    def _hint_qss(self) -> str:
         p = _palette()
-        self.setStyleSheet(
-            f"#SeparationHintBox {{ background: {p.progress_bg}; "
-            f"border: 1px solid {p.card_border}; border-radius: 8px; }}"
-        )
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._apply_style()
+        return (f"#SeparationHintBox {{ background: {p.progress_bg}; "
+                f"border: 1px solid {p.card_border}; border-radius: 8px; }}")
 
 
 class PillLabel(QLabel):
@@ -384,13 +411,21 @@ class PillLabel(QLabel):
         self.setObjectName("SeparationPill")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        from krok_helper.theme_workbench import themed
+
+        self._level = StateLevel.INFO
+        themed(self, self._pill_qss)
+
+    def _pill_qss(self) -> str:
+        text, background = _level_colors(self._level)
+        return (f"#SeparationPill {{ color: {text}; background: {background}; "
+                f"border: 1px solid {_tint(text, 0.22)}; border-radius: 9px; padding: 1px 9px; }}")
+
     def set_state(self, text: str, level: StateLevel, **fields) -> None:
-        color = _level_color(level)
         bind(self.setText, text, **fields)
-        self.setStyleSheet(
-            f"#SeparationPill {{ color: {color}; border: 1px solid {color}; "
-            f"border-radius: 9px; padding: 1px 10px; background: transparent; }}"
-        )
+        if self._level != level:
+            self._level = level
+            self.setStyleSheet(self._pill_qss())
         self.setVisible(bool(text))
 
 
@@ -412,7 +447,7 @@ class StatusActionBar(CardWidget):
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(12)
 
-        self._icon = IconWidget(FIF.INFO.icon(), self)
+        self._icon = IconWidget(foreground_icon(FIF.INFO.icon()), self)
         self._icon.setFixedSize(22, 22)
         top.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -433,7 +468,9 @@ class StatusActionBar(CardWidget):
         )
         top.addWidget(self._secondary_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        from krok_helper.theme_workbench import style_primary_button
+        from krok_helper.theme_workbench import style_description, style_primary_button
+
+        style_description(self._detail_label)
 
         self._primary_button = caption(PrimaryPushButton("开始配置", self))
         style_primary_button(self._primary_button)
@@ -480,9 +517,7 @@ class StatusActionBar(CardWidget):
     def _toggle_details(self) -> None:
         show = not self._details_panel.isVisible()
         self._details_panel.setVisible(show)
-        self._details_button.setIcon(
-            FIF.CARE_UP_SOLID.icon() if show else FIF.CARE_DOWN_SOLID.icon()
-        )
+        self._details_button.setIcon(FIF.CARE_UP_SOLID if show else FIF.CARE_DOWN_SOLID)
 
     def apply_snapshot(self, snapshot) -> None:
         from krok_helper.audio_processing.separation.backend import SeparationSnapshot
@@ -497,8 +532,7 @@ class StatusActionBar(CardWidget):
             bind(self._detail_label.setText, meta.detail)
         self._detail_label.setVisible(bool(detail))
 
-        color = _level_color(meta.level)
-        self._state_label.setStyleSheet(f"color: {color};")
+        _level_label(self._state_label, meta.level, bold=True)
 
         self._primary_action = meta.primary_action or ""
         bind(self._primary_button.setText, meta.primary_label or "")
@@ -955,7 +989,7 @@ class _CheckIndicator(QWidget):
                 int(rect.right() - 4), int(rect.top() + 5),
             )
         else:
-            painter.setPen(QPen(QColor(p.input_border if self._enabled else p.text_disabled), 1.4))
+            painter.setPen(QPen(QColor(p.text_hint if self._enabled else p.input_border), 1.4))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(rect, radius, radius)
 
@@ -984,7 +1018,7 @@ class TaskCard(CardWidget):
         header.setSpacing(10)
         self._check = _CheckIndicator(self)
         header.addWidget(self._check, 0, Qt.AlignmentFlag.AlignVCenter)
-        icon = IconWidget(spec.icon.icon(), self)
+        icon = IconWidget(foreground_icon(spec.icon.icon()), self)
         icon.setFixedSize(26, 26)
         header.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addWidget(caption(StrongBodyLabel(spec.title, self)), 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1000,6 +1034,11 @@ class TaskCard(CardWidget):
         outputs = caption(CaptionLabel(spec.expected_outputs, self))
         outputs.setWordWrap(True)
         layout.addWidget(outputs)
+        from krok_helper.theme_workbench import style_description, themed
+
+        style_description(outputs)
+        self.setObjectName("SeparationTaskCard")
+        themed(self, self._choice_qss)
 
         # 原因行始终占位（哪怕没内容）：否则状态切换会让整张卡忽高忽低。
         self._reason = CaptionLabel("", self)
@@ -1037,18 +1076,12 @@ class TaskCard(CardWidget):
             if self._selectable
             else Qt.CursorShape.ArrowCursor
         )
-        p = _palette()
-        border = p.accent_primary if self.is_selected() else p.card_border
-        width = 2 if self.is_selected() else 1
-        self.setObjectName("SeparationTaskCard")
-        self.setStyleSheet(
-            f"#SeparationTaskCard {{ background: {p.card_bg}; "
-            f"border: {width}px solid {border}; border-radius: 10px; }}"
-        )
+        qss = self._choice_qss()
+        if self.styleSheet() != qss:
+            self.setStyleSheet(qss)
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._apply_look()
+    def _choice_qss(self) -> str:
+        return _choice_style(self.objectName(), self.is_selected(), self._selectable)
 
     def mouseReleaseEvent(self, event) -> None:
         if (
@@ -1066,12 +1099,7 @@ class TaskCard(CardWidget):
         另外给 qfluent 标签设 QSS 会顶掉它原本的透明底，得显式写回去。
         """
         bind(self._reason.setText, service_error(text) if isinstance(text, SourceMessage) else text)
-        if level is None:
-            self._reason.setStyleSheet("background: transparent;")
-        else:
-            self._reason.setStyleSheet(
-                f"color: {_level_color(level)}; background: transparent;"
-            )
+        _level_label(self._reason, level)
 
     # ── 依赖与队列状态 ───────────────────────────────────────────
     def set_dependency(
@@ -1294,15 +1322,15 @@ class CurrentTaskPanel(CardWidget):
         for i, (dot, label) in enumerate(zip(self._stage_dots, self._stage_labels)):
             if i < current:
                 dot.setText("●")
-                dot.setStyleSheet("color: #2e9e5b;")
+                _level_label(dot, StateLevel.SUCCESS)
                 label.setStyleSheet("")
             elif i == current:
                 dot.setText("●")
-                dot.setStyleSheet("color: #3a7bd5;")
+                _level_label(dot, StateLevel.BUSY)
                 label.setStyleSheet("font-weight: 600;")
             else:
                 dot.setText("○")
-                dot.setStyleSheet("color: rgba(128,128,128,0.8);")
+                _level_label(dot, None)
                 label.setStyleSheet("")
 
 
@@ -1360,7 +1388,7 @@ class ResultsPanel(CardWidget):
             reason = CaptionLabel(group)
             bind(reason.setText, service_error(result.error))
             reason.setWordWrap(True)
-            reason.setStyleSheet(f"color: {_level_color(StateLevel.ERROR)};")
+            _level_label(reason, StateLevel.ERROR)
             group_layout.addWidget(reason)
         for file in result.files:
             group_layout.addLayout(self._build_file_row(group, file))

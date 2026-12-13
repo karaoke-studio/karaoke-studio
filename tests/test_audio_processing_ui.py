@@ -1535,6 +1535,48 @@ class TestServiceNotStartedReason:
         assert "background: transparent" in card._reason.styleSheet()
 
 
+def test_visible_task_recolors_without_losing_selection_or_queue(monkeypatch) -> None:
+    from krok_helper import theme_workbench as wb
+    from krok_helper.audio_processing.separation.states import TaskDependency
+    from krok_helper.audio_processing.separation.widgets import TaskCard
+
+    card = TaskCard(TaskType.VOCAL)
+    dep = TaskDependency(TaskType.VOCAL, True)
+    card.set_dependency(dep, service_ready=True)
+    card.set_selected(True)
+    card.show()
+    try:
+        for dark in (True, False):
+            colors = wb.WorkbenchPalette(dark)
+            monkeypatch.setattr(wb, "palette", lambda: colors)
+            wb.theme.changed.emit()
+            QTest.qWait(30)
+            assert colors.accent_subtle_bg in card.styleSheet()
+            assert colors.success_text in card._pill.styleSheet()
+            assert card.is_selected()
+        card.set_dependency(dep, service_ready=True, queue_label="排队中 · 第 {index} 位", queue_index=2)
+        queued = card._pill.text()
+        colors = wb.WorkbenchPalette(True)
+        wb.theme.changed.emit()
+        QTest.qWait(30)
+        assert colors.processing_bg in card._pill.styleSheet()
+        assert card._pill.text() == queued
+        assert not card.is_selectable()
+    finally:
+        card.close()
+
+
+def test_welcome_entries_support_keyboard_activation() -> None:
+    from krok_helper.audio_processing.separation.wizard import WelcomeView
+
+    welcome = WelcomeView()
+    flows = []
+    welcome.flowSelected.connect(flows.append)
+    QTest.keyClick(welcome._cards[0], Qt.Key.Key_Space)
+    QTest.keyClick(welcome._cards[1], Qt.Key.Key_Return)
+    assert flows == [FLOW_FULL, FLOW_REUSE_MSST]
+
+
 class TestDropZoneFollowsTheme:
     """拖放区的音符图标是按当时主题烘好的位图，主题切换必须重取一次。
 

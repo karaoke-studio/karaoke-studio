@@ -20,6 +20,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLineEdit,
     QStackedWidget,
@@ -117,19 +118,28 @@ class EntryCard(CardWidget):
     def __init__(self, icon: FIF, title: str, description: str, parent: QWidget | None = None) -> None:
         super().__init__(parent, padding=(18, 16, 18, 16), spacing=6)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        from krok_helper.theme_workbench import style_description
+        from krok_helper.theme_workbench import palette, style_description, themed
 
         self.setObjectName("SeparationEntry")
+        themed(self, lambda: (
+            f"QFrame#SeparationEntry:focus {{ border-color: {palette().accent_primary}; }}"
+            f"QFrame#SeparationEntryIcon {{ background: {palette().accent_subtle_bg}; border-radius: 11px; }}"
+        ))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout = QHBoxLayout()
         self.createVBoxLayout().addLayout(layout)
         layout.setSpacing(16)
-        icon_widget = IconWidget(foreground_icon(icon.icon()), self)
-        icon_widget.setFixedSize(26, 26)
-        layout.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        tile = QFrame(self)
+        tile.setObjectName("SeparationEntryIcon")
+        tile.setFixedSize(42, 42)
+        icon_widget = IconWidget(foreground_icon(icon.icon()), tile)
+        icon_widget.setGeometry(10, 10, 22, 22)
+        layout.addWidget(tile, 0, Qt.AlignmentFlag.AlignVCenter)
 
         labels = QVBoxLayout()
         labels.setSpacing(4)
         self._title = caption(StrongBodyLabel(title, self))
+        self._title.setWordWrap(True)
         labels.addWidget(self._title)
         desc = caption(BodyLabel(description, self))
         style_description(desc)
@@ -140,6 +150,14 @@ class EntryCard(CardWidget):
         arrow = IconWidget(foreground_icon(FIF.CHEVRON_RIGHT_MED.icon()), self)
         arrow.setFixedSize(16, 16)
         layout.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if not event.isAutoRepeat():
+                self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):

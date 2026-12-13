@@ -260,6 +260,9 @@ class AudioSeparationPage(QWidget):
         self._run_hint.setWordWrap(True)
         run_row.addWidget(self._run_hint, 1)
         self._run_button = caption(PrimaryPushButton("开始分离", content))
+        from krok_helper.theme_workbench import style_primary_button
+
+        style_primary_button(self._run_button)
         self._run_button.setMinimumWidth(190)
         self._run_button.clicked.connect(self._start_selected_tasks)
         run_row.addWidget(self._run_button, 0)
