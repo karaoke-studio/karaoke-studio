@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
@@ -568,22 +569,32 @@ def _best_available_hardware_encoder(ffmpeg_path: str, codec: str = CODEC_H264) 
     return None
 
 
-@lru_cache(maxsize=8)
 def _available_encoders(ffmpeg_path: str) -> frozenset[str]:
     try:
-        completed = subprocess.run(
-            [ffmpeg_path, "-hide_banner", "-encoders"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-            **_build_subprocess_kwargs(),
-        )
-    except Exception:
+        path = ffmpeg_path if os.path.dirname(ffmpeg_path) else shutil.which(ffmpeg_path) or ffmpeg_path
+        stat = os.stat(path)
+        return _encoder_list(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    except (OSError, subprocess.SubprocessError, ValueError):
         return frozenset()
+
+
+@lru_cache(maxsize=8)
+def _encoder_list(ffmpeg_path: str, mtime_ns: int, size: int, inode: int) -> frozenset[str]:
+    # Exceptions leave no cache entry, so a timeout or failed install can recover.
+    completed = subprocess.run(
+        [ffmpeg_path, "-hide_banner", "-encoders"],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5,
+        **_build_subprocess_kwargs(),
+    )
+    completed.check_returncode()
+    if not completed.stdout.strip():
+        raise ValueError("empty encoder list")
     return frozenset(
         token
         for line in completed.stdout.splitlines()

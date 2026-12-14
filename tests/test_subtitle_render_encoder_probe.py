@@ -542,3 +542,29 @@ def test_compatible_nvenc_directory_does_not_change_other_encoders(monkeypatch):
     monkeypatch.setattr(enc, "probe_encoder_mode", lambda *_args, **_kwargs: pytest.fail("unexpected trial"))
     for mode in (enc.ENCODER_CPU, enc.ENCODER_QSV, enc.ENCODER_AMF_CQP):
         assert enc.ffmpeg_path_for_encoder("primary", mode, nvenc_ffmpeg_dir="legacy", run=True) == "primary"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "nonzero", "empty"])
+def test_encoder_listing_retries_failures_and_notices_replaced_binary(tmp_path, monkeypatch, failure):
+    path = tmp_path / "ffmpeg.exe"
+    path.write_bytes(b"old")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired(command, 5)
+            return subprocess.CompletedProcess(command, int(failure == "nonzero"), "")
+        codec = "h264_nvenc" if path.read_bytes() == b"old" else "h264_qsv"
+        return subprocess.CompletedProcess(command, 0, " V..... " + codec)
+
+    monkeypatch.setattr(enc.subprocess, "run", run)
+    assert not enc.encoder_listed(str(path), "nvenc")
+    assert enc.encoder_listed(str(path), "nvenc")
+    assert enc.encoder_listed(str(path), "nvenc")
+    assert len(calls) == 2
+    path.write_bytes(b"new build")
+    assert enc.encoder_listed(str(path), "qsv")
+    assert not enc.encoder_listed(str(path), "nvenc")
+    assert len(calls) == 3
