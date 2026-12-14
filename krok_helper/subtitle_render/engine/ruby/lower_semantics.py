@@ -78,6 +78,9 @@ def lower_style(style: Style) -> Style:
         if key in LOWER_APPEARANCE_FIELDS
     }
     parsed = subtitle_style_scheme_from_dict(payload)
+    if "ruby_font_size_px" in payload and "ruby_font_size_pct" not in payload:
+        # 旧版独立下方样式只存了固定字号：不吃上方注音后来开的比例。
+        changes["ruby_font_size_pct"] = 0
     return replace(style, **{key: getattr(parsed, key) for key in payload}, **changes)
 
 

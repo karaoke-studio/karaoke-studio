@@ -111,6 +111,7 @@ SCHEME_FIELDS = frozenset(
         "shadow_blur_px",
         "shadow_spread_px",
         "ruby_font_size_px",
+        "ruby_font_size_pct",
         "ruby_font_family",
         "ruby_font_family_latin",
         "ruby_font_weight",

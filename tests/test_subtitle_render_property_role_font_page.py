@@ -47,6 +47,12 @@ class _Host:
     def _on_font_italic_state_changed(self, _field, _state):
         pass
 
+    def _on_ruby_font_size_ratio_toggled(self, checked):
+        self.updates.append({"ratio": checked})
+
+    def _on_ruby_font_size_pct_changed(self, value):
+        self.updates.append({"pct": value})
+
 
 def test_role_font_page_builder_preserves_four_slot_contracts(qapp) -> None:
     host = _Host()
@@ -77,6 +83,9 @@ def test_role_font_page_builder_preserves_four_slot_contracts(qapp) -> None:
     assert host._font_size_spin.minimum() == 12
     assert host._font_latin_size_spin.minimum() == 0
     assert host._ruby_font_size_spin.minimum() == 8
+    assert host._ruby_font_size_ratio_check.isChecked() is False
+    assert not host._ruby_font_size_pct_spin.isEnabled()
+    assert host._ruby_font_size_pct_spin.suffix() == " %"
     assert host._ruby_font_latin_size_spin.minimum() == 0
     assert host._font_size_spin.maximum() == FONT_SIZE_MAX_PX
     assert host._latin_stroke2_enabled_check.isTristate()

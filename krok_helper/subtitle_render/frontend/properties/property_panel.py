@@ -251,7 +251,9 @@ from krok_helper.subtitle_render.domain.models import (
     layout_capacity,
     layout_display_name,
     LYRICS_LAYOUT_CHAR_FIELDS,
+    effective_ruby_font_size_px,
     materialize_ruby_decoration_changes,
+    normalize_ruby_font_size_pct,
     rescale_scheme_font_sizes,
     resolve_lit_appearance,
     resolve_lit_bpm_timing,
@@ -401,6 +403,7 @@ _FONT_CARD_FIELDS: tuple[str, ...] = (
     # 注音·日文
     "ruby_font_family",
     "ruby_font_size_px",
+    "ruby_font_size_pct",
     "ruby_font_weight",
     "ruby_italic",
     "ruby_stroke_width_px",
@@ -431,7 +434,7 @@ _FONT_SYNC_FIELDS = frozenset({
     "latin_font_stretch_pct",
     "font_weight", "latin_font_weight",
     "ruby_font_family", "ruby_font_family_latin",
-    "ruby_font_size_px", "ruby_latin_font_size_px",
+    "ruby_font_size_px", "ruby_font_size_pct", "ruby_latin_font_size_px",
     "ruby_latin_font_stretch_pct",
     "ruby_font_weight", "ruby_latin_font_weight",
     "italic", "latin_italic", "ruby_italic", "ruby_latin_italic",
@@ -2813,6 +2816,58 @@ class PropertyPanel(QWidget):
     def _update_ruby_font_override(self, **changes) -> None:
         changes["ruby_font_follow_main"] = False
         self._update_style(**changes)
+
+    def _merged_scheme_style(self) -> Style:
+        """当前方案合并全局后的生效样式（含角色对全局比例的覆盖规则）。"""
+        return style_for_role(self._style, self._current_custom_scheme_name())
+
+    def _effective_ruby_font_size(self) -> int:
+        return effective_ruby_font_size_px(self._merged_scheme_style())
+
+    def _sync_ruby_font_size_ratio_controls(self) -> None:
+        """比例开关、百分比与固定字号输入框三者互斥显示，不触发写回。"""
+        check = getattr(self, "_ruby_font_size_ratio_check", None)
+        if check is None:
+            return
+        merged = self._merged_scheme_style()
+        pct = int(merged.ruby_font_size_pct or 0)
+        ratio = pct > 0
+        if not ratio:
+            pct = normalize_ruby_font_size_pct(round(
+                effective_ruby_font_size_px(merged)
+                * 100 / max(int(merged.font_size_px), 1)
+            )) or 1
+        widgets = (check, self._ruby_font_size_pct_spin, self._ruby_font_size_spin)
+        for widget in widgets:
+            widget.blockSignals(True)
+        try:
+            check.setChecked(ratio)
+            self._ruby_font_size_pct_spin.setValue(pct)
+            self._ruby_font_size_pct_spin.setEnabled(ratio)
+            self._ruby_font_size_spin.setValue(effective_ruby_font_size_px(merged))
+            self._ruby_font_size_spin.setEnabled(not ratio)
+        finally:
+            for widget in widgets:
+                widget.blockSignals(False)
+
+    def _on_ruby_font_size_ratio_toggled(self, checked: bool) -> None:
+        """切换注音字号的比例模式；换算当前生效字号，画面不跳。"""
+        if self._syncing:
+            return
+        merged = self._merged_scheme_style()
+        size = effective_ruby_font_size_px(merged)
+        if checked:
+            pct = normalize_ruby_font_size_pct(
+                round(size * 100 / max(int(merged.font_size_px), 1))
+            ) or 1
+            self._update_style(ruby_font_size_pct=pct)
+        else:
+            self._update_style(ruby_font_size_pct=0, ruby_font_size_px=size)
+
+    def _on_ruby_font_size_pct_changed(self, value: int) -> None:
+        if self._syncing or not self._ruby_font_size_ratio_check.isChecked():
+            return
+        self._update_style(ruby_font_size_pct=normalize_ruby_font_size_pct(value) or 1)
 
     def _effective_font_family(self, slot: tuple[str, str]) -> str:
         font_combo, _weight_combo, _inheritance_label = self._font_controls[slot]
@@ -7213,6 +7268,7 @@ class PropertyPanel(QWidget):
         else:
             self._ruby_font_combo.setCurrentFont(QFont(str(ruby_family)))
         self._ruby_font_size_spin.setValue(int(ruby_size))
+        self._sync_ruby_font_size_ratio_controls()
         ruby_latin_family = self._scheme_value("ruby_font_family_latin")
         ruby_latin_size = self._scheme_value("ruby_latin_font_size_px")
         ruby_latin_weight = self._scheme_value("ruby_latin_font_weight")
@@ -7273,7 +7329,7 @@ class PropertyPanel(QWidget):
         ruby_width_value = self._scheme_value("ruby_stroke_width_px")
         ruby_enabled_value = self._scheme_value("ruby_stroke2_enabled")
         ruby_width2_value = self._scheme_value("ruby_stroke2_width_px")
-        scale = max(int(self._scheme_value("ruby_font_size_px")), 1) / max(
+        scale = self._effective_ruby_font_size() / max(
             int(self._scheme_value("font_size_px")), 1
         )
         ruby_width = (
@@ -7750,6 +7806,9 @@ class PropertyPanel(QWidget):
         groups: set[str] = set()
         if scheme_hit & _FONT_SYNC_FIELDS:
             groups.update({"font", "stroke"})
+        if scheme_hit & {"font_size_px", "ruby_font_size_px", "ruby_font_size_pct"}:
+            # 左侧面板的注音阴影/发光在跟随时按 注音÷主字号 换算显示。
+            groups.add("color")
         if scheme_hit & _STROKE_SYNC_FIELDS:
             groups.add("stroke")
         remaining = scheme_hit - _FONT_SYNC_FIELDS - _STROKE_SYNC_FIELDS

@@ -6,6 +6,7 @@ from ..layout.line.skia_vertical import (
     vertical_cells, vertical_glyph_rotates, vertical_glyph_shift, vertical_line_box,
 )
 from ..ruby.skia_timing import wipe_points_to_ir
+from ..ruby.style_semantics import ruby_font_size
 from .skia_ruby_paint_ir import ruby_decoration_kinds, ruby_outlines
 
 
@@ -75,7 +76,7 @@ def vertical_ruby_layout(prepared, *, width, height, dpr, singing_tracks):
         ruby_groups = []
         for target, clock, reading_index in groups:
             first, end = min(target.indices), max(target.indices) + 1
-            ruby_column = column + style.font_size_px / 2 + style.ruby_gap_px + target.style.ruby_font_size_px / 2
+            ruby_column = column + style.font_size_px / 2 + style.ruby_gap_px + ruby_font_size(target.style) / 2
             outlines, gradients = ruby_outlines(target.style)
             outline_gradients.update(gradients)
             decoration = set(ruby_decoration_kinds(target.style)) & {'shadow', 'glow', 'both'}
@@ -85,7 +86,7 @@ def vertical_ruby_layout(prepared, *, width, height, dpr, singing_tracks):
             wipe_pad = (outlines.get('stroke', {}).get('width', 0) // 2) / dpr
             units = _reading_units(ruby.readings[reading_index], clock, ruby_column, top + first * height_per_cell,
                                    (end - first) * height_per_cell, len(measured.runs),
-                                   target.style.ruby_font_size_px, wipe_pad, singing_scale=singing_scale)
+                                   ruby_font_size(target.style), wipe_pad, singing_scale=singing_scale)
             group = {'style_cell': first, 'units': units}
             if outlines:
                 group['outlines'] = outlines

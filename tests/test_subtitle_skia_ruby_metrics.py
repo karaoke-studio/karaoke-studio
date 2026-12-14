@@ -57,6 +57,54 @@ def test_qt_font_adapter_consumes_the_same_slot(monkeypatch):
     assert calls==[(('Latin',30,500),{'italic':False}),('stretch',125)]
 
 
+
+def test_ruby_size_ratio_scales_role_ruby_and_main_following_effects():
+    from krok_helper.subtitle_render.domain.models import (
+        SubtitleStyleScheme, materialize_ruby_decoration_changes, style_from_dict, style_to_dict)
+    from krok_helper.subtitle_render.engine.fx.metrics import ruby_glow_radius
+    from krok_helper.subtitle_render.engine.ruby.style_semantics import (
+        ruby_font_size, ruby_stroke2_width, ruby_stroke_width)
+    from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role
+    base=Style(font_size_px=60,ruby_font_size_px=45,ruby_font_size_pct=50,stroke_width_px=8,
+               ruby_stroke_width_px=None,ruby_stroke2_width_px=None,ruby_stroke2_enabled=None,
+               stroke2_enabled=True,stroke2_width_px=4,decoration_kind='both',
+               glow_before_radius_px=6,glow_after_radius_px=6,shadow_offset_x=4,shadow_offset_y=-6,
+               shadow_blur_px=10,custom_style_schemes={
+                   'Big':SubtitleStyleScheme(font_size_px=120),
+                   'Fixed':SubtitleStyleScheme(font_size_px=120,ruby_font_size_px=40)})
+    assert ruby_font_size(base)==30 and ruby_stroke_width(base)==4 and ruby_stroke2_width(base)==2
+    big=style_for_role(base,'Big')
+    assert ruby_font_size(big)==60
+    # Main-following outlines/effects keep the fixed 50% ratio (absolute 45px
+    # ruby would have shrunk them to 45/120 of the main values).
+    assert (ruby_stroke_width(big),ruby_stroke2_width(big))==(4,2)
+    assert ruby_glow_radius(big,after=True)==3
+    decor=materialize_ruby_decoration_changes(big)
+    assert (decor['ruby_shadow_offset_x'],decor['ruby_shadow_offset_y'],decor['ruby_shadow_blur_px'])==(2,-3,5)
+    bold=style_for_role(replace(base,custom_style_schemes={'Bold':SubtitleStyleScheme(
+        font_size_px=120,stroke_width_px=16,glow_after_radius_px=12,shadow_offset_x=8)}),'Bold')
+    assert (ruby_stroke_width(bold),ruby_glow_radius(bold,after=True))==(8,6)
+    assert materialize_ruby_decoration_changes(bold)['ruby_shadow_offset_x']==4
+    # Independent (non-following) decoration stays fixed.
+    fixed_glow=replace(big,ruby_glow_after_radius_px=3)
+    assert ruby_glow_radius(fixed_glow,after=True)==3
+    # A role's own fixed ruby size does not take the inherited ratio.
+    assert ruby_font_size(style_for_role(base,'Fixed'))==40
+    assert ruby_font_size(replace(base,ruby_font_size_pct=0))==45
+    loaded=style_from_dict(style_to_dict(base))
+    assert loaded.ruby_font_size_pct==50 and ruby_font_size(style_for_role(loaded,'Big'))==60
+    assert style_from_dict({'ruby_font_size_pct':-5}).ruby_font_size_pct==0
+
+
+def test_independent_lower_ruby_keeps_old_fixed_size_under_upper_ratio():
+    from krok_helper.subtitle_render.engine.ruby.lower_semantics import lower_style
+    from krok_helper.subtitle_render.engine.ruby.style_semantics import ruby_font_size
+    style=Style(font_size_px=80,ruby_font_size_pct=50,lower_ruby_follow_upper=False,
+                lower_ruby_style={'ruby_font_size_px':30})
+    assert ruby_font_size(lower_style(style))==30
+    ratio=replace(style,lower_ruby_style={'ruby_font_size_px':30,'ruby_font_size_pct':25})
+    assert ruby_font_size(lower_style(ratio))==20
+
 UNITS=(('字',20.,0.,0.,20.),('字',10.,0.,0.,10.),('字',20.,0.,0.,20.))
 
 

@@ -72,6 +72,7 @@ SUBTITLE_SCHEME_STYLE_FIELDS: tuple[str, ...] = (
     "shadow_blur_px",
     "shadow_spread_px",
     "ruby_font_size_px",
+    "ruby_font_size_pct",
     "ruby_font_family",
     "ruby_font_family_latin",
     "ruby_font_weight",
@@ -146,6 +147,9 @@ def _role_style(style: Style, role_label: str) -> Style:
     )
     if scheme.karaoke_colors is None and has_legacy_color_changes:
         changes["karaoke_colors"] = None
+    if scheme.ruby_font_size_px is not None and scheme.ruby_font_size_pct is None:
+        # 角色自己定过注音固定字号（含旧工程、N3 导入）：不吃全局比例。
+        changes["ruby_font_size_pct"] = 0
     if scheme.ruby_karaoke_colors is None and (
         scheme.karaoke_colors is not None or has_legacy_color_changes
     ):

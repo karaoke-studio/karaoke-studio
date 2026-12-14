@@ -587,6 +587,11 @@ class SubtitleStyleScheme:
     shadow_spread_px: Optional[int] = None
     """走字前阴影偏移；``None`` = 跟随 ``shadow_offset_x/y``。"""
     ruby_font_size_px: Optional[int] = None
+    ruby_font_size_pct: Optional[int] = None
+    """注音字号占主字号的百分比；``0`` = 用 ``ruby_font_size_px``，``None`` 继承。
+
+    角色只写了 ``ruby_font_size_px`` 而没有写本字段时，按固定字号处理，
+    不吃全局的比例（见 ``style_semantics._role_style``）。"""
     ruby_font_family: Optional[str] = None
     ruby_font_family_latin: Optional[str] = None
     ruby_font_weight: Optional[int] = None
@@ -1106,6 +1111,10 @@ class Style:
     _lower_romaji_options: tuple[bool, bool, bool, bool] | None = field(default=None, repr=False)
     """Runtime SUG option snapshot for worker processes; never a project setting."""
     ruby_font_size_px: int = 45
+    ruby_font_size_pct: int = 0
+    """大于 0 时注音字号 = 主字号 × 百分比（四舍五入），``ruby_font_size_px``
+    只作为关闭比例时的固定字号；读注音字号一律经
+    :func:`effective_ruby_font_size_px`。"""
     ruby_font_family: Optional[str] = None
     ruby_font_family_latin: Optional[str] = None
     ruby_font_weight: Optional[int] = None
@@ -1113,7 +1122,7 @@ class Style:
     ruby_latin_font_weight: Optional[int] = None
     ruby_latin_font_stretch_pct: Optional[int] = None
     ruby_font_follow_main: bool = True
-    """注音字体族/字重跟随主文字；注音字号始终由独立字段控制。"""
+    """注音字体族/字重跟随主文字；字号由 ``ruby_font_size_px/pct`` 控制。"""
     ruby_color: str = "#FF5A6F"
     ruby_gap_px: int = 0
     """NicokaraMaker3 ``LyricsAndRubyInterval`` default: 0 px."""
@@ -2639,6 +2648,26 @@ def _ruby_materialize_signed_px(value: int, scale: float) -> int:
     return sign * max(1, int(round(abs(value) * scale)))
 
 
+RUBY_FONT_SIZE_PCT_MAX = 400
+
+
+def normalize_ruby_font_size_pct(value: object) -> int:
+    """比例字段落库口径：非正数 = 关闭（0），上限 ``RUBY_FONT_SIZE_PCT_MAX``。"""
+    return max(0, min(RUBY_FONT_SIZE_PCT_MAX, _int_value(value, 0)))
+
+
+def effective_ruby_font_size_px(style: Style) -> int:
+    """注音字号的生效值：比例模式按主字号换算，否则取固定字号。
+
+    阴影/发光/描边的「跟随主文字」回退都按 注音字号 ÷ 主字号 缩放，比例
+    模式下这个比值固定，注音整体随角色主字号等比变化。
+    """
+    pct = int(style.ruby_font_size_pct or 0)
+    if pct > 0:
+        return max(1, int(max(int(style.font_size_px), 1) * pct / 100 + 0.5))
+    return max(int(style.ruby_font_size_px), 1)
+
+
 def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
     """把渲染器为 None 注音装饰槽推导的回退值物化成存储值。
 
@@ -2651,7 +2680,7 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
     旧字段，渲染链为 before/after → 旧字段 → 主文字缩放，物化同样按该
     链取值。
     """
-    scale = max(int(style.ruby_font_size_px), 1) / max(int(style.font_size_px), 1)
+    scale = effective_ruby_font_size_px(style) / max(int(style.font_size_px), 1)
     main_before_kind = style.decoration_kind_before or style.decoration_kind
     main_before_concentration = (
         style.glow_before_concentration_level
@@ -3394,6 +3423,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = str(value) if value else None
         elif key == "latin_font_stretch_pct":
             changes[key] = max(50, min(200, _int_value(value, 100)))
+        elif key == "ruby_font_size_pct":
+            changes[key] = normalize_ruby_font_size_pct(value)
         elif key == "ruby_latin_font_stretch_pct":
             changes[key] = (
                 None if value is None
@@ -4311,6 +4342,8 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
                 None if value is None
                 else max(50, min(200, _int_value(value, 100)))
             )
+        elif key == "ruby_font_size_pct":
+            changes[key] = None if value is None else normalize_ruby_font_size_pct(value)
         elif key in {
             "latin_font_size_px",
             "latin_font_weight",

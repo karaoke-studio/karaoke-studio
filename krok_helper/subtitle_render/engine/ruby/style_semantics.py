@@ -1,6 +1,6 @@
 """Pure ruby font-slot, outline and role inheritance; no font discovery."""
 from dataclasses import replace
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.models import Style, effective_ruby_font_size_px
 from krok_helper.subtitle_render.domain.timing import TimingLine
 from krok_helper.subtitle_render.engine.layout.layout_context import cache_style_variant
 from krok_helper.subtitle_render.engine.text.font_slots import is_n3_latin_text
@@ -50,11 +50,11 @@ def ruby_uses_main_font(style: Style) -> bool:
             style.ruby_latin_font_size_px,
             style.ruby_latin_font_weight,
         )
-    ) and int(style.ruby_font_size_px) == 45
+    ) and int(style.ruby_font_size_px) == 45 and not int(style.ruby_font_size_pct or 0)
 
 
 def ruby_font_size(style: Style) -> int:
-    return max(int(style.ruby_font_size_px), 1)
+    return effective_ruby_font_size_px(style)
 
 
 def ruby_italic_value(style: Style) -> bool:

@@ -10,7 +10,7 @@ import hashlib
 from krok_helper.messages import SourceMessage
 from ...style.style_semantics import style_for_role_in_layout
 from ...text.font_slots import font_style_for_cell, main_script_stroke_style, is_n3_latin_text
-from ...ruby.style_semantics import ruby_stroke_width
+from ...ruby.style_semantics import ruby_font_size, ruby_stroke_width
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ def fixed_row_frame(style, metrics):
         return RowFrame(size+edge-down, down, 0)
     edge2 = max(int(style.stroke2_width_px), 0) if style.stroke2_enabled else 0
     pad = math.ceil((edge+edge2)/2)
-    extra = max(int(style.ruby_gap_px)+max(int(style.ruby_font_size_px), 1)+ruby_stroke_width(style), 0)
+    extra = max(int(style.ruby_gap_px)+ruby_font_size(style)+ruby_stroke_width(style), 0)
     return RowFrame(ascent+pad, descent+pad, extra)
 
 

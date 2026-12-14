@@ -6,6 +6,7 @@ rubyless lines. N3 anchors the cell grid and uses an integer em-height box.
 from dataclasses import dataclass
 import math
 from krok_helper.messages import SourceMessage
+from krok_helper.subtitle_render.domain.models import effective_ruby_font_size_px
 from .alignment import lane_alignment, lane_offset_x, row_layout_params
 
 
@@ -16,7 +17,7 @@ class LinePosition:
 
 
 def legacy_ruby_allowance(style):
-    ruby_size = max(int(style.ruby_font_size_px), 1)
+    ruby_size = effective_ruby_font_size_px(style)
     ruby_edge = style.ruby_stroke_width_px
     if ruby_edge is None:
         edge = max(int(style.stroke_width_px), 0)

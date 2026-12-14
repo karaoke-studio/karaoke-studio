@@ -6,7 +6,8 @@ import threading
 from dataclasses import replace
 
 from krok_helper.subtitle_render.domain.models import (
-    Style, SubtitleStyleScheme, materialize_ruby_decoration_changes,
+    Style, SubtitleStyleScheme, effective_ruby_font_size_px,
+    materialize_ruby_decoration_changes,
     subtitle_style_scheme_to_dict,
 )
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingLine
@@ -92,6 +93,7 @@ def lower_style_snapshot(style: Style) -> dict:
         style,
         **materialize_ruby_decoration_changes(style),
         ruby_font_follow_main=False,
+        ruby_font_size_px=effective_ruby_font_size_px(style),
         ruby_font_family=japanese.family(),
         ruby_font_weight=int(japanese.weight()),
         ruby_font_family_latin=latin.family(),
