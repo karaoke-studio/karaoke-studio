@@ -1209,10 +1209,10 @@ def test_export_survives_video_pressure_and_restores_queue(binary, monkeypatch, 
             ranges.append((kwargs["threads"], kwargs["queue_depth"], kwargs["memory_pressure"]))
             return super().start_render_range(times, **kwargs)
 
-    # The counter disappears for longer than the normal recovery cooldown.
-    readings = iter([4096 << 20, 120 << 20, 120 << 20] + [None] * 10)
+    # The video counter never comes back. Recover using the combined RAM budget.
+    readings = iter([4096 << 20, 120 << 20, 120 << 20])
     monkeypatch.setattr(export, "video_memory_reader",
-                        lambda *_: lambda: next(readings, 4096 << 20))
+                        lambda *_: lambda: next(readings, None))
     monkeypatch.setattr(export, "available_memory_bytes", lambda: 16 * 1024**3)
     # Model a slow encoder without sleeping in the test.
     clock = iter(range(10000))
@@ -1228,7 +1228,8 @@ def test_export_survives_video_pressure_and_restores_queue(binary, monkeypatch, 
 
     actual = frames(2)
     assert ranges[:2] == [(2, 1, False), (2, 2, False)]
-    assert ranges[2:13] == [(1, 1, True)] * 11
+    assert ranges[2:4] == [(1, 1, True)] * 2
+    assert (1, 2, False) in ranges[4:]
     assert ranges[-1] == (2, 2, False)
     assert actual == frames(1)
 

@@ -526,7 +526,7 @@ def test_worker_tuner_respects_fixed_count_and_sidecar_limit() -> None:
     tuner = ne.ExportWorkerTuner(4, 12)
     assert tuner.limit(5) is None
     message = tuner.limit(2)
-    assert tuner.workers == tuner.cap == 2 and "2" in message
+    assert tuner.workers == 2 and tuner.cap == 12 and "2" in message
 
 
 @pytest.mark.parametrize("fixed", [False, True])
@@ -818,9 +818,9 @@ def test_emergency_bypasses_cooldown_and_a_stale_queued_count(video):
     assert tuner.workers == 1 and tuner.emergency
     assert ("可用显存不足" if video else "系统可用内存不足") in message
     free = 8 * 1024**3
-    _feed(tuner, 60, ranges=ne._MEMORY_STEP_COOLDOWN_RANGES - 1)
-    assert tuner.workers == 1
-    _feed(tuner, 60, ranges=1)
+    tuner.observe(12, .9, .8)
+    assert tuner.workers == 1 and tuner.memory_pressure
+    tuner.observe(12, .1, .08)
     assert tuner.workers == 1 and not tuner.memory_pressure  # restore the rings first
     _feed(tuner, 60, ranges=1)
     assert tuner.workers == 2 and not tuner.memory_pressure
@@ -828,7 +828,7 @@ def test_emergency_bypasses_cooldown_and_a_stale_queued_count(video):
 
 @pytest.mark.parametrize("fixed", [False, True])
 @pytest.mark.parametrize("counter", ["ram", "video"])
-def test_missing_counter_cannot_restore_workers_or_full_queue(fixed, counter):
+def test_missing_counter_holds_recovery_until_a_budget_is_available(fixed, counter):
     free = dict(ram=16 * 1024**3, video=8 * 1024**3)
     tuner = ne.ExportWorkerTuner(4, 4, fixed=fixed, warmup_s=0,
                                  free_memory=lambda: free["ram"], free_video=lambda: free["video"])
@@ -836,23 +836,64 @@ def test_missing_counter_cannot_restore_workers_or_full_queue(fixed, counter):
     _feed(tuner, 60, ranges=1)
     assert tuner.workers == 1 and tuner.memory_pressure
     free[counter] = None
-    _feed(tuner, 60, ranges=60)
+    _feed(tuner, 60, ranges=10)
     assert tuner.workers == 1 and tuner.memory_pressure
+    _feed(tuner, 60, ranges=50)
+    if counter == "video":
+        assert tuner.workers == 4 and not tuner.memory_pressure
+    else:
+        assert tuner.workers == 1 and tuner.memory_pressure
     free[counter] = 8 * 1024**3
     _feed(tuner, 60, ranges=30)
     assert tuner.workers == 4 and not tuner.memory_pressure
 
 
-def test_queued_pool_failure_is_remembered_during_pressure():
+def test_queued_pool_failure_does_not_lower_recovery_target():
     free = 100 * ne._MIB
     tuner = ne.ExportWorkerTuner(4, 4, fixed=True, free_memory=lambda: free)
     tuner.observe(12, .2, .1, workers=4)
     assert tuner.workers == 1
     assert tuner.limit(2, requested=4) is None
-    assert tuner.workers == 1 and tuner.cap == 2
+    assert tuner.workers == 1 and tuner.cap == 4
     free = 16 * 1024**3
     _feed(tuner, 60, ranges=60)
+    assert tuner.workers == 4
+
+
+@pytest.mark.parametrize("fixed", [True, False])
+def test_pool_rebuild_is_retried_once_with_headroom(fixed):
+    free = 800 * ne._MIB
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=fixed, warmup_s=0, free_memory=lambda: free)
+    assert tuner.limit(1, requested=4)
+    assert tuner.limit(1, requested=4) is None
+    _feed(tuner, 60, ranges=30)
+    assert tuner.workers == 1
+    free = 12 * 1024**3
+    _feed(tuner, 60, ranges=30)
+    assert tuner.workers == 4
+    tuner.limit(1, requested=4)
+    _feed(tuner, 60, ranges=60)
+    assert tuner.workers == tuner.cap == 1
+
+
+def test_video_outage_charges_both_session_costs_to_ram():
+    ram = 2 << 30
+    tuner = ne.ExportWorkerTuner(1, 2, fixed=True, initial_memory=(ram, 4 << 30),
+                                 free_memory=lambda: ram, free_video=lambda: None)
+    tuner.observe(12, 5, 4)
+    assert tuner.workers == 1  # one missing sample, even after a slow range
+    _feed(tuner, 60, ranges=30)
+    assert tuner.workers == 1  # enough for two host sessions, not their textures
+    ram = 4 << 30
+    _feed(tuner, 60, ranges=1)
     assert tuner.workers == 2
+
+
+def test_counter_outage_still_allows_throughput_shrink():
+    tuner = ne.ExportWorkerTuner(4, 4, warmup_s=0, initial_memory=(8 << 30, 4 << 30),
+                                 free_memory=lambda: 8 << 30, free_video=lambda: None)
+    _feed(tuner, 60, ranges=40, wait_share=0.01)
+    assert tuner.workers == 1
 
 
 def test_pressure_drains_queued_batch_and_reduces_ring_without_losing_frames(monkeypatch):
@@ -888,7 +929,7 @@ def test_restore_requires_sustained_headroom_for_both_rings():
     assert not tuner.memory_pressure and tuner.workers == 2
 
 
-def test_scene_cost_and_first_batch_consumption_constrain_growth():
+def test_scene_cost_constrains_growth_without_charging_unrelated_startup_allocations():
     gib = 1024**3
     def cost(width, height, fmt, tracks):
         slot = ne._shared_frame_slot_bytes(width, height, fmt)
@@ -902,4 +943,4 @@ def test_scene_cost_and_first_batch_consumption_constrain_growth():
     tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0, free_memory=lambda: 8 * gib,
                                  free_video=lambda: 2 * gib, initial_memory=(9 * gib, 5 * gib))
     _feed(tuner, 60, ranges=8)
-    assert tuner.workers == 2  # measured 1.5 GiB per device, only 1.25 GiB above the floor
+    assert tuner.workers == 4  # 1.25 GiB above the floor fits two more sessions

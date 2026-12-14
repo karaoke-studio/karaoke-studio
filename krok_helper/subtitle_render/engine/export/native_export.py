@@ -207,17 +207,17 @@ class ExportWorkerTuner:
         self._free_memory = free_memory
         self._free_video = free_video
         self._memory_blocked = False
+        # Whole-machine deltas include FFmpeg and unrelated applications.
+        # Keep the scene estimate and recheck live headroom on every batch.
         self._cost = cost or _SessionCost()
-        self._initial_memory = initial_memory
         self._rings = rings
         ram, video = initial_memory
         self._seen_ram = ram is not None
         self._seen_video = video is not None
         self.emergency = self._critical(ram, video)
         self.memory_pressure = _budget(ram, video, cost=cost, rings=rings)[1] < 0
-        # A fixed count comes back to this after a memory retirement; a saved
-        # count that started below its budget passes the saved value as cap.
-        self._fixed_target = self.cap
+        self._pool_failed = False
+        self._missing_video_seconds: float | None = None
         self._low_readings = 0
         self._stable_seconds = 0.0
         self._memory_cooldown = 0
@@ -234,12 +234,16 @@ class ExportWorkerTuner:
     def limit(self, available: int, *, requested: int | None = None) -> SourceMessage | None:
         """Lower the count to what the sidecar could actually run."""
         available = max(int(available), 1)
-        # A queued range may report a permanent pool failure after the tuner
-        # has already reduced concurrency. Keep the lower ceiling on recovery.
         if available >= (self.workers if requested is None else requested):
             return None
-        self.cap = min(self.cap, available)
-        self._fixed_target = min(self._fixed_target, available)
+        # The already queued range reports the same failure. Count only a
+        # fresh attempt after recovery against the single retry allowance.
+        if not self.memory_pressure:
+            if self._pool_failed:
+                self.cap = min(self.cap, available)
+            self._pool_failed = True
+            self.memory_pressure = True
+            self._stable_seconds = 0.0
         if available >= self.workers:
             return None
         before = self.workers
@@ -266,19 +270,15 @@ class ExportWorkerTuner:
         video = self._free_video() if self._free_video else None
         self._seen_ram |= ram is not None
         self._seen_video |= video is not None
-        missing = (self._seen_ram and ram is None) or (self._seen_video and video is None)
-        # Calibrate upwards only during startup. Later unrelated allocations
-        # should trigger pressure relief, not permanently inflate the estimate.
-        if current and self.workers > 1:
-            initial_ram, initial_video = self._initial_memory
-            if ram is not None and ram >= _RAM_FLOOR and initial_ram is not None:
-                # Unified memory readings already include device allocations.
-                shared = self._cost.device if initial_video is None else 0
-                measured = (initial_ram - ram - self._rings) // self.workers
-                self._cost.host = max(self._cost.host, measured - shared)
-            if video is not None and video >= _VIDEO_FLOOR and initial_video is not None:
-                self._cost.device = max(self._cost.device, (initial_video - video) // self.workers)
-        self._initial_memory = (None, None)
+        # A sustained PDH/NVML outage uses the combined RAM budget from
+        # startup without a counter. A single slow batch is not an outage.
+        can_expand = not (self._seen_ram and ram is None)
+        if self._seen_video and video is None:
+            elapsed = self._missing_video_seconds
+            self._missing_video_seconds = 0.0 if elapsed is None else elapsed + seconds
+            can_expand = ram is not None and self._missing_video_seconds >= 3.0
+        else:
+            self._missing_video_seconds = None
         free, slots, is_video = _budget(ram, video, cost=self._cost)
         self.emergency = self._critical(ram, video)
         if slots < 0:
@@ -303,26 +303,21 @@ class ExportWorkerTuner:
                 )
             # No throughput growth while memory is short.
             return None
-        # A missing counter is not evidence of recovery. Still act on any
-        # available low reading above, including a new emergency on the other heap.
-        if missing:
-            self._stable_seconds = 0.0
-            self._samples.clear()
-            return None
         self._low_readings = 0
         if self.memory_pressure:
             # The low-memory queue holds just one small range. Restoring
             # both full rings must not bring us straight back below the floor.
-            if (not current or free is None or
+            if (not current or not can_expand or free is None or
                     _budget(ram, video, cost=self._cost, rings=self._rings, recovering=True)[1] < 0):
                 self._stable_seconds = 0.0
                 return None
             # Six one-frame batches can pass in milliseconds. Require stable
             # headroom before expanding the queue and rebuilding devices.
             self._stable_seconds += seconds
-            if self._memory_cooldown or self._stable_seconds < 1.0:
+            if self._stable_seconds < 1.0:
                 return None
             self.memory_pressure = False
+            self._memory_cooldown = 0
             return None
         if self.fixed:
             # At one thread the owner renders alone. Returning to two
@@ -330,7 +325,7 @@ class ExportWorkerTuner:
             free, recovered, is_video = _budget(ram, video, recovering=True, cost=self._cost)
             needed = 2 if self.workers == 1 else 1
             if (free is not None and recovered >= needed and current
-                    and self.workers < self._fixed_target and self._memory_cooldown == 0):
+                    and can_expand and self.workers < self.cap and self._memory_cooldown == 0):
                 self.workers += 1
                 self._memory_cooldown = _MEMORY_STEP_COOLDOWN_RANGES
                 return SourceMessage(
@@ -357,7 +352,7 @@ class ExportWorkerTuner:
         self._samples.clear()
         if wait_share >= self.GROW_WAIT_SHARE:
             self._low_windows = 0
-            if self.workers < self.cap:
+            if can_expand and self.workers < self.cap:
                 grown = min(self.workers + min(2, max(self.workers // 2, 1)), self.cap)
                 if self._memory_cooldown:
                     return None

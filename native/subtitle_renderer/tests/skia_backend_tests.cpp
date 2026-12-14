@@ -55,6 +55,8 @@ static void checkWorkerRetirement(SkiaBackend& backend) {
         throw std::runtime_error("worker recovery incomplete");
     if (backend.renderSequence({0, 20}, 2, [] { return false; }, sink) != 1)
         throw std::runtime_error("queued range recreated failed workers");
+    run(1);
+    run(2);  // A subsequent budgeted request can rebuild the pool.
 }
 
 int main(int argc, char** argv) {

@@ -346,7 +346,10 @@ struct SkiaBackend::Impl {
     // Return only the active prefix. Keep spare devices through brief tuner
     // reversals, then join idle workers here, after the previous range drained.
     int selectWorkers(int wanted, bool memoryPressure) {
+        // Only the next range can already be queued with the old count.
+        // Python owns the recovery budget and decides when to request more.
         wanted = std::min(wanted, workerLimit);
+        workerLimit = kMaxSequenceWorkers;
         if (wanted < 2) wanted = 0;  // Single-threaded ranges run on the owner.
         for (int i = 0; i < int(workers.size()); ++i) {
             auto& idle = workers[std::size_t(i)]->idleRanges;
@@ -498,13 +501,14 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
         const auto index = claim.fetch_add(1);
         return index < std::ptrdiff_t(count) ? index : -1;
     };
+    const bool recovering = impl_->workerLimit < 2;
     const auto renderOnOwner = [&] {
         auto target = impl_->ownerTarget();
 #ifdef KROK_SKIA_GPU_ENABLED
         // Avoid allocating two extra full-size textures on the owner during
         // a brief dip or while recovering from a worker allocation failure.
         bool synchronous = true;
-        if (sink.memoryPressure || impl_->workerLimit < 2 || !impl_->workers.empty()) {
+        if (sink.memoryPressure || recovering || impl_->workerLimit < 2 || !impl_->workers.empty()) {
             impl_->straight = {};
             target.asyncReadUnsupported = &synchronous;
         }
