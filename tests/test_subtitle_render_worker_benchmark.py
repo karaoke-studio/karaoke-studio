@@ -85,7 +85,8 @@ def test_benchmark_uses_same_clip_and_saves_only_completed_winner(tmp_path, monk
     assert bench.load_workers(_FakeRenderer.skia_info, binary, bench.profile_context(job)) == 2
 
 
-def test_trial_that_lost_workers_to_low_memory_scores_nothing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reason", ["memory", "sidecar", "repeat"])
+def test_trial_that_lost_workers_scores_nothing(tmp_path, monkeypatch, reason):
     from krok_helper.messages import SourceMessage
 
     binary = tmp_path / "sidecar.exe"
@@ -97,9 +98,15 @@ def test_trial_that_lost_workers_to_low_memory_scores_nothing(tmp_path, monkeypa
     clock = [0.0]
     monkeypatch.setattr(bench.time, "perf_counter", lambda: clock[0])
 
+    attempts = []
+
     def render(job, *, logger, **_kwargs):
         clock[0] += {1: 10.0, 2: 8.0, 3: 4.0}[job.render_workers]
-        if job.render_workers == 3:
+        attempts.append(job.render_workers)
+        if job.render_workers == 3 and (reason == "sidecar" or attempts.count(3) == 2):
+            logger(SourceMessage("Skia 导出并行渲染：只能启用 {count} 个工作线程（请求 {requested} 个），已按实际数量继续",
+                                 count=2, requested=3))
+        elif job.render_workers == 3 and reason == "memory":
             # Fast only because it ended up running with fewer workers.
             logger(SourceMessage("Skia 导出并行渲染：可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
                                  free="1.0", count=2))

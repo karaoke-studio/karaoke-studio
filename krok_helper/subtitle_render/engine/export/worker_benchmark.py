@@ -133,8 +133,11 @@ def benchmark_export_workers(
                        or "自动切换 CPU 编码" in str(message) for message in messages):
                     raise RuntimeError("测速期间渲染或编码设备回退")
                 # The time would belong to fewer workers than this trial names.
-                if any("可用内存不足" in str(message) and "工作线程降至" in str(message)
-                       for message in messages):
+                if any(
+                    "Skia 导出并行渲染：只能启用" in str(message)
+                    or ("可用内存不足" in str(message) and "工作线程降至" in str(message))
+                    for message in messages
+                ):
                     raise RuntimeError("测速期间可用内存不足，工作线程被减少")
                 elapsed = time.perf_counter() - began
                 scores.setdefault(workers, []).append(elapsed)
@@ -143,6 +146,8 @@ def benchmark_export_workers(
             except ExportCancelled:
                 raise
             except Exception as exc:  # an unsupported high worker count must not discard lower scores
+                # A failed repeat must invalidate the earlier winning score.
+                scores.pop(workers, None)
                 failures[workers] = str(exc)
                 if on_progress is not None:
                     on_progress(index, count, workers, 0.0)
@@ -156,6 +161,8 @@ def benchmark_export_workers(
         finalists = sorted(scores, key=lambda count: scores[count][0])[:3]
         for index, workers in enumerate(reversed(finalists), len(CANDIDATES) + 1):
             trial(workers, index, len(CANDIDATES) + 3)
+    if not scores:
+        raise RuntimeError("渲染线程测速全部失败：" + next(iter(failures.values())))
     averaged = {workers: sum(times) / len(times) for workers, times in scores.items()}
     # Prefer the lower count when speeds are effectively tied.
     fastest = min(averaged.values())
