@@ -2,7 +2,7 @@
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtGui import QMouseEvent, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -58,7 +58,7 @@ def _drag(view, start, end):
     QApplication.processEvents()
 
 
-def test_shortcuts_select_once_without_editing_style_or_showing_notice(panel, monkeypatch):
+def test_shortcuts_announce_each_real_change_once_without_editing_style(panel, monkeypatch):
     from krok_helper.subtitle_render.frontend.properties import property_panel as pp
 
     panel.resize(880, 640)
@@ -75,7 +75,8 @@ def test_shortcuts_select_once_without_editing_style_or_showing_notice(panel, mo
     assert panel.current_scheme_key() == "custom:主唱"
     assert [b.isChecked() for b in shortcuts] == [True, False, False]
     assert selections == ["custom:主唱"]
-    assert not edits and not notices
+    assert not edits
+    assert [notice["content"] for notice in notices] == ["正在编辑「主唱」的样式"]
     panel.set_current_scheme_key("global")
     assert not any(b.isChecked() for b in shortcuts)
 
@@ -89,13 +90,63 @@ def test_shortcuts_use_spare_space_and_follow_live_color(panel):
     assert panel._role_targets.buttons[1].property("swatch") == QColor("#39C5BB")
     panel.resize(480, 640)
     QApplication.processEvents()
-    assert not panel._role_targets.buttons
+    assert panel._role_targets.buttons[1].isChecked()
     assert panel._singer_combo.currentText() == "上移"
     assert panel._role_navigation.rect().contains(panel._font_preview_button.geometry())
     panel.resize(880, 640)
     QApplication.processEvents()
     assert panel._role_targets.buttons[1].isChecked()
     assert panel._role_targets.buttons[1].property("swatch") == QColor("#39C5BB")
+
+
+@pytest.mark.parametrize("width", [320, 480, 865])
+def test_twenty_roles_browse_select_and_edit_last_role(panel, width):
+    from copy import deepcopy
+
+    panel.resize(width, 640)
+    panel.merge_roles([f"歌手 {i:02}" for i in range(4, 21)])
+    panel.set_current_scheme_key("custom:主唱")
+    strip = panel._role_targets
+    edits, selections = [], []
+    panel.styleChanged.connect(edits.append)
+    panel.schemeSelectionChanged.connect(selections.append)
+    QApplication.processEvents()
+    for delta in (-120, 120):
+        button = strip.buttons[0]
+        pos = button.rect().center()
+        QApplication.sendEvent(button, QWheelEvent(
+            QPointF(pos), QPointF(button.mapToGlobal(pos)), QPoint(), QPoint(0, delta),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.ScrollUpdate, False,
+        ))
+        assert strip.previous.isEnabled() == (delta < 0)
+    seen = []
+    for _ in range(20):
+        QApplication.processEvents()
+        assert strip.isVisible() and strip.next.isVisible()
+        assert panel._role_navigation.rect().contains(strip.geometry())
+        assert strip.buttons[-1].geometry().right() < strip.counter.x()
+        seen.extend(b.accessibleName() for b in strip.buttons)
+        if not strip.next.isEnabled():
+            break
+        strip.next.click()
+    assert seen == panel.role_names
+    assert not edits and not selections
+    assert panel.current_scheme_key() == "custom:主唱"
+    before = deepcopy(panel.subtitle_style.custom_style_schemes)
+    QTest.mouseClick(strip.buttons[-1], Qt.MouseButton.LeftButton)
+    assert selections == ["custom:歌手 20"]
+    assert strip.buttons[-1].isChecked()
+    panel._update_current_fill(color="#39C5BB")
+    after = panel.subtitle_style.custom_style_schemes
+    assert [key for key in after if before[key] != after[key]] == ["歌手 20"]
+    panel._singer_combo.setCurrentIndex(2)
+    assert strip.buttons[0].isChecked() and not strip.previous.isEnabled()
+    panel._singer_combo.setCurrentIndex(21)
+    assert strip.buttons[-1].isChecked() and not strip.next.isEnabled()
+    panel.apply_role_order(list(reversed(panel.role_names)))
+    assert strip.buttons[0].accessibleName() == "歌手 20"
+    assert strip.buttons[0].isChecked()
 
 
 def test_shortcuts_keep_role_keys_after_rename_and_delete(panel, monkeypatch):

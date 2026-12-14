@@ -52,6 +52,7 @@ from PyQt6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
     QWidget,
+    QWidgetItem,
     QWIDGETSIZE_MAX,
 )
 from qfluentwidgets import (
@@ -3494,9 +3495,12 @@ class PropertyPanel(QWidget):
         row_layout.setHorizontalSpacing(4)
         row_layout.setVerticalSpacing(4)
 
-        self._role_targets = RoleTargetStrip(nav)
-        self._role_targets.roleRequested.connect(self.set_current_scheme_key)
-        self._singer_combo = self._role_targets.combo
+        self._singer_combo = RoleTargetComboBox(nav)
+        self._role_targets = RoleTargetStrip(self._singer_combo, nav)
+        self._role_targets.hide()
+        self._role_targets.roleRequested.connect(
+            lambda key: self.set_current_scheme_key(key, announce=True)
+        )
         self._singer_combo.menuAboutToShow.connect(self._sync_role_menu_icons)
         self._singer_combo.roleOrderRequested.connect(self.apply_role_order)
         _compact_control(self._singer_combo)
@@ -3504,7 +3508,7 @@ class PropertyPanel(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._singer_combo.currentIndexChanged.connect(self._on_scheme_combo_changed)
-        row_layout.addWidget(self._role_targets)
+        row_layout.addWidget(self._singer_combo)
 
         self._add_scheme_button = FluentTransparentToolButton(FIF.ADD, nav)
         icon_tip(self._add_scheme_button, "新建角色")
@@ -6522,17 +6526,35 @@ class PropertyPanel(QWidget):
         if not hasattr(self, "_font_preview_button"):
             return
         layout = self._role_navigation_layout
+        strip = self._role_targets
         self._font_preview_button.setFixedWidth(self._font_preview_button.sizeHint().width())
         margins = layout.contentsMargins()
-        buttons = [layout.itemAt(index).widget() for index in range(layout.count())]
+        buttons = [layout.itemAt(index).widget() for index in range(layout.count())
+                   if layout.itemAt(index).widget() is not strip]
         inset = margins.left() + margins.right()
         # The flow layout operates inside the two QFrame borders.
         border = 2 * self._role_navigation.frameWidth()
         available = self.width() - 64 - border  # scroll page and card insets
-        reserved = inset + sum(button.width() for button in buttons[1:])
-        reserved += layout.horizontalSpacing() * (len(buttons) - 1) + 1
-        self._role_targets.fit(available - reserved, self._style)
-        ideal = reserved + self._role_targets.width()
+        spacing = layout.horizontalSpacing()
+        ideal = inset + sum(button.width() for button in buttons) + spacing * (len(buttons) - 1) + 1
+        strip.fit(available - inset - 1, self._style)
+        position = -1
+        if strip.buttons:
+            # 少量角色紧跟下拉框。放不下时另起整行，管理按钮始终在原行。
+            if ideal + spacing + strip.width() <= available:
+                position = 1
+                ideal += spacing + strip.width()
+            else:
+                position = len(buttons)
+                ideal = max(ideal, strip.width() + inset + 1)
+        if layout.indexOf(strip) != position:
+            layout.removeWidget(strip)
+            if position >= 0:
+                # 已是 nav 的子控件，直接插入布局项。FlowLayout.insertWidget 会
+                # 在插入后再次调用 addChildWidget，导致 Qt 移除刚加入的项。
+                layout.insertItem(position, QWidgetItem(strip))
+        strip.setVisible(position >= 0)
+        layout.invalidate()
         widest = max(button.width() for button in buttons) + inset
         inner_width = min(ideal, max(available, widest))
         self._role_navigation.setFixedSize(
