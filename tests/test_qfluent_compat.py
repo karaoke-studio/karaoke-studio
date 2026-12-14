@@ -66,9 +66,32 @@ def test_qfluent_tooltip_filter_uses_parentless_popup(qapp):
 
     assert tooltip.parent() is None
     assert tooltip.text() == "从列表删除当前视频"
-    assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (1, 1, 1, 2)
-    assert tooltip.shadowEffect.blurRadius() == 2
-    assert tooltip.shadowEffect.offset().y() == 1
+    assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (5, 3, 5, 7)
+    assert tooltip.shadowEffect.blurRadius() == 9
+    assert tooltip.shadowEffect.offset().y() == 2
+    padding = tooltip.containerLayout.contentsMargins()
+    assert (padding.left(), padding.top(), padding.right(), padding.bottom()) == (12, 8, 12, 8)
+
+
+def test_workbench_tooltip_reuses_one_text_style_for_multiline_hints(qtbot):
+    from PyQt6.QtCore import Qt
+    from krok_helper.qfluent_compat import _WorkbenchToolTip
+
+    tip = _WorkbenchToolTip("新建角色")
+    qtbot.addWidget(tip)
+    tip.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    tip.show()
+    initial = tip.size()
+    font = tip.label.font()
+    for text in ("Hi-Res 混流\n音视频混流导出", "A\nB\nC", "新建角色"):
+        tip.setText(text)
+        assert tip.label.text() == text
+        assert tip.label.font() == font
+        assert tip.label.width() >= tip.label.sizeHint().width()
+        assert tip.label.height() >= tip.label.sizeHint().height()
+        if "\n" in text:
+            assert tip.height() > initial.height()
+    assert tip.size() == initial
 
 
 def test_fluent_tooltips_restart_delay_for_each_adjacent_widget(qapp):
@@ -130,6 +153,8 @@ def test_combo_menu_motion_follows_the_available_side(qtbot, monkeypatch, up):
     from krok_helper import qfluent_compat
     from krok_helper.ui_kit import StyledComboBox
 
+    # Each parallel worker needs the same menu cleanup guard as the workbench.
+    apply_qfluent_menu_lifetime_patch()
     qfluent_compat.apply_qfluent_popup_dwm_patch()
     monkeypatch.setattr(qfluent_compat, "can_animate", lambda w: True)
     owner = StyledComboBox()

@@ -321,14 +321,20 @@ class _WorkbenchToolTip(ToolTip):
     """Reverse Fluent's opacity animation on leave, including a second hover."""
 
     def __init__(self, text: str):
+        from krok_helper.theme_workbench import style_workbench_tooltip
+
         super().__init__(text)
+        style_workbench_tooltip(self)
         self.opacityAni.setEasingCurve(QEasingCurve.Type.InOutSine)
         self.opacityAni.finished.connect(self._finish_fade)
 
     def showEvent(self, event) -> None:
+        from krok_helper.ui_kit import disable_dwm_popup_frame
+
         self.opacityAni.setDirection(QAbstractAnimation.Direction.Forward)
         self.opacityAni.setDuration(100 if can_animate(self) else 0)
         super().showEvent(event)
+        disable_dwm_popup_frame(self)
 
     def show(self) -> None:
         if not self.isVisible():

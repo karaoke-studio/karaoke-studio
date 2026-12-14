@@ -850,6 +850,30 @@ def style_settings_button(button) -> None:
     _SettingsButtonTheme(button)
 
 
+def style_workbench_tooltip(tip) -> None:
+    """Use the same surface and text for single-line and multiline hints."""
+    from qfluentwidgets import setCustomStyleSheet
+
+    def rules(p: WorkbenchPalette) -> str:
+        return f"""
+            ToolTip > QFrame#container {{
+                background: {p.workflow_bar_brush};
+                border: 1px solid {p.card_border};
+                border-radius: 8px;
+            }}
+            QLabel#contentLabel {{ color: {p.text_primary}; }}
+        """
+
+    # Reserve space for Fluent's existing shadow before it positions the popup.
+    tip.layout().setContentsMargins(5, 3, 5, 7)
+    tip.containerLayout.setContentsMargins(12, 8, 12, 8)
+    tip.shadowEffect.setBlurRadius(9)
+    tip.shadowEffect.setOffset(0, 2)
+    tip.shadowEffect.setColor(QColor(15, 23, 42, 40))
+    setCustomStyleSheet(tip, rules(_scheme.light_palette), rules(_scheme.dark_palette))
+    tip.adjustSize()
+
+
 def style_inset_edit(edit: QWidget) -> None:
     """Fluent 的控件级 QSS 优先于面板规则。只调整常态，保留焦点指示和禁用态。"""
     from qfluentwidgets import setCustomStyleSheet
