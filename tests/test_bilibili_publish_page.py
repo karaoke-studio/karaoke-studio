@@ -402,7 +402,7 @@ def _send_mouse(widget, kind, pos, buttons) -> None:
     QApplication.sendEvent(widget, event)
 
 
-def test_archive_row_opens_on_click_and_keeps_text_selectable(page) -> None:
+def test_archive_title_and_cover_open_without_breaking_selection(page) -> None:
     from PyQt6.QtCore import QEvent, QPoint, Qt
     from PyQt6.QtTest import QTest
 
@@ -414,13 +414,14 @@ def test_archive_row_opens_on_click_and_keeps_text_selectable(page) -> None:
     row.show()
     opened: list = []
     row.openRequested.connect(lambda: opened.append(row.archive.bvid))
-    assert not hasattr(row, "open_button")
+    assert not row.toolTip()
+    assert row.link_button.accessibleName() == "在浏览器中打开"
     assert row.title_label.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
     assert row.time_label.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
     wait = QApplication.doubleClickInterval() + 100
 
     QTest.mouseClick(row.thumbnail, Qt.MouseButton.LeftButton)
-    assert opened == ["BV1own"]  # anywhere outside the text opens at once
+    assert opened == ["BV1own"]  # the cover opens immediately
 
     QTest.mouseClick(row.edit_button, Qt.MouseButton.LeftButton)  # disabled: someone else's joint upload
     assert opened == ["BV1own"]
@@ -449,9 +450,76 @@ def test_archive_row_opens_on_click_and_keeps_text_selectable(page) -> None:
     assert opened == ["BV1own", "BV1own"]  # that click only cleared the selection
 
     row.set_archive(ArchiveSummary(2, "", "没有 BV 号", "", 0, "审核中", 0, mid=7), True)
+    assert row.link_button.isHidden() and row.bvid_label.isHidden()
+    assert not row.thumbnail.toolTip()
     QTest.mouseClick(row.thumbnail, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(title, Qt.MouseButton.LeftButton, pos=left)
+    assert not row._pending_open.isActive()
     assert opened == ["BV1own", "BV1own"]
     row.deleteLater()
+
+
+def test_archive_whitespace_and_metadata_are_not_links(page, qtbot):
+    from PyQt6.QtCore import QEvent, QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    from krok_helper.bilibili_publish.widgets import ArchiveRow
+
+    archive = ArchiveSummary(1, "BV1own", "第一行标题\n短", "", -4, "未通过", 1,
+                             reject_reason="退回原因", is_joint=True, views=23)
+    row = ArchiveRow(archive, False)
+    qtbot.addWidget(row)
+    row.resize(900, 160)
+    row.show()
+    QApplication.processEvents()
+    opened = []
+    row.openRequested.connect(lambda: opened.append(True))
+    left = Qt.MouseButton.LeftButton
+    title = row.title_label
+    assert row.cursor().shape() == Qt.CursorShape.ArrowCursor
+    for target in (row, row.time_label, row.status_badge, row.joint_badge, row.reason_label,
+                   row._stat_widgets[0][0].label, row.delete_button):
+        QTest.mouseClick(target, left)
+        assert not row._pending_open.isActive()
+    # The second line is shorter. The same x coordinate must only link on the first.
+    x = title.fontMetrics().horizontalAdvance("第一行")
+    text, blank = QPoint(x, 8), QPoint(x, title.height() - 6)
+    _send_mouse(title, QEvent.Type.MouseMove, text, Qt.MouseButton.NoButton)
+    assert title.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    _send_mouse(title, QEvent.Type.MouseMove, blank, Qt.MouseButton.NoButton)
+    assert title.cursor().shape() != Qt.CursorShape.PointingHandCursor
+    QTest.mouseClick(title, left, pos=blank)
+    assert not row._pending_open.isActive()
+    QTest.mouseClick(row.thumbnail, Qt.MouseButton.RightButton)
+    QTest.mousePress(row.thumbnail, left, pos=QPoint(5, 5))
+    QTest.mouseRelease(row.thumbnail, left, pos=QPoint(60, 60))
+    assert not opened
+
+
+def test_archive_bv_link_opens_only_the_current_video(page, monkeypatch, qtbot):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    widget, _calls = page
+    urls = []
+    monkeypatch.setattr("webbrowser.open", urls.append)
+    row = widget._new_archive_row(ArchiveSummary(1, "BV1first", "稿件", "", 0, "", 0))
+    assert row.time_label.isHidden()
+    assert row.bvid_label.text() == "BV1first"
+    assert row.bvid_label.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+    left = Qt.MouseButton.LeftButton
+    QTest.mouseClick(row.bvid_label, left, pos=QPoint(5, 6))
+    qtbot.waitUntil(lambda: bool(urls))
+    assert urls == ["https://www.bilibili.com/video/BV1first"]
+    QTest.mouseClick(row.bvid_label, left, pos=QPoint(5, 6))
+    assert row._pending_open.isActive()
+    row.set_archive(ArchiveSummary(2, "BV1second", "另一个稿件", "", 0, "", 1), True)
+    assert not row._pending_open.isActive()
+    assert row.bvid_label.text() == "BV1second" and "BV1second" not in row.time_label.text()
+    QTest.mouseDClick(row.bvid_label, left, pos=QPoint(5, 6))
+    assert row.bvid_label.hasSelectedText() and not row._pending_open.isActive()
+    row.link_button.click()
+    assert urls == ["https://www.bilibili.com/video/BV1first", "https://www.bilibili.com/video/BV1second"]
 
 
 def test_new_collection_needs_a_cover(page, monkeypatch) -> None:

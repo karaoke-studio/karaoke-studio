@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QTextDocument
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -1734,6 +1734,27 @@ class ArchiveThumbnail(QWidget):
         painter.end()
 
 
+class _ArchiveCover(ArchiveThumbnail):
+    """Only management covers link to the video. Picker thumbnails stay passive."""
+
+    def __init__(self, duration: int, parent: QWidget) -> None:
+        super().__init__(duration, parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.openable = False
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not self.openable or not self.underMouse():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 145) if not self._pixmap.isNull() else QColor("#42464D"))
+        center = self.rect().center()
+        painter.drawEllipse(center, 20, 20)
+        FIF.PLAY.icon(color=QColor("white")).paint(painter, QRect(center - QPoint(9, 9), QSize(18, 18)))
+
+
 class _Stat(QWidget):
     def __init__(self, icon: FIF, value: int, tooltip: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1764,18 +1785,23 @@ class ArchiveRow(QFrame):
         super().__init__(parent)
         self.archive = archive
         self.setObjectName("PublishArchiveRow")
-        self._hovered = False
+        self._title_hovered = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(14)
 
         # Match the 100px stack of the three action buttons so the cover fills the row cleanly.
-        self.thumbnail = ArchiveThumbnail(archive.duration, self, size=QSize(160, 100))
+        self.thumbnail = _ArchiveCover(archive.duration, self)
         layout.addWidget(self.thumbnail, 0, Qt.AlignmentFlag.AlignVCenter)
 
         column = QVBoxLayout()
         column.setSpacing(4)
-        self.title_label = StrongBodyLabel(archive.title, self)
+        self.title_label = StrongBodyLabel(self)
+        detach_fluent(self.title_label)
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.title_label.setText(archive.title)
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.title_label.setMouseTracking(True)
         self.title_label.setWordWrap(True)
         self.title_label.setToolTip(archive.title)
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1792,6 +1818,23 @@ class ArchiveRow(QFrame):
         self.time_label = CaptionLabel(self)
         themed(self.time_label, lambda: f"color: {palette().text_hint}; background: transparent;")
         meta.addWidget(self.time_label)
+        link = QHBoxLayout()
+        link.setSpacing(2)
+        self.bvid_label = CaptionLabel(self)
+        self.bvid_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.bvid_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        themed(self.bvid_label, lambda: (
+            f"CaptionLabel {{ color: {palette().text_hint}; background: transparent; }}"
+            f"CaptionLabel:hover {{ color: {palette().result_accent_text}; }}"
+        ))
+        link.addWidget(self.bvid_label)
+        self.link_button = TransparentToolButton(FIF.LINK, self)
+        self.link_button.setFixedSize(22, 22)
+        self.link_button.setIconSize(QSize(13, 13))
+        self.link_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.link_button.clicked.connect(self._open)
+        link.addWidget(self.link_button)
+        meta.addLayout(link)
         meta.addStretch(1)
         column.addLayout(meta)
 
@@ -1837,16 +1880,15 @@ class ArchiveRow(QFrame):
         actions.addStretch(1)
         layout.addLayout(actions)
 
-        # The whole row opens the archive; its text stays selectable. A click on the text opens
-        # it too, but only once it is clear the click is not the start of a double click.
-        self._selectable = [self.title_label, self.time_label, self.reason_label,
+        # Let QLabel handle selection. Only the title and BV number are also links.
+        self._selectable = [self.title_label, self.bvid_label, self.time_label, self.reason_label,
                             *(widget.label for widget, _source in self._stat_widgets)]
         for label in self._selectable:
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             label.setCursor(Qt.CursorShape.IBeamCursor)
-            label.installEventFilter(self)
-        self._row_press: QPointF | None = None
-        self._text_press: tuple[QPointF, bool] | None = None
+        for target in (self.title_label, self.bvid_label, self.thumbnail):
+            target.installEventFilter(self)
+        self._press: tuple[QWidget, QPointF] | None = None
         self._quiet_until = 0.0
         self._pending_open = QTimer(self)
         self._pending_open.setSingleShot(True)
@@ -1876,11 +1918,16 @@ class ArchiveRow(QFrame):
             when = _t("发布于 {time}", time=format_time(archive.ptime))
         else:
             when = ""
-        self.time_label.setText(" · ".join(part for part in (when, archive.bvid) if part))
+        self.time_label.setText(when)
+        self.time_label.setVisible(bool(when))
+        self.bvid_label.setText(archive.bvid)
+        hint = _t("在浏览器中打开") if archive.bvid else ""
+        self.link_button.setAccessibleName(hint)
+        for target in (self.thumbnail, self.bvid_label, self.link_button):
+            target.setToolTip(hint)
         for widget, source in self._stat_widgets:
             widget.setToolTip(_t(source))
         self.edit_button.setText(_t("修改"))
-        self.setToolTip(_t("在浏览器中打开") if archive.bvid else "")
         self.delete_button.setText(_t("删除"))
         self.template_button.setText(_t("用作模板"))
         self.template_button.setToolTip(_t("用这个稿件的标题、分区、标签、简介和发布设置新建投稿；已添加的视频和封面会保留。"))
@@ -1908,64 +1955,91 @@ class ArchiveRow(QFrame):
         self.retranslate()
 
     def _sync_openable(self) -> None:
-        self.setCursor(Qt.CursorShape.PointingHandCursor if self.archive.bvid else Qt.CursorShape.ArrowCursor)
+        self._press = None
+        self._quiet_until = 0.0
+        self._set_title_hovered(False)
+        enabled = bool(self.archive.bvid)
+        self.bvid_label.setVisible(enabled)
+        self.link_button.setVisible(enabled)
+        self.bvid_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.thumbnail.openable = enabled
+        self.thumbnail.setCursor(Qt.CursorShape.PointingHandCursor if enabled else Qt.CursorShape.ArrowCursor)
+        self.thumbnail.update()
 
     def _open(self) -> None:
+        self._pending_open.stop()
         if self.archive.bvid:
             self.openRequested.emit()
 
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        # Presses on the buttons never get here; disabled ones pass theirs on, so skip those.
-        child = self.childAt(event.position().toPoint())
-        on_button = isinstance(child, QAbstractButton) or (child is not None and isinstance(
-            child.parentWidget(), QAbstractButton))
-        self._row_press = None if on_button or event.button() != Qt.MouseButton.LeftButton \
-            else event.position()
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        pressed, self._row_press = self._row_press, None
-        if (pressed is not None and event.button() == Qt.MouseButton.LeftButton
-                and self.rect().contains(event.position().toPoint())):
-            self._open()
-        super().mouseReleaseEvent(event)
+    def _on_link(self, target: QWidget, point: QPointF) -> bool:
+        if not self.archive.bvid or not target.rect().contains(point.toPoint()):
+            return False
+        if target is not self.title_label:
+            return True
+        # A wrapping label spans the column. Use its actual selection layout to exclude
+        # the empty end of every line, including the short last line of a long title.
+        target.sizeHint()  # ensure a reused label has laid out its new text
+        document = target.findChild(QTextDocument)
+        return document is not None and document.documentLayout().hitTest(
+            point - QPointF(target.contentsRect().topLeft()), Qt.HitTestAccuracy.ExactHit
+        ) >= 0
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched not in self._selectable:
-            return super().eventFilter(watched, event)
         kind = event.type()
+        if watched is self.title_label:
+            if kind in (QEvent.Type.Enter, QEvent.Type.MouseMove):
+                self._set_title_hovered(self._on_link(watched, event.position()))
+            elif kind == QEvent.Type.Leave:
+                self._set_title_hovered(False)
+            elif kind == QEvent.Type.ToolTip and self.archive.bvid and not self._on_link(watched, QPointF(event.pos())):
+                return True
+        elif watched is self.bvid_label and kind in (QEvent.Type.Enter, QEvent.Type.Leave):
+            font = watched.font()
+            font.setUnderline(kind == QEvent.Type.Enter)
+            watched.setFont(font)
+
         if kind == QEvent.Type.MouseButtonDblClick:
-            # A double click selects a word, a following third click the whole text.
             self._pending_open.stop()
-            self._text_press = None
+            self._press = None
             self._quiet_until = time.monotonic() + QApplication.doubleClickInterval() / 1000
-        elif kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-            # A click that only clears an earlier selection must not open the archive.
-            self._text_press = (event.globalPosition(), any(label.hasSelectedText() for label in self._selectable))
+        elif kind == QEvent.Type.MouseButtonPress:
+            self._pending_open.stop()
+            self._press = None
+            if event.button() == Qt.MouseButton.LeftButton and self._on_link(watched, event.position()):
+                if watched is self.thumbnail or not any(label.hasSelectedText() for label in self._selectable):
+                    self._press = watched, event.globalPosition()
         elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
-            pressed, self._text_press = self._text_press, None
-            if pressed is not None and not pressed[1] and not watched.hasSelectedText() \
-                    and time.monotonic() >= self._quiet_until \
-                    and (event.globalPosition() - pressed[0]).manhattanLength() < QApplication.startDragDistance():
-                self._pending_open.start(QApplication.doubleClickInterval())
+            press, self._press = self._press, None
+            if (press and press[0] is watched and self._on_link(watched, event.position())
+                    and (event.globalPosition() - press[1]).manhattanLength() < QApplication.startDragDistance()):
+                if watched is self.thumbnail:
+                    self._open()
+                elif not watched.hasSelectedText() and time.monotonic() >= self._quiet_until:
+                    self._pending_open.start(QApplication.doubleClickInterval())
         return False
 
-    def enterEvent(self, event) -> None:  # noqa: N802
-        self._hovered = True
-        self._restyle()
-        super().enterEvent(event)
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._pending_open.stop()
+        self._press = None
+        super().hideEvent(event)
 
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._hovered = False
-        self._restyle()
-        super().leaveEvent(event)
+    def _set_title_hovered(self, hovered: bool) -> None:
+        if self._title_hovered == hovered:
+            return
+        self._title_hovered = hovered
+        self.title_label.setCursor(Qt.CursorShape.PointingHandCursor if hovered else Qt.CursorShape.IBeamCursor)
+        self._style_title()
+
+    def _style_title(self) -> None:
+        p = palette()
+        color = p.result_accent_text if self._title_hovered else p.text_primary
+        self.title_label.setStyleSheet(f"color: {color}; background: transparent;")
 
     def _restyle(self) -> None:
         p = palette()
-        background = p.table_row_hover if self._hovered else p.card_bg
-        border = p.secondary_button_hover_border if self._hovered else p.card_border
+        self._style_title()
         self.setStyleSheet(
-            f"#PublishArchiveRow {{ background: {background}; border: 1px solid {border}; border-radius: 10px; }}"
+            f"#PublishArchiveRow {{ background: {p.card_bg}; border: 1px solid {p.card_border}; border-radius: 10px; }}"
         )
 
 
