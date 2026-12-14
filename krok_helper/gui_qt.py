@@ -435,6 +435,12 @@ class KrokHelperQtApp(QMainWindow):
         app_icon = load_app_icon(rounded=True)
         if app_icon is not None:
             self.setWindowIcon(app_icon)
+        self._title_bar = None
+        if QApplication.platformName() == "windows":
+            from krok_helper.workbench_titlebar import WorkbenchTitleBar
+
+            self._title_bar = WorkbenchTitleBar(self)
+            self.setMenuWidget(self._title_bar)
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
 
@@ -704,6 +710,10 @@ class KrokHelperQtApp(QMainWindow):
                 pass
         return list(dict.fromkeys(labels))
 
+    def nativeEvent(self, event_type, message):  # noqa: N802
+        bar = getattr(self, "_title_bar", None)
+        return bar.native_event(message) if bar is not None else (False, 0)
+
     def showEvent(self, event) -> None:  # noqa: N802
         self._sync_titlebar()
         self._install_macos_fullscreen_observers()
@@ -722,6 +732,8 @@ class KrokHelperQtApp(QMainWindow):
         if event.type() == QEvent.Type.WindowStateChange and not (
             sys.platform == "darwin" and QApplication.platformName() == "cocoa"
         ):
+            if self._title_bar is not None:
+                self._title_bar.update_state()
             old_state = event.oldState() if hasattr(event, "oldState") else Qt.WindowState.WindowNoState
             current_state = self.windowState()
             was_large = bool(
@@ -968,6 +980,8 @@ class KrokHelperQtApp(QMainWindow):
     def _sync_titlebar(self) -> None:
         from krok_helper.theme_workbench import sync_shell_titlebar
 
+        if getattr(self, "_title_bar", None) is not None:
+            self._title_bar.sync_contrast()
         sync_shell_titlebar(self)
 
     def _prepare_theme(self) -> None:
@@ -1058,7 +1072,7 @@ class KrokHelperQtApp(QMainWindow):
 
         workflow_bar_container = QWidget()
         workflow_bar_shell = QVBoxLayout(workflow_bar_container)
-        workflow_bar_shell.setContentsMargins(24, 8, 24, 0)
+        workflow_bar_shell.setContentsMargins(24, 0 if self._title_bar else 8, 24, 0)
         workflow_bar_shell.setSpacing(0)
         workflow_bar_shell.addWidget(self.workflow_bar)
 
@@ -2136,6 +2150,8 @@ class KrokHelperQtApp(QMainWindow):
         except OSError:
             logging.getLogger(__name__).warning("保存界面语言失败", exc_info=True)
         self._refresh_workflow_tool_labels()
+        if self._title_bar is not None:
+            self._title_bar.update_state()
         self.workflow_stepper.retranslate_ui()
         self._refresh_timing_step_status()
         if hasattr(self, "subtitle_render_page"):

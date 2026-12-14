@@ -1,5 +1,9 @@
 {
   "Shell": {
+    "最小化": ["Minimize", "最小化"],
+    "最大化": ["Maximize", "最大化"],
+    "还原窗口": ["Restore", "元に戻す"],
+    "关闭窗口": ["Close", "閉じる"],
     "重新开始前 6 步": ["Restart steps 1–6", "ステップ 1～6 をやり直す"],
     "暂时无法重新开始": ["Cannot start over yet", "まだ最初からやり直せません"],
     "请等待以下任务结束后再重新开始：\n{tasks}": ["Wait for these tasks to finish before starting over:\n{tasks}", "次のタスクが完了してから最初からやり直してください：\n{tasks}"],

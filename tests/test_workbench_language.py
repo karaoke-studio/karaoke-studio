@@ -356,6 +356,12 @@ def _exercise_editor(tmp_path, monkeypatch):
             reset_label = localization.tr("Workflow", "重新开始前 6 步")
             assert window.workflow_reset_button.toolTip() == reset_label
             assert window.workflow_reset_button.accessibleName() == reset_label
+            if app.platformName() == "windows":
+                bar = window._title_bar
+                close_label = {"en_US": "Close", "ja_JP": "閉じる", "zh_CN": "关闭窗口"}[code]
+                assert bar.close_button.toolTip() == bar.close_button.accessibleName() == close_label
+                assert bar.minimize.toolTip() == localization.tr("Shell", "最小化")
+                assert bar.maximize.toolTip() == localization.tr("Shell", "最大化")
             assert_interface_font(ruby_family)
             assert all(getattr(preview, name) == font for name, font in lyric_fonts.items())
             errors = []

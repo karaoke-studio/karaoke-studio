@@ -248,3 +248,59 @@ def test_windowed_resize_still_updates_remembered_geometry(workbench) -> None:
     workbench.setGeometry(USER_X + 40, USER_Y + 30, USER_W - 60, USER_H - 50)
     QApplication.processEvents()
     assert workbench._last_normal_geometry == [USER_X + 40, USER_Y + 30, USER_W - 60, USER_H - 50]
+
+
+def test_workbench_titlebar_keeps_native_drag_resize_and_snap(qapp, request, monkeypatch):
+    if qapp.platformName() != "windows":
+        pytest.skip("需要 Windows 原生窗口消息")
+    import win32con as win
+    import win32gui
+    from krok_helper import workbench_titlebar
+
+    monkeypatch.setattr(workbench_titlebar, "_high_contrast", lambda: False)
+    window = request.getfixturevalue("workbench")
+    _simulate_user_sizing(window)
+    bar = window._title_bar
+    hwnd = int(window.winId())
+    assert bar.isVisible()
+    assert window.centralWidget().y() == bar.height()
+
+    def point(x, y, *, screen=True):
+        ratio = window.devicePixelRatioF()
+        pos = round(x * ratio), round(y * ratio)
+        x, y = win32gui.ClientToScreen(hwnd, pos) if screen else pos
+        return ((y & 0xFFFF) << 16) | (x & 0xFFFF)
+
+    def hit(x, y=20):
+        return win32gui.SendMessage(hwnd, win.WM_NCHITTEST, 0, point(x, y))
+
+    assert hit(32) == win.HTSYSMENU
+    assert hit(250) == win.HTCAPTION
+    assert hit(250, 2) == win.HTTOP
+    assert hit(2, 2) == win.HTTOPLEFT
+    assert hit(bar.width() - 2, 2) == win.HTTOPRIGHT
+    assert hit(bar.minimize.x() + 20) == win.HTCLIENT
+    assert hit(bar.close_button.x() + 20) == win.HTCLIENT
+    for cancel, maximized in [(True, False), (False, True), (False, False)]:
+        x = bar.maximize.x() + 20
+        assert hit(x) == win.HTMAXBUTTON
+        win32gui.SendMessage(hwnd, win.WM_NCLBUTTONDOWN, win.HTMAXBUTTON, point(x, 20))
+        release = point(250 if cancel else x, 20, screen=False)
+        win32gui.SendMessage(hwnd, win.WM_LBUTTONUP, 0, release)
+        qapp.processEvents()
+        assert window.isMaximized() == maximized
+        assert not bar.maximize.isDown()
+
+    window.showFullScreen()
+    qapp.processEvents()
+    assert bar.isHidden()
+    assert window.centralWidget().y() == 0
+    window.showNormal()
+    qapp.processEvents()
+    assert bar.isVisible()
+
+    monkeypatch.setattr(workbench_titlebar, "_high_contrast", lambda: True)
+    window._sync_titlebar()
+    qapp.processEvents()
+    assert bar.isHidden()
+    assert hit(250) == win.HTCLIENT
