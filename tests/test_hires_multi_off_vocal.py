@@ -389,10 +389,10 @@ class TestHandoffDialogLooksLikeTheAlignmentOne:
             assert isinstance(check, CheckBox)
 
     def test_it_uses_the_same_heading_and_body_widgets(self, tmp_path) -> None:
-        from qfluentwidgets import BodyLabel, TitleLabel
+        from qfluentwidgets import BodyLabel, SubtitleLabel
 
         dialog = self._dialog(tmp_path)
-        assert dialog.findChild(TitleLabel) is not None
+        assert dialog.findChild(SubtitleLabel) is not None
         assert dialog.findChild(BodyLabel) is not None
 
     def test_both_buttons_have_the_same_metrics(self, tmp_path) -> None:
