@@ -446,14 +446,14 @@ def definitely_unusable(ffmpeg_path: str, kind: str, codec: str = "h264") -> boo
 # RenderWindow catalogs carry the translations).
 NVENC_DRIVER_TOO_OLD = (
     "当前 FFmpeg 的 NVENC 需要 NVIDIA 驱动 {required} 或更新，本机驱动是 {current}。"
-    "请升级显卡驱动；显卡装不上这么新的驱动时（如 GTX 10 系及更早），请换用较旧的 FFmpeg 或改用 CPU 编码。"
+    "请升级显卡驱动；无法升级时，Windows 用户可在「全局设置 → 工具 → FFmpeg」执行一键安装，自动获取兼容副本，或改用 CPU 编码。"
 )
 NVENC_DRIVER_TOO_OLD_REQUIRED = (
     "当前 FFmpeg 的 NVENC 需要 NVIDIA 驱动 {required} 或更新，本机驱动版本不够。"
-    "请升级显卡驱动；显卡装不上这么新的驱动时（如 GTX 10 系及更早），请换用较旧的 FFmpeg 或改用 CPU 编码。"
+    "请升级显卡驱动；无法升级时，Windows 用户可在「全局设置 → 工具 → FFmpeg」执行一键安装，自动获取兼容副本，或改用 CPU 编码。"
 )
 NVENC_DRIVER_TOO_OLD_GENERIC = (
-    "本机 NVIDIA 驱动太旧，当前 FFmpeg 的 NVENC 无法使用。请升级显卡驱动，或换用较旧的 FFmpeg，或改用 CPU 编码。"
+    "本机 NVIDIA 驱动太旧，当前 FFmpeg 的 NVENC 无法使用。请升级显卡驱动；无法升级时，Windows 用户可在「全局设置 → 工具 → FFmpeg」执行一键安装，自动获取兼容副本，或改用 CPU 编码。"
 )
 NVENC_NO_DEVICE = "未检测到可用的 NVIDIA 显卡，NVENC 无法使用。"
 NVENC_CODEC_UNSUPPORTED = "本机 NVIDIA 显卡的 NVENC 不支持 {codec} 编码。"

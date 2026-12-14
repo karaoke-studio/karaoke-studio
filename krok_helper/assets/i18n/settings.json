@@ -102,13 +102,13 @@
       "NVENC-compatible FFmpeg (optional)",
       "NVENC 互換 FFmpeg（オプション）"
     ],
-    "仅字幕 MP4 使用。主 FFmpeg 因 NVIDIA 驱动过旧而无法使用 NVENC 时，对这里的 FFmpeg 做真实试编码，成功后用于 NVENC；其他任务仍使用主 FFmpeg。": [
-      "Used only for subtitle MP4 export. If the primary FFmpeg cannot use NVENC because the NVIDIA driver is too old, this FFmpeg must pass a real trial encode before it is used for NVENC. All other tasks keep using the primary FFmpeg.",
-      "字幕 MP4 のみで使用します。NVIDIA ドライバーが古く主 FFmpeg の NVENC を使えない場合、ここで指定した FFmpeg を実際に試し、成功した場合だけ NVENC に使用します。その他の処理では主 FFmpeg を使い続けます。"
+    "通常无需设置。一键安装会在旧 NVIDIA 驱动需要时自动安装兼容副本。这里仅用于覆盖自动安装的副本；其他任务仍使用主 FFmpeg。": [
+      "Normally no setup is needed. One-click installation automatically installs a compatible copy when required by an old NVIDIA driver. This setting only overrides that managed copy; all other tasks keep using the primary FFmpeg.",
+      "通常は設定不要です。古い NVIDIA ドライバーで必要な場合、ワンクリックインストールで互換版を自動導入します。この設定は自動導入版の上書き専用で、その他の処理では主 FFmpeg を使い続けます。"
     ],
-    "未设置时只使用主 FFmpeg": [
-      "When unset, only the primary FFmpeg is used",
-      "未設定時は主 FFmpeg のみを使用"
+    "留空则使用自动安装的兼容副本": [
+      "Leave empty to use the automatically installed compatibility copy",
+      "空欄の場合は自動導入された互換版を使用"
     ],
     "清除": [
       "Clear",
@@ -138,9 +138,9 @@
       "FFmpeg tools",
       "FFmpeg ツール"
     ],
-    "一键安装 FFmpeg、FFprobe 和 FFplay，或检测已有工具。检测通过后立即应用，无需重启。": [
-      "Install FFmpeg, FFprobe and FFplay, or check an existing installation. Verified tools are available immediately.",
-      "FFmpeg、FFprobe、FFplay のインストールや既存ツールの確認ができます。確認できたツールはすぐに使用できます。"
+    "一键安装 FFmpeg、FFprobe 和 FFplay；旧 NVIDIA 驱动需要时自动安装 NVENC 兼容副本。也可检测已有工具，通过后立即应用。": [
+      "Install FFmpeg, FFprobe and FFplay, automatically adding an NVENC-compatible copy when an old NVIDIA driver requires it. You can also check existing tools and apply them immediately.",
+      "FFmpeg、FFprobe、FFplay をインストールし、古い NVIDIA ドライバーで必要な場合は NVENC 互換版も自動導入します。既存ツールの確認と即時適用も可能です。"
     ],
     "数据迁移": [
       "Data migration",

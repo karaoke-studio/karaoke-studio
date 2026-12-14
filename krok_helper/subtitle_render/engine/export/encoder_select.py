@@ -13,6 +13,7 @@ from typing import Literal
 
 from krok_helper.errors import MissingMediaToolError
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
+from krok_helper.media_tools import managed_nvenc_ffmpeg_directory
 from krok_helper.subtitle_render.engine.export import encoder_probe
 from krok_helper.subtitle_render.engine.export.encoder_probe import EncoderProbe
 
@@ -416,11 +417,21 @@ def ffmpeg_path_for_encoder(
     are sufficient for GUI calls; a cache miss stays on the primary binary.
     """
     selected = normalize_encoder_mode(mode)
-    if nvenc_ffmpeg_dir is None or selected not in (ENCODER_AUTO, ENCODER_NVENC):
+    if selected not in (ENCODER_AUTO, ENCODER_NVENC):
         return ffmpeg_path
-    directory = str(nvenc_ffmpeg_dir).strip()
-    if not directory:
+    # No preference means the app-managed package installed by the original
+    # one-click FFmpeg setup. An explicit directory remains a developer/user
+    # override, while an empty string deliberately disables the compatibility copy.
+    if nvenc_ffmpeg_dir is None:
+        directory_path = managed_nvenc_ffmpeg_directory()
+    else:
+        directory = str(nvenc_ffmpeg_dir).strip()
+        if not directory:
+            return ffmpeg_path
+        directory_path = Path(directory).expanduser()
+    if directory_path is None:
         return ffmpeg_path
+    directory = str(directory_path)
     codec = normalize_video_codec(codec)
     primary = probe_encoder_mode(ffmpeg_path, ENCODER_NVENC, codec, run=run)
     if primary is None or primary.status != encoder_probe.STATUS_DRIVER_TOO_OLD:

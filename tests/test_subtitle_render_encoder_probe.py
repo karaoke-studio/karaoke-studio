@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -503,6 +504,15 @@ def test_missing_or_identical_compatible_ffmpeg_keeps_primary(monkeypatch):
     assert enc.ffmpeg_path_for_encoder("primary", "nvenc", nvenc_ffmpeg_dir="missing", run=True) == "primary"
     monkeypatch.setattr(enc, "find_tool", lambda *_args: "primary")
     assert enc.ffmpeg_path_for_encoder("primary", "auto", nvenc_ffmpeg_dir="same", run=True) == "primary"
+
+
+def test_compatible_nvenc_ffmpeg_defaults_to_the_managed_package(monkeypatch):
+    old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
+    good = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_OK)
+    monkeypatch.setattr(enc, "managed_nvenc_ffmpeg_directory", lambda: Path("managed-tools"))
+    monkeypatch.setattr(enc, "find_tool", lambda _tool, directory: "managed-ffmpeg" if directory == Path("managed-tools") else None)
+    monkeypatch.setattr(enc, "probe_encoder_mode", lambda path, *_args, **_kwargs: old if path == "primary" else good)
+    assert enc.ffmpeg_path_for_encoder("primary", "auto", run=True) == "managed-ffmpeg"
 
 
 def test_compatible_nvenc_directory_does_not_change_other_encoders(monkeypatch):

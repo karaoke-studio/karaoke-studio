@@ -1017,8 +1017,8 @@ class SettingsDialogs(QObject):
         nvenc_ffmpeg_card = SettingCard(
             FIF.FOLDER,
             "NVENC 兼容 FFmpeg（可选）",
-            "仅字幕 MP4 使用。主 FFmpeg 因 NVIDIA 驱动过旧而无法使用 NVENC 时，"
-            "对这里的 FFmpeg 做真实试编码，成功后用于 NVENC；其他任务仍使用主 FFmpeg。",
+            "通常无需设置。一键安装会在旧 NVIDIA 驱动需要时自动安装兼容副本。"
+            "这里仅用于覆盖自动安装的副本；其他任务仍使用主 FFmpeg。",
             tools_group,
         )
         nvenc_ffmpeg_card.setObjectName("NvencFfmpegCard")
@@ -1026,7 +1026,7 @@ class SettingsDialogs(QObject):
         nvenc_ffmpeg_display.setObjectName("NvencFfmpegDirectory")
         style_inset_edit(nvenc_ffmpeg_display)
         nvenc_ffmpeg_display.setText(self._host.settings.nvenc_ffmpeg_dir)
-        nvenc_ffmpeg_display.setPlaceholderText(_t("未设置时只使用主 FFmpeg"))
+        nvenc_ffmpeg_display.setPlaceholderText(_t("留空则使用自动安装的兼容副本"))
         nvenc_ffmpeg_display.setMinimumWidth(160)
         nvenc_choose_button = ActionButton("选择目录", nvenc_ffmpeg_card)
         nvenc_choose_button.clicked.connect(
@@ -1038,7 +1038,8 @@ class SettingsDialogs(QObject):
         tools_group.addSettingCard(nvenc_ffmpeg_card)
         ffmpeg_setup_card = PushSettingCard(
             "安装 / 检测", FIF.DOWNLOAD, "FFmpeg 工具包",
-            "一键安装 FFmpeg、FFprobe 和 FFplay，或检测已有工具。检测通过后立即应用，无需重启。",
+            "一键安装 FFmpeg、FFprobe 和 FFplay；旧 NVIDIA 驱动需要时自动安装 NVENC 兼容副本。"
+            "也可检测已有工具，通过后立即应用。",
             tools_group,
         )
         ffmpeg_setup_card.clicked.connect(self._media_tools.open)
@@ -1535,7 +1536,7 @@ class SettingsDialogs(QObject):
             dialog.setWindowTitle(f"{APP_TITLE} - {_t('全局设置')}")
             product_card.contentLabel.setText(_t("版本 v{version}  |  B站 @凛夜delin").format(version=APP_VERSION))
             ffmpeg_display.setPlaceholderText(_t(FFMPEG_DIR_PLACEHOLDER))
-            nvenc_ffmpeg_display.setPlaceholderText(_t("未设置时只使用主 FFmpeg"))
+            nvenc_ffmpeg_display.setPlaceholderText(_t("留空则使用自动安装的兼容副本"))
             for route, caption in tabs:
                 pivot.setItemText(route, _t(caption))
             for combo, options in ((theme_combo, _theme_options), (proxy_combo, proxy_options)):

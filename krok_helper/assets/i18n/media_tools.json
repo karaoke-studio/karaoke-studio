@@ -30,6 +30,16 @@
     "当前平台请通过系统包管理器安装 FFmpeg，再选择目录或重新检测。": ["Install FFmpeg with your system package manager, then choose its folder or run the check again.", "システムのパッケージマネージャーでFFmpegをインストールし、フォルダーの選択または再確認を行ってください。"],
     "正在安装 FFmpeg 工具包…": ["Installing FFmpeg…", "FFmpegをインストール中…"],
     "FFmpeg 安装未完成（退出码 {code}），请查看安装日志；可重新检测或手动选择目录。": ["FFmpeg installation did not complete (exit code {code}). Check the log, then run the check again or choose the folder manually.", "FFmpegのインストールが完了しませんでした（終了コード {code}）。ログを確認して再検出するか、フォルダーを選択してください。"],
-    "安装命令已结束，但尚未检测到可用的 FFmpeg 和 FFprobe。请重新检测或选择安装目录。": ["Installation finished, but working copies of FFmpeg and FFprobe were not found. Check again or select the installation folder.", "インストール処理は終了しましたが、使用可能なFFmpegとFFprobeが見つかりません。再確認するか、インストール先を選択してください。"]
+    "安装命令已结束，但尚未检测到可用的 FFmpeg 和 FFprobe。请重新检测或选择安装目录。": ["Installation finished, but working copies of FFmpeg and FFprobe were not found. Check again or select the installation folder.", "インストール処理は終了しましたが、使用可能なFFmpegとFFprobeが見つかりません。再確認するか、インストール先を選択してください。"],
+    "NVENC 兼容 FFmpeg 自动安装仅支持 Windows。": ["Automatic installation of NVENC-compatible FFmpeg is only supported on Windows.", "NVENC 互換 FFmpeg の自動インストールは Windows のみ対応しています。"],
+    "正在下载 NVENC 兼容 FFmpeg（{percent}%）…": ["Downloading NVENC-compatible FFmpeg ({percent}%)…", "NVENC 互換 FFmpeg をダウンロード中（{percent}%）…"],
+    "NVENC 兼容 FFmpeg 下载校验失败，请检查网络后重试。": ["The NVENC-compatible FFmpeg download failed verification. Check the network and try again.", "NVENC 互換 FFmpeg のダウンロード検証に失敗しました。ネットワークを確認して再試行してください。"],
+    "NVENC 兼容 FFmpeg 程序无法正常运行，请重新安装。": ["The NVENC-compatible FFmpeg executable could not run. Reinstall it.", "NVENC 互換 FFmpeg を起動できません。再インストールしてください。"],
+    "NVENC 兼容 FFmpeg 安装包校验完成。": ["The NVENC-compatible FFmpeg package has been verified.", "NVENC 互換 FFmpeg パッケージを検証しました。"],
+    "主 FFmpeg 的 NVENC 需要更新版驱动，正在自动安装兼容副本…": ["The primary FFmpeg's NVENC requires a newer driver. Installing a compatible copy automatically…", "主 FFmpeg の NVENC には新しいドライバーが必要です。互換版を自動インストールしています…"],
+    "NVENC 兼容 FFmpeg 未通过真实试编码，仍不能使用。": ["The NVENC-compatible FFmpeg failed its real trial encode and cannot be used.", "NVENC 互換 FFmpeg は実際の試行エンコードに合格しなかったため、使用できません。"],
+    "NVENC 兼容 FFmpeg 已通过真实试编码：{path}": ["NVENC-compatible FFmpeg passed its real trial encode: {path}", "NVENC 互換 FFmpeg は実際の試行エンコードに合格しました：{path}"],
+    "NVENC 兼容 FFmpeg 自动安装失败，请检查网络后重试。": ["Automatic installation of NVENC-compatible FFmpeg failed. Check the network and try again.", "NVENC 互換 FFmpeg の自動インストールに失敗しました。ネットワークを確認して再試行してください。"],
+    "主 FFmpeg 已安装，但 NVENC 兼容副本未就绪；可重新执行一键安装。": ["The primary FFmpeg is installed, but the NVENC-compatible copy is not ready. Run one-click installation again.", "主 FFmpeg はインストールされましたが、NVENC 互換版は未準備です。もう一度ワンクリックインストールを実行してください。"]
   }
 }

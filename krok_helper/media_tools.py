@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -10,8 +11,11 @@ import shutil
 import subprocess
 import sys
 from typing import Callable
+import uuid
 import weakref
+import zipfile
 
+from krok_helper.app_paths import get_settings_path
 from krok_helper.errors import MissingMediaToolError, ProcessingError
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 from krok_helper.macos_environment import macos_shell_path
@@ -149,6 +153,135 @@ def inspect_tools(
     return tuple(statuses)
 
 
+# ErsatzTV's immutable 8.1.2-11 asset uses NVENC API 12.1. The ordinary BtbN
+# 8.1.2 build already requires API 13.0 and therefore does not fix GTX 10 PCs.
+_NVENC_FFMPEG_ROOT = "ffmpeg-n8.1.2-etv.11-win64-gpl-8.1"
+_NVENC_FFMPEG_URL = (
+    "https://github.com/ErsatzTV/ErsatzTV-ffmpeg/releases/download/8.1.2-11/"
+    f"{_NVENC_FFMPEG_ROOT}.zip"
+)
+_NVENC_FFMPEG_SHA256 = "023592445a31baab6834a0eafcd8c25743895cc91aa6fa1c5a06ce7d0787634f"
+
+
+def managed_nvenc_ffmpeg_directory() -> Path | None:
+    """App-owned compatibility binary location; no user preparation is needed."""
+    if sys.platform != "win32":
+        return None
+    return get_settings_path().parent / "tools" / _NVENC_FFMPEG_ROOT
+
+
+def _download_nvenc_ffmpeg(archive: Path, logger: Callable[[str], None]) -> None:
+    """Use the app's proxy settings and the updater's resumable, bounded retries."""
+    from krok_helper.network import requests_session_for_current_settings
+    from krok_helper.updater.http_client import download
+
+    session, proxies = requests_session_for_current_settings()
+    last_percent = -10
+
+    def progress(done: int, total: int) -> None:
+        nonlocal last_percent
+        percent = min(100, done * 100 // total) if total else 0
+        if percent >= last_percent + 10 or (total and done == total):
+            logger("正在下载 NVENC 兼容 FFmpeg（{percent}%）…".format(percent=percent))
+            last_percent = percent
+
+    logger("正在下载 NVENC 兼容 FFmpeg（{percent}%）…".format(percent=0))
+    try:
+        result = download(
+            _NVENC_FFMPEG_URL,
+            str(archive),
+            session=session,
+            proxies=proxies,
+            timeout=(10.0, 60.0),
+            progress_cb=progress,
+        )
+    finally:
+        session.close()
+    if not result.ok:
+        raise ProcessingError("NVENC 兼容 FFmpeg 自动安装失败，请检查网络后重试。")
+
+
+def install_nvenc_ffmpeg(logger: Callable[[str], None]) -> str:
+    """Download, verify and atomically publish the NVENC-compatible Windows build."""
+    root = managed_nvenc_ffmpeg_directory()
+    if root is None:
+        raise ProcessingError("NVENC 兼容 FFmpeg 自动安装仅支持 Windows。")
+    executable = root / "bin" / "ffmpeg.exe"
+    if executable.is_file():
+        return str(executable)
+
+    root.parent.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex
+    archive = root.parent / f".{root.name}.{token}.zip"
+    staging = root.parent / f".{root.name}.{token}.tmp"
+    backup = root.parent / f".{root.name}.{token}.old"
+    published = False
+    try:
+        _download_nvenc_ffmpeg(archive, logger)
+        digest = hashlib.sha256()
+        with archive.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if not archive.stat().st_size or digest.hexdigest() != _NVENC_FFMPEG_SHA256:
+            raise ProcessingError("NVENC 兼容 FFmpeg 下载校验失败，请检查网络后重试。")
+
+        with zipfile.ZipFile(archive) as bundle:
+            ffmpeg_member = f"{_NVENC_FFMPEG_ROOT}/bin/ffmpeg.exe"
+            target = staging / "bin" / "ffmpeg.exe"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(ffmpeg_member) as source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
+            license_member = f"{_NVENC_FFMPEG_ROOT}/LICENSE.txt"
+            if license_member in bundle.namelist():
+                with bundle.open(license_member) as source, (staging / "LICENSE.txt").open("wb") as output:
+                    shutil.copyfileobj(source, output)
+        version = subprocess.run(
+            [str(target), "-version"], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=5, check=False, **_build_subprocess_kwargs(),
+        )
+        first_line = (version.stdout or version.stderr).splitlines()
+        if version.returncode or not first_line or not first_line[0].startswith("ffmpeg version n8.1.2-etv.11 "):
+            raise ProcessingError("NVENC 兼容 FFmpeg 程序无法正常运行，请重新安装。")
+
+        if root.exists():
+            os.replace(root, backup)
+        try:
+            os.replace(staging, root)
+            published = True
+        except OSError:
+            if backup.exists() and not root.exists():
+                os.replace(backup, root)
+            raise
+        logger("NVENC 兼容 FFmpeg 安装包校验完成。")
+        return str(executable)
+    except ProcessingError:
+        raise
+    except (OSError, zipfile.BadZipFile, KeyError, subprocess.SubprocessError) as exc:
+        raise ProcessingError("NVENC 兼容 FFmpeg 自动安装失败，请检查网络后重试。") from exc
+    finally:
+        archive.unlink(missing_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        if published:
+            shutil.rmtree(backup, ignore_errors=True)
+
+
+def install_nvenc_compatibility_if_needed(ffmpeg_path: str, logger: Callable[[str], None]) -> str | None:
+    """Reuse the original real NVENC probe, then install only for an old driver."""
+    from krok_helper.subtitle_render.engine.export import encoder_probe
+    from krok_helper.subtitle_render.engine.export.encoder_select import ENCODER_NVENC, probe_encoder_mode
+
+    primary = probe_encoder_mode(ffmpeg_path, ENCODER_NVENC, run=True)
+    if primary is None or primary.status != encoder_probe.STATUS_DRIVER_TOO_OLD:
+        return None
+    logger("主 FFmpeg 的 NVENC 需要更新版驱动，正在自动安装兼容副本…")
+    compatible = install_nvenc_ffmpeg(logger)
+    result = probe_encoder_mode(compatible, ENCODER_NVENC, run=True)
+    if result is None or not result.usable:
+        raise ProcessingError("NVENC 兼容 FFmpeg 未通过真实试编码，仍不能使用。")
+    logger("NVENC 兼容 FFmpeg 已通过真实试编码：{path}".format(path=compatible))
+    return compatible
+
+
 def installation_command() -> list[str]:
     if sys.platform == "win32":
         winget = shutil.which("winget") or shutil.which("winget", path=refreshed_search_path())
@@ -188,4 +321,12 @@ def install_ffmpeg(logger: Callable[[str], None]) -> tuple[ToolStatus, ...]:
     statuses = inspect_tools(refresh=True, activate=True)
     if not all(item.available for item in statuses if item.tool != "ffplay"):
         raise ProcessingError("安装命令已结束，但尚未检测到可用的 FFmpeg 和 FFprobe。请重新检测或选择安装目录。")
+    if sys.platform == "win32":
+        primary = next(item.path for item in statuses if item.tool == "ffmpeg")
+        try:
+            install_nvenc_compatibility_if_needed(primary, logger)
+        except ProcessingError as exc:
+            # The primary tools are already installed and must still be applied.
+            logger(str(exc))
+            logger("主 FFmpeg 已安装，但 NVENC 兼容副本未就绪；可重新执行一键安装。")
     return statuses
