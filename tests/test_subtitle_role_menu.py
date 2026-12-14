@@ -90,7 +90,7 @@ def test_shortcuts_use_spare_space_and_follow_live_color(panel):
     assert panel._role_targets.buttons[1].property("swatch") == QColor("#39C5BB")
     panel.resize(480, 640)
     QApplication.processEvents()
-    assert panel._role_targets.buttons[1].isChecked()
+    assert not panel._role_targets.buttons
     assert panel._singer_combo.currentText() == "上移"
     assert panel._role_navigation.rect().contains(panel._font_preview_button.geometry())
     panel.resize(880, 640)
@@ -99,7 +99,7 @@ def test_shortcuts_use_spare_space_and_follow_live_color(panel):
     assert panel._role_targets.buttons[1].property("swatch") == QColor("#39C5BB")
 
 
-@pytest.mark.parametrize("width", [320, 480, 865])
+@pytest.mark.parametrize("width", [720, 865, 1200])
 def test_twenty_roles_browse_select_and_edit_last_role(panel, width):
     from copy import deepcopy
 
@@ -111,7 +111,11 @@ def test_twenty_roles_browse_select_and_edit_last_role(panel, width):
     panel.styleChanged.connect(edits.append)
     panel.schemeSelectionChanged.connect(selections.append)
     QApplication.processEvents()
-    for delta in (-120, 120):
+    assert strip.y() == panel._font_preview_button.y()
+    assert [b.accessibleName() for b in strip.buttons] == panel.role_names
+    assert 0 < strip.viewport.width() < strip.track.width()
+
+    def wheel(delta):
         button = strip.buttons[0]
         pos = button.rect().center()
         QApplication.sendEvent(button, QWheelEvent(
@@ -119,18 +123,13 @@ def test_twenty_roles_browse_select_and_edit_last_role(panel, width):
             Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
             Qt.ScrollPhase.ScrollUpdate, False,
         ))
-        assert strip.previous.isEnabled() == (delta < 0)
-    seen = []
-    for _ in range(20):
-        QApplication.processEvents()
-        assert strip.isVisible() and strip.next.isVisible()
-        assert panel._role_navigation.rect().contains(strip.geometry())
-        assert strip.buttons[-1].geometry().right() < strip.counter.x()
-        seen.extend(b.accessibleName() for b in strip.buttons)
-        if not strip.next.isEnabled():
-            break
-        strip.next.click()
-    assert seen == panel.role_names
+    wheel(-120)
+    assert strip.track.x() < 0
+    wheel(120)
+    assert strip.track.x() == 0
+    for _ in range(30):
+        wheel(-120)
+    assert strip.track.x() + strip.track.width() == strip.viewport.width()
     assert not edits and not selections
     assert panel.current_scheme_key() == "custom:主唱"
     before = deepcopy(panel.subtitle_style.custom_style_schemes)
@@ -141,9 +140,9 @@ def test_twenty_roles_browse_select_and_edit_last_role(panel, width):
     after = panel.subtitle_style.custom_style_schemes
     assert [key for key in after if before[key] != after[key]] == ["歌手 20"]
     panel._singer_combo.setCurrentIndex(2)
-    assert strip.buttons[0].isChecked() and not strip.previous.isEnabled()
+    assert strip.buttons[0].isChecked() and strip.track.x() == 0
     panel._singer_combo.setCurrentIndex(21)
-    assert strip.buttons[-1].isChecked() and not strip.next.isEnabled()
+    assert strip.buttons[-1].isChecked() and strip.track.geometry().right() == strip.viewport.rect().right()
     panel.apply_role_order(list(reversed(panel.role_names)))
     assert strip.buttons[0].accessibleName() == "歌手 20"
     assert strip.buttons[0].isChecked()

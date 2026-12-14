@@ -2,11 +2,10 @@
 
 from PyQt6.QtCore import QEvent, QRectF, QSize, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 from qfluentwidgets import FluentIcon as FIF
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedComboBox
-from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyNavigationScrollButton
 from krok_helper.subtitle_render.frontend.properties.controls.role_menu import RoleOrderMenu
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
@@ -101,31 +100,25 @@ class RoleTargetComboBox(WheelFocusedComboBox):
 
 
 class RoleTargetStrip(QWidget):
-    """按菜单顺序分页，浏览标签不改变正在编辑的角色。"""
+    """在下拉框与管理按钮之间按菜单顺序显示能放下的项目角色。"""
 
     roleRequested = Signal(str)
 
-    def __init__(self, combo: RoleTargetComboBox, parent: QWidget):
+    def __init__(self, parent: QWidget):
         super().__init__(parent)
-        self.combo = combo
+        self.combo = RoleTargetComboBox(self)
         self.buttons: list[QPushButton] = []
-        self._pages = []
-        self._page = 0
+        self.viewport = QWidget(self)
+        self.track = QWidget(self.viewport)
         self._selected = None
-        self.previous = PropertyNavigationScrollButton(-1, self)
-        self.next = PropertyNavigationScrollButton(1, self)
-        self.counter = QLabel(self)
-        for control in (self.previous, self.counter, self.next):
-            control.installEventFilter(self)
-        self.previous.clicked.connect(lambda: self._browse(-1))
-        self.next.clicked.connect(lambda: self._browse(1))
+        self.viewport.installEventFilter(self)
+        self.track.installEventFilter(self)
+        self.combo.installEventFilter(self)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
-        row.addWidget(self.previous)
-        row.addStretch()
-        row.addWidget(self.counter)
-        row.addWidget(self.next)
+        row.addWidget(self.combo)
+        row.addWidget(self.viewport)
         themed(self, self._button_style)
 
     @staticmethod
@@ -146,95 +139,68 @@ class RoleTargetStrip(QWidget):
         """
 
     def fit(self, available: int, style: Style) -> None:
-        metrics = self.fontMetrics()
         spacing = self.layout().spacing()
-        items = []
-        for index in range(2, self.combo.count()):
-            name = self.combo.itemText(index)
-            label = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, 96)
-            width = metrics.horizontalAdvance(label) + 46
-            items.append((self.combo.itemData(index), name, label, width))
-        total = max(0, sum(item[3] + spacing for item in items) - spacing)
-        overflow = total > available
-        for control in (self.previous, self.counter, self.next):
-            control.setVisible(overflow)
-        limit = available
-        if overflow:
-            digits = "8" * len(str(len(items)))
-            self.counter.setFixedWidth(self.counter.fontMetrics().horizontalAdvance(f"{digits}/{digits}") + 4)
-            limit -= self.previous.width() + self.next.width() + self.counter.width() + spacing * 4
-        self._pages = [[]]
+        room = available - self.combo.width() - spacing
         used = 0
-        for key, name, label, width in items:
-            if width > limit:
-                label = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, max(0, limit - 46))
-                width = limit
-            if used and used + width > limit:
-                self._pages.append([])
-                used = 0
-            self._pages[-1].append((key, name, label, width))
-            used += width + spacing
-        self.setFixedSize(max(0, min(total, available)), self.combo.height())
-        self._page = min(self._page, len(self._pages) - 1)
-        self._show_selected_page()
-        self._populate()
-        self.sync(style)
-
-    def _show_selected_page(self):
-        self._selected = self.combo.currentData()
-        for page, items in enumerate(self._pages):
-            if any(item[0] == self._selected for item in items):
-                self._page = page
-                break
-
-    def _browse(self, step):
-        target = self._page + step
-        if 0 <= target < len(self._pages):
-            self._page = target
-            self._populate()
-            self.sync(self._style)
-
-    def eventFilter(self, watched, event):  # noqa: N802
-        if event.type() == QEvent.Type.Wheel and len(self._pages) > 1:
-            self.wheelEvent(event)
-            return event.isAccepted()
-        return super().eventFilter(watched, event)
-
-    def wheelEvent(self, event):  # noqa: N802
-        delta = event.angleDelta().x() or event.angleDelta().y()
-        if len(self._pages) <= 1 or not delta:
-            return super().wheelEvent(event)
-        self._browse(-1 if delta > 0 else 1)
-        event.accept()
-
-    def _populate(self):
-        self.previous.setEnabled(self._page > 0)
-        self.next.setEnabled(self._page + 1 < len(self._pages))
-        self.counter.setText(f"{self._page + 1}/{len(self._pages)}")
-        items = self._pages[self._page]
-        for count, (key, name, label, width) in enumerate(items):
-            if count == len(self.buttons):
-                button = QPushButton(self)
-                button.setObjectName("RoleShortcut")
-                button.installEventFilter(self)
-                button.setCheckable(True)
-                button.setIconSize(QSize(20, 20))
-                button.setCursor(Qt.CursorShape.PointingHandCursor)
-                button.clicked.connect(self._select_role)
-                self.layout().insertWidget(count + 1, button)
-                self.buttons.append(button)
-            button = self.buttons[count]
-            button.setProperty("roleKey", key)
-            button.setText(label.replace("&", "&&"))
-            button.setAccessibleName(name)
-            button.setToolTip(name)
-            button.setFixedSize(width, self.combo.height())
-            button.show()
-        while len(self.buttons) > len(items):
+        count = 0
+        metrics = self.fontMetrics()
+        # Keep the dropdown and actions accessible even in a narrow panel.
+        if room >= 76:
+            for index in range(2, self.combo.count()):
+                name = self.combo.itemText(index)
+                label = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, min(96, room - 46))
+                width = metrics.horizontalAdvance(label) + 46
+                if count == len(self.buttons):
+                    button = QPushButton(self.track)
+                    button.setObjectName("RoleShortcut")
+                    button.setCheckable(True)
+                    button.setIconSize(QSize(20, 20))
+                    button.setCursor(Qt.CursorShape.PointingHandCursor)
+                    button.clicked.connect(self._select_role)
+                    button.installEventFilter(self)
+                    self.buttons.append(button)
+                button = self.buttons[count]
+                button.setProperty("roleKey", self.combo.itemData(index))
+                button.setText(label.replace("&", "&&"))
+                button.setAccessibleName(name)
+                button.setToolTip(name)
+                button.setGeometry(used, 0, width, self.combo.height())
+                button.show()
+                used += width + spacing
+                count += 1
+        while len(self.buttons) > count:
             button = self.buttons.pop()
-            self.layout().removeWidget(button)
             button.hide()
             button.deleteLater()
+        total = max(0, used - spacing)
+        width = max(0, min(total, room))
+        self.track.setFixedSize(total, self.combo.height())
+        self.viewport.setFixedSize(width, self.combo.height())
+        self.viewport.setVisible(bool(count))
+        self.setFixedSize(self.combo.width() + (spacing + width if count else 0), self.combo.height())
+        self._scroll_to(-self.track.x())
+        self._selected = None
+        self.sync(style)
+
+    def _scroll_to(self, offset):
+        limit = self.track.width() - self.viewport.width()
+        self.track.move(-max(0, min(offset, limit)), 0)
+
+    def _reveal(self, button):
+        offset = -self.track.x()
+        self._scroll_to(min(button.x(), max(offset, button.x() + button.width() - self.viewport.width())))
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        if event.type() == QEvent.Type.FocusIn and watched in self.buttons:
+            self._reveal(watched)
+        if event.type() == QEvent.Type.Wheel and self.track.width() > self.viewport.width():
+            pixels = event.pixelDelta()
+            angles = event.angleDelta()
+            delta = pixels.x() or pixels.y() or round((angles.x() or angles.y()) * 0.8)
+            self._scroll_to(-self.track.x() - delta)
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
 
     def _select_role(self) -> None:
         button = self.sender()
@@ -245,13 +211,14 @@ class RoleTargetStrip(QWidget):
             button.setChecked(key == self.combo.currentData())
 
     def sync(self, style: Style) -> None:
-        self._style = style
-        if self._selected != self.combo.currentData() and self._pages:
-            self._show_selected_page()
-            self._populate()
+        selected = self.combo.currentData()
+        reveal = selected != self._selected
+        self._selected = selected
         for button in self.buttons:
             key = button.property("roleKey")
-            button.setChecked(key == self.combo.currentData())
+            button.setChecked(key == selected)
+            if reveal and key == selected:
+                self._reveal(button)
             name = key.removeprefix("custom:")
             color = scheme_swatch_color(style, name)
             if button.property("swatch") != color:
