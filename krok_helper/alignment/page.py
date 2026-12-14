@@ -25,18 +25,17 @@ from PyQt6.QtCore import QEvent, QTimer, Qt, pyqtSlot as Slot
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QButtonGroup,
-    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
+    DoubleSpinBox as QDoubleSpinBox,
     BodyLabel,
     CheckBox as QCheckBox,
     ComboBox,
@@ -60,7 +59,7 @@ from krok_helper.ui_motion import (
 )
 from krok_helper.alignment.text import bind_text, text as _t
 from krok_helper.localization import add_choice, localized_processing_message, refresh_bound_text
-from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info
+from krok_helper.qfluent_compat import show_fluent_error, show_fluent_info, vertical_scroll_area
 from krok_helper.project_folder import current_project_folder
 from krok_helper.alignment import export_naming
 from krok_helper.alignment.drop_card import AlignmentDropCard
@@ -642,11 +641,8 @@ class AlignmentPage(QWidget):
                 super().setEnabled(enabled)
                 self._owner._sync_alignment_export_buttons()
 
-        scroll = QScrollArea(self)
+        scroll = vertical_scroll_area(self)
         self.align_scroll_area = scroll
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.installEventFilter(self)
 
         content = QWidget(scroll.viewport())

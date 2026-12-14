@@ -50,7 +50,13 @@ from krok_helper.audio_processing.separation.local_import import (
 )
 from krok_helper.audio_processing.separation.presets import TASK_PRESETS, task_override
 from krok_helper.audio_processing.separation.states import STATE_META, TASK_SPECS, TaskType
-from krok_helper.qfluent_compat import ModelessDialog, ask_fluent_confirm, show_fluent_info
+from krok_helper.qfluent_compat import (
+    ModelessDialog,
+    ask_fluent_confirm,
+    dialog_actions,
+    dialog_layout,
+    show_fluent_info,
+)
 from krok_helper.localization import refresh_bound_text
 from .ui_text import bind, caption, service_error, t
 
@@ -126,9 +132,7 @@ class ModelPickerDialog(ModelessDialog):
 
         bind(self.setWindowTitle, "{task} · 选择模型", task=t(TASK_SPECS[task].title))
         self.resize(620, 560)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
 
         self._title = SubtitleLabel(t("{task} 使用的模型", task=t(TASK_SPECS[task].title)), self)
         layout.addWidget(self._title)
@@ -158,17 +162,12 @@ class ModelPickerDialog(ModelessDialog):
         self._hint.setWordWrap(True)
         layout.addWidget(self._hint)
 
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.addStretch(1)
         cancel = caption(PushButton("取消", self))
         cancel.clicked.connect(self.reject)
-        footer.addWidget(cancel)
         self._ok = caption(PrimaryPushButton("确定", self))
         self._ok.setEnabled(False)
         self._ok.clicked.connect(self.accept)
-        footer.addWidget(self._ok)
-        layout.addLayout(footer)
+        layout.addLayout(dialog_actions(self._ok, cancel))
 
         self._pending_model = current_model
         self._pending_stem = current_stem
@@ -294,9 +293,7 @@ class LocalModelImportDialog(ModelessDialog):
 
         bind(self.setWindowTitle, "{task} · 导入本地模型", task=t(TASK_SPECS[task].title))
         self.resize(640, 420)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
         layout.addWidget(caption(SubtitleLabel("导入本地模型", self)))
 
         weight_row = QHBoxLayout()
@@ -352,17 +349,12 @@ class LocalModelImportDialog(ModelessDialog):
         layout.addWidget(self._hint)
         layout.addStretch(1)
 
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.addStretch(1)
         cancel = caption(PushButton("取消", self))
         cancel.clicked.connect(self.reject)
-        footer.addWidget(cancel)
         self._ok = caption(PrimaryPushButton("导入并绑定", self))
         self._ok.setEnabled(False)
         self._ok.clicked.connect(self._submit)
-        footer.addWidget(self._ok)
-        layout.addLayout(footer)
+        layout.addLayout(dialog_actions(self._ok, cancel))
 
         backend.localImportFinished.connect(self._on_finished)
         backend.localImportFailed.connect(self._on_failed)
@@ -446,9 +438,7 @@ class FolderImportDialog(ModelessDialog):
 
         bind(self.setWindowTitle, "一键导入模型文件夹")
         self.resize(700, 480)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
         layout.addWidget(caption(SubtitleLabel("一键导入模型文件夹", self)))
 
         folder_row = QHBoxLayout()
@@ -481,17 +471,12 @@ class FolderImportDialog(ModelessDialog):
         layout.addWidget(self._hint)
         layout.addStretch(1)
 
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.addStretch(1)
         cancel = caption(PushButton("取消", self))
         cancel.clicked.connect(self.reject)
-        footer.addWidget(cancel)
         self._ok = caption(PrimaryPushButton("导入并绑定", self))
         self._ok.setEnabled(False)
         self._ok.clicked.connect(self._apply)
-        footer.addWidget(self._ok)
-        layout.addLayout(footer)
+        layout.addLayout(dialog_actions(self._ok, cancel))
 
         backend.folderScanStarted.connect(self._on_started)
         backend.folderScanFinished.connect(self._on_finished)

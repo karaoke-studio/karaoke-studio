@@ -26,12 +26,12 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton as QPushButton,
     TextBrowser,
-    TitleLabel,
+    SubtitleLabel,
 )
 
 from krok_helper.config import APP_TITLE
 from krok_helper.localization import add_choice, bind_text, bound_widget, refresh_bound_text, tr
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.theme_workbench import detach_fluent_qss, palette, themed
 from krok_helper.ui_kit import StyledComboBox
 from krok_helper.updater.sources import SOURCE_IDS, SOURCE_LABELS, normalize_order
@@ -63,11 +63,9 @@ class UpdateSourceOrderDialog(_UpdateDialog):
         if parent is not None:
             self.setWindowIcon(parent.windowIcon())
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 24, 24, 20)
-        root.setSpacing(12)
+        root = dialog_layout(self)
 
-        title = bound_widget(TitleLabel("更新源优先级", self), "Updater")
+        title = bound_widget(SubtitleLabel("更新源优先级", self), "Updater")
         root.addWidget(title)
 
         hint = bound_widget(BodyLabel(
@@ -113,15 +111,11 @@ class UpdateSourceOrderDialog(_UpdateDialog):
 
         root.addWidget(body, 1)
 
-        button_row = QHBoxLayout()
-        button_row.setSpacing(12)
         self.yesButton = bound_widget(PrimaryPushButton("确定", self), "Updater")
         self.cancelButton = bound_widget(QPushButton("取消", self), "Updater")
         self.yesButton.clicked.connect(self.accept)
         self.cancelButton.clicked.connect(self.reject)
-        button_row.addWidget(self.yesButton, 1)
-        button_row.addWidget(self.cancelButton, 1)
-        root.addLayout(button_row)
+        root.addLayout(dialog_actions(self.yesButton, self.cancelButton))
 
     def retranslate_ui(self) -> None:
         super().retranslate_ui()

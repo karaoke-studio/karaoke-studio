@@ -12,20 +12,19 @@ from dataclasses import dataclass
 from typing import Any, Callable, Collection, Mapping, Sequence
 
 from PyQt6.QtCore import QEvent, QSize, Qt, QTimer
-from PyQt6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QAbstractItemView, QHBoxLayout, QListWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CheckBox,
     PrimaryPushButton,
     PushButton,
-    SubtitleLabel,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 
 from .models import ARCHIVE_KIND_SCHEDULED, ArchivePage, ArchiveSummary
-from .widgets import ArchiveSearchBox, ArchiveThumbnail, _t, caption, format_time, palette, themed, tint
+from .widgets import ArchiveSearchBox, ArchiveThumbnail, _t, caption, format_time, palette, picker_list, themed
 
 PICKER_PAGE_SIZE = 30
 # Start loading the next page this close to the end of the list.
@@ -110,19 +109,13 @@ class ArchivePickerDialog(ModelessDialog):
         self._alive = True
         self.result_archive: ArchiveSummary | None = None
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(10)
-        root.addWidget(SubtitleLabel(self.windowTitle(), self))
+        root = dialog_layout(self, heading=True)
         root.addWidget(caption("选好稿件后，勾选要复用的标题、分区、标签、简介等内容；已添加的视频和封面会保留。", self))
         self.filter_edit = ArchiveSearchBox(self)
         self.filter_edit.keywordChanged.connect(self._search)
         root.addWidget(self.filter_edit)
 
-        self.list = QListWidget(self)
-        self.list.setObjectName("PublishArchivePickerList")
-        self.list.setFrameShape(QFrame.Shape.NoFrame)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list = picker_list(self, "PublishArchivePickerList")
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # LOAD_AHEAD_PX is in pixels
         self.list.currentItemChanged.connect(lambda *_args: self._sync_buttons())
         self.list.itemDoubleClicked.connect(lambda _item: self._accept())
@@ -134,13 +127,6 @@ class ArchivePickerDialog(ModelessDialog):
         self._check_timer.timeout.connect(self._maybe_load_more)
         self.list.verticalScrollBar().valueChanged.connect(lambda _value: self._check_timer.start())
         self.list.verticalScrollBar().rangeChanged.connect(lambda *_range: self._check_timer.start())
-        themed(self.list, lambda: (
-            f"#PublishArchivePickerList {{ background: {palette().table_header_bg};"
-            f" border: 1px solid {palette().card_border}; border-radius: 8px; padding: 4px; outline: none; }}"
-            f"#PublishArchivePickerList::item {{ border-radius: 6px; }}"
-            f"#PublishArchivePickerList::item:hover {{ background: {palette().table_row_hover}; }}"
-            f"#PublishArchivePickerList::item:selected {{ background: {tint(palette().accent_primary, 0.15)}; }}"
-        ))
         root.addWidget(self.list, 1)
 
         status = QHBoxLayout()
@@ -152,15 +138,11 @@ class ArchivePickerDialog(ModelessDialog):
         status.addWidget(self.more_button)
         root.addLayout(status)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.ok_button = PrimaryPushButton(_t("使用这个稿件"), self)
         self.ok_button.clicked.connect(self._accept)
         cancel = PushButton(_t("取消"), self)
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(self.ok_button)
-        buttons.addWidget(cancel)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(self.ok_button, cancel))
         self.finished.connect(self._closed)
         self._sync_buttons()
         self._load_more()
@@ -317,10 +299,7 @@ class ArchiveReuseDialog(ModelessDialog):
         self.selected_fields: tuple[str, ...] = ()
         self.checks: dict[str, CheckBox] = {}
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(10)
-        root.addWidget(SubtitleLabel(self.windowTitle(), self))
+        root = dialog_layout(self, heading=True)
         heading = BodyLabel(_t("稿件「{title}」", title=title), self)
         heading.setWordWrap(True)
         root.addWidget(heading)
@@ -342,15 +321,11 @@ class ArchiveReuseDialog(ModelessDialog):
         root.addLayout(rows)
         root.addStretch(1)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.ok_button = PrimaryPushButton(_t("填入"), self)
         self.ok_button.clicked.connect(self._accept)
         cancel = PushButton(_t("取消"), self)
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(self.ok_button)
-        buttons.addWidget(cancel)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(self.ok_button, cancel))
         self._sync_buttons()
 
     def _ticked(self) -> tuple[str, ...]:

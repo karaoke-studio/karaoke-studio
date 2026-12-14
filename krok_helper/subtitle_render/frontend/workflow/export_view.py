@@ -14,7 +14,6 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -29,6 +28,7 @@ from qfluentwidgets import (
     ProgressBar as FluentProgressBar,
     PushButton as FluentPushButton,
     RadioButton as FluentRadioButton,
+    ScrollArea,
     SimpleCardWidget,
     SpinBox as FluentSpinBox,
     DoubleSpinBox as FluentDoubleSpinBox,
@@ -37,7 +37,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.localization import LocalizedText, localized_processing_message
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     CODEC_H264,
     CODEC_HEVC,
@@ -277,7 +277,7 @@ def sync_export_preset_enabled(encoder_combo, preset_combo) -> None:
     )
 
 
-class SettingsColumnScrollArea(QScrollArea):
+class SettingsColumnScrollArea(ScrollArea):
     """竖向按内容自适应高度的滚动区。
 
     空间充足时 sizeHint 等于内容高度（配合 Maximum 垂直策略，保持设置列
@@ -329,9 +329,7 @@ class ExportLocationDialog(WorkflowLanguageMixin, ModelessDialog):
         bind(self.setWindowTitle, "导出视频位置与命名")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(520)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
+        layout = dialog_layout(self, heading=True)
 
         title = caption(StrongBodyLabel("导出视频位置", self))
         layout.addWidget(title)
@@ -379,15 +377,11 @@ class ExportLocationDialog(WorkflowLanguageMixin, ModelessDialog):
         layout.addWidget(self.name_error_label)
         self.name_template_edit.textChanged.connect(self._sync_controls)
 
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
         cancel_button = caption(FluentPushButton("取消", self))
         self.ok_button = caption(FluentPrimaryPushButton("确定", self))
         cancel_button.clicked.connect(self.reject)
         self.ok_button.clicked.connect(self.accept)
-        button_row.addWidget(cancel_button)
-        button_row.addWidget(self.ok_button)
-        layout.addLayout(button_row)
+        layout.addLayout(dialog_actions(self.ok_button, cancel_button))
 
         self._initial_dir = initial_dir
         self.source_radio.setChecked(mode != EXPORT_DIR_CUSTOM)

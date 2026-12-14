@@ -19,7 +19,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QListWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
@@ -36,7 +35,13 @@ from qfluentwidgets import (
     SpinBox,
 )
 from krok_helper.localization import LocalizedText, bind_text
-from krok_helper.qfluent_compat import ModelessDialog, exec_modeless_dialog, show_modeless_dialog
+from krok_helper.qfluent_compat import (
+    ModelessDialog,
+    dialog_actions,
+    dialog_layout,
+    exec_modeless_dialog,
+    show_modeless_dialog,
+)
 from krok_helper.subtitle_render.domain.background import (
     IMAGE_SEQUENCE_FPS_PRESETS,
     normalize_sequence_fps,
@@ -401,15 +406,11 @@ def fluent_button_row(
     ok_text: str = "确定",
     cancel_text: str = "取消",
 ) -> tuple[QHBoxLayout, PrimaryPushButton, PushButton]:
-    row = QHBoxLayout()
-    row.addStretch(1)
     ok_button = _label_value(PrimaryPushButton(dialog), ok_text, button=True)
     cancel_button = _label_value(PushButton(dialog), cancel_text, button=True)
     ok_button.clicked.connect(dialog.accept)
     cancel_button.clicked.connect(dialog.reject)
-    row.addWidget(ok_button)
-    row.addWidget(cancel_button)
-    return row, ok_button, cancel_button
+    return dialog_actions(ok_button, cancel_button), ok_button, cancel_button
 
 
 class FluentTextInputDialog(WorkflowLanguageMixin, ModelessDialog):
@@ -429,9 +430,7 @@ class FluentTextInputDialog(WorkflowLanguageMixin, ModelessDialog):
         _display_text(self.setWindowTitle, title)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(400)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
         layout.addWidget(_label_value(BodyLabel(self), label))
         if choices is None:
             control = LineEdit(self)
@@ -476,9 +475,7 @@ class FluentIntInputDialog(WorkflowLanguageMixin, ModelessDialog):
         _display_text(self.setWindowTitle, title)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(400)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
         layout.addWidget(_label_value(BodyLabel(self), label))
         self.control = SpinBox(self)
         self.control.setRange(int(minimum), int(maximum))
@@ -674,9 +671,7 @@ class FluentFpsInputDialog(WorkflowLanguageMixin, ModelessDialog):
         _display_text(self.setWindowTitle, title)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(400)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
         label_widget = _label_value(BodyLabel(self), label)
         label_widget.setWordWrap(True)
         layout.addWidget(label_widget)
@@ -758,9 +753,7 @@ class FluentMultiChoiceDialog(WorkflowLanguageMixin, ModelessDialog):
         self._ok_text = ok_text
         self._choices = [str(choice) for choice in choices]
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
         prompt = _label_value(BodyLabel(self), label)
         prompt.setWordWrap(True)
         layout.addWidget(prompt)

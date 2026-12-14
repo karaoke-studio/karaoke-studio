@@ -15,8 +15,8 @@ import sys
 from weakref import WeakSet
 
 from PyQt6 import sip
-from PyQt6.QtCore import QChar, QObject, Qt, pyqtProperty, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QIconEngine, QPainter, QPen
+from PyQt6.QtCore import QChar, QObject, QRectF, Qt, pyqtProperty, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QIconEngine, QImage, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
 
 # ``QComboBox`` 这个名字在本仓库一律指 qfluentwidgets 的 ``ComboBox``；
 # 换成 PyQt 原生的会让下拉框退回系统外观，和整页对不上。
-from qfluentwidgets import ComboBox as QComboBox
+from qfluentwidgets import AvatarWidget, ComboBox as QComboBox, SimpleCardWidget
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
@@ -239,6 +239,18 @@ class CardWidget(QFrame):
         return layout
 
 
+def settings_card(heading: QLabel) -> tuple[SimpleCardWidget, QGridLayout]:
+    """A two-column form with a heading independent of the field label widths."""
+    card = SimpleCardWidget()
+    layout = QGridLayout(card)
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setHorizontalSpacing(14)
+    layout.setVerticalSpacing(10)
+    layout.setColumnStretch(1, 1)
+    layout.addWidget(heading, 0, 0, 1, 2)
+    return card, layout
+
+
 class ElidedLabel(QLabel):
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -406,6 +418,35 @@ class WhiteComboBoxMenu(ComboBoxMenu):
         painter.setPen(QPen(QColor(p.input_border), 1))
         painter.setBrush(QColor(p.card_bg))
         painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 8, 8)
+
+
+class AvatarLabel(AvatarWidget):
+    """Fluent avatar with a theme-aware initial when the image is unavailable."""
+
+    def __init__(self, size: int = 34, parent: QWidget | None = None, *, video: bool = False) -> None:
+        super().__init__(parent)
+        self.setRadius(size // 2)
+        self._video = video
+        self.setText("▶" if video else "B")
+        from krok_helper.theme_workbench import theme
+        theme.changed.connect(self.update)
+
+    def set_avatar(self, name: str, data: bytes = b"") -> None:
+        self.setText(name.strip()[:1].upper() or "B")
+        self.setImage(QImage.fromData(data) if data else QImage())
+
+    def _drawTextAvatar(self, painter: QPainter) -> None:  # noqa: N802
+        from krok_helper.theme_workbench import palette
+
+        colors = palette()
+        painter.setBrush(QColor(colors.error_bg if self._video else colors.accent_subtle_bg))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QRectF(self.rect()))
+        painter.setPen(QColor(colors.error_text if self._video else colors.accent_badge_text))
+        font = self.font()
+        font.setBold(True)
+        painter.setFont(windows_ui_font(font, device=self))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
 
 
 class StyledComboBox(QComboBox):

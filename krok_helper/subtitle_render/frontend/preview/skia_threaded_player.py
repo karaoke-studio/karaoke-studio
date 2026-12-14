@@ -98,6 +98,7 @@ class ThreadedPlayerControls(QObject):
         }
 
     def retranslate_ui(self):
+        self.window.transport.retranslate_ui()
         group_role = Qt.ItemDataRole.UserRole
         self._filter_model.item(0).setText(t("无滤镜"))
         row = 1

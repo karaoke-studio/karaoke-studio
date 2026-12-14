@@ -73,7 +73,7 @@ from qfluentwidgets import (
     ToolButton as FluentToolButton,
     TransparentToolButton as FluentTransparentToolButton,
 )
-from krok_helper.qfluent_compat import install_fluent_tooltip
+from krok_helper.qfluent_compat import dialog_actions, dialog_layout, install_fluent_tooltip
 from krok_helper.subtitle_render.frontend.properties.controls.role_target import RoleTargetComboBox
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
     role_swatch_icon, role_swatch_state, scheme_swatch_color,
@@ -871,9 +871,7 @@ class _TitleTagDialog(PropertyDialog):
         self.setMinimumSize(420, 300)
         self._tag_rows = list(tags)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(10)
+        layout = dialog_layout(self, heading=True)
         hint = QLabel(self)
         bind(hint.setText, "以下标签读自当前字幕源文件（已排除 @Emoji 图片标签）。"
             "双击或选中后点「插入」，把 {{{label}}} 加到标题文字光标处；"
@@ -892,21 +890,14 @@ class _TitleTagDialog(PropertyDialog):
         self._list.itemDoubleClicked.connect(lambda _item: self._emit_chosen())
         layout.addWidget(self._list, 1)
 
-        button_row = QWidget(self)
-        button_layout = QHBoxLayout(button_row)
-        button_layout.setContentsMargins(0, 0, 0, 0)
-        button_layout.setSpacing(8)
-        insert_button = caption(PrimaryPushButton("插入", button_row))
+        insert_button = caption(PrimaryPushButton("插入", self))
         insert_button.setMinimumHeight(32)
         insert_button.setDefault(True)
         insert_button.clicked.connect(self._emit_chosen)
-        close_button = caption(FluentPushButton("关闭", button_row))
+        close_button = caption(FluentPushButton("关闭", self))
         close_button.setMinimumHeight(32)
         close_button.clicked.connect(self.accept)
-        button_layout.addStretch(1)
-        button_layout.addWidget(close_button)
-        button_layout.addWidget(insert_button)
-        layout.addWidget(button_row)
+        layout.addLayout(dialog_actions(insert_button, close_button))
 
     def _emit_chosen(self) -> None:
         row = self._list.currentRow()

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from PyQt6.QtCore import QObject, QRectF, QSize, QSignalBlocker, QThread, Qt, QTimer, QUrl, pyqtSignal as Signal
+from PyQt6.QtCore import QObject, QSize, QSignalBlocker, QThread, Qt, QTimer, QUrl, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
@@ -48,6 +48,9 @@ from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.background_throttle import UiActivityGuard, ui_active
 from krok_helper.localization import LocalizedText, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import (
+    dialog_actions,
+    dialog_layout,
+    vertical_scroll_area,
     ask_fluent_confirm,
     exec_modeless_dialog,
     install_fluent_tooltip,
@@ -55,8 +58,8 @@ from krok_helper.qfluent_compat import (
     show_fluent_info,
 )
 from krok_helper.qt_ui_font import windows_ui_font
-from krok_helper.ui_kit import StyledComboBox
-from krok_helper.theme_workbench import style_description
+from krok_helper.ui_kit import AvatarLabel, StyledComboBox
+from krok_helper.theme_workbench import palette, style_description
 from krok_helper.project_folder import current_project_folder
 from krok_helper.windows import open_in_explorer
 
@@ -169,9 +172,9 @@ DOWNLOAD_TABLE_ROW_HEIGHT = 62
 DOWNLOAD_TABLE_ACTION_COLUMN = 6
 DOWNLOAD_PROGRESS_REFRESH_MS = 100
 TASK_SWITCH_TITLE_PIXELS = 420
-PLATFORM_STATUS_LOGGED_IN = "#22c55e"
-PLATFORM_STATUS_LOGGED_OUT = "#f43f5e"
-PLATFORM_STATUS_PENDING = "#b45309"
+PLATFORM_STATUS_LOGGED_IN = "logged_in"
+PLATFORM_STATUS_LOGGED_OUT = "logged_out"
+PLATFORM_STATUS_PENDING = "pending"
 DOWNLOAD_TABLE_FIXED_WIDTHS = {0: 114, 4: 178, 6: 134}
 TASK_FILTERS = ("全部任务", TASK_STATUS_WAITING, TASK_STATUS_DOWNLOADING, TASK_STATUS_COMPLETED,
                 TASK_STATUS_FAILED, TASK_STATUS_CANCELLED)
@@ -424,111 +427,6 @@ class QrPlaceholder(QLabel):
         painter.setFont(windows_ui_font(font, device=self))
         painter.drawText(rect.adjusted(12, 124, -12, -8),
                          Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, _t(self._message))
-
-
-class AvatarLabel(QLabel):
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedSize(72, 72)
-        self._pixmap = QPixmap()
-        self._fallback_text = "B"
-
-    def set_avatar(self, image_bytes: bytes, fallback_text: str) -> None:
-        self._fallback_text = (fallback_text or "B").strip()[:1].upper() or "B"
-        self._pixmap = QPixmap()
-        if image_bytes:
-            self._pixmap.loadFromData(image_bytes)
-        self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        del event
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(1, 1, -1, -1)
-        painter.setPen(QPen(QColor("#dbeafe"), 1))
-        painter.setBrush(QColor("#eff6ff"))
-        painter.drawEllipse(rect)
-
-        if not self._pixmap.isNull():
-            scaled = self._pixmap.scaled(
-                rect.size(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            painter.setClipPath(self._build_clip_path(rect))
-            painter.drawPixmap(
-                int(rect.center().x() - scaled.width() / 2),
-                int(rect.center().y() - scaled.height() / 2),
-                scaled,
-            )
-            painter.setClipping(False)
-            return
-
-        painter.setPen(QColor("#2563eb"))
-        font = self.font()
-        font.setPointSize(24)
-        font.setBold(True)
-        painter.setFont(windows_ui_font(font))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._fallback_text)
-
-    def _build_clip_path(self, rect):
-        from PyQt6.QtGui import QPainterPath
-
-        path = QPainterPath()
-        path.addEllipse(QRectF(rect))
-        return path
-
-
-class MiniAvatarLabel(QLabel):
-    def __init__(self, text: str, color: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedSize(30, 30)
-        self._text = text
-        self._color = color
-        self._pixmap = QPixmap()
-
-    def set_avatar(self, image_bytes: bytes, fallback_text: str, color: str = "#38bdf8") -> None:
-        self._text = (fallback_text or "B").strip()[:1].upper() or "B"
-        self._color = color
-        self._pixmap = QPixmap()
-        if image_bytes:
-            self._pixmap.loadFromData(image_bytes)
-        self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        del event
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(1, 1, -1, -1)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(self._color))
-        painter.drawEllipse(rect)
-
-        if not self._pixmap.isNull():
-            scaled = self._pixmap.scaled(
-                rect.size(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            from PyQt6.QtGui import QPainterPath
-
-            path = QPainterPath()
-            path.addEllipse(QRectF(rect))
-            painter.setClipPath(path)
-            painter.drawPixmap(
-                int(rect.center().x() - scaled.width() / 2),
-                int(rect.center().y() - scaled.height() / 2),
-                scaled,
-            )
-            painter.setClipping(False)
-            return
-
-        painter.setPen(QColor("white"))
-        font = self.font()
-        font.setPointSize(10)
-        font.setBold(True)
-        painter.setFont(windows_ui_font(font))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)
 
 
 @dataclass(slots=True)
@@ -837,9 +735,10 @@ class VideoDownloadPage(QWidget):
         self._refresh_preview()
         self._refresh_download_table()
         from krok_helper.theme_workbench import theme
-        theme.changed.connect(self._refresh_task_colors)
+        theme.changed.connect(self._refresh_theme_colors)
 
-    def _refresh_task_colors(self) -> None:
+    def _refresh_theme_colors(self) -> None:
+        self._refresh_account_status_rows()
         if self._tasks:
             self.download_table.viewport().update()
             self._refresh_task_switcher()
@@ -894,9 +793,6 @@ class VideoDownloadPage(QWidget):
         else:
             self.parse_status_label.setToolTip(self.parse_status_label.text())
         self._refresh_account_status_rows()
-        self.cookie_status_text_label.setText(_t(self._cookie_status_source, **self._cookie_status_values))
-        youtube_status = self._youtube_profile.nickname if self._youtube_profile else "未登录"
-        self.youtube_status_text_label.setText(_t(youtube_status))
         if not (self._bilibili_profile and self._bilibili_profile.nickname):
             self.account_name_label.setText(_t("Bilibili 用户"))
         self.qr_placeholder.update()
@@ -1706,7 +1602,6 @@ class VideoDownloadPage(QWidget):
         title_label = QLabel(title)
         dot = QFrame(segment)
         dot.setFixedSize(10, 10)
-        dot.setStyleSheet(f"background: {PLATFORM_STATUS_LOGGED_OUT}; border-radius: 5px;")
         layout.addWidget(title_label, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
@@ -1750,7 +1645,7 @@ class VideoDownloadPage(QWidget):
         account_layout = QVBoxLayout(self.account_profile_widget)
         account_layout.setContentsMargins(16, 16, 16, 16)
         account_layout.setSpacing(8)
-        self.account_avatar_label = AvatarLabel()
+        self.account_avatar_label = AvatarLabel(72)
         self.account_name_label = BodyLabel("Bilibili 用户")
         self.account_name_label.setTextFormat(Qt.TextFormat.PlainText)
         self.account_name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1773,10 +1668,8 @@ class VideoDownloadPage(QWidget):
         status_row_layout.addStretch(1)
         self.cookie_status_dot = QFrame(status_row)
         self.cookie_status_dot.setFixedSize(10, 10)
-        self.cookie_status_dot.setStyleSheet(f"background: {PLATFORM_STATUS_LOGGED_OUT}; border-radius: 5px;")
         status_row_layout.addWidget(self.cookie_status_dot, 0, Qt.AlignmentFlag.AlignVCenter)
         self.cookie_status_text_label = BodyLabel("未登录")
-        self.cookie_status_text_label.setStyleSheet(f"color: {PLATFORM_STATUS_LOGGED_OUT}; font-weight: 400;")
         status_row_layout.addWidget(self.cookie_status_text_label, 0, Qt.AlignmentFlag.AlignVCenter)
         status_row_layout.addStretch(1)
         cookie_layout.addWidget(status_row)
@@ -1827,9 +1720,7 @@ class VideoDownloadPage(QWidget):
         inline_status_layout.addStretch(1)
         self.youtube_status_dot = QFrame(inline_status_row)
         self.youtube_status_dot.setFixedSize(10, 10)
-        self.youtube_status_dot.setStyleSheet(f"background: {PLATFORM_STATUS_LOGGED_OUT}; border-radius: 5px;")
         self.youtube_status_text_label = BodyLabel("未登录")
-        self.youtube_status_text_label.setStyleSheet(f"color: {PLATFORM_STATUS_LOGGED_OUT}; font-weight: 400;")
         inline_status_layout.addWidget(self.youtube_status_dot, 0, Qt.AlignmentFlag.AlignVCenter)
         inline_status_layout.addWidget(self.youtube_status_text_label, 0, Qt.AlignmentFlag.AlignVCenter)
         inline_status_layout.addStretch(1)
@@ -1906,15 +1797,13 @@ class VideoDownloadPage(QWidget):
         layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(8)
 
-        icon = MiniAvatarLabel("B" if platform == SOURCE_BILIBILI else "▶", "#38bdf8" if platform == SOURCE_BILIBILI else "#ef4444")
+        icon = AvatarLabel(30, video=platform == SOURCE_YOUTUBE)
         name_label = BodyLabel(title)
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
         _wb_th(name_label, lambda: f"color: {_wb_pal().text_primary};")
         dot = QFrame(row)
         dot.setFixedSize(10, 10)
-        dot.setStyleSheet(f"background: {PLATFORM_STATUS_LOGGED_OUT}; border-radius: 5px;")
         status_label = BodyLabel("未登录")
-        status_label.setStyleSheet(f"color: {PLATFORM_STATUS_LOGGED_OUT}; font-weight: 400;")
 
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(name_label, 1, Qt.AlignmentFlag.AlignVCenter)
@@ -1993,57 +1882,52 @@ class VideoDownloadPage(QWidget):
                 style.polish(widget)
                 widget.update()
 
-    def _set_platform_dot(self, widget: QWidget, color: str) -> None:
-        widget.setStyleSheet(f"background: {color}; border-radius: 5px;")
-
     def _refresh_account_status_rows(self) -> None:
-        if hasattr(self, "bilibili_segment"):
-            bili_logged_in = self._bilibili_profile is not None
-            bili_color = PLATFORM_STATUS_LOGGED_IN if bili_logged_in else PLATFORM_STATUS_LOGGED_OUT
-            self._set_platform_dot(self.bilibili_segment.status_dot, bili_color)  # type: ignore[attr-defined]
-            self._set_platform_dot(self.bilibili_status_row.status_dot, bili_color)  # type: ignore[attr-defined]
-            self.bilibili_status_row.status_label.setText(  # type: ignore[attr-defined]
-                _t("已登录" if self._bilibili_profile else "未登录")
-            )
-            self.bilibili_status_row.status_label.setStyleSheet(  # type: ignore[attr-defined]
-                f"color: {bili_color}; font-weight: 400;"
-            )
-            self.bilibili_status_row.platform_icon.set_avatar(  # type: ignore[attr-defined]
-                self._bilibili_profile.avatar_bytes if self._bilibili_profile else b"",
-                self._bilibili_profile.nickname if self._bilibili_profile else "B",
-                "#38bdf8",
-            )
+        colors = palette()
+        status_colors = {
+            PLATFORM_STATUS_LOGGED_IN: colors.success_text,
+            PLATFORM_STATUS_LOGGED_OUT: colors.error_text,
+            PLATFORM_STATUS_PENDING: colors.processing_text,
+        }
 
-        if hasattr(self, "youtube_segment"):
-            yt_logged_in = self._youtube_profile is not None
-            yt_color = (PLATFORM_STATUS_LOGGED_IN if self._youtube_profile.nickname == "已验证" else PLATFORM_STATUS_PENDING) if yt_logged_in else PLATFORM_STATUS_LOGGED_OUT
-            self._set_platform_dot(self.youtube_segment.status_dot, yt_color)  # type: ignore[attr-defined]
-            self._set_platform_dot(self.youtube_status_row.status_dot, yt_color)  # type: ignore[attr-defined]
-            self.youtube_status_row.status_label.setText(  # type: ignore[attr-defined]
-                _t(self._youtube_profile.nickname if self._youtube_profile else "未登录")
-            )
-            self.youtube_status_row.status_label.setStyleSheet(  # type: ignore[attr-defined]
-                f"color: {yt_color}; font-weight: 400;"
-            )
+        def show_status(label, text, state, *dots):
+            color = status_colors[state]
+            label.setText(text)
+            label.setStyleSheet(f"color: {color}; font-weight: 400;")
+            for dot in dots:
+                dot.setStyleSheet(f"background: {color}; border-radius: 5px;")
 
-    def _set_cookie_status_display(self, text: str, color: str, **values) -> None:
+        bili = self.bilibili_status_row
+        show_status(
+            bili.status_label, _t("已登录" if self._bilibili_profile else "未登录"),
+            PLATFORM_STATUS_LOGGED_IN if self._bilibili_profile else PLATFORM_STATUS_LOGGED_OUT,
+            self.bilibili_segment.status_dot, bili.status_dot,
+        )
+        show_status(
+            self.cookie_status_text_label, _t(self._cookie_status_source, **self._cookie_status_values),
+            self._cookie_status_state, self.cookie_status_dot,
+        )
+        youtube = self.youtube_status_row
+        text = self._youtube_profile.nickname if self._youtube_profile else "未登录"
+        state = PLATFORM_STATUS_LOGGED_OUT
+        if self._youtube_profile:
+            state = PLATFORM_STATUS_LOGGED_IN if text == "已验证" else PLATFORM_STATUS_PENDING
+        show_status(youtube.status_label, _t(text), state, self.youtube_segment.status_dot, youtube.status_dot)
+        show_status(self.youtube_status_text_label, _t(text), state, self.youtube_status_dot)
+
+    def _set_cookie_status_display(self, text: str, state: str, **values) -> None:
         self._cookie_status_source, self._cookie_status_values = text, values
-        self.cookie_status_text_label.setText(_t(text, **values))
-        self.cookie_status_text_label.setStyleSheet(f"color: {color}; font-weight: 400;")
-        self.cookie_status_dot.setStyleSheet(f"background: {color}; border-radius: 5px;")
+        self._cookie_status_state = state
         self._refresh_account_status_rows()
 
     def _apply_account_profile(self, profile: BilibiliAccountProfile | None) -> None:
         if profile is None:
-            self._bilibili_profile = None
-            self.account_profile_widget.hide()
-            self.qr_wrapper.show()
-            self.logout_cookie_button.setEnabled(False)
-            self._refresh_account_status_rows()
+            self._clear_account_profile()
             return
 
         self._bilibili_profile = profile
-        self.account_avatar_label.set_avatar(profile.avatar_bytes, profile.nickname)
+        self.bilibili_status_row.platform_icon.set_avatar(profile.nickname, profile.avatar_bytes)
+        self.account_avatar_label.set_avatar(profile.nickname, profile.avatar_bytes)
         self.account_name_label.setText(profile.nickname or _t("Bilibili 用户"))
         self.account_profile_widget.show()
         self.qr_wrapper.hide()
@@ -2052,7 +1936,8 @@ class VideoDownloadPage(QWidget):
 
     def _clear_account_profile(self) -> None:
         self._bilibili_profile = None
-        self.account_avatar_label.set_avatar(b"", "B")
+        self.bilibili_status_row.platform_icon.set_avatar("B")
+        self.account_avatar_label.set_avatar("B")
         self.account_name_label.setText(_t("Bilibili 用户"))
         self.account_profile_widget.hide()
         self.qr_wrapper.show()
@@ -2126,13 +2011,7 @@ class VideoDownloadPage(QWidget):
 
     def _refresh_youtube_cookie_status(self) -> None:
         self._youtube_profile = self.cookie_manager.get_profile(SOURCE_YOUTUBE)
-        logged_in = self._youtube_profile is not None
-        color = (PLATFORM_STATUS_LOGGED_IN if self._youtube_profile.nickname == "已验证" else PLATFORM_STATUS_PENDING) if logged_in else PLATFORM_STATUS_LOGGED_OUT
-        text = self._youtube_profile.nickname if self._youtube_profile else "未登录"
         if hasattr(self, "youtube_status_text_label"):
-            self.youtube_status_text_label.setText(_t(text))
-            self.youtube_status_text_label.setStyleSheet(f"color: {color}; font-weight: 400;")
-            self.youtube_status_dot.setStyleSheet(f"background: {color}; border-radius: 5px;")
             busy = self._youtube_login.is_running()
             self.logout_youtube_cookie_button.setEnabled(self.cookie_manager.has_cookie(SOURCE_YOUTUBE) or busy)
             self.logout_youtube_cookie_button.setText(_t("退出登录"))
@@ -2422,9 +2301,7 @@ class VideoDownloadPage(QWidget):
         if parent_window is not None:
             dialog.setWindowIcon(parent_window.windowIcon())
 
-        form_layout = QVBoxLayout(dialog)
-        form_layout.setContentsMargins(24, 24, 24, 20)
-        form_layout.setSpacing(12)
+        form_layout = dialog_layout(dialog)
         form_layout.addWidget(_caption(SubtitleLabel("下载设置")))
         form_layout.addWidget(_caption(CaptionLabel("保存路径")))
 
@@ -2500,16 +2377,11 @@ class VideoDownloadPage(QWidget):
         ytdlp_row.addWidget(ytdlp_update_button, 0)
         form_layout.addLayout(ytdlp_row)
 
-        button_row = QHBoxLayout()
-        button_row.setSpacing(12)
         save_button = _caption(PrimaryPushButton("保存", dialog))
         cancel_button = _caption(PushButton("取消", dialog))
         save_button.clicked.connect(dialog.accept)
         cancel_button.clicked.connect(dialog.reject)
-        button_row.addWidget(save_button, 1)
-        button_row.addWidget(cancel_button, 1)
-        form_layout.addSpacing(4)
-        form_layout.addLayout(button_row)
+        form_layout.addLayout(dialog_actions(save_button, cancel_button))
 
         if not self._exec_dialog(dialog, "下载设置"):
             return
@@ -2679,9 +2551,7 @@ class VideoDownloadPage(QWidget):
         if parent_window is not None:
             dialog.setWindowIcon(parent_window.windowIcon())
 
-        shell = QVBoxLayout(dialog)
-        shell.setContentsMargins(24, 24, 24, 20)
-        shell.setSpacing(12)
+        shell = dialog_layout(dialog)
         shell.addWidget(_caption(SubtitleLabel("选择要添加到下载列表的分 P")))
 
         hint = _caption(CaptionLabel("检测到这是一个 Bilibili 多分 P 视频。勾选需要下载的分 P 后再添加到下载列表。"))
@@ -2689,9 +2559,7 @@ class VideoDownloadPage(QWidget):
         style_description(hint)
         shell.addWidget(hint)
 
-        scroll_area = FluentScrollArea(dialog)
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_area = vertical_scroll_area(dialog)
         content = QWidget(scroll_area)
         content.setStyleSheet("background: transparent; border: 0;")
         content_layout = QVBoxLayout(content)
@@ -2721,16 +2589,11 @@ class VideoDownloadPage(QWidget):
         tool_row.addStretch(1)
         shell.addLayout(tool_row)
 
-        button_row = QHBoxLayout()
-        button_row.setSpacing(12)
         add_button = _caption(PrimaryPushButton("添加选中分 P", dialog))
         cancel_button = _caption(PushButton("取消", dialog))
         add_button.clicked.connect(dialog.accept)
         cancel_button.clicked.connect(dialog.reject)
-        button_row.addWidget(add_button, 1)
-        button_row.addWidget(cancel_button, 1)
-        shell.addSpacing(4)
-        shell.addLayout(button_row)
+        shell.addLayout(dialog_actions(add_button, cancel_button))
 
         if not self._exec_dialog(dialog, "选择 Bilibili 分 P"):
             return []

@@ -26,7 +26,6 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QProxyStyle,
     QStyle,
-    QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
@@ -43,6 +42,7 @@ from qfluentwidgets import (
     ToolTip,
 )
 
+from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.localization import localized_processing_message
 from krok_helper.subtitle_render.domain.models import (
     PRESET_REFERENCE_HEIGHT,
@@ -313,9 +313,7 @@ class _StylePresetDetailsDialog(PropertyDialog):
         bind(self.setWindowTitle, "保存到软件预设库")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(440)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
         hint = caption(CaptionLabel("保存后可在其他项目中复用该角色方案。", self))
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -364,10 +362,7 @@ class _RolePresetGroupDialog(PropertyDialog):
         self.setMinimumWidth(520)
         self._combos: dict[str, FluentComboBox] = {}
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
-        layout.addWidget(caption(SubtitleLabel("选择角色预设分组", self)))
+        layout = dialog_layout(self, heading=True)
         prompt = caption(BodyLabel(
             "多个分组中存在以下角色，请分别选择想要应用的分组。", self
         ))
@@ -468,9 +463,7 @@ class StylePresetManagerDialog(PropertyDialog):
         self._hover_preview_timer.setInterval(300)
         self._hover_preview_timer.timeout.connect(self._show_hovered_preset_preview)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
 
         title = caption(SubtitleLabel("样式预设库", self))
         themed(
@@ -555,19 +548,13 @@ class StylePresetManagerDialog(PropertyDialog):
         edit_row.addWidget(self._delete_btn)
         layout.addLayout(edit_row)
 
-        button_row = QHBoxLayout()
-        button_row.setContentsMargins(0, 4, 0, 0)
-        button_row.addStretch(1)
         self._apply_btn = caption(FluentPushButton("应用到当前目标", self))
         self._apply_btn.clicked.connect(self._on_apply)
         self._import_btn = caption(FluentPrimaryPushButton("导入选中项为项目角色", self))
         self._import_btn.clicked.connect(self._on_import_selected)
         close_btn = caption(FluentPushButton("关闭", self))
         close_btn.clicked.connect(self.accept)
-        button_row.addWidget(self._apply_btn)
-        button_row.addWidget(self._import_btn)
-        button_row.addWidget(close_btn)
-        layout.addLayout(button_row)
+        layout.addLayout(dialog_actions(self._apply_btn, self._import_btn, close_btn))
 
         self._populate_list()
 

@@ -44,6 +44,7 @@ from qfluentwidgets import (
     TransparentToolButton as FluentTransparentToolButton,
 )
 
+from krok_helper.qfluent_compat import dialog_layout
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.paint import (
     MATERIAL_KIND_LABELS, ColorLayerKey, KaraokeColorState, PaintFill,
@@ -629,9 +630,7 @@ class _GradientStopsPasteDialog(PropertyDialog):
         self.setMinimumSize(520, 360)
         self._stops: list[tuple[float, str]] = []
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
 
         hint = CaptionLabel("", self)
         bind(hint.setText, "粘贴 Lin-K Lyrics {label}关键点 JSON。应用后仅替换当前{label}条的颜色和位置。", label=t(label))

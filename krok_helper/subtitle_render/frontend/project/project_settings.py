@@ -7,17 +7,16 @@ from krok_helper.subtitle_render.frontend.widgets.text import EditorDialogLangua
 from typing import Optional
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
     PrimaryPushButton as FluentPrimaryPushButton,
     PushButton as FluentPushButton,
     SpinBox as FluentSpinBox,
-    StrongBodyLabel,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 
 
 class AutoSaveSettingsDialog(EditorDialogLanguage, ModelessDialog):
@@ -34,11 +33,7 @@ class AutoSaveSettingsDialog(EditorDialogLanguage, ModelessDialog):
         bind(self.setWindowTitle, "项目保存与备份")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(420)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
-
-        layout.addWidget(caption(StrongBodyLabel("项目保存与备份", self)))
+        layout = dialog_layout(self, heading=True)
         self.enabled_check = caption(CheckBox("启用字幕项目自动保存", self))
         self.enabled_check.setChecked(enabled)
         layout.addWidget(self.enabled_check)
@@ -65,15 +60,11 @@ class AutoSaveSettingsDialog(EditorDialogLanguage, ModelessDialog):
         layout.addLayout(backup_row)
         layout.addWidget(caption(CaptionLabel("放弃未保存修改时，另保留 7 天紧急备份。", self)))
 
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
         cancel_button = caption(FluentPushButton("取消", self))
         ok_button = caption(FluentPrimaryPushButton("保存设置", self))
         cancel_button.clicked.connect(self.reject)
         ok_button.clicked.connect(self.accept)
-        button_row.addWidget(cancel_button)
-        button_row.addWidget(ok_button)
-        layout.addLayout(button_row)
+        layout.addLayout(dialog_actions(ok_button, cancel_button))
 
         self.enabled_check.toggled.connect(self.interval_spin.setEnabled)
         self.interval_spin.setEnabled(enabled)

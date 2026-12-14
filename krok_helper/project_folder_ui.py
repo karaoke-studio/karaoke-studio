@@ -35,6 +35,8 @@ from qfluentwidgets import (
 from krok_helper.localization import LocalizedText, bind_text, refresh_bound_text
 from krok_helper.project_folder import ProjectFolderState, current_project_folder, sanitize_folder_name
 from krok_helper.qfluent_compat import (
+    dialog_actions,
+    dialog_layout,
     ModelessDialog,
     exec_modeless_dialog,
     resolve_fluent_dialog_parent,
@@ -105,9 +107,8 @@ class ProjectFolderCreateDialog(ModelessDialog):
         if parent is not None:
             self.setWindowIcon(parent.window().windowIcon())
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(0)
+        layout = dialog_layout(self, heading=True, spacing=0)
+        layout.addSpacing(12)
 
         def field(caption_text: str, widget_or_layout) -> None:
             label = BodyLabel(self)
@@ -145,18 +146,13 @@ class ProjectFolderCreateDialog(ModelessDialog):
         self._preview_path = ""
 
         layout.addSpacing(20)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        buttons.addStretch(1)
         self.create_button = PrimaryPushButton(self)
         bind_text(self.create_button.setText, CONTEXT, "新建")
         self.create_button.clicked.connect(self._create)
         cancel = PushButton(self)
         bind_text(cancel.setText, CONTEXT, "取消")
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(self.create_button)
-        buttons.addWidget(cancel)
-        layout.addLayout(buttons)
+        layout.addLayout(dialog_actions(self.create_button, cancel))
 
         self.name_edit.textChanged.connect(self._refresh_preview)
         self.location_edit.textChanged.connect(self._refresh_preview)

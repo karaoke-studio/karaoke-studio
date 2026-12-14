@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -44,7 +43,14 @@ from qfluentwidgets import (
 )
 
 from krok_helper.localization import bind_text
-from krok_helper.qfluent_compat import ModelessDialog, ask_fluent_confirm, show_fluent_error, show_fluent_info
+from krok_helper.qfluent_compat import (
+    ModelessDialog,
+    ask_fluent_confirm,
+    dialog_actions,
+    dialog_layout,
+    show_fluent_error,
+    show_fluent_info,
+)
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import CardWidget
 
@@ -58,9 +64,9 @@ from .api import (
     CreatorApi,
     EditTooFrequentError,
 )
-from .autoscroll import enable_middle_button_scrolling
 from .models import TITLE_MAX_LENGTH, ArchiveSummary
 from .widgets import (
+    publish_scroll,
     CONTEXT,
     ArchiveSearchBox,
     ArchiveThumbnail,
@@ -104,19 +110,6 @@ class _PendingRename:
     retries: int = 0
 
 
-def _transparent_scroll(widget: QWidget) -> QScrollArea:
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QFrame.Shape.NoFrame)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
-    scroll.viewport().setAutoFillBackground(False)
-    widget.setObjectName(widget.objectName() or f"PublishScroll{id(widget)}")
-    widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
-    scroll.setWidget(widget)
-    return enable_middle_button_scrolling(scroll)
-
-
 def _clear(layout) -> None:
     while layout.count():
         item = layout.takeAt(0)
@@ -144,10 +137,7 @@ class CollectionEditDialog(ModelessDialog):
         self.setMinimumWidth(560)
         self.cover_image = b""
         self.cover_url = collection.cover if collection else ""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
-        layout.addWidget(SubtitleLabel(self.windowTitle(), self))
+        layout = dialog_layout(self, heading=True)
 
         layout.addWidget(field_label("标题", self))
         self.title_edit = LineEdit(self)
@@ -188,15 +178,11 @@ class CollectionEditDialog(ModelessDialog):
         self.end_switch.setVisible(collection is not None)
         layout.addWidget(self.end_switch)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.ok_button = PrimaryPushButton(_t("保存") if collection else _t("创建"), self)
         self.ok_button.clicked.connect(self._accept)
         cancel = PushButton(_t("取消"), self)
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(self.ok_button)
-        buttons.addWidget(cancel)
-        layout.addLayout(buttons)
+        layout.addLayout(dialog_actions(self.ok_button, cancel))
 
     def title(self) -> str:
         return self.title_edit.text().strip()
@@ -285,10 +271,7 @@ class ArchivePickerDialog(ModelessDialog):
         self._rows: list[_PickerRow] = []
         self.setWindowTitle(_t("添加稿件到合集"))
         self.resize(640, 640)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(10)
-        layout.addWidget(SubtitleLabel(self.windowTitle(), self))
+        layout = dialog_layout(self, heading=True)
         layout.addWidget(caption("已在这个合集里的稿件不会列出。稿件按选择的先后顺序加入合集末尾。", self))
         self.search_edit = ArchiveSearchBox(self)
         self.search_edit.keywordChanged.connect(self._search)
@@ -299,7 +282,7 @@ class ArchivePickerDialog(ModelessDialog):
         self.list_layout.setContentsMargins(0, 0, 6, 0)
         self.list_layout.setSpacing(0)
         self.list_layout.addStretch(1)
-        self.scroll = _transparent_scroll(body)
+        self.scroll = publish_scroll(body)
         layout.addWidget(self.scroll, 1)
         # Checked from the event loop, never inside the scroll bar's signals, which also fire
         # while rows are being added.
@@ -1253,7 +1236,7 @@ class CollectionsPanel(QWidget):
         self.list_empty = EmptyState(FIF.LIBRARY, "还没有合集", "", list_body)
         self.card_layout.addWidget(self.list_empty)
         self.card_layout.addStretch(1)
-        self._list_scroll = _transparent_scroll(list_body)
+        self._list_scroll = publish_scroll(list_body)
         left.addWidget(self._list_scroll, 1)
         left_host = QWidget(self)
         left_host.setLayout(left)
@@ -1341,15 +1324,7 @@ class CollectionsPanel(QWidget):
         self.episode_list.setObjectName("PublishEpisodeList")
         self.episodes_empty = EmptyState(FIF.VIDEO, "合集里还没有稿件", "", self.episode_list)
         self.episode_list.empty = self.episodes_empty
-        # Not _transparent_scroll: a stylesheet on the list would clear its opaque attribute.
-        self.episode_scroll = QScrollArea()
-        self.episode_scroll.setWidgetResizable(True)
-        self.episode_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.episode_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.episode_scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
-        self.episode_scroll.viewport().setAutoFillBackground(False)
-        self.episode_scroll.setWidget(self.episode_list)
-        enable_middle_button_scrolling(self.episode_scroll)
+        self.episode_scroll = publish_scroll(self.episode_list, opaque=True)
         detail.addWidget(self.episode_scroll, 1)
 
         self.no_selection = EmptyState(FIF.LIBRARY, "选择一个合集", "", self)

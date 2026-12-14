@@ -11,12 +11,12 @@ from threading import Event, Thread
 
 from PyQt6.QtCore import QElapsedTimer, QPointF, QRectF, QTimer, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, CaptionLabel, LineEdit, PrimaryPushButton, PushButton, SpinBox, StrongBodyLabel
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QWidget
+from qfluentwidgets import BodyLabel, CaptionLabel, LineEdit, PrimaryPushButton, PushButton, SpinBox
 
 from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import find_tool
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.frame_rate import frame_count, frame_rate, frame_timestamp
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
@@ -297,10 +297,7 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
                 start, stop = selected.start, selected.stop
             except ProcessingError:
                 pass
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 18, 24, 20)
-        layout.setSpacing(10)
-        layout.addWidget(caption(StrongBodyLabel("导出片段", self)))
+        layout = dialog_layout(self, heading=True)
         self.preview = PreviewPanel(self)
         self.preview.setAcceptDrops(False)
         self.proof_image = QLabel(self)
@@ -386,15 +383,11 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
         hint = caption(CaptionLabel("沿用导出页的格式、分辨率、帧率和编码设置；范围包含片头片尾，结束时间不包含在内。", self))
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        actions = QHBoxLayout()
-        actions.addStretch(1)
         cancel = caption(PushButton("取消", self))
         cancel.clicked.connect(self.reject)
-        actions.addWidget(cancel)
         self.export_button = caption(PrimaryPushButton("导出片段", self))
         self.export_button.clicked.connect(self.accept)
-        actions.addWidget(self.export_button)
-        layout.addLayout(actions)
+        layout.addLayout(dialog_actions(self.export_button, cancel))
         self.start_edit.valueChanged.connect(self._range_edited)
         self.end_edit.valueChanged.connect(self._range_edited)
         self.start_edit.lineEdit().textEdited.connect(self._update_output)

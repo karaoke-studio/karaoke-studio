@@ -23,13 +23,12 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from qfluentwidgets import FluentIcon
+from qfluentwidgets import FluentIcon, PushButton
 
 from krok_helper.localization import refresh_bound_text
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
@@ -166,22 +165,11 @@ class DropPanel(QFrame):
                 w.setParent(None)
         self._content_layout.addWidget(widget)
 
-    def add_empty_action(self, text: str, callback) -> QPushButton:
+    def add_empty_action(self, text: str, callback) -> PushButton:
         """在空态提示下增加一个可直接发现的素材操作按钮。"""
-        button = caption(QPushButton(text, self._empty_page))
+        button = caption(PushButton(text, self._empty_page))
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(callback)
-        themed(
-            button,
-            lambda: (
-                f"QPushButton {{ color: {palette().secondary_button_text}; "
-                f"background: {palette().secondary_button_bg}; border: 1px solid {palette().input_border}; "
-                f"{palette().raised_edge_qss} border-radius: 7px; padding: 6px 12px; }} "
-                f"QPushButton:hover, QPushButton:focus {{ background: {palette().accent_subtle_bg}; "
-                f"border-color: {palette().input_border_focus}; color: {palette().result_accent_text}; }} "
-                f"QPushButton:pressed {{ background: {palette().preview_selection_bg}; {palette().inset_edge_qss} }}"
-            ),
-        )
         self._empty_actions.addWidget(button)
         return button
 

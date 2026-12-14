@@ -20,7 +20,6 @@ from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -61,7 +60,7 @@ from krok_helper.qfluent_compat import (
     show_fluent_info,
 )
 from krok_helper.settings import AppSettings, sync_baseline_field, write_app_settings_namespace
-from krok_helper.ui_kit import CardWidget, ControlBar, apply_card_shadow
+from krok_helper.ui_kit import AvatarLabel, CardWidget, ControlBar, apply_card_shadow
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 from krok_helper.ui_motion import TaskProgressBar
 
@@ -82,7 +81,6 @@ from .api import (
     StaffRule,
     Topic,
 )
-from .autoscroll import enable_middle_button_scrolling
 from .models import (
     COPYRIGHT_ORIGINAL,
     COPYRIGHT_REPRINT,
@@ -141,6 +139,7 @@ from .staff_picker import StaffPickerDialog, StaffRow
 from .topic_picker import TopicPickerDialog
 from .session import CreatorSession
 from .widgets import (
+    publish_scroll,
     COLOR_COVER,
     COLOR_DESC,
     COLOR_INFO,
@@ -149,7 +148,6 @@ from .widgets import (
     ArchiveRow,
     ArchiveSearchBox,
     AutoConfirmTimePicker,
-    AvatarLabel,
     CoverView,
     Divider,
     EmptyState,
@@ -264,18 +262,6 @@ def _fetch(session: CreatorSession, url: str) -> bytes:
         return session.request("GET", url, timeout=20).content
     except Exception:  # noqa: BLE001 - pictures are decoration only
         return b""
-
-
-def _transparent_scroll(widget: QWidget) -> QScrollArea:
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QFrame.Shape.NoFrame)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; }")
-    scroll.viewport().setAutoFillBackground(False)
-    widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
-    scroll.setWidget(widget)
-    return enable_middle_button_scrolling(scroll)
 
 
 def _card(spacing: int = 12) -> tuple[CardWidget, QVBoxLayout]:
@@ -591,7 +577,7 @@ class BilibiliPublishPage(QWidget):
 
         # Attach the scroll body before populating the cards. Reparenting a
         # complete form would repolish every Fluent input in a single turn.
-        self._compose_scroll = _transparent_scroll(body)
+        self._compose_scroll = publish_scroll(body)
         outer.addWidget(self._compose_scroll, 1)
         left.addWidget(self._build_videos_card())
         left.addWidget(self._build_cover_card())
@@ -1009,7 +995,7 @@ class BilibiliPublishPage(QWidget):
         self.archive_empty = EmptyState(FIF.LIBRARY, "还没有稿件", "", self.archive_body)
         self.archive_list.addWidget(self.archive_empty)
         self.archive_list.addStretch(1)
-        self._manage_scroll = _transparent_scroll(self.archive_body)
+        self._manage_scroll = publish_scroll(self.archive_body)
         layout.addWidget(self._manage_scroll, 1)
         self.pagination = Pagination(page)
         self.pagination.pageRequested.connect(self._load_archives)

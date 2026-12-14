@@ -33,6 +33,8 @@ from qfluentwidgets import (
     FluentIcon as FIF,
     IconWidget,
     LineEdit,
+    ListWidget,
+    ScrollArea,
     PushButton,
     SearchLineEdit,
     StrongBodyLabel,
@@ -44,9 +46,11 @@ from qfluentwidgets import (
 from qfluentwidgets.components.date_time.picker_base import PickerPanel
 from strange_uta_game.frontend.fluent_widgets import ThemedMenuLineEdit
 
+from krok_helper.qfluent_compat import vertical_scroll_area
 from krok_helper.localization import bind_text, refresh_bound_text, tr
 from krok_helper.ui_motion import TaskProgressBar
 
+from .autoscroll import enable_middle_button_scrolling
 from .models import (
     ARCHIVE_KIND_PRIVATE,
     ARCHIVE_KIND_PUBLISHED,
@@ -60,7 +64,6 @@ from .models import (
 
 CONTEXT = "Publish"
 
-BILIBILI_BLUE = "#00A1D6"
 COLOR_VIDEO = "#2F6BFF"
 COLOR_COVER = "#F04452"
 COLOR_INFO = "#7C5CFF"
@@ -76,6 +79,25 @@ KIND_COLORS = {
 }
 JOINT_COLOR = "#7C5CFF"
 TAG_SEPARATORS = ("，", "、", ";", "；", "\n", ",")
+
+
+def publish_scroll(widget: QWidget, *, opaque: bool = False) -> ScrollArea:
+    scroll = vertical_scroll_area()
+    scroll.viewport().setAutoFillBackground(False)
+    # The episode drag view needs WA_OpaquePaintEvent, which a stylesheet would clear.
+    if not opaque:
+        widget.setObjectName(widget.objectName() or f"PublishScroll{id(widget)}")
+        widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
+    scroll.setWidget(widget)
+    enable_middle_button_scrolling(scroll)
+    return scroll
+
+
+def picker_list(parent: QWidget, name: str) -> ListWidget:
+    view = ListWidget(parent)
+    view.setObjectName(name)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    return view
 
 
 def _t(source: str, **values) -> str:
@@ -1986,43 +2008,6 @@ class EmptyState(QWidget):
             bind_text(self.hint_label.setText, CONTEXT, hint, **values)
         else:
             self.hint_label.setText("")
-
-
-class AvatarLabel(QWidget):
-    """Round avatar; falls back to the first letter of the name on Bilibili blue."""
-
-    def __init__(self, size: int = 34, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedSize(size, size)
-        self._pixmap = QPixmap()
-        self._letter = ""
-
-    def set_avatar(self, name: str, data: bytes = b"") -> None:
-        pixmap = QPixmap()
-        self._pixmap = pixmap if data and pixmap.loadFromData(data) else QPixmap()
-        self._letter = name[:1].upper()
-        self.update()
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        rect = QRectF(self.rect())
-        path = QPainterPath()
-        path.addEllipse(rect)
-        painter.setClipPath(path)
-        if not self._pixmap.isNull():
-            scaled = self._pixmap.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                         Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap(0, 0, scaled)
-        else:
-            painter.fillPath(path, QColor(BILIBILI_BLUE if self._letter else palette().text_disabled))
-            painter.setPen(QColor("#FFFFFF"))
-            font = QFont(painter.font())
-            font.setBold(True)
-            font.setPointSizeF(11)
-            painter.setFont(font)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._letter or "B")
-        painter.end()
 
 
 def image_to_jpeg(image, max_width: int = 1920) -> bytes:

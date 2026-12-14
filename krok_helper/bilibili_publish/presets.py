@@ -15,7 +15,6 @@ from typing import Any, Callable, Mapping, Sequence
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
@@ -38,12 +37,12 @@ from qfluentwidgets import (
 )
 
 from krok_helper.localization import bind_text
-from krok_helper.qfluent_compat import ModelessDialog, show_fluent_info
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout, show_fluent_info
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 
 from .mention_edit import MentionTextEdit
 from .models import TAG_MAX_COUNT, TITLE_MAX_LENGTH
-from .widgets import CONTEXT, _t, caption, field_label, palette, themed, tint
+from .widgets import CONTEXT, _t, caption, field_label, palette, picker_list, themed, tint
 
 __all__ = [
     "DESC_PLACEHOLDERS",
@@ -318,19 +317,7 @@ class _TokenButton(QPushButton):
 
 
 def _styled_list(parent: QWidget) -> QListWidget:
-    widget = QListWidget(parent)
-    widget.setObjectName("PublishTemplateList")
-    widget.setFrameShape(QFrame.Shape.NoFrame)
-    widget.setSpacing(2)
-    themed(widget, lambda: (
-        f"#PublishTemplateList {{ background: {palette().table_header_bg};"
-        f" border: 1px solid {palette().card_border}; border-radius: 8px; padding: 4px; outline: none; }}"
-        f"#PublishTemplateList::item {{ border-radius: 6px; padding: 7px 10px; color: {palette().text_primary}; }}"
-        f"#PublishTemplateList::item:hover {{ background: {palette().table_row_hover}; }}"
-        f"#PublishTemplateList::item:selected {{ background: {tint(palette().accent_primary, 0.15)};"
-        f" color: {palette().accent_hover}; font-weight: 600; }}"
-    ))
-    return widget
+    return picker_list(parent, "PublishTemplateList")
 
 
 class PublishTemplatesDialog(ModelessDialog):
@@ -372,9 +359,7 @@ class PublishTemplatesDialog(ModelessDialog):
         self.setWindowTitle(_t("投稿模板管理"))
         self.resize(700, 520)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
+        layout = dialog_layout(self)
 
         top = QHBoxLayout()
         top.setSpacing(12)
@@ -397,15 +382,11 @@ class PublishTemplatesDialog(ModelessDialog):
         self.stack.addWidget(self.desc_tab)
         layout.addWidget(self.stack, 1)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.save_button = PrimaryPushButton(_t("保存"), self)
         self.save_button.clicked.connect(self._accept)
         self.cancel_button = PushButton(_t("取消"), self)
         self.cancel_button.clicked.connect(self.reject)
-        buttons.addWidget(self.save_button)
-        buttons.addWidget(self.cancel_button)
-        layout.addLayout(buttons)
+        layout.addLayout(dialog_actions(self.save_button, self.cancel_button))
 
         self._refresh_title_list()
         self._refresh_desc_list()

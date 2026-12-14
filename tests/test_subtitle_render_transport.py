@@ -191,6 +191,23 @@ def test_preview_quality_caps_lower_tiers_and_preserves_full_quality():
     assert normalize_preview_quality("unknown") == "high"
 
 
+def test_preview_quality_keyboard_selection(qapp):
+    from PyQt6.QtTest import QTest
+    from qfluentwidgets import ComboBox
+
+    bar = _bar(qapp)
+    combo = bar._preview_quality_combo
+    assert isinstance(combo, ComboBox)
+    seen = []
+    bar.previewQualityChanged.connect(seen.append)
+    QTest.keyClick(combo, Qt.Key.Key_Up)
+    assert combo.currentIndex() == 1
+    assert seen == [combo.itemData(1)]
+    QTest.keyClick(combo, Qt.Key.Key_End)
+    assert bar.preview_quality() == "high"
+    assert seen == [combo.itemData(1), "high"]
+
+
 def test_transport_preview_quality_defaults_and_emits(qapp):
     bar = _bar(qapp)
     seen: list[str] = []
@@ -1521,6 +1538,8 @@ def test_timecode_click_copies_displayed_time_and_flashes(qapp):
 
 
 def test_timecode_menu_copies_time_when_menu_opened(qapp):
+    from PyQt6.QtTest import QTest
+
     bar = _bar(qapp)
     bar.set_duration(400_000)
     bar.set_time(261_153)
@@ -1530,6 +1549,8 @@ def test_timecode_menu_copies_time_when_menu_opened(qapp):
     bar.set_time(300_000)  # time moves on while the menu is open
     actions["lrc"].trigger()
     assert QApplication.clipboard().text() == "[04:21.15]"
+    # Let Windows service OLE clipboard requests between the two simulated clicks.
+    QTest.qWait(30)
     actions["milliseconds"].trigger()
     assert QApplication.clipboard().text() == "261153"
     assert "04:21.153" in actions["milliseconds_clock"].text()

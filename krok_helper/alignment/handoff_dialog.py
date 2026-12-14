@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QWidget
 
 # 勾选框与「取消」必须用 qfluentwidgets 的实现 —— ``gui_qt`` 里这两个名字是
 # ``CheckBox as QCheckBox`` / ``PushButton as QPushButton`` 的别名。换成
@@ -16,9 +16,10 @@ from qfluentwidgets import (
     CheckBox as QCheckBox,
     PrimaryPushButton,
     PushButton as QPushButton,
-    TitleLabel,
+    SubtitleLabel,
 )
 
+from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.alignment.text import bind_text
 from krok_helper.localization import refresh_bound_text
 
@@ -44,10 +45,8 @@ class AlignmentHandoffDialog(QDialog):
         if parent is not None:
             self.setWindowIcon(parent.windowIcon())
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(12)
-        title = bind_text(TitleLabel(self), title_source)
+        layout = dialog_layout(self)
+        title = bind_text(SubtitleLabel(self), title_source)
         layout.addWidget(title)
 
         summary = bind_text(
@@ -74,16 +73,11 @@ class AlignmentHandoffDialog(QDialog):
         layout.addWidget(self.subtitle_check)
         layout.addWidget(self.hires_check)
 
-        layout.addSpacing(8)
-        button_layout = QHBoxLayout()
-        button_layout.setSpacing(12)
         self.yesButton = bind_text(PrimaryPushButton(self), "确认")
         self.cancelButton = bind_text(QPushButton(self), "取消")
         self.yesButton.clicked.connect(self.accept)
         self.cancelButton.clicked.connect(self.reject)
-        button_layout.addWidget(self.yesButton, 1)
-        button_layout.addWidget(self.cancelButton, 1)
-        layout.addLayout(button_layout)
+        layout.addLayout(dialog_actions(self.yesButton, self.cancelButton))
         self.setMinimumWidth(620)
 
     def selections(self) -> tuple[bool, bool]:

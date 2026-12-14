@@ -21,12 +21,8 @@ from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFileDialog,
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
     QLabel,
     QListWidget,
-    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -45,6 +41,7 @@ from qfluentwidgets import (
     RadioButton as QRadioButton,
     SettingCard,
     SettingCardGroup,
+    StrongBodyLabel,
     SubtitleLabel,
     SwitchButton,
 )
@@ -71,6 +68,9 @@ from krok_helper.pipeline import (
     validate_output_name_template,
 )
 from krok_helper.qfluent_compat import (
+    dialog_actions,
+    dialog_layout,
+    vertical_scroll_area,
     ModelessDialog,
     ask_fluent_confirm,
     exec_modeless_dialog,
@@ -86,7 +86,7 @@ from krok_helper.settings import (
     sync_baseline_field,
     write_appearance_settings,
 )
-from krok_helper.ui_kit import StyledComboBox, select_color
+from krok_helper.ui_kit import StyledComboBox, select_color, settings_card
 from krok_helper.updater import ensure_updater_settings
 from krok_helper.updater.dialogs import UpdateSourceOrderDialog
 from krok_helper.updater.progress_text import localized_update_text
@@ -233,10 +233,7 @@ def add_setting_card_actions(card: SettingCard, *widgets: QWidget, spacing: int 
 
 def build_settings_tab_page(parent: QWidget, groups: list[SettingCardGroup]) -> FluentScrollArea:
     """把若干 ``SettingCardGroup`` 装进一个透明背景的纵向 Fluent 滚动页。"""
-    page = FluentScrollArea(parent)
-    page.setWidgetResizable(True)
-    page.setFrameShape(QFrame.Shape.NoFrame)
-    page.enableTransparentBackground()
+    page = vertical_scroll_area(parent)
     content = QWidget(page.viewport())
     layout = QVBoxLayout(content)
     layout.setContentsMargins(2, 8, 10, 4)
@@ -637,29 +634,37 @@ class SettingsDialogs(QObject):
                 _t("生成诊断包失败：{error}", error=message),
             )
 
+    @staticmethod
+    def _settings_header(
+        dialog: _SettingsDialog, outer: QVBoxLayout, title: str,
+    ) -> tuple[SubtitleLabel, QPushButton, QPushButton]:
+        from krok_helper.theme_workbench import style_primary_button
+
+        heading = SubtitleLabel(title, dialog)
+        save_button = PrimaryActionButton(FIF.SAVE, "保存设置", dialog)
+        style_primary_button(save_button)
+        close_button = ActionButton("关闭", dialog)
+        close_button.clicked.connect(dialog.close)
+        dialog.entry_widgets = (heading, save_button, close_button)
+        outer.addLayout(dialog_actions(save_button, close_button, leading=heading))
+        return dialog.entry_widgets
+
     def open_page_settings(self, context: str) -> None:
         dialog = _SettingsDialog(self._parent)
         title = "波形对齐设置" if context == "align" else "Hi-Res 生成设置"
         dialog.setWindowTitle(f"{APP_TITLE} - {title}")
         dialog.resize(860, 540)
 
-        outer = QVBoxLayout(dialog)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        scroll = QScrollArea(dialog)
-        scroll.setWidgetResizable(True)
-        content = QWidget()
+        outer = dialog_layout(dialog, spacing=8)
+        heading, save_button, close_button = self._settings_header(dialog, outer, title)
+        scroll = vertical_scroll_area(dialog)
+        content = QWidget(scroll.viewport())
         scroll.setWidget(content)
-        outer.addWidget(scroll)
+        outer.addWidget(scroll, 1)
 
         shell = QVBoxLayout(content)
-        shell.setContentsMargins(20, 20, 20, 20)
+        shell.setContentsMargins(2, 8, 10, 4)
         shell.setSpacing(18)
-
-        heading = QLabel(title)
-        heading.setStyleSheet('font-size: 18pt; font-weight: 700;')
-        shell.addWidget(heading)
 
         status_label = QLabel("")
         from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
@@ -673,12 +678,8 @@ class SettingsDialogs(QObject):
             alignment_fragment = self._host.build_alignment_settings_fragment(dialog)
             shell.addWidget(alignment_fragment)
         else:
-            naming_panel = QFrame()
-            naming_panel.setObjectName("WhitePanel")
-            naming_layout = QGridLayout(naming_panel)
-            naming_layout.setContentsMargins(14, 14, 14, 14)
-            naming_title = QLabel("输出命名")
-            naming_title.setObjectName("PanelTitle")
+            naming_title = StrongBodyLabel("输出命名")
+            naming_panel, naming_layout = settings_card(naming_title)
             mode_group = QButtonGroup(dialog)
             fixed_radio = QRadioButton("默认命名: on_vocal.mkv / off_vocal.mkv")
             template_radio = QRadioButton("自定义模板: 使用你自己的命名样式")
@@ -721,7 +722,6 @@ class SettingsDialogs(QObject):
             naming_help_2.setWordWrap(True)
             from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
             _wb_th(naming_help_2, lambda: f'font-size: 9pt; color: {_wb_pal().text_hint};')
-            naming_layout.addWidget(naming_title, 0, 0)
             naming_layout.addWidget(fixed_radio, 1, 1)
             naming_layout.addWidget(template_radio, 2, 1)
             on_label = QLabel("原唱模板")
@@ -732,19 +732,12 @@ class SettingsDialogs(QObject):
             naming_layout.addWidget(off_template_edit, 4, 1)
             naming_layout.addWidget(naming_help_1, 5, 1)
             naming_layout.addWidget(naming_help_2, 6, 1)
-            naming_layout.setColumnStretch(1, 1)
             shell.addWidget(naming_panel)
             static_widgets.extend((naming_title, fixed_radio, template_radio, on_label,
                                    off_label, naming_help_1, naming_help_2))
 
-        shell.addWidget(status_label)
-
-        controls = QHBoxLayout()
-        controls.addStretch(1)
-        save_button = QPushButton("保存设置")
-        close_button = QPushButton("关闭")
-        close_button.clicked.connect(dialog.close)
-        dialog.entry_widgets = (heading, save_button, close_button)
+        shell.addStretch(1)
+        outer.addWidget(status_label)
 
         def save_settings_from_dialog() -> None:
             try:
@@ -777,9 +770,6 @@ class SettingsDialogs(QObject):
             show_fluent_info(dialog, _t("设置已保存：\n{path}", path=saved_path))
 
         save_button.clicked.connect(save_settings_from_dialog)
-        controls.addWidget(save_button)
-        controls.addWidget(close_button)
-        shell.addLayout(controls)
         captions = _DialogTexts(*static_widgets, save_button, close_button)
 
         def refresh() -> None:
@@ -866,30 +856,11 @@ class SettingsDialogs(QObject):
         dialog.resize(880, 640)
         dialog.setMinimumSize(820, 560)
 
-        outer = QVBoxLayout(dialog)
-        outer.setContentsMargins(26, 20, 26, 18)
-        outer.setSpacing(8)
+        from krok_helper.theme_workbench import style_inset_edit
 
-        header = QWidget(dialog)
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(10)
-
-        heading = SubtitleLabel("全局设置", dialog)
+        outer = dialog_layout(dialog, spacing=8)
+        heading, save_button, close_button = self._settings_header(dialog, outer, "全局设置")
         heading.setObjectName("GlobalSettingsTitle")
-        from krok_helper.theme_workbench import style_inset_edit, style_primary_button
-
-        save_button = PrimaryActionButton(FIF.SAVE, "保存设置", dialog)
-        style_primary_button(save_button)
-        close_button = ActionButton("关闭", dialog)
-        close_button.clicked.connect(dialog.close)
-        dialog.entry_widgets = (heading, save_button, close_button)
-
-        header_layout.addWidget(heading, 0, Qt.AlignmentFlag.AlignVCenter)
-        header_layout.addStretch(1)
-        header_layout.addWidget(save_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        header_layout.addWidget(close_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        outer.addWidget(header)
 
         pivot = Pivot(dialog)
         outer.addWidget(pivot)

@@ -21,21 +21,28 @@ from PyQt6.QtCore import (
     Qt,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
+from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
     QWidget,
 )
+from qfluentwidgets import CheckBox, setCustomStyleSheet
 
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
 from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
 from krok_helper.subtitle_render.frontend.widgets.theme import themed
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog
+
+class _LivePreviewCheckBox(CheckBox):
+    """The video overlay stays dark even when the workbench is light."""
+
+    def _borderColor(self):  # noqa: N802
+        return super()._borderColor() if self.isChecked() else QColor(255, 255, 255, 160)
+
 
 def fit_size_to_aspect(box: QSize, aspect_ratio: float) -> QSize:
     """把 ``box`` 缩到给定宽高比的最大内接尺寸（用于跟随画布形状的下限/建议值）。"""
@@ -244,7 +251,9 @@ class PreviewPlayerWindow(QWidget):
         self._backend_label.setObjectName("PreviewBackendLabel")
         self._backend_label.clicked.connect(self._confirm_gpu_preview)
         top_layout.addWidget(self._backend_label)
-        self._live_preview_check = QCheckBox(self._top_controls)
+        self._live_preview_check = _LivePreviewCheckBox(self._top_controls)
+        check_style = "CheckBox { color: #F8FAFC; font-size: 9pt; spacing: 5px; }"
+        setCustomStyleSheet(self._live_preview_check, check_style, check_style)
         self._live_preview_check.setChecked(True)
         bind(self._live_preview_check.setText, "实时预览")
         bind(self._live_preview_check.setToolTip, "关闭后，修改字幕时保留当前画面。按 F5 或播放时刷新。")
@@ -339,11 +348,6 @@ class PreviewPlayerWindow(QWidget):
                     color: #F8FAFC;
                     font-size: 9.5pt;
                 }
-                #PreviewTopControls QCheckBox {
-                    color: #F8FAFC;
-                    font-size: 9pt;
-                    spacing: 5px;
-                }
                 #PreviewPendingButton {
                     background: #242B34;
                     border: 1px solid #66788F;
@@ -355,17 +359,21 @@ class PreviewPlayerWindow(QWidget):
                 #PreviewPendingButton:hover {
                     background: #354961;
                 }
-                #PreviewTopControls QPushButton {
+                #PreviewQualityCombo {
+                    font-size: 9pt;
+                    padding: 0 24px 0 7px;
+                }
+                #PreviewTopControls .QPushButton {
                     background: transparent;
                     color: #FFFFFF;
                     border: none;
                     border-radius: 4px;
                     font-size: 13pt;
                 }
-                #PreviewTopControls QPushButton:hover {
+                #PreviewTopControls .QPushButton:hover {
                     background: rgba(255, 255, 255, 48);
                 }
-                #PreviewTopControls QPushButton:pressed {
+                #PreviewTopControls .QPushButton:pressed {
                     background: rgba(255, 255, 255, 72);
                 }
                 #PreviewTopControls QPushButton#PreviewBackendLabel {
@@ -387,36 +395,6 @@ class PreviewPlayerWindow(QWidget):
                 }
                 #PreviewTopControls QPushButton#PreviewBackendLabel[backendAlert="true"]:pressed {
                     background: #F5C06A;
-                }
-                #PreviewTopControls QComboBox#PreviewQualityCombo {
-                    background: transparent;
-                    color: rgba(255, 255, 255, 210);
-                    border: 1px solid rgba(255, 255, 255, 36);
-                    border-radius: 4px;
-                    padding: 0 20px 0 6px;
-                    text-align: left;
-                    font-size: 9pt;
-                }
-                #PreviewTopControls QComboBox#PreviewQualityCombo:hover {
-                    background: rgba(255, 255, 255, 18);
-                    border-color: rgba(255, 255, 255, 64);
-                }
-                #PreviewTopControls QComboBox#PreviewQualityCombo:on {
-                    background: rgba(255, 255, 255, 28);
-                    border-color: rgba(255, 255, 255, 80);
-                }
-                #PreviewTopControls QComboBox#PreviewQualityCombo::drop-down {
-                    width: 22px;
-                    border: none;
-                    background: transparent;
-                }
-                #PreviewTopControls QComboBox#PreviewQualityCombo QAbstractItemView {
-                    color: rgba(255, 255, 255, 225);
-                    background: #202225;
-                    border: 1px solid rgba(255, 255, 255, 42);
-                    outline: none;
-                    selection-color: #FFFFFF;
-                    selection-background-color: #34373B;
                 }
                 #PreviewTransportBar {
                     background: rgba(0, 0, 0, 0);
@@ -597,11 +575,12 @@ class PreviewPlayerWindow(QWidget):
         self._pending_button.adjustSize()
         self._title_label.setText(t("预览窗口") if self._collapsed else self._media_title)
         self.setWindowTitle(t("预览窗口") if self._collapsed else t("字幕视频预览"))
-        self._transport_bar.retranslate_ui()
         self._set_render_backend_label(self._backend_label.property("renderBackend") or "CPU")
         self._sync_window_state_controls()
         if self._threaded_canvas is not None:
             self._threaded_canvas.controls.retranslate_ui()
+        else:
+            self._transport_bar.retranslate_ui()
 
     def set_media_title(self, path: Optional[Path]) -> None:
         self._media_name = path.name if path is not None else ""

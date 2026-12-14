@@ -50,7 +50,6 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QStyle,
     QStyleOptionButton,
@@ -80,7 +79,14 @@ from qfluentwidgets import (
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
-from krok_helper.qfluent_compat import ModelessDialog, hide_fluent_tooltip, show_fluent_tooltip
+from krok_helper.qfluent_compat import (
+    dialog_actions,
+    dialog_layout,
+    ModelessDialog,
+    hide_fluent_tooltip,
+    show_fluent_tooltip,
+    vertical_scroll_area,
+)
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
     role_swatch_icon as _swatch_icon_uncached,
     scheme_swatch_color as _scheme_swatch_color,
@@ -320,9 +326,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         super().__init__(parent)
         bind(self.setWindowTitle, "逐行特效")
         self.setMinimumWidth(360)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(14)
+        root = dialog_layout(self)
 
         # 后期与动画分别继承全局，分页可保持原弹窗宽度和常用动画控件的位置。
         self._navigation = PropertyPageNavigation(self, compact=True)
@@ -333,10 +337,7 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         self._pages = QStackedWidget(self)
         root.addWidget(self._pages)
         # 三组样式均展开时允许滚动动画内容，底部的应用按钮始终可见。
-        animation_scroll = QScrollArea(self._pages)
-        animation_scroll.setWidgetResizable(True)
-        animation_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        animation_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        animation_scroll = vertical_scroll_area(self._pages)
         animation_page = QWidget()
         animation_layout = QVBoxLayout(animation_page)
         animation_layout.setContentsMargins(0, 0, 0, 0)
@@ -490,14 +491,10 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         switch_form.addRow(caption(QLabel("反向走字")), self._wipe_check)
         animation_layout.addLayout(switch_form)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         cancel = caption(FluentPushButton("取消", self))
         self.apply_button = caption(FluentPrimaryPushButton("应用", self))
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(cancel)
-        buttons.addWidget(self.apply_button)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(self.apply_button, cancel))
 
         self._inherit_check.toggled.connect(self._sync_enabled)
         self._preset_combo.activated.connect(self._apply_preset)
@@ -1302,9 +1299,7 @@ class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
         self._default_role_text = default_role_text
         self._protected_prefix_count = max(int(protected_prefix_count), 0)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 12)
-        layout.setSpacing(10)
+        layout = dialog_layout(self)
 
         hint = caption(QLabel("拖动选择字符（Ctrl 点选 / Shift 连选 / Ctrl+A 全选），再点下方角色应用。", self))
         hint.setWordWrap(True)
@@ -1320,10 +1315,7 @@ class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
             default_role_text=default_role_text,
             vector_symbols=vector_symbols,
         )
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll = vertical_scroll_area(self)
         scroll.setWidget(self._chips)
         scroll.setMinimumHeight(self._chips._CHIP_H + 24)
         scroll.setMaximumHeight((self._chips._CHIP_H + self._chips._GAP) * 4)
@@ -1348,25 +1340,19 @@ class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
         self._roles_flow.addWidget(new_button)
         layout.addWidget(roles_host)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self._replace_symbol_button = caption(FluentPushButton("替换为图片导唱符…", self))
         self._replace_symbol_button.setAutoDefault(False)
         self._replace_symbol_button.clicked.connect(self._replace_selected_with_symbol)
         self._replace_symbol_button.setVisible(bool(allow_svg_replacement))
-        buttons.addWidget(self._replace_symbol_button)
         self._restore_symbol_button = caption(FluentPushButton("还原导唱符为原字符", self))
         self._restore_symbol_button.setAutoDefault(False)
         self._restore_symbol_button.clicked.connect(self._restore_selected_symbol)
         self._restore_symbol_button.setVisible(bool(allow_svg_replacement))
-        buttons.addWidget(self._restore_symbol_button)
         cancel = caption(FluentPushButton("取消", self))
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(cancel)
         ok = caption(FluentPrimaryPushButton("确定", self))
         ok.clicked.connect(self.accept)
-        buttons.addWidget(ok)
-        layout.addLayout(buttons)
+        layout.addLayout(dialog_actions(self._replace_symbol_button, self._restore_symbol_button, ok, cancel))
 
         self._chips.selectionChanged.connect(self._sync_role_buttons_enabled)
         self._chips.assignmentChanged.connect(self._sync_role_buttons_enabled)

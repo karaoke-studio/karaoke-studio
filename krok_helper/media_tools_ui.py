@@ -12,8 +12,8 @@ import weakref
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QTimer, QUrl, pyqtSignal as Signal, pyqtSlot as Slot
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, PlainTextEdit, PrimaryPushButton, PushButton, SubtitleLabel
+from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QWidget
+from qfluentwidgets import BodyLabel, PlainTextEdit, PrimaryPushButton, PushButton
 
 from krok_helper.background import BackgroundTask
 from krok_helper.errors import MissingMediaToolError
@@ -21,7 +21,13 @@ from krok_helper.localization import bind_text, bound_widget, refresh_bound_text
 from krok_helper.media_tools import (
     ToolStatus, inspect_tools, install_ffmpeg, missing_tool, register_missing_tool_reporter,
 )
-from krok_helper.qfluent_compat import HostFluentMessageDialog, ModelessDialog, show_modeless_dialog
+from krok_helper.qfluent_compat import (
+    HostFluentMessageDialog,
+    ModelessDialog,
+    dialog_actions,
+    dialog_layout,
+    show_modeless_dialog,
+)
 from krok_helper.settings import load_app_settings, save_app_settings
 
 
@@ -137,10 +143,7 @@ class MediaToolsController(QObject):
         dialog.installEventFilter(self)
         bind_text(dialog.setWindowTitle, "MediaTools", "FFmpeg 安装与检测")
         dialog.resize(760, 580)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
-        layout.addWidget(bound_widget(SubtitleLabel("FFmpeg 安装与检测", dialog), "MediaTools"))
+        layout = dialog_layout(dialog, heading=True)
         description = BodyLabel(
             "FFmpeg 用于音视频转换，FFprobe 用于读取媒体信息，FFplay 用于波形试听。\n"
             "安装或配置成功后将立即应用到工作台，原操作请重新尝试。", dialog,
@@ -185,7 +188,7 @@ class MediaToolsController(QObject):
         layout.addWidget(self._log, 1)
         close_button = bound_widget(PushButton("关闭", dialog), "MediaTools")
         close_button.clicked.connect(dialog.close)
-        layout.addWidget(close_button)
+        layout.addLayout(dialog_actions(close_button))
         from krok_helper.theme_workbench import palette, style_inset_edit, themed
 
         style_inset_edit(self._log)

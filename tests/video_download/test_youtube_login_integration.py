@@ -178,6 +178,33 @@ def test_frozen_and_source_launch_commands(monkeypatch, tmp_path):
     assert frozen_args[0] == "--youtube-web-login"
 
 
+def test_account_theme_refresh_preserves_login_state(monkeypatch, qtbot):
+    from qfluentwidgets import AvatarWidget
+    from krok_helper.settings import AppSettings
+    from krok_helper.theme_workbench import color_scheme, theme
+    from krok_helper.video_download import video_download_page as download
+
+    monkeypatch.setattr(download.VideoDownloadPage, "_refresh_cookie_status", lambda self: None)
+    monkeypatch.setattr(download.VideoDownloadPage, "_ensure_qr_login", lambda self: None)
+    page = download.VideoDownloadPage(AppSettings(), lambda: None)
+    qtbot.addWidget(page)
+    page._apply_account_profile(download.BilibiliAccountProfile("小凛"))
+    page._set_cookie_status_display("已登录", download.PLATFORM_STATUS_LOGGED_IN)
+    page._youtube_profile = download.BilibiliAccountProfile("已导入，待验证")
+    assert isinstance(page.account_avatar_label, AvatarWidget)
+    assert isinstance(page.bilibili_status_row.platform_icon, AvatarWidget)
+    assert page.account_avatar_label.text() == "小"
+    for colors in (color_scheme().light_palette, color_scheme().dark_palette):
+        monkeypatch.setattr(download, "palette", lambda: colors)
+        theme.changed.emit()
+        assert colors.success_text in page.cookie_status_dot.styleSheet()
+        assert colors.success_text in page.bilibili_status_row.status_label.styleSheet()
+        assert colors.processing_text in page.youtube_status_text_label.styleSheet()
+        assert colors.processing_text in page.youtube_segment.status_dot.styleSheet()
+        assert page.youtube_status_text_label.text() == "已导入，待验证"
+        assert page.account_name_label.text() == "小凛"
+
+
 def test_formal_page_file_import_and_logout(monkeypatch, tmp_path):
     from PyQt6.QtWidgets import QApplication, QFileDialog
     from krok_helper.settings import AppSettings

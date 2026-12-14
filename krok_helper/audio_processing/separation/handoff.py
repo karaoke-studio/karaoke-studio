@@ -15,11 +15,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, TitleLabel
+from PyQt6.QtWidgets import QWidget
+from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, SubtitleLabel
 
 from krok_helper.audio_processing.separation.states import TaskType
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.localization import refresh_bound_text
 from .ui_text import bind, caption, t
 
@@ -79,10 +79,8 @@ class AccompanimentHandoffDialog(ModelessDialog):
         if parent is not None:
             self.setWindowIcon(parent.windowIcon())
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(12)
-        layout.addWidget(caption(TitleLabel("音频分离完成", self)))
+        layout = dialog_layout(self)
+        layout.addWidget(caption(SubtitleLabel("音频分离完成", self)))
 
         # 两条伴奏几乎总在同一个目录，把目录提到说明里，勾选项只留文件名，
         # 免得每一项都拖一条长路径。
@@ -116,18 +114,13 @@ class AccompanimentHandoffDialog(ModelessDialog):
             self._source_check.setToolTip(str(self._source_audio))
             layout.addWidget(self._source_check)
 
-        layout.addSpacing(8)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(12)
         self.yesButton = caption(PrimaryPushButton("放入 Hi-Res 混流", self))
         # 必须也是 qfluentwidgets 的按钮：裸 QPushButton 的高度和内边距跟
         # PrimaryPushButton 对不上，并排放会明显矮一圈。
         self.cancelButton = caption(PushButton("暂不放入", self))
         self.yesButton.clicked.connect(self.accept)
         self.cancelButton.clicked.connect(self.reject)
-        buttons.addWidget(self.yesButton, 1)
-        buttons.addWidget(self.cancelButton, 1)
-        layout.addLayout(buttons)
+        layout.addLayout(dialog_actions(self.yesButton, self.cancelButton))
 
         for check, _path in self._checks:
             check.toggled.connect(self._sync_confirm_enabled)

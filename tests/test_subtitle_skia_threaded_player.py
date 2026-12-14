@@ -68,6 +68,7 @@ def test_quick_preview_switches_labels_without_changing_quality(qapp):
             qapp.processEvents()
             assert play.property("text") == text
             assert quality.property("displayText") == label
+            assert ("Export is unaffected" if language == "en_US" else "書き出し") in controls.qualityTooltip
             assert quality.property("currentIndex") == 2
             assert view.transport.preview_quality() == "high"
     finally:
@@ -79,7 +80,7 @@ def test_quick_preview_switches_labels_without_changing_quality(qapp):
 
 
 
-def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
+def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp, monkeypatch):
     """直画浮窗的时间码是 QML 控件：单击复制显示的时间，右键菜单复制打开那一刻的各格式。"""
     from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QUrl
     from PyQt6.QtGui import QColor, QMouseEvent
@@ -153,6 +154,7 @@ def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
         click(timecode, Qt.MouseButton.LeftButton)
         assert QApplication.clipboard().text() == "04:21.15"
         assert timecode.property("text") == "已复制"
+        QTest.qWait(30)  # allow Windows to finish serving the first clipboard write
 
         click(timecode, Qt.MouseButton.RightButton)
         menu = root.findChild(QObject, "timecodeMenu")
@@ -166,6 +168,36 @@ def test_quick_preview_timecode_click_copies_and_menu_offers_formats(qapp):
         click(lrc, Qt.MouseButton.LeftButton)
         assert QApplication.clipboard().text() == "[04:21.15]"
         assert not menu.property("visible")
+
+        # Reopening must refresh every format without destroying a still-active delegate.
+        copies = []
+
+        def record_copy(ms, fmt):
+            copies.append((ms, fmt))
+            return str(ms)
+
+        monkeypatch.setattr(skia_threaded_player, "copy_timecode", record_copy)
+        for fmt in ("display", "milliseconds_clock", "milliseconds", "lrc"):
+            click(timecode, Qt.MouseButton.RightButton)
+            assert menu.property("visible")
+            item = root.findChild(QQuickItem, "timecodeCopy_" + fmt)
+            assert item is not None and item.isVisible()
+            click(item, Qt.MouseButton.LeftButton)
+            assert not menu.property("visible")
+            assert copies.pop() == (300_000, fmt)
+
+        def visual_items(parent):
+            for child in parent.childItems():
+                yield child
+                yield from visual_items(child)
+
+        quality = root.findChild(QQuickItem, "qualityControl")
+        click(quality, Qt.MouseButton.LeftButton)
+        view.grabWindow()  # let the popup's ListView lay out its delegates
+        option = next(item for item in visual_items(view.contentItem())
+                      if item.objectName() == "qualityOption_0" and item.isVisible())
+        click(option, Qt.MouseButton.LeftButton)
+        assert view.transport.preview_quality() == "low"
     finally:
         view.hide()
         view.setSource(QUrl())

@@ -12,11 +12,11 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices, QPixmap
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, PushButton, SubtitleLabel
+from PyQt6.QtWidgets import QLabel, QWidget
+from qfluentwidgets import BodyLabel, PushButton
 
 from krok_helper.config import APP_NAME
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.video_download.bilibili_auth import BilibiliQrLoginService, QrLoginStatus, QrLoginTicket
 from krok_helper.video_download.cookie_manager import CookieManager
 
@@ -87,10 +87,7 @@ class PublishLoginDialog(ModelessDialog):
         self._cookie_manager = cookie_manager
         self._worker = None
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(12)
-        root.addWidget(SubtitleLabel(self.windowTitle(), self))
+        root = dialog_layout(self, heading=True)
         root.addWidget(caption("用哔哩哔哩 App 扫码登录。这个账号只用于投稿，第 1 步下载视频用的账号不受影响。", self))
         self.qr_label = _QrLabel(self)
         root.addWidget(self.qr_label, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -98,15 +95,11 @@ class PublishLoginDialog(ModelessDialog):
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.refresh_button = PushButton(_t("刷新二维码"), self)
         self.refresh_button.clicked.connect(self._start)
-        buttons.addWidget(self.refresh_button)
         self.cancel_button = PushButton(_t("取消"), self)
         self.cancel_button.clicked.connect(self.reject)
-        buttons.addWidget(self.cancel_button)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(self.refresh_button, self.cancel_button))
         self.setMinimumWidth(380)
         self._start()
 

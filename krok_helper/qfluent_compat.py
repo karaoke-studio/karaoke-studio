@@ -6,8 +6,8 @@ from functools import lru_cache
 from typing import Callable
 
 from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QEventLoop, QPoint, Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QWidget
-from qfluentwidgets import Dialog, ToolTip
+from PyQt6.QtWidgets import QDialog, QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import Dialog, ScrollArea, SubtitleLabel, ToolTip
 
 from krok_helper.ui_motion import can_animate
 
@@ -79,6 +79,39 @@ def exec_modeless_dialog(dialog: QDialog) -> int:
     if dialog.isVisible() and not finished:
         loop.exec()
     return result
+
+
+def vertical_scroll_area(parent: QWidget | None = None) -> ScrollArea:
+    area = ScrollArea(parent)
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.enableTransparentBackground()
+    return area
+
+
+def dialog_layout(dialog: QDialog, *, heading: bool = False, spacing: int = 12) -> QVBoxLayout:
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(24, 20, 24, 20)
+    layout.setSpacing(spacing)
+    if heading:
+        title = SubtitleLabel(dialog.windowTitle(), dialog)
+        dialog.windowTitleChanged.connect(title.setText)
+        layout.addWidget(title)
+    return layout
+
+
+def dialog_actions(*buttons: QWidget, leading: QWidget | None = None) -> QHBoxLayout:
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    if leading is not None:
+        row.addWidget(leading)
+    row.addStretch(1)
+    for button in buttons:
+        button.setMinimumWidth(max(88, button.minimumWidth()))
+        row.addWidget(button)
+    return row
 
 
 class ModelessDialog(QDialog):

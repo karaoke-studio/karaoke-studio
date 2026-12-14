@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -21,10 +21,9 @@ from qfluentwidgets import (
     LineEdit,
     PrimaryPushButton,
     PushButton,
-    StrongBodyLabel,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.subtitle_render.engine.timing.auto_chorus import (
     DEFAULT_CHORUS_BEGIN_CHARS,
     DEFAULT_CHORUS_END_CHARS,
@@ -57,10 +56,7 @@ class AutoChorusDialog(WorkflowLanguageMixin, ModelessDialog):
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(460)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
-        layout.addWidget(caption(StrongBodyLabel("自动识别和声", self)))
+        layout = dialog_layout(self, heading=True)
         hint = caption(CaptionLabel(
             "扫描整个歌词源，把成对括号之间的文字（含括号本身）分配到指定角色方案。"
             "括号没有配对的行会整行跳过。",
@@ -120,15 +116,11 @@ class AutoChorusDialog(WorkflowLanguageMixin, ModelessDialog):
         layout.addWidget(self.auto_apply_check)
 
         layout.addSpacing(6)
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.cancel_button = caption(PushButton("取消", self))
         self.apply_button = caption(PrimaryPushButton("开始识别", self))
         self.cancel_button.clicked.connect(self.reject)
         self.apply_button.clicked.connect(self.accept)
-        buttons.addWidget(self.cancel_button)
-        buttons.addWidget(self.apply_button)
-        layout.addLayout(buttons)
+        layout.addLayout(dialog_actions(self.apply_button, self.cancel_button))
 
         for edit in (self.begin_edit, self.end_edit):
             edit.textChanged.connect(self._sync_apply_enabled)

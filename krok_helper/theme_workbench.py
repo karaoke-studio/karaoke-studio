@@ -1147,12 +1147,6 @@ def _app_qss(p: WorkbenchPalette, *, shell: bool = False) -> str:
             {p.work_panel_edge_qss}
             border-radius: 12px;
         }}
-        QFrame#WhitePanel {{
-            background: {p.panel_bg};
-            border: 1px solid {p.panel_border};
-            {p.raised_edge_qss}
-            border-radius: 8px;
-        }}
         ToolButton#AlignMaterialSettingsButton:hover {{
             background: {p.secondary_button_hover_bg};
             border-color: {p.secondary_button_hover_border};

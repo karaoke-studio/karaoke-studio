@@ -12,12 +12,14 @@ from typing import Mapping, Sequence
 
 from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QGuiApplication, QSyntaxHighlighter, QTextCharFormat
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QListWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, PlainTextEdit
+
+from krok_helper.ui_kit import AvatarLabel
 
 from .api import MentionUser
 from .models import mention_pattern, mentioned_names
-from .widgets import AvatarLabel, _t, palette, themed, tint
+from .widgets import _t, palette, picker_list, themed
 
 AVATAR_SIZE = 28
 MENTION_QUERY_MAX = 20  # Bilibili names are at most 16 characters; longer runs are not a name
@@ -89,11 +91,8 @@ class MentionPopup(QFrame):
         self._rows: dict[str, _MentionRow] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
-        self.list = QListWidget(self)
-        self.list.setObjectName("PublishMentionList")
+        self.list = picker_list(self, "PublishMentionList")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.list.setFrameShape(QFrame.Shape.NoFrame)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.itemClicked.connect(lambda item: self.chosen.emit(item.data(Qt.ItemDataRole.UserRole)))
         layout.addWidget(self.list)
         self.hint = CaptionLabel(self)
@@ -103,10 +102,6 @@ class MentionPopup(QFrame):
         themed(self, lambda: (
             f"#PublishMentionPopup {{ background: {palette().card_bg}; border: 1px solid {palette().card_border};"
             " border-radius: 8px; }"
-            f"#PublishMentionList {{ background: transparent; outline: none; }}"
-            f"#PublishMentionList::item {{ border-radius: 6px; }}"
-            f"#PublishMentionList::item:hover {{ background: {palette().table_row_hover}; }}"
-            f"#PublishMentionList::item:selected {{ background: {tint(palette().accent_primary, 0.15)}; }}"
             f"QLabel {{ color: {palette().text_hint}; background: transparent; }}"
         ))
 

@@ -26,11 +26,10 @@ from qfluentwidgets import (
     ComboBox,
     LineEdit,
     PushButton,
-    StrongBodyLabel,
     TableWidget,
 )
 from krok_helper.localization import localized_processing_message
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_layout
 
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_button_row,
@@ -264,10 +263,7 @@ class GuideRoleSchemeDialog(WorkflowLanguageMixin, ModelessDialog):
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(460)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
-        layout.addWidget(caption(StrongBodyLabel("批量应用角色方案", self)))
+        layout = dialog_layout(self, heading=True)
         message = caption(BodyLabel(prompt, self))
         message.setWordWrap(True)
         layout.addWidget(message)
@@ -583,10 +579,7 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         self._before_default = str(before_path or remembered.get("before_path") or "")
         self._after_default = str(after_path or remembered.get("after_path") or "")
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
-        layout.addWidget(caption(StrongBodyLabel("图片导唱符设置", self)))
+        layout = dialog_layout(self, heading=True)
         hint = caption(CaptionLabel(
             "走字前图片在走字到达前显示，走字后图片在走字经过后显示。"
             "走字前留空时走字到达前保持透明；走字后留空时一直显示走字前图片，"
@@ -742,10 +735,7 @@ class GuidePrefixReplaceDialog(WorkflowLanguageMixin, ModelessDialog):
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumSize(820, 560)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
-        layout.addWidget(caption(StrongBodyLabel("批量识别导唱标记", self)))
+        layout = dialog_layout(self, heading=True)
         hint = caption(CaptionLabel(
             "默认识别歌词行开头的连续同名打轴单元；可选择搜索句中标记。原始字幕文件不会被修改，导唱符会保留每个标记的原始时间。\n"
             "走字前 / 走字后图片均可留空，至少选择一张；走字前留空则走字到达前透明，"

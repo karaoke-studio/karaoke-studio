@@ -117,6 +117,26 @@ def test_the_dialogs_build_without_the_main_window(host, monkeypatch) -> None:
     assert "全局设置" in built[1].windowTitle()
 
 
+@pytest.mark.parametrize("context", ["align", "hires"])
+def test_page_settings_keep_actions_visible_while_scrolling(host, monkeypatch, context):
+    from qfluentwidgets import PrimaryPushButton, PushButton, ScrollArea, SubtitleLabel
+    from krok_helper.global_settings import page as settings_page
+
+    def check(dialog):
+        heading, save, close = dialog.entry_widgets
+        assert isinstance(heading, SubtitleLabel)
+        assert isinstance(save, PrimaryPushButton)
+        assert isinstance(close, PushButton)
+        scroll = dialog.findChild(ScrollArea)
+        assert scroll is not None
+        assert all(not scroll.isAncestorOf(widget) for widget in dialog.entry_widgets)
+        assert dialog.layout().indexOf(scroll) > 0
+        return 0
+
+    monkeypatch.setattr(settings_page.ModelessDialog, "exec", check)
+    SettingsDialogs(host=host, parent=host).open_page_settings(context)
+
+
 def test_the_alignment_reach_through_has_not_grown() -> None:
     """对齐页那笔欠账只该变小。多一条就说明又隔空改了对齐页的东西。"""
     import re

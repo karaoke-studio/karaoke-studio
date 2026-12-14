@@ -914,6 +914,9 @@ def test_middle_button_scrolls_lists_like_a_browser(page, monkeypatch) -> None:
     panel.detail.show()
     QApplication.processEvents()
     scroller = autoscroll._scroller()
+    from qfluentwidgets import ScrollArea
+    assert isinstance(panel.episode_scroll, ScrollArea)
+    assert panel.episode_list.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
     bar = panel.episode_scroll.verticalScrollBar()
     assert bar.maximum() > 0
     cursor = {"y": 0}
@@ -2057,13 +2060,13 @@ def test_mention_list_shows_avatars_fetched_in_the_background(page) -> None:
     (_kind, _runner, done), = [call for call in calls if call[0] == "run"]  # only the user with a face
     face = _jpeg(96, 96)
     done({"1": face})
-    assert not edit.popup._rows["1"].avatar._pixmap.isNull()
-    assert edit.popup._rows["2"].avatar._pixmap.isNull()  # no face: the first letter stays
+    assert not edit.popup._rows["1"].avatar.isNull()
+    assert edit.popup._rows["2"].avatar.isNull()  # no face: the first letter stays
 
     calls.clear()
     edit.show_mention_results("甲", users)  # a later search shows the kept face at once
     assert not [call for call in calls if call[0] == "run"]
-    assert not edit.popup._rows["1"].avatar._pixmap.isNull()
+    assert not edit.popup._rows["1"].avatar.isNull()
     edit.close_popup()
 
 
@@ -2329,6 +2332,8 @@ def test_staff_picker_confirms_partial_matches_before_adding(qtbot) -> None:
 
     dialog = StaffPickerDialog(parent, titles=("混音",), search=search, fetch_avatars=lambda users: {},
                                run=lambda runner, done, failed=None: done(runner(None)))
+    from qfluentwidgets import ListWidget
+    assert isinstance(dialog.list, ListWidget)
     dialog.search_edit.setText("凛")
     dialog._load()
     dialog.list.setCurrentRow(1)

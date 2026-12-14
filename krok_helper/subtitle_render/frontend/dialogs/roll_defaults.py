@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
@@ -14,10 +14,10 @@ from qfluentwidgets import (
     PrimaryPushButton as FluentPrimaryPushButton,
     PushButton as FluentPushButton,
     SpinBox as FluentSpinBox,
-    StrongBodyLabel,
+    SubtitleLabel,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.subtitle_render.domain.roll import (
     ROLL_FILL_LABELS,
     ROLL_FILL_MODES,
@@ -45,11 +45,9 @@ class RollDefaultsDialog(WorkflowLanguageMixin, ModelessDialog):
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(480)
         normalized = roll_defaults_from_dict(defaults)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
+        layout = dialog_layout(self)
 
-        layout.addWidget(caption(StrongBodyLabel("新建前黑 / 后黑的默认参数", self)))
+        layout.addWidget(caption(SubtitleLabel("新建前黑 / 后黑的默认参数", self)))
         hint = caption(CaptionLabel(
             "只影响之后新建的段；当前工程里已配置的前黑/后黑保持不变。",
             self,
@@ -146,15 +144,11 @@ class RollDefaultsDialog(WorkflowLanguageMixin, ModelessDialog):
         self.auto_offset_check.setChecked(bool(normalized["auto_offset_subtitles"]))
         layout.addWidget(self.auto_offset_check)
 
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
         cancel_button = caption(FluentPushButton("取消", self))
         ok_button = caption(FluentPrimaryPushButton("保存默认值", self))
         cancel_button.clicked.connect(self.reject)
         ok_button.clicked.connect(self.accept)
-        button_row.addWidget(cancel_button)
-        button_row.addWidget(ok_button)
-        layout.addLayout(button_row)
+        layout.addLayout(dialog_actions(ok_button, cancel_button))
 
     def selection(self) -> dict:
         return roll_defaults_from_dict(

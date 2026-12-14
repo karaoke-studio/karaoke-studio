@@ -23,8 +23,6 @@ from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QFileDialog,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
@@ -36,6 +34,7 @@ from qfluentwidgets import (
     PushButton as QPushButton,
     RadioButton as QRadioButton,
     SpinBox,
+    StrongBodyLabel,
 )
 
 from krok_helper.alignment.text import bind_text, text as _t
@@ -62,6 +61,7 @@ from krok_helper.settings import (
     DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE,
 )
 from krok_helper.theme_workbench import palette as wb_palette, themed as wb_themed
+from krok_helper.ui_kit import settings_card
 
 
 def _hint(text: str) -> QLabel:
@@ -74,17 +74,8 @@ def _hint(text: str) -> QLabel:
     return label
 
 
-def _panel(title: str) -> tuple[QFrame, QGridLayout]:
-    panel = QFrame()
-    panel.setObjectName("WhitePanel")
-    layout = QGridLayout(panel)
-    layout.setContentsMargins(14, 14, 14, 14)
-    layout.setHorizontalSpacing(10)
-    layout.setVerticalSpacing(10)
-    heading = bind_text(QLabel(), title)
-    heading.setObjectName("PanelTitle")
-    layout.addWidget(heading, 0, 0)
-    return panel, layout
+def _panel(title: str):
+    return settings_card(bind_text(StrongBodyLabel(), title))
 
 
 class AlignmentSettingsFragment(QWidget):
@@ -116,7 +107,6 @@ class AlignmentSettingsFragment(QWidget):
         naming.addWidget(
             _hint("视频模板支持 {video_name}；音频模板支持 {audio_name} 和 {video_name}。不用写扩展名。"), 4, 1
         )
-        naming.setColumnStretch(1, 1)
         shell.addWidget(naming_panel)
 
         output_panel, output = _panel("对齐导出位置")
@@ -155,7 +145,6 @@ class AlignmentSettingsFragment(QWidget):
         output.addWidget(bind_text(QLabel(), "指定目录"), 3, 0)
         output.addLayout(dir_row, 3, 1)
         output.addWidget(_hint("导出时会以这里作为另存为窗口的默认目录。"), 4, 1)
-        output.setColumnStretch(1, 1)
         shell.addWidget(output_panel)
 
         # 分辨率与帧率在对齐页侧栏；这里只放不常改的编码细节。
@@ -212,7 +201,6 @@ class AlignmentSettingsFragment(QWidget):
         reset_row.addWidget(self._encoding_reset_button)
         reset_row.addStretch(1)
         encoding.addLayout(reset_row, 9, 1)
-        encoding.setColumnStretch(1, 1)
         shell.addWidget(encoding_panel)
 
     # ── 内部 ────────────────────────────────────────────────────

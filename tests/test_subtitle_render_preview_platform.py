@@ -465,6 +465,7 @@ def test_manual_preview_f5_flushes_editor_debounce_and_saves_only_local_preferen
 
 
 def test_live_player_language_preserves_media_and_transport(qapp):
+    from qfluentwidgets import CheckBox
     from pathlib import Path
     from PyQt6.QtTest import QSignalSpy
     from PyQt6.QtWidgets import QWidget
@@ -478,6 +479,7 @@ def test_live_player_language_preserves_media_and_transport(qapp):
     window = PreviewPlayerWindow(owner)
     bar = window.transport_bar
     try:
+        assert isinstance(window._live_preview_check, CheckBox)
         window.set_media_title(Path("字幕视频预览"))
         bar.set_duration(8000)
         bar.set_time(1250)

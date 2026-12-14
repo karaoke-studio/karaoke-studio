@@ -10,20 +10,19 @@ from __future__ import annotations
 from typing import Any, Callable, Sequence
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QListWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     PrimaryPushButton,
     PushButton,
     SearchLineEdit,
-    SubtitleLabel,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 
 from .api import Topic
-from .widgets import _t, caption, palette, themed, tint
+from .widgets import _t, caption, palette, picker_list, themed, tint
 
 ACTIVITY_COLOR = "#F07D3C"
 STAFF_COLOR = "#2E9E6A"
@@ -84,10 +83,7 @@ class TopicPickerDialog(ModelessDialog):
         self._recommended: list[Topic] | None = None
         self.result_topic: Topic | None = current
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(10)
-        root.addWidget(SubtitleLabel(self.windowTitle(), self))
+        root = dialog_layout(self, heading=True)
         root.addWidget(caption(
             "带橙色标记的是 B 站活动，选择后稿件才会参加活动；每个稿件只能参与一个话题。", self))
         if staff_unlocks is not None:
@@ -103,37 +99,22 @@ class TopicPickerDialog(ModelessDialog):
         self._search_timer.setInterval(SEARCH_DELAY_MS)
         self._search_timer.timeout.connect(self._load)
 
-        self.list = QListWidget(self)
-        self.list.setObjectName("PublishTopicList")
-        self.list.setFrameShape(QFrame.Shape.NoFrame)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list = picker_list(self, "PublishTopicList")
         self.list.setSpacing(2)
         self.list.itemDoubleClicked.connect(lambda _item: self._accept())
         self.list.currentItemChanged.connect(lambda *_args: self._sync_buttons())
-        themed(self.list, lambda: (
-            f"#PublishTopicList {{ background: {palette().table_header_bg};"
-            f" border: 1px solid {palette().card_border}; border-radius: 8px; padding: 4px; outline: none; }}"
-            f"#PublishTopicList::item {{ border-radius: 6px; }}"
-            f"#PublishTopicList::item:hover {{ background: {palette().table_row_hover}; }}"
-            f"#PublishTopicList::item:selected {{ background: {tint(palette().accent_primary, 0.15)}; }}"
-        ))
         root.addWidget(self.list, 1)
         self.status_label = caption("", self)
         root.addWidget(self.status_label)
 
-        buttons = QHBoxLayout()
         self.clear_button = PushButton(_t("不参与话题"), self)
         self.clear_button.clicked.connect(self._clear)
         self.clear_button.setEnabled(current is not None)
-        buttons.addWidget(self.clear_button)
-        buttons.addStretch(1)
         self.ok_button = PrimaryPushButton(_t("确定"), self)
         self.ok_button.clicked.connect(self._accept)
         cancel = PushButton(_t("取消"), self)
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(self.ok_button)
-        buttons.addWidget(cancel)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(self.ok_button, cancel, leading=self.clear_button))
         self.finished.connect(self._closed)
         self._current = current
         self._sync_buttons()

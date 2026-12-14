@@ -33,7 +33,6 @@ from PyQt6.QtGui import (
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (
     QApplication,
-    QComboBox,
     QHBoxLayout,
     QLabel,
     QSlider,
@@ -44,7 +43,7 @@ from qfluentwidgets import Action, MenuAnimationType, RoundMenu
 
 from krok_helper.background_throttle import UiActivityGuard
 from krok_helper.qt_audio import follow_default_audio_output
-from krok_helper.ui_kit import workbench_ui_fonts
+from krok_helper.ui_kit import StyledComboBox, workbench_ui_fonts
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
 from krok_helper.subtitle_render.frontend.preview.preview_quality import (
     DEFAULT_PREVIEW_QUALITY,
@@ -272,6 +271,28 @@ class _TimecodeLabel(_OverlayLabel):
         event.accept()
 
 
+class _PreviewQualityCombo(StyledComboBox):
+    """Keep keyboard selection on the floating player's Fluent dropdown."""
+
+    def keyPressEvent(self, event):  # noqa: N802
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_F4) or (
+            key == Qt.Key.Key_Down and event.modifiers() & Qt.KeyboardModifier.AltModifier
+        ):
+            self._toggleComboMenu()
+            return
+        index = {
+            Qt.Key.Key_Up: self.currentIndex() - 1,
+            Qt.Key.Key_Down: self.currentIndex() + 1,
+            Qt.Key.Key_Home: 0,
+            Qt.Key.Key_End: self.count() - 1,
+        }.get(key)
+        if index is None:
+            super().keyPressEvent(event)
+        elif 0 <= index < self.count():
+            self._onItemClicked(index)
+
+
 class TransportBar(QWidget):
     """播放控件 + 时间码 + 进度条。
 
@@ -378,7 +399,7 @@ class TransportBar(QWidget):
             f"color: {palette().text_secondary}; font-size: 9pt;"
         )
 
-        self._preview_quality_combo = QComboBox(self)
+        self._preview_quality_combo = _PreviewQualityCombo(self)
         bind(self._preview_quality_combo.setAccessibleName, "预览质量")
         self._preview_quality_combo.setFixedWidth(108)
         self._preview_quality_combo.setMinimumHeight(28)

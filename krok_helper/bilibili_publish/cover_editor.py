@@ -28,11 +28,10 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     Slider,
-    SubtitleLabel,
 )
 
 from krok_helper.localization import bind_text
-from krok_helper.qfluent_compat import ModelessDialog, show_fluent_error
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout, show_fluent_error
 from krok_helper.project_folder import current_project_folder
 
 from .publish import (
@@ -546,10 +545,7 @@ class CoverEditorDialog(ModelessDialog):
         self._active = RATIO_HOME
         self.changed = False
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(12)
-        root.addWidget(SubtitleLabel(self.windowTitle(), self))
+        root = dialog_layout(self, heading=True)
         root.addWidget(caption("两个比例的封面都会展示给观众，请确认 4:3、16:9 比例下的封面效果。", self))
 
         tools = QHBoxLayout()
@@ -639,15 +635,11 @@ class CoverEditorDialog(ModelessDialog):
         self.status_label = caption("", self)
         root.addWidget(self.status_label)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.ok_button = PrimaryPushButton(_t("完成"), self)
         self.ok_button.clicked.connect(self._accept)
         cancel = PushButton(_t("取消"), self)
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(self.ok_button)
-        buttons.addWidget(cancel)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(self.ok_button, cancel))
 
         self.strip.setVisible(video is not None)
         self.strip_hint.setVisible(video is None)

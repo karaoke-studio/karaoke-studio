@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping, Sequence
 
 from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal as Signal
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QListWidgetItem, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -19,16 +19,17 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     SearchLineEdit,
-    SubtitleLabel,
     TransparentToolButton,
 )
 
 from krok_helper.localization import bind_text
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
+
+from krok_helper.ui_kit import AvatarLabel
 
 from .api import StaffCandidate
 from .models import StaffMember
-from .widgets import CONTEXT, AvatarLabel, _t, caption, field_label, palette, themed, tint
+from .widgets import CONTEXT, _t, caption, field_label, palette, picker_list, themed
 
 SEARCH_DELAY_MS = 350
 
@@ -90,10 +91,7 @@ class StaffPickerDialog(ModelessDialog):
         self.result_member: StaffMember | None = None
         self.result_face = b""
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(10)
-        root.addWidget(SubtitleLabel(self.windowTitle(), self))
+        root = dialog_layout(self, heading=True)
         root.addWidget(caption("对方在 B 站确认邀请后才会显示为合作成员。联合投稿仅支持自制稿件。", self))
         self.search_edit = SearchLineEdit(self)
         self.search_edit.setPlaceholderText(_t("输入用户名或 UID 搜索"))
@@ -105,19 +103,9 @@ class StaffPickerDialog(ModelessDialog):
         self._search_timer.setInterval(SEARCH_DELAY_MS)
         self._search_timer.timeout.connect(self._load)
 
-        self.list = QListWidget(self)
-        self.list.setObjectName("PublishStaffList")
-        self.list.setFrameShape(QFrame.Shape.NoFrame)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list = picker_list(self, "PublishStaffList")
         self.list.currentItemChanged.connect(lambda *_args: self._sync_buttons())
         self.list.itemDoubleClicked.connect(lambda _item: self._accept())
-        themed(self.list, lambda: (
-            f"#PublishStaffList {{ background: {palette().table_header_bg};"
-            f" border: 1px solid {palette().card_border}; border-radius: 8px; padding: 4px; outline: none; }}"
-            f"#PublishStaffList::item {{ border-radius: 6px; }}"
-            f"#PublishStaffList::item:hover {{ background: {palette().table_row_hover}; }}"
-            f"#PublishStaffList::item:selected {{ background: {tint(palette().accent_primary, 0.15)}; }}"
-        ))
         root.addWidget(self.list, 1)
         self.status_label = caption("输入名字后开始搜索。", self)
         root.addWidget(self.status_label)
@@ -132,15 +120,11 @@ class StaffPickerDialog(ModelessDialog):
         role.addStretch(1)
         root.addLayout(role)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         self.ok_button = PrimaryPushButton(_t("添加"), self)
         self.ok_button.clicked.connect(self._accept)
         cancel = PushButton(_t("取消"), self)
         cancel.clicked.connect(self.reject)
-        buttons.addWidget(self.ok_button)
-        buttons.addWidget(cancel)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(self.ok_button, cancel))
         self.finished.connect(self._closed)
         self._sync_buttons()
 

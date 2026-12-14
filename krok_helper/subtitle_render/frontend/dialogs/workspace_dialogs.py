@@ -9,9 +9,7 @@ from PyQt6.QtCore import QPoint, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QFormLayout,
-    QHBoxLayout,
     QListWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
@@ -24,10 +22,10 @@ from qfluentwidgets import (
     PrimaryPushButton as FluentPrimaryPushButton,
     PushButton as FluentPushButton,
     SpinBox as FluentSpinBox,
-    StrongBodyLabel,
+    SubtitleLabel,
 )
 
-from krok_helper.qfluent_compat import ModelessDialog
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.localization import LocalizedText, localized_processing_message
 from krok_helper.subtitle_render.domain.timing import SubtitleLoadingSettings
 from krok_helper.subtitle_render.engine.layout.display.diagnostics import (
@@ -95,10 +93,8 @@ class LayoutIssuesDialog(WorkflowLanguageMixin, ModelessDialog):
         self.setMinimumSize(620, 360)
         self.resize(720, 440)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
-        layout.addWidget(caption(StrongBodyLabel("当前字幕渲染计划诊断", self)))
+        layout = dialog_layout(self)
+        layout.addWidget(caption(SubtitleLabel("当前字幕渲染计划诊断", self)))
         self._summary_label = CaptionLabel("", self)
         self._summary_label.setWordWrap(True)
         layout.addWidget(self._summary_label)
@@ -119,12 +115,9 @@ class LayoutIssuesDialog(WorkflowLanguageMixin, ModelessDialog):
         bind(self._detail.setPlaceholderText, "选择一项查看最终渲染计划的详细计算过程")
         layout.addWidget(self._detail)
 
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
         close_button = caption(FluentPushButton("关闭", self))
         close_button.clicked.connect(self.close)
-        button_row.addWidget(close_button)
-        layout.addLayout(button_row)
+        layout.addLayout(dialog_actions(close_button))
 
         themed(
             self,
@@ -254,9 +247,7 @@ class GuideSymbolSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         bind(self.setWindowTitle, "导唱符设置")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(460)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout = dialog_layout(self, heading=True)
 
         layout.addWidget(caption(BodyLabel("插入的导唱符数量：", self)))
         self.count_spin = FluentSpinBox(self)
@@ -304,11 +295,7 @@ class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         self.setModal(False)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumWidth(390)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(14)
-        title = caption(StrongBodyLabel("加载字幕设置", self))
-        root.addWidget(title)
+        root = dialog_layout(self, heading=True)
         hint = caption(CaptionLabel(
             "这些设置控制字幕如何分段、分页，以及读取 .sug 项目时是否应用"
             "打轴模块的软件导出补偿；与渲染样式隔离。括号和声识别的入口也在这里"
@@ -386,15 +373,11 @@ class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         form.addRow("", self._auto_chorus_button)
         root.addLayout(form)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
         cancel = caption(FluentPushButton("取消", self))
         save = caption(FluentPrimaryPushButton("保存并刷新", self))
         cancel.clicked.connect(self.reject)
         save.clicked.connect(self.accept)
-        buttons.addWidget(cancel)
-        buttons.addWidget(save)
-        root.addLayout(buttons)
+        root.addLayout(dialog_actions(save, cancel))
 
         self._global_defaults = global_defaults
         self._custom_draft = effective
