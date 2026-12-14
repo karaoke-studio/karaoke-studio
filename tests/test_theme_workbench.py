@@ -423,6 +423,55 @@ def test_drop_panel_restyles_only_the_frame(qapp):
         panel.close()
 
 
+def test_empty_drop_hover_reverses_locally_and_yields_to_drag_and_content(qtbot, monkeypatch):
+    from PyQt6.QtCore import QAbstractAnimation, QEvent, QPointF, Qt
+    from PyQt6.QtGui import QEnterEvent
+    from PyQt6.QtWidgets import QApplication
+    from qfluentwidgets import FluentIcon
+    from krok_helper import ui_motion
+    from krok_helper.subtitle_render.frontend.widgets.drop_panel import DropPanel
+
+    monkeypatch.setattr(ui_motion, "can_animate", lambda widget: widget.isVisible())
+    panel = DropPanel(extensions={".lrc"}, empty_title="Test", empty_hint="", empty_icon=FluentIcon.DOCUMENT)
+    qtbot.addWidget(panel)
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.resize(480, 350)
+    panel.show()
+    QApplication.sendEvent(panel, QEvent(QEvent.Type.Leave))
+    title = panel._title_label.geometry()
+    stylesheet = panel.styleSheet()
+    pos = QPointF(10, 10)
+    QApplication.sendEvent(panel, QEnterEvent(pos, pos, pos))
+    motion = panel._icon_label._lift
+    assert motion.parent() is panel._icon_label
+    assert panel._panel_style_spec()[1:3] == (1, "solid")
+    motion.setCurrentTime(motion.duration() // 2)
+    progress = motion.currentValue()
+    QApplication.sendEvent(panel, QEvent(QEvent.Type.Leave))
+    assert motion.direction() == QAbstractAnimation.Direction.Backward
+    assert motion.currentValue() == progress
+    QApplication.sendEvent(panel, QEnterEvent(pos, pos, pos))
+    assert motion.direction() == QAbstractAnimation.Direction.Forward
+    assert panel._title_label.geometry() == title
+    for state in ("accept", "reject"):
+        panel._drag_state = state
+        panel._apply_panel_style()
+        assert panel._panel_style_spec()[1:3] == (2, "dashed")
+        assert motion.state() == QAbstractAnimation.State.Stopped
+        assert motion.currentValue() == 0
+        panel._drag_state = "idle"
+        panel._apply_panel_style()
+        motion.setCurrentTime(motion.duration() // 2)
+    panel.set_populated(True)
+    assert motion.state() == QAbstractAnimation.State.Stopped
+    assert motion.currentValue() == 0
+    panel.set_populated(False)
+    panel.hide()
+    assert panel._panel_state() == "empty"
+    assert motion.state() == QAbstractAnimation.State.Stopped
+    assert panel.styleSheet() == stylesheet
+
+
 def test_pending_page_theme_refresh_runs_once_on_show(qapp):
     from PyQt6.QtWidgets import QWidget
 

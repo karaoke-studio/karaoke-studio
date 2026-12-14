@@ -17,8 +17,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional
 
-from PyQt6.QtCore import QCoreApplication, QEvent, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtCore import QCoreApplication, QEvent, QRectF, Qt, pyqtSignal as Signal
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -32,6 +32,7 @@ from qfluentwidgets import FluentIcon, PushButton
 
 from krok_helper.localization import refresh_bound_text
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
+from krok_helper.ui_motion import FeedbackMotion
 from .text import caption
 
 
@@ -41,17 +42,49 @@ class _DropIcon(QWidget):
     def __init__(self, icon: FluentIcon, parent: QWidget):
         super().__init__(parent)
         self._icon = icon
-        self.setFixedSize(60, 60)
+        self._lift: FeedbackMotion | None = None
+        self.setFixedSize(72, 68)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def set_hovered(self, hovered: bool, *, animate: bool) -> None:
+        if self._lift is None:
+            if not hovered:
+                return
+            self._lift = FeedbackMotion(self, 150)
+        self._lift.set_active(hovered, animate=animate)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self.set_hovered(False, animate=False)
+        super().hideEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = palette()
+        lift = self._lift.currentValue() if self._lift else 0.0
+        tile = QRectF(self.rect()).adjusted(7, 5, -7, -5).translated(0, -3 * lift)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if lift:
+            painter.setPen(Qt.PenStyle.NoPen)
+            shadow = QColor(p.accent_primary)
+            for spread, alpha in ((4, 9), (2, 16), (0, 24)):
+                shadow.setAlpha(round(alpha * lift))
+                painter.setBrush(shadow)
+                bounds = tile.adjusted(-spread, -spread, spread, spread).translated(0, 4 * lift)
+                painter.drawRoundedRect(bounds, 16 + spread, 16 + spread)
         painter.setPen(QColor(p.input_border))
         painter.setBrush(QColor(p.accent_subtle_bg))
-        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 16, 16)
-        self._icon.render(painter, self.rect().adjusted(16, 16, -16, -16), fill=p.result_accent_text)
+        painter.drawRoundedRect(tile, 16, 16)
+        if lift:
+            surface = QLinearGradient(tile.topLeft(), tile.bottomRight())
+            surface.setColorAt(0, QColor(p.accent_hover))
+            surface.setColorAt(1, QColor(p.accent_primary))
+            painter.setOpacity(lift)
+            painter.setBrush(surface)
+            painter.setPen(QPen(QColor(p.accent_primary), 1))
+            painter.drawRoundedRect(tile, 16, 16)
+            painter.setOpacity(1)
+        glyph = tile.adjusted(15, 15, -15, -15)
+        self._icon.render(painter, glyph, fill=p.on_accent if lift >= 0.5 else p.result_accent_text)
 
 
 class DropPanel(QFrame):
@@ -96,11 +129,13 @@ class DropPanel(QFrame):
         empty_layout.addStretch(1)
 
         if empty_icon:
+            # Reserve the lift and shadow inside the icon, keeping the original
+            # 60px tile slot and the text below it at their resting positions.
+            empty_layout.setContentsMargins(20, 16, 20, 20)
             self._icon_label = _DropIcon(empty_icon, self._empty_page)
             empty_layout.addWidget(
                 self._icon_label, 0, Qt.AlignmentFlag.AlignHCenter
             )
-            empty_layout.addSpacing(4)
         else:
             self._icon_label = None  # type: ignore[assignment]
 
@@ -239,6 +274,13 @@ class DropPanel(QFrame):
             self._apply_panel_style()
         super().leaveEvent(event)
 
+    def hideEvent(self, event):  # noqa: N802
+        if self._hovered:
+            self._hovered = False
+            if not self._populated:
+                self._apply_panel_style()
+        super().hideEvent(event)
+
     def dropEvent(self, event):  # noqa: N802
         urls = event.mimeData().urls()
         self._drag_state = "idle"
@@ -266,6 +308,8 @@ class DropPanel(QFrame):
         state = self._panel_state()
         if self.property("dropState") == state:
             return
+        if self._icon_label is not None:
+            self._icon_label.set_hovered(state == "hover", animate=state in ("empty", "hover"))
         # 面板可能包住整个属性编辑器。只清本控件的选择器缓存。
         self.setProperty("dropState", state)
         self.style().unpolish(self)
@@ -284,7 +328,11 @@ class DropPanel(QFrame):
         if state == "reject":
             return p.error_text, 2, "dashed", p.error_bg, 8
         if state == "hover":
-            return p.input_border_focus, 1, "dashed", p.input_hover_bg, 8
+            wash = (
+                "qradialgradient(cx:0.5, cy:0.43, radius:0.58, fx:0.5, fy:0.43, "
+                f"stop:0 {p.accent_subtle_bg}, stop:1 {p.card_bg})"
+            )
+            return p.input_border_focus, 1, "solid", wash, 10
         if state == "empty":
             return p.input_border_hover, 1, "dashed", p.card_bg, 10
         return p.card_border, 1, "solid", p.card_bg, 8
