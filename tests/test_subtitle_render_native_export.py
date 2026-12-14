@@ -277,7 +277,7 @@ def test_saved_benchmark_workers_override_the_default_gpu_cap(monkeypatch, tmp_p
     assert Process.instances[-1].ranges[0]["threads"] == 10
 
 
-@pytest.mark.parametrize(("target", "expected"), [("gpu", 2), ("raster", 10)])
+@pytest.mark.parametrize(("target", "expected"), [("gpu", 3), ("raster", 10)])
 def test_saved_benchmark_workers_start_within_current_memory_budget(monkeypatch, tmp_path, target, expected) -> None:
     from krok_helper.subtitle_render.engine.export import worker_benchmark
 
@@ -496,11 +496,11 @@ def test_worker_tuner_waits_until_the_encoder_queues_have_filled() -> None:
 
 def test_worker_tuner_adds_gpu_workers_only_while_memory_is_free() -> None:
     """The AMD iGPU log: workers grew to 4 while the machine ran out of memory."""
-    free = [int(1.5 * 1024 ** 3)]
+    free = [int(1.25 * 1024 ** 3)]
     tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0, free_memory=lambda: free[0])
     _feed(tuner, 40, ranges=1)
     [message] = _feed(tuner, 40)
-    assert tuner.workers == 2 and "1.5 GB" in str(message)
+    assert tuner.workers == 2 and "1.2 GB" in str(message)
     assert _feed(tuner, 40, ranges=6) == [] and tuner.workers == 2  # reported once
     free[0] = 3 * 1024 ** 3
     [message] = _feed(tuner, 40)
@@ -526,7 +526,7 @@ def test_worker_tuner_respects_fixed_count_and_sidecar_limit() -> None:
 
 @pytest.mark.parametrize("fixed", [False, True])
 def test_worker_tuner_reduces_gpu_and_raster_workers_under_memory_pressure(fixed) -> None:
-    free = [1024 ** 3]
+    free = [256 * 1024 ** 2]
     tuner = ne.ExportWorkerTuner(4, 4, fixed=fixed, warmup_s=0, free_memory=lambda: free[0])
     # A single low reading may be a passing spike.
     assert tuner.observe(12, 0.3, 0.24, workers=4) is None and tuner.workers == 4
@@ -546,7 +546,7 @@ def test_worker_tuner_reduces_gpu_and_raster_workers_under_memory_pressure(fixed
 
 
 def test_memory_retirement_counts_only_ranges_with_the_current_worker_count() -> None:
-    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, warmup_s=0, free_memory=lambda: 1024 ** 3)
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, warmup_s=0, free_memory=lambda: 256 * 1024 ** 2)
     tuner.observe(12, 0.3, 0.24, workers=4)
     tuner.observe(12, 0.3, 0.24, workers=4)
     assert tuner.workers == 3
@@ -557,19 +557,19 @@ def test_memory_retirement_counts_only_ranges_with_the_current_worker_count() ->
 
 
 def test_a_passing_memory_dip_does_not_retire_workers() -> None:
-    readings = iter([1024 ** 3, 8 * 1024 ** 3] * 6)
+    readings = iter([256 * 1024 ** 2, 8 * 1024 ** 3] * 6)
     tuner = ne.ExportWorkerTuner(4, 4, fixed=True, warmup_s=0, free_memory=lambda: next(readings))
     assert [tuner.observe(12, 0.3, 0.24, workers=4) for _ in range(12)] == [None] * 12
     assert tuner.workers == 4
 
 
 def test_fixed_count_returns_after_memory_recovers() -> None:
-    free = [1024 ** 3]
+    free = [256 * 1024 ** 2]
     tuner = ne.ExportWorkerTuner(4, 4, fixed=True, warmup_s=0, free_memory=lambda: free[0])
     tuner.observe(12, 0.3, 0.24, workers=4)
     tuner.observe(12, 0.3, 0.24, workers=4)
     assert tuner.workers == 3
-    free[0] = 2 * 1024 ** 3  # above the shrink threshold, below the recovery level
+    free[0] = 1024 ** 3  # above the shrink threshold, below the recovery level
     for _ in range(3 * ne._MEMORY_STEP_COOLDOWN_RANGES):
         assert tuner.observe(12, 0.3, 0.24, workers=tuner.workers) is None
     assert tuner.workers == 3
@@ -590,19 +590,19 @@ def test_budgeted_saved_count_climbs_back_to_the_saved_value() -> None:
 
 
 def test_raster_growth_ignores_memory_but_low_memory_still_retires() -> None:
-    free = [int(1.6 * 1024 ** 3)]  # would hold back GPU growth
+    free = [int(1.1 * 1024 ** 3)]  # would hold back GPU growth
     tuner = ne.ExportWorkerTuner(4, 10, warmup_s=0, free_memory=lambda: free[0], memory_gates_growth=False)
     _feed(tuner, 40, ranges=1)
     [message] = _feed(tuner, 40)
     assert tuner.workers == 6 and "增至 6" in str(message)
-    free[0] = 1024 ** 3
+    free[0] = 256 * 1024 ** 2
     messages = [tuner.observe(12, 0.3, 0.24, workers=6) for _ in range(2)]
     assert tuner.workers == 5 and "降至 5" in str(messages[-1])
 
 
 def test_saved_budget_applies_the_gpu_growth_rule_only() -> None:
     gib = 1024 ** 3
-    assert ne.budget_saved_workers(10, "gpu", lambda: int(3.5 * gib)) == 2
+    assert ne.budget_saved_workers(10, "gpu", lambda: int(3.5 * gib)) == 3
     assert ne.budget_saved_workers(10, "gpu", lambda: int(0.5 * gib)) == 1
     assert ne.budget_saved_workers(3, "gpu", lambda: 64 * gib) == 3
     assert ne.budget_saved_workers(10, "gpu", lambda: None) == 10
@@ -685,3 +685,117 @@ def test_posix_ring_is_released_only_when_range_done_reaches_the_consumer(monkey
     assert process.read_event()["event"] == "range_done"
     assert sent == [{"cmd": "release_frame_ring", "shm_key": key}]
     assert process._posix_rings._releasing == {key}
+
+
+@pytest.mark.parametrize("threads", [None, 16])
+@pytest.mark.parametrize("ram,video", [(1, 12), (32, 1), (None, 1), (1, None)])
+def test_gpu_first_ranges_check_both_memory_limits(monkeypatch, threads, ram, video):
+    class Process(_FakeNativeRendererProcess):
+        skia_info = {"execution_target": "gpu", "adapter_name": "selected GPU"}
+
+    closed = []
+
+    def reader(name, resources):
+        assert name == "selected GPU"
+        resources.callback(closed.append, True)
+        return lambda: video and video * 1024 ** 3
+
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    monkeypatch.setattr(ne, "video_memory_reader", reader)
+    monkeypatch.setattr(ne, "available_memory_bytes", lambda: ram and ram * 1024 ** 3)
+    list(ne.iter_native_rgba_frames_at_times(
+        _track(), Style(), [0, 17, 34, 51], width=1, height=1, fps=60,
+        threads=threads, chunk_frames=2, process_factory=Process,
+    ))
+    assert [r["threads"] for r in Process.instances[-1].ranges] == [1, 1]
+    assert closed == [True]
+
+
+@pytest.mark.parametrize("fixed,threshold", [(False, 2.5), (True, 2.75)])
+def test_owner_to_two_workers_needs_two_sessions(fixed, threshold):
+    free = int(threshold * 1024 ** 3) - 1
+    tuner = ne.ExportWorkerTuner(1, 2, fixed=fixed, warmup_s=0, free_memory=lambda: free)
+    _feed(tuner, 40, ranges=9)
+    assert tuner.workers == 1
+    free += 1
+    _feed(tuner, 40, ranges=4)
+    assert tuner.workers == 2
+
+
+def test_windows_video_memory_tracks_selected_device_and_releases_query(monkeypatch):
+    from contextlib import ExitStack
+    from krok_helper.subtitle_render.engine.export import video_memory as vm
+
+    gib = 1024 ** 3
+    adapters = [("amd", "other", 8 * gib, "first"), ("nvidia", "chosen", 4 * gib, "second")]
+    monkeypatch.setattr(vm, "_dxgi_adapters", lambda: adapters)
+    closed = []
+
+    class Counters:
+        used = 3 * gib
+
+        def PdhOpenQueryW(self, *_args):
+            return 0
+
+        def PdhCloseQuery(self, query):
+            closed.append(query)
+
+        def PdhAddEnglishCounterW(self, query, path, *_args):
+            assert "second_phys_0" in path
+            return 0
+
+        def PdhCollectQueryData(self, query):
+            return 0
+
+        def PdhGetFormattedCounterValue(self, counter, fmt, kind, result):
+            result._obj.bytes = self.used
+            return 0
+
+    counters = Counters()
+    monkeypatch.setattr(vm.ctypes, "WinDLL", lambda name: counters, raising=False)
+    with ExitStack() as stack:
+        assert vm._windows_reader("unknown", stack) is None
+        read = vm._windows_reader("Chosen", stack)
+        assert read() == gib
+        counters.used = 5 * gib
+        assert read() == 0
+        adapters.append(("nvidia", "chosen", 4 * gib, "third"))
+        assert vm._windows_reader("chosen", stack) is None
+    assert len(closed) == 1
+
+
+@pytest.mark.parametrize("ram,video,expected", [(16, 6, 4), (16, 2, 2), (1, 12, 1), (16, None, 2)])
+def test_auto_start_uses_dedicated_headroom(monkeypatch, ram, video, expected):
+    class Process(_FakeNativeRendererProcess):
+        skia_info = {"execution_target": "gpu", "adapter_name": "selected GPU"}
+
+    monkeypatch.delenv("KROK_SUBTITLE_NATIVE_EXPORT_THREADS", raising=False)
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    monkeypatch.setattr(ne, "video_memory_reader", lambda *_: lambda: video and video * 1024 ** 3)
+    monkeypatch.setattr(ne, "available_memory_bytes", lambda: ram * 1024 ** 3)
+    list(ne.iter_native_rgba_frames_at_times(
+        _track(), Style(), list(range(12)), width=1, height=1, fps=60, process_factory=Process,
+    ))
+    assert Process.instances[-1].ranges[0]["threads"] == expected
+
+
+def test_dedicated_budget_charges_each_heap_only_for_its_share():
+    gib = 1024 ** 3
+    assert ne.budget_saved_workers(8, "gpu", lambda: 5 * gib, video=5 * gib) == 8
+    assert ne.budget_saved_workers(8, "gpu", lambda: 5 * gib) == 4
+    assert ne.budget_saved_workers(8, "gpu", lambda: 5 * gib, video=2 * gib) == 2
+
+
+def test_video_pressure_retires_workers_while_one_gib_ram_alone_does_not():
+    mib = 1024 ** 2
+    video = 4096
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, free_memory=lambda: 1024 * mib,
+                                 free_video=lambda: video * mib)
+    _feed(tuner, 60, ranges=12)
+    assert tuner.workers == 4
+    video = 640
+    _feed(tuner, 60, ranges=2)
+    assert tuner.workers == 3
+    video = 4096
+    _feed(tuner, 60, ranges=12)
+    assert tuner.workers == 3  # retain the extra recovery margin

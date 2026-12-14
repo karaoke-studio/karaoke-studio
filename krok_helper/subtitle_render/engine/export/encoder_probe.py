@@ -232,6 +232,11 @@ def known_present_gpus() -> tuple[tuple[str, str], ...] | None:
 
 
 def _dxgi_gpus() -> tuple[tuple[str, str], ...]:
+    return tuple(dict.fromkeys((vendor, name) for vendor, name, _, _ in _dxgi_adapters()))
+
+
+def _dxgi_adapters() -> tuple[tuple[str, str, int, str], ...]:
+    """Hardware adapters with their dedicated capacity and performance counter LUID."""
     import ctypes
 
     class Guid(ctypes.Structure):
@@ -255,7 +260,7 @@ def _dxgi_gpus() -> tuple[tuple[str, str], ...]:
     factory = ctypes.c_void_p()
     if ctypes.WinDLL("dxgi").CreateDXGIFactory1(ctypes.byref(iid_factory1), ctypes.byref(factory)) != 0:
         return ()
-    gpus: list[tuple[str, str]] = []
+    gpus: list[tuple[str, str, int, str]] = []
     try:
         enum_adapters1 = method(factory, 12, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p))
         for index in range(64):
@@ -273,7 +278,8 @@ def _dxgi_gpus() -> tuple[tuple[str, str], ...]:
             if vendor is None or desc.flags & _DXGI_ADAPTER_FLAG_SOFTWARE:
                 continue
             # One adapter shows up once per output on some laptops.
-            entry = (vendor, desc.description.strip())
+            luid = f"luid_0x{desc.luid_high & 0xffffffff:08x}_0x{desc.luid_low:08x}"
+            entry = (vendor, desc.description.strip(), desc.dedicated_video_memory, luid)
             if entry not in gpus:
                 gpus.append(entry)
     finally:
