@@ -25,6 +25,7 @@ from krok_helper.subtitle_render.native.sidecar import (
 )
 
 _DEFAULT_TARGET_CHUNK_BYTES = 128 * 1024 * 1024
+# Stays below the sidecar's 256 MiB ring limit (_NATIVE_MAX_RING_BYTES).
 _MAX_CHUNK_BYTES = 240 * 1024 * 1024
 # 与 Native SharedFrameRing::HeaderBytes 和 SkiaFrames::range() 保持一致。
 _SHARED_FRAME_HEADER_BYTES = 64
@@ -408,7 +409,6 @@ def iter_native_rgba_frames_at_times(
         generation = 0
         ranges_started = 0
         next_frame = 0
-        last_logged_slots: int | None = None
         # Ranges requested but not yet fully consumed, oldest first. Two stay
         # outstanding: the sidecar renders the next range while Python writes
         # this one, so no range boundary leaves the render workers idle.
@@ -416,7 +416,7 @@ def iter_native_rgba_frames_at_times(
         by_generation: dict[int, _Range] = {}
 
         def start_next() -> None:
-            nonlocal generation, ranges_started, next_frame, last_logged_slots
+            nonlocal generation, ranges_started, next_frame
             if next_frame >= frame_total:
                 return
             generation += 1
@@ -426,20 +426,13 @@ def iter_native_rgba_frames_at_times(
                 chunk_frames, workers=workers, width=width, height=height,
                 remaining=remaining, pixel_format=pixel_format,
             )
-            # 首批及动态分块变化时记录逻辑容量，末尾不足整批时避免重复输出。
-            if on_log is not None and count != last_logged_slots and (
-                last_logged_slots is None or count < remaining
-            ):
-                ring_bytes = slot_bytes * count
+            # Logged once: later ranges change size with the worker count,
+            # which the tuner already reports.
+            if generation == 1:
                 log(SourceMessage(
-                    "Skia 导出共享环：{width}×{height}，{format}，每槽 {slot} MiB，"
-                    "每批 {count} 帧，单环 {ring} MiB，等容量双环 {double} MiB",
-                    width=width, height=height, format=pixel_format,
-                    slot=f"{slot_bytes / 1024 ** 2:.2f}", count=count,
-                    ring=f"{ring_bytes / 1024 ** 2:.2f}",
-                    double=f"{ring_bytes * 2 / 1024 ** 2:.2f}",
+                    "Skia 导出共享内存：每帧 {slot} MiB（{format}），首批 {count} 帧",
+                    slot=f"{slot_bytes / 1024 ** 2:.2f}", format=pixel_format, count=count,
                 ))
-                last_logged_slots = count
             item = _Range(next_frame, timestamps_all[next_frame : next_frame + count], generation, workers)
             shm_key = (range_keys[ranges_started % 2] if range_keys is not None
                        else f"krok-export-{os.getpid()}-{uuid.uuid4().hex}")

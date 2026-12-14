@@ -14,8 +14,68 @@ def _track() -> TimingTrack:
 
 
 def test_native_export_chunk_frames_respects_memory_target() -> None:
-    assert ne.native_export_chunk_frames(width=100, height=100, total_frames=100, target_bytes=80_000) == 2
+    # Each slot is 64 header bytes plus the frame, so two 100x100 RGBA frames need 80 128 bytes.
+    assert ne.native_export_chunk_frames(width=100, height=100, total_frames=100, target_bytes=80_128) == 2
+    assert ne.native_export_chunk_frames(width=100, height=100, total_frames=100, target_bytes=80_127) == 1
     assert ne.native_export_chunk_frames(width=100, height=100, total_frames=1, target_bytes=1) == 1
+
+
+def test_native_export_chunk_frames_sizes_yuva_slots_by_their_planes() -> None:
+    # 1080p: RGBA slot 8 294 464 bytes, YUVA 4:2:0 slot 5 184 064 bytes; default budget 128 MiB.
+    assert ne.native_export_chunk_frames(width=1920, height=1080, total_frames=1000) == 16
+    assert ne.native_export_chunk_frames(width=1920, height=1080, total_frames=1000, pixel_format="yuva420p") == 25
+    assert ne._shared_frame_slot_bytes(1920, 1080, "yuva420p") == 64 + 1920 * 1080 * 5 // 2
+    assert ne._shared_frame_slot_bytes(1920, 1080, "bgra8888_premultiplied") == 64 + 1920 * 1080 * 4
+
+
+def test_native_export_chunk_bytes_override_cannot_exceed_the_sidecar_ring_limit(monkeypatch) -> None:
+    monkeypatch.setenv("KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES", str(1024 ** 3))
+    slot = ne._shared_frame_slot_bytes(1920, 1080, "rgba8888")
+    count = ne.native_export_chunk_frames(width=1920, height=1080, total_frames=1000)
+    assert count == 256 * 1024 * 1024 // slot == 32
+    assert ne._range_frames(None, workers=16, width=1920, height=1080, remaining=1000) == 32
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "pixel_format", "message"),
+    [
+        (1919, 1080, "yuva420p", "even dimensions"),
+        (1920, 1081, "yuva420p", "even dimensions"),
+        (0, 1080, "rgba8888", "must be positive"),
+        (1920, 1080, "rgb24", "unsupported"),
+    ],
+)
+def test_shared_frame_slot_bytes_rejects_layouts_the_sidecar_refuses(width, height, pixel_format, message) -> None:
+    with pytest.raises(ne.NativeRendererError, match=message):
+        ne._shared_frame_slot_bytes(width, height, pixel_format)
+
+
+def test_shared_frame_slot_bytes_rejects_a_single_frame_above_the_ring_limit() -> None:
+    with pytest.raises(ne.NativeRendererError):
+        ne._shared_frame_slot_bytes(8192, 8192, "rgba8888")
+
+
+@pytest.mark.parametrize("pixel_format", ["rgba8888", "yuva420p"])
+@pytest.mark.parametrize("size", [(2, 2), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (7680, 4320)])
+@pytest.mark.parametrize("chunk_frames", [None, 1, 64, 120, 500])
+def test_range_frames_always_fit_the_sidecar_range(pixel_format, size, chunk_frames) -> None:
+    width, height = size
+    slot = ne._shared_frame_slot_bytes(width, height, pixel_format)
+    for workers in (1, 2, 8, 16):
+        for remaining in (1, 7, 10_000):
+            count = ne._range_frames(chunk_frames, workers=workers, width=width, height=height,
+                                     remaining=remaining, pixel_format=pixel_format)
+            # SkiaFrames::range accepts 1..120 frames in at most 256 MiB, headers included.
+            assert 1 <= count <= min(remaining, 120)
+            assert count * slot <= 256 * 1024 * 1024
+
+
+def test_range_frames_grow_with_workers_within_the_chunk_ceiling() -> None:
+    assert ne._range_frames(None, workers=16, width=1920, height=1080, remaining=10_000) == 30
+    assert ne._range_frames(None, workers=16, width=1920, height=1080, remaining=10_000,
+                            pixel_format="yuva420p") == 48
+    assert ne._range_frames(None, workers=1, width=1920, height=1080, remaining=10_000,
+                            pixel_format="yuva420p") == 25
 
 
 def test_native_export_chunk_frames_ignores_invalid_env(monkeypatch) -> None:
@@ -174,6 +234,29 @@ def test_iter_native_rgba_frames_yields_ordered_bytes_across_chunks(monkeypatch)
     assert process.ranges[0]["ring_slots"] == 2
     assert process.ranges[1]["timestamps"] == [1000]
     assert process.configures[0][1] == {"width": 1, "height": 1, "fps": 2}
+
+
+def test_skia_export_logs_the_shared_memory_layout_once(monkeypatch) -> None:
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    logs = []
+    frames = list(ne.iter_native_rgba_frames_at_times(
+        _track(), Style(), [0, 17, 33, 50, 67], width=2, height=2, fps=60, chunk_frames=2, threads=2,
+        process_factory=_FakeNativeRendererProcess, on_log=logs.append, pixel_format="yuva420p",
+    ))
+    assert len(frames) == 5
+    layout = [message for message in logs if "共享内存" in str(message)]
+    assert len(layout) == 1
+    assert [item["pixel_format"] for item in _FakeNativeRendererProcess.instances[-1].ranges] == ["yuva420p"] * 3
+
+
+def test_skia_export_rejects_odd_yuva_sizes_before_starting_the_sidecar(monkeypatch) -> None:
+    _FakeNativeRendererProcess.instances.clear()
+    with pytest.raises(ne.NativeRendererError, match="even dimensions"):
+        list(ne.iter_native_rgba_frames_at_times(
+            _track(), Style(), [0], width=3, height=2, fps=60,
+            process_factory=_FakeNativeRendererProcess, pixel_format="yuva420p",
+        ))
+    assert _FakeNativeRendererProcess.instances == []
 
 
 def test_saved_benchmark_workers_override_the_default_gpu_cap(monkeypatch, tmp_path) -> None:

@@ -759,6 +759,8 @@
     "Skia 导出并行渲染：渲染跟不上编码（{fps} 帧/秒），工作线程增至 {count} 个": ["Skia export parallel rendering: rendering is slower than encoding ({fps} fps); workers increased to {count}", "Skia 書き出しの並列レンダリング：レンダリングがエンコードに追いつかないため（{fps} fps）、ワーカーを {count} 個に増やしました"],
     "Skia 导出并行渲染：可用内存不足（剩余 {free} GB），暂不增加工作线程": ["Skia export parallel rendering: low on free memory ({free} GB left); not adding workers for now", "Skia 書き出しの並列レンダリング：空きメモリが不足しているため（残り {free} GB）、ワーカーを増やしません"],
     "Skia 导出并行渲染：渲染等待较少，工作线程降至 {count} 个": ["Skia export parallel rendering: little time is spent waiting for frames; reduced to {count} workers", "Skia 書き出しの並列レンダリング：フレーム待ちが少ないため、ワーカーを {count} 個に減らしました"],
+    "Skia 导出共享内存：每帧 {slot} MiB（{format}），首批 {count} 帧": ["Skia export shared memory: {slot} MiB per frame ({format}), {count} frames in the first batch", "Skia 書き出しの共有メモリ：1 フレーム {slot} MiB（{format}）、最初のバッチは {count} フレーム"],
+    "Skia 共享内存单帧容量超过 256 MiB，请降低导出分辨率": ["A single frame exceeds the 256 MiB Skia shared memory limit; lower the export resolution", "1 フレームが Skia 共有メモリの上限 256 MiB を超えています。書き出し解像度を下げてください"],
     "编码并行度必须在 0 到 64 之间。": ["Encoding parallelism must be between 0 and 64.", "エンコード並列度は 0 から 64 の間で指定してください。"],
     "{left}；{right}": ["{left}; {right}", "{left}；{right}"],
     "唱字粒子与扫字线粒子": ["singing and scanline particles", "歌唱パーティクルとスキャンラインパーティクル"],
