@@ -841,6 +841,43 @@ def _save_timing_sug(path: Path, lines: list[tuple[str, int, int]]) -> None:
     SugProjectParser.save(Project(singers=[singer], sentences=sentences), str(path))
 
 
+@pytest.mark.parametrize("emptied", ["primary", "extra"])
+def test_emptied_sug_keeps_lyrics_panel_and_source_bar(
+    qapp, monkeypatch, tmp_path, emptied
+):
+    """SUG 里删光歌词后热重载：歌词面板不能退回拖入空态，其他轨照常可切换。"""
+    main = tmp_path / "main.sug"
+    extra = tmp_path / "extra.sug"
+    _save_timing_sug(main, [("歌", 1000, 1800)])
+    _save_timing_sug(extra, [("词", 3300, 4100)])
+    win = _make_window(qapp, monkeypatch)
+    assert win.load_from_sug(main) is not None
+    assert win.add_sug_as_extra_source(extra) is not None
+    monkeypatch.setattr(mw.InfoBar, "success", lambda **kwargs: None)
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: True)
+    active = 0 if emptied == "primary" else 1
+    win._lyrics_panel._source_combo.setCurrentIndex(active)
+    assert win._active_source_index == active
+    source_count = win._lyrics_panel._source_combo.count()
+
+    target = main if emptied == "primary" else extra
+    _save_timing_sug(target, [])
+    _reload_and_wait(qapp, win, win._subtitle_source_key(target))
+
+    emptied_track = win._timing_track if emptied == "primary" else win._extra_sources[0].track
+    assert emptied_track.lines == []
+    panel = win._lyrics_panel
+    assert panel.is_populated()
+    assert panel._source_bar.isVisibleTo(panel)
+    assert panel._source_combo.count() == source_count
+    assert panel.table_widget.rowCount() == 0
+    # 另一轨的歌词仍可切回查看
+    other = 1 - active
+    panel._source_combo.setCurrentIndex(other)
+    assert win._active_source_index == other
+    assert [row.kind for row in panel._presentation_rows].count("lyric") == 1
+
+
 def test_sug_directory_change_preserves_translation_timing(qapp, monkeypatch, tmp_path):
     """同目录自动保存不应重载，原子替换改轴时应保留翻译轨的独立时间。"""
     main = tmp_path / "main.sug"

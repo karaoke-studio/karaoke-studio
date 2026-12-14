@@ -2150,7 +2150,7 @@ class LyricsPanel(DropPanel):
         *,
         yield_cb=None,
     ) -> None:
-        """加载 / 清空字幕。``None`` / 无行时回到空态。
+        """加载 / 清空字幕。``None`` 时回到空态；无行的轨道显示空表格。
 
         ``yield_cb``（可选）在填充大列表时按批回调，让调用方把事件循环还给
         进度动画；默认不回调，保持既有同步语义与测试时序。
@@ -2214,9 +2214,12 @@ class LyricsPanel(DropPanel):
             self._row_meta = []
             self._presentation_rows = []
             self._resolved_page_plan = None
-            if track is None or not track.lines:
+            if track is None:
                 self.set_populated(False)
                 return
+            # 已载入但行数为零（如在 SUG 里删光歌词后热重载）仍走内容页：退回
+            # 拖入空态会连字幕源栏一起藏起，其他轨无法切回，点击/拖入还会被
+            # 当成重新导入主字幕。
 
             self._presentation_rows = self._build_presentation_rows(track)
             edge_flags = self._section_edge_flags()
