@@ -53,8 +53,9 @@ struct BodyPaint {
     std::array<std::array<bool, 2>, 3> glyphScanline{};
 };
 
-// A glyph-space shader follows the cell's pose; line and canvas paint stays put.
-inline sk_sp<SkShader> poseGlyphShader(sk_sp<SkShader> shader, bool glyphSpace, const SkMatrix* pose) {
-    return shader && glyphSpace && pose && !pose->isIdentity() ? shader->makeWithLocalMatrix(*pose) : shader;
+// Materials and glyph-space gradients follow a transformed path. Image tiles
+// and line/canvas gradients keep their original anchors.
+inline sk_sp<SkShader> poseGlyphShader(sk_sp<SkShader> shader, bool followsGlyph, const SkMatrix* pose) {
+    return shader && followsGlyph && pose && !pose->isIdentity() ? shader->makeWithLocalMatrix(*pose) : shader;
 }
 }

@@ -471,7 +471,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     canvas.clipPath(inner, SkClipOp::kDifference, true);
                 }
             }
-            // A posed glyph carries the paint laid out over its own ink.
+            // The path already has the pose. The canvas applies it to the shader
+            // only in the unbaked path below.
             const auto shader = animatedInk ? poseGlyphShader(shaders[sung], glyph[sung], &transform.matrix)
                                             : shaders[sung];
             paint.setShader(shader);
@@ -573,12 +574,21 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // Each cell's own clip and colors are unchanged; only stacking differs.
     const auto drawLayer = [&](Layer layer, const ImageFill (&images)[2], const MaterialPaint (&materials)[2],
                                PhaseShaders shaders) {
-        for (std::size_t phase = 0; phase < shaders.size(); ++phase) {
-            if (images[phase])
-                shaders[phase] = images[phase].shaderAt(canvas.getTotalMatrix());
-            else if (materials[phase])
-                shaders[phase] = materials[phase].shaderAt(tMs);
-        }
+        // Material scope sets the pattern's rest coordinates. Each moving cell
+        // carries its own slice even when the pattern spans the whole line.
+        const auto resolve = [&](PhaseShaders& pair, const auto& tiles, const auto& surfaces, PhaseFlags follows) {
+            for (std::size_t phase = 0; phase < pair.size(); ++phase) {
+                if (tiles[phase]) {
+                    pair[phase] = tiles[phase].shaderAt(canvas.getTotalMatrix());
+                    follows[phase] = false;
+                } else if (surfaces[phase]) {
+                    pair[phase] = surfaces[phase].shaderAt(tMs);
+                    follows[phase] = true;
+                }
+            }
+            return follows;
+        };
+        const auto lineGlyph = resolve(shaders, images, materials, {});
         std::vector<PhaseShaders> roles;
         std::vector<PhaseFlags> roleGlyph;
         if (!line.roleBodyPaints.empty()) {
@@ -591,22 +601,13 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     : layer == Layer::Outline ? paint.images.outline : paint.images.outer;
                 const auto& roleMaterials = layer == Layer::Body ? paint.materials.body
                     : layer == Layer::Outline ? paint.materials.outline : paint.materials.outer;
-                auto glyph = paint.glyphSpace[std::size_t(layer)];
-                for (std::size_t phase = 0; phase < pair.size(); ++phase) {
-                    if (roleImages[phase]) {
-                        pair[phase] = roleImages[phase].shaderAt(canvas.getTotalMatrix());
-                        glyph[phase] = false; // Image tiles stay on the device grid.
-                    } else if (roleMaterials[phase]) {
-                        pair[phase] = roleMaterials[phase].shaderAt(tMs);
-                    }
-                }
+                roleGlyph.push_back(resolve(pair, roleImages, roleMaterials, paint.glyphSpace[std::size_t(layer)]));
                 roles.push_back(std::move(pair));
-                roleGlyph.push_back(glyph);
             }
         }
         inPhaseOrder([&](std::size_t index, Phase) {
             const int paint = line.cells[index].bodyPaintIndex;
-            if (roles.empty() || paint < 0) drawCell(index, layer, shaders, {});
+            if (roles.empty() || paint < 0) drawCell(index, layer, shaders, lineGlyph);
             else drawCell(index, layer, roles[paint], roleGlyph[paint]);
         });
     };

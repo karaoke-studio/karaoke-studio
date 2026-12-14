@@ -14,7 +14,7 @@ from test_subtitle_skia_reverse import source as clock_source
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages, prepared_source, reading, source, upper_ir
 from krok_helper.subtitle_render.domain.models import LineAnimationOverride
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.domain.timing import TimingChar
+from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
@@ -764,3 +764,51 @@ def test_glyph_space_gradient_moves_with_utopia_scaled_glyph(binary, project, ta
     # A posed outline keeps its pixel width, so its ring is not exactly similar.
     tolerance = 0.02 if layer == 'text' else 0.04
     assert np.abs(scaled_spot - rest_spot).max() < tolerance, (rest_spot, scaled_spot)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('effect, peak_ms', [('utopia', 300), ('zoom_pulse', 1800)])
+@pytest.mark.parametrize('layer, space, stroke', [
+    ('text', 'line', 0), ('text', 'line', 5), ('text', 'glyph', 5),
+    ('ruby', 'line', 0), ('shadow', 'line', 0),
+])
+def test_material_follows_singing_scale(binary, project, target, effect, peak_ms, layer, space, stroke):
+    # Freeze the reflections and use the same surface on both sides of the wipe.
+    metal = PaintFill(mode='material', color='#88CCFF', material_kind='chrome',
+                      material_speed_pct=0, gradient_space=space)
+    track, style = _style_with_text_fill(project, PaintFill(color='#000000'), stroke_width_px=stroke)
+    plain = style.karaoke_colors
+    colors = replace(plain, before=replace(plain.before, text=metal), after=replace(plain.after, text=metal))
+    line = replace(track.lines[0], chars=[TimingChar('字', 200)], end_ms=1800)
+    style = replace(style, karaoke_colors=colors, karaoke_anim=effect, zoom_pulse_peak_pct=140,
+                    font_size_px=100, decoration_kind='none')
+    if layer == 'ruby':
+        ruby = RubyAnnotation('字', '字', pos_start_ms=200, pos_end_ms=1800,
+                              target_line_index=0, target_char_start=0, target_char_end=1)
+        track = replace(track, rubies=[ruby])
+        style = replace(style, karaoke_colors=plain, ruby_colors_follow_main=False,
+                        ruby_karaoke_colors=colors, ruby_horizontal_gradient_with_main=False,
+                        ruby_font_size_px=80, ruby_stroke_width_px=0)
+    elif layer == 'shadow':
+        shadow = replace(plain, before=replace(plain.before, shadow=metal), after=replace(plain.after, shadow=metal))
+        style = replace(style, karaoke_colors=shadow, decoration_kind='shadow', decoration_before_sync=True,
+                        shadow_offset_x=120, shadow_offset_y=0)
+    ir = ir_for(binary, (replace(track, lines=[line]), style))
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        (rest, scaled), _ = collect(process, [100, peak_ms])
+
+    def sample(frame):
+        # The fixture glyph is a rectangle. Sample its interior in glyph coordinates,
+        # excluding the black outline, which keeps a constant pixel width.
+        y, x = np.nonzero((frame[..., 2] > 32) & (frame[..., 3] > 200))
+        grid = np.linspace(.1, .9, 25)
+        rows = np.rint(y.min() + grid * np.ptp(y)).astype(int)
+        cols = np.rint(x.min() + grid * np.ptp(x)).astype(int)
+        return frame[np.ix_(rows, cols)][..., :3].astype(float), np.ptp(y)
+
+    original, height = sample(rest)
+    enlarged, scaled_height = sample(scaled)
+    assert scaled_height > height * 1.1
+    assert original[..., 2].std() > 15
+    assert np.abs(original - enlarged).mean() < 6

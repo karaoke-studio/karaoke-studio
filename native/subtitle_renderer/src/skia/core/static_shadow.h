@@ -66,8 +66,7 @@ template <class DrawSilhouette>
 inline void drawShadowState(SkCanvas& canvas, const ShadowState& state, int time, float opacity,
                             const SkRect& silhouette, DrawSilhouette&& drawSilhouette,
                             const SkMatrix* pose = nullptr) {
-    auto shader = state.shaderAt(time, canvas.getTotalMatrix());
-    if (shader && pose && state.glyphShader) shader = shader->makeWithLocalMatrix(*pose);
+    auto shader = poseGlyphShader(state.shaderAt(time, canvas.getTotalMatrix()), state.glyphShader || state.material, pose);
     // The silhouette overlaps its outline, body and neighbouring cells. Only an
     // opaque hard brush can paint them directly; a translucent one composes the
     // shape first so every covered pixel takes the shadow alpha exactly once.
