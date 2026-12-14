@@ -402,7 +402,7 @@ def _send_mouse(widget, kind, pos, buttons) -> None:
     QApplication.sendEvent(widget, event)
 
 
-def test_archive_title_and_cover_open_without_breaking_selection(page) -> None:
+def test_archive_cover_opens_but_title_only_selects_text(page) -> None:
     from PyQt6.QtCore import QEvent, QPoint, Qt
     from PyQt6.QtTest import QTest
 
@@ -428,13 +428,13 @@ def test_archive_title_and_cover_open_without_breaking_selection(page) -> None:
 
     title = row.title_label
     QTest.mouseClick(title, Qt.MouseButton.LeftButton, pos=QPoint(10, 8))
-    assert opened == ["BV1own"]  # held back in case it is a double click
+    assert not row._pending_open.isActive()
     QTest.qWait(wait)
-    assert opened == ["BV1own", "BV1own"]
+    assert opened == ["BV1own"]
 
     QTest.mouseDClick(title, Qt.MouseButton.LeftButton, pos=QPoint(10, 8))
     QTest.qWait(wait)
-    assert title.hasSelectedText() and opened == ["BV1own", "BV1own"]  # selecting a word does not open
+    assert title.hasSelectedText() and opened == ["BV1own"]  # selecting a word does not open
 
     title.setSelection(0, 0)  # pressing inside a selection and moving would start a text drag
     left, right = QPoint(2, 8), QPoint(title.width() - 4, 8)
@@ -443,11 +443,11 @@ def test_archive_title_and_cover_open_without_breaking_selection(page) -> None:
     _send_mouse(title, QEvent.Type.MouseMove, right, held)
     _send_mouse(title, QEvent.Type.MouseButtonRelease, right, Qt.MouseButton.NoButton)
     QTest.qWait(wait)
-    assert title.hasSelectedText() and opened == ["BV1own", "BV1own"]  # dragging selects text
+    assert title.hasSelectedText() and opened == ["BV1own"]  # dragging selects text
 
     QTest.mouseClick(title, Qt.MouseButton.LeftButton, pos=QPoint(10, 8))
     QTest.qWait(wait)
-    assert opened == ["BV1own", "BV1own"]  # that click only cleared the selection
+    assert opened == ["BV1own"]  # that click only cleared the selection
 
     row.set_archive(ArchiveSummary(2, "", "没有 BV 号", "", 0, "审核中", 0, mid=7), True)
     assert row.link_button.isHidden() and row.bvid_label.isHidden()
@@ -455,7 +455,7 @@ def test_archive_title_and_cover_open_without_breaking_selection(page) -> None:
     QTest.mouseClick(row.thumbnail, Qt.MouseButton.LeftButton)
     QTest.mouseClick(title, Qt.MouseButton.LeftButton, pos=left)
     assert not row._pending_open.isActive()
-    assert opened == ["BV1own", "BV1own"]
+    assert opened == ["BV1own"]
     row.deleteLater()
 
 
@@ -481,15 +481,13 @@ def test_archive_whitespace_and_metadata_are_not_links(page, qtbot):
                    row._stat_widgets[0][0].label, row.delete_button):
         QTest.mouseClick(target, left)
         assert not row._pending_open.isActive()
-    # The second line is shorter. The same x coordinate must only link on the first.
     x = title.fontMetrics().horizontalAdvance("第一行")
     text, blank = QPoint(x, 8), QPoint(x, title.height() - 6)
-    _send_mouse(title, QEvent.Type.MouseMove, text, Qt.MouseButton.NoButton)
-    assert title.cursor().shape() == Qt.CursorShape.PointingHandCursor
-    _send_mouse(title, QEvent.Type.MouseMove, blank, Qt.MouseButton.NoButton)
-    assert title.cursor().shape() != Qt.CursorShape.PointingHandCursor
-    QTest.mouseClick(title, left, pos=blank)
-    assert not row._pending_open.isActive()
+    for point in (text, blank):
+        _send_mouse(title, QEvent.Type.MouseMove, point, Qt.MouseButton.NoButton)
+        assert title.cursor().shape() == Qt.CursorShape.IBeamCursor
+        QTest.mouseClick(title, left, pos=point)
+        assert not row._pending_open.isActive()
     QTest.mouseClick(row.thumbnail, Qt.MouseButton.RightButton)
     QTest.mousePress(row.thumbnail, left, pos=QPoint(5, 5))
     QTest.mouseRelease(row.thumbnail, left, pos=QPoint(60, 60))

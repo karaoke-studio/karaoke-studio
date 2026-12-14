@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QTextDocument
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -1785,7 +1785,6 @@ class ArchiveRow(QFrame):
         super().__init__(parent)
         self.archive = archive
         self.setObjectName("PublishArchiveRow")
-        self._title_hovered = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(14)
@@ -1801,7 +1800,6 @@ class ArchiveRow(QFrame):
         self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.title_label.setText(archive.title)
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.title_label.setMouseTracking(True)
         self.title_label.setWordWrap(True)
         self.title_label.setToolTip(archive.title)
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -1880,13 +1878,13 @@ class ArchiveRow(QFrame):
         actions.addStretch(1)
         layout.addLayout(actions)
 
-        # Let QLabel handle selection. Only the title and BV number are also links.
+        # Let QLabel handle selection. Only the BV number doubles as a text link.
         self._selectable = [self.title_label, self.bvid_label, self.time_label, self.reason_label,
                             *(widget.label for widget, _source in self._stat_widgets)]
         for label in self._selectable:
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             label.setCursor(Qt.CursorShape.IBeamCursor)
-        for target in (self.title_label, self.bvid_label, self.thumbnail):
+        for target in (self.bvid_label, self.thumbnail):
             target.installEventFilter(self)
         self._press: tuple[QWidget, QPointF] | None = None
         self._quiet_until = 0.0
@@ -1957,7 +1955,6 @@ class ArchiveRow(QFrame):
     def _sync_openable(self) -> None:
         self._press = None
         self._quiet_until = 0.0
-        self._set_title_hovered(False)
         enabled = bool(self.archive.bvid)
         self.bvid_label.setVisible(enabled)
         self.link_button.setVisible(enabled)
@@ -1972,28 +1969,11 @@ class ArchiveRow(QFrame):
             self.openRequested.emit()
 
     def _on_link(self, target: QWidget, point: QPointF) -> bool:
-        if not self.archive.bvid or not target.rect().contains(point.toPoint()):
-            return False
-        if target is not self.title_label:
-            return True
-        # A wrapping label spans the column. Use its actual selection layout to exclude
-        # the empty end of every line, including the short last line of a long title.
-        target.sizeHint()  # ensure a reused label has laid out its new text
-        document = target.findChild(QTextDocument)
-        return document is not None and document.documentLayout().hitTest(
-            point - QPointF(target.contentsRect().topLeft()), Qt.HitTestAccuracy.ExactHit
-        ) >= 0
+        return bool(self.archive.bvid) and target.rect().contains(point.toPoint())
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         kind = event.type()
-        if watched is self.title_label:
-            if kind in (QEvent.Type.Enter, QEvent.Type.MouseMove):
-                self._set_title_hovered(self._on_link(watched, event.position()))
-            elif kind == QEvent.Type.Leave:
-                self._set_title_hovered(False)
-            elif kind == QEvent.Type.ToolTip and self.archive.bvid and not self._on_link(watched, QPointF(event.pos())):
-                return True
-        elif watched is self.bvid_label and kind in (QEvent.Type.Enter, QEvent.Type.Leave):
+        if watched is self.bvid_label and kind in (QEvent.Type.Enter, QEvent.Type.Leave):
             font = watched.font()
             font.setUnderline(kind == QEvent.Type.Enter)
             watched.setFont(font)
@@ -2023,21 +2003,9 @@ class ArchiveRow(QFrame):
         self._press = None
         super().hideEvent(event)
 
-    def _set_title_hovered(self, hovered: bool) -> None:
-        if self._title_hovered == hovered:
-            return
-        self._title_hovered = hovered
-        self.title_label.setCursor(Qt.CursorShape.PointingHandCursor if hovered else Qt.CursorShape.IBeamCursor)
-        self._style_title()
-
-    def _style_title(self) -> None:
-        p = palette()
-        color = p.result_accent_text if self._title_hovered else p.text_primary
-        self.title_label.setStyleSheet(f"color: {color}; background: transparent;")
-
     def _restyle(self) -> None:
         p = palette()
-        self._style_title()
+        self.title_label.setStyleSheet(f"color: {p.text_primary}; background: transparent;")
         self.setStyleSheet(
             f"#PublishArchiveRow {{ background: {p.card_bg}; border: 1px solid {p.card_border}; border-radius: 10px; }}"
         )
