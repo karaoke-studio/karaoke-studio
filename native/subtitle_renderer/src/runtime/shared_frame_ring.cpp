@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 
 namespace krok::subtitle::native::runtime {
 namespace {
@@ -36,27 +37,56 @@ QString defaultSharedMemoryKey(int generation) {
         .arg(generation);
 }
 
+int SharedFrameRingBuffer::requiredBytes(int slotCount, std::uint64_t payloadCapacityBytes) {
+    constexpr auto maxBytes = std::uint64_t(std::numeric_limits<int>::max());
+    constexpr int headerBytes = SharedFrameRing::HeaderBytes;
+    if (slotCount <= 0 || payloadCapacityBytes == 0
+        || payloadCapacityBytes > maxBytes - headerBytes) {
+        return 0;
+    }
+    const auto slotBytes = payloadCapacityBytes + headerBytes;
+    if (slotBytes > maxBytes / std::uint64_t(slotCount)) {
+        return 0;
+    }
+    return static_cast<int>(slotBytes * std::uint64_t(slotCount));
+}
+
 bool SharedFrameRingBuffer::ensure(
     const QString &key,
     int ringSlotCount,
     int width,
     int height,
-    QString *error
+    QString *error,
+    std::uint64_t payloadCapacityBytes
 ) {
+    if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / 4) {
+        if (error) *error = QStringLiteral("共享帧尺寸无效");
+        return false;
+    }
     const int safeSlots = std::max(1, ringSlotCount);
-    QImage probe(std::max(1, width), std::max(1, height), QImage::Format_RGBA8888);
-    const int stride = probe.bytesPerLine();
-    const int pixelBytes = stride * probe.height();
-    constexpr int headerBytes = 64;
-    const int slotBytes = headerBytes + pixelBytes;
-    const int totalBytes = slotBytes * safeSlots;
+    // RGBA8888 每像素恰好四字节，无需分配临时 QImage 探测行步长。
+    const int stride = width * 4;
+    if (payloadCapacityBytes == 0) {
+        payloadCapacityBytes = std::uint64_t(stride) * height;
+    }
+    const int totalBytes = requiredBytes(safeSlots, payloadCapacityBytes);
+    if (totalBytes == 0) {
+        if (error) *error = QStringLiteral("共享帧槽容量无效或超出支持范围");
+        return false;
+    }
+    constexpr int headerBytes = SharedFrameRing::HeaderBytes;
+    const int slotBytes = totalBytes / safeSlots;
+    const int pixelBytes = static_cast<int>(payloadCapacityBytes);
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (sharedMemory_ != nullptr && sharedMemory_->isAttached()
         && ring_.key == key
         && ring_.slotCount == safeSlots
-        && ring_.width == probe.width()
-        && ring_.height == probe.height()) {
+        && ring_.width == width
+        && ring_.height == height
+        && ring_.slotBytes == slotBytes
+        && ring_.headerBytes == headerBytes
+        && sharedMemory_->size() >= totalBytes) {
         return true;
     }
     if (sharedMemory_ != nullptr && sharedMemory_->isAttached()) {
@@ -101,12 +131,18 @@ bool SharedFrameRingBuffer::ensure(
             return false;
         }
     }
+    if (sharedMemory_->size() > std::numeric_limits<int>::max()) {
+        if (error) *error = QStringLiteral("共享内存映射容量超出支持范围");
+        sharedMemory_->detach();
+        sharedMemory_.reset();
+        return false;
+    }
     const int segmentBytes = static_cast<int>(sharedMemory_->size());
     ring_ = SharedFrameRing{
         key,
         safeSlots,
-        probe.width(),
-        probe.height(),
+        width,
+        height,
         stride,
         pixelBytes,
         headerBytes,
@@ -137,7 +173,8 @@ bool SharedFrameRingBuffer::writeRgba(
     int formatId,
     const QString &pixelFormat
 ) {
-    if (rgba == nullptr || width <= 0 || height <= 0 || stride < width * 4) {
+    if (rgba == nullptr || width <= 0 || height <= 0
+        || width > std::numeric_limits<int>::max() / 4 || stride < width * 4) {
         return false;
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -145,9 +182,14 @@ bool SharedFrameRingBuffer::writeRgba(
         return false;
     }
     SharedFrameRing ring = ring_;
-    if (width != ring.width || height != ring.height) {
+    if (width != ring.width || height != ring.height || ring.stride != width * 4) {
         return false;
     }
+    const auto rgbaBytes = std::uint64_t(ring.stride) * height;
+    if (rgbaBytes > std::uint64_t(ring.payloadCapacityBytes())) {
+        return false;
+    }
+    ring.pixelBytes = static_cast<int>(rgbaBytes);
     const int safeSlot = normalizedSlot(slotIndex, ring.slotCount);
     if (!sharedMemory_->lock()) {
         return false;
@@ -198,7 +240,7 @@ bool SharedFrameRingBuffer::writePremultipliedBgra(
     SharedFrameRing *ringOut
 ) {
     if (premultipliedBgra == nullptr || width <= 0 || height <= 0
-        || stride < width * 4) {
+        || width > std::numeric_limits<int>::max() / 4 || stride < width * 4) {
         return false;
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -211,6 +253,11 @@ bool SharedFrameRingBuffer::writePremultipliedBgra(
         || ring.stride != width * 4) {
         return false;
     }
+    const auto rgbaBytes = std::uint64_t(ring.stride) * height;
+    if (rgbaBytes > std::uint64_t(ring.payloadCapacityBytes())) {
+        return false;
+    }
+    ring.pixelBytes = static_cast<int>(rgbaBytes);
     const int safeSlot = normalizedSlot(slotIndex, ring.slotCount);
     if (!sharedMemory_->lock()) {
         return false;
@@ -277,7 +324,8 @@ bool SharedFrameRingBuffer::writePayload(
         return false;
     }
     SharedFrameRing ring = ring_;
-    if (width != ring.width || height != ring.height || payloadBytes > ring.pixelBytes) {
+    if (width != ring.width || height != ring.height
+        || payloadBytes > ring.payloadCapacityBytes()) {
         return false;
     }
     const int safeSlot = normalizedSlot(slotIndex, ring.slotCount);
@@ -329,7 +377,7 @@ bool SharedFrameRingBuffer::writeBands(
     }
     SharedFrameRing ring = ring_;
     if (width != ring.width || height != ring.height || stride != ring.stride
-        || payloadBytes > ring.pixelBytes) {
+        || payloadBytes > ring.payloadCapacityBytes()) {
         return false;
     }
     const int safeSlot = normalizedSlot(slotIndex, ring.slotCount);
