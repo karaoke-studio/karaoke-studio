@@ -96,6 +96,25 @@ def test_ruby_size_ratio_scales_role_ruby_and_main_following_effects():
     assert style_from_dict({'ruby_font_size_pct':-5}).ruby_font_size_pct==0
 
 
+def test_latin_ruby_size_ratio_overrides_follow_and_fixed_size():
+    from krok_helper.subtitle_render.domain.models import (
+        SubtitleStyleScheme, style_from_dict, style_to_dict)
+    from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role
+    base=Style(font_family='Main',font_family_latin='Latin',font_size_px=60,ruby_font_size_px=45,
+               ruby_latin_font_size_pct=40,custom_style_schemes={
+                   'Big':SubtitleStyleScheme(font_size_px=120),
+                   'Fixed':SubtitleStyleScheme(font_size_px=120,ruby_latin_font_size_px=33),
+                   'N3':SubtitleStyleScheme(font_size_px=120,ruby_font_size_px=50,n3_font_inheritance=True)})
+    size=lambda style:font_style_for_ruby_cell(style,'A')[0].font_size_px
+    assert size(base)==24 and size(replace(base,ruby_latin_font_size_px=31))==24
+    assert font_style_for_ruby_cell(base,'字')[0].font_size_px==45  # Japanese slot untouched.
+    assert size(style_for_role(base,'Big'))==48
+    assert size(style_for_role(base,'Fixed'))==33
+    assert size(style_for_role(base,'N3'))==50  # N3 empty slot follows the role's ruby Japanese.
+    assert size(replace(base,ruby_latin_font_size_pct=0))==45
+    assert style_from_dict(style_to_dict(base)).ruby_latin_font_size_pct==40
+
+
 def test_independent_lower_ruby_keeps_old_fixed_size_under_upper_ratio():
     from krok_helper.subtitle_render.engine.ruby.lower_semantics import lower_style
     from krok_helper.subtitle_render.engine.ruby.style_semantics import ruby_font_size
@@ -104,6 +123,8 @@ def test_independent_lower_ruby_keeps_old_fixed_size_under_upper_ratio():
     assert ruby_font_size(lower_style(style))==30
     ratio=replace(style,lower_ruby_style={'ruby_font_size_px':30,'ruby_font_size_pct':25})
     assert ruby_font_size(lower_style(ratio))==20
+    latin=replace(style,ruby_latin_font_size_pct=50,lower_ruby_style={'ruby_latin_font_size_px':22})
+    assert font_style_for_ruby_cell(lower_style(latin),'A')[0].font_size_px==22
 
 UNITS=(('字',20.,0.,0.,20.),('字',10.,0.,0.,10.),('字',20.,0.,0.,20.))
 

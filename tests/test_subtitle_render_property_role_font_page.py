@@ -47,11 +47,11 @@ class _Host:
     def _on_font_italic_state_changed(self, _field, _state):
         pass
 
-    def _on_ruby_font_size_ratio_toggled(self, checked):
-        self.updates.append({"ratio": checked})
+    def _on_ruby_font_size_ratio_toggled(self, slot, checked):
+        self.updates.append({"ratio": (slot, checked)})
 
-    def _on_ruby_font_size_pct_changed(self, value):
-        self.updates.append({"pct": value})
+    def _on_ruby_font_size_pct_changed(self, slot, value):
+        self.updates.append({"pct": (slot, value)})
 
 
 def test_role_font_page_builder_preserves_four_slot_contracts(qapp) -> None:
@@ -86,6 +86,12 @@ def test_role_font_page_builder_preserves_four_slot_contracts(qapp) -> None:
     assert host._ruby_font_size_ratio_check.isChecked() is False
     assert not host._ruby_font_size_pct_spin.isEnabled()
     assert host._ruby_font_size_pct_spin.suffix() == " %"
+    assert set(host._ruby_font_size_ratio_controls) == {
+        ("ruby", "japanese"),
+        ("ruby", "latin"),
+    }
+    host._ruby_latin_font_size_ratio_check.setChecked(True)
+    assert host.updates[-1] == {"ratio": (("ruby", "latin"), True)}
     assert host._ruby_font_latin_size_spin.minimum() == 0
     assert host._font_size_spin.maximum() == FONT_SIZE_MAX_PX
     assert host._latin_stroke2_enabled_check.isTristate()

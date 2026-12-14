@@ -32,7 +32,7 @@ from krok_helper.subtitle_render.engine.text import (
 )
 from krok_helper.subtitle_render.engine.text.cell_positions import char_left_positions
 from krok_helper.subtitle_render.engine.timing.timeline import compute_char_intervals
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.models import Style, effective_ruby_latin_font_size_px
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingLine
 
 
@@ -169,7 +169,7 @@ def _ruby_measure_key(style: Style) -> tuple:
         style.ruby_font_family,
         style.ruby_font_family_latin,
         style.ruby_font_weight,
-        style.ruby_latin_font_size_px,
+        effective_ruby_latin_font_size_px(style),
         style.ruby_latin_font_weight,
         ruby_font_size(style),
         style.italic,

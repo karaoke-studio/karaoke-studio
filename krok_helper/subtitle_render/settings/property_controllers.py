@@ -116,6 +116,7 @@ SCHEME_FIELDS = frozenset(
         "ruby_font_family_latin",
         "ruby_font_weight",
         "ruby_latin_font_size_px",
+        "ruby_latin_font_size_pct",
         "ruby_latin_font_weight",
         "ruby_latin_font_stretch_pct",
         "ruby_font_follow_main",

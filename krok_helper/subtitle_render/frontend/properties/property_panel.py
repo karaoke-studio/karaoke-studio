@@ -252,6 +252,7 @@ from krok_helper.subtitle_render.domain.models import (
     layout_display_name,
     LYRICS_LAYOUT_CHAR_FIELDS,
     effective_ruby_font_size_px,
+    effective_ruby_latin_font_size_px,
     materialize_ruby_decoration_changes,
     normalize_ruby_font_size_pct,
     rescale_scheme_font_sizes,
@@ -412,6 +413,7 @@ _FONT_CARD_FIELDS: tuple[str, ...] = (
     # 注音·英数
     "ruby_font_family_latin",
     "ruby_latin_font_size_px",
+    "ruby_latin_font_size_pct",
     "ruby_latin_font_weight",
     "ruby_latin_font_stretch_pct",
     "ruby_latin_italic",
@@ -435,6 +437,7 @@ _FONT_SYNC_FIELDS = frozenset({
     "font_weight", "latin_font_weight",
     "ruby_font_family", "ruby_font_family_latin",
     "ruby_font_size_px", "ruby_font_size_pct", "ruby_latin_font_size_px",
+    "ruby_latin_font_size_pct",
     "ruby_latin_font_stretch_pct",
     "ruby_font_weight", "ruby_latin_font_weight",
     "italic", "latin_italic", "ruby_italic", "ruby_latin_italic",
@@ -2144,7 +2147,12 @@ class PropertyPanel(QWidget):
         field, source_field = self._FONT_SIZE_FOLLOW_FIELDS[slot]
         # 取消跟随时把当前**实际生效**的字号写死，外观不跳变 —— 和注音配色那个
         # 跟随勾选框同一个套路。
-        value = None if checked else int(self._scheme_value(source_field))
+        source = (
+            self._effective_ruby_font_size()
+            if source_field == "ruby_font_size_px"
+            else int(self._scheme_value(source_field))
+        )
+        value = None if checked else source
         changes: dict[str, object] = {field: value}
         if checked:
             changes.update(self._scheme_local_inheritance_changes(field))
@@ -2274,6 +2282,8 @@ class PropertyPanel(QWidget):
             # 跟随时输入框置灰、留在 0：整个面板里 0 都表示"跟随上一级"
             # （字体下拉写着"（0）"、字重与描边宽度同理），这里不另立一套。
             spin.setEnabled(not follows)
+        # 注音英数按比例时覆盖上面的跟随显示。
+        self._sync_ruby_font_size_ratio_controls(("ruby", "latin"))
 
     def _sync_font_weight_follow_controls(self) -> None:
         """英数字重跟随勾选框：``None`` = 跟随，字重下拉置灰停在"（0）"档。"""
@@ -2824,50 +2834,87 @@ class PropertyPanel(QWidget):
     def _effective_ruby_font_size(self) -> int:
         return effective_ruby_font_size_px(self._merged_scheme_style())
 
-    def _sync_ruby_font_size_ratio_controls(self) -> None:
-        """比例开关、百分比与固定字号输入框三者互斥显示，不触发写回。"""
-        check = getattr(self, "_ruby_font_size_ratio_check", None)
-        if check is None:
+    #: 注音字号「按主文字比例」：槽位 → (百分比字段, 固定字号字段)。
+    _RUBY_SIZE_RATIO_FIELDS = {
+        ("ruby", "japanese"): ("ruby_font_size_pct", "ruby_font_size_px"),
+        ("ruby", "latin"): ("ruby_latin_font_size_pct", "ruby_latin_font_size_px"),
+    }
+
+    @staticmethod
+    def _ruby_slot_font_size(merged: Style, slot: tuple[str, str]) -> int:
+        """注音某槽当前实际生效的字号（英数槽跟随时取注音日文）。"""
+        size = effective_ruby_font_size_px(merged)
+        if slot == ("ruby", "latin"):
+            return effective_ruby_latin_font_size_px(merged) or size
+        return size
+
+    @staticmethod
+    def _ruby_size_pct_for(merged: Style, size: int) -> int:
+        return normalize_ruby_font_size_pct(
+            round(size * 100 / max(int(merged.font_size_px), 1))
+        ) or 1
+
+    def _sync_ruby_font_size_ratio_controls(
+        self, slot: tuple[str, str] = ("ruby", "japanese")
+    ) -> None:
+        """比例开关、百分比与字号输入框互斥显示，不触发写回。
+
+        英数槽开比例时「字号跟随注音日文」不再生效，一并取消勾选并置灰。
+        """
+        controls = getattr(self, "_ruby_font_size_ratio_controls", {}).get(slot)
+        if controls is None:
             return
+        check, pct_spin = controls
         merged = self._merged_scheme_style()
-        pct = int(merged.ruby_font_size_pct or 0)
+        pct_field, _px_field = self._RUBY_SIZE_RATIO_FIELDS[slot]
+        pct = int(getattr(merged, pct_field) or 0)
         ratio = pct > 0
+        size = self._ruby_slot_font_size(merged, slot)
         if not ratio:
-            pct = normalize_ruby_font_size_pct(round(
-                effective_ruby_font_size_px(merged)
-                * 100 / max(int(merged.font_size_px), 1)
-            )) or 1
-        widgets = (check, self._ruby_font_size_pct_spin, self._ruby_font_size_spin)
+            pct = self._ruby_size_pct_for(merged, size)
+        latin = slot == ("ruby", "latin")
+        size_spin = self._ruby_font_latin_size_spin if latin else self._ruby_font_size_spin
+        follow_check = self._font_size_follow_checks.get(slot) if latin else None
+        widgets = [check, pct_spin, size_spin]
+        if follow_check is not None:
+            widgets.append(follow_check)
         for widget in widgets:
             widget.blockSignals(True)
         try:
             check.setChecked(ratio)
-            self._ruby_font_size_pct_spin.setValue(pct)
-            self._ruby_font_size_pct_spin.setEnabled(ratio)
-            self._ruby_font_size_spin.setValue(effective_ruby_font_size_px(merged))
-            self._ruby_font_size_spin.setEnabled(not ratio)
+            pct_spin.setValue(pct)
+            pct_spin.setEnabled(ratio)
+            if ratio or not latin:
+                size_spin.setValue(size)
+                size_spin.setEnabled(not ratio)
+            if follow_check is not None:
+                if ratio:
+                    follow_check.setChecked(False)
+                follow_check.setEnabled(not ratio)
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
 
-    def _on_ruby_font_size_ratio_toggled(self, checked: bool) -> None:
-        """切换注音字号的比例模式；换算当前生效字号，画面不跳。"""
+    def _on_ruby_font_size_ratio_toggled(
+        self, slot: tuple[str, str], checked: bool
+    ) -> None:
+        """切换注音某槽的比例模式；换算当前生效字号，画面不跳。"""
         if self._syncing:
             return
         merged = self._merged_scheme_style()
-        size = effective_ruby_font_size_px(merged)
+        size = self._ruby_slot_font_size(merged, slot)
+        pct_field, px_field = self._RUBY_SIZE_RATIO_FIELDS[slot]
         if checked:
-            pct = normalize_ruby_font_size_pct(
-                round(size * 100 / max(int(merged.font_size_px), 1))
-            ) or 1
-            self._update_style(ruby_font_size_pct=pct)
+            self._update_style(**{pct_field: self._ruby_size_pct_for(merged, size)})
         else:
-            self._update_style(ruby_font_size_pct=0, ruby_font_size_px=size)
+            self._update_style(**{pct_field: 0, px_field: size})
 
-    def _on_ruby_font_size_pct_changed(self, value: int) -> None:
-        if self._syncing or not self._ruby_font_size_ratio_check.isChecked():
+    def _on_ruby_font_size_pct_changed(self, slot: tuple[str, str], value: int) -> None:
+        check, _pct_spin = self._ruby_font_size_ratio_controls[slot]
+        if self._syncing or not check.isChecked():
             return
-        self._update_style(ruby_font_size_pct=normalize_ruby_font_size_pct(value) or 1)
+        pct_field, _px_field = self._RUBY_SIZE_RATIO_FIELDS[slot]
+        self._update_style(**{pct_field: normalize_ruby_font_size_pct(value) or 1})
 
     def _effective_font_family(self, slot: tuple[str, str]) -> str:
         font_combo, _weight_combo, _inheritance_label = self._font_controls[slot]

@@ -96,6 +96,7 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     TitleTimeWindow,
     effective_karaoke_animation,
     effective_ruby_font_size_px,
+    effective_ruby_latin_font_size_px,
     ensure_page_layout_defaults,
     paint_fill_from_dict,
     rescale_font_sizes,
@@ -8082,6 +8083,30 @@ def test_ruby_font_size_ratio_toggle_keeps_size_and_follows_role_main(qapp):
     assert (scheme.ruby_font_size_pct, scheme.ruby_font_size_px) == (0, 90)
     assert effective_ruby_font_size_px(style_for_role(panel.subtitle_style, "A")) == 90
     assert panel._ruby_font_size_spin.isEnabled()
+
+
+def test_latin_ruby_font_size_ratio_replaces_follow_without_jump(qapp):
+    """注音英数按主文字比例：开时取消跟随注音日文，关时写死当前字号。"""
+    panel = PropertyPanel()
+    panel.set_style(Style(font_size_px=60, ruby_font_size_px=45))
+    follow = panel._font_size_follow_checks[("ruby", "latin")]
+    assert follow.isChecked()
+
+    panel._ruby_latin_font_size_ratio_check.setChecked(True)
+    style = panel.subtitle_style
+    assert style.ruby_latin_font_size_pct == 75
+    assert not follow.isChecked() and not follow.isEnabled()
+    assert not panel._ruby_font_latin_size_spin.isEnabled()
+
+    panel._font_size_spin.setValue(80)
+    assert effective_ruby_latin_font_size_px(panel.subtitle_style) == 60
+    assert panel._ruby_font_latin_size_spin.value() == 60
+
+    panel._ruby_latin_font_size_ratio_check.setChecked(False)
+    style = panel.subtitle_style
+    assert (style.ruby_latin_font_size_pct, style.ruby_latin_font_size_px) == (0, 60)
+    assert follow.isEnabled() and not follow.isChecked()
+    assert panel._ruby_font_latin_size_spin.isEnabled()
 
 def test_role_ruby_font_controls_inherit_role_main_not_global(qapp):
     """角色在字体页把注音斜体、描边2、字体或字重切回「跟随主文字」时，

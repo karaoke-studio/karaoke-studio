@@ -596,6 +596,9 @@ class SubtitleStyleScheme:
     ruby_font_family_latin: Optional[str] = None
     ruby_font_weight: Optional[int] = None
     ruby_latin_font_size_px: Optional[int] = None
+    ruby_latin_font_size_pct: Optional[int] = None
+    """注音英数字号占主字号的百分比；``0`` = 不按比例，``None`` 继承（规则同
+    ``ruby_font_size_pct``）。"""
     ruby_latin_font_weight: Optional[int] = None
     ruby_latin_font_stretch_pct: Optional[int] = None
     ruby_font_follow_main: Optional[bool] = None
@@ -1119,6 +1122,9 @@ class Style:
     ruby_font_family_latin: Optional[str] = None
     ruby_font_weight: Optional[int] = None
     ruby_latin_font_size_px: Optional[int] = None
+    ruby_latin_font_size_pct: int = 0
+    """大于 0 时注音英数字号 = 主字号 × 百分比，优先于 ``ruby_latin_font_size_px``
+    与「跟随注音日文」；经 :func:`effective_ruby_latin_font_size_px` 读取。"""
     ruby_latin_font_weight: Optional[int] = None
     ruby_latin_font_stretch_pct: Optional[int] = None
     ruby_font_follow_main: bool = True
@@ -2656,6 +2662,19 @@ def normalize_ruby_font_size_pct(value: object) -> int:
     return max(0, min(RUBY_FONT_SIZE_PCT_MAX, _int_value(value, 0)))
 
 
+def _pct_of_main_font_size(style: Style, pct: int) -> int:
+    return max(1, int(max(int(style.font_size_px), 1) * pct / 100 + 0.5))
+
+
+def effective_ruby_latin_font_size_px(style: Style) -> Optional[int]:
+    """注音英数槽自己的字号；``None`` = 跟随注音日文的生效字号。"""
+    pct = int(style.ruby_latin_font_size_pct or 0)
+    if pct > 0:
+        return _pct_of_main_font_size(style, pct)
+    value = style.ruby_latin_font_size_px
+    return int(value) if value is not None and int(value) > 0 else None
+
+
 def effective_ruby_font_size_px(style: Style) -> int:
     """注音字号的生效值：比例模式按主字号换算，否则取固定字号。
 
@@ -2664,7 +2683,7 @@ def effective_ruby_font_size_px(style: Style) -> int:
     """
     pct = int(style.ruby_font_size_pct or 0)
     if pct > 0:
-        return max(1, int(max(int(style.font_size_px), 1) * pct / 100 + 0.5))
+        return _pct_of_main_font_size(style, pct)
     return max(int(style.ruby_font_size_px), 1)
 
 
@@ -3423,7 +3442,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = str(value) if value else None
         elif key == "latin_font_stretch_pct":
             changes[key] = max(50, min(200, _int_value(value, 100)))
-        elif key == "ruby_font_size_pct":
+        elif key in {"ruby_font_size_pct", "ruby_latin_font_size_pct"}:
             changes[key] = normalize_ruby_font_size_pct(value)
         elif key == "ruby_latin_font_stretch_pct":
             changes[key] = (
@@ -4342,7 +4361,7 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
                 None if value is None
                 else max(50, min(200, _int_value(value, 100)))
             )
-        elif key == "ruby_font_size_pct":
+        elif key in {"ruby_font_size_pct", "ruby_latin_font_size_pct"}:
             changes[key] = None if value is None else normalize_ruby_font_size_pct(value)
         elif key in {
             "latin_font_size_px",

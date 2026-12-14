@@ -266,7 +266,7 @@ class RoleFontSettingsPageBuilder:
         row_layout.setColumnStretch(1, 1)
         layout.addWidget(row)
 
-        if slot == ("ruby", "japanese"):
+        if subject == "ruby":
             # 比例模式：注音字号 = 主字号 × 百分比，角色换主字号时注音连同
             # 跟随主文字的描边、阴影、发光一起等比变化；固定字号输入框置灰。
             ratio_row = QWidget(page)
@@ -274,17 +274,34 @@ class RoleFontSettingsPageBuilder:
             ratio_layout.setContentsMargins(0, 0, 0, 0)
             ratio_layout.setSpacing(8)
             ratio_check = caption(CheckBox("字号按主文字比例", ratio_row))
-            bind(ratio_check.setToolTip,
-                 "勾选后注音字号按主文字字号的百分比换算，角色改主字号时注音、"
-                 "以及跟随主文字的描边、阴影、发光一起等比缩放。")
             pct_spin = self._spin_factory(1, RUBY_FONT_SIZE_PCT_MAX, suffix=" %")
             pct_spin.setValue(75)
             pct_spin.setEnabled(False)
-            bind(pct_spin.setToolTip, "注音字号占主文字字号的百分比。")
-            ratio_check.toggled.connect(host._on_ruby_font_size_ratio_toggled)
-            pct_spin.valueChanged.connect(host._on_ruby_font_size_pct_changed)
-            host._ruby_font_size_ratio_check = ratio_check
-            host._ruby_font_size_pct_spin = pct_spin
+            if script == "japanese":
+                bind(ratio_check.setToolTip,
+                     "勾选后注音字号按主文字字号的百分比换算，角色改主字号时注音、"
+                     "以及跟随主文字的描边、阴影、发光一起等比缩放。")
+                bind(pct_spin.setToolTip, "注音字号占主文字字号的百分比。")
+                host._ruby_font_size_ratio_check = ratio_check
+                host._ruby_font_size_pct_spin = pct_spin
+            else:
+                bind(ratio_check.setToolTip,
+                     "勾选后注音英数字号按主文字字号的百分比换算，角色改主字号时一起"
+                     "等比缩放；此时不再跟随注音日文字号。")
+                bind(pct_spin.setToolTip, "注音英数字号占主文字字号的百分比。")
+                host._ruby_latin_font_size_ratio_check = ratio_check
+                host._ruby_latin_font_size_pct_spin = pct_spin
+            ratio_check.toggled.connect(
+                lambda checked, current_slot=slot:
+                host._on_ruby_font_size_ratio_toggled(current_slot, checked)
+            )
+            pct_spin.valueChanged.connect(
+                lambda value, current_slot=slot:
+                host._on_ruby_font_size_pct_changed(current_slot, value)
+            )
+            if not hasattr(host, "_ruby_font_size_ratio_controls"):
+                host._ruby_font_size_ratio_controls = {}
+            host._ruby_font_size_ratio_controls[slot] = (ratio_check, pct_spin)
             ratio_layout.addWidget(ratio_check, 1)
             ratio_layout.addWidget(pct_spin, 1)
             layout.addWidget(ratio_row)

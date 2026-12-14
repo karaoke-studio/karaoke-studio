@@ -1,6 +1,8 @@
 """Pure ruby font-slot, outline and role inheritance; no font discovery."""
 from dataclasses import replace
-from krok_helper.subtitle_render.domain.models import Style, effective_ruby_font_size_px
+from krok_helper.subtitle_render.domain.models import (
+    Style, effective_ruby_font_size_px, effective_ruby_latin_font_size_px,
+)
 from krok_helper.subtitle_render.domain.timing import TimingLine
 from krok_helper.subtitle_render.engine.layout.layout_context import cache_style_variant
 from krok_helper.subtitle_render.engine.text.font_slots import is_n3_latin_text
@@ -29,8 +31,9 @@ def _ruby_font_slot(style: Style, latin: bool) -> tuple[Style, float]:
             or style.ruby_font_family or style.font_family)
         if not follow and style.ruby_latin_font_weight is not None and int(style.ruby_latin_font_weight) > 0:
             weight = style.ruby_latin_font_weight
-        if style.ruby_latin_font_size_px is not None and int(style.ruby_latin_font_size_px) > 0:
-            size = int(style.ruby_latin_font_size_px)
+        latin_size = effective_ruby_latin_font_size_px(style)
+        if latin_size is not None:
+            size = latin_size
         italic = ruby_latin_italic_value(style)
         value = (style.ruby_latin_font_stretch_pct if style.ruby_latin_font_stretch_pct is not None
                  else style.latin_font_stretch_pct)
@@ -50,7 +53,8 @@ def ruby_uses_main_font(style: Style) -> bool:
             style.ruby_latin_font_size_px,
             style.ruby_latin_font_weight,
         )
-    ) and int(style.ruby_font_size_px) == 45 and not int(style.ruby_font_size_pct or 0)
+    ) and int(style.ruby_font_size_px) == 45 and not int(style.ruby_font_size_pct or 0) \
+        and not int(style.ruby_latin_font_size_pct or 0)
 
 
 def ruby_font_size(style: Style) -> int:

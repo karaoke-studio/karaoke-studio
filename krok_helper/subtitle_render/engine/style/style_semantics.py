@@ -77,6 +77,7 @@ SUBTITLE_SCHEME_STYLE_FIELDS: tuple[str, ...] = (
     "ruby_font_family_latin",
     "ruby_font_weight",
     "ruby_latin_font_size_px",
+    "ruby_latin_font_size_pct",
     "ruby_latin_font_weight",
     "ruby_latin_font_stretch_pct",
     "ruby_font_follow_main",
@@ -150,6 +151,11 @@ def _role_style(style: Style, role_label: str) -> Style:
     if scheme.ruby_font_size_px is not None and scheme.ruby_font_size_pct is None:
         # 角色自己定过注音固定字号（含旧工程、N3 导入）：不吃全局比例。
         changes["ruby_font_size_pct"] = 0
+    if scheme.ruby_latin_font_size_pct is None and (
+        scheme.ruby_latin_font_size_px is not None or scheme.n3_font_inheritance
+    ):
+        # 英数注音同理；N3 继承的角色空槽表示跟随本角色注音日文，也不吃全局比例。
+        changes["ruby_latin_font_size_pct"] = 0
     if scheme.ruby_karaoke_colors is None and (
         scheme.karaoke_colors is not None or has_legacy_color_changes
     ):
