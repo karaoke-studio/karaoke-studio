@@ -46,6 +46,7 @@ from qfluentwidgets import (
     PushButton as FluentPushButton,
     ScrollArea as FluentScrollArea,
     ToolButton as FluentToolButton,
+    TransparentToolButton,
 )
 from qframelesswindow import FramelessDialog
 from qframelesswindow.titlebar.title_bar_buttons import TitleBarButtonState
@@ -58,7 +59,7 @@ from krok_helper.subtitle_render.settings.recent_colors import (
     CUSTOM_COLOR_SLOTS, RECENT_COLOR_LIMIT, CustomColorStore, RecentColorStore,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
-from .color_picker_widgets import ColorChannelSlider, ColorTile, HueSaturationPlane, HueSaturationWheel
+from .color_picker_widgets import ColorChannelSlider, ColorTile, HueSaturationPlane, HueSaturationWheel, paint_checkerboard
 from .text import bind, caption, t
 from krok_helper.localization import refresh_bound_text
 
@@ -221,6 +222,39 @@ class _ColorSwatchButton(QPushButton):
             self.setStyleSheet(stylesheet)
 
 
+class _RoleColorSwatch(_ColorSwatchButton):
+    """Show the value directly over the fill, including its alpha preview."""
+
+    def _apply(self):
+        bind(self.setText, "线性 RGB" if self._color.startswith("linear(") else self._color)
+        self.setToolTip(self._color)
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        color = display_color(self._color)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 5, 5)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if color.alpha() < 255:
+            painter.save()
+            painter.setClipPath(path)
+            paint_checkerboard(painter, rect, 5)
+            painter.restore()
+        painter.fillPath(path, color)
+        p = palette()
+        border = p.input_border_focus if self.underMouse() else p.input_border
+        painter.strokePath(path, QPen(QColor(border), 1))
+
+        # Estimate contrast against the mean of the two checkerboard tiles.
+        alpha = color.alphaF()
+        r, g, b = (srgb_to_linear(c * alpha + 0.91 * (1 - alpha)) for c in color.getRgbF()[:3])
+        luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        painter.setPen(QColor("#101318" if luminance > 0.19 else "#FFFFFF"))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+
+
 class _ColorHexEdit(FluentLineEdit):
     """Inline hex editor that lets Escape cancel without changing the color."""
 
@@ -256,7 +290,7 @@ class ColorButton(QWidget):
     editFinished = Signal()
     editCancelled = Signal()
 
-    def __init__(self, color: str, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, color: str, parent: Optional[QWidget] = None, *, role_fill=False) -> None:
         super().__init__(parent)
         self.setFixedHeight(30)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -267,7 +301,8 @@ class ColorButton(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
 
-        self._swatch = _ColorSwatchButton(color, self._swatch_stack)
+        swatch_type = _RoleColorSwatch if role_fill else _ColorSwatchButton
+        self._swatch = swatch_type(color, self._swatch_stack)
         self._swatch.clicked.connect(self._begin_color_entry)
         self._swatch.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._swatch.customContextMenuRequested.connect(
@@ -297,13 +332,14 @@ class ColorButton(QWidget):
         self._entry_original_color = self.color
         self._ending_color_entry = False
 
-        self.palette_button = FluentToolButton(FIF.PALETTE, self)
+        tool_type = TransparentToolButton if role_fill else FluentToolButton
+        self.palette_button = tool_type(FIF.PALETTE, self)
         self.palette_button.setFixedSize(30, 30)
         bind(self.palette_button.setToolTip, "打开颜色选择窗口")
         bind(self.palette_button.setAccessibleName, "打开颜色选择窗口")
         self.palette_button.clicked.connect(self.clicked.emit)
 
-        self.screen_picker_button = FluentToolButton(_eyedropper_icon(), self)
+        self.screen_picker_button = tool_type(_eyedropper_icon(), self)
         self.screen_picker_button.setFixedSize(30, 30)
         bind(self.screen_picker_button.setToolTip, "从屏幕取色")
         bind(self.screen_picker_button.setAccessibleName, "从屏幕取色")

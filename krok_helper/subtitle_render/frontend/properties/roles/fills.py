@@ -1516,7 +1516,7 @@ class RoleFillPagesBuilder:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        host._paint_solid_btn = host._paint_color_button("color", "#FFFFFF")
+        host._paint_solid_btn = host._paint_color_button("color", "#FFFFFF", role_fill=True)
         layout.addWidget(host._paint_solid_btn)
         return page
 

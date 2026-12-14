@@ -26,7 +26,8 @@ class _Host:
         self.style_updates = []
         self.arrangements = []
 
-    def _paint_color_button(self, field: str, color: str):
+    def _paint_color_button(self, field: str, color: str, *, role_fill=False):
+        self.role_fill = role_fill
         self.requests.append((field, color))
         return QPushButton(color)
 
@@ -96,6 +97,7 @@ def test_solid_fill_page_preserves_color_button_contract(qapp) -> None:
     page = RoleFillPagesBuilder(host).make_solid_page()
 
     assert host.requests == [("color", "#FFFFFF")]
+    assert host.role_fill
     assert host._paint_solid_btn.text() == "#FFFFFF"
     assert page.layout().contentsMargins().left() == 0
 

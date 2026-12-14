@@ -3457,8 +3457,8 @@ class PropertyPanel(QWidget):
     def _make_material_fill_page(self) -> QWidget:
         return self._role_fill_pages_builder.make_material_page()
 
-    def _paint_color_button(self, field_name: str, color: str) -> ColorButton:
-        button = ColorButton(color)
+    def _paint_color_button(self, field_name: str, color: str, *, role_fill=False) -> ColorButton:
+        button = ColorButton(color, role_fill=role_fill)
         self._wire_color_edit_session(button)
         button.clicked.connect(
             lambda _checked=False, field=field_name: self._choose_paint_color(field)

@@ -10140,8 +10140,9 @@ def test_color_button_hover_keeps_neutral_border(qapp):
     assert pp.palette().accent_primary not in hover_rule
 
 
-def test_color_button_click_edits_hex_without_opening_dialog(qapp):
-    button = ColorButton("#4093E9")
+@pytest.mark.parametrize("role_fill", [False, True])
+def test_color_button_click_edits_hex_without_opening_dialog(qapp, role_fill):
+    button = ColorButton("#4093E9", role_fill=role_fill)
     button.show()
     entered: list[str] = []
     dialog_requests: list[bool] = []
