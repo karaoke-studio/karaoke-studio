@@ -43,9 +43,19 @@ _RASTER_MAX_WORKERS = 12
 # free for every new worker plus the headroom.
 _GPU_WORKER_RESERVE_BYTES = 1024 * 1024 * 1024
 _GPU_GROW_HEADROOM_BYTES = 1024 * 1024 * 1024
-# Leave the desktop and the GUI process enough commit while an export drains its
-# workers. This also covers saved worker counts and Raster, not just GPU growth.
+# Below this much available memory an export gives back one worker, GPU or
+# Raster, fixed count or not, so the desktop and the GUI process keep enough.
 _LOW_MEMORY_SHRINK_BYTES = 1536 * 1024 * 1024
+# A single low reading can be a passing spike in another application.
+_LOW_MEMORY_READINGS = 2
+# The sidecar keeps an idle worker for 4 ranges (kIdleRangesBeforeRetirement),
+# and the next range is already queued with the old count. Memory freed by one
+# retirement shows up only after that, so wait this many ranges before the
+# next memory step instead of retiring every worker on the same shortage.
+_MEMORY_STEP_COOLDOWN_RANGES = 6
+# A fixed count retired for memory comes back one worker at a time once this
+# much is available again: the shrink threshold plus one worker's reserve.
+_MEMORY_RECOVER_BYTES = _LOW_MEMORY_SHRINK_BYTES + _GPU_WORKER_RESERVE_BYTES
 
 
 def available_memory_bytes() -> int | None:
@@ -165,20 +175,22 @@ def export_worker_bounds(execution_target: str | None, cpu_count: int | None = N
 
 def budget_saved_workers(requested: int, execution_target: str | None,
                          free_memory: Callable[[], int | None] | None = None) -> int:
-    """Bound a previously measured count by the memory available *now*.
+    """Bound a saved GPU worker count by the memory available *now*.
 
     A benchmark result records throughput, not a safe allocation for a later
-    launch with other applications open. The owner scene is already allocated
-    when this is called, so only prospective workers need a reserve.
+    launch with other applications open. Saved GPU counts get the same rule as
+    automatic growth: 1 GiB for every worker plus 1 GiB headroom, with no
+    distinction between integrated and discrete GPUs. The owner scene is
+    already allocated when this is called, so only the workers need a reserve.
+    Raster counts are kept: their workers are small and capped by the cores.
     """
     count = max(int(requested), 1)
+    if execution_target != "gpu":
+        return count
     free = (free_memory or available_memory_bytes)()
     if free is None:
         return count
-    # A worker's resolved scene and transfer buffers are also significant for
-    # Raster; GPU workers additionally own a device and surfaces.
-    reserve = _GPU_WORKER_RESERVE_BYTES if execution_target == "gpu" else _GPU_WORKER_RESERVE_BYTES // 2
-    affordable = max(1, (int(free) - _GPU_GROW_HEADROOM_BYTES) // reserve)
+    affordable = max(1, (int(free) - _GPU_GROW_HEADROOM_BYTES) // _GPU_WORKER_RESERVE_BYTES)
     return min(count, int(affordable))
 
 
@@ -202,13 +214,22 @@ class ExportWorkerTuner:
     WARMUP_S = 5.0
 
     def __init__(self, start: int, cap: int, *, fixed: bool = False, warmup_s: float | None = None,
-                 free_memory: Callable[[], int | None] | None = None) -> None:
+                 free_memory: Callable[[], int | None] | None = None,
+                 memory_gates_growth: bool = True) -> None:
         self.cap = max(int(cap), 1)
         self.workers = min(max(int(start), 1), self.cap)
         self.fixed = fixed
-        # Growth and emergency retirement both use current physical/commit memory.
+        # Current physical/commit memory. Retiring workers on a shortage always
+        # uses it; holding back throughput growth only when memory_gates_growth
+        # (GPU exports, see a5f24ae4).
         self._free_memory = free_memory
+        self._memory_gates_growth = memory_gates_growth
         self._memory_blocked = False
+        # A fixed count comes back to this after a memory retirement; a saved
+        # count that started below its budget passes the saved value as cap.
+        self._fixed_target = self.cap
+        self._low_readings = 0
+        self._memory_cooldown = 0
         self._skip = 1  # the first range also pays for creating the workers
         self._warmup_left = max(float(self.WARMUP_S if warmup_s is None else warmup_s), 0.0)
         self._samples: list[tuple[int, float, float]] = []
@@ -221,6 +242,7 @@ class ExportWorkerTuner:
             return None
         before = self.workers
         self.workers = self.cap = available
+        self._fixed_target = min(self._fixed_target, available)
         self._low_windows = 0
         self._samples.clear()
         self._skip = 1
@@ -231,22 +253,43 @@ class ExportWorkerTuner:
                 workers: int | None = None) -> SourceMessage | None:
         """Record a finished range; ignore ranges launched before a change.
 
-        Even a fixed/benchmark count must yield to actual memory exhaustion.
-        Only its throughput-based adjustment is disabled, not this safety valve.
+        Even a fixed/benchmark count yields to an actual memory shortage; only
+        its throughput-based adjustment is disabled, not this safety valve.
         """
         if frames <= 0 or seconds <= 0:
             return None
+        current = workers is None or workers == self.workers
+        if self._memory_cooldown > 0:
+            self._memory_cooldown -= 1
         free = self._free_memory() if self._free_memory is not None else None
-        if free is not None and free < _LOW_MEMORY_SHRINK_BYTES and self.workers > 1:
-            self.workers -= 1
-            self._low_windows = 0
-            self._samples.clear()
-            self._skip = 1
-            return SourceMessage(
-                "Skia 导出并行渲染：可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
-                free=f"{free / 1024 ** 3:.1f}", count=self.workers,
-            )
+        if free is not None and free < _LOW_MEMORY_SHRINK_BYTES:
+            # Ranges still running with an earlier count say nothing new.
+            if current:
+                self._low_readings += 1
+            if (self._low_readings >= _LOW_MEMORY_READINGS and self._memory_cooldown == 0
+                    and self.workers > 1):
+                self.workers -= 1
+                self._low_readings = 0
+                self._memory_cooldown = _MEMORY_STEP_COOLDOWN_RANGES
+                self._low_windows = 0
+                self._samples.clear()
+                self._skip = 1
+                return SourceMessage(
+                    "Skia 导出并行渲染：可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
+                    free=f"{free / 1024 ** 3:.1f}", count=self.workers,
+                )
+            # No throughput growth while memory is short.
+            return None
+        self._low_readings = 0
         if self.fixed:
+            if (free is not None and free >= _MEMORY_RECOVER_BYTES and current
+                    and self.workers < self._fixed_target and self._memory_cooldown == 0):
+                self.workers += 1
+                self._memory_cooldown = _MEMORY_STEP_COOLDOWN_RANGES
+                return SourceMessage(
+                    "Skia 导出并行渲染：可用内存已恢复（剩余 {free} GB），工作线程回到 {count} 个",
+                    free=f"{free / 1024 ** 3:.1f}", count=self.workers,
+                )
             return None
         if self._warmup_left > 0:
             self._warmup_left -= seconds
@@ -268,7 +311,8 @@ class ExportWorkerTuner:
             self._low_windows = 0
             if self.workers < self.cap:
                 grown = min(self.workers + min(2, max(self.workers // 2, 1)), self.cap)
-                free = self._free_memory() if self._free_memory is not None else None
+                free = (self._free_memory() if self._free_memory is not None and self._memory_gates_growth
+                        else None)
                 needed = (grown - self.workers) * _GPU_WORKER_RESERVE_BYTES + _GPU_GROW_HEADROOM_BYTES
                 if free is not None and free < needed:
                     if self._memory_blocked:
@@ -438,18 +482,21 @@ def iter_native_rgba_frames_at_times(
                                          renderer.executable_path, profile_context)
             saved_workers = fixed_workers is not None
         if fixed_workers is not None:
+            start = fixed_workers
             if saved_workers:
-                bounded = budget_saved_workers(fixed_workers, target)
-                if bounded != fixed_workers:
+                start = budget_saved_workers(fixed_workers, target)
+                if start != fixed_workers:
                     log(SourceMessage(
                         "Skia 导出并行渲染：测速保存的 {requested} 个工作线程超过当前内存预算，本次先启用 {count} 个",
-                        requested=fixed_workers, count=bounded,
+                        requested=fixed_workers, count=start,
                     ))
-                fixed_workers = bounded
-            tuner = ExportWorkerTuner(fixed_workers, fixed_workers, fixed=True,
+            # Starts within the budget and may return to the saved count once
+            # memory is available again.
+            tuner = ExportWorkerTuner(start, fixed_workers, fixed=True,
                                       free_memory=available_memory_bytes)
         else:
-            tuner = ExportWorkerTuner(*export_worker_bounds(target), free_memory=available_memory_bytes)
+            tuner = ExportWorkerTuner(*export_worker_bounds(target), free_memory=available_memory_bytes,
+                                      memory_gates_growth=target == "gpu")
         if on_log is not None:
             on_log(SourceMessage("Skia 导出并行渲染：固定 {count} 个工作线程", count=tuner.workers) if tuner.fixed
                    else SourceMessage("Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）",

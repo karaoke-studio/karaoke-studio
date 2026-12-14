@@ -132,6 +132,10 @@ def benchmark_export_workers(
                 if any("使用 Skia Raster 从头重新导出" in str(message)
                        or "自动切换 CPU 编码" in str(message) for message in messages):
                     raise RuntimeError("测速期间渲染或编码设备回退")
+                # The time would belong to fewer workers than this trial names.
+                if any("可用内存不足" in str(message) and "工作线程降至" in str(message)
+                       for message in messages):
+                    raise RuntimeError("测速期间可用内存不足，工作线程被减少")
                 elapsed = time.perf_counter() - began
                 scores.setdefault(workers, []).append(elapsed)
                 if on_progress is not None:

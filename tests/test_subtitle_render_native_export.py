@@ -277,7 +277,7 @@ def test_saved_benchmark_workers_override_the_default_gpu_cap(monkeypatch, tmp_p
     assert Process.instances[-1].ranges[0]["threads"] == 10
 
 
-@pytest.mark.parametrize(("target", "expected"), [("gpu", 2), ("raster", 5)])
+@pytest.mark.parametrize(("target", "expected"), [("gpu", 2), ("raster", 10)])
 def test_saved_benchmark_workers_start_within_current_memory_budget(monkeypatch, tmp_path, target, expected) -> None:
     from krok_helper.subtitle_render.engine.export import worker_benchmark
 
@@ -528,15 +528,85 @@ def test_worker_tuner_respects_fixed_count_and_sidecar_limit() -> None:
 def test_worker_tuner_reduces_gpu_and_raster_workers_under_memory_pressure(fixed) -> None:
     free = [1024 ** 3]
     tuner = ne.ExportWorkerTuner(4, 4, fixed=fixed, warmup_s=0, free_memory=lambda: free[0])
-    messages = [tuner.observe(12, 0.3, 0.24)]
-    if tuner.workers == 4:  # automatic mode ignores its first warm-up range
-        messages.append(tuner.observe(12, 0.3, 0.24))
-    assert tuner.workers == 3 and "可用内存不足" in str(messages[-1]) and "降至 3" in str(messages[-1])
+    # A single low reading may be a passing spike.
+    assert tuner.observe(12, 0.3, 0.24, workers=4) is None and tuner.workers == 4
+    message = tuner.observe(12, 0.3, 0.24, workers=4)
+    assert tuner.workers == 3 and "可用内存不足" in str(message) and "降至 3" in str(message)
+    # The sidecar frees a retired worker only after several ranges: no further
+    # step during the cooldown, even though memory still reads low.
+    for _ in range(ne._MEMORY_STEP_COOLDOWN_RANGES - 1):
+        assert tuner.observe(12, 0.3, 0.24, workers=3) is None
+    assert tuner.workers == 3
+    message = tuner.observe(12, 0.3, 0.24, workers=3)
+    assert tuner.workers == 2 and "降至 2" in str(message)
     # One worker is always retained, rather than failing the whole export.
-    messages.extend(_feed(tuner, 40, ranges=6))
+    for _ in range(4 * ne._MEMORY_STEP_COOLDOWN_RANGES):
+        tuner.observe(12, 0.3, 0.24, workers=tuner.workers)
     assert tuner.workers == 1
-    reductions = [str(message) for message in messages if message is not None and "降至" in str(message)]
-    assert "降至 1" in reductions[-1]
+
+
+def test_memory_retirement_counts_only_ranges_with_the_current_worker_count() -> None:
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, warmup_s=0, free_memory=lambda: 1024 ** 3)
+    tuner.observe(12, 0.3, 0.24, workers=4)
+    tuner.observe(12, 0.3, 0.24, workers=4)
+    assert tuner.workers == 3
+    for _ in range(ne._MEMORY_STEP_COOLDOWN_RANGES + 4):
+        # Ranges still running with 4 workers are not fresh readings.
+        assert tuner.observe(12, 0.3, 0.24, workers=4) is None
+    assert tuner.workers == 3
+
+
+def test_a_passing_memory_dip_does_not_retire_workers() -> None:
+    readings = iter([1024 ** 3, 8 * 1024 ** 3] * 6)
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, warmup_s=0, free_memory=lambda: next(readings))
+    assert [tuner.observe(12, 0.3, 0.24, workers=4) for _ in range(12)] == [None] * 12
+    assert tuner.workers == 4
+
+
+def test_fixed_count_returns_after_memory_recovers() -> None:
+    free = [1024 ** 3]
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, warmup_s=0, free_memory=lambda: free[0])
+    tuner.observe(12, 0.3, 0.24, workers=4)
+    tuner.observe(12, 0.3, 0.24, workers=4)
+    assert tuner.workers == 3
+    free[0] = 2 * 1024 ** 3  # above the shrink threshold, below the recovery level
+    for _ in range(3 * ne._MEMORY_STEP_COOLDOWN_RANGES):
+        assert tuner.observe(12, 0.3, 0.24, workers=tuner.workers) is None
+    assert tuner.workers == 3
+    free[0] = 8 * 1024 ** 3
+    messages = [tuner.observe(12, 0.3, 0.24, workers=tuner.workers)
+                for _ in range(3 * ne._MEMORY_STEP_COOLDOWN_RANGES)]
+    recovered = [str(message) for message in messages if message is not None]
+    assert tuner.workers == 4 and recovered == [recovered[0]] and "回到 4" in recovered[0]
+
+
+def test_budgeted_saved_count_climbs_back_to_the_saved_value() -> None:
+    tuner = ne.ExportWorkerTuner(2, 5, fixed=True, warmup_s=0, free_memory=lambda: 16 * 1024 ** 3)
+    assert tuner.workers == 2
+    for _ in range(4 * ne._MEMORY_STEP_COOLDOWN_RANGES):
+        tuner.observe(12, 0.3, 0.24, workers=tuner.workers)
+    assert tuner.workers == 5
+    assert all(tuner.observe(12, 0.3, 0.24, workers=5) is None for _ in range(20)) and tuner.workers == 5
+
+
+def test_raster_growth_ignores_memory_but_low_memory_still_retires() -> None:
+    free = [int(1.6 * 1024 ** 3)]  # would hold back GPU growth
+    tuner = ne.ExportWorkerTuner(4, 10, warmup_s=0, free_memory=lambda: free[0], memory_gates_growth=False)
+    _feed(tuner, 40, ranges=1)
+    [message] = _feed(tuner, 40)
+    assert tuner.workers == 6 and "增至 6" in str(message)
+    free[0] = 1024 ** 3
+    messages = [tuner.observe(12, 0.3, 0.24, workers=6) for _ in range(2)]
+    assert tuner.workers == 5 and "降至 5" in str(messages[-1])
+
+
+def test_saved_budget_applies_the_gpu_growth_rule_only() -> None:
+    gib = 1024 ** 3
+    assert ne.budget_saved_workers(10, "gpu", lambda: int(3.5 * gib)) == 2
+    assert ne.budget_saved_workers(10, "gpu", lambda: int(0.5 * gib)) == 1
+    assert ne.budget_saved_workers(3, "gpu", lambda: 64 * gib) == 3
+    assert ne.budget_saved_workers(10, "gpu", lambda: None) == 10
+    assert ne.budget_saved_workers(10, "raster", lambda: int(1.1 * gib)) == 10
 
 
 def test_worker_tuner_leaves_adequate_memory_and_explicit_benchmarks_unchanged() -> None:
