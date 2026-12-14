@@ -27,6 +27,9 @@ void GpuSession::finish(SkSurface& surface) {
 
 void GpuSession::checkDevice() const {
     if (context_->abandoned()) throw GpuDeviceError("Ganesh GPU device lost");
+    // Vulkan allocation failures can drop a draw without abandoning the
+    // context. Consume Ganesh's sticky OOM flag before publishing pixels.
+    if (context_->oomed()) throw GpuDeviceError("Ganesh GPU allocation failed");
 }
 
 void GpuSession::readStraightAsync(SkSurface& source, SkSurface& target, AsyncStraightRead& read) {
@@ -62,7 +65,8 @@ void GpuSession::readStraightAsync(SkSurface& source, SkSurface& target, AsyncSt
             pending.result = std::move(result);
             pending.done = true;
         }, &read);
-    context_->submit(GrSyncCpu::kNo);
+    if (!context_->submit(GrSyncCpu::kNo))
+        throw GpuDeviceError("Ganesh GPU readback submission failed");
     checkDevice();
 }
 
