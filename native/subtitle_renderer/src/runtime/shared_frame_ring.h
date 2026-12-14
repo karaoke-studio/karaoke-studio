@@ -11,16 +11,21 @@ class QSharedMemory;
 namespace krok::subtitle::native::runtime {
 
 struct SharedFrameRing {
+    static constexpr int HeaderBytes = 64;
+
     QString key;
     int slotCount = 0;
     int width = 0;
     int height = 0;
     int stride = 0;
-    int pixelBytes = 0;
-    int headerBytes = 64;
+    int pixelBytes = 0;  // 当前帧实际有效数据长度
+    int headerBytes = HeaderBytes;
     int slotBytes = 0;
     int totalBytes = 0;
     QString pixelFormat = QStringLiteral("rgba8888");
+
+    // 固定槽容量独立于当前帧实际写入长度，兼容短 payload 和 bands。
+    int payloadCapacityBytes() const { return slotBytes - headerBytes; }
 };
 
 class SharedFrameRingBuffer {
@@ -32,12 +37,19 @@ public:
     SharedFrameRingBuffer &operator=(const SharedFrameRingBuffer &) = delete;
 
     int slotCount() const;
+
+    // POSIX 共享段创建与 QSharedMemory 分配共用同一套固定槽布局。
+    // 容量非法或结果超出 int 可表示范围时返回 0。
+    static int requiredBytes(int slotCount, std::uint64_t payloadCapacityBytes);
+
+    // 未指定容量时保持完整 RGBA8888 帧的默认布局。
     bool ensure(
         const QString &key,
         int ringSlotCount,
         int width,
         int height,
-        QString *error
+        QString *error,
+        std::uint64_t payloadCapacityBytes = 0
     );
     bool writeRgba(
         const std::uint8_t *rgba,

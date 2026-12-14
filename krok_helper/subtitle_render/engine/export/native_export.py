@@ -25,7 +25,11 @@ from krok_helper.subtitle_render.native.sidecar import (
 )
 
 _DEFAULT_TARGET_CHUNK_BYTES = 128 * 1024 * 1024
-_MAX_CHUNK_BYTES = 240 * 1024 * 1024  # the sidecar refuses rings above 256 MiB
+_MAX_CHUNK_BYTES = 240 * 1024 * 1024
+# 与 Native SharedFrameRing::HeaderBytes 和 SkiaFrames::range() 保持一致。
+_SHARED_FRAME_HEADER_BYTES = 64
+_NATIVE_MAX_RING_BYTES = 256 * 1024 * 1024
+_NATIVE_MAX_RANGE_FRAMES = 120
 _DEFAULT_RING_SLOTS_CAP = 64
 _FRAMES_PER_WORKER = 3
 _MAX_EXPORT_WORKERS = 16
@@ -73,15 +77,40 @@ def available_memory_bytes() -> int | None:
     return None
 
 
+def _shared_frame_slot_bytes(width: int, height: int, pixel_format: str) -> int:
+    """Return the fixed slot size used by the native Skia shared-memory ring."""
+    width = int(width)
+    height = int(height)
+    if width <= 0 or height <= 0:
+        raise NativeRendererError("Skia shared frame dimensions must be positive")
+    pixels = width * height
+    if pixel_format == "yuva420p":
+        if width % 2 or height % 2:
+            raise NativeRendererError("YUVA 4:2:0 frames need even dimensions")
+        # Y、A 为完整分辨率，U、V 各为四分之一分辨率。
+        payload_bytes = pixels * 5 // 2
+    elif pixel_format in {"rgba8888", "bgra8888_premultiplied"}:
+        payload_bytes = pixels * 4
+    else:
+        raise NativeRendererError(f"unsupported Skia transfer pixel format: {pixel_format}")
+    slot_bytes = _SHARED_FRAME_HEADER_BYTES + payload_bytes
+    if slot_bytes > _NATIVE_MAX_RING_BYTES:
+        raise NativeRendererError(
+            SourceMessage("Skia 共享内存单帧容量超过 256 MiB，请降低导出分辨率")
+        )
+    return slot_bytes
+
+
 def native_export_chunk_frames(
     *,
     width: int,
     height: int,
     total_frames: int,
     target_bytes: int | None = None,
+    pixel_format: str = "rgba8888",
 ) -> int:
-    """Choose a range size that keeps the shared-memory ring bounded."""
-    frame_bytes = max(int(width), 1) * max(int(height), 1) * 4
+    """Choose a range size using the actual pixel format and fixed slot header."""
+    slot_bytes = _shared_frame_slot_bytes(width, height, pixel_format)
     try:
         raw_target = (
             int(target_bytes)
@@ -90,9 +119,11 @@ def native_export_chunk_frames(
         )
     except ValueError:
         raw_target = _DEFAULT_TARGET_CHUNK_BYTES
-    by_bytes = max(raw_target, frame_bytes) // frame_bytes
-    capped = min(max(int(by_bytes), 1), _DEFAULT_RING_SLOTS_CAP)
-    return max(1, min(capped, max(int(total_frames), 1)))
+    # 目标预算允许至少容纳一帧，用户覆盖也不能突破 Native 硬限制。
+    budget = min(max(raw_target, slot_bytes), _NATIVE_MAX_RING_BYTES)
+    by_bytes = budget // slot_bytes
+    return max(1, min(by_bytes, _DEFAULT_RING_SLOTS_CAP, _NATIVE_MAX_RANGE_FRAMES,
+                      int(total_frames)))
 
 
 def native_export_threads() -> int | None:
@@ -253,15 +284,29 @@ def shared_slot_rgba_bytes(slot: SharedFrameSlot) -> bytes:
     return bytes(packed)
 
 
-def _range_frames(chunk_frames: int | None, *, workers: int, width: int, height: int, remaining: int) -> int:
+def _range_frames(
+    chunk_frames: int | None,
+    *,
+    workers: int,
+    width: int,
+    height: int,
+    remaining: int,
+    pixel_format: str = "rgba8888",
+) -> int:
+    slot_bytes = _shared_frame_slot_bytes(width, height, pixel_format)
+    native_limit = min(_NATIVE_MAX_RING_BYTES // slot_bytes, _NATIVE_MAX_RANGE_FRAMES)
     if chunk_frames is not None:
-        return max(1, min(int(chunk_frames), remaining))
-    base = native_export_chunk_frames(width=width, height=height, total_frames=remaining)
+        # 显式帧数仍可覆盖默认分块策略，但必须满足 Native 容量和帧数限制。
+        return max(1, min(int(chunk_frames), remaining, native_limit))
+    base = native_export_chunk_frames(
+        width=width, height=height, total_frames=remaining, pixel_format=pixel_format,
+    )
     if os.environ.get("KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES"):
         return base
     # Several frames per worker keep the pool busy until the range's tail.
-    frame_bytes = max(int(width), 1) * max(int(height), 1) * 4
-    ceiling = max(min(_MAX_CHUNK_BYTES // frame_bytes, _DEFAULT_RING_SLOTS_CAP), 1)
+    # 动态扩展与默认分块使用相同的实际槽布局，包含每槽 64 字节槽头。
+    ceiling = max(1, min(_MAX_CHUNK_BYTES // slot_bytes, _DEFAULT_RING_SLOTS_CAP,
+                         native_limit))
     return max(1, min(max(base, _FRAMES_PER_WORKER * workers), ceiling, remaining))
 
 
@@ -323,6 +368,8 @@ def iter_native_rgba_frames_at_times(
     frame_total = len(timestamps_all)
     if frame_total <= 0:
         return
+    # 在启动 sidecar 前验证输出格式及单槽容量。
+    slot_bytes = _shared_frame_slot_bytes(width, height, pixel_format)
     fixed_workers = max(int(threads), 1) if threads is not None else native_export_threads()
     # Two keys alternate so the next range can render while Python still
     # writes the frames of the previous one. Windows Skia keeps each
@@ -361,6 +408,7 @@ def iter_native_rgba_frames_at_times(
         generation = 0
         ranges_started = 0
         next_frame = 0
+        last_logged_slots: int | None = None
         # Ranges requested but not yet fully consumed, oldest first. Two stay
         # outstanding: the sidecar renders the next range while Python writes
         # this one, so no range boundary leaves the render workers idle.
@@ -368,13 +416,30 @@ def iter_native_rgba_frames_at_times(
         by_generation: dict[int, _Range] = {}
 
         def start_next() -> None:
-            nonlocal generation, ranges_started, next_frame
+            nonlocal generation, ranges_started, next_frame, last_logged_slots
             if next_frame >= frame_total:
                 return
             generation += 1
             workers = tuner.workers
-            count = _range_frames(chunk_frames, workers=workers, width=width, height=height,
-                                  remaining=frame_total - next_frame)
+            remaining = frame_total - next_frame
+            count = _range_frames(
+                chunk_frames, workers=workers, width=width, height=height,
+                remaining=remaining, pixel_format=pixel_format,
+            )
+            # 首批及动态分块变化时记录逻辑容量，末尾不足整批时避免重复输出。
+            if on_log is not None and count != last_logged_slots and (
+                last_logged_slots is None or count < remaining
+            ):
+                ring_bytes = slot_bytes * count
+                log(SourceMessage(
+                    "Skia 导出共享环：{width}×{height}，{format}，每槽 {slot} MiB，"
+                    "每批 {count} 帧，单环 {ring} MiB，等容量双环 {double} MiB",
+                    width=width, height=height, format=pixel_format,
+                    slot=f"{slot_bytes / 1024 ** 2:.2f}", count=count,
+                    ring=f"{ring_bytes / 1024 ** 2:.2f}",
+                    double=f"{ring_bytes * 2 / 1024 ** 2:.2f}",
+                ))
+                last_logged_slots = count
             item = _Range(next_frame, timestamps_all[next_frame : next_frame + count], generation, workers)
             shm_key = (range_keys[ranges_started % 2] if range_keys is not None
                        else f"krok-export-{os.getpid()}-{uuid.uuid4().hex}")

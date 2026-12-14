@@ -105,28 +105,47 @@ void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runti
     std::vector<Stored> stored(timestamps.size());
     std::mutex allocation;
     bool allocated = false;
+    int allocatedWidth = 0, allocatedHeight = 0;
     // Writes one frame into its own retained slot; safe for distinct indices
     // on several threads.
     const auto write = [&](std::size_t index, const SkiaBackend::SequenceFrame& frame) {
+        if (index >= timestamps.size())
+            throw BackendError("Skia shared frame index is outside the retained range");
         const int i = int(index);
-        const auto ringBytes = (std::uint64_t(frame.width) * 4 * frame.height + 64) * slotCount;
-        if (ringBytes > 256u * 1024 * 1024)
+        if (frame.rgba == nullptr || frame.width <= 0 || frame.height <= 0
+            || frame.width > std::numeric_limits<int>::max() / 4
+            || frame.stride < std::size_t(frame.width) * 4
+            || frame.stride > std::size_t(std::numeric_limits<int>::max()))
+            throw BackendError("Skia shared frame has invalid RGBA dimensions or stride");
+        if (yuva && (frame.width % 2 || frame.height % 2))
+            throw BackendError("YUVA 4:2:0 frames need even dimensions");
+
+        // 每个 range 保持固定槽布局。YUVA 只预留 Y、U、V、A 四个平面的实际容量，
+        // RGBA/BGRA 继续使用紧密排列的四字节像素，不改变批次帧数。
+        const auto pixelsCount = std::uint64_t(frame.width) * frame.height;
+        const auto payloadCapacityBytes = yuva ? pixelsCount / 2 * 5 : pixelsCount * 4;
+        const int ringBytes = runtime::SharedFrameRingBuffer::requiredBytes(
+            slotCount, payloadCapacityBytes);
+        if (ringBytes <= 0 || ringBytes > 256 * 1024 * 1024)
             throw BackendError("Skia 共享内存批次超过 256 MiB，请减少批次帧数");
         {
             std::lock_guard lock(allocation);
             if (!allocated) {
                 QString error;
-                posix_.create(key, int(ringBytes));
-                if (!ring.ensure(key, slotCount, frame.width, frame.height, &error))
+                posix_.create(key, ringBytes);
+                if (!ring.ensure(key, slotCount, frame.width, frame.height, &error, payloadCapacityBytes))
                     throw BackendError(error.toStdString());
+                allocatedWidth = frame.width;
+                allocatedHeight = frame.height;
                 allocated = true;
+            } else if (frame.width != allocatedWidth || frame.height != allocatedHeight) {
+                throw BackendError("Skia shared frame dimensions changed within a range");
             }
         }
         if (yuva) {
-            if (frame.width % 2 || frame.height % 2) throw BackendError("YUVA 4:2:0 frames need even dimensions");
             // Converted on the worker that rendered the frame, so the pool shares the cost.
             thread_local std::vector<std::uint8_t> planar;
-            planar.resize(std::size_t(frame.width) * frame.height * 5 / 2);
+            planar.resize(static_cast<std::size_t>(payloadCapacityBytes));
             rgbaToYuva420(frame.rgba, frame.stride, frame.width, frame.height, planar.data());
             if (!ring.writePayload(planar.data(), int(planar.size()), frame.width, frame.height, frame.width,
                                    generation, i, timestamps[index], i, &stored[index].metadata, 4, format))
