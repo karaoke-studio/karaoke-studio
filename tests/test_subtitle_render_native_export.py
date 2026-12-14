@@ -267,6 +267,7 @@ def test_saved_benchmark_workers_override_the_default_gpu_cap(monkeypatch, tmp_p
         executable_path = tmp_path / "sidecar.exe"
 
     monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    monkeypatch.setattr(ne, "available_memory_bytes", lambda: 64 * 1024 ** 3)
     monkeypatch.setattr(worker_benchmark, "load_workers", lambda *_args: 10)
     frames = list(ne.iter_native_rgba_frames_at_times(
         _track(), Style(), [0, 17], width=1, height=1, fps=60,
@@ -274,6 +275,25 @@ def test_saved_benchmark_workers_override_the_default_gpu_cap(monkeypatch, tmp_p
     ))
     assert len(frames) == 2
     assert Process.instances[-1].ranges[0]["threads"] == 10
+
+
+@pytest.mark.parametrize(("target", "expected"), [("gpu", 2), ("raster", 5)])
+def test_saved_benchmark_workers_start_within_current_memory_budget(monkeypatch, tmp_path, target, expected) -> None:
+    from krok_helper.subtitle_render.engine.export import worker_benchmark
+
+    class Process(_FakeNativeRendererProcess):
+        skia_info = {"execution_target": target}
+        executable_path = tmp_path / "sidecar.exe"
+
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    monkeypatch.setattr(ne, "available_memory_bytes", lambda: int(3.5 * 1024 ** 3))
+    monkeypatch.setattr(worker_benchmark, "load_workers", lambda *_args: 10)
+    frames = list(ne.iter_native_rgba_frames_at_times(
+        _track(), Style(), [0, 17], width=1, height=1, fps=60,
+        process_factory=Process, profile_context=("nvenc", "h264", 0, 1, 1, 60),
+    ))
+    assert len(frames) == 2
+    assert Process.instances[-1].ranges[0]["threads"] == expected
 
 
 def test_iter_native_rgba_frames_sends_cancel_when_cancelled_mid_range(monkeypatch) -> None:
@@ -502,6 +522,27 @@ def test_worker_tuner_respects_fixed_count_and_sidecar_limit() -> None:
     assert tuner.limit(5) is None
     message = tuner.limit(2)
     assert tuner.workers == tuner.cap == 2 and "2" in message
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_worker_tuner_reduces_gpu_and_raster_workers_under_memory_pressure(fixed) -> None:
+    free = [1024 ** 3]
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=fixed, warmup_s=0, free_memory=lambda: free[0])
+    messages = [tuner.observe(12, 0.3, 0.24)]
+    if tuner.workers == 4:  # automatic mode ignores its first warm-up range
+        messages.append(tuner.observe(12, 0.3, 0.24))
+    assert tuner.workers == 3 and "可用内存不足" in str(messages[-1]) and "降至 3" in str(messages[-1])
+    # One worker is always retained, rather than failing the whole export.
+    messages.extend(_feed(tuner, 40, ranges=6))
+    assert tuner.workers == 1
+    reductions = [str(message) for message in messages if message is not None and "降至" in str(message)]
+    assert "降至 1" in reductions[-1]
+
+
+def test_worker_tuner_leaves_adequate_memory_and_explicit_benchmarks_unchanged() -> None:
+    tuner = ne.ExportWorkerTuner(3, 3, fixed=True, warmup_s=0,
+                                 free_memory=lambda: 8 * 1024 ** 3)
+    assert _feed(tuner, 40, ranges=6) == [] and tuner.workers == 3
 
 
 def test_iter_native_rgba_frames_at_times_uses_explicit_timestamps(monkeypatch) -> None:

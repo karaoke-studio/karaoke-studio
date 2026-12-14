@@ -43,6 +43,9 @@ _RASTER_MAX_WORKERS = 12
 # free for every new worker plus the headroom.
 _GPU_WORKER_RESERVE_BYTES = 1024 * 1024 * 1024
 _GPU_GROW_HEADROOM_BYTES = 1024 * 1024 * 1024
+# Leave the desktop and the GUI process enough commit while an export drains its
+# workers. This also covers saved worker counts and Raster, not just GPU growth.
+_LOW_MEMORY_SHRINK_BYTES = 1536 * 1024 * 1024
 
 
 def available_memory_bytes() -> int | None:
@@ -160,6 +163,25 @@ def export_worker_bounds(execution_target: str | None, cpu_count: int | None = N
     return min(4, max(cap // 2, 1)), cap
 
 
+def budget_saved_workers(requested: int, execution_target: str | None,
+                         free_memory: Callable[[], int | None] | None = None) -> int:
+    """Bound a previously measured count by the memory available *now*.
+
+    A benchmark result records throughput, not a safe allocation for a later
+    launch with other applications open. The owner scene is already allocated
+    when this is called, so only prospective workers need a reserve.
+    """
+    count = max(int(requested), 1)
+    free = (free_memory or available_memory_bytes)()
+    if free is None:
+        return count
+    # A worker's resolved scene and transfer buffers are also significant for
+    # Raster; GPU workers additionally own a device and surfaces.
+    reserve = _GPU_WORKER_RESERVE_BYTES if execution_target == "gpu" else _GPU_WORKER_RESERVE_BYTES // 2
+    affordable = max(1, (int(free) - _GPU_GROW_HEADROOM_BYTES) // reserve)
+    return min(count, int(affordable))
+
+
 class ExportWorkerTuner:
     """Adjust active render workers from pressure in the real export stream.
 
@@ -184,7 +206,7 @@ class ExportWorkerTuner:
         self.cap = max(int(cap), 1)
         self.workers = min(max(int(start), 1), self.cap)
         self.fixed = fixed
-        # GPU exports only: growth stops while free memory is short.
+        # Growth and emergency retirement both use current physical/commit memory.
         self._free_memory = free_memory
         self._memory_blocked = False
         self._skip = 1  # the first range also pays for creating the workers
@@ -207,8 +229,24 @@ class ExportWorkerTuner:
 
     def observe(self, frames: int, seconds: float, wait_seconds: float,
                 workers: int | None = None) -> SourceMessage | None:
-        """Record a finished range; ignore ranges launched before a change."""
-        if self.fixed or frames <= 0 or seconds <= 0:
+        """Record a finished range; ignore ranges launched before a change.
+
+        Even a fixed/benchmark count must yield to actual memory exhaustion.
+        Only its throughput-based adjustment is disabled, not this safety valve.
+        """
+        if frames <= 0 or seconds <= 0:
+            return None
+        free = self._free_memory() if self._free_memory is not None else None
+        if free is not None and free < _LOW_MEMORY_SHRINK_BYTES and self.workers > 1:
+            self.workers -= 1
+            self._low_windows = 0
+            self._samples.clear()
+            self._skip = 1
+            return SourceMessage(
+                "Skia 导出并行渲染：可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
+                free=f"{free / 1024 ** 3:.1f}", count=self.workers,
+            )
+        if self.fixed:
             return None
         if self._warmup_left > 0:
             self._warmup_left -= seconds
@@ -387,24 +425,35 @@ def iter_native_rgba_frames_at_times(
         if roll_shift_ms:
             configure_kwargs["roll_shift_ms"] = int(roll_shift_ms)
         renderer.configure(track, style, **configure_kwargs)
-        if fixed_workers is None and profile_context is not None:
-            from .worker_benchmark import load_workers
-            fixed_workers = load_workers(getattr(renderer, "skia_info", None) or {},
-                                         renderer.executable_path, profile_context)
-        if fixed_workers is not None:
-            tuner = ExportWorkerTuner(fixed_workers, fixed_workers, fixed=True)
-        else:
-            target = (getattr(renderer, "skia_info", None) or {}).get("execution_target")
-            tuner = ExportWorkerTuner(*export_worker_bounds(target),
-                                      free_memory=available_memory_bytes if target == "gpu" else None)
-        if on_log is not None:
-            on_log(SourceMessage("Skia 导出并行渲染：固定 {count} 个工作线程", count=tuner.workers) if tuner.fixed
-                   else SourceMessage("Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）",
-                                      count=tuner.workers, cap=tuner.cap))
 
         def log(message: SourceMessage | None) -> None:
             if message is not None and on_log is not None:
                 on_log(message)
+
+        target = (getattr(renderer, "skia_info", None) or {}).get("execution_target")
+        saved_workers = False
+        if fixed_workers is None and profile_context is not None:
+            from .worker_benchmark import load_workers
+            fixed_workers = load_workers(getattr(renderer, "skia_info", None) or {},
+                                         renderer.executable_path, profile_context)
+            saved_workers = fixed_workers is not None
+        if fixed_workers is not None:
+            if saved_workers:
+                bounded = budget_saved_workers(fixed_workers, target)
+                if bounded != fixed_workers:
+                    log(SourceMessage(
+                        "Skia 导出并行渲染：测速保存的 {requested} 个工作线程超过当前内存预算，本次先启用 {count} 个",
+                        requested=fixed_workers, count=bounded,
+                    ))
+                fixed_workers = bounded
+            tuner = ExportWorkerTuner(fixed_workers, fixed_workers, fixed=True,
+                                      free_memory=available_memory_bytes)
+        else:
+            tuner = ExportWorkerTuner(*export_worker_bounds(target), free_memory=available_memory_bytes)
+        if on_log is not None:
+            on_log(SourceMessage("Skia 导出并行渲染：固定 {count} 个工作线程", count=tuner.workers) if tuner.fixed
+                   else SourceMessage("Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）",
+                                      count=tuner.workers, cap=tuner.cap))
 
         generation = 0
         ranges_started = 0
