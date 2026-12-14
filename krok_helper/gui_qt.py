@@ -289,9 +289,28 @@ def _resolve_sug_ffmpeg_path(ffmpeg_dir_text: str) -> str:
 
 
 TASKBAR_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo" / "logo2.png"
-def load_app_icon() -> QIcon | None:
+
+
+def load_app_icon(*, rounded: bool = False) -> QIcon | None:
     if not APP_LOGO_PATH.exists():
         return None
+    if rounded:
+        from PyQt6.QtCore import QRectF
+        from PyQt6.QtGui import QBrush, QPainter, QPixmap
+
+        source = QPixmap(str(APP_LOGO_PATH))
+        if source.isNull():
+            return None
+        # 在原始分辨率上裁圆角，标题栏按各屏幕的缩放比例取图。
+        icon = QPixmap(source.size())
+        icon.fill(Qt.GlobalColor.transparent)
+        radius = min(source.width(), source.height()) * 0.28
+        with QPainter(icon) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(source))
+            painter.drawRoundedRect(QRectF(icon.rect()), radius, radius)
+        return QIcon(icon)
     icon = QIcon(str(APP_LOGO_PATH))
     return None if icon.isNull() else icon
 
@@ -413,7 +432,7 @@ class KrokHelperQtApp(QMainWindow):
         theme.changed.connect(self._on_theme_changed)
 
         self.setWindowTitle(APP_WINDOW_TITLE)
-        app_icon = load_app_icon()
+        app_icon = load_app_icon(rounded=True)
         if app_icon is not None:
             self.setWindowIcon(app_icon)
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
@@ -686,6 +705,7 @@ class KrokHelperQtApp(QMainWindow):
         return list(dict.fromkeys(labels))
 
     def showEvent(self, event) -> None:  # noqa: N802
+        self._sync_titlebar()
         self._install_macos_fullscreen_observers()
         if not self._startup_geometry_applied:
             self._startup_geometry_applied = True
@@ -695,6 +715,9 @@ class KrokHelperQtApp(QMainWindow):
         super().showEvent(event)
 
     def changeEvent(self, event) -> None:  # noqa: N802
+        # 工作台切换明暗和系统更新配色都会刷新窗口调色板。
+        if event.type() == QEvent.Type.PaletteChange:
+            self._sync_titlebar()
         # Cocoa restores native geometry; forcing it here also undoes live resizing.
         if event.type() == QEvent.Type.WindowStateChange and not (
             sys.platform == "darwin" and QApplication.platformName() == "cocoa"
@@ -942,6 +965,11 @@ class KrokHelperQtApp(QMainWindow):
         self.setGeometry(left, top, target_width, target_height)
         self._last_normal_geometry = [left, top, target_width, target_height]
 
+    def _sync_titlebar(self) -> None:
+        from krok_helper.theme_workbench import sync_shell_titlebar
+
+        sync_shell_titlebar(self)
+
     def _prepare_theme(self) -> None:
         """在 Fluent 刷新之前同步外壳选择器和局部配色。"""
         from krok_helper.theme_workbench import theme
@@ -1030,7 +1058,7 @@ class KrokHelperQtApp(QMainWindow):
 
         workflow_bar_container = QWidget()
         workflow_bar_shell = QVBoxLayout(workflow_bar_container)
-        workflow_bar_shell.setContentsMargins(24, 20, 24, 0)
+        workflow_bar_shell.setContentsMargins(24, 8, 24, 0)
         workflow_bar_shell.setSpacing(0)
         workflow_bar_shell.addWidget(self.workflow_bar)
 

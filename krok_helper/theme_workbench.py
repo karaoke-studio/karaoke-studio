@@ -29,8 +29,8 @@ from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from typing import Callable
 
-from PyQt6.QtCore import QEvent, QObject, QTimer
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtCore import QEvent, QObject, QTimer, Qt
+from PyQt6.QtGui import QColor, QGuiApplication, QPalette
 from PyQt6.QtWidgets import QWidget
 
 from krok_helper import ensure_sug_src_path
@@ -69,6 +69,7 @@ __all__ = [
     "build_app_qss",
     "build_shell_qss",
     "install_shell_palette",
+    "sync_shell_titlebar",
     "style_lyrics_page",
     "style_inset_edit",
     "style_primary_button",
@@ -696,6 +697,45 @@ def _set_shell_roles(qt: QPalette, dark: bool) -> None:
 
 def install_shell_palette() -> None:
     theme.set_palette_customizer(_set_shell_roles)
+
+
+def sync_shell_titlebar(window: QWidget) -> None:
+    """用工作台底色衔接 Windows 原生标题栏，保留系统窗口按钮与拖拽区域。"""
+    if QGuiApplication.platformName() != "windows" or not window.isWindow():
+        return
+    # 主题可能在首次 show 之前切换，不能为配色提前创建原生窗口。
+    handle = window.windowHandle()
+    if handle is None:
+        return
+
+    import ctypes
+
+    p = palette()
+    contrast = QGuiApplication.styleHints().accessibility().contrastPreference()
+    high_contrast = contrast == Qt.ContrastPreference.HighContrast
+
+    def colorref(value: str) -> int:
+        if high_contrast:
+            return 0xFFFFFFFF  # DWMWA_COLOR_DEFAULT，交还系统高对比度配色
+        color = QColor(value)
+        return color.red() | (color.green() << 8) | (color.blue() << 16)
+
+    try:
+        hwnd = ctypes.c_void_p(int(handle.winId()))
+        set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+
+        def apply(attribute: int, value: int) -> int:
+            data = ctypes.c_uint32(value)
+            return set_attribute(hwnd, attribute, ctypes.byref(data), ctypes.sizeof(data))
+
+        # Win10 只支持明暗模式，旧版本的属性编号为 19。Win11 还能精确指定颜色。
+        dark = int(p.is_dark and not high_contrast)
+        if apply(20, dark) != 0:  # DWMWA_USE_IMMERSIVE_DARK_MODE
+            apply(19, dark)
+        apply(35, colorref(p.shell_bg))  # DWMWA_CAPTION_COLOR
+        apply(36, colorref(p.text_primary))  # DWMWA_TEXT_COLOR
+    except (AttributeError, OSError):
+        logging.getLogger(__name__).debug("无法设置系统标题栏颜色", exc_info=True)
 
 
 # ════════════════════════════════════════════════════════════════════════

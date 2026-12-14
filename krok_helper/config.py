@@ -9,7 +9,7 @@ APP_VERSION = "5.0.3.1"
 #: 所以刻意只放中文名，不要塞中英组合。
 APP_TITLE = "凛K"
 #: 主窗口标题栏与启动画面用的完整品牌串（英文名 + 中文名）。
-APP_WINDOW_TITLE = f"{APP_NAME} {APP_TITLE}"
+APP_WINDOW_TITLE = f"{APP_NAME} · {APP_TITLE}"
 DEFAULT_UI_LANGUAGE = "zh_CN"
 WORKBENCH_LANGUAGE_CODES = ("auto", DEFAULT_UI_LANGUAGE, "en_US", "ja_JP")
 MIN_HIRES_SAMPLE_RATE = 48_000

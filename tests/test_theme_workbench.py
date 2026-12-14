@@ -182,6 +182,52 @@ def test_hidden_styles_wait_for_show_and_apply_only_latest_theme(qapp, monkeypat
     label.close()
 
 
+@pytest.mark.parametrize("dark", [False, True])
+def test_native_titlebar_tracks_shell_colors_and_respects_high_contrast(qapp, monkeypatch, dark):
+    import ctypes
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QMainWindow
+
+    p = theme_workbench.WorkbenchPalette(dark)
+    monkeypatch.setattr(theme_workbench, "palette", lambda: p)
+    contrast = Qt.ContrastPreference.NoPreference
+    hints = SimpleNamespace(contrastPreference=lambda: contrast)
+    app = SimpleNamespace(
+        platformName=lambda: "windows",
+        styleHints=lambda: SimpleNamespace(accessibility=lambda: hints),
+    )
+    monkeypatch.setattr(theme_workbench, "QGuiApplication", app)
+    attrs = {}
+
+    def set_attribute(hwnd, attr, data, size):
+        assert hwnd.value == int(window.winId())
+        assert size == 4
+        attrs[attr] = ctypes.cast(data, ctypes.POINTER(ctypes.c_uint32)).contents.value
+        return 0
+
+    dwm = SimpleNamespace(DwmSetWindowAttribute=set_attribute)
+    if not hasattr(ctypes, "windll"):
+        monkeypatch.setattr(ctypes, "windll", SimpleNamespace(), raising=False)
+    monkeypatch.setattr(ctypes.windll, "dwmapi", dwm, raising=False)
+    window = QMainWindow()
+    theme_workbench.sync_shell_titlebar(window)
+    assert window.windowHandle() is None
+    assert not attrs
+    window.show()
+    try:
+        theme_workbench.sync_shell_titlebar(window)
+        assert attrs[20] == int(dark)
+        for attr, expected in [(35, p.shell_bg), (36, p.text_primary)]:
+            assert attrs[attr].to_bytes(4, "little")[:3] == bytes(QColor(expected).getRgb()[:3])
+
+        contrast = Qt.ContrastPreference.HighContrast
+        theme_workbench.sync_shell_titlebar(window)
+        assert attrs == {20: 0, 35: 0xFFFFFFFF, 36: 0xFFFFFFFF}
+    finally:
+        window.close()
+
+
 def test_shell_and_subtitle_container_change_without_replacing_sheets(qapp):
     from PyQt6.QtGui import QColor
     from PyQt6.QtWidgets import QFrame, QLabel, QLineEdit, QMainWindow, QWidget
