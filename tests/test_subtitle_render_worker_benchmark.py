@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import replace
 
 import pytest
 
@@ -85,7 +86,7 @@ def test_benchmark_uses_same_clip_and_saves_only_completed_winner(tmp_path, monk
     assert bench.load_workers(_FakeRenderer.skia_info, binary, bench.profile_context(job)) == 2
 
 
-@pytest.mark.parametrize("reason", ["memory", "sidecar", "repeat"])
+@pytest.mark.parametrize("reason", ["memory", "video", "sidecar", "repeat"])
 def test_trial_that_lost_workers_scores_nothing(tmp_path, monkeypatch, reason):
     from krok_helper.messages import SourceMessage
 
@@ -106,14 +107,29 @@ def test_trial_that_lost_workers_scores_nothing(tmp_path, monkeypatch, reason):
         if job.render_workers == 3 and (reason == "sidecar" or attempts.count(3) == 2):
             logger(SourceMessage("Skia 导出并行渲染：只能启用 {count} 个工作线程（请求 {requested} 个），已按实际数量继续",
                                  count=2, requested=3))
-        elif job.render_workers == 3 and reason == "memory":
+        elif job.render_workers == 3 and reason in ("memory", "video"):
             # Fast only because it ended up running with fewer workers.
-            logger(SourceMessage("Skia 导出并行渲染：可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
+            logger(SourceMessage("Skia 导出并行渲染：可用显存不足（剩余 {free} GB），工作线程降至 {count} 个"
+                                 if reason == "video" else
+                                 "Skia 导出并行渲染：系统可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
                                  free="1.0", count=2))
         job.output_path.write_bytes(b"video")
 
     winner, scores = bench.benchmark_export_workers(_job(tmp_path), render=render)
     assert winner == 2 and set(scores) == {1, 2}
+
+
+@pytest.mark.parametrize("rgb,limit", [(True, 7), (False, 12)])
+def test_4k_benchmark_never_scores_more_workers_than_retained_slots(tmp_path, monkeypatch, rgb, limit):
+    monkeypatch.delenv("KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES", raising=False)
+    monkeypatch.setattr(bench, "resolve_skia_renderer_path", lambda: tmp_path / "renderer")
+    monkeypatch.setattr(bench, "SkiaRendererProcess", _FakeRenderer)
+    monkeypatch.setattr(bench, "save_workers", lambda *args: None)
+    job = replace(_job(tmp_path), width=3840, height=2160, rgb_composite=rgb)
+    calls = []
+    _, scores = bench.benchmark_export_workers(job, render=lambda job, **kw: calls.append(job.render_workers))
+    assert max(calls) == limit
+    assert set(scores) == set(range(1, limit + 1))
 
 
 def test_unavailable_high_worker_count_does_not_discard_valid_scores(tmp_path, monkeypatch):

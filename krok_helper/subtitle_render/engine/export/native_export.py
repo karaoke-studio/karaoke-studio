@@ -13,6 +13,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
+from dataclasses import dataclass
 
 from krok_helper.messages import SourceMessage
 from krok_helper.errors import ExportCancelled
@@ -26,17 +27,14 @@ from krok_helper.subtitle_render.native.sidecar import (
     sidecar_diagnostic,
 )
 
+from .frame_batch import (
+    _NATIVE_MAX_RANGE_FRAMES,
+    _range_frames,
+    _shared_frame_slot_bytes,
+    native_export_chunk_frames as native_export_chunk_frames,
+)
 from .video_memory import video_memory_reader
 
-_DEFAULT_TARGET_CHUNK_BYTES = 128 * 1024 * 1024
-# Stays below the sidecar's 256 MiB ring limit (_NATIVE_MAX_RING_BYTES).
-_MAX_CHUNK_BYTES = 240 * 1024 * 1024
-# 与 Native SharedFrameRing::HeaderBytes 和 SkiaFrames::range() 保持一致。
-_SHARED_FRAME_HEADER_BYTES = 64
-_NATIVE_MAX_RING_BYTES = 256 * 1024 * 1024
-_NATIVE_MAX_RANGE_FRAMES = 120
-_DEFAULT_RING_SLOTS_CAP = 64
-_FRAMES_PER_WORKER = 3
 _MAX_EXPORT_WORKERS = 16
 _GPU_START_WORKERS = 2
 _GPU_MAX_WORKERS = 4
@@ -51,28 +49,50 @@ _SESSION_BYTES = 512 * _MIB
 _RECOVERY_MARGIN = 256 * _MIB
 # A single low reading can be a passing spike in another application.
 _LOW_MEMORY_READINGS = 2
-# The sidecar keeps an idle worker for 4 ranges (kIdleRangesBeforeRetirement),
-# and the next range is already queued with the old count. Memory freed by one
-# retirement shows up only after that, so wait this many ranges before the
-# next memory step instead of retiring every worker on the same shortage.
+# Allow queued work and driver counters to settle before changing direction.
 _MEMORY_STEP_COOLDOWN_RANGES = 6
 
 
-def _budget(ram: int | None, video: int | None, *, recovering: bool = False) -> tuple[int | None, int]:
-    """Return limiting free bytes and additional GPU sessions that fit.
+@dataclass
+class _SessionCost:
+    host: int = _SESSION_BYTES
+    device: int = _SESSION_BYTES
+
+    @classmethod
+    def for_scene(cls, width: int, height: int, slot: int, style: Style, extra_tracks: int):
+        # Keep the measured 1080p minimum. Larger frames need readback,
+        # conversion and zero buffers, plus render and two straight targets.
+        rgba = width * height * 4
+        extra = max(0, rgba - 1920 * 1080 * 4)
+        layers = extra_tracks + int(style.decoration_kind != "none")
+        return cls(_SESSION_BYTES + extra * 3 + max(0, slot - 1920 * 1080 * 4),
+                   _SESSION_BYTES + extra * 3 + rgba * layers)
+
+
+def _budget(ram: int | None, video: int | None, *, recovering: bool = False,
+            cost: _SessionCost | None = None, rings: int = 0) -> tuple[int | None, int, bool]:
+    """Return limiting free bytes, spare worker count and whether VRAM limits it.
 
     A negative count signals pressure even without a new allocation. A
     zero count means keep rendering with the sessions already allocated.
     """
     margin = _RECOVERY_MARGIN if recovering else 0
+    cost = cost or _SessionCost()
     limits = []
     if ram is not None:
-        cost = _SESSION_BYTES if video is not None else 2 * _SESSION_BYTES
-        limits.append(((ram - _RAM_FLOOR - margin) // cost, ram))
-    if video is not None:
-        limits.append(((video - _VIDEO_FLOOR - margin) // _SESSION_BYTES, video))
-    slots, free = min(limits, default=(_MAX_EXPORT_WORKERS, None))
-    return free, slots
+        host = cost.host + (cost.device if video is None else 0)
+        limits.append(((ram - _RAM_FLOOR - margin - rings) // host, ram, False))
+    if video is not None and cost.device:
+        limits.append(((video - _VIDEO_FLOOR - margin) // cost.device, video, True))
+    slots, free, is_video = min(limits, default=(_MAX_EXPORT_WORKERS, None, False))
+    return free, slots, is_video
+
+
+def _growth_blocked(free: int, is_video: bool) -> SourceMessage:
+    return SourceMessage(
+        "Skia 导出并行渲染：可用显存不足（剩余 {free} GB），暂不增加工作线程" if is_video else
+        "Skia 导出并行渲染：系统可用内存不足（剩余 {free} GB），暂不增加工作线程",
+        free=f"{free / 1024 ** 3:.1f}")
 
 
 def available_memory_bytes() -> int | None:
@@ -111,55 +131,6 @@ def available_memory_bytes() -> int | None:
     return None
 
 
-def _shared_frame_slot_bytes(width: int, height: int, pixel_format: str) -> int:
-    """Return the fixed slot size used by the native Skia shared-memory ring."""
-    width = int(width)
-    height = int(height)
-    if width <= 0 or height <= 0:
-        raise NativeRendererError("Skia shared frame dimensions must be positive")
-    pixels = width * height
-    if pixel_format == "yuva420p":
-        if width % 2 or height % 2:
-            raise NativeRendererError("YUVA 4:2:0 frames need even dimensions")
-        # Y、A 为完整分辨率，U、V 各为四分之一分辨率。
-        payload_bytes = pixels * 5 // 2
-    elif pixel_format in {"rgba8888", "bgra8888_premultiplied"}:
-        payload_bytes = pixels * 4
-    else:
-        raise NativeRendererError(f"unsupported Skia transfer pixel format: {pixel_format}")
-    slot_bytes = _SHARED_FRAME_HEADER_BYTES + payload_bytes
-    if slot_bytes > _NATIVE_MAX_RING_BYTES:
-        raise NativeRendererError(
-            SourceMessage("Skia 共享内存单帧容量超过 256 MiB，请降低导出分辨率")
-        )
-    return slot_bytes
-
-
-def native_export_chunk_frames(
-    *,
-    width: int,
-    height: int,
-    total_frames: int,
-    target_bytes: int | None = None,
-    pixel_format: str = "rgba8888",
-) -> int:
-    """Choose a range size using the actual pixel format and fixed slot header."""
-    slot_bytes = _shared_frame_slot_bytes(width, height, pixel_format)
-    try:
-        raw_target = (
-            int(target_bytes)
-            if target_bytes is not None
-            else int(os.environ.get("KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES", _DEFAULT_TARGET_CHUNK_BYTES))
-        )
-    except ValueError:
-        raw_target = _DEFAULT_TARGET_CHUNK_BYTES
-    # 目标预算允许至少容纳一帧，用户覆盖也不能突破 Native 硬限制。
-    budget = min(max(raw_target, slot_bytes), _NATIVE_MAX_RING_BYTES)
-    by_bytes = budget // slot_bytes
-    return max(1, min(by_bytes, _DEFAULT_RING_SLOTS_CAP, _NATIVE_MAX_RANGE_FRAMES,
-                      int(total_frames)))
-
-
 def native_export_threads() -> int | None:
     """Fixed export worker count from the environment; None lets the export tune it."""
     raw = os.environ.get("KROK_SUBTITLE_NATIVE_EXPORT_THREADS", "").strip()
@@ -195,12 +166,13 @@ def export_worker_bounds(execution_target: str | None, cpu_count: int | None = N
 
 def budget_saved_workers(requested: int, execution_target: str | None,
                          free_memory: Callable[[], int | None] | None = None,
-                         video: int | None = None) -> int:
+                         video: int | None = None, *, cost: _SessionCost | None = None,
+                         rings: int = 0) -> int:
     """At one thread the owner renders alone, without an extra GPU session."""
     count = max(int(requested), 1)
-    if execution_target != "gpu":
-        return count
-    _, slots = _budget((free_memory or available_memory_bytes)(), video)
+    if execution_target != "gpu" and cost is None:
+        cost = _SessionCost(128 * _MIB, 0)
+    _, slots, _ = _budget((free_memory or available_memory_bytes)(), video, cost=cost, rings=rings)
     return max(1, min(count, slots))
 
 
@@ -225,35 +197,53 @@ class ExportWorkerTuner:
 
     def __init__(self, start: int, cap: int, *, fixed: bool = False, warmup_s: float | None = None,
                  free_memory: Callable[[], int | None] | None = None,
-                 memory_gates_growth: bool = True,
-                 free_video: Callable[[], int | None] | None = None) -> None:
+                 free_video: Callable[[], int | None] | None = None,
+                 cost: _SessionCost | None = None,
+                 rings: int = 0,
+                 initial_memory: tuple[int | None, int | None] = (None, None)) -> None:
         self.cap = max(int(cap), 1)
         self.workers = min(max(int(start), 1), self.cap)
         self.fixed = fixed
-        # All targets retire on pressure. Only GPU growth allocates new
-        # device sessions and needs the per-session budget.
         self._free_memory = free_memory
         self._free_video = free_video
-        self._memory_gates_growth = memory_gates_growth
         self._memory_blocked = False
+        self._cost = cost or _SessionCost()
+        self._initial_memory = initial_memory
+        self._rings = rings
+        ram, video = initial_memory
+        self._seen_ram = ram is not None
+        self._seen_video = video is not None
+        self.emergency = self._critical(ram, video)
+        self.memory_pressure = _budget(ram, video, cost=cost, rings=rings)[1] < 0
         # A fixed count comes back to this after a memory retirement; a saved
         # count that started below its budget passes the saved value as cap.
         self._fixed_target = self.cap
         self._low_readings = 0
+        self._stable_seconds = 0.0
         self._memory_cooldown = 0
         self._skip = 1  # the first range also pays for creating the workers
         self._warmup_left = max(float(self.WARMUP_S if warmup_s is None else warmup_s), 0.0)
         self._samples: list[tuple[int, float, float]] = []
         self._low_windows = 0
 
-    def limit(self, available: int) -> SourceMessage | None:
+    @staticmethod
+    def _critical(ram: int | None, video: int | None) -> bool:
+        return ((ram is not None and ram < _RAM_FLOOR // 2)
+                or (video is not None and video < _VIDEO_FLOOR // 2))
+
+    def limit(self, available: int, *, requested: int | None = None) -> SourceMessage | None:
         """Lower the count to what the sidecar could actually run."""
         available = max(int(available), 1)
+        # A queued range may report a permanent pool failure after the tuner
+        # has already reduced concurrency. Keep the lower ceiling on recovery.
+        if available >= (self.workers if requested is None else requested):
+            return None
+        self.cap = min(self.cap, available)
+        self._fixed_target = min(self._fixed_target, available)
         if available >= self.workers:
             return None
         before = self.workers
-        self.workers = self.cap = available
-        self._fixed_target = min(self._fixed_target, available)
+        self.workers = available
         self._low_windows = 0
         self._samples.clear()
         self._skip = 1
@@ -274,37 +264,78 @@ class ExportWorkerTuner:
             self._memory_cooldown -= 1
         ram = self._free_memory() if self._free_memory is not None else None
         video = self._free_video() if self._free_video else None
-        free, slots = _budget(ram, video)
+        self._seen_ram |= ram is not None
+        self._seen_video |= video is not None
+        missing = (self._seen_ram and ram is None) or (self._seen_video and video is None)
+        # Calibrate upwards only during startup. Later unrelated allocations
+        # should trigger pressure relief, not permanently inflate the estimate.
+        if current and self.workers > 1:
+            initial_ram, initial_video = self._initial_memory
+            if ram is not None and ram >= _RAM_FLOOR and initial_ram is not None:
+                # Unified memory readings already include device allocations.
+                shared = self._cost.device if initial_video is None else 0
+                measured = (initial_ram - ram - self._rings) // self.workers
+                self._cost.host = max(self._cost.host, measured - shared)
+            if video is not None and video >= _VIDEO_FLOOR and initial_video is not None:
+                self._cost.device = max(self._cost.device, (initial_video - video) // self.workers)
+        self._initial_memory = (None, None)
+        free, slots, is_video = _budget(ram, video, cost=self._cost)
+        self.emergency = self._critical(ram, video)
         if slots < 0:
+            self._stable_seconds = 0.0
             # Ranges still running with an earlier count say nothing new.
             if current:
                 self._low_readings += 1
-            if (self._low_readings >= _LOW_MEMORY_READINGS and self._memory_cooldown == 0
-                    and self.workers > 1):
-                self.workers -= 1
+            if self.emergency or (current and self._low_readings >= _LOW_MEMORY_READINGS):
+                self.memory_pressure = True
+            if self.workers > 1 and (self.emergency or (
+                    current and self._low_readings >= _LOW_MEMORY_READINGS and self._memory_cooldown == 0)):
+                self.workers = 1 if self.emergency else self.workers - 1
                 self._low_readings = 0
                 self._memory_cooldown = _MEMORY_STEP_COOLDOWN_RANGES
                 self._low_windows = 0
                 self._samples.clear()
                 self._skip = 1
                 return SourceMessage(
-                    "Skia 导出并行渲染：可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
+                    "Skia 导出并行渲染：可用显存不足（剩余 {free} GB），工作线程降至 {count} 个" if is_video else
+                    "Skia 导出并行渲染：系统可用内存不足（剩余 {free} GB），工作线程降至 {count} 个",
                     free=f"{free / 1024 ** 3:.1f}", count=self.workers,
                 )
             # No throughput growth while memory is short.
             return None
+        # A missing counter is not evidence of recovery. Still act on any
+        # available low reading above, including a new emergency on the other heap.
+        if missing:
+            self._stable_seconds = 0.0
+            self._samples.clear()
+            return None
         self._low_readings = 0
+        if self.memory_pressure:
+            # The low-memory queue holds just one small range. Restoring
+            # both full rings must not bring us straight back below the floor.
+            if (not current or free is None or
+                    _budget(ram, video, cost=self._cost, rings=self._rings, recovering=True)[1] < 0):
+                self._stable_seconds = 0.0
+                return None
+            # Six one-frame batches can pass in milliseconds. Require stable
+            # headroom before expanding the queue and rebuilding devices.
+            self._stable_seconds += seconds
+            if self._memory_cooldown or self._stable_seconds < 1.0:
+                return None
+            self.memory_pressure = False
+            return None
         if self.fixed:
             # At one thread the owner renders alone. Returning to two
             # requires creating both worker sessions (Skia selectWorkers).
-            _, recovered = _budget(ram, video, recovering=True)
-            needed = 2 if self._memory_gates_growth and self.workers == 1 else 1
+            free, recovered, is_video = _budget(ram, video, recovering=True, cost=self._cost)
+            needed = 2 if self.workers == 1 else 1
             if (free is not None and recovered >= needed and current
                     and self.workers < self._fixed_target and self._memory_cooldown == 0):
                 self.workers += 1
                 self._memory_cooldown = _MEMORY_STEP_COOLDOWN_RANGES
                 return SourceMessage(
-                    "Skia 导出并行渲染：可用内存已恢复（剩余 {free} GB），工作线程回到 {count} 个",
+                    "Skia 导出并行渲染：可用显存已恢复（剩余 {free} GB），工作线程回到 {count} 个" if is_video else
+                    "Skia 导出并行渲染：系统可用内存已恢复（剩余 {free} GB），工作线程回到 {count} 个",
                     free=f"{free / 1024 ** 3:.1f}", count=self.workers,
                 )
             return None
@@ -331,14 +362,12 @@ class ExportWorkerTuner:
                 if self._memory_cooldown:
                     return None
                 active = self.workers if self.workers > 1 else 0
-                if self._memory_gates_growth:
-                    grown = min(grown, active + slots)
+                grown = min(grown, active + slots)
                 if grown <= self.workers:
                     if self._memory_blocked:
                         return None
                     self._memory_blocked = True
-                    return SourceMessage("Skia 导出并行渲染：可用内存不足（剩余 {free} GB），暂不增加工作线程",
-                                         free=f"{free / 1024 ** 3:.1f}")
+                    return _growth_blocked(free, is_video)
                 self._memory_blocked = False
                 self.workers = grown
                 self._skip = 1
@@ -348,6 +377,10 @@ class ExportWorkerTuner:
             self._low_windows += 1
             if self._low_windows >= self.SHRINK_WINDOWS and self.workers > 1:
                 self.workers -= 1
+                # A brief wait spike after switching to the owner should
+                # not immediately recreate both expensive device sessions.
+                if self.workers == 1:
+                    self._memory_cooldown = _MEMORY_STEP_COOLDOWN_RANGES
                 self._low_windows = 0
                 self._skip = 1
                 return SourceMessage("Skia 导出并行渲染：渲染等待较少，工作线程降至 {count} 个",
@@ -384,32 +417,6 @@ def shared_slot_rgba_bytes(slot: SharedFrameSlot) -> bytes:
         dst_start = y * row_bytes
         packed[dst_start : dst_start + row_bytes] = payload[src_start : src_start + row_bytes]
     return bytes(packed)
-
-
-def _range_frames(
-    chunk_frames: int | None,
-    *,
-    workers: int,
-    width: int,
-    height: int,
-    remaining: int,
-    pixel_format: str = "rgba8888",
-) -> int:
-    slot_bytes = _shared_frame_slot_bytes(width, height, pixel_format)
-    native_limit = min(_NATIVE_MAX_RING_BYTES // slot_bytes, _NATIVE_MAX_RANGE_FRAMES)
-    if chunk_frames is not None:
-        # 显式帧数仍可覆盖默认分块策略，但必须满足 Native 容量和帧数限制。
-        return max(1, min(int(chunk_frames), remaining, native_limit))
-    base = native_export_chunk_frames(
-        width=width, height=height, total_frames=remaining, pixel_format=pixel_format,
-    )
-    if os.environ.get("KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES"):
-        return base
-    # Several frames per worker keep the pool busy until the range's tail.
-    # 动态扩展与默认分块使用相同的实际槽布局，包含每槽 64 字节槽头。
-    ceiling = max(1, min(_MAX_CHUNK_BYTES // slot_bytes, _DEFAULT_RING_SLOTS_CAP,
-                         native_limit))
-    return max(1, min(max(base, _FRAMES_PER_WORKER * workers), ceiling, remaining))
 
 
 class _Range:
@@ -512,7 +519,21 @@ def iter_native_rgba_frames_at_times(
                 requested = cap
         else:
             requested = cap = fixed_workers
-        start = budget_saved_workers(requested, target, video=video)
+        # Bound concurrency by a full batch, not by a short final tail.
+        capacity = _range_frames(chunk_frames, workers=cap, width=width, height=height,
+                                 remaining=_NATIVE_MAX_RANGE_FRAMES, pixel_format=pixel_format)
+        cap = min(cap, capacity, _MAX_EXPORT_WORKERS)
+        requested = min(requested, cap)
+        ram = available_memory_bytes()
+        cost = _SessionCost.for_scene(width, height, slot_bytes, style, len(extra_tracks or ()))
+        if target != "gpu":
+            # Raster owns a surface and CPU buffers without a device session.
+            cost = _SessionCost(128 * _MIB + 3 * width * height * 4 + slot_bytes, 0)
+        rings = min(frame_total, 2 * capacity) * slot_bytes
+        start = budget_saved_workers(requested, target, lambda: ram, video, cost=cost, rings=rings)
+        if start < requested:
+            free, _, is_video = _budget(ram, video, cost=cost, rings=rings)
+            log(_growth_blocked(free, is_video))
         if start != requested and fixed_workers is not None:
             if saved_workers:
                 log(SourceMessage(
@@ -526,7 +547,7 @@ def iter_native_rgba_frames_at_times(
                 ))
         tuner = ExportWorkerTuner(start, cap, fixed=fixed_workers is not None,
                                   free_memory=available_memory_bytes, free_video=video_free,
-                                  memory_gates_growth=target == "gpu")
+                                  cost=cost, rings=rings, initial_memory=(ram, video))
         if on_log is not None:
             on_log(SourceMessage("Skia 导出并行渲染：固定 {count} 个工作线程", count=tuner.workers) if tuner.fixed
                    else SourceMessage("Skia 导出并行渲染：起始 {count} 个工作线程，自动调整（上限 {cap} 个）",
@@ -552,6 +573,8 @@ def iter_native_rgba_frames_at_times(
                 chunk_frames, workers=workers, width=width, height=height,
                 remaining=remaining, pixel_format=pixel_format,
             )
+            if tuner.memory_pressure:
+                count = min(count, workers)
             # Logged once: later ranges change size with the worker count,
             # which the tuner already reports.
             if generation == 1:
@@ -569,7 +592,8 @@ def iter_native_rgba_frames_at_times(
             renderer.start_render_range(item.timestamps, generation=item.generation, threads=workers,
                                         shm_key=shm_key, ring_slots=count,
                                         queue_depth=2 if outstanding else 1,
-                                        pixel_format=None if pixel_format == "rgba8888" else pixel_format)
+                                        pixel_format=None if pixel_format == "rgba8888" else pixel_format,
+                                        memory_pressure=tuner.memory_pressure)
             outstanding.append(item)
             by_generation[item.generation] = item
 
@@ -606,15 +630,19 @@ def iter_native_rgba_frames_at_times(
             # The sidecar runs min(workers, frames) and reports fewer when it
             # could not create or keep some of them.
             if item.reported_workers is not None and item.reported_workers < min(item.workers, item.count):
-                log(tuner.limit(item.reported_workers))
+                log(tuner.limit(item.reported_workers, requested=item.workers))
 
         def cancel() -> None:
             for item in outstanding:
                 renderer.send_cancel_generation(item.generation)
             raise ExportCancelled("已停止导出。")
 
-        start_next()
-        start_next()
+        def fill_queue() -> None:
+            depth = 1 if tuner.memory_pressure else 2
+            while len(outstanding) < depth and next_frame < frame_total:
+                start_next()
+
+        fill_queue()
         try:
             while outstanding:
                 current = outstanding[0]
@@ -686,7 +714,7 @@ def iter_native_rgba_frames_at_times(
                 log(tuner.observe(current.count, time.perf_counter() - current.began_at, current.wait_s,
                                   workers=current.workers))
                 # This range's key is free again: reuse it for the range after next.
-                start_next()
+                fill_queue()
         finally:
             for item in outstanding:
                 if item.reader is not None:

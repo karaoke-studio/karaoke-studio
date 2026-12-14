@@ -17,7 +17,10 @@ sk_sp<SkSurface> GpuSession::makeSurface(int width, int height) {
     auto surface = SkSurfaces::RenderTarget(context_.get(), skgpu::Budgeted::kYes,
         SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType,
                           SkColorSpace::MakeSRGB()), 0, kTopLeft_GrSurfaceOrigin, nullptr);
-    if (!surface) throw GpuDeviceError("Ganesh render target creation failed");
+    if (!surface) {
+        checkDevice();
+        throw GpuDeviceError("Ganesh render target creation failed");
+    }
     return surface;
 }
 void GpuSession::finish(SkSurface& surface) {
@@ -29,7 +32,7 @@ void GpuSession::checkDevice() const {
     if (context_->abandoned()) throw GpuDeviceError("Ganesh GPU device lost");
     // Vulkan allocation failures can drop a draw without abandoning the
     // context. Consume Ganesh's sticky OOM flag before publishing pixels.
-    if (context_->oomed()) throw GpuDeviceError("Ganesh GPU allocation failed");
+    if (context_->oomed()) throw GpuAllocationError("Ganesh GPU allocation failed");
 }
 
 void GpuSession::readStraightAsync(SkSurface& source, SkSurface& target, AsyncStraightRead& read) {
@@ -49,7 +52,10 @@ void GpuSession::readStraightAsync(SkSurface& source, SkSurface& target, AsyncSt
     read = {};
     {
         auto image = source.makeImageSnapshot();
-        if (!image) throw GpuDeviceError("Skia GPU 帧快照失败");
+        if (!image) {
+            checkDevice();
+            throw GpuDeviceError("Skia GPU 帧快照失败");
+        }
         SkPaint paint;
         paint.setBlendMode(SkBlendMode::kSrc);
         paint.setColorFilter(unpremul);
@@ -65,8 +71,10 @@ void GpuSession::readStraightAsync(SkSurface& source, SkSurface& target, AsyncSt
             pending.result = std::move(result);
             pending.done = true;
         }, &read);
-    if (!context_->submit(GrSyncCpu::kNo))
+    if (!context_->submit(GrSyncCpu::kNo)) {
+        checkDevice();
         throw GpuDeviceError("Ganesh GPU readback submission failed");
+    }
     checkDevice();
 }
 

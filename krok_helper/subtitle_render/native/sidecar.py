@@ -1261,6 +1261,7 @@ class SidecarProcess:
         ring_slots: int = 3,
         queue_depth: int = 1,
         pixel_format: str | None = None,
+        memory_pressure: bool = False,
     ) -> dict[str, Any]:
         """Start a range; ``queue_depth=2`` may queue it behind one running range.
 
@@ -1275,6 +1276,8 @@ class SidecarProcess:
             "threads": int(threads),
             "ring_slots": int(ring_slots),
         }
+        if memory_pressure:
+            payload["memory_pressure"] = True
         if shm_key:
             payload["shm_key"] = shm_key
         if pixel_format:

@@ -12,6 +12,10 @@ class GpuDeviceError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
+class GpuAllocationError : public GpuDeviceError {
+public:
+    using GpuDeviceError::GpuDeviceError;
+};
 
 // One asynchronous straight-RGBA readback. The session fills it from Ganesh's
 // completion callback; `result` stays valid until the object is released.

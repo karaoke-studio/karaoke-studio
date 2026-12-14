@@ -163,7 +163,7 @@ class _FakeNativeRendererProcess:
         return {"ok": True, "event": "configured"}
 
     def start_render_range(self, timestamps, *, generation, threads, shm_key=None, ring_slots=3,
-                           queue_depth=1, pixel_format=None):
+                           queue_depth=1, pixel_format=None, memory_pressure=False):
         index = len(self.ranges)
         self.ranges.append(
             {
@@ -173,6 +173,7 @@ class _FakeNativeRendererProcess:
                 "shm_key": shm_key,
                 "ring_slots": ring_slots,
                 "queue_depth": queue_depth,
+                "memory_pressure": memory_pressure,
                 "pixel_format": pixel_format,
             }
         )
@@ -286,7 +287,8 @@ def test_saved_benchmark_workers_start_within_current_memory_budget(monkeypatch,
         executable_path = tmp_path / "sidecar.exe"
 
     monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
-    monkeypatch.setattr(ne, "available_memory_bytes", lambda: int(3.5 * 1024 ** 3))
+    # Leave space for the two retained rings above the three session budgets.
+    monkeypatch.setattr(ne, "available_memory_bytes", lambda: int(3.5 * 1024 ** 3) + ne._MIB)
     monkeypatch.setattr(worker_benchmark, "load_workers", lambda *_args: 10)
     frames = list(ne.iter_native_rgba_frames_at_times(
         _track(), Style(), [0, 17], width=1, height=1, fps=60,
@@ -344,8 +346,11 @@ def test_skia_export_rejects_inconsistent_frame_identity(monkeypatch, invalid):
 
 
 @pytest.mark.parametrize('interrupt', [False, True])
-def test_skia_export_reuses_mapping_and_detaches_before_shutdown(monkeypatch, interrupt):
+@pytest.mark.parametrize('pressure', [False, True])
+def test_skia_export_reuses_mapping_and_detaches_before_shutdown(monkeypatch, interrupt, pressure):
     lifecycle = []
+    # A busy test host may switch to one retained frame per batch.
+    monkeypatch.setattr(ne, 'available_memory_bytes', lambda: (80 if pressure else 8192) * ne._MIB)
 
     class Process(_FakeNativeRendererProcess):
         def __exit__(self, *_exc):
@@ -370,8 +375,8 @@ def test_skia_export_reuses_mapping_and_detaches_before_shutdown(monkeypatch, in
         assert lifecycle == ['open', 'close', 'shutdown']
     else:
         assert [time_ms for time_ms, _ in frames] == [0, 17, 33, 50, 67]
-        assert lifecycle == ['open', 'close', 'open', 'close', 'shutdown']
-        first, second = Process.instances[-1].ranges
+        assert lifecycle == ['open', 'close'] * (5 if pressure else 2) + ['shutdown']
+        first, second = Process.instances[-1].ranges[:2]
         # Adjacent ranges alternate between two retained mappings.
         assert first['shm_key'] != second['shm_key']
         assert first['generation'] != second['generation']
@@ -532,8 +537,7 @@ def test_worker_tuner_reduces_gpu_and_raster_workers_under_memory_pressure(fixed
     assert tuner.observe(12, 0.3, 0.24, workers=4) is None and tuner.workers == 4
     message = tuner.observe(12, 0.3, 0.24, workers=4)
     assert tuner.workers == 3 and "可用内存不足" in str(message) and "降至 3" in str(message)
-    # The sidecar frees a retired worker only after several ranges: no further
-    # step during the cooldown, even though memory still reads low.
+    # Allow queued work and memory counters to settle between ordinary steps.
     for _ in range(ne._MEMORY_STEP_COOLDOWN_RANGES - 1):
         assert tuner.observe(12, 0.3, 0.24, workers=3) is None
     assert tuner.workers == 3
@@ -589,9 +593,10 @@ def test_budgeted_saved_count_climbs_back_to_the_saved_value() -> None:
     assert all(tuner.observe(12, 0.3, 0.24, workers=5) is None for _ in range(20)) and tuner.workers == 5
 
 
-def test_raster_growth_ignores_memory_but_low_memory_still_retires() -> None:
+def test_raster_growth_uses_host_memory_only_and_low_memory_still_retires() -> None:
     free = [int(1.1 * 1024 ** 3)]  # would hold back GPU growth
-    tuner = ne.ExportWorkerTuner(4, 10, warmup_s=0, free_memory=lambda: free[0], memory_gates_growth=False)
+    tuner = ne.ExportWorkerTuner(4, 10, warmup_s=0, free_memory=lambda: free[0],
+                                 cost=ne._SessionCost(128 * ne._MIB, 0))
     _feed(tuner, 40, ranges=1)
     [message] = _feed(tuner, 40)
     assert tuner.workers == 6 and "增至 6" in str(message)
@@ -600,13 +605,13 @@ def test_raster_growth_ignores_memory_but_low_memory_still_retires() -> None:
     assert tuner.workers == 5 and "降至 5" in str(messages[-1])
 
 
-def test_saved_budget_applies_the_gpu_growth_rule_only() -> None:
+def test_saved_budget_accounts_for_the_target() -> None:
     gib = 1024 ** 3
     assert ne.budget_saved_workers(10, "gpu", lambda: int(3.5 * gib)) == 3
     assert ne.budget_saved_workers(10, "gpu", lambda: int(0.5 * gib)) == 1
     assert ne.budget_saved_workers(3, "gpu", lambda: 64 * gib) == 3
     assert ne.budget_saved_workers(10, "gpu", lambda: None) == 10
-    assert ne.budget_saved_workers(10, "raster", lambda: int(1.1 * gib)) == 10
+    assert ne.budget_saved_workers(10, "raster", lambda: int(1.1 * gib)) == 4
 
 
 def test_worker_tuner_leaves_adequate_memory_and_explicit_benchmarks_unchanged() -> None:
@@ -799,3 +804,102 @@ def test_video_pressure_retires_workers_while_one_gib_ram_alone_does_not():
     video = 4096
     _feed(tuner, 60, ranges=12)
     assert tuner.workers == 3  # retain the extra recovery margin
+
+
+@pytest.mark.parametrize("video", [True, False])
+def test_emergency_bypasses_cooldown_and_a_stale_queued_count(video):
+    free = 450 * ne._MIB
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, free_memory=lambda: 8 * 1024**3 if video else free,
+                                 free_video=lambda: free if video else None)
+    _feed(tuner, 60, ranges=2)
+    assert tuner.workers == 3 and tuner.memory_pressure
+    free = 80 * ne._MIB
+    message = tuner.observe(10, .1, .1, workers=4)
+    assert tuner.workers == 1 and tuner.emergency
+    assert ("可用显存不足" if video else "系统可用内存不足") in message
+    free = 8 * 1024**3
+    _feed(tuner, 60, ranges=ne._MEMORY_STEP_COOLDOWN_RANGES - 1)
+    assert tuner.workers == 1
+    _feed(tuner, 60, ranges=1)
+    assert tuner.workers == 1 and not tuner.memory_pressure  # restore the rings first
+    _feed(tuner, 60, ranges=1)
+    assert tuner.workers == 2 and not tuner.memory_pressure
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+@pytest.mark.parametrize("counter", ["ram", "video"])
+def test_missing_counter_cannot_restore_workers_or_full_queue(fixed, counter):
+    free = dict(ram=16 * 1024**3, video=8 * 1024**3)
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=fixed, warmup_s=0,
+                                 free_memory=lambda: free["ram"], free_video=lambda: free["video"])
+    free[counter] = 100 * ne._MIB
+    _feed(tuner, 60, ranges=1)
+    assert tuner.workers == 1 and tuner.memory_pressure
+    free[counter] = None
+    _feed(tuner, 60, ranges=60)
+    assert tuner.workers == 1 and tuner.memory_pressure
+    free[counter] = 8 * 1024**3
+    _feed(tuner, 60, ranges=30)
+    assert tuner.workers == 4 and not tuner.memory_pressure
+
+
+def test_queued_pool_failure_is_remembered_during_pressure():
+    free = 100 * ne._MIB
+    tuner = ne.ExportWorkerTuner(4, 4, fixed=True, free_memory=lambda: free)
+    tuner.observe(12, .2, .1, workers=4)
+    assert tuner.workers == 1
+    assert tuner.limit(2, requested=4) is None
+    assert tuner.workers == 1 and tuner.cap == 2
+    free = 16 * 1024**3
+    _feed(tuner, 60, ranges=60)
+    assert tuner.workers == 2
+
+
+def test_pressure_drains_queued_batch_and_reduces_ring_without_losing_frames(monkeypatch):
+    class Process(_FakeNativeRendererProcess):
+        skia_info = {"execution_target": "gpu"}
+
+    readings = iter([12 * 1024**3, 80 * ne._MIB])
+    monkeypatch.setattr(ne, "available_memory_bytes", lambda: next(readings, 80 * ne._MIB))
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+    frames = list(ne.iter_native_rgba_frames_at_times(
+        _track(), Style(), list(range(13)), width=1, height=1, fps=60,
+        threads=4, chunk_frames=4, process_factory=Process,
+    ))
+    assert [time for time, _ in frames] == list(range(13))
+    ranges = Process.instances[-1].ranges
+    assert [r["threads"] for r in ranges[:2]] == [4, 4]
+    assert len(ranges) == 7
+    assert all(r["memory_pressure"] and r["threads"] == r["queue_depth"] == r["ring_slots"] == 1
+               for r in ranges[2:])
+
+
+def test_restore_requires_sustained_headroom_for_both_rings():
+    mib = ne._MIB
+    ram = 900 * mib
+    tuner = ne.ExportWorkerTuner(1, 4, fixed=True, free_memory=lambda: ram,
+                                 initial_memory=(ram, None), rings=440 * mib)
+    _feed(tuner, 60, ranges=20)
+    assert tuner.memory_pressure
+    ram = 8192 * mib
+    _feed(tuner, 100, ranges=20, frames=1)
+    assert tuner.memory_pressure and tuner.workers == 1
+    _feed(tuner, 60, ranges=6)
+    assert not tuner.memory_pressure and tuner.workers == 2
+
+
+def test_scene_cost_and_first_batch_consumption_constrain_growth():
+    gib = 1024**3
+    def cost(width, height, fmt, tracks):
+        slot = ne._shared_frame_slot_bytes(width, height, fmt)
+        return ne._SessionCost.for_scene(width, height, slot, Style(), tracks)
+    hd = cost(1920, 1080, "rgba8888", 0)
+    uhd = cost(3840, 2160, "rgba8888", 0)
+    assert hd.device < uhd.device < cost(3840, 2160, "rgba8888", 2).device
+    assert uhd.host > cost(3840, 2160, "yuva420p", 0).host
+    assert ne.budget_saved_workers(4, "gpu", lambda: 8 * gib, 3 * gib, cost=hd) == 4
+    assert ne.budget_saved_workers(4, "gpu", lambda: 8 * gib, 3 * gib, cost=uhd) == 3
+    tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0, free_memory=lambda: 8 * gib,
+                                 free_video=lambda: 2 * gib, initial_memory=(9 * gib, 5 * gib))
+    _feed(tuner, 60, ranges=8)
+    assert tuner.workers == 2  # measured 1.5 GiB per device, only 1.25 GiB above the floor

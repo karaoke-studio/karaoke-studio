@@ -1195,6 +1195,44 @@ def test_range_worker_count_follows_downsizing_and_regrowth(binary, target):
             assert np.array_equal(frames, expected[:len(batch)])
 
 
+@pytest.mark.parametrize("fmt", ["rgba8888", "yuva420p"])
+def test_export_survives_video_pressure_and_restores_queue(binary, monkeypatch, fmt):
+    from krok_helper.subtitle_render.engine.export import native_export as export
+
+    track, style = sample()
+    ranges = []
+    class Process(SkiaRendererProcess):
+        def __init__(self, path, **kwargs):
+            super().__init__(path, selection=selection(), **kwargs)
+
+        def start_render_range(self, times, **kwargs):
+            ranges.append((kwargs["threads"], kwargs["queue_depth"], kwargs["memory_pressure"]))
+            return super().start_render_range(times, **kwargs)
+
+    # The counter disappears for longer than the normal recovery cooldown.
+    readings = iter([4096 << 20, 120 << 20, 120 << 20] + [None] * 10)
+    monkeypatch.setattr(export, "video_memory_reader",
+                        lambda *_: lambda: next(readings, 4096 << 20))
+    monkeypatch.setattr(export, "available_memory_bytes", lambda: 16 * 1024**3)
+    # Model a slow encoder without sleeping in the test.
+    clock = iter(range(10000))
+    from types import SimpleNamespace
+    monkeypatch.setattr(export, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
+    times = [200, 350, 550, 650, 900, 1100] * 6
+
+    def frames(threads):
+        return [(t, bytes(frame)) for t, frame in export.iter_native_rgba_frames_at_times(
+            track, style, times, width=320, height=180, fps=60, duration_ms=1600,
+            renderer_path=binary, process_factory=Process, threads=threads, chunk_frames=4,
+            pixel_format=fmt, reuse_range_mapping=True, verify_frame_identity=True, borrow_rgba=True)]
+
+    actual = frames(2)
+    assert ranges[:2] == [(2, 1, False), (2, 2, False)]
+    assert ranges[2:13] == [(1, 1, True)] * 11
+    assert ranges[-1] == (2, 2, False)
+    assert actual == frames(1)
+
+
 def test_queued_range_starts_after_the_running_range(binary):
     keys = ["krok-skia-queued-a-" + uuid.uuid4().hex, "krok-skia-queued-b-" + uuid.uuid4().hex]
     with SkiaRendererProcess(binary, selection=selection()) as process:
@@ -1499,7 +1537,7 @@ def test_product_export_cleans_earlier_frames_after_sidecar_interruption(
     monkeypatch.setenv('KROK_SUBTITLE_SKIA_FALLBACK', 'raster')
     # Let the first two ranges render so the export has real frames in FFmpeg.
     # Fail before the sidecar accepts the third range.
-    monkeypatch.setenv('KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES', str(320 * 180 * 4 * 12))
+    monkeypatch.setenv('KROK_SUBTITLE_NATIVE_EXPORT_CHUNK_BYTES', str((320 * 180 * 4 + 64) * 12))
     monkeypatch.setenv('KROK_SUBTITLE_HEARTBEAT_LEASE_S', '1')
     start_range = SkiaRendererProcess.start_render_range
     interrupted = []

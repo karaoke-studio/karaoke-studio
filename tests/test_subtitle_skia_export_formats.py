@@ -377,7 +377,8 @@ def test_parallel_export_workers_match_one_worker_byte_for_byte(binary, supporte
             track, style, times, width=WIDTH, height=HEIGHT, fps=60, threads=threads, chunk_frames=11,
             process_factory=factory, verify_frame_identity=True, reuse_range_mapping=True, borrow_rgba=True,
             on_log=logs.append)]
-        assert logs == [f'Skia 导出并行渲染：固定 {threads} 个工作线程']
+        assert logs == [f'Skia 导出并行渲染：固定 {threads} 个工作线程',
+                        'Skia 导出共享内存：每帧 0.22 MiB（rgba8888），首批 11 帧']
         return out
 
     single = frames(1)

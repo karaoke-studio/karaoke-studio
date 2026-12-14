@@ -41,12 +41,14 @@ public:
     struct SequenceSink {
         std::function<void(std::size_t, const SequenceFrame&)> store;
         std::function<void(std::size_t, int workers)> publish;
+        bool memoryPressure = false;
     };
     // Renders `times` with up to `workers` threads, each owning a copy of the
     // scene, a surface and, on GPU, its own device on the selected adapter.
     // GPU recording of a frame overlaps the previous transfer; frames that draw
     // nothing skip the device. A worker that cannot be created or prepared is
-    // dropped and the pool limit lowered; rendering errors propagate. Stops
+    // dropped and the pool limit lowered. Worker allocation failures retry
+    // unpublished frames on the owner. Other rendering errors propagate. Stops
     // before a frame once `cancelled` returns true. Returns the workers used.
     int renderSequence(const std::vector<int>& times, int workers, const std::function<bool()>& cancelled,
                        const SequenceSink& sink);

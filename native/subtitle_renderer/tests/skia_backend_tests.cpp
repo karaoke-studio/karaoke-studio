@@ -1,5 +1,6 @@
 #include "backends/backend_factory.h"
 #include "backends/skia/skia_backend.h"
+#include "gpu/gpu_session.h"
 #include "runtime/owner_backend_session.h"
 #include <atomic>
 #include <future>
@@ -23,12 +24,37 @@ static void checkWorkerRetirement(SkiaBackend& backend) {
             throw std::runtime_error("unexpected sequence worker count");
     };
     run(2);
-    run(1);
+    for (int i = 0; i < 8; ++i) run(1);
     if (input.use_count() <= baseline) throw std::runtime_error("brief dip discarded warm workers");
     run(2);
-    for (int i = 0; i < 4; ++i) run(1);
+    for (int i = 0; i < 10; ++i) run(1);
     if (input.use_count() != baseline) throw std::runtime_error("idle workers retained their scenes");
     run(2);
+    auto pressure = sink;
+    pressure.memoryPressure = true;
+    pressure.store = [&](std::size_t, const SkiaBackend::SequenceFrame&) {
+        if (input.use_count() != baseline) throw std::runtime_error("owner overlapped retired workers");
+    };
+    backend.renderSequence({0, 20}, 1, [] { return false; }, pressure);
+    run(2);
+    // Fail a worker after frame zero. The owner must resume at one even
+    // when another worker has already filled later slots out of order.
+    auto fault = sink;
+    std::atomic<bool> failed{false};
+    std::size_t published = 0;
+    fault.store = [&](std::size_t index, const SkiaBackend::SequenceFrame&) {
+        if (index == 1 && !failed.exchange(true))
+            throw ::subtitle::skia::GpuAllocationError("test allocation failure");
+    };
+    fault.publish = [&](std::size_t index, int workers) {
+        if (index != published++ || (index > 0 && workers != 1))
+            throw std::runtime_error("incorrect allocation recovery");
+    };
+    backend.renderSequence({0, 20, 40, 60}, 2, [] { return false; }, fault);
+    if (!failed || published != 4 || input.use_count() != baseline)
+        throw std::runtime_error("worker recovery incomplete");
+    if (backend.renderSequence({0, 20}, 2, [] { return false; }, sink) != 1)
+        throw std::runtime_error("queued range recreated failed workers");
 }
 
 int main(int argc, char** argv) {

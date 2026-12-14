@@ -197,6 +197,7 @@ void SkiaFrames::range(RenderBackend& backend, const QJsonObject& request, runti
         protocol::writeJson(out);
     };
     SkiaBackend::SequenceSink sink;
+    sink.memoryPressure = request.value("memory_pressure").toBool();
     if (requestedWorkers == 1) {
         // One thread: write and announce under the cancellation authority, so
         // a cancelled generation never overwrites a slot.

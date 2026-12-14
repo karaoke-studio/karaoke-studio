@@ -13,9 +13,7 @@
 #include <exception>
 #include <future>
 #include <mutex>
-#ifdef KROK_SKIA_GPU_ENABLED
 #include "gpu/gpu_session.h"
-#endif
 #include <thread>
 
 namespace krok::subtitle::native {
@@ -23,7 +21,9 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using FrameStore = std::function<void(std::size_t, const SkiaBackend::SequenceFrame&)>;
 constexpr int kMaxSequenceWorkers = 16;
-constexpr int kIdleRangesBeforeRetirement = 4;
+// A throughput-only dip must outlast the tuner's six-range cooldown,
+// its two-sample window and one already queued range. Pressure bypasses this.
+constexpr int kIdleRangesBeforeRetirement = 10;
 
 double msSince(Clock::time_point from) {
     return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
@@ -177,12 +177,15 @@ public:
 
     SequenceWorker() : thread_([this] { run(); }) {}
     ~SequenceWorker() {
+        requestStop();
+        thread_.join();
+    }
+    void requestStop() {
         {
             std::lock_guard lock(mutex_);
             stopping_ = true;
         }
         wake_.notify_all();
-        thread_.join();
     }
     SequenceWorker(const SequenceWorker&) = delete;
     SequenceWorker& operator=(const SequenceWorker&) = delete;
@@ -313,9 +316,36 @@ struct SkiaBackend::Impl {
         return out;
     }
 
+    void retireFrom(std::size_t keep) {
+        // Let device teardown overlap, then join every retired thread before
+        // the next frame can allocate its own buffers.
+        for (auto i = keep; i < workers.size(); ++i) workers[i]->requestStop();
+        workers.resize(keep);
+    }
+
+    std::future<void> initialize(SequenceWorker& worker) {
+        const auto ready = std::make_shared<std::promise<void>>();
+        auto initialized = ready->get_future();
+#ifdef KROK_SKIA_GPU_ENABLED
+        if (gpu) {
+            worker.post([ready, adapter = gpu->info().device, hardware = requireHardware](SequenceWorker& self) {
+                try {
+                    self.gpu = ::subtitle::skia::makeGpuSession(hardware);
+                    if (self.gpu->info().device != adapter)
+                        throw BackendError("Skia export worker selected a different GPU adapter");
+                    ready->set_value();
+                } catch (...) { ready->set_exception(std::current_exception()); }
+            });
+            return initialized;
+        }
+#endif
+        ready->set_value();
+        return initialized;
+    }
+
     // Return only the active prefix. Keep spare devices through brief tuner
     // reversals, then join idle workers here, after the previous range drained.
-    int selectWorkers(int wanted) {
+    int selectWorkers(int wanted, bool memoryPressure) {
         wanted = std::min(wanted, workerLimit);
         if (wanted < 2) wanted = 0;  // Single-threaded ranges run on the owner.
         for (int i = 0; i < int(workers.size()); ++i) {
@@ -324,40 +354,33 @@ struct SkiaBackend::Impl {
             else ++idle;
         }
         // Higher indices have been idle at least as long as lower ones.
-        while (!workers.empty() && workers.back()->idleRanges >= kIdleRangesBeforeRetirement)
-            workers.pop_back();
+        auto keep = workers.size();
+        while (int(keep) > wanted &&
+               (memoryPressure || workers[keep - 1]->idleRanges >= kIdleRangesBeforeRetirement))
+            --keep;
+        retireFrom(keep);
 
+        // Starting two sessions is the costliest transition (owner to pool).
+        // Bound concurrent driver initialization even for a 16-worker trial.
         while (int(workers.size()) < wanted) {
-            auto worker = std::make_unique<SequenceWorker>();
-            // Shared: the worker may still be inside set_value when get() returns.
-            const auto ready = std::make_shared<std::promise<void>>();
-            auto initialized = ready->get_future();
-#ifdef KROK_SKIA_GPU_ENABLED
-            const bool device = gpu != nullptr;
-            const std::string adapter = gpu ? gpu->info().device : std::string();
-            const bool hardware = requireHardware;
-            worker->post([ready, device, adapter, hardware](SequenceWorker& self) {
-                try {
-                    if (device) {
-                        self.gpu = ::subtitle::skia::makeGpuSession(hardware);
-                        // Every frame of an export must come from the same adapter.
-                        if (self.gpu->info().device != adapter)
-                            throw BackendError("Skia export worker selected a different GPU adapter");
-                    }
-                    ready->set_value();
-                } catch (...) { ready->set_exception(std::current_exception()); }
-            });
-#else
-            worker->post([ready](SequenceWorker&) { ready->set_value(); });
-#endif
+            const int batch = std::min(wanted - int(workers.size()), memoryPressure ? 1 : 2);
+            std::array<std::unique_ptr<SequenceWorker>, 2> pending;
+            std::array<std::future<void>, 2> ready;
             try {
-                initialized.get();
+                for (int i = 0; i < batch; ++i) {
+                    pending[i] = std::make_unique<SequenceWorker>();
+                    ready[i] = initialize(*pending[i]);
+                }
+                for (int i = 0; i < batch; ++i) {
+                    ready[i].get();
+                    workers.push_back(std::move(pending[i]));
+                }
             } catch (const std::exception& error) {
                 std::fprintf(stderr, "Skia export worker %d unavailable: %s\n", int(workers.size()) + 1, error.what());
                 workerLimit = int(workers.size());
-                break;  // Joins the worker, which releases its partial device on its own thread.
+                if (workerLimit < 2) retireFrom(0);
+                break;
             }
-            workers.push_back(std::move(worker));
         }
         return std::min(wanted, int(workers.size()));
     }
@@ -476,7 +499,17 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
         return index < std::ptrdiff_t(count) ? index : -1;
     };
     const auto renderOnOwner = [&] {
-        streamFrames(impl_->ownerTarget(), times, next, cancelled, [&](std::size_t index, const SequenceFrame& frame) {
+        auto target = impl_->ownerTarget();
+#ifdef KROK_SKIA_GPU_ENABLED
+        // Avoid allocating two extra full-size textures on the owner during
+        // a brief dip or while recovering from a worker allocation failure.
+        bool synchronous = true;
+        if (sink.memoryPressure || impl_->workerLimit < 2 || !impl_->workers.empty()) {
+            impl_->straight = {};
+            target.asyncReadUnsupported = &synchronous;
+        }
+#endif
+        streamFrames(target, times, next, cancelled, [&](std::size_t index, const SequenceFrame& frame) {
             sink.store(index, frame);
             sink.publish(index, 1);
         });
@@ -486,7 +519,7 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
     // Workers prepare their own scene copies from the resolved input.
     if (!impl_->input) wanted = 1;
     wanted = int(std::min<std::size_t>(std::size_t(wanted), count));
-    const int pool = impl_->selectWorkers(wanted);
+    const int pool = impl_->selectWorkers(wanted, sink.memoryPressure);
     if (pool < 2) return renderOnOwner();
 
     // Shared with the jobs, which may still be releasing the lock when the
@@ -514,10 +547,9 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
         }
     } join{*state};
     for (int k = 0; k < pool; ++k) {
-        {
-            std::lock_guard lock(state->mutex);
-            ++state->running;
-        }
+        // post() can throw on allocation. Count only queued jobs, otherwise
+        // Join would wait forever for a worker that never received its job.
+        std::lock_guard posting(state->mutex);
         impl_->workers[std::size_t(k)]->post([&, k, input, state](SequenceWorker& worker) {
             bool ready = false;
             try {
@@ -552,6 +584,7 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
             --state->running;
             state->changed.notify_all();
         });
+        ++state->running;
     }
 
     std::size_t published = 0;
@@ -585,9 +618,24 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
             if (k >= pool || !state->dropped[std::size_t(k)]) kept.push_back(std::move(impl_->workers[std::size_t(k)]));
         impl_->workers = std::move(kept);
         impl_->workerLimit = std::min(impl_->workerLimit, int(impl_->workers.size()));
+        if (impl_->workerLimit < 2) impl_->retireFrom(0);
     }
     if (publishFailure) std::rethrow_exception(publishFailure);
-    if (state->failure) std::rethrow_exception(state->failure);
+    if (state->failure) {
+        try {
+            std::rethrow_exception(state->failure);
+        } catch (const ::subtitle::skia::GpuAllocationError&) {
+            // The owner has a separate device context. Device loss and
+            // other errors must still propagate to the export retry policy.
+        } catch (const std::bad_alloc&) {
+            // Release worker copies before retrying a host allocation too.
+        }
+        // All jobs have drained. Never touch a slot already sent to FFmpeg.
+        impl_->retireFrom(0);
+        impl_->workerLimit = 1;
+        claim.store(std::ptrdiff_t(published));
+        return renderOnOwner();
+    }
     if (published == count || cancelled()) return pool;
     // Only reachable when no worker could prepare, so no frame was claimed.
     if (claim.load() != 0) throw BackendError("Skia export workers stopped before every frame was rendered");

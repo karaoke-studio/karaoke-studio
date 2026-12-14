@@ -15,13 +15,15 @@ from typing import Callable
 from krok_helper.app_paths import get_settings_path
 from krok_helper.errors import ExportCancelled
 from krok_helper.subtitle_render.domain.timing import timing_line_start_ms
+from krok_helper.subtitle_render.engine.export.export_command import subtitle_pipe_format
+from krok_helper.subtitle_render.engine.export.frame_batch import _range_frames
 from krok_helper.subtitle_render.engine.export.render_job import RenderJob, OUTPUT_FORMAT_MP4
 from krok_helper.subtitle_render.engine.timing.timeline import track_duration_ms
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
 from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path
 
 PROFILE_NAME = "skia_export_workers.json"
-PROFILE_VERSION = 1
+PROFILE_VERSION = 2
 MAX_WORKERS = 16  # sidecar protocol limit
 CANDIDATES = tuple(range(1, MAX_WORKERS + 1))
 
@@ -102,6 +104,14 @@ def benchmark_export_workers(
     if job.output_format != OUTPUT_FORMAT_MP4:
         raise ValueError("请先选择 MP4 格式进行渲染线程测速")
     start, end = sample_range(job)
+    # A worker needs its own retained slot. A short last batch is fine,
+    # but at least one full batch must be able to use the requested count.
+    capacity = _range_frames(
+        None, workers=MAX_WORKERS, width=job.width, height=job.height,
+        remaining=max(1, (end - start) * job.fps // 1000),
+        pixel_format="yuva420p" if subtitle_pipe_format(job) == "yuva420p" else "rgba8888",
+    )
+    candidates = [count for count in CANDIDATES if count <= capacity]
     renderer_path = resolve_skia_renderer_path()
     enabled = job.gpu_export_enabled
     if enabled is None:
@@ -135,7 +145,7 @@ def benchmark_export_workers(
                 # The time would belong to fewer workers than this trial names.
                 if any(
                     "Skia 导出并行渲染：只能启用" in str(message)
-                    or ("可用内存不足" in str(message) and "工作线程降至" in str(message))
+                    or "工作线程降至" in str(message)
                     for message in messages
                 ):
                     raise RuntimeError("测速期间可用内存不足，工作线程被减少")
@@ -154,13 +164,13 @@ def benchmark_export_workers(
             finally:
                 output.unlink(missing_ok=True)
 
-        for index, workers in enumerate(CANDIDATES, 1):
-            trial(workers, index, len(CANDIDATES) + 3)
+        for index, workers in enumerate(candidates, 1):
+            trial(workers, index, len(candidates) + min(3, len(candidates)))
         if not scores:
             raise RuntimeError("渲染线程测速全部失败：" + next(iter(failures.values())))
         finalists = sorted(scores, key=lambda count: scores[count][0])[:3]
-        for index, workers in enumerate(reversed(finalists), len(CANDIDATES) + 1):
-            trial(workers, index, len(CANDIDATES) + 3)
+        for index, workers in enumerate(reversed(finalists), len(candidates) + 1):
+            trial(workers, index, len(candidates) + len(finalists))
     if not scores:
         raise RuntimeError("渲染线程测速全部失败：" + next(iter(failures.values())))
     averaged = {workers: sum(times) / len(times) for workers, times in scores.items()}
