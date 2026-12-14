@@ -5,11 +5,16 @@ from pathlib import Path
 import pytest
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QToolButton, QWidget
 
 from krok_helper.subtitle_render.frontend.properties.roles.color import (
     RoleColorPropertyPageBuilder,
 )
+
+
+class _AnchoredAction(QToolButton):
+    def __init__(self, _panel, _first, _second, parent=None) -> None:
+        super().__init__(parent)
 
 
 class _Host:
@@ -72,6 +77,7 @@ class _Host:
 def _builder(host: _Host) -> RoleColorPropertyPageBuilder:
     return RoleColorPropertyPageBuilder(
         host,
+        anchored_action_factory=_AnchoredAction,
         color_state_swap_icon=Path("missing.svg"),
         fill_mode_icons_provider=dict,
     )

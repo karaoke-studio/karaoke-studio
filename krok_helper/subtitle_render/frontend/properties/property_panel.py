@@ -19,6 +19,7 @@ from .text import PropertyDialog, add_choice, bind, caption, icon_tip, t
 
 from PyQt6.QtCore import (
     QEvent,
+    QPoint,
     QRect,
     QRectF,
     QSignalBlocker,
@@ -48,6 +49,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QSizePolicy,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
     QWIDGETSIZE_MAX,
@@ -203,6 +205,7 @@ from krok_helper.subtitle_render.frontend.properties.roles.fills import (
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     ClickableRow as _ClickableRow,
     CollapsibleSection,
+    FolderTabPanel as _FolderTabPanel,
     LineBandCapPreview,
     PillSelector as _PillSelector,
     SubGroup as _SubGroup,
@@ -722,6 +725,56 @@ def _fill_mode_icons() -> dict[str, QIcon]:
     }
 
 
+class _AnchoredTabActionButton(QToolButton):
+    """Overlay action whose bottom edge follows the top seam of two tabs."""
+
+    _REPOSITION_EVENTS = {
+        QEvent.Type.LayoutRequest,
+        QEvent.Type.Move,
+        QEvent.Type.Resize,
+        QEvent.Type.Show,
+    }
+
+    def __init__(
+        self,
+        panel: _FolderTabPanel,
+        first_tab: tuple[str, str],
+        second_tab: tuple[str, str],
+        parent: QWidget,
+    ) -> None:
+        super().__init__(parent)
+        self._panel = panel
+        self._first_tab = panel._buttons[first_tab]
+        self._second_tab = panel._buttons[second_tab]
+        for watched in (parent, panel, self._first_tab, self._second_tab):
+            watched.installEventFilter(self)
+        QTimer.singleShot(0, self.reposition)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802, ARG002
+        if event.type() in self._REPOSITION_EVENTS:
+            QTimer.singleShot(0, self.reposition)
+        return super().eventFilter(watched, event)
+
+    def reposition(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        first_origin = self._first_tab.mapTo(parent, QPoint(0, 0))
+        second_origin = self._second_tab.mapTo(parent, QPoint(0, 0))
+        seam_x = (
+            first_origin.x()
+            + self._first_tab.width()
+            - 1
+            + second_origin.x()
+        ) / 2
+        tab_top = min(first_origin.y(), second_origin.y())
+        self.move(
+            int(round(seam_x - (self.width() - 1) / 2)),
+            tab_top - self.height(),
+        )
+        self.raise_()
+
+
 _BACKGROUND_KIND_PAGES = BACKGROUND_KIND_PAGES
 
 
@@ -1075,6 +1128,7 @@ class PropertyPanel(QWidget):
         )
         self._role_color_page_builder = RoleColorPropertyPageBuilder(
             self,
+            anchored_action_factory=_AnchoredTabActionButton,
             color_state_swap_icon=_COLOR_STATE_SWAP_ICON,
             fill_mode_icons_provider=_fill_mode_icons,
             spin_factory=_spin,

@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QEvent, QPoint, QSize, Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import CheckBox, PushButton as FluentPushButton
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
@@ -28,10 +28,10 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     property_section,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
-from krok_helper.subtitle_render.frontend.properties.controls.widgets import PillSelector, SegmentedTabPanel
+from krok_helper.subtitle_render.frontend.properties.controls.widgets import FolderTabPanel, PillSelector
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.ui_kit import foreground_icon
-from ..text import add_choice, bind, caption, icon_tip
+from ..text import add_choice, bind, caption
 
 
 def _plain_double_spin(minimum: float, maximum: float, *, decimals: int = 2):
@@ -42,25 +42,6 @@ def _plain_double_spin(minimum: float, maximum: float, *, decimals: int = 2):
     return spin
 
 
-class _ColorStateSwapButton(QToolButton):
-    """Follow the seam above the two adjacent timing segments."""
-
-    def __init__(self, panel: SegmentedTabPanel, parent: QWidget) -> None:
-        super().__init__(parent)
-        self._panel = panel
-        self._before = panel._buttons["left", "before"]
-        # The leading edge of the second segment is the seam. Resizing the
-        # content below it does not require a queued layout callback.
-        panel.installEventFilter(self)
-        self._before.installEventFilter(self)
-
-    def eventFilter(self, watched, event):  # noqa: N802
-        if event.type() in (QEvent.Type.Move, QEvent.Type.Show):
-            origin = self._panel.mapTo(self.parentWidget(), QPoint())
-            self.move(origin.x() + self._before.x() - self.width() // 2, origin.y() - self.height())
-        return super().eventFilter(watched, event)
-
-
 class RoleColorPropertyPageBuilder:
     """Build color targets and editors while mutations stay on the host."""
 
@@ -68,6 +49,7 @@ class RoleColorPropertyPageBuilder:
         self,
         host: Any,
         *,
+        anchored_action_factory: Callable[..., Any],
         color_state_swap_icon: Path,
         fill_mode_icons_provider: Callable[[], dict[str, QIcon]],
         spin_factory: Callable[..., Any] = timing_spin,
@@ -75,6 +57,7 @@ class RoleColorPropertyPageBuilder:
         double_spin_factory: Optional[Callable[..., Any]] = None,
     ) -> None:
         self._host = host
+        self._anchored_action_factory = anchored_action_factory
         self._color_state_swap_icon = color_state_swap_icon
         self._fill_mode_icons_provider = fill_mode_icons_provider
         self._spin_factory = spin_factory
@@ -98,7 +81,7 @@ class RoleColorPropertyPageBuilder:
         )
 
         # 编辑对象 / 走字前后 / 图层 / 填充方式的下拉全部转为隐藏取值后端，
-        # 界面使用分段选择器和竖排按钮列；依赖 currentData 的取值 / 同步
+        # 界面换成文件夹式 tab + 竖排按钮列；依赖 currentData 的取值 / 同步
         # 逻辑与测试都无需改动。
         host._color_subject_combo = self._combo_factory(section)
         add_choice(host._color_subject_combo, "主文字", "main")
@@ -128,22 +111,27 @@ class RoleColorPropertyPageBuilder:
             lambda _index: host._on_color_target_combo_changed()
         )
 
-        # 左侧切换和交换走字配色，右侧选择主文字或注音。
-        host._color_tab_panel = SegmentedTabPanel(
+        # 文件夹式 tab 面板：左上走字后/走字前，右上主文字/注音。
+        host._color_tab_panel = FolderTabPanel(
             (("after", "走字后"), ("before", "走字前")),
             (("main", "主文字"), ("ruby", "注音")),
             section,
         )
         host._color_tab_panel.leftChanged.connect(host._on_color_state_tab_changed)
         host._color_tab_panel.rightChanged.connect(host._on_color_subject_tab_changed)
-        host._color_state_swap_button = _ColorStateSwapButton(host._color_tab_panel, section)
+        host._color_state_swap_button = self._anchored_action_factory(
+            host._color_tab_panel,
+            ("left", "after"),
+            ("left", "before"),
+            section,
+        )
         host._color_state_swap_button.setObjectName("ColorStateSwapButton")
         host._color_state_swap_button.setIcon(foreground_icon(QIcon(str(self._color_state_swap_icon))))
         host._color_state_swap_button.setIconSize(QSize(16, 16))
         host._color_state_swap_button.setFixedSize(22, 22)
         host._color_state_swap_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         host._color_state_swap_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        icon_tip(host._color_state_swap_button, "交换走字前后配色")
+        bind(host._color_state_swap_button.setToolTip, "交换走字前后配色")
         host._color_state_swap_button.clicked.connect(
             host._swap_karaoke_color_states
         )

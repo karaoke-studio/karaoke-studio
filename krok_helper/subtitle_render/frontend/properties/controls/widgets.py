@@ -259,15 +259,15 @@ class PillSelector(QWidget):
             btn.setChecked(key == self._current)
 
 
-class _TwoSidedTabPanel(QWidget):
-    """Independent left and right choices sharing one content area."""
+class FolderTabPanel(QWidget):
+    """Folder-style two-sided tab strip joined to one content panel."""
 
     leftChanged = Signal(str)
     rightChanged = Signal(str)
 
     _TAB_HEIGHT = 32
-    _BUTTON_NAME = "FolderTabButton"
-    _TAB_TOP = 0
+    _RADIUS = 8.0
+    _TAB_RADIUS = 6.0
 
     def __init__(
         self,
@@ -286,14 +286,15 @@ class _TwoSidedTabPanel(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        header, tab_row = self._make_header(root)
-        tab_row.setContentsMargins(12, self._TAB_TOP, 12, 0)
+        tab_row = QHBoxLayout()
+        tab_row.setContentsMargins(12, 0, 12, 0)
         tab_row.setSpacing(0)
         for key, label in left_options:
-            tab_row.addWidget(self._make_tab("left", key, label, header), 0)
+            tab_row.addWidget(self._make_tab("left", key, label), 0)
         tab_row.addStretch(1)
         for key, label in right_options:
-            tab_row.addWidget(self._make_tab("right", key, label, header), 0)
+            tab_row.addWidget(self._make_tab("right", key, label), 0)
+        root.addLayout(tab_row)
 
         self._content = QWidget(self)
         self.content_layout = QVBoxLayout(self._content)
@@ -301,17 +302,12 @@ class _TwoSidedTabPanel(QWidget):
         self.content_layout.setSpacing(10)
         root.addWidget(self._content)
 
-        themed_container(header, self._tab_qss)
+        themed_container(self, self._tab_qss)
         self._refresh_checked()
 
-    def _make_header(self, root):
-        tab_row = QHBoxLayout()
-        root.addLayout(tab_row)
-        return self, tab_row
-
-    def _make_tab(self, side: str, key: str, label: str, parent: QWidget) -> QPushButton:
-        btn = caption(QPushButton(label, parent))
-        btn.setObjectName(self._BUTTON_NAME)
+    def _make_tab(self, side: str, key: str, label: str) -> QPushButton:
+        btn = caption(QPushButton(label, self))
+        btn.setObjectName("FolderTabButton")
         btn.setCheckable(True)
         btn.setFixedHeight(self._TAB_HEIGHT)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -320,6 +316,17 @@ class _TwoSidedTabPanel(QWidget):
         btn.clicked.connect(lambda _checked=False, s=side, k=key: self._select(s, k))
         self._buttons[(side, key)] = btn
         return btn
+
+    @staticmethod
+    def _tab_qss(selector: str, p) -> str:
+        tab = f"FolderTabPanel{selector} QPushButton#FolderTabButton"
+        return (
+            f"{tab} {{"
+            " background: transparent; border: none; padding: 0 14px;"
+            f" font-size: 9.5pt; color: {p.text_secondary}; }}"
+            f"{tab}:checked {{"
+            f" color: {p.title_text}; font-weight: 600; }}"
+        )
 
     def current_left(self) -> str:
         return self._current["left"]
@@ -349,28 +356,7 @@ class _TwoSidedTabPanel(QWidget):
     def _refresh_checked(self) -> None:
         for (side, key), btn in self._buttons.items():
             btn.setChecked(key == self._current[side])
-
-
-class FolderTabPanel(_TwoSidedTabPanel):
-    """Folder-style two-sided tab strip joined to one content panel."""
-
-    _RADIUS = 8.0
-    _TAB_RADIUS = 6.0
-
-    def _refresh_checked(self) -> None:
-        super()._refresh_checked()
-        self.update()  # The selected folder changes the seam drawn by this panel.
-
-    @staticmethod
-    def _tab_qss(selector: str, p) -> str:
-        tab = f"FolderTabPanel{selector} QPushButton#FolderTabButton"
-        return (
-            f"{tab} {{"
-            " background: transparent; border: none; padding: 0 14px;"
-            f" font-size: 9.5pt; color: {p.text_secondary}; }}"
-            f"{tab}:checked {{"
-            f" color: {p.title_text}; font-weight: 600; }}"
-        )
+        self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802, ARG002
         painter = QPainter(self)
@@ -416,58 +402,6 @@ class FolderTabPanel(_TwoSidedTabPanel):
                     )
         finally:
             painter.end()
-
-
-class SegmentedTabPanel(_TwoSidedTabPanel):
-    """Draw each group as a single track behind the existing buttons."""
-
-    _TAB_TOP = 6
-    _TAB_HEIGHT = 26
-    _BUTTON_NAME = "TabSegment"
-
-    def __init__(self, left_options, right_options, parent=None):
-        super().__init__(left_options, right_options, parent)
-        self._groups = [
-            (self._buttons[side, options[0][0]], self._buttons[side, options[-1][0]])
-            for side, options in (("left", left_options), ("right", right_options))
-            if options
-        ]
-
-    def _make_header(self, root):
-        # Keep selector rules out of the fill editor and its hidden pages.
-        header = QWidget(self)
-        header.setObjectName("SegmentedTabHeader")
-        header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        root.addWidget(header)
-        return header, QHBoxLayout(header)
-
-    @staticmethod
-    def _tab_qss(selector: str, p) -> str:
-        tab = f"QWidget#SegmentedTabHeader{selector} QPushButton#TabSegment"
-        return f"""
-            {tab} {{
-                background: transparent; border: none; border-radius: 5px;
-                color: {p.text_secondary}; padding: 0 9px; font-size: 9.5pt;
-            }}
-            {tab}:hover {{ background: {p.secondary_button_hover_bg}; }}
-            {tab}:checked {{
-                background: {p.accent_subtle_bg}; color: {p.result_accent_text};
-                font-weight: 600;
-            }}
-        """
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = palette()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(p.input_border), 1))
-        painter.setBrush(QColor(p.shell_bg))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(p.card_bg))
-        for first, last in self._groups:
-            rect = first.geometry().united(last.geometry())
-            painter.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 7, 7)
 
 
 class ClickableRow(QWidget):
