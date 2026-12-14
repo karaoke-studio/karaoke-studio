@@ -149,6 +149,20 @@ def test_timeout_counts_as_uncertain(ffmpeg, monkeypatch):
     assert probe.run_probe(ffmpeg.path, probe.KIND_QSV, "h264").status == probe.STATUS_FAILED
 
 
+def test_explicit_retry_reruns_only_a_transient_failure(ffmpeg, monkeypatch):
+    monkeypatch.setattr(enc, "_available_encoders", lambda _path: frozenset({"h264_nvenc"}))
+    ffmpeg.outcome.update(output="OpenEncodeSessionEx failed: out of memory (10)", code=1)
+    assert enc.probe_encoder_mode(ffmpeg.path, enc.ENCODER_NVENC, run=True).status == probe.STATUS_FAILED
+    assert enc.probe_encoder_mode(ffmpeg.path, enc.ENCODER_NVENC, run=True).status == probe.STATUS_FAILED
+    assert len(ffmpeg.runs) == 1
+
+    ffmpeg.outcome.update(output="", code=0)
+    assert enc.probe_encoder_mode(ffmpeg.path, enc.ENCODER_NVENC, run=True).status == probe.STATUS_FAILED
+    assert enc.probe_encoder_mode(ffmpeg.path, enc.ENCODER_NVENC, run=True, retry_failed=True).usable
+    assert enc.probe_encoder_mode(ffmpeg.path, enc.ENCODER_NVENC, run=True, retry_failed=True).usable
+    assert len(ffmpeg.runs) == 2
+
+
 def test_disabled_probes_never_run_ffmpeg(ffmpeg, monkeypatch):
     monkeypatch.setattr(probe, "PROBES_ENABLED", False)
     assert probe.run_probe(ffmpeg.path, probe.KIND_NVENC, "h264") is None
@@ -441,7 +455,7 @@ def test_compatible_nvenc_ffmpeg_is_not_touched_while_primary_works(monkeypatch)
     def unexpected_lookup(*_args):
         raise AssertionError("a working primary FFmpeg must not inspect the compatibility directory")
 
-    monkeypatch.setattr(enc, "find_tool", unexpected_lookup)
+    monkeypatch.setattr(enc, "_find_tool_in_dir", unexpected_lookup)
     for mode in (enc.ENCODER_AUTO, enc.ENCODER_NVENC):
         assert enc.ffmpeg_path_for_encoder("primary", mode, nvenc_ffmpeg_dir="compatible", run=True) == "primary"
 
@@ -455,7 +469,7 @@ def test_compatible_nvenc_ffmpeg_is_used_only_after_old_driver_is_proven(monkeyp
         return probe.EncoderProbe(probe.KIND_NVENC, status)
 
     monkeypatch.setattr(enc, "probe_encoder_mode", trial)
-    monkeypatch.setattr(enc, "find_tool", lambda *_args: "compatible")
+    monkeypatch.setattr(enc, "_find_tool_in_dir", lambda *_args: "compatible")
     for mode in (enc.ENCODER_AUTO, enc.ENCODER_NVENC):
         assert enc.ffmpeg_path_for_encoder(
             "primary", mode, "hevc", nvenc_ffmpeg_dir="legacy", run=True,
@@ -468,7 +482,7 @@ def test_compatible_nvenc_ffmpeg_is_used_only_after_old_driver_is_proven(monkeyp
 
 def test_compatible_nvenc_ffmpeg_needs_a_real_usable_result(monkeypatch):
     old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
-    monkeypatch.setattr(enc, "find_tool", lambda *_args: "compatible")
+    monkeypatch.setattr(enc, "_find_tool_in_dir", lambda *_args: "compatible")
     for compatible in (
         None,
         probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_FAILED),
@@ -492,7 +506,7 @@ def test_compatible_nvenc_ffmpeg_cached_miss_does_not_run_on_gui(monkeypatch):
         return old if path == "primary" else None
 
     monkeypatch.setattr(enc, "probe_encoder_mode", trial)
-    monkeypatch.setattr(enc, "find_tool", lambda *_args: "compatible")
+    monkeypatch.setattr(enc, "_find_tool_in_dir", lambda *_args: "compatible")
     assert enc.ffmpeg_path_for_encoder("primary", "auto", nvenc_ffmpeg_dir="legacy", run=False) == "primary"
     assert calls == [("primary", False), ("compatible", False)]
 
@@ -500,9 +514,9 @@ def test_compatible_nvenc_ffmpeg_cached_miss_does_not_run_on_gui(monkeypatch):
 def test_missing_or_identical_compatible_ffmpeg_keeps_primary(monkeypatch):
     old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
     monkeypatch.setattr(enc, "probe_encoder_mode", lambda *_args, **_kwargs: old)
-    monkeypatch.setattr(enc, "find_tool", lambda *_args: (_ for _ in ()).throw(enc.MissingMediaToolError("ffmpeg")))
+    monkeypatch.setattr(enc, "_find_tool_in_dir", lambda *_args: None)
     assert enc.ffmpeg_path_for_encoder("primary", "nvenc", nvenc_ffmpeg_dir="missing", run=True) == "primary"
-    monkeypatch.setattr(enc, "find_tool", lambda *_args: "primary")
+    monkeypatch.setattr(enc, "_find_tool_in_dir", lambda *_args: "primary")
     assert enc.ffmpeg_path_for_encoder("primary", "auto", nvenc_ffmpeg_dir="same", run=True) == "primary"
 
 
@@ -510,9 +524,18 @@ def test_compatible_nvenc_ffmpeg_defaults_to_the_managed_package(monkeypatch):
     old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
     good = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_OK)
     monkeypatch.setattr(enc, "managed_nvenc_ffmpeg_directory", lambda: Path("managed-tools"))
-    monkeypatch.setattr(enc, "find_tool", lambda _tool, directory: "managed-ffmpeg" if directory == Path("managed-tools") else None)
+    monkeypatch.setattr(enc, "_find_tool_in_dir", lambda directory, _tool: "managed-ffmpeg" if directory == Path("managed-tools") else None)
     monkeypatch.setattr(enc, "probe_encoder_mode", lambda path, *_args, **_kwargs: old if path == "primary" else good)
     assert enc.ffmpeg_path_for_encoder("primary", "auto", run=True) == "managed-ffmpeg"
+
+
+def test_empty_compatible_directory_never_falls_back_to_path(monkeypatch, tmp_path):
+    old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
+    monkeypatch.setattr(enc, "probe_encoder_mode", lambda *_args, **_kwargs: old)
+    monkeypatch.setattr("krok_helper.ffmpeg.shutil.which", lambda *_args, **_kwargs: pytest.fail("PATH fallback is forbidden"))
+    assert enc.ffmpeg_path_for_encoder(
+        "primary", "auto", nvenc_ffmpeg_dir=tmp_path / "empty", run=True,
+    ) == "primary"
 
 
 def test_compatible_nvenc_directory_does_not_change_other_encoders(monkeypatch):

@@ -398,14 +398,20 @@ def cached_probe(ffmpeg_path: str, kind: str, codec: str = "h264") -> EncoderPro
     return result
 
 
-def run_probe(ffmpeg_path: str, kind: str, codec: str = "h264") -> EncoderProbe | None:
+def run_probe(
+    ffmpeg_path: str, kind: str, codec: str = "h264", *, retry_failed: bool = False,
+) -> EncoderProbe | None:
     """Return the cached result, or run a trial encode of a few blank frames.
 
     Blocks for up to about a second on a cache miss; never call it on the GUI
-    thread. Returns None when the FFmpeg binary cannot be found.
+    thread. Returns None when the FFmpeg binary cannot be found. An explicit
+    installation retry may rerun one transient failure; definite answers and
+    ordinary cache lookups keep their existing behavior.
     """
     cached = cached_probe(ffmpeg_path, kind, codec)
-    if cached is not None or not PROBES_ENABLED:
+    if cached is not None and (not retry_failed or cached.status != STATUS_FAILED):
+        return cached
+    if not PROBES_ENABLED:
         return cached
     key = _fingerprint(ffmpeg_path, kind, codec, display_adapters())
     if key is None:

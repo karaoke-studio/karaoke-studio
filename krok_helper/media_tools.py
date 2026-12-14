@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
 import os
@@ -172,7 +173,7 @@ def managed_nvenc_ffmpeg_directory() -> Path | None:
 
 def _download_nvenc_ffmpeg(archive: Path, logger: Callable[[str], None]) -> None:
     """Use the app's proxy settings and the updater's resumable, bounded retries."""
-    from krok_helper.network import requests_session_for_current_settings
+    from krok_helper.network import github_url_attempts, requests_session_for_current_settings
     from krok_helper.updater.http_client import download
 
     session, proxies = requests_session_for_current_settings()
@@ -185,20 +186,44 @@ def _download_nvenc_ffmpeg(archive: Path, logger: Callable[[str], None]) -> None
             logger("正在下载 NVENC 兼容 FFmpeg（{percent}%）…".format(percent=percent))
             last_percent = percent
 
-    logger("正在下载 NVENC 兼容 FFmpeg（{percent}%）…".format(percent=0))
+    result = None
     try:
-        result = download(
-            _NVENC_FFMPEG_URL,
-            str(archive),
-            session=session,
-            proxies=proxies,
-            timeout=(10.0, 60.0),
-            progress_cb=progress,
-        )
+        for index, url in enumerate(github_url_attempts(_NVENC_FFMPEG_URL)):
+            if index:
+                # Never append a mirror's bytes to a partial direct download.
+                archive.unlink(missing_ok=True)
+                last_percent = -10
+            logger("正在下载 NVENC 兼容 FFmpeg（{percent}%）…".format(percent=0))
+            result = download(
+                url,
+                str(archive),
+                session=session,
+                proxies=proxies,
+                timeout=(10.0, 60.0),
+                progress_cb=progress,
+            )
+            if result.ok:
+                break
     finally:
         session.close()
-    if not result.ok:
+    if result is None or not result.ok:
         raise ProcessingError("NVENC 兼容 FFmpeg 自动安装失败，请检查网络后重试。")
+
+
+def _nvenc_ffmpeg_runs(executable: Path) -> bool:
+    """Accept only the immutable build whose hash and NVENC API we pinned."""
+    try:
+        version = subprocess.run(
+            [str(executable), "-version"], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=5, check=False, **_build_subprocess_kwargs(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    first_line = (version.stdout or version.stderr).splitlines()
+    return bool(
+        not version.returncode and first_line
+        and first_line[0].startswith("ffmpeg version n8.1.2-etv.11 ")
+    )
 
 
 def install_nvenc_ffmpeg(logger: Callable[[str], None]) -> str:
@@ -207,16 +232,16 @@ def install_nvenc_ffmpeg(logger: Callable[[str], None]) -> str:
     if root is None:
         raise ProcessingError("NVENC 兼容 FFmpeg 自动安装仅支持 Windows。")
     executable = root / "bin" / "ffmpeg.exe"
-    if executable.is_file():
+    if executable.is_file() and _nvenc_ffmpeg_runs(executable):
         return str(executable)
 
-    root.parent.mkdir(parents=True, exist_ok=True)
     token = uuid.uuid4().hex
     archive = root.parent / f".{root.name}.{token}.zip"
     staging = root.parent / f".{root.name}.{token}.tmp"
     backup = root.parent / f".{root.name}.{token}.old"
     published = False
     try:
+        root.parent.mkdir(parents=True, exist_ok=True)
         _download_nvenc_ffmpeg(archive, logger)
         digest = hashlib.sha256()
         with archive.open("rb") as source:
@@ -235,12 +260,7 @@ def install_nvenc_ffmpeg(logger: Callable[[str], None]) -> str:
             if license_member in bundle.namelist():
                 with bundle.open(license_member) as source, (staging / "LICENSE.txt").open("wb") as output:
                     shutil.copyfileobj(source, output)
-        version = subprocess.run(
-            [str(target), "-version"], capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=5, check=False, **_build_subprocess_kwargs(),
-        )
-        first_line = (version.stdout or version.stderr).splitlines()
-        if version.returncode or not first_line or not first_line[0].startswith("ffmpeg version n8.1.2-etv.11 "):
+        if not _nvenc_ffmpeg_runs(target):
             raise ProcessingError("NVENC 兼容 FFmpeg 程序无法正常运行，请重新安装。")
 
         if root.exists():
@@ -259,7 +279,8 @@ def install_nvenc_ffmpeg(logger: Callable[[str], None]) -> str:
     except (OSError, zipfile.BadZipFile, KeyError, subprocess.SubprocessError) as exc:
         raise ProcessingError("NVENC 兼容 FFmpeg 自动安装失败，请检查网络后重试。") from exc
     finally:
-        archive.unlink(missing_ok=True)
+        with suppress(OSError):
+            archive.unlink(missing_ok=True)
         shutil.rmtree(staging, ignore_errors=True)
         if published:
             shutil.rmtree(backup, ignore_errors=True)
@@ -275,7 +296,7 @@ def install_nvenc_compatibility_if_needed(ffmpeg_path: str, logger: Callable[[st
         return None
     logger("主 FFmpeg 的 NVENC 需要更新版驱动，正在自动安装兼容副本…")
     compatible = install_nvenc_ffmpeg(logger)
-    result = probe_encoder_mode(compatible, ENCODER_NVENC, run=True)
+    result = probe_encoder_mode(compatible, ENCODER_NVENC, run=True, retry_failed=True)
     if result is None or not result.usable:
         raise ProcessingError("NVENC 兼容 FFmpeg 未通过真实试编码，仍不能使用。")
     logger("NVENC 兼容 FFmpeg 已通过真实试编码：{path}".format(path=compatible))
@@ -325,7 +346,7 @@ def install_ffmpeg(logger: Callable[[str], None]) -> tuple[ToolStatus, ...]:
         primary = next(item.path for item in statuses if item.tool == "ffmpeg")
         try:
             install_nvenc_compatibility_if_needed(primary, logger)
-        except ProcessingError as exc:
+        except (ProcessingError, OSError) as exc:
             # The primary tools are already installed and must still be applied.
             logger(str(exc))
             logger("主 FFmpeg 已安装，但 NVENC 兼容副本未就绪；可重新执行一键安装。")

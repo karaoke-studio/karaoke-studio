@@ -45,6 +45,12 @@ def _diagnostic(message: str) -> str:
     failure = re.fullmatch(r"FFmpeg 安装未完成（退出码 (-?\d+)），请查看安装日志；可重新检测或手动选择目录。", message)
     if failure:
         return _text("FFmpeg 安装未完成（退出码 {code}），请查看安装日志；可重新检测或手动选择目录。", code=failure[1])
+    download = re.fullmatch(r"正在下载 NVENC 兼容 FFmpeg（(\d+)%）…", message)
+    if download:
+        return _text("正在下载 NVENC 兼容 FFmpeg（{percent}%）…", percent=download[1])
+    verified = re.fullmatch(r"NVENC 兼容 FFmpeg 已通过真实试编码：(.*)", message)
+    if verified:
+        return _text("NVENC 兼容 FFmpeg 已通过真实试编码：{path}", path=verified[1])
     return _text(message)
 
 

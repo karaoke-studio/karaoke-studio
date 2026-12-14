@@ -189,6 +189,22 @@ def test_download_page_theme_connection_is_released_with_page(qapp, monkeypatch)
     QTest.qWait(250)  # Must not schedule a timer on a deleted page.
 
 
+@pytest.mark.parametrize("language,marker", [("en_US", "Downloading"), ("ja_JP", "ダウンロード")])
+def test_dynamic_nvenc_install_log_is_translated(language, marker):
+    from krok_helper import localization
+    from krok_helper.localization import apply_language
+
+    previous = localization._choice or "zh_CN"
+    try:
+        apply_language(language)
+        progress = media_tools_ui._diagnostic("正在下载 NVENC 兼容 FFmpeg（37%）…")
+        assert marker in progress and "37%" in progress and "正在下载" not in progress
+        verified = media_tools_ui._diagnostic("NVENC 兼容 FFmpeg 已通过真实试编码：D:/tools/ffmpeg.exe")
+        assert "D:/tools/ffmpeg.exe" in verified and "真实试编码" not in verified
+    finally:
+        apply_language(previous)
+
+
 def test_open_setup_retranslates_detected_status_without_reinstalling(setup_window, qapp):
     from krok_helper import localization
     from krok_helper.localization import apply_language

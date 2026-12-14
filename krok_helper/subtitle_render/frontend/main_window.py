@@ -126,6 +126,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     DEFAULT_VIDEO_BITRATE_MBPS,
     ENCODER_AUTO,
     ENCODER_CPU,
+    ENCODER_NVENC,
     ENCODER_QSV,
     auto_encoder_probes,
     ffmpeg_path_for_encoder,
@@ -4579,6 +4580,13 @@ class SubtitleRenderWindow(QWidget):
             try:
                 ffmpeg_path = find_tool("ffmpeg.exe", self._resolve_ffmpeg_dir())
                 if self._export_format_value() == OUTPUT_FORMAT_MP4:
+                    # Selecting a compatible copy can leave this codec's result
+                    # unknown even though the primary's old-driver answer is cached.
+                    # Let the existing background probe finish that exact codec.
+                    if selected in (ENCODER_AUTO, ENCODER_NVENC):
+                        primary = probe_encoder_mode(ffmpeg_path, ENCODER_NVENC, self._export_codec_value(), run=False)
+                        if primary is not None and primary.status == encoder_probe.STATUS_DRIVER_TOO_OLD:
+                            self._request_encoder_probe(ffmpeg_path, self._export_codec_value(), selected)
                     ffmpeg_path = ffmpeg_path_for_encoder(
                         ffmpeg_path, selected, self._export_codec_value(),
                         nvenc_ffmpeg_dir=self._resolve_nvenc_ffmpeg_dir(), run=False,

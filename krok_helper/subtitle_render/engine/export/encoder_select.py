@@ -11,8 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from krok_helper.errors import MissingMediaToolError
-from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
+from krok_helper.ffmpeg import _build_subprocess_kwargs, _find_tool_in_dir
 from krok_helper.media_tools import managed_nvenc_ffmpeg_directory
 from krok_helper.subtitle_render.engine.export import encoder_probe
 from krok_helper.subtitle_render.engine.export.encoder_probe import EncoderProbe
@@ -387,7 +386,9 @@ def encoder_listed(ffmpeg_path: str, mode: str, codec: str = CODEC_H264) -> bool
     return name is not None and name in _available_encoders(ffmpeg_path)
 
 
-def probe_encoder_mode(ffmpeg_path: str, mode: str, codec: str = CODEC_H264, *, run: bool) -> EncoderProbe | None:
+def probe_encoder_mode(
+    ffmpeg_path: str, mode: str, codec: str = CODEC_H264, *, run: bool, retry_failed: bool = False,
+) -> EncoderProbe | None:
     """Trial-encode result for ``mode``; ``run`` allows FFmpeg on a cache miss.
 
     With ``run`` this may block for about a second, so keep it off the GUI
@@ -398,8 +399,9 @@ def probe_encoder_mode(ffmpeg_path: str, mode: str, codec: str = CODEC_H264, *, 
         return None
     codec = normalize_video_codec(codec)
     probe = encoder_probe.cached_probe(ffmpeg_path, kind, codec)
-    if probe is None and run and encoder_probe.PROBES_ENABLED and encoder_listed(ffmpeg_path, mode, codec):
-        probe = encoder_probe.run_probe(ffmpeg_path, kind, codec)
+    retry_transient = retry_failed and probe is not None and probe.status == encoder_probe.STATUS_FAILED
+    if (probe is None or retry_transient) and run and encoder_probe.PROBES_ENABLED and encoder_listed(ffmpeg_path, mode, codec):
+        probe = encoder_probe.run_probe(ffmpeg_path, kind, codec, retry_failed=retry_failed)
     return probe
 
 
@@ -436,9 +438,8 @@ def ffmpeg_path_for_encoder(
     primary = probe_encoder_mode(ffmpeg_path, ENCODER_NVENC, codec, run=run)
     if primary is None or primary.status != encoder_probe.STATUS_DRIVER_TOO_OLD:
         return ffmpeg_path
-    try:
-        compatible = find_tool("ffmpeg.exe", Path(directory).expanduser())
-    except MissingMediaToolError:
+    compatible = _find_tool_in_dir(Path(directory).expanduser(), "ffmpeg.exe")
+    if compatible is None:
         return ffmpeg_path
     try:
         same_binary = os.path.samefile(ffmpeg_path, compatible)

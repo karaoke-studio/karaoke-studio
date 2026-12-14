@@ -961,13 +961,43 @@ def test_encoder_hint_explains_unusable_nvenc(qapp, monkeypatch):
         qapp.processEvents()
 
 
+@pytest.mark.parametrize("codec", ["h264", "hevc"])
+@pytest.mark.parametrize("mode", ["auto", "nvenc"])
+def test_old_primary_requests_missing_compatible_codec_probe(qapp, monkeypatch, codec, mode):
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+    from krok_helper.subtitle_render.frontend import main_window
+
+    old = encoder_probe.EncoderProbe(encoder_probe.KIND_NVENC, encoder_probe.STATUS_DRIVER_TOO_OLD)
+    monkeypatch.setattr(main_window, "find_tool", lambda *_args: "primary")
+    monkeypatch.setattr(main_window, "read_nvenc_ffmpeg_directory", lambda: Path("legacy"))
+    monkeypatch.setattr(encoder_select, "_find_tool_in_dir", lambda *_args: "compatible")
+    monkeypatch.setattr(encoder_select, "_available_encoders", lambda _path: frozenset({"h264_nvenc", "hevc_nvenc"}))
+    monkeypatch.setattr(
+        encoder_probe, "cached_probe",
+        lambda path, _kind, _codec="h264": old if path == "primary" else None,
+    )
+    window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
+    try:
+        requests = []
+        window._encoder_probes_started = True
+        monkeypatch.setattr(window, "_request_encoder_probe", lambda *args: requests.append(args))
+        window._export_controls.codec_combo.setCurrentIndex(window._export_controls.codec_combo.findData(codec))
+        window._export_controls.encoder_combo.setCurrentIndex(window._export_controls.encoder_combo.findData(mode))
+        window._update_export_encoder_controls()
+        assert requests and requests[-1] == ("primary", codec, mode)
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
 def test_compatible_nvenc_ffmpeg_hides_obsolete_cpu_and_unused_gpu_hints(qapp, monkeypatch):
     from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
     from krok_helper.subtitle_render.frontend import main_window
 
     monkeypatch.setattr(main_window, "find_tool", lambda *_args: "primary")
     monkeypatch.setattr(main_window, "read_nvenc_ffmpeg_directory", lambda: Path("legacy"))
-    monkeypatch.setattr(encoder_select, "find_tool", lambda *_args: "compatible")
+    monkeypatch.setattr(encoder_select, "_find_tool_in_dir", lambda *_args: "compatible")
     monkeypatch.setattr(encoder_select, "_available_encoders", lambda _path: frozenset({"h264_nvenc"}))
 
     def cached(path, kind, _codec="h264"):

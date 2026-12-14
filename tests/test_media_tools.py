@@ -192,6 +192,53 @@ def test_nvenc_download_hash_mismatch_publishes_nothing(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_corrupt_managed_nvenc_ffmpeg_is_replaced(monkeypatch, tmp_path):
+    payload = _nvenc_archive()
+    root = tmp_path / "managed"
+    executable = root / "bin" / "ffmpeg.exe"
+    executable.parent.mkdir(parents=True)
+    executable.write_bytes(b"broken")
+    monkeypatch.setattr(media_tools, "managed_nvenc_ffmpeg_directory", lambda: root)
+    monkeypatch.setattr(media_tools, "_NVENC_FFMPEG_SHA256", hashlib.sha256(payload).hexdigest())
+    downloads = _stub_nvenc_download(monkeypatch, payload)
+    versions = iter((
+        SimpleNamespace(returncode=1, stdout="", stderr="broken"),
+        SimpleNamespace(returncode=0, stdout="ffmpeg version n8.1.2-etv.11 Copyright\n", stderr=""),
+    ))
+    monkeypatch.setattr(media_tools.subprocess, "run", lambda *_args, **_kwargs: next(versions))
+
+    assert media_tools.install_nvenc_ffmpeg(lambda _line: None) == str(executable)
+    assert executable.read_bytes() == b"verified ffmpeg"
+    assert len(downloads) == 1
+
+
+def test_nvenc_download_falls_back_without_mixing_partial_sources(monkeypatch, tmp_path):
+    from krok_helper import network
+    from krok_helper.updater import http_client
+
+    payload = _nvenc_archive()
+    archive = tmp_path / "managed.zip"
+    session = SimpleNamespace(close=lambda: None)
+    calls = []
+    sources = ("https://github.com/direct.zip", "https://gh-proxy.com/https://github.com/direct.zip")
+    monkeypatch.setattr(network, "github_url_attempts", lambda _url: sources)
+    monkeypatch.setattr(network, "requests_session_for_current_settings", lambda: (session, None))
+
+    def download(url, destination, **kwargs):
+        calls.append((url, Path(destination).read_bytes() if Path(destination).exists() else b"", kwargs["session"]))
+        if url == sources[0]:
+            Path(destination).write_bytes(b"partial from direct")
+            return SimpleNamespace(ok=False)
+        Path(destination).write_bytes(payload)
+        return SimpleNamespace(ok=True)
+
+    monkeypatch.setattr(http_client, "download", download)
+    media_tools._download_nvenc_ffmpeg(archive, lambda _line: None)
+    assert [call[:2] for call in calls] == [(sources[0], b""), (sources[1], b"")]
+    assert all(call[2] is session for call in calls)
+    assert archive.read_bytes() == payload
+
+
 def test_nvenc_download_network_failure_publishes_nothing(monkeypatch, tmp_path):
     from krok_helper import network
     from krok_helper.updater import http_client
@@ -232,7 +279,29 @@ def test_compatibility_install_requires_an_old_driver_and_a_real_probe(monkeypat
     assert calls == ["install"]
 
 
-def test_compatibility_failure_does_not_discard_working_primary(monkeypatch):
+def test_nvenc_managed_directory_failure_is_a_processing_error(monkeypatch, tmp_path):
+    root = tmp_path / "managed"
+    monkeypatch.setattr(media_tools, "managed_nvenc_ffmpeg_directory", lambda: root)
+    monkeypatch.setattr(Path, "mkdir", lambda *_args, **_kwargs: (_ for _ in ()).throw(PermissionError("denied")))
+    with pytest.raises(ProcessingError, match="自动安装失败"):
+        media_tools.install_nvenc_ffmpeg(lambda _line: None)
+
+
+def test_nvenc_archive_cleanup_failure_does_not_undo_a_valid_install(monkeypatch, tmp_path):
+    payload = _nvenc_archive()
+    root = tmp_path / "managed"
+    monkeypatch.setattr(media_tools, "managed_nvenc_ffmpeg_directory", lambda: root)
+    monkeypatch.setattr(media_tools, "_NVENC_FFMPEG_SHA256", hashlib.sha256(payload).hexdigest())
+    _stub_nvenc_download(monkeypatch, payload)
+    monkeypatch.setattr(media_tools.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(
+        returncode=0, stdout="ffmpeg version n8.1.2-etv.11 Copyright\n", stderr="",
+    ))
+    monkeypatch.setattr(Path, "unlink", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("locked")))
+    assert media_tools.install_nvenc_ffmpeg(lambda _line: None) == str(root / "bin" / "ffmpeg.exe")
+
+
+@pytest.mark.parametrize("failure", [ProcessingError("compat failed"), OSError("managed directory denied")])
+def test_compatibility_failure_does_not_discard_working_primary(monkeypatch, failure):
     monkeypatch.setattr(media_tools.sys, "platform", "win32")
     monkeypatch.setattr(media_tools, "installation_command", lambda: ["fake-installer"])
 
@@ -246,11 +315,11 @@ def test_compatibility_failure_does_not_discard_working_primary(monkeypatch):
     monkeypatch.setattr(media_tools, "inspect_tools", lambda **_: statuses)
     monkeypatch.setattr(
         media_tools, "install_nvenc_compatibility_if_needed",
-        lambda *_args: (_ for _ in ()).throw(ProcessingError("compat failed")),
+        lambda *_args: (_ for _ in ()).throw(failure),
     )
     logs = []
     assert media_tools.install_ffmpeg(logs.append) == statuses
-    assert "compat failed" in logs
+    assert str(failure) in logs
     assert "主 FFmpeg 已安装" in logs[-1]
 
 
