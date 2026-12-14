@@ -58,6 +58,67 @@ def _drag(view, start, end):
     QApplication.processEvents()
 
 
+def test_shortcuts_select_once_without_editing_style_or_showing_notice(panel, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties import property_panel as pp
+
+    panel.resize(880, 640)
+    QApplication.processEvents()
+    shortcuts = panel._role_targets.buttons
+    assert [b.accessibleName() for b in shortcuts] == panel.role_names
+    assert [b.isChecked() for b in shortcuts] == [False, True, False]
+    notices, edits, selections = [], [], []
+    monkeypatch.setattr(pp.InfoBar, "success", lambda **kw: notices.append(kw))
+    panel.styleChanged.connect(edits.append)
+    panel.schemeSelectionChanged.connect(selections.append)
+    QTest.mouseClick(shortcuts[0], Qt.MouseButton.LeftButton)
+    QTest.mouseClick(shortcuts[0], Qt.MouseButton.LeftButton)
+    assert panel.current_scheme_key() == "custom:主唱"
+    assert [b.isChecked() for b in shortcuts] == [True, False, False]
+    assert selections == ["custom:主唱"]
+    assert not edits and not notices
+    panel.set_current_scheme_key("global")
+    assert not any(b.isChecked() for b in shortcuts)
+
+
+def test_shortcuts_use_spare_space_and_follow_live_color(panel):
+    from PyQt6.QtGui import QColor
+
+    panel.resize(880, 640)
+    QApplication.processEvents()
+    panel._update_current_fill(color="#39C5BB")
+    assert panel._role_targets.buttons[1].property("swatch") == QColor("#39C5BB")
+    panel.resize(480, 640)
+    QApplication.processEvents()
+    assert not panel._role_targets.buttons
+    assert panel._singer_combo.currentText() == "上移"
+    assert panel._role_navigation.rect().contains(panel._font_preview_button.geometry())
+    panel.resize(880, 640)
+    QApplication.processEvents()
+    assert panel._role_targets.buttons[1].isChecked()
+    assert panel._role_targets.buttons[1].property("swatch") == QColor("#39C5BB")
+
+
+def test_shortcuts_keep_role_keys_after_rename_and_delete(panel, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties import property_panel as pp
+
+    panel.resize(900, 640)
+    name = "A & B"
+    monkeypatch.setattr(pp, "fluent_get_text", lambda *args, **kwargs: (name, True))
+    panel._rename_current_role()
+    shortcuts = panel._role_targets.buttons
+    assert [b.accessibleName() for b in shortcuts] == ["主唱", name, "コーラス"]
+    assert shortcuts[1].isChecked()
+    panel.set_current_scheme_key("global")
+    shortcuts[1].click()
+    assert panel.current_scheme_key() == "custom:A & B"
+    monkeypatch.setattr(panel, "_confirm_role_deletion", lambda _: "")
+    panel._delete_current_role()
+    assert [b.accessibleName() for b in shortcuts] == ["主唱", "コーラス"]
+    assert not any(b.isChecked() for b in shortcuts)
+    shortcuts[1].click()
+    assert panel.current_scheme_key() == "custom:コーラス"
+
+
 def test_drop_reorders_open_menu_without_selecting_then_click_uses_new_row(panel):
     """把第一位角色拖到末尾，再点同一菜单中的新末行，检查点击绑定。"""
     combo = panel._singer_combo
@@ -74,6 +135,9 @@ def test_drop_reorders_open_menu_without_selecting_then_click_uses_new_row(panel
         "global", "custom:标题", "custom:上移", "custom:コーラス", "custom:主唱",
     ]
     assert panel.current_scheme_key() == "custom:上移" and not selections
+    shortcuts = panel._role_targets.buttons
+    assert [b.accessibleName() for b in shortcuts] == orders[0][:len(shortcuts)]
+    assert shortcuts[0].isChecked()
     assert menu.isVisible()
     assert [view.item(i).text().strip() for i in range(2, view.count())] == orders[0]
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=_row_point(view, 4))

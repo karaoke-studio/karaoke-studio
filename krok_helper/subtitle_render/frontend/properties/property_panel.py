@@ -74,7 +74,9 @@ from qfluentwidgets import (
     TransparentToolButton as FluentTransparentToolButton,
 )
 from krok_helper.qfluent_compat import dialog_actions, dialog_layout, install_fluent_tooltip
-from krok_helper.subtitle_render.frontend.properties.controls.role_target import RoleTargetComboBox
+from krok_helper.subtitle_render.frontend.properties.controls.role_target import (
+    RoleTargetComboBox, RoleTargetStrip,
+)
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
     role_swatch_icon, role_swatch_state, scheme_swatch_color,
 )
@@ -3492,9 +3494,9 @@ class PropertyPanel(QWidget):
         row_layout.setHorizontalSpacing(4)
         row_layout.setVerticalSpacing(4)
 
-        # 单行排布：角色下拉吸收剩余宽度，操作收成紧凑图标按钮。
-        # 内部仍叫 _singer_combo（少改动），但现在装的是「角色」：全局默认 + 各角色名。
-        self._singer_combo = RoleTargetComboBox(nav)
+        self._role_targets = RoleTargetStrip(nav)
+        self._role_targets.roleRequested.connect(self.set_current_scheme_key)
+        self._singer_combo = self._role_targets.combo
         self._singer_combo.menuAboutToShow.connect(self._sync_role_menu_icons)
         self._singer_combo.roleOrderRequested.connect(self.apply_role_order)
         _compact_control(self._singer_combo)
@@ -3502,7 +3504,7 @@ class PropertyPanel(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._singer_combo.currentIndexChanged.connect(self._on_scheme_combo_changed)
-        row_layout.addWidget(self._singer_combo)
+        row_layout.addWidget(self._role_targets)
 
         self._add_scheme_button = FluentTransparentToolButton(FIF.ADD, nav)
         icon_tip(self._add_scheme_button, "新建角色")
@@ -6524,11 +6526,13 @@ class PropertyPanel(QWidget):
         margins = layout.contentsMargins()
         buttons = [layout.itemAt(index).widget() for index in range(layout.count())]
         inset = margins.left() + margins.right()
-        ideal = sum(button.width() for button in buttons) + inset
-        ideal += layout.horizontalSpacing() * (len(buttons) - 1) + 1
         # The flow layout operates inside the two QFrame borders.
         border = 2 * self._role_navigation.frameWidth()
         available = self.width() - 64 - border  # scroll page and card insets
+        reserved = inset + sum(button.width() for button in buttons[1:])
+        reserved += layout.horizontalSpacing() * (len(buttons) - 1) + 1
+        self._role_targets.fit(available - reserved, self._style)
+        ideal = reserved + self._role_targets.width()
         widest = max(button.width() for button in buttons) + inset
         inner_width = min(ideal, max(available, widest))
         self._role_navigation.setFixedSize(
@@ -6538,6 +6542,7 @@ class PropertyPanel(QWidget):
     def _sync_role_target_identity(self) -> None:
         if not isinstance(self._singer_combo, RoleTargetComboBox):
             return
+        self._role_targets.sync(self._style)
         name = self._current_custom_scheme_name()
         self._singer_combo.set_identity(
             scheme_swatch_color(self._style, name) if name else None,

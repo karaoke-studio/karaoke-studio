@@ -448,9 +448,13 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
             assert panel.currentIndex() == index
         panel.setCurrentIndex(0)
         qapp.processEvents()
-        for width in (320, 620):
+        for width in (320, 620, 880):
             panel.resize(width, 760)
             qapp.processEvents()
+            if width == 880:
+                shortcut, = panel._role_targets.buttons
+                assert shortcut.isVisible() and shortcut.isChecked()
+                assert shortcut.text() == shortcut.accessibleName() == "布局"
             for index in range(panel._role_navigation_layout.count()):
                 button = panel._role_navigation_layout.itemAt(index).widget()
                 assert button.isVisible()

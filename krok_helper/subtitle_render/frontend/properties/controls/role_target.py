@@ -1,14 +1,18 @@
 """Emphasize the active style target while retaining normal combo-box behavior."""
 
-from PyQt6.QtCore import QRectF, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 from qfluentwidgets import FluentIcon as FIF
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedComboBox
 from krok_helper.subtitle_render.frontend.properties.controls.role_menu import RoleOrderMenu
-from krok_helper.subtitle_render.frontend.widgets.theme import palette
-from krok_helper.subtitle_render.frontend.widgets.role_colors import role_swatch_icon, swatch_key
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.widgets.role_colors import (
+    role_swatch_icon, scheme_swatch_color, swatch_key,
+)
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState
+from krok_helper.subtitle_render.domain.models import Style
 
 
 class RoleTargetComboBox(WheelFocusedComboBox):
@@ -93,3 +97,93 @@ class RoleTargetComboBox(WheelFocusedComboBox):
             painter, QRectF(self.width() - 22, self.height() / 2 - 5 + self.arrowAni.y, 10, 10),
             fill=p.text_secondary,
         )
+
+
+class RoleTargetStrip(QWidget):
+    """在下拉框与管理按钮之间按菜单顺序显示能放下的项目角色。"""
+
+    roleRequested = Signal(str)
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.combo = RoleTargetComboBox(self)
+        self.buttons: list[QPushButton] = []
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        row.addWidget(self.combo)
+        themed(self, self._button_style)
+
+    @staticmethod
+    def _button_style() -> str:
+        p = palette()
+        return f"""
+            QPushButton#RoleShortcut {{
+                background: transparent; color: {p.text_primary};
+                border: 1px solid transparent; border-radius: 5px;
+                padding: 0 6px;
+            }}
+            QPushButton#RoleShortcut:hover {{ background: {p.secondary_button_hover_bg}; }}
+            QPushButton#RoleShortcut:checked {{
+                background: {p.secondary_button_pressed_bg};
+                border-bottom: 2px solid {p.accent_primary};
+            }}
+            QPushButton#RoleShortcut:focus {{ border-color: {p.input_border_focus}; }}
+        """
+
+    def fit(self, available: int, style: Style) -> None:
+        """只创建可见按钮；不因快捷入口增加一行或挤掉原有操作。"""
+        used = self.combo.width()
+        count = 0
+        metrics = self.fontMetrics()
+        # 前两项是全局默认、标题，仍从下拉菜单进入。
+        for index in range(2, self.combo.count()):
+            name = self.combo.itemText(index)
+            label = metrics.elidedText(name, Qt.TextElideMode.ElideRight, 96)
+            width = metrics.horizontalAdvance(label) + 46
+            next_width = used + self.layout().spacing() + width
+            if next_width > available:
+                break
+            if count == len(self.buttons):
+                button = QPushButton(self)
+                button.setObjectName("RoleShortcut")
+                button.setCheckable(True)
+                button.setIconSize(QSize(20, 20))
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.clicked.connect(self._select_role)
+                self.layout().addWidget(button)
+                self.buttons.append(button)
+            button = self.buttons[count]
+            button.setProperty("roleKey", self.combo.itemData(index))
+            button.setText(label.replace("&", "&&"))
+            button.setAccessibleName(name)
+            button.setToolTip(name)
+            button.setFixedSize(width, self.combo.height())
+            button.show()
+            used = next_width
+            count += 1
+        while len(self.buttons) > count:
+            button = self.buttons.pop()
+            self.layout().removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        self.setFixedSize(used, self.combo.height())
+        self.sync(style)
+
+    def _select_role(self) -> None:
+        button = self.sender()
+        key = button.property("roleKey")
+        if key != self.combo.currentData() and self.combo.findData(key) >= 0:
+            self.roleRequested.emit(key)
+        else:
+            button.setChecked(key == self.combo.currentData())
+
+    def sync(self, style: Style) -> None:
+        for button in self.buttons:
+            key = button.property("roleKey")
+            button.setChecked(key == self.combo.currentData())
+            name = key.removeprefix("custom:")
+            color = scheme_swatch_color(style, name)
+            if button.property("swatch") != color:
+                button.setProperty("swatch", color)
+                button.setIcon(role_swatch_icon(color))

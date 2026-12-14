@@ -11890,8 +11890,9 @@ def test_role_navigation_selects_target_without_card_header(qapp):
     # 收起和展开显示同一个双色图标；角色背景仍使用走字后的标识色。
     menu_image = panel._singer_combo.itemIcon(role_index).pixmap(24, 24).toImage()
     assert panel._singer_combo._identity_icon.pixmap(24, 24).toImage() == menu_image
-    assert menu_image.pixelColor(12, 12) == QColor("#F0E1D2")
-    assert menu_image.pixelColor(4, 12) == QColor("#123456")
+    scale = menu_image.devicePixelRatio()
+    assert menu_image.pixelColor(round(12 * scale), round(12 * scale)) == QColor("#F0E1D2")
+    assert menu_image.pixelColor(round(4 * scale), round(12 * scale)) == QColor("#123456")
     menu.deleteLater()
 
     panel._singer_combo.setCurrentIndex(0)  # 回全局默认
