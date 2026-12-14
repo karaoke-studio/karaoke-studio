@@ -97,7 +97,8 @@ from krok_helper.qfluent_compat import (
 )
 from krok_helper.project_folder import current_project_folder
 from krok_helper.settings import (
-    get_settings_path, load_app_settings, read_ffmpeg_directory, read_timing_collection, save_app_settings,
+    get_settings_path, load_app_settings, read_ffmpeg_directory, read_nvenc_ffmpeg_directory,
+    read_timing_collection, save_app_settings,
 )
 from krok_helper.subtitle_render.domain.background import (
     BackgroundSource,
@@ -127,6 +128,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_CPU,
     ENCODER_QSV,
     auto_encoder_probes,
+    ffmpeg_path_for_encoder,
     migrate_encoding_defaults,
     normalize_encoder_mode,
     normalize_quality,
@@ -4564,7 +4566,7 @@ class SubtitleRenderWindow(QWidget):
         # Trial encodes wait until startup has settled; see _start_encoder_probes.
         self._encoder_probes_started = False
         self._encoder_probe_running = False
-        self._encoder_probes_tried: set[tuple[str, str]] = set()
+        self._encoder_probes_tried: set[tuple[str, str, str, str]] = set()
         QTimer.singleShot(_ENCODER_PROBE_DELAY_MS, self._start_encoder_probes)
         self._update_export_encoder_controls()
         return page
@@ -4573,19 +4575,22 @@ class SubtitleRenderWindow(QWidget):
         mode = str(self._export_encoder_combo.currentData() or ENCODER_CPU)
         selected = normalize_encoder_mode(mode)
         ffmpeg_path: Optional[str] = None
-        if mode == ENCODER_AUTO:
+        if selected == ENCODER_AUTO or probe_kind(selected) is not None:
             try:
                 ffmpeg_path = find_tool("ffmpeg.exe", self._resolve_ffmpeg_dir())
-                mode = resolve_encoder_mode(ffmpeg_path, mode, self._export_codec_value())
+                if self._export_format_value() == OUTPUT_FORMAT_MP4:
+                    ffmpeg_path = ffmpeg_path_for_encoder(
+                        ffmpeg_path, selected, self._export_codec_value(),
+                        nvenc_ffmpeg_dir=self._resolve_nvenc_ffmpeg_dir(), run=False,
+                    )
+                if selected == ENCODER_AUTO:
+                    mode = resolve_encoder_mode(ffmpeg_path, selected, self._export_codec_value())
             except ProcessingError as exc:
-                from krok_helper.media_tools import report_missing_tool
+                if selected == ENCODER_AUTO:
+                    from krok_helper.media_tools import report_missing_tool
 
-                report_missing_tool(exc)
-                mode = ENCODER_CPU
-        elif probe_kind(selected) is not None:
-            try:
-                ffmpeg_path = find_tool("ffmpeg.exe", self._resolve_ffmpeg_dir())
-            except ProcessingError:
+                    report_missing_tool(exc)
+                    mode = ENCODER_CPU
                 ffmpeg_path = None
         self._sync_encoder_hint(selected, ffmpeg_path)
         sync_export_quality_controls(self._export_controls, mode)
@@ -4667,7 +4672,8 @@ class SubtitleRenderWindow(QWidget):
 
     def _request_encoder_probe(self, ffmpeg_path: str, codec: str, selected: str) -> None:
         """Run the trial encodes ``selected`` needs once, off the GUI thread."""
-        attempt = (ffmpeg_path, codec, selected)
+        nvenc_ffmpeg_dir = self._resolve_nvenc_ffmpeg_dir()
+        attempt = (ffmpeg_path, codec, selected, str(nvenc_ffmpeg_dir or ""))
         if (
             not encoder_probe.PROBES_ENABLED
             or not self._encoder_probes_started
@@ -4680,10 +4686,13 @@ class SubtitleRenderWindow(QWidget):
 
         def run() -> None:
             try:
+                selected_path = ffmpeg_path_for_encoder(
+                    ffmpeg_path, selected, codec, nvenc_ffmpeg_dir=nvenc_ffmpeg_dir, run=True,
+                )
                 if selected == ENCODER_AUTO:
-                    auto_encoder_probes(ffmpeg_path, codec, run=True)
+                    auto_encoder_probes(selected_path, codec, run=True)
                 else:
-                    probe_encoder_mode(ffmpeg_path, selected, codec, run=True)
+                    probe_encoder_mode(selected_path, selected, codec, run=True)
             except Exception:
                 logging.getLogger(__name__).debug("硬件编码器试编码失败", exc_info=True)
             finally:
@@ -13142,6 +13151,12 @@ class SubtitleRenderWindow(QWidget):
         except Exception:
             return None
 
+    def _resolve_nvenc_ffmpeg_dir(self) -> Optional[Path]:
+        try:
+            return read_nvenc_ffmpeg_directory()
+        except Exception:
+            return None
+
     def _build_render_job(self) -> RenderJob:
         if hasattr(self, "_export_width_spin"):
             self._flush_export_spin_edits()
@@ -13300,7 +13315,7 @@ class SubtitleRenderWindow(QWidget):
             job, position_ms=self._transport_bar.current_time_ms,
             previous_range=self._export_clip_range,
             gpu_preview=self._gpu_preview_check.isChecked(),
-            ffmpeg_dir=self._resolve_ffmpeg_dir(), parent=self,
+            ffmpeg_dir=self._resolve_ffmpeg_dir(), nvenc_ffmpeg_dir=self._resolve_nvenc_ffmpeg_dir(), parent=self,
         )
         self._export_clip_dialog = dialog
         # All export entry points share the existing reentrancy guard. The
@@ -13356,7 +13371,7 @@ class SubtitleRenderWindow(QWidget):
         self._export_progress.setValue(0)
         show_status(self._export_status_label, render_text("正在准备渲染线程测速…"))
         thread = QThread(self)
-        worker = _WorkerBenchmarkWorker(job, self._resolve_ffmpeg_dir())
+        worker = _WorkerBenchmarkWorker(job, self._resolve_ffmpeg_dir(), self._resolve_nvenc_ffmpeg_dir())
         worker.moveToThread(thread)
         worker.progressChanged.connect(self._on_worker_benchmark_progress)
         worker.finished.connect(self._finish_worker_benchmark)
@@ -13531,6 +13546,7 @@ class SubtitleRenderWindow(QWidget):
             ffmpeg_dir=self._resolve_ffmpeg_dir(),
             preview_image_path=self._export_preview_file,
             preview_width=preview_width,
+            nvenc_ffmpeg_dir=self._resolve_nvenc_ffmpeg_dir(),
             callbacks=ExportRuntimeCallbacks(
                 progress=self._on_render_progress,
                 log=self._on_render_log,

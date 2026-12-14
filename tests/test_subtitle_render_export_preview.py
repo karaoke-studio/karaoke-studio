@@ -961,6 +961,35 @@ def test_encoder_hint_explains_unusable_nvenc(qapp, monkeypatch):
         qapp.processEvents()
 
 
+def test_compatible_nvenc_ffmpeg_hides_obsolete_cpu_and_unused_gpu_hints(qapp, monkeypatch):
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+    from krok_helper.subtitle_render.frontend import main_window
+
+    monkeypatch.setattr(main_window, "find_tool", lambda *_args: "primary")
+    monkeypatch.setattr(main_window, "read_nvenc_ffmpeg_directory", lambda: Path("legacy"))
+    monkeypatch.setattr(encoder_select, "find_tool", lambda *_args: "compatible")
+    monkeypatch.setattr(encoder_select, "_available_encoders", lambda _path: frozenset({"h264_nvenc"}))
+
+    def cached(path, kind, _codec="h264"):
+        status = encoder_probe.STATUS_DRIVER_TOO_OLD if path == "primary" else encoder_probe.STATUS_OK
+        return encoder_probe.EncoderProbe(kind, status)
+
+    monkeypatch.setattr(encoder_probe, "cached_probe", cached)
+    monkeypatch.setattr(encoder_probe, "present_gpus", lambda: (("nvidia", "NVIDIA GeForce GTX 1050 Ti"),))
+    monkeypatch.setattr(encoder_probe, "known_present_gpus", lambda: (("nvidia", "NVIDIA GeForce GTX 1050 Ti"),))
+    window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
+    try:
+        controls = window._export_controls
+        for mode in ("nvenc", "auto"):
+            controls.encoder_combo.setCurrentIndex(controls.encoder_combo.findData(mode))
+            assert controls.encoder_hint_label.isHidden()
+        assert encoder_select.resolve_encoder_mode("compatible", "auto") == "nvenc"
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
 def test_encoder_hint_stays_hidden_for_auto_without_nvidia_gpu(qapp, monkeypatch):
     from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
     from krok_helper.subtitle_render.frontend import main_window

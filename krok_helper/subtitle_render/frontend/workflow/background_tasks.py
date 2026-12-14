@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from functools import partial
 from pathlib import Path
 import subprocess
 from typing import Callable, Optional
@@ -46,10 +47,12 @@ class _WorkerBenchmarkWorker(QObject):
     cancelled = Signal()
     failed = Signal(str)
 
-    def __init__(self, job: RenderJob, ffmpeg_dir: Path | None) -> None:
+    def __init__(self, job: RenderJob, ffmpeg_dir: Path | None,
+                 nvenc_ffmpeg_dir: Path | None = None) -> None:
         super().__init__()
         self._job = job
         self._ffmpeg_dir = ffmpeg_dir
+        self._nvenc_ffmpeg_dir = nvenc_ffmpeg_dir
         self._cancel_requested = False
 
     def cancel(self) -> None:
@@ -60,7 +63,9 @@ class _WorkerBenchmarkWorker(QObject):
             if self._cancel_requested:
                 raise ExportCancelled("测速已取消")
             result = benchmark_export_workers(
-                self._job, render=render_subtitle_video, ffmpeg_dir=self._ffmpeg_dir,
+                self._job,
+                render=partial(render_subtitle_video, nvenc_ffmpeg_dir=self._nvenc_ffmpeg_dir),
+                ffmpeg_dir=self._ffmpeg_dir,
                 should_cancel=lambda: self._cancel_requested,
                 on_progress=self.progressChanged.emit,
             )
@@ -191,10 +196,12 @@ class _RenderWorker(QObject):
         ffmpeg_dir: Optional[Path],
         preview_image_path: Optional[Path] = None,
         preview_width: Optional[int] = None,
+        nvenc_ffmpeg_dir: Optional[Path] = None,
     ) -> None:
         super().__init__()
         self._job = job
         self._ffmpeg_dir = ffmpeg_dir
+        self._nvenc_ffmpeg_dir = nvenc_ffmpeg_dir
         self._preview_image_path = preview_image_path
         self._preview_width = preview_width
         self._process: Optional[subprocess.Popen] = None
@@ -248,6 +255,7 @@ class _RenderWorker(QObject):
             output = render_subtitle_video(
                 self._job,
                 ffmpeg_dir=self._ffmpeg_dir,
+                nvenc_ffmpeg_dir=self._nvenc_ffmpeg_dir,
                 logger=emit_log,
                 should_cancel=self.should_cancel,
                 on_progress=self.progressChanged.emit,

@@ -50,6 +50,7 @@ class ExportRuntimeController:
         preview_image_path: Path | None,
         preview_width: int,
         callbacks: ExportRuntimeCallbacks,
+        nvenc_ffmpeg_dir: Path | None = None,
     ) -> ExportRuntimeHandles:
         from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
         thread = self._thread_factory(parent)
@@ -58,6 +59,7 @@ class ExportRuntimeController:
             ffmpeg_dir,
             preview_image_path,
             preview_width,
+            nvenc_ffmpeg_dir,
         )
         worker.moveToThread(thread)
         worker.progressChanged.connect(callbacks.progress)

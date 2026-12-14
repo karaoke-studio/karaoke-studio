@@ -102,6 +102,7 @@ class AppSettings:
     align_video_name_template: str = DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE
     align_audio_name_template: str = DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE
     ffmpeg_dir: str = ""
+    nvenc_ffmpeg_dir: str = ""
     align_target: str = ALIGN_TARGET_VIDEO
     align_encode_mode: str = ENCODE_MODE_SOFTWARE
     # 对齐视频的输出规格（取值见 audio_alignment.AlignedVideoOutput）。旧版的
@@ -252,6 +253,12 @@ def read_ffmpeg_directory() -> Path | None:
     """Resolve the current media tools preference without copying preset libraries."""
     directory = _read_app_settings().ffmpeg_dir.strip()
     return Path(directory) if directory else None
+
+
+def read_nvenc_ffmpeg_directory() -> Path | None:
+    """Optional FFmpeg used only after the primary NVENC trial says driver too old."""
+    directory = _read_app_settings().nvenc_ffmpeg_dir.strip()
+    return Path(directory).expanduser() if directory else None
 
 
 # ── settings.json 原文缓存 ──
@@ -605,6 +612,9 @@ def _settings_from_payload(payload: dict) -> AppSettings:
     ffmpeg_dir = str(payload.get("ffmpeg_dir", ""))
     if ffmpeg_dir.strip() == ".":
         ffmpeg_dir = ""
+    nvenc_ffmpeg_dir = str(payload.get("nvenc_ffmpeg_dir", "")).strip()
+    if nvenc_ffmpeg_dir == ".":
+        nvenc_ffmpeg_dir = ""
 
     return AppSettings(
         output_name_mode=str(payload.get("output_name_mode", OUTPUT_NAME_MODE_FIXED)),
@@ -617,6 +627,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
             payload.get("align_audio_name_template", DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE)
         ),
         ffmpeg_dir=ffmpeg_dir,
+        nvenc_ffmpeg_dir=nvenc_ffmpeg_dir,
         align_target=align_target,
         align_encode_mode=align_encode_mode,
         align_output_resolution=align_output.resolution,

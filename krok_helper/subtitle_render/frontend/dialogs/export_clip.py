@@ -37,7 +37,7 @@ def format_clip_time(ms: int) -> str:
 
 
 def _render_mp4_proof_frame(job: RenderJob, frame: int, ffmpeg_dir: Path | None,
-                            cancelled: Event) -> bytes:
+                            cancelled: Event, nvenc_ffmpeg_dir: Path | None = None) -> bytes:
     """Encode and decode one output frame with the selected MP4 settings."""
     from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
 
@@ -47,7 +47,7 @@ def _render_mp4_proof_frame(job: RenderJob, frame: int, ffmpeg_dir: Path | None,
         output = Path(directory) / "frame.mp4"
         proof_job = replace(job, output_path=output, output_format=OUTPUT_FORMAT_MP4,
                             include_audio=False, export_start_ms=start, export_end_ms=stop)
-        render_subtitle_video(proof_job, ffmpeg_dir=ffmpeg_dir,
+        render_subtitle_video(proof_job, ffmpeg_dir=ffmpeg_dir, nvenc_ffmpeg_dir=nvenc_ffmpeg_dir,
                               should_cancel=cancelled.is_set)
         if cancelled.is_set():
             return b""
@@ -264,7 +264,7 @@ class ClipRangeBar(QWidget):
 
 class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
     def __init__(self, job: RenderJob, *, position_ms=0, previous_range=None, gpu_preview=True,
-                 ffmpeg_dir: Path | None = None, parent=None):
+                 ffmpeg_dir: Path | None = None, nvenc_ffmpeg_dir: Path | None = None, parent=None):
         super().__init__(parent)
         bind(self.setWindowTitle, "导出片段")
         self.setObjectName("ExportClipDialog")
@@ -272,6 +272,7 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
         self.resize(820, 720)
         self.job = job
         self._ffmpeg_dir = ffmpeg_dir
+        self._nvenc_ffmpeg_dir = nvenc_ffmpeg_dir
         self._proof_cancel = Event()
         self._proof_result: Queue[tuple[bytes, str]] = Queue(maxsize=1)
         self._proof_thread: Thread | None = None
@@ -480,12 +481,15 @@ class ExportClipDialog(WorkflowLanguageMixin, ModelessDialog):
         bind(self.proof_status.setText, "正在生成 MP4 成片帧…")
         job = self.job
         ffmpeg_dir = self._ffmpeg_dir
+        nvenc_ffmpeg_dir = self._nvenc_ffmpeg_dir
         cancelled = self._proof_cancel
         result_queue = self._proof_result
 
         def render() -> None:
             try:
-                result = (_render_mp4_proof_frame(job, frame, ffmpeg_dir, cancelled), "")
+                result = (_render_mp4_proof_frame(
+                    job, frame, ffmpeg_dir, cancelled, nvenc_ffmpeg_dir=nvenc_ffmpeg_dir,
+                ), "")
             except Exception as exc:  # noqa: BLE001
                 result = (b"", str(exc))
             result_queue.put(result)

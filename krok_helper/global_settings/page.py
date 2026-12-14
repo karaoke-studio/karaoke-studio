@@ -1014,6 +1014,28 @@ class SettingsDialogs(QObject):
         system_button.clicked.connect(lambda: ffmpeg_display.setText(""))
         add_setting_card_actions(ffmpeg_card, ffmpeg_display, choose_button, system_button)
         tools_group.addSettingCard(ffmpeg_card)
+        nvenc_ffmpeg_card = SettingCard(
+            FIF.FOLDER,
+            "NVENC 兼容 FFmpeg（可选）",
+            "仅字幕 MP4 使用。主 FFmpeg 因 NVIDIA 驱动过旧而无法使用 NVENC 时，"
+            "对这里的 FFmpeg 做真实试编码，成功后用于 NVENC；其他任务仍使用主 FFmpeg。",
+            tools_group,
+        )
+        nvenc_ffmpeg_card.setObjectName("NvencFfmpegCard")
+        nvenc_ffmpeg_display = QLineEdit(nvenc_ffmpeg_card)
+        nvenc_ffmpeg_display.setObjectName("NvencFfmpegDirectory")
+        style_inset_edit(nvenc_ffmpeg_display)
+        nvenc_ffmpeg_display.setText(self._host.settings.nvenc_ffmpeg_dir)
+        nvenc_ffmpeg_display.setPlaceholderText(_t("未设置时只使用主 FFmpeg"))
+        nvenc_ffmpeg_display.setMinimumWidth(160)
+        nvenc_choose_button = ActionButton("选择目录", nvenc_ffmpeg_card)
+        nvenc_choose_button.clicked.connect(
+            lambda: self._choose_ffmpeg_for_dialog(dialog, nvenc_ffmpeg_display)
+        )
+        nvenc_clear_button = ActionButton("清除", nvenc_ffmpeg_card)
+        nvenc_clear_button.clicked.connect(lambda: nvenc_ffmpeg_display.setText(""))
+        add_setting_card_actions(nvenc_ffmpeg_card, nvenc_ffmpeg_display, nvenc_choose_button, nvenc_clear_button)
+        tools_group.addSettingCard(nvenc_ffmpeg_card)
         ffmpeg_setup_card = PushSettingCard(
             "安装 / 检测", FIF.DOWNLOAD, "FFmpeg 工具包",
             "一键安装 FFmpeg、FFprobe 和 FFplay，或检测已有工具。检测通过后立即应用，无需重启。",
@@ -1458,6 +1480,10 @@ class SettingsDialogs(QObject):
                 ffmpeg_dir = Path(ffmpeg_dir_text).expanduser() if ffmpeg_dir_text else None
                 if ffmpeg_dir is not None and not ffmpeg_dir.is_dir():
                     raise ProcessingError(_t("所选 ffmpeg 目录无效，请重新选择。"))
+                nvenc_ffmpeg_dir_text = nvenc_ffmpeg_display.text().strip()
+                nvenc_ffmpeg_dir = Path(nvenc_ffmpeg_dir_text).expanduser() if nvenc_ffmpeg_dir_text else None
+                if nvenc_ffmpeg_dir is not None and not nvenc_ffmpeg_dir.is_dir():
+                    raise ProcessingError(_t("所选 NVENC 兼容 FFmpeg 目录无效，请重新选择。"))
                 interval = int(interval_edit.text().strip() or "0")
                 if interval < 0:
                     raise ValueError
@@ -1470,6 +1496,7 @@ class SettingsDialogs(QObject):
 
             self._host.set_ffmpeg_dir(ffmpeg_dir)
             self._host.settings.ffmpeg_dir = self._host.ffmpeg_dir_text
+            self._host.settings.nvenc_ffmpeg_dir = nvenc_ffmpeg_dir_text
             self._host.settings.ai_separation_timeout_minutes = timeout_combo.currentData()
             project_folder.set_root_dir(folder_root_edit.text().strip())
             project_folder.set_unify_output(folder_unify_switch.isChecked())
@@ -1486,13 +1513,15 @@ class SettingsDialogs(QObject):
             show_success(save_button)
 
         groups = (theme_group, modules_group, tools_group, timing_group, folder_group, migrate_group, proxy_group, update_group, about_group)
-        static_cards = (theme_card, accent_card, language_card, font_card, publish_module_card, ffmpeg_card, ffmpeg_setup_card, import_card,
+        static_cards = (theme_card, accent_card, language_card, font_card, publish_module_card, ffmpeg_card, nvenc_ffmpeg_card,
+                        ffmpeg_setup_card, import_card,
                         timeout_card, folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
                         interval_card, log_card, bundle_card)
         captions = _DialogTexts(
             heading, save_button, close_button, hours_label, custom_accent,
-            choose_button, system_button, folder_root_button, auto_detect_button, test_proxy_button, edit_order_button,
+            choose_button, system_button, nvenc_choose_button, nvenc_clear_button, folder_root_button, auto_detect_button,
+            test_proxy_button, edit_order_button,
             check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, bundle_card.button,
             github_card.linkButton,
             *(group.titleLabel for group in groups),
@@ -1506,6 +1535,7 @@ class SettingsDialogs(QObject):
             dialog.setWindowTitle(f"{APP_TITLE} - {_t('全局设置')}")
             product_card.contentLabel.setText(_t("版本 v{version}  |  B站 @凛夜delin").format(version=APP_VERSION))
             ffmpeg_display.setPlaceholderText(_t(FFMPEG_DIR_PLACEHOLDER))
+            nvenc_ffmpeg_display.setPlaceholderText(_t("未设置时只使用主 FFmpeg"))
             for route, caption in tabs:
                 pivot.setItemText(route, _t(caption))
             for combo, options in ((theme_combo, _theme_options), (proxy_combo, proxy_options)):

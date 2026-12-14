@@ -44,6 +44,18 @@ def test_read_ffmpeg_directory_tracks_preference_without_save_baseline(monkeypat
             assert settings.read_ffmpeg_directory() == expected
 
 
+def test_read_nvenc_ffmpeg_directory_is_optional_and_does_not_copy_settings(monkeypatch):
+    from krok_helper import settings
+
+    for directory, expected in [(" legacy ", Path("legacy")), (".", None), ("", None)]:
+        save_app_settings(AppSettings(nvenc_ffmpeg_dir=directory))
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, "_stamp_baseline", lambda *_: pytest.fail("copied settings"))
+            assert settings.read_nvenc_ffmpeg_directory() == expected
+    save_app_settings(AppSettings(nvenc_ffmpeg_dir="D:/legacy-ffmpeg"))
+    assert load_app_settings().nvenc_ffmpeg_dir == "D:/legacy-ffmpeg"
+
+
 def test_save_uses_atomic_replace_and_writes_complete_json(tmp_path: Path):
     settings = AppSettings(
         ffmpeg_dir="D:/ffmpeg",

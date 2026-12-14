@@ -114,13 +114,13 @@ def test_mp4_proof_frame_switches_back_to_live_preview(qapp, tmp_path, monkeypat
     buffer.close()
     requested = []
 
-    def proof(job, frame, ffmpeg_dir, cancelled):
-        requested.append((frame, job.output_format, cancelled.is_set()))
+    def proof(job, frame, ffmpeg_dir, cancelled, nvenc_ffmpeg_dir=None):
+        requested.append((frame, job.output_format, cancelled.is_set(), nvenc_ffmpeg_dir))
         return bytes(data)
 
     monkeypatch.setattr(export_clip, "_render_mp4_proof_frame", proof)
     dialog = ExportClipDialog(replace(_job(tmp_path), output_format="mp4"),
-                              position_ms=500, gpu_preview=False)
+                              position_ms=500, gpu_preview=False, nvenc_ffmpeg_dir=Path("legacy"))
     try:
         dialog._toggle_proof_frame()
         for _ in range(30):
@@ -128,7 +128,7 @@ def test_mp4_proof_frame_switches_back_to_live_preview(qapp, tmp_path, monkeypat
             if dialog.proof_stack.currentIndex() == 1:
                 break
             QTest.qWait(20)
-        assert requested == [(5, "mp4", False)]
+        assert requested == [(5, "mp4", False, Path("legacy"))]
         assert dialog.proof_stack.currentIndex() == 1
         assert not dialog.proof_image.pixmap().isNull()
         dialog._step_preview(1)

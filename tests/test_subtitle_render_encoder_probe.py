@@ -432,3 +432,80 @@ def test_export_log_names_the_unused_gpu_once(ffmpeg, machine, listed):
     assert logs[0] == "检测到 NVIDIA GeForce GTX 1060 6GB，但自动硬编没有用它，改用了 CPU 编码。"
     assert "610.0" in logs[1] and "581.80" in logs[1]
     assert len(logs) == 2
+
+
+def test_compatible_nvenc_ffmpeg_is_not_touched_while_primary_works(monkeypatch):
+    monkeypatch.setattr(enc, "probe_encoder_mode", lambda *_args, **_kwargs: probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_OK))
+
+    def unexpected_lookup(*_args):
+        raise AssertionError("a working primary FFmpeg must not inspect the compatibility directory")
+
+    monkeypatch.setattr(enc, "find_tool", unexpected_lookup)
+    for mode in (enc.ENCODER_AUTO, enc.ENCODER_NVENC):
+        assert enc.ffmpeg_path_for_encoder("primary", mode, nvenc_ffmpeg_dir="compatible", run=True) == "primary"
+
+
+def test_compatible_nvenc_ffmpeg_is_used_only_after_old_driver_is_proven(monkeypatch):
+    calls = []
+
+    def trial(path, mode, codec, *, run):
+        calls.append((path, mode, codec, run))
+        status = probe.STATUS_DRIVER_TOO_OLD if path == "primary" else probe.STATUS_OK
+        return probe.EncoderProbe(probe.KIND_NVENC, status)
+
+    monkeypatch.setattr(enc, "probe_encoder_mode", trial)
+    monkeypatch.setattr(enc, "find_tool", lambda *_args: "compatible")
+    for mode in (enc.ENCODER_AUTO, enc.ENCODER_NVENC):
+        assert enc.ffmpeg_path_for_encoder(
+            "primary", mode, "hevc", nvenc_ffmpeg_dir="legacy", run=True,
+        ) == "compatible"
+    assert calls == [
+        ("primary", enc.ENCODER_NVENC, "hevc", True),
+        ("compatible", enc.ENCODER_NVENC, "hevc", True),
+    ] * 2
+
+
+def test_compatible_nvenc_ffmpeg_needs_a_real_usable_result(monkeypatch):
+    old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
+    monkeypatch.setattr(enc, "find_tool", lambda *_args: "compatible")
+    for compatible in (
+        None,
+        probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_FAILED),
+        old,
+    ):
+        monkeypatch.setattr(
+            enc, "probe_encoder_mode",
+            lambda path, *_args, **_kwargs: old if path == "primary" else compatible,
+        )
+        assert enc.ffmpeg_path_for_encoder(
+            "primary", "nvenc", nvenc_ffmpeg_dir="legacy", run=True,
+        ) == "primary"
+
+
+def test_compatible_nvenc_ffmpeg_cached_miss_does_not_run_on_gui(monkeypatch):
+    old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
+    calls = []
+
+    def trial(path, _mode, _codec, *, run):
+        calls.append((path, run))
+        return old if path == "primary" else None
+
+    monkeypatch.setattr(enc, "probe_encoder_mode", trial)
+    monkeypatch.setattr(enc, "find_tool", lambda *_args: "compatible")
+    assert enc.ffmpeg_path_for_encoder("primary", "auto", nvenc_ffmpeg_dir="legacy", run=False) == "primary"
+    assert calls == [("primary", False), ("compatible", False)]
+
+
+def test_missing_or_identical_compatible_ffmpeg_keeps_primary(monkeypatch):
+    old = probe.EncoderProbe(probe.KIND_NVENC, probe.STATUS_DRIVER_TOO_OLD)
+    monkeypatch.setattr(enc, "probe_encoder_mode", lambda *_args, **_kwargs: old)
+    monkeypatch.setattr(enc, "find_tool", lambda *_args: (_ for _ in ()).throw(enc.MissingMediaToolError("ffmpeg")))
+    assert enc.ffmpeg_path_for_encoder("primary", "nvenc", nvenc_ffmpeg_dir="missing", run=True) == "primary"
+    monkeypatch.setattr(enc, "find_tool", lambda *_args: "primary")
+    assert enc.ffmpeg_path_for_encoder("primary", "auto", nvenc_ffmpeg_dir="same", run=True) == "primary"
+
+
+def test_compatible_nvenc_directory_does_not_change_other_encoders(monkeypatch):
+    monkeypatch.setattr(enc, "probe_encoder_mode", lambda *_args, **_kwargs: pytest.fail("unexpected trial"))
+    for mode in (enc.ENCODER_CPU, enc.ENCODER_QSV, enc.ENCODER_AMF_CQP):
+        assert enc.ffmpeg_path_for_encoder("primary", mode, nvenc_ffmpeg_dir="legacy", run=True) == "primary"

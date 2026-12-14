@@ -854,3 +854,38 @@ def test_interface_font_menu_sizes_once_and_preserves_actions(qapp, monkeypatch)
         menu.close()
         combo.close()
         combo.deleteLater()
+
+
+def test_nvenc_compatibility_directory_card_saves_and_can_be_cleared(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    project_folder = SimpleNamespace(
+        root_dir=lambda: tmp_path,
+        unify_output=lambda: False,
+        set_root_dir=lambda _path: None,
+        set_unify_output=lambda _enabled: None,
+    )
+    monkeypatch.setattr("krok_helper.project_folder.current_project_folder", lambda: project_folder)
+    saved = []
+    monkeypatch.setattr(UpdaterSettings, "save", lambda _self, current: saved.append(current.nvenc_ffmpeg_dir))
+    app, dialog, host = _open_global_settings_dialog(monkeypatch)
+    try:
+        edit = dialog.findChild(settings_page.QLineEdit, "NvencFfmpegDirectory")
+        assert edit is not None
+        edit.setText(str(tmp_path))
+        buttons = {button.text(): button for button in dialog.findChildren(settings_page.QPushButton)}
+        buttons["保存设置"].click()
+        app.processEvents()
+        assert host.settings.nvenc_ffmpeg_dir == str(tmp_path)
+        assert saved == [str(tmp_path)]
+
+        card = dialog.findChild(settings_page.SettingCard, "NvencFfmpegCard")
+        clear = next(button for button in card.findChildren(settings_page.QPushButton) if button.text() == "清除")
+        clear.click()
+        buttons["保存设置"].click()
+        assert host.settings.nvenc_ffmpeg_dir == ""
+        assert saved[-1] == ""
+    finally:
+        dialog.close()
+        host.close()
+        app.processEvents()

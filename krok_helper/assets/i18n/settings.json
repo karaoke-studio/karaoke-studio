@@ -98,6 +98,26 @@
       "Choose the FFmpeg bin folder (e.g. D:\\tools\\ffmpeg\\bin). Waveform alignment, Hi-Res muxing and the timing editor share this setting.",
       "FFmpeg の bin フォルダー（例：D:\\tools\\ffmpeg\\bin）を選択します。波形位置合わせ、ハイレゾ合成、タイミングエディターで共通の設定です。"
     ],
+    "NVENC 兼容 FFmpeg（可选）": [
+      "NVENC-compatible FFmpeg (optional)",
+      "NVENC 互換 FFmpeg（オプション）"
+    ],
+    "仅字幕 MP4 使用。主 FFmpeg 因 NVIDIA 驱动过旧而无法使用 NVENC 时，对这里的 FFmpeg 做真实试编码，成功后用于 NVENC；其他任务仍使用主 FFmpeg。": [
+      "Used only for subtitle MP4 export. If the primary FFmpeg cannot use NVENC because the NVIDIA driver is too old, this FFmpeg must pass a real trial encode before it is used for NVENC. All other tasks keep using the primary FFmpeg.",
+      "字幕 MP4 のみで使用します。NVIDIA ドライバーが古く主 FFmpeg の NVENC を使えない場合、ここで指定した FFmpeg を実際に試し、成功した場合だけ NVENC に使用します。その他の処理では主 FFmpeg を使い続けます。"
+    ],
+    "未设置时只使用主 FFmpeg": [
+      "When unset, only the primary FFmpeg is used",
+      "未設定時は主 FFmpeg のみを使用"
+    ],
+    "清除": [
+      "Clear",
+      "クリア"
+    ],
+    "所选 NVENC 兼容 FFmpeg 目录无效，请重新选择。": [
+      "Choose a valid NVENC-compatible FFmpeg folder.",
+      "有効な NVENC 互換 FFmpeg フォルダーを選択してください。"
+    ],
     "未设置，将优先使用系统 PATH 中的 ffmpeg": [
       "Use FFmpeg from the system PATH",
       "未設定時はシステムの PATH の ffmpeg を使用"

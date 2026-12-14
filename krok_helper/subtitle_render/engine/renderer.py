@@ -34,6 +34,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_CPU,
     ENCODER_VIDEOTOOLBOX,
     auto_encoder_probes,
+    ffmpeg_path_for_encoder,
     format_quality,
     normalize_encoder_mode,
     normalize_video_codec,
@@ -98,6 +99,7 @@ def render_subtitle_video(
     job: RenderJob,
     *,
     ffmpeg_dir: Path | None = None,
+    nvenc_ffmpeg_dir: Path | None = None,
     logger: Logger | None = None,
     should_cancel: Callable[[], bool] | None = None,
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
@@ -150,7 +152,7 @@ def render_subtitle_video(
                 stream.write(f"file '{paths[frame_index]}'\noption framerate {job.fps}\n")
             changes[name] = replace(config, source=replace(source, path=str(manifest)))
         return _render_subtitle_video_prepared(
-            replace(job, **changes), ffmpeg_dir=ffmpeg_dir, logger=logger,
+            replace(job, **changes), ffmpeg_dir=ffmpeg_dir, nvenc_ffmpeg_dir=nvenc_ffmpeg_dir, logger=logger,
             should_cancel=should_cancel, on_process_started=on_process_started,
             on_progress=on_progress, preview_image_path=preview_image_path,
             preview_width=preview_width,
@@ -201,6 +203,7 @@ def _render_subtitle_video_prepared(
     job: RenderJob,
     *,
     ffmpeg_dir: Path | None = None,
+    nvenc_ffmpeg_dir: Path | None = None,
     logger: Logger | None = None,
     should_cancel: Callable[[], bool] | None = None,
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
@@ -216,6 +219,13 @@ def _render_subtitle_video_prepared(
     logger = logger or (lambda _message: None)
     _validate_job(job)
     ffmpeg_path = find_tool("ffmpeg.exe", ffmpeg_dir)
+    if job.output_format == OUTPUT_FORMAT_MP4:
+        compatible_path = ffmpeg_path_for_encoder(
+            ffmpeg_path, job.encoder_mode, job.codec, nvenc_ffmpeg_dir=nvenc_ffmpeg_dir, run=True,
+        )
+        if compatible_path != ffmpeg_path:
+            logger(SourceMessage("主 FFmpeg 的 NVENC 与本机驱动不兼容，已改用兼容版本：{path}", path=compatible_path))
+            ffmpeg_path = compatible_path
     job = _preflight_hardware_encoder(job, ffmpeg_path, logger)
     source_job = job
 
@@ -443,8 +453,8 @@ def _render_subtitle_video_prepared(
             monitor.clear_stall_action()
             monitor.note_retry(SourceMessage("Skia GPU 回退 Raster"))
         return _render_subtitle_video_prepared(
-            replace(source_job, gpu_export_enabled=False), ffmpeg_dir=ffmpeg_dir, logger=logger,
-            should_cancel=should_cancel, on_process_started=on_process_started, on_progress=on_progress,
+            replace(source_job, gpu_export_enabled=False), ffmpeg_dir=ffmpeg_dir, nvenc_ffmpeg_dir=nvenc_ffmpeg_dir,
+            logger=logger, should_cancel=should_cancel, on_process_started=on_process_started, on_progress=on_progress,
             preview_image_path=preview_image_path, preview_width=preview_width,
         )
     retry_hw_encoder_with_cpu = hw_encoder_pipe_failure or (
@@ -475,6 +485,7 @@ def _render_subtitle_video_prepared(
         return render_subtitle_video(
             replace(job, encoder_mode="cpu"),
             ffmpeg_dir=ffmpeg_dir,
+            nvenc_ffmpeg_dir=nvenc_ffmpeg_dir,
             logger=logger,
             should_cancel=should_cancel,
             on_process_started=on_process_started,

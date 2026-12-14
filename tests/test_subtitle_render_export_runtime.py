@@ -128,12 +128,13 @@ def test_export_runtime_prepares_worker_thread_and_all_signal_routes() -> None:
         preview_image_path=preview_path,
         preview_width=640,
         callbacks=callbacks,
+        nvenc_ffmpeg_dir=Path("nvenc-ffmpeg"),
     )
 
     thread = handles.thread
     worker = handles.worker
     assert thread.parent is parent
-    assert worker.args == (job, Path("ffmpeg"), preview_path, 640)
+    assert worker.args == (job, Path("ffmpeg"), preview_path, 640, Path("nvenc-ffmpeg"))
     assert worker.thread is thread
     assert worker.progressChanged.callbacks == [callbacks.progress]
     assert worker.logMessage.callbacks == [callbacks.log]
@@ -142,6 +143,23 @@ def test_export_runtime_prepares_worker_thread_and_all_signal_routes() -> None:
     assert worker.failed.callbacks == [callbacks.failed, thread.quit]
     assert thread.finished.callbacks == [worker.deleteLater, callbacks.thread_finished]
     assert thread.started.callbacks == [worker.run]
+
+
+def test_render_worker_forwards_optional_nvenc_ffmpeg_directory(monkeypatch):
+    from krok_helper.subtitle_render.frontend.workflow import background_tasks
+
+    calls = []
+
+    def render(_job, **kwargs):
+        calls.append(kwargs)
+        return Path("done.mp4")
+
+    monkeypatch.setattr(background_tasks, "render_subtitle_video", render)
+    job = SimpleNamespace(output_path=Path("done.mp4"), width=1920, height=1080, fps=60)
+    worker = background_tasks._RenderWorker(job, Path("ffmpeg"), nvenc_ffmpeg_dir=Path("legacy"))
+    worker.finished.connect(lambda path: None)
+    worker.run()
+    assert calls[0]["nvenc_ffmpeg_dir"] == Path("legacy")
 
 
 def test_export_runtime_start_active_and_cancel_use_retained_handles() -> None:

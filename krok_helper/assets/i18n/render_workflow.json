@@ -1082,6 +1082,7 @@
     "当前 FFmpeg 无法通过 {encoder} 使用这块显卡，通常是显卡驱动没装好，请重装或更新显卡驱动后再试。": ["This FFmpeg cannot reach the GPU through {encoder}, usually because the graphics driver is not installed correctly. Reinstall or update the graphics driver and try again.", "この FFmpeg は {encoder} 経由でこの GPU を使用できません。多くの場合グラフィックドライバーが正しくインストールされていないためです。ドライバーを再インストールまたは更新してから再度お試しください。"],
     "当前 FFmpeg 没有编入 {encoder}，换用带 {encoder} 的 FFmpeg 才能用这块显卡编码。": ["This FFmpeg was built without {encoder}. Use an FFmpeg with {encoder} to encode on this GPU.", "この FFmpeg には {encoder} が含まれていません。この GPU でエンコードするには {encoder} を含む FFmpeg を使用してください。"],
     "要用这块显卡编码，请在编码器里手动选 {encoder}。": ["To encode on this GPU, choose {encoder} as the encoder.", "この GPU でエンコードするには、エンコーダーで {encoder} を選択してください。"],    "本机 AMD 显卡的 AMF 不支持 {codec} 编码。": ["This AMD GPU's AMF does not support {codec}.", "この AMD GPU の AMF は {codec} に対応していません。"],    "自动硬编会跳过 {encoder}。": ["Automatic hardware encoding will skip {encoder}.", "自動ハードウェアエンコードでは {encoder} を使用しません。"],
-    "选 {encoder} 导出时会自动改用 CPU 编码。": ["Exports set to {encoder} will use CPU encoding instead.", "{encoder} を選んだ書き出しは CPU エンコードに切り替わります。"]
+    "选 {encoder} 导出时会自动改用 CPU 编码。": ["Exports set to {encoder} will use CPU encoding instead.", "{encoder} を選んだ書き出しは CPU エンコードに切り替わります。"],
+    "主 FFmpeg 的 NVENC 与本机驱动不兼容，已改用兼容版本：{path}": ["The primary FFmpeg's NVENC is incompatible with this driver; using the compatible version: {path}", "主 FFmpeg の NVENC はこのドライバーと互換性がないため、互換バージョンに切り替えました：{path}"]
   }
 }

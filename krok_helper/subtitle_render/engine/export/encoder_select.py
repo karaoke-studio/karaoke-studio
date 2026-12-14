@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
-from krok_helper.ffmpeg import _build_subprocess_kwargs
+from krok_helper.errors import MissingMediaToolError
+from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 from krok_helper.subtitle_render.engine.export import encoder_probe
 from krok_helper.subtitle_render.engine.export.encoder_probe import EncoderProbe
 
@@ -397,6 +400,43 @@ def probe_encoder_mode(ffmpeg_path: str, mode: str, codec: str = CODEC_H264, *, 
     if probe is None and run and encoder_probe.PROBES_ENABLED and encoder_listed(ffmpeg_path, mode, codec):
         probe = encoder_probe.run_probe(ffmpeg_path, kind, codec)
     return probe
+
+
+def ffmpeg_path_for_encoder(
+    ffmpeg_path: str,
+    mode: str,
+    codec: str = CODEC_H264,
+    *,
+    nvenc_ffmpeg_dir: str | Path | None = None,
+    run: bool = False,
+) -> str:
+    """Use an optional compatible FFmpeg only for NVENC on an old driver.
+
+    Both binaries must pass the existing real trial-encode path. Cached answers
+    are sufficient for GUI calls; a cache miss stays on the primary binary.
+    """
+    selected = normalize_encoder_mode(mode)
+    if nvenc_ffmpeg_dir is None or selected not in (ENCODER_AUTO, ENCODER_NVENC):
+        return ffmpeg_path
+    directory = str(nvenc_ffmpeg_dir).strip()
+    if not directory:
+        return ffmpeg_path
+    codec = normalize_video_codec(codec)
+    primary = probe_encoder_mode(ffmpeg_path, ENCODER_NVENC, codec, run=run)
+    if primary is None or primary.status != encoder_probe.STATUS_DRIVER_TOO_OLD:
+        return ffmpeg_path
+    try:
+        compatible = find_tool("ffmpeg.exe", Path(directory).expanduser())
+    except MissingMediaToolError:
+        return ffmpeg_path
+    try:
+        same_binary = os.path.samefile(ffmpeg_path, compatible)
+    except OSError:
+        same_binary = os.path.normcase(os.path.abspath(ffmpeg_path)) == os.path.normcase(os.path.abspath(compatible))
+    if same_binary:
+        return ffmpeg_path
+    result = probe_encoder_mode(compatible, ENCODER_NVENC, codec, run=run)
+    return compatible if result is not None and result.usable else ffmpeg_path
 
 
 def auto_encoder_probes(
