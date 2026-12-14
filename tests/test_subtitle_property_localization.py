@@ -451,6 +451,12 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
         for width in (320, 620, 880):
             panel.resize(width, 760)
             qapp.processEvents()
+            swap = panel._color_state_swap_button
+            before = panel._color_tab_panel._buttons["left", "before"]
+            seam = before.mapTo(panel._color_section, QPoint())
+            assert swap.geometry().bottom() < seam.y()
+            assert abs(swap.geometry().center().x() - seam.x()) <= 1
+            assert swap.accessibleName() == swap.toolTip() == t("交换走字前后配色")
             if width == 880:
                 shortcut, = panel._role_targets.buttons
                 assert shortcut.isVisible() and shortcut.isChecked()
