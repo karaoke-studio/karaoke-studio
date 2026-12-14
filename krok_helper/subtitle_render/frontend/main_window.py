@@ -423,6 +423,7 @@ from krok_helper.subtitle_render.settings.layout_presets import (
     DANGLING_TITLE_LAYOUT_INDEX,
     LayoutPreset,
     default_layout_presets,
+    layout_order_from_settings,
     layout_presets_from_dict as _layout_presets_from_dict,
     layout_presets_to_dict as _layout_presets_to_dict,
     make_layout_id,
@@ -4208,6 +4209,8 @@ class SubtitleRenderWindow(QWidget):
         self._transport_bar = controls.transport_bar
         self._lyrics_panel = controls.lyrics_panel
         self._property_panel = controls.property_panel
+        self._property_panel.set_layout_order(self._layout_order)
+        self._lyrics_panel.set_layout_order(self._layout_order)
         self._property_panel.set_roll_defaults(self._roll_defaults)
         self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         # 非模态确认框打开期间允许切换工程；面板按代号丢弃过期操作。
@@ -4337,6 +4340,7 @@ class SubtitleRenderWindow(QWidget):
             self._apply_project_role_names
         )
         self._property_panel.roleOrderChanged.connect(self._on_role_order_changed)
+        self._property_panel.layoutOrderChanged.connect(self._on_layout_order_changed)
         self._property_panel.roleReferencesRemapped.connect(
             self._on_role_references_remapped
         )
@@ -12184,6 +12188,7 @@ class SubtitleRenderWindow(QWidget):
         self._app_default_style = loaded.app_default_style
         self._layout_presets = loaded.layout_presets
         self._layout_presets_baseline = deepcopy(loaded.layout_presets)
+        self._restore_layout_order({})
         self._new_project_title_layout_name = loaded.title_layout_name
         # 工作区样式一并回默认（按当前画布高度重缩放，与启动装载同口径）：
         # 面板上看到的通用样式（动画/走字/时间/配色/字体）就是出厂值。不改
@@ -12446,6 +12451,7 @@ class SubtitleRenderWindow(QWidget):
     def _load_persisted_state(self, raw_settings=None, prepared=None) -> None:
         if raw_settings is None:
             raw_settings = self._load_subtitle_settings()
+        self._restore_layout_order(raw_settings)
         remembered = raw_settings.get("last_initial_file_directory")
         self._last_initial_file_directory = remembered if isinstance(remembered, str) else ""
         self._roll_defaults = roll_defaults_from_dict(
@@ -12567,6 +12573,7 @@ class SubtitleRenderWindow(QWidget):
             style_presets_baseline=self._style_presets_baseline,
             layout_presets=self._layout_presets,
             layout_presets_baseline=self._layout_presets_baseline,
+            layout_order=self._layout_order if self._layout_order_dirty else None,
             cleared_layout_rows=tuple(
                 sorted(self._layout_rows_cleared_for_default)
             ),
@@ -12610,6 +12617,7 @@ class SubtitleRenderWindow(QWidget):
         prepared = result.prepared
         self._app_default_style = prepared.app_default_style
         self._new_project_title_layout_name = result.title_layout_name
+        self._restore_layout_order(prepared.data)
         # 本次显式清除 / 显式声明的行数接线已经落盘，下次保存不必重复。
         self._layout_rows_cleared_for_default.clear()
         self._layout_rows_asserted.clear()
@@ -12687,6 +12695,19 @@ class SubtitleRenderWindow(QWidget):
             duration=2500,
         )
 
+    def _restore_layout_order(self, settings: dict) -> None:
+        self._layout_order = layout_order_from_settings(settings)
+        self._layout_order_dirty = False
+        if hasattr(self, "_property_panel"):
+            self._property_panel.set_layout_order(self._layout_order)
+            self._lyrics_panel.set_layout_order(self._layout_order)
+
+    def _on_layout_order_changed(self, order: list[str]) -> None:
+        self._layout_order = tuple(order)
+        self._layout_order_dirty = True
+        self._lyrics_panel.set_layout_order(self._layout_order)
+        self._schedule_persisted_state_save()
+
     def _open_layout_library_dialog(self) -> None:
         """布局预设库对话框：浏览 / 整理库，或把库中布局载入当前工程。
 
@@ -12702,6 +12723,7 @@ class SubtitleRenderWindow(QWidget):
         self._reload_layout_presets_from_disk()
         dialog = LayoutLibraryDialog(
             presets=self._layout_presets,
+            layout_order=self._layout_order,
             project_layout_names={layout.name for layout in self._style.layouts},
             library_reference_height=self._app_default_style.layout_reference_height,
             project_usage=self._layout_usage_summary(),
@@ -12719,7 +12741,10 @@ class SubtitleRenderWindow(QWidget):
         基线随磁盘前移，下一次保存仍只提交自己的增量。
         """
 
-        raw = self._load_subtitle_settings().get("layout_presets")
+        settings = self._load_subtitle_settings()
+        if not self._layout_order_dirty:
+            self._restore_layout_order(settings)
+        raw = settings.get("layout_presets")
         loaded = (
             _layout_presets_from_dict(raw) if isinstance(raw, list) else []
         )

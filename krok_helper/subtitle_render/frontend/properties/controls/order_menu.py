@@ -1,15 +1,43 @@
-"""在角色选择菜单中拖动行，松开后由属性面板保存顺序。"""
+"""在角色和布局选择菜单中拖动行，松开后由属性面板保存顺序。"""
 
-from PyQt6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
+from PyQt6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtWidgets import QApplication, QFrame, QListWidget, QWidget
 from qfluentwidgets import themeColor
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
+from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedComboBox
 
-class RoleOrderMenu(ComboBoxMenu):
-    """前两行是全局和标题；普通点击选择角色，超过系统拖动距离才进入排序。"""
 
-    _FIRST_ROLE = 2
+class OrderableComboBox(WheelFocusedComboBox):
+    """按 itemData 排序，前 fixed_rows 项固定。"""
+
+    menuAboutToShow = Signal()
+    orderRequested = Signal(list)
+
+    def __init__(self, parent=None, *, fixed_rows=1):
+        super().__init__(parent)
+        self.fixed_rows = fixed_rows
+
+    def _createComboMenu(self):
+        self.menuAboutToShow.emit()
+        # Fluent 的 action 回调捕获建菜单时的下标，排序后按当时的键定位同一项。
+        self._menu_keys = [self.itemData(i) for i in range(self.count())]
+        return _OrderMenu(self)
+
+    def _onItemClicked(self, index):  # noqa: N802
+        current = self.findData(self._menu_keys[index])
+        if current >= 0:
+            super()._onItemClicked(current)
+
+    def close_stale_menu(self):
+        """外部增删或切工程时关闭旧列表；本次拖动引起的回显可以原地更新。"""
+        menu = self.dropMenu
+        if menu is not None and not menu.committing_order:
+            self._closeComboMenu()
+
+
+class _OrderMenu(ComboBoxMenu):
+    """普通点击选择，超过系统拖动距离才进入排序。"""
 
     def __init__(self, combo):
         super().__init__(combo)
@@ -51,13 +79,13 @@ class RoleOrderMenu(ComboBoxMenu):
                 return self.view.count()
             return None
         row = self.view.row(item)
-        if row < self._FIRST_ROLE:
+        if row < self._combo.fixed_rows:
             return None
         return row + int(self._position.y() > self.view.visualItemRect(item).center().y())
 
     def _update_line(self):
         boundary = self._insertion_boundary()
-        if self._pressed_row < self._FIRST_ROLE or boundary is None:
+        if self._pressed_row < self._combo.fixed_rows or boundary is None:
             self._line.hide()
             return
         viewport = self.view.viewport()
@@ -85,9 +113,9 @@ class RoleOrderMenu(ComboBoxMenu):
         bar.setValue(bar.value() + step)
         self._update_line()
 
-    def _move_role(self, source, boundary):
-        """面板接受新顺序后，原地移动菜单行和对应动作，保留活动角色及滚动位置。"""
-        if source < self._FIRST_ROLE or boundary is None or boundary in (source, source + 1):
+    def _move_item(self, source, boundary):
+        """面板接受新顺序后，原地移动菜单行和对应动作，保留选中项及滚动位置。"""
+        if source < self._combo.fixed_rows or boundary is None or boundary in (source, source + 1):
             return
         target = boundary - int(boundary > source)
         keys = [action.data() for action in self.menuActions()]
@@ -97,7 +125,7 @@ class RoleOrderMenu(ComboBoxMenu):
         keys.insert(target, keys.pop(source))
         self.committing_order = True
         try:
-            self._combo.roleOrderRequested.emit([key.removeprefix("custom:") for key in keys[self._FIRST_ROLE:]])
+            self._combo.orderRequested.emit(keys[self._combo.fixed_rows:])
         finally:
             self.committing_order = False
         if keys != self._combo_keys():
@@ -119,7 +147,7 @@ class RoleOrderMenu(ComboBoxMenu):
         QWidget.insertAction(self, before, action)
 
     def _combo_keys(self):
-        """核对当前工程的角色清单，防止弹出期间外部改动造成错位。"""
+        """核对当前工程的清单，防止弹出期间外部改动造成错位。"""
         return [self._combo.itemData(i) for i in range(self._combo.count())]
 
     def _reset_gesture(self):
@@ -151,7 +179,7 @@ class RoleOrderMenu(ComboBoxMenu):
                 self._position = event.position().toPoint()
                 if not self._dragging and (self._position - self._press_position).manhattanLength() >= QApplication.startDragDistance():
                     self._dragging = True
-                    if self._pressed_row >= self._FIRST_ROLE:
+                    if self._pressed_row >= self._combo.fixed_rows:
                         self._line.setStyleSheet(f"background: {themeColor().name()};")
                         self._scroll_timer.start()
                 if self._dragging:
@@ -163,7 +191,7 @@ class RoleOrderMenu(ComboBoxMenu):
                 boundary = self._insertion_boundary()
                 self._reset_gesture()
                 if dragging:
-                    self._move_role(source, boundary)
+                    self._move_item(source, boundary)
                 elif self.view.indexAt(self._position).row() == source:
                     self._onItemClicked(self.view.item(source))
                 return True

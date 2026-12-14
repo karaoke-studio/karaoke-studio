@@ -957,7 +957,7 @@ class LayoutCatalogController:
         while name in existing:
             number += 1
             name = f"布局 {number}"
-        layouts = list(style.layouts) + [LyricsLayout(name=name, **values)]
+        layouts = list(style.layouts) + [LyricsLayout(name=name, layout_id=f"layout-{uuid4().hex}", **values)]
         return {"layouts": layouts}, len(layouts)
 
     @staticmethod

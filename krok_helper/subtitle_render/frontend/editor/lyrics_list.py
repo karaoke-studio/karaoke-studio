@@ -159,6 +159,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
     GroupedAnimationComboBox,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.settings.layout_presets import ordered_layout_indices
 from krok_helper.subtitle_render.frontend.editor.line_post_filter import LinePostFilterEditor
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
 from krok_helper.subtitle_render.frontend.properties.text import bind as bind_property_text, caption as property_caption
@@ -1531,6 +1532,7 @@ class LyricsPanel(DropPanel):
         self._track: Optional[TimingTrack] = None
         self._title_mode = False
         self._role_options: list[str] = []
+        self._layout_order: tuple[str, ...] = ()
         # 每行元数据：(是否空行, 可渲染序号)；空行序号取 -1。
         # lane / 组号由序号 + 当前 Style 的行数动态推出（行数可随布局变化）。
         self._row_meta: list[tuple[bool, int]] = []
@@ -1770,6 +1772,14 @@ class LyricsPanel(DropPanel):
         index = self._source_combo.currentIndex()
         if index in self._replaceable_source_indices:
             self.sourceReplaceRequested.emit(index)
+
+    def set_layout_order(self, order: tuple[str, ...]) -> None:
+        self._layout_order = order
+
+    def _layout_choices(self):
+        yield 0, layout_display_name(self._style, "default")
+        for index in ordered_layout_indices(self._style, self._layout_order):
+            yield index, self._style.layouts[index - 1].name
 
     def set_role_options(self, options: list[str]) -> None:
         """设置可选的配色方案 / 角色名列表。"""
@@ -3406,9 +3416,6 @@ class LyricsPanel(DropPanel):
             for row in rows
             if row < len(self._track.lines)
         }
-        names = [layout_display_name(self._style, "default")] + [
-            layout.name for layout in self._style.layouts
-        ]
         selected_page_counts: list[int] = []
         selected_page_indices: set[int] = set()
         if self._resolved_page_plan is not None:
@@ -3437,7 +3444,7 @@ class LyricsPanel(DropPanel):
             layout_menu.addSeparator()
         max_page_rows = max(selected_page_counts, default=1)
         affected_lines = sum(selected_page_counts)
-        for index, name in enumerate(names):
+        for index, name in self._layout_choices():
             action = (
                 Action(_swatch_icon(QColor("#FF5A6F")), name, layout_menu)
                 if index in current_indices
@@ -3685,10 +3692,7 @@ class LyricsPanel(DropPanel):
                 mixed.setEnabled(False)
                 menu.addAction(mixed)
             menu.addSeparator()
-        names = [layout_display_name(self._style, "default")] + [
-            layout.name for layout in self._style.layouts
-        ]
-        for index, name in enumerate(names):
+        for index, name in self._layout_choices():
             action = Action(name, menu)
             action.setCheckable(True)
             action.setChecked(len(current_indices) == 1 and index in current_indices)

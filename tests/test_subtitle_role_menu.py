@@ -1,4 +1,4 @@
-"""通过实际角色下拉框验证点击选择、拖动排序和长菜单滚动。"""
+"""通过实际角色和布局下拉框验证点击选择、拖动排序和长菜单滚动。"""
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -21,9 +21,9 @@ def panel(qtbot):
     return widget
 
 
-def _open_menu(panel):
+def _open_menu(panel, *, layout=False):
     """从用户实际点击的组合框打开，不单独构造菜单。"""
-    combo = panel._singer_combo
+    combo = panel._layout_combo if layout else panel._singer_combo
     QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
     QApplication.processEvents()
     menu = combo.dropMenu
@@ -313,6 +313,97 @@ def test_two_menu_drags_save_and_reopen_with_same_lyrics(qapp, monkeypatch, tmp_
         assert [[ch.role_label for ch in line.chars] for line in restored._timing_track.lines] == labels
         assert not restored.has_unsaved_changes()
         menu.close()
+    finally:
+        restored.discard_unsaved()
+        restored.close()
+
+
+def test_layout_drag_keeps_selection_references_and_original_edit_target(panel, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TitleOverlay
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+    from krok_helper.subtitle_render.frontend.properties.property_panel import retranslate_properties
+    from tests.test_subtitle_property_localization import _use_catalog
+
+    layouts = [LyricsLayout(name=name, layout_id=key, line_gap_px=gap)
+               for name, key, gap in [("上移", "a", 51), ("B", "b", 52), ("C", "c", 53)]]
+    panel.set_style(Style(layouts=layouts, title_overlays=[TitleOverlay(layout_index=3)]))
+    original = list(panel.subtitle_style.layouts)
+    builtin_ids = [layout.layout_id for layout in original[3:]]
+    panel.setCurrentIndex(property_page_index("layout"))
+    panel.select_layout_index(2)
+    panel.set_layout_order(("a", "hidden", "b", "c"))
+    combo = panel._layout_combo
+    title = panel._title_cards[0].layout_combo
+    edits, orders = [], []
+    panel.styleChanged.connect(edits.append)
+    panel.layoutOrderChanged.connect(orders.append)
+    view = _open_menu(panel, layout=True).view
+    _drag(view, _row_point(view, 0), _row_point(view, 2))
+    _drag(view, _row_point(view, 2), _row_point(view, 0))
+    assert not orders
+    _drag(view, _row_point(view, 1), _row_point(view, 3, after=True))
+    _drag(view, _row_point(view, 2), _row_point(view, 1))
+    assert orders == [
+        ["b", "hidden", "c", "a", *builtin_ids],
+        ["c", "hidden", "b", "a", *builtin_ids],
+    ]
+    assert panel.current_layout_index() == 2 and panel._line_gap_spin.value() == 52
+    assert title.currentData() == 3
+    assert [title.itemData(row) for row in range(4)] == [0, 3, 2, 1]
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=_row_point(view, 3))
+    for language, hint in [("en_US", "Drag layouts"), ("ja_JP", "ドラッグ"), ("zh_CN", "拖动布局")]:
+        _use_catalog(monkeypatch, language)
+        retranslate_properties(panel)
+        assert hint in combo.toolTip()
+        assert [combo.itemData(row) for row in range(4)] == [0, 3, 2, 1]
+        assert combo.currentText() == "上移" and panel.current_layout_index() == 1
+        assert panel._line_gap_spin.value() == 51
+    assert not edits and panel.subtitle_style.layouts == original
+    panel._line_gap_spin.setValue(61)
+    assert [layout.line_gap_px for layout in panel.subtitle_style.layouts[:3]] == [61, 52, 53]
+
+
+def test_layout_drag_is_global_without_saving_the_project(qapp, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+    from tests.test_subtitle_render_project_store import _make_window, _write_demo_lrc
+
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    path = tmp_path / "before.yurika"
+    win = _make_window(qapp, monkeypatch)
+    try:
+        lrc = _write_demo_lrc(tmp_path / "lyrics.lrc", "[00:01:00]甲[00:02:00]\n[00:03:00]乙[00:04:00]\n")
+        assert win.load_from_lrc(lrc) is not None
+        assert win._write_project(path)
+        win.show()
+        prop = win._property_panel
+        prop.setCurrentIndex(property_page_index("layout"))
+        original = [layout.layout_id for layout in win._style.layouts]
+        refs = [line.layout_index for line in win._timing_track.lines]
+        view = _open_menu(prop, layout=True).view
+        _drag(view, _row_point(view, 3), _row_point(view, 1))
+        prop._layout_combo.dropMenu.close()
+        assert [index for index, _ in win._lyrics_panel._layout_choices()][:4] == [0, 3, 1, 2]
+        assert [layout.layout_id for layout in win._style.layouts] == original
+        assert [line.layout_index for line in win._timing_track.lines] == refs
+        assert not win.has_unsaved_changes()
+    finally:
+        win.discard_unsaved()
+        win.close()
+
+    restored = _make_window(qapp, monkeypatch)
+    try:
+        expected = [original[2], original[0], original[1], *original[3:]]
+
+        def visible_ids():
+            combo = restored._property_panel._layout_combo
+            return [restored._style.layouts[combo.itemData(i) - 1].layout_id
+                    for i in range(1, combo.count())]
+
+        assert visible_ids() == expected
+        assert restored._open_project_path(path, confirm_discard=False)
+        assert visible_ids() == expected
+        assert [line.layout_index for line in restored._timing_track.lines] == refs
+        assert not restored.has_unsaved_changes()
     finally:
         restored.discard_unsaved()
         restored.close()

@@ -113,6 +113,36 @@ class LayoutPreset:
         return str(self.layout.layout_id or "") in builtin_preset_layout_ids()
 
 
+def layout_order_from_settings(data: dict) -> tuple[str, ...]:
+    raw = data.get("layout_order")
+    if not isinstance(raw, list):
+        return ()
+    return tuple(dict.fromkeys(
+        key for key in raw if isinstance(key, str) and key and key != "default"
+    ))
+
+
+def merge_layout_order(previous: tuple[str, ...], visible: list[str]) -> tuple[str, ...]:
+    """只重排当前工程可见的布局，给其他工程独有的布局保留原来的位置。"""
+    moved = set(visible)
+    remaining = iter(visible)
+    result = [next(remaining) if key in moved else key for key in previous]
+    return (*result, *remaining)
+
+
+def layout_order_keys(style: Style) -> list[str]:
+    """与旧工程的 ensure_page_layout_defaults 使用相同的缺省编号。"""
+    return [layout.layout_id or f"legacy-{index}"
+            for index, layout in enumerate(style.layouts, 1)]
+
+
+def ordered_layout_indices(style: Style, order: tuple[str, ...]) -> list[int]:
+    """仅排序显示项。引用仍用工程原下标，未排过的布局按原顺序追加。"""
+    rank = {key: row for row, key in enumerate(order)}
+    keys = layout_order_keys(style)
+    return sorted(range(1, len(keys) + 1), key=lambda i: rank.get(keys[i - 1], len(rank)))
+
+
 def factory_layout_definitions() -> list[LyricsLayout]:
     """出厂布局全集（タイトル左上 + 1..8 行布局，共 9 条，1080 基准）。
 

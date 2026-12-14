@@ -74,6 +74,7 @@ from qfluentwidgets import (
     TransparentToolButton as FluentTransparentToolButton,
 )
 from krok_helper.qfluent_compat import dialog_actions, dialog_layout, install_fluent_tooltip
+from krok_helper.subtitle_render.frontend.properties.controls.order_menu import OrderableComboBox
 from krok_helper.subtitle_render.frontend.properties.controls.role_target import (
     RoleTargetComboBox, RoleTargetStrip,
 )
@@ -255,6 +256,9 @@ from krok_helper.subtitle_render.domain.models import (
     resolve_lit_appearance,
     resolve_lit_bpm_timing,
     resolve_volume_appearance,
+)
+from krok_helper.subtitle_render.settings.layout_presets import (
+    layout_order_keys, merge_layout_order, ordered_layout_indices,
 )
 from krok_helper.subtitle_render.settings.property_controllers import (
     _BUILTIN_LAYOUT_PRESET_IDS,
@@ -941,6 +945,7 @@ class PropertyPanel(QWidget):
     defaultSchemeSaveRequested = Signal(str)
     defaultLayoutSaveRequested = Signal(int)
     layoutLibraryRequested = Signal()
+    layoutOrderChanged = Signal(list)
     #: Ctrl+Z / Ctrl+Y pressed in a detached property window (the main window's
     #: shortcuts do not reach other top-level windows).
     undoRequested = Signal()
@@ -989,6 +994,7 @@ class PropertyPanel(QWidget):
         self._defer_pages = defer_pages
         self._pending_pages: dict[str, Generator] = {}
         self._pending_layout_index = 0
+        self._layout_order: tuple[str, ...] = ()
         self._pending_rolls = (None, None)
         self._pending_before_state = False
         self._role_sample_allowed = True
@@ -1536,7 +1542,9 @@ class PropertyPanel(QWidget):
     def set_project_generation(self, generation: int) -> None:
         """记录当前编辑的工程代号（宿主切换工程时推进）。"""
         if self._project_generation != generation:
-            self._singer_combo.close_stale_role_menu()
+            self._singer_combo.close_stale_menu()
+            if hasattr(self, "_layout_combo"):
+                self._layout_combo.close_stale_menu()
         self._project_generation = int(generation)
 
     def apply_role_registry_delta(
@@ -4459,11 +4467,12 @@ class PropertyPanel(QWidget):
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(6)
 
-        self._layout_combo = _WheelFocusedComboBox(nav)
+        self._layout_combo = OrderableComboBox(nav)
+        self._layout_combo.orderRequested.connect(self._apply_layout_order)
         _compact_control(self._layout_combo)
         bind(self._layout_combo.setToolTip,
-            "布局方案（N3 レイアウト設定）：下方「行位置 / 行距 / 余白 / 行布局」"
-            "编辑的是当前选中的布局；歌词行可分别引用不同布局（歌词列表右键应用）。"
+            "在下拉菜单中拖动布局即可调整所有工程的显示顺序，默认布局固定在首位。"
+            "下方编辑当前布局，在歌词列表中右键可为歌词应用布局。"
         )
         self._layout_combo.currentIndexChanged.connect(
             lambda _index: self._on_layout_combo_changed()
@@ -4675,17 +4684,38 @@ class PropertyPanel(QWidget):
         """当前选中的布局条目（0 = 默认布局；布局库「保存当前」用）。"""
         return self._current_layout_index()
 
+    def set_layout_order(self, order: tuple[str, ...]) -> None:
+        if order == self._layout_order:
+            return
+        self._layout_order = order
+        if "layout" in self._pending_pages:
+            self._refresh_title_layout_combo()
+        else:
+            self._refresh_layout_combo()
+
+    def _apply_layout_order(self, indices: list[int]) -> None:
+        keys = layout_order_keys(self._style)
+        if sorted(indices) != list(range(1, len(keys) + 1)):
+            return
+        visible = [keys[i - 1] for i in indices]
+        self.set_layout_order(merge_layout_order(self._layout_order, visible))
+        self.layoutOrderChanged.emit(list(self._layout_order))
+
+    def _populate_layout_choices(self, combo, style: Style) -> None:
+        combo.clear()
+        add_choice(combo, self._layout_display_name(style, "default"), 0)
+        for index in ordered_layout_indices(style, self._layout_order):
+            combo.addItem(style.layouts[index - 1].name, index)
+
     def _refresh_layout_combo(self, selected: Optional[int] = None) -> None:
         if selected is None:
             selected = self._current_layout_index()
         selected = min(max(selected, 0), len(self._style.layouts))
         combo = self._layout_combo
+        combo.close_stale_menu()
         blocked = combo.blockSignals(True)
         try:
-            combo.clear()
-            add_choice(combo, self._layout_display_name(self._style, "default"), 0)
-            for index, layout_def in enumerate(self._style.layouts, start=1):
-                combo.addItem(layout_def.name, index)
+            self._populate_layout_choices(combo, self._style)
             combo.setCurrentIndex(max(0, combo.findData(selected)))
         finally:
             combo.blockSignals(blocked)
@@ -6477,7 +6507,7 @@ class PropertyPanel(QWidget):
         self._split_editor.set_selected_position(value)
 
     def _refresh_scheme_combo(self, selected_key: Optional[str] = None) -> None:
-        self._singer_combo.close_stale_role_menu()
+        self._singer_combo.close_stale_menu()
         self._singer_combo.clear()
         add_choice(self._singer_combo, "全局默认", _GLOBAL_SCHEME_KEY)
         # 「标题」是内置方案：恒在列表中（标题外观由它描述），不参与角色分配。

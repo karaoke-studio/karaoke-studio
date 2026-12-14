@@ -396,8 +396,11 @@ class LayoutLibraryDialog(PropertyDialog):
         library_reference_height: int = LEGACY_PRESET_REFERENCE_HEIGHT,
         project_usage: Optional[dict[str, tuple[int, int]]] = None,
         parent: Optional[QWidget] = None,
+        *,
+        layout_order: tuple[str, ...] = (),
     ) -> None:
         super().__init__(parent)
+        self._layout_rank = {key: row for row, key in enumerate(layout_order)}
         bind(self.setWindowTitle, "布局预设库")
         self.resize(780, 540)
         self._presets = _normalized_presets(deepcopy(list(presets)))
@@ -580,7 +583,11 @@ class LayoutLibraryDialog(PropertyDialog):
         try:
             self._list.clear()
             self._items = {}
-            for preset in self._presets:
+            # 只改变列表显示顺序，库内容和默认加载标记保持原样。
+            for preset in sorted(
+                self._presets,
+                key=lambda p: self._layout_rank.get(p.layout.layout_id, len(self._layout_rank)),
+            ):
                 preset_id = str(preset.layout.layout_id or "")
                 item = QListWidgetItem()
                 item.setData(_PRESET_ID_ROLE, preset_id)

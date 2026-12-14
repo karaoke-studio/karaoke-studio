@@ -302,6 +302,8 @@ class AppPreferenceSaveInput:
     layout_presets_baseline: Optional[list[LayoutPreset]] = None
     """本实例上次见到的磁盘布局库；给出后只提交自己的增量（多实例共享库），
     ``None`` 保持整份覆盖（旧行为）。"""
+    layout_order: Optional[tuple[str, ...]] = None
+    """仅本实例主动拖动时提交，避免其他窗口保存偏好时覆盖全局顺序。"""
     cleared_layout_rows: tuple[int, ...] = ()
     """本实例刚把哪些行数档位显式保存为「全局默认布局」。
 
@@ -803,6 +805,8 @@ def prepare_app_preferences(
     # the end detaches the complete result once. Copying everything here too
     # duplicated the entire unchanged preset library on every animation edit.
     data = dict(existing)
+    if values.layout_order is not None:
+        data["layout_order"] = list(values.layout_order)
     if values.last_initial_file_directory:
         data["last_initial_file_directory"] = values.last_initial_file_directory
     data["style"] = merge_app_setting_field(

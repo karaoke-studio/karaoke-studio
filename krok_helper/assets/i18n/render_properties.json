@@ -519,7 +519,7 @@
     "布局库中已存在同名布局“{new_name}”。": ["A layout named “{new_name}” already exists in the library.", "ライブラリには既に「{new_name}」というレイアウトがあります。"],
     "布局库为空。可在布局页点「保存到布局库」，或恢复出厂预设。": ["The library is empty. Save a layout on the Layout page or restore factory presets.", "ライブラリは空です。レイアウトページから保存するか、出荷時のプリセットに戻してください。"],
     "布局方案": ["Layout preset", "レイアウト設定"],
-    "布局方案（N3 レイアウト設定）：下方「行位置 / 行距 / 余白 / 行布局」编辑的是当前选中的布局；歌词行可分别引用不同布局（歌词列表右键应用）。": ["Edit the selected layout’s line positions, spacing, margins and row layout below. Individual lyrics lines can use different layouts from the lyrics list’s context menu.", "選択中のレイアウトの行位置、行間、余白、行構成を下で編集します。歌詞一覧の右クリックメニューで行ごとに異なるレイアウトを指定できます。"],
+    "在下拉菜单中拖动布局即可调整所有工程的显示顺序，默认布局固定在首位。下方编辑当前布局，在歌词列表中右键可为歌词应用布局。": ["Drag layouts in the menu to change their order across all projects. The default layout stays first. Edit the selected layout below. Right-click in the lyrics list to apply a layout.", "メニュー内でレイアウトをドラッグすると、すべてのプロジェクトで表示順が変わります。既定のレイアウトは先頭に固定されます。選択中のレイアウトは下で編集できます。歌詞一覧で右クリックするとレイアウトを適用できます。"],
     "布局预设库": ["Layout library", "レイアウトライブラリ"],
     "帧率": ["Frame rate", "フレームレート"],
     "常规": ["Regular", "標準"],

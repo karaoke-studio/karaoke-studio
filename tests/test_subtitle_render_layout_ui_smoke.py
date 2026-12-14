@@ -107,6 +107,34 @@ def test_layout_navigation_buttons_are_all_wired(
     window.deleteLater()
 
 
+def test_global_layout_order_survives_other_window_saves_and_sorts_library(qapp, monkeypatch):
+    settings = _Recorder()
+    window = mw.SubtitleRenderWindow(embedded=True, settings_provider=settings)
+    try:
+        # 模拟另一个实例先完成排序，本窗口仅保存无关偏好。
+        order = ["builtin-3", "title-default"]
+        settings.data["layout_order"] = order
+        window._save_persisted_state()
+        assert settings.data["layout_order"] == order
+        panel = window._property_panel
+        combo = panel._layout_combo
+        assert window._style.layouts[combo.itemData(1) - 1].layout_id == "builtin-3"
+
+        rows = []
+        def capture(dialog):
+            rows.extend(dialog._list.item(i).data(Qt.ItemDataRole.UserRole)
+                        for i in range(dialog._list.count()))
+            return 0
+
+        monkeypatch.setattr(LayoutLibraryDialog, "exec", capture)
+        panel._layout_library_btn.click()
+        assert rows[:2] == order
+        assert window._layout_presets[0].layout.layout_id == "title-default"
+    finally:
+        window.close()
+        window.deleteLater()
+
+
 def test_layout_library_dialog_every_control_is_wired(
     qapp, answer_dialogs
 ) -> None:

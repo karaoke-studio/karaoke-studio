@@ -465,10 +465,7 @@ class TitleCard:
         combo = self.layout_combo
         blocked = combo.blockSignals(True)
         try:
-            combo.clear()
-            add_choice(combo, self._host._layout_display_name(style, "default"), 0)
-            for index, layout_def in enumerate(style.layouts, start=1):
-                combo.addItem(layout_def.name, index)
+            self._host._populate_layout_choices(combo, style)
             target = overlay.layout_index if overlay.layout_index is not None else 0
             row = combo.findData(int(target))
             if row < 0 and overlay.layout_index is not None:
