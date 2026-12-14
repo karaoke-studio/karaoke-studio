@@ -127,15 +127,16 @@ class RoleTargetStrip(QWidget):
         return f"""
             QPushButton#RoleShortcut {{
                 background: transparent; color: {p.text_primary};
-                border: 1px solid transparent; border-radius: 5px;
+                border: 1px solid transparent; border-radius: 9px;
                 padding: 0 6px;
             }}
             QPushButton#RoleShortcut:hover {{ background: {p.secondary_button_hover_bg}; }}
             QPushButton#RoleShortcut:checked {{
-                background: {p.secondary_button_pressed_bg};
-                border-bottom: 2px solid {p.accent_primary};
+                background: {p.accent_subtle_bg};
+                color: {p.result_accent_text};
+                font-weight: 600;
             }}
-            QPushButton#RoleShortcut:focus {{ border-color: {p.input_border_focus}; }}
+            QPushButton#RoleShortcut:focus:!checked {{ border-color: {p.input_border_focus}; }}
         """
 
     def fit(self, available: int, style: Style) -> None:
