@@ -248,29 +248,18 @@ def test_unknown_selected_size_does_not_use_another_format_size(page: VideoDownl
     assert page.info_value_labels["filesize"].text() == "-"
 
 
-def test_video_details_copy_full_values(page: VideoDownloadPage, monkeypatch) -> None:
+def test_video_details_text_is_mouse_selectable_in_full(page: VideoDownloadPage) -> None:
+    from PyQt6.QtCore import Qt
+
     task = page._tasks[0]
     page._current_task_id = task.task_id
     task.info.title = "很长的视频标题" * 20
     task.info.uploader = "某位作者"
-    task.info.webpage_url = "https://www.bilibili.com/video/BV1xx411c7mD"
     page.info_value_labels["title"].resize(80, 20)
     page._refresh_preview()
-    assert page.info_value_labels["title"].text() != task.info.title
 
-    shown_actions: list[str] = []
-    monkeypatch.setattr(
-        "krok_helper.video_download.video_download_page.RoundMenu.exec",
-        lambda menu, *_args, **_kwargs: shown_actions.extend(action.text() for action in menu.actions()),
-    )
-    page.info_value_labels["title"].customContextMenuRequested.emit(page.info_value_labels["title"].rect().center())
-    assert shown_actions == ["复制标题", "复制视频链接", "复制全部信息"]
-
-    page._copy_video_info(page._video_info_values(task)["title"])
-    assert QApplication.clipboard().text() == task.info.title
-
-    page._copy_video_info(page._video_info_text(task))
-    copied = QApplication.clipboard().text().splitlines()
-    assert copied[0] == f"标题：{task.info.title}"
-    assert "作者：某位作者" in copied
-    assert copied[-1] == "链接：https://www.bilibili.com/video/BV1xx411c7mD"
+    labels = page.info_value_labels
+    assert labels["title"].text() == task.info.title
+    assert labels["uploader"].text().endswith("某位作者")
+    for label in labels.values():
+        assert label.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse

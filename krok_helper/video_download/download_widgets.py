@@ -46,6 +46,24 @@ class PreviewLabel(QLabel):
         self._fit()
 
 
+class SelectableInfoLabel(QLabel):
+    """Show the full value, wrapped, so a mouse drag selects and copies the real text."""
+
+    def __init__(self):
+        super().__init__()
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        policy = self.sizePolicy()
+        # Never let a long unbroken title widen the card.
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.setSizePolicy(policy)
+
+    def set_value(self, text: str):
+        self.setText(text)
+        self.setAccessibleName(text)
+
+
 class ComboTextFit(QObject):
     """Fit the closed Fluent button without shortening the menu or the item data."""
 

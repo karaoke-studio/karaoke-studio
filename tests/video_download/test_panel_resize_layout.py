@@ -586,7 +586,7 @@ def test_detail_navigation_shows_position_and_preserves_individual_titles(page, 
     assert "Live session 2" in page.task_switch_combo.itemText(1)
     page.next_task_button.click()
     assert page.task_switch_combo.text() == "2 / 3"
-    assert page.info_value_labels["title"].toolTip() == "Live session 2"
+    assert page.info_value_labels["title"].text() == "Live session 2"
     page.task_switch_combo.setCurrentIndex(2)
     assert page.task_switch_combo.text() == "3 / 3"
     assert page.download_table.currentRow() == 2
@@ -642,8 +642,9 @@ def test_long_details_fit_without_shortening_the_task_or_selected_options(page, 
     for width, compact in ((1000, True), (1600, False)):
         page.resize(width, 800)
         qtbot.waitUntil(lambda: page.detail_body._compact == compact and page.audio_track_combo.isVisible())
-        assert page._current_task().title == label.toolTip() == title
-        assert len(label.text()) < len(title) and label.text().endswith("P2")
+        # The title wraps in full so a mouse drag copies the real text.
+        assert page._current_task().title == label.text() == title
+        assert label.width() <= page.detail_body.width()
         assert len(page.filename_preview.text()) < len(page.filename_preview.toolTip())
         for combo in (page.format_combo, page.audio_track_combo):
             assert combo.currentText() in combo.toolTip()
