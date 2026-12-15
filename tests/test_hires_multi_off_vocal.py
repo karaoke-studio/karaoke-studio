@@ -220,7 +220,8 @@ class TestDropZoneLoadedState:
 
     def test_a_loaded_card_shows_the_file_name_instead_of_the_format_hint(self, tmp_path) -> None:
         zone = self._zone()
-        assert not zone.hint_label.isHidden() and zone.name_label.isHidden()
+        assert zone.name_label.isHidden()
+        assert not zone._format_label.isHidden() and zone._format_label.text() == "格式说明"
         assert zone.action_label.text() == "点击选择文件，或直接拖进这个区域"
         audio = tmp_path / "原唱.flac"
         audio.write_bytes(b"x")
@@ -231,8 +232,9 @@ class TestDropZoneLoadedState:
         assert zone.toolTip() == str(audio)
         assert zone._status_badge.text() == "✓ 已放入"
         assert zone.action_label.text() == "点击或拖入新文件以替换"
+        assert zone._format_label.isHidden()
         zone.clear_path()
-        assert not zone.hint_label.isHidden() and zone.name_label.isHidden()
+        assert zone.name_label.isHidden() and not zone._format_label.isHidden()
         assert zone.hint_label.text() == "格式说明"
         assert zone._status_badge.isHidden()
 

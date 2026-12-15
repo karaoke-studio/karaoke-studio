@@ -75,7 +75,6 @@ from krok_helper.pipeline import (
 from krok_helper.ui_kit import (
     CardWidget,
     ControlBar,
-    foreground_icon,
     apply_safe_label_metrics,
     workbench_ui_fonts,
 )
@@ -261,7 +260,6 @@ class DropZoneCard(DropHighlight, CardWidget):
         extensions: set[str],
         min_height: int = 220,
         icon_text: str | FIF = "",
-        placeholder_icon: str | FIF = "",
         accent_key: str = "blue",
         multiple: bool = False,
         parent: QWidget | None = None,
@@ -279,6 +277,9 @@ class DropZoneCard(DropHighlight, CardWidget):
         #: 当前这条已不在磁盘上（被移动/删除）。
         self._missing = False
         self._source_title = title
+        self._icon_source = icon_text if isinstance(icon_text, FIF) else None
+        #: 已画上的 (图标, 颜色)，避免每次拖拽经过都重建图标。
+        self._painted_icons: dict[str, tuple] = {}
         self._default_action_text = "点击选择文件，或直接拖进这个区域"
 
         self.setObjectName("DropZoneCard")
@@ -287,8 +288,9 @@ class DropZoneCard(DropHighlight, CardWidget):
         self.setMinimumHeight(min_height)
 
         layout = self.createVBoxLayout()
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(6)
+        self._layout = layout
 
         title_row = QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
@@ -298,16 +300,12 @@ class DropZoneCard(DropHighlight, CardWidget):
         # 顶层窗口闪现，随后 addWidget reparent 才把它收回（启动闪小窗根因）。
         # Avoid loading a full color emoji face at several sizes on first
         # paint. Keep text support for custom drop zones.
-        def symbol(value, size):
-            if isinstance(value, FIF):
-                widget = IconWidget(foreground_icon(value.icon()), self)
-                widget.setFixedSize(size, size)
-                return widget
-            label = QLabel(value, self)
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            return label
-
-        self.icon_label = symbol(icon_text, 20)
+        if isinstance(icon_text, FIF):
+            self.icon_label = IconWidget(self)
+            self.icon_label.setFixedSize(20, 20)
+        else:
+            self.icon_label = QLabel(icon_text, self)
+            self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.icon_label.setObjectName("DropZoneIcon")
         self.icon_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.icon_label.setVisible(bool(icon_text))
@@ -316,22 +314,18 @@ class DropZoneCard(DropHighlight, CardWidget):
         self.title_label.setObjectName("DropZoneTitle")
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         title_font = self.font()
-        title_font.setPointSize(12)
+        title_font.setPointSizeF(11.5)
         title_font.setBold(True)
         apply_safe_label_metrics(self.title_label, title_font)
         title_row.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
         title_row.addWidget(self.title_label, 1, Qt.AlignmentFlag.AlignVCenter)
 
+        # 多条伴奏时在文件名上方说明「共 N 条」；其余时候文字保留格式说明但不显示。
         self._base_hint = hint
         self.hint_label = QLabel(hint)
         self.hint_label.setObjectName("DropZoneHint")
         self.hint_label.setWordWrap(True)
         self.hint_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-        self._has_placeholder = bool(placeholder_icon)
-        self.placeholder_label = symbol(placeholder_icon, 18)
-        self.placeholder_label.setObjectName("DropZonePlaceholder")
-        self.placeholder_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         # 放入后先给醒目的文件名，再给小一号的所在目录；完整路径在悬停提示里。
         self.name_label = _MaterialPath("")
@@ -348,10 +342,12 @@ class DropZoneCard(DropHighlight, CardWidget):
         self.path_label.setObjectName("DropZonePath")
         workbench_ui_fonts().bind_fixed(self.path_label)
         self.path_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.path_label.hide()
 
         self.action_label = QLabel(self._default_action_text)
         self.action_label.setObjectName("DropZoneAction")
         self.action_label.setWordWrap(True)
+        self.action_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.action_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self._status_badge = QLabel("✓", self)
@@ -383,22 +379,34 @@ class DropZoneCard(DropHighlight, CardWidget):
         self._flip_overlay = CardFlipOverlay(self)
         self._flip_anim: QPropertyAnimation | None = None
 
-        layout.addLayout(title_row)
-        layout.addWidget(self.hint_label)
-        layout.addSpacing(2)
-        layout.addWidget(self.name_label)
-        layout.addWidget(self.path_label)
-        layout.addStretch(1)
+        # 操作区：空卡时铺满卡片、居中放「图标 + 提示 + 支持格式」（与音频合成页的
+        # 拖放区同款）；放入后收成底部一行「替换 / 追加」。
         action = QWidget(self)
         action.setObjectName("DropZoneTarget")
         action.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         action.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        row = QHBoxLayout(action)
-        row.setContentsMargins(10, 9, 10, 9)
-        row.setSpacing(8)
-        row.addWidget(self.placeholder_label)
-        self.action_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        row.addWidget(self.action_label, 1)
+        self._action_box = action
+        column = QVBoxLayout(action)
+        column.setContentsMargins(10, 8, 10, 8)
+        column.setSpacing(4)
+        self._action_column = column
+        self._drop_icon = IconWidget(action)
+        self._drop_icon.setFixedSize(26, 26)
+        self._format_label = QLabel(hint, action)
+        self._format_label.setObjectName("DropZoneFormat")
+        self._format_label.setWordWrap(True)
+        self._format_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        column.addStretch(1)
+        column.addWidget(self._drop_icon, 0, Qt.AlignmentFlag.AlignHCenter)
+        column.addWidget(self.action_label)
+        column.addWidget(self._format_label)
+        column.addStretch(1)
+
+        layout.addLayout(title_row)
+        layout.addWidget(self.hint_label)
+        layout.addWidget(self.name_label)
+        layout.addWidget(self.path_label)
+        layout.addStretch(1)
         layout.addWidget(action)
         self.retranslate_ui()
         # 跟随主题切换重刷颜色（延迟到下个 event loop iter，参见
@@ -518,8 +526,9 @@ class DropZoneCard(DropHighlight, CardWidget):
             self.hint_label.setText(_t("已放入 {total} 个伴奏音频，将各生成一个混流视频。", total=total))
         else:
             self.hint_label.setText(_t(self._base_hint))
-        # 放入后格式说明就没用了，换成文件名；多条伴奏时保留「共 N 条」那句。
-        self.hint_label.setVisible(current is None or show_pager)
+        self._format_label.setText(_t(self._base_hint))
+        # 格式说明只在空卡的居中提示里出现；多条伴奏时在文件名上方说明「共 N 条」。
+        self.hint_label.setVisible(show_pager)
         self._refresh_style()
 
     def _flip_to(self, index: int) -> None:
@@ -627,6 +636,12 @@ class DropZoneCard(DropHighlight, CardWidget):
         self.remove_current()
         self.pathsChanged.emit()
 
+    def _paint_icon(self, widget: IconWidget, key: str, source: FIF | None, color: str) -> None:
+        if source is None or self._painted_icons.get(key) == (source, color):
+            return
+        self._painted_icons[key] = (source, color)
+        widget.setIcon(source.icon(color=QColor(color)))
+
     def _refresh_style(self) -> None:
         from krok_helper.theme_workbench import palette, scheme_for_accent
 
@@ -635,28 +650,34 @@ class DropZoneCard(DropHighlight, CardWidget):
         role = scheme.dark if p.is_dark else scheme.light
         selected = self.path is not None
         missing = selected and self._missing
+        dragging = self._drag_state != "idle"
         action_values: dict[str, int] = {}
         self._set_drop_active(self._drag_state == "accept")
+
         if selected:
-            # 已放入：整张卡染上本卡的强调色，底部按钮改说「替换 / 追加」，
-            # 一眼就能和空卡区分开。
-            # 底部按钮改成透明底、同色系描边，和染色后的卡片融成一体。
-            background, border = role.selection_bg, role.primary
-            target, accent = "transparent", role.result_text
+            # 已放入：整张卡染上本卡的强调色、加粗描边；底部「替换 / 追加」一行
+            # 用透明底同色描边，和卡片融成一体。
+            background, border, line, width = role.selection_bg, role.primary, "solid", 2
+            accent, edge = role.result_text, role.hover_border
             action_text = "点击或拖入更多伴奏以追加" if self.multiple else "点击或拖入新文件以替换"
             if missing:
                 background, border = p.error_bg, p.error_text
-                accent = p.error_text
+                accent = edge = p.error_text
         else:
-            background, border = p.card_bg, p.card_border
-            target, accent = role.subtle_bg, role.result_text
+            # 空卡：凹进去的浅底虚线框，像音频合成页的拖放区。
+            background, border, line, width = p.input_bg, p.input_border_hover, "dashed", 1
+            accent, edge = p.text_primary, role.hover_border
             action_text = self._default_action_text
+        drop_icon = FIF.FOLDER_ADD
+        icon_color = p.error_text if missing else role.primary
         if self._drag_state == "reject":
-            background, border = p.error_bg, p.error_text
-            target, accent = p.card_bg, p.error_text
+            background, border, line, width = p.error_bg, p.error_text, "dashed", 2
+            accent = icon_color = p.error_text
             action_text = "这个文件类型不支持，请换一个文件"
         elif self._drag_state == "accept":
-            target, accent = role.primary, role.on_accent
+            background = role.selection_bg if selected else role.subtle_bg
+            border, line, width = role.primary, "dashed", 2
+            accent, drop_icon = role.result_text, FIF.DOWNLOAD
             if self.multiple and selected:
                 action_text = "松开鼠标即可追加 {count} 个文件"
                 action_values = {"count": max(self._drag_count, 1)}
@@ -665,52 +686,56 @@ class DropZoneCard(DropHighlight, CardWidget):
             else:
                 action_text = "松开鼠标即可导入这个文件"
 
-        target_border = role.hover_border if self._drag_state == "idle" else border
-        if selected and missing and self._drag_state == "idle":
-            target_border = p.error_text
-        target_line = "solid" if selected or self._drag_state != "idle" else "dashed"
+        # 空卡（或拖拽经过空卡）时操作区铺满并居中；放入后收到底部一行。
+        centered = not selected
+        self._layout.setStretch(4, 0 if centered else 1)
+        self._layout.setStretch(5, 1 if centered else 0)
+        self._action_column.setStretch(0, 1 if centered else 0)
+        self._action_column.setStretch(4, 1 if centered else 0)
+        self._action_column.setContentsMargins(10, 8, 10, 8)
+        self._drop_icon.setVisible(centered)
+        self._format_label.setVisible(centered)
+        self._paint_icon(self._drop_icon, "drop", drop_icon, icon_color)
+        if isinstance(self.icon_label, IconWidget):
+            self._paint_icon(self.icon_label, "title", self._icon_source,
+                             p.error_text if missing else role.primary)
         self.action_label.setText(_t(action_text, **action_values))
-        self.placeholder_label.setVisible(not selected and self._has_placeholder and self._drag_state == "idle")
         self._status_badge.setVisible(selected)
         self._status_badge.setText(_t("! 文件不存在") if missing else _t("✓ 已放入"))
         self._status_badge.setToolTip(
             _t("这个文件已被移动或删除，请重新选择或移除。") if missing else ""
         )
-        # 实心角标：比浅色底的小药丸更醒目。
         badge_bg = p.error_text if missing else p.success_text
-        # 标题行小角标与底部按钮共用一种描边色，丢失时一起转红。
-        edge = p.error_text if missing else role.hover_border
-        badge_text = p.card_bg
+        target_border = (border if dragging else edge) if selected else "transparent"
         self._background_color = background
         # Changing the current file or paging through accompaniments usually
         # needs only a label update. Avoid repolishing the entire card then.
         sheet = f"""
             QFrame#DropZoneCard {{
                 background: {background};
-                border: {2 if selected else 1}px solid {border};
-                {p.raised_edge_qss if border == p.card_border else ""}
+                border: {width}px {line} {border};
                 border-radius: 10px;
             }}
             QFrame#DropZoneCard QLabel {{ background: transparent; border: 0; }}
             QLabel#DropZoneTitle {{
-                color: {p.title_text}; font-size: 12pt; font-weight: 700;
+                color: {p.title_text}; font-size: 11.5pt; font-weight: 700;
             }}
-            QLabel#DropZoneHint {{ color: {p.text_secondary}; font-size: 10pt; }}
+            QLabel#DropZoneHint {{ color: {p.text_secondary}; font-size: 9.5pt; }}
             QLabel#DropZoneName {{
                 color: {p.error_text if missing else p.text_primary};
                 font-size: 12pt; font-weight: 700;
             }}
-            QLabel#DropZonePath {{
-                color: {p.text_secondary if selected else p.text_hint};
-                font-size: {"9pt" if selected else "10pt"};
-            }}
+            QLabel#DropZonePath {{ color: {p.text_secondary}; font-size: 9pt; }}
             QWidget#DropZoneTarget {{
-                background: {target}; border-radius: 7px;
-                border: 1px {target_line} {target_border};
+                background: transparent; border-radius: 7px;
+                border: 1px solid {target_border};
             }}
-            QLabel#DropZoneAction {{ color: {accent}; font-size: 10pt; font-weight: 600; }}
+            QLabel#DropZoneAction {{
+                color: {accent}; font-size: {"10.5pt" if centered else "10pt"}; font-weight: 600;
+            }}
+            QLabel#DropZoneFormat {{ color: {p.text_hint}; font-size: 9pt; }}
             QFrame#DropZoneCard QLabel#DropZoneStatusBadge {{
-                background: {badge_bg}; color: {badge_text};
+                background: {badge_bg}; color: {p.card_bg};
                 border-radius: 11px; font-size: 9.5pt; font-weight: 700; padding: 0 9px;
             }}
             QFrame#DropZoneCard QLabel#DropZonePageBadge {{
@@ -839,100 +864,179 @@ class HiResPage(QWidget):
         return True
 
     def _build_ui(self):
-        from krok_helper.theme_workbench import style_inset_edit, style_primary_button
+        from qfluentwidgets import CaptionLabel, StrongBodyLabel
+
+        from krok_helper.theme_workbench import (
+            palette as _wb_pal,
+            style_description,
+            style_inset_edit,
+            style_primary_button,
+            themed as _wb_th,
+        )
 
         def bind_captions(*widgets):
             self._static_texts.extend((w.setText, w.text()) for w in widgets)
+
+        def card_header(source: str, icon: FIF, color: str, parent: QWidget) -> QHBoxLayout:
+            """卡片标题行：彩色图标 + 粗体标题，与音频合成 / 投稿页同款。"""
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            icon_widget = IconWidget(icon.icon(color=QColor(color)), parent)
+            icon_widget.setFixedSize(20, 20)
+            title = StrongBodyLabel(source, parent)
+            bind_captions(title)
+            row.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignVCenter)
+            row.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
+            return row
+
+        def field_label(source: str, parent: QWidget) -> QLabel:
+            label = QLabel(source, parent)
+            _wb_th(label, lambda: f"color: {_wb_pal().text_secondary}; font-size: 10pt; background: transparent;")
+            bind_captions(label)
+            return label
 
         shell = QVBoxLayout(self)
         shell.setContentsMargins(20, 14, 20, 14)
         shell.setSpacing(12)
 
-        header = QVBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(6)
-        title = QLabel("卡拉 OK 字幕视频一键 Hi-Res 生成")
-        title.setObjectName("PageTitle")
-        desc = QLabel("把字幕视频拖进下方卡片，再按需放入原唱音频和 / 或伴奏音频。至少提供一条音频就可以开始生成。")
-        desc.setWordWrap(True)
-        from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
-        _wb_th(desc, lambda: f"color: {_wb_pal().text_secondary}; font-size: 10.5pt;")
-        header.addWidget(title)
-        header.addWidget(desc)
-        shell.addLayout(header)
+        # ── 素材：三张拖放卡 ───────────────────────────────────────────
+        material_card = CardWidget(radius=10, padding=(16, 14, 16, 16), spacing=12)
+        material_layout = material_card.createVBoxLayout()
+        material_header = card_header("素材", FIF.LIBRARY, "#F04452", material_card)
+        material_hint = CaptionLabel("至少放入一条音频；字幕视频决定输出文件名和输出目录。", material_card)
+        style_description(material_hint)
+        bind_captions(material_hint)
+        material_header.addSpacing(4)
+        material_header.addWidget(material_hint, 1, Qt.AlignmentFlag.AlignVCenter)
+        material_layout.addLayout(material_header)
 
-        settings_card = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=10)
+        card_row = QHBoxLayout()
+        card_row.setContentsMargins(0, 0, 0, 0)
+        card_row.setSpacing(12)
+        self.video_zone = DropZoneCard(
+            title="字幕视频",
+            hint="支持 mkv / mp4 / mov / avi",
+            extensions=VIDEO_EXTENSIONS,
+            min_height=168,
+            icon_text=FIF.MOVIE,
+            accent_key="blue",
+            parent=material_card,
+        )
+        self.video_zone.browseRequested.connect(self._choose_video)
+        self.video_zone.pathChanged.connect(self.set_video_path)
+        self.video_zone.pathsChanged.connect(self._refresh_video_fields)
+
+        self.on_vocal_zone = DropZoneCard(
+            title="原唱音频",
+            hint="支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4",
+            extensions=HIRES_AUDIO_EXTENSIONS,
+            min_height=168,
+            icon_text=FIF.MICROPHONE,
+            accent_key="violet",
+            parent=material_card,
+        )
+        self.on_vocal_zone.browseRequested.connect(self._choose_on_audio)
+        self.on_vocal_zone.pathChanged.connect(self.set_on_vocal_path)
+
+        self.off_vocal_zone = DropZoneCard(
+            title="伴奏音频",
+            hint="可放入多条，每条各出一个视频\n支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4",
+            extensions=HIRES_AUDIO_EXTENSIONS,
+            min_height=168,
+            icon_text=FIF.MUSIC,
+            accent_key="mint",
+            multiple=True,
+            parent=material_card,
+        )
+        self.off_vocal_zone.browseRequested.connect(self._choose_off_audio)
+        # 不接 pathChanged -> set_off_vocal_path：多文件卡在拖放里已经把自己更新好了，
+        # 再回写一次等于 set_path，会把整份列表塌成一条。
+
+        card_row.addWidget(self.video_zone, 1)
+        card_row.addWidget(self.on_vocal_zone, 1)
+        card_row.addWidget(self.off_vocal_zone, 1)
+        material_layout.addLayout(card_row)
+        shell.addWidget(material_card)
+        yield
+
+        # ── 输出：目录 + 视频内前后黑 ─────────────────────────────────
+        settings_card = CardWidget(radius=10, padding=(16, 14, 16, 16), spacing=10)
         settings_layout = settings_card.createGridLayout()
-        settings_layout.setHorizontalSpacing(14)
+        settings_layout.setHorizontalSpacing(12)
         settings_layout.setVerticalSpacing(10)
-        output_label = QLabel("输出目录")
-        _wb_th(output_label, lambda: f'font-size: 11pt; font-weight: 400; color: {_wb_pal().text_secondary};')
-        self.output_dir_label = _MaterialPath("跟随字幕视频所在目录")
-        _wb_th(self.output_dir_label, lambda: f'font-size: 11pt; color: {_wb_pal().text_primary}; font-weight: 500;')
-        ffmpeg_title = QLabel("FFmpeg 目录 ⓘ")
-        ffmpeg_title.setToolTip('FFmpeg 目录、输出命名等偏好设置可在"设置"窗口中调整并保存到本地。')
-        _wb_th(ffmpeg_title, lambda: f'font-size: 11pt; font-weight: 400; color: {_wb_pal().text_secondary};')
+        settings_header = card_header("输出", FIF.FOLDER, "#2F6BFF", settings_card)
+        settings_header.addStretch(1)
+        settings_button = QPushButton(FIF.SETTING, "命名设置", settings_card)
+        settings_button.setToolTip("输出文件命名、FFmpeg 目录等偏好在设置窗口中调整。")
+        settings_button.clicked.connect(lambda: self._host.open_settings_window("hires"))
+        settings_header.addWidget(settings_button)
+        settings_layout.addLayout(settings_header, 0, 0, 1, 2)
+
+        # 未挂到布局：FFmpeg 目录只在设置窗口里改，这里保留文字供外壳同步。
         self.hires_ffmpeg_label = QLabel(FFMPEG_DIR_PLACEHOLDER)
         self.hires_ffmpeg_label.setWordWrap(True)
-        settings_button = QPushButton(FIF.SETTING, "设置")
-        settings_button.clicked.connect(lambda: self._host.open_settings_window("hires"))
-        settings_layout.addWidget(output_label, 0, 0)
-        settings_layout.addWidget(self.output_dir_label, 0, 1)
-        settings_layout.addWidget(settings_button, 0, 2)
-        yield
+
+        output_field = QWidget(settings_card)
+        output_field.setObjectName("HiResOutputField")
+        output_field.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        output_field.setMinimumHeight(34)
+        output_row = QHBoxLayout(output_field)
+        output_row.setContentsMargins(12, 0, 12, 0)
+        self.output_dir_label = _MaterialPath("跟随字幕视频所在目录")
+        output_row.addWidget(self.output_dir_label, 1)
+        _wb_th(output_field, lambda: (
+            f"QWidget#HiResOutputField {{ background: {_wb_pal().input_bg};"
+            f" border: 1px solid {_wb_pal().input_border}; border-radius: 8px; }}"
+            f" QWidget#HiResOutputField QLabel {{ background: transparent; border: 0;"
+            f" color: {_wb_pal().text_primary}; font-size: 10.5pt; }}"
+        ))
+        settings_layout.addWidget(field_label("输出目录", settings_card), 1, 0)
+        settings_layout.addWidget(output_field, 1, 1)
         settings_layout.setColumnStretch(1, 1)
+        yield
 
         timing_hint = (
             "从字幕成片转交时自动带入；手动选择成片时按秒填写，例如 1.200。"
         )
 
-        def _make_roll_row(
-            title: str,
-            segment: str,
-        ) -> QHBoxLayout:
+        def _make_roll_row(title: str, segment: str) -> QHBoxLayout:
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(8)
-            time_label = QLabel(title)
-            _wb_th(
-                time_label,
-                lambda: f"font-size: 11pt; color: {_wb_pal().text_secondary};",
-            )
             time_edit = self._make_roll_seconds_edit(timing_hint)
             style_inset_edit(time_edit)
-            time_edit.setFixedWidth(80)
-            seconds_label = QLabel("秒")
-            path_label = QLabel("音频路径：")
-            _wb_th(
-                path_label,
-                lambda: f"font-size: 11pt; color: {_wb_pal().text_secondary};",
-            )
+            time_edit.setFixedWidth(88)
+            seconds_label = field_label("秒", settings_card)
+            path_label = field_label("音频路径", settings_card)
             path_edit = FluentLineEdit(self)
             style_inset_edit(path_edit)
             path_edit.setReadOnly(True)
             path_edit.setPlaceholderText("未设置（从原视频截取）")
-            tag = QLabel("【原视频截取】", settings_card)
-            _wb_th(
-                tag,
-                lambda: f"font-size: 10.5pt; color: {_wb_pal().result_accent_text};",
-            )
-            browse = QPushButton("浏览")
-            browse.setMinimumHeight(30)
+            tag = QLabel("原视频截取", settings_card)
+            tag.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            tag.setFixedHeight(24)
+            _wb_th(tag, lambda: (
+                f"background: {_wb_pal().accent_subtle_bg}; color: {_wb_pal().result_accent_text};"
+                " border-radius: 12px; padding: 0 10px; font-size: 9pt; font-weight: 600;"
+            ))
+            tag.setToolTip("没有单独的音频时，从所选字幕视频中截取这一段。")
+            browse = QPushButton(FIF.FOLDER, "浏览")
             browse.clicked.connect(
                 lambda _checked=False, key=segment: self._choose_roll_audio(key)
             )
-            row.addWidget(time_label)
             row.addWidget(time_edit)
             row.addWidget(seconds_label)
-            row.addSpacing(12)
+            row.addSpacing(14)
             row.addWidget(path_label)
             row.addWidget(path_edit, 1)
             row.addWidget(tag)
             row.addWidget(browse)
-            bind_captions(time_label, seconds_label, path_label, tag, browse)
+            bind_captions(tag, browse)
             self._static_texts.extend((
                 (time_edit.setToolTip, timing_hint),
                 (path_edit.setPlaceholderText, path_edit.placeholderText()),
+                (tag.setToolTip, tag.toolTip()),
             ))
             if segment == "pre":
                 self.pre_roll_edit = time_edit
@@ -944,80 +1048,19 @@ class HiResPage(QWidget):
                 self.post_roll_audio_tag = tag
             return row
 
-        settings_layout.addLayout(
-            _make_roll_row(
-                "视频内前黑时长：",
-                "pre",
-            ),
-            1,
-            0,
-            1,
-            3,
-        )
+        settings_layout.addWidget(field_label("视频内前黑时长", settings_card), 2, 0)
+        settings_layout.addLayout(_make_roll_row("视频内前黑时长", "pre"), 2, 1)
         yield
-        settings_layout.addLayout(
-            _make_roll_row(
-                "视频内后黑时长：",
-                "post",
-            ),
-            2,
-            0,
-            1,
-            3,
-        )
+        settings_layout.addWidget(field_label("视频内后黑时长", settings_card), 3, 0)
+        settings_layout.addLayout(_make_roll_row("视频内后黑时长", "post"), 3, 1)
         shell.addWidget(settings_card)
         yield
 
-        card_row = QHBoxLayout()
-        card_row.setContentsMargins(0, 0, 0, 0)
-        card_row.setSpacing(12)
-        self.video_zone = DropZoneCard(
-            title="字幕视频",
-            hint="支持 mkv / mp4 / mov / avi\n这里会决定输出文件名和输出目录。",
-            extensions=VIDEO_EXTENSIONS,
-            min_height=190,
-            icon_text=FIF.MOVIE,
-            accent_key="blue",
-        )
-        self.video_zone.browseRequested.connect(self._choose_video)
-        self.video_zone.pathChanged.connect(self.set_video_path)
-        self.video_zone.pathsChanged.connect(self._refresh_video_fields)
-
-        self.on_vocal_zone = DropZoneCard(
-            title="原唱音频",
-            hint="支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4\n可单独生成原唱 Hi-Res 视频，也可和伴奏一起生成。",
-            extensions=HIRES_AUDIO_EXTENSIONS,
-            min_height=190,
-            icon_text=FIF.MICROPHONE,
-            accent_key="violet",
-        )
-        self.on_vocal_zone.browseRequested.connect(self._choose_on_audio)
-        self.on_vocal_zone.pathChanged.connect(self.set_on_vocal_path)
-
-        self.off_vocal_zone = DropZoneCard(
-            title="伴奏音频",
-            hint="支持 flac / wav / mp3 / m4a / aac / ape / alac / mkv / mp4\n可放入多条伴奏，每条各出一个视频；也可只放原唱。",
-            extensions=HIRES_AUDIO_EXTENSIONS,
-            min_height=190,
-            icon_text=FIF.MUSIC,
-            accent_key="mint",
-            multiple=True,
-        )
-        self.off_vocal_zone.browseRequested.connect(self._choose_off_audio)
-        # 不接 pathChanged -> set_off_vocal_path：多文件卡在拖放里已经把自己更新好了，
-        # 再回写一次等于 set_path，会把整份列表塌成一条。
-
-        card_row.addWidget(self.video_zone, 1)
-        card_row.addWidget(self.on_vocal_zone, 1)
-        card_row.addWidget(self.off_vocal_zone, 1)
-        yield
-        shell.addLayout(card_row)
-
-        log_panel = CardWidget(radius=10, padding=(16, 12, 16, 12), spacing=8)
-        log_layout = log_panel.createGridLayout()
-        log_layout.setVerticalSpacing(8)
-        log_title = QLabel("处理日志")
-        log_title.setObjectName("PanelTitle")
+        # ── 处理日志 ──────────────────────────────────────────────────
+        log_panel = CardWidget(radius=10, padding=(16, 14, 16, 16), spacing=10)
+        log_layout = log_panel.createVBoxLayout()
+        log_header = card_header("处理日志", FIF.COMMAND_PROMPT, "#7A5AF8", log_panel)
+        log_header.addStretch(1)
         copy_log_btn = TransparentToolButton(FIF.COPY)
         copy_log_btn.setFixedSize(28, 28)
         copy_log_btn.setToolTip("复制全部日志")
@@ -1026,6 +1069,8 @@ class HiResPage(QWidget):
         clear_log_btn = TransparentToolButton(FIF.DELETE)
         clear_log_btn.setFixedSize(28, 28)
         clear_log_btn.setToolTip("清空日志")
+        log_header.addWidget(copy_log_btn)
+        log_header.addWidget(clear_log_btn)
         self.hires_log = QPlainTextEdit()
         self.hires_log.setObjectName("LogText")
         workbench_ui_fonts().bind_fixed(self.hires_log)
@@ -1047,24 +1092,21 @@ class HiResPage(QWidget):
             border=_wb_pal().input_border,
             color=_wb_pal().log_text,
         ))
-        log_layout.addWidget(log_title, 0, 0)
-        log_layout.addWidget(copy_log_btn, 0, 1)
-        log_layout.addWidget(clear_log_btn, 0, 2)
-        log_layout.addWidget(self.hires_log, 1, 0, 1, 3)
-        log_layout.setColumnStretch(0, 1)
-        log_layout.setRowStretch(1, 1)
+        log_layout.addLayout(log_header)
+        log_layout.addWidget(self.hires_log, 1)
         shell.addWidget(log_panel, 1)
         yield
 
+        # ── 操作栏 ────────────────────────────────────────────────────
         controls_bar = ControlBar()
         controls = controls_bar.createHBoxLayout()
-        self.hires_start_button = PrimaryPushButton("▶  开始生成")
+        self.hires_start_button = PrimaryPushButton(FIF.PLAY, "开始生成")
         style_primary_button(self.hires_start_button)
         self.hires_start_button.clicked.connect(self._start_hires)
-        self.hires_cancel_button = QPushButton("■  取消生成")
+        self.hires_cancel_button = QPushButton(FIF.CANCEL_MEDIUM, "取消生成")
         self.hires_cancel_button.setEnabled(False)
         self.hires_cancel_button.clicked.connect(self._stop_hires)
-        clear_button = QPushButton("✕  清空已选文件")
+        clear_button = QPushButton(FIF.BROOM, "清空已选文件")
         clear_button.clicked.connect(self._clear_hires_inputs)
         open_output_button = QPushButton(FIF.FOLDER, "打开输出目录")
         open_output_button.clicked.connect(self._open_hires_output_dir)
@@ -1089,11 +1131,12 @@ class HiResPage(QWidget):
         controls.addSpacing(12)
         controls.addWidget(self.hires_status_label)
         controls_bar.apply_button_metrics(self.hires_start_button, self.hires_cancel_button, clear_button, open_output_button)
+        self.hires_start_button.setMinimumWidth(120)
         shell.addWidget(controls_bar)
-        bind_captions(title, desc, output_label, ffmpeg_title, settings_button, log_title,
-                      self.hires_start_button, self.hires_cancel_button, clear_button, open_output_button)
+        bind_captions(settings_button, self.hires_start_button, self.hires_cancel_button,
+                      clear_button, open_output_button)
         self._static_texts.extend((
-            (ffmpeg_title.setToolTip, ffmpeg_title.toolTip()),
+            (settings_button.setToolTip, settings_button.toolTip()),
             (copy_log_btn.setToolTip, copy_log_btn.toolTip()),
             (copy_log_btn.setAccessibleName, copy_log_btn.toolTip()),
             (clear_log_btn.setToolTip, clear_log_btn.toolTip()),

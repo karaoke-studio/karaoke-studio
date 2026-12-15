@@ -324,7 +324,7 @@ def test_roll_audio_path_fields_and_original_video_tag(page, tmp_path) -> None:
     assert widget.post_roll_audio_edit.text() == ""
     assert not widget.pre_roll_audio_tag.isHidden()
     assert not widget.post_roll_audio_tag.isHidden()
-    assert widget.pre_roll_audio_tag.text() == "【原视频截取】"
+    assert widget.pre_roll_audio_tag.text() == "原视频截取"
 
 
 def test_the_page_does_not_import_the_shell() -> None:
