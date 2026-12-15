@@ -207,6 +207,72 @@ class TestMultiFileDropZone:
         assert zone.path == second
 
 
+class TestDropZoneLoadedState:
+    """放入文件后，卡片必须一眼看得出「已经放进去了」。"""
+
+    @staticmethod
+    def _zone(**kwargs):
+        from krok_helper.gui_qt import HIRES_AUDIO_EXTENSIONS, DropZoneCard
+
+        zone = DropZoneCard(title="原唱", hint="格式说明", extensions=HIRES_AUDIO_EXTENSIONS, **kwargs)
+        zone.resize(320, 190)
+        return zone
+
+    def test_a_loaded_card_shows_the_file_name_instead_of_the_format_hint(self, tmp_path) -> None:
+        zone = self._zone()
+        assert not zone.hint_label.isHidden() and zone.name_label.isHidden()
+        assert zone.action_label.text() == "点击选择文件，或直接拖进这个区域"
+        audio = tmp_path / "原唱.flac"
+        audio.write_bytes(b"x")
+        zone.set_path(audio)
+        assert zone.hint_label.isHidden()
+        assert not zone.name_label.isHidden() and zone.name_label.text() == "原唱.flac"
+        assert zone.path_label.text() == str(tmp_path)
+        assert zone.toolTip() == str(audio)
+        assert zone._status_badge.text() == "✓ 已放入"
+        assert zone.action_label.text() == "点击或拖入新文件以替换"
+        zone.clear_path()
+        assert not zone.hint_label.isHidden() and zone.name_label.isHidden()
+        assert zone.hint_label.text() == "格式说明"
+        assert zone._status_badge.isHidden()
+
+    def test_a_loaded_card_is_tinted_differently_from_an_empty_one(self, tmp_path) -> None:
+        zone = self._zone()
+        empty_sheet = zone.styleSheet()
+        audio = tmp_path / "a.flac"
+        audio.write_bytes(b"x")
+        zone.set_path(audio)
+        assert zone.styleSheet() != empty_sheet
+        from krok_helper.theme_workbench import palette
+
+        assert zone._current_background() != palette().card_bg
+
+    def test_a_vanished_file_is_flagged(self, tmp_path) -> None:
+        zone = self._zone()
+        zone.set_path(tmp_path / "已删除.flac")
+        assert zone._status_badge.text() == "! 文件不存在"
+        assert zone._status_badge.toolTip()
+
+    def test_the_multi_file_card_offers_to_add_more(self, tmp_path) -> None:
+        zone = self._zone(multiple=True)
+        audio = tmp_path / "a.flac"
+        audio.write_bytes(b"x")
+        zone.add_paths([audio])
+        assert zone.action_label.text() == "点击或拖入更多伴奏以追加"
+        assert zone.hint_label.isHidden()
+
+    def test_drag_feedback_says_replace_or_add(self, tmp_path) -> None:
+        single, multiple = self._zone(), self._zone(multiple=True)
+        audio = tmp_path / "a.flac"
+        audio.write_bytes(b"x")
+        for zone in (single, multiple):
+            zone.add_paths([audio])
+            zone._drag_state, zone._drag_count = "accept", 2
+            zone._refresh_style()
+        assert single.action_label.text() == "松开鼠标即可替换当前文件"
+        assert multiple.action_label.text() == "松开鼠标即可追加 2 个文件"
+
+
 class TestAccompanimentHandoff:
     """分离产物交给 Hi-Res 混流。"""
 

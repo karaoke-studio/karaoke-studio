@@ -149,7 +149,8 @@ def test_long_material_paths_fit_a_narrow_workbench(page):
     assert widget.width() == 988
     assert widget.minimumSizeHint().width() <= 988
     assert widget.video_zone.toolTip() == str(path)
-    assert widget.video_zone.path_label.text() == str(path)
+    assert widget.video_zone.name_label.text() == path.name
+    assert widget.video_zone.path_label.text() == str(path.parent)
     assert widget.output_dir_label.toolTip() == widget.output_dir_label.text()
     assert not widget.output_dir_label.wordWrap()
     assert widget.video_zone.geometry().bottom() < widget.hires_log.parentWidget().y()
@@ -210,8 +211,9 @@ def test_retranslate_while_muxing_keeps_inputs_task_and_log(page, tmp_path, monk
         widget.retranslate_ui()
         assert widget.hires_status_label.text() == entries["处理中…（共 {total} 个输出）"][index].format(total=2)
         assert widget.on_vocal_zone.title_label.text() == entries["原唱音频"][index]
-        assert widget.off_vocal_zone.path_label.text() == str(tracks[1])
-        assert widget.video_zone.path_label.text() == str(video)
+        assert widget.off_vocal_zone.name_label.text() == tracks[1].name
+        assert widget.video_zone.name_label.text() == video.name
+        assert widget.video_zone.path_label.text() == str(tmp_path)
         assert widget.pre_roll_edit.text() == "1.20"
         assert widget.pre_roll_audio_edit.text() == str(tracks[0])
         assert widget.hires_ffmpeg_label.text() == str(tmp_path)
