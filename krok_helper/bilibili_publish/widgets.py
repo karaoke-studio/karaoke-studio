@@ -616,6 +616,7 @@ class CoverView(_Clickable, QWidget):
     def __init__(self, parent: QWidget | None = None, *, size: QSize = QSize(336, 210)) -> None:
         super().__init__(parent)
         self._pixmap = QPixmap()
+        self._scaled: tuple[QSize, float, QPixmap] | None = None
         self._note = ""
         self._dragging = False
         self._init_clickable()
@@ -625,6 +626,7 @@ class CoverView(_Clickable, QWidget):
     def set_image(self, data: bytes, note: str = "") -> None:
         pixmap = QPixmap()
         self._pixmap = pixmap if data and pixmap.loadFromData(data) else QPixmap()
+        self._scaled = None
         self._note = note
         self.update()
 
@@ -633,6 +635,19 @@ class CoverView(_Clickable, QWidget):
 
     def _restyle(self) -> None:
         self.update()
+
+    def _scaled_pixmap(self, size: QSize) -> QPixmap:
+        """The image fitted into ``size`` at device pixels, scaled once rather than on every paint."""
+
+        ratio = self.devicePixelRatioF()
+        cached = self._scaled
+        if cached is None or cached[0] != size or cached[1] != ratio:
+            scaled = self._pixmap.scaled(
+                size * ratio, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+            scaled.setDevicePixelRatio(ratio)
+            cached = self._scaled = (size, ratio, scaled)
+        return cached[2]
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = palette()
@@ -645,11 +660,10 @@ class CoverView(_Clickable, QWidget):
         if not self._pixmap.isNull():
             painter.save()
             painter.setClipPath(path)
-            scaled = self._pixmap.scaled(
-                rect.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-            )
+            scaled = self._scaled_pixmap(rect.size().toSize())
+            size = scaled.deviceIndependentSize()
             painter.drawPixmap(
-                QPointF(rect.x() + (rect.width() - scaled.width()) / 2, rect.y() + (rect.height() - scaled.height()) / 2),
+                QPointF(rect.x() + (rect.width() - size.width()) / 2, rect.y() + (rect.height() - size.height()) / 2),
                 scaled,
             )
             if self._hovered or self._dragging:

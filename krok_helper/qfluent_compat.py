@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from typing import Callable
 
@@ -197,6 +198,116 @@ def apply_qfluent_stylesheet_cache() -> None:
 
     render_qss._krok_cached = True
     sheets.renderQss = render_qss
+
+
+ICON_CACHE_LIMIT = 512
+# Sub-pixel placements are kept apart to 1/64 device pixel: a 1/16 px shift already
+# changes a hard edge by ~16 levels. Real layouts use only a few placements.
+_ICON_OFFSET_STEPS = 64
+
+
+def apply_qfluent_icon_cache() -> None:
+    """Paint Fluent SVG icons from cached pixmaps.
+
+    qfluentwidgets builds a ``QSvgRenderer`` for every icon on every paint, and a
+    coloured icon first re-parses its SVG file into a DOM (``writeSvg``). With a few
+    dozen icons on a page this took several milliseconds of each scroll frame.
+
+    Icons are keyed by their SVG content, so theme and colour changes need no
+    invalidation. A pixmap is drawn 1:1 at the device pixel the icon started on, with
+    the sub-pixel remainder baked into the pixmap; painters that rotate, shear or
+    blend specially still render the SVG, with a cached renderer.
+    """
+    from collections import OrderedDict
+
+    from PyQt6.QtCore import QByteArray, QPointF, QRectF
+    from PyQt6.QtGui import QImage, QPainter, QPixmap, QTransform
+    from PyQt6.QtSvg import QSvgRenderer
+    from qfluentwidgets.common import icon as icons
+
+    if getattr(icons.drawSvgIcon, "_krok_cached", False):
+        return
+    write = icons.writeSvg
+    renderers: OrderedDict = OrderedDict()
+    pixmaps: OrderedDict = OrderedDict()
+
+    @lru_cache(maxsize=256)
+    def written(path, indexes, attributes):
+        return write(path, None if indexes is None else list(indexes), **dict(attributes))
+
+    def write_svg(iconPath, indexes=None, **attributes):  # noqa: N803 - qfluentwidgets signature
+        try:
+            key = (iconPath, None if indexes is None else tuple(indexes), tuple(sorted(attributes.items())))
+            hash(key)
+        except TypeError:
+            return write(iconPath, indexes, **attributes)
+        return written(*key)
+
+    def remember(cache: OrderedDict, key, make):
+        value = cache.get(key)
+        if value is None:
+            value = cache[key] = make()
+            if len(cache) > ICON_CACHE_LIMIT:
+                cache.popitem(last=False)
+        else:
+            cache.move_to_end(key)
+        return value
+
+    def renderer(key) -> QSvgRenderer:
+        return remember(renderers, key, lambda: QSvgRenderer(key))
+
+    def rendered(key, width, height, dx, dy) -> QPixmap:
+        def make() -> QPixmap:
+            image = QImage(math.ceil(dx + width), math.ceil(dy + height), QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(0)
+            painter = QPainter(image)
+            renderer(key).render(painter, QRectF(dx, dy, width, height))
+            painter.end()
+            return QPixmap.fromImage(image)
+
+        return remember(pixmaps, (key, width, height, dx, dy), make)
+
+    def snap(value: float) -> float:
+        return round(value * _ICON_OFFSET_STEPS) / _ICON_OFFSET_STEPS
+
+    def draw_svg_icon(icon, painter, rect):
+        key = bytes(icon) if isinstance(icon, (QByteArray, bytearray)) else icon
+        rect = QRectF(rect)
+        device = painter.deviceTransform()
+        scale = device.m11()
+        if (
+            rect.isEmpty()
+            or device.type().value > QTransform.TransformationType.TxScale.value
+            or scale <= 0
+            or device.m22() != scale
+            or painter.compositionMode() != QPainter.CompositionMode.CompositionMode_SourceOver
+        ):
+            renderer(key).render(painter, rect)
+            return
+        origin = device.map(rect.topLeft())
+        left, top = math.floor(origin.x()), math.floor(origin.y())
+        pixmap = rendered(
+            key, snap(rect.width() * scale), snap(rect.height() * scale),
+            snap(origin.x() - left), snap(origin.y() - top),
+        )
+        pixmap.setDevicePixelRatio(scale)
+        # Logical point that lands exactly on device pixel (left, top).
+        target = device.inverted()[0].map(QPointF(left, top))
+        painter.drawPixmap(target, pixmap)
+
+    draw_svg_icon._krok_cached = True
+    write_svg._krok_cached = True
+    icons.drawSvgIcon = draw_svg_icon
+    icons.writeSvg = write_svg
+    # Modules that imported the helpers by name keep their own references.
+    from qfluentwidgets import common
+    from qfluentwidgets.components.widgets import info_bar
+
+    for module in (common, info_bar):
+        if getattr(module, "drawSvgIcon", None) is not None:
+            module.drawSvgIcon = draw_svg_icon
+        if getattr(module, "writeSvg", None) is not None:
+            module.writeSvg = write_svg
 
 
 def apply_qfluent_menu_lifetime_patch() -> None:

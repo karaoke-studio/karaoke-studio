@@ -230,3 +230,65 @@ def test_stylesheet_cache_tracks_live_theme_fonts_and_accent(qapp, monkeypatch):
             expected = f"color: {sheets.ThemeColor.PRIMARY.name()}; font-family: '{name}';"
             assert render(template) == expected
             assert render(template + " border: none;") == expected + " border: none;"
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])
+@pytest.mark.parametrize("origin", [(3, 4), (3.5, 4.25), (7.375, 2.875)])
+def test_icon_cache_paints_like_the_svg_renderer(qapp, ratio, origin):
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QColor, QImage, QPainter
+    from PyQt6.QtSvg import QSvgRenderer
+    from qfluentwidgets import FluentIcon
+    from qfluentwidgets.common import icon as icons
+
+    from krok_helper.qfluent_compat import apply_qfluent_icon_cache
+
+    apply_qfluent_icon_cache()
+    colored = icons.writeSvg(FluentIcon.EDIT.path(), fill="#D64545").encode()
+    rect = QRectF(origin[0], origin[1], 16, 16)
+
+    def paint(draw, svg) -> QImage:
+        image = QImage(round(32 * ratio), round(32 * ratio), QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(ratio)
+        image.fill(QColor(250, 250, 250))
+        painter = QPainter(image)
+        draw(svg, painter, rect)
+        painter.end()
+        return image
+
+    for svg in (FluentIcon.SYNC.path(), colored):
+        expected = paint(lambda icon, painter, r: QSvgRenderer(icon).render(painter, r), svg)
+        actual = paint(icons.drawSvgIcon, svg)
+        assert actual.size() == expected.size()
+        worst = max(
+            abs(getattr(actual.pixelColor(x, y), part)() - getattr(expected.pixelColor(x, y), part)())
+            for x in range(actual.width()) for y in range(actual.height())
+            for part in ("red", "green", "blue")
+        )
+        assert worst <= 2
+
+
+def test_icon_cache_reuses_written_svg_and_falls_back_for_rotation(qapp):
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage, QPainter
+    from qfluentwidgets import FluentIcon
+    from qfluentwidgets.common import icon as icons
+
+    from krok_helper.qfluent_compat import apply_qfluent_icon_cache
+
+    apply_qfluent_icon_cache()
+    draw = icons.drawSvgIcon
+    apply_qfluent_icon_cache()
+    assert icons.drawSvgIcon is draw
+    path = FluentIcon.EDIT.path()
+    assert icons.writeSvg(path, fill="#123456") is icons.writeSvg(path, fill="#123456")
+    assert "#123456" in icons.writeSvg(path, fill="#123456")
+
+    image = QImage(40, 40, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.translate(20, 20)
+    painter.rotate(45)
+    icons.drawSvgIcon(path, painter, QRectF(-8, -8, 16, 16))
+    painter.end()
+    assert any(image.pixelColor(x, y).alpha() for x in range(40) for y in range(40))

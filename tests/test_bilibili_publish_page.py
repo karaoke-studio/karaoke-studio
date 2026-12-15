@@ -2995,3 +2995,36 @@ def test_compose_cards_get_painted_shadows_instead_of_graphics_effects(page) -> 
     for card in cards:
         below = card.geometry().bottom() + 3
         assert image.pixelColor(card.geometry().center().x(), below).alpha() > 0
+
+
+def test_cover_view_scales_the_image_once_at_device_pixels(page, monkeypatch) -> None:
+    from PyQt6.QtCore import QBuffer, QSize
+    from PyQt6.QtGui import QColor, QImage, QPixmap
+
+    widget, _calls = page
+    image = QImage(1920, 1080, QImage.Format.Format_RGB32)
+    image.fill(QColor(90, 140, 200))
+    buffer = QBuffer()
+    buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    view = widget.cover_view
+    view.set_image(bytes(buffer.data()))
+    monkeypatch.setattr(view, "devicePixelRatioF", lambda: 1.5)
+    scaled = []
+    original = QPixmap.scaled
+
+    def counting(self, *args, **kwargs):
+        scaled.append(args[0] if args else None)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(QPixmap, "scaled", counting)
+    for _ in range(3):
+        view.grab()
+    assert len(scaled) == 1
+    pixmap = view._scaled[2]
+    assert pixmap.devicePixelRatio() == 1.5
+    assert pixmap.size() == QSize(474, 267)  # 318x178 inner rect at 1.5x, 16:9 kept
+
+    view.set_image(bytes(buffer.data()))
+    view.grab()
+    assert len(scaled) == 2

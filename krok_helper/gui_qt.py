@@ -58,6 +58,7 @@ from qfluentwidgets import (
 
 from krok_helper.qfluent_compat import (
     apply_qfluent_menu_lifetime_patch,
+    apply_qfluent_icon_cache,
     apply_qfluent_stylesheet_cache,
     apply_qfluent_popup_dwm_patch,
     apply_qfluent_tooltip_parent_patch,
@@ -147,6 +148,7 @@ from krok_helper.video_download import VideoDownloadPage
 from krok_helper.windows import set_explicit_app_user_model_id
 
 apply_qfluent_stylesheet_cache()
+apply_qfluent_icon_cache()
 apply_qfluent_menu_lifetime_patch()
 apply_qfluent_popup_dwm_patch()
 apply_qfluent_tooltip_parent_patch()
