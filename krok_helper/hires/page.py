@@ -337,7 +337,7 @@ class DropZoneCard(DropHighlight, CardWidget):
         self.name_label = _MaterialPath("")
         self.name_label.setObjectName("DropZoneName")
         name_font = self.font()
-        name_font.setPointSizeF(11.5)
+        name_font.setPointSizeF(12)
         name_font.setBold(True)
         self.name_label.setFont(name_font)
         apply_safe_label_metrics(self.name_label, name_font, top_padding=2, bottom_padding=1)
@@ -504,6 +504,7 @@ class DropZoneCard(DropHighlight, CardWidget):
         self._missing = current is not None and not current.is_file()
         self.name_label.setText(current.name if current is not None else "")
         self.name_label.setVisible(current is not None)
+        self.path_label.setVisible(current is not None)
         self.path_label.setText(str(current.parent) if current is not None else _t("未选择文件"))
         self.setToolTip(str(current) if current is not None else "")
         total = len(self.paths)
@@ -639,11 +640,13 @@ class DropZoneCard(DropHighlight, CardWidget):
         if selected:
             # 已放入：整张卡染上本卡的强调色，底部按钮改说「替换 / 追加」，
             # 一眼就能和空卡区分开。
-            background, border = role.subtle_bg, role.primary
-            target, accent = p.card_bg, role.result_text
+            # 底部按钮改成透明底、同色系描边，和染色后的卡片融成一体。
+            background, border = role.selection_bg, role.primary
+            target, accent = "transparent", role.result_text
             action_text = "点击或拖入更多伴奏以追加" if self.multiple else "点击或拖入新文件以替换"
             if missing:
-                background, border = p.card_bg, p.error_text
+                background, border = p.error_bg, p.error_text
+                accent = p.error_text
         else:
             background, border = p.card_bg, p.card_border
             target, accent = role.subtle_bg, role.result_text
@@ -663,6 +666,8 @@ class DropZoneCard(DropHighlight, CardWidget):
                 action_text = "松开鼠标即可导入这个文件"
 
         target_border = role.hover_border if self._drag_state == "idle" else border
+        if selected and missing and self._drag_state == "idle":
+            target_border = p.error_text
         target_line = "solid" if selected or self._drag_state != "idle" else "dashed"
         self.action_label.setText(_t(action_text, **action_values))
         self.placeholder_label.setVisible(not selected and self._has_placeholder and self._drag_state == "idle")
@@ -671,14 +676,18 @@ class DropZoneCard(DropHighlight, CardWidget):
         self._status_badge.setToolTip(
             _t("这个文件已被移动或删除，请重新选择或移除。") if missing else ""
         )
-        badge_bg, badge_text = (p.error_bg, p.error_text) if missing else (p.success_bg, p.success_text)
+        # 实心角标：比浅色底的小药丸更醒目。
+        badge_bg = p.error_text if missing else p.success_text
+        # 标题行小角标与底部按钮共用一种描边色，丢失时一起转红。
+        edge = p.error_text if missing else role.hover_border
+        badge_text = p.card_bg
         self._background_color = background
         # Changing the current file or paging through accompaniments usually
         # needs only a label update. Avoid repolishing the entire card then.
         sheet = f"""
             QFrame#DropZoneCard {{
                 background: {background};
-                border: 1px solid {border};
+                border: {2 if selected else 1}px solid {border};
                 {p.raised_edge_qss if border == p.card_border else ""}
                 border-radius: 10px;
             }}
@@ -689,7 +698,7 @@ class DropZoneCard(DropHighlight, CardWidget):
             QLabel#DropZoneHint {{ color: {p.text_secondary}; font-size: 10pt; }}
             QLabel#DropZoneName {{
                 color: {p.error_text if missing else p.text_primary};
-                font-size: 11.5pt; font-weight: 700;
+                font-size: 12pt; font-weight: 700;
             }}
             QLabel#DropZonePath {{
                 color: {p.text_secondary if selected else p.text_hint};
@@ -705,16 +714,16 @@ class DropZoneCard(DropHighlight, CardWidget):
                 border-radius: 11px; font-size: 9.5pt; font-weight: 700; padding: 0 9px;
             }}
             QFrame#DropZoneCard QLabel#DropZonePageBadge {{
-                background: {p.card_bg}; color: {role.result_text};
-                border: 1px solid {role.hover_border};
+                background: transparent; color: {accent};
+                border: 1px solid {edge};
                 border-radius: 11px; font-size: 10pt; font-weight: 700; padding: 0 8px;
             }}
             QFrame#DropZoneCard QLabel#DropZonePageBadge:hover {{
                 border-color: {role.primary};
             }}
             QFrame#DropZoneCard QLabel#DropZoneRemoveBadge {{
-                background: {p.input_bg}; color: {p.text_secondary};
-                border: 1px solid {p.input_border}; border-radius: 11px;
+                background: transparent; color: {p.text_secondary};
+                border: 1px solid {edge}; border-radius: 11px;
             }}
             QFrame#DropZoneCard QLabel#DropZoneRemoveBadge:hover {{
                 background: {p.error_bg}; border-color: {p.error_text}; color: {p.error_text};
