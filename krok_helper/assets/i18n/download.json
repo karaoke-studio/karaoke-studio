@@ -1,7 +1,7 @@
 {
   "Download": {
-    "下载偏好": ["Download preferences", "ダウンロード設定"],
-    "保存到": ["Save to", "保存先"],
+    "并发：": ["Parallel:", "同時数："],
+    "保存位置：{path}": ["Save to: {path}", "保存先：{path}"],
     "视频链接": ["Video links", "動画リンク"],
     "重试失败链接": ["Retry failed links", "失敗したリンクを再試行"],
     "粘贴 YouTube、Bilibili 链接或 BV 号，每行一个": ["Paste YouTube or Bilibili links or BV IDs, one per line", "YouTube・Bilibili のリンクまたは BV 番号を 1 行に 1 件貼り付け"],

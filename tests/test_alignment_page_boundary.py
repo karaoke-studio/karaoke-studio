@@ -129,8 +129,8 @@ def test_target_switch_resets_once_and_dragging_preserves_mode_styles(page, monk
         assert styles == [wave.target_track]
 
 
-@pytest.mark.parametrize("width", [1100, 1400])
-def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, width, qtbot):
+@pytest.mark.parametrize("width", [960, 1400])
+def test_export_bar_stays_between_waveform_and_log(page, width, qtbot):
     widget, _ = page
     widget.resize(width, 820)
     widget.show()
@@ -142,7 +142,8 @@ def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, w
     assert not widget.align_log.toPlainText()
 
     wave = widget.waveform_view
-    sample = WaveformData(path=Path("test.wav"), duration=20, peaks_per_second=1, peaks=[.5] * 20)
+    sample = WaveformData(path=Path("test.mp4"), duration=20, peaks_per_second=1, peaks=[.5] * 20,
+                          video_width=1920, video_height=1080, video_fps=23.976, video_codec="h264")
     wave.set_waveforms(video_waveform=sample, audio_waveform=sample)
     widget._refresh_align_target_ui()
     # The control body posts a second layout request after the tracks appear.
@@ -153,13 +154,24 @@ def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, w
     widget.align_log.setPlainText("test")
     log = widget.align_log_panel
     card = widget.align_waveform_card
-    assert log.x() == card.x() and log.width() == card.width()
-    assert log.y() > card.geometry().bottom()
-
-    def bottom(panel):
-        return panel.mapTo(widget, panel.rect().bottomLeft()).y()
-
-    assert bottom(log) == bottom(widget.align_export_card)
+    export = widget.align_export_card
+    assert log.x() == export.x() == card.x()
+    assert log.width() == export.width() == card.width()
+    assert card.geometry().bottom() < export.y() < export.geometry().bottom() < log.y()
+    assert export.geometry().right() < widget.align_control_panel.x()
+    duration = widget.align_export_duration_label
+    original = widget.align_export_origin_label
+    spec = widget.align_export_spec_label
+    assert duration.geometry().right() < original.x()
+    assert spec.isVisible() and spec.y() > duration.geometry().bottom()
+    actions = (widget.align_open_output_button, widget.align_stop_export_button, widget.align_mode_export_button)
+    for left, right in zip(actions, actions[1:]):
+        assert left.geometry().right() < right.x()
+    if width == 1400:
+        assert actions[0].x() > spec.geometry().right()
+    else:
+        assert actions[0].y() > spec.geometry().bottom()
+    export_rect = export.geometry()
     height = wave.height()
     assert height <= 300
 
@@ -169,12 +181,13 @@ def test_waveform_stays_compact_and_expanded_log_aligns_with_export_card(page, w
     assert not widget.align_log.isVisible()
     assert not widget.align_clear_log_button.isVisible()
     assert wave.height() == height
+    assert export.geometry() == export_rect
     with qtbot.waitSignal(widget.align_log_container.settled):
         widget.align_log_toggle_button.click()
     QApplication.processEvents()
     assert widget.align_log.isVisible() and widget.align_log.toPlainText() == "test"
     assert wave.height() == height
-    assert bottom(log) == bottom(widget.align_export_card)
+    assert export.geometry() == export_rect
     assert wave.pixels_per_second == 90 and wave.playhead_seconds == 5
 
 

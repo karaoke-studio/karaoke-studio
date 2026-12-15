@@ -114,6 +114,7 @@ from krok_helper.settings import (
     ALIGN_TARGET_VIDEO,
     save_app_settings,
 )
+from krok_helper.theme_workbench import detach_fluent_qss
 from krok_helper.ui_kit import CardWidget, build_app_ui_font, foreground_icon, workbench_ui_fonts
 from krok_helper.windows import open_in_explorer
 from krok_helper.workflow import WORKFLOW_WAVEFORM_ALIGN
@@ -375,6 +376,10 @@ class AlignmentPage(QWidget):
         """
         if watched is getattr(self, "align_scroll_viewport", None) and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             self._refresh_toolbar_direction()
+        if watched is getattr(self, "align_export_card", None) and event.type() in (
+            QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest,
+        ):
+            self._refresh_export_layout()
         if watched in getattr(self, "_align_control_bodies", ()) and event.type() in (
             QEvent.Type.Show, QEvent.Type.LayoutRequest,
         ):
@@ -402,16 +407,24 @@ class AlignmentPage(QWidget):
                 widget.setFixedHeight(height)
 
     def _refresh_toolbar_direction(self) -> None:
-        if not hasattr(self, "align_toolbar_layout"):
-            return
-        layout = self.align_toolbar_layout
+        if hasattr(self, "align_toolbar_layout"):
+            self._fit_row(self.align_toolbar_layout, self.align_scroll_area.viewport().width())
+
+    @staticmethod
+    def _fit_row(layout: QHBoxLayout, width: int) -> None:
         margins = layout.contentsMargins()
         needed = sum(layout.itemAt(i).minimumSize().width() for i in range(layout.count()))
-        needed += margins.left() + margins.right() + layout.spacing()
-        direction = (QHBoxLayout.Direction.TopToBottom if self.align_scroll_area.viewport().width() < needed
+        needed += margins.left() + margins.right() + (layout.count() - 1) * layout.spacing()
+        direction = (QHBoxLayout.Direction.TopToBottom if width < needed
                      else QHBoxLayout.Direction.LeftToRight)
         if layout.direction() != direction:
             layout.setDirection(direction)
+
+    def _refresh_export_layout(self) -> None:
+        """优先让时长和操作并排，窄窗口或长译文下将操作移到下一行。"""
+        layout = self.align_export_card.layout()
+        self._fit_row(self._export_actions, layout.contentsRect().width())
+        self._fit_row(layout, self.align_export_card.contentsRect().width())
 
     _ZOOM_SLIDER_MIN = 1
     _ZOOM_SLIDER_MAX = 800
@@ -739,6 +752,7 @@ class AlignmentPage(QWidget):
         self.align_stop_export_button.setMinimumHeight(36)
 
         open_output_button = bind_text(QPushButton(), "打开输出目录")
+        open_output_button.setIcon(foreground_icon(FIF.FOLDER.icon()))
         open_output_button.clicked.connect(self._open_align_output_dir)
         open_output_button.setMinimumHeight(36)
 
@@ -864,12 +878,13 @@ class AlignmentPage(QWidget):
         yield
 
         right_sidebar = yield from self._build_adjustment_panels()
+        workspace.addWidget(self.align_export_card)
         self.align_control_panel = right_sidebar
         right_sidebar.setFixedWidth(380)
         main_layout.addWidget(right_sidebar, 0)
         main_layout.setStretch(0, 1)
         main_layout.setStretch(1, 0)
-        shell.addWidget(main_row)
+        shell.addWidget(main_row, 1)
         yield
 
         self.align_log_panel = CardWidget(radius=10, padding=(14, 12, 14, 12), spacing=0)
@@ -878,6 +893,7 @@ class AlignmentPage(QWidget):
         log_header.setContentsMargins(0, 0, 0, 0)
         log_header.setSpacing(10)
         self.align_log_toggle_button = bind_text(QPushButton(), "▾  对齐日志")
+        detach_fluent_qss(self.align_log_toggle_button)
         self.align_log_toggle_button.setFlat(True)
         from krok_helper.theme_workbench import palette as _wb_pal2, themed as _wb_th2
         _wb_th2(self.align_log_toggle_button, lambda: (
@@ -904,13 +920,14 @@ class AlignmentPage(QWidget):
         self.align_log_container.layout().setContentsMargins(0, 8, 0, 0)
         _wb_th2(self.align_log_container, lambda: f"background: {_wb_pal2().card_bg}; border: 0;")
         log_layout.addWidget(self.align_log_container)
+        log_index = workspace.count()
         workspace.addWidget(self.align_log_panel, 1)
         workspace.addStretch()
 
         def settle_log() -> None:
             expanded = self.align_log_container.expanded
-            workspace.setStretch(1, int(expanded))
-            workspace.setStretch(2, int(not expanded))
+            workspace.setStretch(log_index, int(expanded))
+            workspace.setStretch(log_index + 1, int(not expanded))
 
         self.align_log_container.settled.connect(settle_log)
 
@@ -918,19 +935,18 @@ class AlignmentPage(QWidget):
             expanded = not self.align_log_container.expanded
             self.align_clear_log_button.setVisible(expanded)
             # Let the spacer absorb the free space until the log can stretch again.
-            workspace.setStretch(1, 0)
-            workspace.setStretch(2, 1)
+            workspace.setStretch(log_index, 0)
+            workspace.setStretch(log_index + 1, 1)
             header = self.align_log_panel.height()
             if not self.align_log_container.isHidden():
                 header -= self.align_log_container.height()
-            available = workspace.geometry().height() - self.align_waveform_card.height() - workspace.spacing() - header
+            available = workspace.geometry().bottom() - self.align_log_panel.y() + 1 - header
             self.align_log_container.set_expanded(
-                expanded, animate=True, full_height=max(self.align_log_container.minimumSizeHint().height(), available),
+                expanded, animate=True, full_height=max(self.align_log_container.sizeHint().height(), available),
             )
             bind_text(self.align_log_toggle_button, "▾  对齐日志" if expanded else "▸  对齐日志")
 
         self.align_log_toggle_button.clicked.connect(toggle_log)
-        shell.addStretch(1)
 
         self._refresh_alignment_material_inputs()
         self._on_alignment_target_changed()
@@ -1389,40 +1405,50 @@ class AlignmentPage(QWidget):
         self.align_loudness_card.previewSoloChanged.connect(self._on_alignment_loudness_plan_changed)
         self.align_loudness_card.preferencesChanged.connect(self._persist_alignment_preferences)
         layout.addWidget(self.align_loudness_card, 0)
+        layout.addStretch(1)
 
-        self.align_export_card = CardWidget(radius=10, padding=(16, 16, 16, 16), spacing=12)
+        self._build_export_card()
+        self.waveform_view.trimChanged.connect(lambda _value: self._refresh_alignment_export_panels())
+        self._update_head_mode_buttons("black")
+        self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
+        return wrapper
+
+    def _build_export_card(self) -> None:
+        from krok_helper.theme_workbench import palette, themed
+
+        self.align_export_card = CardWidget(radius=10, padding=(16, 12, 16, 12), spacing=12)
         self.align_export_card.setObjectName("AlignExportCard")
-        _wb_th3(self.align_export_card, lambda: (
+        # Let the waveform determine the column width before measuring the two rows.
+        self.align_export_card.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        themed(self.align_export_card, lambda: (
             "QFrame#AlignExportCard {{"
             " background: {bg}; border: 1px solid {border}; {edge} border-radius: 10px;"
             "}}"
             "QFrame#AlignExportCard QLabel {{ background: transparent; border: 0; }}"
-        ).format(bg=_wb_pal3().card_bg, border=_wb_pal3().card_border, edge=_wb_pal3().raised_edge_qss))
-        export_layout = self.align_export_card.createVBoxLayout()
-        export_layout.setSpacing(12)
-        export_layout.addWidget(bind_text(StrongBodyLabel(), "导出"))
+        ).format(bg=palette().card_bg, border=palette().card_border, edge=palette().raised_edge_qss))
+        export_layout = self.align_export_card.createHBoxLayout()
+        summary = QVBoxLayout()
+        summary.setSpacing(2)
+        durations = QHBoxLayout()
+        durations.setSpacing(8)
         self.align_export_duration_label = QLabel(_t("预计时长 —:—（时长未知）"))
-        self.align_export_duration_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _wb_th3(self.align_export_duration_label, lambda: (
-            'color: {color}; font-size: 18pt;'
-            ' font-weight: 500; background: transparent; border: 0;'
-        ).format(color=_wb_pal3().text_primary))
         self.align_export_origin_label = BodyLabel(_t("(原始 时长未知)"))
-        self.align_export_origin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
-        _wb_th(self.align_export_origin_label, lambda: f"color: {_wb_pal().text_secondary}; background: transparent; border: 0;")
-        # 「源规格 → 输出规格」一行：侧栏不必再写说明，导出前就能看到成品是什么。
+        durations.addWidget(self.align_export_duration_label)
+        durations.addWidget(self.align_export_origin_label)
+        durations.addStretch(1)
+        summary.addLayout(durations)
         self.align_export_spec_label = BodyLabel("")
-        self.align_export_spec_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.align_export_spec_label.setWordWrap(True)
-        _wb_th(self.align_export_spec_label, lambda: f"color: {_wb_pal().text_secondary}; background: transparent; border: 0;")
+        detach_fluent_qss(self.align_export_origin_label, self.align_export_spec_label)
+        for label in (self.align_export_origin_label, self.align_export_spec_label):
+            themed(label, lambda: f"color: {palette().text_secondary}; background: transparent; border: 0;")
         self.align_export_spec_label.hide()
-        export_layout.addWidget(self.align_export_duration_label)
-        export_layout.addWidget(self.align_export_origin_label)
-        export_layout.addWidget(self.align_export_spec_label)
+        summary.addWidget(self.align_export_spec_label)
+        export_layout.addLayout(summary, 1)
         self.align_mode_export_button = PrimaryPushButton(_t("导出对齐视频  Ctrl+S"))
+        detach_fluent_qss(self.align_mode_export_button)
         self.align_mode_export_button.setFont(build_app_ui_font(point_size=11, bold=True))
-        self.align_mode_export_button.setMinimumHeight(46)
+        self.align_mode_export_button.setMinimumHeight(36)
         self.align_mode_export_button.clicked.connect(
             lambda: self._trigger_alignment_export(
                 ALIGN_TARGET_VIDEO if self._is_align_video_target() else ALIGN_TARGET_AUDIO
@@ -1432,13 +1458,16 @@ class AlignmentPage(QWidget):
         self.btn_export_video = self.align_mode_export_button
         self.ExportWAVBtn = self.align_mode_export_button
         self.btn_export_wav = self.align_mode_export_button
-        export_layout.addWidget(self.align_mode_export_button)
-        export_actions = QHBoxLayout()
-        export_actions.setContentsMargins(0, 0, 0, 0)
-        export_actions.setSpacing(10)
-        export_actions.addWidget(self.align_stop_export_button)
-        export_actions.addWidget(self.align_open_output_button)
-        export_layout.addLayout(export_actions)
+        secondary_actions = QHBoxLayout()
+        secondary_actions.setSpacing(12)
+        secondary_actions.addWidget(self.align_open_output_button)
+        secondary_actions.addWidget(self.align_stop_export_button)
+        self._export_actions = QHBoxLayout()
+        self._export_actions.setSpacing(12)
+        self._export_actions.addLayout(secondary_actions)
+        self._export_actions.addWidget(self.align_mode_export_button)
+        export_layout.addLayout(self._export_actions)
+        self.align_export_card.installEventFilter(self)
         self.align_video_export_duration_label = QLabel(_t("时长未知"))
         self.align_video_export_origin_label = BodyLabel(_t("(原始时长: 时长未知)"))
         self.align_audio_export_duration_label = QLabel(_t("时长未知"))
@@ -1447,13 +1476,6 @@ class AlignmentPage(QWidget):
         self.label_export_video_src_duration = self.align_video_export_origin_label
         self.label_export_wav_duration = self.align_audio_export_duration_label
         self.label_export_wav_src_duration = self.align_audio_export_origin_label
-        layout.addWidget(self.align_export_card, 0)
-        layout.addStretch(1)
-
-        self.waveform_view.trimChanged.connect(lambda _value: self._refresh_alignment_export_panels())
-        self._update_head_mode_buttons("black")
-        self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
-        return wrapper
 
     def _on_offset_finalized(self, seconds: float) -> None:
         if not hasattr(self, "align_target_video_radio") or not self.align_target_video_radio.isChecked():
@@ -1689,15 +1711,15 @@ class AlignmentPage(QWidget):
             if export_seconds is None or export_seconds <= 0:
                 self.align_export_duration_label.setText(_t("预计时长 —:—（时长未知）"))
                 duration_style = (
-                    f'color: {p.text_secondary}; font-size: 16pt;'
+                    f'color: {p.text_secondary}; font-size: 13pt;'
                     ' font-weight: 500; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText("")
             else:
                 self.align_export_duration_label.setText(_t("预计时长 {duration}", duration=duration_text))
                 duration_style = (
-                    f'color: {p.text_primary}; font-size: 18pt;'
-                    ' font-weight: 500; background: transparent; border: 0;'
+                    f'color: {p.text_primary}; font-size: 14pt;'
+                    ' font-weight: 600; background: transparent; border: 0;'
                 )
                 self.align_export_origin_label.setText(_t("(原始 {original})", original=origin_text))
             if self.align_export_duration_label.styleSheet() != duration_style:

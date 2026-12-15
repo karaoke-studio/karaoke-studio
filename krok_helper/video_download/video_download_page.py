@@ -831,6 +831,7 @@ class VideoDownloadPage(QWidget):
 
         left_panel = self._build_left_panel()
         center_panel = self._build_center_panel()
+        current_project_folder().changed.connect(self._refresh_preferences)
 
         left_panel.setMinimumWidth(240)
         center_panel.setMinimumWidth(620)
@@ -937,28 +938,7 @@ class VideoDownloadPage(QWidget):
         layout.addWidget(self._build_account_card(panel), 0)
         layout.addWidget(self._build_account_status_card(panel), 0)
 
-        settings = PanelCard(panel)
-        prefs = settings.create_vbox()
-        prefs.addWidget(self._create_panel_title("下载偏好"))
-        prefs.addWidget(_caption(CaptionLabel("保存到")))
-        self.destination_label = PreviewLabel(middle=True)
-        prefs.addWidget(self.destination_label)
-        row = QHBoxLayout()
-        row.addWidget(_caption(BodyLabel("并发下载")), 1)
-        self.concurrent_combo = StyledComboBox()
-        self.concurrent_combo.addItems(CONCURRENT_COUNT_OPTIONS)
-        self.concurrent_combo.setFixedWidth(70)
-        bind_text(self.concurrent_combo.setAccessibleName, "Download", "并发下载")
-        self.concurrent_combo.currentIndexChanged.connect(self._change_concurrency)
-        row.addWidget(self.concurrent_combo)
-        prefs.addLayout(row)
-        self.download_settings_button = _caption(PushButton(FIF.SETTING, "下载设置"))
-        self.download_settings_button.clicked.connect(self._open_download_settings_dialog)
-        prefs.addWidget(self.download_settings_button)
-        layout.addWidget(settings)
         layout.addStretch(1)
-        current_project_folder().changed.connect(self._refresh_preferences)
-        self._refresh_preferences()
         scroll = FluentScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -969,9 +949,10 @@ class VideoDownloadPage(QWidget):
 
     def _refresh_preferences(self) -> None:
         destination = self._effective_save_dir()
-        self.destination_label.set_value(destination or _t("请先选择保存路径。"))
-        if hasattr(self, "open_folder_button"):
-            self.open_folder_button.setEnabled(bool(destination))
+        self.destination_label.set_value(
+            _t("保存位置：{path}", path=destination) if destination else _t("请先选择保存路径。")
+        )
+        self.open_folder_button.setEnabled(bool(destination))
         with QSignalBlocker(self.concurrent_combo):
             self.concurrent_combo.setCurrentText(str(self._settings_int_value("video_download_concurrent_count", 3)))
 
@@ -1071,6 +1052,13 @@ class VideoDownloadPage(QWidget):
         download_title_row.setContentsMargins(0, 0, 0, 0)
         download_title_row.setSpacing(8)
         download_title_row.addWidget(self._create_panel_title("下载列表"), 1)
+        download_title_row.addWidget(_caption(BodyLabel("并发：")))
+        self.concurrent_combo = StyledComboBox()
+        self.concurrent_combo.addItems(CONCURRENT_COUNT_OPTIONS)
+        self.concurrent_combo.setFixedWidth(64)
+        bind_text(self.concurrent_combo.setAccessibleName, "Download", "并发下载")
+        self.concurrent_combo.currentIndexChanged.connect(self._change_concurrency)
+        download_title_row.addWidget(self.concurrent_combo)
         self.task_filter = StyledComboBox()
         self.task_filter.setMinimumWidth(150)
         bind_text(self.task_filter.setToolTip, "Download", "按状态筛选列表，底部操作针对全部任务")
@@ -1079,6 +1067,9 @@ class VideoDownloadPage(QWidget):
             self.task_filter.addItem(_t(status), userData=status)
         self.task_filter.currentIndexChanged.connect(self._change_filter)
         download_title_row.addWidget(self.task_filter)
+        self.download_settings_button = _tool(FIF.SETTING, "下载设置")
+        self.download_settings_button.clicked.connect(self._open_download_settings_dialog)
+        download_title_row.addWidget(self.download_settings_button)
         self.more_button = _tool(FIF.MORE, "更多操作")
         self.more_button.clicked.connect(self._show_download_menu)
         download_title_row.addWidget(self.more_button)
@@ -1124,8 +1115,13 @@ class VideoDownloadPage(QWidget):
         action_row = QHBoxLayout()
         self.download_hint_label = CaptionLabel()
         self.download_hint_label.setProperty("hint", True)
+        self.download_hint_label.setWordWrap(True)
         self.download_hint_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        action_row.addWidget(self.download_hint_label, 1)
+        action_row.addWidget(self.download_hint_label, 3)
+        self.destination_label = PreviewLabel(middle=True)
+        self.destination_label.setProperty("hint", True)
+        self.destination_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        action_row.addWidget(self.destination_label, 2)
         self.open_folder_button = _caption(PushButton(FIF.FOLDER, "打开文件夹"))
         self.open_folder_button.clicked.connect(self._open_save_folder)
         action_row.addWidget(self.open_folder_button)
@@ -1144,7 +1140,7 @@ class VideoDownloadPage(QWidget):
         self.content_splitter.setStretchFactor(0, 1)
         self.content_splitter.setStretchFactor(1, 2)
         self.content_splitter.setStretchFactor(2, 2)
-        # 首次显示后会按卡片的真实 minimumSizeHint 应用紧凑默认高度。
+        # 首次显示后按可用高度和卡片内容分配空间。
         self.content_splitter.setSizes([1, 1, 1])
         self._register_collapsible_panel(
             "input",
@@ -1165,6 +1161,7 @@ class VideoDownloadPage(QWidget):
             (
                 self.download_table,
                 self.download_hint_label,
+                self.destination_label,
                 self.start_all_button,
                 self.open_folder_button,
                 self.cancel_all_button,
@@ -1201,10 +1198,10 @@ class VideoDownloadPage(QWidget):
         )
         self.main_splitter.setSizes(main_sizes or list(DEFAULT_MAIN_SPLITTER_SIZES))
         self.content_splitter.setSizes(
-            content_sizes or self._compact_default_content_sizes()
+            content_sizes or self._default_content_sizes()
         )
 
-    def _compact_default_content_sizes(self) -> list[int]:
+    def _default_content_sizes(self) -> list[int]:
         minimums = [self.content_splitter.widget(i).minimumSizeHint().height() for i in range(3)]
         available = sum(self.content_splitter.sizes())
         lines = min(5, self.link_input.blockCount())
@@ -1216,6 +1213,10 @@ class VideoDownloadPage(QWidget):
             details = self.video_details_stack.minimumSizeHint().height()
             chrome = middle - self.video_details_scroll.minimumSizeHint().height()
             middle = max(middle, min(available - top - bottom, chrome + details + 6))
+        # 链接区约占四分之一。空间紧张时优先保留详情和三行任务（列表下限已含一行）。
+        preferred = min(round(available * 0.27), self._panel_cards["input"].sizeHint().height())
+        room = available - middle - bottom - 2 * DOWNLOAD_TABLE_ROW_HEIGHT
+        top = max(top, min(preferred, room))
         top += max(0, min(extra, available - top - middle - bottom))
         return [top, middle, max(bottom, available - top - middle)]
 
@@ -1224,7 +1225,7 @@ class VideoDownloadPage(QWidget):
             return
         if self._saved_splitter_sizes(getattr(self.settings, "video_download_content_splitter_sizes", None), 3):
             return
-        self.content_splitter.setSizes(self._compact_default_content_sizes())
+        self.content_splitter.setSizes(self._default_content_sizes())
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)

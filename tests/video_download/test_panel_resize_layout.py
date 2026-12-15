@@ -56,7 +56,7 @@ def test_main_and_sidebar_cards_have_distinct_material_levels(page) -> None:
 
     p = palette()
     sidebar_cards = page.main_splitter.widget(0).findChildren(PanelCard)
-    assert len(sidebar_cards) == 4
+    assert len(sidebar_cards) == 3
 
     for card in _cards(page):
         assert card.property("surfaceRole") == "work"
@@ -127,12 +127,15 @@ def test_the_download_table_keeps_a_full_two_line_row(page) -> None:
     assert page.download_table.viewport().height() >= DOWNLOAD_TABLE_ROW_HEIGHT
 
 
-def test_new_users_get_compact_top_cards_by_default(page) -> None:
+def test_default_link_panel_uses_spare_space_without_crowding_the_queue(page, qtbot) -> None:
     cards = _cards(page)
 
-    assert cards[0].height() == cards[0].minimumSizeHint().height()
+    assert cards[0].height() > cards[0].minimumSizeHint().height()
     assert cards[1].height() == cards[1].minimumSizeHint().height()
-    assert cards[2].height() > cards[2].minimumSizeHint().height()
+    assert cards[2].height() > cards[0].height()
+    page.resize(1400, page.minimumSizeHint().height())
+    qtbot.waitUntil(lambda: not page._layout_timer.isActive())
+    assert cards[0].height() == cards[0].minimumSizeHint().height()
 
 
 def _drag_splitter_handle(page: VideoDownloadPage, handle_index: int, dy: int) -> None:
@@ -298,6 +301,41 @@ def _show_details(page: VideoDownloadPage) -> None:
 
 def _center_y(page: VideoDownloadPage, widget) -> int:
     return widget.mapTo(page, widget.rect().center()).y()
+
+
+def test_download_preferences_follow_the_queue_and_language(page, monkeypatch):
+    from krok_helper.localization import apply_language
+
+    path = "D:/" + "Evening/" * 20 + "Live"
+    monkeypatch.setattr(page, "_effective_save_dir", lambda: path)
+    page.resize(960, 760)
+    page.concurrent_combo.setCurrentText("2")
+    header = (page.concurrent_combo, page.task_filter, page.download_settings_button, page.more_button)
+    try:
+        for code, prefix in (("en_US", "Save to: "), ("ja_JP", "保存先："), ("zh_CN", "保存位置：")):
+            apply_language(code)
+            page.retranslate_ui()
+            QApplication.processEvents()
+            assert page.concurrent_combo.currentText() == "2"
+            assert page.settings.video_download_concurrent_count == 2
+            assert all(page._panel_cards["download"].isAncestorOf(w) for w in header)
+            for left, right in zip(header, header[1:]):
+                assert abs(_center_y(page, left) - _center_y(page, right)) <= 2
+                assert left.geometry().right() < right.x()
+            assert page.download_settings_button.accessibleName() == page.download_settings_button.toolTip()
+            assert page.destination_label.toolTip() == prefix + path
+            assert page.destination_label.text().endswith("Live")
+            assert page.destination_label.text() != page.destination_label.toolTip()
+            assert abs(_center_y(page, page.destination_label) - _center_y(page, page.open_folder_button)) <= 2
+            assert page.download_hint_label.geometry().right() < page.destination_label.x()
+            assert page.destination_label.geometry().right() < page.open_folder_button.x()
+        page._toggle_panel_collapsed("download")
+        assert page.destination_label.isHidden()
+        assert all(w.isVisible() for w in header)
+        page._toggle_panel_collapsed("download")
+        assert page.destination_label.isVisible()
+    finally:
+        apply_language("zh_CN")
 
 
 def test_the_task_switch_row_sits_on_the_card_title_line(page) -> None:
@@ -572,7 +610,8 @@ def test_detail_controls_reflow_without_changing_the_current_task(page, make_vid
     controls = (page.format_combo, page.audio_track_combo, page.naming_rule_combo)
     for width, compact in ((1400, False), (1000, True), (1400, False)):
         page.resize(width, 800)
-        qtbot.waitUntil(lambda: page.detail_body._compact == compact and
+        # The scrollbar can still report the empty page's zero range before the queued resize.
+        qtbot.waitUntil(lambda: not page._layout_timer.isActive() and page.detail_body._compact == compact and
                         page.video_details_scroll.verticalScrollBar().maximum() == 0)
         positions = [control.mapTo(page, control.rect().topLeft()) for control in controls]
         assert len({pos.x() for pos in positions}) == 1
