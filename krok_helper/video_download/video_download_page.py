@@ -12,6 +12,7 @@ from typing import Callable
 from PyQt6.QtCore import QObject, QSize, QSignalBlocker, QThread, Qt, QTimer, QUrl, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QFrame,
@@ -1429,6 +1430,11 @@ class VideoDownloadPage(QWidget):
             self.info_value_labels[key] = label
             line.addWidget(label, int(key == "uploader"))
         metadata.addLayout(line)
+        for key, label in self.info_value_labels.items():
+            label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            label.customContextMenuRequested.connect(
+                lambda pos, key=key, label=label: self._show_video_info_menu(key, label.mapToGlobal(pos))
+            )
 
         options = QWidget()
         choices = QGridLayout(options)
@@ -3318,6 +3324,65 @@ class VideoDownloadPage(QWidget):
         menu.addAction(Action(FIF.DELETE, _t("清空列表"), triggered=self._clear_task_list))
         menu.exec(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
         menu.closedSignal.connect(menu.deleteLater)
+
+    _VIDEO_INFO_CAPTIONS = (
+        ("title", "标题"),
+        ("uploader", "作者"),
+        ("source", "来源"),
+        ("duration", "时长"),
+        ("resolution", "分辨率"),
+        ("filesize", "大小"),
+        ("link", "链接"),
+    )
+
+    def _video_info_values(self, task: DownloadTask) -> dict[str, str]:
+        """Full, unelided values of the current video's details."""
+        info = task.info
+        labels = self.info_value_labels
+        values = {
+            "title": info.title,
+            "uploader": info.uploader,
+            "source": task.source,
+            "duration": labels["duration"].text(),
+            "resolution": labels["resolution"].text(),
+            "filesize": labels["filesize"].text(),
+            "link": info.webpage_url or info.url or task.url,
+        }
+        return {key: value.strip() for key, value in values.items() if value and value.strip() and value.strip() != "-"}
+
+    def _video_info_text(self, task: DownloadTask) -> str:
+        values = self._video_info_values(task)
+        return "\n".join(
+            _t("{name}：{value}", name=_t(caption), value=values[key])
+            for key, caption in self._VIDEO_INFO_CAPTIONS
+            if key in values
+        )
+
+    def _show_video_info_menu(self, key: str, global_pos) -> None:
+        task = self._current_task()
+        if task is None or task.info is None:
+            return
+        values = self._video_info_values(task)
+        captions = dict(self._VIDEO_INFO_CAPTIONS)
+        menu = RoundMenu(parent=self)
+        if key in values:
+            menu.addAction(Action(
+                FIF.COPY,
+                _t("复制{name}", name=_t(captions[key])),
+                triggered=lambda: self._copy_video_info(values[key]),
+            ))
+        if "link" in values:
+            menu.addAction(Action(FIF.LINK, _t("复制视频链接"), triggered=lambda: self._copy_video_info(values["link"])))
+        menu.addAction(Action(
+            FIF.DOCUMENT, _t("复制全部信息"), triggered=lambda: self._copy_video_info(self._video_info_text(task))
+        ))
+        menu.closedSignal.connect(menu.deleteLater)
+        menu.exec(global_pos)
+
+    def _copy_video_info(self, text: str) -> None:
+        if text:
+            QApplication.clipboard().setText(text)
+            self._set_parse_status("已复制到剪贴板。")
 
     def _apply_options_to_waiting(self) -> None:
         current = self._current_task()
