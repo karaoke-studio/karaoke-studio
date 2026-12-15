@@ -60,7 +60,7 @@ from krok_helper.qfluent_compat import (
     show_fluent_info,
 )
 from krok_helper.settings import AppSettings, sync_baseline_field, write_app_settings_namespace
-from krok_helper.ui_kit import AvatarLabel, CardWidget, ControlBar, apply_card_shadow
+from krok_helper.ui_kit import AvatarLabel, CardWidget, ControlBar
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 from krok_helper.ui_motion import TaskProgressBar
 
@@ -148,6 +148,7 @@ from .widgets import (
     ArchiveRow,
     ArchiveSearchBox,
     AutoConfirmTimePicker,
+    CardShadowBody,
     CoverView,
     Divider,
     EmptyState,
@@ -265,8 +266,9 @@ def _fetch(session: CreatorSession, url: str) -> bytes:
 
 
 def _card(spacing: int = 12) -> tuple[CardWidget, QVBoxLayout]:
+    # No graphics-effect shadow: it re-rendered and re-blurred every card on each scroll step.
+    # The compose body paints a cached one under each card (``CardShadowBody``).
     card = CardWidget(radius=10, padding=(18, 16, 18, 16), spacing=spacing)
-    apply_card_shadow(card)
     return card, card.createVBoxLayout()
 
 
@@ -563,7 +565,7 @@ class BilibiliPublishPage(QWidget):
         outer.setSpacing(12)
         outer.addWidget(self._build_edit_banner())
 
-        body = QWidget()
+        body = CardShadowBody()
         body.setObjectName("PublishComposeBody")
         columns = QHBoxLayout(body)
         columns.setContentsMargins(0, 0, 8, 4)
@@ -579,14 +581,18 @@ class BilibiliPublishPage(QWidget):
         # complete form would repolish every Fluent input in a single turn.
         self._compose_scroll = publish_scroll(body)
         outer.addWidget(self._compose_scroll, 1)
-        left.addWidget(self._build_videos_card())
-        left.addWidget(self._build_cover_card())
+        def add(column: QVBoxLayout, card: QWidget) -> None:
+            column.addWidget(card)
+            body.add_card_shadow(card)
+
+        add(left, self._build_videos_card())
+        add(left, self._build_cover_card())
         left.addStretch(1)
         yield
-        right.addWidget(self._build_info_card())
+        add(right, self._build_info_card())
         yield
-        right.addWidget(self._build_desc_card())
-        right.addWidget(self._build_settings_card())
+        add(right, self._build_desc_card())
+        add(right, self._build_settings_card())
         right.addStretch(1)
         yield
         outer.addWidget(self._build_action_bar())

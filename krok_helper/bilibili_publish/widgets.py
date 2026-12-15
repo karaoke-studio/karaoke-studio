@@ -93,6 +93,94 @@ def publish_scroll(widget: QWidget, *, opaque: bool = False) -> ScrollArea:
     return scroll
 
 
+SHADOW_SPREAD = 12
+_SHADOW_EVENTS = frozenset((QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide))
+
+
+def card_shadow_pixmap(size: QSize, ratio: float) -> QPixmap:
+    """The soft shadow ``apply_card_shadow`` gives a card, painted once into a pixmap.
+
+    Stacked rounded rectangles, each a little larger, fade from alpha 12 at the
+    card's edge to nothing ``SHADOW_SPREAD`` pixels out, offset 2 px downwards.
+    """
+
+    spread = SHADOW_SPREAD
+    pixmap = QPixmap(QSize(size.width() + 2 * spread, size.height() + 2 * spread) * ratio)
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    card = QRectF(spread, spread + 2, size.width(), size.height())
+    for step in range(spread, 0, -1):
+        painter.setBrush(QColor(16, 24, 40, 1))
+        painter.drawRoundedRect(card.adjusted(-step, -step, step, step), 8 + step, 8 + step)
+    painter.end()
+    return pixmap
+
+
+class CardShadows(QObject):
+    """Cached shadows that ``host`` paints under its child cards.
+
+    A ``QGraphicsDropShadowEffect`` renders the card with all its children off screen and
+    blurs it on every repaint, so a scrolled page of such cards repainted at ~30 ms a frame.
+    Call ``paint`` from the host's ``paintEvent``; the host repaints when a card moves,
+    resizes, shows or hides, since the shadow lies outside the card.
+    """
+
+    def __init__(self, host: QWidget) -> None:
+        super().__init__(host)
+        self._host = host
+        self._cards: list[QWidget] = []
+        self._cache: dict[int, tuple[QSize, float, QPixmap]] = {}
+
+    def add(self, card: QWidget) -> None:
+        self._cards.append(card)
+        card.installEventFilter(self)
+        card.destroyed.connect(lambda *_: self._forget(card))
+        self._host.update()
+
+    def _forget(self, card: QWidget) -> None:
+        self._cards = [known for known in self._cards if known is not card]
+        self._cache.pop(id(card), None)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() in _SHADOW_EVENTS:
+            self._host.update()
+        return False
+
+    def paint(self, painter: QPainter, exposed: QRect) -> None:
+        ratio = self._host.devicePixelRatioF()
+        spread = SHADOW_SPREAD
+        for card in self._cards:
+            if not card.isVisibleTo(self._host):
+                continue
+            rect = card.geometry()
+            if not rect.adjusted(-spread, -spread, spread, spread).intersects(exposed):
+                continue
+            cached = self._cache.get(id(card))
+            if cached is None or cached[0] != rect.size() or cached[1] != ratio:
+                cached = self._cache[id(card)] = (rect.size(), ratio, card_shadow_pixmap(rect.size(), ratio))
+            painter.drawPixmap(rect.x() - spread, rect.y() - spread, cached[2])
+
+
+class CardShadowBody(QWidget):
+    """A scroll body that paints cached shadows under the cards given to ``add_card_shadow``."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.card_shadows = CardShadows(self)
+
+    def add_card_shadow(self, card: QWidget) -> None:
+        self.card_shadows.add(card)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self.card_shadows.paint(painter, event.rect())
+        painter.end()
+
+
 def picker_list(parent: QWidget, name: str) -> ListWidget:
     view = ListWidget(parent)
     view.setObjectName(name)

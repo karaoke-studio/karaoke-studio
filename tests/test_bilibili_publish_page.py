@@ -2969,3 +2969,29 @@ def test_part_row_ignores_multiple_videos_non_videos_and_locked_drops(page, tmp_
     assert not _drop_files(row, v1).isAccepted()
     QApplication.processEvents()
     assert widget._parts[0].existing.cid == 11 and widget._parts[0].path is None
+
+
+def test_compose_cards_get_painted_shadows_instead_of_graphics_effects(page) -> None:
+    """A drop-shadow effect re-rendered and re-blurred each card on every scroll step."""
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtGui import QImage, QRegion
+
+    from krok_helper.bilibili_publish.widgets import CardShadowBody
+    from krok_helper.ui_kit import CardWidget
+
+    widget, _calls = page
+    widget.resize(1400, 900)
+    widget.show()
+    QApplication.processEvents()
+    body = widget._compose_scroll.widget()
+    assert isinstance(body, CardShadowBody)
+    cards = [card for card in body.findChildren(CardWidget) if card.parentWidget() is body]
+    assert len(cards) == 5
+    assert all(card.graphicsEffect() is None for card in cards)
+
+    image = QImage(body.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    body.render(image, QPoint(), QRegion(), QWidget.RenderFlag(0))
+    for card in cards:
+        below = card.geometry().bottom() + 3
+        assert image.pixelColor(card.geometry().center().x(), below).alpha() > 0

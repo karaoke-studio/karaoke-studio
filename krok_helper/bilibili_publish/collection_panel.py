@@ -68,6 +68,7 @@ from .models import TITLE_MAX_LENGTH, ArchiveSummary
 from .widgets import (
     publish_scroll,
     CONTEXT,
+    CardShadows,
     ArchiveSearchBox,
     ArchiveThumbnail,
     CollectionCard,
@@ -423,32 +424,6 @@ class ArchivePickerDialog(ModelessDialog):
         else:
             self._chosen.pop(archive.aid, None)
         self._refresh_ok()
-
-
-_SHADOW_SPREAD = 12
-_SHADOW_EVENTS = frozenset((QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide))
-
-
-def _card_shadow(size: QSize, ratio: float) -> QPixmap:
-    """The soft shadow ``apply_card_shadow`` gives a card, painted once into a pixmap.
-
-    Stacked rounded rectangles, each a little larger, fade from alpha 12 at the
-    card's edge to nothing ``_SHADOW_SPREAD`` pixels out, offset 2 px downwards.
-    """
-
-    spread = _SHADOW_SPREAD
-    pixmap = QPixmap(QSize(size.width() + 2 * spread, size.height() + 2 * spread) * ratio)
-    pixmap.setDevicePixelRatio(ratio)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    card = QRectF(spread, spread + 2, size.width(), size.height())
-    for step in range(spread, 0, -1):
-        painter.setBrush(QColor(16, 24, 40, 1))
-        painter.drawRoundedRect(card.adjusted(-step, -step, step, step), 8 + step, 8 + step)
-    painter.end()
-    return pixmap
 
 
 _EPISODE_ACTIONS = (
@@ -1186,22 +1161,10 @@ class CollectionsPanel(QWidget):
 
     # -- ui --------------------------------------------------------------------
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self.detail and event.type() in _SHADOW_EVENTS:
-            self.update()  # the shadow lies outside the card, where Qt would not repaint by itself
-        return super().eventFilter(watched, event)
-
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
-        if not self.detail.isVisible():
-            return
-        rect = self.detail.geometry()
-        ratio = self.devicePixelRatioF()
-        cached = self._detail_shadow
-        if cached is None or cached[0] != rect.size() or cached[1] != ratio:
-            cached = self._detail_shadow = (rect.size(), ratio, _card_shadow(rect.size(), ratio))
         painter = QPainter(self)
-        painter.drawPixmap(rect.x() - _SHADOW_SPREAD, rect.y() - _SHADOW_SPREAD, cached[2])
+        self._card_shadows.paint(painter, event.rect())
         painter.end()
 
     def _build_ui(self) -> None:
@@ -1246,8 +1209,8 @@ class CollectionsPanel(QWidget):
         # No graphics-effect shadow here: the effect re-renders and re-blurs the whole card on
         # every scroll step of the episode list (~12 ms). The panel paints a cached one instead.
         self.detail = CardWidget(radius=10, padding=(18, 16, 18, 14), spacing=10)
-        self.detail.installEventFilter(self)
-        self._detail_shadow: tuple[QSize, float, QPixmap] | None = None
+        self._card_shadows = CardShadows(self)
+        self._card_shadows.add(self.detail)
         detail = self.detail.createVBoxLayout()
         top = QHBoxLayout()
         top.setSpacing(16)
