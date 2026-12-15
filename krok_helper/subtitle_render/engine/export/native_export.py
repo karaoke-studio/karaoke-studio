@@ -371,11 +371,10 @@ class ExportWorkerTuner:
         elif wait_share <= self.SHRINK_WAIT_SHARE:
             self._low_windows += 1
             if self._low_windows >= self.SHRINK_WINDOWS and self.workers > 1:
+                # No cooldown here: it only exists for memory steps. Holding
+                # one worker for six ranges made render-bound GPU exports
+                # slower than 5.0.3.2; growth already needs two full windows.
                 self.workers -= 1
-                # A brief wait spike after switching to the owner should
-                # not immediately recreate both expensive device sessions.
-                if self.workers == 1:
-                    self._memory_cooldown = _MEMORY_STEP_COOLDOWN_RANGES
                 self._low_windows = 0
                 self._skip = 1
                 return SourceMessage("Skia 导出并行渲染：渲染等待较少，工作线程降至 {count} 个",

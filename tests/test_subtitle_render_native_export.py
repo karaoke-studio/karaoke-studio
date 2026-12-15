@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import pytest
@@ -468,6 +469,18 @@ def test_worker_tuner_sheds_workers_only_after_sustained_encoder_pressure() -> N
     assert tuner.workers == 3
 
 
+def test_worker_tuner_regrows_from_one_worker_without_memory_cooldown() -> None:
+    # Render-bound NVENC exports often dip to the owner alone; waiting six
+    # ranges there was measurably slower than 5.0.3.2.
+    tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0)
+    _feed(tuner, 40, ranges=1)
+    [message] = _feed(tuner, 40, wait_share=0.01, ranges=6)
+    assert tuner.workers == 1 and "降至 1" in message
+    _feed(tuner, 40, ranges=1)  # skip changed range
+    [message] = _feed(tuner, 40, ranges=2)
+    assert tuner.workers == 2 and "增至 2" in message
+
+
 def test_worker_tuner_ignores_ranges_started_before_a_change() -> None:
     tuner = ne.ExportWorkerTuner(2, 4, warmup_s=0)
     tuner.observe(12, 0.3, 0.25, workers=2)  # warm-up
@@ -738,21 +751,29 @@ def test_windows_video_memory_tracks_selected_device_and_releases_query(monkeypa
 
     class Counters:
         used = 3 * gib
+        stale = {"stale"}
 
-        def PdhOpenQueryW(self, *_args):
+        def __init__(self):
+            self.luids = {}
+
+        def PdhOpenQueryW(self, _source, _user, query):
+            query._obj.value = len(self.luids) + 1
             return 0
 
         def PdhCloseQuery(self, query):
-            closed.append(query)
+            closed.append(self.luids[query.value])
 
-        def PdhAddEnglishCounterW(self, query, path, *_args):
-            assert "second_phys_0" in path
+        def PdhAddEnglishCounterW(self, query, path, _user, counter):
+            self.luids[query.value] = path.split("(")[1].split("_phys_0")[0]
+            counter._obj.value = query.value
             return 0
 
         def PdhCollectQueryData(self, query):
-            return 0
+            return 0x800007D5 if self.luids[query.value] in self.stale else 0  # PDH_NO_DATA
 
         def PdhGetFormattedCounterValue(self, counter, fmt, kind, result):
+            if self.luids[counter.value] in self.stale:
+                return 0xC0000BC6
             result._obj.bytes = self.used
             return 0
 
@@ -764,9 +785,92 @@ def test_windows_video_memory_tracks_selected_device_and_releases_query(monkeypa
         assert read() == gib
         counters.used = 5 * gib
         assert read() == 0
-        adapters.append(("nvidia", "chosen", 4 * gib, "third"))
+        assert closed == []
+    assert closed == ["second"]
+
+    # Hybrid laptops list the selected GPU again under LUIDs without data.
+    closed.clear()
+    counters.used = 3 * gib
+    adapters[1:1] = [("nvidia", "chosen", 4 * gib, "stale")]
+    adapters.append(("nvidia", "chosen", 4 * gib, "stale"))
+    with ExitStack() as stack:
+        read = vm._windows_reader("chosen", stack)
+        assert read() == gib
+        assert sorted(closed) == ["stale", "stale"]
+    assert sorted(closed) == ["second", "stale", "stale"]
+
+    # Two live devices with one name cannot be told apart.
+    closed.clear()
+    adapters.append(("nvidia", "chosen", 4 * gib, "third"))
+    with ExitStack() as stack:
         assert vm._windows_reader("chosen", stack) is None
-    assert len(closed) == 1
+    assert sorted(closed) == ["second", "stale", "stale", "third"]
+
+    # Small shared carve-outs keep the system RAM guard.
+    closed.clear()
+    adapters[:] = [("amd", "igpu", gib // 2, "carve")]
+    with ExitStack() as stack:
+        assert vm._windows_reader("igpu", stack) is None
+    assert closed == []
+
+
+def test_windows_nvidia_video_memory_uses_nvml_instead_of_pdh(monkeypatch):
+    # NVML reads device-wide usage without a PDH query or DXGI name lookup.
+    from contextlib import ExitStack
+    from krok_helper.subtitle_render.engine.export import video_memory as vm
+
+    gib = 1024 ** 3
+    loaded, pdh_used, shut = [], [], []
+
+    class Nvml:
+        free = 6 * gib
+
+        def nvmlInit_v2(self):
+            return 0
+
+        def nvmlShutdown(self):
+            shut.append(True)
+
+        def nvmlDeviceGetCount_v2(self, count):
+            count._obj.value = 2
+            return 0
+
+        def nvmlDeviceGetHandleByIndex_v2(self, index, handle):
+            handle._obj.value = index + 1
+            return 0
+
+        def nvmlDeviceGetName(self, handle, name, size):
+            name.value = b"NVIDIA Laptop GPU" if handle.value == 2 else b"NVIDIA Other"
+            return 0
+
+        def nvmlDeviceGetMemoryInfo(self, handle, memory):
+            assert handle.value == 2
+            memory._obj.free = self.free
+            return 0
+
+    def load(path):
+        loaded.append(path)
+        return Nvml()
+
+    monkeypatch.setattr(vm.sys, "platform", "win32")
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    monkeypatch.setattr(vm.ctypes, "CDLL", load)
+    monkeypatch.setattr(vm, "_windows_reader", lambda *_: pdh_used.append(True))
+    with ExitStack() as stack:
+        read = vm.video_memory_reader("NVIDIA laptop GPU", stack)
+        assert read() == 6 * gib
+        assert shut == []
+    assert shut == [True] and pdh_used == []
+    assert loaded == [os.path.join(r"C:\Windows", "System32", "nvml.dll")]
+
+    # A driver without NVML still gets the PDH counter.
+    def missing(path):
+        raise OSError("not found")
+
+    monkeypatch.setattr(vm.ctypes, "CDLL", missing)
+    with ExitStack() as stack:
+        vm.video_memory_reader("NVIDIA laptop GPU", stack)
+    assert pdh_used == [True]
 
 
 @pytest.mark.parametrize("ram,video,expected", [(16, 6, 4), (16, 2, 2), (1, 12, 1), (16, None, 2)])
