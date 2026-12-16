@@ -76,6 +76,7 @@ from krok_helper.subtitle_render.project.session import (  # noqa: E402
     SubtitleProjectDocument,
     SubtitleProjectSession,
 )
+from post_filter_fixture import first_filter  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -152,20 +153,20 @@ def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
 
 def test_starburst_mode_survives_project_reopen(tmp_path):
     key = "post_filter_starburst_mode"
-    assert style_from_dict({"post_filter_kind": "starburst"}).post_filter_starburst_mode == "static"
-    assert style_from_dict({key: {}}).post_filter_starburst_mode == "static"
+    assert first_filter(style_from_dict({"post_filter_kind": "starburst"})).starburst_mode == "static"
+    assert first_filter(style_from_dict({key: {}})).starburst_mode == "static"
     path = tmp_path / "stars.yurika"
     style = style_from_dict({"post_filter_kind": "starburst", key: "twinkle"})
     save_render_project(path, {"style": style_to_dict(style)})
-    assert style_from_dict(load_render_project(path)["style"]).post_filter_starburst_mode == "twinkle"
+    assert first_filter(style_from_dict(load_render_project(path)["style"])).starburst_mode == "twinkle"
 
 
 def test_turbulence_presets_survive_project_reopen(tmp_path):
     """旧工程和无效预设回到标准湍流，两种有效预设都能独立存盘。"""
     key = "post_filter_turbulence_preset"
-    assert style_from_dict({}).post_filter_turbulence_preset == "standard"
+    assert first_filter(style_from_dict({})).turbulence_preset == "standard"
     for invalid in ("unknown", {}, None):
-        assert style_from_dict({key: invalid}).post_filter_turbulence_preset == "standard"
+        assert first_filter(style_from_dict({key: invalid})).turbulence_preset == "standard"
     for preset in ("standard", "heat_haze"):
         path = tmp_path / f"{preset}.yurika"
         fields = {key: preset, "post_filter_kind": "turbulence", "post_filter_enabled": True,

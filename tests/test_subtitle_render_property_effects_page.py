@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from dataclasses import replace
+
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QPushButton
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
@@ -17,6 +20,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
 from krok_helper.subtitle_render.frontend.properties.pages.effects import (
     EffectsPropertyPageBuilder,
 )
+from krok_helper.subtitle_render.domain.timing import PostFilterEntry
+from post_filter_fixture import filter_style, first_filter
 
 
 class _Host:
@@ -1118,7 +1123,7 @@ def test_post_filter_group_headers_and_hover_follow_the_catalog(qapp) -> None:
         # 末行与原下标差四个标题，触发它应准确选中最后一项。
         menu.action_for_combo_index(combo.findData("ink_bleed")).trigger()
         assert combo.currentData() == "ink_bleed"
-        assert host.updates[-1] == {"post_filter_kind": "ink_bleed"}
+        assert host.updates[-1]["post_filters"][0].kind == "ink_bleed"
     finally:
         menu.close()
         menu.deleteLater()
@@ -1172,7 +1177,7 @@ def test_post_filter_popup_tabs_filter_without_changing_the_selected_effect(qapp
         QTest.mouseClick(menu.view.viewport(), Qt.MouseButton.LeftButton,
                          pos=menu.view.visualItemRect(last).center())
         assert combo.currentData() == "ink_bleed"
-        assert host.updates[-1] == {"post_filter_kind": "ink_bleed"}
+        assert host.updates[-1]["post_filters"][0].kind == "ink_bleed"
     finally:
         if combo.dropMenu is not None:
             combo.dropMenu.close()
@@ -1212,20 +1217,21 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips
 
         host._post_filter_enabled_switch.setChecked(True)
         assert section.is_expanded()
-        assert host.updates[-1] == {"post_filter_enabled": True}
+        # 列表为空时打开总开关，会先放入一个默认滤镜。
+        assert host.updates[-1] == {"post_filter_enabled": True, "post_filters": (PostFilterEntry(),)}
 
         combo.setCurrentIndex(combo.findData("wave"))
-        assert host.updates[-1] == {"post_filter_kind": "wave"}
+        assert host.updates[-1]["post_filters"][0].kind == "wave"
         assert host._post_filter_param_label.text() == "波动频率"
 
         host._post_filter_trigger_pill.widget("singing").click()
-        assert host.updates[-1] == {"post_filter_trigger": "singing"}
+        assert host.updates[-1]["post_filters"][0].trigger == "singing"
 
         host._post_filter_strength_control.setValue(75)
-        assert host.updates[-1] == {"post_filter_strength_pct": 75}
+        assert host.updates[-1]["post_filters"][0].strength_pct == 75
 
         host._post_filter_param_control.setValue(35)
-        assert host.updates[-1] == {"post_filter_param_pct": 35}
+        assert host.updates[-1]["post_filters"][0].param_pct == 35
 
         # 新滤镜要有自己可辨认的菜单样片，避免下拉框已接线却回落成普通辉光。
         assert isinstance(host._post_filter_kind_combo, ep.HoverPreviewComboBox)
@@ -1234,7 +1240,7 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips
         try:
             for key in ("chromatic", "wave", "glitch", "bloom", "directional_blur", "starburst"):
                 assert key in ep.POST_FILTER_META
-                canvas.set_effect("post_filter", key, style=Style(post_filter_strength_pct=85))
+                canvas.set_effect("post_filter", key, style=filter_style(post_filter_strength_pct=85))
                 canvas.set_phase(0.45)
                 qapp.processEvents()
                 previews[key] = skia_clips(canvas)
@@ -1251,7 +1257,7 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips
         # Serialization & clamping roundtrip.
         restored = style_from_dict(
             style_to_dict(
-                Style(
+                filter_style(
                     post_filter_enabled=True,
                     post_filter_kind="bloom",
                     post_filter_trigger="transition",
@@ -1261,17 +1267,19 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips
             )
         )
         assert restored.post_filter_enabled is True
-        assert restored.post_filter_kind == "bloom"
-        assert restored.post_filter_trigger == "transition"
-        assert restored.post_filter_strength_pct == 88
-        assert restored.post_filter_param_pct == 20
-        assert style_from_dict({"post_filter_kind": "bogus"}).post_filter_kind == "chromatic"
-        assert style_from_dict({"post_filter_trigger": "bogus"}).post_filter_trigger == "always"
-        assert style_from_dict({"post_filter_strength_pct": 999}).post_filter_strength_pct == 100
+        assert first_filter(restored).kind == "bloom"
+        assert first_filter(restored).trigger == "transition"
+        assert first_filter(restored).strength_pct == 88
+        assert first_filter(restored).param_pct == 20
+        # 未知滤镜不悄悄换成别的效果：关闭总开关、不留滤镜。
+        bogus = style_from_dict({"post_filter_kind": "bogus", "post_filter_enabled": True})
+        assert (bogus.post_filter_enabled, bogus.post_filters) == (False, ())
+        assert first_filter(style_from_dict({"post_filter_kind": "wave", "post_filter_trigger": "bogus"})).trigger == "always"
+        assert first_filter(style_from_dict({"post_filter_kind": "wave", "post_filter_strength_pct": 999})).strength_pct == 100
 
         panel = PropertyPanel()
         panel.set_style(
-            Style(
+            filter_style(
                 post_filter_enabled=True,
                 post_filter_kind="glitch",
                 post_filter_trigger="singing",
@@ -1347,7 +1355,7 @@ def test_turbulence_preset_switch_in_property_panel(qapp) -> None:
 
     panel = PropertyPanel()
     try:
-        panel.set_style(Style(post_filter_enabled=True, post_filter_kind="turbulence",
+        panel.set_style(filter_style(post_filter_enabled=True, post_filter_kind="turbulence",
                               post_filter_turbulence_preset="heat_haze", post_filter_trigger="singing",
                               post_filter_strength_pct=25, post_filter_param_pct=50))
         kinds = panel._post_filter_kind_combo
@@ -1358,16 +1366,74 @@ def test_turbulence_preset_switch_in_property_panel(qapp) -> None:
         assert presets.currentData() == "heat_haze" and not field.isHidden()
         assert panel._post_filter_param_label.text() == "扰动范围"
         presets.setCurrentIndex(presets.findData("standard"))
-        assert panel.subtitle_style.post_filter_turbulence_preset == "standard"
+        assert first_filter(panel.subtitle_style).turbulence_preset == "standard"
         presets.setCurrentIndex(presets.findData("heat_haze"))
         kinds.setCurrentIndex(kinds.findData("wave"))
         assert field.isHidden()
         kinds.setCurrentIndex(kinds.findData("turbulence"))
         assert presets.currentData() == "heat_haze" and not field.isHidden()
-        assert panel.subtitle_style.post_filter_strength_pct == 25
-        assert panel.subtitle_style.post_filter_param_pct == 50
-        assert panel.subtitle_style.post_filter_trigger == "singing"
+        assert first_filter(panel.subtitle_style).strength_pct == 25
+        assert first_filter(panel.subtitle_style).param_pct == 50
+        assert first_filter(panel.subtitle_style).trigger == "singing"
     finally:
         panel.close()
         panel.deleteLater()
+        qapp.processEvents()
+
+
+def test_post_filter_stack_adds_reorders_and_edits_the_selected_filter(qapp) -> None:
+    """列表按建议位置添加、拖动排序、移除；参数区只改选中的滤镜，换类型保留强度与触发时机。"""
+    from krok_helper.subtitle_render.domain.timing import POST_FILTER_MAX_COUNT
+    from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import PostFilterStackEditor
+
+    editor = PostFilterStackEditor()
+    emitted = []
+    editor.filtersChanged.connect(emitted.append)
+    try:
+        editor.show()
+        assert not editor.details.isVisible() and editor.add_button.isEnabled()
+        for kind in ("bloom", "wave", "line_boil"):
+            editor.add_kind(kind)
+        kinds = lambda: [entry.kind for entry in editor.filters()]  # noqa: E731
+        assert kinds() == ["line_boil", "wave", "bloom"] and editor.selected_kind() == "line_boil"
+        assert emitted[-1] == editor.filters()
+        qapp.processEvents()
+
+        # 选中柔焦后改强度和触发时机，只有它变化。
+        editor.select_kind("bloom")
+        editor.strength_control.setValue(81)
+        editor.trigger_pill.widget("singing").click()
+        assert [(e.kind, e.strength_pct, e.trigger) for e in editor.filters()] == [
+            ("line_boil", 50, "always"), ("wave", 50, "always"), ("bloom", 81, "singing")]
+        # 已在列表中的类型不可再选；换类型时保留强度与触发时机。
+        combo = editor.kind_combo
+        assert not combo.items[combo.findData("wave")].isEnabled
+        combo.setCurrentIndex(combo.findData("glitch"))
+        assert editor.filters()[2] == replace(editor.filters()[2], kind="glitch", strength_pct=81, trigger="singing")
+
+        # 把信号故障拖到波纹前面；手绘跳线固定在最前，没有拖动柄。
+        rows = {row.kind: row for row in editor._rows}
+        target = rows["wave"]
+        editor._drag_to("glitch", target.mapToGlobal(target.rect().topLeft()))
+        editor._drop("glitch")
+        assert kinds() == ["line_boil", "glitch", "wave"]
+        assert rows["line_boil"].handle.cursor().shape() != Qt.CursorShape.SizeVerCursor
+
+        # 停用保留参数；满 4 个后不能再加。
+        editor._set_entry_enabled("wave", False)
+        assert not editor.filters()[2].enabled
+        editor.add_kind("chromatic")
+        assert len(editor.filters()) == POST_FILTER_MAX_COUNT and not editor.add_button.isEnabled()
+        # 色散插在第一个处理位置比它靠后的滤镜（信号故障）之前。
+        assert kinds() == ["line_boil", "chromatic", "glitch", "wave"]
+        editor._remove_entry("glitch")
+        assert kinds() == ["line_boil", "chromatic", "wave"] and editor.add_button.isEnabled()
+        # 宿主回填不会发出修改信号，并保留当前选中项。
+        count = len(emitted)
+        editor.select_kind("wave")
+        editor.set_filters(editor.filters())
+        assert len(emitted) == count and editor.selected_kind() == "wave"
+    finally:
+        editor.close()
+        editor.deleteLater()
         qapp.processEvents()

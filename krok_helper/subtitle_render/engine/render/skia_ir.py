@@ -9,7 +9,10 @@ from hashlib import sha256
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.models import style_for_track
-from krok_helper.subtitle_render.domain.timing import VISUAL_DIRECTION_DEFAULTS, VISUAL_EXIT_LABELS, visual_direction_field
+from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_DIRECTION_DEFAULTS, VISUAL_EXIT_LABELS, active_post_filters, post_filters_to_payload,
+    visual_direction_field,
+)
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
 from krok_helper.subtitle_render.engine.layout.display.section_edges import section_edge_context
 from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
@@ -1109,14 +1112,9 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         if track.lines[item.track_index].post_filter_override is not None:
             # 继承行继续使用轨道样式；仅覆盖行携带最终的滤镜参数，包含显式关闭。
             look = item.animation_style
-            ir['skia_layout']['lines'][item.track_index]['post_filter'] = {
-                'kind': look.post_filter_kind if look.post_filter_enabled else 'none',
-                'trigger': look.post_filter_trigger,
-                'strength_pct': look.post_filter_strength_pct,
-                'param_pct': look.post_filter_param_pct,
-                'starburst_mode': look.post_filter_starburst_mode,
-                'turbulence_preset': look.post_filter_turbulence_preset,
-            }
+            ir['skia_layout']['lines'][item.track_index]['post_filters'] = post_filters_to_payload(
+                active_post_filters(look.post_filter_enabled, look.post_filters)
+            )
     if animated_bitmap_guides:
         ir['required_features'].append('p08_animated_title_guides' if title is not None
                                        else 'p08_animated_bitmap_guides')

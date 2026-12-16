@@ -10,6 +10,7 @@ from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
 from test_subtitle_skia_print_filters import application, binary, frames, print_font
 from test_subtitle_skia_protocol import sample
+from post_filter_fixture import with_post_filter
 
 
 def annotated_lyric(font_family, text, readings):
@@ -31,7 +32,7 @@ def annotated_lyric(font_family, text, readings):
     colors = replace(base,
                      before=replace(base.before, text=PaintFill(color="#FFEDF2FC"), stroke=outline),
                      after=replace(base.after, text=sung, stroke=outline))
-    style = replace(style, font_family=font_family, font_size_px=96, font_weight=600,
+    style = with_post_filter(style, font_family=font_family, font_size_px=96, font_weight=600,
                     line_y_position="center", stroke_width_px=3, stroke2_enabled=False,
                     ruby_font_family=font_family, ruby_font_size_px=36, ruby_gap_px=18,
                     ruby_stroke_width_px=1, ruby_stroke2_enabled=False, ruby_colors_follow_main=True,
@@ -83,11 +84,11 @@ def test_turbulence_presets_are_distinct_and_seekable_on_ruby_wipe(binary, print
     track, style = annotated_lyric("Print Filter Test", "字A字W字i", [(0, "aA"), (2, "Wi"), (4, "fi")])
     bare, = frames(binary, (track, style), target, (1500,))
     split = ruby_split(bare)
-    wave_style = replace(style, post_filter_enabled=True, post_filter_kind="wave")
+    wave_style = with_post_filter(style, post_filter_enabled=True, post_filter_kind="wave")
     wave, = frames(binary, (track, wave_style), target, (1500,))
     variants = {}
     for preset in ("standard", "heat_haze"):
-        selected = replace(wave_style, post_filter_kind="turbulence", post_filter_turbulence_preset=preset)
+        selected = with_post_filter(wave_style, post_filter_kind="turbulence", post_filter_turbulence_preset=preset)
         present, held, later, replay, hidden = frames(
             binary, (track, selected), target, (1500, 3500, 3800, 1500, 4600))
         variants[preset] = present
@@ -101,6 +102,6 @@ def test_turbulence_presets_are_distinct_and_seekable_on_ruby_wipe(binary, print
         assert not hidden.any()
         assert not present[:8].any() and not present[-8:].any()
         assert not present[:, :8].any() and not present[:, -8:].any()
-        zero, = frames(binary, (track, replace(selected, post_filter_strength_pct=0)), target, (1500,))
+        zero, = frames(binary, (track, with_post_filter(selected, post_filter_strength_pct=0)), target, (1500,))
         assert np.array_equal(zero, bare)
     assert ink_difference(variants["standard"], variants["heat_haze"]) > .025

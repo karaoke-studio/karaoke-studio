@@ -6,9 +6,6 @@ import math
 from typing import Optional
 
 from krok_helper.subtitle_render.domain.timing import (
-    POST_FILTER_LABELS,
-    POST_FILTER_STARBURST_MODES,
-    POST_FILTER_TURBULENCE_PRESETS,
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
     SING_FX_KINDS,
@@ -20,6 +17,10 @@ from krok_helper.subtitle_render.domain.timing import (
     TrackPage,
     TrackPagePlan,
     TrackSection,
+    post_filter_entry_from_dict,
+    post_filter_entry_to_dict,
+    post_filters_from_payload,
+    post_filters_to_payload,
 )
 
 
@@ -134,48 +135,37 @@ def track_page_plan_from_dict(value: object) -> Optional[TrackPagePlan]:
 
 
 def line_post_filter_override_to_dict(override: Optional[LinePostFilterOverride]) -> Optional[dict]:
-    """按行保存明确的关闭或完整滤镜参数；空值继续继承全局。"""
+    """按行保存明确的关闭或整组滤镜；空值继续继承全局。
+
+    ``filters`` 是权威键；同时把第一个启用的滤镜按旧格式镜像出来，旧版本
+    打开新工程时至少保住这一个（读取端优先采用 ``filters``）。
+    """
     if override is None:
         return None
-    if override.kind == "none":
-        return {"kind": "none"}
-    return {
-        "kind": override.kind,
-        "trigger": override.trigger,
-        "strength_pct": override.strength_pct,
-        "param_pct": override.param_pct,
-        "starburst_mode": override.starburst_mode,
-        "turbulence_preset": override.turbulence_preset,
-    }
+    first = next((entry for entry in override.filters if entry.enabled), None)
+    data: dict = {"filters": post_filters_to_payload(override.filters)}
+    if first is None:
+        data["kind"] = "none"
+    else:
+        legacy = post_filter_entry_to_dict(first)
+        legacy.pop("enabled")
+        data.update(legacy)
+    return data
 
 
 def line_post_filter_override_from_dict(value: object) -> Optional[LinePostFilterOverride]:
     """按全局目录校验稳定 ID；缺失和未知 ID 不会在旧工程里意外启用滤镜。"""
     if not isinstance(value, dict):
         return None
+    if isinstance(value.get("filters"), list):
+        return LinePostFilterOverride(filters=post_filters_from_payload(value["filters"]))
     kind = value.get("kind")
     if kind == "none":
         return LinePostFilterOverride()
-    if not isinstance(kind, str) or kind not in POST_FILTER_LABELS:
+    entry = post_filter_entry_from_dict(value)
+    if entry is None:
         return None
-
-    def percent(key: str) -> int:
-        try:
-            return max(0, min(100, int(value.get(key, 50))))
-        except (TypeError, ValueError, OverflowError):
-            return 50
-
-    trigger = value.get("trigger")
-    mode = value.get("starburst_mode")
-    preset = value.get("turbulence_preset")
-    return LinePostFilterOverride(
-        kind=kind,
-        trigger=trigger if trigger in ("always", "singing", "transition") else "always",
-        strength_pct=percent("strength_pct"),
-        param_pct=percent("param_pct"),
-        starburst_mode=mode if isinstance(mode, str) and mode in POST_FILTER_STARBURST_MODES else "static",
-        turbulence_preset=preset if isinstance(preset, str) and preset in POST_FILTER_TURBULENCE_PRESETS else "standard",
-    )
+    return LinePostFilterOverride(filters=(entry,))
 
 
 def line_animation_override_to_dict(

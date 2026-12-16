@@ -315,16 +315,182 @@ POST_FILTER_STARBURST_MODES = {"static": "静态", "twinkle": "闪烁"}
 POST_FILTER_TURBULENCE_PRESETS = {"standard": "标准湍流", "heat_haze": "热浪扰动"}
 
 
-@dataclass(frozen=True)
-class LinePostFilterOverride:
-    """独立于逐行动画的后期设置。行上无此对象时继承全局；none 表示明确关闭。"""
+POST_FILTER_TRIGGERS: tuple[str, ...] = ("always", "singing", "transition")
+POST_FILTER_MAX_COUNT = 4
+"""一组画面后期最多叠加的滤镜数；每多一个滤镜 GPU 多一次离屏处理。"""
 
-    kind: str = "none"
+POST_FILTER_PIPELINE_ORDER: tuple[str, ...] = (
+    "line_boil",
+    "wave",
+    "turbulence",
+    "ink_bleed",
+    "film_grain",
+    "bloom",
+    "starburst",
+    "chromatic",
+    "directional_blur",
+    "glitch",
+    "tape_distortion",
+)
+"""新增滤镜的建议处理位置：形变 → 纹理 → 光学 → 信号。
+
+手绘跳线只作用于正文外缘、不参与链式组合，固定排在最前。"""
+
+PINNED_POST_FILTER = "line_boil"
+
+
+@dataclass(frozen=True)
+class PostFilterEntry:
+    """画面后期叠加链中的一个滤镜。"""
+
+    kind: str = "chromatic"
+    enabled: bool = True
+    """单个滤镜的停用开关：停用时保留参数，便于对比开关前后的效果。"""
     trigger: str = "always"
     strength_pct: int = 50
     param_pct: int = 50
-    turbulence_preset: str = "standard"
     starburst_mode: str = "static"
+    turbulence_preset: str = "standard"
+
+
+def post_filter_entry_to_dict(entry: PostFilterEntry) -> dict:
+    return {
+        "kind": entry.kind,
+        "enabled": entry.enabled,
+        "trigger": entry.trigger,
+        "strength_pct": entry.strength_pct,
+        "param_pct": entry.param_pct,
+        "starburst_mode": entry.starburst_mode,
+        "turbulence_preset": entry.turbulence_preset,
+    }
+
+
+def _percent(value: object, default: int = 50) -> int:
+    try:
+        return max(0, min(100, int(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def post_filter_entry_from_dict(value: object) -> Optional[PostFilterEntry]:
+    """校验一个滤镜；未知或已移除的滤镜返回 ``None``，不会意外换成别的效果。"""
+    if not isinstance(value, dict):
+        return None
+    kind = value.get("kind")
+    if not isinstance(kind, str) or kind not in POST_FILTER_LABELS:
+        return None
+    trigger = value.get("trigger")
+    mode = value.get("starburst_mode")
+    preset = value.get("turbulence_preset")
+    enabled = value.get("enabled", True)
+    return PostFilterEntry(
+        kind=kind,
+        enabled=enabled if isinstance(enabled, bool) else True,
+        trigger=trigger if isinstance(trigger, str) and trigger in POST_FILTER_TRIGGERS else "always",
+        strength_pct=_percent(value.get("strength_pct", 50)),
+        param_pct=_percent(value.get("param_pct", 50)),
+        starburst_mode=mode if isinstance(mode, str) and mode in POST_FILTER_STARBURST_MODES else "static",
+        turbulence_preset=(preset if isinstance(preset, str) and preset in POST_FILTER_TURBULENCE_PRESETS
+                           else "standard"),
+    )
+
+
+def normalize_post_filters(entries) -> tuple[PostFilterEntry, ...]:
+    """去掉重复的滤镜类型，手绘跳线排在最前，最多保留 :data:`POST_FILTER_MAX_COUNT` 个。"""
+    result: list[PostFilterEntry] = []
+    seen: set[str] = set()
+    for entry in entries or ():
+        if not isinstance(entry, PostFilterEntry) or entry.kind in seen:
+            continue
+        if entry.kind not in POST_FILTER_LABELS:
+            continue
+        seen.add(entry.kind)
+        result.append(entry)
+    pinned = [entry for entry in result if entry.kind == PINNED_POST_FILTER]
+    rest = [entry for entry in result if entry.kind != PINNED_POST_FILTER]
+    return tuple((pinned + rest)[:POST_FILTER_MAX_COUNT])
+
+
+def post_filters_from_payload(value: object) -> tuple[PostFilterEntry, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return normalize_post_filters(
+        entry for entry in (post_filter_entry_from_dict(item) for item in value) if entry is not None
+    )
+
+
+def post_filters_to_payload(entries) -> list[dict]:
+    return [post_filter_entry_to_dict(entry) for entry in entries]
+
+
+def _pipeline_rank(kind: str) -> int:
+    try:
+        return POST_FILTER_PIPELINE_ORDER.index(kind)
+    except ValueError:
+        return len(POST_FILTER_PIPELINE_ORDER)
+
+
+def insert_post_filter(
+    entries, entry: PostFilterEntry
+) -> tuple[tuple[PostFilterEntry, ...], int]:
+    """按建议处理顺序插入新滤镜，返回新列表与插入位置；已存在或已满时原样返回、位置为 -1。"""
+    current = tuple(entries)
+    if any(item.kind == entry.kind for item in current) or len(current) >= POST_FILTER_MAX_COUNT:
+        return current, -1
+    rank = _pipeline_rank(entry.kind)
+    index = len(current)
+    for position, item in enumerate(current):
+        if item.kind != PINNED_POST_FILTER and _pipeline_rank(item.kind) > rank:
+            index = position
+            break
+    if entry.kind == PINNED_POST_FILTER:
+        index = 0
+    result = current[:index] + (entry,) + current[index:]
+    return result, index
+
+
+def post_filter_kind_selection(previous_kind: str, kind: str) -> dict[str, str]:
+    """切换到方向性模糊时默认在入退场生效；回填已有设置时保留保存的触发时机。"""
+    changes = {"kind": kind}
+    if kind == "directional_blur" and kind != previous_kind:
+        changes["trigger"] = "transition"
+    return changes
+
+
+def default_post_filter(kind: str = "chromatic") -> PostFilterEntry:
+    return replace(PostFilterEntry(kind=kind), **post_filter_kind_selection("", kind))
+
+
+def quick_post_filter_stack(entries, kind: str) -> tuple[PostFilterEntry, ...]:
+    """播放器快捷菜单只管第一个滤镜：已在列表中就启用它，否则替换第一个滤镜的类型。"""
+    current = tuple(entries)
+    if any(entry.kind == kind for entry in current):
+        return normalize_post_filters(
+            replace(entry, enabled=True) if entry.kind == kind else entry for entry in current
+        )
+    if not current:
+        return (default_post_filter(kind),)
+    first = current[0]
+    changed = replace(first, enabled=True, **post_filter_kind_selection(first.kind, kind))
+    return normalize_post_filters((changed, *current[1:]))
+
+
+def active_post_filters(enabled: bool, entries) -> tuple[PostFilterEntry, ...]:
+    """实际参与渲染的滤镜：总开关打开、单个滤镜启用且强度大于 0。"""
+    if not enabled:
+        return ()
+    return tuple(entry for entry in entries if entry.enabled and entry.strength_pct > 0)
+
+
+@dataclass(frozen=True)
+class LinePostFilterOverride:
+    """逐行覆盖整组画面后期。行上无此对象时继承全局；``filters`` 为空表示本行明确关闭。"""
+
+    filters: tuple[PostFilterEntry, ...] = ()
+
+    @property
+    def is_off(self) -> bool:
+        return not any(entry.enabled for entry in self.filters)
 
 
 @dataclass

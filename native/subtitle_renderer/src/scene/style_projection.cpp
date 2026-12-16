@@ -149,35 +149,16 @@ void applyResolvedStyle(
         std::max(source.wipeFeatherPx, 0) * scale
     );
     target.postFilterEnabled = source.postFilterEnabled;
-    if (source.postFilterKind == QStringLiteral("wave")
-        || source.postFilterKind == QStringLiteral("turbulence")
-        || source.postFilterKind == QStringLiteral("glitch")
-        || source.postFilterKind == QStringLiteral("bloom")
-        || source.postFilterKind == QStringLiteral("ink_bleed")
-        || source.postFilterKind == QStringLiteral("line_boil")
-        || source.postFilterKind == QStringLiteral("film_grain")
-        || source.postFilterKind == QStringLiteral("tape_distortion")
-        || source.postFilterKind == QStringLiteral("directional_blur")
-        || source.postFilterKind == QStringLiteral("starburst")
-        || source.postFilterKind == QStringLiteral("none")) {
-        target.postFilterKind = source.postFilterKind.toStdString();
-    } else {
-        target.postFilterKind = "chromatic";
+    target.postFilters.clear();
+    for (const auto& filter : source.postFilters) {
+        if (!filter.enabled || filter.strengthPct <= 0) continue;
+        target.postFilters.push_back({
+            filter.kind.toStdString(), filter.trigger.toStdString(),
+            std::clamp(float(filter.strengthPct) / 100.f, 0.f, 1.f),
+            std::clamp(float(filter.paramPct) / 100.f, 0.f, 1.f),
+            filter.heatHaze, filter.starburstTwinkle,
+        });
     }
-    target.postFilterStarburstTwinkle = source.postFilterStarburstTwinkle;
-    target.postFilterHeatHaze = source.postFilterTurbulencePreset == QStringLiteral("heat_haze");
-    if (source.postFilterTrigger == QStringLiteral("singing")
-        || source.postFilterTrigger == QStringLiteral("transition")) {
-        target.postFilterTrigger = source.postFilterTrigger.toStdString();
-    } else {
-        target.postFilterTrigger = "always";
-    }
-    target.postFilterStrength = std::clamp(
-        static_cast<float>(source.postFilterStrengthPct) / 100.0f, 0.0f, 1.0f
-    );
-    target.postFilterParam = std::clamp(
-        static_cast<float>(source.postFilterParamPct) / 100.0f, 0.0f, 1.0f
-    );
     target.scanlineEnergyPulse = source.scanlineEnergyPulse;
     target.scanlineShape = (
         source.scanlineShape == QStringLiteral("flame")

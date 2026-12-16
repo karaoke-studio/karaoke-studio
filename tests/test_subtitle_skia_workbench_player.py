@@ -26,6 +26,7 @@ from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.roll import RollSegmentConfig, build_roll_timeline
+from krok_helper.subtitle_render.domain.timing import PostFilterEntry
 select_quick_graphics_api()
 app=QApplication([])
 full_workbench='full-workbench' in sys.argv
@@ -227,7 +228,7 @@ panel.set_gpu_preview_enabled(True)
 wait(surface.container.isVisible);fresh()
 for index in range(5):
     window.hide();QTest.qWait(20);window.show();window.show_controls()
-    panel.set_style(replace(style,post_filter_enabled=True,post_filter_kind=('wave','bloom')[index%2]))
+    panel.set_style(replace(style,post_filter_enabled=True,post_filters=(PostFilterEntry(('wave','bloom')[index%2]),)))
     fresh()
 assert transport._volume_slider.value()==37
 import tempfile

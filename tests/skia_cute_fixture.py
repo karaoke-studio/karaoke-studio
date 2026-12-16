@@ -6,6 +6,7 @@ from PyQt6.QtGui import QFontDatabase
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, KaraokeColors, PaintFill
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar, TimingLine, TimingTrack
+from post_filter_fixture import filter_style
 
 
 def cute_lyric_sample(fast: bool):
@@ -26,7 +27,7 @@ def cute_lyric_sample(fast: bool):
     family = next((name for name in names if name in installed), "sans-serif")
     before = KaraokeColorState(text=PaintFill(color="#FFF3D4"), stroke=PaintFill(color="#583944"))
     colors = KaraokeColors(before=before, after=replace(before, text=PaintFill(color="#EF7997")))
-    style = Style(font_family=family, font_size_px=148, ruby_font_family=family, ruby_font_size_px=52,
+    style = filter_style(font_family=family, font_size_px=148, ruby_font_family=family, ruby_font_size_px=52,
                   ruby_gap_px=9, karaoke_colors=colors, ruby_colors_follow_main=True, stroke_width_px=5,
                   ruby_stroke_width_px=2, stroke2_enabled=False, ruby_stroke2_enabled=False,
                   decoration_kind="none", ruby_decoration_kind="none", dual_line_layout=False,

@@ -5,6 +5,8 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
 
+#include <vector>
+
 namespace subtitle::skia {
 
 enum class PostFilterKind {
@@ -34,6 +36,23 @@ struct PostFilter {
     sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs) const;
     // Visible output reach beyond the sampling reach the filter itself declares.
     float extraReach() const;
+};
+
+// A line's post filters in processing order. Line boil only strokes the body's
+// edge in its own pass, so it stays out of the composed chain; every other
+// filter takes the previous filter's output as its content.
+struct PostFilterChain {
+    std::vector<PostFilter> filters;
+
+    bool active() const;
+    // Number of filters other than line boil that can draw.
+    int chainedCount() const;
+    const PostFilter* lineBoil() const;
+    // The chained filters composed in order, skipping those silent at tMs.
+    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs) const;
+    sk_sp<SkImageFilter> lineBoilFilter(int tMs, int lineStartMs, int lineEndMs) const;
+    float extraReach() const;
+    float layoutScale() const;
 };
 
 // Applies a post filter to everything drawn between construction and finish().

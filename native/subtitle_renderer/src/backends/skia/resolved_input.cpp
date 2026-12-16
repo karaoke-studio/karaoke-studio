@@ -482,22 +482,9 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         const bool transforms = prepared.characterFade.transforms() || geometry;
         prepared.transformedWipe = transforms && allowTransformedWipe;
         prepared.wipeFeather = std::isfinite(style.wipeFeather) ? std::max(style.wipeFeather, 0.f) : 0.f;
-        if (style.postFilterEnabled && style.postFilterKind != "none" && style.postFilterStrength > 0.f) {
+        if (style.postFilterEnabled && !style.postFilters.empty()) {
             using Kind = ::subtitle::skia::PostFilterKind;
             using Trigger = ::subtitle::skia::PostFilterTrigger;
-            const auto pfKind = style.postFilterKind == "wave" ? Kind::Wave
-                : style.postFilterKind == "turbulence" ? Kind::Turbulence
-                : style.postFilterKind == "glitch" ? Kind::Glitch
-                : style.postFilterKind == "bloom" ? Kind::Bloom
-                : style.postFilterKind == "ink_bleed" ? Kind::InkBleed
-                : style.postFilterKind == "line_boil" ? Kind::LineBoil
-                : style.postFilterKind == "film_grain" ? Kind::FilmGrain
-                : style.postFilterKind == "tape_distortion" ? Kind::TapeDistortion
-                : style.postFilterKind == "directional_blur" ? Kind::DirectionalBlur
-                : style.postFilterKind == "starburst" ? Kind::Starburst
-                : style.postFilterKind == "chromatic" ? Kind::Chromatic : Kind::None;
-            const auto pfTrigger = style.postFilterTrigger == "singing" ? Trigger::Singing
-                : style.postFilterTrigger == "transition" ? Trigger::Transition : Trigger::Always;
             int singMin = std::numeric_limits<int>::max();
             int singMax = std::numeric_limits<int>::min();
             for (const auto& ch : line.chars) {
@@ -511,9 +498,26 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 singMax = prepared.startMs;
             }
             const float layoutScale = std::max(float(projected.height) / 1080.f, 0.25f);
-            prepared.postFilter = {pfKind, pfTrigger, style.postFilterStrength, style.postFilterParam,
-                                   layoutScale, singMin, singMax, line.entryDurationMs, line.exitDurationMs,
-                                   style.postFilterHeatHaze, style.postFilterStarburstTwinkle};
+            for (const auto& spec : style.postFilters) {
+                const auto pfKind = spec.kind == "wave" ? Kind::Wave
+                    : spec.kind == "turbulence" ? Kind::Turbulence
+                    : spec.kind == "glitch" ? Kind::Glitch
+                    : spec.kind == "bloom" ? Kind::Bloom
+                    : spec.kind == "ink_bleed" ? Kind::InkBleed
+                    : spec.kind == "line_boil" ? Kind::LineBoil
+                    : spec.kind == "film_grain" ? Kind::FilmGrain
+                    : spec.kind == "tape_distortion" ? Kind::TapeDistortion
+                    : spec.kind == "directional_blur" ? Kind::DirectionalBlur
+                    : spec.kind == "starburst" ? Kind::Starburst
+                    : spec.kind == "chromatic" ? Kind::Chromatic : Kind::None;
+                if (pfKind == Kind::None || spec.strength <= 0.f) continue;
+                const auto pfTrigger = spec.trigger == "singing" ? Trigger::Singing
+                    : spec.trigger == "transition" ? Trigger::Transition : Trigger::Always;
+                prepared.postFilters.filters.push_back({
+                    pfKind, pfTrigger, spec.strength, spec.param, layoutScale, singMin, singMax,
+                    line.entryDurationMs, line.exitDurationMs, spec.heatHaze, spec.starburstTwinkle,
+                });
+            }
         }
         const bool pivots = transforms || utopia || (!style.vertical && !line.bursts.empty());
         if (line.scanlineEnabled) {

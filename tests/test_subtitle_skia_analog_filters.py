@@ -17,6 +17,7 @@ from test_subtitle_skia_print_filters import (
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from test_subtitle_skia_preview import qml_dir
 from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
+from post_filter_fixture import with_post_filter
 
 KINDS = ('film_grain', 'tape_distortion')
 
@@ -26,7 +27,7 @@ def analog_source(kind=None, alpha='FF'):
     fill = PaintFill(color=f'#{alpha}909090')
     colors = replace(style.karaoke_colors, before=replace(style.karaoke_colors.before, text=fill),
                      after=replace(style.karaoke_colors.after, text=fill))
-    return track, replace(style, karaoke_colors=colors, post_filter_strength_pct=85)
+    return track, with_post_filter(style, karaoke_colors=colors, post_filter_strength_pct=85)
 
 
 @pytest.mark.parametrize('kind', KINDS)
@@ -97,10 +98,11 @@ def test_analog_quick_preview_matches_offscreen_and_export(qml_dir, tmp_path, mo
     import test_subtitle_skia_preview as preview
     anchor = 'panel.set_style(style)\npanel.set_track(track)'
     assert preview.FLOATING_WINDOW.count(anchor) == 1
-    setup = (f"style = replace(style, post_filter_enabled=True, post_filter_kind={kind!r}, "
-             "post_filter_strength_pct=85, post_filter_param_pct=65)\n")
+    setup = ("from krok_helper.subtitle_render.domain.timing import PostFilterEntry\n"
+             f"style = replace(style, post_filter_enabled=True, post_filters=(PostFilterEntry({kind!r}, "
+             "strength_pct=85, param_pct=65),))\n")
     script = preview.FLOATING_WINDOW.replace(anchor, setup+anchor)
     script = script.replace('if vertical_effect or effect in {',
-                            "if style.post_filter_kind in {'film_grain', 'tape_distortion'} or vertical_effect or effect in {")
+                            "if style.post_filters[0].kind in {'film_grain', 'tape_distortion'} or vertical_effect or effect in {")
     monkeypatch.setattr(preview, 'FLOATING_WINDOW', script)
     assert 'Quick, offscreen GPU and export pipe compared' in preview.run_floating_preview(qml_dir, compare_path=tmp_path)

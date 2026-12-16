@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from typing import Optional
 
 from krok_helper.subtitle_render.domain.timing import (
-    RubyAnnotation, TimingChar, TimingLine, TimingTrack, visual_direction_field,
+    PostFilterEntry, RubyAnnotation, TimingChar, TimingLine, TimingTrack, visual_direction_field,
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
 from krok_helper.subtitle_render.native.skia_thumbnails import (
@@ -148,10 +148,20 @@ def singing_overrides(style, category: str, key: str) -> tuple[dict, bool]:
     if category == "sing_fx":
         return {"sing_fx": key}, False
     if category == "post_filter":
-        return {"post_filter_enabled": True, "post_filter_kind": key}, False
+        return {"post_filter_enabled": True, "post_filters": (_post_filter_sample(style, key),)}, False
     if category == "material":
         return _material_style(style, key), False
     raise ValueError(category)
+
+
+def _post_filter_sample(style, key: str) -> PostFilterEntry:
+    """样片只演示一个滤镜：沿用工程中同类滤镜的参数，没有时取第一个滤镜的参数换成该类型。"""
+    entries = tuple(getattr(style, "post_filters", ()) or ())
+    same = next((entry for entry in entries if entry.kind == key), None)
+    if same is not None:
+        return replace(same, enabled=True)
+    base = entries[0] if entries else PostFilterEntry()
+    return replace(base, kind=key, enabled=True)
 
 
 def sung_lyric_clip(

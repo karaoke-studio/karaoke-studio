@@ -58,6 +58,11 @@ from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_LABELS,
     POST_FILTER_STARBURST_MODES,
     POST_FILTER_TURBULENCE_PRESETS,
+    PostFilterEntry,
+    post_filter_entry_from_dict,
+    post_filter_entry_to_dict,
+    post_filters_from_payload,
+    post_filters_to_payload,
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
     normalized_wind_direction,
@@ -107,14 +112,6 @@ from krok_helper.subtitle_render.serialization.timing import (
 
 RubyMainProgressMode = Literal["checkpoint_segments", "reading_units"]
 LayoutSemantics = Literal["legacy", "n3_1074"]
-
-def post_filter_selection(previous_kind: str, kind: str) -> dict[str, str]:
-    """用户切换到方向性模糊时默认在入退场生效；回填已有工程时保留保存的触发模式。"""
-    changes = {"post_filter_kind": kind}
-    if kind == "directional_blur" and kind != previous_kind:
-        changes["post_filter_trigger"] = "transition"
-    return changes
-
 
 SCHEMA_VERSION = 2
 PROJECT_FILE_SUFFIX = ".yurika"
@@ -1425,22 +1422,11 @@ class Style:
     post_filter_enabled: bool = False
     """画面后期开关：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件；仅 Skia 渲染生效。"""
 
-    post_filter_kind: str = "chromatic"
-    """画面后期类型，见 POST_FILTER_LABELS。"""
+    post_filters: tuple[PostFilterEntry, ...] = ()
+    """画面后期叠加链，从上到下依次处理（见 :func:`normalize_post_filters`）。
 
-    post_filter_trigger: str = "always"
-    """画面后期触发时机：``always``（全程）/ ``singing``（仅唱字时）/ ``transition``（入退场）。"""
-
-    post_filter_strength_pct: int = 50
-    """画面后期效果强度（0~100%）。"""
-
-    post_filter_param_pct: int = 50
-    """画面后期次级参数（0~100%），例如方向性模糊的角度或星芒的长度。"""
-
-    post_filter_starburst_mode: str = "static"
-
-    post_filter_turbulence_preset: str = "standard"
-    """湍流的位移形态。旧工程缺少此字段时使用标准湍流。"""
+    每个滤镜有自己的类型、触发时机、强度与细节参数。手绘跳线只作用于正文
+    外缘，固定在最前、不参与链式组合。"""
 
     scanline_effect: ScanlineEffect = "none"
     """扫字线粒子特效：沿走字锋面发射装饰粒子（见 :data:`SCANLINE_EFFECT_KINDS`）。
@@ -2038,15 +2024,7 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
     if override is not None and override.karaoke_stroke_flash is not None:
         paint["karaoke_stroke_flash"] = override.karaoke_stroke_flash
     if effect is not None:
-        paint.update(
-            post_filter_enabled=effect.kind != "none",
-            post_filter_kind=effect.kind,
-            post_filter_trigger=effect.trigger,
-            post_filter_strength_pct=effect.strength_pct,
-            post_filter_param_pct=effect.param_pct,
-            post_filter_starburst_mode=effect.starburst_mode,
-            post_filter_turbulence_preset=effect.turbulence_preset,
-        )
+        paint.update(post_filter_enabled=not effect.is_off, post_filters=effect.filters)
     merged = replace(merged, **paint)
     if override is not None and override.sing_fx != "inherit":
         # 唱字装饰粒子与唱字动画同语义：inherit 留全局档，其余档写进行样式。
@@ -2559,6 +2537,8 @@ def style_to_dict(style: Style) -> dict:
             data[item.name] = karaoke_colors_to_dict(value) if value is not None else None
         elif item.name == "scanline_legacy_global":
             continue
+        elif item.name == "post_filters":
+            data[item.name] = post_filters_to_payload(value)
         elif item.name == "layouts":
             data[item.name] = [lyrics_layout_to_dict(layout) for layout in value]
         elif item.name == "default_layout_by_row_count":
@@ -2581,6 +2561,8 @@ def style_to_dict(style: Style) -> dict:
             }
         else:
             data[item.name] = value
+    # 叠加链是权威键；第一个滤镜同时按单滤镜格式镜像，旧版本读新文件时保住它。
+    data.update(legacy_post_filter_mirror(style.post_filter_enabled, style.post_filters))
     # 兼容对象（直接 Style(karaoke_anim="..._scanline")）序列化时也写成
     # 新语义：基础动画 + 总开关 + 方向范围，避免保存重载后丢扫字线。
     legacy_forward = data.get("karaoke_anim") in {
@@ -2838,6 +2820,60 @@ def _migrate_line_band_edge_effects(style: "Style", payload: dict) -> "Style":
             round(math.degrees(math.atan2(dy, dx)) % 360.0)
         )
     return replace(style, **updates)
+
+_LEGACY_POST_FILTER_KEYS: dict[str, str] = {
+    "post_filter_kind": "kind",
+    "post_filter_trigger": "trigger",
+    "post_filter_strength_pct": "strength_pct",
+    "post_filter_param_pct": "param_pct",
+    "post_filter_starburst_mode": "starburst_mode",
+    "post_filter_turbulence_preset": "turbulence_preset",
+}
+"""单滤镜时代的平铺字段 → 叠加链条目字段（读取旧工程/镜像）。"""
+
+
+def legacy_post_filter_payload(payload: dict) -> Optional[dict]:
+    """单滤镜时代的平铺字段换成 ``post_filters``；没有旧字段时返回 ``None``。
+
+    未知或已移除的滤镜（如印刷滤镜）换成空列表并关闭总开关，不悄悄换成别的效果。
+    """
+    if "post_filter_kind" not in payload:
+        return None
+    legacy = {
+        target: payload[source]
+        for source, target in _LEGACY_POST_FILTER_KEYS.items()
+        if source in payload
+    }
+    entry = post_filter_entry_from_dict(legacy)
+    if entry is None:
+        return {"post_filter_enabled": False, "post_filters": []}
+    return {"post_filters": post_filters_to_payload((entry,))}
+
+
+def _migrate_single_post_filter(changes: dict, payload: dict) -> None:
+    """旧工程的单个滤镜变成一条叠加链；``post_filters`` 存在时以它为准。"""
+    if "post_filters" in payload:
+        return
+    upgraded = legacy_post_filter_payload(payload)
+    if upgraded is None:
+        return
+    if upgraded.get("post_filter_enabled") is False:
+        changes["post_filter_enabled"] = False
+    changes["post_filters"] = post_filters_from_payload(upgraded["post_filters"])
+
+
+def legacy_post_filter_mirror(enabled: bool, entries) -> dict:
+    """把第一个滤镜写成单滤镜时代的平铺字段，旧版本打开新文件时保住它。"""
+    first = next((entry for entry in entries if entry.enabled), None)
+    if first is None:
+        first = entries[0] if entries else PostFilterEntry()
+        enabled = enabled and bool(entries) and first.enabled
+    values = post_filter_entry_to_dict(first)
+    return {
+        "post_filter_enabled": bool(enabled),
+        **{source: values[target] for source, target in _LEGACY_POST_FILTER_KEYS.items()},
+    }
+
 
 def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
     """Build ``Style`` from a dict, ignoring unknown or invalid fields.
@@ -3350,29 +3386,9 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             )
         elif key == "post_filter_enabled":
             changes[key] = bool(value) if isinstance(value, bool) else defaults.post_filter_enabled
-        elif key == "post_filter_kind":
-            changes[key] = (
-                value
-                if isinstance(value, str) and (value in POST_FILTER_LABELS or value == "none")
-                else defaults.post_filter_kind
-            )
-        elif key == "post_filter_starburst_mode":
-            changes[key] = (
-                value if isinstance(value, str) and value in POST_FILTER_STARBURST_MODES
-                else defaults.post_filter_starburst_mode
-            )
-        elif key == "post_filter_turbulence_preset":
-            changes[key] = (
-                value if isinstance(value, str) and value in POST_FILTER_TURBULENCE_PRESETS
-                else defaults.post_filter_turbulence_preset
-            )
-        elif key == "post_filter_trigger":
-            changes[key] = (
-                value
-                if value in {"always", "singing", "transition"}
-                else defaults.post_filter_trigger
-            )
-        elif key in {"post_filter_strength_pct", "post_filter_param_pct", "stroke_flash_strength_pct"}:
+        elif key == "post_filters":
+            changes[key] = post_filters_from_payload(value)
+        elif key == "stroke_flash_strength_pct":
             changes[key] = max(0, min(_int_value(value, getattr(defaults, key)), 100))
         elif key == "scanline_effect":
             if value in {"flame", "bubble"}:
@@ -3584,9 +3600,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
         changes["volume_time_offset_ms"] = changes.get("lit_time_offset_ms", 0)
         changes["volume_stroke_width"] = changes.get("lit_stroke_width", 2)
         changes["volume_opacity_pct"] = changes.get("lit_opacity_pct", 100)
-    # Removed print filter: disable old saved selections instead of changing their effect.
-    if payload.get("post_filter_kind") in ("risograph", "pixel_dither"):
-        changes["post_filter_enabled"] = False
+    _migrate_single_post_filter(changes, payload)
     _migrate_title_references(changes)
     _migrate_scanline_toggle(changes, payload)
     _migrate_scanline_px_base(changes, payload)

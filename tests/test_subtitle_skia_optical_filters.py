@@ -14,6 +14,7 @@ from test_subtitle_skia_print_filters import (
 )
 from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
 from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
+from post_filter_fixture import first_filter, with_post_filter
 
 
 def optical_line(kind, *, bright=True, detail=75):
@@ -26,7 +27,7 @@ def optical_line(kind, *, bright=True, detail=75):
     colors = style.karaoke_colors
     colors = replace(colors, before=replace(colors.before, text=fill, stroke=stroke),
                      after=replace(colors.after, text=fill, stroke=stroke))
-    return track, replace(style, karaoke_colors=colors, stroke_width_px=10, post_filter_param_pct=detail)
+    return track, with_post_filter(style, karaoke_colors=colors, stroke_width_px=10, post_filter_param_pct=detail)
 
 
 @pytest.mark.parametrize('kind', ['directional_blur', 'starburst'])
@@ -34,10 +35,10 @@ def test_optical_project_and_trigger_round_trip(kind):
     """保存后的类型、强度、参数及作者指定的触发时机均须原样恢复。"""
     _, style = optical_line(kind)
     for trigger in ('always', 'singing', 'transition'):
-        authored = replace(style, post_filter_strength_pct=79, post_filter_trigger=trigger)
+        authored = with_post_filter(style, post_filter_strength_pct=79, post_filter_trigger=trigger)
         restored = style_from_dict(style_to_dict(authored))
-        assert (restored.post_filter_enabled, restored.post_filter_kind, restored.post_filter_param_pct,
-                restored.post_filter_strength_pct, restored.post_filter_trigger) == (True, kind, 75, 79, trigger)
+        assert (restored.post_filter_enabled, first_filter(restored).kind, first_filter(restored).param_pct,
+                first_filter(restored).strength_pct, first_filter(restored).trigger) == (True, kind, 75, 79, trigger)
 
 
 def test_directional_default_on_selection_preserves_loaded_trigger(application):
@@ -49,14 +50,14 @@ def test_directional_default_on_selection_preserves_loaded_trigger(application):
         panel.set_style(old)
         combo = panel._post_filter_kind_combo
         combo.setCurrentIndex(combo.findData('directional_blur'))
-        assert panel.subtitle_style.post_filter_trigger == 'transition'
+        assert first_filter(panel.subtitle_style).trigger == 'transition'
         panel._post_filter_param_control.setValue(25)
         assert '45°' in panel._post_filter_param_label.text()
         for trigger in ('always', 'singing'):
-            panel.set_style(replace(old, post_filter_kind='directional_blur', post_filter_trigger=trigger))
+            panel.set_style(with_post_filter(old, post_filter_kind='directional_blur', post_filter_trigger=trigger))
             panel._post_filter_strength_control.setValue(49)
             assert panel._post_filter_trigger_pill.currentRouteKey() == trigger
-            assert panel.subtitle_style.post_filter_trigger == trigger
+            assert first_filter(panel.subtitle_style).trigger == trigger
     finally:
         panel.close()
         panel.deleteLater()
@@ -71,8 +72,8 @@ def test_optical_gpu_raster_transition_replay_and_clear_frame(binary, kind, dpr)
     outputs = {}
     for target in ('gpu', 'raster'):
         baseline = frames(binary, (track, replace(style, post_filter_enabled=False)), target, times[:2], dpr)
-        active = frames(binary, (track, replace(style, post_filter_trigger='transition')), target, times, dpr)
-        zero, = frames(binary, (track, replace(style, post_filter_strength_pct=0)), target, (times[0],), dpr)
+        active = frames(binary, (track, with_post_filter(style, post_filter_trigger='transition')), target, times, dpr)
+        zero, = frames(binary, (track, with_post_filter(style, post_filter_strength_pct=0)), target, (times[0],), dpr)
         assert np.array_equal(baseline[0], zero)
         assert np.any(active[0][..., 3] != baseline[0][..., 3])
         assert np.array_equal(active[1], baseline[1])
@@ -99,7 +100,7 @@ def test_directional_blur_spreads_monochrome_ink_along_selected_axis(binary, tar
     height, width = baseline.shape[:2]
     assert min(left, width - right - 1, top, height - bottom - 1) >= 10
     for detail in (0, 25, 50):
-        result, = frames(binary, (track, replace(style, post_filter_param_pct=detail)), target)
+        result, = frames(binary, (track, with_post_filter(style, post_filter_param_pct=detail)), target)
         alpha = result[..., 3]
         y, x = np.nonzero(alpha > 3)
         outward_x = (left - x.min(), x.max() - right)
@@ -126,7 +127,7 @@ def test_starburst_twinkles_on_still_text_and_replays(binary, target):
     still = frames(binary, (track, style), target, times)
     assert all(np.array_equal(frame, still[0]) for frame in still[1:])
     plain, = frames(binary, (track, replace(style, post_filter_enabled=False)), target)
-    moving = frames(binary, (track, replace(style, post_filter_starburst_mode='twinkle')), target, times)
+    moving = frames(binary, (track, with_post_filter(style, post_filter_starburst_mode='twinkle')), target, times)
     assert np.array_equal(moving[0], moving[-1])
     opaque = plain[..., 3] == 255
     assert opaque.any() and all(np.array_equal(frame[opaque], still[0][opaque]) for frame in moving)
@@ -160,3 +161,59 @@ def test_starburst_draws_sparse_rays_outside_white_outline_only(binary, target):
     # 离屏图层与直接绘制的覆盖率最多差 1，重新预乘后边缘 RGB 会再经历一次舍入。
     assert np.max(np.abs(dark_stars[..., 3].astype(int) - plain_dark[..., 3])) <= 1
     assert np.max(np.abs(premultiplied(dark_stars) - premultiplied(plain_dark))) <= 2
+
+
+def stacked(style, *entries):
+    return replace(style, post_filter_enabled=True, post_filters=tuple(entries))
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_stacked_filters_apply_in_list_order(binary, target):
+    """叠加的滤镜都要生效、顺序决定结果；停用的滤镜与移除它完全相同。"""
+    from krok_helper.subtitle_render.domain.timing import PostFilterEntry
+    track, style = optical_line('bloom')
+    wave, bloom = PostFilterEntry('wave', strength_pct=90), PostFilterEntry('bloom', strength_pct=90)
+    looks = {
+        'wave': stacked(style, wave),
+        'bloom': stacked(style, bloom),
+        'wave+bloom': stacked(style, wave, bloom),
+        'bloom+wave': stacked(style, bloom, wave),
+        'wave+off': stacked(style, wave, replace(bloom, enabled=False)),
+    }
+    out = {name: frames(binary, (track, look), target, (900,))[0] for name, look in looks.items()}
+    assert not np.array_equal(out['wave+bloom'], out['wave'])
+    assert not np.array_equal(out['wave+bloom'], out['bloom'])
+    assert not np.array_equal(out['wave+bloom'], out['bloom+wave'])
+    assert np.array_equal(out['wave+off'], out['wave'])
+
+
+@pytest.mark.parametrize('dpr', [1, 1.5])
+def test_stacked_filters_gpu_matches_raster(binary, dpr):
+    """三个滤镜组成的链在 Skia GPU 与 Raster 上互对；含手绘跳线的独立描边遍。"""
+    from krok_helper.subtitle_render.domain.timing import PostFilterEntry
+    track, style = optical_line('starburst')
+    chains = {
+        'optical': (PostFilterEntry('wave', strength_pct=70), PostFilterEntry('bloom', strength_pct=80),
+                    PostFilterEntry('chromatic', strength_pct=60)),
+        'boil': (PostFilterEntry('line_boil', strength_pct=85), PostFilterEntry('starburst', strength_pct=90)),
+    }
+    for name, chain in chains.items():
+        look = stacked(style, *chain)
+        gpu, = frames(binary, (track, look), 'gpu', (900,), dpr)
+        raster, = frames(binary, (track, look), 'raster', (900,), dpr)
+        covered = (gpu[..., 3] > 8) | (raster[..., 3] > 8)
+        assert covered.any(), name
+        delta = np.abs(premultiplied(gpu) - premultiplied(raster))[covered]
+        assert delta.mean() < 3 and np.percentile(delta, 95) < 10, name
+
+
+def test_line_override_stack_matches_the_same_global_stack(binary):
+    """逐行覆盖整组滤镜时，画面与全局使用同一组滤镜完全一致。"""
+    from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride, PostFilterEntry
+    track, style = optical_line('bloom')
+    chain = (PostFilterEntry('wave', strength_pct=80), PostFilterEntry('bloom', strength_pct=70))
+    global_frame, = frames(binary, (track, stacked(style, *chain)), 'raster', (900,))
+    line = replace(track.lines[0], post_filter_override=LinePostFilterOverride(filters=chain))
+    override_frame, = frames(binary, (replace(track, lines=[line]), replace(style, post_filter_enabled=False)),
+                             'raster', (900,))
+    assert np.array_equal(global_frame, override_frame)

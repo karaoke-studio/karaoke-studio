@@ -569,6 +569,51 @@ float PostFilter::extraReach() const {
     return 2.f * (8.f + 26.f * param) * std::max(layoutScale, 0.25f);
 }
 
+bool PostFilterChain::active() const {
+    return std::ranges::any_of(filters, [](const PostFilter& filter) { return filter.active(); });
+}
+
+int PostFilterChain::chainedCount() const {
+    return int(std::ranges::count_if(filters, [](const PostFilter& filter) {
+        return filter.active() && filter.kind != PostFilterKind::LineBoil;
+    }));
+}
+
+const PostFilter* PostFilterChain::lineBoil() const {
+    const auto it = std::ranges::find_if(filters, [](const PostFilter& filter) {
+        return filter.active() && filter.kind == PostFilterKind::LineBoil;
+    });
+    return it == filters.end() ? nullptr : &*it;
+}
+
+sk_sp<SkImageFilter> PostFilterChain::imageFilter(int tMs, int lineStartMs, int lineEndMs) const {
+    sk_sp<SkImageFilter> chain;
+    for (const auto& filter : filters) {
+        if (filter.kind == PostFilterKind::LineBoil) continue;
+        auto next = filter.imageFilter(tMs, lineStartMs, lineEndMs);
+        if (!next) continue;
+        // Compose(outer, inner) runs inner first: the later filter processes the earlier one's output.
+        chain = chain ? SkImageFilters::Compose(std::move(next), std::move(chain)) : std::move(next);
+    }
+    return chain;
+}
+
+sk_sp<SkImageFilter> PostFilterChain::lineBoilFilter(int tMs, int lineStartMs, int lineEndMs) const {
+    const auto* boil = lineBoil();
+    return boil ? boil->imageFilter(tMs, lineStartMs, lineEndMs) : nullptr;
+}
+
+float PostFilterChain::extraReach() const {
+    float reach = 0.f;
+    for (const auto& filter : filters)
+        if (filter.active() && filter.kind != PostFilterKind::LineBoil) reach += filter.extraReach();
+    return reach;
+}
+
+float PostFilterChain::layoutScale() const {
+    return filters.empty() ? 1.f : filters.front().layoutScale;
+}
+
 namespace {
 // Pixels whose alpha is not zero; other color types count as fully covered.
 SkIRect contentBounds(const SkPixmap& pixels) {

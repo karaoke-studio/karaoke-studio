@@ -6,6 +6,7 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QStringList>
 
 #include <algorithm>
 #include <cmath>
@@ -1884,57 +1885,35 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
     base.postFilterEnabled = style.value(
         QStringLiteral("post_filter_enabled")
     ).toBool(base.postFilterEnabled);
-    {
-        const QString kind = stringValue(
-            style, QStringLiteral("post_filter_kind"), base.postFilterKind
-        );
-        base.postFilterKind = (
-            kind == QStringLiteral("wave")
-            || kind == QStringLiteral("turbulence")
-            || kind == QStringLiteral("glitch")
-            || kind == QStringLiteral("bloom")
-            || kind == QStringLiteral("ink_bleed")
-            || kind == QStringLiteral("line_boil")
-            || kind == QStringLiteral("film_grain")
-            || kind == QStringLiteral("tape_distortion")
-            || kind == QStringLiteral("directional_blur")
-            || kind == QStringLiteral("starburst")
-            || kind == QStringLiteral("none")
-        )
-            ? kind
-            : QStringLiteral("chromatic");
+    if (const auto filters = style.value(QStringLiteral("post_filters")); filters.isArray()) {
+        static const QStringList kinds = {
+            QStringLiteral("chromatic"), QStringLiteral("wave"), QStringLiteral("turbulence"),
+            QStringLiteral("glitch"), QStringLiteral("bloom"), QStringLiteral("ink_bleed"),
+            QStringLiteral("line_boil"), QStringLiteral("film_grain"), QStringLiteral("tape_distortion"),
+            QStringLiteral("directional_blur"), QStringLiteral("starburst"),
+        };
+        base.postFilters.clear();
+        for (const auto& item : filters.toArray()) {
+            const auto entry = item.toObject();
+            PostFilterConfig filter;
+            filter.kind = entry.value(QStringLiteral("kind")).toString();
+            // 未知滤镜跳过，不悄悄换成别的效果；同类只取第一个。
+            if (!kinds.contains(filter.kind)) continue;
+            if (std::ranges::any_of(base.postFilters, [&](const auto& other) { return other.kind == filter.kind; }))
+                continue;
+            filter.enabled = entry.value(QStringLiteral("enabled")).toBool(true);
+            const QString trigger = entry.value(QStringLiteral("trigger")).toString();
+            filter.trigger = trigger == QStringLiteral("singing") || trigger == QStringLiteral("transition")
+                ? trigger : QStringLiteral("always");
+            filter.strengthPct = std::clamp(entry.value(QStringLiteral("strength_pct")).toInt(50), 0, 100);
+            filter.paramPct = std::clamp(entry.value(QStringLiteral("param_pct")).toInt(50), 0, 100);
+            filter.starburstTwinkle =
+                entry.value(QStringLiteral("starburst_mode")).toString() == QStringLiteral("twinkle");
+            filter.heatHaze =
+                entry.value(QStringLiteral("turbulence_preset")).toString() == QStringLiteral("heat_haze");
+            base.postFilters.push_back(filter);
+        }
     }
-    if (style.contains(QStringLiteral("post_filter_starburst_mode"))) {
-        base.postFilterStarburstTwinkle =
-            style.value(QStringLiteral("post_filter_starburst_mode")).toString() == QStringLiteral("twinkle");
-    }
-    // 未指定时继承已有样式；未知预设退回标准湍流。
-    const QString turbulencePreset = stringValue(
-        style, QStringLiteral("post_filter_turbulence_preset"), base.postFilterTurbulencePreset
-    );
-    base.postFilterTurbulencePreset = turbulencePreset == QStringLiteral("heat_haze")
-        ? turbulencePreset : QStringLiteral("standard");
-    {
-        const QString trigger = stringValue(
-            style, QStringLiteral("post_filter_trigger"), base.postFilterTrigger
-        );
-        base.postFilterTrigger = (
-            trigger == QStringLiteral("singing")
-            || trigger == QStringLiteral("transition")
-        )
-            ? trigger
-            : QStringLiteral("always");
-    }
-    base.postFilterStrengthPct = std::clamp(
-        intValue(style, QStringLiteral("post_filter_strength_pct"), base.postFilterStrengthPct),
-        0,
-        100
-    );
-    base.postFilterParamPct = std::clamp(
-        intValue(style, QStringLiteral("post_filter_param_pct"), base.postFilterParamPct),
-        0,
-        100
-    );
     const QString scanlineShape = stringValue(
         style, QStringLiteral("scanline_shape"),
         base.scanlineEnergyPulse ? QStringLiteral("energy_pulse") : base.scanlineShape

@@ -35,6 +35,7 @@ from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_line_fade import application  # noqa: F401 - pytest fixtures
 from test_subtitle_skia_outline_ruby import annotated, mixed, pages  # noqa: F401 - pytest fixtures
+from post_filter_fixture import with_post_filter
 
 
 # A@200-600 字@600-900 한@900-1400 W@1400-1800; 'pause' releases A at 400 (gap to 600).
@@ -2209,7 +2210,7 @@ def test_skia_post_filters_gpu_raster_parity_triggers_and_isolation(binary, read
 
     outputs = {}
     for kind in ('chromatic', 'wave', 'glitch', 'bloom'):
-        styled = replace(
+        styled = with_post_filter(
             base_style,
             post_filter_enabled=True,
             post_filter_kind=kind,
@@ -2261,7 +2262,7 @@ def test_skia_post_filters_gpu_raster_parity_triggers_and_isolation(binary, read
             binary,
             (
                 sing_track,
-                replace(
+                with_post_filter(
                     base_style,
                     post_filter_enabled=True,
                     post_filter_kind='chromatic',
@@ -2292,7 +2293,7 @@ def test_skia_bloom_glows_around_text_without_washing_fills(binary, reading):
     )
     base_style = replace(style, karaoke_colors=colors, karaoke_anim='none', scanline_enabled=False,
                          stroke_width_px=15, stroke2_enabled=False)
-    bloom_style = replace(base_style, post_filter_enabled=True, post_filter_kind='bloom',
+    bloom_style = with_post_filter(base_style, post_filter_enabled=True, post_filter_kind='bloom',
                           post_filter_trigger='always', post_filter_strength_pct=50, post_filter_param_pct=50)
     times = (1100, 2300)
     for bare, bloomed in zip(*(render_skia(binary, upper_ir(binary, (track, s), 1), times) for s in (base_style, bloom_style)),

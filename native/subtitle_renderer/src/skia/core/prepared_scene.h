@@ -110,7 +110,7 @@ private:
         SkRect bitmapClipInk = SkRect::MakeEmpty();
         bool transformedWipe = false;
         float wipeFeather = 0.f;
-        PostFilter postFilter;
+        PostFilterChain postFilters;
         ScanlineBand scanline;
         std::optional<ShapeSignal> shapeSignal;
         std::optional<VolumeSignal> volumeSignal;

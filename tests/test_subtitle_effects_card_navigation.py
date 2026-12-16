@@ -11,6 +11,7 @@ from qfluentwidgets import PushButton
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import CollapsibleSection, SubGroup
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+from post_filter_fixture import filter_style
 
 
 CARD_TITLES = ("入退场/唱字动画", "扫字线", "粒子设置", "画面后期", "音量柱", "指示灯", "行背景带")
@@ -21,7 +22,7 @@ def effects_panel(qtbot):
     """混用已开和已关的特效，并保留非默认值，以便捕获导航引起的意外写入。"""
     panel = PropertyPanel()
     qtbot.addWidget(panel)
-    panel.set_style(Style(post_filter_enabled=False, post_filter_strength_pct=37,
+    panel.set_style(filter_style(post_filter_enabled=False, post_filter_strength_pct=37,
                           scanline_enabled=True, entry_anim="snow_solid"))
     panel.resize(420, 780)
     panel.setCurrentIndex(3)

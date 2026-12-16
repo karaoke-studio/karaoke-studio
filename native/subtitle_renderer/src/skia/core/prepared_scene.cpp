@@ -139,7 +139,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         }
         line.particles = source.particles;
         line.particleVisibility = source.particleVisibility;
-        line.postFilter = source.postFilter;
+        line.postFilters = source.postFilters;
         line.shapeSignal = source.shapeSignal;
         line.volumeSignal = source.volumeSignal;
         if (source.wipeRightToLeft && std::ranges::any_of(source.rubyGroups, [](const auto& ruby) {
@@ -526,7 +526,9 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
     // 变换视口下可见的原始文字可能位于标准画布以外；取逆映射后的视口，给飞入的碎片留边。
     SkRect region = fullLine ? (viewport_.isIdentity() || noiseLevel < 64 ? frame : visible) : ink;
     if (!fullLine) {
-        const float pad = line.postFilter.active() ? 128.f * std::max(.25f, line.postFilter.layoutScale) : 2.f;
+        // 每个参与链式处理的滤镜都可能把内容推远一段，叠加时边距相加。
+        const int chained = std::max(line.postFilters.chainedCount(), line.postFilters.active() ? 1 : 0);
+        const float pad = chained ? 128.f * float(chained) * std::max(.25f, line.postFilters.layoutScale()) : 2.f;
         region.outset(pad, pad);
         if (!region.intersect(visible)) return;
     }

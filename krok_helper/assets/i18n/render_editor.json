@@ -8,7 +8,6 @@
     "\n音量柱特效：强制关": ["\nLevel bars: forced off", "\nレベルバー：常にオフ"],
     "\n音量柱特效：强制开": ["\nLevel bars: forced on", "\nレベルバー：常にオン"],
     " · 反向走字": [" · Reverse wipe", " · 逆方向ワイプ"],
-    " · 后期{label}": [" · Filter: {label}", " · 後処理：{label}"],
     " · 唱字{karaoke_anim}": [" · Wipe: {karaoke_anim}", " · 歌唱：{karaoke_anim}"],
     " · 唱字闪光强制关": [" · Singing flash off", " · 歌唱時の閃光オフ"],
     " · 唱字闪光强制开": [" · Singing flash on", " · 歌唱時の閃光オン"],
@@ -308,6 +307,7 @@
     "最小化": ["Minimize", "最小化"],
     "最大化": ["Maximize", "最大化"],
     "还原窗口": ["Restore", "元に戻す"],
-    "关闭窗口": ["Close", "閉じる"]
+    "关闭窗口": ["Close", "閉じる"],
+    " · 后期 {label}": [" · Filters: {label}", " · 後処理：{label}"]
   }
 }

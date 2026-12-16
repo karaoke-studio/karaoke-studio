@@ -34,7 +34,8 @@ from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.subtitle_render.domain.band_presets import band_preset, preset_id_for_image
 from krok_helper.subtitle_render.domain.effect_catalog import effect_label
 from krok_helper.subtitle_render.domain.models import Style
-from krok_helper.subtitle_render.domain.timing import POST_FILTER_LABELS
+from krok_helper.subtitle_render.domain.timing import post_filters_from_payload
+from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import post_filter_stack_label
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_button_row,
     fluent_get_editable_choice,
@@ -135,12 +136,8 @@ def effect_block_summary(block: str, values: Mapping[str, object]) -> str:
             text += " · " + t(effect_label("scanline_effect", effect))
         return text
     if block == "post_filter":
-        kind = str(_value(values, "post_filter_kind") or "")
-        return t(
-            "{kind} · 强度 {strength}%",
-            kind=t(POST_FILTER_LABELS.get(kind, kind)),
-            strength=_value(values, "post_filter_strength_pct"),
-        )
+        label = post_filter_stack_label(post_filters_from_payload(values.get("post_filters")))
+        return label or t("关")
     if block == "line_band":
         image = str(_value(values, "line_band_image") or "")
         preset = band_preset(preset_id_for_image(image) or "")

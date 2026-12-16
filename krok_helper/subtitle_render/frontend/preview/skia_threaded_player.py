@@ -23,8 +23,9 @@ from .. import SUBTITLE_RENDER_ASSET_DIR
 from ...native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
 from ...native.skia_backend import SkiaSelection
 from ...domain.models import (
-    POST_FILTER_CATEGORY_TABS, POST_FILTER_GROUPS, POST_FILTER_LABELS, post_filter_selection,
+    POST_FILTER_CATEGORY_TABS, POST_FILTER_GROUPS, POST_FILTER_LABELS,
 )
+from ...domain.timing import quick_post_filter_stack
 
 _FILTER_KINDS = ('none', *POST_FILTER_LABELS)
 
@@ -132,8 +133,10 @@ class ThreadedPlayerControls(QObject):
     @pyqtProperty(int, notify=changed)
     def filterIndex(self):
         style = self.window.style
-        return (_FILTER_KINDS.index(style.post_filter_kind)
-            if style is not None and style.post_filter_enabled and style.post_filter_kind in _FILTER_KINDS else 0)
+        # 叠加多个滤镜时快捷菜单显示第一个启用的滤镜。
+        first = next((entry.kind for entry in getattr(style, "post_filters", ()) if entry.enabled), "")
+        return (_FILTER_KINDS.index(first)
+            if style is not None and style.post_filter_enabled and first in _FILTER_KINDS else 0)
 
     @pyqtProperty('QStringList', notify=languageChanged)
     def filterLabels(self):
@@ -252,8 +255,11 @@ class ThreadedPlayerControls(QObject):
     def setFilter(self, index):
         if self.window.style is not None and 0 <= index < len(_FILTER_KINDS):
             style = self.window.style
-            changes = post_filter_selection(style.post_filter_kind, _FILTER_KINDS[index])
-            self.window.set_style(replace(style, post_filter_enabled=index > 0, **changes))
+            if index == 0:
+                self.window.set_style(replace(style, post_filter_enabled=False))
+                return
+            self.window.set_style(replace(style, post_filter_enabled=True,
+                                          post_filters=quick_post_filter_stack(style.post_filters, _FILTER_KINDS[index])))
 
     @pyqtSlot()
     def fullscreen(self):

@@ -9,6 +9,7 @@ from krok_helper.subtitle_render.frontend.editor import lyrics_list
 from krok_helper.subtitle_render.frontend.editor.edit_history import redo_edit, undo_edit
 from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import CanvasSliderSpinBox
+from post_filter_fixture import line_filter
 
 
 def choose(combo, key):
@@ -57,21 +58,21 @@ def test_language_switch_preserves_lyrics_selection_and_typed_source_names(qapp)
 
 def test_row_post_filter_restores_settings_and_uses_catalog(qapp):
     """选类型时套用推荐触发，重开时沿用保存的选项；行滤镜独立于入退场。"""
-    saved = LinePostFilterOverride(kind="turbulence", turbulence_preset="heat_haze",
+    saved = line_filter(kind="turbulence", turbulence_preset="heat_haze",
                                    strength_pct=36, param_pct=74, trigger="singing")
     dialog = lyrics_list._LineAnimationDialog(Style(), None, post_filter=saved)
     try:
         editor = dialog._post_filter
         assert dialog.animation_override() is None
         assert editor.value() == saved
-        assert [editor.kind.itemData(i) for i in range(editor.kind.count())] == list(POST_FILTER_LABELS)
-        assert editor._preview_style().post_filter_turbulence_preset == "heat_haze"
-        choose(editor.kind, "directional_blur")
-        assert editor.value().trigger == "transition"
-        choose(editor.trigger, "always")
-        assert editor.value().trigger == "always"
+        assert [editor.stack.kind_combo.itemData(i) for i in range(editor.stack.kind_combo.count())] == list(POST_FILTER_LABELS)
+        assert editor._preview_style().post_filters[0].turbulence_preset == "heat_haze"
+        choose(editor.stack.kind_combo, "directional_blur")
+        assert editor.value().filters[0].trigger == "transition"
+        editor.stack.trigger_pill.widget("always").click()
+        assert editor.value().filters[0].trigger == "always"
         choose(editor.mode, "off")
-        assert editor.value() == LinePostFilterOverride(kind="none")
+        assert editor.value() == LinePostFilterOverride()
         choose(editor.mode, "inherit")
         assert editor.value() is None
     finally:
@@ -80,12 +81,12 @@ def test_row_post_filter_restores_settings_and_uses_catalog(qapp):
 
 def test_row_post_filter_sliders_sync_with_numbers_and_saved_values(qapp):
     """逐行面板使用全局同款滑条，强度和细节在滑轨、数值框及行数据间一致。"""
-    saved = LinePostFilterOverride(kind="glitch", strength_pct=36, param_pct=74)
+    saved = line_filter(kind="glitch", strength_pct=36, param_pct=74)
     dialog = lyrics_list._LineAnimationDialog(Style(), None, post_filter=saved)
     try:
         editor = dialog._post_filter
-        assert editor.param_label.text() == "闪烁节奏"
-        for control, initial in ((editor.strength, 36), (editor.param, 74)):
+        assert editor.stack.param_label.text() == "闪烁节奏"
+        for control, initial in ((editor.stack.strength_control, 36), (editor.stack.param_control, 74)):
             assert isinstance(control, CanvasSliderSpinBox)
             assert control.slider_range() == control.input_range() == (0, 100)
             assert control._slider.value() == control._spin.value() == initial
@@ -96,21 +97,21 @@ def test_row_post_filter_sliders_sync_with_numbers_and_saved_values(qapp):
             control._spin.setValue(initial - 1)
             assert control._slider.value() == initial - 1
 
-        assert editor.value() == LinePostFilterOverride(kind="glitch", strength_pct=35, param_pct=73)
+        assert editor.value() == line_filter(kind="glitch", strength_pct=35, param_pct=73)
 
         # 同一个参数滑条切到拖尾角度后，标签改为角度，工程仍保存百分比。
-        choose(editor.kind, "directional_blur")
-        editor.param._slider.setValue(25)
-        assert editor.param_label.text() == "拖尾角度 45°"
-        assert editor.value().param_pct == 25
+        choose(editor.stack.kind_combo, "directional_blur")
+        editor.stack.param_control._slider.setValue(25)
+        assert editor.stack.param_label.text() == "拖尾角度 45°"
+        assert editor.value().filters[0].param_pct == 25
     finally:
         dialog.deleteLater()
 
 
 def test_bulk_post_filter_preserves_other_effects_and_can_undo(qapp, monkeypatch):
     """只批改后期时保留每行原动画、反向走字和挂载；撤销恢复各自的滤镜。"""
-    old = LinePostFilterOverride(kind="film_grain", strength_pct=12)
-    chosen = LinePostFilterOverride(kind="turbulence", turbulence_preset="heat_haze")
+    old = line_filter(kind="film_grain", strength_pct=12)
+    chosen = line_filter(kind="turbulence", turbulence_preset="heat_haze")
     track = TimingTrack(lines=[
         TimingLine(chars=[TimingChar("明", 200)], end_ms=800, post_filter_override=old,
                    animation_override=LineAnimationOverride(entry_anim="fade"), wipe_reverse=True),
@@ -136,28 +137,28 @@ def test_bulk_post_filter_preserves_other_effects_and_can_undo(qapp, monkeypatch
         editor = dialog._post_filter
         assert editor.mode.currentData() == "keep"
         choose(editor.mode, "custom")
-        choose(editor.kind, "turbulence")
-        choose(editor.preset, "heat_haze")
-        editor.strength.setValue(50)
-        editor.param.setValue(50)
-        choose(editor.trigger, "always")
+        choose(editor.stack.kind_combo, "turbulence")
+        choose(editor.stack.turbulence_combo, "heat_haze")
+        editor.stack.strength_control.setValue(50)
+        editor.stack.param_control.setValue(50)
+        editor.stack.trigger_pill.widget("always").click()
         dialog.apply_button.click()
         assert dialog.isVisible() and dialog._pages.currentWidget() is editor
         assert [line.post_filter_override for line in track.lines] == [chosen, chosen]
-        editor.strength.setValue(32)
+        editor.stack.strength_control.setValue(32)
         dialog.apply_button.click()
         assert dialog.isVisible()
-        assert all(line.post_filter_override.strength_pct == 32 for line in track.lines)
+        assert all(line.post_filter_override.filters[0].strength_pct == 32 for line in track.lines)
         dialog.apply_button.click()
         assert len(host._undo_stack) == 2
-        editor.strength.setValue(85)
+        editor.stack.strength_control.setValue(85)
         dialog.reject()
 
     try:
         monkeypatch.setattr(lyrics_list._LineAnimationDialog, "exec", select_filter)
         panel._edit_animation_rows([0, 1])
         assert not other_edits
-        assert all(line.post_filter_override.strength_pct == 32 for line in track.lines)
+        assert all(line.post_filter_override.filters[0].strength_pct == 32 for line in track.lines)
         assert "热浪扰动" in panel.table_widget.item(0, lyrics_list.COL_EFFECT).text()
         undo_edit(host._undo_stack, host._redo_stack, host)
         assert [line.post_filter_override for line in track.lines] == [chosen, chosen]

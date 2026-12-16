@@ -1528,7 +1528,6 @@
     "、": [", ", "、"],
     "{count} 个 · {shape}": ["{count} · {shape}", "{count} 個 · {shape}"],
     "{count} 根柱": ["{count} bars", "{count} 本"],
-    "{kind} · 强度 {strength}%": ["{kind} · strength {strength}%", "{kind} · 強さ {strength}%"],
     "“{name}”包含 {count} 个分块。": ["“{name}” contains {count} sections.", "「{name}」には {count} 個のセクションが含まれます。"],
     "例如：夏日扫光": ["e.g. Summer sweep", "例：夏のスキャン"],
     "保存失败": ["Save failed", "保存に失敗しました"],
@@ -1569,6 +1568,18 @@
     "输入预设名称": ["Enter a preset name", "プリセット名を入力"],
     "重命名特效预设": ["Rename effect preset", "エフェクトプリセットの名前を変更"],
     "项目中没有角色 {names}，将改用全局默认配色。": ["The project has no role {names}. The global default colors will be used instead.", "プロジェクトに役 {names} がありません。代わりに全体の既定配色を使います。"],
-    "预设已保存，但图片仍引用原位置；移动或删除原图后需要重新选择。": ["The preset was saved, but its images still point to their original location. Choose them again if the originals are moved or deleted.", "プリセットは保存されましたが、画像は元の場所を参照しています。元の画像を移動・削除した場合は選び直してください。"]
+    "预设已保存，但图片仍引用原位置；移动或删除原图后需要重新选择。": ["The preset was saved, but its images still point to their original location. Choose them again if the originals are moved or deleted.", "プリセットは保存されましたが、画像は元の場所を参照しています。元の画像を移動・削除した場合は選び直してください。"],
+    "{trigger} · {strength}%": ["{trigger} · {strength}%", "{trigger} · {strength}%"],
+    "{count}/{limit}": ["{count}/{limit}", "{count}/{limit}"],
+    "滤镜类型": ["Filter type", "フィルターの種類"],
+    "添加滤镜": ["Add filter", "フィルターを追加"],
+    "移除滤镜": ["Remove filter", "フィルターを削除"],
+    "启用这个滤镜": ["Enable this filter", "このフィルターを有効にする"],
+    "拖动调整处理顺序：上面的滤镜先处理": ["Drag to change the processing order. Filters higher in the list run first.", "ドラッグで処理順を変更します。上のフィルターから先に処理されます。"],
+    "手绘跳线只给正文描边，固定最先处理，不参与排序": ["Hand-drawn line boil only outlines the text body. It always runs first and cannot be reordered.", "手描きの線ゆらぎは本文の縁だけに描かれ、常に最初に処理されます。並べ替えはできません。"],
+    "手绘跳线只给正文描边，固定最先处理，不参与排序。": ["Hand-drawn line boil only outlines the text body. It always runs first and cannot be reordered.", "手描きの線ゆらぎは本文の縁だけに描かれ、常に最初に処理されます。並べ替えはできません。"],
+    "还没有滤镜。添加后，上面的滤镜先处理。": ["No filters yet. Once added, filters higher in the list run first.", "フィルターはまだありません。追加すると、上のフィルターから先に処理されます。"],
+    "最多叠加 {limit} 个滤镜": ["You can stack up to {limit} filters", "フィルターは最大 {limit} 個まで重ねられます"],
+    "添加一个滤镜，按建议的处理顺序插入列表": ["Add a filter. It is inserted at the recommended position in the processing order.", "フィルターを追加します。推奨される処理順の位置に挿入されます。"]
   }
 }

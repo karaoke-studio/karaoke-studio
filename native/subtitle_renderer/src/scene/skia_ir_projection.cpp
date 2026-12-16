@@ -16,14 +16,21 @@
 namespace krok::subtitle::native::scene {
 namespace {
 // 只更新本行文字滤镜。相邻行、行背景和装饰粒子沿用各自的绘制路径。
-void applyLinePostFilter(TextStyle& style, const QJsonObject& filter) {
-    style.postFilterKind = filter.value("kind").toString(QStringLiteral("none")).toStdString();
-    style.postFilterEnabled = style.postFilterKind != "none";
-    style.postFilterTrigger = filter.value("trigger").toString(QStringLiteral("always")).toStdString();
-    style.postFilterStrength = std::clamp(filter.value("strength_pct").toInt(50), 0, 100) / 100.f;
-    style.postFilterParam = std::clamp(filter.value("param_pct").toInt(50), 0, 100) / 100.f;
-    style.postFilterStarburstTwinkle = filter.value("starburst_mode").toString() == QStringLiteral("twinkle");
-    style.postFilterHeatHaze = filter.value("turbulence_preset").toString() == QStringLiteral("heat_haze");
+// 逐行覆盖整组滤镜；空列表表示本行明确关闭。列表只含实际参与渲染的滤镜。
+void applyLinePostFilters(TextStyle& style, const QJsonArray& filters) {
+    style.postFilters.clear();
+    for (const auto& item : filters) {
+        const auto filter = item.toObject();
+        style.postFilters.push_back({
+            filter.value("kind").toString(QStringLiteral("chromatic")).toStdString(),
+            filter.value("trigger").toString(QStringLiteral("always")).toStdString(),
+            std::clamp(filter.value("strength_pct").toInt(50), 0, 100) / 100.f,
+            std::clamp(filter.value("param_pct").toInt(50), 0, 100) / 100.f,
+            filter.value("turbulence_preset").toString() == QStringLiteral("heat_haze"),
+            filter.value("starburst_mode").toString() == QStringLiteral("twinkle"),
+        });
+    }
+    style.postFilterEnabled = !style.postFilters.empty();
 }
 
 // horizontal_rtl_cell_schema=1: multi-codepoint cells whose whole-cell RTL
@@ -356,8 +363,8 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
             && source.karaokeAnimation == "none" && !source.strokeFlashEnabled && !source.zoomPulseEnabled
             && source.fxBursts.empty();
         applyResolvedStyle(style, resolved, cfg.dpr);
-        if (const auto filter = layoutLine.value("post_filter"); filter.isObject())
-            applyLinePostFilter(style, filter.toObject());
+        if (const auto filters = layoutLine.value("post_filters"); filters.isArray())
+            applyLinePostFilters(style, filters.toArray());
         if (source.scanlineEnabled && style.scanlineMode == "role" && style.scanlineRolePaint.mode != "solid") {
             const auto& paint = style.scanlineRolePaint.mode;
             const bool gradient = isGradientMode(paint);

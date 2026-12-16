@@ -10,6 +10,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.timing_help import
 from krok_helper.subtitle_render.frontend.properties.pages.registry import PROPERTY_PAGE_DEFINITIONS
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel, retranslate_properties
 from krok_helper.subtitle_render.frontend.properties.text import t
+from post_filter_fixture import filter_style, first_filter, line_filter
 
 
 def _use_catalog(monkeypatch, language):
@@ -219,19 +220,19 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
     from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
 
     _use_catalog(monkeypatch, "zh_CN")
-    style = Style(entry_anim="pudding_bounce", exit_anim="fade", sing_fx="paw_stamp",
+    style = filter_style(entry_anim="pudding_bounce", exit_anim="fade", sing_fx="paw_stamp",
                   post_filter_enabled=True, post_filter_kind="line_boil")
     panel = PropertyPanel()
     panel.set_style(style)
     override = LineAnimationOverride(entry_anim="fade", exit_anim="pudding_bounce", sing_fx="paw_stamp")
-    dialog = _LineAnimationDialog(style, override, post_filter=LinePostFilterOverride(kind="line_boil"))
+    dialog = _LineAnimationDialog(style, override, post_filter=line_filter(kind="line_boil"))
     picks = [
         (panel._entry_anim_combo, "pudding_bounce", "布丁回弹"),
         (panel._fx_sing_combo, "paw_stamp", "猫爪点拍"),
         (panel._post_filter_kind_combo, "line_boil", "手绘跳线"),
         (dialog._exit_combo, "pudding_bounce", "布丁回弹"),
         (dialog._sing_combo, "paw_stamp", "猫爪点拍"),
-        (dialog._post_filter.kind, "line_boil", "手绘跳线"),
+        (dialog._post_filter.stack.kind_combo, "line_boil", "手绘跳线"),
     ]
     writes = []
     panel.styleChanged.connect(writes.append)
@@ -245,7 +246,7 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
                 label = str(t(source))
                 assert locale == "zh_CN" or label != source
                 assert combo.currentData() == key and combo.itemText(combo.findData(key)) == label
-            assert panel._post_filter_param_label.text() == dialog._post_filter.param_label.text() == str(t("换帧节奏"))
+            assert panel._post_filter_param_label.text() == dialog._post_filter.stack.param_label.text() == str(t("换帧节奏"))
             assert panel._exit_anim_combo.currentData() == dialog._entry_combo.currentData() == "fade"
         assert not writes
     finally:
@@ -284,12 +285,12 @@ def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
     from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
 
     panel = PropertyPanel()
-    style = Style(post_filter_enabled=True, post_filter_kind="starburst")
+    style = filter_style(post_filter_enabled=True, post_filter_kind="starburst")
     panel.set_style(style)
     mode = panel._post_filter_starburst_mode_combo
     mode.setCurrentIndex(mode.findData("twinkle"))
-    assert panel.subtitle_style.post_filter_starburst_mode == "twinkle"
-    saved = LinePostFilterOverride(kind="starburst", starburst_mode="twinkle")
+    assert first_filter(panel.subtitle_style).starburst_mode == "twinkle"
+    saved = line_filter(kind="starburst", starburst_mode="twinkle")
     dialog = _LineAnimationDialog(style, None, post_filter=saved)
     editor = dialog._post_filter
     writes = []
@@ -300,12 +301,12 @@ def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
             retranslate_properties(panel)
             qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
             assert not panel._post_filter_starburst_mode_field.isHidden()
-            assert editor._form.isRowVisible(editor.starburst_mode)
-            assert mode.currentText() == editor.starburst_mode.currentText() == label
-            assert mode.currentData() == editor._preview_style().post_filter_starburst_mode == "twinkle"
+            assert not editor.stack.starburst_field.isHidden()
+            assert mode.currentText() == editor.stack.starburst_combo.currentText() == label
+            assert mode.currentData() == editor._preview_style().post_filters[0].starburst_mode == "twinkle"
             assert editor.value() == saved
         assert not writes
-        panel.set_style(Style(post_filter_kind="wave"))
+        panel.set_style(filter_style(post_filter_kind="wave"))
         assert panel._post_filter_starburst_mode_field.isHidden()
     finally:
         dialog.close()

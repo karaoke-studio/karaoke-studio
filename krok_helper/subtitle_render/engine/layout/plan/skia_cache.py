@@ -42,10 +42,9 @@ _DRAW_FIELDS = frozenset('''
     scanline_effect_color2 scanline_effect_role_name scanline_effect_color_layers
     scanline_shape scanline_image_path scanline_image_band_enabled
     scanline_image_offset_x_px scanline_image_offset_y_px scanline_image_color_layers
-    post_filter_enabled post_filter_kind post_filter_trigger
+    post_filter_enabled post_filters
     wind_entry_direction wind_exit_direction burn_entry_direction burn_exit_direction
-    post_filter_turbulence_preset post_filter_starburst_mode
-    post_filter_strength_pct post_filter_param_pct zoom_pulse_curve_level zoom_pulse_peak_pct
+    zoom_pulse_curve_level zoom_pulse_peak_pct
     entry_fx exit_fx sing_fx fx_particle_size_em fx_particle_count fx_particle_speed_pct
     fx_particle_life_mode fx_particle_life_min_ms fx_particle_life_max_ms
     scanline_effect_life_mode scanline_effect_life_min_ms scanline_effect_life_max_ms

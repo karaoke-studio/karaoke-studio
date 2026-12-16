@@ -13,6 +13,7 @@ from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayout
 from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
 from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess, SkiaTextMetricsSession
+from post_filter_fixture import with_post_filter
 
 
 @pytest.fixture
@@ -139,10 +140,10 @@ def effect_style(style, kind, variant=0):
                                           scanline_width_px=14+variant, scanline_blend_mode='add')
     if kind == 'particles': return replace(style, sing_fx='petal', fx_particle_count=5+variant,
                                            fx_particle_color_mode='color', fx_particle_color='#5599CC')
-    if kind == 'filter': return replace(style, post_filter_enabled=True, post_filter_kind='chromatic',
+    if kind == 'filter': return with_post_filter(style, post_filter_enabled=True, post_filter_kind='chromatic',
                                         post_filter_strength_pct=40+variant)
     if kind == 'turbulence':
-        return replace(style, post_filter_enabled=True, post_filter_kind='turbulence',
+        return with_post_filter(style, post_filter_enabled=True, post_filter_kind='turbulence',
                        post_filter_turbulence_preset='heat_haze')
     if kind == 'feather': return replace(style, wipe_feather_px=8+variant)
     if kind == 'role':

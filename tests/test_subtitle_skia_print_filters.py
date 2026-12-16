@@ -11,6 +11,7 @@ from krok_helper.subtitle_render.engine.style.style_semantics import effective_k
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_ruby_groups import configure
+from post_filter_fixture import first_filter, with_post_filter
 
 KINDS = ('ink_bleed',)
 
@@ -24,7 +25,7 @@ def test_removed_print_filters_disable_old_projects_regardless_of_field_order(en
     payload = dict(reversed(fields) if enabled_first else fields)
     restored = style_from_dict(payload)
     assert not restored.post_filter_enabled
-    assert restored.post_filter_kind == 'chromatic'
+    assert first_filter(restored).kind == 'chromatic'
     assert removed_kind not in POST_FILTER_LABELS
     assert removed_kind not in POST_FILTER_META
 
@@ -51,7 +52,7 @@ def source(kind=None, **changes):
     colors = replace(original,
                      before=replace(original.before, text=PaintFill(color='#FFC1A083')),
                      after=replace(original.after, text=PaintFill(color='#FF6080B0')))
-    style = replace(style, font_family='Print Filter Test', font_size_px=160, karaoke_colors=colors, stroke_width_px=0,
+    style = with_post_filter(style, font_family='Print Filter Test', font_size_px=160, karaoke_colors=colors, stroke_width_px=0,
                     entry_lead_ms=400, exit_fade_ms=400, post_filter_enabled=kind is not None,
                     post_filter_kind=kind or 'chromatic', post_filter_strength_pct=100,
                     post_filter_param_pct=65, **changes)
@@ -68,9 +69,9 @@ def frames(binary, src, target='raster', times=(500,), dpr=1):
 def test_print_filter_project_round_trip(kind):
     _, style = source(kind)
     restored = style_from_dict(style_to_dict(style))
-    assert restored.post_filter_kind == kind
-    assert restored.post_filter_strength_pct == 100
-    assert restored.post_filter_param_pct == 65
+    assert first_filter(restored).kind == kind
+    assert first_filter(restored).strength_pct == 100
+    assert first_filter(restored).param_pct == 65
 
 
 @pytest.mark.parametrize('kind', KINDS)
@@ -83,8 +84,8 @@ def test_print_filter_property_panel_round_trip(application, kind):
         assert panel._post_filter_kind_combo.currentData() == kind
         assert kind in POST_FILTER_META
         panel._post_filter_param_control.setValue(37)
-        assert panel.subtitle_style.post_filter_kind == kind
-        assert panel.subtitle_style.post_filter_param_pct == 37
+        assert first_filter(panel.subtitle_style).kind == kind
+        assert first_filter(panel.subtitle_style).param_pct == 37
     finally:
         panel.close()
         panel.deleteLater()
@@ -128,7 +129,7 @@ def test_print_filter_zero_strength_and_trigger_windows_are_exact_noops(binary, 
                             ({'post_filter_trigger': 'singing'}, [0, 2]),
                             ({'post_filter_trigger': 'transition'}, [1, 2])]:
         track, style = source(kind)
-        result = frames(binary, (track, replace(style, **kwargs)), target, (100, 500, 2000))
+        result = frames(binary, (track, with_post_filter(style, **kwargs)), target, (100, 500, 2000))
         for index in indices:
             assert np.array_equal(bare[index], result[index]), (kind, target, kwargs, index)
 

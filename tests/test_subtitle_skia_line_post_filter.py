@@ -9,6 +9,7 @@ from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_outline_ruby import upper_ir
 from test_subtitle_skia_protocol import application, binary, collect, sample, selection
 from test_subtitle_skia_ruby_groups import configure
+from post_filter_fixture import edit_line_filter, line_filter, with_post_filter
 
 
 def test_filter_edits_reuse_geometry_with_current_settings(binary, monkeypatch):
@@ -19,13 +20,13 @@ def test_filter_edits_reuse_geometry_with_current_settings(binary, monkeypatch):
     from test_subtitle_skia_layout_cache import prepare
 
     track, style = two_lines()
-    turbulence = LinePostFilterOverride(kind="turbulence", strength_pct=75)
+    turbulence = line_filter(kind="turbulence", strength_pct=75)
     cache, metrics = SkiaLayoutCache(), SkiaTextMetricsSession(binary)
     try:
         prepare(binary, track, style, cache=cache, metrics=metrics)
-        for choice in (turbulence, replace(turbulence, turbulence_preset="heat_haze"),
-                       LinePostFilterOverride(kind="starburst", starburst_mode="twinkle"),
-                       LinePostFilterOverride(kind="none"), None):
+        for choice in (turbulence, edit_line_filter(turbulence, turbulence_preset="heat_haze"),
+                       line_filter(kind="starburst", starburst_mode="twinkle"),
+                       LinePostFilterOverride(), None):
             edited = replace(track, lines=[replace(track.lines[0], post_filter_override=choice), track.lines[1]])
             fresh = prepare(binary, edited, style)
             with monkeypatch.context() as patch:
@@ -54,9 +55,9 @@ def two_lines():
 def test_independent_filter_frames_and_inheritance(binary, target):
     """在两行中分别开启和关闭热浪，逐像素对照全局效果，并回拖重取同一帧。"""
     track, style = two_lines()
-    heat = LinePostFilterOverride(kind="turbulence", strength_pct=86, param_pct=32, turbulence_preset="heat_haze")
-    disabled = LinePostFilterOverride(kind="none")
-    global_heat = replace(style, post_filter_enabled=True, post_filter_kind="turbulence",
+    heat = line_filter(kind="turbulence", strength_pct=86, param_pct=32, turbulence_preset="heat_haze")
+    disabled = LinePostFilterOverride()
+    global_heat = with_post_filter(style, post_filter_enabled=True, post_filter_kind="turbulence",
                           post_filter_strength_pct=86, post_filter_param_pct=32,
                           post_filter_turbulence_preset="heat_haze")
     times = [300, 1000, 1000, 300]
@@ -69,11 +70,11 @@ def test_independent_filter_frames_and_inheritance(binary, target):
             encoded = ir["skia_layout"]["lines"]
             for item, expected in zip(encoded, (first, second), strict=True):
                 if expected is None:
-                    assert "post_filter" not in item
+                    assert "post_filters" not in item
                 else:
-                    assert item["post_filter"]["kind"] == expected.kind
-                    assert item["post_filter"]["trigger"] == expected.trigger
-                    assert item["post_filter"]["strength_pct"] == expected.strength_pct
+                    # 覆盖行只携带实际参与渲染的滤镜；明确关闭的行是空列表。
+                    assert [(f["kind"], f["trigger"], f["strength_pct"]) for f in item["post_filters"]] == [
+                        (f.kind, f.trigger, f.strength_pct) for f in expected.filters]
             configure(process, ir)
             frames, _ = collect(process, times, generation)
             assert np.array_equal(frames[0], frames[-1])
@@ -83,7 +84,7 @@ def test_independent_filter_frames_and_inheritance(binary, target):
         filtered = render(2, global_heat, None, None)
         only_top = render(3, style, heat, None)
         only_bottom = render(4, global_heat, disabled, None)
-        during_singing = render(5, style, replace(heat, trigger="singing"), None)
+        during_singing = render(5, style, edit_line_filter(heat, trigger="singing"), None)
 
     # 按完整歌词的两条墨迹带分割图像，而非假设字号、字体或基线所在像素。
     rows = np.flatnonzero(np.any(plain[1][..., 3] > 24, axis=1))

@@ -17,13 +17,10 @@ from qfluentwidgets import (
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
 from krok_helper.subtitle_render.domain.effect_catalog import effect_options
-from krok_helper.subtitle_render.domain.timing import VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS
+from krok_helper.subtitle_render.domain.timing import (
+    VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS, default_post_filter,
+)
 from krok_helper.subtitle_render.domain.models import (
-    POST_FILTER_CATEGORY_TABS,
-    POST_FILTER_GROUPS,
-    POST_FILTER_STARBURST_MODES,
-    POST_FILTER_TURBULENCE_PRESETS,
-    post_filter_selection,
     PARTICLE_SPEED_PCT_MAX,
     PARTICLE_SPEED_PCT_MIN,
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
@@ -67,6 +64,15 @@ from krok_helper.subtitle_render.frontend.properties.band_preview_dialog import 
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     LineBandCapPreview,
     SubGroup,
+)
+from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import (  # noqa: F401 - 旧入口
+    POST_FILTER_PARAM_LABELS,
+    POST_FILTER_TRIGGER_OPTIONS,
+    PostFilterStackEditor,
+    make_post_filter_combo,
+    make_post_filter_preset_combo,
+    make_post_filter_sliders,
+    post_filter_param_label,
 )
 from ..text import add_choice, bind, caption, t
 
@@ -160,67 +166,6 @@ PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
 SCANLINE_PARTICLE_COLOR_MODE_OPTIONS = (
     ("特效主题色", "theme"),
 ) + FX_PARTICLE_COLOR_MODE_OPTIONS
-
-POST_FILTER_TRIGGER_OPTIONS = (
-    ("全程", "always"),
-    ("仅唱字时", "singing"),
-    ("入退场", "transition"),
-)
-
-POST_FILTER_PARAM_LABELS: dict[str, str] = {
-    "chromatic": "色散角度",
-    "wave": "波动频率",
-    "turbulence": "扰动范围",
-    "glitch": "闪烁节奏",
-    "bloom": "柔焦半径",
-    "ink_bleed": "洇墨范围",
-    "line_boil": "换帧节奏",
-    "film_grain": "颗粒大小",
-    "tape_distortion": "抖动节奏",
-    "directional_blur": "拖尾角度",
-    "starburst": "星芒长度",
-}
-
-
-def post_filter_param_label(kind: str, percent: int) -> str:
-    """方向性模糊同时显示物理角度，其余滤镜沿用固定参数名。"""
-    if kind == "directional_blur":
-        return directional_blur_angle_label(percent)
-    return t(POST_FILTER_PARAM_LABELS.get(kind, "细节参数"))
-
-
-def make_post_filter_combo(parent: QWidget, style_provider: Callable):
-    """逐行特效和全局属性面板使用同一目录、分类导航和悬停样片。"""
-    combo = make_effect_preview_combo("post_filter", parent, style_provider=style_provider)
-    compact_property_control(combo)
-    tab_labels = dict(POST_FILTER_CATEGORY_TABS)
-    for title, members in POST_FILTER_GROUPS:
-        combo.add_group(title, members, tab_label=tab_labels[title])
-    return combo
-
-
-def make_post_filter_preset_combo(parent: QWidget, options: dict[str, str]) -> WheelFocusedComboBox:
-    combo = WheelFocusedComboBox(parent)
-    compact_property_control(combo)
-    for key, label in options.items():
-        add_choice(combo, label, key)
-    return combo
-
-
-def make_post_filter_sliders(
-    spin_factory: Callable[..., Any] = timing_spin,
-) -> tuple[CanvasSliderSpinBox, CanvasSliderSpinBox]:
-    """全局面板和逐行弹窗共用强度、细节滑条，两处使用相同的百分比范围和提示。"""
-    strength = CanvasSliderSpinBox(spin_factory(0, 100, suffix=" %"))
-    param = CanvasSliderSpinBox(spin_factory(0, 100, suffix=" %"))
-    for control in (strength, param):
-        control.set_slider_range(0, 100)
-        control.setValue(50)
-    bind(strength.setToolTip, "画面后期总体强度（0% = 无效果，100% = 全强度）")
-    bind(param.setToolTip, "细节参数随滤镜类型变化。拖尾角度 0% 为水平、25% 为 45°、50% 为竖直；"
-        "星芒长度越大，亮点向四个方向延伸越远。扰动范围越大，一起偏移的笔画区域越宽。")
-    return strength, param
-
 
 def _effect_property(label: str, row: QWidget, variant: QWidget | None = None) -> QWidget:
     """标题与控件顶端对齐；相邻列展开变体时，这一列仍保持原来的间距。"""
@@ -1194,111 +1139,47 @@ class EffectsPropertyPageBuilder:
         return self._host._particle_section
 
     def make_post_filter_section(self) -> QFrame:
-        """画面后期可折叠卡片：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件。"""
+        """画面后期可折叠卡片：可叠加多个滤镜，作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件。"""
         host = self._host
         section, layout = self._section_factory("画面后期", switch=True)
         host._post_filter_section = section
         host._post_filter_enabled_switch = section.header_switch
+        stack = PostFilterStackEditor(
+            section, style_provider=lambda: getattr(host, "_style", None), spin_factory=self._spin_factory
+        )
+        host._post_filter_stack = stack
 
         def _on_toggled(checked: bool) -> None:
             if checked and not section.is_expanded():
                 section.set_expanded(True)
-            host._update_style(post_filter_enabled=checked)
+            if checked and not stack.filters():
+                # 首次打开时给一个默认滤镜，和单滤镜时代打开开关即见效一致；添加时一并打开总开关。
+                stack.add_kind(default_post_filter().kind)
+            else:
+                host._update_style(post_filter_enabled=checked)
 
         host._post_filter_enabled_switch.toggled.connect(_on_toggled)
 
-        combo = make_post_filter_combo(section, lambda: getattr(host, "_style", None))
+        def _on_filters(filters) -> None:
+            changes: dict[str, Any] = {"post_filters": filters}
+            # 关着总开关添加滤镜时一并打开，避免添加后看不到效果。
+            if filters and not getattr(getattr(host, "_style", None), "post_filter_enabled", False):
+                changes["post_filter_enabled"] = True
+            host._update_style(**changes)
 
-        def _select_filter(_index: int) -> None:
-            # 类型与建议触发时机一次生效，避免中途按旧触发条件多渲染一次。
-            previous = getattr(getattr(host, "_style", None), "post_filter_kind", "")
-            host._update_style(**post_filter_selection(previous, combo.currentData()))
-
-        combo.currentIndexChanged.connect(_select_filter)
-        host._post_filter_kind_combo = combo
-        host._post_filter_kind_combo.setMinimumWidth(120)
-        bind(host._post_filter_kind_combo.setToolTip, "画面后期滤镜（透明导出安全）：作用于文字本体与字内"
-            "扫字高亮带，行背景带、烈焰棒/水泡、粒子、音量柱与指示灯不受影响。")
-        host._post_filter_trigger_pill = PropertyPageNavigation(section, compact=True)
-        for label, trigger_key in POST_FILTER_TRIGGER_OPTIONS:
-            host._post_filter_trigger_pill.addItem(trigger_key, label)
-        host._post_filter_trigger_pill.setCurrentItem("always")
-        bind(host._post_filter_trigger_pill.setToolTip, "触发时机：全程=整句可见期常驻；仅唱字时=只在该句起唱期间生效；"
-            "入退场=仅在入场与退场动画窗口峰值脉冲，定格演唱期恢复锐利")
-        host._post_filter_trigger_pill.currentItemChanged.connect(
-            lambda trigger: host._update_style(post_filter_trigger=trigger)
-        )
-        trigger_row = QWidget(section)
-        trigger_layout = QHBoxLayout(trigger_row)
-        trigger_layout.setContentsMargins(0, 0, 0, 0)
-        trigger_layout.setSpacing(6)
-        trigger_layout.addWidget(host._post_filter_trigger_pill)
-        trigger_layout.addStretch(1)
-
-        top_pair = ResponsiveControlPair(section)
-        top_pair.set_widgets(
-            property_field("后期效果", host._post_filter_kind_combo),
-            property_field("触发时机", trigger_row),
-        )
-        layout.addWidget(top_pair)
-
-        # 两个预设共用一个滤镜 ID，切换时保留已有的强度、范围和触发时机。
-        preset_combo = make_post_filter_preset_combo(section, POST_FILTER_TURBULENCE_PRESETS)
-        preset_combo.currentIndexChanged.connect(
-            lambda _index: host._update_style(post_filter_turbulence_preset=preset_combo.currentData())
-        )
-        host._post_filter_turbulence_preset_combo = preset_combo
-        host._post_filter_turbulence_preset_field = property_field("扰动预设", preset_combo)
-        host._post_filter_turbulence_preset_field.hide()
-        layout.addWidget(host._post_filter_turbulence_preset_field)
-        combo.currentIndexChanged.connect(
-            lambda _index: host._post_filter_turbulence_preset_field.setVisible(
-                combo.currentData() == "turbulence"
-            )
-        )
-
-        mode = make_post_filter_preset_combo(section, POST_FILTER_STARBURST_MODES)
-        mode.currentIndexChanged.connect(lambda _: host._update_style(post_filter_starburst_mode=mode.currentData()))
-        host._post_filter_starburst_mode_combo = mode
-        host._post_filter_starburst_mode_field = property_field("星芒模式", mode)
-        host._post_filter_starburst_mode_field.hide()
-        layout.addWidget(host._post_filter_starburst_mode_field)
-        combo.currentIndexChanged.connect(
-            lambda _: host._post_filter_starburst_mode_field.setVisible(combo.currentData() == "starburst")
-        )
-
-        host._post_filter_strength_control, host._post_filter_param_control = make_post_filter_sliders(
-            self._spin_factory
-        )
-        host._post_filter_strength_control.valueChanged.connect(
-            lambda value: host._update_style(post_filter_strength_pct=value)
-        )
-
-        host._post_filter_param_control.valueChanged.connect(
-            lambda value: host._update_style(post_filter_param_pct=value)
-        )
-
-        host._post_filter_param_field = property_field(
-            POST_FILTER_PARAM_LABELS["chromatic"], host._post_filter_param_control
-        )
-        host._post_filter_param_label = host._post_filter_param_field.findChild(QLabel)
-
-        def _sync_param_label(_index: int = -1) -> None:
-            kind = str(host._post_filter_kind_combo.currentData() or "chromatic")
-            if host._post_filter_param_label is not None:
-                # 同时更新翻译绑定，打开页面切换语言后仍显示当前滤镜的参数。
-                bind(host._post_filter_param_label.setText,
-                     post_filter_param_label(kind, host._post_filter_param_control.value()))
-
-        host._post_filter_kind_combo.currentIndexChanged.connect(_sync_param_label)
-        host._post_filter_param_control.valueChanged.connect(_sync_param_label)
-
-        host._post_filter_grid = ResponsiveFieldGrid(
-            section, min_column_width=220, max_columns=2
-        )
-        host._post_filter_grid.add_field("效果强度", host._post_filter_strength_control)
-        host._post_filter_grid.add_widget(host._post_filter_param_field)
-        layout.addWidget(host._post_filter_grid)
+        stack.filtersChanged.connect(_on_filters)
+        # 旧属性名继续指向选中滤镜的参数控件，样片与测试沿用同一入口。
+        host._post_filter_kind_combo = stack.kind_combo
+        host._post_filter_trigger_pill = stack.trigger_pill
+        host._post_filter_turbulence_preset_combo = stack.turbulence_combo
+        host._post_filter_turbulence_preset_field = stack.turbulence_field
+        host._post_filter_starburst_mode_combo = stack.starburst_combo
+        host._post_filter_starburst_mode_field = stack.starburst_field
+        host._post_filter_strength_control = stack.strength_control
+        host._post_filter_param_control = stack.param_control
+        host._post_filter_param_field = stack.param_field
+        host._post_filter_param_label = stack.param_label
+        layout.addWidget(stack)
         section.set_expanded(False)
         return section
 

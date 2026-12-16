@@ -137,8 +137,6 @@ from krok_helper.subtitle_render.domain.timing import (
     line_visible_chars,
 )
 from krok_helper.subtitle_render.domain.models import (
-    POST_FILTER_LABELS,
-    POST_FILTER_TURBULENCE_PRESETS,
     LYRICS_LAYOUT_FIELDS,
     Style,
     TITLE_SCHEME_NAME,
@@ -161,6 +159,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.settings.layout_presets import ordered_layout_indices
 from krok_helper.subtitle_render.frontend.editor.line_post_filter import LinePostFilterEditor
+from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import post_filter_stack_label
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
 from krok_helper.subtitle_render.frontend.properties.text import bind as bind_property_text, caption as property_caption
 
@@ -254,10 +253,8 @@ def _animation_summary(
         exit_ = effective.exit_anim
     summary = f"{prefix}{property_text(effect_label('entry', entry))} / {property_text(effect_label('exit', exit_))}"
     if post_filter is not None:
-        label = POST_FILTER_LABELS.get(post_filter.kind, t("关闭"))
-        if post_filter.kind == "turbulence" and post_filter.turbulence_preset == "heat_haze":
-            label = POST_FILTER_TURBULENCE_PRESETS["heat_haze"]
-        summary += t(" · 后期{label}", label=property_text(label))
+        label = post_filter_stack_label(post_filter.filters) or t("关闭")
+        summary += t(" · 后期 {label}", label=label)
     # 唱字只在这一行真的改了它时才标出来，免得每行都拖一截重复文字。
     if override is not None and override.karaoke_anim != "inherit":
         summary += t(" · 唱字{karaoke_anim}", karaoke_anim=t(_KARAOKE_LABELS.get(override.karaoke_anim, override.karaoke_anim)))
@@ -554,8 +551,6 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
 
     def retranslate_ui(self):
         super().retranslate_ui()
-        if hasattr(self, "_post_filter"):
-            self._post_filter._sync_fields()
         if hasattr(self, "_navigation"):
             self._navigation.refresh_caption_widths()
 

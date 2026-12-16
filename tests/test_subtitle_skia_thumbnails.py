@@ -7,6 +7,7 @@ from PyQt6.QtGui import QImage
 
 from test_subtitle_skia_protocol import application, binary  # noqa: F401 - fixtures
 from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.timing import PostFilterEntry
 from krok_helper.subtitle_render.frontend.properties.controls import skia_thumbnail_service as service_module
 from krok_helper.subtitle_render.frontend.properties.controls.preview_samples import (
     ANIMATION_PREVIEW_SING_CHARS, sample_lyric_track,
@@ -245,7 +246,13 @@ def test_singing_overrides_turn_on_the_demonstrated_effect():
     style = Style()
     assert singing_overrides(style, "reverse_karaoke_anim", "utopia") == ({"reverse_karaoke_anim": "utopia"}, True)
     assert singing_overrides(style, "scanline_shape", "flame")[0] == {"scanline_enabled": True, "scanline_shape": "flame"}
-    assert singing_overrides(style, "post_filter", "bloom")[0] == {"post_filter_enabled": True, "post_filter_kind": "bloom"}
+    assert singing_overrides(style, "post_filter", "bloom")[0] == {
+        "post_filter_enabled": True, "post_filters": (PostFilterEntry("bloom"),)}
+    # 样片只演示悬停的滤镜，并沿用工程里第一个滤镜的参数。
+    stacked = replace(style, post_filters=(PostFilterEntry("wave", strength_pct=70), PostFilterEntry("bloom")))
+    assert singing_overrides(stacked, "post_filter", "glitch")[0]["post_filters"] == (
+        PostFilterEntry("glitch", strength_pct=70),)
+    assert singing_overrides(stacked, "post_filter", "bloom")[0]["post_filters"] == (PostFilterEntry("bloom"),)
     # Without a material fill the sung text shows the material.
     colors = singing_overrides(style, "material", "satin")[0]["karaoke_colors"]
     assert (colors.after.text.mode, colors.after.text.material_kind) == ("material", "satin")

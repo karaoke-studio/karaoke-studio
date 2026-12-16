@@ -772,12 +772,16 @@ class SingingEffectPreviewCanvas(QWidget):
                 any_singing,
             )
         if self._category == "post_filter":
+            # 与小图一致：取工程中同类滤镜的参数，没有时取第一个滤镜的参数。
+            entries = tuple(self._style.post_filters) if isinstance(self._style, Style) else ()
+            sample = next((entry for entry in entries if entry.kind == self._effect_key),
+                          entries[0] if entries else None)
             if self._effect_key == "turbulence":
-                preset = getattr(self._style, "post_filter_turbulence_preset", "standard")
+                preset = sample.turbulence_preset if sample is not None else "standard"
                 return POST_FILTER_TURBULENCE_PRESETS.get(preset, POST_FILTER_TURBULENCE_PRESETS["standard"]), any_singing
             if self._effect_key == "directional_blur":
                 # 和小图无样式时的默认参数 35% 一致。
-                percent = self._style.post_filter_param_pct if isinstance(self._style, Style) else 35
+                percent = sample.param_pct if sample is not None else 35
                 return directional_blur_angle_label(percent), any_singing
             labels = {
                 "chromatic": "棱镜色散中",

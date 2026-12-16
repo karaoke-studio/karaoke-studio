@@ -225,6 +225,17 @@ struct RubyAnnotation {
     int targetCharEnd = -1;
 };
 
+
+struct PostFilterConfig {
+    QString kind = QStringLiteral("chromatic");
+    bool enabled = true;
+    QString trigger = QStringLiteral("always");
+    int strengthPct = 50;
+    int paramPct = 50;
+    bool starburstTwinkle = false;
+    bool heatHaze = false;
+};
+
 struct ResolvedStyle {
     QString fontFamily = QStringLiteral("UD Digi Kyokasho N-B");
     QString fontFamilyLatin;
@@ -445,12 +456,8 @@ struct ResolvedStyle {
     QString scanlineBlendMode = QStringLiteral("normal");
     int wipeFeatherPx = 0;
     bool postFilterEnabled = false;
-    QString postFilterKind = QStringLiteral("chromatic");
-    bool postFilterStarburstTwinkle = false;
-    QString postFilterTurbulencePreset = QStringLiteral("standard");
-    QString postFilterTrigger = QStringLiteral("always");
-    int postFilterStrengthPct = 50;
-    int postFilterParamPct = 50;
+    // 画面后期叠加链（处理顺序）；样式里没有 post_filters 时继承上一层。
+    std::vector<PostFilterConfig> postFilters;
     // 扫字线形态（"band" / "flame" / "bubble" / "image"）：烈焰棒/水泡替换
     // 普通高亮带，由渲染端生成程序化柱状图样；自定义图片在锋面叠加用户
     // 素材（见下方 scanline_image_* 字段组）；缺省 band 兼容旧 IR。

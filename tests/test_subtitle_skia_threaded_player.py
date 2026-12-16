@@ -10,6 +10,7 @@ import pytest
 from test_subtitle_skia_preview import (
     qml_dir, desktop_environment, assert_vulkan_validation_clean, vulkan_validation_environment,
 )
+from post_filter_fixture import first_filter
 
 
 def test_preview_filter_choices_match_saved_style_and_catalog(qapp):
@@ -35,7 +36,7 @@ def test_preview_filter_choices_match_saved_style_and_catalog(qapp):
         controls.setFilter(0)
         assert controls.filterIndex == 0 and not window.style.post_filter_enabled
         controls.setFilter(index)
-        assert window.style.post_filter_enabled and window.style.post_filter_kind == kind
+        assert window.style.post_filter_enabled and first_filter(window.style).kind == kind
 
 
 def test_quick_preview_switches_labels_without_changing_quality(qapp):
@@ -220,7 +221,9 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
 from krok_helper.subtitle_render.frontend.preview.skia_threaded_player import SkiaThreadedPlayer
 from krok_helper.subtitle_render.domain.models import POST_FILTER_CATEGORY_TABS, POST_FILTER_GROUPS, POST_FILTER_LABELS, Style
-from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar, RubyAnnotation
+from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar, RubyAnnotation, PostFilterEntry
+def first_kind(style):
+    return style.post_filters[0].kind if style.post_filters else ''
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 select_quick_graphics_api()
 app=QApplication([])
@@ -326,7 +329,7 @@ if not validate:
     for _ in range(list(POST_FILTER_LABELS).index('wave')+1):
         QTest.keyClick(window,Qt.Key.Key_Down)
     QTest.keyClick(window,Qt.Key.Key_Return)
-    wait(lambda:window.style.post_filter_enabled and window.style.post_filter_kind=='wave')
+    wait(lambda:window.style.post_filter_enabled and first_kind(window.style)=='wave')
     fresh()
     assert before!=capture()
     click('filterControl')
@@ -335,14 +338,14 @@ if not validate:
     assert [tab.property('text') for tab in tabs]==['全部',*[short for _,short in POST_FILTER_CATEGORY_TABS]]
     for group_index, (_title,members) in enumerate(POST_FILTER_GROUPS,1):
         choose_category(group_index,list(members.values()))
-        assert window.style.post_filter_kind=='wave'
+        assert first_kind(window.style)=='wave'
     # 从末组切回全部，分组标题和“无滤镜”重新出现，工程选项仍为水波。
     click_item(popup_items('filterCategoryTab')[0])
     wait(lambda:len(popup_items('filterGroupHeading'))==len(POST_FILTER_GROUPS))
     assert any(item.property('text')=='无滤镜' for item in popup_items('filterOption'))
     choose_category(4,list(POST_FILTER_GROUPS[3][1].values()))
     click_item(popup_items('filterOption')[-1])
-    wait(lambda:window.style.post_filter_kind=='ink_bleed')
+    wait(lambda:first_kind(window.style)=='ink_bleed')
     fresh()
     click('filterControl')
     # 重新打开回到“全部”，列表滚到末组的当前滤镜，首个组标题可能已滚出视口。
@@ -352,7 +355,7 @@ if not validate:
     choose_category(3,list(POST_FILTER_GROUPS[2][1].values()))
     QTest.keyClick(window,Qt.Key.Key_Down)
     QTest.keyClick(window,Qt.Key.Key_Return)
-    wait(lambda:window.style.post_filter_kind=='tape_distortion')
+    wait(lambda:first_kind(window.style)=='tape_distortion')
     fresh()
     # The controls are inside the same Quick scene, above the video/subtitles.
     click('playButton');wait(window.transport.is_playing)
@@ -372,7 +375,7 @@ if not validate:
         QMetaObject.invokeMethod(window,'show',Qt.ConnectionType.QueuedConnection)
         wait(window.isVisible)
         window.transport.set_time(650)
-        window.set_style(replace(style,post_filter_enabled=True,post_filter_kind='chromatic'))
+        window.set_style(replace(style,post_filter_enabled=True,post_filters=(PostFilterEntry('chromatic'),)))
         fresh()
 
 library=ctypes.CDLL(sys.argv[2])

@@ -703,6 +703,7 @@ from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.models import RubyAnnotation, Style, TimingChar, TimingLine, TimingTrack
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
 from krok_helper.subtitle_render.domain.roll import RollSegmentConfig, RollTimelinePlan
+from krok_helper.subtitle_render.domain.timing import PostFilterEntry
 from krok_helper.subtitle_render.frontend.preview.playback import PlaybackController
 from krok_helper.subtitle_render.frontend.preview.player_window import PreviewPlayerWindow
 from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
@@ -763,10 +764,10 @@ effect_styles = {
     'cute-slow': {},
     'cute-fast': {},
     # 两种后期都经过正式浮窗、离屏和透明导出。白描边给星芒提供真实高光。
-    'directional_blur': dict(post_filter_enabled=True, post_filter_kind='directional_blur',
-                             post_filter_strength_pct=85, post_filter_param_pct=25),
-    'starburst': dict(post_filter_enabled=True, post_filter_kind='starburst',
-                      post_filter_strength_pct=100, post_filter_param_pct=85, stroke_width_px=8,
+    'directional_blur': dict(post_filter_enabled=True, post_filters=(
+                             PostFilterEntry('directional_blur', strength_pct=85, param_pct=25),)),
+    'starburst': dict(post_filter_enabled=True, post_filters=(
+                      PostFilterEntry('starburst', strength_pct=100, param_pct=85),), stroke_width_px=8,
                       karaoke_colors=KaraokeColors(
                           before=KaraokeColorState(text=PaintFill(color='#FF9090'), stroke=PaintFill(color='#FFFFFF')),
                           after=KaraokeColorState(text=PaintFill(color='#90FF90'), stroke=PaintFill(color='#FFFFFF')))),
@@ -811,7 +812,8 @@ effect_styles = {
                               scanline_width_px=48, scanline_glow_px=5, decoration_kind='glow',
                               glow_before_radius_px=6, glow_after_radius_px=7),
 }
-effect_styles['starburst-twinkle'] = dict(effect_styles['starburst'], post_filter_starburst_mode='twinkle')
+effect_styles['starburst-twinkle'] = dict(effect_styles['starburst'], post_filters=(
+    PostFilterEntry('starburst', strength_pct=100, param_pct=85, starburst_mode='twinkle'),))
 effect_styles['vertical-palette'] = dict(effect_styles['vertical-scanline'],
                                         scanline_mode='brighten', scanline_brightness_pct=100)
 effect_styles['vertical-zoom'] = dict(effect_styles['vertical-scanline'], karaoke_anim='zoom_pulse_scanline',

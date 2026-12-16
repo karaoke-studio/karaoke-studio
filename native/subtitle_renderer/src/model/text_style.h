@@ -3,8 +3,20 @@
 #include "glyph_resources.h"
 #include "paint_types.h"
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace krok::subtitle::native {
+
+
+struct PostFilterSpec {
+    std::string kind = "chromatic";
+    std::string trigger = "always";
+    float strength = 0.5f;
+    float param = 0.5f;
+    bool heatHaze = false;
+    bool starburstTwinkle = false;
+};
 
 struct TextStyle {
     std::string layoutSemantics = "legacy";
@@ -303,12 +315,8 @@ struct TextStyle {
     std::string scanlineBlendMode = "normal";
     float wipeFeather = 0.0f;
     bool postFilterEnabled = false;
-    std::string postFilterKind = "chromatic";
-    bool postFilterHeatHaze = false;
-    bool postFilterStarburstTwinkle = false;
-    std::string postFilterTrigger = "always";
-    float postFilterStrength = 0.5f;
-    float postFilterParam = 0.5f;
+    // 画面后期叠加链，按处理顺序排列；只含已启用且强度大于 0 的滤镜。
+    std::vector<PostFilterSpec> postFilters;
     // Scan-line shape: "band" draws the highlight band; "flame" / "bubble"
     // replace it with a procedural fire / bubble column at the wipe front;
     // "image" overlays a user image asset (see scanlineImage* below).

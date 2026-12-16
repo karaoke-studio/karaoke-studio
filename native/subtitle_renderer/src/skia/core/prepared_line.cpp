@@ -153,7 +153,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // Signals, particles and stroke flashes can extend outside the text paint bounds.
     const bool dynamicPaint = movingCells || line.volumeSignal || (line.shapeSignal && !decoratedLamp)
         || !line.particles.empty() || line.hasStrokeFlash
-        || (line.postFilter.kind == PostFilterKind::LineBoil && line.postFilter.active());
+        || line.postFilters.lineBoil() != nullptr;
     // A glow composited into a layer is not cached: the blurred passes take
     // the layer's format, which the cache does not reproduce.
     bool layered = false;
@@ -675,10 +675,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
     }
     std::optional<PostFilterLayer> postFilterRestore;
-    auto filter = line.postFilter.imageFilter(tMs, line.startMs, line.endMs);
-    const bool filterBodyOnly = line.postFilter.kind == PostFilterKind::LineBoil;
-    const auto beginPostFilter = [&] { postFilterRestore.emplace(canvas, std::move(filter), line.postFilter.extraReach()); };
-    if (filter && !filterBodyOnly) beginPostFilter();
+    // 手绘跳线只给正文描一圈外缘，单独成一遍；其余滤镜按列表顺序组合成一条链包住整句。
+    auto filter = line.postFilters.imageFilter(tMs, line.startMs, line.endMs);
+    auto boilFilter = line.postFilters.lineBoilFilter(tMs, line.startMs, line.endMs);
+    if (filter) postFilterRestore.emplace(canvas, std::move(filter), line.postFilters.extraReach());
     // Draw shadows underneath glows so soft/dark shadows do not darken bright outer halos.
     const bool posedShadow = utopia || (titleOpacity >= 1.f
         && std::ranges::any_of(states, [](const State& state) {
@@ -900,12 +900,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                       {line.beforeOutlineGradient, line.afterOutlineGradient});
         drawLayer(Layer::Body, line.images.body, line.materials.body, {line.beforeGradient, line.afterGradient});
     };
-    if (filter && filterBodyOnly) {
-        // 离屏层只产生正文外缘的一圈笔触。原字与扫色继续直接画到目标，避免二次栅格量化。
-        beginPostFilter();
+    if (boilFilter) {
+        // 离屏层只产生正文外缘的一圈笔触。原字与扫色继续直接画到目标，避免二次栅格量化；
+        // 同时开着其他滤镜时，这圈笔触与原字一起进入后面的滤镜链。
+        PostFilterLayer boil(canvas, std::move(boilFilter));
         drawGlyphPaint();
-        postFilterRestore->finish();
-        postFilterRestore.reset();
+        boil.finish();
     }
     drawGlyphPaint();
     // The GPU repaints the sweeping cells after the body.

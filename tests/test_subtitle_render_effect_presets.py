@@ -32,6 +32,7 @@ from krok_helper.subtitle_render.settings.preferences import (
     SIGNAL_MODULE_STYLE_FIELDS,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+from post_filter_fixture import with_post_filter
 
 _ROOT = Path(__file__).resolve().parents[1]
 _EFFECTS_PAGE = _ROOT / "krok_helper/subtitle_render/frontend/properties/pages/effects.py"
@@ -192,7 +193,7 @@ def test_settings_library_commits_through_the_settings_namespace():
 
 
 def test_apply_changes_only_selected_blocks_and_turns_saved_off_blocks_off():
-    source = replace(
+    source = with_post_filter(
         Style(),
         scanline_enabled=True,
         scanline_width_px=30,
@@ -210,7 +211,7 @@ def test_apply_changes_only_selected_blocks_and_turns_saved_off_blocks_off():
     assert changes["scanline_enabled"] is True
     assert changes["scanline_width_px"] == 30
     assert changes["post_filter_enabled"] is False
-    assert changes["post_filter_kind"] == "wave"
+    assert changes["post_filters"][0].kind == "wave"
     assert not {name for name in changes if name.startswith("lit_")}
     assert ep.apply_effect_blocks(replace(target, **changes), preset, ["scanline", "post_filter"], []) == {}
     # 预设里没有的块即使被勾选也不会动。

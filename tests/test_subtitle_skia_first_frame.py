@@ -14,6 +14,7 @@ from test_subtitle_skia_preview import (
 _SETUP_END = "assert panel.current_subtitle_frame() is None"
 _CHECK = r'''
 from PyQt6.QtCore import QSize, qInstallMessageHandler
+from krok_helper.subtitle_render.domain.timing import PostFilterEntry
 logs = []
 qInstallMessageHandler(lambda kind, context, message: logs.append(message))
 quick = panel.canvas._quick_preview
@@ -41,8 +42,8 @@ for time_ms in (300, 650, 1800):
     transport.set_time(time_ms)
     wait_for(lambda: receipts and receipts[-1][2] == time_ms)
     for index, kind in enumerate(('chromatic', 'wave', 'glitch', 'bloom')):
-        look = replace(style, post_filter_enabled=True, post_filter_kind=kind,
-                       post_filter_strength_pct=50+index, post_filter_param_pct=35)
+        look = replace(style, post_filter_enabled=True,
+                       post_filters=(PostFilterEntry(kind, strength_pct=50+index, param_pct=35),))
         panel.set_style(look)
         revision = quick._scene._revision
         wait_for(lambda: receipts and receipts[-1][0] == revision)
@@ -53,7 +54,7 @@ for time_ms in (300, 650, 1800):
 
 # The clock may change while the new scene is being prepared. Its speculative
 # recording must never override the seek generation or present its old time.
-look = replace(style, post_filter_enabled=True, post_filter_kind='wave', post_filter_strength_pct=80)
+look = replace(style, post_filter_enabled=True, post_filters=(PostFilterEntry('wave', strength_pct=80),))
 configure = canvas.configure_scene
 def configure_then_seek(data, revision):
     accepted = configure(data, revision)
@@ -77,7 +78,7 @@ def configure_then_resize(data, revision):
     canvas.set_subtitle_texture_size(size.width()+64, size.height()+36)
     return accepted
 canvas.configure_scene = configure_then_resize
-panel.set_style(replace(style, post_filter_enabled=True, post_filter_kind='bloom', post_filter_strength_pct=85))
+panel.set_style(replace(style, post_filter_enabled=True, post_filters=(PostFilterEntry('bloom', strength_pct=85),)))
 revision = quick._scene._revision
 wait_for(lambda: receipts and receipts[-1][0] == revision)
 assert any(f'revision {revision} ' in line and 'deferred false' in line for line in logs), logs
@@ -86,7 +87,7 @@ if not validate_only: assert recorded == drawn
 
 # Queue a replacement, then tear down without waiting for its preparation. The
 # CPU recorder must not retain the item or touch a destroyed GPU owner.
-panel.set_style(replace(style, post_filter_enabled=True, post_filter_kind='bloom'))
+panel.set_style(replace(style, post_filter_enabled=True, post_filters=(PostFilterEntry('bloom'),)))
 QTest.qWait(5)
 close_preview()
 QTest.qWait(100)

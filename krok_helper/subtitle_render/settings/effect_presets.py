@@ -27,6 +27,7 @@ from krok_helper.subtitle_render.domain.timing import (
 from krok_helper.subtitle_render.domain.models import (
     SCANLINE_GLOBAL_ROLE_KEY,
     Style,
+    legacy_post_filter_payload,
     style_from_dict,
     style_to_dict,
 )
@@ -129,12 +130,7 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
     ),
     "post_filter": (
         "post_filter_enabled",
-        "post_filter_kind",
-        "post_filter_trigger",
-        "post_filter_strength_pct",
-        "post_filter_param_pct",
-        "post_filter_starburst_mode",
-        "post_filter_turbulence_preset",
+        "post_filters",
     ),
     "line_band": (
         "line_band_enabled",
@@ -299,6 +295,19 @@ def new_effect_preset_id() -> str:
 _ROW_KEYS = {"id", "name", "group", "blocks"}
 
 
+def _upgrade_block(block: str, values: dict) -> dict:
+    """单滤镜时代保存的画面后期块换成一组滤镜，套用时不会被当前工程的列表盖掉。"""
+    if block != "post_filter" or "post_filters" in values:
+        return values
+    upgraded = legacy_post_filter_payload(values)
+    if upgraded is None:
+        return values
+    kept = {key: value for key, value in values.items() if not key.startswith("post_filter_")}
+    kept["post_filter_enabled"] = values.get("post_filter_enabled", False)
+    kept.update(upgraded)
+    return kept
+
+
 def effect_presets_from_rows(payload: object) -> list[EffectPreset]:
     """Load presets from settings rows; malformed rows are dropped."""
     if not isinstance(payload, list):
@@ -316,7 +325,7 @@ def effect_presets_from_rows(payload: object) -> list[EffectPreset]:
         if not isinstance(name, str) or not name.strip() or not isinstance(blocks, dict):
             continue
         clean_blocks = {
-            str(key): deepcopy(values)
+            str(key): _upgrade_block(str(key), deepcopy(values))
             for key, values in blocks.items()
             if isinstance(values, dict)
         }

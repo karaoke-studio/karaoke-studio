@@ -4537,66 +4537,12 @@ class PropertyPanel(QWidget):
     def _sync_post_filter_controls(self) -> None:
         if not hasattr(self, "_post_filter_enabled_switch"):
             return
-        from krok_helper.subtitle_render.frontend.properties.pages.effects import (
-            post_filter_param_label,
-        )
-
         enabled = bool(getattr(self._style, "post_filter_enabled", False))
-        kind = str(getattr(self._style, "post_filter_kind", "chromatic") or "chromatic")
-        if self._post_filter_kind_combo.findData(kind) < 0:
-            kind = "chromatic"
-        trigger = str(getattr(self._style, "post_filter_trigger", "always") or "always")
-        if trigger not in {"always", "singing", "transition"}:
-            trigger = "always"
-        strength = max(0, min(int(getattr(self._style, "post_filter_strength_pct", 50)), 100))
-        param = max(0, min(int(getattr(self._style, "post_filter_param_pct", 50)), 100))
-
         self._post_filter_enabled_switch.blockSignals(True)
         self._post_filter_enabled_switch.setChecked(enabled)
         self._post_filter_enabled_switch.blockSignals(False)
-
-        self._post_filter_kind_combo.blockSignals(True)
-        self._post_filter_kind_combo.setCurrentIndex(
-            max(0, self._post_filter_kind_combo.findData(kind))
-        )
-        self._post_filter_kind_combo.blockSignals(False)
-
-        # 读档或切换行样式时回填独立预设，避免触发一次额外的工程编辑。
-        for combo, field, choice, filter_kind in (
-            (self._post_filter_turbulence_preset_combo, self._post_filter_turbulence_preset_field,
-             self._style.post_filter_turbulence_preset, "turbulence"),
-            (self._post_filter_starburst_mode_combo, self._post_filter_starburst_mode_field,
-             self._style.post_filter_starburst_mode, "starburst"),
-        ):
-            combo.blockSignals(True)
-            combo.setCurrentIndex(max(0, combo.findData(choice)))
-            combo.blockSignals(False)
-            field.setVisible(kind == filter_kind)
-
-        self._post_filter_trigger_pill.blockSignals(True)
-        self._post_filter_trigger_pill.setCurrentItem(trigger)
-        self._post_filter_trigger_pill.blockSignals(False)
-
-        self._post_filter_strength_control.blockSignals(True)
-        self._post_filter_strength_control.setValue(strength)
-        self._post_filter_strength_control.blockSignals(False)
-
-        self._post_filter_param_control.blockSignals(True)
-        self._post_filter_param_control.setValue(param)
-        self._post_filter_param_control.blockSignals(False)
-
-        if hasattr(self, "_post_filter_param_label") and self._post_filter_param_label is not None:
-            bind(self._post_filter_param_label.setText, post_filter_param_label(kind, param))
-
-        for control in (
-            self._post_filter_kind_combo,
-            self._post_filter_turbulence_preset_combo,
-            self._post_filter_starburst_mode_combo,
-            self._post_filter_trigger_pill,
-            self._post_filter_strength_control,
-            self._post_filter_param_control,
-        ):
-            control.setEnabled(enabled)
+        self._post_filter_stack.set_filters(getattr(self._style, "post_filters", ()))
+        self._post_filter_stack.setEnabled(enabled)
 
     def _make_viewport_section(self) -> QFrame:
         return self._layout_page_builder.make_viewport_section()
@@ -8323,12 +8269,7 @@ class PropertyPanel(QWidget):
             self._sync_fx_particle_controls()
         if {
             "post_filter_enabled",
-            "post_filter_kind",
-            "post_filter_starburst_mode",
-            "post_filter_turbulence_preset",
-            "post_filter_trigger",
-            "post_filter_strength_pct",
-            "post_filter_param_pct",
+            "post_filters",
         }.intersection(changes):
             self._sync_post_filter_controls()
         if "stroke_flash_color" in changes:
