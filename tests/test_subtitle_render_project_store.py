@@ -391,6 +391,8 @@ def test_project_document_builds_complete_ui_independent_snapshot(tmp_path):
     assert payload["line_layout_indices"] == [2]
     assert payload["line_breaks_before"] == ["page"]
     assert payload["char_role_labels"] == [["主唱"]]
+    assert payload["char_role_texts"] == [["歌"]]
+    assert payload["extra_subtitle_sources"][0]["char_role_texts"] == [["歌"]]
     assert payload["line_display_overrides"] == [[750, 2250]]
     assert payload["line_animation_overrides"] == [
         {

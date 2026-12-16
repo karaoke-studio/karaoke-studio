@@ -74,6 +74,7 @@ _PROJECT_OWNED_KEYS = frozenset(
         "line_layout_indices",
         "line_breaks_before",
         "char_role_labels",
+        "char_role_texts",
         "line_guide_symbols",
         "line_inline_guide_symbols",
         "guide_symbol_table",
@@ -388,6 +389,7 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
             "line_layout_indices": None,
             "line_breaks_before": None,
             "char_role_labels": None,
+            "char_role_texts": None,
             "line_guide_symbols": None,
             "line_inline_guide_symbols": None,
             "line_display_overrides": None,
@@ -403,6 +405,7 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
             "loading_settings_snapshot": None,
         }
     glyph_table, table_payload = _guide_symbol_dedup_table(track)
+    role_rows = _char_role_rows(track)
     data = {
         "line_layout_indices": [
             int(getattr(line, "layout_index", 0) or 0) for line in track.lines
@@ -410,7 +413,14 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
         "line_breaks_before": [
             str(getattr(line, "break_before", "none")) for line in track.lines
         ],
-        "char_role_labels": _char_role_rows(track),
+        "char_role_labels": role_rows,
+        # Lyric cells of every row, so a reopened project can find the lines
+        # these roles belong to after the source file gained or lost lines.
+        "char_role_texts": (
+            [[char.text for char in line.chars] for line in track.lines]
+            if role_rows is not None
+            else None
+        ),
         "line_guide_symbols": _guide_symbol_rows(track, glyph_table),
         "line_inline_guide_symbols": _inline_guide_symbol_rows(track, glyph_table),
         "line_display_overrides": _display_override_rows(track),

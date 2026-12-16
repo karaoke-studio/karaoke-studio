@@ -329,6 +329,7 @@ def project_payload(
     line_layout_indices: Optional[list[int]] = None,
     line_breaks_before: Optional[list[str]] = None,
     char_role_labels: Optional[list] = None,
+    char_role_texts: Optional[list] = None,
     line_guide_symbols: Optional[list] = None,
     line_inline_guide_symbols: Optional[list] = None,
     guide_symbol_table: Optional[dict] = None,
@@ -359,6 +360,8 @@ def project_payload(
     ``char_role_labels`` 同样与 ``track.lines`` 对齐：每项为 None（整行无角色）
     或与该行字符对齐的角色名列表。覆盖 UI 手动分配与 N3 导入的逐字配色
     （LRC 内的 ``【N配色】`` 标签解析后也会落到这里，重复应用无害）。
+    ``char_role_texts`` 随之保存每行的字符文本（含无角色行），重开工程时按歌词
+    把角色对回原句；源字幕增删行后对不上的行保留源解析角色，不再按行号错位。
 
     ``line_guide_symbols`` 同样与 ``track.lines`` 对齐：每项为 None 或已归一化
     的 SVG 导唱符轮廓、走字时长与角色。轮廓嵌入工程，不依赖原 SVG 路径。
@@ -426,6 +429,11 @@ def project_payload(
         payload["char_role_labels"] = [
             [str(label) if label else None for label in row] if isinstance(row, list) else None
             for row in char_role_labels
+        ]
+    if char_role_labels is not None and char_role_texts is not None:
+        payload["char_role_texts"] = [
+            [str(cell) for cell in row] if isinstance(row, list) else []
+            for row in char_role_texts
         ]
     if line_guide_symbols is not None:
         payload["line_guide_symbols"] = [

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import unicodedata
+from collections import Counter
 from copy import deepcopy
+from difflib import SequenceMatcher
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -75,7 +77,9 @@ def apply_track_project_data(
     _apply_line_breaks(track, data.get("line_breaks_before"))
     _apply_layout_indices(track, style, data.get("line_layout_indices"))
     _restore_page_state(track, style, data)
-    roles_changed = _apply_char_role_labels(track, data.get("char_role_labels"))
+    roles_changed = _apply_char_role_labels(
+        track, data.get("char_role_labels"), data.get("char_role_texts")
+    )
     resolve_guide_row = _guide_symbol_row_resolver(data, track)
     guide_mismatches = _apply_guide_symbols(
         track,
@@ -372,9 +376,101 @@ def _nfd_expanded_role_targets(
     return pairs if consumed == label_count else None
 
 
-def _apply_char_role_labels(track: TimingTrack, payload: object) -> bool:
+def _role_text_rows(payload: list, texts: object) -> Optional[list[tuple[str, ...]]]:
+    """Validated per-row cell texts saved beside ``char_role_labels``.
+
+    Rows must line up with the label rows one for one; otherwise the file was
+    rewritten by a version that does not know this field and the texts may
+    describe a different line structure, so the legacy positional replay runs.
+    """
+    if not isinstance(texts, list) or len(texts) != len(payload):
+        return None
+    rows: list[tuple[str, ...]] = []
+    for labels, row in zip(payload, texts):
+        if not isinstance(row, list) or not all(isinstance(cell, str) for cell in row):
+            return None
+        if isinstance(labels, list) and len(labels) != len(row):
+            return None
+        rows.append(tuple(row))
+    return rows
+
+
+# A changed row is only re-attached to its old roles when most of its cells
+# survived; otherwise two unrelated lyric lines would share roles.
+_ROLE_ROW_MIN_SIMILARITY = 0.6
+
+
+def _apply_aligned_char_role_labels(
+    track: TimingTrack,
+    payload: list,
+    saved_texts: list[tuple[str, ...]],
+) -> bool:
+    """Replay saved roles onto the lines whose lyrics they were saved with.
+
+    The source file may have gained, lost or reordered lines since the project
+    was saved (for example a SUG line moved to another axis). Rows are matched
+    by lyric text instead of by index; unmatched lines keep the roles parsed
+    from the source.
+    """
+    current_texts = [tuple(char.text for char in line.chars) for line in track.lines]
+    old_counts = Counter(saved_texts)
+    new_counts = Counter(current_texts)
+    labels_by_text: dict[tuple[str, ...], set[tuple]] = {}
+    for text, labels in zip(saved_texts, payload):
+        labels_by_text.setdefault(text, set()).add(
+            tuple(labels) if isinstance(labels, list) else None
+        )
+    changed = False
+
+    def assign(line, index: int, label: object) -> None:
+        nonlocal changed
+        char = line.chars[index]
+        new_label = str(label) if label else None
+        if char.role_label != new_label:
+            char.role_label = new_label
+            changed = True
+
+    matcher = SequenceMatcher(a=saved_texts, b=current_texts, autojunk=False)
+    for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        if tag == "equal":
+            for offset in range(old_end - old_start):
+                labels = payload[old_start + offset]
+                if not isinstance(labels, list):
+                    continue
+                text = saved_texts[old_start + offset]
+                # Adding or removing a copy of a repeated line makes the copies
+                # indistinguishable; replay only when every copy had the same roles.
+                if old_counts[text] != new_counts[text] and len(labels_by_text[text]) > 1:
+                    continue
+                line = track.lines[new_start + offset]
+                for index, label in enumerate(labels):
+                    assign(line, index, label)
+        elif tag == "replace":
+            for offset in range(min(old_end - old_start, new_end - new_start)):
+                labels = payload[old_start + offset]
+                if not isinstance(labels, list):
+                    continue
+                old_cells = saved_texts[old_start + offset]
+                line = track.lines[new_start + offset]
+                cell_matcher = SequenceMatcher(
+                    a=old_cells, b=current_texts[new_start + offset], autojunk=False
+                )
+                if cell_matcher.ratio() < _ROLE_ROW_MIN_SIMILARITY:
+                    continue
+                for block in cell_matcher.get_matching_blocks():
+                    for step in range(block.size):
+                        assign(line, block.b + step, labels[block.a + step])
+    return changed
+
+
+def _apply_char_role_labels(
+    track: TimingTrack, payload: object, texts: object = None
+) -> bool:
     if not isinstance(payload, list):
         return False
+    saved_texts = _role_text_rows(payload, texts)
+    if saved_texts is not None:
+        return _apply_aligned_char_role_labels(track, payload, saved_texts)
     changed = False
     for line, labels in zip(track.lines, payload):
         if not isinstance(labels, list):

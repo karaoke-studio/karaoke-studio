@@ -1033,3 +1033,118 @@ def test_title_scheme_repair_keeps_a_valid_reference_untouched() -> None:
     }
 
     assert ProjectLoadPlan.from_data(payload).style.title_overlays[0].scheme_name == "角色A"
+
+
+def _role_line(text: str, role: str) -> TimingLine:
+    return TimingLine(
+        chars=[TimingChar(cell, 1000 + i, role_label=role) for i, cell in enumerate(text)]
+    )
+
+
+def _roles(track: TimingTrack) -> list[list]:
+    return [[char.role_label for char in line.chars] for line in track.lines]
+
+
+def test_saved_roles_follow_their_lyrics_after_source_lines_are_inserted() -> None:
+    """回归：SUG 在工程保存后多出几行，逐字角色不能按行号滑到后面的歌词上。"""
+    saved = [_role_line("あいう", "甲"), _role_line("かきく", "乙"), _role_line("さし", "丙")]
+    # 工程里把第二行中间一字改成了丙（本地编辑）
+    saved_rows = [["甲"] * 3, ["乙", "丙", "乙"], ["丙"] * 2]
+    texts = [[char.text for char in line.chars] for line in saved]
+    track = TimingTrack(
+        lines=[
+            _role_line("あいう", "甲"),
+            _role_line("たちつ", "丁"),
+            _role_line("かきく", "乙"),
+            _role_line("なに", "丁"),
+            _role_line("さし", "丙"),
+        ]
+    )
+
+    apply_track_project_data(
+        track,
+        Style(),
+        {"char_role_labels": saved_rows, "char_role_texts": texts},
+    )
+
+    assert _roles(track) == [
+        ["甲"] * 3,
+        ["丁"] * 3,
+        ["乙", "丙", "乙"],
+        ["丁"] * 2,
+        ["丙"] * 2,
+    ]
+
+
+def test_saved_roles_skip_removed_lines_and_unrelated_rewrites() -> None:
+    texts = [["あ", "い"], ["か", "き"], ["さ", "し", "す", "せ"]]
+    saved_rows = [["甲", "甲"], ["乙", "乙"], ["丙", "丙", "丁", "丁"]]
+    track = TimingTrack(
+        lines=[
+            _role_line("あい", "源"),
+            # 第二行被换成完全不同的歌词：不能沿用旧行的角色
+            _role_line("まみ", "源"),
+            # 第三行只改了一个字：未变的字沿用角色，新字保留源角色
+            _role_line("さしすそ", "源"),
+        ]
+    )
+
+    apply_track_project_data(
+        track,
+        Style(),
+        {"char_role_labels": saved_rows, "char_role_texts": texts},
+    )
+
+    assert _roles(track) == [
+        ["甲", "甲"],
+        ["源", "源"],
+        ["丙", "丙", "丁", "源"],
+    ]
+
+
+def test_repeated_lines_with_different_roles_are_not_guessed() -> None:
+    """重复歌词份数变化后无法分辨对应关系：各份角色不同时保留源角色。"""
+    texts = [["は", "い"], ["は", "い"]]
+    saved_rows = [["甲", "甲"], ["乙", "乙"]]
+    track = TimingTrack(
+        lines=[_role_line("はい", "源"), _role_line("はい", "源"), _role_line("はい", "源")]
+    )
+
+    apply_track_project_data(
+        track,
+        Style(),
+        {"char_role_labels": saved_rows, "char_role_texts": texts},
+    )
+
+    assert _roles(track) == [["源", "源"]] * 3
+
+
+def test_role_texts_that_do_not_match_label_rows_fall_back_to_index_replay() -> None:
+    """旧版本改写过角色行（文本行数/字数对不上）时，退回旧的按行号回放。"""
+    track = TimingTrack(lines=[_role_line("あい", "源")])
+
+    apply_track_project_data(
+        track,
+        Style(),
+        {"char_role_labels": [["甲", "乙"]], "char_role_texts": [["あ"]]},
+    )
+
+    assert _roles(track) == [["甲", "乙"]]
+
+
+def test_project_roles_round_trip_through_saved_texts(tmp_path) -> None:
+    from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
+
+    source = TimingTrack(lines=[_role_line("あい", "源"), _role_line("かき", "源")])
+    edited = TimingTrack(lines=[_role_line("あい", "甲"), _role_line("かき", "源")])
+    payload = SubtitleProjectDocument(timing_track=edited).to_project_data(
+        screen={"width": 1920, "height": 1080, "fps": 60, "par": "1:1"},
+        selected_scheme_key="global",
+        output={},
+    )
+    # 源字幕在最前面插入了一行
+    source.lines.insert(0, _role_line("さし", "源"))
+
+    apply_track_project_data(source, Style(), payload)
+
+    assert _roles(source) == [["源", "源"], ["甲", "甲"], ["源", "源"]]
