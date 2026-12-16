@@ -2226,17 +2226,26 @@ def test_collaborators_are_added_with_roles_and_go_into_the_plan(page, monkeypat
     widget, _calls = page
     widget._on_metadata_loaded(_staff_metadata())
     widget._select_partition(31)
-    picks = iter([StaffMember(348912, "作曲", "凛夜"), StaffMember(9, "混音", "乙")])
     seen = []
 
     class FakePicker:
-        def __init__(self, _parent, *, titles, search, fetch_avatars, run, own_mid, taken):
+        """Picks two collaborators in one go: the dialog stays open between them."""
+
+        def __init__(self, _parent, *, titles, search, fetch_avatars, run, add, own_mid, taken):
             seen.append((tuple(titles), own_mid, tuple(taken)))
-            self.result_member = next(picks)
-            self.result_face = b""
+            self.add = add
+            self.accepted = False
 
         def exec(self):
+            assert self.add(StaffMember(348912, "作曲", "凛夜"), b"")
+            assert not self.add(StaffMember(348912, "作曲", "凛夜"), b"")  # already in
+            assert widget.staff_add_button.isEnabled() and not self.accepted  # room for one more
+            assert self.add(StaffMember(9, "混音", "乙"), b"")
+            assert self.accepted  # full: the page closes the dialog
             return 1
+
+        def accept(self):
+            self.accepted = True
 
         def deleteLater(self):
             pass
@@ -2244,8 +2253,7 @@ def test_collaborators_are_added_with_roles_and_go_into_the_plan(page, monkeypat
     monkeypatch.setattr(page_module, "StaffPickerDialog", FakePicker)
     assert widget.staff_add_button.isEnabled()
     widget._add_staff()
-    widget._add_staff()
-    assert seen == [(("作曲", "混音"), 7, ()), (("作曲", "混音"), 7, (348912,))]
+    assert seen == [(("作曲", "混音"), 7, ())]
     assert not widget.staff_add_button.isEnabled()  # max_staff reached
     assert widget.staff_list.isVisibleTo(widget) and len(widget._staff_rows) == 2
 
@@ -2320,13 +2328,16 @@ def test_an_activity_opens_collaborators_and_leaving_it_blocks_the_submission(pa
     offered = []
 
     class FakeStaffPicker:
-        def __init__(self, _parent, *, titles, search, fetch_avatars, run, own_mid, taken):
+        def __init__(self, _parent, *, titles, search, fetch_avatars, run, add, own_mid, taken):
             offered.append(tuple(titles))
-            self.result_member = StaffMember(9, "演唱", "乙")
-            self.result_face = b""
+            self.add = add
 
         def exec(self):
+            assert self.add(StaffMember(9, "演唱", "乙"), b"")
             return 1
+
+        def accept(self):
+            pass
 
         def deleteLater(self):
             pass
@@ -2396,21 +2407,75 @@ def test_staff_picker_confirms_partial_matches_before_adding(qtbot) -> None:
         searched.append(keyword)
         return answers[keyword]
 
+    added = []
+
+    def add(member, face):
+        added.append(member)
+        return True
+
     dialog = StaffPickerDialog(parent, titles=("混音",), search=search, fetch_avatars=lambda users: {},
-                               run=lambda runner, done, failed=None: done(runner(None)))
+                               run=lambda runner, done, failed=None: done(runner(None)), add=add)
     from qfluentwidgets import ListWidget
     assert isinstance(dialog.list, ListWidget)
     dialog.search_edit.setText("凛")
     dialog._load()
     dialog.list.setCurrentRow(1)
     dialog._accept()
-    assert searched[-1] == "小凛" and dialog.result_member is None
+    assert searched[-1] == "小凛" and added == []
     assert dialog.status_label.text() == "无法邀请这位用户为合作成员。"
 
     dialog.list.setCurrentRow(0)
     dialog._accept()
     assert searched[-1] == "凛夜delin"
-    assert dialog.result_member is not None and (dialog.result_member.mid, dialog.result_member.title) == (11, "混音")
+    assert [(member.mid, member.title) for member in added] == [(11, "混音")]
+    dialog.deleteLater()
+
+
+def test_staff_picker_stays_open_to_add_the_next_collaborator(qtbot) -> None:
+    from krok_helper.bilibili_publish.api import StaffCandidate
+    from krok_helper.bilibili_publish.staff_picker import StaffPickerDialog
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    answers = {"甲": [StaffCandidate(21, "甲"), StaffCandidate(22, "甲乙")], "丙": [StaffCandidate(23, "丙")]}
+    added = []
+
+    def add(member, face):
+        added.append(member.mid)
+        return True
+
+    dialog = StaffPickerDialog(parent, titles=("混音", "作曲"), search=lambda keyword: answers[keyword],
+                               fetch_avatars=lambda users: {},
+                               run=lambda runner, done, failed=None: done(runner(None)), add=add)
+    closed = []
+    dialog.finished.connect(closed.append)
+    dialog.search_edit.setText("甲")
+    dialog._load()
+    dialog.title_combo.setCurrentIndex(1)
+    dialog.list.setCurrentRow(0)
+    dialog._accept()
+    assert added == [21] and closed == []  # still open for the next one
+    assert dialog.status_label.text() == "已添加 甲，可以继续搜索下一位。"
+    assert dialog._rows[21].detail.text() == "已添加"
+    assert not dialog.ok_button.isEnabled()  # the one just added can't be picked again
+    assert dialog.title_combo.currentText() == "作曲"  # the role stays for the next pick
+
+    dialog.list.setCurrentRow(0)
+    dialog._accept()
+    assert added == [21]
+    dialog.list.setCurrentRow(1)
+    dialog._accept()
+    assert added == [21, 22]
+
+    dialog.search_edit.setText("丙")
+    dialog._load()
+    dialog.list.setCurrentRow(0)
+    dialog._accept()
+    assert added == [21, 22, 23]
+
+    dialog.search_edit.setText("甲")
+    dialog._load()
+    assert dialog._rows[21].detail.text() == "已添加"  # remembered across searches
     dialog.deleteLater()
 
 

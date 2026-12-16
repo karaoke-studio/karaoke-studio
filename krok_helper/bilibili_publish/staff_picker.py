@@ -64,23 +64,29 @@ class _CandidateRow(QWidget):
         themed(name, lambda: f"color: {palette().text_primary if candidate.can_apply else palette().text_hint};"
                              " background: transparent;")
         layout.addWidget(name, 1)
-        detail = CaptionLabel(note or (_t("已关注") if candidate.followed else f"UID {candidate.mid}"), self)
-        themed(detail, lambda: f"color: {palette().text_hint}; background: transparent;")
-        layout.addWidget(detail)
+        self.detail = CaptionLabel(note or (_t("已关注") if candidate.followed else f"UID {candidate.mid}"), self)
+        themed(self.detail, lambda: f"color: {palette().text_hint}; background: transparent;")
+        layout.addWidget(self.detail)
 
 
 class StaffPickerDialog(ModelessDialog):
-    """Find a user and choose their role; ``result_member`` (and ``result_face``) hold the choice."""
+    """Find users and choose their roles, one after another.
+
+    Each pick goes straight to ``add`` (the member and their face), which returns whether the page
+    took them; the dialog stays open so the next collaborator can be searched right away. The page
+    closes it once no more collaborators fit.
+    """
 
     def __init__(self, parent: QWidget, *, titles: Sequence[str], search: Callable[[str], list[StaffCandidate]],
                  fetch_avatars: Callable[[list], dict[str, bytes]], run: Callable[..., Any],
-                 own_mid: int = 0, taken: Sequence[int] = ()) -> None:
+                 add: Callable[[StaffMember, bytes], bool], own_mid: int = 0, taken: Sequence[int] = ()) -> None:
         super().__init__(parent.window())
         self.setWindowTitle(_t("添加合作成员"))
         self.resize(480, 560)
         self._search = search
         self._fetch_avatars = fetch_avatars
         self._run = run
+        self._add = add
         self._own_mid = own_mid
         self._taken = set(taken)
         self._alive = True
@@ -88,8 +94,6 @@ class StaffPickerDialog(ModelessDialog):
         self._faces: dict[str, bytes] = {}
         self._rows: dict[int, _CandidateRow] = {}
         self._checking = False
-        self.result_member: StaffMember | None = None
-        self.result_face = b""
 
         root = dialog_layout(self, heading=True)
         root.addWidget(caption("对方在 B 站确认邀请后才会显示为合作成员。联合投稿仅支持自制稿件。", self))
@@ -122,9 +126,9 @@ class StaffPickerDialog(ModelessDialog):
 
         self.ok_button = PrimaryPushButton(_t("添加"), self)
         self.ok_button.clicked.connect(self._accept)
-        cancel = PushButton(_t("取消"), self)
-        cancel.clicked.connect(self.reject)
-        root.addLayout(dialog_actions(self.ok_button, cancel))
+        done = PushButton(_t("完成"), self)
+        done.clicked.connect(self.accept)
+        root.addLayout(dialog_actions(self.ok_button, done))
         self.finished.connect(self._closed)
         self._sync_buttons()
 
@@ -241,9 +245,22 @@ class StaffPickerDialog(ModelessDialog):
 
     def _finish(self, candidate: StaffCandidate) -> None:
         title = str(self.title_combo.currentData() or self.title_combo.currentText() or "")
-        self.result_member = StaffMember(candidate.mid, title, candidate.name)
-        self.result_face = self._faces.get(str(candidate.mid), b"")
-        self.accept()
+        member = StaffMember(candidate.mid, title, candidate.name)
+        if not self._add(member, self._faces.get(str(candidate.mid), b"")) or not self._alive:
+            return  # refused, or that was the last place and the page closed the dialog
+        self._taken.add(candidate.mid)
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole).mid == candidate.mid:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable & ~Qt.ItemFlag.ItemIsEnabled)
+        row = self._rows.get(candidate.mid)
+        if row is not None:
+            row.detail.setText(_t("已添加"))
+        self.list.setCurrentItem(None)
+        self.status_label.setText(_t("已添加 {name}，可以继续搜索下一位。", name=candidate.name))
+        self._sync_buttons()
+        self.search_edit.selectAll()
+        self.search_edit.setFocus()
 
 
 class StaffRow(QWidget):

@@ -1847,19 +1847,30 @@ class BilibiliPublishPage(QWidget):
         rule = self._staff_rule()
         if self.is_busy() or rule is None:
             return
+        dialog = None
+
+        def add(member: StaffMember, face: bytes) -> bool:
+            """One pick from the dialog, which stays open for the next until no more fit."""
+
+            rule = self._staff_rule()  # the form stays usable while the dialog is open
+            if (self.is_busy() or rule is None or len(self._staff) >= rule.max_staff
+                    or any(existing.mid == member.mid for existing in self._staff)):
+                return False
+            self._staff.append(member)
+            if face:
+                self._staff_faces[member.mid] = face
+            self._render_staff()
+            if len(self._staff) >= rule.max_staff and dialog is not None:
+                dialog.accept()
+            return True
+
         dialog = StaffPickerDialog(
             self, titles=self._staff_titles(),
             search=lambda keyword: CreatorApi(self._session()).find_staff(keyword),
-            fetch_avatars=self._lookup_avatars, run=self._run,
+            fetch_avatars=self._lookup_avatars, run=self._run, add=add,
             own_mid=self._account_mid(), taken=[member.mid for member in self._staff],
         )
-        if dialog.exec() and dialog.result_member is not None:
-            member = dialog.result_member
-            if all(existing.mid != member.mid for existing in self._staff) and len(self._staff) < rule.max_staff:
-                self._staff.append(member)
-                if dialog.result_face:
-                    self._staff_faces[member.mid] = dialog.result_face
-            self._render_staff()
+        dialog.exec()
         dialog.deleteLater()
 
     def _remove_staff(self, mid: int) -> None:

@@ -316,6 +316,7 @@
     "正在搜索…": ["Searching…", "検索中…"],
     "不能添加自己": ["You can't add yourself", "自分は追加できません"],
     "已添加": ["Already added", "追加済み"],
+    "已添加 {name}，可以继续搜索下一位。": ["Added {name}. You can search for the next one.", "{name} を追加しました。続けて次の人を検索できます。"],
     "无法邀请": ["Can't be invited", "招待できません"],
     "移除合作成员": ["Remove collaborator", "共同制作者を削除"],
     "登录后显示联合投稿资格": ["Sign in to see whether you can start joint uploads", "ログインすると共同投稿の資格が表示されます"],
