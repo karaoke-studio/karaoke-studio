@@ -291,12 +291,15 @@ def test_workbench_titlebar_keeps_native_drag_resize_and_snap(qapp, request, mon
         assert window.isMaximized() == maximized
         assert not bar.maximize.isDown()
 
+    # Qt 在客户区盖满显示器时会自行标记全屏；标题栏必须留着，按钮负责退出。
     window.showFullScreen()
     qapp.processEvents()
-    assert bar.isHidden()
-    assert window.centralWidget().y() == 0
-    window.showNormal()
+    assert bar.isVisible()
+    assert window.centralWidget().y() == bar.height()
+    assert bar.maximize.toolTip() == "还原窗口"
+    bar.maximize.click()
     qapp.processEvents()
+    assert not window.isFullScreen() and not window.isMaximized()
     assert bar.isVisible()
 
     monkeypatch.setattr(workbench_titlebar, "_high_contrast", lambda: True)
@@ -304,3 +307,51 @@ def test_workbench_titlebar_keeps_native_drag_resize_and_snap(qapp, request, mon
     qapp.processEvents()
     assert bar.isHidden()
     assert hit(250) == win.HTCLIENT
+
+
+# ── 回归：Qt 自行标记的全屏不能把用户困住 ───────────────────
+#
+# Windows 上客户区正好盖满显示器（自动隐藏任务栏时最大化、把窗口拖到与
+# 显示器一样大）时 Qt 会把窗口标成 WindowFullScreen。旧版本会藏起标题栏并
+# 持久化全屏，之后每次启动都卡在退不出的全屏里。
+
+
+def test_fullscreen_flag_is_not_persisted(workbench, monkeypatch) -> None:
+    from krok_helper import gui_qt
+
+    monkeypatch.setattr(gui_qt, "_supports_native_fullscreen", lambda: False)
+    _simulate_user_sizing(workbench)
+    workbench.setWindowState(Qt.WindowState.WindowFullScreen)
+    QApplication.processEvents()
+    workbench._save_all_settings()
+    assert _on_disk()["window_fullscreen"] is False
+
+
+def test_stale_fullscreen_setting_is_ignored_on_startup(workbench, monkeypatch) -> None:
+    from krok_helper import gui_qt
+
+    monkeypatch.setattr(gui_qt, "_supports_native_fullscreen", lambda: False)
+    workbench.settings.window_geometry = [USER_X, USER_Y, USER_W, USER_H]
+    workbench.settings.window_maximized = True
+    workbench.settings.window_fullscreen = True
+    workbench._apply_startup_window_geometry()
+    assert workbench.isMaximized()
+    assert not workbench.isFullScreen()
+
+
+def test_alt_enter_toggles_maximized(workbench) -> None:
+    _simulate_user_sizing(workbench)
+    shortcuts = workbench.shortcuts_toggle_maximized
+    assert {s.key().toString() for s in shortcuts} == {"Alt+Return", "Alt+Enter"}
+    shortcuts[0].activated.emit()
+    QApplication.processEvents()
+    assert workbench.isMaximized()
+    shortcuts[1].activated.emit()
+    QApplication.processEvents()
+    assert not workbench.isMaximized()
+    # 被 Qt 标成全屏时同样能用 Alt+Enter 退出。
+    workbench.setWindowState(Qt.WindowState.WindowFullScreen)
+    QApplication.processEvents()
+    shortcuts[0].activated.emit()
+    QApplication.processEvents()
+    assert not workbench.isFullScreen() and not workbench.isMaximized()

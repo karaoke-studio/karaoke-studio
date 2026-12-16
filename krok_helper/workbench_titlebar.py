@@ -21,6 +21,69 @@ if sys.platform == "win32":
     import win32gui
 
     WM_NCMOUSELEAVE = 0x02A2
+    ABM_GETAUTOHIDEBAREX = 0x0000000B
+    ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM = 0, 1, 2, 3
+    MONITOR_DEFAULTTONEAREST = 2
+
+    class _APPBARDATA(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint32),
+            ("hWnd", ctypes.c_void_p),
+            ("uCallbackMessage", ctypes.c_uint),
+            ("uEdge", ctypes.c_uint),
+            ("rc", RECT),
+            ("lParam", ctypes.c_ssize_t),
+        ]
+
+
+def is_expanded(window: QWidget) -> bool:
+    """最大化或全屏都算展开。
+
+    Windows 上 Qt 只要发现客户区正好盖满整块显示器就会自行标记
+    ``WindowFullScreen``：自动隐藏任务栏或没有任务栏的显示器上最大化、
+    把窗口拖到与显示器一样大、再从最小化还原，都会这样。工作台在 Windows
+    没有全屏功能，这类全屏一律按展开的窗口处理。
+    """
+    return window.isMaximized() or window.isFullScreen()
+
+
+def toggle_maximized(window: QWidget) -> None:
+    """标题栏最大化按钮与 Alt+Enter 共用：展开时还原，否则最大化。"""
+    if is_expanded(window):
+        window.showNormal()
+    else:
+        window.showMaximized()
+
+
+def _leave_room_for_autohide_taskbar(hwnd: int, rect) -> None:
+    """最大化时给自动隐藏的任务栏留出 2px。
+
+    客户区盖满整块显示器时，系统不会再唤出自动隐藏的任务栏，Qt 还会把窗口
+    标成全屏。按显示器逐边查询自动隐藏的应用栏，只让出所在的那一边。
+    """
+    import win32api
+
+    try:
+        monitor = win32api.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+        left, top, right, bottom = win32api.GetMonitorInfo(monitor)["Monitor"]
+    except Exception:
+        return
+    shell32 = ctypes.windll.shell32
+    shell32.SHAppBarMessage.restype = ctypes.c_size_t
+    shell32.SHAppBarMessage.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    for edge in (ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM):
+        data = _APPBARDATA(cbSize=ctypes.sizeof(_APPBARDATA), uEdge=edge)
+        data.rc.left, data.rc.top, data.rc.right, data.rc.bottom = left, top, right, bottom
+        if not shell32.SHAppBarMessage(ABM_GETAUTOHIDEBAREX, ctypes.byref(data)):
+            continue
+        if edge == ABE_LEFT and rect.left <= left:
+            rect.left = left + 2
+        elif edge == ABE_TOP and rect.top <= top:
+            rect.top = top + 2
+        elif edge == ABE_RIGHT and rect.right >= right:
+            rect.right = right - 2
+        elif edge == ABE_BOTTOM and rect.bottom >= bottom:
+            rect.bottom = bottom - 2
 
 
 def _high_contrast() -> bool:
@@ -63,7 +126,7 @@ class _CaptionButton(HoverMotion, QAbstractButton):
             elif close:
                 paint.drawLine(-5, -5, 5, 5)
                 paint.drawLine(-5, 5, 5, -5)
-            elif self.window().isMaximized():
+            elif is_expanded(self.window()):
                 paint.drawRoundedRect(QRectF(-5, -3, 8, 8), 1.5, 1.5)
                 paint.drawPolyline([QPointF(-3, -5), QPointF(5, -5), QPointF(5, 3)])
             else:
@@ -85,17 +148,10 @@ class WorkbenchTitleBar(QWidget):
         for button in (self.minimize, self.maximize, self.close_button):
             layout.addWidget(button)
         self.minimize.clicked.connect(window.showMinimized)
-        self.maximize.clicked.connect(self._toggle_maximized)
+        self.maximize.clicked.connect(lambda: toggle_maximized(self.window()))
         self.close_button.clicked.connect(window.close)
         theme.changed.connect(self.update)
         self.update_state()
-
-    def _toggle_maximized(self) -> None:
-        window = self.window()
-        if window.isMaximized():
-            window.showNormal()
-        else:
-            window.showMaximized()
 
     def sync_contrast(self) -> None:
         """切到系统高对比度时，恢复原生标题栏及其非客户区。"""
@@ -112,10 +168,12 @@ class WorkbenchTitleBar(QWidget):
 
     def update_state(self) -> None:
         window = self.window()
-        self.setVisible(not self._system_caption and not window.isFullScreen())
+        # 全屏也保留标题栏：Windows 上的全屏只会是 Qt 自行标记的（见 is_expanded），
+        # 藏起来就再也没有按钮能退出。
+        self.setVisible(not self._system_caption)
         for button, source in (
             (self.minimize, "最小化"),
-            (self.maximize, "还原窗口" if window.isMaximized() else "最大化"),
+            (self.maximize, "还原窗口" if is_expanded(window) else "最大化"),
             (self.close_button, "关闭窗口"),
         ):
             text = tr("Shell", source)
@@ -173,7 +231,7 @@ class WorkbenchTitleBar(QWidget):
         x, y = x / scale, y / scale
         if not (0 <= y < self.height() and 0 <= x < self.width()):
             return False, 0
-        if y < 5 and not self.window().isMaximized():
+        if y < 5 and not is_expanded(self.window()):
             if x < 6:
                 return True, win.HTTOPLEFT
             if x >= self.width() - 6:
@@ -196,7 +254,11 @@ class WorkbenchTitleBar(QWidget):
             user32 = ctypes.windll.user32
             hwnd = ctypes.c_void_p(msg.hWnd)
             user32.DefWindowProcW(hwnd, msg.message, msg.wParam, ctypes.c_void_p(msg.lParam))
-            rect.top = top + (rect.left - left if user32.IsZoomed(hwnd) else 0)
+            if user32.IsZoomed(hwnd):
+                rect.top = top + (rect.left - left)
+                _leave_room_for_autohide_taskbar(msg.hWnd, rect)
+            else:
+                rect.top = top
             return True, 0
         if msg.message == win.WM_NCHITTEST and not self.isHidden():
             return self._hit_test(msg)

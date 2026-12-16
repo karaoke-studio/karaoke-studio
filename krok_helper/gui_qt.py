@@ -325,6 +325,11 @@ def load_taskbar_icon() -> QIcon | None:
     return load_app_icon()
 
 
+def _supports_native_fullscreen() -> bool:
+    """只有 macOS 的 Cocoa 全屏是用户主动进入、也能从系统界面退出的全屏。"""
+    return sys.platform == "darwin" and QApplication.platformName() == "cocoa"
+
+
 def _valid_window_geometry(value: object) -> tuple[int, int, int, int] | None:
     """校验持久化的主窗口几何 ``[x, y, width, height]``，无效返回 ``None``。
 
@@ -880,7 +885,10 @@ class KrokHelperQtApp(QMainWindow):
         self.setGeometry(x, y, width, height)
         self._last_normal_geometry = [x, y, width, height]
         state = self.windowState()
-        if self.settings.window_fullscreen:
+        # 只有 macOS 有真正的全屏。其他平台记下的全屏是 Qt 自行标记的
+        # （见 workbench_titlebar.is_expanded），旧版本还会因此藏起标题栏，
+        # 恢复它会让用户每次启动都卡在退不出的全屏里。
+        if self.settings.window_fullscreen and _supports_native_fullscreen():
             state |= Qt.WindowState.WindowFullScreen
         if self.settings.window_maximized:
             state |= Qt.WindowState.WindowMaximized
@@ -2262,13 +2270,23 @@ class KrokHelperQtApp(QMainWindow):
             return
         self.settings.window_geometry = [geo[0], geo[1], geo[2], geo[3]]
         self.settings.window_maximized = bool(state & Qt.WindowState.WindowMaximized)
-        self.settings.window_fullscreen = bool(state & Qt.WindowState.WindowFullScreen)
+        self.settings.window_fullscreen = _supports_native_fullscreen() and bool(
+            state & Qt.WindowState.WindowFullScreen
+        )
 
     def _bind_shortcuts(self) -> None:
         # Ctrl+S 是跨模块的（对齐导出 / 打轴保存），留在外壳；
         # 其余三个只在波形对齐页有意义，由页面自己绑。
         self.shortcut_export = QShortcut(QKeySequence("Ctrl+S"), self)
         self.shortcut_export.activated.connect(self._handle_export_or_save_shortcut)
+        # Alt+Enter 切换最大化；小键盘回车是另一个键，一起绑上。
+        from krok_helper.workbench_titlebar import toggle_maximized
+
+        self.shortcuts_toggle_maximized = []
+        for sequence in ("Alt+Return", "Alt+Enter"):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(lambda: toggle_maximized(self))
+            self.shortcuts_toggle_maximized.append(shortcut)
         self._sync_workflow_shortcut_scope()
 
     def _sync_workflow_shortcut_scope(self) -> None:
