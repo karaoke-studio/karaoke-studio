@@ -2362,7 +2362,7 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         tabs = tuple((title, short_label, title) for title, short_label in labels.items())
         self.tab_strip = MenuCategoryTabs(tabs, self.view)
         self.tab_strip.installEventFilter(self)
-        self.view.setMinimumWidth(max(self.view.minimumWidth(), self.tab_strip.MIN_MENU_WIDTH))
+        self.view.setMinimumWidth(max(self.view.minimumWidth(), self.tab_strip.minimum_menu_width()))
 
         def filter_rows(category: str) -> None:
             """筛选仅改变可见行，不触发滤镜选择；分组视图只显示匹配的选项。"""

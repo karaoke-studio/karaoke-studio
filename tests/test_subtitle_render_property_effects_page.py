@@ -1437,3 +1437,26 @@ def test_post_filter_stack_adds_reorders_and_edits_the_selected_filter(qapp) -> 
         editor.close()
         editor.deleteLater()
         qapp.processEvents()
+
+
+def test_menu_category_tabs_widen_the_menu_for_long_labels(qapp) -> None:
+    """分类按钮均分菜单宽度；最长的分类名（如日文的「テクスチャ」）须完整显示，不被省略。"""
+    from PyQt6.QtWidgets import QListWidget
+    from krok_helper.subtitle_render.frontend.properties.controls.menu_category_tabs import MenuCategoryTabs
+
+    view = QListWidget()
+    try:
+        tabs = MenuCategoryTabs((("a", "光学", "光学"), ("b", "Distortion effects", "Distortion effects")), view)
+        assert tabs.minimum_menu_width() > MenuCategoryTabs.MIN_MENU_WIDTH
+        view.resize(tabs.minimum_menu_width(), 300)
+        view.show()
+        qapp.processEvents()
+        assert all(btn.width() >= btn.label_width() for btn in tabs.buttons().values())
+        other = QListWidget()
+        short = MenuCategoryTabs((("a", "光学", "光学"),), other)
+        assert short.minimum_menu_width() == MenuCategoryTabs.MIN_MENU_WIDTH
+        other.deleteLater()
+    finally:
+        view.close()
+        view.deleteLater()
+        qapp.processEvents()

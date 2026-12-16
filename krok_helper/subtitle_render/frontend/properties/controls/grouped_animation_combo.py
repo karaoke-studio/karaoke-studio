@@ -412,7 +412,7 @@ class GroupedComboBoxMenu(ComboBoxMenu):
 
     def exec(self, pos, ani=True, aniType=MenuAnimationType.DROP_DOWN):  # noqa: A003
         # Use MenuAnimationType.NONE to avoid qfluentwidgets 1.11.2 close-animation race.
-        self.view.setMinimumWidth(max(self.view.minimumWidth(), self._MIN_MENU_WIDTH))
+        self.view.setMinimumWidth(max(self.view.minimumWidth(), self._tab_strip.minimum_menu_width()))
         self.view.adjustSize(pos, MenuAnimationType.NONE)
         self.adjustSize()
         return super().exec(pos, False, MenuAnimationType.NONE)

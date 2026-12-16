@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Optional, Sequence
 
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QListWidget, QSizePolicy, QToolButton, QWidget
 
 from krok_helper.qt_ui_font import windows_ui_font
@@ -45,6 +45,19 @@ class _CategoryTabButton(QToolButton):
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(44, 24)
 
+    def label_font(self, checked: bool) -> QFont:
+        font = self.font()
+        font.setPointSizeF(8.2)
+        if checked:
+            font.setWeight(QFont.Weight.DemiBold)
+        return windows_ui_font(font, device=self)
+
+    def label_width(self) -> int:
+        """选中态加粗时整段文字仍能完整显示所需的按钮宽度。"""
+        return QFontMetrics(self.label_font(True)).horizontalAdvance(self.text()) + self.TEXT_PADDING
+
+    TEXT_PADDING = 12
+
     def paintEvent(self, event: Any) -> None:  # noqa: N802
         p = palette()
         dark = bool(getattr(p, "is_dark", False))
@@ -69,11 +82,7 @@ class _CategoryTabButton(QToolButton):
         painter.setBrush(bg)
         painter.drawRoundedRect(rect, 6.0, 6.0)
 
-        font = self.font()
-        font.setPointSizeF(8.2)
-        if self.isChecked():
-            font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(windows_ui_font(font, device=self))
+        painter.setFont(self.label_font(self.isChecked()))
         painter.setPen(fg)
         text = painter.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width() - 6)
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
@@ -131,6 +140,14 @@ class MenuCategoryTabs(QWidget):
         y = float(self.height()) - 0.5
         painter.drawLine(QPointF(0.0, y), QPointF(float(self.width()), y))
         painter.end()
+
+    def minimum_menu_width(self) -> int:
+        """按钮均分宽度，按最长的分类名留足空间，日文等较长的译名不会被省略。"""
+        layout = self.layout()
+        count = len(self._buttons)
+        widest = max(btn.label_width() for btn in self._buttons.values())
+        needed = count * widest + (count - 1) * layout.spacing() + 20
+        return max(self.MIN_MENU_WIDTH, needed)
 
     def set_category(self, key: str) -> None:
         btn = self._buttons.get(key)
