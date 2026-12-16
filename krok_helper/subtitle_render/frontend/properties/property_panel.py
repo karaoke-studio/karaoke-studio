@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
+import logging
 import math
 from pathlib import Path
 from typing import Any, Callable, Generator, Optional, Sequence
@@ -57,6 +58,7 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import (
     FlowLayout,
     Action,
+    BodyLabel as FluentBodyLabel,
     CaptionLabel,
     CheckBox,
     ComboBox as FluentComboBox,
@@ -259,6 +261,18 @@ from krok_helper.subtitle_render.domain.models import (
     resolve_lit_appearance,
     resolve_lit_bpm_timing,
     resolve_volume_appearance,
+)
+from krok_helper.subtitle_render.settings.effect_presets import (
+    EffectPreset,
+    InMemoryEffectPresetLibrary,
+    apply_effect_blocks,
+    capture_effect_blocks,
+    localize_effect_images,
+    missing_preset_images,
+    missing_preset_roles,
+    new_effect_preset_id,
+    remove_effect_preset_assets,
+    upsert_effect_preset_rows,
 )
 from krok_helper.subtitle_render.settings.layout_presets import (
     layout_order_keys, merge_layout_order, ordered_layout_indices,
@@ -1160,6 +1174,9 @@ class PropertyPanel(QWidget):
         self._preset_schemes: dict[str, StylePreset] = {}
         # Host-provided default group for "save all roles" (project name).
         self._preset_group_suggestion: Callable[[], str] = lambda: ""
+        # 特效预设库端口：宿主注入设置命名空间版；独立面板/测试用内存版。
+        self._effect_preset_library: Any = InMemoryEffectPresetLibrary()
+        self._effect_override_counter: Callable[[], dict[str, int]] = dict
         self._pages: list[QWidget] = []
         # 程序化 set_current_scheme_key（工程装载/恢复默认回填选中）期间
         # 压制「编辑目标已切换」提示，只有用户操作与标题页跳转才播报。
@@ -6857,6 +6874,181 @@ class PropertyPanel(QWidget):
             parent=self,
             duration=2500,
         )
+
+    # -- effect presets ---------------------------------------------------
+
+    def set_effect_preset_library(self, library: Any) -> None:
+        """Inject the shared effect preset library port (see ``effect_presets``)."""
+        self._effect_preset_library = library or InMemoryEffectPresetLibrary()
+
+    def set_effect_override_counter(
+        self, counter: Optional[Callable[[], dict[str, int]]]
+    ) -> None:
+        """Supply per-block counts of lyric lines that override global effects."""
+        self._effect_override_counter = counter or dict
+
+    def _effect_override_counts(self) -> dict[str, int]:
+        try:
+            return dict(self._effect_override_counter() or {})
+        except Exception:  # noqa: BLE001 - only an informational note
+            return {}
+
+    def _make_effect_preset_bar(self) -> QFrame:
+        """特效页顶部的预设条：与角色/布局导航同款的紧凑图标按钮。"""
+        bar = QFrame(self)
+        bar.setObjectName("SubtitleEffectPresetNavigation")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(10, 4, 6, 4)
+        row.setSpacing(3)
+        label = caption(FluentBodyLabel("特效预设", bar))
+        row.addWidget(label)
+        hint = caption(CaptionLabel("把整套特效存起来，在其他工程一键套用", bar))
+        themed(hint, lambda: f"color: {palette().text_secondary};")
+        row.addWidget(hint, 1)
+        self._effect_preset_library_btn = FluentTransparentToolButton(FIF.PALETTE, bar)
+        icon_tip(self._effect_preset_library_btn, "特效预设库：浏览、整理并应用已保存的特效预设")
+        self._effect_preset_library_btn.clicked.connect(
+            lambda _checked=False: self._open_effect_preset_library()
+        )
+        self._effect_preset_save_btn = FluentTransparentToolButton(FIF.SAVE, bar)
+        icon_tip(self._effect_preset_save_btn, "把当前工程的特效保存为预设")
+        self._effect_preset_save_btn.clicked.connect(
+            lambda _checked=False: self._save_effect_preset()
+        )
+        for button in (self._effect_preset_library_btn, self._effect_preset_save_btn):
+            button.setFixedSize(24, 24)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            row.addWidget(button, 0)
+        themed(
+            bar,
+            lambda: (
+                "QFrame#SubtitleEffectPresetNavigation { "
+                f"background: {palette().secondary_button_bg}; "
+                f"border: 1px solid {palette().card_border}; "
+                "border-radius: 7px; "
+                "}"
+            ),
+        )
+        return bar
+
+    def _save_effect_preset(self, parent: Optional[QWidget] = None) -> Optional[str]:
+        """Open the save dialog; returns the saved preset id."""
+        from krok_helper.subtitle_render.frontend.properties.effect_preset_dialogs import (
+            SaveEffectPresetDialog,
+        )
+
+        library = self._effect_preset_library
+        owner = parent or self
+        dialog = SaveEffectPresetDialog(self._style, library.load(), parent=owner)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            name, group, blocks = dialog.name(), dialog.group(), dialog.selected_blocks()
+            target = dialog.overwrite_target()
+        finally:
+            dialog.deleteLater()
+        preset_id = target.preset_id if target is not None else new_effect_preset_id()
+        values = capture_effect_blocks(self._style, blocks)
+        asset_root = getattr(library, "asset_root", None)
+        if asset_root is not None:
+            try:
+                values = localize_effect_images(values, asset_root, preset_id)
+            except OSError:
+                logging.getLogger(__name__).warning("复制特效预设图片失败", exc_info=True)
+                InfoBar.warning(
+                    title=t("图片未能复制"),
+                    content=t("预设已保存，但图片仍引用原位置；移动或删除原图后需要重新选择。"),
+                    parent=owner,
+                    duration=3500,
+                )
+        preset = EffectPreset(
+            name=name,
+            group=group,
+            blocks=values,
+            preset_id=preset_id,
+            extra=dict(target.extra) if target is not None else {},
+        )
+        try:
+            library.update(lambda rows: upsert_effect_preset_rows(rows, preset))
+        except Exception:  # noqa: BLE001 - surface a failed settings write
+            logging.getLogger(__name__).warning("保存特效预设失败", exc_info=True)
+            InfoBar.error(
+                title=t("保存失败"),
+                content=t("写入设置文件失败，特效预设没有保存。"),
+                parent=owner,
+                duration=3500,
+            )
+            return None
+        InfoBar.success(
+            title=t("已保存特效预设"),
+            content=t("“{name}”包含 {count} 个分块。", name=name, count=len(values)),
+            parent=owner,
+            duration=2500,
+        )
+        return preset_id
+
+    def _apply_effect_preset(self, preset: EffectPreset, parent: Optional[QWidget] = None) -> bool:
+        """Confirm blocks and apply them to the project as one style change."""
+        from krok_helper.subtitle_render.frontend.properties.effect_preset_dialogs import (
+            ApplyEffectPresetDialog,
+        )
+
+        owner = parent or self
+        role_names = list(self._style.custom_style_schemes)
+        dialog = ApplyEffectPresetDialog(
+            preset,
+            missing_roles=lambda blocks: missing_preset_roles(preset, blocks, role_names),
+            missing_images=lambda blocks: missing_preset_images(preset, blocks),
+            override_counts=self._effect_override_counts(),
+            parent=owner,
+        )
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return False
+            blocks = dialog.selected_blocks()
+        finally:
+            dialog.deleteLater()
+        changes = apply_effect_blocks(self._style, preset, blocks, role_names)
+        if not changes:
+            InfoBar.info(
+                title=t("没有变化"),
+                content=t("当前工程的特效已经与“{name}”一致。", name=preset.name),
+                parent=owner,
+                duration=2500,
+            )
+            return False
+        # 一次 _update_style = 一次样式提交，宿主据此记成一个撤销步。
+        self._update_style(_force_global=True, **changes)
+        InfoBar.success(
+            title=t("已应用特效预设"),
+            content=t("已把“{name}”应用到当前工程。", name=preset.name),
+            parent=owner,
+            duration=2500,
+        )
+        return True
+
+    def _open_effect_preset_library(self) -> None:
+        from krok_helper.subtitle_render.frontend.properties.effect_preset_dialogs import (
+            EffectPresetLibraryDialog,
+        )
+
+        library = self._effect_preset_library
+        asset_root = getattr(library, "asset_root", None)
+        dialog = EffectPresetLibraryDialog(
+            library,
+            apply_preset=lambda preset: self._apply_effect_preset(preset, dialog),
+            save_current=lambda owner: self._save_effect_preset(owner),
+            remove_assets=(
+                (lambda ids: remove_effect_preset_assets(asset_root, ids))
+                if asset_root is not None
+                else (lambda _ids: None)
+            ),
+            parent=self,
+        )
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def set_preset_group_suggestion_provider(
         self, provider: Optional[Callable[[], str]]

@@ -507,6 +507,11 @@ from krok_helper.subtitle_render.project.session import (
     SubtitleProjectState,
     SubtitleTrackMutation,
 )
+from krok_helper.subtitle_render.settings.effect_presets import (
+    EFFECT_PRESET_ASSET_DIRNAME,
+    EFFECT_PRESETS_SETTINGS_KEY,
+    SettingsEffectPresetLibrary,
+)
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 
@@ -4358,6 +4363,13 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.set_preset_group_suggestion_provider(
             self._suggested_preset_group
         )
+        self._property_panel.set_effect_preset_library(
+            SettingsEffectPresetLibrary(
+                self._settings_store,
+                get_settings_path().parent / EFFECT_PRESET_ASSET_DIRNAME,
+            )
+        )
+        self._property_panel.set_effect_override_counter(self._effect_override_counts)
         self._property_panel.defaultSchemeSaveRequested.connect(
             self._save_builtin_scheme_default
         )
@@ -12160,7 +12172,7 @@ class SubtitleRenderWindow(QWidget):
             "· 自动保存与备份设置\n"
             "当前工程的通用样式与标题外观/显示时段习惯也会回到默认（标题"
             "文字、时间段等逐曲内容保留，可作为未保存改动放弃）；自定义样式"
-            "预设库保留，最近打开的项目列表保持不变。"),
+            "预设库与特效预设库保留，最近打开的项目列表保持不变。"),
             yes_text=render_text("恢复默认"),
             no_text=render_text("取消"),
             default_cancel=True,
@@ -12180,7 +12192,9 @@ class SubtitleRenderWindow(QWidget):
             key: value
             for key, value in current.items()
             # 预设库是多实例共享的内容库，与最近打开列表一样不随偏好重置走。
-            if key in {_RECENT_PROJECTS_SETTINGS_KEY, "style_presets"}
+            if key in {
+                _RECENT_PROJECTS_SETTINGS_KEY, "style_presets", EFFECT_PRESETS_SETTINGS_KEY,
+            }
         }
         preserved["layout_presets"] = factory_layout_presets
         preserved["layout_presets_migrated"] = True
@@ -12653,6 +12667,21 @@ class SubtitleRenderWindow(QWidget):
         if prepared.layout_presets is not None:
             self._layout_presets = prepared.layout_presets
             self._layout_presets_baseline = result.layout_baseline
+
+    def _effect_override_counts(self) -> dict[str, int]:
+        """Lines (all tracks) whose per-line settings shadow a global effect block."""
+        tracks = [self._timing_track, *(source.track for source in self._extra_sources)]
+        counts = {"animation": 0, "post_filter": 0, "volume": 0, "lit": 0}
+        for track in tracks:
+            for line in getattr(track, "lines", None) or ():
+                counts["animation"] += line.animation_override is not None
+                counts["post_filter"] += line.post_filter_override is not None
+                counts["volume"] += (
+                    line.volume_head_override is not None
+                    or line.volume_duration_override_ms is not None
+                )
+                counts["lit"] += line.lit_head_override is not None
+        return counts
 
     def _suggested_preset_group(self) -> str:
         """Default preset group for saving all roles: the project's file name.
