@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
@@ -19,18 +19,23 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication,
     QAbstractItemView,
+    QButtonGroup,
     QDialog,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QListWidgetItem,
     QProxyStyle,
     QStyle,
+    QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
+    CheckBox as FluentCheckBox,
     ComboBox as FluentComboBox,
     EditableComboBox as FluentEditableComboBox,
     InfoBar,
@@ -38,6 +43,8 @@ from qfluentwidgets import (
     ListWidget as FluentListWidget,
     PrimaryPushButton as FluentPrimaryPushButton,
     PushButton as FluentPushButton,
+    RadioButton as FluentRadioButton,
+    ScrollArea as FluentScrollArea,
     SubtitleLabel,
     ToolTip,
 )
@@ -298,6 +305,158 @@ def _confirm_preset_overwrite(
     return "cancel"
 
 
+def role_preset_scheme(
+    scheme: SubtitleStyleScheme, target_height: int
+) -> SubtitleStyleScheme:
+    """Detach a role scheme and store it at the library's reference height."""
+    return rescale_scheme_font_sizes(
+        deepcopy(scheme), target_height, PRESET_REFERENCE_HEIGHT
+    )
+
+
+ROLE_SAVE_OVERWRITE = "overwrite"
+ROLE_SAVE_RENAME = "rename"
+ROLE_SAVE_SKIP = "skip"
+
+
+@dataclass(frozen=True)
+class RolePresetSaveEntry:
+    """What saving one project role into a preset group would do.
+
+    ``action`` is ``new`` (no preset of that name in the group), ``overwrite``,
+    ``rename`` (saved beside the existing preset as ``preset_name``), ``skip``
+    (name taken and the batch chose to skip) or ``same`` (the existing preset
+    already holds exactly this scheme, so nothing needs to be written).
+    """
+
+    role_name: str
+    action: str
+    preset_name: str
+
+
+@dataclass(frozen=True)
+class RolePresetSaveResult:
+    presets: dict[str, StylePreset]
+    group: str
+    created: int
+    overwritten: int
+    skipped: int
+    saved_ids: tuple[str, ...]
+
+
+def _preset_holds_scheme(preset: StylePreset, scheme: SubtitleStyleScheme) -> bool:
+    # N3 templates keep their payload as the authority; replacing one with a
+    # plain saved scheme is a real change even when the cached scheme matches.
+    return (
+        not preset.source_type
+        and preset.reference_height == PRESET_REFERENCE_HEIGHT
+        and preset.scheme == scheme
+    )
+
+
+def plan_role_preset_saves(
+    presets: dict[str, StylePreset],
+    role_schemes: dict[str, SubtitleStyleScheme],
+    group: str,
+    conflict: str = ROLE_SAVE_OVERWRITE,
+) -> list[RolePresetSaveEntry]:
+    """Plan saving every role (already at reference height) into ``group``."""
+    group = str(group).strip()
+    taken = {preset.name for preset in presets.values() if preset.group == group}
+    taken.update(role_schemes)
+    entries: list[RolePresetSaveEntry] = []
+    for role_name, scheme in role_schemes.items():
+        matches = _preset_ids_for_pair(presets, role_name, group)
+        if not matches:
+            entries.append(RolePresetSaveEntry(role_name, "new", role_name))
+        elif _preset_holds_scheme(presets[matches[0]], scheme):
+            entries.append(RolePresetSaveEntry(role_name, "same", role_name))
+        elif conflict == ROLE_SAVE_RENAME:
+            suffix = 2
+            while f"{role_name} ({suffix})" in taken:
+                suffix += 1
+            name = f"{role_name} ({suffix})"
+            taken.add(name)
+            entries.append(RolePresetSaveEntry(role_name, ROLE_SAVE_RENAME, name))
+        elif conflict == ROLE_SAVE_SKIP:
+            entries.append(RolePresetSaveEntry(role_name, ROLE_SAVE_SKIP, role_name))
+        else:
+            entries.append(
+                RolePresetSaveEntry(role_name, ROLE_SAVE_OVERWRITE, role_name)
+            )
+    return entries
+
+
+def apply_role_preset_saves(
+    presets: dict[str, StylePreset],
+    entries: list[RolePresetSaveEntry],
+    role_schemes: dict[str, SubtitleStyleScheme],
+    group: str,
+    selected: set[str],
+) -> RolePresetSaveResult:
+    """Write the selected planned roles into a detached copy of the library.
+
+    Overwrites keep the preset's stable ID and list position; new presets are
+    appended in project role order.
+    """
+    group = str(group).strip()
+    result = _normalize_style_presets(presets)
+    created = overwritten = 0
+    saved_ids: list[str] = []
+    for entry in entries:
+        if entry.role_name not in selected or entry.action in ("same", ROLE_SAVE_SKIP):
+            continue
+        scheme = role_schemes.get(entry.role_name)
+        if scheme is None:
+            continue
+        matches = (
+            _preset_ids_for_pair(result, entry.preset_name, group)
+            if entry.action == ROLE_SAVE_OVERWRITE
+            else []
+        )
+        if matches:
+            preset_id = matches[0]
+            for duplicate_id in matches[1:]:
+                result.pop(duplicate_id, None)
+            overwritten += 1
+        else:
+            preset_id = _new_preset_id(result)
+            created += 1
+        result[preset_id] = StylePreset(
+            name=entry.preset_name,
+            group=group,
+            scheme=deepcopy(scheme),
+            preset_id=preset_id,
+            reference_height=PRESET_REFERENCE_HEIGHT,
+        )
+        saved_ids.append(preset_id)
+    return RolePresetSaveResult(
+        presets=result,
+        group=group,
+        created=created,
+        overwritten=overwritten,
+        skipped=len(entries) - created - overwritten,
+        saved_ids=tuple(saved_ids),
+    )
+
+
+def role_preset_save_summary(result: RolePresetSaveResult) -> str:
+    """Localized one-line outcome for the success notification."""
+    parts = []
+    if result.created:
+        parts.append(t("新建 {count} 个", count=result.created))
+    if result.overwritten:
+        parts.append(t("覆盖 {count} 个", count=result.overwritten))
+    if result.skipped:
+        parts.append(t("跳过 {count} 个", count=result.skipped))
+    group_text = result.group or t("未分组")
+    return t(
+        "已保存到“{group}”：{details}",
+        group=group_text,
+        details=t("，").join(parts),
+    )
+
+
 class _StylePresetDetailsDialog(PropertyDialog):
     """Fluent form for a preset name and optional organizational group."""
 
@@ -412,6 +571,292 @@ class _RolePresetGroupDialog(PropertyDialog):
         }
 
 
+def _status_colors(action: str) -> tuple[str, str]:
+    """(text, background) for a role save status chip in the current theme."""
+    colors = palette()
+    dark = bool(getattr(colors, "is_dark", False))
+    if action == "new":
+        return (
+            getattr(colors, "success_text", "#146B49"),
+            getattr(colors, "success_bg", "#E3F5EB"),
+        )
+    if action == ROLE_SAVE_OVERWRITE:
+        return ("#F5C46B", "#3D3220") if dark else ("#8A5300", "#FFF1D6")
+    if action == ROLE_SAVE_RENAME:
+        return (
+            getattr(colors, "processing_text", "#2154A5"),
+            getattr(colors, "processing_bg", "#E6F0FF"),
+        )
+    return colors.text_secondary, "transparent"
+
+
+class SaveRolesToPresetsDialog(PropertyDialog):
+    """Save every project role into one preset group in a single step.
+
+    The status of each role (new / overwrite / rename / skip / unchanged) is
+    shown before saving, so the batch never asks role by role.
+    """
+
+    _ROW_HEIGHT = 36
+    _MAX_VISIBLE_ROWS = 8
+
+    def __init__(
+        self,
+        role_schemes: dict[str, SubtitleStyleScheme],
+        presets: dict[str, StylePreset],
+        *,
+        default_group: str = "",
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent.window() if parent is not None else None)
+        bind(self.setWindowTitle, "保存角色到样式预设库")
+        self.setWindowModality(Qt.WindowModality.NonModal)
+        self.setMinimumWidth(600)
+        self._role_schemes = {
+            name: deepcopy(scheme) for name, scheme in role_schemes.items()
+        }
+        self._presets = _normalize_style_presets(presets)
+        self._entries: list[RolePresetSaveEntry] = []
+        self._result: Optional[RolePresetSaveResult] = None
+        self._checks: dict[str, FluentCheckBox] = {}
+        self._status_labels: dict[str, QLabel] = {}
+
+        layout = dialog_layout(self, heading=True)
+        hint = caption(CaptionLabel("保存后可在其他项目中整套导入这些角色。", self))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        layout.addWidget(caption(BodyLabel("分组", self)))
+        self.group_combo = FluentEditableComboBox(self)
+        self.group_combo.setClearButtonEnabled(True)
+        bind(self.group_combo.setPlaceholderText, "留空则归入未分组")
+        for value in sorted({p.group for p in self._presets.values() if p.group}):
+            self.group_combo.addItem(value)
+        self.group_combo.setText(str(default_group).strip())
+        self.group_combo.textChanged.connect(self._refresh)
+        self.group_combo.currentTextChanged.connect(self._refresh)
+        layout.addWidget(self.group_combo)
+        self._group_hint = CaptionLabel("", self)
+        themed(self._group_hint, lambda: f"color: {palette().text_secondary};")
+        layout.addWidget(self._group_hint)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+        header.addWidget(caption(BodyLabel("角色", self)))
+        header.addStretch(1)
+        self._select_all_btn = caption(FluentPushButton("全选", self))
+        self._select_all_btn.clicked.connect(lambda: self._set_all_checked(True))
+        self._clear_btn = caption(FluentPushButton("取消全选", self))
+        self._clear_btn.clicked.connect(lambda: self._set_all_checked(False))
+        self._selection_stats = CaptionLabel("", self)
+        header.addWidget(self._select_all_btn)
+        header.addWidget(self._clear_btn)
+        header.addWidget(self._selection_stats)
+        layout.addLayout(header)
+
+        self._rows_area = FluentScrollArea(self)
+        self._rows_area.setWidgetResizable(True)
+        self._rows_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._rows_area.enableTransparentBackground()
+        self._rows_area.setFrameShape(QFrame.Shape.NoFrame)
+        rows = QWidget(self._rows_area)
+        rows.setObjectName("RolePresetRows")
+        themed(
+            rows,
+            lambda: (
+                "QWidget#RolePresetRows { background: transparent; "
+                f"border: 1px solid {palette().card_border}; border-radius: 6px; }}"
+            ),
+        )
+        rows_layout = QVBoxLayout(rows)
+        rows_layout.setContentsMargins(10, 4, 18, 4)
+        rows_layout.setSpacing(0)
+        for role_name, scheme in self._role_schemes.items():
+            row = QWidget(rows)
+            row.setFixedHeight(self._ROW_HEIGHT)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(10)
+            # Role names are user data: never route them through translation.
+            check = FluentCheckBox(role_name, row)
+            check.setChecked(True)
+            check.toggled.connect(self._refresh_summary)
+            swatch = QLabel(row)
+            swatch.setPixmap(_scheme_icon(scheme).pixmap(QSize(50, 22)))
+            swatch.setToolTip(scheme_color_tooltip(scheme))
+            status = QLabel(row)
+            status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            row_layout.addWidget(swatch)
+            row_layout.addWidget(check, 1)
+            row_layout.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
+            rows_layout.addWidget(row)
+            self._checks[role_name] = check
+            self._status_labels[role_name] = status
+        rows_layout.addStretch(1)
+        self._rows_area.setWidget(rows)
+        visible = max(1, min(len(self._role_schemes), self._MAX_VISIBLE_ROWS))
+        self._rows_area.setFixedHeight(visible * self._ROW_HEIGHT + 10)
+        layout.addWidget(self._rows_area)
+
+        layout.addWidget(caption(BodyLabel("同名预设", self)))
+        mode_row = QHBoxLayout()
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        mode_row.setSpacing(20)
+        self._mode_group = QButtonGroup(self)
+        self._mode_buttons: dict[str, FluentRadioButton] = {}
+        for mode, label in (
+            (ROLE_SAVE_OVERWRITE, "覆盖"),
+            (ROLE_SAVE_RENAME, "自动改名"),
+            (ROLE_SAVE_SKIP, "跳过"),
+        ):
+            button = caption(FluentRadioButton(label, self))
+            self._mode_group.addButton(button)
+            self._mode_buttons[mode] = button
+            mode_row.addWidget(button)
+        mode_row.addStretch(1)
+        self._mode_buttons[ROLE_SAVE_OVERWRITE].setChecked(True)
+        for button in self._mode_buttons.values():
+            button.toggled.connect(lambda checked: checked and self._refresh())
+        layout.addLayout(mode_row)
+
+        self._summary = CaptionLabel("", self)
+        self._summary.setWordWrap(False)
+        button_row, self.save_button, _cancel = fluent_button_row(
+            self, ok_text=t("保存"), cancel_text=t("取消")
+        )
+        button_row.insertWidget(0, self._summary, 1)
+        layout.addLayout(button_row)
+        self._refresh()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and self._checks:
+            self._refresh()
+
+    def group(self) -> str:
+        return self.group_combo.text().strip()
+
+    def conflict_mode(self) -> str:
+        for mode, button in self._mode_buttons.items():
+            if button.isChecked():
+                return mode
+        return ROLE_SAVE_OVERWRITE
+
+    def entries(self) -> list[RolePresetSaveEntry]:
+        return list(self._entries)
+
+    def selected_roles(self) -> set[str]:
+        return {
+            name
+            for name, check in self._checks.items()
+            if check.isEnabled() and check.isChecked()
+        }
+
+    def save_result(self) -> Optional[RolePresetSaveResult]:
+        return self._result
+
+    def accept(self) -> None:
+        self._result = apply_role_preset_saves(
+            self._presets,
+            self._entries,
+            self._role_schemes,
+            self.group(),
+            self.selected_roles(),
+        )
+        super().accept()
+
+    def _set_all_checked(self, checked: bool) -> None:
+        for check in self._checks.values():
+            if check.isEnabled():
+                check.blockSignals(True)
+                check.setChecked(checked)
+                check.blockSignals(False)
+        self._refresh_summary()
+
+    def _refresh(self, *_args: Any) -> None:
+        group = self.group()
+        self._entries = plan_role_preset_saves(
+            self._presets, self._role_schemes, group, self.conflict_mode()
+        )
+        existing = sum(1 for p in self._presets.values() if p.group == group)
+        if not group:
+            self._group_hint.setText(
+                t("保存到未分组（已有 {count} 个预设）", count=existing)
+            )
+        elif existing:
+            self._group_hint.setText(
+                t("分组“{group}”中已有 {count} 个预设", group=group, count=existing)
+            )
+        else:
+            self._group_hint.setText(t("将新建分组“{group}”", group=group))
+        for entry in self._entries:
+            check = self._checks[entry.role_name]
+            unchanged = entry.action == "same"
+            if unchanged and check.isEnabled():
+                check.blockSignals(True)
+                check.setChecked(False)
+                check.blockSignals(False)
+            elif not unchanged and not check.isEnabled():
+                check.blockSignals(True)
+                check.setChecked(True)
+                check.blockSignals(False)
+            check.setEnabled(not unchanged)
+            label = self._status_labels[entry.role_name]
+            label.setText(self._status_text(entry))
+            foreground, background = _status_colors(entry.action)
+            label.setStyleSheet(
+                f"color: {foreground}; background: {background};"
+                "border-radius: 4px; padding: 2px 8px;"
+            )
+        self._refresh_summary()
+
+    @staticmethod
+    def _status_text(entry: RolePresetSaveEntry) -> str:
+        if entry.action == "new":
+            return t("新建")
+        if entry.action == ROLE_SAVE_OVERWRITE:
+            return t("将覆盖同组同名")
+        if entry.action == ROLE_SAVE_RENAME:
+            return t("另存为 {name}", name=entry.preset_name)
+        if entry.action == ROLE_SAVE_SKIP:
+            return t("同名，跳过")
+        return t("内容相同，跳过")
+
+    def _refresh_summary(self, *_args: Any) -> None:
+        selected = self.selected_roles()
+        created = overwritten = 0
+        for entry in self._entries:
+            if entry.role_name not in selected:
+                continue
+            if entry.action in ("new", ROLE_SAVE_RENAME):
+                created += 1
+            elif entry.action == ROLE_SAVE_OVERWRITE:
+                overwritten += 1
+        skipped = len(self._entries) - created - overwritten
+        self._selection_stats.setText(
+            t("已选 {checked_count}/{total}", checked_count=len(selected), total=len(self._checks))
+        )
+        parts = []
+        if created:
+            parts.append(t("新建 {count} 个", count=created))
+        if overwritten:
+            parts.append(t("覆盖 {count} 个", count=overwritten))
+        if skipped:
+            parts.append(t("跳过 {count} 个", count=skipped))
+        if created or overwritten:
+            self._summary.setText(t("将{details}", details=t("，").join(parts)))
+        else:
+            self._summary.setText(t("没有要保存的角色"))
+        color = (
+            _status_colors(ROLE_SAVE_OVERWRITE)[0]
+            if overwritten
+            else palette().text_secondary
+        )
+        self._summary.setStyleSheet(f"color: {color};")
+        self.save_button.setEnabled(bool(created or overwritten))
+
+
 class StylePresetManagerDialog(PropertyDialog):
     """Manage independent, grouped subtitle style presets."""
 
@@ -430,9 +875,14 @@ class StylePresetManagerDialog(PropertyDialog):
         parent: Optional[QWidget] = None,
         *,
         suggested_preset_name: Optional[str] = None,
+        role_schemes: Optional[dict[str, SubtitleStyleScheme]] = None,
+        default_role_group: str = "",
     ) -> None:
         super().__init__(parent)
         bind(self.setWindowTitle, "样式预设库")
+        # Project roles, already at the library's reference height.
+        self._role_schemes = dict(role_schemes or {})
+        self._default_role_group = str(default_role_group).strip()
         self.resize(640, 520)
         self._target_height = max(1, int(target_height))
         self._lyrics_dir = Path(lyrics_dir) if lyrics_dir is not None else None
@@ -535,6 +985,11 @@ class StylePresetManagerDialog(PropertyDialog):
         self._import_n3_btn.clicked.connect(self._on_import_n3)
         self._save_current_btn = caption(FluentPushButton("保存当前样式为预设", self))
         self._save_current_btn.clicked.connect(self._on_save_current)
+        self._save_roles_btn = caption(FluentPushButton("保存全部角色…", self))
+        self._save_roles_btn.clicked.connect(self._on_save_all_roles)
+        self._save_roles_btn.setEnabled(bool(self._role_schemes))
+        if not self._role_schemes:
+            bind(self._save_roles_btn.setToolTip, "当前项目还没有角色")
         self._rename_btn = caption(FluentPushButton("重命名", self))
         self._rename_btn.clicked.connect(self._on_rename)
         self._set_group_btn = caption(FluentPushButton("设置分组", self))
@@ -543,6 +998,7 @@ class StylePresetManagerDialog(PropertyDialog):
         self._delete_btn.clicked.connect(self._on_delete)
         edit_row.addWidget(self._import_n3_btn)
         edit_row.addWidget(self._save_current_btn)
+        edit_row.addWidget(self._save_roles_btn)
         edit_row.addWidget(self._rename_btn)
         edit_row.addWidget(self._set_group_btn)
         edit_row.addWidget(self._delete_btn)
@@ -920,6 +1376,38 @@ class StylePresetManagerDialog(PropertyDialog):
                 suggested_name, suggested_group = name, group
                 continue
             return
+
+    def _on_save_all_roles(self) -> None:
+        if not self._role_schemes:
+            return
+        dialog = SaveRolesToPresetsDialog(
+            self._role_schemes,
+            self._presets,
+            default_group=self._default_role_group,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        result = dialog.save_result()
+        if result is None or not result.saved_ids:
+            return
+        self.adopt_role_save_result(result)
+        InfoBar.success(
+            title=t("已保存到预设库"),
+            content=role_preset_save_summary(result),
+            parent=self,
+            duration=3000,
+        )
+
+    def adopt_role_save_result(self, result: RolePresetSaveResult) -> None:
+        """Show the saved group with the first saved preset selected."""
+        self._presets = dict(result.presets)
+        self._filter_edit.clear()
+        self._populate_list(selected=result.saved_ids[0] if result.saved_ids else None)
+        index = self._group_filter.findData(result.group or _PRESET_NO_GROUP)
+        if index >= 0:
+            self._group_filter.setCurrentIndex(index)
+        self._emit_preset_library_changed()
 
     def _on_import_n3(self) -> None:
         discovered = find_n3_template_files()

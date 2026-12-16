@@ -68,6 +68,7 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton as FluentPushButton,
     RadioButton,
+    RoundMenu,
     ScrollArea as FluentScrollArea,
     SpinBox as FluentSpinBox,
     ToolButton as FluentToolButton,
@@ -255,7 +256,6 @@ from krok_helper.subtitle_render.domain.models import (
     effective_ruby_latin_font_size_px,
     materialize_ruby_decoration_changes,
     normalize_ruby_font_size_pct,
-    rescale_scheme_font_sizes,
     resolve_lit_appearance,
     resolve_lit_bpm_timing,
     resolve_volume_appearance,
@@ -710,8 +710,11 @@ from krok_helper.subtitle_render.frontend.properties.color_controls import (
     prewarm_color_dialog,
 )
 from krok_helper.subtitle_render.frontend.properties.preset_manager import (
+    SaveRolesToPresetsDialog,
     StylePresetManagerDialog,
     resolve_preset_for_target,
+    role_preset_save_summary,
+    role_preset_scheme,
     _RolePresetGroupDialog,
     _StylePresetDetailsDialog,
     _confirm_preset_overwrite,
@@ -1155,6 +1158,8 @@ class PropertyPanel(QWidget):
             spin_factory=_spin,
         )
         self._preset_schemes: dict[str, StylePreset] = {}
+        # Host-provided default group for "save all roles" (project name).
+        self._preset_group_suggestion: Callable[[], str] = lambda: ""
         self._pages: list[QWidget] = []
         # 程序化 set_current_scheme_key（工程装载/恢复默认回填选中）期间
         # 压制「编辑目标已切换」提示，只有用户操作与标题页跳转才播报。
@@ -3635,6 +3640,17 @@ class PropertyPanel(QWidget):
         self._save_scheme_button.clicked.connect(
             lambda _checked=False: self._save_current_scheme()
         )
+        # 保存键右侧的窄下拉：点保存键本身仍只保存当前方案。
+        self._save_scheme_menu_button = FluentTransparentToolButton(
+            FIF.CHEVRON_DOWN_MED, nav
+        )
+        icon_tip(self._save_scheme_menu_button, "更多保存选项")
+        self._save_scheme_menu_button.setIconSize(QSize(10, 10))
+        self._save_scheme_menu_button.setFixedSize(16, 30)
+        self._save_scheme_menu_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._save_scheme_menu_button.clicked.connect(
+            lambda _checked=False: self._show_save_scheme_menu()
+        )
         for btn in (
             self._add_scheme_button,
             self._rename_role_button,
@@ -3644,7 +3660,15 @@ class PropertyPanel(QWidget):
         ):
             btn.setFixedSize(30, 30)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            row_layout.addWidget(btn)
+            if btn is not self._save_scheme_button:
+                row_layout.addWidget(btn)
+        save_group = QWidget(nav)
+        save_group_layout = QHBoxLayout(save_group)
+        save_group_layout.setContentsMargins(0, 0, 0, 0)
+        save_group_layout.setSpacing(0)
+        save_group_layout.addWidget(self._save_scheme_button)
+        save_group_layout.addWidget(self._save_scheme_menu_button)
+        row_layout.addWidget(save_group)
 
         self._font_preview_button = caption(FluentPushButton("显示/隐藏预览", nav))
         self._font_preview_button.setFixedSize(
@@ -6732,6 +6756,8 @@ class PropertyPanel(QWidget):
             current_scheme=self._current_scheme_snapshot(),
             target_label=self._current_target_label(),
             suggested_preset_name=self._current_custom_scheme_name() or "",
+            role_schemes=self._role_preset_schemes(),
+            default_role_group=self._suggested_preset_group(),
             existing_role_names=set(self._role_controller.names)
             | {TITLE_SCHEME_NAME},
             target_height=self._n3_template_target_height,
@@ -6807,10 +6833,8 @@ class PropertyPanel(QWidget):
             name=name,
             group=group,
             # 与样式预设库一致：统一存基准高度下的值，应用时按项目输出高度还原。
-            scheme=rescale_scheme_font_sizes(
-                deepcopy(self._current_scheme_snapshot()),
-                self._n3_template_target_height,
-                PRESET_REFERENCE_HEIGHT,
+            scheme=role_preset_scheme(
+                self._current_scheme_snapshot(), self._n3_template_target_height
             ),
             preset_id=preset_id,
             reference_height=PRESET_REFERENCE_HEIGHT,
@@ -6830,6 +6854,75 @@ class PropertyPanel(QWidget):
             ),
             parent=self,
             duration=2500,
+        )
+
+    def set_preset_group_suggestion_provider(
+        self, provider: Optional[Callable[[], str]]
+    ) -> None:
+        """Supply the default group (usually the project name) for batch saves."""
+        self._preset_group_suggestion = provider or (lambda: "")
+
+    def _suggested_preset_group(self) -> str:
+        try:
+            return str(self._preset_group_suggestion() or "").strip()
+        except Exception:  # noqa: BLE001 - a naming hint must never block saving
+            return ""
+
+    def _role_preset_schemes(self) -> dict[str, SubtitleStyleScheme]:
+        """Every project role's scheme at the library reference height, in role order."""
+        schemes = self._style.custom_style_schemes
+        return {
+            name: role_preset_scheme(
+                self._style_controller.snapshot(self._style, name),
+                self._n3_template_target_height,
+            )
+            for name in self._role_controller.names
+            if name != TITLE_SCHEME_NAME and name in schemes
+        }
+
+    def _show_save_scheme_menu(self) -> None:
+        menu = RoundMenu(parent=self)
+        save_current = Action(FIF.SAVE, t("保存当前方案"), menu)
+        save_current.triggered.connect(lambda: self._save_current_scheme())
+        save_roles = Action(FIF.SAVE_COPY, t("保存全部角色到预设库…"), menu)
+        save_roles.triggered.connect(lambda: self._save_all_roles_to_presets())
+        save_roles.setEnabled(bool(self._role_preset_schemes()))
+        menu.addAction(save_current)
+        menu.addAction(save_roles)
+        anchor = self._save_scheme_menu_button
+        menu.exec(anchor.mapToGlobal(QPoint(anchor.width() - menu.sizeHint().width() + 12, anchor.height())))
+
+    def _save_all_roles_to_presets(self) -> None:
+        """Save every project role into one preset group in a single step."""
+        # 预设库是应用级共享的：先拾取其他实例的改动，状态列才准确。
+        self.presetLibraryOpening.emit()
+        role_schemes = self._role_preset_schemes()
+        if not role_schemes:
+            InfoBar.warning(
+                title=t("没有可保存的角色"),
+                content=t("当前项目还没有角色。"),
+                parent=self,
+                duration=2500,
+            )
+            return
+        dialog = SaveRolesToPresetsDialog(
+            role_schemes,
+            self._preset_schemes,
+            default_group=self._suggested_preset_group(),
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        result = dialog.save_result()
+        if result is None or not result.saved_ids:
+            return
+        self._preset_schemes = _normalize_style_presets(result.presets)
+        self.presetSchemesChanged.emit(self.preset_schemes)
+        InfoBar.success(
+            title=t("已保存到预设库"),
+            content=role_preset_save_summary(result),
+            parent=self,
+            duration=3000,
         )
 
     def _set_preset_schemes_from_dialog(

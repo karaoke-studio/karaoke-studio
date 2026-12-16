@@ -4355,6 +4355,9 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.presetLibraryOpening.connect(
             self._reload_style_presets_from_disk
         )
+        self._property_panel.set_preset_group_suggestion_provider(
+            self._suggested_preset_group
+        )
         self._property_panel.defaultSchemeSaveRequested.connect(
             self._save_builtin_scheme_default
         )
@@ -12650,6 +12653,18 @@ class SubtitleRenderWindow(QWidget):
         if prepared.layout_presets is not None:
             self._layout_presets = prepared.layout_presets
             self._layout_presets_baseline = result.layout_baseline
+
+    def _suggested_preset_group(self) -> str:
+        """Default preset group for saving all roles: the project's file name.
+
+        An unsaved project falls back to the primary subtitle source's name.
+        """
+        for path in (self._project_path, getattr(self, "_subtitle_path", None)):
+            if path is not None:
+                stem = Path(path).stem.strip()
+                if stem:
+                    return stem
+        return ""
 
     def _reload_style_presets_from_disk(self) -> None:
         """Pick up preset-library edits made by other running instances.
