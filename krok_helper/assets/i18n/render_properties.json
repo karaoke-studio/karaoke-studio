@@ -106,7 +106,7 @@
     "闪光 {strength}%": ["Flash {strength}%", "閃光 {strength}%"],
     "羽化 {radius} px": ["Feather {radius} px", "ぼかし {radius} px"],
     "无附加效果": ["No extra effects", "追加効果なし"],
-    "\n项目中有同名角色，预设与项目样式独立保存。": ["\nThis project has a role with this name. The preset and project style are saved separately.", "\nプロジェクトに同名の役があります。プリセットとプロジェクトのスタイルは個別に保存されます。"],
+    "\n项目中有同名角色。勾选后导入，可以选择用预设覆盖该角色。": ["\nThis project has a role with this name. Check it to import and you can choose to overwrite that role.", "\nプロジェクトに同名の役があります。チェックして読み込むと、その役をプリセットで上書きするか選べます。"],
     "  （同名角色）": ["  (matching role)", "  （同名の役）"],
     " [出厂]": [" [factory]", "［出荷時設定］"],
     " 等 {count} 个": [" and {count} others", " ほか {count} 件"],
@@ -1515,6 +1515,16 @@
     "更多保存选项": ["More save options", "その他の保存オプション"],
     "保存全部角色到预设库…": ["Save all roles to preset library…", "全役をプリセットライブラリに保存…"],
     "没有可保存的角色": ["No roles to save", "保存できる役がありません"],
-    "取消全选": ["Clear all", "すべて解除"]
+    "取消全选": ["Clear all", "すべて解除"],
+    "覆盖同名角色": ["Overwrite roles with the same name", "同名の役を上書き"],
+    "项目中已有以下角色：{names}\n覆盖后，这些角色的字体、配色和描边会换成预设中的样式，歌词中对它们的引用保持不变。": ["This project already has these roles: {names}\nOverwriting replaces their fonts, colors and outlines with the preset styles. Lyrics keep using these roles.", "プロジェクトには既に次の役があります：{names}\n上書きすると、これらの役のフォント、配色、縁取りがプリセットのスタイルに置き換わります。歌詞での役の指定はそのまま残ります。"],
+    "覆盖这些角色": ["Overwrite these roles", "これらの役を上書き"],
+    "跳过同名角色": ["Skip these roles", "同名の役をスキップ"],
+    "没有导入": ["Nothing imported", "読み込みませんでした"],
+    "选中的预设都与项目角色同名，已全部跳过。": ["Every selected preset has the same name as a project role, so all were skipped.", "選択したプリセットはすべてプロジェクトの役と同名のため、スキップしました。"],
+    "已导入角色": ["Roles imported", "役を読み込みました"],
+    "新建 {created} 个角色，覆盖 {overwritten} 个。": ["Added {created} roles and overwrote {overwritten}.", "役を {created} 件追加し、{overwritten} 件上書きしました。"],
+    "已覆盖 {overwritten} 个角色。": ["Overwrote {overwritten} roles.", "役を {overwritten} 件上書きしました。"],
+    "、": [", ", "、"]
   }
 }

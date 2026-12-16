@@ -309,3 +309,173 @@ def test_library_dialog_disables_save_all_without_roles(qapp):
 
     assert not dialog._save_roles_btn.isEnabled()
     dialog.deleteLater()
+
+
+# --- Importing presets over same-named project roles -------------------------
+
+
+def _import_library() -> dict[str, StylePreset]:
+    return {
+        "pa": StylePreset(name="A", scheme=_scheme("#111111"), preset_id="pa"),
+        "pb": StylePreset(name="B", scheme=_scheme("#222222"), preset_id="pb"),
+        "pt": StylePreset(name=TITLE_SCHEME_NAME, scheme=_scheme("#333333"), preset_id="pt"),
+    }
+
+
+def _import_dialog() -> pm.StylePresetManagerDialog:
+    dialog = pm.StylePresetManagerDialog(
+        presets=_import_library(),
+        current_scheme=SubtitleStyleScheme(),
+        target_label="A",
+        existing_role_names={"A", TITLE_SCHEME_NAME},
+    )
+    rows = dialog._preset_list
+    for index in range(rows.count()):
+        item = rows.item(index)
+        if item.flags() & pm.Qt.ItemFlag.ItemIsUserCheckable:
+            item.setCheckState(pm.Qt.CheckState.Checked)
+    return dialog
+
+
+def test_same_named_role_rows_are_checkable_but_title_is_not(qapp):
+    dialog = _import_dialog()
+    flags = {
+        dialog._preset_list.item(i).data(0x0100): dialog._preset_list.item(i).flags()
+        for i in range(dialog._preset_list.count())
+    }
+
+    assert flags["pa"] & pm.Qt.ItemFlag.ItemIsUserCheckable
+    assert not (flags["pt"] & pm.Qt.ItemFlag.ItemIsUserCheckable)
+    assert sorted(dialog._checked_names()) == ["pa", "pb"]
+    dialog.deleteLater()
+
+
+def test_import_overwrite_choice_marks_roles_and_keeps_all_presets(qapp, monkeypatch):
+    dialog = _import_dialog()
+    asked: list[list[str]] = []
+    monkeypatch.setattr(
+        dialog, "_confirm_role_overwrite", lambda names: asked.append(names) or "overwrite"
+    )
+
+    dialog._on_import_selected()
+
+    assert asked == [["A"]]
+    assert dialog.overwritten_role_names() == {"A"}
+    assert sorted(p.name for p in dialog.imported_schemes().values()) == ["A", "B"]
+    dialog.deleteLater()
+
+
+def test_import_skip_choice_drops_same_named_roles(qapp, monkeypatch):
+    dialog = _import_dialog()
+    monkeypatch.setattr(dialog, "_confirm_role_overwrite", lambda _names: "skip")
+
+    dialog._on_import_selected()
+
+    assert dialog.overwritten_role_names() == set()
+    assert [p.name for p in dialog.imported_schemes().values()] == ["B"]
+    dialog.deleteLater()
+
+
+def test_import_cancel_choice_keeps_dialog_open(qapp, monkeypatch):
+    dialog = _import_dialog()
+    accepted: list[bool] = []
+    dialog.accepted.connect(lambda: accepted.append(True))
+    monkeypatch.setattr(dialog, "_confirm_role_overwrite", lambda _names: "cancel")
+
+    dialog._on_import_selected()
+
+    assert accepted == []
+    assert dialog.imported_schemes() == {}
+    dialog.deleteLater()
+
+
+def test_import_skip_with_only_conflicts_warns_and_stays_open(
+    qapp, monkeypatch, info_bars
+):
+    dialog = _import_dialog()
+    dialog._preset_list.item(1).setCheckState(pm.Qt.CheckState.Unchecked)  # B
+    assert dialog._checked_names() == ["pa"]
+    monkeypatch.setattr(dialog, "_confirm_role_overwrite", lambda _names: "skip")
+
+    dialog._on_import_selected()
+
+    assert dialog.imported_schemes() == {}
+    assert [c["title"] for c in info_bars.warning_calls] == ["没有导入"]
+    dialog.deleteLater()
+
+
+def test_import_without_conflicts_does_not_ask(qapp, monkeypatch):
+    dialog = _import_dialog()
+    dialog._preset_list.item(0).setCheckState(pm.Qt.CheckState.Unchecked)  # A
+    monkeypatch.setattr(
+        dialog,
+        "_confirm_role_overwrite",
+        lambda _names: pytest.fail("no same-named role was selected"),
+    )
+
+    dialog._on_import_selected()
+
+    assert [p.name for p in dialog.imported_schemes().values()] == ["B"]
+    dialog.deleteLater()
+
+
+def _panel_with_role_a() -> PropertyPanel:
+    panel = PropertyPanel()
+    panel.set_style(Style(custom_style_schemes={"A": _scheme("#AAAAAA")}))
+    panel.set_roles(["A"])
+    return panel
+
+
+def test_panel_import_overwrites_only_confirmed_roles(qapp, info_bars):
+    panel = _panel_with_role_a()
+    roles_changed: list[list[str]] = []
+    panel.rolesChanged.connect(roles_changed.append)
+
+    panel._import_preset_schemes(
+        {"pa": _import_library()["pa"], "pb": _import_library()["pb"]},
+        overwrite={"A"},
+    )
+
+    schemes = panel.subtitle_style.custom_style_schemes
+    assert schemes["A"].fill_color == "#111111"
+    assert schemes["B"].fill_color == "#222222"
+    assert panel.role_names == ["A", "B"]
+    assert roles_changed == [["A", "B"]]
+    assert [c["content"] for c in info_bars.success_calls] == ["新建 1 个角色，覆盖 1 个。"]
+    panel.deleteLater()
+
+
+def test_panel_overwrite_of_only_existing_roles_keeps_registry(qapp, info_bars):
+    panel = _panel_with_role_a()
+    roles_changed: list[list[str]] = []
+    panel.rolesChanged.connect(roles_changed.append)
+
+    panel._import_preset_schemes({"pa": _import_library()["pa"]}, overwrite={"A"})
+
+    assert panel.subtitle_style.custom_style_schemes["A"].fill_color == "#111111"
+    assert roles_changed == []
+    assert [c["content"] for c in info_bars.success_calls] == ["已覆盖 1 个角色。"]
+    panel.deleteLater()
+
+
+def test_panel_passes_library_overwrite_choice_to_import(qapp, monkeypatch, info_bars):
+    panel = _panel_with_role_a()
+
+    def fake_exec(dialog):
+        dialog._preset_list.blockSignals(True)
+        for index in range(dialog._preset_list.count()):
+            dialog._preset_list.item(index).setCheckState(pm.Qt.CheckState.Checked)
+        dialog._preset_list.blockSignals(False)
+        dialog._on_import_selected()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(pm.StylePresetManagerDialog, "exec", fake_exec)
+    monkeypatch.setattr(
+        pm.StylePresetManagerDialog, "_confirm_role_overwrite", lambda _self, _names: "overwrite"
+    )
+    panel.set_preset_schemes({"pa": _import_library()["pa"]})
+
+    panel._open_preset_manager()
+
+    assert panel.subtitle_style.custom_style_schemes["A"].fill_color == "#111111"
+    panel.deleteLater()

@@ -9112,7 +9112,7 @@ def test_style_preset_swatches_use_saved_matrix_and_keep_list_concise(qapp, tmp_
     assert "#" not in item.text()
     assert "同名角色" in item.text()
     assert "走字前：#00FF00" in item.toolTip()
-    assert "独立保存" in item.toolTip()
+    assert "用预设覆盖" in item.toolTip()
     image = item.icon().pixmap(50, 22).toImage()
     assert image.pixelColor(12, 10) == QColor("#00FF00")
     if mode in {"solid", "image"}:
@@ -12670,7 +12670,9 @@ def test_style_preset_manager_reorders_without_losing_checks_or_target(qapp):
     assert list(published[-1]) == ["b", "c", "a"]
     assert rows.currentItem() is selected
     assert dialog._checked_names() == ["a"]
-    assert not (rows.item(0).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+    # 同名角色可以勾选（导入时再确认是否覆盖），但不会被自动勾上。
+    assert rows.item(0).flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert rows.item(0).checkState() == Qt.CheckState.Unchecked
     assert rows.model().moveRows(QModelIndex(), 0, 1, QModelIndex(), 3)
     assert list(dialog.preset_schemes()) == ["c", "a", "b"]
     dialog._populate_list()
@@ -12882,7 +12884,7 @@ def test_style_preset_manager_click_row_blank_toggles_check(qapp, monkeypatch):
 def test_style_preset_manager_row_click_respects_non_checkable_items(
     qapp, monkeypatch
 ):
-    """回归：点「项目中已存在」的预设行不得产生清不掉的勾选。"""
+    """回归：点不可勾选的预设行（标题）不得产生清不掉的勾选。"""
 
     from PyQt6.QtCore import QPoint
 
@@ -12893,14 +12895,14 @@ def test_style_preset_manager_row_click_respects_non_checkable_items(
     dialog = StylePresetManagerDialog(
         presets={
             "preset-a": StylePreset(
-                name="方案 A",
+                name=TITLE_SCHEME_NAME,
                 preset_id="preset-a",
                 scheme=SubtitleStyleScheme(fill_color="#AA0000"),
             )
         },
         current_scheme=SubtitleStyleScheme(),
         target_label="全局默认",
-        existing_role_names={"方案 A"},  # 与项目角色同名 → 不可勾选
+        existing_role_names={TITLE_SCHEME_NAME},  # 标题不是歌词角色 → 不可勾选
     )
     item = dialog._preset_list.item(0)
     assert not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable)

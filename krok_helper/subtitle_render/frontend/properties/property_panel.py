@@ -6777,7 +6777,9 @@ class PropertyPanel(QWidget):
         if applied is not None:
             self._apply_preset_to_current_target(applied)
         if imported:
-            self._import_preset_schemes(imported)
+            self._import_preset_schemes(
+                imported, overwrite=dialog.overwritten_role_names()
+            )
 
     def _save_current_scheme(self) -> None:
         """Persist the selected built-in default or copy a project role to the library."""
@@ -6940,16 +6942,26 @@ class PropertyPanel(QWidget):
         self.presetOrderChanged.emit(order)
 
     def _import_preset_schemes(
-        self, schemes: dict[str, StylePreset | SubtitleStyleScheme]
+        self,
+        schemes: dict[str, StylePreset | SubtitleStyleScheme],
+        *,
+        overwrite: set[str] | frozenset[str] = frozenset(),
     ) -> None:
         if not schemes:
             return
         previous_roles = self._role_controller.names
+        presets = list(_normalize_style_presets(schemes).values())
         changes = self._role_controller.import_preset_changes(
             self._style,
-            list(_normalize_style_presets(schemes).values()),
+            presets,
             reserved_name=TITLE_SCHEME_NAME,
+            overwrite=overwrite,
         )
+        overwritten = {
+            preset.name
+            for preset in presets
+            if preset.name in overwrite and preset.name in previous_roles
+        }
         self._update_style(**changes)
         if self._role_controller.names != previous_roles:
             self.rolesChanged.emit(self._role_controller.names)
@@ -6959,6 +6971,18 @@ class PropertyPanel(QWidget):
         finally:
             self._syncing = False
         self._sync_subtitle_scheme_controls()
+        if overwritten:
+            created = len(self._role_controller.names) - len(previous_roles)
+            InfoBar.success(
+                title=t("已导入角色"),
+                content=(
+                    t("新建 {created} 个角色，覆盖 {overwritten} 个。", created=created, overwritten=len(overwritten))
+                    if created
+                    else t("已覆盖 {overwritten} 个角色。", overwritten=len(overwritten))
+                ),
+                parent=self,
+                duration=2500,
+            )
 
     def _ensure_role_schemes(self) -> None:
         # 自动建方案以面板当前选中的方案为基底（选中角色 A 时新角色继承 A，

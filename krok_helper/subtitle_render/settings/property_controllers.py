@@ -861,8 +861,13 @@ class RoleSchemeController:
         presets: list[StylePreset],
         *,
         reserved_name: str,
+        overwrite: frozenset[str] | set[str] = frozenset(),
     ) -> dict[str, object]:
-        """Import preset copies as new roles without overwriting project roles.
+        """Import preset copies as new roles.
+
+        Existing project roles are kept unless named in ``overwrite``; those get
+        the preset's scheme under the same name, so lyric references to the
+        role stay valid.
 
         导入的是**角色方案**（字体 / 配色 / 描边）：预设里残留的布局域字符排版
         槽位要清掉，否则新角色会带上一份与布局无关的死值（既不会生效，也会
@@ -872,7 +877,13 @@ class RoleSchemeController:
         schemes = dict(style.custom_style_schemes)
         for preset in presets:
             name = str(preset.name).strip()
-            if not name or name == reserved_name or name in role_names:
+            if not name or name == reserved_name:
+                continue
+            if name in role_names:
+                if name in overwrite:
+                    schemes[name] = materialize_independent_scheme(
+                        style, strip_layout_owned_fields(deepcopy(preset.scheme))
+                    )
                 continue
             schemes[name] = materialize_independent_scheme(
                 style, strip_layout_owned_fields(deepcopy(preset.scheme))

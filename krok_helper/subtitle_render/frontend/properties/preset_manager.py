@@ -53,6 +53,7 @@ from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.localization import localized_processing_message
 from krok_helper.subtitle_render.domain.models import (
     PRESET_REFERENCE_HEIGHT,
+    TITLE_SCHEME_NAME,
     StylePreset,
     Style,
     SubtitleStyleScheme,
@@ -904,6 +905,7 @@ class StylePresetManagerDialog(PropertyDialog):
         self._existing_role_names = set(existing_role_names or set())
         self._applied_scheme: Optional[SubtitleStyleScheme] = None
         self._imported_schemes: dict[str, StylePreset] = {}
+        self._overwritten_role_names: set[str] = set()
         self._preview_base_style = preview_style if preview_style is not None else Style()
         self._hover_preview: Optional[_PresetStylePreviewTip] = None
         self._hover_preview_id: Optional[str] = None
@@ -1106,6 +1108,30 @@ class StylePresetManagerDialog(PropertyDialog):
     def imported_schemes(self) -> dict[str, StylePreset]:
         return _normalize_style_presets(self._imported_schemes)
 
+    def overwritten_role_names(self) -> set[str]:
+        """Project roles the user agreed to overwrite with imported presets."""
+        return set(self._overwritten_role_names)
+
+    def _confirm_role_overwrite(self, names: list[str]) -> str:
+        shown = t("、").join(names[:8])
+        if len(names) > 8:
+            shown += t(" 等 {count} 个", count=len(names))
+        choice = fluent_choice(
+            self,
+            t("覆盖同名角色"),
+            t(
+                "项目中已有以下角色：{names}\n覆盖后，这些角色的字体、配色和描边会换成预设中的样式，歌词中对它们的引用保持不变。",
+                names=shown,
+            ),
+            (t("覆盖这些角色"), t("跳过同名角色"), t("取消")),
+            default=2,
+        )
+        if choice == 0:
+            return "overwrite"
+        if choice == 1:
+            return "skip"
+        return "cancel"
+
     def add_preset(self, name: str, group: str = "", *, overwrite: bool = False) -> bool:
         name = str(name).strip()
         group = str(group).strip()
@@ -1150,7 +1176,8 @@ class StylePresetManagerDialog(PropertyDialog):
             item.setData(Qt.ItemDataRole.UserRole + 1, preset.group)
             # Only insert between rows; dropping onto a row must not replace it.
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
-            if preset.name not in self._existing_role_names:
+            # 同名角色也能勾选（导入时统一确认是否覆盖）；标题不是歌词角色。
+            if preset.name != TITLE_SCHEME_NAME:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(
                     Qt.CheckState.Checked
@@ -1244,7 +1271,7 @@ class StylePresetManagerDialog(PropertyDialog):
         )
         tooltip = f"{preset.name}\n{scheme_color_tooltip(preset.scheme)}"
         if existing_text:
-            tooltip += t("\n项目中有同名角色，预设与项目样式独立保存。")
+            tooltip += t("\n项目中有同名角色。勾选后导入，可以选择用预设覆盖该角色。")
         item.setToolTip(tooltip)
 
     def _on_preset_item_changed(self, item: QListWidgetItem) -> None:
@@ -1603,6 +1630,31 @@ class StylePresetManagerDialog(PropertyDialog):
                 duration=3000,
             )
             return
+        conflicts = [
+            name for name in selected_names if name in self._existing_role_names
+        ]
+        overwritten: set[str] = set()
+        if conflicts:
+            decision = self._confirm_role_overwrite(conflicts)
+            if decision == "cancel":
+                return
+            if decision == "overwrite":
+                overwritten = set(conflicts)
+            else:
+                preset_ids = [
+                    preset_id
+                    for preset_id in preset_ids
+                    if self._presets[preset_id].name not in self._existing_role_names
+                ]
+                if not preset_ids:
+                    InfoBar.warning(
+                        title=t("没有导入"),
+                        content=t("选中的预设都与项目角色同名，已全部跳过。"),
+                        parent=self,
+                        duration=2500,
+                    )
+                    return
+        self._overwritten_role_names = overwritten
         self._imported_schemes = {
             preset_id: resolve_preset_for_target(
                 self._presets[preset_id],
