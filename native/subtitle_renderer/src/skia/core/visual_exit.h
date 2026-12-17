@@ -8,7 +8,7 @@ class SkImage;
 
 namespace subtitle::skia {
 enum class VisualExitKind {
-    None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Pixelate
+    None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Pixelate, DimensionSlash
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -26,7 +26,8 @@ struct VisualExit {
     bool fadesLineBand() const {
         return kind == VisualExitKind::Crt || kind == VisualExitKind::Glitch
             || kind == VisualExitKind::Vhs || kind == VisualExitKind::Hologram
-            || kind == VisualExitKind::Decode || kind == VisualExitKind::Pixelate;
+            || kind == VisualExitKind::Decode || kind == VisualExitKind::Pixelate
+            || kind == VisualExitKind::DimensionSlash;
     }
     // source 与字形外框均使用截图局部坐标，碎屑始终取自当前笔画和注音的真实颜色。
     void composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
@@ -34,6 +35,7 @@ struct VisualExit {
                    std::span<const SkRect> decodeCells = {}) const;
 
 private:
+    void drawSlashes(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical) const;
     void drawSignal(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em) const;
     void drawReconstruction(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,
                             bool vertical, bool reverse, std::span<const SkRect> decodeCells) const;

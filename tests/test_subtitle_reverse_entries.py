@@ -48,12 +48,16 @@ def assert_sweep(mid, full, direction="right", *, entering=True):
 
 
 def assert_transition_frames(frames, kind):
-    """旧工程的风化、燃烧默认从左显字，其余动画逐帧核对入退场镜像。"""
+    """风化、燃烧默认从左显字，次元斩两端正序挥刀，其余逐帧核对入退场镜像。"""
     assert not frames[0].any() and not frames[9].any()
     assert frames[2][..., 3].any() and np.any(frames[2] != frames[4])
     assert np.array_equal(frames[2], frames[-1])
     if kind in ("wind_dissolve", "burn_erosion"):
         assert_sweep(frames[2], frames[4])
+    elif kind == "dimension_slash":
+        # 同样的碎片位置，入场刚刚挥刀，退场时刀光已经熄灭。
+        assert frames[1][..., 3].sum() > frames[8][..., 3].sum()
+        assert np.array_equal(frames[4], frames[5])
     else:
         for index in range(1, 5):
             assert np.array_equal(frames[index], frames[9 - index]), index
@@ -97,6 +101,37 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
             configure(process, scene)
             frames, _ = collect(process, TIMES, generation=generation)
             assert_transition_frames(frames, kind)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_dimension_slash_crosses_lyric_then_separates_real_strokes(binary, target):
+    track, base = mirror_source()
+    style = replace(base, entry_anim="dimension_slash", exit_anim="dimension_slash")
+    times = (0, 100, 200, 1500, 4300, 4368, 4450, 4500, 4368)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, base), 1))
+        plain, _ = collect(process, times)
+        configure(process, upper_ir(binary, (track, style), 1))
+        frames, _ = collect(process, times, generation=2)
+
+    # 首字开唱前合拢，唱字和注音照常绘制，回拖同一毫秒时刀痕不变。
+    for i in (2, 3, 4):
+        assert np.array_equal(frames[i], plain[i])
+    assert not frames[0].any() and not frames[7].any()
+    assert np.array_equal(frames[5], frames[8])
+
+    # 在字面上方、下方分别横切，单道斜线无法产生多段独立亮芯。
+    full = frames[4][..., 3]
+    rows = np.nonzero(full > 128)[0]
+    for frame in (frames[1], frames[5]):
+        for y in (rows.min() - 10, rows.max() + 10):
+            lit = frame[y, :, 3] > 60
+            assert np.count_nonzero(lit[1:] & ~lit[:-1]) >= 3
+
+    # 余光熄灭后，部分原笔画已经离开原位，透明区内也有滑出的真实碎片。
+    split = frames[6][..., 3]
+    assert ((full > 180) & (split < 20)).sum() > 100
+    assert ((full < 10) & (split > 90)).sum() > 100
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

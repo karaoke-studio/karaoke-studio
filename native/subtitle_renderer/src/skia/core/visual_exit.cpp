@@ -310,6 +310,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "hologram") return VisualExitKind::Hologram;
     if (id == "data_decode") return VisualExitKind::Decode;
     if (id == "pixel_rebuild") return VisualExitKind::Pixelate;
+    if (id == "dimension_slash") return VisualExitKind::DimensionSlash;
     return VisualExitKind::None;
 }
 
@@ -341,6 +342,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
         break;
     case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
     case VisualExitKind::Crt: drawCrt(canvas, source, ink, progress, em); break;
+    case VisualExitKind::DimensionSlash: drawSlashes(canvas, source, ink, progress, em, vertical); break;
     case VisualExitKind::Decode:
     case VisualExitKind::Pixelate:
         drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, decodeCells);

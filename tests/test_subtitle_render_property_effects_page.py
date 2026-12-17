@@ -125,7 +125,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
-        counts = {"basic": 3, "char": 9, "fx": 12, "particle": 6}
+        counts = {"basic": 3, "char": 9, "fx": 13, "particle": 6}
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
@@ -147,6 +147,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
             if group.key == "fx":
                 assert {"CRT 开关机", "信号劫持", "VHS 倒带", "全息投影"} <= set(menu.visible_option_texts())
                 assert "像素重构" in menu.visible_option_texts()
+                assert "次元斩" in menu.visible_option_texts()
                 assert "数据解码" not in menu.visible_option_texts()
 
         menu.set_category("all")
@@ -466,7 +467,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "feather", "lightning", "petal", "snow", "snow_solid", "random_zoom",
             "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
             "signal_glitch", "vhs_rewind", "hologram",
-            "data_decode", "pixel_rebuild",
+            "data_decode", "pixel_rebuild", "dimension_slash",
         ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.itemText(combo.findData("pudding_bounce")) == "布丁回弹"
