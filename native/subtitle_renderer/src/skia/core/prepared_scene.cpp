@@ -408,9 +408,9 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
                            : exitPhase > 0.f ? &line.visualExit : nullptr;
         const float visualPhase = std::max(entryPhase, exitPhase);
         if (visualPhase >= 1.f) continue;
-        // CRT 的亮线只由歌词产生，行背景跟随淡入淡出，避免额外闪出一条整屏宽的亮线。
-        const bool crt = visual && visual->kind == VisualExitKind::Crt;
-        const float alpha = lineBand_.opacity * animation.opacity * (crt ? 1.f - visualPhase : 1.f)
+        // 电子特效只处理歌词，避免横跨画面的行底图也发生撕裂、卷动或发光。
+        const bool fadeBand = visual && visual->fadesLineBand();
+        const float alpha = lineBand_.opacity * animation.opacity
             * line.lineBandTransition.opacityAt(timeMs, line.startMs, line.endMs);
         if (alpha <= 0) continue;
         const auto origin = line.translationAt(timeMs);
@@ -429,6 +429,7 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
                                       centerX + (bounds.right() - centerX) * sx,
                                       bottom + (bounds.bottom() - bottom) * sy);
         }
+        const float visibleAlpha = alpha * (1.f - visualPhase);
         const auto drawBand = [&](SkCanvas& target) {
             SkAutoCanvasRestore restore(&target, true);
             if (sx != 1.f || sy != 1.f) {
@@ -436,9 +437,8 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
                 target.scale(sx, sy);
                 target.translate(-centerX, -bottom);
             }
-            lineBand_.draw(target, layerBounds, alpha, timeMs);
+            lineBand_.draw(target, layerBounds, fadeBand ? visibleAlpha : alpha, timeMs);
         };
-        const float visibleAlpha = crt ? alpha : alpha * (1.f - visualPhase);
         if (std::ranges::any_of(painted, [&](const auto& other) {
                 SkRect overlap;
                 if (visibleAlpha > other.alpha + 0.02f || !overlap.intersect(bounds, other.bounds)) return false;
@@ -446,7 +446,7 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
                 return overlap.width() * overlap.height() > 0.55f * smaller;
             })) continue;
         painted.push_back({bounds, visibleAlpha});
-        if (!visual || crt) {
+        if (!visual || fadeBand) {
             drawBand(canvas);
             continue;
         }

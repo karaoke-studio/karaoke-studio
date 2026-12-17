@@ -12,6 +12,7 @@ EntryAnimation = Literal[
     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
+    "signal_glitch", "vhs_rewind", "hologram",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -19,6 +20,7 @@ ExitAnimation = Literal[
     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
+    "signal_glitch", "vhs_rewind", "hologram",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -31,6 +33,9 @@ VISUAL_EXIT_LABELS = {
     "digital_dissolve": "数字解体",
     "crystal_shatter": "冰晶破碎",
     "crt": "CRT 开关机",
+    "signal_glitch": "信号劫持",
+    "vhs_rewind": "VHS 倒带",
+    "hologram": "全息投影",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",

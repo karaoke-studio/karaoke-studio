@@ -305,6 +305,9 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "digital_dissolve") return VisualExitKind::Digital;
     if (id == "crystal_shatter") return VisualExitKind::Crystal;
     if (id == "crt") return VisualExitKind::Crt;
+    if (id == "signal_glitch") return VisualExitKind::Glitch;
+    if (id == "vhs_rewind") return VisualExitKind::Vhs;
+    if (id == "hologram") return VisualExitKind::Hologram;
     return VisualExitKind::None;
 }
 
@@ -335,6 +338,11 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
         break;
     case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
     case VisualExitKind::Crt: drawCrt(canvas, source, ink, progress, em); break;
+    case VisualExitKind::Glitch:
+    case VisualExitKind::Vhs:
+    case VisualExitKind::Hologram:
+        drawSignal(canvas, source, ink, progress, em);
+        break;
     case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, *this, vertical, reverse)); break;
     case VisualExitKind::None: break;
     }

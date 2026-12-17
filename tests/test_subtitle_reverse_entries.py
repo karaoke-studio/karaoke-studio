@@ -100,6 +100,46 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_signal_transitions_tear_roll_and_scan_only_around_singing(binary, target):
+    """从同一行的真实帧检查撕裂、上卷、扫描方向和仅在关机前出现的两次闪烁。"""
+    track, base = mirror_source()
+    times = (40, 100, 190, 1500, 4300, 4310, 4320, 4330, 4340, 4400, 4460, 4490, 4496)
+    frames = {}
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for gen, kind in enumerate(("none", "signal_glitch", "vhs_rewind", "hologram"), 1):
+            style = replace(base, entry_anim=kind, exit_anim=kind)
+            configure(process, upper_ir(binary, (track, style), 1))
+            frames[kind] = dict(zip(times, collect(process, times, generation=gen)[0], strict=True))
+            assert np.array_equal(frames[kind][1500], frames["none"][1500])
+
+    def rows(frame):
+        return np.nonzero(frame[..., 3] > 64)[0]
+
+    def alpha(frame):
+        return int(frame[..., 3].sum())
+
+    full = frames["none"][4300]
+    glitch = frames["signal_glitch"]
+    rgb = glitch[4400][..., :3]
+    for channel in range(3):
+        assert ((rgb[..., channel] > 190) & (rgb[..., (channel + 1) % 3] < 60)
+                & (glitch[4400][..., 3] > 128)).sum() > 100
+    assert np.ptp(np.nonzero(glitch[4400][..., 3] > 64)[1]) > np.ptp(np.nonzero(full[..., 3] > 64)[1])
+    assert glitch[4490].any() and not glitch[4496].any()
+
+    vhs = frames["vhs_rewind"]
+    assert rows(vhs[40]).mean() < rows(vhs[100]).mean() < rows(full).mean()
+    assert rows(vhs[4460]).max() < rows(vhs[4400]).max() < rows(full).max()
+
+    holo = frames["hologram"]
+    assert rows(holo[40]).min() > rows(holo[100]).min() > rows(full).min()
+    assert rows(holo[4400]).min() < rows(holo[4460]).min()
+    assert alpha(holo[4310]) < .4 * alpha(holo[4320]) > alpha(holo[4330])
+    assert alpha(holo[4340]) > 2 * alpha(holo[4330])
+    assert alpha(holo[190]) > 2 * alpha(holo[4310])
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_crt_pulls_all_four_corners_in_before_the_center(binary, target):
     # 等高的 H 让四角收缩能与整行等比压扁区分开。
     _, base = sample()
