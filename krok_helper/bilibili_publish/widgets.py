@@ -50,7 +50,6 @@ from krok_helper.qfluent_compat import vertical_scroll_area
 from krok_helper.localization import bind_text, refresh_bound_text, tr
 from krok_helper.ui_motion import TaskProgressBar
 
-from .autoscroll import enable_middle_button_scrolling
 from .models import (
     ARCHIVE_KIND_PRIVATE,
     ARCHIVE_KIND_PUBLISHED,
@@ -89,7 +88,6 @@ def publish_scroll(widget: QWidget, *, opaque: bool = False) -> ScrollArea:
         widget.setObjectName(widget.objectName() or f"PublishScroll{id(widget)}")
         widget.setStyleSheet(f"#{widget.objectName()} {{ background: transparent; }}")
     scroll.setWidget(widget)
-    enable_middle_button_scrolling(scroll)
     return scroll
 
 

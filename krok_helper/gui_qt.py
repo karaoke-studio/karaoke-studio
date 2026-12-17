@@ -3614,6 +3614,9 @@ def launch_qt_app() -> int:
     set_explicit_app_user_model_id("KaraokeStudio.Desktop")
     _install_global_excepthook()
     app = QApplication.instance() or QApplication([])
+    from strange_uta_game.frontend.middle_autoscroll import install_middle_autoscroll
+
+    install_middle_autoscroll(app)
     settings = load_app_settings()
     apply_language(settings.ui_language)
     workbench_ui_fonts().set_family(settings.ui_font_family)

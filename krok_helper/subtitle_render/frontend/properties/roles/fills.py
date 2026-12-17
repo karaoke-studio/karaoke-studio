@@ -44,6 +44,8 @@ from qfluentwidgets import (
     TransparentToolButton as FluentTransparentToolButton,
 )
 
+from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
+
 from krok_helper.qfluent_compat import dialog_layout
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.paint import (
@@ -814,6 +816,9 @@ class RadialGradientPad(QWidget):
         super().__init__(parent)
         self._stops: list[tuple[float, str]] = [(0.0, "#FFFFFF"), (100.0, "#FF5A6F")]
         self._expanded = bool(expanded)
+        if self._expanded:
+            # The expanded pad pans with the middle button; keep it from autoscroll.
+            exclude_from_middle_autoscroll(self)
         self._sample: Optional[QPainterPath] = None
         self._sample_box: Optional[QRectF] = None
         self._sample_stroke = self._sample_stroke2 = 0.0

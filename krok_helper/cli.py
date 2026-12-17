@@ -128,6 +128,11 @@ def run_gui(args: argparse.Namespace) -> int:
     # The host owns QApplication: opt in before the splash or any native
     # dialog can promote the custom title bar and page stack to native siblings.
     install_frameless_native_sibling_guard(qt_app)
+    from strange_uta_game.frontend.middle_autoscroll import install_middle_autoscroll
+
+    # Browser-style middle-button autoscroll for every scrollable view, the
+    # embedded timing page's lyric preview included.
+    install_middle_autoscroll(qt_app)
     install_font_diagnostics(qt_app)
     trace("gui.qapplication_ready")
     from krok_helper.localization import apply_language

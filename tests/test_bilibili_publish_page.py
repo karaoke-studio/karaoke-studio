@@ -968,7 +968,8 @@ def test_middle_button_scrolls_lists_like_a_browser(page, monkeypatch) -> None:
     from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
     from PyQt6.QtGui import QGuiApplication, QMouseEvent
 
-    from krok_helper.bilibili_publish import autoscroll
+    from strange_uta_game.frontend.middle_autoscroll import install_middle_autoscroll
+
     from krok_helper.bilibili_publish.api import CollectionEpisode
 
     widget, _calls = page
@@ -979,7 +980,7 @@ def test_middle_button_scrolls_lists_like_a_browser(page, monkeypatch) -> None:
     panel._set_episodes([CollectionEpisode(i, f"t{i}", f"稿件{i}", i, f"BV{i}", 0, i) for i in range(1, 200)])
     panel.detail.show()
     QApplication.processEvents()
-    scroller = autoscroll._scroller()
+    scroller = install_middle_autoscroll()
     from qfluentwidgets import ScrollArea
     assert isinstance(panel.episode_scroll, ScrollArea)
     assert panel.episode_list.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -1019,6 +1020,7 @@ def test_middle_button_scrolls_lists_like_a_browser(page, monkeypatch) -> None:
     assert scroller.active
     mouse(QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton)  # until the next click
     assert not scroller.active
+    mouse(QEvent.Type.MouseButtonRelease, Qt.MouseButton.LeftButton)
 
 
 def test_collection_episodes_reorder_by_dragging(page) -> None:
