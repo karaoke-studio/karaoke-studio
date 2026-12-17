@@ -2,7 +2,9 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkMatrix.h"
 #include "include/core/SkPathBuilder.h"
+#include "include/core/SkPathUtils.h"
 #include "include/core/SkShader.h"
 #include "include/effects/SkRuntimeEffect.h"
 
@@ -13,8 +15,13 @@
 
 namespace subtitle::skia {
 namespace {
-// 5×7 点阵十六进制字符。只构造一次，绘制时不依赖系统字体或随机数状态。
-const SkPath& codeGlyph(unsigned index) {
+// 5×7 点阵十六进制字符及其深色底衬。只构造一次，绘制时不依赖系统字体或随机数状态。
+struct CodeGlyph {
+    SkPath fill;
+    SkPath halo; // 字面坐标下预先描边，缩放后与逐字描边同宽，可并入同一条路径
+};
+
+const CodeGlyph& codeGlyph(unsigned index) {
     static const auto glyphs = [] {
         constexpr unsigned char rows[][7] = {
             {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31}, {30,1,1,14,1,1,30},
@@ -22,16 +29,20 @@ const SkPath& codeGlyph(unsigned index) {
             {14,17,17,14,17,17,14}, {14,17,17,15,1,1,14}, {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
             {15,16,16,16,16,16,15}, {30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
         };
-        std::array<SkPath, std::size(rows)> paths;
-        for (unsigned i = 0; i < paths.size(); ++i) {
+        SkPaint outline;
+        outline.setStyle(SkPaint::kStrokeAndFill_Style);
+        outline.setStrokeWidth(.36f);
+        std::array<CodeGlyph, std::size(rows)> result;
+        for (unsigned i = 0; i < result.size(); ++i) {
             SkPathBuilder builder;
             for (int y = 0; y < 7; ++y)
                 for (int x = 0; x < 5; ++x)
                     if (rows[i][y] & (16 >> x))
                         builder.addRect(SkRect::MakeXYWH(x - 2.5f, y - 3.5f, .96f, .96f));
-            paths[i] = builder.detach();
+            result[i].fill = builder.detach();
+            result[i].halo = skpathutils::FillPathWithPaint(result[i].fill, outline);
         }
-        return paths;
+        return result;
     }();
     return glyphs[index % glyphs.size()];
 }
@@ -57,25 +68,28 @@ void drawDecode(SkCanvas& canvas, const SkImage& source, const SkRect& ink, floa
         canvas.clipRect(clip);
         canvas.drawImage(&source, 0.f, 0.f);
     }
+    // 乱码按颜色并成整行路径：底衬一次、当前锁定位白字一次、两种荧光色各一次，
+    // 绘制调用数不随字数增长。
     const unsigned tick = unsigned(p * 25.f);
-    SkPaint paint;
-    paint.setAntiAlias(true);
+    SkPathBuilder halo, cursor, green, cyan;
     for (auto i = fixed; i < cells.size(); ++i) {
         const auto box = cells[i].makeOffset(ink.left(), ink.top());
         if (canvas.quickReject(box)) continue;
         const float scale = std::min({box.width() / 5.f, box.height() / 7.f, em * .108f});
         const unsigned seed = unsigned(i) * 37u + tick * (5u + 2u * (unsigned(i) % 5u));
         const auto& glyph = codeGlyph(seed ^ (seed >> 4));
-        SkAutoCanvasRestore restore(&canvas, true);
-        canvas.translate(box.centerX(), box.centerY());
-        canvas.scale(scale, scale);
-        paint.setColor(0xCF063844);
-        paint.setStyle(SkPaint::kStrokeAndFill_Style);
-        paint.setStrokeWidth(.36f);
-        canvas.drawPath(glyph, paint);
-        paint.setStyle(SkPaint::kFill_Style);
-        paint.setColor(i == fixed ? 0xFFFFFFFF : (seed % 3u ? 0xFF54FFBC : 0xFF51DDFF));
-        canvas.drawPath(glyph, paint);
+        const auto place = SkMatrix::Translate(box.centerX(), box.centerY()).preScale(scale, scale);
+        halo.addPath(glyph.halo, place);
+        (i == fixed ? cursor : seed % 3u ? green : cyan).addPath(glyph.fill, place);
+    }
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    const std::pair<SkPathBuilder*, SkColor> layers[] = {
+        {&halo, 0xCF063844}, {&cursor, 0xFFFFFFFF}, {&green, 0xFF54FFBC}, {&cyan, 0xFF51DDFF}};
+    for (const auto& [path, color] : layers) {
+        if (path->isEmpty()) continue;
+        paint.setColor(color);
+        canvas.drawPath(path->detach(), paint);
     }
 }
 
@@ -98,45 +112,6 @@ const sk_sp<SkRuntimeEffect>& pixelProgram() {
     if (!program.effect) throw std::runtime_error(program.errorText.c_str());
     return program.effect;
 }
-
-// 每一列先将原笔画纵向压入对应的柱高，再填满柱身。柱高仅依赖列号和动画相位。
-const sk_sp<SkRuntimeEffect>& spectrumProgram() {
-    static const auto program = SkRuntimeEffect::MakeForShader(SkString(R"(
-        uniform shader content;
-        uniform float2 origin;
-        uniform float2 size;
-        uniform float pitch;
-        uniform float progress;
-        uniform float vertical;
-        half4 main(float2 pos) {
-            float2 local = pos - origin;
-            if (vertical > 0.5) local = float2(local.y, size.y - local.x);
-            float col = floor(local.x / pitch);
-            float offset = local.x - (col + 0.5) * pitch;
-            float wave = 0.50 + 0.24 * sin(2.47 * col + 32.0 * progress)
-                              + 0.16 * sin(0.54 * col - 23.0 * progress)
-                              + 0.10 * cos(1.25 * col + 53.0 * progress);
-            float morph = smoothstep(0.0, 0.58, progress * (1.0 + 0.17 * sin(1.71 * col)));
-            float level = (0.17 + 0.79 * wave) * (1.0 - smoothstep(0.78, 1.0, progress));
-            float height = size.y * mix(1.0, level, morph);
-            float up = size.y - local.y;
-            float2 q = float2(local.x - offset * morph, size.y - up * size.y / max(height, 0.5));
-            if (vertical > 0.5) q = float2(size.y - q.y, q.x);
-            half4 src = content.eval(origin + q);
-            float gap = smoothstep(-0.5, 0.5, 0.39 * pitch - abs(offset));
-            float edge = min(min(local.x, size.x - local.x), min(up, height - up));
-            float cover = smoothstep(-0.5, 0.5, edge);
-            float levelY = clamp(up / size.y, 0.0, 1.0);
-            half3 tint = mix(half3(0.22, 0.40, 1.0), half3(0.12, 1.0, 0.82), half(min(1.0, levelY * 1.8)));
-            tint = mix(tint, half3(0.94, 1.0, 0.46), half(smoothstep(0.56, 0.95, levelY)));
-            float tip = 1.0 - smoothstep(0.0, max(1.5, 0.38 * pitch), height - up);
-            half4 bar = half4(mix(tint, half3(1.0), half(tip)), 1.0) * half(cover);
-            return mix(src, bar, half(smoothstep(0.10, 0.99, morph))) * half(mix(1.0, gap, morph));
-        }
-    )"));
-    if (!program.effect) throw std::runtime_error(program.errorText.c_str());
-    return program.effect;
-}
 } // namespace
 
 void VisualExit::drawReconstruction(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
@@ -146,35 +121,21 @@ void VisualExit::drawReconstruction(SkCanvas& canvas, const SkImage& source, con
         drawDecode(canvas, source, ink, p, em, vertical, reverse, cells);
         return;
     }
-    const bool pixels = kind == VisualExitKind::Pixelate;
-    float tile = 1.f;
-    if (pixels) {
-        const float limit = std::max(4.f, std::min(em * .84f, std::max(ink.width(), ink.height())));
-        const float levels = std::ceil(std::log2(limit));
-        tile = std::min(limit, std::exp2(std::floor(std::min(1.f, p / .83f) * levels + .5f)));
-        if (tile <= 1.f) {
-            canvas.drawImage(&source, 0.f, 0.f);
-            return;
-        }
+    const float limit = std::max(4.f, std::min(em * .84f, std::max(ink.width(), ink.height())));
+    const float levels = std::ceil(std::log2(limit));
+    const float tile = std::min(limit, std::exp2(std::floor(std::min(1.f, p / .83f) * levels + .5f)));
+    if (tile <= 1.f) {
+        canvas.drawImage(&source, 0.f, 0.f);
+        return;
     }
-    SkRuntimeShaderBuilder shader(pixels ? pixelProgram() : spectrumProgram());
+    SkRuntimeShaderBuilder shader(pixelProgram());
     shader.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
                                                 SkSamplingOptions(SkFilterMode::kLinear));
-    if (pixels) {
-        shader.uniform("center") = SkV2{ink.centerX(), ink.centerY()};
-        shader.uniform("tile") = tile;
-    } else {
-        const float length = vertical ? ink.height() : ink.width();
-        const float columns = std::clamp(std::round(length / std::max(3.f, em * .105f)), 3.f, 256.f);
-        shader.uniform("origin") = SkV2{ink.left(), ink.top()};
-        shader.uniform("size") = SkV2{length, vertical ? ink.width() : ink.height()};
-        shader.uniform("pitch") = length / columns;
-        shader.uniform("progress") = p;
-        shader.uniform("vertical") = vertical ? 1.f : 0.f;
-    }
+    shader.uniform("center") = SkV2{ink.centerX(), ink.centerY()};
+    shader.uniform("tile") = tile;
     SkPaint paint;
     paint.setShader(shader.makeShader());
-    if (pixels) paint.setAlphaf(std::clamp((1.f - p) / .15f, 0.f, 1.f));
+    paint.setAlphaf(std::clamp((1.f - p) / .15f, 0.f, 1.f));
     canvas.drawRect(SkRect::MakeWH(source.width(), source.height()).makeOutset(tile, tile), paint);
 }
 } // namespace subtitle::skia

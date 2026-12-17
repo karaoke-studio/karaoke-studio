@@ -476,7 +476,7 @@ def test_line_band_follows_pudding_bounce_geometry(binary, project, tmp_path, ta
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 @pytest.mark.parametrize('kind', ['wind_dissolve', 'burn_erosion', 'digital_dissolve', 'crystal_shatter',
                                   'crt', 'signal_glitch', 'vhs_rewind', 'hologram',
-                                  'data_decode', 'pixel_rebuild', 'spectrum_rebuild'])
+                                  'data_decode', 'pixel_rebuild'])
 @pytest.mark.parametrize('phase', ['entry', 'exit'])
 def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, target, kind, phase):
     track, style = motion_project(project, entry=kind if phase == 'entry' else 'none',
@@ -498,7 +498,7 @@ def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, tar
     left, top, right, _ = map(round, line['line_band_rect'])
     band_only = np.s_[max(0, top):top+20, max(0, left):right]
     if kind in ('crt', 'signal_glitch', 'vhs_rewind', 'hologram',
-                'data_decode', 'pixel_rebuild', 'spectrum_rebuild'):
+                'data_decode', 'pixel_rebuild'):
         # 行底图只淡入淡出，不重复电子特效。
         ordered = frames if phase == 'entry' else reversed(frames)
         empty, mid, full = [frame[band_only][..., 3].astype(int) for frame in ordered]

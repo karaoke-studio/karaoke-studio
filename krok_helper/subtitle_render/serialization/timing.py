@@ -222,6 +222,11 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
         return None
     entry = value.get("entry_anim")
     exit_ = value.get("exit_anim")
+    # 已移除的动画沿用全局样式的淡入淡出默认值，保留同一行的其他覆盖项。
+    if entry == "spectrum_rebuild":
+        entry = "fade"
+    if exit_ == "spectrum_rebuild":
+        exit_ = "fade"
     valid_entry = {
         *VISUAL_EXIT_LABELS,
         "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",

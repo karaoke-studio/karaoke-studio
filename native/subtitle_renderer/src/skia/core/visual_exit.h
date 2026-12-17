@@ -8,7 +8,7 @@ class SkImage;
 
 namespace subtitle::skia {
 enum class VisualExitKind {
-    None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Pixelate, Spectrum
+    None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Pixelate
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -26,8 +26,7 @@ struct VisualExit {
     bool fadesLineBand() const {
         return kind == VisualExitKind::Crt || kind == VisualExitKind::Glitch
             || kind == VisualExitKind::Vhs || kind == VisualExitKind::Hologram
-            || kind == VisualExitKind::Decode || kind == VisualExitKind::Pixelate
-            || kind == VisualExitKind::Spectrum;
+            || kind == VisualExitKind::Decode || kind == VisualExitKind::Pixelate;
     }
     // source 与字形外框均使用截图局部坐标，碎屑始终取自当前笔画和注音的真实颜色。
     void composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,

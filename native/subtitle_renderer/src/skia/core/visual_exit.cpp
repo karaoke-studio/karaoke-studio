@@ -310,7 +310,6 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "hologram") return VisualExitKind::Hologram;
     if (id == "data_decode") return VisualExitKind::Decode;
     if (id == "pixel_rebuild") return VisualExitKind::Pixelate;
-    if (id == "spectrum_rebuild") return VisualExitKind::Spectrum;
     return VisualExitKind::None;
 }
 
@@ -344,7 +343,6 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::Crt: drawCrt(canvas, source, ink, progress, em); break;
     case VisualExitKind::Decode:
     case VisualExitKind::Pixelate:
-    case VisualExitKind::Spectrum:
         drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, decodeCells);
         break;
     case VisualExitKind::Glitch:

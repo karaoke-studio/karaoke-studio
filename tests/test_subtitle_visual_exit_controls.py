@@ -11,6 +11,20 @@ from krok_helper.subtitle_render.frontend.properties.property_panel import Prope
 from krok_helper.subtitle_render.serialization.timing import line_animation_override_from_dict, line_animation_override_to_dict
 
 
+def test_removed_spectrum_falls_back_without_losing_other_animation_settings():
+    removed = "spectrum_rebuild"
+    fields = ("entry_anim", "exit_anim", "section_head_anim", "section_tail_anim")
+    saved = style_to_dict(style_from_dict(dict.fromkeys(fields, removed)))
+    assert all(saved[field] == "fade" for field in fields)
+    for field in ("entry_anim", "exit_anim"):
+        payload = dict(entry_anim="data_decode", exit_anim="pixel_rebuild",
+                       entry_duration_ms=725, exit_duration_ms=440, karaoke_anim="no_wipe")
+        restored = line_animation_override_from_dict({**payload, field: removed})
+        assert restored is not None
+        saved = line_animation_override_to_dict(restored)
+        assert {key: saved[key] for key in payload} == {**payload, field: "fade"}
+
+
 def test_visual_exits_are_independent_and_wind_direction_restores(qapp):
     """从菜单换挡再重新载入，所有退场均有自己的稳定 ID，风向只在需要时显示。"""
     panel = PropertyPanel()

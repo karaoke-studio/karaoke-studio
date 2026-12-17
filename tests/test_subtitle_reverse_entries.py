@@ -100,12 +100,12 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
-def test_reconstruction_locks_characters_coarsens_pixels_and_lowers_bars(binary, target):
+def test_reconstruction_locks_characters_and_coarsens_pixels(binary, target):
     track, base = mirror_source()
-    times = (1500, 4300, 4340, 4400, 4440, 4460, 4488, 4498)
+    times = (1500, 4300, 4340, 4400, 4460, 4488, 4498)
     frames = {}
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
-        for gen, kind in enumerate(("none", "data_decode", "pixel_rebuild", "spectrum_rebuild"), 1):
+        for gen, kind in enumerate(("none", "data_decode", "pixel_rebuild"), 1):
             style = replace(base, entry_anim=kind, exit_anim=kind)
             configure(process, upper_ir(binary, (track, style), 1))
             images, _ = collect(process, times, generation=gen)
@@ -130,13 +130,6 @@ def test_reconstruction_locks_characters_coarsens_pixels_and_lowers_bars(binary,
 
     assert edges(4300) > edges(4340) > edges(4400) > edges(4460) > 0
     assert 0 < pixels[4498].max() < pixels[4460].max()
-
-    spectrum = frames["spectrum_rebuild"]
-    heights = {t: (frame > 64).sum(axis=0) for t, frame in spectrum.items()}
-    assert np.count_nonzero(np.diff((heights[4440] > 0).astype(int)) == 1) >= 8
-    assert np.unique(heights[4440]).size > 5
-    assert not np.array_equal(heights[4440], heights[4460])
-    assert heights[4460].max() > heights[4488].max() > heights[4498].max()
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
