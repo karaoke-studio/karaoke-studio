@@ -22,7 +22,9 @@ public:
     // `input` lets export workers prepare their own scene copies; without it
     // every sequence renders on the owner thread.
     void configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene>,
-                           std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input = {});
+                           std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input = {},
+                           ::subtitle::skia::ExportViewport viewport = {});
+    const ::subtitle::skia::ExportViewport& exportViewport() const;
     const char* profile() const;
     ProbeResult renderFrame(int, bool = false) override;
     // One straight-RGBA export frame. `rgba` is valid only during the sink call.

@@ -400,6 +400,54 @@ PreparedScene::PreparedScene(const SubtitleInput& input) : width_(input.width), 
     }
 }
 
+ExportViewport PreparedScene::exportViewport(bool enabled) const {
+    ExportViewport result{0, width_, height_};
+    if (!enabled || width_ <= 0 || height_ <= 0) return result;
+
+    SkRect content = SkRect::MakeEmpty();
+    float maxGlyphHeight = 0.f;
+    bool hasTitle = false;
+
+    for (const auto& line : lines_) {
+        hasTitle |= !line.titleWindows.empty();
+
+        SkRect lineBounds = line.paintBounds;
+        for (const auto& cell : line.cells) {
+            const auto glyphBounds = cell.path.computeTightBounds();
+            if (!glyphBounds.isEmpty()) {
+                content.join(glyphBounds);
+                maxGlyphHeight = std::max(maxGlyphHeight, glyphBounds.height());
+            }
+            if (!cell.path.isEmpty()) lineBounds.join(cell.path.getBounds());
+        }
+
+        if (!lineBounds.isEmpty()) {
+            float minimumTranslationY = 0.f;
+            for (const auto& translation : line.translations)
+                minimumTranslationY = std::min(minimumTranslationY, translation.y);
+            lineBounds.offset(0.f, minimumTranslationY);
+            content.join(lineBounds);
+        }
+    }
+
+    if (hasTitle || content.isEmpty() || !std::isfinite(maxGlyphHeight)
+        || maxGlyphHeight <= 0.f)
+        return result;
+
+    const float candidate = std::floor(content.top() - maxGlyphHeight);
+    if (!std::isfinite(candidate) || candidate <= 0.f) return result;
+
+    const auto bounded = std::min(candidate, float(height_));
+    int cropTop = static_cast<int>(bounded);
+    cropTop &= ~1;
+    if (cropTop <= 0 || cropTop * 8 < height_ || height_ - cropTop <= 0)
+        return result;
+
+    result.top = cropTop;
+    result.height = height_ - cropTop;
+    return result;
+}
+
 SkPoint PreparedScene::Line::translationAt(int timeMs) const {
     for (const auto& translation : translations)
         if (translation.startMs <= timeMs && timeMs < translation.endMs) return {translation.x, translation.y};
@@ -543,8 +591,9 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
         const int chained = std::max(line.postFilters.chainedCount(), line.postFilters.active() ? 1 : 0);
         const float pad = chained ? 128.f * float(chained) * std::max(.25f, line.postFilters.layoutScale()) : 2.f;
         region.outset(pad, pad);
-        // 黑洞收缩时，原本在视口外的字也会经过行中心，不能提前裁掉。
-        if (effect.kind != VisualExitKind::BlackHole && !region.intersect(visible)) return;
+        // 向行中心收缩时，原本在视口外的字也会进入画面，不能提前裁掉。
+        const bool contracts = effect.kind == VisualExitKind::BlackHole || effect.kind == VisualExitKind::SpaceFold;
+        if (!contracts && !region.intersect(visible)) return;
     }
     // 预算跟随原始行/文档分辨率，视口平移或裁剪不会改变随机网格密度。
     const bool needsWideBudget = line.shapeSignal || line.volumeSignal || !line.particles.empty() || line.scanline.shape
@@ -589,8 +638,10 @@ bool PreparedScene::hasContent(int tMs) const {
     return false;
 }
 
-void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
+void PreparedScene::draw(SkCanvas& canvas, int tMs, int cropTop) const {
     canvas.clear(SK_ColorTRANSPARENT);
+    SkAutoCanvasRestore cropRestore(&canvas, true);
+    if (cropTop != 0) canvas.translate(0.f, -float(cropTop));
     if (lineBand_.image) {
         SkAutoCanvasRestore restoreBand(&canvas, !viewport_.isIdentity());
         if (!viewport_.isIdentity()) canvas.concat(viewport_);

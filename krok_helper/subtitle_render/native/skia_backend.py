@@ -81,6 +81,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         self._compiler = SkiaSceneCompiler()
         self.selection = selection or SkiaSelection.from_environment()
         self.skia_info: dict[str, Any] = {}
+        self.export_viewport: dict[str, int | bool] | None = None
         self._on_backend_info = on_backend_info or logging.getLogger(__name__).info
 
     def start(self) -> dict[str, Any]:
@@ -201,7 +202,10 @@ class SkiaRendererProcess(SkiaSidecarProcess):
             if progress is not None:
                 progress()
             rpc_started = time.monotonic()
-            self._send({"cmd": "configure", "ir": built_ir})
+            request = {"cmd": "configure", "ir": built_ir}
+            if kwargs.get("export_crop", False):
+                request["export_crop"] = {"version": 1, "enabled": True}
+            self._send(request)
             try:
                 response = self._expect_ok(self._read_until_event(
                     "configured",
@@ -287,6 +291,31 @@ class SkiaRendererProcess(SkiaSidecarProcess):
         if ir.get('skia_resource_id') != out.get('skia_resource_id'):
             raise NativeRendererError(SourceMessage('Skia 场景未确认几何资源'))
         self._compiler.accept(ir.get('skia_resource_id'))
+        viewport = out.get("export_viewport")
+        if viewport is not None:
+            try:
+                top = int(viewport["top"])
+                viewport_width = int(viewport["width"])
+                viewport_height = int(viewport["height"])
+                logical_width = int(out["width"])
+                logical_height = int(out["height"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise NativeRendererError(SourceMessage("Skia 导出裁剪响应无效")) from exc
+            if (
+                viewport_width != logical_width
+                or top < 0
+                or viewport_height <= 0
+                or top + viewport_height != logical_height
+                or bool(viewport.get("cropped")) != (top > 0)
+            ):
+                raise NativeRendererError(SourceMessage("Skia 导出裁剪尺寸关系无效"))
+            out["export_viewport"] = {
+                "top": top,
+                "width": viewport_width,
+                "height": viewport_height,
+                "cropped": top > 0,
+            }
+        self.export_viewport = out.get("export_viewport")
         self.skia_info = out.get("backend_info", {})
         info = self.skia_info
         target = "GPU" if info.get("execution_target") == "gpu" else "Raster CPU"

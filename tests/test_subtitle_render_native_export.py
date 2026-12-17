@@ -208,6 +208,24 @@ class _FakeNativeRendererProcess:
         self.cancels.append(int(generation))
 
 
+class _CroppedFakeNativeRendererProcess(_FakeNativeRendererProcess):
+    export_viewport = {
+        "top": 688,
+        "width": 1920,
+        "height": 392,
+        "cropped": True,
+    }
+
+
+class _OddCropFakeNativeRendererProcess(_FakeNativeRendererProcess):
+    export_viewport = {
+        "top": 1,
+        "width": 2,
+        "height": 2,
+        "cropped": True,
+    }
+
+
 def test_iter_native_rgba_frames_yields_ordered_bytes_across_chunks(monkeypatch) -> None:
     _FakeNativeRendererProcess.instances.clear()
     monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
@@ -259,6 +277,82 @@ def test_skia_export_rejects_odd_yuva_sizes_before_starting_the_sidecar(monkeypa
             process_factory=_FakeNativeRendererProcess, pixel_format="yuva420p",
         ))
     assert _FakeNativeRendererProcess.instances == []
+
+
+def test_skia_export_uses_cropped_viewport_for_all_rgba_ranges(monkeypatch) -> None:
+    _CroppedFakeNativeRendererProcess.instances.clear()
+    monkeypatch.setattr(ne, "SharedFrameRingReader", _FakeRingReader)
+
+    frames = list(ne.iter_native_rgba_frames_at_times(
+        _track(),
+        Style(),
+        list(range(50)),
+        width=1920,
+        height=1080,
+        fps=60,
+        threads=1,
+        process_factory=_CroppedFakeNativeRendererProcess,
+        export_crop=True,
+    ))
+
+    assert len(frames) == 50
+    process = _CroppedFakeNativeRendererProcess.instances[-1]
+    expected_slot = ne._shared_frame_slot_bytes(1920, 392, "rgba8888")
+    expected_first_range = min(
+        50,
+        ne._NATIVE_MAX_RING_BYTES // expected_slot,
+        ne._NATIVE_MAX_RANGE_FRAMES,
+    )
+    assert process.ranges[0]["ring_slots"] == expected_first_range
+    assert all(
+        item["ring_slots"] <= ne._NATIVE_MAX_RING_FRAMES
+        for item in process.ranges
+    )
+    assert process.configures[0][1]["width"] == 1920
+    assert process.configures[0][1]["height"] == 1080
+
+
+def test_skia_export_cropped_yuva_capacity_uses_actual_frame_height() -> None:
+    full = ne._range_frames(
+        None,
+        workers=16,
+        width=1920,
+        height=1080,
+        remaining=10_000,
+        pixel_format="yuva420p",
+    )
+    cropped = ne._range_frames(
+        None,
+        workers=16,
+        width=1920,
+        height=392,
+        remaining=10_000,
+        pixel_format="yuva420p",
+    )
+
+    assert cropped > full
+    assert (
+        cropped * ne._shared_frame_slot_bytes(1920, 392, "yuva420p")
+        <= 256 * 1024 * 1024
+    )
+    assert cropped <= ne._NATIVE_MAX_RANGE_FRAMES
+
+
+def test_skia_export_rejects_odd_cropped_yuva_viewport(monkeypatch) -> None:
+    _OddCropFakeNativeRendererProcess.instances.clear()
+
+    with pytest.raises(ne.NativeRendererError, match="even"):
+        list(ne.iter_native_rgba_frames_at_times(
+            _track(),
+            Style(),
+            [0],
+            width=2,
+            height=3,
+            fps=60,
+            process_factory=_OddCropFakeNativeRendererProcess,
+            export_crop=True,
+            pixel_format="yuva420p",
+        ))
 
 
 def test_saved_benchmark_workers_override_the_default_gpu_cap(monkeypatch, tmp_path) -> None:

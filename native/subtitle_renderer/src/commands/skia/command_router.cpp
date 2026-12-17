@@ -63,7 +63,10 @@ void SkiaCommandRouter::synchronous(const QJsonObject& request) {
             if (ir.contains("skia_layout") || ir.value("skia_update").toBool()) {
                 auto candidate = scenes_.prepare(ir, &resources_);
                 width = candidate.input->width; height = candidate.input->height;
-                static_cast<SkiaBackend&>(backend).configurePrepared(candidate.prepared, candidate.input);
+                const bool exportCrop = request.value("export_crop").toObject().value("enabled").toBool();
+                const auto viewport = candidate.prepared->exportViewport(exportCrop);
+                static_cast<SkiaBackend&>(backend).configurePrepared(
+                    candidate.prepared, candidate.input, viewport);
                 scenes_.accept(candidate);
                 out.insert("metrics_identity", candidate.metrics);
                 out.insert("skia_resource_id", candidate.id);
@@ -79,6 +82,17 @@ void SkiaCommandRouter::synchronous(const QJsonObject& request) {
             for (auto it = state.begin(); it != state.end(); ++it) out.insert(it.key(), it.value());
             out.insert("incremental", ir.value("skia_update").toBool());
             out.insert("width", width); out.insert("height", height);
+            if (const auto* skia = dynamic_cast<const SkiaBackend*>(&backend)) {
+                const auto& viewport = skia->exportViewport();
+                QJsonObject exportViewport{
+                    {"version", 1},
+                    {"top", viewport.top},
+                    {"width", viewport.width},
+                    {"height", viewport.height},
+                    {"cropped", viewport.cropped()},
+                };
+                out.insert("export_viewport", exportViewport);
+            }
             if (ir.contains("skia_layout")) out.insert("metrics_identity", ir.value("skia_layout").toObject().value("metrics_identity"));
             out.insert("schema", 3);
         } else if (cmd == "backend_info" || cmd == "gpu_diagnostics" || cmd == "diagnostics")

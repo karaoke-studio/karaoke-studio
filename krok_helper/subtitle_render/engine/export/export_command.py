@@ -1011,6 +1011,7 @@ def build_render_command(
     duration_ms: int | None = None,
     preview_image_path: Path | None = None,
     preview_width: int | None = None,
+    subtitle_viewport: dict[str, int] | None = None,
 ) -> list[str]:
     """Build the ffmpeg command used by the subtitle export executor."""
 
@@ -1027,7 +1028,9 @@ def build_render_command(
     )
     output_seconds = selected.duration_seconds if selected else duration_seconds
     roll_plan = resolve_roll_timeline(job)
-    pipe_w, pipe_h = job.width, job.height
+    pipe_w = int(subtitle_viewport["width"]) if subtitle_viewport else job.width
+    pipe_h = int(subtitle_viewport["height"]) if subtitle_viewport else job.height
+    crop_top = int(subtitle_viewport.get("top", 0)) if subtitle_viewport else 0
     mp4 = job.output_format == OUTPUT_FORMAT_MP4
     # Rawvideo carries no matrix metadata. Tag the sidecar's YUVA before
     # overlay negotiates its inputs, or FFmpeg can convert it as BT.601.
@@ -1035,7 +1038,7 @@ def build_render_command(
     filter_graph = (
         background_graph(job, duration_seconds, roll_plan)[0]
         + f"[0:v:0]{subtitle_filter},setpts=PTS-STARTPTS[ov];"
-        + f"[bg][ov]overlay=0:0:format={overlay_format(job)}"
+        + f"[bg][ov]overlay=0:{crop_top}:format={overlay_format(job)}"
         + ("[vraw]" if mp4 else "[v]")
     )
     if mp4:

@@ -4,6 +4,7 @@
 #include "wipe_group.h"
 #include <memory>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 class SkCanvas;
@@ -33,15 +34,25 @@ struct SubtitleInput {
     int height = 0;
     std::vector<SubtitleLine> lines;
 };
+struct ExportViewport {
+    int top = 0;
+    int width = 0;
+    int height = 0;
+    bool cropped() const { return top > 0; }
+};
+
 class PreparedScene {
 public:
     explicit PreparedScene(const SubtitleInput& input);
     explicit PreparedScene(const ResolvedSubtitleInput& input);
-    void draw(SkCanvas& canvas, int tMs) const;
+    ExportViewport exportViewport(bool enabled) const;
+    void draw(SkCanvas& canvas, int tMs, int cropTop = 0) const;
     // False when draw() would only clear the canvas to transparent.
     bool hasContent(int tMs) const;
     int width() const { return width_; }
     int height() const { return height_; }
+    int targetWidth(int cropTop = 0) const { return width_; }
+    int targetHeight(int cropTop = 0) const { return height_ - cropTop; }
 private:
     struct Cell {
         SkPath path;

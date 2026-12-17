@@ -13,8 +13,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
 
 
 @pytest.mark.parametrize(("scope", "old_id", "expected", "family_name", "count"), (
-    ("entry", "snow_solid", "雪花（实心）", "飘舞", 33),
-    ("exit", "rise", "向上移动", "整行移动", 33),
+    ("entry", "snow_solid", "雪花（实心）", "飘舞", 34),
+    ("exit", "rise", "向上移动", "整行移动", 34),
     ("sing_fx", "twinkle_classic", "原地闪烁（旧版）", "星光闪烁", 10),
     ("scanline_effect", "snow_solid", "实心", "雪花", 6),
 ))

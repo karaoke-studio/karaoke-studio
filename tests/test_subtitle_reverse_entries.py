@@ -104,6 +104,38 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_space_fold_closes_from_reading_end_to_one_edge(binary, target):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, entry_anim="space_fold", exit_anim="space_fold", font_size_px=72,
+                    entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for generation, rtl in enumerate((False, True), 1):
+            configure(process, upper_ir(binary, (track, replace(style, right_to_left=rtl)), 1))
+            frames, _ = collect(process, (25, 250, 3900, 4140, 4200, 4380, 4440), generation=generation)
+            # 等高的 H 在折脊处会抬高。行尾先折，行首仍然平整。
+            y, x = np.nonzero(frames[3][..., 3] > 70)
+            third = np.ptp(x) / 3
+            left = np.ptp(y[x < x.min() + third])
+            right = np.ptp(y[x > x.max() - third])
+            assert (left - right if rtl else right - left) > 3
+            widths = [np.ptp(np.nonzero(f[..., 3] > 70)[1]) for f in frames[2:]]
+            assert all(a > b for a, b in zip(widths, widths[1:]))
+            # 出入场都经过行中心的细竖边。
+            _, full = np.nonzero(frames[1][..., 3] > 70)
+            for frame in (frames[0], frames[-1]):
+                y, x = np.nonzero(frame[..., 3] > 70)
+                assert np.ptp(x) <= 3 and np.ptp(y) > 30
+                assert abs(x.mean() - (full.min() + full.max()) / 2) < 2
+            if not rtl:
+                mid = frames[3]
+        # Utopia 改用全画布截图，透明余量不应让唱完的笔画在折面上变形。
+        configure(process, upper_ir(binary, (track, replace(style, karaoke_anim="utopia")), 1))
+        folded = collect(process, (4140,), generation=3)[0][0]
+        assert np.abs(mid[..., 3].astype(int) - folded[..., 3]).mean() < .1
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_black_hole_bends_inner_strokes_and_collapses_to_line_center(binary, target):
     # 等高字形的中轴原本水平，可直接测量内外侧笔画的弯曲程度。
     _, base = sample()
