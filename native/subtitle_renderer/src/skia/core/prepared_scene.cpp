@@ -543,8 +543,9 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
         const int chained = std::max(line.postFilters.chainedCount(), line.postFilters.active() ? 1 : 0);
         const float pad = chained ? 128.f * float(chained) * std::max(.25f, line.postFilters.layoutScale()) : 2.f;
         region.outset(pad, pad);
-        // 黑洞收缩时，原本在视口外的字也会经过行中心，不能提前裁掉。
-        if (effect.kind != VisualExitKind::BlackHole && !region.intersect(visible)) return;
+        // 向行中心收缩时，原本在视口外的字也会进入画面，不能提前裁掉。
+        const bool contracts = effect.kind == VisualExitKind::BlackHole || effect.kind == VisualExitKind::SpaceFold;
+        if (!contracts && !region.intersect(visible)) return;
     }
     // 预算跟随原始行/文档分辨率，视口平移或裁剪不会改变随机网格密度。
     const bool needsWideBudget = line.shapeSignal || line.volumeSignal || !line.particles.empty() || line.scanline.shape

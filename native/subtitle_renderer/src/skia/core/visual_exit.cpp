@@ -191,6 +191,83 @@ struct Mesh {
     }
 };
 
+// 每对折面共用一条凸起的折脊。按书写顺序打开，倒过来从行尾逐折合拢。
+void drawSpaceFold(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p,
+                   float em, bool vertical, bool reverse) {
+    const float length = vertical ? ink.height() : ink.width();
+    const float height = vertical ? ink.width() : ink.height();
+    const float start = vertical ? ink.top() : ink.left();
+    const float center = start + .5f * length;
+    const float axis = vertical ? ink.centerX() : ink.centerY();
+    const float end = vertical ? source.height() : source.width();
+    const float across = vertical ? source.width() : source.height();
+    const auto point = [vertical](float u, float v) {
+        return vertical ? SkPoint{v, u} : SkPoint{u, v};
+    };
+    constexpr int maxPairs = 9;
+    const int pairs = std::clamp(int(std::round(length / (1.3f * em))), 2, maxPairs);
+    const float face = length / (2 * pairs);
+    const float edge = std::max(1.4f, .032f * em);
+    std::array<float, maxPairs> widths{}, depths{};
+    float span = 0.f;
+    for (int i = 0; i < pairs; ++i) {
+        const float delay = .32f * (reverse ? i : pairs - 1 - i) / (pairs - 1);
+        const float t = unit((p - delay) / .58f);
+        const float angle = 1.5707963f * t * t * (3.f - 2.f * t);
+        widths[i] = std::max(edge / (2 * pairs), face * std::cos(angle));
+        depths[i] = std::sin(angle);
+        span += 2.f * widths[i];
+    }
+
+    // 只在笔画压到几个像素时交接给侧边，避免亚像素采样使折扇末端闪烁。
+    const float side = unit((4.f * edge - span) / (3.f * edge));
+    if (side < 1.f) {
+        Mesh mesh;
+        float x = center - .5f * span;
+        for (int i = 0; i < pairs; ++i) {
+            const float depth = depths[i];
+            const float left = -.5f * (depth + depths[std::max(0, i - 1)]);
+            const float right = -.5f * (depth + depths[std::min(pairs - 1, i + 1)]);
+            for (int half = 0; half < 2; ++half) {
+                const int index = i * 2 + half;
+                const float u = start + face * index;
+                // 组合特效可能截取整张画布。按字面细分梯形，避免透明余量放大三角形插值误差。
+                // 四周另接一圈网格，保留描边和滤镜伸出字面的部分。
+                const auto vertex = [&](float t, float v) {
+                    const float z = half ? std::lerp(depth, right, unit(t)) : std::lerp(left, depth, unit(t));
+                    const float y = v + z * (.15f * (v - axis) - .09f * height);
+                    const float shade = half ? .40f + .30f * unit(t) : .23f * (1.f - unit(t));
+                    const auto c = unsigned(std::lround(255.f * (1.f - depth * shade)));
+                    mesh.vertex(point(u + t * face, v), point(x + t * widths[i], y),
+                                SkColorSetARGB(unsigned(255.f * (1.f - side)), c, c, c));
+                };
+                constexpr int slices = 6;
+                for (int k = index == 0 ? -1 : 0; k < slices + (index == 2 * pairs - 1); ++k) {
+                    const float lo = k < 0 ? -start / face : float(k) / slices;
+                    const float hi = k == slices ? (end - u) / face : float(k + 1) / slices;
+                    if (hi <= lo) continue;
+                    for (int j = -1; j <= slices; ++j) {
+                        const float top = j < 0 ? 0.f : axis + height * (float(j) / slices - .5f);
+                        const float bottom = j == slices ? across : axis + height * (float(j + 1) / slices - .5f);
+                        if (bottom <= top) continue;
+                        vertex(lo, top); vertex(hi, top); vertex(hi, bottom);
+                        vertex(lo, top); vertex(hi, bottom); vertex(lo, bottom);
+                    }
+                }
+                x += widths[i];
+            }
+        }
+        mesh.draw(canvas, source);
+    }
+    if (side > 0.f) {
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setStrokeWidth(edge);
+        paint.setColor(SkColorSetARGB(unsigned(255.f * side * unit((1.f - p) / .08f)), 224, 237, 255));
+        canvas.drawLine(point(center, axis - .65f * height), point(center, axis + .52f * height), paint);
+    }
+}
+
 // 大画布和很小的字号也保持有界网格；正常歌词仍按字高决定碎屑大小。
 float tileSize(float budgetArea, float requested) {
     return std::max({2.f, requested, std::sqrt(budgetArea / 20000.f)});
@@ -382,6 +459,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "pixel_rebuild") return VisualExitKind::Pixelate;
     if (id == "dimension_slash") return VisualExitKind::DimensionSlash;
     if (id == "black_hole") return VisualExitKind::BlackHole;
+    if (id == "space_fold") return VisualExitKind::SpaceFold;
     return VisualExitKind::None;
 }
 
@@ -415,6 +493,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::Crt: drawCrt(canvas, source, ink, progress, em); break;
     case VisualExitKind::DimensionSlash: drawSlashes(canvas, source, ink, progress, em, vertical); break;
     case VisualExitKind::BlackHole: drawBlackHole(canvas, source, ink, progress, em); break;
+    case VisualExitKind::SpaceFold: drawSpaceFold(canvas, source, ink, progress, em, vertical, reverse); break;
     case VisualExitKind::Decode:
     case VisualExitKind::Pixelate:
         drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, decodeCells);
