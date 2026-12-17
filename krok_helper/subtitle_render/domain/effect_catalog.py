@@ -14,6 +14,10 @@ class AnimationGroupSpec:
     values: tuple[str, ...]
 
 
+# 数据解码复用整行渲染器，但菜单按逐字锁定的表现分类。
+_LIGHT_EFFECTS = tuple(key for key in VISUAL_EXIT_LABELS if key != "data_decode")
+
+
 ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
     AnimationGroupSpec(
         key="basic",
@@ -34,13 +38,14 @@ ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "wave_in",
             "stretch_in",
             "random_zoom",
+            "data_decode",
         ),
     ),
     AnimationGroupSpec(
         key="fx",
         tab_label="光效",
         header_label="光效溶解",
-        values=("glow_in", "noise", "assemble_in", *VISUAL_EXIT_LABELS),
+        values=("glow_in", "noise", "assemble_in", *_LIGHT_EFFECTS),
     ),
     AnimationGroupSpec(
         key="particle",
@@ -81,13 +86,14 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "converge_out",
             "stretch_out",
             "random_zoom",
+            "data_decode",
         ),
     ),
     AnimationGroupSpec(
         key="fx",
         tab_label="光效",
         header_label="光效溶解",
-        values=("glow_out", "noise", "dissolve_out", *VISUAL_EXIT_LABELS),
+        values=("glow_out", "noise", "dissolve_out", *_LIGHT_EFFECTS),
     ),
     AnimationGroupSpec(
         key="particle",
