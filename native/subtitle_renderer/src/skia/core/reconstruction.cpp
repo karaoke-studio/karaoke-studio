@@ -2,9 +2,7 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
-#include "include/core/SkMatrix.h"
 #include "include/core/SkPathBuilder.h"
-#include "include/core/SkPathUtils.h"
 #include "include/core/SkShader.h"
 #include "include/effects/SkRuntimeEffect.h"
 
@@ -15,13 +13,8 @@
 
 namespace subtitle::skia {
 namespace {
-// 5×7 点阵十六进制字符及其深色底衬。只构造一次，绘制时不依赖系统字体或随机数状态。
-struct CodeGlyph {
-    SkPath fill;
-    SkPath halo; // 字面坐标下预先描边，缩放后与逐字描边同宽，可并入同一条路径
-};
-
-const CodeGlyph& codeGlyph(unsigned index) {
+// 5×7 点阵十六进制字符。只构造一次，绘制时不依赖系统字体或随机数状态。
+const SkPath& codeGlyph(unsigned index) {
     static const auto glyphs = [] {
         constexpr unsigned char rows[][7] = {
             {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31}, {30,1,1,14,1,1,30},
@@ -29,20 +22,16 @@ const CodeGlyph& codeGlyph(unsigned index) {
             {14,17,17,14,17,17,14}, {14,17,17,15,1,1,14}, {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
             {15,16,16,16,16,16,15}, {30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
         };
-        SkPaint outline;
-        outline.setStyle(SkPaint::kStrokeAndFill_Style);
-        outline.setStrokeWidth(.36f);
-        std::array<CodeGlyph, std::size(rows)> result;
-        for (unsigned i = 0; i < result.size(); ++i) {
+        std::array<SkPath, std::size(rows)> paths;
+        for (unsigned i = 0; i < paths.size(); ++i) {
             SkPathBuilder builder;
             for (int y = 0; y < 7; ++y)
                 for (int x = 0; x < 5; ++x)
                     if (rows[i][y] & (16 >> x))
                         builder.addRect(SkRect::MakeXYWH(x - 2.5f, y - 3.5f, .96f, .96f));
-            result[i].fill = builder.detach();
-            result[i].halo = skpathutils::FillPathWithPaint(result[i].fill, outline);
+            paths[i] = builder.detach();
         }
-        return result;
+        return paths;
     }();
     return glyphs[index % glyphs.size()];
 }
@@ -68,28 +57,25 @@ void drawDecode(SkCanvas& canvas, const SkImage& source, const SkRect& ink, floa
         canvas.clipRect(clip);
         canvas.drawImage(&source, 0.f, 0.f);
     }
-    // 乱码按颜色并成整行路径：底衬一次、当前锁定位白字一次、两种荧光色各一次，
-    // 绘制调用数不随字数增长。
     const unsigned tick = unsigned(p * 25.f);
-    SkPathBuilder halo, cursor, green, cyan;
+    SkPaint paint;
+    paint.setAntiAlias(true);
     for (auto i = fixed; i < cells.size(); ++i) {
         const auto box = cells[i].makeOffset(ink.left(), ink.top());
         if (canvas.quickReject(box)) continue;
         const float scale = std::min({box.width() / 5.f, box.height() / 7.f, em * .108f});
         const unsigned seed = unsigned(i) * 37u + tick * (5u + 2u * (unsigned(i) % 5u));
         const auto& glyph = codeGlyph(seed ^ (seed >> 4));
-        const auto place = SkMatrix::Translate(box.centerX(), box.centerY()).preScale(scale, scale);
-        halo.addPath(glyph.halo, place);
-        (i == fixed ? cursor : seed % 3u ? green : cyan).addPath(glyph.fill, place);
-    }
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    const std::pair<SkPathBuilder*, SkColor> layers[] = {
-        {&halo, 0xCF063844}, {&cursor, 0xFFFFFFFF}, {&green, 0xFF54FFBC}, {&cyan, 0xFF51DDFF}};
-    for (const auto& [path, color] : layers) {
-        if (path->isEmpty()) continue;
-        paint.setColor(color);
-        canvas.drawPath(path->detach(), paint);
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.translate(box.centerX(), box.centerY());
+        canvas.scale(scale, scale);
+        paint.setColor(0xCF063844);
+        paint.setStyle(SkPaint::kStrokeAndFill_Style);
+        paint.setStrokeWidth(.36f);
+        canvas.drawPath(glyph, paint);
+        paint.setStyle(SkPaint::kFill_Style);
+        paint.setColor(i == fixed ? 0xFFFFFFFF : (seed % 3u ? 0xFF54FFBC : 0xFF51DDFF));
+        canvas.drawPath(glyph, paint);
     }
 }
 
