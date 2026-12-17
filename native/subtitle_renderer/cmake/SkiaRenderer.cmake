@@ -35,6 +35,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/prepared_line.cpp
             src/skia/core/noise_transition.cpp src/skia/core/visual_exit.cpp
             src/skia/core/signal_transition.cpp
+            src/skia/core/reconstruction.cpp
             src/skia/core/shape_signal.cpp src/effects/signal_state.cpp
             src/skia/core/signal_paths.cpp thirdparty/clipper2/src/clipper.engine.cpp
             src/skia/core/volume_signal.cpp

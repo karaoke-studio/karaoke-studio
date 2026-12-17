@@ -308,6 +308,9 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "signal_glitch") return VisualExitKind::Glitch;
     if (id == "vhs_rewind") return VisualExitKind::Vhs;
     if (id == "hologram") return VisualExitKind::Hologram;
+    if (id == "data_decode") return VisualExitKind::Decode;
+    if (id == "pixel_rebuild") return VisualExitKind::Pixelate;
+    if (id == "spectrum_rebuild") return VisualExitKind::Spectrum;
     return VisualExitKind::None;
 }
 
@@ -328,7 +331,8 @@ float VisualExit::exitProgress(int timeMs, int displayEndMs) const {
 }
 
 void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
-                           float progress, bool vertical, bool reverse, float gridBudgetArea) const {
+                           float progress, bool vertical, bool reverse, float gridBudgetArea,
+                           std::span<const SkRect> decodeCells) const {
     const float em = std::max(4.f, fontPx);
     switch (kind) {
     case VisualExitKind::Wind:
@@ -338,6 +342,11 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
         break;
     case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
     case VisualExitKind::Crt: drawCrt(canvas, source, ink, progress, em); break;
+    case VisualExitKind::Decode:
+    case VisualExitKind::Pixelate:
+    case VisualExitKind::Spectrum:
+        drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, decodeCells);
+        break;
     case VisualExitKind::Glitch:
     case VisualExitKind::Vhs:
     case VisualExitKind::Hologram:

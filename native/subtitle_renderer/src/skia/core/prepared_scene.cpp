@@ -286,6 +286,17 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                     for (const auto& layer : group.phases) line.paintBounds.join(layer.sourceBounds());
         }
         if (!line.paintBounds.isEmpty()) line.paintBounds.outset(1.f, 1.f);
+        if (line.visualEntry.kind == VisualExitKind::Decode || line.visualExit.kind == VisualExitKind::Decode) {
+            for (const auto& cell : source.cells) {
+                const auto box = cell.bitmap ? cell.bitmap->box : cell.path.getBounds();
+                if (!box.isEmpty())
+                    line.decodeCells.push_back(box.makeOffset(-line.paintBounds.left(), -line.paintBounds.top()));
+            }
+            std::ranges::sort(line.decodeCells, {}, [&](const SkRect& box) {
+                if (line.vertical) return box.centerY();
+                return line.wipeRightToLeft ? -box.centerX() : box.centerX();
+            });
+        }
         if (std::ranges::any_of(source.cells, [](const auto& cell) {
                 return cell.bitmap && cell.bitmap->decorate;
             })) {
@@ -559,7 +570,7 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.translate(float(capture.left()), float(capture.top()));
     ink.offset(float(-capture.left()), float(-capture.top()));
-    effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area);
+    effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area, line.decodeCells);
 }
 
 bool PreparedScene::hasContent(int tMs) const {

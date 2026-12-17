@@ -100,6 +100,46 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_reconstruction_locks_characters_coarsens_pixels_and_lowers_bars(binary, target):
+    track, base = mirror_source()
+    times = (1500, 4300, 4340, 4400, 4440, 4460, 4488, 4498)
+    frames = {}
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for gen, kind in enumerate(("none", "data_decode", "pixel_rebuild", "spectrum_rebuild"), 1):
+            style = replace(base, entry_anim=kind, exit_anim=kind)
+            configure(process, upper_ir(binary, (track, style), 1))
+            images, _ = collect(process, times, generation=gen)
+            frames[kind] = {t: image[..., 3] for t, image in zip(times, images, strict=True)}
+            assert np.array_equal(frames[kind][1500], frames["none"][1500])
+
+    # 退场中途仅尾部变成乱码。全部解锁后仍在换码，断电时立即清空。
+    code = frames["data_decode"]
+    _, xs = np.nonzero(code[4300] > 128)
+    diff = np.abs(code[4400].astype(int) - code[4300]) > 18
+    quarter = np.ptp(xs) // 4
+    assert not diff[:, :xs.min() + quarter].any()
+    assert diff[:, xs.max() - quarter:].sum() > 100
+    assert not np.array_equal(code[4460], code[4488])
+    assert code[4488].any() and not code[4498].any()
+
+    # 同一块内 alpha 一致，按发生跳变的列数检查逐级马赛克。
+    pixels = frames["pixel_rebuild"]
+    def edges(t):
+        a = pixels[t]
+        return np.count_nonzero(np.any(a[:, 1:] != a[:, :-1], axis=0))
+
+    assert edges(4300) > edges(4340) > edges(4400) > edges(4460) > 0
+    assert 0 < pixels[4498].max() < pixels[4460].max()
+
+    spectrum = frames["spectrum_rebuild"]
+    heights = {t: (frame > 64).sum(axis=0) for t, frame in spectrum.items()}
+    assert np.count_nonzero(np.diff((heights[4440] > 0).astype(int)) == 1) >= 8
+    assert np.unique(heights[4440]).size > 5
+    assert not np.array_equal(heights[4440], heights[4460])
+    assert heights[4460].max() > heights[4488].max() > heights[4498].max()
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_signal_transitions_tear_roll_and_scan_only_around_singing(binary, target):
     """从同一行的真实帧检查撕裂、上卷、扫描方向和仅在关机前出现的两次闪烁。"""
     track, base = mirror_source()
