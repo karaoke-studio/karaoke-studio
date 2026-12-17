@@ -221,6 +221,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("hologram", "全息投影", "全息投影"),
     ("data_decode", "数据解码", "数据解码"), ("pixel_rebuild", "像素重构", "像素重构"),
     ("dimension_slash", "次元斩", "次元斩"),
+    ("black_hole", "黑洞引力", "黑洞引力"),
 ])
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):
     """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""

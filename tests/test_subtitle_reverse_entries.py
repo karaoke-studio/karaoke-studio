@@ -104,6 +104,49 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_black_hole_bends_inner_strokes_and_collapses_to_line_center(binary, target):
+    # 等高字形的中轴原本水平，可直接测量内外侧笔画的弯曲程度。
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, entry_anim="black_hole", exit_anim="black_hole", font_size_px=72,
+                    entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False)
+    times = (0, 50, 125, 250, 1500, 3900, 4050, 4200, 4380, 4440, 4500, 4050)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        frames, _ = collect(process, times)
+        plain = replace(style, entry_anim="none", exit_anim="none")
+        configure(process, upper_ir(binary, (track, plain), 1))
+        steady, _ = collect(process, (250, 1500, 3900), generation=2)
+
+    assert not frames[0].any() and not frames[10].any()
+    assert np.array_equal(frames[6], frames[-1])
+    for original, actual in zip(steady, frames[3:6], strict=True):
+        assert np.array_equal(original, actual)
+
+    def ink(frame):
+        return np.nonzero(frame[..., 3] > 70)
+
+    fy, fx = ink(frames[5])
+    cx, cy = (fx.min() + fx.max()) / 2, (fy.min() + fy.max()) / 2
+    y, x = ink(frames[6])
+    # 两侧向相反方向旋入，靠近中心的偏移大于远端，排除整行刚性旋转。
+    for side in (-1, 1):
+        u = side * (x - cx) / np.ptp(fx)
+        inner = y[(u > .10) & (u < .20)]
+        outer = y[u > .37]
+        assert side * (inner.mean() - cy) > abs(outer.mean() - cy) + 5
+
+    radii = []
+    for frame in frames[5:10]:
+        y, x = ink(frame)
+        radii.append(np.hypot(x - cx, y - cy).max())
+    assert all(a > b for a, b in zip(radii, radii[1:]))
+    assert radii[-1] < .05 * np.ptp(fx)
+    assert np.array_equal(frames[1][..., 3], frames[8][..., 3])
+    assert np.array_equal(frames[2][..., 3], frames[7][..., 3])
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_dimension_slash_crosses_lyric_then_separates_real_strokes(binary, target):
     track, base = mirror_source()
     style = replace(base, entry_anim="dimension_slash", exit_anim="dimension_slash")

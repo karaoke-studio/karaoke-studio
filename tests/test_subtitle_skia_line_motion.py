@@ -476,14 +476,14 @@ def test_line_band_follows_pudding_bounce_geometry(binary, project, tmp_path, ta
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 @pytest.mark.parametrize('kind', ['wind_dissolve', 'burn_erosion', 'digital_dissolve', 'crystal_shatter',
                                   'crt', 'signal_glitch', 'vhs_rewind', 'hologram',
-                                  'data_decode', 'pixel_rebuild', 'dimension_slash'])
+                                  'data_decode', 'pixel_rebuild', 'dimension_slash', 'black_hole'])
 @pytest.mark.parametrize('phase', ['entry', 'exit'])
 def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, target, kind, phase):
     track, style = motion_project(project, entry=kind if phase == 'entry' else 'none',
                                   exit=kind if phase == 'exit' else 'none')
     style = replace(style, entry_lead_ms=600, line_band_enabled=True,
                     line_band_image=str(static_band_image(tmp_path)), line_band_fill_mode='stretch',
-                    line_band_pad_top_px=95 if kind == 'dimension_slash' else 35)
+                    line_band_pad_top_px=95 if kind in ('dimension_slash', 'black_hole') else 35)
     ir = ir_for(binary, (track, style))
     line, = ir['skia_layout']['lines']
     assert line[f'visual_{phase}']['kind'] == kind
@@ -498,7 +498,7 @@ def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, tar
     left, top, right, _ = map(round, line['line_band_rect'])
     band_only = np.s_[max(0, top):top+20, max(0, left):right]
     if kind in ('crt', 'signal_glitch', 'vhs_rewind', 'hologram',
-                'data_decode', 'pixel_rebuild', 'dimension_slash'):
+                'data_decode', 'pixel_rebuild', 'dimension_slash', 'black_hole'):
         # 行底图只淡入淡出，在刀光和辉光范围以外取样。
         ordered = frames if phase == 'entry' else reversed(frames)
         empty, mid, full = [frame[band_only][..., 3].astype(int) for frame in ordered]

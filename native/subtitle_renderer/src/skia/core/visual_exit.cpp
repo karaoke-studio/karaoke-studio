@@ -94,6 +94,76 @@ void drawCrt(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p
     canvas.drawRect(SkRect::MakeLTRB(-extent - pad, -pad, extent + pad, pad), light);
 }
 
+// 直接在当前行的预乘图层上反向采样。用屏幕像素计算半径，长句和竖排也有圆形的中心。
+void drawBlackHole(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em) {
+    static const auto program = SkRuntimeEffect::MakeForShader(SkString(R"(
+        uniform shader content;
+        uniform float2 center;
+        uniform float radius;
+        uniform float spin;
+        uniform float scale;
+        uniform float horizon;
+        uniform float light;
+        half4 main(float2 pos) {
+            float2 d = pos - center;
+            float r2 = dot(d, d);
+            float r = sqrt(r2);
+            float field = 1.0 / (1.0 + r2 / (radius * radius));
+            float angle = spin * field * field;
+            float c = cos(angle), s = sin(angle);
+            float2 ray = float2(c * d.x + s * d.y, c * d.y - s * d.x);
+            // r_src² = (r² + b²) / scale²。越接近视界，径向采样间距越小，笔画拉得越长。
+            float lens = sqrt(1.0 + 2.56 * horizon * horizon / max(0.25, r2));
+            float2 q = ray * (lens / scale);
+            float2 smear = float2(-q.y, q.x) * (0.014 * angle);
+            half4 text = content.eval(center + q) * 0.60
+                       + content.eval(center + q + smear) * 0.25
+                       + content.eval(center + q - smear) * 0.15;
+            float edge = r - horizon;
+            float width = max(0.8, horizon * 0.10);
+            float rim = abs(edge) / width;
+            float arc = 0.72 + 0.28 * ray.x / max(r, 0.5);
+            float hot = 1.0 - smoothstep(0.0, 1.8, rim);
+            float halo = exp(-0.32 * rim);
+            float3 tint = mix(float3(0.55, 0.21, 1.0), float3(1.0, 0.52, 0.18), arc);
+            float a = light * arc * max(hot, 0.82 * halo);
+            half4 ring = half4(mix(tint, float3(1.0, 0.94, 0.81), hot) * a, a);
+            float shadow = light * (1.0 - smoothstep(-width, width, edge));
+            half4 core = half4(0.02, 0.01, 0.06, 1.0) * half(shadow);
+            return ring + (1.0 - ring.a) * (core + (1.0 - core.a) * text);
+        }
+    )"));
+    if (!program.effect) throw std::runtime_error(program.errorText.c_str());
+    const auto ramp = [p](float start, float end) {
+        const float t = unit((p - start) / (end - start));
+        return t * t * (3.f - 2.f * t);
+    };
+    const float scale = std::max(.005f, 1.f - ramp(.06f, .97f));
+    const float spin = 10.f * p * p * (2.f - p);
+    const float size = std::min(em, .85f * std::max(ink.width(), ink.height()));
+    const float radius = size * (.38f + scale);
+    const float light = ramp(0.f, .24f);
+    const float horizon = .15f * size * light * (1.f - ramp(.56f, 1.f));
+    SkRuntimeShaderBuilder shader(program.effect);
+    shader.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
+                                                SkSamplingOptions(SkFilterMode::kLinear));
+    shader.uniform("center") = SkV2{ink.centerX(), ink.centerY()};
+    shader.uniform("radius") = radius;
+    shader.uniform("spin") = spin;
+    shader.uniform("scale") = scale;
+    shader.uniform("horizon") = horizon;
+    shader.uniform("light") = light;
+    SkPaint paint;
+    paint.setShader(shader.makeShader());
+    paint.setAlphaf(1.f - ramp(.89f, 1.f));
+    // 切向位移不超过 radius * spin * max(x/(1+x²)²)，为旋出的字面留足空间。
+    const float pad = .33f * radius * spin + 2.f;
+    const auto cx = ink.centerX(), cy = ink.centerY();
+    const auto bounds = SkRect::MakeLTRB(cx * (1.f - scale), cy * (1.f - scale),
+        cx + (source.width() - cx) * scale, cy + (source.height() - cy) * scale);
+    canvas.drawRect(bounds.makeOutset(pad, pad), paint);
+}
+
 // 只由格子位置决定阈值、方向和转速。回拖、跳帧和多线程导出共享同一外观。
 float randomCell(int x, int y, unsigned salt) {
     const auto key = std::uint32_t(x) * 0x9e3779b1U ^ std::uint32_t(y) * 0x85ebca6bU;
@@ -311,6 +381,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "data_decode") return VisualExitKind::Decode;
     if (id == "pixel_rebuild") return VisualExitKind::Pixelate;
     if (id == "dimension_slash") return VisualExitKind::DimensionSlash;
+    if (id == "black_hole") return VisualExitKind::BlackHole;
     return VisualExitKind::None;
 }
 
@@ -343,6 +414,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
     case VisualExitKind::Crt: drawCrt(canvas, source, ink, progress, em); break;
     case VisualExitKind::DimensionSlash: drawSlashes(canvas, source, ink, progress, em, vertical); break;
+    case VisualExitKind::BlackHole: drawBlackHole(canvas, source, ink, progress, em); break;
     case VisualExitKind::Decode:
     case VisualExitKind::Pixelate:
         drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, decodeCells);
