@@ -100,6 +100,27 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_crt_pulls_all_four_corners_in_before_the_center(binary, target):
+    # 等高的 H 让四角收缩能与整行等比压扁区分开。
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHH", [])
+    style = replace(style, exit_anim="crt", exit_fade_ms=600, scanline_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        bent, full, replay = collect(process, (4020, 3900, 4020))[0]
+
+    assert np.array_equal(bent, replay)
+    fy, fx = np.nonzero(full[..., 3] > 128)
+    y, x = np.nonzero(bent[..., 3] > 128)
+    assert x.min() > fx.min() and x.max() < fx.max()
+    assert np.ptp(y) > .5 * np.ptp(fy)
+    edge = .10 * np.ptp(x)
+    for side in (y[x < x.min() + edge], y[x > x.max() - edge]):
+        assert side.min() > y.min() + .10 * np.ptp(y)
+        assert side.max() < y.max() - .10 * np.ptp(y)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_crt_collapses_annotated_line_to_beam_then_point(binary, target):
     track, base = mirror_source()
     style = replace(base, entry_anim="crt", exit_anim="crt")

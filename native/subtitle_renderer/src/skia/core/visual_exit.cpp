@@ -18,28 +18,52 @@ namespace subtitle::skia {
 namespace {
 float unit(float value) { return std::clamp(value, 0.f, 1.f); }
 
-// 关机先收窄垂直扫描范围，再收拢水平亮线，最后只剩荧光余晖。开机倒放同一相位。
+// 关机时四角先内收，中央随后压成亮线，最后只剩荧光余晖。开机倒放同一相位。
 void drawCrt(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em) {
     const auto ramp = [p](float start, float end) {
         const float t = unit((p - start) / (end - start));
         return t * t * (3.f - 2.f * t);
     };
-    const float collapse = ramp(0.f, .40f);
-    const float beam = ramp(.22f, .39f);
+    const float bend = ramp(0.f, .21f);
+    const float collapse = ramp(.04f, .43f);
+    const float beam = ramp(.26f, .42f);
     const float retract = ramp(.47f, .82f);
     const float afterglow = 1.f - ramp(.82f, 1.f);
-    const float widthScale = 1.f + .035f * collapse;
+    const float widthScale = 1.f - .065f * bend;
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.translate(ink.centerX(), ink.centerY());
     if (beam < 1.f) {
+        // 按整行墨迹宽高归一化，避免长句与短句的弯曲程度不同。
+        // 依次反解纵、横两个方向的收缩，边缘处限制形变，避免角落翻折。
+        static const auto warp = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader content;
+            uniform float2 center;
+            uniform float2 halfSize;
+            uniform float bend;
+            half4 main(float2 pos) {
+                float x = clamp(pos.x / halfSize.x, -1.0, 1.0);
+                pos.y /= 1.0 - 0.62 * bend * x * x;
+                float y = clamp(pos.y / halfSize.y, -1.0, 1.0);
+                pos.x /= 1.0 - 0.10 * bend * y * y;
+                return content.eval(center + pos);
+            }
+        )"));
+        if (!warp.effect) throw std::runtime_error(warp.errorText.c_str());
+        SkRuntimeShaderBuilder shader(warp.effect);
+        shader.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
+                                                    SkSamplingOptions(SkFilterMode::kLinear));
+        shader.uniform("center") = SkV2{ink.centerX(), ink.centerY()};
+        shader.uniform("halfSize") = SkV2{.5f * ink.width(), .5f * ink.height()};
+        shader.uniform("bend") = bend;
         SkAutoCanvasRestore squash(&canvas, true);
         canvas.scale(widthScale, 1.f - collapse);
         SkPaint paint;
+        paint.setShader(shader.makeShader());
         paint.setAlphaf(1.f - beam);
         // SrcATop 只提亮已有笔画，保留字间空隙和透明导出的 alpha。
         const auto flash = SkColorSetARGB(unsigned(235.f * collapse * collapse), 230, 252, 255);
         paint.setColorFilter(SkColorFilters::Blend(flash, SkBlendMode::kSrcATop));
-        canvas.drawImage(&source, -ink.centerX(), -ink.centerY(), SkSamplingOptions(SkFilterMode::kLinear), &paint);
+        canvas.drawRect(SkRect::MakeXYWH(-ink.centerX(), -ink.centerY(), source.width(), source.height()), paint);
     }
     if (beam <= 0.f || afterglow <= 0.f) return;
 
