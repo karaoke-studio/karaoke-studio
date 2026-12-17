@@ -48,7 +48,7 @@ def assert_sweep(mid, full, direction="right", *, entering=True):
 
 
 def assert_transition_frames(frames, kind):
-    """旧工程的风化、燃烧默认从左显字，另外两种动画仍逐帧核对入退场镜像。"""
+    """旧工程的风化、燃烧默认从左显字，其余动画逐帧核对入退场镜像。"""
     assert not frames[0].any() and not frames[9].any()
     assert frames[2][..., 3].any() and np.any(frames[2] != frames[4])
     assert np.array_equal(frames[2], frames[-1])
@@ -97,6 +97,29 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
             configure(process, scene)
             frames, _ = collect(process, TIMES, generation=generation)
             assert_transition_frames(frames, kind)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_crt_collapses_annotated_line_to_beam_then_point(binary, target):
+    track, base = mirror_source()
+    style = replace(base, entry_anim="crt", exit_anim="crt")
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        full, compressed, beam, dot, dim, off = collect(process, (4300, 4340, 4380, 4465, 4490, 4500))[0]
+
+    def size(image):
+        y, x = np.nonzero(image[..., 3] > 128)
+        return np.ptp(x) + 1, np.ptp(y) + 1
+
+    width, height = size(full)
+    assert .3 * height < size(compressed)[1] < .7 * height
+    assert size(beam)[0] > .9 * width and size(beam)[1] < .2 * height
+    assert (beam.min(axis=2) > 220).sum() > .5 * width
+    assert max(size(dot)) < .15 * width
+    y, x = np.nonzero(dot[..., 3] > 128)
+    assert beam[round(y.mean()), round(x.mean()), 3] > 200
+    assert 0 < dim[..., 3].max() < dot[..., 3].max()
+    assert not off.any()
 
 
 @pytest.mark.parametrize(("layout", "rotation"), (

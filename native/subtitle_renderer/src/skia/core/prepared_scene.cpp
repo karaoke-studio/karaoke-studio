@@ -408,7 +408,9 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
                            : exitPhase > 0.f ? &line.visualExit : nullptr;
         const float visualPhase = std::max(entryPhase, exitPhase);
         if (visualPhase >= 1.f) continue;
-        const float alpha = lineBand_.opacity * animation.opacity
+        // CRT 的亮线只由歌词产生，行背景跟随淡入淡出，避免额外闪出一条整屏宽的亮线。
+        const bool crt = visual && visual->kind == VisualExitKind::Crt;
+        const float alpha = lineBand_.opacity * animation.opacity * (crt ? 1.f - visualPhase : 1.f)
             * line.lineBandTransition.opacityAt(timeMs, line.startMs, line.endMs);
         if (alpha <= 0) continue;
         const auto origin = line.translationAt(timeMs);
@@ -436,7 +438,7 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
             }
             lineBand_.draw(target, layerBounds, alpha, timeMs);
         };
-        const float visibleAlpha = alpha * (1.f - visualPhase);
+        const float visibleAlpha = crt ? alpha : alpha * (1.f - visualPhase);
         if (std::ranges::any_of(painted, [&](const auto& other) {
                 SkRect overlap;
                 if (visibleAlpha > other.alpha + 0.02f || !overlap.intersect(bounds, other.bounds)) return false;
@@ -444,7 +446,7 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
                 return overlap.width() * overlap.height() > 0.55f * smaller;
             })) continue;
         painted.push_back({bounds, visibleAlpha});
-        if (!visual) {
+        if (!visual || crt) {
             drawBand(canvas);
             continue;
         }

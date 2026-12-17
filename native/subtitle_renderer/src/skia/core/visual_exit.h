@@ -6,7 +6,7 @@ class SkCanvas;
 class SkImage;
 
 namespace subtitle::skia {
-enum class VisualExitKind { None, Wind, Burn, Digital, Crystal };
+enum class VisualExitKind { None, Wind, Burn, Digital, Crystal, Crt };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
 struct VisualExit {

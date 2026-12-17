@@ -1,6 +1,7 @@
 #include "visual_exit.h"
 #include "../../effects/unit_hash.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkShader.h"
@@ -16,6 +17,58 @@
 namespace subtitle::skia {
 namespace {
 float unit(float value) { return std::clamp(value, 0.f, 1.f); }
+
+// 关机先收窄垂直扫描范围，再收拢水平亮线，最后只剩荧光余晖。开机倒放同一相位。
+void drawCrt(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em) {
+    const auto ramp = [p](float start, float end) {
+        const float t = unit((p - start) / (end - start));
+        return t * t * (3.f - 2.f * t);
+    };
+    const float collapse = ramp(0.f, .40f);
+    const float beam = ramp(.22f, .39f);
+    const float retract = ramp(.47f, .82f);
+    const float afterglow = 1.f - ramp(.82f, 1.f);
+    const float widthScale = 1.f + .035f * collapse;
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.translate(ink.centerX(), ink.centerY());
+    if (beam < 1.f) {
+        SkAutoCanvasRestore squash(&canvas, true);
+        canvas.scale(widthScale, 1.f - collapse);
+        SkPaint paint;
+        paint.setAlphaf(1.f - beam);
+        // SrcATop 只提亮已有笔画，保留字间空隙和透明导出的 alpha。
+        const auto flash = SkColorSetARGB(unsigned(235.f * collapse * collapse), 230, 252, 255);
+        paint.setColorFilter(SkColorFilters::Blend(flash, SkBlendMode::kSrcATop));
+        canvas.drawImage(&source, -ink.centerX(), -ink.centerY(), SkSamplingOptions(SkFilterMode::kLinear), &paint);
+    }
+    if (beam <= 0.f || afterglow <= 0.f) return;
+
+    // 用到水平线段的距离画白芯和蓝色柔光。线段缩到零时自然变成圆点。
+    static const auto program = SkRuntimeEffect::MakeForShader(SkString(R"(
+        uniform float extent;
+        uniform float radius;
+        half4 main(float2 pos) {
+            float d = length(float2(max(abs(pos.x) - extent, 0.0), pos.y)) / radius;
+            float core = 1.0 - smoothstep(0.45, 1.35, d);
+            float glow = 0.62 * exp(-0.32 * d) + 0.38 * exp(-0.085 * d * d);
+            float alpha = mix(glow, 1.0, core);
+            float3 rgb = mix(float3(0.20, 0.64, 1.0), float3(1.0), max(core, glow * glow));
+            return half4(rgb * alpha, alpha);
+        }
+    )"));
+    if (!program.effect) throw std::runtime_error(program.errorText.c_str());
+    const float extent = .5f * ink.width() * widthScale * (1.f - retract);
+    const float radius = std::max(1.f, em * .022f) *
+        (1.f + .65f * retract + .7f * (1.f - ramp(.39f, .53f))) * afterglow;
+    SkRuntimeShaderBuilder shader(program.effect);
+    shader.uniform("extent") = extent;
+    shader.uniform("radius") = radius;
+    SkPaint light;
+    light.setShader(shader.makeShader());
+    light.setAlphaf(beam * afterglow);
+    const float pad = radius * 18.f;
+    canvas.drawRect(SkRect::MakeLTRB(-extent - pad, -pad, extent + pad, pad), light);
+}
 
 // 只由格子位置决定阈值、方向和转速。回拖、跳帧和多线程导出共享同一外观。
 float randomCell(int x, int y, unsigned salt) {
@@ -227,6 +280,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "burn_erosion") return VisualExitKind::Burn;
     if (id == "digital_dissolve") return VisualExitKind::Digital;
     if (id == "crystal_shatter") return VisualExitKind::Crystal;
+    if (id == "crt") return VisualExitKind::Crt;
     return VisualExitKind::None;
 }
 
@@ -256,6 +310,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
                    sweepAxis(canvas, *this, vertical, reverse), gridBudgetArea);
         break;
     case VisualExitKind::Crystal: drawCrystal(canvas, source, ink, progress, em, gridBudgetArea); break;
+    case VisualExitKind::Crt: drawCrt(canvas, source, ink, progress, em); break;
     case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, *this, vertical, reverse)); break;
     case VisualExitKind::None: break;
     }

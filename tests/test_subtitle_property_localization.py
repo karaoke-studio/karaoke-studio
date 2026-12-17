@@ -1,3 +1,4 @@
+import pytest
 from PyQt6.QtCore import QEvent, QPoint, QTranslator, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
@@ -214,20 +215,25 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
         panel.deleteLater()
 
 
-def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
+@pytest.mark.parametrize(("other", "entry_label", "exit_label"), [
+    ("fade", "淡入", "淡出"), ("crt", "CRT 开关机", "CRT 开关机"),
+])
+def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):
     """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, LinePostFilterOverride
     from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
 
     _use_catalog(monkeypatch, "zh_CN")
-    style = filter_style(entry_anim="pudding_bounce", exit_anim="fade", sing_fx="paw_stamp",
+    style = filter_style(entry_anim="pudding_bounce", exit_anim=other, sing_fx="paw_stamp",
                   post_filter_enabled=True, post_filter_kind="line_boil")
     panel = PropertyPanel()
     panel.set_style(style)
-    override = LineAnimationOverride(entry_anim="fade", exit_anim="pudding_bounce", sing_fx="paw_stamp")
+    override = LineAnimationOverride(entry_anim=other, exit_anim="pudding_bounce", sing_fx="paw_stamp")
     dialog = _LineAnimationDialog(style, override, post_filter=line_filter(kind="line_boil"))
     picks = [
         (panel._entry_anim_combo, "pudding_bounce", "布丁回弹"),
+        (panel._exit_anim_combo, other, exit_label),
+        (dialog._entry_combo, other, entry_label),
         (panel._fx_sing_combo, "paw_stamp", "猫爪点拍"),
         (panel._post_filter_kind_combo, "line_boil", "手绘跳线"),
         (dialog._exit_combo, "pudding_bounce", "布丁回弹"),
@@ -247,7 +253,6 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch):
                 assert locale == "zh_CN" or label != source
                 assert combo.currentData() == key and combo.itemText(combo.findData(key)) == label
             assert panel._post_filter_param_label.text() == dialog._post_filter.stack.param_label.text() == str(t("换帧节奏"))
-            assert panel._exit_anim_combo.currentData() == dialog._entry_combo.currentData() == "fade"
         assert not writes
     finally:
         dialog.close()

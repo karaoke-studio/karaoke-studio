@@ -124,9 +124,9 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         assert combo.animation_groups == expected_groups
 
         menu = combo.build_grouped_menu()
-        # 30 个存档 ID 在一级菜单归入 25 项，主菜单只列一次同族动画。
-        expected_count = 25
-        counts = {"basic": 3, "char": 8, "fx": 7, "particle": 6}
+        # 主菜单只列一次同族动画，另有独立的「无」。
+        counts = {"basic": 3, "char": 8, "fx": 8, "particle": 6}
+        expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
         assert {"整行移动", "符号飘出", "飘舞"} <= set(menu.visible_option_texts())
@@ -143,6 +143,8 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
                 assert "布丁回弹" in menu.visible_option_texts()
             if group.key == "char":
                 assert "随机缩放" in menu.visible_option_texts()
+            if group.key == "fx":
+                assert "CRT 开关机" in menu.visible_option_texts()
 
         menu.set_category("all")
         assert len(menu.visible_option_texts()) == expected_count
@@ -459,7 +461,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "none", "fade", slide, "pudding_bounce", "rise", "char_fade", "char_drip", "spin_flip",
             "utopia", "noise", *geo, light, particles, "sparkle", "ripple", "note", "heart", "flame",
             "feather", "lightning", "petal", "snow", "snow_solid", "random_zoom",
-            "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter",
+            "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
         ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.itemText(combo.findData("pudding_bounce")) == "布丁回弹"
