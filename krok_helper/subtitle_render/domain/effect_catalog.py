@@ -14,8 +14,32 @@ class AnimationGroupSpec:
     values: tuple[str, ...]
 
 
-# 数据解码复用整行渲染器，但菜单按逐字锁定的表现分类。
-_LIGHT_EFFECTS = tuple(key for key in VISUAL_EXIT_LABELS if key != "data_decode")
+# 电子屏幕、故障与像素信号类视觉特效。
+_SIGNAL_EFFECTS = (
+    "crt",
+    "signal_glitch",
+    "vhs_rewind",
+    "hologram",
+    "data_decode",
+    "digital_dissolve",
+    "pixel_rebuild",
+)
+# 其余整行视觉特效（风化、燃烧、冰晶破碎、次元斩、黑洞引力等）归入消散破碎。
+_DISSOLVE_VISUAL_EFFECTS = tuple(
+    key for key in VISUAL_EXIT_LABELS if key not in _SIGNAL_EFFECTS
+)
+_PARTICLE_EFFECTS = (
+    "sparkle",
+    "ripple",
+    "note",
+    "heart",
+    "flame",
+    "feather",
+    "lightning",
+    "petal",
+    "snow",
+    "snow_solid",
+)
 
 
 ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
@@ -38,31 +62,25 @@ ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "wave_in",
             "stretch_in",
             "random_zoom",
-            "data_decode",
         ),
     ),
     AnimationGroupSpec(
-        key="fx",
-        tab_label="光效",
-        header_label="光效溶解",
-        values=("glow_in", "noise", "assemble_in", *_LIGHT_EFFECTS),
+        key="dissolve",
+        tab_label="消散",
+        header_label="消散破碎",
+        values=("glow_in", "noise", "assemble_in", *_DISSOLVE_VISUAL_EFFECTS),
+    ),
+    AnimationGroupSpec(
+        key="signal",
+        tab_label="信号",
+        header_label="数字信号",
+        values=_SIGNAL_EFFECTS,
     ),
     AnimationGroupSpec(
         key="particle",
         tab_label="粒子",
         header_label="装饰粒子",
-        values=(
-            "sparkle",
-            "ripple",
-            "note",
-            "heart",
-            "flame",
-            "feather",
-            "lightning",
-            "petal",
-            "snow",
-            "snow_solid",
-        ),
+        values=_PARTICLE_EFFECTS,
     ),
 )
 
@@ -86,31 +104,25 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "converge_out",
             "stretch_out",
             "random_zoom",
-            "data_decode",
         ),
     ),
     AnimationGroupSpec(
-        key="fx",
-        tab_label="光效",
-        header_label="光效溶解",
-        values=("glow_out", "noise", "dissolve_out", *_LIGHT_EFFECTS),
+        key="dissolve",
+        tab_label="消散",
+        header_label="消散破碎",
+        values=("glow_out", "noise", "dissolve_out", *_DISSOLVE_VISUAL_EFFECTS),
+    ),
+    AnimationGroupSpec(
+        key="signal",
+        tab_label="信号",
+        header_label="数字信号",
+        values=_SIGNAL_EFFECTS,
     ),
     AnimationGroupSpec(
         key="particle",
         tab_label="粒子",
         header_label="装饰粒子",
-        values=(
-            "sparkle",
-            "ripple",
-            "note",
-            "heart",
-            "flame",
-            "feather",
-            "lightning",
-            "petal",
-            "snow",
-            "snow_solid",
-        ),
+        values=_PARTICLE_EFFECTS,
     ),
 )
 

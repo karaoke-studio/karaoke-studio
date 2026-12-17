@@ -125,7 +125,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
-        counts = {"basic": 3, "char": 9, "fx": 14, "particle": 6}
+        counts = {"basic": 3, "char": 8, "dissolve": 8, "signal": 7, "particle": 6}
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
@@ -137,19 +137,25 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         for group in expected_groups:
             menu.set_category(group.key)
             assert menu.active_category == group.key
+            visible = set(menu.visible_option_texts())
             assert len(menu.visible_option_texts()) == counts[group.key]
             assert menu.visible_row_count() == counts[group.key]
             if group.key == "basic":
-                assert "布丁回弹" in menu.visible_option_texts()
+                assert "布丁回弹" in visible
             if group.key == "char":
-                assert "随机缩放" in menu.visible_option_texts()
-                assert "数据解码" in menu.visible_option_texts()
-            if group.key == "fx":
-                assert {"CRT 开关机", "信号劫持", "VHS 倒带", "全息投影"} <= set(menu.visible_option_texts())
-                assert "像素重构" in menu.visible_option_texts()
-                assert "次元斩" in menu.visible_option_texts()
-                assert "黑洞引力" in menu.visible_option_texts()
-                assert "数据解码" not in menu.visible_option_texts()
+                assert "随机缩放" in visible
+                assert "数据解码" not in visible
+            if group.key == "dissolve":
+                assert {"噪点溶解", "风化消散", "燃烧侵蚀", "冰晶破碎", "次元斩", "黑洞引力"} <= visible
+                assert "CRT 开关机" not in visible
+                assert "数据解码" not in visible
+            if group.key == "signal":
+                assert {
+                    "CRT 开关机", "信号劫持", "VHS 倒带", "全息投影",
+                    "数据解码", "数字解体", "像素重构",
+                } == visible
+            if group.key == "particle":
+                assert {"星光闪烁", "涟漪光环", "符号飘出", "飘舞"} <= visible
 
         menu.set_category("all")
         assert len(menu.visible_option_texts()) == expected_count

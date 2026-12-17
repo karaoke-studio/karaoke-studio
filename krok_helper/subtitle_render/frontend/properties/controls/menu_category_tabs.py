@@ -123,7 +123,7 @@ class MenuCategoryTabs(QWidget):
         self.show()
 
     def _fit_to_view(self, view: QWidget) -> None:
-        """保持左右边距，使五个按钮均分菜单的可用宽度。"""
+        """保持左右边距，使各分类按钮均分菜单的可用宽度。"""
         self.setGeometry(10, 6, max(120, view.width() - 20), self.height())
         self.raise_()
 

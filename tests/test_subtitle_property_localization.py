@@ -583,3 +583,45 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     assert dialog.rotation_spin.value() == panel._current_paint_fill().radial_rotation_deg == 32.5
     dialog.close()
     panel.close()
+
+
+def test_animation_category_tabs_and_headers_localize_across_languages(qapp, monkeypatch):
+    """出入场下拉菜单的五个分类页与分组标题在英/日文下均正常翻译且不触发工程写回。"""
+    from krok_helper.subtitle_render.domain.effect_catalog import (
+        ENTRY_ANIMATION_GROUPS, EXIT_ANIMATION_GROUPS,
+    )
+
+    _use_catalog(monkeypatch, "zh_CN")
+    panel = PropertyPanel()
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    try:
+        for locale in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, locale)
+            retranslate_properties(panel)
+            for combo, groups in (
+                (panel._entry_anim_combo, ENTRY_ANIMATION_GROUPS),
+                (panel._exit_anim_combo, EXIT_ANIMATION_GROUPS),
+            ):
+                menu = combo.build_grouped_menu()
+                try:
+                    buttons = menu.tab_strip.buttons()
+                    assert list(buttons) == ["all", *(g.key for g in groups)]
+                    assert buttons["all"].text() == str(t("全部"))
+                    for group in groups:
+                        tab_text = buttons[group.key].text()
+                        header_text = str(t(group.header_label))
+                        assert tab_text == str(t(group.tab_label))
+                        assert buttons[group.key].accessibleName() == header_text
+                        if locale == "en_US":
+                            assert tab_text != group.tab_label
+                            assert header_text != group.header_label
+                        elif locale == "ja_JP":
+                            assert header_text != group.header_label
+                finally:
+                    menu.close()
+                    menu.deleteLater()
+        assert not writes
+    finally:
+        panel.close()
+        panel.deleteLater()
