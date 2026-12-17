@@ -21,16 +21,12 @@ struct ScanlinePaint {
 
     bool splitAtFront() const { return mode == ScanlineColorMode::Brighten; }
     bool visible() const { return !splitAtFront() || brightness > 0; }
-    // Following the text paints the whole glyph stack, outlines included,
-    // with the body's fill; brighten keeps each layer's own color.
-    bool followsText() const {
-        return mode == ScanlineColorMode::FollowBefore || mode == ScanlineColorMode::FollowAfter;
-    }
-    int sourceLayer(int layer) const { return followsText() ? 2 : layer; }
     bool sourceAfter(bool sung) const {
         return mode == ScanlineColorMode::FollowAfter || (splitAtFront() && sung);
     }
 
+    // Follow and brighten repaint each glyph layer (outer outline, outline,
+    // body) with that layer's own colour raised, as the Direct2D renderer did.
     std::uint32_t shade(std::uint32_t before, std::uint32_t after, bool sung) const {
         if (mode == ScanlineColorMode::Color) return argb;
         const std::uint32_t source = sourceAfter(sung) ? after : before;

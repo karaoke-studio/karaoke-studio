@@ -936,12 +936,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     canvas.clipPath(cell.path, SkClipOp::kDifference, true);
                     if (layer == 0 && cell.outline) canvas.clipPath(cell.outline->path, SkClipOp::kDifference, true);
                 }
-                const int source = line.scanline.paint.sourceLayer(layer);
-                const auto shader = scanlineShader(cell, state, source, after);
+                const auto shader = scanlineShader(cell, state, layer, after);
                 paint.setShader(shader);
                 paint.setColor(shader ? SK_ColorWHITE
-                    : source < 2 ? line.scanline.paint.shade(stroke->before, stroke->after, after)
-                                 : line.scanline.paint.shade(cell.before, cell.after, after));
+                    : layer < 2 ? line.scanline.paint.shade(stroke->before, stroke->after, after)
+                                : line.scanline.paint.shade(cell.before, cell.after, after));
                 paint.setAlphaf(paint.getAlphaf() * opacity);
                 // The same posed outline as the body pass: fixed width around the posed glyph.
                 if (state.animatedInk) {
@@ -973,12 +972,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         }
         const auto& body = state.animatedInk ? *state.animatedInk : cell.path;
         const auto setPaint = [&](int layer, std::uint32_t before, std::uint32_t after) {
-            const int source = line.scanline.paint.sourceLayer(layer);
-            const auto shader = scanlineShader(cell, state, source, sung);
+            const auto shader = scanlineShader(cell, state, layer, sung);
             paint.setShader(shader);
-            paint.setColor(shader ? SK_ColorWHITE
-                : source < 2 ? line.scanline.paint.shade(before, after, sung)
-                             : line.scanline.paint.shade(cell.before, cell.after, sung));
+            paint.setColor(shader ? SK_ColorWHITE : line.scanline.paint.shade(before, after, sung));
         };
         for (const bool outer : {true, false}) {
             const auto& stroke = outer ? cell.outerOutline : cell.outline;

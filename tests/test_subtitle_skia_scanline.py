@@ -1348,9 +1348,10 @@ def test_scanline_body_never_shows_its_light_outline_through(binary, project, si
 
 @pytest.mark.parametrize('singing', ['none', 'utopia'])
 @pytest.mark.parametrize('mode', ['follow_before', 'follow_after'])
-def test_follow_scanline_paints_outlines_with_the_text_color(binary, project, singing, mode):
-    # "Follow the text" repaints the whole glyph inside the band with the text
-    # fill, so a light outline turns the text's hue instead of a brighter gray.
+def test_follow_scanline_keeps_each_outline_color(binary, project, singing, mode):
+    # Like the Direct2D renderer, "follow the text" repaints each glyph layer
+    # inside the band with that layer's own colour raised: a light outline
+    # stays a brighter gray instead of taking the text's hue.
     track, style = scanline_source(project, 'utopia' if singing == 'utopia' else 'plain')
     light = PaintFill(mode='solid', color='#DEDEDE')
     palette = colors('#0BA842', '#0BA842')
@@ -1373,7 +1374,7 @@ def test_follow_scanline_paints_outlines_with_the_text_color(binary, project, si
                        & (np.abs(rgb - base_rgb).max(axis=-1) > 8))
             green += int((outline & (rgb[..., 1] - np.maximum(rgb[..., 0], rgb[..., 2]) > 100)).sum())
             gray += int((outline & (rgb.max(axis=-1) - rgb.min(axis=-1) < 20)).sum())
-        assert green > 20 and gray == 0, (target, green, gray)
+        assert gray > 20 and green == 0, (target, green, gray)
 
 
 @pytest.mark.parametrize('mode,kind', [('gradient_horizontal', 'plain'), ('gradient_vertical', 'outlines'),
