@@ -147,6 +147,7 @@
     "{label}时间轴对齐失败: {exc}": ["{label}: timeline alignment failed: {exc}", "{label}：タイムラインの位置合わせに失敗しました：{exc}"],
     "{label} 预处理失败: {name}\n{exc}": ["{label}: could not prepare {name}\n{exc}", "{label}：{name} の前処理に失敗しました\n{exc}"],
     "{label} 封装失败: {name}\n{exc}": ["{label}: could not mux {name}\n{exc}", "{label}：{name} の多重化に失敗しました\n{exc}"],
+    "{label}输出文件与输入文件是同一个文件：{path}\n请更换输出目录或输出命名方式，或给输入文件改名后再试。": ["{label}: the output file is the same as an input file: {path}\nChoose another output folder or naming mode, or rename the input file.", "{label}：出力ファイルが入力ファイルと同じです：{path}\n出力先フォルダーか出力名の付け方を変えるか、入力ファイルの名前を変えてください。"],
     "至少需要生成原唱或伴奏中的一个输出文件。": ["Select a vocal or instrumental output to generate.", "ボーカル版か伴奏版の出力を選んでください。"],
     "不支持的输出命名模式: {output_name_mode}": ["Unsupported output naming mode: {output_name_mode}", "未対応の出力名モード：{output_name_mode}"],
     "{label} 输出文件名为空。": ["{label}: output filename is empty.", "{label}：出力ファイル名が空です。"],

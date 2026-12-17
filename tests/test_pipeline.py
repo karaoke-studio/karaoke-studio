@@ -12,11 +12,14 @@ from pathlib import Path
 
 import pytest
 
+from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import find_tool
 from krok_helper.pipeline import (
+    OUTPUT_NAME_MODE_FIXED,
     build_align_audio_command,
     build_audio_normalization_command,
     build_mux_command,
+    ensure_outputs_do_not_overwrite_inputs,
     run_pipeline,
 )
 
@@ -270,3 +273,71 @@ def test_hires_output_is_always_at_least_48k_for_low_rate_sources(
     )
     audio = next(s for s in probe["streams"] if s["codec_type"] == "audio")
     assert int(audio["sample_rate"]) == 48000
+
+
+class TestOutputMustNotOverwriteInput:
+    """固定名模式下把上次的 off_vocal.mkv 当字幕视频放进来，输出会撞上输入；
+    ffmpeg 只会以 EINVAL（Windows 显示 4294967274）退出，必须提前给出原因。"""
+
+    def test_an_output_equal_to_an_input_is_refused(self, tmp_path: Path) -> None:
+        video = tmp_path / "off_vocal.mkv"
+        video.write_bytes(b"x")
+        with pytest.raises(ProcessingError, match="同一个文件"):
+            ensure_outputs_do_not_overwrite_inputs(
+                [(tmp_path / "on_vocal.mkv", "原唱"), (tmp_path / "off_vocal.mkv", "伴奏")],
+                [video, tmp_path / "on.flac", None],
+            )
+
+    def test_case_and_relative_spelling_do_not_hide_the_clash(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "Off_Vocal.MKV").write_bytes(b"x")
+        if not (tmp_path / "off_vocal.mkv").exists():
+            pytest.skip("文件系统区分大小写")
+        with pytest.raises(ProcessingError):
+            ensure_outputs_do_not_overwrite_inputs(
+                [(tmp_path / "off_vocal.mkv", "伴奏")], [Path("Off_Vocal.MKV")]
+            )
+
+    def test_distinct_paths_pass(self, tmp_path: Path) -> None:
+        ensure_outputs_do_not_overwrite_inputs(
+            [(tmp_path / "out" / "off_vocal.mkv", "伴奏")],
+            [tmp_path / "off_vocal.mkv", None],
+        )
+
+
+@pytest.mark.skipif(
+    find_tool("ffmpeg") is None or find_tool("ffprobe") is None,
+    reason="本机无 ffmpeg/ffprobe",
+)
+def test_fixed_names_refuse_to_overwrite_the_subtitle_video(tmp_path: Path) -> None:
+    ffmpeg = Path(find_tool("ffmpeg"))
+    video = tmp_path / "off_vocal.mkv"
+    off = tmp_path / "inst.flac"
+    subprocess.run(
+        [
+            str(ffmpeg), "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            str(ffmpeg), "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "sine=frequency=220:duration=1",
+            "-c:a", "flac", str(off),
+        ],
+        check=True,
+    )
+    original = video.read_bytes()
+    with pytest.raises(ProcessingError, match="同一个文件"):
+        run_pipeline(
+            video_path=video,
+            on_vocal_path=None,
+            off_vocal_paths=[off],
+            ffmpeg_dir=ffmpeg.parent,
+            output_name_mode=OUTPUT_NAME_MODE_FIXED,
+        )
+    assert video.read_bytes() == original

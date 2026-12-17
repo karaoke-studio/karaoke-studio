@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from string import Formatter
@@ -719,6 +720,36 @@ def resolve_off_output_paths(
     return outputs
 
 
+def _same_path(left: Path, right: Path) -> bool:
+    try:
+        if left.exists() and right.exists():
+            # samefile 能识别 8.3 短名、硬链接和指向同一文件的链接。
+            return left.samefile(right)
+    except OSError:
+        pass
+    return os.path.normcase(str(left.resolve())) == os.path.normcase(str(right.resolve()))
+
+
+def ensure_outputs_do_not_overwrite_inputs(
+    outputs: Sequence[tuple[Path, str]],
+    inputs: Sequence[Path | None],
+) -> None:
+    """输出与任一输入同路径时提前报错。
+
+    ffmpeg 不会原地改写正在读取的文件，只会以 EINVAL 退出（Windows 上显示为
+    4294967274），用户看不出原因。典型场景：固定名模式下把上次生成的
+    ``off_vocal.mkv`` 又当作字幕视频放进来，输出目录也没换。
+    """
+    for output_path, label in outputs:
+        for input_path in inputs:
+            if input_path is not None and _same_path(output_path, Path(input_path)):
+                raise ProcessingError(SourceMessage(
+                    "{label}输出文件与输入文件是同一个文件：{path}\n"
+                    "请更换输出目录或输出命名方式，或给输入文件改名后再试。",
+                    label=label, path=output_path,
+                ))
+
+
 def sanitize_output_stem(stem: str, label: str) -> str:
     """按输出文件名的规则校验一个已经拼好的名字（不经过模板）。"""
     cleaned = stem.strip().rstrip(". ")
@@ -859,6 +890,11 @@ def run_pipeline(
     logger(SourceMessage("输出命名模式: {output_name_mode}", output_name_mode=output_name_mode))
     target_names = [path.name for path in ([on_output] if on_output else []) + off_outputs]
     logger(SourceMessage("目标文件名: {names}", names=' / '.join(target_names)))
+    ensure_outputs_do_not_overwrite_inputs(
+        ([(on_output, SourceMessage("原唱"))] if on_output else [])
+        + [(path, SourceMessage("伴奏")) for path in off_outputs],
+        [video_path, on_vocal_path, *off_paths, pre_audio_path, post_audio_path],
+    )
 
     with TemporaryDirectory(prefix="krok-helper-") as temp_dir_raw:
         temp_dir = Path(temp_dir_raw)
