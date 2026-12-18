@@ -1,0 +1,292 @@
+#include "visual_exit.h"
+#include "include/core/SkCanvas.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkShader.h"
+#include "include/effects/SkImageFilters.h"
+#include "include/effects/SkRuntimeEffect.h"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace subtitle::skia {
+namespace {
+// p 是偏离正常字面的程度。书写轴坐标以字高为单位，截图外边距不参与光源位置计算。
+sk_sp<SkRuntimeEffect> compileLight(const char* body) {
+    SkString code(R"(
+        uniform shader content;
+        uniform float2 center;
+        uniform float2 size;
+        uniform float2 axis;
+        uniform float em;
+        uniform float p;
+        uniform float entering;
+        float2 local(float2 v) { return float2(dot(v, axis), dot(v, abs(axis.yx))) / em; }
+        float2 extent() { return abs(local(size)) * 0.5; }
+        float bell(float x) { return exp(-x * x); }
+        half4 light(float3 color, float a) { return half4(color, 1.0) * half(clamp(a, 0.0, 1.0)); }
+        half4 over(half4 a, half4 b) { return a + (1.0 - a.a) * b; }
+        float hash(float2 cell) {
+            float n = mod(dot(mod(cell, 97.0), float2(37.0, 73.0)), 251.0);
+            return mod(n * n * 13.0 + 17.0 * n + 29.0, 251.0) / 251.0;
+        }
+        // 仅在分格边界附近插值，避免 CPU 和 GPU 的舍入差异让整条光轨跳到另一档。
+        float noiseAt(float2 q) {
+            float2 cell = floor(q);
+            float2 f = smoothstep(float2(0.44), float2(0.56), fract(q));
+            float a = mix(hash(cell), hash(cell + float2(1.0, 0.0)), f.x);
+            float b = mix(hash(cell + float2(0.0, 1.0)), hash(cell + 1.0), f.x);
+            return mix(a, b, f.y);
+        }
+    )");
+    code.append(body);
+    auto result = SkRuntimeEffect::MakeForShader(code);
+    if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+    return result.effect;
+}
+
+// 从笔画上选取固定的高光采样点，散焦时将它们扩成有柔和边缘的弥散圆。
+const sk_sp<SkRuntimeEffect>& bokeh() {
+    static const auto program = compileLight(R"(
+        half4 main(float2 pos) {
+            float2 q = (pos - center) / (0.39 * em);
+            float2 base = floor(q);
+            half4 sum = half4(0.0);
+            for (int i = 0; i < 9; ++i) {
+                float2 cell = base + float2(mod(float(i), 3.0), floor(float(i) / 3.0)) - 1.0;
+                float seed = hash(cell);
+                float2 pt = cell + 0.17 + 0.66 * float2(seed, hash(cell + 33.0));
+                half4 src = content.eval(center + pt * (0.39 * em));
+                float d = length(q - pt) / ((0.5 + 0.56 * seed) * p);
+                float spot = 1.0 - smoothstep(0.68, 1.08, d);
+                float3 hue = mix(float3(0.48, 0.82, 1.0), float3(1.0, 0.84, 0.52), seed);
+                half4 disk = half4(mix(src.rgb, half3(hue) * src.a, 0.42), src.a);
+                sum = over(disk * half(spot * (0.44 + 0.26 * bell((d - 0.8) * 9.0))), sum);
+            }
+            return sum * half(smoothstep(0.16, 0.74, p));
+        }
+    )");
+    return program;
+}
+
+// 入场的光笔沿起伏的轨迹扫过笔画；退场把刚扫过的字沿书写方向拖成长曝光光轨。
+const sk_sp<SkRuntimeEffect>& exposure() {
+    static const auto program = compileLight(R"(
+        float path(float x) { return 0.21 * sin(7.2 * x) + 0.09 * sin(13.0 * x); }
+        half4 main(float2 pos) {
+            float2 q = local(pos - center);
+            float2 h = extent();
+            float t = mix(p, 1.0 - p, entering);
+            float front = mix(-h.x - 0.45, h.x + 0.65, t);
+            float age = front - q.x;
+            float gate = smoothstep(0.0, 0.08, p) * (1.0 - smoothstep(0.82, 1.0, p));
+            half4 src = content.eval(pos);
+            if (entering > 0.5) {
+                float y = path(q.x);
+                float written = smoothstep(-0.12, 0.18, age - 0.18 * abs(q.y - y));
+                float heat = exp(-1.6 * max(0.0, age)) * gate;
+                src.rgb = mix(src.rgb, half3(1.0, 0.94, 0.67) * src.a, half(heat));
+                float trail = smoothstep(-0.04, 0.06, age) * exp(-1.1 * max(0.0, age)) * gate;
+                float pen = length(q - float2(front, path(front)));
+                float spark = bell(pen * 15.0) + 0.64 * bell(pen * 4.5);
+                float line = bell((q.y - y) * 33.0) + 0.48 * bell((q.y - y) * 9.0);
+                half4 glow = light(float3(1.0, 0.48, 0.10), line * trail + spark * gate);
+                return over(light(float3(1.0, 1.0, 0.91), spark * gate),
+                            over(glow, src * half(written)));
+            }
+            float seed = noiseAt(float2(q.y * 39.0, 7.0));
+            float flight = (0.58 + 1.23 * seed) * smoothstep(0.0, 0.70, p);
+            float streak = 0.0;
+            for (int i = 0; i < 12; ++i) {
+                float k = (float(i) + 1.0) / 12.0;
+                float shift = flight * k;
+                float swept = smoothstep(-0.15, 0.12, age + shift);
+                streak += float(content.eval(pos - axis * (em * shift)).a) * swept * k;
+            }
+            float ahead = 1.0 - smoothstep(-0.12, 0.19, age + 0.12 * seed);
+            float decay = 1.0 - smoothstep(0.1, 0.9 + 2.1 * seed, age);
+            float energy = streak * gate * decay * (0.045 + 0.38 * seed * seed) *
+                           smoothstep(-0.34, 0.18, age + flight * 0.42);
+            half4 trails = light(mix(float3(1.0, 0.38, 0.07), float3(1.0, 0.98, 0.72),
+                                     min(1.0, energy * 0.68)), energy);
+            return over(trails, src * half(ahead * (1.0 - smoothstep(0.92, 1.0, p))));
+        }
+    )");
+    return program;
+}
+
+// 沿光心到笔画的射线累积透光量。近处的发光轮廓和远处的放射光束共用原始透明度。
+const sk_sp<SkRuntimeEffect>& backlight() {
+    static const auto program = compileLight(R"(
+        half4 main(float2 pos) {
+            half4 src = content.eval(pos);
+            float strength = smoothstep(0.0, 0.78, p);
+            float2 d = pos - center;
+            float2 ray = d * min(float2(0.68), 1.26 * em / max(size, float2(1.0))) * strength;
+            float rays = 0.0;
+            for (int i = 1; i <= 14; ++i) {
+                float f = float(i) / 14.0;
+                rays += float(content.eval(pos - ray * f).a) * (1.0 - f);
+            }
+            float2 outside = max(abs(d) - size * 0.5, float2(0.0)) / em;
+            float energy = rays * 0.33 * strength * (1.0 - smoothstep(0.28, 1.18, length(outside)));
+            float3 hue = mix(float3(1.0, 0.56, 0.18), float3(1.0, 0.99, 0.87), min(1.0, energy));
+            src.rgb = mix(src.rgb, half3(src.a), half(smoothstep(0.12, 0.68, p)));
+            return over(light(hue, energy), src);
+        }
+    )");
+    return program;
+}
+
+// 七份错开的字面分别透过不同色带，重合时恢复工程原色。
+const sk_sp<SkRuntimeEffect>& dispersion() {
+    static const auto program = compileLight(R"(
+        half4 main(float2 pos) {
+            float2 stepUV = (axis * 0.23 + abs(axis.yx) * 0.14) * (em * p * p);
+            float a = content.eval(pos - stepUV * 3.0).a;
+            float b = content.eval(pos - stepUV * 2.0).a;
+            float c = content.eval(pos - stepUV).a;
+            half4 src = content.eval(pos);
+            float d = src.a;
+            float e = content.eval(pos + stepUV).a;
+            float f = content.eval(pos + stepUV * 2.0).a;
+            float g = content.eval(pos + stepUV * 3.0).a;
+            float3 rgb = a * float3(1.0, 0.04, 0.03) + b * float3(1.0, 0.39, 0.0)
+                       + c * float3(1.0, 0.92, 0.0) + d * float3(0.06, 1.0, 0.24)
+                       + e * float3(0.0, 0.86, 1.0) + f * float3(0.14, 0.22, 1.0)
+                       + g * float3(0.73, 0.07, 1.0);
+            float alpha = max(max(max(a, b), max(c, d)), max(max(e, f), g));
+            float gain = alpha / max(0.001, max(rgb.r, max(rgb.g, rgb.b)));
+            return mix(src, half4(rgb * gain, alpha), half(smoothstep(0.04, 0.46, p)));
+        }
+    )");
+    return program;
+}
+
+// 胶片的跳帧和漏光都按动画时间取样。退场从边缘不同位置燃起，灼斑内部先变透明。
+const sk_sp<SkRuntimeEffect>& film() {
+    static const auto program = compileLight(R"(
+        half4 main(float2 pos) {
+            float2 q = local(pos - center);
+            float2 h = extent();
+            float tick = floor(p * 21.0);
+            float2 jitter = float2(hash(float2(tick, 4.0)), hash(float2(8.0, tick))) - 0.5;
+            float2 shift = jitter * em * p * float2(0.064, 0.14) * entering;
+            half4 src = content.eval(pos + shift);
+            float grain = noiseAt(q * 66.0 + tick) - 0.5;
+            float noise = 0.046 * sin(q.x * 12.0 + sin(q.y * 8.0)) + 0.023 * cos(q.y * 24.0 + q.x * 17.0);
+            float edge = length(max(abs(q) - h, float2(0.0)));
+            float falloff = 1.0 - smoothstep(0.0, 0.48, edge);
+            float heat;
+            if (entering > 0.5) {
+                float leak = q.x - mix(h.x + 0.68, -h.x, p) + 0.46 * q.y + noise;
+                heat = bell(leak / (0.62 + h.x * 0.23)) + 0.46 * bell((leak + 0.62) * 5.0);
+                heat += 0.44 * bell((q.x + h.x) * 2.1) + 0.18 * hash(float2(tick, 2.0));
+                heat *= smoothstep(0.0, 0.48, p);
+            } else {
+                float pitch = 2.0 * h.x / max(1.0, floor(h.x * 1.45));
+                float cell = floor((q.x + h.x) / pitch);
+                float dist = 10.0;
+                for (int i = -1; i <= 1; ++i) {
+                    float id = cell + float(i);
+                    float seed = hash(float2(id, 9.0));
+                    float2 point = float2((id + 0.28 + 0.44 * seed) * pitch - h.x,
+                                         (mod(id, 2.0) * 2.0 - 1.0) * h.y * (0.56 + 0.47 * seed));
+                    float radius = mix(-0.22 - 0.68 * seed, length(float2(pitch, 2.0 * h.y)), p * p);
+                    dist = min(dist, length(q - point) - radius);
+                }
+                dist += noise + grain * 0.035;
+                src *= half(smoothstep(-0.09, 0.02, dist));
+                heat = bell(dist * 4.4) + 0.66 * bell(dist * 17.0);
+                heat *= smoothstep(0.0, 0.20, p);
+            }
+            src.rgb = mix(src.rgb, half3(1.0, 0.78, 0.32) * src.a, half(min(1.0, heat)));
+            float3 fire = mix(float3(1.0, 0.13, 0.025), float3(1.0, 0.97, 0.68), smoothstep(0.24, 1.12, heat));
+            half4 leak = light(fire, heat * (0.84 + 0.16 * grain) * falloff);
+            return over(leak, src) * half(1.0 - smoothstep(0.76, 1.0, p));
+        }
+    )");
+    return program;
+}
+
+// 弧形遮罩扫过字面，暗面保持透明。日冕和菱形星芒沿同一条圆弧移动。
+const sk_sp<SkRuntimeEffect>& eclipse() {
+    static const auto program = compileLight(R"(
+        half4 main(float2 pos) {
+            float2 q = local(pos - center);
+            float2 h = extent();
+            float radius = 1.65 * h.y + 0.38;
+            float travel = mix(-h.x - 0.41, h.x + 0.18 + 0.42 * h.y, min(1.0, p / 0.90));
+            float x = mix(q.x, -q.x, entering);
+            float arc = travel - radius + sqrt(max(0.0, radius * radius - q.y * q.y));
+            float d = x - arc;
+            float gate = smoothstep(0.0, 0.12, p) * (1.0 - smoothstep(0.91, 1.0, p));
+            float mask = mix(1.0, smoothstep(-0.025, 0.025, d), smoothstep(0.0, 0.08, p));
+            half4 ink = content.eval(pos) * half(mask * (1.0 - smoothstep(0.81, 0.93, p)));
+            float rim = (bell(d * 48.0) + 0.46 * bell(d * 9.0)) *
+                        (1.0 - smoothstep(0.70, 1.32, abs(q.y) / h.y));
+            float y = q.y - 0.53 * h.y * sin(4.2 * p - 1.7);
+            float2 star = float2(d, y);
+            float sparkle = bell(length(star) * 11.0) + 0.52 * bell(length(star) * 3.6);
+            sparkle += bell(y * 86.0) * bell(d * 2.5) + bell(d * 65.0) * bell(y * 4.2);
+            float diamond = sparkle * (0.43 + 1.24 * smoothstep(0.58, 0.90, p));
+            half4 corona = light(float3(0.35, 0.62, 1.0), (rim + diamond) * gate);
+            return over(light(float3(1.0, 0.99, 0.90), (rim * 0.72 + diamond) * gate), over(corona, ink));
+        }
+    )");
+    return program;
+}
+} // namespace
+
+void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
+                           float p, float em, bool vertical, bool reverse) const {
+    SkAutoCanvasRestore restore(&canvas, true);
+    const float sign = reverse ? -1.f : 1.f;
+    const SkV2 axis = vertical ? SkV2{0.f, sign} : SkV2{sign, 0.f};
+    const auto draw = [&](const sk_sp<SkRuntimeEffect>& effect, float pad, float opacity, float sigma = 0.f) {
+        SkRuntimeShaderBuilder shader(effect);
+        shader.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
+                                                   SkSamplingOptions(SkFilterMode::kLinear));
+        shader.uniform("center") = SkV2{ink.centerX(), ink.centerY()};
+        shader.uniform("size") = SkV2{ink.width(), ink.height()};
+        shader.uniform("axis") = axis;
+        shader.uniform("em") = em;
+        shader.uniform("p") = p;
+        shader.uniform("entering") = entering ? 1.f : 0.f;
+        SkPaint paint;
+        paint.setShader(shader.makeShader());
+        paint.setAlphaf(opacity);
+        if (sigma > .25f) paint.setImageFilter(SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr));
+        canvas.drawRect(SkRect::MakeWH(float(source.width()), float(source.height())).makeOutset(pad, pad), paint);
+    };
+    const auto blur = [&](float sigma, float opacity) {
+        SkPaint paint;
+        paint.setAlphaf(opacity);
+        if (sigma > .25f) paint.setImageFilter(SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr));
+        canvas.drawImage(&source, 0.f, 0.f, SkSamplingOptions(SkFilterMode::kLinear), &paint);
+    };
+    const auto fade = [p](float start) {
+        float t = std::clamp((1.f - p) / (1.f - start), 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    switch (kind) {
+    case VisualExitKind::LensFocus: {
+        const float zoom = 1.f + .042f * p - .014f * std::sin(p * 4.8f);
+        canvas.translate(ink.centerX() * (1.f - zoom), ink.centerY() * (1.f - zoom));
+        canvas.scale(zoom, zoom);
+        blur(em * .31f * p * p, fade(.51f));
+        if (p > .16f) draw(bokeh(), .46f * em, fade(.70f));
+        break;
+    }
+    case VisualExitKind::LongExposure: draw(exposure(), em * (entering ? .72f : 1.86f), 1.f); break;
+    case VisualExitKind::Backlight:
+        blur(.28f * em, p * fade(.82f));
+        draw(backlight(), 1.2f * em, fade(.74f), .16f * em * std::pow(p, 4.f));
+        break;
+    case VisualExitKind::PrismDispersion: draw(dispersion(), .74f * em, fade(.65f), .052f * em * p * p); break;
+    case VisualExitKind::FilmBurn: draw(film(), .5f * em, 1.f); break;
+    case VisualExitKind::Eclipse: draw(eclipse(), 1.25f * em, 1.f); break;
+    default: break;
+    }
+}
+} // namespace subtitle::skia

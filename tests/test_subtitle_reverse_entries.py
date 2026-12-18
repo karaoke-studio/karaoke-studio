@@ -54,11 +54,11 @@ def assert_transition_frames(frames, kind):
     assert np.array_equal(frames[2], frames[-1])
     if kind in ("wind_dissolve", "burn_erosion"):
         assert_sweep(frames[2], frames[4])
-    elif kind == "mirror_flip":
+    elif kind in ("mirror_flip", "eclipse"):
         assert_sweep(frames[2], frames[4])
         assert_sweep(frames[7], frames[5], entering=False)
         assert np.array_equal(frames[4], frames[5])
-    elif kind == "water_refraction":
+    elif kind in ("water_refraction", "long_exposure", "film_burn"):
         assert not np.array_equal(frames[2], frames[7])
         assert np.array_equal(frames[4], frames[5])
     elif kind == "dimension_slash":
@@ -108,6 +108,57 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
             configure(process, scene)
             frames, _ = collect(process, TIMES, generation=generation)
             assert_transition_frames(frames, kind)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("kind", (
+    "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
+))
+def test_light_transitions_preserve_singing_and_use_the_lyric_shape(binary, target, kind):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, font_size_px=72, entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, replace(style, entry_anim=kind, exit_anim=kind)), 1))
+        frames, _ = collect(process, (50, 125, 250, 1500, 3900, 4200, 4310, 4380, 4455, 4310))
+        configure(process, upper_ir(binary, (track, replace(style, entry_anim="none", exit_anim="none")), 1))
+        plain, _ = collect(process, (250, 1500, 3900), generation=2)
+
+    for original, actual in zip(plain, frames[2:5], strict=True):
+        assert np.array_equal(actual, original)
+    first, mid, full, _, sung, half, late, dim, last, replay = frames
+    assert np.array_equal(late, replay)
+    y, x = np.nonzero(full[..., 3] > 128)
+    if kind == "lens_focus":
+        # 光斑超出字面，随后轮廓收紧、笔画重新变实。
+        assert np.ptp(np.nonzero(first[..., 3] > 32)[0]) > np.ptp(y) + 8
+        assert (first[..., 3] > 200).sum() < (mid[..., 3] > 200).sum() < (full[..., 3] > 200).sum()
+    elif kind == "long_exposure":
+        assert_sweep(mid, full)
+        # 最后只剩越过行尾的细长光轨。
+        _, tail = np.nonzero(last[..., 3] > 32)
+        assert tail.max() > x.max() + 10 and np.ptp(tail) > .3 * np.ptp(x)
+    elif kind == "backlight":
+        assert late[..., 3].sum() > 1.5 * sung[..., 3].sum()
+        assert (late.min(axis=2) > 200).sum() > (sung[..., 3] > 128).sum() * .6
+        assert last[..., 3].max() < dim[..., 3].max()
+    elif kind == "prism_dispersion":
+        # 彩色分身沿对角线分开，原字面两端出现不同的主色。
+        left = late[:, :x.min(), :3][late[:, :x.min(), 3] > 64]
+        right = late[:, x.max()+1:, :3][late[:, x.max()+1:, 3] > 64]
+        assert left.size and right.size
+        assert left[:, 2].mean() > left[:, 1].mean()
+        assert right[:, 0].mean() > right[:, 2].mean()
+    elif kind == "film_burn":
+        # 漏光伸出行框，灼斑向内扩张，在原本不透明的笔画中烧出空洞。
+        assert mid[:y.min()-5, :, 3].max() > 64
+        mask = sung[..., 3] > 200
+        assert (dim[..., 3][mask] < 32).sum() > (half[..., 3][mask] < 32).sum() + .2 * mask.sum()
+    else:
+        # 最后的一点星芒靠近行尾，前面的字已被遮住。
+        _, star = np.nonzero(last.min(axis=2) > 205)
+        assert star.size and star.mean() > x.max() - 12
+        assert not last[:, :int(x.mean()), 3].any()
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

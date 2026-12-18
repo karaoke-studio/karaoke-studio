@@ -225,6 +225,12 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("space_fold", "空间折叠", "空间折叠"),
     ("water_refraction", "水面折射", "水面折射"),
     ("mirror_flip", "镜面翻转", "镜面翻转"),
+    ("lens_focus", "镜头对焦", "镜头对焦"),
+    ("long_exposure", "长曝光", "长曝光"),
+    ("backlight", "逆光显影", "逆光显影"),
+    ("prism_dispersion", "棱镜色散", "棱镜色散"),
+    ("film_burn", "胶片烧录", "胶片烧录"),
+    ("eclipse", "月食", "月食"),
 ])
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):
     """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""
@@ -258,7 +264,11 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
             assert dialog.apply_button.text() == {"en_US": "Apply", "ja_JP": "適用", "zh_CN": "应用"}[locale]
             for combo, key, source in picks:
                 label = str(t(source))
-                assert locale == "zh_CN" or label != source
+                if key == "eclipse":
+                    # 「月食」在中文和日文中同形。
+                    assert label == {"zh_CN": "月食", "ja_JP": "月食", "en_US": "Eclipse"}[locale]
+                else:
+                    assert locale == "zh_CN" or label != source
                 assert combo.currentData() == key and combo.itemText(combo.findData(key)) == label
             assert panel._post_filter_param_label.text() == dialog._post_filter.stack.param_label.text() == str(t("换帧节奏"))
         assert not writes
@@ -589,7 +599,7 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
 
 
 def test_animation_category_tabs_and_headers_localize_across_languages(qapp, monkeypatch):
-    """出入场下拉菜单的五个分类页与分组标题在英/日文下均正常翻译且不触发工程写回。"""
+    """出入场下拉菜单的分类页与分组标题在英/日文下均正常翻译且不触发工程写回。"""
     from krok_helper.subtitle_render.domain.effect_catalog import (
         ENTRY_ANIMATION_GROUPS, EXIT_ANIMATION_GROUPS,
     )

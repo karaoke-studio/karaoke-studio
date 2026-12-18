@@ -9,7 +9,8 @@ class SkImage;
 namespace subtitle::skia {
 enum class VisualExitKind {
     None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Pixelate, DimensionSlash,
-    BlackHole, SpaceFold, WaterRefraction, MirrorFlip
+    BlackHole, SpaceFold, WaterRefraction, MirrorFlip,
+    LensFocus, LongExposure, Backlight, PrismDispersion, FilmBurn, Eclipse
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -30,7 +31,10 @@ struct VisualExit {
             || kind == VisualExitKind::Decode || kind == VisualExitKind::Pixelate
             || kind == VisualExitKind::DimensionSlash || kind == VisualExitKind::BlackHole
             || kind == VisualExitKind::SpaceFold || kind == VisualExitKind::WaterRefraction
-            || kind == VisualExitKind::MirrorFlip;
+            || kind == VisualExitKind::MirrorFlip || kind == VisualExitKind::LensFocus
+            || kind == VisualExitKind::LongExposure || kind == VisualExitKind::Backlight
+            || kind == VisualExitKind::PrismDispersion || kind == VisualExitKind::FilmBurn
+            || kind == VisualExitKind::Eclipse;
     }
     // source 与字形外框均使用截图局部坐标，碎屑始终取自当前笔画和注音的真实颜色。
     void composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
@@ -38,6 +42,8 @@ struct VisualExit {
                    std::span<const SkRect> decodeCells = {}) const;
 
 private:
+    void drawLight(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,
+                   bool vertical, bool reverse) const;
     void drawOptical(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,
                      bool vertical, bool reverse) const;
     void drawSlashes(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical) const;

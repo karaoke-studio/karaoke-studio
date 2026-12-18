@@ -14,6 +14,7 @@ EntryAnimation = Literal[
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
     "signal_glitch", "vhs_rewind", "hologram", "data_decode", "pixel_rebuild", "dimension_slash", "black_hole",
     "space_fold", "water_refraction", "mirror_flip",
+    "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -23,6 +24,7 @@ ExitAnimation = Literal[
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
     "signal_glitch", "vhs_rewind", "hologram", "data_decode", "pixel_rebuild", "dimension_slash", "black_hole",
     "space_fold", "water_refraction", "mirror_flip",
+    "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -45,6 +47,12 @@ VISUAL_EXIT_LABELS = {
     "space_fold": "空间折叠",
     "water_refraction": "水面折射",
     "mirror_flip": "镜面翻转",
+    "lens_focus": "镜头对焦",
+    "long_exposure": "长曝光",
+    "backlight": "逆光显影",
+    "prism_dispersion": "棱镜色散",
+    "film_burn": "胶片烧录",
+    "eclipse": "月食",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",

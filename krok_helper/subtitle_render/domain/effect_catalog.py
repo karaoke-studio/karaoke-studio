@@ -24,9 +24,15 @@ _SIGNAL_EFFECTS = (
     "digital_dissolve",
     "pixel_rebuild",
 )
-# 其余整行视觉特效（风化、燃烧、冰晶破碎、次元斩、黑洞引力等）归入消散破碎。
+_LIGHT_GROUP = AnimationGroupSpec(
+    key="light",
+    tab_label="光影",
+    header_label="镜头光影",
+    values=("lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse"),
+)
+# 其余整行视觉特效归入消散破碎。
 _DISSOLVE_VISUAL_EFFECTS = tuple(
-    key for key in VISUAL_EXIT_LABELS if key not in _SIGNAL_EFFECTS
+    key for key in VISUAL_EXIT_LABELS if key not in _SIGNAL_EFFECTS and key not in _LIGHT_GROUP.values
 )
 _PARTICLE_EFFECTS = (
     "sparkle",
@@ -76,6 +82,7 @@ ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
         header_label="数字信号",
         values=_SIGNAL_EFFECTS,
     ),
+    _LIGHT_GROUP,
     AnimationGroupSpec(
         key="particle",
         tab_label="粒子",
@@ -118,6 +125,7 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
         header_label="数字信号",
         values=_SIGNAL_EFFECTS,
     ),
+    _LIGHT_GROUP,
     AnimationGroupSpec(
         key="particle",
         tab_label="粒子",

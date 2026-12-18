@@ -462,6 +462,12 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "space_fold") return VisualExitKind::SpaceFold;
     if (id == "water_refraction") return VisualExitKind::WaterRefraction;
     if (id == "mirror_flip") return VisualExitKind::MirrorFlip;
+    if (id == "lens_focus") return VisualExitKind::LensFocus;
+    if (id == "long_exposure") return VisualExitKind::LongExposure;
+    if (id == "backlight") return VisualExitKind::Backlight;
+    if (id == "prism_dispersion") return VisualExitKind::PrismDispersion;
+    if (id == "film_burn") return VisualExitKind::FilmBurn;
+    if (id == "eclipse") return VisualExitKind::Eclipse;
     return VisualExitKind::None;
 }
 
@@ -499,6 +505,14 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::WaterRefraction:
     case VisualExitKind::MirrorFlip:
         drawOptical(canvas, source, ink, progress, em, vertical, reverse);
+        break;
+    case VisualExitKind::LensFocus:
+    case VisualExitKind::LongExposure:
+    case VisualExitKind::Backlight:
+    case VisualExitKind::PrismDispersion:
+    case VisualExitKind::FilmBurn:
+    case VisualExitKind::Eclipse:
+        drawLight(canvas, source, ink, progress, em, vertical, reverse);
         break;
     case VisualExitKind::Decode:
     case VisualExitKind::Pixelate:
