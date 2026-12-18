@@ -29,6 +29,7 @@ from krok_helper.subtitle_render.native.sidecar import (
 
 from .frame_batch import (
     _NATIVE_MAX_RANGE_FRAMES,
+    _NATIVE_MAX_RING_BYTES,
     _range_frames,
     _shared_frame_slot_bytes,
     native_export_chunk_frames as native_export_chunk_frames,
@@ -456,6 +457,8 @@ def iter_native_rgba_frames_at_times(
     on_log: Callable[[SourceMessage], None] | None = None,
     profile_context: tuple | None = None,
     pixel_format: str = "rgba8888",
+    export_crop: bool = False,
+    configured_renderer: SidecarProcess | None = None,
 ) -> Iterator[tuple[int, bytes | memoryview]]:
     """Yield RGBA frames for explicit timestamps. A borrowed frame expires on resume.
 
@@ -471,8 +474,6 @@ def iter_native_rgba_frames_at_times(
     frame_total = len(timestamps_all)
     if frame_total <= 0:
         return
-    # 在启动 sidecar 前验证输出格式及单槽容量。
-    slot_bytes = _shared_frame_slot_bytes(width, height, pixel_format)
     fixed_workers = max(int(threads), 1) if threads is not None else native_export_threads()
     # Two keys alternate so the next range can render while Python still
     # writes the frames of the previous one. Windows Skia keeps each
@@ -480,9 +481,13 @@ def iter_native_rgba_frames_at_times(
     # fresh owned POSIX key in the sidecar, the string is only a hint there.
     process_tag = f"krok-export-{os.getpid()}-{uuid.uuid4().hex}"
     range_keys = (f"{process_tag}-a", f"{process_tag}-b") if reuse_range_mapping else None
-    with ExitStack() as resources, process_factory(
-        renderer_path, response_timeout_s=5.0, close_timeout_s=1.0
-    ) as renderer:
+    with ExitStack() as resources:
+        if configured_renderer is None:
+            renderer = resources.enter_context(process_factory(
+                renderer_path, response_timeout_s=5.0, close_timeout_s=1.0
+            ))
+        else:
+            renderer = configured_renderer
         configure_kwargs = {"width": width, "height": height, "fps": fps}
         if extra_tracks:
             configure_kwargs["extra_tracks"] = extra_tracks
@@ -490,7 +495,30 @@ def iter_native_rgba_frames_at_times(
             configure_kwargs["duration_ms"] = max(int(duration_ms), 0)
         if roll_shift_ms:
             configure_kwargs["roll_shift_ms"] = int(roll_shift_ms)
-        renderer.configure(track, style, **configure_kwargs)
+        if configured_renderer is None:
+            if export_crop:
+                configure_kwargs["export_crop"] = True
+            renderer.configure(track, style, **configure_kwargs)
+        viewport = getattr(renderer, "export_viewport", None)
+        if export_crop and viewport:
+            frame_width = int(viewport["width"])
+            frame_height = int(viewport["height"])
+        else:
+            frame_width = width
+            frame_height = height
+        if pixel_format == "yuva420p":
+            crop_top = int((viewport or {}).get("top", 0))
+            if (
+                frame_width % 2
+                or frame_height % 2
+                or crop_top % 2
+            ):
+                raise NativeRendererError(
+                    "YUVA 4:2:0 frames need even dimensions "
+                    "(including crop_top)"
+                )
+        # 在 native configure 完成后，使用最终实际输出尺寸计算共享槽容量。
+        slot_bytes = _shared_frame_slot_bytes(frame_width, frame_height, pixel_format)
 
         def log(message: SourceMessage | None) -> None:
             if message is not None and on_log is not None:
@@ -514,12 +542,12 @@ def iter_native_rgba_frames_at_times(
         else:
             requested = cap = fixed_workers
         # Bound concurrency by a full batch, not by a short final tail.
-        capacity = _range_frames(chunk_frames, workers=cap, width=width, height=height,
+        capacity = _range_frames(chunk_frames, workers=cap, width=frame_width, height=frame_height,
                                  remaining=_NATIVE_MAX_RANGE_FRAMES, pixel_format=pixel_format)
         cap = min(cap, capacity, _MAX_EXPORT_WORKERS)
         requested = min(requested, cap)
         ram = available_memory_bytes()
-        cost = _SessionCost.for_scene(width, height, slot_bytes, style, len(extra_tracks or ()))
+        cost = _SessionCost.for_scene(frame_width, frame_height, slot_bytes, style, len(extra_tracks or ()))
         if target != "gpu":
             # Raster owns a surface and CPU buffers without a device session.
             cost = _SessionCost(128 * _MIB + 3 * width * height * 4 + slot_bytes, 0)
@@ -564,7 +592,7 @@ def iter_native_rgba_frames_at_times(
             workers = tuner.workers
             remaining = frame_total - next_frame
             count = _range_frames(
-                chunk_frames, workers=workers, width=width, height=height,
+                chunk_frames, workers=workers, width=frame_width, height=frame_height,
                 remaining=remaining, pixel_format=pixel_format,
             )
             if tuner.memory_pressure:
@@ -671,7 +699,7 @@ def iter_native_rgba_frames_at_times(
                         index = current.next_emit
                         if (event.get("frame_index") != index or index >= current.count
                                 or event.get("t_ms") != current.timestamps[index]
-                                or event.get("width") != width or event.get("height") != height):
+                                or event.get("width") != frame_width or event.get("height") != frame_height):
                             raise NativeRendererError(SourceMessage("Skia 导出共享帧的序号、时间或尺寸与请求不一致"))
                         if index == current.count - 1:
                             finish(current)
@@ -690,7 +718,7 @@ def iter_native_rgba_frames_at_times(
                         frame_index < current.next_emit or frame_index >= current.count
                         or frame_index in current.pending
                         or slot.t_ms != current.timestamps[frame_index]
-                        or slot.width != width or slot.height != height
+                        or slot.width != frame_width or slot.height != frame_height
                     ):
                         raise NativeRendererError(SourceMessage("Skia 导出共享帧的序号、时间或尺寸与请求不一致"))
                     current.pending[frame_index] = shared_slot_rgba_bytes(slot)

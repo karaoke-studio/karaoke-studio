@@ -34,6 +34,7 @@ double msSince(Clock::time_point from) {
 struct FrameTarget {
     const ::subtitle::skia::PreparedScene* prepared = nullptr;
     SkSurface* surface = nullptr;
+    int cropTop = 0;
     std::vector<std::uint8_t>* zeros = nullptr;
     std::vector<std::uint8_t>* readback = nullptr;
 #ifdef KROK_SKIA_GPU_ENABLED
@@ -47,9 +48,9 @@ struct FrameTarget {
 void drawAndRead(const FrameTarget& target, int tMs, std::vector<std::uint8_t>& bytes,
                  double& renderMs, double& readbackMs) {
     const auto begin = Clock::now();
-    target.prepared->draw(*target.surface->getCanvas(), tMs);
+    target.prepared->draw(*target.surface->getCanvas(), tMs, target.cropTop);
     const auto rendered = Clock::now();
-    const int width = target.prepared->width(), height = target.prepared->height();
+    const int width = target.surface->width(), height = target.surface->height();
     const std::size_t stride = std::size_t(width) * 4;
     bytes.resize(stride * std::size_t(height));
     auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
@@ -74,7 +75,7 @@ void drawAndRead(const FrameTarget& target, int tMs, std::vector<std::uint8_t>& 
 void streamFrames(const FrameTarget& target, const std::vector<int>& times, const std::function<std::ptrdiff_t()>& next,
                   const std::function<bool()>& cancelled, const FrameStore& store) {
     const auto& prepared = *target.prepared;
-    const int width = prepared.width(), height = prepared.height();
+    const int width = target.surface->width(), height = target.surface->height();
     const std::size_t stride = std::size_t(width) * 4;
     // A frame that only receives the transparent clear reads back as zeros.
     const auto emitEmpty = [&](std::size_t index) {
@@ -135,7 +136,7 @@ void streamFrames(const FrameTarget& target, const std::vector<int>& times, cons
             Pending frame{index, times[index], !prepared.hasContent(times[index]), -1, 0};
             if (!frame.empty) {
                 const auto begin = Clock::now();
-                prepared.draw(*target.surface->getCanvas(), frame.tMs);
+                prepared.draw(*target.surface->getCanvas(), frame.tMs, target.cropTop);
                 frame.slot = nextSlot;
                 nextSlot ^= 1;
                 gpu.readStraightAsync(*target.surface, *straight[std::size_t(frame.slot)],
@@ -200,14 +201,17 @@ public:
     }
 
     // Builds this worker's copy of the scene and a surface of its size.
-    void prepare(const std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput>& input) {
+    void prepare(const std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput>& input,
+                 ::subtitle::skia::ExportViewport viewport = {}) {
         if (!prepared || preparedInput != input) {
             prepared.reset();
             preparedInput.reset();
             prepared = std::make_shared<const ::subtitle::skia::PreparedScene>(*input);
             preparedInput = input;
         }
-        const int width = prepared->width(), height = prepared->height();
+        const int width = viewport.width > 0 ? viewport.width : prepared->width();
+        const int height = viewport.height > 0 ? viewport.height : prepared->height();
+        cropTop = viewport.top;
         if (surface && surface->width() == width && surface->height() == height) return;
 #ifdef KROK_SKIA_GPU_ENABLED
         if (gpu) {
@@ -223,6 +227,7 @@ public:
         FrameTarget out;
         out.prepared = prepared.get();
         out.surface = surface.get();
+        out.cropTop = cropTop;
         out.zeros = &zeros;
         out.readback = &readback;
 #ifdef KROK_SKIA_GPU_ENABLED
@@ -269,6 +274,7 @@ private:
 #endif
     sk_sp<SkSurface> surface;
     std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared;
+    int cropTop = 0;
     // Keeps the input alive so a new scene is never mistaken for the old one.
     std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> preparedInput;
     std::vector<std::uint8_t> zeros, readback;
@@ -296,6 +302,7 @@ struct SkiaBackend::Impl {
     std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared;
     // The source of `prepared`, from which export workers build their copies.
     std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input;
+    ::subtitle::skia::ExportViewport exportViewport;
     const char* profile = "p04_ascii_solid_wipe";
     // Lowered to the workers that exist when another cannot be created.
     int workerLimit = kMaxSequenceWorkers;
@@ -306,6 +313,7 @@ struct SkiaBackend::Impl {
         FrameTarget out;
         out.prepared = prepared.get();
         out.surface = surface.get();
+        out.cropTop = exportViewport.top;
         out.zeros = &zeros;
         out.readback = &readback;
 #ifdef KROK_SKIA_GPU_ENABLED
@@ -445,29 +453,41 @@ void SkiaBackend::configure(const RenderScene& scene) {
     impl_->surface = std::move(surface);
     impl_->prepared = std::move(prepared);
     impl_->input.reset();
+    impl_->exportViewport = {0, scene.width, scene.height};
     impl_->profile = "p04_ascii_solid_wipe";
     resetSequenceTargets();
 }
 const char* SkiaBackend::profile() const { requireOwner(); return impl_->profile; }
+const ::subtitle::skia::ExportViewport& SkiaBackend::exportViewport() const {
+    requireOwner();
+    return impl_->exportViewport;
+}
 void SkiaBackend::configureResolved(const ::subtitle::skia::ResolvedSubtitleInput& input) {
     requireOwner();
     configurePrepared(std::make_shared<const ::subtitle::skia::PreparedScene>(input));
 }
 void SkiaBackend::configurePrepared(std::shared_ptr<const ::subtitle::skia::PreparedScene> prepared,
-                                    std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input) {
+                                    std::shared_ptr<const ::subtitle::skia::ResolvedSubtitleInput> input,
+                                    ::subtitle::skia::ExportViewport viewport) {
     requireOwner();
     if (!prepared) throw BackendError("Skia prepared scene is missing");
+    const auto effectiveViewport = viewport.width > 0 && viewport.height > 0
+        ? viewport
+        : ::subtitle::skia::ExportViewport{0, prepared->width(), prepared->height()};
     auto surface = impl_->surface;
-    if (!surface || surface->width() != prepared->width() || surface->height() != prepared->height()) {
+    const int targetWidth = effectiveViewport.width;
+    const int targetHeight = effectiveViewport.height;
+    if (!surface || surface->width() != targetWidth || surface->height() != targetHeight) {
 #ifdef KROK_SKIA_GPU_ENABLED
-        if (impl_->gpu) surface = impl_->gpu->makeSurface(prepared->width(), prepared->height());
+        if (impl_->gpu) surface = impl_->gpu->makeSurface(targetWidth, targetHeight);
         else
 #endif
-            surface = ::subtitle::skia::makeRasterSurface(prepared->width(), prepared->height());
+            surface = ::subtitle::skia::makeRasterSurface(targetWidth, targetHeight);
     }
     impl_->surface = std::move(surface);
     impl_->prepared = std::move(prepared);
     impl_->input = std::move(input);
+    impl_->exportViewport = effectiveViewport;
     impl_->profile = "p05_resolved_horizontal";
     resetSequenceTargets();
 }
@@ -478,8 +498,8 @@ ProbeResult SkiaBackend::renderFrame(int tMs, bool compactBands) {
     ProbeResult result;
     auto& out = result.surface;
     drawAndRead(impl_->ownerTarget(), tMs, out.bytes, result.renderMs, result.readbackMs);
-    out.width = impl_->prepared->width();
-    out.height = impl_->prepared->height();
+    out.width = impl_->surface->width();
+    out.height = impl_->surface->height();
     out.stride = out.width * 4;
     return result;
 }
@@ -541,6 +561,7 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
     state->dropped.assign(std::size_t(pool), 0);
     const std::function<bool()> stopped = [&] { return state->stop.load() || cancelled(); };
     const auto input = impl_->input;
+    const auto exportViewport = impl_->exportViewport;
     // Jobs reference the locals above: never leave before every job finished.
     struct Join {
         State& state;
@@ -557,7 +578,7 @@ int SkiaBackend::renderSequence(const std::vector<int>& times, int workers, cons
         impl_->workers[std::size_t(k)]->post([&, k, input, state](SequenceWorker& worker) {
             bool ready = false;
             try {
-                worker.prepare(input);
+                worker.prepare(input, exportViewport);
                 ready = true;
             } catch (const std::exception& error) {
                 // Allocation trouble on one worker: the others claim its frames.

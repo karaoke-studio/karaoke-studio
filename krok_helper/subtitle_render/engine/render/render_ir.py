@@ -270,11 +270,15 @@ def build_render_ir(
     roll_shift_ms: int = 0,
     layout_plan_builder,
     vertical_scanline_particles: bool = False,
+    export_crop: bool = False,
 ) -> dict[str, Any]:
     """Build one JSON-friendly native snapshot from shared layout plans.
 
     ``layout_plan_builder`` supplies the canonical (Skia-measured) layout plan.
     Renderers that can emit from a vertical wipe opt into ``vertical_scanline_particles``.
+
+    ``export_crop`` 只用于兼容导出配置阶段向 IR 构建器透传的参数。裁剪视口
+    由 native PreparedScene 根据最终几何计算，不参与 IR 布局和序列化。
 
     ``relayout_scope``（新增入参，默认 None = 全量）：
     - ``None``：全轨重排——各源布局计划绕过缓存直接重建（时间/布局等
