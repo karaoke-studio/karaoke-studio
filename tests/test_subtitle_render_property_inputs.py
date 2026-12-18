@@ -269,7 +269,9 @@ def test_property_font_menu_pins_search_box_above_scrolling_list(qapp) -> None:
     menu.close()
 
 
-def test_property_font_combo_small_catalog_keeps_plain_popup(qapp) -> None:
+def test_property_font_combo_small_catalog_keeps_plain_popup(qtbot) -> None:
+    from PyQt6.QtCore import QAbstractAnimation
+
     combo = WheelFocusedFontComboBox(
         font_families_provider=lambda: ("Only Font A", "Only Font B")
     )
@@ -278,6 +280,11 @@ def test_property_font_combo_small_catalog_keeps_plain_popup(qapp) -> None:
 
     assert combo.dropMenu is not None
     assert not isinstance(combo.dropMenu, _FilterableFontMenu)
+    # 普通菜单仍有弹出动画。独立测试未加载主窗口的生命周期补丁，
+    # 等动画结束后再销毁列表，避免回调延续到下一条搜索菜单用例。
+    manager = combo.dropMenu.aniManager
+    motion = getattr(manager, "aniGroup", manager.ani)
+    qtbot.waitUntil(lambda: motion.state() == QAbstractAnimation.State.Stopped)
     combo.dropMenu.close()
 
 

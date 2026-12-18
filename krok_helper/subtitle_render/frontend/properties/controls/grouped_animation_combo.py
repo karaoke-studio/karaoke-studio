@@ -8,7 +8,7 @@ with one-click category filtering.
 
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence
+from typing import Any, Literal, NamedTuple, Optional, Sequence
 
 from PyQt6 import sip
 from PyQt6.QtCore import (
@@ -21,7 +21,6 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QAction, QCursor
 from PyQt6.QtWidgets import QWidget
-from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
@@ -31,9 +30,12 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     animation_preview_meta,
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
+from .inputs import SearchableComboMenu
 from .menu_category_tabs import MenuCategoryTabs
+from ..text import bind
+from krok_helper.localization import refresh_bound_text
 from krok_helper.subtitle_render.domain.effect_catalog import (
-    AnimationGroupSpec, ENTRY_ANIMATION_GROUPS, EXIT_ANIMATION_GROUPS,
+    AnimationGroupSpec, ENTRY_ANIMATION_GROUPS, EXIT_ANIMATION_GROUPS, effect_family, effect_label,
 )
 from krok_helper.subtitle_render.domain.timing import resolved_wind_direction, visual_direction_field
 
@@ -54,10 +56,16 @@ def _infer_animation_direction(groups: Sequence[AnimationGroupSpec]) -> str:
     return "entry"
 
 
-class GroupedComboBoxMenu(ComboBoxMenu):
+class _AnimationRow(NamedTuple):
+    category: str
+    kind: Literal["empty", "header", "option", "family", "variant"]
+    key: str = ""
+    index: int = -1
+
+
+class GroupedComboBoxMenu(SearchableComboMenu):
     """Stable Fluent dropdown menu with pinned category tabs and group headers."""
 
-    _MIN_MENU_WIDTH = MenuCategoryTabs.MIN_MENU_WIDTH
     _PREVIEW_SHOW_DELAY_MS = 110
     _PREVIEW_HIDE_DELAY_MS = 60
     _PREVIEW_CURSOR_POLL_MS = 50
@@ -70,18 +78,14 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         direction: Optional[str] = None,
         family_scope: str = "",
     ) -> None:
-        super().__init__(parent=parent)
+        super().__init__(parent, placeholder="输入以筛选特效", empty_hint="未找到匹配的特效")
         self._groups = tuple(groups)
         self._direction = direction or _infer_animation_direction(self._groups)
         self._family_scope = family_scope
         self._family_preview = EffectFamilyPreview(self)
         self._active_category = "all"
-        # Maps list-widget row -> (category_key, is_header).
-        self._row_meta: list[tuple[str, bool]] = []
-        # Maps list-widget row -> (anim_key, display_label); empty for headers.
-        self._row_anim: list[tuple[str, str]] = []
-        # Maps combo item index -> QAction so current item can be highlighted.
-        self._combo_actions: dict[int, QAction] = {}
+        self._rows = [_AnimationRow("", "empty")]
+        self._default_row = -1
 
         self._preview_popover: Optional[AnimationPreviewPopover] = None
         self._hovered_row: int = -1
@@ -103,7 +107,7 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         self._preview_cursor_timer.timeout.connect(self._sync_preview_with_cursor)
 
         tabs = tuple((group.key, group.tab_label, group.header_label) for group in self._groups)
-        self._tab_strip = MenuCategoryTabs(tabs, self.view)
+        self._tab_strip = MenuCategoryTabs(tabs, self.view, top=self.view.viewportMargins().top())
         self._tab_strip.categoryChanged.connect(self.set_category)
         self._tab_strip.installEventFilter(self)
 
@@ -155,27 +159,16 @@ class GroupedComboBoxMenu(ComboBoxMenu):
     def add_group_header(self, category_key: str, title: str, count: int) -> None:
         header = MenuGroupHeader(title, count, self)
         self.addWidget(header, selectable=False)
-        self._row_meta.append((category_key, True))
-        self._row_anim.append(("", ""))
+        self._rows.append(_AnimationRow(category_key, "header"))
 
-    def add_grouped_action(
-        self,
-        category_key: str,
-        combo_index: int,
-        action: QAction,
-        *,
-        anim_key: str = "",
-        preview_label: str = "",
-    ) -> None:
+    def add_grouped_action(self, row: _AnimationRow, action: QAction) -> None:
         self.addAction(action)
-        self._row_meta.append((category_key, False))
-        self._row_anim.append((anim_key, preview_label or action.text()))
-        self._combo_actions[combo_index] = action
+        self._rows.append(row)
+        if row.kind == "variant":
+            self.view.item(len(self._rows) - 1).setHidden(True)
 
     def row_animation_key(self, row: int) -> str:
-        if 0 <= row < len(self._row_anim):
-            return self._row_anim[row][0]
-        return ""
+        return self._rows[row].key if 0 <= row < len(self._rows) else ""
 
     def _row_global_rect(self, row: int) -> QRect:
         item = self.view.item(row)
@@ -211,17 +204,12 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         """Immediately show the hover animation preview for ``row`` (also used in tests)."""
         self._preview_show_timer.stop()
         self._preview_hide_timer.stop()
-        if not (0 <= row < len(self._row_anim)):
-            self.hide_preview()
-            return None
-        anim_key, label = self._row_anim[row]
-        if not anim_key:
-            self.hide_preview()
-            return None
+        anim_key = self.row_animation_key(row)
         item = self.view.item(row)
-        if item is None or item.isHidden():
+        if not anim_key or item is None or item.isHidden():
             self.hide_preview()
             return None
+        label = item.text()
         self._hovered_row = row
         pop = self._ensure_preview_popover()
 
@@ -238,7 +226,9 @@ class GroupedComboBoxMenu(ComboBoxMenu):
             pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
             return animation_preview_meta(self._direction, key).cycle_ms
 
-        self._family_preview.show(row, self._family_scope, anim_key, play_variant, slot=pop.canvas._skia)
+        # 搜索具体样式时只预览该项，普通菜单仍轮播同族样式。
+        scope = self._family_scope if self._rows[row].kind == "family" else ""
+        self._family_preview.show(row, scope, anim_key, play_variant, slot=pop.canvas._skia)
         if track_cursor and not self._preview_cursor_timer.isActive():
             self._preview_cursor_timer.start()
         return pop
@@ -262,10 +252,7 @@ class GroupedComboBoxMenu(ComboBoxMenu):
             viewport.update()
 
     def _schedule_preview_for_row(self, row: int) -> None:
-        if not (0 <= row < len(self._row_anim)):
-            self._schedule_hide_preview()
-            return
-        anim_key, _label = self._row_anim[row]
+        anim_key = self.row_animation_key(row)
         item = self.view.item(row)
         if not anim_key or item is None or item.isHidden():
             self._schedule_hide_preview()
@@ -373,7 +360,10 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         super().closeEvent(event)
 
     def action_for_combo_index(self, combo_index: int) -> Optional[QAction]:
-        return self._combo_actions.get(combo_index)
+        for row, meta in enumerate(self._rows):
+            if meta.index == combo_index and meta.key and not self.view.item(row).isHidden():
+                return self.view.item(row).data(Qt.ItemDataRole.UserRole)
+        return None
 
     def visible_row_count(self) -> int:
         return sum(
@@ -383,39 +373,59 @@ class GroupedComboBoxMenu(ComboBoxMenu):
         )
 
     def visible_option_texts(self) -> list[str]:
-        texts: list[str] = []
-        for row, (_cat, is_header) in enumerate(self._row_meta):
-            if is_header:
-                continue
-            item = self.view.item(row)
-            if item is not None and not item.isHidden():
-                texts.append(item.text())
-        return texts
+        return [
+            self.view.item(row).text() for row, meta in enumerate(self._rows)
+            if meta.key and not self.view.item(row).isHidden()
+        ]
 
     def set_category(self, category_key: str) -> None:
-        self.hide_preview()
         self._active_category = category_key
         self._tab_strip.set_category(category_key)
-        show_all = category_key == "all"
-        for row, (row_cat, is_header) in enumerate(self._row_meta):
-            item = self.view.item(row)
-            if item is None:
-                continue
-            if show_all:
-                visible = True
-            else:
-                # Single-category view hides section headers and unrelated groups.
-                visible = (not is_header) and (row_cat == category_key)
-            item.setHidden(not visible)
-        self.view.verticalScrollBar().setValue(0)
-        self.view.viewport().update()
+        self._apply_filter(self._search.text())
 
-    def exec(self, pos, ani=True, aniType=MenuAnimationType.DROP_DOWN):  # noqa: A003
-        # Use MenuAnimationType.NONE to avoid qfluentwidgets 1.11.2 close-animation race.
-        self.view.setMinimumWidth(max(self.view.minimumWidth(), self._tab_strip.minimum_menu_width()))
-        self.view.adjustSize(pos, MenuAnimationType.NONE)
-        self.adjustSize()
-        return super().exec(pos, False, MenuAnimationType.NONE)
+    def _apply_filter(self, text: str) -> None:
+        self.hide_preview()
+        needle = text.strip().casefold()
+        show_all = self._active_category == "all"
+        matches = 0
+        for row, meta in enumerate(self._rows):
+            if meta.kind == "empty":
+                continue
+            item = self.view.item(row)
+            if meta.kind == "header":
+                visible = show_all and not needle
+            else:
+                visible = show_all or meta.category == self._active_category
+                if needle:
+                    visible = visible and meta.kind != "family" and needle in item.text().casefold()
+                else:
+                    visible = visible and meta.kind != "variant"
+                matches += int(visible)
+            item.setHidden(not visible)
+        self.view.item(self._EMPTY_HINT_ROW).setHidden(matches > 0)
+        rows = self._visible_item_rows()
+        if not needle and self._default_row in rows:
+            self.view.setCurrentRow(self._default_row)
+        else:
+            self.view.setCurrentRow(rows[0] if rows else -1)
+            self.view.scrollToTop()
+        # 向上展开时保持搜索框和分类按钮在原位，避免输入中途移动。
+        if self._ani_type == MenuAnimationType.DROP_DOWN:
+            self._fit_view()
+            self._keep_anchored()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            refresh_bound_text(self)
+            owner = self.parentWidget()
+            self.view.setMinimumWidth(max(owner.width() if owner else 0, self._tab_strip.minimum_menu_width()))
+            self._apply_filter(self._search.text())
+            if self._exec_pos is not None and self._ani_type == MenuAnimationType.PULL_UP:
+                self.view.adjustSize(self._exec_pos, self._ani_type)
+                self.adjustSize()
+                self._place_search()
+                self._keep_anchored()
 
 
 class GroupedAnimationComboBox(EffectChoiceComboBox):
@@ -434,6 +444,7 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
         direction: Optional[str] = None,
     ) -> None:
         super().__init__(parent)
+        self._suppress_combo_reopen = False
         self._animation_groups = tuple(groups)
         self._direction = direction or _infer_animation_direction(self._animation_groups)
 
@@ -460,11 +471,12 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
 
     def build_grouped_menu(self) -> GroupedComboBoxMenu:
         """Build the categorized popup menu (exposed for testing and reuse)."""
+        scope = self.variant_field.scope if self.variant_field is not None else ""
         menu = GroupedComboBoxMenu(
             self._animation_groups,
             self,
             direction=self._direction,
-            family_scope=self.variant_field.scope if self.variant_field is not None else "",
+            family_scope=scope,
         )
         for prop in DIRECTION_PREVIEW_PROPERTIES.values():
             menu.setProperty(prop, self.property(prop))
@@ -475,18 +487,28 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
 
         placed: set[int] = set()
 
+        def add_option(category: str, index: int, *, variant: bool = False) -> None:
+            item = self.items[index]
+            key = str(item.userData or "")
+            family = effect_family(scope, key) if scope else None
+            collapsed = family is not None and not variant
+            action = QAction(item.icon, item.text, menu, triggered=lambda _c=False: self._onItemClicked(index))
+            if collapsed:
+                bind(action.setText, family.title)
+            elif scope and (source := effect_label(scope, key)) != key:
+                bind(action.setText, source)
+            action.setEnabled(item.isEnabled)
+            kind = "family" if collapsed else "variant" if variant else "option"
+            menu.add_grouped_action(_AnimationRow(category, kind, key, index), action)
+            if collapsed:
+                for member, _label in family.variants:
+                    if member in index_by_data:
+                        add_option(category, index_by_data[member], variant=True)
+
         # Pin "none" (无) directly at the top when present.
         none_idx = index_by_data.get("none")
         if none_idx is not None:
-            item = self.items[none_idx]
-            action = QAction(
-                item.icon,
-                item.text,
-                menu,
-                triggered=lambda _c=False, x=none_idx: self._onItemClicked(x),
-            )
-            action.setEnabled(item.isEnabled)
-            menu.add_grouped_action("none", none_idx, action, anim_key="none")
+            add_option("none", none_idx)
             placed.add(none_idx)
 
         # Populate each configured category group.
@@ -500,23 +522,8 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
                 continue
             choices = self.popup_choices(member_indices)
             menu.add_group_header(group.key, group.header_label, len(choices))
-            for idx, label in choices:
-                item = self.items[idx]
-                action = QAction(
-                    item.icon,
-                    label,
-                    menu,
-                    triggered=lambda _c=False, x=idx: self._onItemClicked(x),
-                )
-                action.setEnabled(item.isEnabled)
-                menu.add_grouped_action(
-                    group.key,
-                    idx,
-                    action,
-                    anim_key=str(item.userData or ""),
-                    preview_label=item.text,
-                )
-            # 其余变体已由样式参数承接，不应再出现在“其他”分组。
+            for idx, _label in choices:
+                add_option(group.key, idx)
             placed.update(member_indices)
 
         # Defensive fallback: include any uncategorized item so nothing is ever lost.
@@ -524,22 +531,9 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
         if remaining:
             menu.add_group_header("other", "其他", len(remaining))
             for idx in remaining:
-                item = self.items[idx]
-                action = QAction(
-                    item.icon,
-                    item.text,
-                    menu,
-                    triggered=lambda _c=False, x=idx: self._onItemClicked(x),
-                )
-                action.setEnabled(item.isEnabled)
-                menu.add_grouped_action(
-                    "other",
-                    idx,
-                    action,
-                    anim_key=str(item.userData or ""),
-                )
+                add_option("other", idx)
 
-        min_w = max(self.width(), GroupedComboBoxMenu._MIN_MENU_WIDTH)
+        min_w = max(self.width(), menu.tab_strip.minimum_menu_width())
         menu.view.setMinimumWidth(min_w)
         menu.adjustSize()
 
@@ -548,15 +542,18 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
             default_action = menu.action_for_combo_index(current)
             if default_action is not None:
                 menu.setDefaultAction(default_action)
-                for row in range(menu.view.count()):
-                    row_item = menu.view.item(row)
-                    if row_item is not None and row_item.data(Qt.ItemDataRole.UserRole) is default_action:
-                        menu.view.scrollToItem(row_item)
-                        break
+                menu._default_row = menu.view.currentRow()
 
         return menu
 
+    def _onDropMenuClosed(self) -> None:  # noqa: N802
+        # 键盘确认或取消时鼠标可能仍在组合框上，不能保留已销毁的菜单。
+        self.dropMenu = None
+
     def _showComboMenu(self) -> None:  # noqa: N802 - qfluentwidgets override
+        if self._suppress_combo_reopen:
+            self._suppress_combo_reopen = False
+            return
         if not self.items:
             return
 
@@ -575,11 +572,7 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
         if hd >= hu:
             menu.exec(pd, aniType=MenuAnimationType.DROP_DOWN)
         else:
-            # Anchor above the combo when space below is tighter.
-            menu.view.adjustSize(pu, MenuAnimationType.NONE)
-            menu.adjustSize()
-            top_pos = QPoint(pu.x(), max(0, pu.y() - menu.height()))
-            menu.exec(top_pos, aniType=MenuAnimationType.PULL_UP)
+            menu.exec(pu, aniType=MenuAnimationType.PULL_UP)
 
 
 __all__ = [

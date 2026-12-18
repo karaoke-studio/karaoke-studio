@@ -99,8 +99,11 @@ class MenuCategoryTabs(QWidget):
         self,
         tabs: Sequence[tuple[str, str, str]],
         view: QListWidget,
+        *,
+        top: int = 6,
     ) -> None:
         super().__init__(view)
+        self._top = top
         self._buttons: dict[str, _CategoryTabButton] = {}
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 5)
@@ -117,14 +120,14 @@ class MenuCategoryTabs(QWidget):
         self._buttons["all"].setChecked(True)
         self.setFixedHeight(31)
         # 在滚动视口上方预留空间，按钮本身属于列表外框。
-        view.setViewportMargins(0, 6 + self.height() + 6, 0, 6)
+        view.setViewportMargins(0, self._top + self.height() + 6, 0, 6)
         view.installEventFilter(self)
         self._fit_to_view(view)
         self.show()
 
     def _fit_to_view(self, view: QWidget) -> None:
         """保持左右边距，使各分类按钮均分菜单的可用宽度。"""
-        self.setGeometry(10, 6, max(120, view.width() - 20), self.height())
+        self.setGeometry(10, self._top, max(120, view.width() - 20), self.height())
         self.raise_()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802

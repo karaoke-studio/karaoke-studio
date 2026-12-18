@@ -603,6 +603,32 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     panel.close()
 
 
+def test_open_animation_search_retranslates_and_preserves_query(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+
+    _use_catalog(monkeypatch, "zh_CN")
+    dialog = _LineAnimationDialog(Style(), None)
+    dialog._inherit_check.setChecked(False)
+    before = dialog.animation_override()
+    menu = dialog._entry_combo.build_grouped_menu()
+    try:
+        menu.exec(QPoint(50, 50))
+        menu._search.setText("zoom")
+        for locale in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, locale)
+            qapp.sendEvent(menu, QEvent(QEvent.Type.LanguageChange))
+            assert menu._search.placeholderText() == menu._search.accessibleName() == t("输入以筛选特效")
+            assert menu._empty_hint.text() == t("未找到匹配的特效")
+            assert menu._search.text() == "zoom"
+            assert menu.visible_option_texts() == (["Random zoom"] if locale == "en_US" else [])
+            assert dialog.animation_override() == before
+        menu._search.clear()
+        assert "随机缩放" in menu.visible_option_texts()
+    finally:
+        menu.close()
+        dialog.close()
+
+
 def test_animation_category_tabs_and_headers_localize_across_languages(qapp, monkeypatch):
     """出入场下拉菜单的分类页与分组标题在英/日文下均正常翻译且不触发工程写回。"""
     from krok_helper.subtitle_render.domain.effect_catalog import (

@@ -555,13 +555,14 @@ def _widget_is_within(widget: Optional[QWidget], ancestor: QWidget) -> bool:
     return False
 
 
-class _FontMenuSearchEdit(FluentLineEdit):
-    """Filter box pinned above the font popup list; navigation keys go to the list."""
+class _MenuSearchEdit(FluentLineEdit):
+    """Filter box pinned above a popup list; navigation keys go to the list."""
 
-    def __init__(self, menu: _FilterableFontMenu) -> None:
+    def __init__(self, menu: SearchableComboMenu, placeholder: str) -> None:
         super().__init__(menu)
         self._menu = menu
-        bind(self.setPlaceholderText, "输入以筛选字体")
+        bind(self.setPlaceholderText, placeholder)
+        bind(self.setAccessibleName, placeholder)
         self.setClearButtonEnabled(True)
         self.setFixedHeight(33)
 
@@ -577,14 +578,11 @@ class _FontMenuSearchEdit(FluentLineEdit):
             super().keyPressEvent(event)
 
 
-class _FilterableFontMenu(ComboBoxMenu):
-    """Font popup with a search strip pinned above the scrollable list.
+class SearchableComboMenu(ComboBoxMenu):
+    """Pinned search with IME support, keyboard selection and outside-click dismissal.
 
-    The filter box lives in the list viewport's top margin, so it never
-    scrolls away — not even when the popup opens scrolled to the current
-    item deep inside a long catalog.  List row 0 is the no-match hint and
-    the font actions start at ``_FIRST_ITEM_ROW``; their combo item index
-    never shifts, so hiding rows keeps the action-to-item mapping intact.
+    Row zero is reserved for the empty hint. Subclasses filter rows in place
+    so actions keep their original combo indices.
     """
 
     _SEARCH_TOP_INSET = 4
@@ -593,12 +591,11 @@ class _FilterableFontMenu(ComboBoxMenu):
     _EMPTY_HINT_ROW = 0
     _FIRST_ITEM_ROW = 1
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: Optional[QWidget], *, placeholder: str, empty_hint: str) -> None:
         super().__init__(parent=parent)
-        self._default_row = -1
         self._exec_pos: Optional[QPoint] = None
         self._ani_type = MenuAnimationType.DROP_DOWN
-        self._search = _FontMenuSearchEdit(self)
+        self._search = _MenuSearchEdit(self, placeholder)
         # 挂在 view（而非 viewport）上：viewport 的子控件会随 contents scroll
         # 一起被挪动，只有 view 层的子控件才能钉死在 viewportMargins 预留的
         # 顶部条带里，列表无论滚到哪里搜索框都不动。
@@ -611,7 +608,7 @@ class _FilterableFontMenu(ComboBoxMenu):
             0,
             6,
         )
-        self._empty_hint = caption(BodyLabel("未找到匹配的字体", self))
+        self._empty_hint = caption(BodyLabel(empty_hint, self))
         self.addWidget(self._empty_hint, selectable=False)
         self.view.item(self._EMPTY_HINT_ROW).setHidden(True)
         self._search.textChanged.connect(self._apply_filter)
@@ -631,52 +628,8 @@ class _FilterableFontMenu(ComboBoxMenu):
             | Qt.WindowType.NoDropShadowWindowHint
         )
 
-    def action_for_item(self, index: int) -> QAction:
-        """Return the menu action bound to combo item ``index``."""
-        return self.menuActions()[self._FIRST_ITEM_ROW + index]
-
-    def _hasItemIcon(self) -> bool:  # noqa: N802 - qfluentwidgets hook
-        """Font rows never carry icons; short-circuit the per-add icon scan.
-
-        上游 _adjustItemText 每加一条都全量扫描 ``_actions`` 的图标
-        （O(N²)，500+ 字体约 80ms）。若上游改名后不再调到这里，只会
-        退回慢路径，行为不变。
-        """
-        return False
-
-    def add_font_actions(self, actions: Iterable[QAction], *, complete: bool = True) -> None:
-        """Populate font rows in one pass, adjusting the layout once at the end.
-
-        上游 RoundMenu.addAction 每条都做一次全列表 adjustSize 与图标扫描
-        （各是 O(N²)，500+ 字体一次填充约 210ms，即打开瞬间的卡顿）。
-        上游私有方法不可用时逐条回退到公开 addAction（慢但正确）。
-        """
-        create_item = getattr(self, "_createActionItem", None)
-        if not callable(create_item):
-            for action in actions:
-                self.addAction(action)
-            return
-        view = self.view
-        view.setUpdatesEnabled(False)
-        # view.addItem 每条末尾也会全量 adjustSize（同样是 O(N²)）：填充期间
-        # 把实例上的 adjustSize 短路掉，结束后统一调一次真实实现。若上游
-        # 不再调用它，这里的短路自然失效，只是退回慢路径。
-        real_adjust_size = view.adjustSize
-        view.adjustSize = lambda *args, **kwargs: None
-        try:
-            for action in actions:
-                view.addItem(create_item(action))
-        finally:
-            del view.adjustSize
-            view.setUpdatesEnabled(True)
-        # Hidden warmup batches need no layout until the final row is ready.
-        if complete:
-            real_adjust_size()
-
-    def set_default_item(self, index: int) -> None:
-        """Highlight the row bound to combo item ``index`` on open."""
-        self._default_row = self._FIRST_ITEM_ROW + index
-        self.view.setCurrentRow(self._default_row)
+    def _apply_filter(self, text: str) -> None:
+        raise NotImplementedError
 
     def move_selection(self, offset: int) -> None:
         """Move the highlighted row among visible (non-filtered) rows."""
@@ -687,7 +640,7 @@ class _FilterableFontMenu(ComboBoxMenu):
         try:
             pos = rows.index(view.currentRow())
         except ValueError:
-            pos = 0 if offset > 0 else len(rows) - 1
+            pos = -1 if offset > 0 else 0
         view.setCurrentRow(rows[(pos + offset) % len(rows)])
 
     def activate_current_item(self) -> None:
@@ -715,8 +668,8 @@ class _FilterableFontMenu(ComboBoxMenu):
         # 重开的列表带着旧过滤状态。clear 会经 textChanged 触发复位。
         if self._search.text():
             self._search.clear()
-        self._fit_view(pos, aniType)
         self.aniManager = MenuAnimationManager.make(self, aniType)
+        self._fit_view()
         # 不播滑动动画：仅借用方向管理器计算终点。availableViewSize 与
         # _endPosition 都随 DROP_DOWN / PULL_UP 变化（NONE 会按全屏高度
         # 算尺寸、按下拉语义锚定，弹层又会高又窜位），动画本身不启动、
@@ -770,7 +723,7 @@ class _FilterableFontMenu(ComboBoxMenu):
         """
         combo = self.parent()
         on_combo = isinstance(
-            combo, WheelFocusedFontComboBox
+            combo, WheelFocusedComboBox
         ) and _widget_is_within(pressed, combo)
         self.close()
         if on_combo:
@@ -795,38 +748,17 @@ class _FilterableFontMenu(ComboBoxMenu):
         return [
             row
             for row in range(self._FIRST_ITEM_ROW, view.count())
-            if not view.item(row).isHidden()
+            if not view.item(row).isHidden() and view.item(row).flags() & Qt.ItemFlag.ItemIsSelectable
         ]
 
-    def _apply_filter(self, text: str) -> None:
-        view = self.view
-        needle = text.strip().casefold()
-        matches = 0
-        for row in range(self._FIRST_ITEM_ROW, view.count()):
-            item = view.item(row)
-            hidden = bool(needle) and needle not in item.text().casefold()
-            item.setHidden(hidden)
-            if not hidden:
-                matches += 1
-        view.item(self._EMPTY_HINT_ROW).setHidden(matches > 0)
-        rows = self._visible_item_rows()
-        if needle and rows:
-            view.scrollToTop()
-            view.setCurrentRow(rows[0])
-        else:
-            view.setCurrentRow(self._default_row)
-            if 0 <= self._default_row < view.count():
-                view.scrollToItem(view.item(self._default_row))
-        self._fit_view(self._exec_pos, self._ani_type)
-        self._keep_anchored()
-
-    def _fit_view(self, pos: Optional[QPoint], ani_type: MenuAnimationType) -> None:
-        """Resize the list to visible rows only, mirroring adjustSize minus hidden rows."""
+    def _fit_view(self) -> None:
+        """Resize to visible rows using the current popup's positioning manager."""
+        if self._exec_pos is None or self.aniManager is None:
+            return
         view = self.view
         margins = view.viewportMargins()
-        width_limit, height_limit = MenuAnimationManager.make(
-            self, ani_type
-        ).availableViewSize(pos)
+        # 复用打开菜单时的管理器，避免每次输入都给窗口新增一个 QPropertyAnimation。
+        width_limit, height_limit = self.aniManager.availableViewSize(self._exec_pos)
 
         content_width = 0
         for row in range(self._FIRST_ITEM_ROW, view.count()):
@@ -880,6 +812,83 @@ class _FilterableFontMenu(ComboBoxMenu):
         ):
             return
         self.move(self.aniManager._endPosition(self._exec_pos))
+
+
+class _FilterableFontMenu(SearchableComboMenu):
+    """Cached font popup with a live filter and a stable action per font."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent, placeholder="输入以筛选字体", empty_hint="未找到匹配的字体")
+        self._default_row = -1
+
+    def action_for_item(self, index: int) -> QAction:
+        """Return the menu action bound to combo item ``index``."""
+        return self.menuActions()[self._FIRST_ITEM_ROW + index]
+
+    def _hasItemIcon(self) -> bool:  # noqa: N802 - qfluentwidgets hook
+        """Font rows never carry icons; short-circuit the per-add icon scan.
+
+        上游 _adjustItemText 每加一条都全量扫描 ``_actions`` 的图标
+        （O(N²)，500+ 字体约 80ms）。若上游改名后不再调到这里，只会
+        退回慢路径，行为不变。
+        """
+        return False
+
+    def add_font_actions(self, actions: Iterable[QAction], *, complete: bool = True) -> None:
+        """Populate font rows in one pass, adjusting the layout once at the end.
+
+        上游 RoundMenu.addAction 每条都做一次全列表 adjustSize 与图标扫描
+        （各是 O(N²)，500+ 字体一次填充约 210ms，即打开瞬间的卡顿）。
+        上游私有方法不可用时逐条回退到公开 addAction（慢但正确）。
+        """
+        create_item = getattr(self, "_createActionItem", None)
+        if not callable(create_item):
+            for action in actions:
+                self.addAction(action)
+            return
+        view = self.view
+        view.setUpdatesEnabled(False)
+        # view.addItem 每条末尾也会全量 adjustSize（同样是 O(N²)）：填充期间
+        # 把实例上的 adjustSize 短路掉，结束后统一调一次真实实现。若上游
+        # 不再调用它，这里的短路自然失效，只是退回慢路径。
+        real_adjust_size = view.adjustSize
+        view.adjustSize = lambda *args, **kwargs: None
+        try:
+            for action in actions:
+                view.addItem(create_item(action))
+        finally:
+            del view.adjustSize
+            view.setUpdatesEnabled(True)
+        # Hidden warmup batches need no layout until the final row is ready.
+        if complete:
+            real_adjust_size()
+
+    def set_default_item(self, index: int) -> None:
+        """Highlight the row bound to combo item ``index`` on open."""
+        self._default_row = self._FIRST_ITEM_ROW + index
+        self.view.setCurrentRow(self._default_row)
+
+    def _apply_filter(self, text: str) -> None:
+        view = self.view
+        needle = text.strip().casefold()
+        matches = 0
+        for row in range(self._FIRST_ITEM_ROW, view.count()):
+            item = view.item(row)
+            hidden = bool(needle) and needle not in item.text().casefold()
+            item.setHidden(hidden)
+            if not hidden:
+                matches += 1
+        view.item(self._EMPTY_HINT_ROW).setHidden(matches > 0)
+        rows = self._visible_item_rows()
+        if needle and rows:
+            view.scrollToTop()
+            view.setCurrentRow(rows[0])
+        else:
+            view.setCurrentRow(self._default_row)
+            if 0 <= self._default_row < view.count():
+                view.scrollToItem(view.item(self._default_row))
+        self._fit_view()
+        self._keep_anchored()
 
 
 class WheelFocusedFontComboBox(WheelFocusedComboBox):

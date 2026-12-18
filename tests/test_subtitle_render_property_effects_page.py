@@ -181,6 +181,87 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
     qapp.processEvents()
 
 
+def test_animation_search_combines_category_and_variant_without_writing_until_enter(qapp) -> None:
+    from PyQt6.QtGui import QInputMethodEvent
+    from PyQt6.QtTest import QTest
+
+    host = _Host()
+    section = EffectsPropertyPageBuilder(host).make_animation_section()
+    combo = host._entry_anim_combo
+    combo.setCurrentIndex(combo.findData("heart"))
+    host.updates.clear()
+    menu = combo.build_grouped_menu()
+    try:
+        menu.exec(combo.mapToGlobal(combo.rect().bottomLeft()))
+        qapp.processEvents()
+        assert menu.windowType() == Qt.WindowType.Tool
+        assert menu._search.geometry().bottom() < menu.tab_strip.y()
+        assert menu.tab_strip.geometry().bottom() < menu.view.viewport().y()
+        full_height = menu.height()
+        event = QInputMethodEvent()
+        event.setCommitString("雪花")
+        qapp.sendEvent(menu._search, event)
+        assert menu.visible_option_texts() == ["飘舞 · 雪花（镂空）", "飘舞 · 雪花（实心）"]
+        assert menu.height() < full_height
+        pop = menu.preview_for_row(menu.view.currentRow())
+        assert pop.canvas.anim_key == "snow"
+        QTest.mouseClick(menu.tab_strip.buttons()["basic"], Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert not pop.isVisible()
+        assert not menu.visible_option_texts()
+        assert menu._empty_hint.isVisible()
+        QTest.keyClick(menu._search, Qt.Key.Key_Return)
+        assert menu.isVisible()
+        QTest.mouseClick(menu.tab_strip.buttons()["particle"], Qt.MouseButton.LeftButton)
+        assert menu._search.text() == "雪花"
+        menu._search.clear()
+        assert "飘舞" in menu.visible_option_texts()
+        assert menu.visible_row_count() == 6
+        assert menu.row_animation_key(menu.view.currentRow()) == "heart"
+        menu._search.setText("雪花")
+        QTest.keyClick(menu._search, Qt.Key.Key_Down)
+        assert menu.row_animation_key(menu.view.currentRow()) == "snow_solid"
+        assert combo.currentData() == "heart" and not host.updates
+        QTest.keyClick(menu._search, Qt.Key.Key_Return)
+        assert not menu.isVisible()
+        assert combo.currentData() == combo.variant_field.combo.currentData() == "snow_solid"
+        assert host.updates == [{"entry_anim": "snow_solid"}]
+    finally:
+        menu.close()
+        section.close()
+
+
+def test_line_animation_search_cancel_reopen_and_click_result(qapp) -> None:
+    from PyQt6.QtTest import QTest
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+
+    dialog = _LineAnimationDialog(Style(), None)
+    dialog._inherit_check.setChecked(False)
+    combo = dialog._exit_combo
+    dialog.show()
+    try:
+        before = dialog.animation_override()
+        QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+        menu = combo.dropMenu
+        menu._search.setText("  vHs ")
+        assert menu.visible_option_texts() == ["VHS 倒带"]
+        QTest.keyClick(menu._search, Qt.Key.Key_Escape)
+        assert combo.dropMenu is None
+        assert dialog.isVisible() and dialog.animation_override() == before
+        QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+        menu = combo.dropMenu
+        assert not menu._search.text() and menu.active_category == "all"
+        menu._search.setText("爱心")
+        item = menu.view.currentItem()
+        QTest.mouseClick(menu.view.viewport(), Qt.MouseButton.LeftButton,
+                         pos=menu.view.visualItemRect(item).center())
+        assert dialog.animation_override().exit_anim == "heart"
+        assert dialog.animation_override().entry_anim == before.entry_anim
+    finally:
+        dialog.close()
+
+
 def test_animation_preview_covers_all_entry_and_exit_options_with_sample_lyric(qapp) -> None:
     """全部入退场存档 ID 都能选择对应样片，并产生跨相位可见变化。"""
     from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
