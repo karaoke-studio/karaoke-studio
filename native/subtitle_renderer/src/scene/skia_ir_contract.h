@@ -4,8 +4,10 @@
 #include <QtCore/QJsonObject>
 
 namespace krok::subtitle::native::scene {
-// The sidecar and its IR builder ship from one source tree. Any change to the
-// IR, the measurement protocol or the frame protocol bumps this one version.
+// The sidecar and its IR builder ship from one source tree. Only breaking
+// changes (removed/renamed fields, changed meaning, frame/IPC/metrics layout)
+// bump this one version. New enum values and optional fields do not: unknown
+// values are rejected via protocol::rejectUnknownValue (skia_unknown_value).
 inline constexpr int kSkiaProtocolVersion = 49;
 inline constexpr int kScanlineBandSchema = 6;
 inline constexpr int kCharacterTransformSchema = 8;

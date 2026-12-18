@@ -6,6 +6,7 @@
 #include "line_layout_projection.h"
 #include "skia_particle_projection.h"
 #include "../protocol/render_config_parser.h"
+#include "../protocol/json_value.h"
 #include "../model/backend_caps.h"
 #include <QtCore/QJsonArray>
 #include <QtGui/QColor>
@@ -21,9 +22,13 @@ void applyLinePostFilters(TextStyle& style, const QJsonArray& filters) {
     style.postFilters.clear();
     for (const auto& item : filters) {
         const auto filter = item.toObject();
+        const auto kind = filter.value("kind").toString(QStringLiteral("chromatic"));
+        const auto trigger = filter.value("trigger").toString(QStringLiteral("always"));
+        if (!isKnownPostFilterKind(kind.toStdString())) protocol::rejectUnknownValue(kind, "画面滤镜");
+        if (!isKnownPostFilterTrigger(trigger.toStdString())) protocol::rejectUnknownValue(trigger, "画面滤镜触发方式");
         style.postFilters.push_back({
-            filter.value("kind").toString(QStringLiteral("chromatic")).toStdString(),
-            filter.value("trigger").toString(QStringLiteral("always")).toStdString(),
+            kind.toStdString(),
+            trigger.toStdString(),
             std::clamp(filter.value("strength_pct").toInt(50), 0, 100) / 100.f,
             std::clamp(filter.value("param_pct").toInt(50), 0, 100) / 100.f,
             filter.value("turbulence_preset").toString() == QStringLiteral("heat_haze"),

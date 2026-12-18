@@ -5,6 +5,7 @@
 #include "../../backends/skia/resolved_input.h"
 #include "../../scene/skia_ir_projection.h"
 #include "../../protocol/json_protocol.h"
+#include "../../protocol/json_value.h"
 #include "gpu/gpu_session.h"
 #include <algorithm>
 #include <future>
@@ -18,6 +19,8 @@ void addFailure(QJsonObject& reply, const std::exception& error) {
     reply.insert("error", QString::fromUtf8(error.what()));
     if (dynamic_cast<const ::subtitle::skia::GpuDeviceError*>(&error))
         reply.insert("error_code", "skia_gpu_device");
+    else if (dynamic_cast<const protocol::UnknownValueError*>(&error))
+        reply.insert("error_code", "skia_unknown_value");
 }
 }
 QJsonObject SkiaCommandRouter::info(RenderBackend& backend) const {

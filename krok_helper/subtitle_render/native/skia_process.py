@@ -63,8 +63,10 @@ def skia_qml_import_dir(binary: Path) -> Path:
     return parent / "qml"
 
 
-# The sidecar and this client ship from one source tree. Any change to the IR,
-# measurement or frame protocol bumps this single version on both sides.
+# The sidecar and this client ship from one source tree. Only breaking changes
+# (removed/renamed fields, changed meaning, frame/IPC/metrics layout) bump this
+# single version on both sides. New enum values and optional fields do not: an
+# outdated sidecar rejects an unknown value with error_code "skia_unknown_value".
 SKIA_PROTOCOL = 49
 
 

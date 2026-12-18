@@ -4,10 +4,21 @@
 #include "paint_types.h"
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace krok::subtitle::native {
 
+
+inline bool isKnownPostFilterKind(std::string_view kind) {
+    return kind == "chromatic" || kind == "wave" || kind == "turbulence" || kind == "glitch"
+        || kind == "bloom" || kind == "ink_bleed" || kind == "line_boil" || kind == "film_grain"
+        || kind == "tape_distortion" || kind == "directional_blur" || kind == "starburst";
+}
+
+inline bool isKnownPostFilterTrigger(std::string_view trigger) {
+    return trigger == "always" || trigger == "singing" || trigger == "transition";
+}
 
 struct PostFilterSpec {
     std::string kind = "chromatic";

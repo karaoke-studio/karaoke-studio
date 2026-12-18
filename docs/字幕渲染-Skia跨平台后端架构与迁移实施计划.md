@@ -260,8 +260,11 @@ Skia GPU 库与 core API 可能来自同一静态包；“core 不依赖 GPU”�
 
 1. **单一协议版本。** sidecar 与 IR 构建器同源发布，握手只核对 `skia_protocol`
    （Python `skia_process.SKIA_PROTOCOL`，C++ `scene::kSkiaProtocolVersion`）；度量请求同样只带
-   这一版本。IR、度量或帧协议的任何变化只递增这一个数字。ready 不再携带能力名列表与逐项
-   `*_schema`，客户端不再逐项检查。
+   这一版本。ready 不再携带能力名列表与逐项 `*_schema`，客户端不再逐项检查。
+   2026-12-18 起只有破坏性变更才递增：删除或改名字段、已有字段语义或单位改变、帧/IPC/共享内存
+   布局改变、度量格式改变。新增枚举取值与可选字段不递增；native 对不认识的取值以
+   `skia_unknown_value` 错误明确拒绝并提示重新构建 sidecar，不静默降级（此前 23 天内因逐个新增
+   动画、滤镜、材质递增了 46 次）。
 2. **Python 是唯一的模式决策方。** `required_features` 与 `skia_layout.*_schema` 只表示
    Python 依据场景数据选定的绘制模式和数据格式；native 读取并执行，**不做交叉校验，不因
    其组合拒绝场景**。

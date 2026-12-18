@@ -924,6 +924,32 @@ def test_measurement_request_with_another_protocol_is_rejected(binary):
             process._expect_ok(process._read_until_event("text_measured"))
 
 
+@pytest.mark.parametrize(("key", "value", "label"), [
+    ("scanline_blend_mode", "future_blend", "扫字线混合方式"),
+    ("scanline_shape", "future_shape", "扫字线形态"),
+    ("post_filters", [{"kind": "future_filter", "trigger": "always"}], "画面滤镜"),
+])
+def test_unknown_enum_value_asks_for_a_rebuild_instead_of_degrading(binary, monkeypatch, key, value, label):
+    """New enum values do not bump SKIA_PROTOCOL: an outdated sidecar must reject
+    them by name rather than silently draw another effect, and the client must not
+    treat that as an unsupported scene to omit elements from."""
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSidecarOutdatedError, is_scene_rejection
+
+    track, style = sample()
+    original_send = SkiaRendererProcess._send
+
+    def send(self, payload):
+        if payload.get("cmd") == "configure":
+            payload = {**payload, "ir": {**payload["ir"], "style": {**payload["ir"]["style"], key: value}}}
+        return original_send(self, payload)
+
+    monkeypatch.setattr(SkiaRendererProcess, "_send", send)
+    with SkiaRendererProcess(binary, selection=selection("raster")) as process:
+        with pytest.raises(SkiaSidecarOutdatedError, match=f"不认识{label}.*重新构建") as raised:
+            process.configure(track, style, width=320, height=180, fps=60, duration_ms=1600)
+    assert not is_scene_rejection(raised.value)
+
+
 @pytest.mark.parametrize("target", ["gpu", "raster"])
 def test_product_ir_ring_wipe_seek_and_transparency(binary, target):
     track, style = sample()

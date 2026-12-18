@@ -8,6 +8,7 @@
 #include "../render_backend.h"
 #include "../text_semantics.h"
 #include "../../scene/paint_projection.h"
+#include "../../protocol/json_value.h"
 #include <QtCore/QJsonArray>
 #include <algorithm>
 #include <cmath>
@@ -220,7 +221,8 @@ PaintStyle lowerMaterial(const QJsonObject& payload, const char* phase) {
     const auto c = rgbaPaint(material.value("color"));
     fill.color = RgbaColor{std::uint8_t(c >> 16), std::uint8_t(c >> 8), std::uint8_t(c), std::uint8_t(c >> 24)};
     const auto kind = material.value("material_kind").toString(QStringLiteral("chrome"));
-    fill.materialKind = isKnownMaterialKind(kind.toStdString()) ? kind.toStdString() : std::string("chrome");
+    if (!isKnownMaterialKind(kind.toStdString())) protocol::rejectUnknownValue(kind, "材质");
+    fill.materialKind = kind.toStdString();
     fill.materialSpeedPct = std::clamp(material.value("material_speed_pct").toInt(40), 0, 200);
     fill.materialScalePct = std::clamp(material.value("material_scale_pct").toInt(100), 25, 300);
     fill.materialSizePct = std::clamp(material.value("material_size_pct").toInt(100), 25, 300);

@@ -51,6 +51,14 @@ class SkiaGpuDeviceError(NativeRendererError):
         self.raster_allowed = raster_allowed
 
 
+class SkiaSidecarOutdatedError(NativeRendererError):
+    """The sidecar does not know a value this client sent: it was built from older sources.
+
+    New enum values (animations, filters, materials...) do not bump ``SKIA_PROTOCOL``;
+    an outdated sidecar rejects them here instead, so this is not a scene to omit from.
+    """
+
+
 class SkiaSceneUnsupportedError(NativeRendererError):
     """Skia could not configure this project even after omitting unsupported elements."""
 
@@ -62,7 +70,7 @@ def is_scene_rejection(error: BaseException) -> bool:
     if isinstance(error, (ValueError, NotImplementedError)):
         return True
     return isinstance(error, NativeRendererError) and not isinstance(error, (
-        SkiaGpuDeviceError, NativeRendererLaunchError, NativeRendererTimeoutError, NativeRendererExitError,
+        SkiaGpuDeviceError, SkiaSidecarOutdatedError, NativeRendererLaunchError, NativeRendererTimeoutError, NativeRendererExitError,
         NativeRendererStallError, SkiaFontNotPreparedError, SkiaFontResourceMissingError))
 
 
@@ -242,6 +250,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
             out, cfg_ms = _rpc_configure(ir, ir_ms)
         except (
             SkiaGpuDeviceError,
+            SkiaSidecarOutdatedError,
             NativeRendererLaunchError,
             NativeRendererTimeoutError,
             NativeRendererExitError,
@@ -260,6 +269,7 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                     out, cfg_ms = _rpc_configure(ir, ir_ms)
                 except (
                     SkiaGpuDeviceError,
+                    SkiaSidecarOutdatedError,
                     NativeRendererLaunchError,
                     NativeRendererTimeoutError,
                     NativeRendererExitError,
@@ -322,6 +332,8 @@ class SkiaRendererProcess(SkiaSidecarProcess):
                 and self.skia_info.get('execution_target') == 'gpu'):
             raise SkiaGpuDeviceError(sidecar_diagnostic(str(response.get('error') or 'Skia GPU 设备故障')),
                                      raster_allowed=self.selection.fallback == 'raster')
+        if not response.get('ok') and response.get('error_code') == 'skia_unknown_value':
+            raise SkiaSidecarOutdatedError(sidecar_diagnostic(str(response.get('error'))))
         return super()._expect_ok(response)
 
     def read_event(self):

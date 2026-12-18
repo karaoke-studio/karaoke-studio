@@ -31,7 +31,10 @@ effects and owner-session tests also build without Qt or Skia; see
 The process speaks one compact JSON object per line. Its first line is a `ready`
 event carrying the single protocol version `skia_protocol`; Python
 (`krok_helper/subtitle_render/native/skia_process.py`) and C++
-(`scene::kSkiaProtocolVersion`) bump it together.
+(`scene::kSkiaProtocolVersion`) bump it together, only for breaking changes
+(removed/renamed fields, changed meaning, frame/IPC/metrics layout). New enum
+values and optional fields do not bump it: an outdated sidecar rejects an
+unknown value with `error_code` `skia_unknown_value` and asks for a rebuild.
 
 ## Retired Direct2D sidecar placeholder
 

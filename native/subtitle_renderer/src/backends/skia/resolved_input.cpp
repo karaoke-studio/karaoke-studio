@@ -15,6 +15,7 @@
 #include "../../scene/skia_ir_projection.h"
 #include "../../scene/skia_ir_contract.h"
 #include "../../scene/skia_text_projection.h"
+#include "../../protocol/json_value.h"
 #include "../../skia/core/stroke_flash.h"
 #include "include/core/SkMatrix.h"
 #include <QtCore/QJsonArray>
@@ -33,9 +34,12 @@ namespace {
     effect.fontPx = fontPx;
     if (value.isUndefined()) return effect;
     const auto spec = value.toObject();
-    effect.kind = ::subtitle::skia::VisualExit::fromId(spec.value("kind").toString().toStdString());
+    const auto kind = spec.value("kind").toString();
+    effect.kind = ::subtitle::skia::VisualExit::fromId(kind.toStdString());
+    if (effect.kind == ::subtitle::skia::VisualExitKind::None)
+        protocol::rejectUnknownValue(kind, "入退场动画");
     const auto duration = spec.value("duration_ms").toDouble(-1.);
-    if (effect.kind == ::subtitle::skia::VisualExitKind::None || !std::isfinite(duration)
+    if (!std::isfinite(duration)
         || duration < 0 || duration > 172800000 || duration != std::floor(duration))
         throw BackendError("Skia 字幕视觉动画类型或时长无效");
     effect.durationMs = int(duration);

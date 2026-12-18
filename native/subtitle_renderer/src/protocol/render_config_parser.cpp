@@ -3,6 +3,7 @@
 #include "json_protocol.h"
 #include "json_value.h"
 #include "../model/paint_types.h"
+#include "../model/text_style.h"
 
 #include <QtCore/QByteArray>
 #include <QtCore/QCryptographicHash>
@@ -171,7 +172,10 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
         return fill;
     }
     const QString mode = stringValue(object, QStringLiteral("mode"), fill.mode);
-    fill.mode = supportedFillMode(mode) ? mode : QStringLiteral("solid");
+    if (!supportedFillMode(mode)) {
+        rejectUnknownValue(mode, "画笔模式");
+    }
+    fill.mode = mode;
     fill.color = stringValue(object, QStringLiteral("color"), fallback);
     fill.startColor = stringValue(object, QStringLiteral("start_color"), fill.color);
     fill.endColor = stringValue(object, QStringLiteral("end_color"), fill.color);
@@ -219,12 +223,9 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
     }
     // 工程未写范围时使用画笔默认值，材质继续使用原来的整行纹理范围。
     const QString defaultSpace = fill.mode == QStringLiteral("material") ? QStringLiteral("line") : fill.gradientSpace;
-    const QString space = stringValue(object, QStringLiteral("gradient_space"), defaultSpace);
-    if (space == QStringLiteral("canvas") || space == QStringLiteral("glyph")) {
-        fill.gradientSpace = space;
-    } else {
-        fill.gradientSpace = QStringLiteral("line");
-    }
+    fill.gradientSpace = knownStringValue(
+        object, QStringLiteral("gradient_space"), defaultSpace, {"line", "canvas", "glyph"}, "渐变范围"
+    );
     const auto radialNumber = [&](const QString &key, double fallback, double lo, double hi) {
         const QJsonValue v = object.value(key);
         if (!v.isDouble()) {
@@ -239,9 +240,10 @@ PaintFillSpec paintFillSpec(const QJsonObject &object, const QString &fallback) 
     fill.radialRadiusYPct = radialNumber(QStringLiteral("radial_radius_y_pct"), 50.0, 1.0, 200.0);
     fill.radialRotationDeg = radialNumber(QStringLiteral("radial_rotation_deg"), 0.0, 0.0, 360.0);
     const QString matKind = stringValue(object, QStringLiteral("material_kind"), QStringLiteral("chrome"));
-    fill.materialKind = krok::subtitle::native::isKnownMaterialKind(matKind.toStdString())
-        ? matKind
-        : QStringLiteral("chrome");
+    if (!krok::subtitle::native::isKnownMaterialKind(matKind.toStdString())) {
+        rejectUnknownValue(matKind, "材质");
+    }
+    fill.materialKind = matKind;
     fill.materialSpeedPct = std::clamp(
         intValue(object, QStringLiteral("material_speed_pct"), 40),
         0,
@@ -1830,18 +1832,11 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         1,
         intValue(style, QStringLiteral("scanline_width_px"), base.scanlineWidthPx)
     );
-    const QString requestedScanlineMode = stringValue(
-        style, QStringLiteral("scanline_mode"), base.scanlineMode
+    const QString requestedScanlineMode = knownStringValue(
+        style, QStringLiteral("scanline_mode"), base.scanlineMode,
+        {"brighten", "color", "follow_before", "follow_after", "role", "default"}, "扫字线颜色模式"
     );
     base.scanlineMode = requestedScanlineMode;
-    if (base.scanlineMode != QStringLiteral("brighten")
-        && base.scanlineMode != QStringLiteral("color")
-        && base.scanlineMode != QStringLiteral("follow_before")
-        && base.scanlineMode != QStringLiteral("follow_after")
-        && base.scanlineMode != QStringLiteral("role")
-        && base.scanlineMode != QStringLiteral("default")) {
-        base.scanlineMode = QStringLiteral("color");
-    }
     if (base.scanlineMode == QStringLiteral("default")) {
         // 默认颜色：保留档位，GPU 形状用它选择出厂火色/水蓝；普通高亮带
         // 仍按纯白色带绘制。
@@ -1869,14 +1864,10 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         0,
         intValue(style, QStringLiteral("scanline_glow_px"), base.scanlineGlowPx)
     );
-    const QString blendMode = stringValue(
-        style, QStringLiteral("scanline_blend_mode"), base.scanlineBlendMode
+    base.scanlineBlendMode = knownStringValue(
+        style, QStringLiteral("scanline_blend_mode"), base.scanlineBlendMode,
+        {"normal", "screen", "add"}, "扫字线混合方式"
     );
-    base.scanlineBlendMode = (
-        blendMode == QStringLiteral("screen") || blendMode == QStringLiteral("add")
-    )
-        ? blendMode
-        : QStringLiteral("normal");
     base.wipeFeatherPx = std::clamp(
         intValue(style, QStringLiteral("wipe_feather_px"), base.wipeFeatherPx),
         0,
@@ -1886,25 +1877,19 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         QStringLiteral("post_filter_enabled")
     ).toBool(base.postFilterEnabled);
     if (const auto filters = style.value(QStringLiteral("post_filters")); filters.isArray()) {
-        static const QStringList kinds = {
-            QStringLiteral("chromatic"), QStringLiteral("wave"), QStringLiteral("turbulence"),
-            QStringLiteral("glitch"), QStringLiteral("bloom"), QStringLiteral("ink_bleed"),
-            QStringLiteral("line_boil"), QStringLiteral("film_grain"), QStringLiteral("tape_distortion"),
-            QStringLiteral("directional_blur"), QStringLiteral("starburst"),
-        };
         base.postFilters.clear();
         for (const auto& item : filters.toArray()) {
             const auto entry = item.toObject();
             PostFilterConfig filter;
             filter.kind = entry.value(QStringLiteral("kind")).toString();
-            // 未知滤镜跳过，不悄悄换成别的效果；同类只取第一个。
-            if (!kinds.contains(filter.kind)) continue;
+            // 不认识的滤镜直接报错，不跳过也不换成别的效果；同类只取第一个。
+            if (!isKnownPostFilterKind(filter.kind.toStdString())) rejectUnknownValue(filter.kind, "画面滤镜");
             if (std::ranges::any_of(base.postFilters, [&](const auto& other) { return other.kind == filter.kind; }))
                 continue;
             filter.enabled = entry.value(QStringLiteral("enabled")).toBool(true);
-            const QString trigger = entry.value(QStringLiteral("trigger")).toString();
-            filter.trigger = trigger == QStringLiteral("singing") || trigger == QStringLiteral("transition")
-                ? trigger : QStringLiteral("always");
+            filter.trigger = stringValue(entry, QStringLiteral("trigger"), QStringLiteral("always"));
+            if (!isKnownPostFilterTrigger(filter.trigger.toStdString()))
+                rejectUnknownValue(filter.trigger, "画面滤镜触发方式");
             filter.strengthPct = std::clamp(entry.value(QStringLiteral("strength_pct")).toInt(50), 0, 100);
             filter.paramPct = std::clamp(entry.value(QStringLiteral("param_pct")).toInt(50), 0, 100);
             filter.starburstTwinkle =
@@ -1920,13 +1905,8 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
     );
     // 脉冲沿用普通带的排版与颜色协议；继承行/角色样式时保留独立的位移开关。
     base.scanlineEnergyPulse = scanlineShape == QStringLiteral("energy_pulse");
-    base.scanlineShape = (
-        scanlineShape == QStringLiteral("flame")
-        || scanlineShape == QStringLiteral("bubble")
-        || scanlineShape == QStringLiteral("image")
-    )
-        ? scanlineShape
-        : QStringLiteral("band");
+    requireKnownValue(scanlineShape, {"band", "energy_pulse", "flame", "bubble", "image"}, "扫字线形态");
+    base.scanlineShape = scanlineShape == QStringLiteral("energy_pulse") ? QStringLiteral("band") : scanlineShape;
     // 自定义图片形态（2026-10）：路径/偏移/高亮开关/取色层级 + role 模式
     // 的装饰几何物化值。路径为空 = 素材缺失（渲染端回退普通高亮带）。
     base.scanlineImagePath = stringValue(
