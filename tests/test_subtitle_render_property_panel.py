@@ -3639,9 +3639,14 @@ def test_property_panel_sections_are_collapsible(qapp):
     panel = PropertyPanel()
     effects_page = panel.widget(3)
     effects_layout = effects_page.widget().layout()
-    first_section = effects_layout.itemAt(0).widget()
-    header = first_section.header
-    content = first_section.layout().itemAt(1).widget()
+    # The preset bar precedes the collapsible cards.
+    animation_section = next(
+        widget for index in range(effects_layout.count())
+        if (widget := effects_layout.itemAt(index).widget()) is not None
+        and widget.isAncestorOf(panel._animation_grid)
+    )
+    header = animation_section.header
+    content = animation_section.layout().itemAt(1).widget()
 
     assert header.text() == "入退场/唱字动画"
     assert not content.isHidden()
