@@ -298,13 +298,13 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                     for (const auto& layer : group.phases) line.paintBounds.join(layer.sourceBounds());
         }
         if (!line.paintBounds.isEmpty()) line.paintBounds.outset(1.f, 1.f);
-        if (line.visualEntry.kind == VisualExitKind::Decode || line.visualExit.kind == VisualExitKind::Decode) {
+        if (line.visualEntry.usesCellBounds() || line.visualExit.usesCellBounds()) {
             for (const auto& cell : source.cells) {
                 const auto box = cell.bitmap ? cell.bitmap->box : cell.path.getBounds();
                 if (!box.isEmpty())
-                    line.decodeCells.push_back(box.makeOffset(-line.paintBounds.left(), -line.paintBounds.top()));
+                    line.transitionCells.push_back(box.makeOffset(-line.paintBounds.left(), -line.paintBounds.top()));
             }
-            std::ranges::sort(line.decodeCells, {}, [&](const SkRect& box) {
+            std::ranges::sort(line.transitionCells, {}, [&](const SkRect& box) {
                 if (line.vertical) return box.centerY();
                 return line.wipeRightToLeft ? -box.centerX() : box.centerX();
             });
@@ -587,7 +587,7 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
     if (effect.usesGlyphBounds() && !line.transitionInk.isEmpty())
         ink = line.transitionInk.makeOffset(pose.dx + placement.x(), pose.dy + placement.y());
     ink.offset(float(-capture.left()), float(-capture.top()));
-    effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area, line.decodeCells);
+    effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area, line.transitionCells);
 }
 
 bool PreparedScene::hasContent(int tMs) const {

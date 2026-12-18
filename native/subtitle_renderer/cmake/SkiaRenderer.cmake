@@ -39,6 +39,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/dimension_slash.cpp
             src/skia/core/optical_transitions.cpp
             src/skia/core/light_transitions.cpp
+            src/skia/core/paper_transitions.cpp
             src/skia/core/shape_signal.cpp src/effects/signal_state.cpp
             src/skia/core/signal_paths.cpp thirdparty/clipper2/src/clipper.engine.cpp
             src/skia/core/volume_signal.cpp

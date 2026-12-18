@@ -1,11 +1,14 @@
 #include "visual_exit.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkShader.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -289,6 +292,75 @@ void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::FilmBurn: draw(film(), .2f * em, 1.f); break;
     case VisualExitKind::Eclipse: draw(eclipse(), .2f * em, 1.f); break;
     default: break;
+    }
+}
+
+// 同一回路的字位合成一条路径。光晕来自通电笔画的透明度，不会照亮截图的空白边缘。
+void VisualExit::drawNeon(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
+                          float p, float em, bool vertical, bool reverse, std::span<const SkRect> cells) const {
+    const auto ramp = [](float x, float a, float b) {
+        const float t = std::clamp((x - a) / (b - a), 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    const float live = ramp(p, 0.f, .21f);
+    if (live <= 0.f) {
+        canvas.drawImage(&source, 0.f, 0.f);
+        return;
+    }
+    const float time = entering ? 1.f - p : p;
+    const float full = vertical ? source.height() : source.width();
+    const bool rtl = !vertical && reverse;
+    std::array<SkPathBuilder, 4> circuits;
+    float start = rtl ? full : 0.f;
+    const auto count = std::max<std::size_t>(1, cells.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        float end = rtl ? 0.f : full;
+        if (i + 1 < count) {
+            const auto& a = cells[i];
+            const auto& b = cells[i + 1];
+            if (vertical) end = ink.top() + .5f * (a.bottom() + b.top());
+            else end = ink.left() + .5f * (rtl ? a.left() + b.right() : a.right() + b.left());
+            end = rtl ? std::clamp(end, 0.f, start) : std::clamp(end, start, full);
+        }
+        auto rect = SkRect::MakeWH(source.width(), source.height());
+        if (vertical) { rect.fTop = start; rect.fBottom = end; }
+        else { rect.fLeft = std::min(start, end); rect.fRight = std::max(start, end); }
+        circuits[i % circuits.size()].addRect(rect);
+        start = end;
+    }
+    const auto shader = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal, SkSamplingOptions());
+    for (unsigned i = 0; i < circuits.size(); ++i) {
+        if (circuits[i].isEmpty()) continue;
+        const float delay = .043f * float((i * 3) % 4);
+        const auto pulse = [&](float a, float b) {
+            return ramp(time, a, a + .04f) * (1.f - ramp(time, b - .04f, b));
+        };
+        float power;
+        if (entering) {
+            power = std::max({pulse(.025f + delay, .15f + delay), pulse(.24f + delay, .37f + delay),
+                              ramp(time, .46f + delay, .55f + delay)});
+        } else {
+            // 一部分字先断电，剩下两路短暂复亮两次。单字也走复亮回路。
+            power = 1.f - ramp(time, .07f + delay, .24f + delay);
+            if (i % 2 == 0) power = std::max({power, pulse(.38f, .56f), pulse(.66f, .83f)});
+        }
+        const float residual = .075f * ramp(1.f - p, 0.f, .18f) *
+                               (!entering && i % 2 ? 1.f - ramp(p, .23f, .38f) : 1.f);
+        const float opacity = std::max(residual, power);
+        const SkColor hue = i < 2 ? 0xff29ddff : 0xffff4da6;
+        const auto path = circuits[i].detach();
+        SkPaint paint;
+        paint.setShader(shader);
+        if (power > 0.f) {
+            paint.setColorFilter(SkColorFilters::Blend(hue, SkBlendMode::kSrcIn));
+            paint.setAlphaf(live * power);
+            paint.setImageFilter(SkImageFilters::Blur(.072f * em, .072f * em, SkTileMode::kDecal, nullptr));
+            canvas.drawPath(path, paint);
+            paint.setImageFilter(nullptr);
+        }
+        paint.setColorFilter(SkColorFilters::Blend(SkColorSetA(hue, unsigned(115.f * live)), SkBlendMode::kSrcATop));
+        paint.setAlphaf(opacity);
+        canvas.drawPath(path, paint);
     }
 }
 } // namespace subtitle::skia

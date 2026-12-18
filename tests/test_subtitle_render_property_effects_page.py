@@ -125,7 +125,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
-        counts = {"basic": 3, "char": 8, "dissolve": 11, "signal": 7, "light": 6, "particle": 6}
+        counts = {"basic": 3, "char": 8, "dissolve": 13, "signal": 7, "light": 7, "particle": 6}
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
@@ -148,6 +148,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
             if group.key == "dissolve":
                 assert {"噪点溶解", "风化消散", "燃烧侵蚀", "冰晶破碎", "次元斩", "黑洞引力", "空间折叠"} <= visible
                 assert {"水面折射", "镜面翻转"} <= visible
+                assert {"墨水晕染", "撕纸"} <= visible
                 assert "CRT 开关机" not in visible
                 assert "数据解码" not in visible
             if group.key == "signal":
@@ -156,7 +157,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
                     "数据解码", "数字解体", "像素重构",
                 } == visible
             if group.key == "light":
-                assert visible == {"镜头对焦", "长曝光", "逆光显影", "棱镜色散", "胶片烧录", "月食"}
+                assert visible == {"镜头对焦", "长曝光", "逆光显影", "棱镜色散", "胶片烧录", "月食", "霓虹灯管"}
             if group.key == "particle":
                 assert {"星光闪烁", "涟漪光环", "符号飘出", "飘舞"} <= visible
 
@@ -480,6 +481,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "data_decode", "pixel_rebuild", "dimension_slash", "black_hole", "space_fold",
             "water_refraction", "mirror_flip",
             "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
+            "ink_bleed", "paper_tear", "neon_tube",
         ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.itemText(combo.findData("pudding_bounce")) == "布丁回弹"

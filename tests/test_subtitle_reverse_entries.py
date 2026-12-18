@@ -58,7 +58,7 @@ def assert_transition_frames(frames, kind):
         assert_sweep(frames[2], frames[4])
         assert_sweep(frames[7], frames[5], entering=False)
         assert np.array_equal(frames[4], frames[5])
-    elif kind in ("water_refraction", "long_exposure", "film_burn"):
+    elif kind in ("water_refraction", "long_exposure", "film_burn", "ink_bleed", "paper_tear", "neon_tube"):
         assert not np.array_equal(frames[2], frames[7])
         assert np.array_equal(frames[4], frames[5])
     elif kind == "dimension_slash":
@@ -160,6 +160,49 @@ def test_light_transitions_preserve_singing_and_use_the_lyric_shape(binary, targ
         _, star = np.nonzero(last.min(axis=2) > 205)
         assert star.size and star.mean() > x.max() - 12
         assert not last[:, :int(x.mean()), 3].any()
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("kind", ("ink_bleed", "paper_tear", "neon_tube"))
+def test_paper_and_neon_preserve_singing_and_have_distinct_exits(binary, target, kind):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, font_size_px=72, entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False)
+    times = (25, 50, 75, 125, 185, 250, 1500, 3900, 4110, 4182, 4200, 4260, 4350, 4380, 4440)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, replace(style, entry_anim=kind, exit_anim=kind)), 1))
+        frames, _ = collect(process, (*times, 4182))
+        configure(process, upper_ir(binary, (track, replace(style, entry_anim="none", exit_anim="none")), 1))
+        plain, _ = collect(process, (250, 1500, 3900), generation=2)
+
+    at = dict(zip(times, frames[:-1], strict=True))
+    assert np.array_equal(at[4182], frames[-1])
+    for t, original in zip((250, 1500, 3900), plain, strict=True):
+        assert np.array_equal(at[t], original)
+    alpha = {t: frame[..., 3] for t, frame in at.items()}
+    if kind == "ink_bleed":
+        # 墨迹逐渐填满，退场时向笔画外渗开，颜色变淡。
+        assert 0 < alpha[75].sum() < alpha[125].sum() < alpha[185].sum()
+        gaps = alpha[3900] == 0
+        assert (alpha[4260][gaps] > 30).sum() > (alpha[4110][gaps] > 30).sum() > 0
+        assert alpha[3900].max() > alpha[4260].max() > alpha[4380].max() > 0
+    elif kind == "paper_tear":
+        # 毛边从行首揭开，卷边从行尾退回，有一条亮色的纸背。
+        assert_sweep(at[125], at[250])
+        assert_sweep(at[4200], at[3900])
+        edge = alpha[125] > 128
+        assert np.unique(edge[edge.any(axis=1), ::-1].argmax(axis=1)).size > 4
+        assert (at[4200].min(axis=2) > 210).sum() > (at[3900].min(axis=2) > 210).sum() + 30
+    else:
+        # 入场分区交替点亮，退场只剩部分字符在两个独立的时间窗内复亮。
+        ink = alpha[250] > 200
+        assert ((alpha[25][ink] > 200) & (alpha[50][ink] < 40)).mean() > .15
+        assert ((alpha[25][ink] < 40) & (alpha[50][ink] > 200)).mean() > .15
+        assert (alpha[185][ink] > 200).mean() > .95
+        dim = max(alpha[t].sum() for t in (4110, 4260, 4440))
+        for flash in (4182, 4350):
+            assert alpha[flash].sum() > 3 * dim
+            assert .25 < (alpha[flash][ink] < 40).mean() < .7
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

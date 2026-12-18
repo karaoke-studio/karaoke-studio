@@ -468,6 +468,9 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "prism_dispersion") return VisualExitKind::PrismDispersion;
     if (id == "film_burn") return VisualExitKind::FilmBurn;
     if (id == "eclipse") return VisualExitKind::Eclipse;
+    if (id == "ink_bleed") return VisualExitKind::InkBleed;
+    if (id == "paper_tear") return VisualExitKind::PaperTear;
+    if (id == "neon_tube") return VisualExitKind::NeonTube;
     return VisualExitKind::None;
 }
 
@@ -489,7 +492,7 @@ float VisualExit::exitProgress(int timeMs, int displayEndMs) const {
 
 void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
                            float progress, bool vertical, bool reverse, float gridBudgetArea,
-                           std::span<const SkRect> decodeCells) const {
+                           std::span<const SkRect> cells) const {
     const float em = std::max(4.f, fontPx);
     switch (kind) {
     case VisualExitKind::Wind:
@@ -514,9 +517,16 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::Eclipse:
         drawLight(canvas, source, ink, progress, em, vertical, reverse);
         break;
+    case VisualExitKind::InkBleed:
+    case VisualExitKind::PaperTear:
+        drawPaper(canvas, source, ink, progress, em, vertical, reverse);
+        break;
+    case VisualExitKind::NeonTube:
+        drawNeon(canvas, source, ink, progress, em, vertical, reverse, cells);
+        break;
     case VisualExitKind::Decode:
     case VisualExitKind::Pixelate:
-        drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, decodeCells);
+        drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, cells);
         break;
     case VisualExitKind::Glitch:
     case VisualExitKind::Vhs:
