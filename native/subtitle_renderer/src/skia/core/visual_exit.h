@@ -25,6 +25,9 @@ struct VisualExit {
     static VisualExitKind fromId(std::string_view id);
     float entryProgress(int timeMs, int displayStartMs) const;
     float exitProgress(int timeMs, int displayEndMs) const;
+    bool usesGlyphBounds() const {
+        return kind == VisualExitKind::FilmBurn || kind == VisualExitKind::Eclipse;
+    }
     bool fadesLineBand() const {
         return kind == VisualExitKind::Crt || kind == VisualExitKind::Glitch
             || kind == VisualExitKind::Vhs || kind == VisualExitKind::Hologram

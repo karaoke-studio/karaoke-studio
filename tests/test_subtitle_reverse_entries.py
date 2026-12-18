@@ -150,8 +150,9 @@ def test_light_transitions_preserve_singing_and_use_the_lyric_shape(binary, targ
         assert left[:, 2].mean() > left[:, 1].mean()
         assert right[:, 0].mean() > right[:, 2].mean()
     elif kind == "film_burn":
-        # 漏光伸出行框，灼斑向内扩张，在原本不透明的笔画中烧出空洞。
-        assert mid[:y.min()-5, :, 3].max() > 64
+        # 漏光照亮字间空隙，灼斑向内扩张，在原本不透明的笔画中烧出空洞。
+        gaps = (full[..., 3] == 0) & (mid[..., 3] > 128)
+        assert gaps[y.min():y.max(), x.min():x.max()].any()
         mask = sung[..., 3] > 200
         assert (dim[..., 3][mask] < 32).sum() > (half[..., 3][mask] < 32).sum() + .2 * mask.sum()
     else:
@@ -159,6 +160,31 @@ def test_light_transitions_preserve_singing_and_use_the_lyric_shape(binary, targ
         _, star = np.nonzero(last.min(axis=2) > 205)
         assert star.size and star.mean() > x.max() - 12
         assert not last[:, :int(x.mean()), 3].any()
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("kind", ("film_burn", "eclipse"))
+@pytest.mark.parametrize("vertical", (False, True))
+def test_light_edges_ignore_glow_padding(binary, target, kind, vertical):
+    # 光晕强度为零，只改变模糊所需的透明余量，亮边不应随之平移或变高。
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHH", [] if vertical else [(0, "hi")])
+    style = replace(style, entry_anim=kind, exit_anim=kind, font_size_px=60, entry_lead_ms=250,
+                    exit_fade_ms=600, vertical=vertical, viewport_offset_x=-180 if vertical else 0,
+                    scanline_enabled=False, decoration_kind="glow", decoration_kind_before="glow",
+                    glow_strength=0.)
+    samples = []
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for generation, radius in enumerate((2, 14), 1):
+            glow = replace(style, glow_before_radius_px=radius, glow_after_radius_px=radius, glow_radius_px=radius)
+            configure(process, upper_ir(binary, (track, glow), 1))
+            frames, _ = collect(process, (50, 125, 250, 4200, 4310, 4380, 4455), generation=generation)
+            samples.append(np.stack(frames)[..., 3].astype(int))
+    assert np.abs(samples[0] - samples[1]).mean() < .02
+    axis = 1 if vertical else 0
+    ink = np.nonzero(samples[1][2] > 64)[axis]
+    light = np.nonzero(samples[1].max(axis=0) > 64)[axis]
+    assert np.ptp(light) <= np.ptp(ink) * 1.12 + 2
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

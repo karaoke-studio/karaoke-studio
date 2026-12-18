@@ -15,6 +15,13 @@
 
 namespace subtitle::skia {
 namespace {
+void includeGlyphInk(SkRect& bounds, const ResolvedCell& cell) {
+    if (cell.bitmap) bounds.join(cell.bitmap->box);
+    else bounds.join(cell.path.computeTightBounds());
+    if (cell.outline) bounds.join(cell.outline->path.computeTightBounds());
+    if (cell.outerOutline) bounds.join(cell.outerOutline->path.computeTightBounds());
+}
+
 void includeCellPaint(SkRect& bounds, const ResolvedCell& cell) {
     bounds.join(cell.path.getBounds());
     if (const auto& bitmap = cell.bitmap) {
@@ -90,6 +97,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         line.visualExit = source.visualExit;
         line.characterFade = source.characterFade;
         const bool visualTransition = line.visualEntry.kind != VisualExitKind::None || line.visualExit.kind != VisualExitKind::None;
+        const bool needsTransitionInk = line.visualEntry.usesGlyphBounds() || line.visualExit.usesGlyphBounds();
         const bool needsPaintBounds = line.animation.active() || line.characterFade.active()
             || line.isolateVerticalDecoration || !line.titleWindows.empty() || visualTransition;
         line.characterGeometry = source.characterGeometry;
@@ -191,6 +199,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             if (cell.outerOutline) line.hasOuterOutline = true;
             if (cell.strokeFlashWidth > 0) line.hasStrokeFlash = true;
             if (needsPaintBounds) includeCellPaint(line.paintBounds, cell);
+            if (needsTransitionInk) includeGlyphInk(line.transitionInk, cell);
             for (auto& glow : line.glow)
                 glow.appendCell(cell.path, glowPeak(cell.pivot));
             line.cells.push_back({cell.path, cell.left, cell.right, cell.startMs, cell.endMs,
@@ -271,7 +280,10 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             line.rubyGroups.emplace_back(group, source.noWipe, source.vertical, glowOffset);
             if (needsPaintBounds) {
                 SkRect groupBounds = SkRect::MakeEmpty();
-                for (const auto& cell : group.cells) includeCellPaint(groupBounds, cell);
+                for (const auto& cell : group.cells) {
+                    includeCellPaint(groupBounds, cell);
+                    if (needsTransitionInk) includeGlyphInk(line.transitionInk, cell);
+                }
                 if (line.isolateVerticalDecoration || line.animation.active() || visualTransition)
                     includeShadowPaint(groupBounds, group.shadow);
                 line.paintBounds.join(groupBounds);
@@ -571,6 +583,9 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
     }
     SkAutoCanvasRestore restore(&canvas, true);
     canvas.translate(float(capture.left()), float(capture.top()));
+    // 保留完整的截图和装饰，只让沿字面生成的光使用不含滤镜留白的轮廓。
+    if (effect.usesGlyphBounds() && !line.transitionInk.isEmpty())
+        ink = line.transitionInk.makeOffset(pose.dx + placement.x(), pose.dy + placement.y());
     ink.offset(float(-capture.left()), float(-capture.top()));
     effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area, line.decodeCells);
 }

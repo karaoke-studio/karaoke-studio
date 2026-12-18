@@ -121,6 +121,7 @@ private:
         SkRect bodyInk = SkRect::MakeEmpty();  // Main glyph ink; scanline shapes scale to its height.
         std::optional<float> rubyInkTop;       // Highest reading ink; scanline shapes reach up to it.
         SkRect paintBounds = SkRect::MakeEmpty();
+        SkRect transitionInk = SkRect::MakeEmpty(); // 正文、注音和描边，不含阴影与光晕采样余量。
     };
     void drawLine(SkCanvas&, const Line&, int time, bool textVisible, float titleOpacity = 1.f,
                   int mediaTimeMs = 0) const;

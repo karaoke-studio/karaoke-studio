@@ -23,6 +23,11 @@ sk_sp<SkRuntimeEffect> compileLight(const char* body) {
         uniform float entering;
         float2 local(float2 v) { return float2(dot(v, axis), dot(v, abs(axis.yx))) / em; }
         float2 extent() { return abs(local(size)) * 0.5; }
+        // 与镜面翻转的侧边反光相同，沿字面高度的 43% 到 56% 自然收光。
+        float edgeFade(float2 q, float2 h) {
+            float across = 1.0 - smoothstep(0.43, 0.56, abs(q.y) / (2.0 * h.y));
+            return across * (1.0 - smoothstep(0.0, 0.20, abs(q.x) - h.x));
+        }
         float bell(float x) { return exp(-x * x); }
         half4 light(float3 color, float a) { return half4(color, 1.0) * half(clamp(a, 0.0, 1.0)); }
         half4 over(half4 a, half4 b) { return a + (1.0 - a.a) * b; }
@@ -175,8 +180,6 @@ const sk_sp<SkRuntimeEffect>& film() {
             half4 src = content.eval(pos + shift);
             float grain = noiseAt(q * 66.0 + tick) - 0.5;
             float noise = 0.046 * sin(q.x * 12.0 + sin(q.y * 8.0)) + 0.023 * cos(q.y * 24.0 + q.x * 17.0);
-            float edge = length(max(abs(q) - h, float2(0.0)));
-            float falloff = 1.0 - smoothstep(0.0, 0.48, edge);
             float heat;
             if (entering > 0.5) {
                 float leak = q.x - mix(h.x + 0.68, -h.x, p) + 0.46 * q.y + noise;
@@ -202,7 +205,7 @@ const sk_sp<SkRuntimeEffect>& film() {
             }
             src.rgb = mix(src.rgb, half3(1.0, 0.78, 0.32) * src.a, half(min(1.0, heat)));
             float3 fire = mix(float3(1.0, 0.13, 0.025), float3(1.0, 0.97, 0.68), smoothstep(0.24, 1.12, heat));
-            half4 leak = light(fire, heat * (0.84 + 0.16 * grain) * falloff);
+            half4 leak = light(fire, heat * (0.84 + 0.16 * grain) * edgeFade(q, h));
             return over(leak, src) * half(1.0 - smoothstep(0.76, 1.0, p));
         }
     )");
@@ -216,15 +219,14 @@ const sk_sp<SkRuntimeEffect>& eclipse() {
             float2 q = local(pos - center);
             float2 h = extent();
             float radius = 1.65 * h.y + 0.38;
-            float travel = mix(-h.x - 0.41, h.x + 0.18 + 0.42 * h.y, min(1.0, p / 0.90));
+            float travel = mix(-h.x - 0.12, h.x + 0.06 * h.y, min(1.0, p / 0.90));
             float x = mix(q.x, -q.x, entering);
             float arc = travel - radius + sqrt(max(0.0, radius * radius - q.y * q.y));
             float d = x - arc;
-            float gate = smoothstep(0.0, 0.12, p) * (1.0 - smoothstep(0.91, 1.0, p));
+            float gate = smoothstep(0.0, 0.12, p) * (1.0 - smoothstep(0.91, 1.0, p)) * edgeFade(q, h);
             float mask = mix(1.0, smoothstep(-0.025, 0.025, d), smoothstep(0.0, 0.08, p));
             half4 ink = content.eval(pos) * half(mask * (1.0 - smoothstep(0.81, 0.93, p)));
-            float rim = (bell(d * 48.0) + 0.46 * bell(d * 9.0)) *
-                        (1.0 - smoothstep(0.70, 1.32, abs(q.y) / h.y));
+            float rim = bell(d * 48.0) + 0.46 * bell(d * 9.0);
             float y = q.y - 0.53 * h.y * sin(4.2 * p - 1.7);
             float2 star = float2(d, y);
             float sparkle = bell(length(star) * 11.0) + 0.52 * bell(length(star) * 3.6);
@@ -284,8 +286,8 @@ void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect
         draw(backlight(), 1.2f * em, fade(.74f), .16f * em * std::pow(p, 4.f));
         break;
     case VisualExitKind::PrismDispersion: draw(dispersion(), .74f * em, fade(.65f), .052f * em * p * p); break;
-    case VisualExitKind::FilmBurn: draw(film(), .5f * em, 1.f); break;
-    case VisualExitKind::Eclipse: draw(eclipse(), 1.25f * em, 1.f); break;
+    case VisualExitKind::FilmBurn: draw(film(), .2f * em, 1.f); break;
+    case VisualExitKind::Eclipse: draw(eclipse(), .2f * em, 1.f); break;
     default: break;
     }
 }
