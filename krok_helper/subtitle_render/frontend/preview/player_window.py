@@ -359,10 +359,6 @@ class PreviewPlayerWindow(QWidget):
                 #PreviewPendingButton:hover {
                     background: #354961;
                 }
-                #PreviewQualityCombo {
-                    font-size: 9pt;
-                    padding: 0 24px 0 7px;
-                }
                 #PreviewTopControls .QPushButton {
                     background: transparent;
                     color: #FFFFFF;

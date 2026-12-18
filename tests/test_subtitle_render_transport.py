@@ -191,6 +191,26 @@ def test_preview_quality_caps_lower_tiers_and_preserves_full_quality():
     assert normalize_preview_quality("unknown") == "high"
 
 
+def test_preview_quality_stays_dark_across_workbench_themes(qapp):
+    from qfluentwidgets import Theme, qconfig, setTheme
+
+    original = qconfig.theme
+    bar = _bar(qapp)
+    combo = bar._preview_quality_combo
+    try:
+        for theme in (Theme.DARK, Theme.LIGHT):
+            setTheme(theme, save=False)
+            combo.ensurePolished()
+            assert combo.palette().button().color().lightness() < 100
+            assert combo.palette().buttonText().color().lightness() > 200
+            menu = combo._createComboMenu()
+            menu.ensurePolished()
+            assert menu.view.palette().base().color().lightness() < 100
+            menu.deleteLater()
+    finally:
+        setTheme(original, save=False)
+
+
 def test_preview_quality_keyboard_selection(qapp):
     from PyQt6.QtTest import QTest
     from qfluentwidgets import ComboBox

@@ -35,15 +35,19 @@ from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QSlider,
     QToolButton,
     QWidget,
 )
-from qfluentwidgets import Action, MenuAnimationType, RoundMenu
+from qfluentwidgets import (
+    Action, ComboBox, FluentIcon, FluentStyleSheet, MenuAnimationType, RoundMenu,
+    Theme, setCustomStyleSheet,
+)
 
 from krok_helper.background_throttle import UiActivityGuard
 from krok_helper.qt_audio import follow_default_audio_output
-from krok_helper.ui_kit import StyledComboBox, workbench_ui_fonts
+from krok_helper.ui_kit import workbench_ui_fonts
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
 from krok_helper.subtitle_render.frontend.preview.preview_quality import (
     DEFAULT_PREVIEW_QUALITY,
@@ -271,8 +275,39 @@ class _TimecodeLabel(_OverlayLabel):
         event.accept()
 
 
-class _PreviewQualityCombo(StyledComboBox):
-    """Keep keyboard selection on the floating player's Fluent dropdown."""
+class _PreviewQualityCombo(ComboBox):
+    """Match the dark PlayerCombo in the Quick player across workbench themes."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        style = """
+            ComboBox {
+                background: #292D34;
+                color: #F8FAFC;
+                border: 1px solid rgba(255, 255, 255, 64);
+                border-radius: 5px;
+                padding: 0 24px 0 8px;
+                font-size: 9pt;
+            }
+            ComboBox:hover { background: #353B44; }
+            ComboBox:pressed { background: #394352; color: #F8FAFC; }
+            ComboBox:focus { border-color: #6CA9EB; }
+        """
+        setCustomStyleSheet(self, style, style)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _createComboMenu(self):  # noqa: N802
+        menu = super()._createComboMenu()
+        FluentStyleSheet.MENU.apply(menu, Theme.DARK)
+        return menu
+
+    def paintEvent(self, event):  # noqa: N802
+        # Fluent's default arrow follows the workbench theme even on a dark button.
+        QPushButton.paintEvent(self, event)
+        painter = QPainter(self)
+        painter.setOpacity(0.82)
+        rect = QRectF(self.width() - 19, (self.height() - 10) / 2 + self.arrowAni.y, 10, 10)
+        FluentIcon.ARROW_DOWN.render(painter, rect, Theme.DARK)
 
     def keyPressEvent(self, event):  # noqa: N802
         key = event.key()
