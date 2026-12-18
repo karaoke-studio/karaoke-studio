@@ -26,7 +26,7 @@ def mirror_source():
                           karaoke_colors=replace(style.karaoke_colors, after=style.karaoke_colors.before))
 
 
-def assert_sweep(mid, full, direction="right", *, entering=True):
+def assert_sweep(mid, full, direction="right", *, entering=True, threshold=128):
     """取锋面两侧的首尾三分之一，比较完整笔画中该帧仍可见的比例。"""
     # 将屏幕纵轴暂作横轴。入场经过起点时显字，退场经过起点时消字。
     if direction in ("up", "down"):
@@ -38,7 +38,7 @@ def assert_sweep(mid, full, direction="right", *, entering=True):
     assert xs.size
     left, right = int(xs.min()), int(xs.max()) + 1
     third = max(1, (right - left) // 3)
-    visible = mid[..., 3] > 128
+    visible = mid[..., 3] > threshold
     ratios = []
     for part in (slice(left, left + third), slice(right - third, right)):
         mask = ink[:, part]
@@ -228,6 +228,39 @@ def test_light_edges_ignore_glow_padding(binary, target, kind, vertical):
     ink = np.nonzero(samples[1][2] > 64)[axis]
     light = np.nonzero(samples[1].max(axis=0) > 64)[axis]
     assert np.ptp(light) <= np.ptp(ink) * 1.12 + 2
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("kind", ("water_mist", "stardust"))
+def test_mist_and_stardust_sweep_then_linger(binary, target, kind):
+    """两端都保留行首先显、行尾先散的顺序，扫过后仍有雾或离开笔画的星点。"""
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHH", [])
+    style = replace(style, font_size_px=56, entry_anim=kind, exit_anim=kind,
+                    entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False)
+    times = (100, 200, 250, 3900, 4020, 4260, 4390, 4260)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for gen, direction in enumerate(("right", "left", "down"), 1):
+            vertical = direction == "down"
+            layout = replace(style, right_to_left=direction == "left", vertical=vertical,
+                             viewport_offset_x=-180 if vertical else 0)
+            configure(process, upper_ir(binary, (track, layout), 1))
+            frames, _ = collect(process, times, generation=gen)
+            forming, opening, full, sung, closing, tail, dim, replay = frames
+            assert np.array_equal(tail, replay)
+            # 只比较完全显出的笔画，蓝白光雾可能比半透明阈值更亮。
+            assert_sweep(opening, full, direction, threshold=240)
+            assert_sweep(closing, sung, direction, threshold=240)
+            ink = sung[..., 3] > 128
+            alpha = tail[..., 3]
+            assert (alpha[~ink] > 40).sum() > 20
+            assert 0 < dim[..., 3].sum() < alpha.sum()
+            assert np.array_equal(forming[..., 3], alpha)
+            if kind == "water_mist":
+                assert (alpha > 40).sum() > ink.sum()
+                assert np.all(tail[alpha > 40, 2] > tail[alpha > 40, 0])
+            else:
+                assert 0 < (alpha > 128).sum() < ink.sum() * .3
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

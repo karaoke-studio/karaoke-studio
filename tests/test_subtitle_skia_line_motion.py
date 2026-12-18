@@ -478,8 +478,10 @@ def test_line_band_follows_pudding_bounce_geometry(binary, project, tmp_path, ta
 @pytest.mark.parametrize('kind', tuple(VISUAL_EXIT_LABELS))
 @pytest.mark.parametrize('phase', ['entry', 'exit'])
 def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, target, kind, phase):
+    # 水雾和星尘可飘出字面数倍字号，缩小正文，给底图顶部留出纯底图采样区。
+    font_size = 18 if kind in ('water_mist', 'stardust') else 50
     track, style = motion_project(project, entry=kind if phase == 'entry' else 'none',
-                                  exit=kind if phase == 'exit' else 'none')
+                                  exit=kind if phase == 'exit' else 'none', font_size=font_size)
     band_fades = kind not in ('wind_dissolve', 'burn_erosion', 'digital_dissolve', 'crystal_shatter')
     style = replace(style, entry_lead_ms=600, line_band_enabled=True,
                     line_band_image=str(static_band_image(tmp_path)), line_band_fill_mode='stretch',

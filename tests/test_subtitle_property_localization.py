@@ -234,6 +234,8 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("ink_bleed", "墨水晕染", "墨水晕染"),
     ("paper_tear", "撕纸", "撕纸"),
     ("neon_tube", "霓虹灯管", "霓虹灯管"),
+    ("water_mist", "水波凝聚", "水波凝聚"),
+    ("stardust", "星尘消散", "星尘消散"),
 ])
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):
     """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""
