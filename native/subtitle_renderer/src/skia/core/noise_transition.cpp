@@ -1,4 +1,5 @@
 #include "noise_transition.h"
+#include "post_filter.h"
 #include "../../effects/noise.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
@@ -37,8 +38,21 @@ int NoiseTransition::levelAt(int time, int start, int end) const {
 }
 
 void NoiseTransition::composite(SkCanvas& canvas, const SkImage& source, int level) const {
-    const auto rect = SkRect::MakeWH(float(source.width()), float(source.height()));
-    const float cell = std::max(1.f, std::round(rect.height() / 1080.f));
+    const auto frame = SkRect::MakeWH(float(source.width()), float(source.height()));
+    auto rect = frame;
+    constexpr float distances[] = {.05f, .10f, .16f, .23f};
+    // 遮罩只保留源图有内容的像素。Raster 的源图在内存里，先找出字幕实际占的范围，
+    // 五遍合成只画这块（拖影向下最多偏移 0.23 个字高），其余像素结果本来就是全透明。
+    SkPixmap memory;
+    if (source.peekPixels(&memory)) {
+        const auto ink = contentBounds(memory);
+        if (ink.isEmpty()) return;
+        auto area = SkRect::Make(ink);
+        area.fBottom += std::max(0.f, std::round(fontPx * distances[3]));
+        if (!area.intersect(rect)) return;
+        rect = area;
+    }
+    const float cell = std::max(1.f, std::round(frame.height() / 1080.f));
     const auto maskScale = SkMatrix::Scale(cell, cell);
     const SkSamplingOptions nearest{SkFilterMode::kNearest};
     const auto composite = [&](const sk_sp<SkImage>& mask, float opacity, float offset) {
@@ -52,7 +66,6 @@ void NoiseTransition::composite(SkCanvas& canvas, const SkImage& source, int lev
     };
     const float coverage = float(level) / 64.f;
     const float envelope = 4 * coverage * (1 - coverage);
-    constexpr float distances[] = {.05f, .10f, .16f, .23f};
     constexpr float alphas[] = {.50f, .30f, .18f, .10f};
     for (int index = 0; index < 4; ++index)
         composite(noiseTile(0, true), envelope * alphas[index], std::round(fontPx * distances[index]));

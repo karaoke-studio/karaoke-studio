@@ -7,7 +7,12 @@
 
 #include <vector>
 
+class SkPixmap;
+
 namespace subtitle::skia {
+
+// Pixels whose alpha is not zero; other color types count as fully covered.
+SkIRect contentBounds(const SkPixmap& pixels);
 
 enum class PostFilterKind {
     None, Chromatic, Wave, Glitch, Bloom, InkBleed, FilmGrain, TapeDistortion,

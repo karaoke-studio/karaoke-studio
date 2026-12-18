@@ -614,8 +614,6 @@ float PostFilterChain::layoutScale() const {
     return filters.empty() ? 1.f : filters.front().layoutScale;
 }
 
-namespace {
-// Pixels whose alpha is not zero; other color types count as fully covered.
 SkIRect contentBounds(const SkPixmap& pixels) {
     const auto type = pixels.colorType();
     if (type != kRGBA_8888_SkColorType && type != kBGRA_8888_SkColorType)
@@ -634,7 +632,6 @@ SkIRect contentBounds(const SkPixmap& pixels) {
     }
     return ink;
 }
-} // namespace
 
 PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach)
     : canvas_(&canvas), filter_(std::move(filter)), saveCount_(canvas.getSaveCount()) {
