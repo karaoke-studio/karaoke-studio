@@ -48,12 +48,19 @@ def assert_sweep(mid, full, direction="right", *, entering=True):
 
 
 def assert_transition_frames(frames, kind):
-    """风化、燃烧默认从左显字，次元斩两端正序挥刀，其余逐帧核对入退场镜像。"""
+    """核对有独立入场和退场动作的特效，其余逐帧核对入退场镜像。"""
     assert not frames[0].any() and not frames[9].any()
     assert frames[2][..., 3].any() and np.any(frames[2] != frames[4])
     assert np.array_equal(frames[2], frames[-1])
     if kind in ("wind_dissolve", "burn_erosion"):
         assert_sweep(frames[2], frames[4])
+    elif kind == "mirror_flip":
+        assert_sweep(frames[2], frames[4])
+        assert_sweep(frames[7], frames[5], entering=False)
+        assert np.array_equal(frames[4], frames[5])
+    elif kind == "water_refraction":
+        assert not np.array_equal(frames[2], frames[7])
+        assert np.array_equal(frames[4], frames[5])
     elif kind == "dimension_slash":
         # 同样的碎片位置，入场刚刚挥刀，退场时刀光已经熄灭。
         assert frames[1][..., 3].sum() > frames[8][..., 3].sum()
@@ -101,6 +108,55 @@ def test_skia_entry_directions_and_mirrored_shapes(binary, target):
             configure(process, scene)
             frames, _ = collect(process, TIMES, generation=generation)
             assert_transition_frames(frames, kind)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_water_settles_then_a_ring_clears_the_middle_first(binary, target):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, entry_anim="water_refraction", exit_anim="water_refraction", font_size_px=72,
+                    entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False)
+    times = (100, 200, 250, 3900, 4200, 4380, 4200)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        rough, calm, full, sung, wave, tail, replay = collect(process, times)[0]
+
+    def height(frame):
+        return np.ptp(np.nonzero(frame[..., 3] > 64)[0])
+
+    # 等高笔画先上下起伏，开唱时复原。退场水波同时向左右两端推进。
+    assert height(rough) > height(calm) + 10
+    assert height(calm) > height(full)
+    assert np.array_equal(wave, replay)
+    ys, xs = np.nonzero(sung[..., 3] > 128)
+    cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+    # 检查波环内部的圆盘，字面上下仍可见沿圆弧扩散的余光。
+    y, x = np.nonzero(wave[..., 3])
+    assert np.hypot(x - cx, y - cy).min() > .12 * np.ptp(xs)
+    distance = (np.arange(wave.shape[1]) - cx) / np.ptp(xs)
+    for sign in (-1, 1):
+        assert wave[:, sign * distance > .35, 3].max() > 200
+    assert height(wave) > height(sung)
+    assert 0 < tail[..., 3].sum() < wave[..., 3].sum()
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_mirrors_follow_reading_order_and_leave_a_narrow_reflection(binary, target):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, entry_anim="mirror_flip", exit_anim="mirror_flip", font_size_px=72,
+                    entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for gen, rtl in enumerate((False, True), 1):
+            configure(process, upper_ir(binary, (track, replace(style, right_to_left=rtl)), 1))
+            opening, full, closing, edge, off = collect(process, (125, 250, 4200, 4465, 4500), generation=gen)[0]
+            direction = "left" if rtl else "right"
+            assert_sweep(opening, full, direction)
+            assert_sweep(closing, full, direction, entering=False)
+            y, x = np.nonzero(edge[..., 3] > 128)
+            assert np.ptp(x) <= 4 and np.ptp(y) > 30
+            assert (x.mean() < full.shape[1] / 2) == rtl
+            assert not off.any()
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

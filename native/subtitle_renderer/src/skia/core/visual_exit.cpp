@@ -460,6 +460,8 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "dimension_slash") return VisualExitKind::DimensionSlash;
     if (id == "black_hole") return VisualExitKind::BlackHole;
     if (id == "space_fold") return VisualExitKind::SpaceFold;
+    if (id == "water_refraction") return VisualExitKind::WaterRefraction;
+    if (id == "mirror_flip") return VisualExitKind::MirrorFlip;
     return VisualExitKind::None;
 }
 
@@ -494,6 +496,10 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::DimensionSlash: drawSlashes(canvas, source, ink, progress, em, vertical); break;
     case VisualExitKind::BlackHole: drawBlackHole(canvas, source, ink, progress, em); break;
     case VisualExitKind::SpaceFold: drawSpaceFold(canvas, source, ink, progress, em, vertical, reverse); break;
+    case VisualExitKind::WaterRefraction:
+    case VisualExitKind::MirrorFlip:
+        drawOptical(canvas, source, ink, progress, em, vertical, reverse);
+        break;
     case VisualExitKind::Decode:
     case VisualExitKind::Pixelate:
         drawReconstruction(canvas, source, ink, progress, em, vertical, reverse, decodeCells);

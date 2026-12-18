@@ -223,6 +223,8 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("dimension_slash", "次元斩", "次元斩"),
     ("black_hole", "黑洞引力", "黑洞引力"),
     ("space_fold", "空间折叠", "空间折叠"),
+    ("water_refraction", "水面折射", "水面折射"),
+    ("mirror_flip", "镜面翻转", "镜面翻转"),
 ])
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):
     """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""
