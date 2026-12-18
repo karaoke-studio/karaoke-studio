@@ -394,15 +394,16 @@ void drawCrystal(SkCanvas& canvas, const SkImage& source, const SkRect& ink, flo
     mesh.draw(canvas, source);
 }
 
-// 采样实际字面覆盖率，发光只在正在炭化的笔画边缘出现，不染背景透明像素。
+// 火舌伸向已烧空的一侧。沿火线采样笔画作为火源，避免把行间留白也点燃。
 void drawBurn(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float progress,
-              float em, const SweepAxis& axis) {
+              float em, const SweepAxis& axis, bool entering) {
     static const auto program = SkRuntimeEffect::MakeForShader(SkString(R"(
         uniform shader content;
         uniform float2 axis;
         uniform float2 anchor;
         uniform float front;
         uniform float em;
+        uniform float time;
         float hash(float2 p) {
             float2 c = mod(p, 256.0);
             float n = mod(dot(c, float2(37,17)), 256.0);
@@ -417,21 +418,49 @@ void drawBurn(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float 
         }
         half4 main(float2 pos) {
             half4 c = content.eval(pos);
-            float2 local = pos - anchor;
-            float irregular = .28*(noise(local/(.40*em))-.5) + .075*(noise(local/(.105*em))-.5);
-            float d = dot(pos,axis) - front + em * irregular;
-            float cover = smoothstep(-.65,.65,d);
-            float rim = 1.0 - smoothstep(.012*em, max(1.1,.052*em), d);
-            float charred = 1.0 - smoothstep(.043*em, max(1.5,.112*em), d);
-            float3 hot = mix(float3(1,.29,.035), float3(1,.90,.43), rim*rim);
-            float3 rgb = mix(float3(c.rgb), float3(.18,.055,.025)*c.a, charred);
-            return half4(mix(rgb,hot*c.a,rim),c.a)*half(cover);
+            float dist = (dot(pos,axis) - front) / em;
+            if (dist > .38) return c;
+            if (dist < -.72) return half4(0);
+            float2 local = (pos - anchor) / em;
+            float irregular = .28*(noise(local/.40)-.5) + .075*(noise(local/.105)-.5);
+            float d = dist + irregular;
+            float cover = smoothstep(-.65,.65,d*em);
+            float charred = 1.0 - smoothstep(.065,.19,d);
+            half4 text = half4(mix(float3(c.rgb), float3(.23,.049,.012)*c.a, charred),c.a)*half(cover);
+            if (d > .19 || d < -.54) return text;
+
+            // 随时间向外流动的两层扰动。横扫时火尖向上卷，入场也正向跳动。
+            float2 tangent = float2(-axis.y, axis.x);
+            float h = max(0.0, -d);
+            float u = dot(local,tangent) + axis.x * h * .50;
+            float flow = h*4.0 - time*5.0;
+            float curl = noise(float2(u*5.0, flow));
+            float v = u + (.05 + .32*h)*(curl-.5);
+            float tongues = .69*noise(float2(v*8.0, flow*.61))
+                          + .31*noise(float2(v*23.0, flow*1.48));
+
+            // 回溯到火根，取附近笔画的透明度。相邻采样让细笔画能带起连续的火苗。
+            float2 root = pos + em*(tangent*(v-dot(local,tangent)) - axis*d);
+            float2 step = axis*(.078*em);
+            float fuel = .36*content.eval(root).a
+                       + .23*(content.eval(root+step).a + content.eval(root-step).a)
+                       + .09*(content.eval(root+2.0*step).a + content.eval(root-2.0*step).a);
+            float gate = smoothstep(0.0,.10,min(time,1.0-time));
+            fuel = max(min(1.0, fuel*1.75), c.a*(1.0-smoothstep(.01,.11,abs(d)))) * gate;
+            float length = .055 + .41*tongues*tongues + .065*curl;
+            float heat = 1.0 - h/length - max(d,0.0)/.106;
+            float flame = smoothstep(-.18,.24,heat);
+            float halo = .48*exp(-11.0*abs(d))*(1.0-smoothstep(.12,.19,d));
+            float3 color = mix(float3(1,.085,.005),float3(1,.52,.018),smoothstep(.0,.64,heat));
+            color = mix(color,float3(1,.96,.58),smoothstep(.52,.96,heat));
+            half4 fire = half4(color,1.0)*half(fuel*max(flame,halo));
+            return fire + (1.0-fire.a)*text;
         }
     )"));
     if (!program.effect) throw std::runtime_error(program.errorText.c_str());
     SkRuntimeShaderBuilder b(program.effect);
     b.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
-                                          SkSamplingOptions(SkFilterMode::kNearest));
+                                          SkSamplingOptions(SkFilterMode::kLinear));
     const float direction = axis.reverse ? -1.f : 1.f;
     b.uniform("axis") = SkV2{axis.along.x() * direction, axis.along.y() * direction};
     b.uniform("anchor") = SkV2{ink.left(),ink.top()};
@@ -440,9 +469,10 @@ void drawBurn(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float 
     // 半个字号的余量覆盖墨边、描边与火线本身，窗口首尾均没有闪跳。
     b.uniform("front") = std::lerp(lo - .5f*em, hi + .5f*em, progress);
     b.uniform("em") = em;
+    b.uniform("time") = entering ? 1.f - progress : progress;
     SkPaint paint;
     paint.setShader(b.makeShader());
-    canvas.drawRect(SkRect::MakeWH(float(source.width()),float(source.height())),paint);
+    canvas.drawRect(SkRect::MakeWH(float(source.width()),float(source.height())).makeOutset(.55f*em, .55f*em),paint);
 }
 }
 
@@ -533,7 +563,9 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::Hologram:
         drawSignal(canvas, source, ink, progress, em);
         break;
-    case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, *this, vertical, reverse)); break;
+    case VisualExitKind::Burn:
+        drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, *this, vertical, reverse), entering);
+        break;
     case VisualExitKind::None: break;
     }
 }

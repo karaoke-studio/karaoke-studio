@@ -237,7 +237,7 @@ class AnimationPreviewMeta:
 
 ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
     "wind_dissolve": AnimationPreviewMeta("风化消散", "细屑沿所选方向聚拢，依次形成完整笔画。", 2500),
-    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的亮边沿所选方向扫过，沿途显出完整笔画。", 2500),
+    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "橙红色火焰沿所选方向扫过，笔画从火光中显现。", 2500),
     "digital_dissolve": AnimationPreviewMeta("数字解体", "方块按退场的相反顺序在原位亮起，拼出整行歌词。", 2300),
     "crystal_shatter": AnimationPreviewMeta("冰晶破碎", "晶片旋转归位，笔画间的裂纹逐渐合拢。", 2500),
     "crt": AnimationPreviewMeta("CRT 开关机", "光点拉成一条亮线，闪亮一下，向上下展开成整行歌词。", 1800),
@@ -305,7 +305,7 @@ EXIT_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
     "glow_out": AnimationPreviewMeta("辉光消散", "整行同步横向回声光痕外扩变疏并淡出。", 2300),
     "dissolve_out": AnimationPreviewMeta("粒子消散", "字形先行隐去，化作像素方块向四周飞散。", 2500),
     "wind_dissolve": AnimationPreviewMeta("风化消散", "笔画从迎风一侧逐渐剥落，细屑沿选定风向飘走。", 2500),
-    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的窄边沿笔画烧过，留下炭色边缘和透明的缺口。", 2500),
+    "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "火舌沿笔画边缘翻卷，歌词逐渐焦黑、烧尽。", 2500),
     "digital_dissolve": AnimationPreviewMeta("数字解体", "字幕分割为固定方格，方块按不同顺序在原位熄灭。", 2300),
     "crystal_shatter": AnimationPreviewMeta("冰晶破碎", "字面先出现细裂纹，再裂成带有原笔画的晶片，旋转滑开。", 2500),
     "crt": AnimationPreviewMeta("CRT 开关机", "整行歌词压成一条亮线，收成中央的光点后熄灭。", 1800),

@@ -92,6 +92,31 @@ def test_skia_four_sweep_directions(binary, target):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_burn_flames_extend_from_strokes_and_stay_near_the_front(binary, target):
+    """火芯与外焰在入退场都可见，火尖能伸出笔画，远处的歌词和空白不受影响。"""
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, font_size_px=72, scanline_enabled=False, entry_lead_ms=250, exit_fade_ms=600,
+                    entry_anim="burn_erosion", exit_anim="burn_erosion",
+                    burn_entry_direction="right", burn_exit_direction="right")
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        entry, full, sung, exit_, replay = collect(process, (125, 250, 3900, 4200, 125))[0]
+    assert np.array_equal(entry, replay)
+    for frame, original in ((entry, full), (exit_, sung)):
+        r, g, b, a = frame.transpose(2, 0, 1)
+        core = (r > 230) & (g > 175) & (b < 175) & (a > 128)
+        flame = (r > 210) & (g < 144) & (b < 70) & (a > 115)
+        assert core.sum() > 20
+        assert (flame & (original[..., 3] == 0)).sum() > 20
+        _, x = np.nonzero(original[..., 3] > 128)
+        center = (x.min() + x.max()) / 2
+        assert np.max(np.abs(np.nonzero(flame | core)[1] - center)) < style.font_size_px
+    assert_sweep(entry, full)
+    assert_sweep(exit_, sung, entering=False)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_skia_entry_directions_and_mirrored_shapes(binary, target):
     """两个真实 Skia 后端按同一时间序列出帧，项目可同时指定入场和退场。"""
     track, base = mirror_source()
