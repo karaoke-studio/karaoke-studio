@@ -62,14 +62,26 @@ const sk_sp<SkRuntimeEffect>& bokeh() {
             half4 sum = half4(0.0);
             for (int i = 0; i < 9; ++i) {
                 float2 cell = base + float2(mod(float(i), 3.0), floor(float(i) / 3.0)) - 1.0;
-                float seed = hash(cell);
-                float2 pt = cell + 0.17 + 0.66 * float2(seed, hash(cell + 33.0));
-                half4 src = content.eval(center + pt * (0.39 * em));
-                float d = length(q - pt) / ((0.5 + 0.56 * seed) * p);
-                float spot = 1.0 - smoothstep(0.68, 1.08, d);
-                float3 hue = mix(float3(0.48, 0.82, 1.0), float3(1.0, 0.84, 0.52), seed);
-                half4 disk = half4(mix(src.rgb, half3(hue) * src.a, 0.42), src.a);
-                sum = over(disk * half(spot * (0.44 + 0.26 * bell((d - 0.8) * 9.0))), sum);
+                // 光斑中心落在格子的 [0.17, 0.83] 之内，半径不超过 1.08 × 1.06 × p 格。
+                // 照不到当前像素的格子不必再算哈希和取样。
+                // Raster 只在循环入口跳过整组像素，故以单次循环包住。
+                float2 gap = max(abs(q - cell - 0.5) - 0.33, float2(0.0));
+                if (length(gap) < 1.15 * p) {
+                    for (int once = 0; once < 1; ++once) {
+                        float seed = hash(cell);
+                        float2 pt = cell + 0.17 + 0.66 * float2(seed, hash(cell + 33.0));
+                        float d = length(q - pt) / ((0.5 + 0.56 * seed) * p);
+                        float spot = 1.0 - smoothstep(0.68, 1.08, d);
+                        if (spot > 0.0) {
+                            for (int lit = 0; lit < 1; ++lit) {
+                                half4 src = content.eval(center + pt * (0.39 * em));
+                                float3 hue = mix(float3(0.48, 0.82, 1.0), float3(1.0, 0.84, 0.52), seed);
+                                half4 disk = half4(mix(src.rgb, half3(hue) * src.a, 0.42), src.a);
+                                sum = over(disk * half(spot * (0.44 + 0.26 * bell((d - 0.8) * 9.0))), sum);
+                            }
+                        }
+                    }
+                }
             }
             return sum * half(smoothstep(0.16, 0.74, p));
         }
@@ -104,17 +116,20 @@ const sk_sp<SkRuntimeEffect>& exposure() {
             }
             float seed = noiseAt(float2(q.y * 39.0, 7.0));
             float flight = (0.58 + 1.23 * seed) * smoothstep(0.0, 0.70, p);
-            float streak = 0.0;
-            for (int i = 0; i < 12; ++i) {
-                float k = (float(i) + 1.0) / 12.0;
-                float shift = flight * k;
-                float swept = smoothstep(-0.15, 0.12, age + shift);
-                streak += float(content.eval(pos - axis * (em * shift)).a) * swept * k;
-            }
             float ahead = 1.0 - smoothstep(-0.12, 0.19, age + 0.12 * seed);
             float decay = 1.0 - smoothstep(0.1, 0.9 + 2.1 * seed, age);
-            float energy = streak * gate * decay * (0.045 + 0.38 * seed * seed) *
-                           smoothstep(-0.34, 0.18, age + flight * 0.42);
+            float reach = smoothstep(-0.34, 0.18, age + flight * 0.42);
+            // 光轨前方和熄灭后的像素权重为零，用不到采样。Raster 遇到整组像素都如此时跳过循环。
+            float streak = 0.0;
+            if (min(gate, min(decay, reach)) > 0.0) {
+                for (int i = 0; i < 12; ++i) {
+                    float k = (float(i) + 1.0) / 12.0;
+                    float shift = flight * k;
+                    float swept = smoothstep(-0.15, 0.12, age + shift);
+                    streak += float(content.eval(pos - axis * (em * shift)).a) * swept * k;
+                }
+            }
+            float energy = streak * gate * decay * (0.045 + 0.38 * seed * seed) * reach;
             half4 trails = light(mix(float3(1.0, 0.38, 0.07), float3(1.0, 0.98, 0.72),
                                      min(1.0, energy * 0.68)), energy);
             return over(trails, src * half(ahead * (1.0 - smoothstep(0.92, 1.0, p))));
@@ -131,13 +146,17 @@ const sk_sp<SkRuntimeEffect>& backlight() {
             float strength = smoothstep(0.0, 0.78, p);
             float2 d = pos - center;
             float2 ray = d * min(float2(0.68), 1.26 * em / max(size, float2(1.0))) * strength;
-            float rays = 0.0;
-            for (int i = 1; i <= 14; ++i) {
-                float f = float(i) / 14.0;
-                rays += float(content.eval(pos - ray * f).a) * (1.0 - f);
-            }
             float2 outside = max(abs(d) - size * 0.5, float2(0.0)) / em;
-            float energy = rays * 0.33 * strength * (1.0 - smoothstep(0.28, 1.18, length(outside)));
+            float falloff = 1.0 - smoothstep(0.28, 1.18, length(outside));
+            // 第 14 个采样权重为零，光束衰减到零的外围也用不到采样，二者都不取。
+            float rays = 0.0;
+            if (min(strength, falloff) > 0.0) {
+                for (int i = 1; i < 14; ++i) {
+                    float f = float(i) / 14.0;
+                    rays += float(content.eval(pos - ray * f).a) * (1.0 - f);
+                }
+            }
+            float energy = rays * 0.33 * strength * falloff;
             float3 hue = mix(float3(1.0, 0.56, 0.18), float3(1.0, 0.99, 0.87), min(1.0, energy));
             src.rgb = mix(src.rgb, half3(src.a), half(smoothstep(0.12, 0.68, p)));
             return over(light(hue, energy), src);
@@ -241,6 +260,35 @@ const sk_sp<SkRuntimeEffect>& eclipse() {
     )");
     return program;
 }
+
+float smooth(float a, float b, float x) {
+    const float t = std::clamp((x - a) / (b - a), 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+// 退场光轨只沿书写方向向前拖出，最远为 flight 个字高；前沿后方 3 个字高以外已完全熄灭。
+// 与着色器的 decay、reach 取同一阈值，区域外的像素原本就输出全透明。
+SkRect exposureTrailBounds(const SkRect& frame, const SkRect& ink, SkV2 axis, float em, float p) {
+    const bool vertical = axis.y != 0.f;
+    const float sign = vertical ? axis.y : axis.x;
+    const float center = vertical ? ink.centerY() : ink.centerX();
+    const auto along = [&](float coordinate) { return sign * (coordinate - center) / em; };
+    const float a0 = std::min(along(vertical ? frame.top() : frame.left()),
+                              along(vertical ? frame.bottom() : frame.right()));
+    const float a1 = std::max(along(vertical ? frame.top() : frame.left()),
+                              along(vertical ? frame.bottom() : frame.right()));
+    const float half = .5f * (vertical ? ink.height() : ink.width()) / em;
+    const float front = std::lerp(-half - .45f, half + .65f, p);
+    const float flight = 1.81f * smooth(0.f, .70f, p);
+    const float back = std::max(a0, front - 3.f);
+    const float ahead = std::max(a1, std::min(a1 + flight, front + .34f + .42f * flight));
+    if (back >= ahead) return SkRect::MakeEmpty();
+    const float lo = center + sign * back * em, hi = center + sign * ahead * em;
+    auto bounds = frame;
+    if (vertical) { bounds.fTop = std::min(lo, hi); bounds.fBottom = std::max(lo, hi); }
+    else { bounds.fLeft = std::min(lo, hi); bounds.fRight = std::max(lo, hi); }
+    return bounds.makeOutset(2.f, 2.f);
+}
 } // namespace
 
 void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
@@ -248,7 +296,10 @@ void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect
     SkAutoCanvasRestore restore(&canvas, true);
     const float sign = reverse ? -1.f : 1.f;
     const SkV2 axis = vertical ? SkV2{0.f, sign} : SkV2{sign, 0.f};
-    const auto draw = [&](const sk_sp<SkRuntimeEffect>& effect, float pad, float opacity, float sigma = 0.f) {
+    const SkRect frame = SkRect::MakeWH(float(source.width()), float(source.height()));
+    const auto draw = [&](const sk_sp<SkRuntimeEffect>& effect, float pad, float opacity, float sigma = 0.f,
+                          const SkRect* bounds = nullptr) {
+        if (bounds && bounds->isEmpty()) return;
         SkRuntimeShaderBuilder shader(effect);
         shader.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
                                                    SkSamplingOptions(SkFilterMode::kLinear));
@@ -262,7 +313,7 @@ void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect
         paint.setShader(shader.makeShader());
         paint.setAlphaf(opacity);
         if (sigma > .25f) paint.setImageFilter(SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr));
-        canvas.drawRect(SkRect::MakeWH(float(source.width()), float(source.height())).makeOutset(pad, pad), paint);
+        canvas.drawRect(bounds ? *bounds : frame.makeOutset(pad, pad), paint);
     };
     const auto blur = [&](float sigma, float opacity) {
         SkPaint paint;
@@ -283,10 +334,30 @@ void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect
         if (p > .16f) draw(bokeh(), .46f * em, fade(.70f));
         break;
     }
-    case VisualExitKind::LongExposure: draw(exposure(), em * (entering ? .72f : 1.86f), 1.f); break;
+    case VisualExitKind::LongExposure:
+        if (entering) {
+            draw(exposure(), .72f * em, 1.f);
+        } else {
+            const auto trail = exposureTrailBounds(frame, ink, axis, em, p);
+            draw(exposure(), 0.f, 1.f, 0.f, &trail);
+        }
+        break;
     case VisualExitKind::Backlight:
         blur(.28f * em, p * fade(.82f));
-        draw(backlight(), 1.2f * em, fade(.74f), .16f * em * std::pow(p, 4.f));
+        {
+            // 光束从像素朝光心回溯，最远退回当前距离的 q 倍。原图以外的像素要退回原图才有光，
+            // 故每一边只需外扩 (e·q + 1) / (1 − q)，e 为光心到该边的距离，再留双线性采样的余量。
+            const float strength = smooth(0.f, .78f, p);
+            const auto reach = [&](float e, float extent) {
+                const float q = std::min(.68f, 1.26f * em / std::max(extent, 1.f)) * strength * 13.f / 14.f;
+                return std::min(1.2f * em, (std::max(e, 0.f) * q + 1.f) / (1.f - q) + 2.f);
+            };
+            const SkRect rays = SkRect::MakeLTRB(frame.left() - reach(ink.centerX() - frame.left(), ink.width()),
+                                                 frame.top() - reach(ink.centerY() - frame.top(), ink.height()),
+                                                 frame.right() + reach(frame.right() - ink.centerX(), ink.width()),
+                                                 frame.bottom() + reach(frame.bottom() - ink.centerY(), ink.height()));
+            draw(backlight(), 0.f, fade(.74f), .16f * em * std::pow(p, 4.f), &rays);
+        }
         break;
     case VisualExitKind::PrismDispersion: draw(dispersion(), .74f * em, fade(.65f), .052f * em * p * p); break;
     case VisualExitKind::FilmBurn: draw(film(), .2f * em, 1.f); break;

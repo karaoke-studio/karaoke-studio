@@ -60,26 +60,37 @@ const sk_sp<SkRuntimeEffect>& waterMist() {
         uniform float em;
         half4 main(float2 pos) {
             float phase = p - 0.33 * delay(pos);
-            if (phase <= 0.0) return content.eval(pos);
-            float wet = smoothstep(0.0, 0.075, phase);
-            float flow = smoothstep(0.0, 0.29, phase);
-            float2 q = (pos - center) / em;
-            float a = sin(dot(q, float2(1.36, 1.03)) + 5.6 * p);
-            float b = sin(dot(q, float2(-1.19, 1.95)) - 6.7 * p + 1.45 * a);
-            float c = sin(dot(q, float2(2.24, 0.72)) + 4.5 * p + 1.7 * b);
-            float d = sin(dot(q, float2(3.75, -2.67)) - 7.8 * p + 2.8 * c);
-            float e = sin(dot(q, float2(-4.2, 2.15)) + 6.2 * p + 1.9 * b);
-            float2 bend = float2(0.69 * b + 0.38 * c, 0.68 * a + 0.36 * c) + 0.17 * float2(d, e);
-            float2 uv = pos + em * bend * (0.13 * wet + 0.87 * flow);
-            // 厚雾的内层运动慢些，水波拉开的间隙仍有一层淡淡的散射光。
-            float density = 0.76 * mist.eval(uv).a + 0.24 * mist.eval(mix(pos, uv, 0.42)).a;
-            float ridge = 1.0 - smoothstep(0.0, 0.16, abs(b + 0.51 * c + 0.13 * d));
-            float light = clamp(density * (1.38 + 0.35 * a + 0.32 * ridge), 0.0, 1.0);
-            half3 tint = mix(half3(0.36, 0.49, 0.62), half3(0.61, 0.93, 1.0), half(light));
-            tint += half3(0.12, 0.055, 0.0) * half(ridge);
-            float alpha = min(0.9, density * (1.85 + 0.55 * a + 0.4 * ridge));
-            half4 fog = half4(tint, 1.0) * half(alpha * (1.0 - smoothstep(0.63, 1.0, p)));
-            return mix(content.eval(uv), fog, half(wet));
+            // Raster 只在循环入口跳过整组像素，两支各用单次循环包住：尚未起雾的像素只取原字，
+            // 已经起雾的像素才计算水波；完全打湿后不再取被雾盖住的原字。
+            half4 result = half4(0.0);
+            if (phase <= 0.0) {
+                for (int once = 0; once < 1; ++once) result = content.eval(pos);
+            } else {
+                for (int once = 0; once < 1; ++once) {
+                    float wet = smoothstep(0.0, 0.075, phase);
+                    float flow = smoothstep(0.0, 0.29, phase);
+                    float2 q = (pos - center) / em;
+                    float a = sin(dot(q, float2(1.36, 1.03)) + 5.6 * p);
+                    float b = sin(dot(q, float2(-1.19, 1.95)) - 6.7 * p + 1.45 * a);
+                    float c = sin(dot(q, float2(2.24, 0.72)) + 4.5 * p + 1.7 * b);
+                    float d = sin(dot(q, float2(3.75, -2.67)) - 7.8 * p + 2.8 * c);
+                    float e = sin(dot(q, float2(-4.2, 2.15)) + 6.2 * p + 1.9 * b);
+                    float2 bend = float2(0.69 * b + 0.38 * c, 0.68 * a + 0.36 * c) + 0.17 * float2(d, e);
+                    float2 uv = pos + em * bend * (0.13 * wet + 0.87 * flow);
+                    // 厚雾的内层运动慢些，水波拉开的间隙仍有一层淡淡的散射光。
+                    float density = 0.76 * mist.eval(uv).a + 0.24 * mist.eval(mix(pos, uv, 0.42)).a;
+                    float ridge = 1.0 - smoothstep(0.0, 0.16, abs(b + 0.51 * c + 0.13 * d));
+                    float light = clamp(density * (1.38 + 0.35 * a + 0.32 * ridge), 0.0, 1.0);
+                    half3 tint = mix(half3(0.36, 0.49, 0.62), half3(0.61, 0.93, 1.0), half(light));
+                    tint += half3(0.12, 0.055, 0.0) * half(ridge);
+                    float alpha = min(0.9, density * (1.85 + 0.55 * a + 0.4 * ridge));
+                    result = half4(tint, 1.0) * half(alpha * (1.0 - smoothstep(0.63, 1.0, p)));
+                    if (wet < 1.0) {
+                        for (int partly = 0; partly < 1; ++partly) result = mix(content.eval(uv), result, half(wet));
+                    }
+                }
+            }
+            return result;
         }
     )");
     return program;
@@ -173,7 +184,14 @@ void VisualExit::drawMistTransition(SkCanvas& canvas, const SkImage& source, con
     if (water) {
         shader.uniform("em") = em;
         shader.child("mist") = mistLayer(canvas, source, em);
-        bounds.outset(2.4f * em, 2.4f * em);
+        // 雾层比原图多出 3σ，水波把采样点最多推开 1.24 个字高，乘以当前的打湿和流动程度。
+        // 再留半分辨率雾层双线性采样的余量；区域外的像素原本就输出全透明。
+        const auto ramp = [progress](float end) {
+            const float t = std::clamp(progress / end, 0.f, 1.f);
+            return t * t * (3.f - 2.f * t);
+        };
+        const float pad = std::ceil(3.f * .32f * em) + 1.24f * em * (.13f * ramp(.075f) + .87f * ramp(.29f)) + 4.f;
+        bounds.outset(std::min(2.4f * em, pad), std::min(2.4f * em, pad));
     }
     if (water || progress < .48f) {
         SkPaint paint;

@@ -54,24 +54,32 @@ const sk_sp<SkRuntimeEffect>& inkBleed() {
             float spread = mix(0.18, 0.075, entering) * em * amount;
             float2 samplePos = pos + drift * spread;
             half4 src = content.eval(pos);
-            // 从原有笔画向外洇开，沿纸纤维的扩散距离略大于垂直方向。
-            half4 stain = content.eval(samplePos) * 0.20;
-            for (int i = 0; i < 8; ++i) {
-                float angle = float(i) * 2.39996;
-                float2 ray = axis * cos(angle) + abs(axis.yx) * (0.74 * sin(angle));
-                stain += content.eval(samplePos + ray * (spread * (0.36 + 0.09 * float(i)))) * 0.10;
-            }
-            half3 dye = mix(half3(0.045, 0.09, 0.18), half3(0.24, 0.46, 0.57), half(wet));
-            stain.rgb = mix(stain.rgb, dye * stain.a, half(0.84 * amount));
-            if (entering > 0.5) {
-                float front = soak - (0.88 * p - 0.08);
-                float coverage = smoothstep(-0.09, 0.06, front) * (1.0 - smoothstep(0.82, 1.0, p));
-                float dry = mix(1.0, smoothstep(0.0, 0.23, front), smoothstep(0.0, 0.16, p)) *
-                            (1.0 - smoothstep(0.08, 0.72, p));
-                return mix(stain, src, half(dry)) * half(coverage);
-            }
+            float front = soak - (0.88 * p - 0.08);
+            float coverage = smoothstep(-0.09, 0.06, front) * (1.0 - smoothstep(0.82, 1.0, p));
+            float dry = mix(1.0, smoothstep(0.0, 0.23, front), smoothstep(0.0, 0.16, p)) *
+                        (1.0 - smoothstep(0.08, 0.72, p));
             float disperse = smoothstep(0.0, 0.60, p + (soak - 0.5) * amount);
             float fade = 1.0 - smoothstep(0.29 + 0.42 * soak, 1.0, p);
+            // 墨迹只在入场尚未干透、退场开始洇散的像素可见，其余像素不取九次扩散采样。
+            // Raster 只在循环入口跳过整组像素，故以单次循环包住。
+            bool stained = entering > 0.5 ? coverage > 0.0 && dry < 1.0 : disperse > 0.0 && fade > 0.0;
+            half4 stain = half4(0.0);
+            if (stained) {
+                for (int once = 0; once < 1; ++once) {
+                    // 从原有笔画向外洇开，沿纸纤维的扩散距离略大于垂直方向。
+                    stain = content.eval(samplePos) * 0.20;
+                    for (int i = 0; i < 8; ++i) {
+                        float angle = float(i) * 2.39996;
+                        float2 ray = axis * cos(angle) + abs(axis.yx) * (0.74 * sin(angle));
+                        stain += content.eval(samplePos + ray * (spread * (0.36 + 0.09 * float(i)))) * 0.10;
+                    }
+                    half3 dye = mix(half3(0.045, 0.09, 0.18), half3(0.24, 0.46, 0.57), half(wet));
+                    stain.rgb = mix(stain.rgb, dye * stain.a, half(0.84 * amount));
+                }
+            }
+            if (entering > 0.5) {
+                return mix(stain, src, half(dry)) * half(coverage);
+            }
             return mix(src, stain, half(disperse)) * half(fade * (1.0 - 0.32 * amount * grain));
         }
     )");
@@ -145,7 +153,11 @@ void VisualExit::drawPaper(SkCanvas& canvas, const SkImage& source, const SkRect
     shader.uniform("entering") = entering ? 1.f : 0.f;
     SkPaint paint;
     paint.setShader(shader.makeShader());
-    const float pad = (bleed ? .31f : .13f) * em;
+    // 墨水最远洇到 1.7 倍扩散距离（纤维偏移 0.71 加最长射线 0.99），再留双线性采样的余量。
+    // 撕纸只需容纳毛边。
+    const float amount = std::clamp(p / .95f, 0.f, 1.f);
+    const float spread = (entering ? .075f : .18f) * em * amount * amount * (3.f - 2.f * amount);
+    const float pad = bleed ? std::min(.31f * em, 1.7f * spread + 2.f) : .13f * em;
     canvas.drawRect(SkRect::MakeWH(source.width(), source.height()).makeOutset(pad, pad), paint);
 }
 } // namespace subtitle::skia
