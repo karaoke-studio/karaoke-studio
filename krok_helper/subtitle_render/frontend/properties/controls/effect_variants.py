@@ -1,12 +1,14 @@
 """同类动画共用一个主菜单项，具体图案、方向或样式仍然选取原效果 ID。"""
 from collections.abc import Callable, Iterable
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from krok_helper.subtitle_render.domain.effect_catalog import EffectFamily, effect_family
 from .inputs import WheelFocusedComboBox
 from .layout import compact_property_control
+from .skia_thumbnail_service import SkiaThumbnailSlot
 from ..text import add_choice, bind, t
 
 
@@ -24,8 +26,10 @@ class EffectFamilyPreview(QObject):
         self._family: EffectFamily | None = None
         self._index = 0
         self._play: Callable[[str, str], int] | None = None
+        self._slot: SkiaThumbnailSlot | None = None
 
-    def show(self, row: int, scope: str, key: str, play: Callable[[str, str], int]) -> None:
+    def show(self, row: int, scope: str, key: str, play: Callable[[str, str], int],
+             *, slot: SkiaThumbnailSlot | None = None) -> None:
         """从菜单代表的具体样式起播；重复收到同一行的悬停事件时继续当前进度。"""
         if row == self._row:
             return
@@ -37,6 +41,9 @@ class EffectFamilyPreview(QObject):
         self._row = row
         self._family = family
         self._play = play
+        self._slot = slot
+        if slot is not None:
+            slot.settled.connect(self._start_cycle)
         self._index = next(i for i, (member, _) in enumerate(family.variants) if member == key)
         self._play_current()
 
@@ -49,10 +56,17 @@ class EffectFamilyPreview(QObject):
         title = f"{t(family.title)} · {t(label)}  {self._index + 1}/{len(family.variants)}"
         duration = self._play(key, title)
         if self._family is family:
-            self._timer.start(duration)
+            self._timer.setInterval(duration)
+            if self._slot is None or not self._slot.loading:
+                self._start_cycle()
+
+    def _start_cycle(self) -> None:
+        """样片就绪才开始计时，渲染失败时也允许轮播继续。"""
+        self._timer.start()
 
     def _advance(self) -> None:
         """最后一项播完后回到目录首项。"""
+        self._timer.stop()
         if self._family is not None:
             self._index = (self._index + 1) % len(self._family.variants)
             self._play_current()
@@ -60,6 +74,9 @@ class EffectFamilyPreview(QObject):
     def stop(self) -> None:
         """离开当前行时取消下一轮，并释放指向弹窗的回调。"""
         self._timer.stop()
+        if self._slot is not None and not sip.isdeleted(self._slot):
+            self._slot.settled.disconnect(self._start_cycle)
+        self._slot = None
         self._row = -1
         self._family = None
         self._play = None

@@ -1,5 +1,6 @@
 """Property-panel thumbnails rendered with Skia Raster."""
 from dataclasses import replace
+import threading
 import time
 
 import pytest
@@ -136,6 +137,52 @@ def test_service_prepares_fonts_once_then_renders_off_the_gui_thread(application
     finally:
         service.shutdown()
     assert renderer.closed
+
+
+def test_rehover_during_render_shares_one_loop_and_one_cache_charge(application, fonts):
+    started, release = threading.Event(), threading.Event()
+
+    class SlowRenderer(_FakeRenderer):
+        def render(self, clip):
+            started.set()
+            assert release.wait(10)
+            return super().render(clip)
+
+    renderer = SlowRenderer()
+    service = SkiaThumbnailService(renderer_factory=lambda: renderer)
+    try:
+        clip = _Clip()
+        service.request("hover", clip)
+        _wait(application, started.is_set)
+        service.request("hover", clip)
+        service._advance_fonts()
+        release.set()
+        _wait(application, lambda: service.frames("hover") is not None)
+    finally:
+        release.set()
+        service.shutdown()
+    assert renderer.rendered == [clip]
+    assert service._frame_bytes == service.frames("hover").nbytes
+
+
+def test_dropped_request_stops_loading_and_can_be_requested_again(application, fonts):
+    from PyQt6.QtWidgets import QWidget
+
+    service = SkiaThumbnailService(renderer_factory=_FakeRenderer)
+    widget = QWidget()
+    slot = SkiaThumbnailSlot(widget, service)
+    try:
+        slot.show("first", _Clip)
+        assert slot.loading
+        for key in range(service_module._MAX_PENDING):
+            service.request(key, _Clip())
+        assert not slot.loading and not slot.ready
+        slot.show("first", _Clip)
+        _wait(application, lambda: slot.ready)
+        assert not slot.loading
+    finally:
+        service.shutdown()
+        widget.deleteLater()
 
 
 def test_slot_repaints_on_ready_and_falls_back_when_skia_cannot_draw(application, fonts):

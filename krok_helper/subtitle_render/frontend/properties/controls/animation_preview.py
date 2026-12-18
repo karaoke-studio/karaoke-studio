@@ -469,8 +469,35 @@ def _stagger_progress(progress: float, index: int, count: int) -> float:
     return _clamp01((progress - start) / travel_share)
 
 
-class AnimationPreviewCanvas(QWidget):
-    """Live QPainter mini-stage demonstrating one entry or exit animation."""
+class EffectPreviewCanvas(QWidget):
+    """Keep the playback clock at zero while Skia prepares the hovered loop."""
+
+    def _advance_phase(self, cycle_ms: int) -> None:
+        if self._skia.key is None or self._skia.ready:
+            self._phase = (self._phase + self._FRAME_INTERVAL_MS / max(cycle_ms, 800)) % 1.0
+        self.update()
+
+    def _paint_placeholder(self, painter: QPainter, canvas: QRectF) -> bool:
+        if self._skia.key is None or self._skia.ready:
+            return False
+        if self._skia.loading:
+            status = ("正在渲染…", False)
+            message = t("正在渲染… {seconds:.1f} 秒", seconds=self._skia.elapsed_seconds)
+        else:
+            status = ("预览失败", False)
+            message = t("预览失败")
+        painter.setFont(_ui_font(10.0))
+        painter.setPen(QColor("#DCE3F0"))
+        painter.drawText(canvas, Qt.AlignmentFlag.AlignCenter, message)
+        if status != self._last_status:
+            self._last_status = status
+            if self._on_status_change is not None:
+                self._on_status_change(*status)
+        return True
+
+
+class AnimationPreviewCanvas(EffectPreviewCanvas):
+    """Live mini-stage demonstrating one entry or exit animation."""
 
     _CANVAS_W = 368
     _CANVAS_H = 122
@@ -578,9 +605,7 @@ class AnimationPreviewCanvas(QWidget):
         return self._timer.isActive()
 
     def _on_tick(self) -> None:
-        step = self._FRAME_INTERVAL_MS / float(max(self._meta.cycle_ms, 800))
-        self._phase = (self._phase + step) % 1.0
-        self.update()
+        self._advance_phase(self._meta.cycle_ms)
 
     def hideEvent(self, event: Any) -> None:  # noqa: N802
         self.stop_animation()
@@ -628,6 +653,8 @@ class AnimationPreviewCanvas(QWidget):
         painter.setPen(QPen(QColor(p.preview_border), 1.0))
         painter.setBrush(QColor("#11141B"))
         painter.drawRoundedRect(canvas, 7.0, 7.0)
+        if self._paint_placeholder(painter, canvas):
+            return
 
         painter.save()
         clip_path = QPainterPath()
@@ -637,8 +664,7 @@ class AnimationPreviewCanvas(QWidget):
         stage_mode, anim_progress, env_alpha = self._resolve_stage()
         is_exit = self._direction == "exit"
 
-        # Skia draws lyric and particles exactly as the video will; until its
-        # frame is ready the stage stays empty.
+        # Skia draws lyric and particles exactly as the video will.
         if self._skia.ready and stage_mode != "empty":
             self._skia.paint(painter, QRectF(0.0, 0.0, self.width(), self.height()),
                              self._skia_loop.time_at(self._phase), env_alpha)
@@ -1301,7 +1327,7 @@ def paint_styled_ruby_for_char(
         painter.restore()
 
 
-class ZoomPulseCurvePreviewCanvas(QWidget):
+class ZoomPulseCurvePreviewCanvas(EffectPreviewCanvas):
     """Live QPainter preview showing zoom-pulse karaoke lyric + scale curve."""
 
     _CANVAS_W = 368
@@ -1442,9 +1468,7 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         return self._timer.isActive()
 
     def _on_tick(self) -> None:
-        step = self._FRAME_INTERVAL_MS / float(max(self._total_ms, 800))
-        self._phase = (self._phase + step) % 1.0
-        self.update()
+        self._advance_phase(self._total_ms)
 
     def hideEvent(self, event: Any) -> None:  # noqa: N802
         self.stop_animation()
@@ -1470,6 +1494,8 @@ class ZoomPulseCurvePreviewCanvas(QWidget):
         painter.setPen(QPen(QColor(p.preview_border), 1.0))
         painter.setBrush(QColor("#11141B"))
         painter.drawRoundedRect(canvas, 7.0, 7.0)
+        if self._paint_placeholder(painter, canvas):
+            return
 
         painter.save()
         clip_path = QPainterPath()
@@ -2509,7 +2535,8 @@ class HoverPreviewComboMenu(ComboBoxMenu):
             pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
             return pop.canvas.cycle_ms if title else 0
 
-        self._family_preview.show(row, self._family_scope, item_data, play_variant)
+        self._family_preview.show(row, self._family_scope, item_data, play_variant,
+                                  slot=getattr(pop.canvas, "_skia", None))
         if track_cursor and not self._preview_cursor_timer.isActive():
             self._preview_cursor_timer.start()
         return pop

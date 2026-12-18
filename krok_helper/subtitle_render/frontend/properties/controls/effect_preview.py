@@ -53,6 +53,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     ANIMATION_PREVIEW_SING_CHARS,
     ANIMATION_PREVIEW_SING_DURATION_MS,
     AnimationPreviewMeta,
+    EffectPreviewCanvas,
     HoverPreviewComboBox,
     PreviewPopoverFrame,
     WidgetPreviewHoverFilter,
@@ -440,7 +441,7 @@ def effect_preview_meta(
 # ------------------------------------------------------------------ singing canvas
 
 
-class SingingEffectPreviewCanvas(QWidget):
+class SingingEffectPreviewCanvas(EffectPreviewCanvas):
     """Live QPainter mini-stage for singing, scanline, particle & stroke-flash effects."""
 
     _CANVAS_W = 368
@@ -587,9 +588,7 @@ class SingingEffectPreviewCanvas(QWidget):
         return self._timer.isActive()
 
     def _on_tick(self) -> None:
-        step = self._FRAME_INTERVAL_MS / float(max(self._total_ms, 800))
-        self._phase = (self._phase + step) % 1.0
-        self.update()
+        self._advance_phase(self._total_ms)
 
     def hideEvent(self, event: Any) -> None:  # noqa: N802
         self.stop_animation()
@@ -638,6 +637,8 @@ class SingingEffectPreviewCanvas(QWidget):
         painter.setPen(QPen(QColor(p.preview_border), 1.0))
         painter.setBrush(QColor("#11141B"))
         painter.drawRoundedRect(canvas, 7.0, 7.0)
+        if self._paint_placeholder(painter, canvas):
+            return
 
         painter.save()
         clip_path = QPainterPath()
@@ -822,7 +823,7 @@ class SingingEffectPreviewCanvas(QWidget):
 # ------------------------------------------------------------------ lit indicator canvas
 
 
-class LitIndicatorPreviewCanvas(QWidget):
+class LitIndicatorPreviewCanvas(EffectPreviewCanvas):
     """Live QPainter mini-stage demonstrating lit indicator shapes & extinguish transitions."""
 
     _CANVAS_W = 368
@@ -947,9 +948,7 @@ class LitIndicatorPreviewCanvas(QWidget):
         return self._timer.isActive()
 
     def _on_tick(self) -> None:
-        step = self._FRAME_INTERVAL_MS / float(self._CYCLE_MS)
-        self._phase = (self._phase + step) % 1.0
-        self.update()
+        self._advance_phase(self._CYCLE_MS)
 
     def hideEvent(self, event: Any) -> None:  # noqa: N802
         self.stop_animation()
@@ -984,6 +983,8 @@ class LitIndicatorPreviewCanvas(QWidget):
         painter.setPen(QPen(QColor(p.preview_border), 1.0))
         painter.setBrush(QColor("#11141B"))
         painter.drawRoundedRect(canvas, 7.0, 7.0)
+        if self._paint_placeholder(painter, canvas):
+            return
 
         painter.save()
         clip_path = QPainterPath()

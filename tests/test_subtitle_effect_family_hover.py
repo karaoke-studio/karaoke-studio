@@ -58,6 +58,56 @@ def _title(popover):
                 if label.objectName().endswith("Title"))
 
 
+@pytest.mark.parametrize("scope", ("entry", "exit", "sing_fx", "scanline_effect"))
+def test_loading_does_not_consume_animation_or_family_time(qapp, monkeypatch, scope):
+    from PyQt6.QtGui import QImage
+
+    from krok_helper.subtitle_render.frontend.properties.controls import skia_thumbnail_service as thumbnails
+    from krok_helper.subtitle_render.native.skia_thumbnails import crop_loop
+
+    service = thumbnails.SkiaThumbnailService()
+    monkeypatch.setattr(thumbnails, "_SERVICE", service)
+    monkeypatch.setattr(service, "enabled", lambda: True)
+    monkeypatch.setattr(service, "request", lambda key, clip: None)
+    with _effect_menu(scope, "snow_solid") as (main, _, menu):
+        family = effect_family(scope, "snow_solid")
+        row = _row(menu, family.title)
+        pop = menu.preview_for_row(row)
+        canvas = pop.canvas
+        slot = canvas._skia
+        timer = menu.findChild(QTimer, "EffectFamilyPreviewTimer")
+        key = slot.key
+        assert slot.loading and not timer.isActive()
+        canvas._on_tick()
+        canvas.grab()
+        assert canvas._phase == 0 and canvas._last_status == ("正在渲染…", False)
+        service.clipReady.emit("previous row")
+        assert slot.loading and not timer.isActive()
+
+        image = QImage(4, 2, QImage.Format.Format_RGBA8888)
+        image.fill(0)
+        service._frames[key] = crop_loop({0: image}, (4, 2))
+        service.clipReady.emit(key)
+        assert slot.ready and not slot.loading and timer.isActive()
+        canvas._on_tick()
+        assert canvas._phase > 0
+        timer.timeout.emit()
+        assert slot.loading and not timer.isActive()
+        service.clipFailed.emit(slot.key)
+        canvas.grab()
+        assert not slot.loading and canvas._last_status == ("预览失败", False)
+        assert timer.isActive()
+
+        menu.hide_preview()
+        menu.preview_for_row(row)
+        assert slot.ready and timer.isActive()
+        timer.timeout.emit()
+        menu.hide_preview()
+        service.clipFailed.emit(slot.key)
+        assert not timer.isActive()
+        assert main.currentData() == "snow_solid"
+
+
 @pytest.mark.parametrize(("scope", "saved_id"), (
     ("entry", "rise"), ("entry", "heart"), ("entry", "snow_solid"),
     ("exit", "rise"), ("exit", "heart"), ("exit", "snow_solid"),

@@ -4,9 +4,7 @@ One application-wide service owns a raster Skia sidecar on a worker thread and
 caches the frame loops it rendered. Canvases describe a clip (sample project,
 canvas, timestamps) under a hashable key; ``SkiaThumbnailSlot`` requests it,
 repaints its widget when the frames arrive and hands out the frame for the
-current loop time. Until frames exist, or when Skia is not the active backend
-or cannot draw the clip, the slot reports that and the canvas keeps its legacy
-mock.
+current loop time. Animated canvases wait for the complete loop before playback.
 
 Font discovery runs on the GUI thread in small timer steps before a clip is
 queued, the same contract the Skia preview follows.
@@ -45,6 +43,7 @@ class SkiaThumbnailService(QObject):
         self._renderer_factory = renderer_factory
         self._condition = threading.Condition()
         self._pending: OrderedDict[Hashable, object] = OrderedDict()
+        self._rendering: Optional[Hashable] = None
         self._frames: OrderedDict[Hashable, object] = OrderedDict()
         self._frame_bytes = 0
         self._failed: dict[Hashable, str] = {}
@@ -95,14 +94,18 @@ class SkiaThumbnailService(QObject):
     def request(self, key: Hashable, clip) -> None:
         """Queue ``clip`` unless it is cached, failed or already queued."""
         with self._condition:
-            if self._stopped or key in self._frames or key in self._failed or key in self._pending:
+            if self._stopped or key in self._frames or key in self._failed or key == self._rendering:
+                return
+            if key in self._pending:
+                self._pending.move_to_end(key)
                 return
         if key in self._font_queue:
             self._font_queue.move_to_end(key)
             return
         self._font_queue[key] = clip
         while len(self._font_queue) > _MAX_PENDING:
-            self._font_queue.popitem(last=False)
+            dropped, _ = self._font_queue.popitem(last=False)
+            self.clipFailed.emit(dropped)
         if not self._font_timer.isActive():
             self._font_timer.start()
 
@@ -143,8 +146,7 @@ class SkiaThumbnailService(QObject):
                 self._finish_font_steps()
 
     def _finish_font_steps(self) -> None:
-        # A failed discovery still ends this attempt; the renderer reports a
-        # missing decision and the canvas keeps its legacy mock.
+        # A failed discovery still ends this attempt; the renderer reports a missing decision.
         if len(self._prepared_fonts) > 64:
             self._prepared_fonts.clear()
         self._prepared_fonts.add(self._font_steps_key)
@@ -156,17 +158,20 @@ class SkiaThumbnailService(QObject):
         self.request(key, clip)
 
     def _enqueue(self, key: Hashable, clip) -> None:
+        dropped = None
         with self._condition:
-            if self._stopped:
+            if self._stopped or key == self._rendering or key in self._frames:
                 return
             self._pending[key] = clip
             self._pending.move_to_end(key)
-            while len(self._pending) > _MAX_PENDING:
-                self._pending.popitem(last=False)
+            if len(self._pending) > _MAX_PENDING:
+                dropped, _ = self._pending.popitem(last=False)
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name="SkiaThumbnailWorker", daemon=True)
                 self._thread.start()
             self._condition.notify_all()
+        if dropped is not None:
+            self.clipFailed.emit(dropped)
 
     # ------------------------------------------------------------------ worker
 
@@ -194,6 +199,7 @@ class SkiaThumbnailService(QObject):
                     else:
                         # The newest request is what the user is looking at.
                         item = self._pending.popitem(last=True)
+                        self._rendering = item[0]
                 if item is None:
                     renderer.close()
                     renderer = None
@@ -201,7 +207,11 @@ class SkiaThumbnailService(QObject):
                 key, clip = item
                 if renderer is None:
                     renderer = self._make_renderer()
-                self._render_one(renderer, key, clip)
+                try:
+                    self._render_one(renderer, key, clip)
+                finally:
+                    with self._condition:
+                        self._rendering = None
         finally:
             if renderer is not None:
                 renderer.close()
@@ -213,6 +223,7 @@ class SkiaThumbnailService(QObject):
             loop = renderer.render(clip)
         except SkiaFontNotPreparedError as exc:
             with self._condition:
+                self._rendering = None  # Allow the GUI thread to resubmit after preparing fonts.
                 retry = key not in self._retried and not self._stopped
                 self._retried.add(key)
                 if not retry:
@@ -223,8 +234,8 @@ class SkiaThumbnailService(QObject):
             else:
                 self.clipFailed.emit(key)
             return
-        except Exception as exc:  # noqa: BLE001 - every renderer failure falls back to the mock
-            _log.info("Skia 缩略图无法渲染，回退旧预览: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - report renderer failures to the canvas
+            _log.warning("Skia 缩略图无法渲染: %s", exc)
             with self._condition:
                 self._failed[key] = str(exc) or type(exc).__name__
             self.clipFailed.emit(key)
@@ -232,6 +243,7 @@ class SkiaThumbnailService(QObject):
         with self._condition:
             if self._stopped:
                 return
+            self._retried.discard(key)
             self._frames[key] = loop
             self._frame_bytes += loop.nbytes
             while self._frame_bytes > _FRAME_BUDGET_BYTES and len(self._frames) > 1:
@@ -269,6 +281,8 @@ def skia_thumbnail_service() -> SkiaThumbnailService:
 class SkiaThumbnailSlot(QObject):
     """The Skia clip one canvas currently shows."""
 
+    settled = pyqtSignal()
+
     def __init__(self, widget, service: Optional[SkiaThumbnailService] = None, *,
                  on_change: Optional[Callable[[], None]] = None) -> None:
         super().__init__(widget)
@@ -277,6 +291,7 @@ class SkiaThumbnailSlot(QObject):
         self._on_change = on_change
         self._key: Optional[Hashable] = None
         self._entry = None
+        self._requested_at: Optional[float] = None
         self._connected = False
 
     @property
@@ -291,8 +306,7 @@ class SkiaThumbnailSlot(QObject):
 
     def show(self, key: Optional[Hashable], build_clip: Callable[[], object]) -> None:
         """Show ``key``; ``build_clip`` runs only when the clip must be rendered."""
-        self._key = None
-        self._entry = None
+        self.clear()
         if key is None or not self.service.enabled():
             return
         if not self._connected:
@@ -302,16 +316,26 @@ class SkiaThumbnailSlot(QObject):
         self._key = key
         self._entry = self.service.frames(key)
         if self._entry is None and self.service.failure(key) is None:
+            self._requested_at = time.monotonic()
             self.service.request(key, build_clip())
 
     def clear(self) -> None:
         self._key = None
         self._entry = None
+        self._requested_at = None
+
+    @property
+    def loading(self) -> bool:
+        return self._requested_at is not None
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return time.monotonic() - self._requested_at if self._requested_at is not None else 0.0
 
     @property
     def active(self) -> bool:
         """Skia owns this canvas: frames are ready or still rendering."""
-        return self._key is not None and self.service.failure(self._key) is None
+        return self.ready or self.loading
 
     @property
     def ready(self) -> bool:
@@ -338,9 +362,11 @@ class SkiaThumbnailSlot(QObject):
         return True
 
     def _on_clip_event(self, key) -> None:
-        if key != self._key:
+        if key != self._key or not self.loading:
             return
+        self._requested_at = None
         self._entry = self.service.frames(key)
+        self.settled.emit()
         if self._on_change is not None:
             self._on_change()
         self._widget.update()

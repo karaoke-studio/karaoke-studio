@@ -238,7 +238,7 @@ class GroupedComboBoxMenu(ComboBoxMenu):
             pop.show_beside(self._menu_global_rect(), self._row_global_rect(row))
             return animation_preview_meta(self._direction, key).cycle_ms
 
-        self._family_preview.show(row, self._family_scope, anim_key, play_variant)
+        self._family_preview.show(row, self._family_scope, anim_key, play_variant, slot=pop.canvas._skia)
         if track_cursor and not self._preview_cursor_timer.isActive():
             self._preview_cursor_timer.start()
         return pop

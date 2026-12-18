@@ -856,6 +856,8 @@
     "样式预览": ["Style preview", "スタイルプレビュー"],
     "样式预览 · {name}": ["Style preview · {name}", "スタイルプレビュー · {name}"],
     "正在渲染…": ["Rendering…", "描画中…"],
+    "正在渲染… {seconds:.1f} 秒": ["Rendering… {seconds:.1f} s", "描画中… {seconds:.1f} 秒"],
+    "预览失败": ["Preview failed", "プレビューに失敗しました"],
     "样式预设“{name}”已存在，位于“{group_text}”。\n是否用当前目标“{target_label}”的样式覆盖它？": ["The style preset “{name}” already exists in “{group_text}”.\nOverwrite it with the style from “{target_label}”?", "「{group_text}」には既にスタイルプリセット「{name}」があります。\n「{target_label}」のスタイルで上書きしますか？"],
     "样式预设库": ["Style preset library", "スタイルプリセットライブラリ"],
     "样式预设预览：{name}": ["Style preset preview: {name}", "スタイルプリセットのプレビュー：{name}"],
