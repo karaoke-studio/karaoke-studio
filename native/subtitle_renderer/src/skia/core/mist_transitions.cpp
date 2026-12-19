@@ -210,7 +210,7 @@ void drawDust(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float 
     const auto budget = [area, em](float density, float low, float high) {
         return int(std::clamp(area * density / (em * em), low, high));
     };
-    const int count = stars ? budget(22, 24, 600) : classic ? budget(98, 64, 5000) : budget(690, 160, 15000);
+    const int count = stars ? budget(18, 20, 490) : classic ? budget(98, 64, 5000) : budget(510, 120, 11000);
     std::vector<SkPoint> positions, coords;
     std::vector<SkColor> colors;
     positions.reserve(6 * count);
@@ -291,7 +291,7 @@ void drawMistBody(SkCanvas& canvas, const SkImage& source, const SkRect& ink, fl
         };
         if (iridescent) {
             shader.child("grain") = dustNoise();
-            const float peak = effect.entering ? 2.35f : 3.1f;
+            const float peak = effect.entering ? 2.f : 2.6f;
             shader.uniform("intensity") = peak * (.56f + .44f * ramp(.52f)) * (1.f - ramp(.86f, .62f));
         }
         const float warp = iridescent ? .91f * ramp(.53f) : 1.24f * (.13f * ramp(.075f) + .87f * ramp(.29f));
