@@ -57,17 +57,20 @@ def test_sample_track_keeps_the_preview_rhythm_and_readings():
 @pytest.mark.parametrize("direction", ["entry", "exit"])
 def test_animation_clip_puts_the_effect_in_the_preview_window(direction):
     loop = animation_loop(direction, 2200)
-    clip = animation_clip(Style(font_size_px=92), loop, "fade", SIZE)
+    style = Style(font_size_px=92, section_edge_anim_enabled=True, section_head_anim="fade", section_tail_anim="fade")
+    clip = animation_clip(style, loop, "eclipse", SIZE)
+    assert not clip.style.section_edge_anim_enabled
+    assert style.section_edge_anim_enabled
     line = clip.track.lines[0]
     start, end = (loop.time_at(phase) for phase in loop.active_phases)
     if direction == "entry":
         assert line.display_start_override_ms == start
-        assert (clip.style.entry_anim, clip.style.entry_lead_ms, clip.style.exit_anim) == ("fade", end - start, "none")
+        assert (clip.style.entry_anim, clip.style.entry_lead_ms, clip.style.exit_anim) == ("eclipse", end - start, "none")
         # The line sings only after the loop, so the hold stays steady.
         assert line.chars[0].start_ms > max(clip.times_ms)
     else:
         assert line.display_end_override_ms == end
-        assert (clip.style.exit_anim, clip.style.exit_fade_ms, clip.style.entry_anim) == ("fade", end - start, "none")
+        assert (clip.style.exit_anim, clip.style.exit_fade_ms, clip.style.entry_anim) == ("eclipse", end - start, "none")
         assert line.end_ms < min(clip.times_ms)
     # The canvas scales so the user's font draws at the mock's size.
     assert clip.logical_size == (1472, 488) and clip.pixel_size == SIZE

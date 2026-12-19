@@ -86,8 +86,8 @@ def thumbnail_style(style, **overrides):
     """Center one horizontal line on an untransformed canvas.
 
     Every look-related field (fonts, colors, strokes, effects, animations) is
-    kept; only placement, page layouts and signal indicators are neutralized,
-    so the thumbnail shows the user's styling without their screen layout.
+    kept. Neutralize placement, page layouts, section overrides and signal
+    indicators so the sample shows the requested effect.
     """
     neutral = dict(
         vertical=False,
@@ -101,6 +101,8 @@ def thumbnail_style(style, **overrides):
         horizontal_margin_px=0,
         smart_horizontal="none",
         layouts=[],
+        # The sample line is both section head and tail. Keep the clip's own animations.
+        section_edge_anim_enabled=False,
         title_overlays=[],
         viewport_align="center",
         viewport_offset_x=0,
