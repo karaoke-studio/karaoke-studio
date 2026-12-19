@@ -603,6 +603,48 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     panel.close()
 
 
+def test_gradient_controls_keep_colors_and_labels_across_languages(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride, PostFilterEntry
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.frontend.properties.pages import post_filter_stack
+
+    saved = LinePostFilterOverride(filters=(PostFilterEntry("gradient_map"), PostFilterEntry("posterize")))
+    dialog = _LineAnimationDialog(Style(), None, post_filter=saved)
+    stack = dialog._post_filter.stack
+    writes = []
+    stack.filtersChanged.connect(writes.append)
+
+    def pick(current, parent, title, *, rgb_only):
+        assert rgb_only and current == QColor(saved.filters[0].gradient_colors[1])
+        return QColor("#0A20CC")
+
+    monkeypatch.setattr(post_filter_stack, "_select_color", pick)
+    try:
+        dialog._navigation.setCurrentItem("post_filter")
+        dialog.resize(480, 500)
+        dialog.show()
+        stack.gradient_buttons[1].click()
+        assert len(writes) == 1
+        assert dialog._post_filter.value().filters[0].gradient_colors == ("#151337", "#0A20CC", "#FFDE96")
+        for locale in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, locale)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            qapp.processEvents()
+            assert stack.gradient_field.isVisible()
+            assert stack.gradient_buttons[1].accessibleName() == t("中间调")
+            assert stack.param_label.text() == t("中间调位置 {value:g}%", value=50)
+            assert stack.selected_entry().gradient_colors[1] == "#0A20CC"
+            stack.select_kind("posterize")
+            assert stack.gradient_field.isHidden()
+            assert stack.param_label.text() == t("每通道 {count} 级", count=7)
+            stack.select_kind("gradient_map")
+        assert len(writes) == 1
+        stack.add_kind("radial_blur")
+        assert stack.selected_entry().trigger == "transition"
+    finally:
+        dialog.close()
+
+
 def test_line_filter_stack_scrolls_and_retranslates_without_edits(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import (
         POST_FILTER_PIPELINE_ORDER, LinePostFilterOverride, PostFilterEntry,

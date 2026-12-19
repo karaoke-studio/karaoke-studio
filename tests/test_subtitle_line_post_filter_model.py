@@ -37,9 +37,11 @@ def test_project_roundtrip_primary_secondary_and_clear(tmp_path):
     main.lines[2].post_filter_override = heat
     extra.lines[0].post_filter_override = line_filter("directional_blur", "transition", 45, 88)
     extra.lines[1].post_filter_override = line_filter("starburst", starburst_mode="twinkle")
-    extra.lines[2].post_filter_override = LinePostFilterOverride(filters=tuple(
-        PostFilterEntry(kind, strength_pct=25 + i) for i, kind in enumerate(
-            ("line_boil", "wave", "bloom", "glitch", "film_grain", "starburst"))))
+    kinds = ("line_boil", "wave", "bloom", "glitch", "film_grain", "starburst")
+    extra.lines[2].post_filter_override = LinePostFilterOverride(filters=(
+        *(PostFilterEntry(kind, strength_pct=25 + i) for i, kind in enumerate(kinds)),
+        PostFilterEntry("gradient_map", gradient_colors=("#012345", "#AF3490", "#FFED55")),
+    ))
     extra.lines[0].animation_override = animation
     doc = SubtitleProjectDocument(
         timing_track=main, extra_sources=[ExtraSubtitleSource("副歌", tmp_path / "secondary.sug", extra)]
@@ -109,6 +111,15 @@ def test_saved_ids_validate_against_catalog_and_source_reloads():
     assert merge_reloaded_track(edited, previous, fresh).track.lines[1].post_filter_override == edited.lines[1].post_filter_override
     del fresh.lines[1]
     assert merge_reloaded_track(edited, previous, fresh).conflicts
+
+
+def test_gradient_colors_validate_as_a_complete_rgb_triple():
+    from krok_helper.subtitle_render.domain.timing import post_filter_entry_from_dict
+
+    expected = PostFilterEntry("gradient_map")
+    for colors in (None, [], ["#ABCDEF"] * 4, ["#FFFFFF", 123, "#000000"],
+                   ["#123456", "#789abc", "#AABBCCDD"], ["#12ZZZZ"] * 3):
+        assert post_filter_entry_from_dict({"kind": "gradient_map", "gradient_colors": colors}) == expected
 
 
 def test_new_filters_take_their_recommended_place_in_the_chain():

@@ -138,6 +138,24 @@ SCANLINE_BLEND_MODE_META: dict[str, AnimationPreviewMeta] = {
 }
 
 POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
+    "pixel_sort": AnimationPreviewMeta(
+        "像素排序", "沿水平方向分段按亮度重排像素，排序范围越大，拉出的横纹越长。",
+    ),
+    "fluted_glass": AnimationPreviewMeta(
+        "百叶玻璃", "竖向玻璃条折射字幕，调节条宽可以改变笔画弯折的间距。",
+    ),
+    "radial_blur": AnimationPreviewMeta(
+        "径向模糊", "从每行字幕中心向外拉出放射状拖尾，默认在入退场时生效。",
+    ),
+    "anamorphic_flare": AnimationPreviewMeta(
+        "变形宽银幕光晕", "从字幕高光处向左右延伸蓝色光带，调节长度可控制光带覆盖的范围。",
+    ),
+    "gradient_map": AnimationPreviewMeta(
+        "渐变映射", "按亮度将字幕映射到三色渐变。移动中间调位置可改变暗部和高光的配色比例。",
+    ),
+    "posterize": AnimationPreviewMeta(
+        "色调分离", "减少每个颜色通道的色阶，让平滑渐变呈现分明的色块，保留原有透明度。",
+    ),
     "turbulence": AnimationPreviewMeta(
         "湍流扭曲", "相邻笔画沿不同方向缓慢漂移；可选热浪扰动，让上升的热流掠过歌词。"
         "扰动范围越大，一起移动的区域越宽。",

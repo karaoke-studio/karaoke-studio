@@ -2,6 +2,8 @@
 
 #include "glyph_resources.h"
 #include "paint_types.h"
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,7 +15,9 @@ namespace krok::subtitle::native {
 inline bool isKnownPostFilterKind(std::string_view kind) {
     return kind == "chromatic" || kind == "wave" || kind == "turbulence" || kind == "glitch"
         || kind == "bloom" || kind == "ink_bleed" || kind == "line_boil" || kind == "film_grain"
-        || kind == "tape_distortion" || kind == "directional_blur" || kind == "starburst";
+        || kind == "tape_distortion" || kind == "directional_blur" || kind == "starburst"
+        || kind == "pixel_sort" || kind == "fluted_glass" || kind == "radial_blur"
+        || kind == "anamorphic_flare" || kind == "gradient_map" || kind == "posterize";
 }
 
 inline bool isKnownPostFilterTrigger(std::string_view trigger) {
@@ -27,6 +31,7 @@ struct PostFilterSpec {
     float param = 0.5f;
     bool heatHaze = false;
     bool starburstTwinkle = false;
+    std::array<std::uint32_t, 3> gradientColors{};
 };
 
 struct TextStyle {

@@ -26,6 +26,7 @@ from qfluentwidgets import (
 from krok_helper.subtitle_render.domain.timing import (
     PINNED_POST_FILTER,
     POST_FILTER_CATEGORY_TABS,
+    POST_FILTER_GRADIENT_COLORS,
     POST_FILTER_GROUPS,
     POST_FILTER_LABELS,
     POST_FILTER_STARBURST_MODES,
@@ -38,6 +39,7 @@ from krok_helper.subtitle_render.domain.timing import (
     post_filter_kind_selection,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
+    POST_FILTER_META,
     directional_blur_angle_label,
     make_effect_preview_combo,
 )
@@ -54,6 +56,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.localization import refresh_bound_text
+from ..color_controls import _ColorSwatchButton, _select_color
 from ..text import add_choice, bind, icon_tip, t
 
 
@@ -75,11 +78,21 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "tape_distortion": "抖动节奏",
     "directional_blur": "拖尾角度",
     "starburst": "星芒长度",
+    "pixel_sort": "排序范围",
+    "fluted_glass": "玻璃条宽度",
+    "radial_blur": "放射长度",
+    "anamorphic_flare": "光带长度",
+    "gradient_map": "中间调位置",
+    "posterize": "色阶数",
 }
 
 
 def post_filter_param_label(kind: str, percent: int) -> str:
-    """方向性模糊同时显示物理角度，其余滤镜沿用固定参数名。"""
+    """将工程的百分比换算为实际角度、中间调位置或色阶数。"""
+    if kind == "posterize":
+        return t("每通道 {count} 级", count=2 + (percent + 5) // 10)
+    if kind == "gradient_map":
+        return t("中间调位置 {value:g}%", value=5 + percent * 0.9)
     if kind == "directional_blur":
         return directional_blur_angle_label(percent)
     return t(POST_FILTER_PARAM_LABELS.get(kind, "细节参数"))
@@ -379,6 +392,17 @@ class PostFilterStackEditor(QWidget):
         self.starburst_field = property_field("星芒模式", self.starburst_combo)
         detail.addWidget(self.starburst_field)
 
+        self.gradient_field = ResponsiveFieldGrid(self.details, min_column_width=118, max_columns=3)
+        self.gradient_buttons = []
+        for index, label in enumerate(("暗部", "中间调", "高光")):
+            button = _ColorSwatchButton(POST_FILTER_GRADIENT_COLORS[index], self.gradient_field)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            bind(button.setAccessibleName, label)
+            button.clicked.connect(lambda _checked=False, i=index: self._choose_gradient_color(i))
+            self.gradient_field.add_field(label, button)
+            self.gradient_buttons.append(button)
+        detail.addWidget(self.gradient_field)
+
         self.strength_control, self.param_control = make_post_filter_sliders(spin_factory)
         self.strength_control.valueChanged.connect(lambda value: self._edit_selected(strength_pct=value))
         self.param_control.valueChanged.connect(lambda value: self._edit_selected(param_pct=value))
@@ -455,6 +479,16 @@ class PostFilterStackEditor(QWidget):
             self._selected_kind = remaining[min(index, len(remaining) - 1)].kind
         self._commit(remaining)
 
+    def _choose_gradient_color(self, index: int) -> None:
+        entry = self.selected_entry()
+        if entry is None or entry.kind != "gradient_map":
+            return
+        color = _select_color(QColor(entry.gradient_colors[index]), self, t("选择颜色"), rgb_only=True)
+        if color.isValid() and self.selected_entry() == entry and color != QColor(entry.gradient_colors[index]):
+            colors = list(entry.gradient_colors)
+            colors[index] = color.name().upper()
+            self._edit_selected(gradient_colors=tuple(colors))
+
     def _edit_selected(self, **changes) -> None:
         entry = self.selected_entry()
         if entry is None or getattr(self, "_refreshing", False):
@@ -464,7 +498,7 @@ class PostFilterStackEditor(QWidget):
         self._replace(entry.kind, **changes)
 
     def _on_kind_changed(self, _index: int) -> None:
-        """换类型时保留强度与触发时机；方向性模糊沿用默认的入退场触发。"""
+        """换类型时保留强度与触发时机；方向性和径向模糊沿用默认的入退场触发。"""
         entry = self.selected_entry()
         kind = str(self.kind_combo.currentData() or "")
         if entry is None or getattr(self, "_refreshing", False) or kind == entry.kind:
@@ -586,6 +620,11 @@ class PostFilterStackEditor(QWidget):
             self.starburst_combo.setCurrentIndex(max(0, self.starburst_combo.findData(entry.starburst_mode)))
             self.turbulence_field.setVisible(entry.kind == "turbulence")
             self.starburst_field.setVisible(entry.kind == "starburst")
+            self.gradient_field.setVisible(entry.kind == "gradient_map")
+            if entry.kind == "gradient_map":
+                for button, color in zip(self.gradient_buttons, entry.gradient_colors):
+                    button.set_color(color)
+            bind(self.param_control.setToolTip, POST_FILTER_META[entry.kind].summary)
             self.strength_control.setValue(entry.strength_pct)
             self.param_control.setValue(entry.param_pct)
             self._sync_param_label()

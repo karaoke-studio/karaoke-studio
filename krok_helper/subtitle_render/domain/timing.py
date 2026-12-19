@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass, field, replace
 from typing import Literal, Optional
@@ -318,15 +319,23 @@ _POST_FILTER_CATALOG = (
         "chromatic": "棱镜色散",
         "bloom": "高光柔焦",
         "directional_blur": "方向性模糊",
+        "radial_blur": "径向模糊",
         "starburst": "星芒衍射",
+        "anamorphic_flare": "变形宽银幕光晕",
     }),
     ("空间形变", "形变", {
         "wave": "水波微震",
         "turbulence": "湍流扭曲",
+        "fluted_glass": "百叶玻璃",
     }),
     ("屏幕与信号", "信号", {
         "glitch": "CRT 故障",
         "tape_distortion": "磁带失真",
+        "pixel_sort": "像素排序",
+    }),
+    ("色彩与影调", "调色", {
+        "gradient_map": "渐变映射",
+        "posterize": "色调分离",
     }),
     ("纹理与介质", "纹理", {
         "film_grain": "胶片颗粒",
@@ -341,6 +350,7 @@ POST_FILTER_LABELS = {
     kind: label for _, members in POST_FILTER_GROUPS for kind, label in members.items()
 }
 # 预设与滤镜种类分别保存，切换滤镜时可保留此前的选择。
+POST_FILTER_GRADIENT_COLORS = ("#151337", "#B73C82", "#FFDE96")
 POST_FILTER_STARBURST_MODES = {"static": "静态", "twinkle": "闪烁"}
 POST_FILTER_TURBULENCE_PRESETS = {"standard": "标准湍流", "heat_haze": "热浪扰动"}
 
@@ -351,16 +361,22 @@ POST_FILTER_PIPELINE_ORDER: tuple[str, ...] = (
     "line_boil",
     "wave",
     "turbulence",
+    "fluted_glass",
     "ink_bleed",
     "film_grain",
+    "gradient_map",
+    "posterize",
     "bloom",
     "starburst",
     "chromatic",
     "directional_blur",
+    "radial_blur",
+    "anamorphic_flare",
+    "pixel_sort",
     "glitch",
     "tape_distortion",
 )
-"""新增滤镜的建议处理位置：形变 → 纹理 → 光学 → 信号。
+"""新增滤镜的建议处理位置：形变 → 纹理 → 调色 → 光学 → 信号。
 
 手绘跳线只作用于正文和音量柱的外缘、不参与链式组合，固定排在最前。"""
 
@@ -379,10 +395,11 @@ class PostFilterEntry:
     param_pct: int = 50
     starburst_mode: str = "static"
     turbulence_preset: str = "standard"
+    gradient_colors: tuple[str, str, str] = POST_FILTER_GRADIENT_COLORS
 
 
 def post_filter_entry_to_dict(entry: PostFilterEntry) -> dict:
-    return {
+    data = {
         "kind": entry.kind,
         "enabled": entry.enabled,
         "trigger": entry.trigger,
@@ -391,6 +408,9 @@ def post_filter_entry_to_dict(entry: PostFilterEntry) -> dict:
         "starburst_mode": entry.starburst_mode,
         "turbulence_preset": entry.turbulence_preset,
     }
+    if entry.kind == "gradient_map" or entry.gradient_colors != POST_FILTER_GRADIENT_COLORS:
+        data["gradient_colors"] = list(entry.gradient_colors)
+    return data
 
 
 def _percent(value: object, default: int = 50) -> int:
@@ -411,8 +431,13 @@ def post_filter_entry_from_dict(value: object) -> Optional[PostFilterEntry]:
     mode = value.get("starburst_mode")
     preset = value.get("turbulence_preset")
     enabled = value.get("enabled", True)
+    colors = value.get("gradient_colors")
+    if not (isinstance(colors, (list, tuple)) and len(colors) == 3
+            and all(isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colors)):
+        colors = POST_FILTER_GRADIENT_COLORS
     return PostFilterEntry(
         kind=kind,
+        gradient_colors=tuple(colors),
         enabled=enabled if isinstance(enabled, bool) else True,
         trigger=trigger if isinstance(trigger, str) and trigger in POST_FILTER_TRIGGERS else "always",
         strength_pct=_percent(value.get("strength_pct", 50)),
@@ -478,9 +503,9 @@ def insert_post_filter(
 
 
 def post_filter_kind_selection(previous_kind: str, kind: str) -> dict[str, str]:
-    """切换到方向性模糊时默认在入退场生效；回填已有设置时保留保存的触发时机。"""
+    """切换到方向性或径向模糊时默认在入退场生效；回填已有设置时保留保存的触发时机。"""
     changes = {"kind": kind}
-    if kind == "directional_blur" and kind != previous_kind:
+    if kind in ("directional_blur", "radial_blur") and kind != previous_kind:
         changes["trigger"] = "transition"
     return changes
 

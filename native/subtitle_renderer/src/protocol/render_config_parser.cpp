@@ -18,6 +18,23 @@
 
 namespace krok::subtitle::native::protocol {
 
+// 全局和逐行滤镜共用暗部、中间调、高光三个 RGB 色标，透明度由字幕本身决定。
+std::array<std::uint32_t, 3> postFilterGradientColors(const QJsonObject& entry) {
+    constexpr std::array<std::uint32_t, 3> defaults{0x151337, 0xB73C82, 0xFFDE96};
+    auto colors = defaults;
+    const auto stops = entry.value(QStringLiteral("gradient_colors")).toArray();
+    if (stops.size() != 3) return colors;
+    for (int i = 0; i < 3; ++i) {
+        const auto value = stops[i].toString();
+        if (value.size() != 7 || !value.startsWith('#')) return defaults;
+        for (const auto c : QStringView(value).mid(1)) {
+            if (!QStringLiteral("0123456789abcdefABCDEF").contains(c)) return defaults;
+        }
+        colors[i] = value.mid(1).toUInt(nullptr, 16);
+    }
+    return colors;
+}
+
 namespace {
 
 // ``<slot>_font_resolved`` → FontInstanceHint（缺 key / 非对象 = present=false，
@@ -1896,6 +1913,7 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
                 entry.value(QStringLiteral("starburst_mode")).toString() == QStringLiteral("twinkle");
             filter.heatHaze =
                 entry.value(QStringLiteral("turbulence_preset")).toString() == QStringLiteral("heat_haze");
+            filter.gradientColors = postFilterGradientColors(entry);
             base.postFilters.push_back(filter);
         }
     }

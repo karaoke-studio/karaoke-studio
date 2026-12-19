@@ -30,7 +30,7 @@ def optical_line(kind, *, bright=True, detail=75):
     return track, with_post_filter(style, karaoke_colors=colors, stroke_width_px=10, post_filter_param_pct=detail)
 
 
-@pytest.mark.parametrize('kind', ['directional_blur', 'starburst'])
+@pytest.mark.parametrize('kind', ['directional_blur', 'starburst', 'radial_blur', 'anamorphic_flare'])
 def test_optical_project_and_trigger_round_trip(kind):
     """保存后的类型、强度、参数及作者指定的触发时机均须原样恢复。"""
     _, style = optical_line(kind)
@@ -63,7 +63,7 @@ def test_directional_default_on_selection_preserves_loaded_trigger(application):
         panel.deleteLater()
 
 
-@pytest.mark.parametrize('kind', ['directional_blur', 'starburst'])
+@pytest.mark.parametrize('kind', ['directional_blur', 'starburst', 'radial_blur', 'anamorphic_flare'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_optical_gpu_raster_transition_replay_and_clear_frame(binary, kind, dpr):
     """入场出现效果，稳定演唱时收干净；回拖与隐藏行都不能残留上一帧。"""
@@ -227,6 +227,74 @@ def test_stacked_filters_gpu_matches_raster(binary, dpr):
         assert covered.any(), name
         delta = np.abs(premultiplied(gpu) - premultiplied(raster))[covered]
         assert delta.mean() < 3 and np.percentile(delta, 95) < 10, name
+
+
+@pytest.mark.parametrize('kind', ['pixel_sort', 'fluted_glass', 'radial_blur', 'anamorphic_flare',
+                                  'gradient_map', 'posterize'])
+@pytest.mark.parametrize('dpr', [1, 1.5])
+def test_image_filters_change_with_detail_and_replay(binary, kind, dpr):
+    """检查真实画面变化、两端参数、透明区、随机回跳与 GPU/Raster 一致性。"""
+    track, style = optical_line(kind) if kind == 'anamorphic_flare' else source(kind)
+    outputs = {}
+    for target in ('gpu', 'raster'):
+        baseline, = frames(binary, (track, replace(style, post_filter_enabled=False)), target, (500,), dpr)
+        low = with_post_filter(style, post_filter_param_pct=0)
+        high = with_post_filter(style, post_filter_param_pct=100)
+        a, = frames(binary, (track, low), target, (500,), dpr)
+        b, blank, replay = frames(binary, (track, high), target, (500, 3100, 500), dpr)
+        assert not np.array_equal(a, baseline) and not np.array_equal(b, baseline)
+        assert not np.array_equal(a, b)
+        assert not blank.any() and np.array_equal(b, replay)
+        assert not b[:30].any() and not b[-30:].any()
+        if kind in ('gradient_map', 'posterize'):
+            for result in (a, b):
+                assert np.array_equal(result[..., 3], baseline[..., 3])
+            if kind == 'posterize':
+                assert np.isin(a[a[..., 3] == 255, :3], [0, 255]).all()
+        outputs[target] = b
+    gpu, raster = outputs['gpu'], outputs['raster']
+    covered = (gpu[..., 3] > 8) | (raster[..., 3] > 8)
+    delta = np.abs(premultiplied(gpu) - premultiplied(raster))[covered]
+    assert delta.mean() < 3 and np.percentile(delta, 95) < 10
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_radial_blur_reaches_all_sides_but_flare_is_horizontal(binary, target):
+    track, style = optical_line('radial_blur', detail=100)
+    track = replace(track, lines=[replace(track.lines[0], chars=[TimingChar('A', 200)])])
+    style = replace(style, line_y_position='center')
+    plain, = frames(binary, (track, replace(style, post_filter_enabled=False)), target)
+    radial, = frames(binary, (track, style), target)
+    flare, = frames(binary, (track, with_post_filter(style, post_filter_kind='anamorphic_flare')), target)
+    y, x = np.nonzero(plain[..., 3])
+    for result in (radial, flare):
+        rows, columns = np.nonzero(result[..., 3] > 4)
+        assert columns.min() < x.min() - 2 and columns.max() > x.max() + 2
+        if result is radial:
+            assert rows.min() < y.min() - 2 and rows.max() > y.max() + 2
+        else:
+            assert rows.min() >= y.min() and rows.max() <= y.max()
+            core = plain[..., 3] == 255
+            assert np.array_equal(result[core], plain[core])
+
+
+def test_custom_gradient_colors_apply_to_global_and_line(binary):
+    from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride, PostFilterEntry
+    track, style = optical_line('gradient_map')
+    entry = PostFilterEntry('gradient_map', strength_pct=100,
+                            gradient_colors=('#000000', '#00FF00', '#FFFFFF'))
+    look = style_from_dict(style_to_dict(stacked(style, entry)))
+    assert look.post_filters == (entry,)
+    line = replace(track.lines[0], post_filter_override=LinePostFilterOverride(filters=(entry,)))
+    for target in ('gpu', 'raster'):
+        expected, = frames(binary, (track, look), target, (900,))
+        actual, = frames(binary, (replace(track, lines=[line]), replace(style, post_filter_enabled=False)),
+                         target, (900,))
+        assert np.array_equal(expected, actual)
+        opaque = actual[actual[..., 3] == 255, :3]
+        # 深灰字芯映射为绿，纯白描边保留白色。
+        assert np.any((opaque[:, 1] > 50) & (opaque[:, 0] == 0) & (opaque[:, 2] == 0))
+        assert np.any((opaque == 255).all(axis=1))
 
 
 def test_line_override_stack_matches_the_same_global_stack(binary):

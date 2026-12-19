@@ -513,13 +513,19 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                     : spec.kind == "tape_distortion" ? Kind::TapeDistortion
                     : spec.kind == "directional_blur" ? Kind::DirectionalBlur
                     : spec.kind == "starburst" ? Kind::Starburst
+                    : spec.kind == "pixel_sort" ? Kind::PixelSort
+                    : spec.kind == "fluted_glass" ? Kind::FlutedGlass
+                    : spec.kind == "radial_blur" ? Kind::RadialBlur
+                    : spec.kind == "anamorphic_flare" ? Kind::AnamorphicFlare
+                    : spec.kind == "gradient_map" ? Kind::GradientMap
+                    : spec.kind == "posterize" ? Kind::Posterize
                     : spec.kind == "chromatic" ? Kind::Chromatic : Kind::None;
                 if (pfKind == Kind::None || spec.strength <= 0.f) continue;
                 const auto pfTrigger = spec.trigger == "singing" ? Trigger::Singing
                     : spec.trigger == "transition" ? Trigger::Transition : Trigger::Always;
                 prepared.postFilters.filters.push_back({
                     pfKind, pfTrigger, spec.strength, spec.param, layoutScale, singMin, singMax,
-                    line.entryDurationMs, line.exitDurationMs, spec.heatHaze, spec.starburstTwinkle,
+                    line.entryDurationMs, line.exitDurationMs, spec.heatHaze, spec.starburstTwinkle, spec.gradientColors,
                 });
             }
         }

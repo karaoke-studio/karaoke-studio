@@ -11,6 +11,8 @@
 
 namespace krok::subtitle::native::protocol {
 
+std::array<std::uint32_t, 3> postFilterGradientColors(const QJsonObject& entry);
+
 ResolvedStyle resolvedRubyStyle(const ResolvedStyle &base, const QJsonObject &overrides);
 
 std::optional<RenderConfig> parseRenderConfig(

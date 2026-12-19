@@ -329,7 +329,11 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             const float end = line.vertical ? ink.bottom() : ink.right();
             line.bitmapLineFrontOrigin = line.wipeRightToLeft ? end : start;
         }
-        if (line.animation.hasPudding() || line.scanline.enabled || line.characterGeometry.active() || line.shadow.visible() || !line.cellShadows.empty()) {
+        const bool radialBlur = std::ranges::any_of(line.postFilters.filters, [](const auto& filter) {
+            return filter.kind == PostFilterKind::RadialBlur && filter.active();
+        });
+        if (radialBlur || line.animation.hasPudding() || line.scanline.enabled || line.characterGeometry.active()
+            || line.shadow.visible() || !line.cellShadows.empty()) {
             SkRect ink = SkRect::MakeEmpty();
             for (const auto& cell : line.cells)
                 if (!cell.path.isEmpty()) ink.join(cell.path.computeTightBounds());
@@ -347,7 +351,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             if (!motionInk.isEmpty()) line.characterMotionCenter = motionInk.centerX();
             if (line.animation.hasPudding()) line.puddingInk = motionInk;
             if (line.shadow.visible() || !line.cellShadows.empty()) line.decorationInk = ink;
-            line.bodyInk = ink;
+            line.bodyInk = radialBlur && ink.isEmpty() ? motionInk : ink;
         }
         if (line.volumeSignal && line.characterGeometry.exit == "converge_out") {
             const auto& signal = *line.volumeSignal;

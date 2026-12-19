@@ -676,7 +676,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     }
     std::optional<PostFilterLayer> postFilterRestore;
     // 手绘跳线单独描出正文和音量柱的外缘，其余滤镜按列表顺序处理整句。
-    auto filter = line.postFilters.imageFilter(tMs, line.startMs, line.endMs);
+    auto filter = line.postFilters.imageFilter(tMs, line.startMs, line.endMs, line.bodyInk.center());
     auto boilFilter = line.postFilters.lineBoilFilter(tMs, line.startMs, line.endMs);
     if (filter) postFilterRestore.emplace(canvas, std::move(filter), line.postFilters.extraReach());
     // Draw shadows underneath glows so soft/dark shadows do not darken bright outer halos.

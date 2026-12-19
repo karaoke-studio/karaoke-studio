@@ -156,7 +156,7 @@ void applyResolvedStyle(
             filter.kind.toStdString(), filter.trigger.toStdString(),
             std::clamp(float(filter.strengthPct) / 100.f, 0.f, 1.f),
             std::clamp(float(filter.paramPct) / 100.f, 0.f, 1.f),
-            filter.heatHaze, filter.starburstTwinkle,
+            filter.heatHaze, filter.starburstTwinkle, filter.gradientColors,
         });
     }
     target.scanlineEnergyPulse = source.scanlineEnergyPulse;

@@ -5,6 +5,8 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
 
+#include <array>
+#include <cstdint>
 #include <vector>
 
 class SkPixmap;
@@ -16,7 +18,8 @@ SkIRect contentBounds(const SkPixmap& pixels);
 
 enum class PostFilterKind {
     None, Chromatic, Wave, Glitch, Bloom, InkBleed, FilmGrain, TapeDistortion,
-    DirectionalBlur, Starburst, Turbulence, LineBoil
+    DirectionalBlur, Starburst, Turbulence, LineBoil,
+    PixelSort, FlutedGlass, RadialBlur, AnamorphicFlare, GradientMap, Posterize
 };
 enum class PostFilterTrigger { Always, Singing, Transition };
 
@@ -35,10 +38,11 @@ struct PostFilter {
     bool heatHaze = false;   // 同一个湍流滤镜的热浪预设，只有此滤镜读取它。
 
     bool starburstTwinkle = false;
+    std::array<std::uint32_t, 3> gradientColors{};
 
     bool active() const { return kind != PostFilterKind::None && strength > 0.f; }
     float envelopeAt(int tMs, int lineStartMs, int lineEndMs) const;
-    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs) const;
+    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center) const;
     // Visible output reach beyond the sampling reach the filter itself declares.
     float extraReach() const;
 };
@@ -53,7 +57,7 @@ struct PostFilterChain {
     int chainedCount() const;
     const PostFilter* lineBoil() const;
     // The chained filters composed in order, skipping those silent at tMs.
-    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs) const;
+    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center) const;
     sk_sp<SkImageFilter> lineBoilFilter(int tMs, int lineStartMs, int lineEndMs) const;
     float extraReach() const;
     float layoutScale() const;

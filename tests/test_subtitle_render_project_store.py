@@ -128,9 +128,10 @@ def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
     from krok_helper.subtitle_render.domain.models import POST_FILTER_GROUPS
 
     expected_groups = (
-        ("光学与模糊", ("chromatic", "bloom", "directional_blur", "starburst")),
-        ("空间形变", ("wave", "turbulence")),
-        ("屏幕与信号", ("glitch", "tape_distortion")),
+        ("光学与模糊", ("chromatic", "bloom", "directional_blur", "radial_blur", "starburst", "anamorphic_flare")),
+        ("空间形变", ("wave", "turbulence", "fluted_glass")),
+        ("屏幕与信号", ("glitch", "tape_distortion", "pixel_sort")),
+        ("色彩与影调", ("gradient_map", "posterize")),
         ("纹理与介质", ("film_grain", "line_boil", "ink_bleed")),
     )
     assert tuple((title, tuple(members)) for title, members in POST_FILTER_GROUPS) == expected_groups

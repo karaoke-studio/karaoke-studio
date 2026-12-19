@@ -289,6 +289,165 @@ const sk_sp<SkRuntimeEffect>& starburstCompositeEffect() {
     return effect;
 }
 
+// 每段分成八列，按预乘亮度对各列同一位置的像素排序。整颗像素连同覆盖率
+// 一起移动，黑字也按 alpha 与背景区分。固定比较网络避免 SkSL 动态索引。
+const sk_sp<SkRuntimeEffect>& pixelSortEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float u_step;
+        uniform float u_scale;
+        uniform float u_strength;
+        float keyOf(half4 c) {
+            return dot(float4(c), float4(0.2126, 0.7152, 0.0722, 0.01));
+        }
+        void orderPair(inout half4 a, inout half4 b) {
+            if (keyOf(a) > keyOf(b)) {
+                half4 temp = a;
+                a = b;
+                b = temp;
+            }
+        }
+        half4 main(float2 p) {
+            // 低分辨率下也保留一条横纹的内部，避免缩放时相邻行交错闪烁。
+            float row = floor(p.y / max(u_scale * 5.0, 3.0));
+            float offset = floor(mod(row * 17.0 + 11.0, 53.0) * u_step / 12.0);
+            float slot = floor(mod(floor(p.x) + offset, 8.0 * u_step) / u_step);
+            float2 stride = float2(u_step, 0);
+            float2 origin = p - slot * stride;
+            half4 a = u_content.eval(origin);
+            half4 b = u_content.eval(origin + stride);
+            half4 c = u_content.eval(origin + 2.0 * stride);
+            half4 d = u_content.eval(origin + 3.0 * stride);
+            half4 e = u_content.eval(origin + 4.0 * stride);
+            half4 f = u_content.eval(origin + 5.0 * stride);
+            half4 g = u_content.eval(origin + 6.0 * stride);
+            half4 h = u_content.eval(origin + 7.0 * stride);
+            orderPair(a,b); orderPair(c,d); orderPair(e,f); orderPair(g,h);
+            orderPair(a,c); orderPair(b,d); orderPair(e,g); orderPair(f,h);
+            orderPair(b,c); orderPair(f,g); orderPair(a,e); orderPair(d,h);
+            orderPair(b,f); orderPair(c,g);
+            orderPair(b,e); orderPair(d,g);
+            orderPair(c,e); orderPair(d,f);
+            orderPair(d,e);
+            half4 sorted = slot < 4.0
+                ? (slot < 2.0 ? (slot < 1.0 ? a : b) : (slot < 3.0 ? c : d))
+                : (slot < 6.0 ? (slot < 5.0 ? e : f) : (slot < 7.0 ? g : h));
+            return mix(u_content.eval(p), sorted, half(u_strength));
+        }
+    )");
+    return effect;
+}
+
+// 柱面中心与边缘的折射率不同，接缝两侧有明暗变化。
+const sk_sp<SkRuntimeEffect>& flutedGlassEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float u_width;
+        uniform float u_strength;
+        half4 main(float2 p) {
+            float x = fract(p.x / u_width) * 2.0 - 1.0;
+            // 折射在接缝处回到原位，避免窄笔画恰好落在两条玻璃之间时消失。
+            float dx = x * (1.0 - x * x) * 0.32 * u_width * u_strength;
+            half4 c = u_content.eval(p - float2(dx, 0));
+            float rim = smoothstep(0.62, 0.96, abs(x));
+            float glint = exp(-95.0 * (x + 0.76) * (x + 0.76));
+            c.rgb = mix(c.rgb * half(1.0 - 0.27 * u_strength * rim),
+                        half3(c.a), half(0.36 * glint * u_strength));
+            return c;
+        }
+    )");
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& radialBlurEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float2 u_center;
+        uniform float u_radius;
+        uniform float u_strength;
+        half4 main(float2 p) {
+            float2 v = p - u_center;
+            // 向行中心取样，越靠近中心拖尾越短。
+            float2 delta = v * (u_radius / (length(v) + 2.5 * u_radius));
+            float4 sum = float4(0);
+            for (int i = 0; i < 24; ++i) {
+                float t = float(i) / 23.0;
+                sum += float4(u_content.eval(p - t * delta)) * (1.0 - 0.8 * t);
+            }
+            return mix(u_content.eval(p), half4(sum / 14.4), half(u_strength));
+        }
+    )");
+    return effect;
+}
+
+// 只让横向亮脊激发光带，避免整块白色填充变成与字等高的光墙。
+const sk_sp<SkRuntimeEffect>& flareSeedEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float u_scale;
+        float luma(half4 c) { return dot(float3(c.rgb), float3(0.2126, 0.7152, 0.0722)); }
+        half4 main(float2 p) {
+            half4 src = u_content.eval(p);
+            float y = luma(src);
+            float2 dy = float2(0, max(u_scale * 1.75, 1.0));
+            float edge = y - min(luma(u_content.eval(p - dy)), luma(u_content.eval(p + dy)));
+            return src * half(smoothstep(0.56, 0.90, y) * smoothstep(0.04, 0.55, edge));
+        }
+    )");
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& flareCompositeEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform shader u_streak;
+        uniform float u_gain;
+        half4 main(float2 p) {
+            half4 src = u_content.eval(p);
+            half3 energy = u_streak.eval(p).rgb * half3(0.46, 0.76, 1.0) * half(u_gain);
+            half peak = max(energy.r, max(energy.g, energy.b));
+            return src + half4(energy, peak) * ((1.0 - src.a) / (1.0 + peak));
+        }
+    )");
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& gradientMapEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float3 u_dark;
+        uniform float3 u_mid;
+        uniform float3 u_light;
+        uniform float u_pivot;
+        uniform float u_strength;
+        half4 main(float2 p) {
+            half4 src = u_content.eval(p);
+            if (src.a <= 0.0) return half4(0);
+            float y = clamp(dot(float3(src.rgb), float3(0.2126, 0.7152, 0.0722)) / src.a, 0.0, 1.0);
+            float3 mapped = y < u_pivot ? mix(u_dark, u_mid, y / u_pivot)
+                                       : mix(u_mid, u_light, (y - u_pivot) / (1.0 - u_pivot));
+            return half4(mix(src.rgb, half3(mapped) * src.a, half(u_strength)), src.a);
+        }
+    )");
+    return effect;
+}
+
+const sk_sp<SkRuntimeEffect>& posterizeEffect() {
+    static const auto effect = compilePostFilterShader(R"(
+        uniform shader u_content;
+        uniform float u_steps;
+        uniform float u_strength;
+        half4 main(float2 p) {
+            half4 src = u_content.eval(p);
+            if (src.a <= 0.0) return half4(0);
+            float3 rgb = clamp(float3(src.rgb) / float(src.a), 0.0, 1.0);
+            float3 reduced = floor(rgb * u_steps + 0.5) / u_steps;
+            return half4(mix(src.rgb, half3(reduced) * src.a, half(u_strength)), src.a);
+        }
+    )");
+    return effect;
+}
+
 const sk_sp<SkRuntimeEffect>& inkBleedEffect() {
     // Integer lattice noise avoids sin/hash precision differences on GPU and Raster.
     static const SkString common(R"(
@@ -441,7 +600,7 @@ float PostFilter::envelopeAt(int tMs, int lineStartMs, int lineEndMs) const {
     return std::clamp(std::max(entryEnv, exitEnv), 0.f, 1.f);
 }
 
-sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineEndMs) const {
+sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center) const {
     const float env = envelopeAt(tMs, lineStartMs, lineEndMs);
     const float effStrength = std::clamp(strength * env, 0.f, 1.f);
     if (effStrength <= 1e-4f) return nullptr;
@@ -460,6 +619,59 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         builder.uniform("u_delta") = SkV2{dx, dy};
         const float radius = std::ceil(amp) + 1.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::PixelSort) {
+        const float step = std::max(1.f, std::round((1.f + 8.f * param) * scale));
+        SkRuntimeShaderBuilder builder(pixelSortEffect());
+        builder.uniform("u_step") = step;
+        builder.uniform("u_scale") = scale;
+        builder.uniform("u_strength") = effStrength;
+        return SkImageFilters::RuntimeShader(builder, 7.f * step + 1.f, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::FlutedGlass) {
+        const float width = std::max(4.f, (8.f + 52.f * param) * scale);
+        SkRuntimeShaderBuilder builder(flutedGlassEffect());
+        builder.uniform("u_width") = width;
+        builder.uniform("u_strength") = effStrength;
+        return SkImageFilters::RuntimeShader(builder, std::ceil(0.125f * width) + 1.f, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::RadialBlur) {
+        const float radius = (5.f + 59.f * param) * scale;
+        SkRuntimeShaderBuilder builder(radialBlurEffect());
+        builder.uniform("u_center") = SkV2{center.x(), center.y()};
+        builder.uniform("u_radius") = radius;
+        builder.uniform("u_strength") = effStrength;
+        return SkImageFilters::RuntimeShader(builder, std::ceil(radius) + 1.f, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::AnamorphicFlare) {
+        const float sigma = (10.f + 32.f * param) * scale;
+        SkRuntimeShaderBuilder seed(flareSeedEffect());
+        seed.uniform("u_scale") = scale;
+        auto highlights = SkImageFilters::RuntimeShader(seed, std::ceil(1.75f * scale) + 1.f, "u_content", nullptr);
+        auto streak = SkImageFilters::Blur(sigma, 0.f, SkTileMode::kDecal, std::move(highlights));
+        SkRuntimeShaderBuilder builder(flareCompositeEffect());
+        builder.uniform("u_gain") = effStrength * (3.f + 3.f * param);
+        std::string_view names[] = {"u_content", "u_streak"};
+        sk_sp<SkImageFilter> inputs[] = {nullptr, std::move(streak)};
+        return SkImageFilters::RuntimeShader(builder, 0.f, names, inputs, 2);
+    }
+    if (kind == PostFilterKind::GradientMap) {
+        const auto rgb = [](std::uint32_t color) {
+            return SkV3{float(color >> 16) / 255.f, float((color >> 8) & 255) / 255.f, float(color & 255) / 255.f};
+        };
+        SkRuntimeShaderBuilder builder(gradientMapEffect());
+        builder.uniform("u_dark") = rgb(gradientColors[0]);
+        builder.uniform("u_mid") = rgb(gradientColors[1]);
+        builder.uniform("u_light") = rgb(gradientColors[2]);
+        builder.uniform("u_pivot") = 0.05f + 0.90f * param;
+        builder.uniform("u_strength") = effStrength;
+        return SkImageFilters::RuntimeShader(builder, 0.f, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::Posterize) {
+        SkRuntimeShaderBuilder builder(posterizeEffect());
+        builder.uniform("u_steps") = 1.f + std::round(10.f * param);
+        builder.uniform("u_strength") = effStrength;
+        return SkImageFilters::RuntimeShader(builder, 0.f, "u_content", nullptr);
     }
     if (kind == PostFilterKind::Wave) {
         const float amp = effStrength * 10.f * scale;
@@ -586,11 +798,11 @@ const PostFilter* PostFilterChain::lineBoil() const {
     return it == filters.end() ? nullptr : &*it;
 }
 
-sk_sp<SkImageFilter> PostFilterChain::imageFilter(int tMs, int lineStartMs, int lineEndMs) const {
+sk_sp<SkImageFilter> PostFilterChain::imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center) const {
     sk_sp<SkImageFilter> chain;
     for (const auto& filter : filters) {
         if (filter.kind == PostFilterKind::LineBoil) continue;
-        auto next = filter.imageFilter(tMs, lineStartMs, lineEndMs);
+        auto next = filter.imageFilter(tMs, lineStartMs, lineEndMs, center);
         if (!next) continue;
         // Compose(outer, inner) runs inner first: the later filter processes the earlier one's output.
         chain = chain ? SkImageFilters::Compose(std::move(next), std::move(chain)) : std::move(next);
@@ -600,7 +812,7 @@ sk_sp<SkImageFilter> PostFilterChain::imageFilter(int tMs, int lineStartMs, int 
 
 sk_sp<SkImageFilter> PostFilterChain::lineBoilFilter(int tMs, int lineStartMs, int lineEndMs) const {
     const auto* boil = lineBoil();
-    return boil ? boil->imageFilter(tMs, lineStartMs, lineEndMs) : nullptr;
+    return boil ? boil->imageFilter(tMs, lineStartMs, lineEndMs, {}) : nullptr;
 }
 
 float PostFilterChain::extraReach() const {

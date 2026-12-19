@@ -1224,7 +1224,7 @@ def test_post_filter_group_headers_and_hover_follow_the_catalog(qapp) -> None:
                 assert popover.canvas.effect_key == kind
                 row += 1
         assert menu.view.count() == row
-        # 末行与原下标差四个标题，触发它应准确选中最后一项。
+        # 末行与原下标相差所有分组标题的数量，触发它应准确选中最后一项。
         menu.action_for_combo_index(combo.findData("ink_bleed")).trigger()
         assert combo.currentData() == "ink_bleed"
         assert host.updates[-1]["post_filters"][0].kind == "ink_bleed"
@@ -1257,7 +1257,7 @@ def test_post_filter_popup_tabs_filter_without_changing_the_selected_effect(qapp
         strip = menu.tab_strip
         assert strip.isVisible() and strip.geometry().bottom() < menu.view.viewport().geometry().top()
         buttons = strip.buttons()
-        assert [button.text() for button in buttons.values()] == ["全部", "光学", "形变", "信号", "纹理"]
+        assert [button.text() for button in buttons.values()] == ["全部", "光学", "形变", "信号", "调色", "纹理"]
         assert buttons["all"].isChecked()
         selected_before = combo.currentData(), host.updates.copy()
         for title, members in POST_FILTER_GROUPS:
@@ -1342,7 +1342,7 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips
         canvas = ep.SingingEffectPreviewCanvas("post_filter", "chromatic")
         previews = {}
         try:
-            for key in ("chromatic", "wave", "glitch", "bloom", "directional_blur", "starburst"):
+            for key in POST_FILTER_LABELS:
                 assert key in ep.POST_FILTER_META
                 canvas.set_effect("post_filter", key, style=filter_style(post_filter_strength_pct=85))
                 canvas.set_phase(0.45)

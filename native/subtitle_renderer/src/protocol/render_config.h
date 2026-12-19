@@ -8,6 +8,8 @@
 #include <QtCore/QString>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -234,6 +236,7 @@ struct PostFilterConfig {
     int paramPct = 50;
     bool starburstTwinkle = false;
     bool heatHaze = false;
+    std::array<std::uint32_t, 3> gradientColors{};
 };
 
 struct ResolvedStyle {

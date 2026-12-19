@@ -223,6 +223,8 @@ def test_effect_preset_keeps_all_filter_types_in_custom_order():
 
     kinds = ["line_boil", *(key for key in reversed(POST_FILTER_LABELS) if key != "line_boil")]
     chain = tuple(PostFilterEntry(key, enabled=i != 5, param_pct=10 + i) for i, key in enumerate(kinds))
+    chain = tuple(replace(entry, gradient_colors=("#080010", "#677889", "#FEFFEE"))
+                  if entry.kind == "gradient_map" else entry for entry in chain)
     source = Style(post_filter_enabled=True, post_filters=chain)
     preset = EffectPreset("P", blocks=ep.capture_effect_blocks(source, ["post_filter"]), preset_id="p")
     restored, = ep.effect_presets_from_rows(ep.effect_presets_to_rows([preset]))

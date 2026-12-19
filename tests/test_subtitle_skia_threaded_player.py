@@ -343,7 +343,7 @@ if not validate:
     click_item(popup_items('filterCategoryTab')[0])
     wait(lambda:len(popup_items('filterGroupHeading'))==len(POST_FILTER_GROUPS))
     assert any(item.property('text')=='无滤镜' for item in popup_items('filterOption'))
-    choose_category(4,list(POST_FILTER_GROUPS[3][1].values()))
+    choose_category(len(POST_FILTER_GROUPS),list(POST_FILTER_GROUPS[-1][1].values()))
     click_item(popup_items('filterOption')[-1])
     wait(lambda:first_kind(window.style)=='ink_bleed')
     fresh()
@@ -351,7 +351,7 @@ if not validate:
     # 重新打开回到“全部”，列表滚到末组的当前滤镜，首个组标题可能已滚出视口。
     wait(lambda:len(popup_items('filterCategoryTab'))==1+len(POST_FILTER_GROUPS)
          and popup_items('filterGroupHeading'))
-    # 当前滤镜在另一组，方向键须在屏幕组的两行之间移动并写回磁带失真的 ID。
+    # 当前滤镜在另一组，方向键须在屏幕组的前两行之间移动并写回磁带失真的 ID。
     choose_category(3,list(POST_FILTER_GROUPS[2][1].values()))
     QTest.keyClick(window,Qt.Key.Key_Down)
     QTest.keyClick(window,Qt.Key.Key_Return)
