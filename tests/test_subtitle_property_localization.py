@@ -625,6 +625,8 @@ def test_line_filter_stack_scrolls_and_retranslates_without_edits(qapp, monkeypa
             qapp.processEvents()
             assert stack._performance_note.isVisible()
             assert stack._performance_note.text() == t("同时启用多个滤镜可能让预览卡顿、导出变慢。")
+            assert stack._pin_note.text() == t("手绘跳线为正文和音量柱描边，固定最先处理，不参与排序。")
+            assert {"en_US": "level bars", "ja_JP": "音量バー", "zh_CN": "音量柱"}[locale] in stack.kind_combo.toolTip()
             assert stack.add_button.toolTip() == t("已添加全部滤镜")
             assert stack.selected_kind() == "starburst" and dialog._post_filter.value() == saved
             scroll = dialog._pages.currentWidget()

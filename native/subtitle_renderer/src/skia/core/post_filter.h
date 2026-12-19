@@ -20,8 +20,8 @@ enum class PostFilterKind {
 };
 enum class PostFilterTrigger { Always, Singing, Transition };
 
-// Per-line post-processing filter wrapping the glyph/glow/stroke/scanline-band stack,
-// keeping line bands, particles, scanline columns, and signal widgets outside the filter.
+// Per-line post-processing wraps the text, in-glyph highlights and volume bars.
+// Line bands, particles, scanline columns and cue lights stay outside the filter.
 struct PostFilter {
     PostFilterKind kind = PostFilterKind::None;
     PostFilterTrigger trigger = PostFilterTrigger::Always;
@@ -43,9 +43,8 @@ struct PostFilter {
     float extraReach() const;
 };
 
-// A line's post filters in processing order. Line boil only strokes the body's
-// edge in its own pass, so it stays out of the composed chain; every other
-// filter takes the previous filter's output as its content.
+// Line boil traces the body and volume bars in its own pass. All other
+// filters take the previous filter's output as their input.
 struct PostFilterChain {
     std::vector<PostFilter> filters;
 

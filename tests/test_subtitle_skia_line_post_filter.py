@@ -4,12 +4,50 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride, TimingChar
+from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride, PostFilterEntry, TimingChar
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_outline_ruby import upper_ir
 from test_subtitle_skia_protocol import application, binary, collect, sample, selection
+from test_subtitle_skia_resolved import ir_for
 from test_subtitle_skia_ruby_groups import configure
 from post_filter_fixture import edit_line_filter, line_filter, with_post_filter
+
+
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+@pytest.mark.parametrize("appearance", ["auto", "role", "custom"])
+def test_volume_bars_share_the_line_filter_stack(binary, application, target, appearance):
+    """拉开音量柱与正文的距离，分别检查逐行描边、波纹和全局叠加效果。"""
+    track, style = sample()
+    boil = PostFilterEntry("line_boil", strength_pct=100)
+    wave = PostFilterEntry("wave", strength_pct=100)
+    style = replace(style, volume_enabled=True, volume_appearance_mode=appearance,
+                    volume_role_name="signal", custom_style_schemes={"signal": SubtitleStyleScheme(font_size_px=48)},
+                    volume_column_count=3, volume_offset_x=-66, volume_size=55, volume_flash_times=0,
+                    post_filter_enabled=True, post_filters=(boil, wave))
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def render(generation, override):
+            line = replace(track.lines[0], post_filter_override=override)
+            ir = ir_for(binary, (replace(track, lines=[line]), style))
+            split = round(ir["skia_layout"]["lines"][0]["volume_signal_anchor"][0]) - 33
+            configure(process, ir)
+            frames, _ = collect(process, [300, 1000, 300], generation)
+            assert np.array_equal(frames[0], frames[2])
+            return np.stack(frames[:2])[:, :, :split]
+
+        plain = render(1, LinePostFilterOverride())
+        outlined = render(2, LinePostFilterOverride(filters=(boil,)))
+        warped = render(3, LinePostFilterOverride(filters=(wave,)))
+        combined = render(4, None)
+
+    for base, edge, moved, both in zip(plain, outlined, warped, combined, strict=True):
+        alpha = base[..., 3]
+        assert np.any(alpha > 128)
+        assert np.any((alpha == 0) & (edge[..., 3] > 0))
+        # 原位不能再叠一份未变形的柱子。
+        assert np.any(moved[..., 3] < alpha)
+        assert not np.array_equal(both, moved)
+        assert not np.array_equal(both, edge)
 
 
 def test_filter_edits_reuse_geometry_with_current_settings(binary, monkeypatch):

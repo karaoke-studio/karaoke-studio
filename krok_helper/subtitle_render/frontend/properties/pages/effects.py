@@ -1139,7 +1139,7 @@ class EffectsPropertyPageBuilder:
         return self._host._particle_section
 
     def make_post_filter_section(self) -> QFrame:
-        """画面后期可折叠卡片：可叠加多个滤镜，作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件。"""
+        """画面后期可折叠卡片：可叠加多个滤镜，作用于文字本体、字内扫字高亮带和音量柱，绕开行背景与粒子挂件。"""
         host = self._host
         section, layout = self._section_factory("画面后期", switch=True)
         host._post_filter_section = section

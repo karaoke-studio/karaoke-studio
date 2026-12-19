@@ -10,7 +10,8 @@ def test_print_filter_quick_preview_matches_offscreen_and_export(qml_dir, tmp_pa
     anchor = 'panel.set_style(style)\npanel.set_track(track)'
     assert preview.FLOATING_WINDOW.count(anchor) == 1
     setup = ("from krok_helper.subtitle_render.domain.timing import PostFilterEntry\n"
-             f"style = replace(style, post_filter_enabled=True, post_filters=(PostFilterEntry({kind!r}, "
+             "style = replace(style, volume_enabled=True, volume_appearance_mode='auto', "
+             f"post_filter_enabled=True, post_filters=(PostFilterEntry({kind!r}, "
              "strength_pct=85, param_pct=65),))\n")
     script = preview.FLOATING_WINDOW.replace(anchor, setup + anchor)
     # Compare paper dots and pixel silhouettes at the Quick surface's actual DPR,

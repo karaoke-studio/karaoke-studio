@@ -1420,13 +1420,13 @@ class Style:
     """未唱→已唱走字边界的软边羽化宽度（像素，1080 基准，0 = 经典硬切；仅 Skia 渲染生效）。"""
 
     post_filter_enabled: bool = False
-    """画面后期开关：作用于文字本体与字内扫字高亮带，绕开行背景与粒子挂件；仅 Skia 渲染生效。"""
+    """画面后期开关：作用于文字本体、字内扫字高亮带和音量柱，绕开行背景与粒子挂件；仅 Skia 渲染生效。"""
 
     post_filters: tuple[PostFilterEntry, ...] = ()
     """画面后期叠加链，从上到下依次处理（见 :func:`normalize_post_filters`）。
 
     每个滤镜有自己的类型、触发时机、强度与细节参数。手绘跳线只作用于正文
-    外缘，固定在最前、不参与链式组合。"""
+    和音量柱的外缘，固定在最前、不参与链式组合。"""
 
     scanline_effect: ScanlineEffect = "none"
     """扫字线粒子特效：沿走字锋面发射装饰粒子（见 :data:`SCANLINE_EFFECT_KINDS`）。

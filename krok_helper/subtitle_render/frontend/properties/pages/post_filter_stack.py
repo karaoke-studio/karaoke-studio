@@ -162,7 +162,7 @@ class _FilterRow(QFrame):
         self.handle.setFixedWidth(18)
         self.handle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if pinned:
-            icon_tip(self.handle, "手绘跳线只给正文描边，固定最先处理，不参与排序")
+            icon_tip(self.handle, "手绘跳线为正文和音量柱描边，固定最先处理，不参与排序")
         else:
             self.handle.setCursor(Qt.CursorShape.SizeVerCursor)
             icon_tip(self.handle, "拖动调整处理顺序：上面的滤镜先处理")
@@ -305,7 +305,7 @@ class PostFilterStackEditor(QWidget):
         root.addWidget(self._empty_label)
 
         self._pin_note = QLabel(self)
-        bind(self._pin_note.setText, "手绘跳线只给正文描边，固定最先处理，不参与排序。")
+        bind(self._pin_note.setText, "手绘跳线为正文和音量柱描边，固定最先处理，不参与排序。")
         self._pin_note.setStyleSheet("color: #8A8A8A;")
         self._pin_note.setWordWrap(True)
         root.addWidget(self._pin_note)
@@ -342,8 +342,8 @@ class PostFilterStackEditor(QWidget):
 
         self.kind_combo = make_post_filter_combo(self.details, self._picker_style)
         self.kind_combo.setMinimumWidth(120)
-        bind(self.kind_combo.setToolTip, "画面后期滤镜（透明导出安全）：作用于文字本体与字内"
-            "扫字高亮带，行背景带、烈焰棒/水泡、粒子、音量柱与指示灯不受影响。")
+        bind(self.kind_combo.setToolTip, "画面后期滤镜（透明导出安全）：作用于文字本体、字内"
+            "扫字高亮带和音量柱。行背景带、烈焰棒/水泡、粒子与指示灯不受影响。")
         self.kind_combo.currentIndexChanged.connect(self._on_kind_changed)
         self.trigger_pill = PropertyPageNavigation(self.details, compact=True)
         for label, trigger_key in POST_FILTER_TRIGGER_OPTIONS:

@@ -29,7 +29,8 @@ void VolumeSignal::drawTransitionHalo(SkCanvas& canvas, int time, const SignalTr
     }
 }
 
-void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& transition, SkPoint paintShift) const {
+void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& transition, SkPoint paintShift,
+                        Pass pass) const {
     const auto state = krok::subtitle::native::volumeSignalState(clock, time);
     if (!state.visible || state.opacity <= 0 || opacity <= 0) return;
     const auto group = volumePivot(*this);
@@ -39,7 +40,6 @@ void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& tran
     const auto shaderAt = [&](const ImageFill& texture, const sk_sp<SkShader>& gradient = nullptr) {
         return texture ? texture.shaderAt(brushOrigin) : gradient;
     };
-    const std::array glowBrushes{shaderAt(palette[0].glowImage), shaderAt(palette[1].glowImage)};
     const auto poseAt = [&](int index) {
         const auto& box = bars[index].rect.rect();
         auto pose = transition.volumeAt(time, index, clock.count, box.centerX(), box.centerY(),
@@ -51,21 +51,25 @@ void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& tran
         }
         return pose;
     };
-    for (int index = 0; index < clock.count; ++index) {
-        const auto pose = poseAt(index);
-        const float columnOpacity = opacity * pose.opacity;
-        if (columnOpacity <= 0) continue;
-        SkAutoCanvasRestore restore(&canvas, pose.transformed);
-        if (pose.transformed) canvas.concat(pose.matrix);
-        const bool filled = index <= state.activeIndex;
-        for (const auto& layer : bars[index].glow) {
-            if (!glowBrushes[filled] && !layer.visible(filled)) continue;
-            auto source = layer.createSource(canvas);
-            if (!source.surface) continue;
-            auto& target = *source.surface->getCanvas();
-            if (glowBrushes[filled]) layer.drawCellWithShader(target, 0, filled, glowBrushes[filled], columnOpacity);
-            else layer.drawCell(target, 0, filled, std::nullopt, nullptr, columnOpacity);
-            layer.composite(canvas, source);
+    // Line boil traces the painted bars and strokes, not their glow or shadow.
+    if (pass == Pass::Full) {
+        const std::array glowBrushes{shaderAt(palette[0].glowImage), shaderAt(palette[1].glowImage)};
+        for (int index = 0; index < clock.count; ++index) {
+            const auto pose = poseAt(index);
+            const float columnOpacity = opacity * pose.opacity;
+            if (columnOpacity <= 0) continue;
+            SkAutoCanvasRestore restore(&canvas, pose.transformed);
+            if (pose.transformed) canvas.concat(pose.matrix);
+            const bool filled = index <= state.activeIndex;
+            for (const auto& layer : bars[index].glow) {
+                if (!glowBrushes[filled] && !layer.visible(filled)) continue;
+                auto source = layer.createSource(canvas);
+                if (!source.surface) continue;
+                auto& target = *source.surface->getCanvas();
+                if (glowBrushes[filled]) layer.drawCellWithShader(target, 0, filled, glowBrushes[filled], columnOpacity);
+                else layer.drawCell(target, 0, filled, std::nullopt, nullptr, columnOpacity);
+                layer.composite(canvas, source);
+            }
         }
     }
     SkPaint paint;
@@ -102,7 +106,7 @@ void VolumeSignal::draw(SkCanvas& canvas, int time, const SignalTransition& tran
         const auto& color = palette[filled];
         const auto& brush = brushes[filled];
         if (decorated) {
-            if (SkColorGetA(color.shadow)) {
+            if (pass == Pass::Full && SkColorGetA(color.shadow)) {
                 const auto shadow = rect.makeOffset(color.shadowX, color.shadowY);
                 if (strokeWidth + outerWidth > 0) draw(shadow, color.shadow, strokeWidth + outerWidth, brush.shadow);
                 draw(shadow, color.shadow, 0, brush.shadow);

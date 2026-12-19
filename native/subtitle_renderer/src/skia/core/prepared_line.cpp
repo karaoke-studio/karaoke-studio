@@ -675,7 +675,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
     }
     std::optional<PostFilterLayer> postFilterRestore;
-    // 手绘跳线只给正文描一圈外缘，单独成一遍；其余滤镜按列表顺序组合成一条链包住整句。
+    // 手绘跳线单独描出正文和音量柱的外缘，其余滤镜按列表顺序处理整句。
     auto filter = line.postFilters.imageFilter(tMs, line.startMs, line.endMs);
     auto boilFilter = line.postFilters.lineBoilFilter(tMs, line.startMs, line.endMs);
     if (filter) postFilterRestore.emplace(canvas, std::move(filter), line.postFilters.extraReach());
@@ -905,6 +905,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         // 同时开着其他滤镜时，这圈笔触与原字一起进入后面的滤镜链。
         PostFilterLayer boil(canvas, std::move(boilFilter));
         drawGlyphPaint();
+        if (line.volumeSignal)
+            line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift, VolumeSignal::Pass::Contour);
         boil.finish();
     }
     drawGlyphPaint();
@@ -1020,14 +1022,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         group.draw(canvas, tMs, rubyScale, line.rubySingingOrigin, rubyOpacity(group), wipeViewportHeight,
                    rubyPose(group), ownerPivot, rubyEntryScale(group));
     }
-    // Close the post-filter layer around glyph/scanline-band/ruby passes while keeping
-    // front particles, scanline columns/images, volume bars, and signal lamps sharp outside.
+    // Filter the bars and lyrics together so spatial effects are continuous across the line.
+    // Front particles, scanline columns/images and signal lamps remain outside.
     if (postFilterRestore) {
         if (line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
             && line.scanline.frontAt(line.cells, tMs, line.inkStart))
             for (const auto& group : line.rubyGroups)
                 group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
-        // 合成字幕滤镜后保留「本行已绘制滤镜内注音高亮」的标记，避免下方再叠一遍未扭曲的扫色。
+        if (line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
+        // Keep the flag after compositing to avoid drawing unfiltered copies below.
         postFilterRestore->finish();
     }
     // The GPU's front particle layer covers the main text and readings.
@@ -1049,7 +1052,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 line.scanline.shape.draw(canvas, tMs, *front, line.bodyInk, line.rubyInkTop);
         }
     }
-    if (line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
+    if (!postFilterRestore && line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
     if (decoratedLamp) {
         // Decorated lamps have their own countdown and share only the line's entry pose.
         restore.restore();

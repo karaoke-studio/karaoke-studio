@@ -34,7 +34,8 @@ struct VolumeSignal {
     std::array<Palette, 2> palette;
     std::vector<Bar> bars;
 
+    enum class Pass { Full, Contour };
     void drawTransitionHalo(SkCanvas&, int time, const SignalTransition&) const;
-    void draw(SkCanvas&, int time, const SignalTransition&, SkPoint paintShift) const;
+    void draw(SkCanvas&, int time, const SignalTransition&, SkPoint paintShift, Pass pass = Pass::Full) const;
 };
 }
