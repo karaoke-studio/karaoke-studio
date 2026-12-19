@@ -603,6 +603,38 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     panel.close()
 
 
+def test_line_filter_stack_scrolls_and_retranslates_without_edits(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.timing import (
+        POST_FILTER_PIPELINE_ORDER, LinePostFilterOverride, PostFilterEntry,
+    )
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+
+    saved = LinePostFilterOverride(filters=tuple(PostFilterEntry(k) for k in POST_FILTER_PIPELINE_ORDER))
+    dialog = _LineAnimationDialog(Style(), None, post_filter=saved)
+    stack = dialog._post_filter.stack
+    writes = []
+    stack.filtersChanged.connect(writes.append)
+    try:
+        dialog._navigation.setCurrentItem("post_filter")
+        dialog.resize(480, 440)
+        dialog.show()
+        stack.select_kind("starburst")
+        for locale in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, locale)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            qapp.processEvents()
+            assert stack._performance_note.isVisible()
+            assert stack._performance_note.text() == t("同时启用多个滤镜可能让预览卡顿、导出变慢。")
+            assert stack.add_button.toolTip() == t("已添加全部滤镜")
+            assert stack.selected_kind() == "starburst" and dialog._post_filter.value() == saved
+            scroll = dialog._pages.currentWidget()
+            assert scroll.verticalScrollBar().maximum() > 0
+            assert dialog.rect().contains(dialog.apply_button.mapTo(dialog, QPoint()))
+        assert not writes
+    finally:
+        dialog.close()
+
+
 def test_open_animation_search_retranslates_and_preserves_query(qapp, monkeypatch):
     from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
 

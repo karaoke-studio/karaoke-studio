@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from krok_helper.subtitle_render.domain.models import POST_FILTER_LABELS, Style
 from krok_helper.subtitle_render.domain.timing import (
-    LineAnimationOverride, LinePostFilterOverride, TimingChar, TimingLine, TimingTrack,
+    LineAnimationOverride, LinePostFilterOverride, PostFilterEntry, TimingChar, TimingLine, TimingTrack,
 )
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
 from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
@@ -37,6 +37,9 @@ def test_project_roundtrip_primary_secondary_and_clear(tmp_path):
     main.lines[2].post_filter_override = heat
     extra.lines[0].post_filter_override = line_filter("directional_blur", "transition", 45, 88)
     extra.lines[1].post_filter_override = line_filter("starburst", starburst_mode="twinkle")
+    extra.lines[2].post_filter_override = LinePostFilterOverride(filters=tuple(
+        PostFilterEntry(kind, strength_pct=25 + i) for i, kind in enumerate(
+            ("line_boil", "wave", "bloom", "glitch", "film_grain", "starburst"))))
     extra.lines[0].animation_override = animation
     doc = SubtitleProjectDocument(
         timing_track=main, extra_sources=[ExtraSubtitleSource("副歌", tmp_path / "secondary.sug", extra)]
@@ -109,9 +112,9 @@ def test_saved_ids_validate_against_catalog_and_source_reloads():
 
 
 def test_new_filters_take_their_recommended_place_in_the_chain():
-    """新滤镜按形变 → 纹理 → 光学 → 信号插入；手绘跳线固定最前，同类与第五个滤镜不能加入。"""
+    """滤镜按建议位置插入，手绘跳线固定最前，同类不可重复。"""
     from krok_helper.subtitle_render.domain.timing import (
-        POST_FILTER_MAX_COUNT, PostFilterEntry, insert_post_filter, normalize_post_filters,
+        POST_FILTER_PIPELINE_ORDER, insert_post_filter, normalize_post_filters,
     )
 
     chain = ()
@@ -119,14 +122,15 @@ def test_new_filters_take_their_recommended_place_in_the_chain():
         chain, index = insert_post_filter(chain, PostFilterEntry(kind))
         assert index == expected
     assert [entry.kind for entry in chain] == ["wave", "film_grain", "bloom", "glitch"]
-    assert len(chain) == POST_FILTER_MAX_COUNT
-    assert insert_post_filter(chain, PostFilterEntry("chromatic")) == (chain, -1)
-    assert insert_post_filter(chain[:2], PostFilterEntry("wave")) == (chain[:2], -1)
-    boiled, index = insert_post_filter(chain[2:], PostFilterEntry("line_boil"))
-    assert index == 0 and [entry.kind for entry in boiled] == ["line_boil", "bloom", "glitch"]
-    # 用户拖动出来的顺序原样保留；重复类型去掉，手绘跳线回到最前，超出上限的截掉。
+    for kind in reversed(POST_FILTER_LABELS):
+        chain, _ = insert_post_filter(chain, PostFilterEntry(kind))
+    assert tuple(entry.kind for entry in chain) == POST_FILTER_PIPELINE_ORDER
+    assert insert_post_filter(chain, PostFilterEntry("wave")) == (chain, -1)
+    assert insert_post_filter((), PostFilterEntry("unknown")) == ((), -1)
+    # 用户拖动出来的顺序原样保留，重复类型去掉，手绘跳线回到最前。
     messy = [PostFilterEntry(kind) for kind in ("glitch", "wave", "line_boil", "wave", "bloom", "chromatic")]
-    assert [entry.kind for entry in normalize_post_filters(messy)] == ["line_boil", "glitch", "wave", "bloom"]
+    assert [entry.kind for entry in normalize_post_filters(messy)] == [
+        "line_boil", "glitch", "wave", "bloom", "chromatic"]
 
 
 def test_single_filter_projects_load_as_a_chain_and_save_a_mirror():

@@ -346,8 +346,6 @@ POST_FILTER_TURBULENCE_PRESETS = {"standard": "标准湍流", "heat_haze": "热�
 
 
 POST_FILTER_TRIGGERS: tuple[str, ...] = ("always", "singing", "transition")
-POST_FILTER_MAX_COUNT = 4
-"""一组画面后期最多叠加的滤镜数；每多一个滤镜 GPU 多一次离屏处理。"""
 
 POST_FILTER_PIPELINE_ORDER: tuple[str, ...] = (
     "line_boil",
@@ -426,7 +424,7 @@ def post_filter_entry_from_dict(value: object) -> Optional[PostFilterEntry]:
 
 
 def normalize_post_filters(entries) -> tuple[PostFilterEntry, ...]:
-    """去掉重复的滤镜类型，手绘跳线排在最前，最多保留 :data:`POST_FILTER_MAX_COUNT` 个。"""
+    """保留每种已知滤镜的第一项，手绘跳线排在最前。"""
     result: list[PostFilterEntry] = []
     seen: set[str] = set()
     for entry in entries or ():
@@ -438,7 +436,7 @@ def normalize_post_filters(entries) -> tuple[PostFilterEntry, ...]:
         result.append(entry)
     pinned = [entry for entry in result if entry.kind == PINNED_POST_FILTER]
     rest = [entry for entry in result if entry.kind != PINNED_POST_FILTER]
-    return tuple((pinned + rest)[:POST_FILTER_MAX_COUNT])
+    return tuple(pinned + rest)
 
 
 def post_filters_from_payload(value: object) -> tuple[PostFilterEntry, ...]:
@@ -463,9 +461,9 @@ def _pipeline_rank(kind: str) -> int:
 def insert_post_filter(
     entries, entry: PostFilterEntry
 ) -> tuple[tuple[PostFilterEntry, ...], int]:
-    """按建议处理顺序插入新滤镜，返回新列表与插入位置；已存在或已满时原样返回、位置为 -1。"""
+    """按建议处理顺序插入新滤镜；未知或重复类型原样返回，位置为 -1。"""
     current = tuple(entries)
-    if any(item.kind == entry.kind for item in current) or len(current) >= POST_FILTER_MAX_COUNT:
+    if entry.kind not in POST_FILTER_LABELS or any(item.kind == entry.kind for item in current):
         return current, -1
     rank = _pipeline_rank(entry.kind)
     index = len(current)

@@ -341,10 +341,13 @@ class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
         animation_layout.setContentsMargins(0, 0, 0, 0)
         animation_scroll.setWidget(animation_page)
         self._pages.addWidget(animation_scroll)
-        self._post_filter = LinePostFilterEditor(style, post_filter, mixed_post_filters, self._pages)
-        self._pages.addWidget(self._post_filter)
+        # 滤镜可全部叠加，长列表与参数区一起滚动，保留底部的应用按钮。
+        filter_scroll = vertical_scroll_area(self._pages)
+        self._post_filter = LinePostFilterEditor(style, post_filter, mixed_post_filters)
+        filter_scroll.setWidget(self._post_filter)
+        self._pages.addWidget(filter_scroll)
         self._navigation.currentItemChanged.connect(
-            lambda key: self._pages.setCurrentWidget(self._post_filter if key == "post_filter" else animation_scroll)
+            lambda key: self._pages.setCurrentWidget(filter_scroll if key == "post_filter" else animation_scroll)
         )
         self._navigation.setCurrentItem("animation")
         self._inherit_check = caption(CheckBox("继承全局设置", self))
@@ -3795,7 +3798,7 @@ class LyricsPanel(DropPanel):
             values = animation_values()
             filter_mode, post_filter = filters.mode.currentData(), filters.value()
             filter_changed = filter_mode != "keep" and (filter_mode, post_filter) != filter_before
-            editing_filter = filter_changed or dialog._pages.currentWidget() is filters
+            editing_filter = filter_changed or dialog._navigation.currentRouteKey() == "post_filter"
             if filter_changed:
                 self.postFilterOverrideRequested.emit(valid_rows, post_filter)
             # 只调后期时保留每行原有的动画与开关；动画页仍支持统一选中行。

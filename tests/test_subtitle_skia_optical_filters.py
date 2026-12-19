@@ -196,6 +196,19 @@ def test_stacked_filters_apply_in_list_order(binary, target):
     assert np.array_equal(out['wave+off'], out['wave'])
 
 
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_full_filter_stack_renders_last_filter(binary, target):
+    """全部类型同时启用时，最后一个滤镜仍参与处理。"""
+    from krok_helper.subtitle_render.domain.timing import POST_FILTER_PIPELINE_ORDER, PostFilterEntry
+    track, style = optical_line('bloom')
+    chain = tuple(PostFilterEntry(kind) for kind in POST_FILTER_PIPELINE_ORDER)
+    look = style_from_dict(style_to_dict(stacked(style, *chain)))
+    assert look.post_filters == chain
+    full, = frames(binary, (track, look), target, (900,))
+    shorter, = frames(binary, (track, stacked(look, *chain[:-1])), target, (900,))
+    assert full[..., 3].any() and not np.array_equal(full, shorter)
+
+
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_stacked_filters_gpu_matches_raster(binary, dpr):
     """三个滤镜组成的链在 Skia GPU 与 Raster 上互对；含手绘跳线的独立描边遍。"""

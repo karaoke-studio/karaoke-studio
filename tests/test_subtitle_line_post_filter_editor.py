@@ -143,7 +143,7 @@ def test_bulk_post_filter_preserves_other_effects_and_can_undo(qapp, monkeypatch
         editor.stack.param_control.setValue(50)
         editor.stack.trigger_pill.widget("always").click()
         dialog.apply_button.click()
-        assert dialog.isVisible() and dialog._pages.currentWidget() is editor
+        assert dialog.isVisible() and dialog._pages.currentWidget().widget() is editor
         assert [line.post_filter_override for line in track.lines] == [chosen, chosen]
         editor.stack.strength_control.setValue(32)
         dialog.apply_button.click()

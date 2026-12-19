@@ -1487,7 +1487,7 @@ def test_turbulence_preset_switch_in_property_panel(qapp) -> None:
 
 def test_post_filter_stack_adds_reorders_and_edits_the_selected_filter(qapp) -> None:
     """列表按建议位置添加、拖动排序、移除；参数区只改选中的滤镜，换类型保留强度与触发时机。"""
-    from krok_helper.subtitle_render.domain.timing import POST_FILTER_MAX_COUNT
+    from krok_helper.subtitle_render.domain.timing import POST_FILTER_LABELS
     from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import PostFilterStackEditor
 
     editor = PostFilterStackEditor()
@@ -1523,11 +1523,11 @@ def test_post_filter_stack_adds_reorders_and_edits_the_selected_filter(qapp) -> 
         assert kinds() == ["line_boil", "glitch", "wave"]
         assert rows["line_boil"].handle.cursor().shape() != Qt.CursorShape.SizeVerCursor
 
-        # 停用保留参数；满 4 个后不能再加。
+        # 停用保留参数，原先的四项上限不再阻止添加。
         editor._set_entry_enabled("wave", False)
         assert not editor.filters()[2].enabled
         editor.add_kind("chromatic")
-        assert len(editor.filters()) == POST_FILTER_MAX_COUNT and not editor.add_button.isEnabled()
+        assert len(editor.filters()) == 4 and editor.add_button.isEnabled()
         # 色散插在第一个处理位置比它靠后的滤镜（信号故障）之前。
         assert kinds() == ["line_boil", "chromatic", "glitch", "wave"]
         editor._remove_entry("glitch")
@@ -1537,6 +1537,19 @@ def test_post_filter_stack_adds_reorders_and_edits_the_selected_filter(qapp) -> 
         editor.select_kind("wave")
         editor.set_filters(editor.filters())
         assert len(emitted) == count and editor.selected_kind() == "wave"
+        editor.add_kind("glitch")
+        editor.add_kind("bloom")
+        assert len(editor.filters()) == 5 and editor._performance_note.isHidden()
+        editor._set_entry_enabled("wave", True)
+        assert editor._performance_note.isVisible() and editor.add_button.isEnabled()
+        editor.strength_control.setValue(0)
+        assert editor._performance_note.isHidden()
+        for kind in POST_FILTER_LABELS:
+            editor.add_kind(kind)
+        assert len(editor.filters()) == len(POST_FILTER_LABELS)
+        assert not editor.add_button.isEnabled()
+        editor._remove_entry("wave")
+        assert editor.add_button.isEnabled()
     finally:
         editor.close()
         editor.deleteLater()

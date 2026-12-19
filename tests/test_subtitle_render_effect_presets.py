@@ -218,6 +218,18 @@ def test_apply_changes_only_selected_blocks_and_turns_saved_off_blocks_off():
     assert ep.apply_effect_blocks(target, preset, ["volume"], []) == {}
 
 
+def test_effect_preset_keeps_all_filter_types_in_custom_order():
+    from krok_helper.subtitle_render.domain.timing import POST_FILTER_LABELS, PostFilterEntry
+
+    kinds = ["line_boil", *(key for key in reversed(POST_FILTER_LABELS) if key != "line_boil")]
+    chain = tuple(PostFilterEntry(key, enabled=i != 5, param_pct=10 + i) for i, key in enumerate(kinds))
+    source = Style(post_filter_enabled=True, post_filters=chain)
+    preset = EffectPreset("P", blocks=ep.capture_effect_blocks(source, ["post_filter"]), preset_id="p")
+    restored, = ep.effect_presets_from_rows(ep.effect_presets_to_rows([preset]))
+    changes = ep.apply_effect_blocks(Style(), restored, ["post_filter"], [])
+    assert changes["post_filters"] == chain
+
+
 def test_missing_role_references_fall_back_to_global_default():
     source = replace(
         Style(),

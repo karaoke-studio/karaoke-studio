@@ -28,10 +28,10 @@ from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_CATEGORY_TABS,
     POST_FILTER_GROUPS,
     POST_FILTER_LABELS,
-    POST_FILTER_MAX_COUNT,
     POST_FILTER_STARBURST_MODES,
     POST_FILTER_TURBULENCE_PRESETS,
     PostFilterEntry,
+    active_post_filters,
     default_post_filter,
     insert_post_filter,
     normalize_post_filters,
@@ -323,6 +323,12 @@ class PostFilterStackEditor(QWidget):
         add_row.addStretch(1)
         root.addLayout(add_row)
 
+        self._performance_note = QLabel(self)
+        bind(self._performance_note.setText, "同时启用多个滤镜可能让预览卡顿、导出变慢。")
+        self._performance_note.setStyleSheet("color: #8A8A8A;")
+        self._performance_note.setWordWrap(True)
+        root.addWidget(self._performance_note)
+
         # 「添加滤镜」沿用分组目录与悬停样片；选择框本身不显示，只用来生成菜单。
         self._picker = make_post_filter_combo(self, self._picker_style)
         self._picker.hide()
@@ -417,8 +423,6 @@ class PostFilterStackEditor(QWidget):
 
     def add_kind(self, kind: str) -> None:
         """按建议处理位置插入新滤镜并选中它。"""
-        if kind not in POST_FILTER_LABELS:
-            return
         filters, index = insert_post_filter(self._filters, default_post_filter(kind))
         if index < 0:
             return
@@ -560,12 +564,13 @@ class PostFilterStackEditor(QWidget):
             self._list_host.setVisible(bool(self._filters))
             self._empty_label.setVisible(not self._filters)
             self._pin_note.setVisible(any(entry.kind == PINNED_POST_FILTER for entry in self._filters))
-            full = len(self._filters) >= POST_FILTER_MAX_COUNT
+            full = len(self._filters) == len(POST_FILTER_LABELS)
             self.add_button.setEnabled(not full)
             bind(self._count_label.setText, "{count}/{limit}", count=len(self._filters),
-                 limit=POST_FILTER_MAX_COUNT)
+                 limit=len(POST_FILTER_LABELS))
+            self._performance_note.setVisible(len(active_post_filters(True, self._filters)) > 4)
             if full:
-                bind(self.add_button.setToolTip, "最多叠加 {limit} 个滤镜", limit=POST_FILTER_MAX_COUNT)
+                bind(self.add_button.setToolTip, "已添加全部滤镜")
             else:
                 bind(self.add_button.setToolTip, "添加一个滤镜，按建议的处理顺序插入列表")
             entry = self.selected_entry()
