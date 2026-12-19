@@ -237,6 +237,7 @@ struct PostFilterConfig {
     bool starburstTwinkle = false;
     bool heatHaze = false;
     std::array<std::uint32_t, 3> gradientColors{};
+    bool dynamicSampling = false;
 };
 
 struct ResolvedStyle {

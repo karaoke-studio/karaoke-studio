@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from typing import Optional
 
 from krok_helper.subtitle_render.domain.timing import (
+    POST_FILTER_SAMPLING_DEFAULTS,
     PostFilterEntry, RubyAnnotation, TimingChar, TimingLine, TimingTrack, visual_direction_field,
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_karaoke_colors
@@ -161,7 +162,7 @@ def _post_filter_sample(style, key: str) -> PostFilterEntry:
     if same is not None:
         return replace(same, enabled=True)
     base = entries[0] if entries else PostFilterEntry()
-    return replace(base, kind=key, enabled=True)
+    return replace(base, kind=key, enabled=True, sampling_mode=POST_FILTER_SAMPLING_DEFAULTS.get(key, "static"))
 
 
 def sung_lyric_clip(

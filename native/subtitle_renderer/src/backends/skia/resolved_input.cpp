@@ -509,6 +509,11 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                     : spec.kind == "bloom" ? Kind::Bloom
                     : spec.kind == "ink_bleed" ? Kind::InkBleed
                     : spec.kind == "line_boil" ? Kind::LineBoil
+                    : spec.kind == "sand_diffusion" ? Kind::SandDiffusion
+                    : spec.kind == "microlens" ? Kind::Microlens
+                    : spec.kind == "grain_clumping" ? Kind::GrainClumping
+                    : spec.kind == "film_wear" ? Kind::FilmWear
+                    : spec.kind == "photocopy_loss" ? Kind::PhotocopyLoss
                     : spec.kind == "film_grain" ? Kind::FilmGrain
                     : spec.kind == "tape_distortion" ? Kind::TapeDistortion
                     : spec.kind == "directional_blur" ? Kind::DirectionalBlur
@@ -526,6 +531,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 prepared.postFilters.filters.push_back({
                     pfKind, pfTrigger, spec.strength, spec.param, layoutScale, singMin, singMax,
                     line.entryDurationMs, line.exitDurationMs, spec.heatHaze, spec.starburstTwinkle, spec.gradientColors,
+                    spec.dynamicSampling,
                 });
             }
         }

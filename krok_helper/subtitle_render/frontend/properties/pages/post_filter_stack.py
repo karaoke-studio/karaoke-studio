@@ -29,6 +29,8 @@ from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_GRADIENT_COLORS,
     POST_FILTER_GROUPS,
     POST_FILTER_LABELS,
+    POST_FILTER_SAMPLING_DEFAULTS,
+    POST_FILTER_SAMPLING_MODES,
     POST_FILTER_STARBURST_MODES,
     POST_FILTER_TURBULENCE_PRESETS,
     PostFilterEntry,
@@ -75,6 +77,11 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "ink_bleed": "洇墨范围",
     "line_boil": "换帧节奏",
     "film_grain": "颗粒大小",
+    "sand_diffusion": "扩散半径",
+    "microlens": "透镜大小",
+    "grain_clumping": "颗粒团大小",
+    "film_wear": "磨损密度",
+    "photocopy_loss": "缺损大小",
     "tape_distortion": "抖动节奏",
     "directional_blur": "拖尾角度",
     "starburst": "星芒长度",
@@ -385,6 +392,12 @@ class PostFilterStackEditor(QWidget):
         )
         self.turbulence_field = property_field("扰动预设", self.turbulence_combo)
         detail.addWidget(self.turbulence_field)
+        self.sampling_combo = make_post_filter_preset_combo(self.details, POST_FILTER_SAMPLING_MODES)
+        self.sampling_combo.currentIndexChanged.connect(
+            lambda _index: self._edit_selected(sampling_mode=self.sampling_combo.currentData())
+        )
+        self.sampling_field = property_field("采样模式", self.sampling_combo)
+        detail.addWidget(self.sampling_field)
         self.starburst_combo = make_post_filter_preset_combo(self.details, POST_FILTER_STARBURST_MODES)
         self.starburst_combo.currentIndexChanged.connect(
             lambda _index: self._edit_selected(starburst_mode=self.starburst_combo.currentData())
@@ -619,6 +632,8 @@ class PostFilterStackEditor(QWidget):
             self.turbulence_combo.setCurrentIndex(max(0, self.turbulence_combo.findData(entry.turbulence_preset)))
             self.starburst_combo.setCurrentIndex(max(0, self.starburst_combo.findData(entry.starburst_mode)))
             self.turbulence_field.setVisible(entry.kind == "turbulence")
+            self.sampling_combo.setCurrentIndex(max(0, self.sampling_combo.findData(entry.sampling_mode)))
+            self.sampling_field.setVisible(entry.kind in POST_FILTER_SAMPLING_DEFAULTS)
             self.starburst_field.setVisible(entry.kind == "starburst")
             self.gradient_field.setVisible(entry.kind == "gradient_map")
             if entry.kind == "gradient_map":

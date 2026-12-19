@@ -132,7 +132,8 @@ def test_post_filter_catalog_preserves_existing_project_ids(tmp_path):
         ("空间形变", ("wave", "turbulence", "fluted_glass")),
         ("屏幕与信号", ("glitch", "tape_distortion", "pixel_sort")),
         ("色彩与影调", ("gradient_map", "posterize")),
-        ("纹理与介质", ("film_grain", "line_boil", "ink_bleed")),
+        ("纹理与介质", ("film_grain", "sand_diffusion", "microlens", "grain_clumping",
+                         "film_wear", "photocopy_loss", "line_boil", "ink_bleed")),
     )
     assert tuple((title, tuple(members)) for title, members in POST_FILTER_GROUPS) == expected_groups
 

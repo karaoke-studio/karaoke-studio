@@ -40,6 +40,7 @@ def test_project_roundtrip_primary_secondary_and_clear(tmp_path):
     kinds = ("line_boil", "wave", "bloom", "glitch", "film_grain", "starburst")
     extra.lines[2].post_filter_override = LinePostFilterOverride(filters=(
         *(PostFilterEntry(kind, strength_pct=25 + i) for i, kind in enumerate(kinds)),
+        PostFilterEntry("film_wear", sampling_mode="dynamic"),
         PostFilterEntry("gradient_map", gradient_colors=("#012345", "#AF3490", "#FFED55")),
     ))
     extra.lines[0].animation_override = animation

@@ -498,6 +498,137 @@ const sk_sp<SkRuntimeEffect>& inkBleedEffect() {
 
 }
 
+// Keep the hash arithmetic exact on both Raster and GPU. Only the media
+// clock advances the seed, so seeking and repeated exports are deterministic.
+sk_sp<SkRuntimeEffect> makeTextureEffect(const char* body) {
+    SkString source(R"(
+        uniform shader u_content;
+        uniform float u_strength;
+        uniform float u_detail;
+        uniform float u_scale;
+        uniform float u_tick;
+
+        float randomAt(float2 cell, float salt) {
+            float2 p = mod(cell + float2(37.0, 71.0) * u_tick, 2048.0);
+            float n = mod(p.x * 157.0 + p.y * 313.0 + salt * 641.0, 2048.0);
+            n = mod(n * n + 113.0 * p.y + 37.0 * p.x + floor(n / 16.0), 2048.0);
+            return mod(n * n + n * 173.0 + p.x * p.y + floor(n / 8.0), 2048.0) / 2048.0;
+        }
+        float field(float2 p, float salt) {
+            float2 i = floor(p);
+            float2 f = smoothstep(float2(0.0), float2(1.0), fract(p));
+            return mix(mix(randomAt(i, salt), randomAt(i + float2(1, 0), salt), f.x),
+                       mix(randomAt(i + float2(0, 1), salt), randomAt(i + float2(1, 1), salt), f.x), f.y);
+        }
+        // Neutral exposure variation in premultiplied space. No tint or alpha growth.
+        half4 expose(half4 src, float delta) {
+            half amount = half(u_strength * delta);
+            return half4(src.rgb * (1.0 - abs(amount)) + src.a * max(amount, 0.0), src.a);
+        }
+    )");
+    source.append(body);
+    auto result = SkRuntimeEffect::MakeForShader(source);
+    if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+    return result.effect;
+}
+
+const sk_sp<SkRuntimeEffect>& textureEffect(PostFilterKind kind) {
+    switch (kind) {
+    case PostFilterKind::SandDiffusion: {
+        static const auto effect = makeTextureEffect(R"(
+            half4 main(float2 coord) {
+                float2 cell = floor(coord / max(1.0, u_scale) + 0.001);
+                float2 offset = float2(randomAt(cell, 1.0), randomAt(cell, 2.0)) * 2.0 - 1.0;
+                float radius = max(1.0, (1.5 + 6.5 * u_detail) * u_scale);
+                // Scatter whole samples, including coverage, with a soft radial limit.
+                offset *= radius * (1.0 - 0.22 * dot(offset, offset));
+                return mix(u_content.eval(coord), u_content.eval(coord + offset), half(u_strength));
+            }
+        )");
+        return effect;
+    }
+    case PostFilterKind::Microlens: {
+        static const auto effect = makeTextureEffect(R"(
+            half4 main(float2 coord) {
+                float pitch = max(4.0, (5.0 + 18.0 * u_detail) * u_scale);
+                float2 p = coord / pitch;
+                p.x += mod(floor(p.y), 2.0) * 0.5;
+                float2 cell = floor(p);
+                float2 jitter = float2(randomAt(cell, 3.0), randomAt(cell, 4.0)) - 0.5;
+                float2 d = fract(p) - 0.5 - jitter * 0.18;
+                float lens = 1.0 - smoothstep(0.09, 0.25, dot(d, d));
+                float power = 0.55 + 0.4 * randomAt(cell, 5.0);
+                return mix(u_content.eval(coord), u_content.eval(coord - d * (pitch * lens * power)),
+                           half(u_strength));
+            }
+        )");
+        return effect;
+    }
+    case PostFilterKind::GrainClumping: {
+        static const auto effect = makeTextureEffect(R"(
+            half4 main(float2 coord) {
+                half4 src = u_content.eval(coord);
+                float2 p = coord / max(0.5, u_scale);
+                float2 q = p / (2.0 + 9.0 * u_detail);
+                float clump = field(q, 6.0) - 0.5;
+                float speck = randomAt(floor(p + 0.001), 7.0) - 0.5;
+                float density = clump * 0.44 + speck * (0.18 + 0.52 * abs(clump));
+                return expose(src, density);
+            }
+        )");
+        return effect;
+    }
+    case PostFilterKind::FilmWear: {
+        static const auto effect = makeTextureEffect(R"(
+            half4 main(float2 coord) {
+                half4 src = u_content.eval(coord);
+                float2 p = coord / max(0.5, u_scale);
+                // Sparse soft dust motes and long, intermittent emulsion scratches.
+                float2 grid = p / 15.0;
+                float2 cell = floor(grid);
+                float2 center = 0.18 + 0.64 * float2(randomAt(cell, 8.0), randomAt(cell, 9.0));
+                float size = 0.6 + 1.9 * randomAt(cell, 10.0);
+                float2 speck = (fract(grid) - center) * 15.0;
+                speck.y *= 0.85 + 0.8 * randomAt(cell, 19.0);
+                speck.x += speck.y * (randomAt(cell, 20.0) - 0.5);
+                float dust = 1.0 - smoothstep(size * 0.45, size + 0.6, length(speck));
+                dust *= step(randomAt(cell, 11.0), 0.12 + 0.78 * u_detail);
+                float2 strip = float2(floor(p.x / 64.0), 0.0);
+                float x = 5.0 + 54.0 * randomAt(strip, 12.0);
+                float2 segment = float2(strip.x, floor(p.y / 9.0));
+                float gap = randomAt(segment, 13.0);
+                float scratch = 1.0 - smoothstep(0.25, 1.35, abs(mod(p.x, 64.0) - x + 0.6 * (gap - 0.5)));
+                scratch *= step(randomAt(strip, 14.0), 0.15 + 0.8 * u_detail) * smoothstep(0.15, 0.6, gap);
+                float mark = dust * (randomAt(cell, 15.0) < 0.65 ? -0.88 : 0.88);
+                mark += scratch * (randomAt(strip, 16.0) < 0.5 ? -0.7 : 0.7);
+                return expose(src, clamp(mark, -1.0, 1.0));
+            }
+        )");
+        return effect;
+    }
+    case PostFilterKind::PhotocopyLoss: {
+        static const auto effect = makeTextureEffect(R"(
+            half4 main(float2 coord) {
+                half4 src = u_content.eval(coord);
+                float r = max(1.0, 1.6 * u_scale);
+                half a = min(u_content.eval(coord + float2(r, 0)).a, u_content.eval(coord - float2(r, 0)).a);
+                half b = min(u_content.eval(coord + float2(0, r)).a, u_content.eval(coord - float2(0, r)).a);
+                float edge = max(0.0, float(src.a - min(a, b)));
+                float2 p = coord / max(0.5, u_scale);
+                // Keep missing toner in small connected patches even at preview resolution.
+                float toner = field(p / (2.2 + 5.8 * u_detail), 17.0);
+                float grit = randomAt(floor(p + 0.001), 18.0);
+                float loss = smoothstep(0.70, 0.91, toner * 0.76 + grit * 0.24 + edge * 0.14);
+                return src * half(1.0 - loss * u_strength);
+            }
+        )");
+        return effect;
+    }
+    default:
+        throw std::logic_error("Unknown texture filter");
+    }
+}
+
 const sk_sp<SkRuntimeEffect>& analogEffect(PostFilterKind kind) {
     // ES2 runtime effects need float arithmetic; power-of-two reductions stay exact.
     static const SkString noise(R"(
@@ -760,6 +891,20 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         builder.uniform("u_scale") = scale;
         // Conservative sampling margin for irregular outward ink.
         const float radius = std::ceil((2.f + 7.f * param) * scale) + 2.f;
+        return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
+    }
+    if (kind == PostFilterKind::SandDiffusion || kind == PostFilterKind::Microlens
+        || kind == PostFilterKind::GrainClumping || kind == PostFilterKind::FilmWear
+        || kind == PostFilterKind::PhotocopyLoss) {
+        SkRuntimeShaderBuilder builder(textureEffect(kind));
+        builder.uniform("u_strength") = effStrength;
+        builder.uniform("u_detail") = param;
+        builder.uniform("u_scale") = scale;
+        builder.uniform("u_tick") = dynamicSampling ? std::floor(sec * 12.f) : 0.f;
+        float radius = 0.f;
+        if (kind == PostFilterKind::SandDiffusion) radius = std::ceil((1.5f + 6.5f * param) * scale) + 1.f;
+        if (kind == PostFilterKind::Microlens) radius = std::ceil((2.5f + 9.f * param) * scale) + 2.f;
+        if (kind == PostFilterKind::PhotocopyLoss) radius = std::ceil(1.6f * scale) + 1.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
     }
     if (kind == PostFilterKind::FilmGrain || kind == PostFilterKind::TapeDistortion) {

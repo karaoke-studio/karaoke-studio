@@ -1909,6 +1909,8 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
                 rejectUnknownValue(filter.trigger, "画面滤镜触发方式");
             filter.strengthPct = std::clamp(entry.value(QStringLiteral("strength_pct")).toInt(50), 0, 100);
             filter.paramPct = std::clamp(entry.value(QStringLiteral("param_pct")).toInt(50), 0, 100);
+            filter.dynamicSampling =
+                entry.value(QStringLiteral("sampling_mode")).toString() == QStringLiteral("dynamic");
             filter.starburstTwinkle =
                 entry.value(QStringLiteral("starburst_mode")).toString() == QStringLiteral("twinkle");
             filter.heatHaze =

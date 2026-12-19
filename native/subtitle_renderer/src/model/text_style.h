@@ -15,6 +15,8 @@ namespace krok::subtitle::native {
 inline bool isKnownPostFilterKind(std::string_view kind) {
     return kind == "chromatic" || kind == "wave" || kind == "turbulence" || kind == "glitch"
         || kind == "bloom" || kind == "ink_bleed" || kind == "line_boil" || kind == "film_grain"
+        || kind == "sand_diffusion" || kind == "microlens" || kind == "grain_clumping"
+        || kind == "film_wear" || kind == "photocopy_loss"
         || kind == "tape_distortion" || kind == "directional_blur" || kind == "starburst"
         || kind == "pixel_sort" || kind == "fluted_glass" || kind == "radial_blur"
         || kind == "anamorphic_flare" || kind == "gradient_map" || kind == "posterize";
@@ -32,6 +34,7 @@ struct PostFilterSpec {
     bool heatHaze = false;
     bool starburstTwinkle = false;
     std::array<std::uint32_t, 3> gradientColors{};
+    bool dynamicSampling = false;
 };
 
 struct TextStyle {

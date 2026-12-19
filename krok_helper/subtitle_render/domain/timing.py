@@ -339,6 +339,11 @@ _POST_FILTER_CATALOG = (
     }),
     ("纹理与介质", "纹理", {
         "film_grain": "胶片颗粒",
+        "sand_diffusion": "砂粒扩散",
+        "microlens": "微透镜折射",
+        "grain_clumping": "感光结块",
+        "film_wear": "胶片损耗",
+        "photocopy_loss": "复印损耗",
         "line_boil": "手绘跳线",
         "ink_bleed": "油墨洇边",
     }),
@@ -351,6 +356,14 @@ POST_FILTER_LABELS = {
 }
 # 预设与滤镜种类分别保存，切换滤镜时可保留此前的选择。
 POST_FILTER_GRADIENT_COLORS = ("#151337", "#B73C82", "#FFDE96")
+POST_FILTER_SAMPLING_MODES = {"static": "静态", "dynamic": "动态"}
+POST_FILTER_SAMPLING_DEFAULTS = {
+    "sand_diffusion": "static",
+    "microlens": "static",
+    "grain_clumping": "dynamic",
+    "film_wear": "dynamic",
+    "photocopy_loss": "static",
+}
 POST_FILTER_STARBURST_MODES = {"static": "静态", "twinkle": "闪烁"}
 POST_FILTER_TURBULENCE_PRESETS = {"standard": "标准湍流", "heat_haze": "热浪扰动"}
 
@@ -363,6 +376,11 @@ POST_FILTER_PIPELINE_ORDER: tuple[str, ...] = (
     "turbulence",
     "fluted_glass",
     "ink_bleed",
+    "microlens",
+    "sand_diffusion",
+    "photocopy_loss",
+    "grain_clumping",
+    "film_wear",
     "film_grain",
     "gradient_map",
     "posterize",
@@ -396,6 +414,7 @@ class PostFilterEntry:
     starburst_mode: str = "static"
     turbulence_preset: str = "standard"
     gradient_colors: tuple[str, str, str] = POST_FILTER_GRADIENT_COLORS
+    sampling_mode: str = "static"
 
 
 def post_filter_entry_to_dict(entry: PostFilterEntry) -> dict:
@@ -408,6 +427,8 @@ def post_filter_entry_to_dict(entry: PostFilterEntry) -> dict:
         "starburst_mode": entry.starburst_mode,
         "turbulence_preset": entry.turbulence_preset,
     }
+    if entry.kind in POST_FILTER_SAMPLING_DEFAULTS:
+        data["sampling_mode"] = entry.sampling_mode
     if entry.kind == "gradient_map" or entry.gradient_colors != POST_FILTER_GRADIENT_COLORS:
         data["gradient_colors"] = list(entry.gradient_colors)
     return data
@@ -437,6 +458,7 @@ def post_filter_entry_from_dict(value: object) -> Optional[PostFilterEntry]:
         colors = POST_FILTER_GRADIENT_COLORS
     return PostFilterEntry(
         kind=kind,
+        sampling_mode="dynamic" if value.get("sampling_mode") == "dynamic" else "static",
         gradient_colors=tuple(colors),
         enabled=enabled if isinstance(enabled, bool) else True,
         trigger=trigger if isinstance(trigger, str) and trigger in POST_FILTER_TRIGGERS else "always",
@@ -505,6 +527,8 @@ def insert_post_filter(
 def post_filter_kind_selection(previous_kind: str, kind: str) -> dict[str, str]:
     """切换到方向性或径向模糊时默认在入退场生效；回填已有设置时保留保存的触发时机。"""
     changes = {"kind": kind}
+    if kind != previous_kind:
+        changes["sampling_mode"] = POST_FILTER_SAMPLING_DEFAULTS.get(kind, "static")
     if kind in ("directional_blur", "radial_blur") and kind != previous_kind:
         changes["trigger"] = "transition"
     return changes

@@ -308,6 +308,43 @@ def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch)
         dialog.deleteLater()
 
 
+def test_post_filter_sampling_mode_and_live_translation(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+
+    panel = PropertyPanel()
+    stack = panel._post_filter_stack
+    stack.add_kind("grain_clumping")
+    assert stack.sampling_combo.currentData() == "dynamic"
+    stack.add_kind("microlens")
+    assert stack.sampling_combo.currentData() == "static"
+    stack.sampling_combo.setCurrentIndex(stack.sampling_combo.findData("dynamic"))
+    saved = LinePostFilterOverride(filters=panel.subtitle_style.post_filters)
+    assert saved.filters[0].kind == "microlens" and saved.filters[0].sampling_mode == "dynamic"
+    dialog = _LineAnimationDialog(panel.subtitle_style, None, post_filter=saved)
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    try:
+        for locale, label in (("en_US", "Dynamic"), ("ja_JP", "動的"), ("zh_CN", "动态")):
+            _use_catalog(monkeypatch, locale)
+            retranslate_properties(panel)
+            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            for editor in (stack, dialog._post_filter.stack):
+                assert not editor.sampling_field.isHidden()
+                assert editor.param_label.text() == t("透镜大小")
+                assert editor.sampling_combo.currentText() == label
+                assert editor.filters() == saved.filters
+            assert dialog._post_filter.value() == saved
+        assert not writes
+        stack.add_kind("film_grain")
+        assert stack.sampling_field.isHidden()
+    finally:
+        dialog.close()
+        panel.close()
+        dialog.deleteLater()
+        panel.deleteLater()
+
+
 def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
     from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog

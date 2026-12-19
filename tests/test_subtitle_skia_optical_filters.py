@@ -230,7 +230,8 @@ def test_stacked_filters_gpu_matches_raster(binary, dpr):
 
 
 @pytest.mark.parametrize('kind', ['pixel_sort', 'fluted_glass', 'radial_blur', 'anamorphic_flare',
-                                  'gradient_map', 'posterize'])
+                                  'gradient_map', 'posterize', 'sand_diffusion', 'microlens',
+                                  'grain_clumping', 'film_wear', 'photocopy_loss'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_image_filters_change_with_detail_and_replay(binary, kind, dpr):
     """检查真实画面变化、两端参数、透明区、随机回跳与 GPU/Raster 一致性。"""

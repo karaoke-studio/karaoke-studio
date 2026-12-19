@@ -34,6 +34,7 @@ void applyLinePostFilters(TextStyle& style, const QJsonArray& filters) {
             filter.value("turbulence_preset").toString() == QStringLiteral("heat_haze"),
             filter.value("starburst_mode").toString() == QStringLiteral("twinkle"),
             protocol::postFilterGradientColors(filter),
+            filter.value("sampling_mode").toString() == QStringLiteral("dynamic"),
         });
     }
     style.postFilterEnabled = !style.postFilters.empty();

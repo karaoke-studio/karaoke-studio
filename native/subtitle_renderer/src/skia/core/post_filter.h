@@ -18,6 +18,7 @@ SkIRect contentBounds(const SkPixmap& pixels);
 
 enum class PostFilterKind {
     None, Chromatic, Wave, Glitch, Bloom, InkBleed, FilmGrain, TapeDistortion,
+    SandDiffusion, Microlens, GrainClumping, FilmWear, PhotocopyLoss,
     DirectionalBlur, Starburst, Turbulence, LineBoil,
     PixelSort, FlutedGlass, RadialBlur, AnamorphicFlare, GradientMap, Posterize
 };
@@ -39,6 +40,7 @@ struct PostFilter {
 
     bool starburstTwinkle = false;
     std::array<std::uint32_t, 3> gradientColors{};
+    bool dynamicSampling = false;
 
     bool active() const { return kind != PostFilterKind::None && strength > 0.f; }
     float envelopeAt(int tMs, int lineStartMs, int lineEndMs) const;

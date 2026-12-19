@@ -169,6 +169,21 @@ POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
     "film_grain": AnimationPreviewMeta(
         "胶片颗粒", "细腻明暗颗粒配合轻微暖调和曝光呼吸，呈现复古电影感；保留笔画轮廓和透明背景。",
     ),
+    "sand_diffusion": AnimationPreviewMeta(
+        "砂粒扩散", "将相邻像素随机打散，让笔画和描边呈现细沙般的边缘。",
+    ),
+    "microlens": AnimationPreviewMeta(
+        "微透镜折射", "用密集的小透镜局部放大笔画，轻微折弯轮廓和扫色边界。",
+    ),
+    "grain_clumping": AnimationPreviewMeta(
+        "感光结块", "让细颗粒聚成疏密不一的明暗斑块，保留字幕原有配色和透明度。",
+    ),
+    "film_wear": AnimationPreviewMeta(
+        "胶片损耗", "在字幕上留下零星尘点和断续的纵向划痕，密度越高，痕迹越多。",
+    ),
+    "photocopy_loss": AnimationPreviewMeta(
+        "复印损耗", "模拟反复复印后的缺墨，在笔画内部和边缘留下不规则的细小缺口。",
+    ),
     "tape_distortion": AnimationPreviewMeta(
         "磁带失真", "柔和水平晃动、短拖影与稀疏掉磁条纹，呈现旧磁带放映质感；保持歌词清晰，不覆盖透明背景。",
     ),

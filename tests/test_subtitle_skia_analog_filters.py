@@ -1,4 +1,4 @@
-"""Vintage film/tape filters keep transparency and sample the absolute media clock."""
+"""Analog and texture filters keep transparency and sample the absolute media clock."""
 from dataclasses import replace
 
 import numpy as np
@@ -19,7 +19,8 @@ from test_subtitle_skia_preview import qml_dir
 from test_subtitle_skia_print_filters import print_font  # noqa: F401 - pytest fixtures
 from post_filter_fixture import with_post_filter
 
-KINDS = ('film_grain', 'tape_distortion')
+TEXTURES = ('sand_diffusion', 'microlens', 'grain_clumping', 'film_wear', 'photocopy_loss')
+KINDS = ('film_grain', 'tape_distortion', *TEXTURES)
 
 
 def analog_source(kind=None, alpha='FF'):
@@ -27,7 +28,46 @@ def analog_source(kind=None, alpha='FF'):
     fill = PaintFill(color=f'#{alpha}909090')
     colors = replace(style.karaoke_colors, before=replace(style.karaoke_colors.before, text=fill),
                      after=replace(style.karaoke_colors.after, text=fill))
-    return track, with_post_filter(style, karaoke_colors=colors, post_filter_strength_pct=85)
+    style = with_post_filter(style, karaoke_colors=colors, post_filter_strength_pct=85)
+    if kind in TEXTURES:
+        style = replace(style, post_filters=(replace(style.post_filters[0], sampling_mode='dynamic'),))
+    return track, style
+
+
+@pytest.mark.parametrize('kind', TEXTURES)
+def test_texture_static_sampling_and_coverage(binary, kind):
+    track, style = analog_source(kind, alpha='80')
+    entry = replace(style.post_filters[0], sampling_mode='static')
+    still = replace(style, post_filters=(entry,))
+    a, b = frames(binary, (track, still), times=(1500, 2300))
+    assert np.array_equal(a, b)
+    plain = frames(binary, (track, replace(still, post_filter_enabled=False)), times=(1500,))[0]
+    assert not np.array_equal(a, plain)
+    assert np.array_equal(a[..., 0], a[..., 1]) and np.array_equal(a[..., 1], a[..., 2])
+    if kind in ('film_wear', 'grain_clumping'):
+        assert np.array_equal(a[..., 3], plain[..., 3])
+    elif kind == 'photocopy_loss':
+        assert np.all(a[..., 3] <= plain[..., 3])
+        core = a[..., 3][plain[..., 3] == 128]
+        assert (core < 100).any() and (core == 128).mean() > 0.5
+    else:
+        assert (a[..., 3][plain[..., 3] == 0] > 0).any()
+
+
+def test_texture_stack_per_line_matches_global_sampling(binary):
+    from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride, default_post_filter
+    from krok_helper.subtitle_render.domain.models import style_from_dict, style_to_dict
+
+    track, style = source()
+    entries = tuple(default_post_filter(kind) for kind in TEXTURES)
+    style = replace(style, post_filters=entries, post_filter_enabled=True)
+    assert style_from_dict(style_to_dict(style)).post_filters == entries
+    times = (1500, 2300)
+    expected = frames(binary, (track, style), times=times)
+    assert not np.array_equal(*expected)
+    track.lines[0].post_filter_override = LinePostFilterOverride(filters=entries)
+    actual = frames(binary, (track, replace(style, post_filters=(), post_filter_enabled=False)), times=times)
+    assert all(np.array_equal(a, b) for a, b in zip(expected, actual, strict=True))
 
 
 @pytest.mark.parametrize('kind', KINDS)
@@ -98,11 +138,11 @@ def test_analog_quick_preview_matches_offscreen_and_export(qml_dir, tmp_path, mo
     import test_subtitle_skia_preview as preview
     anchor = 'panel.set_style(style)\npanel.set_track(track)'
     assert preview.FLOATING_WINDOW.count(anchor) == 1
-    setup = ("from krok_helper.subtitle_render.domain.timing import PostFilterEntry\n"
-             f"style = replace(style, post_filter_enabled=True, post_filters=(PostFilterEntry({kind!r}, "
+    setup = ("from krok_helper.subtitle_render.domain.timing import default_post_filter\n"
+             f"style = replace(style, post_filter_enabled=True, post_filters=(replace(default_post_filter({kind!r}), "
              "strength_pct=85, param_pct=65),))\n")
     script = preview.FLOATING_WINDOW.replace(anchor, setup+anchor)
     script = script.replace('if vertical_effect or effect in {',
-                            "if style.post_filters[0].kind in {'film_grain', 'tape_distortion'} or vertical_effect or effect in {")
+                            "if style.post_filters or vertical_effect or effect in {")
     monkeypatch.setattr(preview, 'FLOATING_WINDOW', script)
     assert 'Quick, offscreen GPU and export pipe compared' in preview.run_floating_preview(qml_dir, compare_path=tmp_path)
