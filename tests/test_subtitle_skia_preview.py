@@ -787,6 +787,8 @@ effect_styles = {
                           shadow_offset_x=9, shadow_offset_y=6, ruby_shadow_offset_x=4, ruby_shadow_offset_y=3),
     'mist-dust': dict(entry_anim='water_mist', exit_anim='stardust', entry_lead_ms=400, exit_fade_ms=600),
     'dust-mist': dict(entry_anim='stardust', exit_anim='water_mist', entry_lead_ms=400, exit_fade_ms=600),
+    'iridescent-dust': dict(entry_anim='iridescent_dust', exit_anim='iridescent_dust',
+                            entry_lead_ms=400, exit_fade_ms=600),
     'particle-pair': dict(entry_anim='petal', exit_anim='heart', entry_lead_ms=500, exit_fade_ms=600,
                           karaoke_anim='utopia', ruby_decoration_kind='none', stroke_width_px=4),
     'petal-sparkle': dict(entry_anim='petal', exit_anim='sparkle', entry_lead_ms=500, exit_fade_ms=600,
@@ -969,6 +971,7 @@ if '--compare-export' in sys.argv:
         'shadow-motion': {24: 400, 48: 800, 90: 1500},
         'mist-dust': {12: 200, 20: 333, 48: 800, 93: 1550, 105: 1750},
         'dust-mist': {10: 167, 19: 317, 48: 800, 90: 1500, 102: 1700},
+        'iridescent-dust': {12: 200, 20: 333, 48: 800, 93: 1550, 102: 1700},
         'particle-pair': {18: 300, 57: 950, 108: 1800},
         'faded-scanline-particles': {18: 300, 30: 500, 57: 950, 105: 1750},
         'petal-sparkle': {18: 300, 57: 950, 108: 1800},
@@ -1021,7 +1024,7 @@ if '--compare-export' in sys.argv:
         process = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
         process.configure(track, style, width=640, height=360, fps=60, duration_ms=2000, extra_tracks=extra_tracks)
         preview_reference = process
-        if vertical_effect or effect in {'mist-dust', 'dust-mist', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
+        if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle', 'cute-slow', 'cute-fast'}:
@@ -1166,7 +1169,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
     assert "Quick, offscreen GPU and export pipe compared" in result
 
 
-@pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+@pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                                      'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                                      'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                                      'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',
@@ -1178,7 +1181,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
                                      'directional_blur', 'starburst', 'starburst-twinkle'],
-                         ids=['plain', 'mist-dust', 'dust-mist', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+                         ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                               'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',

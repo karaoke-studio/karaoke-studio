@@ -1,5 +1,6 @@
 #include "visual_exit.h"
 #include "../../effects/unit_hash.h"
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
@@ -109,10 +110,79 @@ const sk_sp<SkRuntimeEffect>& dustWipe() {
     return program;
 }
 
-// 纹理坐标的整数部分定位发射像素，小数部分定位光点内部。一次提交整行，直接从
-// GPU/Raster 原图采样透明度，空格和笔画间隙不发光，也无需把 GPU 图层读回 CPU。
-void drawDust(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
-              SkV2 axis, float span) {
+// 同一个噪声图在不同尺度下控制侵蚀、云团和细粒。跳转时间时不依赖上一帧。
+const sk_sp<SkShader>& dustNoise() {
+    static const auto shader = [] {
+        SkBitmap tile;
+        constexpr int side = 128;
+        tile.allocPixels(SkImageInfo::MakeA8(side, side));
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x)
+                *tile.getAddr8(x, y) = uint8_t(255.f * krok::subtitle::native::effects::fxUnitHash(y * side + x, 73));
+        tile.setImmutable();
+        return SkImages::RasterFromBitmap(tile)->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
+                                                             SkSamplingOptions(SkFilterMode::kLinear));
+    }();
+    return shader;
+}
+
+// 低分辨率笔画辉光决定光云的密度。扰动随时间连续移动，侵蚀边缘则固定在字面上。
+const sk_sp<SkRuntimeEffect>& iridescentCloud() {
+    static const auto program = compile(R"(
+        uniform shader mist;
+        uniform shader grain;
+        uniform float em;
+        uniform float intensity;
+        half4 main(float2 pos) {
+            float age = p - 0.53 * delay(pos);
+            if (age <= 0.0) return content.eval(pos);
+            float2 q = (pos - center) / em;
+            float edge = 0.065 * (grain.eval(q*5.0).a - 0.5) + 0.033 * (grain.eval(q*28.0).a - 0.5);
+            float erosion = smoothstep(0.05, 0.145, age + edge);
+            half4 ink = content.eval(pos);
+            ink.rgb = mix(ink.rgb, half3(0.78, 0.98, 1.0)*ink.a, half(erosion));
+            ink *= half(1.0 - erosion);
+
+            float flow = smoothstep(0.0, 0.53, age);
+            float2 drift = q - axis * (0.46 * flow);
+            float a = 2.0 * grain.eval(2.7*drift + float2(0.0, 2.0*p)).a - 1.0;
+            float b = 2.0 * grain.eval(3.9*drift - float2(p, 0.6*a)).a - 1.0;
+            float2 cloud = drift + flow * float2(0.22*b, 0.31*a);
+            float c = grain.eval(12.0*cloud + p).a - 0.5;
+            float grainLight = grain.eval(drift*min(em, 84.0) + 2.0*float2(a,b)).a;
+            float density = mist.eval(center + em*cloud).a * (1.0 + 0.42*b + 0.7*c + 0.78*(grainLight-0.5));
+            float glow = density * smoothstep(0.0, 0.135, age) * intensity;
+            half3 tint = mix(half3(0.22, 0.42, 1.0), half3(0.32, 1.0, 1.0), half(clamp(0.68 + a, 0.0, 1.0)));
+            tint = mix(tint, half3(1.0, 0.43, 0.89), half(smoothstep(0.19, 0.82, -b + 0.35*c)));
+            tint = mix(tint, half3(1.0), half(smoothstep(0.42, 1.2, glow)));
+            half alpha = half(min(1.0, glow));
+            return half4(tint * alpha, alpha) + ink * (1.0 - alpha);
+        }
+    )");
+    return program;
+}
+
+enum class DustLayer { Classic, Powder, Stars };
+
+const sk_sp<SkRuntimeEffect>& dustSprite(DustLayer layer) {
+    if (layer == DustLayer::Stars) {
+        static const auto star = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader content;
+            half4 main(float2 uv) {
+                float2 v = (fract(uv) - 0.5) * 2.5;
+                float r2 = dot(v, v);
+                float d = abs(abs(v.x) - abs(v.y));
+                float rays = (1.0 - smoothstep(0.0, 0.11, d)) * (1.0 - smoothstep(0.0, 1.0, r2));
+                float core = 1.0 - smoothstep(0.0, 0.055, r2);
+                float halo = 0.42 * exp(-4.6 * r2);
+                float light = min(1.0, max(core, rays) + halo);
+                half3 tint = mix(half3(0.39, 0.83, 1.0), half3(1.0), half(max(core, rays)));
+                return half4(tint, 1.0) * half(content.eval(floor(uv) + 0.5).a * light);
+            }
+        )"));
+        if (!star.effect) throw std::runtime_error(star.errorText.c_str());
+        return star.effect;
+    }
     static const auto program = SkRuntimeEffect::MakeForShader(SkString(R"(
         uniform shader content;
         half4 main(float2 uv) {
@@ -126,29 +196,59 @@ void drawDust(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float 
         }
     )"));
     if (!program.effect) throw std::runtime_error(program.errorText.c_str());
-    const int count = int(std::clamp(ink.width() * ink.height() * 98.f / (em * em), 64.f, 5000.f));
+    return program.effect;
+}
+
+// 纹理坐标的整数部分定位发射像素，小数部分定位光点内部。每层一次提交整行，直接从
+// GPU/Raster 原图采样透明度，空格和笔画间隙不发光，也无需把 GPU 图层读回 CPU。
+void drawDust(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
+              SkV2 axis, float span, DustLayer layer) {
+    const bool stars = layer == DustLayer::Stars;
+    const bool classic = layer == DustLayer::Classic;
+    const float area = ink.width() * ink.height();
+    // 分别限制每层的发射数，长行或字号很小时也不会按画布像素分配顶点。
+    const auto budget = [area, em](float density, float low, float high) {
+        return int(std::clamp(area * density / (em * em), low, high));
+    };
+    const int count = stars ? budget(22, 24, 600) : classic ? budget(98, 64, 5000) : budget(690, 160, 15000);
     std::vector<SkPoint> positions, coords;
     std::vector<SkColor> colors;
     positions.reserve(6 * count);
     coords.reserve(6 * count);
     colors.reserve(6 * count);
     for (int i = 0; i < count; ++i) {
-        const auto rand = [i](unsigned salt) { return krok::subtitle::native::effects::fxUnitHash(i, salt); };
+        const auto rand = [i, stars](unsigned salt) {
+            return krok::subtitle::native::effects::fxUnitHash(i, stars ? salt + 23 : salt);
+        };
         const float x = ink.left() + rand(1) * ink.width();
         const float y = ink.top() + rand(2) * ink.height();
         const float delay = .5f - ((x - ink.centerX()) * axis.x + (y - ink.centerY()) * axis.y) / span;
-        const float age = (p - .425f * delay - .032f * rand(3)) / (.32f + .22f * rand(4));
+        float age;
+        if (classic) {
+            age = (p - .425f * delay - .032f * rand(3)) / (.32f + .22f * rand(4));
+        } else {
+            // 早散的字也留有星芒，最后一批在动画窗口内全部熄灭。
+            const float birth = .53f * delay + .095f * rand(3);
+            const float death = stars ? .83f + .17f * rand(4) : .69f + .20f * rand(4);
+            age = (p - birth) / (death - birth);
+        }
         if (age <= 0.f || age >= 1.f) continue;
         const float angle = 6.283185f * rand(5);
-        const float distance = em * age * (.48f + 2.5f * rand(6));
-        const float drift = em * age * 1.28f;
-        const float cx = x + distance * std::cos(angle) - axis.x * drift;
-        const float cy = y + distance * std::sin(angle) - axis.y * drift;
+        const float distance = em * age * (classic ? .48f + 2.5f * rand(6) : .12f + 1.14f * rand(6));
+        const float drift = em * age * (classic ? -1.28f : .54f);
+        const float cx = x + distance * std::cos(angle) + axis.x * drift;
+        const float cy = y + distance * std::sin(angle) + axis.y * drift;
         const float size = rand(7);
-        const float radius = std::max(2.8f, em * (.065f + .19f * size * size)) * (1.f - .44f * age);
-        const float pulse = .79f + .21f * std::sin(age * 14.f + rand(8) * 6.283185f);
+        const float wave = std::sin(age * 14.f + rand(8) * 6.283185f);
+        const float pulse = stars ? .62f + .38f * wave : .79f + .21f * wave;
+        float radius;
+        if (stars) radius = std::max(4.f, em * (.10f + .22f * size)) * (.6f + .6f * pulse);
+        else if (classic) radius = std::max(2.8f, em * (.065f + .19f * size * size)) * (1.f - .44f * age);
+        else radius = std::max(1.9f, em * (.016f + .049f * size * size));
         const float alpha = pulse * std::min({1.f, age * 13.f, (1.f - age) * 4.f});
-        const auto color = SkColorSetARGB(unsigned(255.f * alpha), 255, 255, 255);
+        constexpr SkColor palette[] = {0xffc9ffff, 0xffffffff, 0xff7ceaff, 0xffafa5ff, 0xffff9bde};
+        const auto tint = classic ? SK_ColorWHITE : palette[std::min(4, int(rand(9) * 5.f))];
+        const auto color = SkColorSetA(tint, unsigned(255.f * alpha));
         for (int corner : {0, 1, 2, 2, 1, 3}) {
             const float u = corner & 1 ? 1.f : -1.f, v = corner & 2 ? 1.f : -1.f;
             positions.push_back({cx + u * radius, cy + v * radius});
@@ -159,21 +259,20 @@ void drawDust(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float 
     if (positions.empty()) return;
     auto mesh = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, int(positions.size()),
                                      positions.data(), coords.data(), colors.data());
-    SkRuntimeShaderBuilder shader(program.effect);
+    SkRuntimeShaderBuilder shader(dustSprite(layer));
     shader.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal, SkSamplingOptions());
     SkPaint paint;
     paint.setShader(shader.makeShader());
+    if (!classic) paint.setBlendMode(SkBlendMode::kScreen);
     canvas.drawVertices(mesh, SkBlendMode::kModulate, paint);
 }
-} // namespace
 
-void VisualExit::drawMistTransition(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
-                                    float progress, float em, bool vertical, bool reverse) const {
-    const bool water = kind == VisualExitKind::WaterMist;
-    const float sign = reverse ? -1.f : 1.f;
-    const SkV2 axis = vertical ? SkV2{0.f, sign} : SkV2{sign, 0.f};
-    const float span = std::max(1.f, vertical ? ink.height() : ink.width());
-    SkRuntimeShaderBuilder shader(water ? waterMist() : dustWipe());
+void drawMistBody(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float progress, float em,
+                  SkV2 axis, float span, const VisualExit& effect) {
+    const bool water = effect.kind == VisualExitKind::WaterMist;
+    const bool iridescent = effect.kind == VisualExitKind::IridescentDust;
+    if ((iridescent && progress >= .86f) || (effect.kind == VisualExitKind::Stardust && progress >= .48f)) return;
+    SkRuntimeShaderBuilder shader(water ? waterMist() : iridescent ? iridescentCloud() : dustWipe());
     shader.child("content") = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
                                                 SkSamplingOptions(SkFilterMode::kLinear));
     shader.uniform("center") = SkV2{ink.centerX(), ink.centerY()};
@@ -181,23 +280,41 @@ void VisualExit::drawMistTransition(SkCanvas& canvas, const SkImage& source, con
     shader.uniform("span") = span;
     shader.uniform("p") = progress;
     auto bounds = SkRect::MakeWH(float(source.width()), float(source.height()));
-    if (water) {
+    if (water || iridescent) {
         shader.uniform("em") = em;
         shader.child("mist") = mistLayer(canvas, source, em);
-        // 雾层比原图多出 3σ，水波把采样点最多推开 1.24 个字高，乘以当前的打湿和流动程度。
+        // 雾层比原图多出 3σ，按各效果的最大采样偏移扩展绘制区域。
         // 再留半分辨率雾层双线性采样的余量；区域外的像素原本就输出全透明。
-        const auto ramp = [progress](float end) {
-            const float t = std::clamp(progress / end, 0.f, 1.f);
+        const auto ramp = [progress](float end, float start = 0.f) {
+            const float t = std::clamp((progress - start) / (end - start), 0.f, 1.f);
             return t * t * (3.f - 2.f * t);
         };
-        const float pad = std::ceil(3.f * .32f * em) + 1.24f * em * (.13f * ramp(.075f) + .87f * ramp(.29f)) + 4.f;
+        if (iridescent) {
+            shader.child("grain") = dustNoise();
+            const float peak = effect.entering ? 2.35f : 3.1f;
+            shader.uniform("intensity") = peak * (.56f + .44f * ramp(.52f)) * (1.f - ramp(.86f, .62f));
+        }
+        const float warp = iridescent ? .91f * ramp(.53f) : 1.24f * (.13f * ramp(.075f) + .87f * ramp(.29f));
+        const float pad = std::ceil(3.f * .32f * em) + em * warp + 4.f;
         bounds.outset(std::min(2.4f * em, pad), std::min(2.4f * em, pad));
     }
-    if (water || progress < .48f) {
-        SkPaint paint;
-        paint.setShader(shader.makeShader());
-        canvas.drawRect(bounds, paint);
+    SkPaint paint;
+    paint.setShader(shader.makeShader());
+    canvas.drawRect(bounds, paint);
+}
+} // namespace
+
+void VisualExit::drawMistTransition(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
+                                    float progress, float em, bool vertical, bool reverse) const {
+    const float sign = reverse ? -1.f : 1.f;
+    const SkV2 axis = vertical ? SkV2{0.f, sign} : SkV2{sign, 0.f};
+    const float span = std::max(1.f, vertical ? ink.height() : ink.width());
+    drawMistBody(canvas, source, ink, progress, em, axis, span, *this);
+    if (kind == VisualExitKind::IridescentDust) {
+        if (progress < .89f) drawDust(canvas, source, ink, progress, em, axis, span, DustLayer::Powder);
+        drawDust(canvas, source, ink, progress, em, axis, span, DustLayer::Stars);
+    } else if (kind == VisualExitKind::Stardust) {
+        drawDust(canvas, source, ink, progress, em, axis, span, DustLayer::Classic);
     }
-    if (!water) drawDust(canvas, source, ink, progress, em, axis, span);
 }
 } // namespace subtitle::skia

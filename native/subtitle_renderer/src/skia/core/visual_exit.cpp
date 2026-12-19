@@ -473,6 +473,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "neon_tube") return VisualExitKind::NeonTube;
     if (id == "water_mist") return VisualExitKind::WaterMist;
     if (id == "stardust") return VisualExitKind::Stardust;
+    if (id == "iridescent_dust") return VisualExitKind::IridescentDust;
     return VisualExitKind::None;
 }
 
@@ -499,6 +500,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     switch (kind) {
     case VisualExitKind::WaterMist:
     case VisualExitKind::Stardust:
+    case VisualExitKind::IridescentDust:
         drawMistTransition(canvas, source, ink, progress, em, vertical, reverse);
         break;
     case VisualExitKind::Wind:

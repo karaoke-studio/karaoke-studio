@@ -58,7 +58,8 @@ def assert_transition_frames(frames, kind):
         assert_sweep(frames[2], frames[4])
         assert_sweep(frames[7], frames[5], entering=False)
         assert np.array_equal(frames[4], frames[5])
-    elif kind in ("water_refraction", "long_exposure", "film_burn", "ink_bleed", "paper_tear", "neon_tube"):
+    elif kind in ("water_refraction", "long_exposure", "film_burn", "ink_bleed", "paper_tear", "neon_tube",
+                  "iridescent_dust"):
         assert not np.array_equal(frames[2], frames[7])
         assert np.array_equal(frames[4], frames[5])
     elif kind == "dimension_slash":
@@ -261,6 +262,44 @@ def test_mist_and_stardust_sweep_then_linger(binary, target, kind):
                 assert np.all(tail[alpha > 40, 2] > tail[alpha > 40, 0])
             else:
                 assert 0 < (alpha > 128).sum() < ink.sum() * .3
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("direction", ("right", "left", "down"))
+def test_iridescent_dust_sweep_cloud_and_last_stars(binary, target, direction):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHH", [(0, "hi")])
+    vertical = direction == "down"
+    style = replace(style, font_size_px=56, entry_anim="iridescent_dust", exit_anim="iridescent_dust",
+                    entry_lead_ms=250, exit_fade_ms=600, scanline_enabled=False, vertical=vertical,
+                    viewport_offset_x=-180 if vertical else 0, right_to_left=direction == "left")
+    times = (0, 25, 100, 200, 250, 1500, 3900, 4020, 4260, 4380, 4440, 4500, 4260)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        frames, _ = collect(process, times)
+        plain = replace(style, entry_anim="none", exit_anim="none")
+        configure(process, upper_ir(binary, (track, plain), 1))
+        originals, _ = collect(process, (250, 1500, 3900), generation=2)
+    at = dict(zip(times[:-1], frames[:-1], strict=True))
+    assert np.array_equal(at[4260], frames[-1])
+    assert not at[0].any() and not at[4500].any()
+    for t, original in zip((250, 1500, 3900), originals, strict=True):
+        assert np.array_equal(at[t], original)
+    # 发光区域也能达到不透明，用仍保持原色的笔画判断方向。
+    for mid, full in ((200, 250), (4020, 3900)):
+        kept = np.all(at[mid] == at[full], axis=2)
+        assert_sweep(at[mid] * kept[..., None], at[full], direction)
+    cloud = at[4260]
+    assert cloud[..., 3].sum() > at[100][..., 3].sum()
+    assert cloud[..., 3].sum() > at[4380][..., 3].sum() > at[4440][..., 3].sum() > 0
+    # 仅剩星芒时，唱前和唱后的星芒位置、轮廓和透明度相同。
+    assert np.array_equal(at[25][..., 3], at[4440][..., 3])
+    # 光云有白芯，笔画外能同时看到青色和粉紫色。
+    assert (cloud.min(axis=2) > 225).sum() > 20
+    halo = cloud[(at[3900][..., 3] == 0) & (cloud[..., 3] > 40)]
+    r, g, b, _ = halo.astype(int).T
+    assert ((g > r + 25) & (b > r + 25)).sum() > 10
+    assert ((r > g + 25) & (b > g + 25)).sum() > 10
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
