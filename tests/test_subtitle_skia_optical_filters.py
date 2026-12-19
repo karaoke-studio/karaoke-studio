@@ -260,6 +260,24 @@ def test_image_filters_change_with_detail_and_replay(binary, kind, dpr):
     assert delta.mean() < 3 and np.percentile(delta, 95) < 10
 
 
+@pytest.mark.parametrize('chain', [
+    ('oil_paint',), ('liquid_edge',), ('pixel_sort',), ('radial_blur',), ('microlens',),
+    ('film_wear',), ('grain_clumping',), ('oil_paint', 'afterimage', 'pixel_smear'),
+])
+def test_raster_filter_wipe_and_seek_match_fresh_render(binary, chain):
+    """相邻扫色、动态纹理换帧、倒放与跳转都应和直接渲染同一时刻逐像素一致。"""
+    from krok_helper.subtitle_render.domain.timing import default_post_filter
+
+    track, style = source(chain[0])
+    entries = tuple(replace(default_post_filter(kind), trigger='always') for kind in chain)
+    src = track, replace(style, post_filters=entries)
+    fresh, = frames(binary, src, times=(560,))
+    start, forward, changed, backward, _, seek = frames(binary, src, times=(543, 560, 590, 560, 2300, 560))
+    assert not np.array_equal(start, changed)
+    for frame in (forward, backward, seek):
+        assert np.array_equal(frame, fresh)
+
+
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_radial_blur_reaches_all_sides_but_flare_is_horizontal(binary, target):
     track, style = optical_line('radial_blur', detail=100)

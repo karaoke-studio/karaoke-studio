@@ -1,9 +1,11 @@
 #pragma once
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkImage.h"
 #include "include/core/SkImageFilter.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
+#include "include/core/SkSurface.h"
 
 #include <array>
 #include <cstdint>
@@ -64,9 +66,34 @@ struct PostFilterChain {
     enum class Pass { Full, HistoryInput, HistoryOutput };
     sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center,
                                     Pass pass = Pass::Full) const;
+    // The prepared chain is immutable. Only the sampling clock can change
+    // within the same eligible filter pass.
+    struct RasterKey {
+        const PostFilterChain* chain = nullptr;
+        Pass pass = Pass::Full;
+        int tick = 0;
+    };
+    RasterKey rasterKey(Pass pass, int tMs) const;
     sk_sp<SkImageFilter> lineBoilFilter(int tMs, int lineStartMs, int lineEndMs) const;
     float extraReach() const;
     float layoutScale() const;
+};
+
+// Worker-local, two recent filter passes. Each entry retains at most 4 MiB of input
+// and the same amount of output, independent of project length.
+class RasterFilterCache {
+public:
+    bool composite(SkCanvas& canvas, PostFilterChain::RasterKey key, sk_sp<SkImage> input,
+                   const SkIRect& local, int reach, sk_sp<SkImageFilter> filter);
+
+private:
+    struct Entry {
+        PostFilterChain::RasterKey key;
+        SkIRect local = SkIRect::MakeEmpty();
+        sk_sp<SkImage> input;
+        sk_sp<SkSurface> output;
+    };
+    std::array<Entry, 2> entries_;
 };
 
 // Applies a post filter to everything drawn between construction and finish().
@@ -78,12 +105,14 @@ struct PostFilterChain {
 // there is cheap.
 class PostFilterLayer {
 public:
+    static bool supportsBounds(SkCanvas& canvas);
+    static int filterReach(const SkImageFilter& filter, const SkMatrix& matrix, float extraReach = 0.f);
     PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach = 0.f);
     ~PostFilterLayer();
     PostFilterLayer(const PostFilterLayer&) = delete;
     PostFilterLayer& operator=(const PostFilterLayer&) = delete;
     // Composite the filtered content. Later calls do nothing.
-    void finish();
+    void finish(RasterFilterCache* cache = nullptr, PostFilterChain::RasterKey key = {});
 
 private:
     SkCanvas* canvas_;

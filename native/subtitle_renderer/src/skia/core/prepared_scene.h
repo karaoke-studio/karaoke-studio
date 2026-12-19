@@ -135,5 +135,6 @@ private:
     SkMatrix viewport_ = SkMatrix::I();
     LineBandTexture lineBand_;
     std::vector<Line> lines_;
+    mutable RasterFilterCache filterCache_;
 };
 }

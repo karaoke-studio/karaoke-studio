@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <stdexcept>
 #include <string_view>
@@ -500,6 +501,10 @@ const sk_sp<SkRuntimeEffect>& inkBleedEffect() {
 
 // Keep the hash arithmetic exact on both Raster and GPU. Only the media
 // clock advances the seed, so seeking and repeated exports are deterministic.
+int textureTick(int tMs) {
+    return int(std::floor(float(tMs) * 0.001f * 12.f));
+}
+
 sk_sp<SkRuntimeEffect> makeTextureEffect(const char* body) {
     SkString source(R"(
         uniform shader u_content;
@@ -1001,7 +1006,7 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         builder.uniform("u_strength") = effStrength;
         builder.uniform("u_detail") = param;
         builder.uniform("u_scale") = scale;
-        builder.uniform("u_tick") = dynamicSampling ? std::floor(sec * 12.f) : 0.f;
+        builder.uniform("u_tick") = dynamicSampling ? float(textureTick(tMs)) : 0.f;
         float radius = 0.f;
         if (kind == PostFilterKind::OilPaint) radius = std::ceil(1.1f * (2.f + 10.f * param) * scale) + 2.f;
         if (kind == PostFilterKind::PixelSmear) {
@@ -1083,6 +1088,42 @@ sk_sp<SkImageFilter> PostFilterChain::lineBoilFilter(int tMs, int lineStartMs, i
     return boil ? boil->imageFilter(tMs, lineStartMs, lineEndMs, {}) : nullptr;
 }
 
+PostFilterChain::RasterKey PostFilterChain::rasterKey(Pass pass, int tMs) const {
+    RasterKey key{this, pass};
+    bool include = pass != Pass::HistoryOutput;
+    for (const auto& filter : filters) {
+        if (filter.kind == PostFilterKind::Afterimage) {
+            if (pass == Pass::Full) return {};
+            if (pass == Pass::HistoryInput) break;
+            include = true;
+            continue;
+        }
+        if (!include) continue;
+        if (filter.trigger != PostFilterTrigger::Always) return {};
+        if (filter.dynamicSampling) key.tick = textureTick(tMs);
+        switch (filter.kind) {
+        case PostFilterKind::SandDiffusion:
+        case PostFilterKind::Microlens:
+        case PostFilterKind::GrainClumping:
+        case PostFilterKind::FilmWear:
+        case PostFilterKind::PhotocopyLoss:
+        case PostFilterKind::OilPaint:
+        case PostFilterKind::PixelSmear:
+        case PostFilterKind::LiquidEdge:
+        case PostFilterKind::PixelSort:
+        case PostFilterKind::FlutedGlass:
+        case PostFilterKind::RadialBlur:
+        case PostFilterKind::AnamorphicFlare:
+        case PostFilterKind::GradientMap:
+        case PostFilterKind::Posterize:
+            break;
+        default:
+            return {};
+        }
+    }
+    return key;
+}
+
 float PostFilterChain::extraReach() const {
     float reach = 0.f;
     for (const auto& filter : filters)
@@ -1113,29 +1154,98 @@ SkIRect contentBounds(const SkPixmap& pixels) {
     return ink;
 }
 
-PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach)
-    : canvas_(&canvas), filter_(std::move(filter)), saveCount_(canvas.getSaveCount()) {
+int PostFilterLayer::filterReach(const SkImageFilter& filter, const SkMatrix& matrix, float extraReach) {
+    const auto output = SkIRect::MakeWH(256, 256);
+    const auto available = output.makeOutset(1 << 16, 1 << 16);
+    const auto input = filter.filterBounds(output, matrix, SkImageFilter::kReverse_MapDirection, &available);
+    return std::max({output.left() - input.left(), output.top() - input.top(),
+                     input.right() - output.right(), input.bottom() - output.bottom(), 0})
+        + int(std::ceil(extraReach)) + 1;
+}
+
+namespace {
+// Compare the actual unfiltered premultiplied pixels, including alpha. This also
+// handles seeks, a reversing wipe, and changes from a shader or an animated glyph.
+SkIRect changedPixels(const SkPixmap& a, const SkPixmap& b) {
+    auto dirty = SkIRect::MakeEmpty();
+    const int bytes = a.info().bytesPerPixel();
+    for (int y = 0; y < a.height(); ++y) {
+        const auto* x = static_cast<const unsigned char*>(a.addr(0, y));
+        const auto* z = static_cast<const unsigned char*>(b.addr(0, y));
+        const int size = a.width() * bytes;
+        if (!std::memcmp(x, z, size)) continue;
+        int left = 0, right = size;
+        while (left + 64 <= size && !std::memcmp(x + left, z + left, 64)) left += 64;
+        while (right - 64 >= left && !std::memcmp(x + right - 64, z + right - 64, 64)) right -= 64;
+        dirty.join(SkIRect::MakeLTRB(left / bytes, y, right / bytes, y + 1));
+    }
+    return dirty;
+}
+}
+
+bool RasterFilterCache::composite(SkCanvas& canvas, PostFilterChain::RasterKey key, sk_sp<SkImage> input,
+                                  const SkIRect& local, int reach, sk_sp<SkImageFilter> filter) {
+    SkPixmap pixels;
+    if (!input->peekPixels(&pixels) || pixels.computeByteSize() > (4u << 20)) return false;
+    const auto samePass = [&](const Entry& e) { return e.key.chain == key.chain && e.key.pass == key.pass; };
+    if (!samePass(entries_[0])) std::swap(entries_[0], entries_[1]);
+    auto& entry = entries_[0];
+    SkPixmap last;
+    auto dirty = SkIRect::MakeWH(local.width(), local.height());
+    if (samePass(entry) && entry.local == local && entry.input && entry.input->peekPixels(&last)
+        && last.info() == pixels.info()) {
+        if (entry.key.tick == key.tick) {
+            dirty = changedPixels(last, pixels);
+            if (!dirty.isEmpty()) dirty.outset(reach, reach);
+        }
+    } else {
+        entry = {};
+        entry.output = SkSurfaces::Raster(pixels.info());
+        if (!entry.output) return false;
+        entry.local = local;
+    }
+    const float x = float(local.left()), y = float(local.top());
+    if (!dirty.isEmpty()) {
+        SkCanvas& layer = *entry.output->getCanvas();
+        SkAutoCanvasRestore restore(&layer, true);
+        layer.clipIRect(dirty);
+        layer.clear(SK_ColorTRANSPARENT);
+        // Only clip the destination. Keep the full input available for samples
+        // on either side of the changed region, in the original shader space.
+        layer.translate(-x, -y);
+        SkPaint paint;
+        paint.setImageFilter(std::move(filter));
+        layer.saveLayer(nullptr, &paint);
+        layer.drawImage(input, x, y);
+    }
+    entry.key = key;
+    entry.input = std::move(input);
+    entry.output->draw(&canvas, x, y, SkSamplingOptions(), nullptr);
+    return true;
+}
+
+bool PostFilterLayer::supportsBounds(SkCanvas& canvas) {
+    // On GPU, changing the texture extent can change sampling precision.
     const auto* recorder = canvas.baseRecorder();
-    const bool software = !recorder || recorder->type() == SkRecorder::Type::kCPU;
+    if (recorder && recorder->type() != SkRecorder::Type::kCPU) return false;
     const SkMatrix& ctm = canvas.getTotalMatrix();
     // Only an integer translation keeps the layer's pixels on the device grid,
     // so the bounded layer filters exactly the samples the full layer would.
-    const bool gridAligned = ctm.isTranslate() && ctm.getTranslateX() == std::floor(ctm.getTranslateX())
+    return ctm.isTranslate() && ctm.getTranslateX() == std::floor(ctm.getTranslateX())
         && ctm.getTranslateY() == std::floor(ctm.getTranslateY());
+}
+
+PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach)
+    : canvas_(&canvas), filter_(std::move(filter)), saveCount_(canvas.getSaveCount()) {
     SkImageInfo info;
     std::size_t rowBytes = 0;
     device_ = canvas.getDeviceClipBounds();
-    if (filter_ && software && gridAligned && !device_.isEmpty()
-        && canvas.accessTopLayerPixels(&info, &rowBytes)) {
+    if (filter_ && supportsBounds(canvas) && !device_.isEmpty() && canvas.accessTopLayerPixels(&info, &rowBytes)) {
+        const auto& ctm = canvas.getTotalMatrix();
         // The input a filter needs around an output pixel is also how far its
         // output can reach beyond the content.
         // The available input must not limit the answer, so it is far larger than any reach.
-        const auto output = SkIRect::MakeWH(256, 256);
-        const auto available = output.makeOutset(1 << 16, 1 << 16);
-        const auto input = filter_->filterBounds(output, ctm, SkImageFilter::kReverse_MapDirection, &available);
-        reach_ = std::max({output.left() - input.left(), output.top() - input.top(),
-                           input.right() - output.right(), input.bottom() - output.bottom(), 0})
-            + int(std::ceil(extraReach)) + 1;
+        reach_ = filterReach(*filter_, ctm, extraReach);
         translation_ = {int(ctm.getTranslateX()), int(ctm.getTranslateY())};
         // The filtered layer would also hold content up to that reach outside the
         // clip, which bleeds into it. Skia sizes a layer by its filter's input, so
@@ -1176,7 +1286,7 @@ PostFilterLayer::~PostFilterLayer() {
     if (!finished_) canvas_->restoreToCount(saveCount_);
 }
 
-void PostFilterLayer::finish() {
+void PostFilterLayer::finish(RasterFilterCache* cache, PostFilterChain::RasterKey key) {
     if (finished_) return;
     finished_ = true;
     if (!bounded_) {
@@ -1211,8 +1321,9 @@ void PostFilterLayer::finish() {
     canvas_->clear(SK_ColorTRANSPARENT);
     canvas_->restoreToCount(saveCount_);
     if (!content) return;
-    const auto local = SkRect::Make(area.makeOffset(origin.x() - translation_.x(),
-                                                    origin.y() - translation_.y()));
+    const auto bounds = area.makeOffset(origin.x() - translation_.x(), origin.y() - translation_.y());
+    if (cache && key.chain && cache->composite(*canvas_, key, content, bounds, reach_, filter_)) return;
+    const auto local = SkRect::Make(bounds);
     SkPaint paint;
     paint.setImageFilter(filter_);
     // A restore evaluates the filter over the destination's whole clip, and runtime

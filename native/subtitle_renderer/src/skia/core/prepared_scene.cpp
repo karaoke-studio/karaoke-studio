@@ -98,8 +98,9 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         line.characterFade = source.characterFade;
         const bool visualTransition = line.visualEntry.kind != VisualExitKind::None || line.visualExit.kind != VisualExitKind::None;
         const bool needsTransitionInk = line.visualEntry.usesGlyphBounds() || line.visualExit.usesGlyphBounds();
-        const bool needsPaintBounds = line.animation.active() || line.characterFade.active()
-            || line.isolateVerticalDecoration || !line.titleWindows.empty() || visualTransition;
+        const bool includeDecorations = line.isolateVerticalDecoration || line.animation.active()
+            || visualTransition || source.postFilters.active();
+        const bool needsPaintBounds = includeDecorations || line.characterFade.active() || !line.titleWindows.empty();
         line.characterGeometry = source.characterGeometry;
         line.rubyGeometryComposition = source.rubyGeometryComposition;
         line.geometryOwnsPose = source.geometryOwnsPose || source.rubyGeometryComposition;
@@ -236,7 +237,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 for (auto index = first; index < last; ++index) line.followingDone[index] = line.followingDone[last];
             }
         }
-        if (line.isolateVerticalDecoration || line.animation.active() || visualTransition) {
+        if (includeDecorations) {
             const auto bodyBounds = line.paintBounds;
             includeShadowPaint(line.paintBounds, line.shadow);
             for (const auto& shadow : line.cellShadows) {
@@ -284,12 +285,12 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                     includeCellPaint(groupBounds, cell);
                     if (needsTransitionInk) includeGlyphInk(line.transitionInk, cell);
                 }
-                if (line.isolateVerticalDecoration || line.animation.active() || visualTransition)
+                if (includeDecorations)
                     includeShadowPaint(groupBounds, group.shadow);
                 line.paintBounds.join(groupBounds);
             }
         }
-        if (line.characterFade.active() || line.isolateVerticalDecoration || line.animation.active() || visualTransition) {
+        if (line.characterFade.active() || includeDecorations) {
             for (const auto& layer : line.glow) line.paintBounds.join(layer.sourceBounds());
             for (const auto& group : line.roleGlows)
                 for (const auto& layer : group.phases) line.paintBounds.join(layer.sourceBounds());
