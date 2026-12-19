@@ -32,7 +32,7 @@ sk_sp<SkColorFilter> byteOpacityFilter(float opacityByte) {
 }
 
 void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool textVisible, float titleOpacity,
-                             int mediaTimeMs) const {
+                             int mediaTimeMs, bool historySample) const {
     SkPaint paint;
     paint.setAntiAlias(true);
     const auto animation = textVisible ? line.animation.at(tMs, line.startMs, line.endMs)
@@ -65,10 +65,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const float lineOpacity = fixedOpacity ? std::floor(animation.opacity * opacitySteps) / opacitySteps
                                            : animation.opacity;
     if (lineOpacity <= 0.f) {
-        if (decoratedLamp && textVisible)
+        if (!historySample && decoratedLamp && textVisible)
             drawDecoratedLamp();
         return;
     }
+    const auto sceneMatrix = canvas.getLocalToDevice();
     SkAutoCanvasRestore restore(&canvas, true);
     if (animation.dx != 0 || animation.dy != 0)
         canvas.translate(animation.dx, animation.dy);
@@ -156,7 +157,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         || line.postFilters.lineBoil() != nullptr;
     // A glow composited into a layer is not cached: the blurred passes take
     // the layer's format, which the cache does not reproduce.
-    bool layered = false;
+    bool layered = historySample;
     if ((lineOpacity < 1.f || line.isolateVerticalDecoration) && (dynamicPaint || !line.paintBounds.isEmpty())) {
         layered = true;
         const auto* bounds = dynamicPaint ? nullptr : &line.paintBounds;
@@ -611,9 +612,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             else drawCell(index, layer, roles[paint], roleGlyph[paint]);
         });
     };
-    if (!line.particles.empty())
+    if (!historySample && !line.particles.empty())
         drawSingParticles(canvas, line.particles, tMs, false, line.vertical, sampledKind, quantizedKind);
-    if (geometry && line.characterGeometry.hasHalo()) {
+    if (!historySample && geometry && line.characterGeometry.hasHalo()) {
         for (std::size_t i = 0; i < line.cells.size(); ++i) {
             const auto& state = states[i];
             if (state.transform.opacity <= 0 || state.transform.glowAlpha <= 0) continue;
@@ -674,9 +675,44 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         layered = true;
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
     }
+    // Re-render only the line's filter input at absolute earlier times. No frame cache or
+    // playback order dependency. The surrounding particles and lamps belong to the current frame.
+    using Pass = PostFilterChain::Pass;
+    const auto* echo = historySample ? nullptr : line.postFilters.afterimage();
+    const float echoGain = echo ? echo->strength * echo->envelopeAt(tMs, line.startMs, line.endMs) : 0.f;
+    const int spacing = echo ? int(std::lround(16.f + 104.f * echo->param)) : 0;
+    const bool accumulate = echoGain > 0.f && tMs - spacing >= line.startMs;
+    std::optional<PostFilterLayer> historyOutput;
+    std::optional<SkAutoCanvasRestore> accumulation;
+    if (accumulate) {
+        if (auto tail = line.postFilters.imageFilter(tMs, line.startMs, line.endMs, line.bodyInk.center(),
+                                                     Pass::HistoryOutput))
+            historyOutput.emplace(canvas, std::move(tail), line.postFilters.extraReach());
+        accumulation.emplace(&canvas, false);
+        canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, SkCanvas::kF16ColorType));
+        SkPaint weight;
+        weight.setBlendMode(SkBlendMode::kPlus);
+        float current = 1.f;
+        int previous = tMs;
+        for (const float contribution : {0.25f, 0.14f, 0.07f}) {
+            previous -= spacing;
+            if (previous < line.startMs) break;
+            const float amount = contribution * echoGain;
+            current -= amount;
+            SkAutoCanvasRestore sample(&canvas, true);
+            canvas.setMatrix(sceneMatrix);
+            weight.setAlphaf(amount);
+            canvas.saveLayer(nullptr, &weight);
+            drawLine(canvas, line, previous, true, titleOpacity, mediaTimeMs, true);
+        }
+        weight.setAlphaf(current);
+        canvas.saveLayer(nullptr, &weight);
+        layered = true;
+    }
     std::optional<PostFilterLayer> postFilterRestore;
     // 手绘跳线单独描出正文和音量柱的外缘，其余滤镜按列表顺序处理整句。
-    auto filter = line.postFilters.imageFilter(tMs, line.startMs, line.endMs, line.bodyInk.center());
+    const auto pass = historySample || accumulate ? Pass::HistoryInput : Pass::Full;
+    auto filter = line.postFilters.imageFilter(tMs, line.startMs, line.endMs, line.bodyInk.center(), pass);
     auto boilFilter = line.postFilters.lineBoilFilter(tMs, line.startMs, line.endMs);
     if (filter) postFilterRestore.emplace(canvas, std::move(filter), line.postFilters.extraReach());
     // Draw shadows underneath glows so soft/dark shadows do not darken bright outer halos.
@@ -1024,14 +1060,19 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     }
     // Filter the bars and lyrics together so spatial effects are continuous across the line.
     // Front particles, scanline columns/images and signal lamps remain outside.
-    if (postFilterRestore) {
+    const bool filtered = postFilterRestore || accumulate || historySample;
+    if (filtered) {
         if (line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
             && line.scanline.frontAt(line.cells, tMs, line.inkStart))
             for (const auto& group : line.rubyGroups)
                 group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
         if (line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
-        // Keep the flag after compositing to avoid drawing unfiltered copies below.
-        postFilterRestore->finish();
+        if (postFilterRestore) postFilterRestore->finish();
+        if (historySample) return;
+        if (accumulation) {
+            accumulation->restore();
+            if (historyOutput) historyOutput->finish();
+        }
     }
     // The GPU's front particle layer covers the main text and readings.
     if (!line.particles.empty()) {
@@ -1040,7 +1081,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, SkCanvas::kF16ColorType));
         drawSingParticles(canvas, line.particles, tMs, true, line.vertical, sampledKind, quantizedKind);
     }
-    if (!postFilterRestore && line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
+    if (!filtered && line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
         && line.scanline.frontAt(line.cells, tMs, line.inkStart))
         for (const auto& group : line.rubyGroups)
             group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
@@ -1052,7 +1093,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 line.scanline.shape.draw(canvas, tMs, *front, line.bodyInk, line.rubyInkTop);
         }
     }
-    if (!postFilterRestore && line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
+    if (!filtered && line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
     if (decoratedLamp) {
         // Decorated lamps have their own countdown and share only the line's entry pose.
         restore.restore();

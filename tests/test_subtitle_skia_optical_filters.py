@@ -231,7 +231,8 @@ def test_stacked_filters_gpu_matches_raster(binary, dpr):
 
 @pytest.mark.parametrize('kind', ['pixel_sort', 'fluted_glass', 'radial_blur', 'anamorphic_flare',
                                   'gradient_map', 'posterize', 'sand_diffusion', 'microlens',
-                                  'grain_clumping', 'film_wear', 'photocopy_loss'])
+                                  'grain_clumping', 'film_wear', 'photocopy_loss',
+                                  'oil_paint', 'liquid_edge', 'afterimage'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 def test_image_filters_change_with_detail_and_replay(binary, kind, dpr):
     """检查真实画面变化、两端参数、透明区、随机回跳与 GPU/Raster 一致性。"""
@@ -277,6 +278,59 @@ def test_radial_blur_reaches_all_sides_but_flare_is_horizontal(binary, target):
             assert rows.min() >= y.min() and rows.max() <= y.max()
             core = plain[..., 3] == 255
             assert np.array_equal(result[core], plain[core])
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_afterimage_uses_previous_wipes_in_filter_order(binary, target):
+    from krok_helper.subtitle_render.domain.timing import PostFilterEntry
+
+    track, style = source('afterimage')
+    echo = PostFilterEntry('afterimage', strength_pct=100, param_pct=50)
+    grain = PostFilterEntry('film_grain', strength_pct=90)
+    # The 50% duration samples every 68 ms. Check a cold seek, reverse seek
+    # and replay against the independently rendered input to the temporal filter.
+    times = (550, 482, 414, 346)
+    inputs = frames(binary, (track, stacked(style, grain)), target, times)
+    expected = sum(w * premultiplied(frame) for w, frame in
+                   zip((0.54, 0.25, 0.14, 0.07), inputs, strict=True))
+    first, start, replay, hidden = frames(binary, (track, stacked(style, grain, echo)), target,
+                                           (550, 5, 550, 3100))
+    assert np.array_equal(first, replay) and not hidden.any()
+    assert np.array_equal(start, frames(binary, (track, stacked(style, grain)), target, (5,))[0])
+    assert np.abs(premultiplied(first) - expected).max() <= 3
+    assert not np.array_equal(first, inputs[0])
+    reversed_order, = frames(binary, (track, stacked(style, echo, grain)), target, (550,))
+    assert not np.array_equal(first, reversed_order)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_smear_follows_selected_direction_and_keeps_core(binary, target):
+    track, style = source('pixel_smear')
+    plain, = frames(binary, (track, replace(style, post_filter_enabled=False)), target)
+    y, x = np.where(plain[..., 3])
+    for param, axis, sign in ((50, 1, 1), (75, 0, 1), (25, 0, -1), (100, 1, -1)):
+        look = with_post_filter(style, post_filter_param_pct=param)
+        image, = frames(binary, (track, look), target)
+        assert np.all(image[..., 3] >= plain[..., 3])
+        out = np.where(image[..., 3])
+        origin = (y, x)
+        assert (sign * out[axis]).max() > (sign * origin[axis]).max() + 3
+        assert (sign * out[axis]).min() == (sign * origin[axis]).min()
+        assert np.array_equal(np.unique(out[1-axis]), np.unique(origin[1-axis]))
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_liquid_edges_respect_translucent_ink(binary, target):
+    track, style = source('liquid_edge')
+    fill = PaintFill(color='#80909090')
+    colors = style.karaoke_colors
+    style = replace(style, karaoke_colors=replace(colors, before=replace(colors.before, text=fill),
+                                                 after=replace(colors.after, text=fill)))
+    plain, = frames(binary, (track, replace(style, post_filter_enabled=False)), target)
+    liquid, = frames(binary, (track, style), target)
+    assert liquid[..., 3].max() == plain[..., 3].max() == 128
+    assert (liquid[..., 3][plain[..., 3] == 0] > 0).any()
+    assert np.array_equal(liquid[..., 0], liquid[..., 1])
 
 
 def test_custom_gradient_colors_apply_to_global_and_line(binary):

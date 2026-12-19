@@ -76,6 +76,10 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
     "bloom": "柔焦半径",
     "ink_bleed": "洇墨范围",
     "line_boil": "换帧节奏",
+    "oil_paint": "笔触大小",
+    "pixel_smear": "拖拽角度",
+    "liquid_edge": "融合半径",
+    "afterimage": "残像时长",
     "film_grain": "颗粒大小",
     "sand_diffusion": "扩散半径",
     "microlens": "透镜大小",
@@ -96,6 +100,10 @@ POST_FILTER_PARAM_LABELS: dict[str, str] = {
 
 def post_filter_param_label(kind: str, percent: int) -> str:
     """将工程的百分比换算为实际角度、中间调位置或色阶数。"""
+    if kind == "pixel_smear":
+        return t("拖拽角度 {angle:g}°", angle=(percent - 50) * 3.6)
+    if kind == "afterimage":
+        return t("残像时长 {ms} 毫秒", ms=3 * (16 + (104 * percent + 50) // 100))
     if kind == "posterize":
         return t("每通道 {count} 级", count=2 + (percent + 5) // 10)
     if kind == "gradient_map":

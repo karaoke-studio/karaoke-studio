@@ -509,6 +509,10 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                     : spec.kind == "bloom" ? Kind::Bloom
                     : spec.kind == "ink_bleed" ? Kind::InkBleed
                     : spec.kind == "line_boil" ? Kind::LineBoil
+                    : spec.kind == "oil_paint" ? Kind::OilPaint
+                    : spec.kind == "pixel_smear" ? Kind::PixelSmear
+                    : spec.kind == "liquid_edge" ? Kind::LiquidEdge
+                    : spec.kind == "afterimage" ? Kind::Afterimage
                     : spec.kind == "sand_diffusion" ? Kind::SandDiffusion
                     : spec.kind == "microlens" ? Kind::Microlens
                     : spec.kind == "grain_clumping" ? Kind::GrainClumping

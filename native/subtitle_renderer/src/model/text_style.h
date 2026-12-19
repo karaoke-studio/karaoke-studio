@@ -15,6 +15,7 @@ namespace krok::subtitle::native {
 inline bool isKnownPostFilterKind(std::string_view kind) {
     return kind == "chromatic" || kind == "wave" || kind == "turbulence" || kind == "glitch"
         || kind == "bloom" || kind == "ink_bleed" || kind == "line_boil" || kind == "film_grain"
+        || kind == "oil_paint" || kind == "pixel_smear" || kind == "liquid_edge" || kind == "afterimage"
         || kind == "sand_diffusion" || kind == "microlens" || kind == "grain_clumping"
         || kind == "film_wear" || kind == "photocopy_loss"
         || kind == "tape_distortion" || kind == "directional_blur" || kind == "starburst"

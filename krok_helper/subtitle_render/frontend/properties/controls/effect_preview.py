@@ -166,6 +166,18 @@ POST_FILTER_META: dict[str, AnimationPreviewMeta] = {
     "starburst": AnimationPreviewMeta(
         "星芒衍射", "从字幕局部亮点向横纵方向伸出四芒；星芒长度控制光束延伸距离，实心笔画保留原色。",
     ),
+    "oil_paint": AnimationPreviewMeta(
+        "油画笔触", "将相近的颜色归并成笔触，保留描边和扫色边界。笔触越大，色块越明显。",
+    ),
+    "pixel_smear": AnimationPreviewMeta(
+        "像素拖拽", "沿指定方向拉出长短不一的细丝。强度控制长度和浓度，0° 向右，90° 向下。",
+    ),
+    "liquid_edge": AnimationPreviewMeta(
+        "液化边缘", "让尖角变圆、相邻笔画像液滴一样相连。增大融合半径可跨过更宽的缝隙。",
+    ),
+    "afterimage": AnimationPreviewMeta(
+        "光学残像", "叠加本行先前三个时刻的画面，越早的影像越淡。扫色、高光和笔画移动时可见残像。",
+    ),
     "film_grain": AnimationPreviewMeta(
         "胶片颗粒", "细腻明暗颗粒配合轻微暖调和曝光呼吸，呈现复古电影感；保留笔画轮廓和透明背景。",
     ),

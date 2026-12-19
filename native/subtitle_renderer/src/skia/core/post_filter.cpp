@@ -534,6 +534,66 @@ sk_sp<SkRuntimeEffect> makeTextureEffect(const char* body) {
 
 const sk_sp<SkRuntimeEffect>& textureEffect(PostFilterKind kind) {
     switch (kind) {
+    case PostFilterKind::OilPaint: {
+        static const auto effect = makeTextureEffect(R"(
+            // Soft Kuwahara selection. Include coverage in the variance so a dark
+            // outline against transparency is also a boundary between strokes.
+            float4 quadrant(float2 p, float2 stepSize, float slant, out float weight) {
+                float4 sum = float4(0);
+                float squares = 0.0;
+                for (int y = 0; y < 3; ++y) {
+                    for (int x = 0; x < 3; ++x) {
+                        float2 offset = stepSize * float2(float(x), float(y));
+                        offset.y += slant * offset.x;
+                        float4 tap = float4(u_content.eval(p + offset));
+                        sum += tap;
+                        squares += dot(tap, tap);
+                    }
+                }
+                float4 mean = sum / 9.0;
+                float variance = max(0.0, squares / 9.0 - dot(mean, mean));
+                float similarity = 1.0 / (1.0 + 36.0 * variance);
+                weight = similarity * similarity;
+                return mean * weight;
+            }
+            half4 main(float2 p) {
+                float radius = max(1.25, (2.0 + 10.0 * u_detail) * u_scale);
+                float2 stepSize = radius * float2(0.5, 0.32);
+                float2 patch = floor(p / float2(radius, radius * 0.55) + 0.001);
+                float slant = (randomAt(patch, 21.0) - 0.5) * 0.9;
+                float a, b, c, d;
+                float4 sum = quadrant(p, stepSize, slant, a);
+                sum += quadrant(p, -stepSize, slant, b);
+                sum += quadrant(p, stepSize * float2(-1, 1), slant, c);
+                sum += quadrant(p, stepSize * float2(1, -1), slant, d);
+                return mix(u_content.eval(p), half4(sum / (a + b + c + d)), half(u_strength));
+            }
+        )");
+        return effect;
+    }
+    case PostFilterKind::PixelSmear: {
+        static const auto effect = makeTextureEffect(R"(
+            uniform float2 u_dir;
+            half4 main(float2 p) {
+                // A strand samples the same distance across its whole scanline.
+                float across = dot(p, float2(-u_dir.y, u_dir.x));
+                float row = floor(across / max(1.0, 1.5 * u_scale) + 0.001);
+                float seed = randomAt(float2(row, 0), 22.0);
+                float lengthPx = (4.0 + 70.0 * seed * seed) * u_strength * u_scale;
+                half4 src = u_content.eval(p);
+                half4 dragged = src;
+                for (int i = 1; i <= 10; ++i) {
+                    half4 tap = u_content.eval(p - u_dir * (lengthPx * float(i) * 0.1));
+                    // Pull the last opaque sample along the streak, without punching
+                    // transparent holes through thin strokes.
+                    if (tap.a >= dragged.a) dragged = tap;
+                }
+                float amount = u_strength * (0.25 + 0.7 * randomAt(float2(row, 0), 23.0));
+                return mix(src, dragged, half(amount));
+            }
+        )");
+        return effect;
+    }
     case PostFilterKind::SandDiffusion: {
         static const auto effect = makeTextureEffect(R"(
             half4 main(float2 coord) {
@@ -627,6 +687,32 @@ const sk_sp<SkRuntimeEffect>& textureEffect(PostFilterKind kind) {
     default:
         throw std::logic_error("Unknown texture filter");
     }
+}
+
+const sk_sp<SkRuntimeEffect>& liquidEdgeEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader u_content;
+            uniform shader u_blur;
+            uniform shader u_peak;
+            uniform float u_strength;
+            half4 main(float2 p) {
+                half4 src = u_content.eval(p);
+                half4 soft = u_blur.eval(p);
+                // Reconstruct an isocontour from the smoothed coverage. Preserve
+                // thin strokes and the color of solid cores as nearby edges join.
+                float peak = float(u_peak.eval(p).a);
+                float level = smoothstep(0.24, 0.58, float(soft.a) / max(peak, 0.001));
+                float coverage = max(0.56 * float(src.a), peak * level);
+                float3 fringe = float3(soft.rgb) / max(0.001, float(soft.a));
+                float3 rgb = (fringe * (peak - float(src.a)) + float3(src.rgb)) / max(peak, 0.001);
+                return mix(src, half4(rgb * coverage, coverage), half(u_strength));
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
 }
 
 const sk_sp<SkRuntimeEffect>& analogEffect(PostFilterKind kind) {
@@ -893,15 +979,38 @@ sk_sp<SkImageFilter> PostFilter::imageFilter(int tMs, int lineStartMs, int lineE
         const float radius = std::ceil((2.f + 7.f * param) * scale) + 2.f;
         return SkImageFilters::RuntimeShader(builder, radius, "u_content", nullptr);
     }
+    if (kind == PostFilterKind::LiquidEdge) {
+        const float sigma = std::max(0.8f, (1.5f + 10.f * param) * scale);
+        SkRuntimeShaderBuilder builder(liquidEdgeEffect());
+        builder.uniform("u_strength") = effStrength;
+        // Include the blur's full footprint. A peak taken only from its center
+        // can amplify isolated anti-aliased pixels at the edge of the kernel.
+        const float reach = std::ceil(3.f * sigma) + 1.f;
+        std::string_view names[] = {"u_content", "u_blur", "u_peak"};
+        sk_sp<SkImageFilter> inputs[] = {
+            nullptr, SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr),
+            SkImageFilters::Dilate(reach, reach, nullptr)
+        };
+        return SkImageFilters::RuntimeShader(builder, 0.f, names, inputs, 3);
+    }
     if (kind == PostFilterKind::SandDiffusion || kind == PostFilterKind::Microlens
         || kind == PostFilterKind::GrainClumping || kind == PostFilterKind::FilmWear
-        || kind == PostFilterKind::PhotocopyLoss) {
+        || kind == PostFilterKind::PhotocopyLoss || kind == PostFilterKind::OilPaint
+        || kind == PostFilterKind::PixelSmear) {
         SkRuntimeShaderBuilder builder(textureEffect(kind));
         builder.uniform("u_strength") = effStrength;
         builder.uniform("u_detail") = param;
         builder.uniform("u_scale") = scale;
         builder.uniform("u_tick") = dynamicSampling ? std::floor(sec * 12.f) : 0.f;
         float radius = 0.f;
+        if (kind == PostFilterKind::OilPaint) radius = std::ceil(1.1f * (2.f + 10.f * param) * scale) + 2.f;
+        if (kind == PostFilterKind::PixelSmear) {
+            constexpr float tau = 6.28318530718f;
+            const float angle = (param - 0.5f) * tau;
+            const auto snap = [](float v) { return std::abs(v) < 1e-5f ? 0.f : v; };
+            builder.uniform("u_dir") = SkV2{snap(std::cos(angle)), snap(std::sin(angle))};
+            radius = std::ceil(74.f * effStrength * scale) + 1.f;
+        }
         if (kind == PostFilterKind::SandDiffusion) radius = std::ceil((1.5f + 6.5f * param) * scale) + 1.f;
         if (kind == PostFilterKind::Microlens) radius = std::ceil((2.5f + 9.f * param) * scale) + 2.f;
         if (kind == PostFilterKind::PhotocopyLoss) radius = std::ceil(1.6f * scale) + 1.f;
@@ -943,10 +1052,24 @@ const PostFilter* PostFilterChain::lineBoil() const {
     return it == filters.end() ? nullptr : &*it;
 }
 
-sk_sp<SkImageFilter> PostFilterChain::imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center) const {
+const PostFilter* PostFilterChain::afterimage() const {
+    const auto it = std::ranges::find_if(filters, [](const PostFilter& filter) {
+        return filter.active() && filter.kind == PostFilterKind::Afterimage;
+    });
+    return it == filters.end() ? nullptr : &*it;
+}
+
+sk_sp<SkImageFilter> PostFilterChain::imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center,
+                                                 Pass pass) const {
     sk_sp<SkImageFilter> chain;
+    bool include = pass != Pass::HistoryOutput;
     for (const auto& filter : filters) {
-        if (filter.kind == PostFilterKind::LineBoil) continue;
+        if (filter.kind == PostFilterKind::Afterimage) {
+            if (pass == Pass::HistoryInput) break;
+            include = true;
+            continue;
+        }
+        if (!include || filter.kind == PostFilterKind::LineBoil) continue;
         auto next = filter.imageFilter(tMs, lineStartMs, lineEndMs, center);
         if (!next) continue;
         // Compose(outer, inner) runs inner first: the later filter processes the earlier one's output.

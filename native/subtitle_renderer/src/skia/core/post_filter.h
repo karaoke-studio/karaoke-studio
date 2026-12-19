@@ -18,6 +18,7 @@ SkIRect contentBounds(const SkPixmap& pixels);
 
 enum class PostFilterKind {
     None, Chromatic, Wave, Glitch, Bloom, InkBleed, FilmGrain, TapeDistortion,
+    OilPaint, PixelSmear, LiquidEdge, Afterimage,
     SandDiffusion, Microlens, GrainClumping, FilmWear, PhotocopyLoss,
     DirectionalBlur, Starburst, Turbulence, LineBoil,
     PixelSort, FlutedGlass, RadialBlur, AnamorphicFlare, GradientMap, Posterize
@@ -58,8 +59,11 @@ struct PostFilterChain {
     // Number of filters other than line boil that can draw.
     int chainedCount() const;
     const PostFilter* lineBoil() const;
-    // The chained filters composed in order, skipping those silent at tMs.
-    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center) const;
+    // Afterimage combines several samples of the preceding filters, then runs the rest once.
+    const PostFilter* afterimage() const;
+    enum class Pass { Full, HistoryInput, HistoryOutput };
+    sk_sp<SkImageFilter> imageFilter(int tMs, int lineStartMs, int lineEndMs, SkPoint center,
+                                    Pass pass = Pass::Full) const;
     sk_sp<SkImageFilter> lineBoilFilter(int tMs, int lineStartMs, int lineEndMs) const;
     float extraReach() const;
     float layoutScale() const;

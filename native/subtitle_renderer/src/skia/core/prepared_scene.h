@@ -124,7 +124,7 @@ private:
         SkRect transitionInk = SkRect::MakeEmpty(); // 正文、注音和描边，不含阴影与光晕采样余量。
     };
     void drawLine(SkCanvas&, const Line&, int time, bool textVisible, float titleOpacity = 1.f,
-                  int mediaTimeMs = 0) const;
+                  int mediaTimeMs = 0, bool historySample = false) const;
     void drawLineBands(SkCanvas&, int time) const;
     void drawVisualTransition(SkCanvas&, const Line&, const VisualExit&, int time, float progress, int noiseLevel,
                         float titleOpacity = 1.f, int mediaTimeMs = 0) const;

@@ -707,6 +707,13 @@ def test_line_filter_stack_scrolls_and_retranslates_without_edits(qapp, monkeypa
             assert stack._pin_note.text() == t("手绘跳线为正文和音量柱描边，固定最先处理，不参与排序。")
             assert {"en_US": "level bars", "ja_JP": "音量バー", "zh_CN": "音量柱"}[locale] in stack.kind_combo.toolTip()
             assert stack.add_button.toolTip() == t("已添加全部滤镜")
+            for key, caption in (("oil_paint", t("笔触大小")), ("liquid_edge", t("融合半径")),
+                                 ("pixel_smear", t("拖拽角度 {angle:g}°", angle=0)),
+                                 ("afterimage", t("残像时长 {ms} 毫秒", ms=204))):
+                stack.select_kind(key)
+                assert stack.param_label.text() == caption
+                assert stack.kind_combo.currentData() == key
+            stack.select_kind("starburst")
             assert stack.selected_kind() == "starburst" and dialog._post_filter.value() == saved
             scroll = dialog._pages.currentWidget()
             assert scroll.verticalScrollBar().maximum() > 0

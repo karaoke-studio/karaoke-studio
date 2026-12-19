@@ -6,7 +6,8 @@ from test_subtitle_skia_preview import qml_dir
 
 
 @pytest.mark.parametrize('kind', ['ink_bleed', 'line_boil', 'pixel_sort', 'fluted_glass',
-                                  'radial_blur', 'anamorphic_flare', 'gradient_map', 'posterize'])
+                                  'radial_blur', 'anamorphic_flare', 'gradient_map', 'posterize',
+                                  'oil_paint', 'pixel_smear', 'liquid_edge', 'afterimage'])
 def test_print_filter_quick_preview_matches_offscreen_and_export(qml_dir, tmp_path, monkeypatch, kind):
     anchor = 'panel.set_style(style)\npanel.set_track(track)'
     assert preview.FLOATING_WINDOW.count(anchor) == 1
