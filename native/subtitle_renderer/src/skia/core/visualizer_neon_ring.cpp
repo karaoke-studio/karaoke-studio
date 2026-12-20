@@ -25,7 +25,7 @@ Palette palette(VisualizerScheme scheme) {
     case VisualizerScheme::Default: return {rgb(0xc8f6ff), rgb(0x2ab8ff), rgb(0x2a6cff), rgb(0x30365a), rgb(0x0a0b18)};
     case VisualizerScheme::Gold: return {rgb(0xfff0c0), rgb(0xffaa22), rgb(0xff7000), rgb(0x4a3020), rgb(0x0e0805)};
     case VisualizerScheme::Emerald: return {rgb(0xd0fff0), rgb(0x22e6a8), rgb(0x00b57c), rgb(0x24433e), rgb(0x060d0c)};
-    case VisualizerScheme::Ruby: return {rgb(0xffa858), rgb(0xff4a78), rgb(0xe8285a), rgb(0x4a2440), rgb(0x120a14)};
+    case VisualizerScheme::Ruby: return {rgb(0xffa858), rgb(0xff4a78), rgb(0xe8285a), rgb(0x3a1a32), rgb(0x0e070f)};
     case VisualizerScheme::Violet: return {rgb(0xeee0ff), rgb(0xa060ff), rgb(0x6a2cff), rgb(0x382c5c), rgb(0x0b0918)};
     case VisualizerScheme::Rose: return {rgb(0xffe0f2), rgb(0xff55bc), rgb(0xe8208e), rgb(0x4c2846), rgb(0x0f0710)};
     }
@@ -151,11 +151,12 @@ void drawLightColumns(SkCanvas& canvas, const Palette& colors, const std::vector
 // Splinters burst out of the shape, tumble and fly towards the camera.
 template <typename Emit>
 void drawSplinters(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, float unit,
-                   float travel, float alpha, bool squares, Emit&& emit) {
+                   float travel, float alpha, float warm, bool squares, Emit&& emit) {
     const double clock = motionClock(tMs, frame, 2.2f);
     const float energy = std::clamp(.55f + 1.2f * frame.level + .6f * frame.pulse, 0.f, 1.8f);
     forEachParticle(squares ? 150 : 190, clock, 3.4f, .45f, 0x5b1du, [&](const Particle& p) {
         const auto h = [&](std::uint32_t salt) { return hash01(p.seed, salt); };
+        if (h(13) > .03f + .97f * warm) return; // the burst builds up over the opening seconds
         SkPoint start, direction;
         emit(h, start, direction);
         const float age = p.age;
@@ -269,7 +270,7 @@ void drawLatticeRing(SkCanvas& canvas, const VisualizerFrame& frame, SkPoint cen
 
 // Panes of lavender glass thrown out of the ring, smeared by their own speed.
 void drawGlassPanes(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, SkPoint center,
-                    float radius, float reach, float unit, float alpha) {
+                    float radius, float reach, float unit, float alpha, float warm) {
     const double clock = motionClock(tMs, frame, 1.4f);
     const SkColor4f glass = mix(rgb(0xb2a4ff), colors.glow, .18f);
     SkPaint paint;
@@ -277,6 +278,7 @@ void drawGlassPanes(SkCanvas& canvas, const Palette& colors, const VisualizerFra
     paint.setBlendMode(SkBlendMode::kPlus);
     forEachParticle(36, clock, 3.f, .4f, 0x91a5u, [&](const Particle& p) {
         const auto h = [&](std::uint32_t salt) { return hash01(p.seed, salt); };
+        if (h(11) > warm) return;
         const float angle = h(1) * 2.f * kPi;
         const float distance = radius * (.75f + .4f * h(2)) + reach * std::pow(p.age, 1.5f) * (.4f + .6f * h(3));
         const SkPoint middle = polar(center, distance, angle);
@@ -446,6 +448,8 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
     }
     const float diagonal = std::hypot(width, height);
     const SkMatrix camera = cameraMatrix(tMs, frame, center, unit, .03f, 12.f, .6f);
+    // Like the template's particle systems, the splinters and panes start sparse and build up.
+    const float warm = std::clamp(float(tMs - visualizer.startMs - 2500) / 6000.f, 0.f, 1.f);
 
     {
     SkAutoCanvasRestore restore(&canvas, true);
@@ -460,7 +464,7 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
                               {0.f, .45f, 1.f}));
         canvas.drawPaint(glow);
         drawRadialStreaks(canvas, colors, half, center, radius, rotation, unit, alpha * (spikes ? .55f : 1.f));
-        if (spikes) drawGlassPanes(canvas, colors, frame, tMs, center, radius, diagonal * .35f, unit, alpha);
+        if (spikes) drawGlassPanes(canvas, colors, frame, tMs, center, radius, diagonal * .35f, unit, alpha, warm);
     }
     else drawLightColumns(canvas, colors, half, width * .03f, width * .97f, center.y(), height, unit, alpha);
     if (circular && visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius * .82f, alpha);
@@ -472,14 +476,14 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
                              circular && spikes ? withAlpha(mix(colors.core, colors.fill, .55f), .9f)
                                                 : withAlpha(mix(colors.core, colors.glow, .5f), .9f));
             if (circular) {
-                drawSplinters(canvas, colors, frame, tMs, unit, diagonal * (spikes ? .5f : .36f), alpha, !spikes,
+                drawSplinters(canvas, colors, frame, tMs, unit, diagonal * (spikes ? .5f : .36f), alpha, warm, !spikes,
                               [&](const auto& h, SkPoint& start, SkPoint& direction) {
                                   const float angle = h(1) * 2.f * kPi;
                                   start = polar(center, radius * (1.f + .25f * h(2)), angle);
                                   direction = {std::cos(angle), std::sin(angle)};
                               });
             } else {
-                drawSplinters(canvas, colors, frame, tMs, unit, height * .6f, alpha, !spikes,
+                drawSplinters(canvas, colors, frame, tMs, unit, height * .6f, alpha, warm, !spikes,
                               [&](const auto& h, SkPoint& start, SkPoint& direction) {
                                   start = {width * (.03f + .94f * h(1)), center.y()};
                                   const float tilt = (h(2) - .5f) * 1.1f;
