@@ -301,3 +301,20 @@ __all__ = [
     "FONT_SAMPLE_TIME_MS", "animation_clip", "animation_loop", "font_sample_clip", "lit_clip", "lit_time_at", "sing_time_at", "singing_clip",
     "singing_overrides", "sung_lyric_clip", "sung_time_at", "zoom_pulse_clip",
 ]
+
+
+# Audio visualizer previews: the sample loop minus the fade at both ends.
+VISUALIZER_THUMB_TIMES = tuple(range(400, 3600, 40))
+VISUALIZER_THUMB_SIZE = (256, 144)
+
+
+def visualizer_clip(config, features, pixel_size: tuple[int, int] = VISUALIZER_THUMB_SIZE) -> ThumbnailClip:
+    """One preset on the synthetic sample music, at thumbnail size."""
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.engine.visualizer.scene import VisualizerScene
+
+    shown = replace(config.normalized(), enabled=True, cover_image="", show_progress=False)
+    scene = VisualizerScene(config=shown, features=features, start_ms=0, end_ms=features.duration_ms)
+    return ThumbnailClip(track=TimingTrack(), style=thumbnail_style(Style()), logical_size=pixel_size, dpr=1.0,
+                         times_ms=VISUALIZER_THUMB_TIMES, duration_ms=max(features.duration_ms, 1),
+                         audio_visualizer=scene.to_ir())

@@ -1,4 +1,7 @@
 #pragma once
+#include "include/core/SkImage.h"
+#include "include/core/SkRefCnt.h"
+
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -29,6 +32,8 @@ struct AudioVisualizer {
     VisualizerVariant variant = VisualizerVariant::Default;
     VisualizerScheme scheme = VisualizerScheme::Default;
     bool background = true;
+    bool progress = true;      // playback progress, drawn in the preset's own style
+    sk_sp<SkImage> cover;      // optional centre image, premultiplied
     float intensity = 1.f;
     int startMs = 0; // display time of audio sample 0
     int endMs = 0;   // exclusive

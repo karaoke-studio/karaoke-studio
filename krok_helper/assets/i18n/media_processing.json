@@ -848,6 +848,9 @@
     "Skia 音频可视化特征文件长度不符": ["Skia: The audio visualizer feature file has the wrong size.", "Skia：オーディオビジュアライザーの特徴ファイルのサイズが一致しません。"],
     "Skia 音频可视化特征文件包含无效数值": ["Skia: The audio visualizer feature file contains an invalid value.", "Skia：オーディオビジュアライザーの特徴ファイルに無効な値があります。"],
     "Skia 音频可视化特征文件与描述不一致": ["Skia: The audio visualizer feature file does not match its description.", "Skia：オーディオビジュアライザーの特徴ファイルが記述と一致しません。"],
-    "Skia 音频可视化形态与预设不符": ["Skia: The audio visualizer shape does not belong to its preset.", "Skia：オーディオビジュアライザーの形がプリセットに合っていません。"]
+    "Skia 音频可视化形态与预设不符": ["Skia: The audio visualizer shape does not belong to its preset.", "Skia：オーディオビジュアライザーの形がプリセットに合っていません。"],
+    "音频可视化的封面图片不存在：{path}": ["The audio visualizer cover image does not exist: {path}", "オーディオビジュアライザーのカバー画像が見つかりません：{path}"],
+    "Skia 无法读取音频可视化封面图片": ["Skia: Could not read the audio visualizer cover image.", "Skia：オーディオビジュアライザーのカバー画像を読み込めませんでした。"],
+    "Skia 音频可视化封面图片过大": ["Skia: The audio visualizer cover image is too large.", "Skia：オーディオビジュアライザーのカバー画像が大きすぎます。"]
   }
 }

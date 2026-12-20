@@ -455,6 +455,7 @@
     "已改用 CPU 编码导出。": ["Exporting with CPU encoding instead.", "CPU エンコードに切り替えて書き出します。"],
     "主 FFmpeg 的 NVENC 与本机驱动不兼容，已改用兼容版本：{path}": ["The primary FFmpeg's NVENC is incompatible with this driver; using the compatible version: {path}", "主 FFmpeg の NVENC はこのドライバーと互換性がないため、互換バージョンに切り替えました：{path}"],
     "分析音频可视化特征……": ["Analyzing audio for the visualizer…", "オーディオビジュアライザー用に音声を解析しています…"],
-    "音频可视化": ["Audio visualizer", "オーディオビジュアライザー"]
+    "音频可视化": ["Audio visualizer", "オーディオビジュアライザー"],
+    "选择音频可视化封面图片": ["Choose an audio visualizer cover image", "オーディオビジュアライザーのカバー画像を選択"]
   }
 }

@@ -2,16 +2,24 @@
 #include "../../model/backend_caps.h"
 #include "../../protocol/json_value.h"
 
+#include "include/core/SkImageInfo.h"
+#include "include/core/SkPixmap.h"
+
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QJsonObject>
 #include <QtCore/QtEndian>
+#include <QtGui/QImage>
+#include <QtGui/QImageReader>
 
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
 
 namespace krok::subtitle::native {
 namespace {
@@ -104,6 +112,48 @@ std::shared_ptr<const VisualizerFeatures> loadFeatures(const QString& path, cons
     return features;
 }
 
+// The cover is drawn at most about 600 px wide even in 4K; decoding larger is wasted memory.
+constexpr int kCoverMaxSide = 1024;
+constexpr int kCoverMaxSourceSide = 16384;
+
+sk_sp<SkImage> decodeCover(const QString& path) {
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QSize size = reader.size();
+    if (size.isValid() && (size.width() > kCoverMaxSourceSide || size.height() > kCoverMaxSourceSide))
+        throw BackendError("Skia 音频可视化封面图片过大");
+    QImage image = reader.read();
+    if (image.isNull()) throw BackendError("Skia 无法读取音频可视化封面图片");
+    if (std::max(image.width(), image.height()) > kCoverMaxSide)
+        image = image.scaled(kCoverMaxSide, kCoverMaxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    // Format_ARGB32_Premultiplied is native-endian 0xAARRGGBB, i.e. BGRA bytes.
+    static_assert(Q_BYTE_ORDER == Q_LITTLE_ENDIAN, "the cover copy assumes little-endian ARGB32");
+    const auto info = SkImageInfo::Make(image.width(), image.height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+    auto result = SkImages::RasterFromPixmapCopy(SkPixmap(info, image.constBits(), std::size_t(image.bytesPerLine())));
+    if (!result) throw BackendError("Skia 无法读取音频可视化封面图片");
+    return result;
+}
+
+// Preview reconfigures on every edit; the decoded cover is reused while the file is unchanged.
+sk_sp<SkImage> loadCover(const QString& path) {
+    const QFileInfo info(path);
+    if (!info.isFile()) throw BackendError("Skia 无法读取音频可视化封面图片");
+    using Key = std::tuple<QString, qint64, qint64>;
+    const Key key{info.absoluteFilePath(), info.lastModified().toMSecsSinceEpoch(), info.size()};
+    static std::mutex mutex;
+    static std::map<Key, sk_sp<SkImage>> cache;
+    {
+        std::lock_guard lock(mutex);
+        if (const auto found = cache.find(key); found != cache.end()) return found->second;
+    }
+    auto image = decodeCover(path);
+    std::lock_guard lock(mutex);
+    if (cache.size() >= 4) cache.clear();
+    cache[key] = image;
+    return image;
+}
+
 VisualizerPreset preset(const QString& value) {
     protocol::requireKnownValue(value, {"led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave",
                                         "hud_radar"}, "音频可视化预设");
@@ -158,6 +208,8 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     result->variant = variant(result->preset, object.value("variant").toString("default"));
     result->scheme = scheme(object.value("color_scheme").toString("default"));
     result->background = object.value("show_background").toBool(true);
+    result->progress = object.value("show_progress").toBool(true);
+    if (const auto cover = object.value("cover_image").toString(); !cover.isEmpty()) result->cover = loadCover(cover);
     const double intensity = object.value("intensity").toDouble(1.0);
     if (!std::isfinite(intensity) || intensity < 0.05 || intensity > 10.0)
         throw BackendError("Skia 音频可视化强度无效");

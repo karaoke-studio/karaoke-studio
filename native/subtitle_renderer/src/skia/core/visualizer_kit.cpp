@@ -2,6 +2,8 @@
 #include "post_filter.h"
 #include "../../effects/unit_hash.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkSamplingOptions.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/effects/SkGradient.h"
@@ -186,11 +188,98 @@ void drawStarFlare(SkCanvas& canvas, SkPoint center, SkColor4f tint, float unit,
     canvas.drawCircle(center, 175.f * unit * size, paint);
 }
 
+void drawCover(SkCanvas& canvas, const SkImage& image, SkPoint center, float radius, float alpha) {
+    if (radius <= 1.f || alpha <= 0.f) return;
+    SkAutoCanvasRestore restore(&canvas, true);
+    SkPathBuilder circle;
+    circle.addCircle(center.x(), center.y(), radius);
+    canvas.clipPath(circle.detach(), true);
+    // Cover fit: the shorter side spans the diameter, the longer one is cropped evenly.
+    const float side = float(std::min(image.width(), image.height()));
+    const SkRect source = SkRect::MakeXYWH((float(image.width()) - side) * .5f, (float(image.height()) - side) * .5f,
+                                           side, side);
+    const SkRect target = SkRect::MakeLTRB(center.x() - radius, center.y() - radius, center.x() + radius,
+                                           center.y() + radius);
+    SkPaint paint;
+    paint.setAlphaf(std::clamp(alpha, 0.f, 1.f));
+    canvas.drawImageRect(&image, source, target, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear),
+                         &paint, SkCanvas::kFast_SrcRectConstraint);
+    SkPaint shade;
+    shade.setShader(radial(center, radius, {SkColor4f{0, 0, 0, 0}, SkColor4f{0, 0, 0, 0},
+                                            SkColor4f{0, 0, 0, .45f * alpha}},
+                           {0.f, .7f, 1.f}));
+    canvas.drawCircle(center, radius, shade);
+}
+
+float progressAt(const AudioVisualizer& visualizer, int tMs) {
+    const int span = visualizer.endMs - visualizer.startMs;
+    if (span <= 0) return 0.f;
+    return std::clamp(float(tMs - visualizer.startMs) / float(span), 0.f, 1.f);
+}
+
+void drawProgressBar(SkCanvas& canvas, float progress, float left, float right, float y, SkColor4f track,
+                     SkColor4f fill, float unit, float alpha) {
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeCap(SkPaint::kRound_Cap);
+    paint.setStrokeWidth(std::max(2.f * unit, 1.f));
+    paint.setColor4f(withAlpha(track, alpha * .22f));
+    canvas.drawLine(left, y, right, y, paint);
+    const float head = left + (right - left) * std::clamp(progress, 0.f, 1.f);
+    if (head > left) {
+        paint.setBlendMode(SkBlendMode::kPlus);
+        paint.setStrokeWidth(6.f * unit);
+        paint.setColor4f(withAlpha(fill, alpha * .35f));
+        paint.setImageFilter(SkImageFilters::Blur(4.f * unit, 4.f * unit, SkTileMode::kDecal, nullptr));
+        canvas.drawLine(left, y, head, y, paint);
+        paint.setImageFilter(nullptr);
+        paint.setBlendMode(SkBlendMode::kSrcOver);
+        paint.setStrokeWidth(std::max(2.f * unit, 1.f));
+        paint.setColor4f(withAlpha(mix(fill, SkColor4f{1, 1, 1, 1}, .4f), alpha * .95f));
+        canvas.drawLine(left, y, head, y, paint);
+    }
+    SkPaint dot;
+    dot.setAntiAlias(true);
+    dot.setBlendMode(SkBlendMode::kPlus);
+    dot.setShader(radial({head, y}, 12.f * unit, {withAlpha(SkColor4f{1, 1, 1, 1}, alpha * .9f), withAlpha(fill, alpha * .4f),
+                                                 withAlpha(fill, 0.f)},
+                         {0.f, .35f, 1.f}));
+    canvas.drawCircle(head, y, 12.f * unit, dot);
+}
+
+void drawProgressArc(SkCanvas& canvas, float progress, SkPoint center, float radius, SkColor4f track, SkColor4f fill,
+                     float unit, float alpha) {
+    const SkRect oval = SkRect::MakeLTRB(center.x() - radius, center.y() - radius, center.x() + radius,
+                                         center.y() + radius);
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeCap(SkPaint::kRound_Cap);
+    paint.setStrokeWidth(std::max(3.f * unit, 1.f));
+    paint.setColor4f(withAlpha(track, alpha * .18f));
+    canvas.drawCircle(center, radius, paint);
+    const float sweep = 360.f * std::clamp(progress, 0.f, 1.f);
+    if (sweep <= 0.f) return;
+    paint.setColor4f(withAlpha(fill, alpha * .95f));
+    canvas.drawArc(oval, -90.f, sweep, false, paint);
+    paint.setBlendMode(SkBlendMode::kPlus);
+    paint.setStrokeWidth(7.f * unit);
+    paint.setColor4f(withAlpha(fill, alpha * .3f));
+    paint.setImageFilter(SkImageFilters::Blur(4.f * unit, 4.f * unit, SkTileMode::kDecal, nullptr));
+    canvas.drawArc(oval, -90.f, sweep, false, paint);
+}
+
 struct LensLayer::Impl {
     std::optional<PostFilterLayer> layer;
 };
 
 LensLayer::LensLayer(SkCanvas& canvas, int tMs, SkPoint center, float unit, float chromatic, float flare) {
+    // The post filters never scale below a quarter of 1080p; scale the strength instead so
+    // small canvases (thumbnails) keep the same proportions.
+    const float below = std::min(unit / .25f, 1.f);
+    chromatic *= below;
+    flare *= below;
     PostFilterChain chain;
     if (chromatic > 0.f) {
         PostFilter filter;

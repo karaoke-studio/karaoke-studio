@@ -232,7 +232,7 @@ void drawComets(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& 
 }
 
 void drawDisc(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, SkPoint center, float radius,
-              float unit, float alpha, float flash) {
+              float unit, float alpha, float flash, const SkImage* cover) {
     SkPaint paint;
     paint.setAntiAlias(true);
     // Halo behind the disc.
@@ -245,6 +245,7 @@ void drawDisc(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& fr
     paint.setShader(radial(center, radius, {withAlpha(rgb(0x1a0d24), alpha), withAlpha(rgb(0x050308), alpha)},
                            {0.f, 1.f}));
     canvas.drawCircle(center, radius - 4.f * unit, paint);
+    if (cover) drawCover(canvas, *cover, center, radius - 4.f * unit, alpha);
     paint.setShader(nullptr);
     paint.setStyle(SkPaint::kStroke_Style);
     SkPathBuilder rim;
@@ -274,7 +275,10 @@ void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Visu
     else
         drawRays(canvas, colors, heights, center, radius, unit, alpha, flash);
     drawComets(canvas, colors, frame, tMs, center, radius, unit, alpha);
-    drawDisc(canvas, colors, frame, center, radius, unit, alpha, flash);
+    drawDisc(canvas, colors, frame, center, radius, unit, alpha, flash, visualizer.cover.get());
+    if (visualizer.progress)
+        drawProgressArc(canvas, progressAt(visualizer, tMs), center, radius - 16.f * unit, colors.ring, colors.accent,
+                        unit, alpha);
 }
 
 } // namespace subtitle::skia::viz

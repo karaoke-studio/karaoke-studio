@@ -333,6 +333,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._t_ms: int = 0
         self._duration_ms: int = 0
         self._audio_visualizer: Optional[dict] = None
+        self._visualizer_only_track = TimingTrack()
         self._preview_quality = DEFAULT_PREVIEW_QUALITY
 
         self._resize_render_timer = QTimer(self)
@@ -1245,7 +1246,11 @@ class PreviewGraphicsView(QGraphicsView):
 
     @property
     def _track(self) -> Optional[TimingTrack]:
-        return self._subtitle_item._track  # noqa: SLF001
+        track = self._subtitle_item._track  # noqa: SLF001
+        if track is None and getattr(self, "_audio_visualizer", None) is not None:
+            # 未加载字幕时也预览音频可视化：用一条固定的空轨（同一对象，直画预览不会反复清场）。
+            return self._visualizer_only_track
+        return track
 
     @_track.setter
     def _track(self, track: Optional[TimingTrack]) -> None:

@@ -344,6 +344,7 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
     drawStarFlare(canvas, center, colors.glow, unit,
                   alpha * (circular ? .25f + .55f * frame.low + .25f * flash : .15f + .45f * frame.low + .2f * flash),
                   tMs, circular ? 1.f : .8f);
+    if (circular && visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius * .8f, alpha);
     if (circular) {
         SkPaint core;
         core.setBlendMode(SkBlendMode::kPlus);
@@ -369,6 +370,10 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         break;
     }
     lens.finish();
+    if (visualizer.progress) {
+        drawProgressBar(canvas, progressAt(visualizer, tMs), width * .08f, width * .92f, height - 64.f * unit,
+                        colors.core, colors.glow, unit, alpha);
+    }
 }
 
 } // namespace subtitle::skia::viz

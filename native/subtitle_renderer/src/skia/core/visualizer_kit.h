@@ -17,6 +17,7 @@
 #include <vector>
 
 class SkCanvas;
+class SkImage;
 
 namespace subtitle::skia::viz {
 
@@ -81,6 +82,18 @@ SkMatrix cameraMatrix(int tMs, const VisualizerFrame& frame, SkPoint center, flo
 // A light source: hot core, soft halo, slowly turning star rays and a thin halo ring.
 void drawStarFlare(SkCanvas& canvas, SkPoint center, SkColor4f tint, float unit, float strength, int tMs,
                    float size = 1.f);
+
+// An image filling a circle (centre-cropped), with a soft darkening towards the rim.
+void drawCover(SkCanvas& canvas, const SkImage& image, SkPoint center, float radius, float alpha);
+
+// How far playback is through the visualizer window, 0..1.
+float progressAt(const AudioVisualizer& visualizer, int tMs);
+// A thin track with a glowing filled part and head.
+void drawProgressBar(SkCanvas& canvas, float progress, float left, float right, float y, SkColor4f track,
+                     SkColor4f fill, float unit, float alpha);
+// The same as an arc, clockwise from the top.
+void drawProgressArc(SkCanvas& canvas, float progress, SkPoint center, float radius, SkColor4f track, SkColor4f fill,
+                     float unit, float alpha);
 
 // Everything drawn while this is alive goes through the existing subtitle post
 // filters (chromatic split and anamorphic flare), restricted to the content bounds

@@ -43,13 +43,14 @@ class VisualizerScene:
 
     def to_ir(self) -> dict[str, Any]:
         config = self.config.normalized()
-        return {
+        ir: dict[str, Any] = {
             "schema": IR_SCHEMA,
             "preset": config.preset,
             "variant": config.variant,
             "color_scheme": config.color_scheme,
             "show_background": config.show_background,
             "intensity": round(float(config.intensity), 4),
+            "show_progress": config.show_progress,
             "start_ms": int(self.start_ms),
             "end_ms": int(self.end_ms),
             "features": {
@@ -60,6 +61,9 @@ class VisualizerScene:
                 "rate": self.features.rate,
             },
         }
+        if config.cover_image:
+            ir["cover_image"] = config.cover_image
+        return ir
 
 
 def visualizer_audio_path(
@@ -100,6 +104,8 @@ def prepare_visualizer_scene(
     require_supported_preset(config)
     if audio_path is None:
         raise ProcessingError(SourceMessage("音频可视化需要音频：请使用带音轨的视频背景，或加载独立音频。"))
+    if config.cover_image and not Path(config.cover_image).is_file():
+        raise ProcessingError(SourceMessage("音频可视化的封面图片不存在：{path}", path=config.cover_image))
     if decoder is None:
         if ffmpeg_path is None:
             from krok_helper.ffmpeg import find_tool

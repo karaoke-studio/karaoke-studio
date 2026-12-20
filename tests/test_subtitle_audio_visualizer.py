@@ -559,3 +559,229 @@ def test_dot_wave_offers_rays_and_dot_columns() -> None:
     assert variants_for(VISUALIZER_PRESET_DOT_WAVE) == ("default", "dot_ring")
     config = AudioVisualizerConfig(preset=VISUALIZER_PRESET_DOT_WAVE, variant="linear_bands").normalized()
     assert config.variant == "default"
+
+
+# ----------------------------------------------------------------- P4: progress, cover, thumbnails, panel
+
+
+def test_progress_and_cover_round_trip_and_normalize() -> None:
+    config = AudioVisualizerConfig(enabled=True, show_progress=False, cover_image="  C:/art/cover.png  ")
+    normalized = config.normalized()
+    assert normalized.show_progress is False and normalized.cover_image == "C:/art/cover.png"
+    assert audio_visualizer_from_dict(audio_visualizer_to_dict(normalized)) == normalized
+    defaults = audio_visualizer_from_dict({"enabled": True})
+    assert defaults.show_progress is True and defaults.cover_image == ""
+
+
+def test_cover_image_is_a_portable_project_resource(tmp_path) -> None:
+    from krok_helper.subtitle_render.project.resource_paths import resolve_resource_paths
+
+    project = tmp_path / "song" / "song.yurika"
+    project.parent.mkdir()
+    (project.parent / "art").mkdir()
+    (project.parent / "art" / "cover.png").write_bytes(b"png")
+    data = {"audio_visualizer": {"enabled": True, "cover_image": "art/cover.png"}}
+    resolved = resolve_resource_paths(data, project)
+    assert Path(resolved["audio_visualizer"]["cover_image"]) == (project.parent / "art" / "cover.png").resolve()
+
+
+def test_scene_ir_carries_progress_and_cover(tmp_path) -> None:
+    plain = _scene(tmp_path).to_ir()
+    assert plain["show_progress"] is True and "cover_image" not in plain
+    cover = tmp_path / "cover.png"
+    off = _scene(tmp_path, show_progress=False, cover_image=str(cover)).to_ir()
+    assert off["show_progress"] is False and off["cover_image"] == str(cover)
+
+
+def test_missing_cover_image_is_reported_before_rendering(tmp_path) -> None:
+    features_audio = tmp_path / "song.wav"
+    features_audio.write_bytes(b"synthetic")
+    config = AudioVisualizerConfig(enabled=True, cover_image=str(tmp_path / "missing.png"))
+    with pytest.raises(ProcessingError, match="封面图片不存在"):
+        prepare_visualizer_scene(config, features_audio, start_ms=0, ffmpeg_path="ffmpeg",
+                                 decoder=lambda _path, _sr: np.zeros(48_000, np.float32),
+                                 cache_dir=tmp_path / "cache")
+
+
+def test_preview_sample_is_deterministic_music_and_cached(tmp_path) -> None:
+    from krok_helper.subtitle_render.engine.visualizer.preview_sample import (
+        SAMPLE_SECONDS,
+        preview_features,
+        synth_sample,
+    )
+
+    samples = synth_sample(SAMPLE_RATE)
+    assert samples.size == int(SAMPLE_SECONDS * SAMPLE_RATE)
+    assert np.array_equal(samples, synth_sample(SAMPLE_RATE))
+    assert 0.5 < np.abs(samples).max() <= 0.9 + 1e-6
+    first = preview_features(cache_dir=tmp_path)
+    again = preview_features(cache_dir=tmp_path)
+    assert first.path == again.path and first.sha256 == again.sha256
+    features = decode_features(Path(first.path).read_bytes())
+    assert features.beat.any()
+
+
+def _cover_png(tmp_path: Path) -> Path:
+    from PyQt6.QtGui import QColor, QGuiApplication, QImage
+
+    QGuiApplication.instance() or QGuiApplication([])
+    image = QImage(300, 200, QImage.Format.Format_ARGB32)
+    image.fill(QColor("#20c040"))
+    path = tmp_path / "cover.png"
+    assert image.save(str(path))
+    return path
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset", sorted(IMPLEMENTED_PRESETS))
+def test_sidecar_draws_the_cover_at_the_centre(binary, tmp_path, preset) -> None:
+    cover = _cover_png(tmp_path)
+    variant = "default"
+    plain = _render(binary, _scene(tmp_path, preset=preset, variant=variant).to_ir(), [2_600])[0]
+    with_cover = _render(binary, _scene(tmp_path, preset=preset, variant=variant, cover_image=str(cover)).to_ir(),
+                         [2_600])[0]
+    center = with_cover[130:140, 235:245, :3].astype(int)
+    # BGRA: the green cover dominates the centre only when it is set.
+    assert center[..., 1].mean() > center[..., 0].mean() + 40
+    assert not np.array_equal(plain[130:140, 235:245], with_cover[130:140, 235:245])
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset", sorted(IMPLEMENTED_PRESETS))
+def test_sidecar_progress_advances_with_time(binary, tmp_path, preset) -> None:
+    on = _scene(tmp_path, preset=preset).to_ir()
+    off = dict(on, show_progress=False)
+    with_progress = _render(binary, on, [2_600])[0]
+    without = _render(binary, off, [2_600])[0]
+    assert not np.array_equal(with_progress, without)
+
+
+@pytest.mark.real_skia
+def test_sidecar_reports_an_unreadable_cover(binary, tmp_path) -> None:
+    from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not an image")
+    ir = dict(_scene(tmp_path).to_ir(), cover_image=str(broken))
+    with pytest.raises(NativeRendererError, match="封面图片"):
+        _render(binary, ir, [900])
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset", sorted(IMPLEMENTED_PRESETS))
+def test_preset_thumbnail_loops_through_the_sample(binary, tmp_path, preset) -> None:
+    from PyQt6.QtWidgets import QApplication
+
+    from krok_helper.subtitle_render.engine.visualizer.preview_sample import preview_features
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import visualizer_clip
+    from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer
+
+    QApplication.instance() or QApplication([])
+    config = AudioVisualizerConfig(preset=preset)
+    clip = visualizer_clip(config, preview_features(config, cache_dir=tmp_path))
+    renderer = SkiaThumbnailRenderer()
+    try:
+        loop = renderer.render(clip)
+    finally:
+        renderer.close()
+    assert len(loop.images) == len(clip.times_ms)
+    first, middle = loop.frame_at(clip.times_ms[0]), loop.frame_at(clip.times_ms[len(clip.times_ms) // 2])
+    assert not first.isNull() and first != middle
+
+
+@pytest.fixture
+def editor(qapp):
+    from PyQt6.QtCore import pyqtSignal
+    from PyQt6.QtWidgets import QVBoxLayout, QWidget
+
+    from krok_helper.subtitle_render.frontend.properties.pages.audio_visualizer import AudioVisualizerEditor
+
+    class Host(QWidget):
+        audioVisualizerChanged = pyqtSignal(object)
+        audioVisualizerCoverBrowseRequested = pyqtSignal()
+
+    host = Host()
+    emitted: list = []
+    host.audioVisualizerChanged.connect(emitted.append)
+    result = AudioVisualizerEditor(host)
+    QVBoxLayout(host).addWidget(result.section)
+    yield host, result, emitted
+    host.close()
+    host.deleteLater()
+
+
+def test_editor_shows_a_config_without_reporting_it(editor) -> None:
+    _host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True, preset="dot_wave", variant="dot_ring", intensity=1.5,
+                                        show_progress=False))
+    assert not emitted
+    assert ed._enabled.isChecked() and ed._variant_combo.currentData() == "dot_ring"
+    assert ed._intensity_spin.value() == 150 and not ed._progress_check.isChecked()
+    assert ed._cards["dot_wave"]._selected and not ed._cards["neon_ring"]._selected
+
+
+def test_editor_edits_are_reported_whole(editor) -> None:
+    _host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    ed._cards["dot_wave"].chosen.emit("dot_wave")
+    assert emitted[-1].preset == "dot_wave" and emitted[-1].variant == "default"
+    ed._variant_combo.setCurrentIndex(ed._variant_combo.findData("dot_ring"))
+    assert emitted[-1].variant == "dot_ring"
+    ed._scheme_combo.setCurrentIndex(ed._scheme_combo.findData("gold"))
+    ed._background_check.setChecked(False)
+    assert emitted[-1] == AudioVisualizerConfig(enabled=True, preset="dot_wave", variant="dot_ring",
+                                                color_scheme="gold", show_background=False).normalized()
+
+
+def test_editor_only_offers_implemented_presets(editor) -> None:
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    host.show()
+    for preset, card in ed._cards.items():
+        assert card.available == (preset in IMPLEMENTED_PRESETS)
+    QTest.mouseClick(ed._cards["audio_tunnel"], Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+    assert not emitted
+    QTest.mouseClick(ed._cards["dot_wave"], Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+    assert emitted[-1].preset == "dot_wave"
+
+
+def test_editor_controls_follow_the_switch(editor) -> None:
+    _host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=False))
+    assert not ed._variant_combo.isEnabled()
+    ed._enabled.setChecked(True)
+    assert emitted[-1].enabled and ed._variant_combo.isEnabled()
+
+
+def test_editor_gallery_fits_the_panel_width(editor) -> None:
+    host, ed, _emitted = editor
+    host.resize(700, 900)
+    host.show()
+    from PyQt6.QtWidgets import QApplication
+
+    QApplication.processEvents()
+    assert ed._gallery._columns == 3
+    host.resize(380, 900)
+    QApplication.processEvents()
+    assert ed._gallery._columns == 2
+    assert ed._gallery.height() >= 3 * next(iter(ed._cards.values())).height()
+
+
+def test_editor_follows_the_interface_language(editor, monkeypatch) -> None:
+    from PyQt6.QtCore import QTranslator
+
+    from krok_helper import localization
+    from krok_helper.localization import refresh_bound_text
+
+    host, ed, _emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    translator = QTranslator()
+    assert translator.load(str(localization._CATALOG_DIR / "workbench.en_US.qm"))
+    monkeypatch.setattr(localization, "_catalog", translator)
+    refresh_bound_text(host)
+    assert ed._variant_combo.currentText() == "Ring spikes"
+    assert ed._progress_check.text() == "Show playback progress"
+    assert ed._variant_combo.currentData() == "default"

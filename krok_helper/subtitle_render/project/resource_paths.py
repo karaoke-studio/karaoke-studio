@@ -28,6 +28,9 @@ def _resource_fields(data: dict) -> list[tuple[dict, str, int | None]]:
             except (TypeError, ValueError):
                 start = 0
         fields.append((background, "path", start))
+    visualizer = data.get("audio_visualizer")
+    if isinstance(visualizer, dict):
+        fields.append((visualizer, "cover_image", None))
     extras = data.get("extra_subtitle_sources")
     if isinstance(extras, list):
         for item in extras:

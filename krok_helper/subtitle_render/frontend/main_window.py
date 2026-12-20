@@ -2792,6 +2792,7 @@ class SubtitleRenderWindow(QWidget):
         self._pre_roll = plan.pre_roll
         self._post_roll = plan.post_roll
         self._project_document.audio_visualizer = plan.audio_visualizer
+        self._property_panel.set_audio_visualizer_state(plan.audio_visualizer)
         self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         self._roll_refresh_generation += 1  # 丢弃装载前在途的异步结果
         roll_plan = self._current_roll_plan()
@@ -3260,6 +3261,7 @@ class SubtitleRenderWindow(QWidget):
             self._pre_roll = None
             self._post_roll = None
             self._project_document.audio_visualizer = None
+            self._property_panel.set_audio_visualizer_state(None)
             self._refresh_audio_visualizer()
             self._roll_refresh_generation += 1  # 丢弃在途异步结果
             self._preview_panel.set_roll_plan(None)
@@ -4403,6 +4405,8 @@ class SubtitleRenderWindow(QWidget):
         )
         self._property_panel.audioBrowseRequested.connect(self._browse_audio)
         self._property_panel.audioClearRequested.connect(self._clear_audio)
+        self._property_panel.audioVisualizerChanged.connect(self._on_panel_audio_visualizer_changed)
+        self._property_panel.audioVisualizerCoverBrowseRequested.connect(self._browse_audio_visualizer_cover)
         self._property_panel.rollBrowseRequested.connect(self._on_roll_browse)
         self._property_panel.rollAudioBrowseRequested.connect(self._on_roll_audio_browse)
         self._property_panel.rollAudioClearRequested.connect(self._on_roll_audio_clear)
@@ -5436,6 +5440,28 @@ class SubtitleRenderWindow(QWidget):
         if color.isValid():
             # 背景只收不透明色：name() 丢掉调色板滑条上的 alpha 是有意的。
             self.set_solid_background(color.name())
+
+    def _on_panel_audio_visualizer_changed(self, config) -> None:
+        if config == self._project_document.audio_visualizer:
+            return
+        self._project_document.audio_visualizer = config
+        self._mark_project_dirty()
+        self._refresh_audio_visualizer()
+
+    def _browse_audio_visualizer_cover(self) -> None:
+        from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
+
+        config = self._project_document.audio_visualizer or AudioVisualizerConfig()
+        start_dir = self._initial_file_dialog_directory(Path(config.cover_image) if config.cover_image else None)
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, render_text("选择音频可视化封面图片"), start_dir, file_filter(IMAGE_FILTER)
+        )
+        if not path_str:
+            return
+        self._remember_initial_file_directory(Path(path_str))
+        updated = replace(config, cover_image=str(Path(path_str))).normalized()
+        self._property_panel.set_audio_visualizer_state(updated)
+        self._on_panel_audio_visualizer_changed(updated)
 
     def _browse_audio(self) -> None:
         start_dir = self._initial_file_dialog_directory(self._audio_path)

@@ -163,6 +163,10 @@ class AudioVisualizerConfig:
     show_background: bool = True
     """绘制预设自带的背景；关闭时可视化叠在工程背景上。"""
     intensity: float = DEFAULT_INTENSITY
+    show_progress: bool = True
+    """显示播放进度（各预设自带样式）。"""
+    cover_image: str = ""
+    """中心封面图片路径；空串表示不显示。"""
     band_count: int = DEFAULT_BAND_COUNT
     min_freq_hz: float = DEFAULT_MIN_FREQ_HZ
     max_freq_hz: float = DEFAULT_MAX_FREQ_HZ
@@ -187,6 +191,8 @@ class AudioVisualizerConfig:
             variant=variant,
             show_background=self.show_background is not False,
             intensity=_clamp_float(self.intensity, INTENSITY_MIN, INTENSITY_MAX, DEFAULT_INTENSITY),
+            show_progress=self.show_progress is not False,
+            cover_image=self.cover_image.strip() if isinstance(self.cover_image, str) else "",
             band_count=_clamp_int(self.band_count, BAND_COUNT_MIN, BAND_COUNT_MAX, DEFAULT_BAND_COUNT),
             min_freq_hz=min_freq,
             max_freq_hz=max_freq,
@@ -214,6 +220,8 @@ def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:
         "variant": normalized.variant,
         "show_background": normalized.show_background,
         "intensity": normalized.intensity,
+        "show_progress": normalized.show_progress,
+        "cover_image": normalized.cover_image,
         "band_count": normalized.band_count,
         "min_freq_hz": normalized.min_freq_hz,
         "max_freq_hz": normalized.max_freq_hz,
@@ -234,6 +242,8 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
         variant=str(payload.get("variant") or defaults.variant),
         show_background=payload.get("show_background") is not False,
         intensity=payload.get("intensity", defaults.intensity),  # type: ignore[arg-type]
+        show_progress=payload.get("show_progress") is not False,
+        cover_image=str(payload.get("cover_image") or ""),
         band_count=payload.get("band_count", defaults.band_count),  # type: ignore[arg-type]
         min_freq_hz=payload.get("min_freq_hz", defaults.min_freq_hz),  # type: ignore[arg-type]
         max_freq_hz=payload.get("max_freq_hz", defaults.max_freq_hz),  # type: ignore[arg-type]

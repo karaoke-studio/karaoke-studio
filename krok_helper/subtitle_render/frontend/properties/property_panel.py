@@ -990,6 +990,9 @@ class PropertyPanel(QWidget):
     """图片缩放策略变化；参数为 cover（铺满）/ contain（黑边）。"""
     audioBrowseRequested = Signal()
     audioClearRequested = Signal()
+    audioVisualizerChanged = Signal(object)
+    """音频可视化设置变化：参数为完整的 AudioVisualizerConfig。"""
+    audioVisualizerCoverBrowseRequested = Signal()
     rollBrowseRequested = Signal(str, str)
     """前黑/后黑素材浏览：参数为段 key（pre/post）与素材 kind。"""
     rollAudioBrowseRequested = Signal(str)
@@ -3714,6 +3717,20 @@ class PropertyPanel(QWidget):
 
     def _make_background_source_section(self) -> QFrame:
         return self._background_page_builder.make_source_section()
+
+    def _make_audio_visualizer_section(self) -> QFrame:
+        from .pages.audio_visualizer import AudioVisualizerEditor
+
+        self._audio_visualizer_editor = AudioVisualizerEditor(self)
+        self._audio_visualizer_editor.set_config(getattr(self, "_audio_visualizer_config", None))
+        return self._audio_visualizer_editor.section
+
+    def set_audio_visualizer_state(self, config) -> None:
+        """回填工程的音频可视化设置（程序侧同步，不发信号）。"""
+        self._audio_visualizer_config = config
+        editor = getattr(self, "_audio_visualizer_editor", None)
+        if editor is not None:
+            editor.set_config(config)
 
     # ------------------------------------------------------------------ rolls page
 
