@@ -1,0 +1,153 @@
+"""音频可视化特征的二进制文件格式（Python 写，Skia sidecar 读）。
+
+全部小端。布局::
+
+    header  <4s H H I I I H H I f f>
+            magic "LKVZ", 格式版本, 保留, 分析帧率, 采样率, 帧数,
+            频段数, 波形点数, 时长毫秒, 最低频率, 最高频率
+    f32[band_count + 1]            频段边界 Hz
+    u16[frames * band_count]       频段强度（行优先，帧 × 频段）
+    u16[frames] × 5                level, low, high, beat, pulse（依次）
+    f64[frames]                    level_integral
+    i16[frames * waveform_points]  波形
+
+强度量化为 ``round(x * 65535)``，波形为 ``round(x * 32767)``。``level_integral``
+保留双精度。新增内容只能追加在末尾并递增 :data:`FORMAT_VERSION`。
+"""
+
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+import numpy as np
+
+from krok_helper.subtitle_render.domain.audio_visualizer import VisualizerAnalysisParams
+from krok_helper.subtitle_render.engine.visualizer.analysis import VisualizerFeatures
+
+MAGIC = b"LKVZ"
+FORMAT_VERSION = 1
+_HEADER = struct.Struct("<4sHHIIIHHIff")
+_UNIT_SCALE = 65535.0
+_WAVE_SCALE = 32767.0
+_ENERGY_FIELDS = ("level", "low", "high", "beat", "pulse")
+
+
+class FeatureFileError(ValueError):
+    """特征文件损坏、截断或版本不符。"""
+
+
+def _quantize_unit(values: np.ndarray) -> np.ndarray:
+    return np.rint(np.clip(values, 0.0, 1.0) * _UNIT_SCALE).astype("<u2")
+
+
+def encode_features(features: VisualizerFeatures) -> bytes:
+    frames, bands = features.frame_count, features.band_count
+    points = int(features.waveform.shape[1])
+    header = _HEADER.pack(
+        MAGIC,
+        FORMAT_VERSION,
+        0,
+        features.rate,
+        features.sample_rate,
+        frames,
+        bands,
+        points,
+        max(int(features.duration_ms), 0),
+        float(features.params.min_freq_hz),
+        float(features.params.max_freq_hz),
+    )
+    parts = [
+        header,
+        np.asarray(features.band_edges_hz, dtype="<f4").tobytes(),
+        _quantize_unit(features.bands).tobytes(),
+    ]
+    parts.extend(_quantize_unit(getattr(features, name)).tobytes() for name in _ENERGY_FIELDS)
+    parts.append(np.asarray(features.level_integral, dtype="<f8").tobytes())
+    parts.append(np.rint(np.clip(features.waveform, -1.0, 1.0) * _WAVE_SCALE).astype("<i2").tobytes())
+    return b"".join(parts)
+
+
+def decode_features(data: bytes, params: VisualizerAnalysisParams | None = None) -> VisualizerFeatures:
+    """解码特征文件；``params`` 缺省时按文件头恢复频段范围，平滑参数记为默认值。"""
+    if len(data) < _HEADER.size:
+        raise FeatureFileError("audio visualizer feature file is truncated")
+    (magic, version, _reserved, rate, sample_rate, frames, bands, points, duration_ms,
+     min_freq, max_freq) = _HEADER.unpack_from(data, 0)
+    if magic != MAGIC:
+        raise FeatureFileError("not an audio visualizer feature file")
+    if version != FORMAT_VERSION:
+        raise FeatureFileError(f"unsupported audio visualizer feature version {version}")
+    if rate <= 0 or sample_rate <= 0 or frames <= 0 or bands <= 0 or points <= 0:
+        raise FeatureFileError("audio visualizer feature header is invalid")
+    expected = (
+        _HEADER.size
+        + 4 * (bands + 1)
+        + 2 * frames * bands
+        + 2 * frames * len(_ENERGY_FIELDS)
+        + 8 * frames
+        + 2 * frames * points
+    )
+    if len(data) != expected:
+        raise FeatureFileError("audio visualizer feature file size does not match its header")
+    offset = _HEADER.size
+
+    def take(dtype: str, count: int) -> np.ndarray:
+        nonlocal offset
+        array = np.frombuffer(data, dtype=dtype, count=count, offset=offset)
+        offset += array.nbytes
+        return array
+
+    edges = take("<f4", bands + 1).astype(np.float64)
+    band_values = take("<u2", frames * bands).reshape(frames, bands).astype(np.float32) / _UNIT_SCALE
+    energies = {
+        name: take("<u2", frames).astype(np.float32) / _UNIT_SCALE for name in _ENERGY_FIELDS
+    }
+    integral = take("<f8", frames).astype(np.float64)
+    waveform = take("<i2", frames * points).reshape(frames, points).astype(np.float32) / _WAVE_SCALE
+    if params is None:
+        params = VisualizerAnalysisParams(
+            band_count=int(bands), min_freq_hz=float(min_freq), max_freq_hz=float(max_freq)
+        )
+    return VisualizerFeatures(
+        rate=int(rate),
+        sample_rate=int(sample_rate),
+        duration_ms=int(duration_ms),
+        params=params,
+        band_edges_hz=edges,
+        bands=band_values,
+        level_integral=integral,
+        waveform=waveform,
+        **energies,
+    )
+
+
+def read_feature_header(path: Path) -> dict[str, int | float]:
+    """只读文件头（供 IR 记录帧数与频段数，不必载入整份数据）。"""
+    with open(path, "rb") as handle:
+        raw = handle.read(_HEADER.size)
+    if len(raw) < _HEADER.size:
+        raise FeatureFileError("audio visualizer feature file is truncated")
+    (magic, version, _reserved, rate, sample_rate, frames, bands, points, duration_ms,
+     min_freq, max_freq) = _HEADER.unpack(raw)
+    if magic != MAGIC or version != FORMAT_VERSION:
+        raise FeatureFileError("not a supported audio visualizer feature file")
+    return {
+        "rate": rate,
+        "sample_rate": sample_rate,
+        "frame_count": frames,
+        "band_count": bands,
+        "waveform_points": points,
+        "duration_ms": duration_ms,
+        "min_freq_hz": min_freq,
+        "max_freq_hz": max_freq,
+    }
+
+
+__all__ = [
+    "FORMAT_VERSION",
+    "FeatureFileError",
+    "decode_features",
+    "encode_features",
+    "read_feature_header",
+]

@@ -32,6 +32,10 @@ from krok_helper.subtitle_render.engine.layout.page.plan import (
 )
 from krok_helper.subtitle_render.engine.timing.timeline import apply_n3_seq_line_breaks
 from krok_helper.subtitle_render.project.store import split_project_paths
+from krok_helper.subtitle_render.domain.audio_visualizer import (
+    AudioVisualizerConfig,
+    audio_visualizer_from_dict,
+)
 from krok_helper.subtitle_render.domain.roll import (
     RollSegmentConfig,
     roll_segment_from_dict,
@@ -768,6 +772,7 @@ class ProjectLoadPlan:
     project_role_names: Any = None
     pre_roll: Optional[RollSegmentConfig] = None
     post_roll: Optional[RollSegmentConfig] = None
+    audio_visualizer: Optional[AudioVisualizerConfig] = None
 
     @classmethod
     def from_data(cls, data: dict) -> "ProjectLoadPlan":
@@ -829,6 +834,11 @@ class ProjectLoadPlan:
             post_roll=(
                 roll_segment_from_dict(source["post_roll"])
                 if isinstance(source.get("post_roll"), dict)
+                else None
+            ),
+            audio_visualizer=(
+                audio_visualizer_from_dict(source["audio_visualizer"])
+                if isinstance(source.get("audio_visualizer"), dict)
                 else None
             ),
         )

@@ -825,6 +825,9 @@
     "响度: 缺少测量结果，{track} 不调整": ["Loudness: no measurement, {track} left unchanged", "ラウドネス：測定結果がないため{track}は調整しません"],
     "响度: {track} 增益 {gain}，超出峰值上限的部分由限幅器处理": ["Loudness: {track} gain {gain}; a limiter handles anything above the peak ceiling", "ラウドネス：{track}のゲイン {gain}。ピーク上限を超える分はリミッターで処理"],
     "响度: {track} 增益 {gain}（受峰值上限限制，目标 {requested}）": ["Loudness: {track} gain {gain} (held back by the peak ceiling, target {requested})", "ラウドネス：{track}のゲイン {gain}（ピーク上限で制限、目標 {requested}）"],
-    "响度: {track} 增益 {gain}": ["Loudness: {track} gain {gain}", "ラウドネス：{track}のゲイン {gain}"]
+    "响度: {track} 增益 {gain}": ["Loudness: {track} gain {gain}", "ラウドネス：{track}のゲイン {gain}"],
+    "音频可视化解码失败：{detail}": ["Could not decode audio for the visualizer: {detail}", "オーディオビジュアライザー用の音声をデコードできませんでした：{detail}"],
+    "找不到用于音频可视化的音频：{path}": ["Audio for the visualizer was not found: {path}", "オーディオビジュアライザー用の音声が見つかりません：{path}"],
+    "音频可视化的音频没有可用的声音：{path}": ["The visualizer audio has no usable sound: {path}", "オーディオビジュアライザー用の音声に使える音がありません：{path}"]
   }
 }

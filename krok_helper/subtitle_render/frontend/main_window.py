@@ -2790,6 +2790,7 @@ class SubtitleRenderWindow(QWidget):
         # 前黑/后黑配置只在工程打开时整体替换（加载态不发信号/不平移标题）。
         self._pre_roll = plan.pre_roll
         self._post_roll = plan.post_roll
+        self._project_document.audio_visualizer = plan.audio_visualizer
         self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         self._roll_refresh_generation += 1  # 丢弃装载前在途的异步结果
         roll_plan = self._current_roll_plan()
@@ -3256,6 +3257,7 @@ class SubtitleRenderWindow(QWidget):
             self._export_clip_range = None
             self._pre_roll = None
             self._post_roll = None
+            self._project_document.audio_visualizer = None
             self._roll_refresh_generation += 1  # 丢弃在途异步结果
             self._preview_panel.set_roll_plan(None)
             self._transport_bar.set_roll_plan(None)
