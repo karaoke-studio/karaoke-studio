@@ -828,6 +828,26 @@
     "响度: {track} 增益 {gain}": ["Loudness: {track} gain {gain}", "ラウドネス：{track}のゲイン {gain}"],
     "音频可视化解码失败：{detail}": ["Could not decode audio for the visualizer: {detail}", "オーディオビジュアライザー用の音声をデコードできませんでした：{detail}"],
     "找不到用于音频可视化的音频：{path}": ["Audio for the visualizer was not found: {path}", "オーディオビジュアライザー用の音声が見つかりません：{path}"],
-    "音频可视化的音频没有可用的声音：{path}": ["The visualizer audio has no usable sound: {path}", "オーディオビジュアライザー用の音声に使える音がありません：{path}"]
+    "音频可视化的音频没有可用的声音：{path}": ["The visualizer audio has no usable sound: {path}", "オーディオビジュアライザー用の音声に使える音がありません：{path}"],
+    "这个音频可视化预设还没有实现，请先选择其他预设。": ["This audio visualizer preset is not available yet. Choose another preset for now.", "このオーディオビジュアライザーのプリセットはまだ使えません。別のプリセットを選んでください。"],
+    "音频可视化需要音频：请使用带音轨的视频背景，或加载独立音频。": ["The audio visualizer needs audio: use a video background with an audio track, or load separate audio.", "オーディオビジュアライザーには音声が必要です。音声トラック付きの動画背景を使うか、別の音声を読み込んでください。"],
+    "Skia 音频可视化描述无效": ["Skia: The audio visualizer description is invalid.", "Skia：オーディオビジュアライザーの記述が無効です。"],
+    "Skia 音频可视化描述必须是对象": ["Skia: The audio visualizer description must be an object.", "Skia：オーディオビジュアライザーの記述はオブジェクトである必要があります。"],
+    "Skia 音频可视化描述版本不符，请重新构建 sidecar": ["Skia: The audio visualizer description version does not match. Rebuild the sidecar.", "Skia：オーディオビジュアライザーの記述のバージョンが一致しません。sidecar を再ビルドしてください。"],
+    "Skia 音频可视化描述包含无效数值": ["Skia: The audio visualizer description contains an invalid value.", "Skia：オーディオビジュアライザーの記述に無効な値があります。"],
+    "Skia 音频可视化强度无效": ["Skia: The audio visualizer intensity is invalid.", "Skia：オーディオビジュアライザーの強さが無効です。"],
+    "Skia 音频可视化时间范围无效": ["Skia: The audio visualizer time range is invalid.", "Skia：オーディオビジュアライザーの時間範囲が無効です。"],
+    "Skia 音频可视化缺少特征文件": ["Skia: The audio visualizer feature file is missing.", "Skia：オーディオビジュアライザーの特徴ファイルがありません。"],
+    "Skia 音频可视化预设尚未实现": ["Skia: This audio visualizer preset is not implemented yet.", "Skia：このオーディオビジュアライザーのプリセットはまだ実装されていません。"],
+    "Skia 无法读取音频可视化特征文件": ["Skia: Could not read the audio visualizer feature file.", "Skia：オーディオビジュアライザーの特徴ファイルを読み込めません。"],
+    "Skia 音频可视化特征文件过大": ["Skia: The audio visualizer feature file is too large.", "Skia：オーディオビジュアライザーの特徴ファイルが大きすぎます。"],
+    "Skia 音频可视化特征文件内容已改变，请重新准备": ["Skia: The audio visualizer feature file has changed. Prepare it again.", "Skia：オーディオビジュアライザーの特徴ファイルが変更されています。もう一度準備してください。"],
+    "Skia 音频可视化特征文件无效": ["Skia: The audio visualizer feature file is invalid.", "Skia：オーディオビジュアライザーの特徴ファイルが無効です。"],
+    "Skia 音频可视化特征文件版本不符，请重新分析音频": ["Skia: The audio visualizer feature file version does not match. Analyze the audio again.", "Skia：オーディオビジュアライザーの特徴ファイルのバージョンが一致しません。音声をもう一度解析してください。"],
+    "Skia 音频可视化特征文件头无效": ["Skia: The audio visualizer feature file header is invalid.", "Skia：オーディオビジュアライザーの特徴ファイルのヘッダーが無効です。"],
+    "Skia 音频可视化特征文件长度不符": ["Skia: The audio visualizer feature file has the wrong size.", "Skia：オーディオビジュアライザーの特徴ファイルのサイズが一致しません。"],
+    "Skia 音频可视化特征文件包含无效数值": ["Skia: The audio visualizer feature file contains an invalid value.", "Skia：オーディオビジュアライザーの特徴ファイルに無効な値があります。"],
+    "Skia 音频可视化特征文件与描述不一致": ["Skia: The audio visualizer feature file does not match its description.", "Skia：オーディオビジュアライザーの特徴ファイルが記述と一致しません。"],
+    "Skia 音频可视化形态与预设不符": ["Skia: The audio visualizer shape does not belong to its preset.", "Skia：オーディオビジュアライザーの形がプリセットに合っていません。"]
   }
 }

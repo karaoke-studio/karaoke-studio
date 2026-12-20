@@ -332,6 +332,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._video_playing: bool = False
         self._t_ms: int = 0
         self._duration_ms: int = 0
+        self._audio_visualizer: Optional[dict] = None
         self._preview_quality = DEFAULT_PREVIEW_QUALITY
 
         self._resize_render_timer = QTimer(self)
@@ -446,6 +447,13 @@ class PreviewGraphicsView(QGraphicsView):
         if normalized == self._duration_ms:
             return
         self._duration_ms = normalized
+        self._subtitle_changed()
+
+    def set_audio_visualizer(self, scene: Optional[dict]) -> None:
+        """音频可视化场景描述（:meth:`VisualizerScene.to_ir`）；None = 不画。"""
+        if scene == self._audio_visualizer:
+            return
+        self._audio_visualizer = scene
         self._subtitle_changed()
 
     @property
@@ -668,7 +676,8 @@ class PreviewGraphicsView(QGraphicsView):
     def _refresh_async_state(self) -> None:
         self._cancel_font_preparation()
         if self.uses_skia_quick_preview:
-            self._quick_preview.set_source(self._track, self._style, self._subtitle_item._extra_tracks, self._duration_ms)
+            self._quick_preview.set_source(self._track, self._style, self._subtitle_item._extra_tracks, self._duration_ms,
+                                           self._audio_visualizer)
             self._note_render_requested()
             self._request_prepared_frame(self._t_ms)
             return
@@ -718,6 +727,7 @@ class PreviewGraphicsView(QGraphicsView):
             duration_ms=self._duration_ms,
             relayout_scope=self._style_relayout_scope,
             roll_shift_ms=roll_shift,
+            audio_visualizer=self._audio_visualizer,
         )
         self._note_render_requested()
         self._request_prepared_frame(self._t_ms)

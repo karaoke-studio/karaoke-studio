@@ -18,6 +18,7 @@
 #include "static_glow.h"
 #include "bitmap_guide.h"
 #include "line_band.h"
+#include "audio_visualizer.h"
 #include "singing_scale.h"
 #include "utopia_transition.h"
 #include "../../model/wipe_point.h"
@@ -132,5 +133,6 @@ struct ResolvedSubtitleInput {
     std::vector<ResolvedLine> lines;
     SkMatrix viewport = SkMatrix::I();
     LineBandTexture lineBand;
+    std::shared_ptr<const AudioVisualizer> visualizer; // drawn under every subtitle element
 };
 }

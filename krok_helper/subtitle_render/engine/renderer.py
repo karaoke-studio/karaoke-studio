@@ -244,6 +244,7 @@ def _render_subtitle_video_prepared(
                 "main_media_end_ms": roll_plan.main_end_ms - roll_plan.pre_ms,
             }
         )
+    freeze_kwargs["audio_visualizer_ir"] = _prepare_visualizer_ir(job, ffmpeg_path, duration_ms, roll_plan, logger)
     job = replace(job, **freeze_kwargs)
     total_frames = resolve_export_range(
         duration_ms, job.fps, job.export_start_ms, job.export_end_ms,
@@ -540,6 +541,25 @@ def _paint_duration_ms(job: RenderJob) -> int:
     return int(job.duration_ms or 0)
 
 
+def _prepare_visualizer_ir(job: RenderJob, ffmpeg_path, duration_ms: int, roll_plan, logger) -> dict | None:
+    """分析可视化所用音频（命中缓存时很快），返回随场景发送的描述。"""
+    config = job.audio_visualizer
+    if config is None or not config.enabled:
+        return None
+    from krok_helper.subtitle_render.engine.visualizer.scene import (
+        prepare_visualizer_scene,
+        visualizer_audio_path,
+    )
+
+    active_roll = roll_plan is not None and roll_plan.active
+    start_ms = roll_plan.pre_ms if active_roll else 0
+    end_ms = roll_plan.main_end_ms if active_roll else duration_ms
+    audio = visualizer_audio_path(job.background_source, job.background_video_path, job.audio_path)
+    logger(SourceMessage("分析音频可视化特征……"))
+    scene = prepare_visualizer_scene(config, audio, start_ms=start_ms, end_ms=end_ms, ffmpeg_path=Path(ffmpeg_path))
+    return scene.to_ir() if scene is not None else None
+
+
 def _job_roll_shift_ms(job: RenderJob) -> int:
     """歌词展示层整体后移量（前黑自动偏移；0 = 无前黑/关闭偏移）。"""
 
@@ -570,6 +590,7 @@ def _write_frames_skia(
         reuse_range_mapping=True, borrow_rgba=True,
         width=job.width, height=job.height, fps=job.fps,
         duration_ms=_paint_duration_ms(job), roll_shift_ms=_job_roll_shift_ms(job),
+        audio_visualizer=job.audio_visualizer_ir,
         renderer_path=renderer_path, should_cancel=should_cancel, on_log=logger,
         threads=job.render_workers,
         profile_context=profile_context(job),

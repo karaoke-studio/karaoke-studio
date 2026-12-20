@@ -197,6 +197,7 @@ from krok_helper.subtitle_render.sources.guide_symbols import (
     is_vector_guide_symbol_file,
 )
 from krok_helper.subtitle_render.frontend.workflow.background_tasks import (
+    _AudioVisualizerPrepareWorker,
     _WorkerBenchmarkWorker,
     _MediaProbeWorker,
     _N3ImportWorker,
@@ -2797,6 +2798,7 @@ class SubtitleRenderWindow(QWidget):
         self._preview_panel.set_roll_plan(roll_plan if roll_plan.active else None)
         self._transport_bar.set_roll_plan(roll_plan if roll_plan.active else None)
         self._tracks_view.set_timing_display_offset(roll_plan.lyric_shift_ms)
+        self._refresh_audio_visualizer()
         # Project/N3 role payloads are authoritative.  Populate missing role
         # schemes only after those payloads have replaced source-LRC markers;
         # otherwise a transient ``【アクア】`` marker can auto-create an unrelated
@@ -3258,6 +3260,7 @@ class SubtitleRenderWindow(QWidget):
             self._pre_roll = None
             self._post_roll = None
             self._project_document.audio_visualizer = None
+            self._refresh_audio_visualizer()
             self._roll_refresh_generation += 1  # 丢弃在途异步结果
             self._preview_panel.set_roll_plan(None)
             self._transport_bar.set_roll_plan(None)
@@ -7434,6 +7437,77 @@ class SubtitleRenderWindow(QWidget):
             transport_bar=self._transport_bar,
             roll_plan=roll_plan if roll_plan.active else None,
         )
+        self._refresh_audio_visualizer()
+
+    def _refresh_audio_visualizer(self) -> None:
+        """按当前设置、音频与前黑时间线准备预览用的音频可视化（后台分析）。"""
+        if not hasattr(self, "_preview_panel"):
+            return
+        from krok_helper.subtitle_render.engine.visualizer.scene import (
+            IMPLEMENTED_PRESETS,
+            visualizer_audio_path,
+        )
+
+        config = self._project_document.audio_visualizer
+        audio = None
+        if config is not None and config.enabled and config.normalized().preset in IMPLEMENTED_PRESETS:
+            separate_audio = (
+                self._audio_path
+                if self._audio_path is not None and self._audio_path != self._video_path
+                else None
+            )
+            audio = visualizer_audio_path(self._background_source, self._video_path, separate_audio)
+        if audio is None:
+            self._audio_visualizer_request = None
+            self._audio_visualizer_generation = getattr(self, "_audio_visualizer_generation", 0) + 1
+            self._preview_panel.set_audio_visualizer(None)
+            return
+        roll_plan = self._current_roll_plan()
+        start_ms = roll_plan.pre_ms if roll_plan.active else 0
+        end_ms = roll_plan.main_end_ms if roll_plan.active else None
+        request = (config.normalized(), str(audio), start_ms, end_ms)
+        if request == getattr(self, "_audio_visualizer_request", None):
+            return
+        self._audio_visualizer_request = request
+        self._audio_visualizer_generation = getattr(self, "_audio_visualizer_generation", 0) + 1
+        thread = QThread(self)
+        worker = _AudioVisualizerPrepareWorker(
+            self._audio_visualizer_generation, config=config, audio_path=audio, start_ms=start_ms, end_ms=end_ms,
+            ffmpeg_dir=self._resolve_ffmpeg_dir(),
+        )
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.done.connect(self._on_audio_visualizer_prepared)
+        worker.done.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(lambda task=thread: self._forget_audio_visualizer_task(task))
+        thread.start()
+        # 无父 worker 需要显式持有引用，否则会在运行中被回收（同前黑重算任务）。
+        tasks = getattr(self, "_audio_visualizer_tasks", [])
+        tasks.append((thread, worker))
+        self._audio_visualizer_tasks = tasks
+
+    def _forget_audio_visualizer_task(self, thread) -> None:
+        self._audio_visualizer_tasks = [
+            pair for pair in getattr(self, "_audio_visualizer_tasks", []) if pair[0] is not thread
+        ]
+
+    def _on_audio_visualizer_prepared(self, generation: int, scene: object, error: object) -> None:
+        if generation != getattr(self, "_audio_visualizer_generation", 0):
+            return  # 设置或音频已变，丢弃过期结果
+        if error is not None:
+            self._audio_visualizer_request = None
+            self._preview_panel.set_audio_visualizer(None)
+            InfoBar.warning(
+                title=render_text("音频可视化"),
+                content=localized_processing_message(error),
+                parent=self,
+                position=InfoBarPosition.BOTTOM_RIGHT,
+                duration=6000,
+            )
+            return
+        self._preview_panel.set_audio_visualizer(scene)
 
     def _apply_style(self, style: Style) -> None:
         previous = self._style
@@ -13297,6 +13371,7 @@ class SubtitleRenderWindow(QWidget):
                     if self._video_info is not None
                     else ""
                 ),
+                audio_visualizer=self._project_document.audio_visualizer,
             )
         )
         if result.used_default_name:

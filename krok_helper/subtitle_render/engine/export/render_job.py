@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 from krok_helper.subtitle_render.engine.export.encoder_select import (
@@ -10,6 +11,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     DEFAULT_QUALITY,
     DEFAULT_VIDEO_BITRATE_MBPS,
 )
+from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.roll import RollSegmentConfig
@@ -136,3 +138,7 @@ class RenderJob:
     export_start_ms: int = 0
     export_end_ms: int | None = None
     """Optional clip in complete display-timeline coordinates; end is exclusive."""
+    audio_visualizer: AudioVisualizerConfig | None = None
+    """音频可视化设置；``None`` 或未启用时不画可视化。"""
+    audio_visualizer_ir: dict[str, Any] | None = field(default=None, compare=False, hash=False)
+    """渲染器分析音频后冻结的可视化场景描述（:meth:`VisualizerScene.to_ir`）。"""

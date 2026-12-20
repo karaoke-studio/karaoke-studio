@@ -52,7 +52,7 @@ void includeShadowPaint(SkRect& bounds, const StaticShadow& shadow) {
 
 PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
     : width_(input.width), height_(input.height), viewport_(input.viewport),
-      lineBand_(input.lineBand) {
+      lineBand_(input.lineBand), visualizer_(input.visualizer) {
     if (width_ < 1 || height_ < 1 || width_ > 8192 || height_ > 8192)
         throw std::runtime_error("Skia: invalid resolved canvas size");
     if (!viewport_.isFinite())
@@ -598,6 +598,7 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
 bool PreparedScene::hasContent(int tMs) const {
     // Mirrors draw(): a frame that only receives the transparent clear is
     // empty. Line bands count while any band's line is on screen.
+    if (visualizer_ && visualizer_->visibleAt(tMs)) return true;
     if (lineBand_.image && lineBand_.opacity > 0)
         for (const auto& line : lines_)
             if (tMs >= line.startMs && tMs < line.endMs && !line.lineBand.isEmpty()) return true;
@@ -612,6 +613,8 @@ bool PreparedScene::hasContent(int tMs) const {
 
 void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
     canvas.clear(SK_ColorTRANSPARENT);
+    // The visualizer is a full-frame layer: the subtitle viewport transform does not move it.
+    if (visualizer_ && visualizer_->visibleAt(tMs)) visualizer_->draw(canvas, tMs, float(width_), float(height_));
     if (lineBand_.image) {
         SkAutoCanvasRestore restoreBand(&canvas, !viewport_.isIdentity());
         if (!viewport_.isIdentity()) canvas.concat(viewport_);

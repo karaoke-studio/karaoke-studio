@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +12,14 @@ import pytest
 from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     DEFAULT_VISUALIZER_PRESET,
+    INTENSITY_MAX,
     VISUALIZER_PRESETS,
+    VISUALIZER_PRESET_DOT_WAVE,
     AudioVisualizerConfig,
     VisualizerAnalysisParams,
     audio_visualizer_from_dict,
     audio_visualizer_to_dict,
+    variants_for,
 )
 from krok_helper.subtitle_render.engine.visualizer import analysis
 from krok_helper.subtitle_render.engine.visualizer.analysis import (
@@ -35,6 +40,17 @@ from krok_helper.subtitle_render.engine.visualizer.feature_file import (
     encode_features,
     read_feature_header,
 )
+from krok_helper.subtitle_render.domain.background import BackgroundSource
+from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
+from krok_helper.subtitle_render.engine.export.render_job_policy import validate_render_job
+from krok_helper.subtitle_render.engine.visualizer.scene import (
+    IMPLEMENTED_PRESETS,
+    VisualizerScene,
+    prepare_visualizer_scene,
+    visualizer_audio_path,
+)
+from krok_helper.subtitle_render.frontend.workflow.export_controller import ExportJobController, ExportJobInputs
 from krok_helper.subtitle_render.project.load import ProjectLoadPlan
 from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
 from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
@@ -87,9 +103,21 @@ def test_config_normalizes_out_of_range_values() -> None:
 def test_config_dict_round_trip_keeps_every_preset() -> None:
     assert len(VISUALIZER_PRESETS) == 6
     for preset in VISUALIZER_PRESETS:
-        config = AudioVisualizerConfig(enabled=True, preset=preset, color_scheme="fire", band_count=96,
+        variant = variants_for(preset)[-1]
+        config = AudioVisualizerConfig(enabled=True, preset=preset, color_scheme="ruby", variant=variant,
+                                       show_background=False, intensity=1.75, band_count=96,
                                        min_freq_hz=60, max_freq_hz=12_000, attack_ms=5, release_ms=300)
         assert audio_visualizer_from_dict(audio_visualizer_to_dict(config)) == config
+
+
+def test_unknown_scheme_and_variant_fall_back_to_defaults() -> None:
+    config = AudioVisualizerConfig(color_scheme="fire", variant="spiral", intensity=99).normalized()
+    assert config.color_scheme == "default"
+    assert config.variant == "default"
+    assert config.intensity == INTENSITY_MAX
+    # 形态属于预设：别的预设的形态名不能借用。
+    assert AudioVisualizerConfig(preset="dot_wave", variant="linear_bands").normalized().variant == "default"
+    assert AudioVisualizerConfig(preset="neon_ring", variant="linear_bands").normalized().variant == "linear_bands"
 
 
 def test_config_from_dict_tolerates_garbage() -> None:
@@ -322,3 +350,212 @@ def test_decode_command_reads_first_audio_stream_as_mono_float() -> None:
     assert command[command.index("-ac") + 1] == "1"
     assert command[command.index("-ar") + 1] == str(SAMPLE_RATE)
     assert command[command.index("-f") + 1] == "f32le"
+
+
+# --------------------------------------------------------------------------- P2：场景描述与导出
+
+
+def _feature_file(tmp_path: Path, seconds: float = 3.0) -> "VisualizerFeatureFile":
+    """一段 3 秒的合成音频：1 秒静音后接带鼓点的正弦。"""
+    rate = 48_000
+    t = np.arange(int(seconds * rate)) / rate
+    samples = np.where(t >= 1.0, 0.5 * np.sin(2 * np.pi * 220 * t), 0.0)
+    for kick in (1.5, 2.0, 2.5):
+        window = (t >= kick) & (t < kick + 0.08)
+        samples[window] += 0.9 * np.sin(2 * np.pi * 55 * (t[window] - kick)) * np.exp(-(t[window] - kick) * 40)
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"synthetic")
+    return load_or_analyze(audio, AudioVisualizerConfig().analysis_params(),
+                           decoder=lambda _path, _sr: samples.astype(np.float32),
+                           cache_dir=tmp_path / "cache")
+
+
+def _scene(tmp_path: Path, **config) -> VisualizerScene:
+    features = _feature_file(tmp_path)
+    settings = dict(enabled=True) | config
+    return VisualizerScene(AudioVisualizerConfig(**settings).normalized(), features, start_ms=0,
+                           end_ms=features.duration_ms)
+
+
+def test_scene_ir_describes_preset_window_and_feature_file(tmp_path) -> None:
+    scene = _scene(tmp_path, variant="linear_bands", color_scheme="gold", show_background=False, intensity=1.5)
+    ir = scene.to_ir()
+    assert ir["schema"] == 1
+    assert (ir["preset"], ir["variant"], ir["color_scheme"]) == ("neon_ring", "linear_bands", "gold")
+    assert ir["show_background"] is False and ir["intensity"] == 1.5
+    assert (ir["start_ms"], ir["end_ms"]) == (0, scene.features.duration_ms)
+    feature = ir["features"]
+    assert Path(feature["path"]) == scene.features.path and len(feature["sha256"]) == 64
+    assert (feature["frames"], feature["bands"], feature["rate"]) == (
+        scene.features.frame_count, scene.features.band_count, scene.features.rate)
+
+
+def test_prepared_window_follows_pre_roll_and_ends_with_the_audio(tmp_path) -> None:
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"synthetic")
+    samples = np.zeros(48_000 * 2, dtype=np.float32)
+    samples[::100] = 0.5
+    config = AudioVisualizerConfig(enabled=True)
+
+    def prepare(**window):
+        return prepare_visualizer_scene(config, audio, decoder=lambda _p, _sr: samples, cache_dir=tmp_path, **window)
+
+    scene = prepare(start_ms=3_000)
+    assert (scene.start_ms, scene.end_ms) == (3_000, 5_000)
+    assert prepare(start_ms=3_000, end_ms=4_000).end_ms == 4_000
+    assert prepare(start_ms=0, end_ms=60_000).end_ms == 2_000
+    assert prepare_visualizer_scene(AudioVisualizerConfig(enabled=False), audio, start_ms=0) is None
+
+
+def test_unimplemented_presets_and_missing_audio_are_refused(tmp_path) -> None:
+    with pytest.raises(ProcessingError, match="还没有实现"):
+        prepare_visualizer_scene(AudioVisualizerConfig(enabled=True, preset="audio_tunnel"), tmp_path / "a.wav",
+                                 start_ms=0, decoder=lambda _p, _sr: np.zeros(10, dtype=np.float32))
+    with pytest.raises(ProcessingError, match="需要音频"):
+        prepare_visualizer_scene(AudioVisualizerConfig(enabled=True), None, start_ms=0,
+                                 decoder=lambda _p, _sr: np.zeros(10, dtype=np.float32))
+
+
+def test_visualizer_follows_the_embedded_track_of_a_video_background(tmp_path) -> None:
+    video, song = tmp_path / "bg.mp4", tmp_path / "song.wav"
+    assert visualizer_audio_path(BackgroundSource(kind="video", path=str(video)), video, None) == video
+    assert visualizer_audio_path(BackgroundSource(kind="solid"), None, song) == song
+    assert visualizer_audio_path(BackgroundSource(kind="image", path="a.png"), None, song) == song
+    assert visualizer_audio_path(BackgroundSource(kind="solid"), None, None) is None
+
+
+def test_skia_ir_carries_the_visualizer_under_the_subtitles(monkeypatch) -> None:
+    from krok_helper.subtitle_render.engine.render import skia_ir
+
+    monkeypatch.setattr(skia_ir, "_build_skia_render_ir", lambda *_a, **_k: {"track": {}, "skia_layout": {}})
+    built = skia_ir.build_skia_render_ir(None, None, measure=None, resolve_font=None,
+                                         audio_visualizer={"schema": 1, "preset": "neon_ring"})
+    assert built["audio_visualizer"] == {"schema": 1, "preset": "neon_ring"}
+    plain = skia_ir.build_skia_render_ir(None, None, measure=None, resolve_font=None)
+    assert "audio_visualizer" not in plain
+
+
+def _export_inputs(tmp_path: Path, **changes) -> ExportJobInputs:
+    values = dict(
+        track=None, style=Style(), background_video_path=None,
+        background_source=BackgroundSource(kind="solid", color="#000000"), audio_path=tmp_path / "song.wav",
+        output_directory=str(tmp_path), output_name="viz", default_output_name="viz", extra_tracks=(),
+        width=1920, height=1080, fps=60, duration_ms=5_000, include_audio=True, encoder_mode="cpu", crf=18,
+        preset="medium", codec="h264", gpu_export_enabled=True,
+    )
+    return ExportJobInputs(**(values | changes))
+
+
+def test_export_without_subtitles_needs_an_enabled_visualizer(tmp_path) -> None:
+    (tmp_path / "song.wav").write_bytes(b"audio")
+    with pytest.raises(ProcessingError, match="请先加载字幕文件"):
+        ExportJobController.build(_export_inputs(tmp_path))
+    with pytest.raises(ProcessingError, match="请先加载字幕文件"):
+        ExportJobController.build(_export_inputs(tmp_path, audio_visualizer=AudioVisualizerConfig(enabled=False)))
+    with pytest.raises(ProcessingError, match="还没有实现"):
+        ExportJobController.build(
+            _export_inputs(tmp_path, audio_visualizer=AudioVisualizerConfig(enabled=True, preset="hud_radar")))
+    job = ExportJobController.build(
+        _export_inputs(tmp_path, audio_visualizer=AudioVisualizerConfig(enabled=True))).job
+    assert job.track.lines == [] and job.audio_visualizer.enabled
+    validate_render_job(job)
+    with pytest.raises(ProcessingError, match="有效的字幕文件"):
+        validate_render_job(replace(job, audio_visualizer=None))
+
+
+def test_disabled_visualizer_is_not_sent_with_the_export(tmp_path) -> None:
+    lines = [TimingLine(chars=[TimingChar(text="a", start_ms=100)], end_ms=900)]
+    job = ExportJobController.build(_export_inputs(
+        tmp_path, track=TimingTrack(lines=lines), audio_visualizer=AudioVisualizerConfig(enabled=False))).job
+    assert job.audio_visualizer is None
+
+
+# --------------------------------------------------------------------------- P2：真 sidecar 绘制
+
+
+@pytest.fixture
+def binary(monkeypatch):
+    path = os.environ.get("KROK_TEST_SKIA_SIDECAR")
+    if not path:
+        pytest.skip("Set KROK_TEST_SKIA_SIDECAR to the Skia sidecar executable")
+    assert Path(path).is_file()
+    monkeypatch.setenv("KROK_SUBTITLE_SKIA_RENDERER", path)
+    return path
+
+
+def _render(binary, ir, times, target="raster"):
+    from PyQt6.QtWidgets import QApplication
+
+    from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
+    from test_subtitle_skia_protocol import collect
+
+    QApplication.instance() or QApplication([])
+    selection = SkiaSelection(target, "none", os.environ.get("KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE", "1") != "0")
+    with SkiaRendererProcess(binary, selection=selection) as process:
+        process.configure(TimingTrack(), Style(), width=480, height=270, fps=60, duration_ms=4_000,
+                          audio_visualizer=ir)
+        frames, _ = collect(process, list(times))
+    return frames
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_sidecar_draws_the_visualizer_only_inside_its_window(binary, tmp_path, target) -> None:
+    scene = _scene(tmp_path)
+    ir = dict(scene.to_ir(), start_ms=500, end_ms=3_400)
+    before, inside, loud, after = _render(binary, ir, [100, 900, 2_600, 3_600], target)
+    assert not before[..., 3].any() and not after[..., 3].any()
+    # 预设背景铺满整个画面；有声段的频谱比静音段更亮。
+    assert inside[..., 3].min() == 255 and loud[..., 3].min() == 255
+    assert loud[..., :3].astype(int).sum() > inside[..., :3].astype(int).sum()
+
+
+IMPLEMENTED_SHAPES = [(preset, variant) for preset in sorted(IMPLEMENTED_PRESETS) for variant in variants_for(preset)]
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize(("preset", "variant"), IMPLEMENTED_SHAPES)
+def test_sidecar_draws_every_shape_over_a_transparent_layer(binary, tmp_path, preset, variant) -> None:
+    ir = _scene(tmp_path, preset=preset, variant=variant, show_background=False).to_ir()
+    frame = _render(binary, ir, [2_600])[0]
+    alpha = frame[..., 3]
+    assert alpha[0, 0] == 0 and alpha.max() > 200
+    assert 0.002 < (alpha > 64).mean() < 0.5
+
+
+@pytest.mark.real_skia
+def test_sidecar_rejects_unknown_values_and_changed_feature_files(binary, tmp_path) -> None:
+    from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSidecarOutdatedError
+
+    ir = _scene(tmp_path).to_ir()
+    with pytest.raises(SkiaSidecarOutdatedError):
+        _render(binary, dict(ir, variant="spiral"), [900])
+    changed = dict(ir, features=dict(ir["features"], sha256="0" * 64))
+    with pytest.raises(NativeRendererError, match="特征文件"):
+        _render(binary, changed, [900])
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset", sorted(IMPLEMENTED_PRESETS))
+def test_sidecar_frames_depend_only_on_their_time(binary, tmp_path, preset) -> None:
+    """粒子与镜头都由时间和特征推出：先画后面的帧再回头画，结果相同。"""
+    ir = _scene(tmp_path, preset=preset).to_ir()
+    first, later, again = _render(binary, ir, [2_600, 1_200, 2_600])
+    assert np.array_equal(first, again)
+    assert not np.array_equal(first, later)
+
+
+@pytest.mark.real_skia
+def test_sidecar_refuses_a_shape_from_another_preset(binary, tmp_path) -> None:
+    from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+
+    ir = _scene(tmp_path).to_ir()
+    with pytest.raises(NativeRendererError, match="形态与预设不符"):
+        _render(binary, dict(ir, preset="neon_ring", variant="dot_ring"), [900])
+
+
+def test_dot_wave_offers_rays_and_dot_columns() -> None:
+    assert variants_for(VISUALIZER_PRESET_DOT_WAVE) == ("default", "dot_ring")
+    config = AudioVisualizerConfig(preset=VISUALIZER_PRESET_DOT_WAVE, variant="linear_bands").normalized()
+    assert config.variant == "default"

@@ -1,0 +1,124 @@
+"""把音频可视化设置与分析好的特征文件组装成 Skia 场景描述。
+
+Skia sidecar 在字幕之下按预设枚举绘制可视化；这里决定用哪段音频、何时显示、
+特征文件在哪，并生成随场景 IR 发给 sidecar 的 ``audio_visualizer`` 对象。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from krok_helper.errors import ProcessingError
+from krok_helper.messages import SourceMessage
+from krok_helper.subtitle_render.domain.audio_visualizer import (
+    VISUALIZER_PRESET_DOT_WAVE,
+    VISUALIZER_PRESET_NEON_RING,
+    AudioVisualizerConfig,
+)
+from krok_helper.subtitle_render.domain.background import BackgroundSource
+from krok_helper.subtitle_render.engine.visualizer.cache import (
+    VisualizerFeatureFile,
+    ffmpeg_decoder,
+    load_or_analyze,
+)
+
+IMPLEMENTED_PRESETS = frozenset({VISUALIZER_PRESET_NEON_RING, VISUALIZER_PRESET_DOT_WAVE})
+"""sidecar 已能绘制的预设；其余预设随后续阶段补齐。"""
+
+IR_SCHEMA = 1
+
+
+@dataclass(frozen=True)
+class VisualizerScene:
+    """一次预览或导出所用的可视化：设置、特征文件与显示区间（展示时间轴毫秒）。"""
+
+    config: AudioVisualizerConfig
+    features: VisualizerFeatureFile
+    start_ms: int
+    """音频第 0 毫秒落在展示时间轴上的位置（前黑时为前黑长度）。"""
+    end_ms: int
+    """可视化停止显示的展示时刻（不含）。"""
+
+    def to_ir(self) -> dict[str, Any]:
+        config = self.config.normalized()
+        return {
+            "schema": IR_SCHEMA,
+            "preset": config.preset,
+            "variant": config.variant,
+            "color_scheme": config.color_scheme,
+            "show_background": config.show_background,
+            "intensity": round(float(config.intensity), 4),
+            "start_ms": int(self.start_ms),
+            "end_ms": int(self.end_ms),
+            "features": {
+                "path": str(self.features.path),
+                "sha256": self.features.sha256,
+                "frames": self.features.frame_count,
+                "bands": self.features.band_count,
+                "rate": self.features.rate,
+            },
+        }
+
+
+def visualizer_audio_path(
+    background_source: Optional[BackgroundSource],
+    background_video_path: Optional[Path],
+    audio_path: Optional[Path],
+) -> Optional[Path]:
+    """可视化跟随的音频：视频背景用视频内嵌音轨，其他背景用独立音频。"""
+    if background_source is not None and background_source.kind == "video":
+        return background_video_path or (Path(background_source.path) if background_source.path else None)
+    if audio_path is not None:
+        return audio_path
+    return background_video_path if background_source is None else None
+
+
+def require_supported_preset(config: AudioVisualizerConfig) -> None:
+    if config.normalized().preset not in IMPLEMENTED_PRESETS:
+        raise ProcessingError(SourceMessage("这个音频可视化预设还没有实现，请先选择其他预设。"))
+
+
+def prepare_visualizer_scene(
+    config: Optional[AudioVisualizerConfig],
+    audio_path: Optional[Path],
+    *,
+    start_ms: int,
+    end_ms: Optional[int] = None,
+    ffmpeg_path: Optional[Path] = None,
+    decoder: Optional[Callable[[Path, int], Any]] = None,
+    cache_dir: Optional[Path] = None,
+) -> Optional[VisualizerScene]:
+    """分析（或读取缓存）并返回场景；未启用可视化时返回 ``None``。
+
+    显示区间从 ``start_ms`` 起到音频结束；``end_ms`` 给出时取两者较早者。
+    """
+    if config is None or not config.enabled:
+        return None
+    config = config.normalized()
+    require_supported_preset(config)
+    if audio_path is None:
+        raise ProcessingError(SourceMessage("音频可视化需要音频：请使用带音轨的视频背景，或加载独立音频。"))
+    if decoder is None:
+        if ffmpeg_path is None:
+            from krok_helper.ffmpeg import find_tool
+
+            ffmpeg_path = find_tool("ffmpeg.exe", None)
+        decoder = ffmpeg_decoder(ffmpeg_path)
+    features = load_or_analyze(Path(audio_path), config.analysis_params(), decoder=decoder, cache_dir=cache_dir)
+    start = max(int(start_ms), 0)
+    end = start + max(int(features.duration_ms), 0)
+    if end_ms is not None:
+        end = min(end, int(end_ms))
+    end = max(end, start)
+    return VisualizerScene(config=config, features=features, start_ms=start, end_ms=end)
+
+
+__all__ = [
+    "IMPLEMENTED_PRESETS",
+    "VisualizerScene",
+    "prepare_visualizer_scene",
+    "require_supported_preset",
+    "visualizer_audio_path",
+]

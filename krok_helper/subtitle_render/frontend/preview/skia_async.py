@@ -137,9 +137,11 @@ class SkiaAsyncSubtitleRenderer(QObject):
                 self._pending = self._last_request
             self._condition.notify()
 
-    def set_state(self, track, style, extra_tracks=None, *, duration_ms=None, relayout_scope=None, roll_shift_ms=0):
+    def set_state(self, track, style, extra_tracks=None, *, duration_ms=None, relayout_scope=None, roll_shift_ms=0,
+                  audio_visualizer=None):
         with self._condition:
-            self._state = (track, style, list(extra_tracks or []), duration_ms, relayout_scope, roll_shift_ms)
+            self._state = (track, style, list(extra_tracks or []), duration_ms, relayout_scope, roll_shift_ms,
+                           audio_visualizer)
             self._prepared_generation = capabilities_generation()  # Owners prepare before set_state.
             self._state_epoch += 1
             self._version += 1
@@ -226,11 +228,11 @@ class SkiaAsyncSubtitleRenderer(QObject):
                         renderer.start()
                     if configured_version != version:
                         stage = "configure"
-                        track, style, extras, duration, scope, roll_shift = state
+                        track, style, extras, duration, scope, roll_shift, visualizer = state
                         self.renderProgress.emit(0, "Skia 字幕准备")
                         renderer.configure(track, style, width=target[0], height=target[1], dpr=target[2], fps=60,
                                            extra_tracks=extras, duration_ms=duration, relayout_scope=scope,
-                                           roll_shift_ms=roll_shift or 0)
+                                           roll_shift_ms=roll_shift or 0, audio_visualizer=visualizer)
                         configured_version = version
                         if renderer.omitted:
                             from krok_helper.subtitle_render.engine.render.skia_omission import omission_summary

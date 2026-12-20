@@ -45,7 +45,46 @@ VISUALIZER_PRESETS: tuple[str, ...] = (
 )
 DEFAULT_VISUALIZER_PRESET = VISUALIZER_PRESET_NEON_RING
 
-DEFAULT_COLOR_SCHEME = "default"
+# --------------------------------------------------------------------------- 配色与形态
+
+COLOR_SCHEME_DEFAULT = "default"
+"""预设自带的配色（霓虹环形频谱为冰蓝）。"""
+
+VISUALIZER_COLOR_SCHEMES: tuple[str, ...] = (
+    COLOR_SCHEME_DEFAULT,
+    "gold",
+    "emerald",
+    "ruby",
+    "violet",
+    "rose",
+)
+DEFAULT_COLOR_SCHEME = COLOR_SCHEME_DEFAULT
+
+VARIANT_DEFAULT = "default"
+"""各预设的默认形态。"""
+
+VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
+    VISUALIZER_PRESET_NEON_RING: (
+        VARIANT_DEFAULT,  # 环形尖峰
+        "circular_bands",
+        "linear_spikes",
+        "linear_bands",
+    ),
+    VISUALIZER_PRESET_DOT_WAVE: (
+        VARIANT_DEFAULT,  # 射线与端点圆点
+        "dot_ring",
+    ),
+}
+"""各预设可选的形态；未列出的预设只有默认形态。"""
+
+INTENSITY_MIN = 0.25
+INTENSITY_MAX = 3.0
+DEFAULT_INTENSITY = 1.0
+"""频谱高度的倍率。"""
+
+
+def variants_for(preset: str) -> tuple[str, ...]:
+    return VISUALIZER_VARIANTS.get(preset, (VARIANT_DEFAULT,))
 
 
 # --------------------------------------------------------------------------- 分析参数范围
@@ -113,13 +152,17 @@ class VisualizerAnalysisParams:
 class AudioVisualizerConfig:
     """工程级音频可视化设置（写入 ``.yurika`` 的 ``audio_visualizer`` 键）。
 
-    ``preset`` 与 ``color_scheme`` 是稳定业务键，界面显示文字另行翻译。
-    频段与平滑参数决定分析结果；画面参数随后续阶段按预设增加。
+    ``preset``、``variant`` 与 ``color_scheme`` 是稳定业务键，界面显示文字另行翻译。
+    频段与平滑参数决定分析结果；其余是画面参数。
     """
 
     enabled: bool = False
     preset: str = DEFAULT_VISUALIZER_PRESET
     color_scheme: str = DEFAULT_COLOR_SCHEME
+    variant: str = VARIANT_DEFAULT
+    show_background: bool = True
+    """绘制预设自带的背景；关闭时可视化叠在工程背景上。"""
+    intensity: float = DEFAULT_INTENSITY
     band_count: int = DEFAULT_BAND_COUNT
     min_freq_hz: float = DEFAULT_MIN_FREQ_HZ
     max_freq_hz: float = DEFAULT_MAX_FREQ_HZ
@@ -128,7 +171,10 @@ class AudioVisualizerConfig:
 
     def normalized(self) -> "AudioVisualizerConfig":
         preset = self.preset if self.preset in VISUALIZER_PRESETS else DEFAULT_VISUALIZER_PRESET
-        scheme = str(self.color_scheme).strip() if isinstance(self.color_scheme, str) else ""
+        scheme = self.color_scheme.strip() if isinstance(self.color_scheme, str) else ""
+        if scheme not in VISUALIZER_COLOR_SCHEMES:
+            scheme = DEFAULT_COLOR_SCHEME
+        variant = self.variant if self.variant in variants_for(preset) else VARIANT_DEFAULT
         min_freq = _clamp_float(
             self.min_freq_hz, FREQ_MIN_HZ, FREQ_MAX_HZ / MIN_FREQ_RATIO, DEFAULT_MIN_FREQ_HZ
         )
@@ -137,7 +183,10 @@ class AudioVisualizerConfig:
         return AudioVisualizerConfig(
             enabled=bool(self.enabled),
             preset=preset,
-            color_scheme=scheme or DEFAULT_COLOR_SCHEME,
+            color_scheme=scheme,
+            variant=variant,
+            show_background=self.show_background is not False,
+            intensity=_clamp_float(self.intensity, INTENSITY_MIN, INTENSITY_MAX, DEFAULT_INTENSITY),
             band_count=_clamp_int(self.band_count, BAND_COUNT_MIN, BAND_COUNT_MAX, DEFAULT_BAND_COUNT),
             min_freq_hz=min_freq,
             max_freq_hz=max_freq,
@@ -162,6 +211,9 @@ def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:
         "enabled": normalized.enabled,
         "preset": normalized.preset,
         "color_scheme": normalized.color_scheme,
+        "variant": normalized.variant,
+        "show_background": normalized.show_background,
+        "intensity": normalized.intensity,
         "band_count": normalized.band_count,
         "min_freq_hz": normalized.min_freq_hz,
         "max_freq_hz": normalized.max_freq_hz,
@@ -179,6 +231,9 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
         enabled=payload.get("enabled") is True,
         preset=str(payload.get("preset") or defaults.preset),
         color_scheme=str(payload.get("color_scheme") or defaults.color_scheme),
+        variant=str(payload.get("variant") or defaults.variant),
+        show_background=payload.get("show_background") is not False,
+        intensity=payload.get("intensity", defaults.intensity),  # type: ignore[arg-type]
         band_count=payload.get("band_count", defaults.band_count),  # type: ignore[arg-type]
         min_freq_hz=payload.get("min_freq_hz", defaults.min_freq_hz),  # type: ignore[arg-type]
         max_freq_hz=payload.get("max_freq_hz", defaults.max_freq_hz),  # type: ignore[arg-type]
@@ -198,6 +253,9 @@ __all__ = [
     "VISUALIZER_PRESET_DOT_WAVE",
     "VISUALIZER_PRESET_HUD_RADAR",
     "DEFAULT_VISUALIZER_PRESET",
+    "VISUALIZER_COLOR_SCHEMES",
+    "VISUALIZER_VARIANTS",
+    "variants_for",
     "audio_visualizer_to_dict",
     "audio_visualizer_from_dict",
 ]

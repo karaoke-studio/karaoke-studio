@@ -1,0 +1,107 @@
+#pragma once
+// Building blocks shared by the audio visualizer presets. Everything here is a
+// pure function of the frame time and the sampled audio features: no state is
+// carried between frames, so any frame can be drawn on its own (preview seeks,
+// parallel export workers) and always looks the same.
+#include "audio_visualizer.h"
+#include "include/core/SkColor.h"
+#include "include/core/SkMatrix.h"
+#include "include/core/SkPath.h"
+#include "include/core/SkPoint.h"
+#include "include/core/SkRefCnt.h"
+#include "include/core/SkShader.h"
+
+#include <cmath>
+#include <cstdint>
+#include <initializer_list>
+#include <vector>
+
+class SkCanvas;
+
+namespace subtitle::skia::viz {
+
+constexpr float kPi = 3.14159265358979f;
+
+SkColor4f rgb(std::uint32_t value, float alpha = 1.f);
+SkColor4f withAlpha(SkColor4f color, float alpha);
+SkColor4f mix(SkColor4f a, SkColor4f b, float t);
+
+sk_sp<SkShader> radial(SkPoint center, float radius, std::initializer_list<SkColor4f> colors,
+                       std::initializer_list<float> stops, const SkMatrix* local = nullptr);
+sk_sp<SkShader> linear(SkPoint from, SkPoint to, std::initializer_list<SkColor4f> colors,
+                       std::initializer_list<float> stops);
+
+// Uniform hash in [0, 1).
+float hash01(std::uint32_t index, std::uint32_t salt);
+// Smooth deterministic noise in about [-1, 1].
+float smoothNoise(double t, std::uint32_t seed);
+SkPoint polar(SkPoint center, float radius, float angle);
+
+// Analysis bands grouped into `count` drawn bands, each keeping its group's peak,
+// blended with its neighbours and shaped so quiet bands stay low.
+std::vector<float> displayHeights(const std::vector<float>& bands, int count, float scale, float intensity);
+
+// The clock particles and drifting elements run on: wall time plus a share of the
+// accumulated loudness, so motion speeds up while the music is loud without any
+// per-frame state.
+double motionClock(int tMs, const VisualizerFrame& frame, float drive);
+
+// Visits `count` recycling particles. Each lives `life` clock seconds (scaled per
+// particle by `lifeSpread`), starts at its own phase and is re-seeded every cycle.
+struct Particle {
+    int index = 0;
+    std::uint32_t seed = 0; // differs per particle and per life cycle
+    float age = 0;          // 0..1 through the current life
+};
+template <typename Visit>
+void forEachParticle(int count, double clock, float life, float lifeSpread, std::uint32_t salt, Visit&& visit) {
+    for (int index = 0; index < count; ++index) {
+        const float own = life * (1.f + lifeSpread * (hash01(std::uint32_t(index), salt ^ 0x1f3du) * 2.f - 1.f));
+        const double position = clock / double(own) + double(hash01(std::uint32_t(index), salt ^ 0x77a1u));
+        const double cycle = std::floor(position);
+        Particle particle;
+        particle.index = index;
+        particle.age = float(position - cycle);
+        particle.seed = std::uint32_t(index) * 0x9e3779b1u ^ std::uint32_t(std::int64_t(cycle) * 0x85ebca6bLL) ^ salt;
+        visit(particle);
+    }
+}
+
+struct NeonColors {
+    SkColor4f core, glow, fill;
+};
+// Neon look: an optional additive fill, two blurred additive glow passes and a thin bright core.
+void drawNeon(SkCanvas& canvas, const SkPath& outline, const SkPath* fill, const NeonColors& colors, float unit,
+              float alpha, float flash, float glowScale = 1.f);
+
+// A camera that breathes with the kick and shakes a little on beats.
+SkMatrix cameraMatrix(int tMs, const VisualizerFrame& frame, SkPoint center, float unit, float zoomAmount,
+                      float shakeAmount, float swayDegrees);
+
+// A light source: hot core, soft halo, slowly turning star rays and a thin halo ring.
+void drawStarFlare(SkCanvas& canvas, SkPoint center, SkColor4f tint, float unit, float strength, int tMs,
+                   float size = 1.f);
+
+// Everything drawn while this is alive goes through the existing subtitle post
+// filters (chromatic split and anamorphic flare), restricted to the content bounds
+// on Raster canvases.
+class LensLayer {
+public:
+    LensLayer(SkCanvas& canvas, int tMs, SkPoint center, float unit, float chromatic, float flare);
+    ~LensLayer();
+    LensLayer(const LensLayer&) = delete;
+    LensLayer& operator=(const LensLayer&) = delete;
+    // Composites the filtered content; without it the content is restored unfiltered.
+    void finish();
+
+private:
+    struct Impl;
+    Impl* impl_ = nullptr;
+};
+
+void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                  float width, float height, float alpha);
+void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                 float width, float height, float alpha);
+
+} // namespace subtitle::skia::viz

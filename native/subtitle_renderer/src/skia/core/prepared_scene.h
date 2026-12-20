@@ -134,6 +134,7 @@ private:
     int width_, height_;
     SkMatrix viewport_ = SkMatrix::I();
     LineBandTexture lineBand_;
+    std::shared_ptr<const AudioVisualizer> visualizer_;
     std::vector<Line> lines_;
     mutable RasterFilterCache filterCache_;
 };
