@@ -1,9 +1,9 @@
 // Preset "twin_wave" (modelled on the TouchDesigner project "Audio visualization"):
-// two thin white spectrum lines, one mirrored below the other, whose spikes grow
-// denser towards the highs; a fading echo of the last frames trails behind them
-// (TouchDesigner's feedback loop), the whole picture swells and tilts with the
-// bass, sparks drift off the lines and a slowly turning cloud of points fills the
-// background.
+// two thin glowing spectrum lines across the frame, one mirrored below the other,
+// smooth on the lows and spiky towards the highs; a fading, bluer echo of the last
+// frames trails behind them (TouchDesigner's feedback loop), the whole picture
+// swells and tilts with the bass, a spray of sparks hangs around the lines and
+// faint wisps of particle smoke drift through the dark.
 #include "visualizer_kit.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -21,17 +21,20 @@ constexpr int kEchoes = 5;      // frames kept by the feedback trail
 constexpr int kEchoStepMs = 40; // spacing of the echoes
 
 struct Palette {
-    SkColor4f line, glow, cloud, bg;
+    SkColor4f line, glow, echo, cloud, bg;
 };
 
 Palette palette(VisualizerScheme scheme) {
     switch (scheme) {
-    case VisualizerScheme::Default: return {rgb(0xffffff), rgb(0xcfe0ff), rgb(0x8aa2d8), rgb(0x000000)};
-    case VisualizerScheme::Gold: return {rgb(0xfff4d8), rgb(0xffb43c), rgb(0xc08a3a), rgb(0x060300)};
-    case VisualizerScheme::Emerald: return {rgb(0xe6fff4), rgb(0x3cf0b0), rgb(0x3aa884), rgb(0x000403)};
-    case VisualizerScheme::Ruby: return {rgb(0xffe8e8), rgb(0xff4a5c), rgb(0xc04a5a), rgb(0x050001)};
-    case VisualizerScheme::Violet: return {rgb(0xf2eaff), rgb(0xa070ff), rgb(0x7a66c8), rgb(0x020106)};
-    case VisualizerScheme::Rose: return {rgb(0xffeaf6), rgb(0xff60c0), rgb(0xc05a9a), rgb(0x050104)};
+    // The look of the TouchDesigner recording: a magenta line, violet glow, blue echoes.
+    case VisualizerScheme::Default:
+        return {rgb(0xff5ad0), rgb(0xc060ff), rgb(0x5a4cff), rgb(0x7f9cc0), rgb(0x000000)};
+    case VisualizerScheme::Gold: return {rgb(0xffd890), rgb(0xffa030), rgb(0xff5a28), rgb(0xb09070), rgb(0x060300)};
+    case VisualizerScheme::Emerald:
+        return {rgb(0x80ffd0), rgb(0x30e0a0), rgb(0x2c8cff), rgb(0x70b0a0), rgb(0x000403)};
+    case VisualizerScheme::Ruby: return {rgb(0xff6070), rgb(0xff2a48), rgb(0xa030ff), rgb(0xb07080), rgb(0x050001)};
+    case VisualizerScheme::Violet: return {rgb(0xd8b0ff), rgb(0x9a60ff), rgb(0x4058ff), rgb(0x8a80c8), rgb(0x020106)};
+    case VisualizerScheme::Rose: return {rgb(0xffa0dc), rgb(0xff50b8), rgb(0xff3060), rgb(0xc08aa8), rgb(0x050104)};
     }
     return palette(VisualizerScheme::Default);
 }
@@ -59,26 +62,30 @@ Spikes spikes(const VisualizerFrame& frame, int tMs, int rate, float left, float
         const float b = std::pow(hash01(std::uint32_t(i), salt ^ (tick + 1u)), 3.f);
         return a + (b - a) * blend;
     };
+    const double seconds = double(std::max(tMs, 0)) / 1000.0;
     for (int i = 0; i < kPoints; ++i) {
-        const float u = std::pow((float(i) + .5f) / float(kPoints), .55f);
+        const float u = (float(i) + .5f) / float(kPoints);
         out.x[std::size_t(i)] = left + (right - left) * u;
         float base = 0.f;
         if (bands > 0) {
-            const float f = u * float(bands - 1);
+            const float f = std::pow(u, 1.25f) * float(bands - 1);
             const int b = int(f);
             const float t = f - float(b);
             base = frame.bands[std::size_t(b)] * (1.f - t) + frame.bands[std::size_t(std::min(b + 1, bands - 1))] * t;
         }
-        // Fade in from the flat left end, then spikes whose height flickers per analysis frame.
-        const float lead = std::clamp(u / .06f, 0.f, 1.f);
-        // Only what stands above the average shows, and the highs stay smaller, as on a log spectrum.
-        const float above = std::max(base - .55f * mean, 0.f) * 1.8f;
-        const float shaped = std::pow(std::clamp(above * intensity, 0.f, 1.2f), 1.4f) * lead * (1.f - .6f * u);
-        const float flick = flicker(i, 0x7a11u);
-        const float flick2 = flicker(i, 0x7a12u);
-        const float spread = .15f + .85f * std::sqrt(u); // the lows swell smoothly, the highs flicker
-        out.up[std::size_t(i)] = amplitude * shaped * (1.f - spread + spread * flick);
-        out.down[std::size_t(i)] = amplitude * shaped * (1.f - spread + spread * flick2) * .9f;
+        // The left third only ripples gently with the lows; further right, single spikes
+        // stand out where a band rises well above the average, and flicker frame to frame.
+        const float calm = std::clamp((u - .2f) / .25f, 0.f, 1.f);
+        const float ripple = amplitude * .07f * base
+            * (.55f + .45f * std::sin(u * 38.f + float(seconds) * 2.3f)) * intensity;
+        const float above = std::max(base - .9f * mean, 0.f) * 2.4f;
+        const float shaped = std::pow(std::clamp(above * intensity, 0.f, 1.2f), 1.6f);
+        const float flick = std::pow(flicker(i, 0x7a11u), 1.3f);
+        const float flick2 = std::pow(flicker(i, 0x7a12u), 1.3f);
+        const float spike = amplitude * shaped * (.15f + .85f * flick);
+        const float spike2 = amplitude * shaped * (.15f + .85f * flick2) * .9f;
+        out.up[std::size_t(i)] = ripple * (1.f - calm) + std::max(spike, ripple * .5f) * calm;
+        out.down[std::size_t(i)] = ripple * .8f * (1.f - calm) + std::max(spike2, ripple * .4f) * calm;
     }
     return out;
 }
@@ -101,48 +108,60 @@ SkPath linePath(const Spikes& s, const std::array<float, kPoints>& h, float widt
     return path.detach();
 }
 
-void drawCloud(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, SkPoint center,
+void drawWisps(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, float width,
                float height, float unit, float alpha) {
-    // Points on a turning sphere, pushed around by slow noise: the GPU particle backdrop.
+    // Long, faint trails of particle smoke curling slowly through the dark.
     const double seconds = double(tMs) / 1000.0;
-    const float spin = float(seconds * .05), tilt = .35f + .1f * float(std::sin(seconds * .07));
-    const float radius = height * .62f;
-    constexpr int kCloud = 1400;
-    std::array<std::vector<SkPoint>, 4> buckets;
-    for (int i = 0; i < kCloud; ++i) {
-        const auto h = [i](std::uint32_t salt) { return hash01(std::uint32_t(i), 0xc10du ^ salt); };
-        const float z0 = h(1) * 2.f - 1.f, a0 = h(2) * 2.f * kPi;
-        const float ring = std::sqrt(std::max(1.f - z0 * z0, 0.f));
-        const float wobble = 1.f + .12f * smoothNoise(seconds * .25 + double(h(3)) * 40.0, 900u + std::uint32_t(i % 97));
-        float x = ring * std::cos(a0 + spin) * wobble, y = z0 * wobble, z = ring * std::sin(a0 + spin) * wobble;
-        const float y2 = y * std::cos(tilt) - z * std::sin(tilt), z2 = y * std::sin(tilt) + z * std::cos(tilt);
-        const float perspective = 1.f / (1.6f - .5f * z2);
-        const SkPoint p{center.x() + x * radius * perspective, center.y() + y2 * radius * perspective};
-        const int bucket = std::clamp(int((z2 * .5f + .5f) * 4.f), 0, 3);
-        buckets[std::size_t(bucket)].push_back(p);
-    }
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setBlendMode(SkBlendMode::kPlus);
-    paint.setStrokeCap(SkPaint::kRound_Cap);
-    for (int b = 0; b < 4; ++b) {
-        paint.setStrokeWidth((1.2f + .7f * float(b)) * unit);
-        paint.setColor4f(withAlpha(colors.cloud, alpha * (.05f + .05f * float(b)) * (.6f + .9f * frame.level)));
-        canvas.drawPoints(SkCanvas::kPoints_PointMode, buckets[std::size_t(b)], paint);
+    constexpr int kWisps = 7, kSteps = 90;
+    SkPaint line;
+    line.setAntiAlias(true);
+    line.setStyle(SkPaint::kStroke_Style);
+    line.setBlendMode(SkBlendMode::kPlus);
+    SkPaint dots(line);
+    dots.setStrokeCap(SkPaint::kRound_Cap);
+    std::vector<SkPoint> grains;
+    for (int wisp = 0; wisp < kWisps; ++wisp) {
+        const auto h = [wisp](std::uint32_t salt) { return hash01(std::uint32_t(wisp), 0x3157u ^ salt); };
+        SkPathBuilder path;
+        grains.clear();
+        const float x0 = width * (h(1) * 1.2f - .1f), y0 = height * (h(2) * 1.1f - .05f);
+        const float heading = h(3) * 2.f * kPi + float(seconds) * .02f * (h(4) - .5f);
+        const float length = width * (.35f + .45f * h(5));
+        for (int k = 0; k <= kSteps; ++k) {
+            const float t = float(k) / float(kSteps);
+            const float bend = 1.4f * smoothNoise(double(t) * 1.6 + seconds * .05, 600u + std::uint32_t(wisp));
+            const float a = heading + bend;
+            const SkPoint p{x0 + std::cos(a) * length * t, y0 + std::sin(a) * length * t * .6f};
+            k == 0 ? path.moveTo(p) : path.lineTo(p);
+            const float scatter = (6.f + 26.f * t) * unit;
+            for (int g = 0; g < 2; ++g) {
+                const float r1 = hash01(std::uint32_t(wisp * 1000 + k * 2 + g), 0x9e11u) - .5f;
+                const float r2 = hash01(std::uint32_t(wisp * 1000 + k * 2 + g), 0x9e12u) - .5f;
+                grains.push_back({p.x() + r1 * scatter, p.y() + r2 * scatter});
+            }
+        }
+        const float strength = alpha * (.05f + .06f * h(6)) * (.7f + .6f * frame.level);
+        line.setStrokeWidth((1.f + 1.5f * h(7)) * unit);
+        line.setColor4f(withAlpha(colors.cloud, strength));
+        canvas.drawPath(path.detach(), line);
+        dots.setStrokeWidth(1.4f * unit);
+        dots.setColor4f(withAlpha(colors.cloud, strength * 1.4f));
+        canvas.drawPoints(SkCanvas::kPoints_PointMode, grains, dots);
     }
 }
 
-void drawSparks(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, float left,
-                float right, float baseline, float amplitude, float unit, float alpha) {
+void drawSparks(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, float width,
+                float baseline, float amplitude, float unit, float alpha) {
     const double clock = motionClock(tMs, frame, 1.5f);
-    forEachParticle(140, clock, 2.2f, .5f, 0x7d5au, [&](const Particle& p) {
+    forEachParticle(700, clock, 2.f, .5f, 0x7d5au, [&](const Particle& p) {
         const auto h = [&](std::uint32_t salt) { return hash01(p.seed, salt); };
-        const float u = std::pow(h(1), .7f);
-        const float x = left + (right - left) * u + 30.f * unit * smoothNoise(double(p.age) * 3.0, p.seed);
-        const float rise = amplitude * (.15f + 1.6f * p.age) * (h(2) < .5f ? -1.f : 1.f);
+        // Clustered around a third of the way across, thinning out to both sides.
+        const float u = std::clamp(.38f + (h(1) + h(2) + h(7) - 1.5f) * .45f, 0.f, 1.f);
+        const float x = width * u + 40.f * unit * smoothNoise(double(p.age) * 2.0, p.seed);
+        const float spread = amplitude * (.05f + .3f * p.age) * (h(3) - .5f) * 2.f;
         const float fade = std::min(p.age / .1f, 1.f) * (1.f - p.age);
-        drawHotDot(canvas, {x, baseline + rise}, (.8f + 1.4f * h(3)) * unit, colors.glow,
-                   alpha * fade * (.25f + .75f * h(4)) * (.3f + frame.high + .4f * frame.pulse));
+        drawHotDot(canvas, {x, baseline + spread}, (.6f + 1.f * h(4)) * unit, mix(colors.line, colors.glow, h(5)),
+                   alpha * fade * (.3f + .7f * h(6)) * (.4f + frame.level + .4f * frame.pulse));
     });
 }
 } // namespace
@@ -156,9 +175,9 @@ void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         SkPaint bg;
         bg.setColor4f(withAlpha(colors.bg, alpha));
         canvas.drawPaint(bg);
-        drawCloud(canvas, colors, frame, tMs, center, height, unit, alpha);
     }
-    const float left = width * .18f, right = width * .97f, amplitude = height * .2f;
+    drawWisps(canvas, colors, frame, tMs, width, height, unit, alpha);
+    const float left = 0.f, right = width, amplitude = height * .26f;
     const int rate = visualizer.features ? visualizer.features->rate : 120;
 
     SkAutoCanvasRestore restore(&canvas, true);
@@ -169,7 +188,7 @@ void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
     canvas.scale(1.f + .1f * bass, 1.f + .1f * bass);
     canvas.translate(-center.x(), -center.y());
 
-    BloomLayer bloom(canvas, unit, .45f + .3f * frame.pulse, 1.2f, withAlpha(colors.glow, .4f));
+    BloomLayer bloom(canvas, unit, .9f + .3f * frame.pulse, 1.2f, withAlpha(colors.line, .8f));
     // The echo trail, oldest first: earlier frames, dimmer, softer and pushed outwards.
     for (int echo = kEchoes; echo >= 1; --echo) {
         if (!visualizer.features) break;
@@ -182,21 +201,25 @@ void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         canvas.translate(center.x(), center.y());
         canvas.scale(scale, scale);
         canvas.translate(-center.x(), -center.y());
-        const float a = alpha * std::pow(.6f, float(echo)) * .4f;
-        strokeHot(canvas, linePath(s, s.up, width, center.y(), -1.f, -3.f * unit), colors.glow, 1.6f * unit, a, .2f);
-        strokeHot(canvas, linePath(s, s.down, width, center.y(), 1.f, 3.f * unit), colors.glow, 1.6f * unit, a, .2f);
+        // The feedback stretches older frames vertically, so their spikes stand taller.
+        canvas.translate(0, center.y());
+        canvas.scale(1.f, 1.f + .08f * float(echo));
+        canvas.translate(0, -center.y());
+        const float a = alpha * std::pow(.62f, float(echo)) * .5f;
+        strokeHot(canvas, linePath(s, s.up, width, center.y(), -1.f, -3.f * unit), colors.echo, 2.f * unit, a, .15f);
+        strokeHot(canvas, linePath(s, s.down, width, center.y(), 1.f, 3.f * unit), colors.echo, 2.f * unit, a, .15f);
     }
     const Spikes now = spikes(frame, tMs, rate, left, right, amplitude, visualizer.intensity);
-    strokeHot(canvas, linePath(now, now.up, width, center.y(), -1.f, -3.f * unit), colors.line, 1.6f * unit, alpha,
-              .8f);
-    strokeHot(canvas, linePath(now, now.down, width, center.y(), 1.f, 3.f * unit), colors.line, 1.6f * unit, alpha,
-              .8f);
-    drawSparks(canvas, colors, frame, tMs, left, right, center.y(), amplitude, unit, alpha);
+    strokeHot(canvas, linePath(now, now.up, width, center.y(), -1.f, -3.f * unit), colors.line, 3.f * unit, alpha,
+              .45f);
+    strokeHot(canvas, linePath(now, now.down, width, center.y(), 1.f, 3.f * unit), colors.line, 3.f * unit, alpha,
+              .45f);
+    drawSparks(canvas, colors, frame, tMs, width, center.y(), amplitude, unit, alpha);
     bloom.finish();
     if (visualizer.cover) {
-        // The cover sits on the flat left end of the lines, in a thin white ring.
-        const SkPoint at{left * .5f, center.y()};
-        const float r = std::min(height * .085f, left * .4f);
+        // The cover sits on the quiet left end of the lines, in a thin ring.
+        const SkPoint at{width * .09f, center.y()};
+        const float r = height * .085f;
         SkPaint disc;
         disc.setAntiAlias(true);
         disc.setColor4f(withAlpha(colors.bg, alpha));

@@ -170,7 +170,8 @@ VisualizerPreset preset(const QString& value) {
 
 VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     protocol::requireKnownValue(value, {"default", "circular_bands", "linear_spikes", "linear_bands", "dot_ring",
-                                        "led_mirror", "vortex", "hexagon", "sweep"},
+                                        "led_mirror", "vortex", "hexagon", "sweep", "fine_lines", "mountain",
+                                        "particle_stream", "radial_lines", "radial_segments"},
                                 "音频可视化形态");
     // Each shape belongs to one preset; Python only sends a preset's own shapes.
     const auto owned = [&](VisualizerPreset owner, VisualizerVariant result) {
@@ -181,7 +182,13 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     if (value == "linear_spikes") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearSpikes);
     if (value == "linear_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearBands);
     if (value == "dot_ring") return owned(VisualizerPreset::DotWave, VisualizerVariant::DotRing);
-    if (value == "led_mirror") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::LedMirror);
+    // "led_mirror" was an early LED shape; projects that saved it get the default bars.
+    if (value == "led_mirror") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::Default);
+    if (value == "fine_lines") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::FineLines);
+    if (value == "mountain") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::Mountain);
+    if (value == "particle_stream") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::ParticleStream);
+    if (value == "radial_lines") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::RadialLines);
+    if (value == "radial_segments") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::RadialSegments);
     if (value == "vortex") return owned(VisualizerPreset::ParticleHalo, VisualizerVariant::Vortex);
     if (value == "hexagon") return owned(VisualizerPreset::AudioTunnel, VisualizerVariant::Hexagon);
     if (value == "sweep") return owned(VisualizerPreset::HudRadar, VisualizerVariant::Sweep);

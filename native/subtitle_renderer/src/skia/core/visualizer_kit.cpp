@@ -425,6 +425,11 @@ void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f f
         const float skew = (h(1) - .5f) * .3f;
         corners = {SkPoint{-1.f + skew, -1.f}, SkPoint{1.f + skew, -1.f}, SkPoint{1.f - skew, 1.f},
                    SkPoint{-1.f - skew, 1.f}};
+    } else if (shard.triangle) {
+        for (int i = 0; i < 3; ++i) {
+            const float a = float(i) * 2.f * kPi / 3.f + (h(2 + i) - .5f) * .5f;
+            corners[std::size_t(i)] = {std::cos(a) * (.8f + .3f * h(5 + i)), std::sin(a) * (.8f + .3f * h(5 + i))};
+        }
     } else {
         corners = {SkPoint{-.35f - .4f * h(2), -1.f}, SkPoint{.35f + .45f * h(3), -.7f + .5f * h(4)},
                    SkPoint{-.1f + .3f * h(5), 1.1f + .5f * h(6)}, SkPoint{0, 0}};
@@ -446,7 +451,7 @@ void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f f
     paint.setAntiAlias(true);
     paint.setBlendMode(SkBlendMode::kPlus);
     if (shard.blur > .5f) paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, shard.blur));
-    paint.setColor4f(withAlpha(face, shard.alpha * (shard.square ? .05f + .08f * flatten : .12f + .25f * flatten)));
+    paint.setColor4f(withAlpha(face, shard.alpha * shard.face * (shard.square ? .05f + .08f * flatten : .12f + .25f * flatten)));
     canvas.drawPath(path, paint);
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setStrokeJoin(SkPaint::kMiter_Join);

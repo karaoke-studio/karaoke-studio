@@ -146,6 +146,8 @@ struct Shard {
     float size = 0, turn = 0, tilt = 0, alpha = 0, blur = 0;
     std::uint32_t seed = 0;
     bool square = false;
+    bool triangle = false;  // a compact, roughly equilateral triangle instead of a long sliver
+    float face = 1.f;       // scales the face fill: low values give a hollow outline
 };
 void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f face);
 

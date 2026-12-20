@@ -36,7 +36,7 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..text import add_choice, bind, caption, t
 
 PRESET_LABELS = {
-    "led_equalizer": "LED 点阵均衡器",
+    "led_equalizer": "光束频谱",
     "neon_ring": "霓虹环形频谱",
     "audio_tunnel": "音浪隧道",
     "particle_halo": "粒子光环",
@@ -52,8 +52,12 @@ VARIANT_LABELS = {
     ("neon_ring", "linear_bands"): "直线柱",
     ("dot_wave", "default"): "射线",
     ("dot_wave", "dot_ring"): "圆点列",
-    ("led_equalizer", "default"): "立柱倒影",
-    ("led_equalizer", "led_mirror"): "上下对称",
+    ("led_equalizer", "default"): "分段立柱",
+    ("led_equalizer", "fine_lines"): "细线频谱",
+    ("led_equalizer", "mountain"): "山峰频谱",
+    ("led_equalizer", "particle_stream"): "粒子光带",
+    ("led_equalizer", "radial_lines"): "环形细线",
+    ("led_equalizer", "radial_segments"): "环形分段",
     ("particle_halo", "default"): "向外喷射",
     ("particle_halo", "vortex"): "旋涡",
     ("audio_tunnel", "default"): "圆环隧道",

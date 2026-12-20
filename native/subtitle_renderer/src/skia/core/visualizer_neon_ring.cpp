@@ -25,26 +25,32 @@ Palette palette(VisualizerScheme scheme) {
     case VisualizerScheme::Default: return {rgb(0xc8f6ff), rgb(0x2ab8ff), rgb(0x2a6cff), rgb(0x30365a), rgb(0x0a0b18)};
     case VisualizerScheme::Gold: return {rgb(0xfff0c0), rgb(0xffaa22), rgb(0xff7000), rgb(0x4a3020), rgb(0x0e0805)};
     case VisualizerScheme::Emerald: return {rgb(0xd0fff0), rgb(0x22e6a8), rgb(0x00b57c), rgb(0x24433e), rgb(0x060d0c)};
-    case VisualizerScheme::Ruby: return {rgb(0xffe0d0), rgb(0xff5038), rgb(0xe8203c), rgb(0x4a2432), rgb(0x0e060a)};
+    case VisualizerScheme::Ruby: return {rgb(0xffa858), rgb(0xff4a78), rgb(0xe8285a), rgb(0x4a2440), rgb(0x120a14)};
     case VisualizerScheme::Violet: return {rgb(0xeee0ff), rgb(0xa060ff), rgb(0x6a2cff), rgb(0x382c5c), rgb(0x0b0918)};
     case VisualizerScheme::Rose: return {rgb(0xffe0f2), rgb(0xff55bc), rgb(0xe8208e), rgb(0x4c2846), rgb(0x0f0710)};
     }
     return palette(VisualizerScheme::Default);
 }
 
+// `base` paints the dark gradient, only when the preset supplies the background; the light
+// on top of it (haze, the source below, triangles and bokeh) is added over any background.
 void drawBackground(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, SkPoint center,
-                    float width, float height, float unit, float alpha) {
+                    float width, float height, float unit, float alpha, bool base) {
     SkPaint paint;
-    paint.setShader(linear({0, 0}, {0, height},
-                           {withAlpha(colors.bgOuter, alpha), withAlpha(mix(colors.bgOuter, colors.bgInner, .3f), alpha),
-                            withAlpha(mix(colors.bgOuter, colors.bgInner, .8f), alpha)},
-                           {0.f, .5f, 1.f}));
-    canvas.drawPaint(paint);
+    if (base) {
+        paint.setShader(linear({0, 0}, {0, height},
+                               {withAlpha(colors.bgOuter, alpha),
+                                withAlpha(mix(colors.bgOuter, colors.bgInner, .3f), alpha),
+                                withAlpha(mix(colors.bgOuter, colors.bgInner, .8f), alpha)},
+                               {0.f, .5f, 1.f}));
+        canvas.drawPaint(paint);
+    }
     paint.setBlendMode(SkBlendMode::kPlus);
     // Haze around the ring.
-    paint.setShader(radial(center, height * .75f,
-                           {withAlpha(colors.bgInner, alpha * (.16f + .14f * frame.low)), withAlpha(colors.bgInner, 0.f)},
-                           {0.f, 1.f}));
+    paint.setShader(radial(center, height * .95f,
+                           {withAlpha(mix(colors.bgInner, colors.glow, .25f), alpha * (.32f + .2f * frame.low)),
+                            withAlpha(colors.bgInner, alpha * .16f), withAlpha(colors.bgInner, 0.f)},
+                           {0.f, .45f, 1.f}));
     canvas.drawPaint(paint);
     // The light source just below the frame, flaring sideways.
     const SkPoint source{center.x(), height * 1.04f};
@@ -100,19 +106,21 @@ void drawRadialStreaks(SkCanvas& canvas, const Palette& colors, const std::vecto
     paint.setBlendMode(SkBlendMode::kPlus);
     paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 6.f * unit));
     const float reach = radius * 2.6f;
+    // Glassy, lavender-tinted light, as in the template.
+    const SkColor4f ray = mix(colors.glow, rgb(0x9c8cff), .55f);
     for (int i = 0; i < count; ++i) {
         const float h = heights[std::size_t(i)];
         const float strength = std::clamp(.25f + h / (110.f * unit), 0.f, 1.3f);
         const float angle = rotation + (float(i) + .5f) / float(count) * 2.f * kPi;
-        const float spread = (.6f + .9f * hash01(std::uint32_t(i), 0x57u)) * kPi / 180.f * (1.f + strength);
+        const float spread = (1.f + 1.6f * hash01(std::uint32_t(i), 0x57u)) * kPi / 180.f * (1.f + strength);
         SkPathBuilder wedge;
         wedge.moveTo(polar(center, radius * .15f, angle));
         wedge.lineTo(polar(center, reach, angle - spread));
         wedge.lineTo(polar(center, reach, angle + spread));
         wedge.close();
         paint.setShader(radial(center, reach,
-                               {withAlpha(colors.fill, 0.f), withAlpha(colors.glow, alpha * .26f * strength),
-                                withAlpha(colors.glow, alpha * .16f * strength), withAlpha(colors.glow, 0.f)},
+                               {withAlpha(ray, 0.f), withAlpha(ray, alpha * .3f * strength),
+                                withAlpha(ray, alpha * .2f * strength), withAlpha(ray, 0.f)},
                                {0.f, .32f, .45f, 1.f}));
         canvas.drawPath(wedge.detach(), paint);
     }
@@ -156,20 +164,23 @@ void drawSplinters(SkCanvas& canvas, const Palette& colors, const VisualizerFram
         Shard shard;
         shard.seed = p.seed;
         shard.square = squares;
+        shard.triangle = !squares;
+        shard.face = squares ? 1.f : .35f;
         shard.center = {start.x() + direction.x() * distance, start.y() + direction.y() * distance};
-        shard.size = (8.f + 20.f * h(7)) * unit * depth * (squares ? .6f : 1.f);
+        shard.size = (9.f + 13.f * h(7)) * unit * depth;
         shard.turn = h(8) * 2.f * kPi + age * (h(9) - .5f) * 7.f;
         shard.tilt = h(10) * 2.f * kPi + age * (2.f + 5.f * h(11));
         const float fade = std::min(age / .08f, 1.f) * std::pow(1.f - age, 1.3f);
-        shard.alpha = alpha * fade * energy * (.45f + .55f * h(12));
+        shard.alpha = alpha * fade * energy * (.6f + .6f * h(12));
         shard.blur = std::max(depth - 1.6f, 0.f) * 3.5f * unit; // out of focus close to the lens
-        drawShard(canvas, shard, colors.glow, colors.fill);
+        drawShard(canvas, shard, squares ? colors.glow : colors.core, colors.glow);
     });
 }
 
 void drawCircularSpikes(SkCanvas& canvas, const std::vector<float>& half, SkPoint center, float radius,
                         float rotation, const Palette& colors, float unit, float alpha, float flash, int tMs) {
-    // Mirrored around the vertical axis: lows at the top, highs meeting at the bottom.
+    // Mirrored around the vertical axis: lows at the top, highs meeting at the bottom. Each spike is a
+    // thin wireframe crystal: its outline, a lattice tying it to its neighbours, and a node at the tip.
     const int n = int(half.size());
     const int count = 2 * n;
     std::vector<float> heights(static_cast<std::size_t>(count));
@@ -177,43 +188,57 @@ void drawCircularSpikes(SkCanvas& canvas, const std::vector<float>& half, SkPoin
     for (int i = 0; i < count; ++i) {
         const int band = i < n ? i : count - 1 - i;
         const float jitter = 1.f + .18f * smoothNoise(seconds * 3.1, 900u + std::uint32_t(i));
-        heights[std::size_t(i)] = std::max(half[std::size_t(band)] * jitter, 1.5f * unit);
+        heights[std::size_t(i)] = std::max(half[std::size_t(band)] * jitter, 0.f);
     }
-    SkPathBuilder outer, inner, ribs;
     const float step = 2.f * kPi / float(count);
+    const float tall = 10.f * unit;
+    const auto angle = [&](int i) { return rotation - kPi * .5f + float(i) * step; };
+    SkPathBuilder outer, lattice;
+    std::vector<SkPoint> tips;
     for (int i = 0; i < count; ++i) {
-        const float a = rotation - kPi * .5f + float(i) * step;
+        const float a = angle(i);
         const float h = heights[std::size_t(i)];
         const SkPoint valley = polar(center, radius, a);
         const SkPoint peak = polar(center, radius + h, a + step * .5f);
-        const SkPoint dip = polar(center, radius - h * .32f, a + step * .5f);
         i == 0 ? outer.moveTo(valley) : outer.lineTo(valley);
-        outer.lineTo(peak);
-        i == 0 ? inner.moveTo(valley) : inner.lineTo(valley);
-        inner.lineTo(dip);
-        if (h > 14.f * unit) {
-            ribs.moveTo(dip);
-            ribs.lineTo(peak);
+        outer.lineTo(h > tall ? peak : polar(center, radius, a + step * .5f));
+        if (h <= tall) continue;
+        tips.push_back(peak);
+        // Inside the spike: a spine down to the ring and a rung across its middle.
+        const SkPoint foot = polar(center, radius - h * .18f, a + step * .5f);
+        lattice.moveTo(peak);
+        lattice.lineTo(foot);
+        lattice.moveTo(polar(center, radius + h * .45f, a + step * .2f));
+        lattice.lineTo(polar(center, radius + h * .45f, a + step * .8f));
+        // Diagonals to the neighbouring spike when it also stands up.
+        const int next = (i + 1) % count;
+        const float hn = heights[std::size_t(next)];
+        if (hn > tall) {
+            lattice.moveTo(peak);
+            lattice.lineTo(polar(center, radius + hn * .45f, angle(next) + step * .2f));
+            lattice.moveTo(polar(center, radius + h * .45f, a + step * .8f));
+            lattice.lineTo(polar(center, radius + hn * .7f, angle(next) + step * .5f));
         }
     }
     outer.close();
-    inner.close();
-    const SkPath outerPath = outer.detach(), innerPath = inner.detach();
+    const SkPath outerPath = outer.detach();
     SkPathBuilder band(outerPath);
     band.addCircle(center.x(), center.y(), radius);
     band.setFillType(SkPathFillType::kEvenOdd);
     SkPaint fill;
     fill.setAntiAlias(true);
     fill.setBlendMode(SkBlendMode::kPlus);
-    fill.setColor4f(withAlpha(colors.fill, alpha * (.14f + .1f * flash)));
+    fill.setColor4f(withAlpha(colors.fill, alpha * (.08f + .08f * flash)));
     canvas.drawPath(band.detach(), fill);
-    const SkColor4f line = mix(colors.glow, colors.core, .4f);
-    strokeHot(canvas, outerPath, line, 4.2f * unit, alpha, .35f);
-    strokeHot(canvas, innerPath, line, 3.f * unit, alpha * .85f, .65f);
-    strokeHot(canvas, ribs.detach(), colors.glow, 1.4f * unit, alpha * .5f, .5f);
+    const SkColor4f line = mix(colors.core, colors.glow, .12f);
+    strokeHot(canvas, outerPath, line, 2.6f * unit, alpha * .85f, .15f);
+    strokeHot(canvas, lattice.detach(), line, 1.3f * unit, alpha * .65f, .1f);
+    // The ring itself: a thin line with small beads.
     SkPathBuilder base;
     base.addCircle(center.x(), center.y(), radius);
-    strokeHot(canvas, base.detach(), line, 3.f * unit, alpha * (.8f + .2f * flash), .6f);
+    strokeHot(canvas, base.detach(), line, 2.f * unit, alpha * (.7f + .2f * flash), .15f);
+    for (int i = 0; i < count; i += 2) drawHotDot(canvas, polar(center, radius, angle(i)), 2.f * unit, line, alpha * .7f);
+    for (const SkPoint& tip : tips) drawHotDot(canvas, tip, 3.2f * unit, colors.core, alpha);
 }
 
 void drawCircularBands(SkCanvas& canvas, const std::vector<float>& half, SkPoint center, float radius, float rotation,
@@ -336,22 +361,22 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
     const auto colors = palette(visualizer.scheme);
     const float unit = std::min(width, height) / 1080.f;
     const SkPoint center{width * .5f, height * .5f};
-    if (visualizer.background) drawBackground(canvas, colors, frame, tMs, center, width, height, unit, alpha);
+    drawBackground(canvas, colors, frame, tMs, center, width, height, unit, alpha, visualizer.background);
     const float flash = std::clamp(frame.pulse, 0.f, 1.f);
     const bool circular = visualizer.variant == VisualizerVariant::Default
         || visualizer.variant == VisualizerVariant::CircularBands;
     const bool spikes = visualizer.variant == VisualizerVariant::Default
         || visualizer.variant == VisualizerVariant::LinearSpikes;
-    const float radius = 300.f * unit * (1.f + .035f * flash);
+    const float radius = 330.f * unit * (1.f + .035f * flash);
     const float rotation = float(tMs) * .00002f; // a slow turn, about 7° per minute
-    auto half = displayHeights(frame.bands, circular ? (spikes ? 40 : 30) : (spikes ? 16 : 36),
+    auto half = displayHeights(frame.bands, circular ? (spikes ? 20 : 30) : (spikes ? 16 : 36),
                                (circular ? 190.f : 230.f) * unit, visualizer.intensity);
     {
         // Like the template's spectrum: tall bands stand out and the rest settles near the base.
         float mean = 0.f;
         for (float h : half) mean += h;
         mean /= float(std::max<std::size_t>(half.size(), 1));
-        for (float& h : half) h = std::max(h - .8f * mean, 0.f) * 2.3f;
+        for (float& h : half) h = std::max(h - (spikes ? 1.f : .8f) * mean, 0.f) * (spikes ? 2.8f : 2.3f);
     }
     const float diagonal = std::hypot(width, height);
     const SkMatrix camera = cameraMatrix(tMs, frame, center, unit, .03f, 12.f, .6f);
@@ -365,7 +390,7 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
     {
         LensLayer lens(canvas, tMs, center, unit, alpha * (.10f + .25f * flash), 0.f);
         {
-            BloomLayer bloom(canvas, unit, (spikes ? 1.f : 1.35f) + .35f * flash, 1.4f, withAlpha(colors.glow, .75f));
+            BloomLayer bloom(canvas, unit, 1.1f + .35f * flash, 1.4f, withAlpha(mix(colors.core, colors.glow, .5f), .9f));
             if (circular) {
                 drawSplinters(canvas, colors, frame, tMs, unit, diagonal * .36f, alpha, !spikes,
                               [&](const auto& h, SkPoint& start, SkPoint& direction) {

@@ -18,7 +18,7 @@ from typing import Any
 # --------------------------------------------------------------------------- 预设
 
 VISUALIZER_PRESET_LED_EQUALIZER = "led_equalizer"
-"""LED 点阵均衡器：方格拼成的条形均衡器、峰值点、时间轴。"""
+"""光束频谱（模板 1）：六种频谱样式（分段立柱、细线、山峰、粒子光带、环形细线、环形分段），配放射光束、漂浮方块与中心标志。"""
 
 VISUALIZER_PRESET_NEON_RING = "neon_ring"
 """霓虹环形频谱：以频谱为半径的发光多边形光环与飞散碎片。"""
@@ -79,8 +79,12 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         "dot_ring",
     ),
     VISUALIZER_PRESET_LED_EQUALIZER: (
-        VARIANT_DEFAULT,  # 底部立柱与倒影
-        "led_mirror",
+        VARIANT_DEFAULT,  # 分段立柱
+        "fine_lines",
+        "mountain",
+        "particle_stream",
+        "radial_lines",
+        "radial_segments",
     ),
     VISUALIZER_PRESET_PARTICLE_HALO: (
         VARIANT_DEFAULT,  # 向外喷射

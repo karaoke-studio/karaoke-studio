@@ -24,7 +24,10 @@ struct VisualizerFeatures {
 };
 
 enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave };
-enum class VisualizerVariant { Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep };
+enum class VisualizerVariant {
+    Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep,
+    FineLines, Mountain, ParticleStream, RadialLines, RadialSegments
+};
 enum class VisualizerScheme { Default, Gold, Emerald, Ruby, Violet, Rose };
 
 struct AudioVisualizer {

@@ -1762,6 +1762,13 @@
     "仪表盘": ["Dashboard", "ダッシュボード"],
     "雷达扫描": ["Radar sweep", "レーダースイープ"],
     "双线声波": ["Twin wave lines", "ツインウェーブ"],
-    "镜像双线": ["Mirrored lines", "ミラーライン"]
+    "镜像双线": ["Mirrored lines", "ミラーライン"],
+    "分段立柱": ["Striped bars", "ストライプバー"],
+    "细线频谱": ["Fine lines", "細線スペクトラム"],
+    "山峰频谱": ["Mountain", "マウンテン"],
+    "粒子光带": ["Particle stream", "パーティクルストリーム"],
+    "环形细线": ["Radial lines", "放射ライン"],
+    "环形分段": ["Radial segments", "放射セグメント"],
+    "光束频谱": ["Light-beam spectrum", "ライトビーム・スペクトラム"]
   }
 }
