@@ -14,7 +14,9 @@ from krok_helper.errors import ProcessingError
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     VISUALIZER_PRESET_DOT_WAVE,
+    VISUALIZER_PRESET_LED_EQUALIZER,
     VISUALIZER_PRESET_NEON_RING,
+    VISUALIZER_PRESET_PARTICLE_HALO,
     AudioVisualizerConfig,
 )
 from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -24,7 +26,12 @@ from krok_helper.subtitle_render.engine.visualizer.cache import (
     load_or_analyze,
 )
 
-IMPLEMENTED_PRESETS = frozenset({VISUALIZER_PRESET_NEON_RING, VISUALIZER_PRESET_DOT_WAVE})
+IMPLEMENTED_PRESETS = frozenset({
+    VISUALIZER_PRESET_LED_EQUALIZER,
+    VISUALIZER_PRESET_NEON_RING,
+    VISUALIZER_PRESET_PARTICLE_HALO,
+    VISUALIZER_PRESET_DOT_WAVE,
+})
 """sidecar 已能绘制的预设；其余预设随后续阶段补齐。"""
 
 IR_SCHEMA = 1

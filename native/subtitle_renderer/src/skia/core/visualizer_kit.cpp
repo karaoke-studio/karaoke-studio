@@ -7,6 +7,8 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/effects/SkGradient.h"
+#include "include/core/SkBlurTypes.h"
+#include "include/core/SkMaskFilter.h"
 #include "include/effects/SkImageFilters.h"
 
 #include <algorithm>
@@ -63,7 +65,8 @@ SkPoint polar(SkPoint center, float radius, float angle) {
 
 std::vector<float> displayHeights(const std::vector<float>& bands, int count, float scale, float intensity) {
     const int source = int(bands.size());
-    count = std::clamp(count, 1, std::max(source, 1));
+    // Always exactly `count` values: with more groups than bands, neighbouring groups share a band.
+    count = std::max(count, 1);
     std::vector<float> grouped(static_cast<std::size_t>(count), 0.f);
     for (int index = 0; index < count; ++index) {
         const int first = index * source / count, last = std::max((index + 1) * source / count, first + 1);
@@ -184,7 +187,7 @@ void drawStarFlare(SkCanvas& canvas, SkPoint center, SkColor4f tint, float unit,
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setStrokeWidth(5.f * unit * size);
     paint.setColor4f(withAlpha(tint, .045f * strength));
-    paint.setImageFilter(SkImageFilters::Blur(3.f * unit, 3.f * unit, SkTileMode::kDecal, nullptr));
+    paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 3.f * unit));
     canvas.drawCircle(center, 175.f * unit * size, paint);
 }
 
@@ -231,9 +234,9 @@ void drawProgressBar(SkCanvas& canvas, float progress, float left, float right, 
         paint.setBlendMode(SkBlendMode::kPlus);
         paint.setStrokeWidth(6.f * unit);
         paint.setColor4f(withAlpha(fill, alpha * .35f));
-        paint.setImageFilter(SkImageFilters::Blur(4.f * unit, 4.f * unit, SkTileMode::kDecal, nullptr));
+        paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 4.f * unit));
         canvas.drawLine(left, y, head, y, paint);
-        paint.setImageFilter(nullptr);
+        paint.setMaskFilter(nullptr);
         paint.setBlendMode(SkBlendMode::kSrcOver);
         paint.setStrokeWidth(std::max(2.f * unit, 1.f));
         paint.setColor4f(withAlpha(mix(fill, SkColor4f{1, 1, 1, 1}, .4f), alpha * .95f));
@@ -266,7 +269,7 @@ void drawProgressArc(SkCanvas& canvas, float progress, SkPoint center, float rad
     paint.setBlendMode(SkBlendMode::kPlus);
     paint.setStrokeWidth(7.f * unit);
     paint.setColor4f(withAlpha(fill, alpha * .3f));
-    paint.setImageFilter(SkImageFilters::Blur(4.f * unit, 4.f * unit, SkTileMode::kDecal, nullptr));
+    paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 4.f * unit));
     canvas.drawArc(oval, -90.f, sweep, false, paint);
 }
 

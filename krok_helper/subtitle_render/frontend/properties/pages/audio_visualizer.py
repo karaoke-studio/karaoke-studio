@@ -51,6 +51,10 @@ VARIANT_LABELS = {
     ("neon_ring", "linear_bands"): "直线柱",
     ("dot_wave", "default"): "射线",
     ("dot_wave", "dot_ring"): "圆点列",
+    ("led_equalizer", "default"): "立柱倒影",
+    ("led_equalizer", "led_mirror"): "上下对称",
+    ("particle_halo", "default"): "向外喷射",
+    ("particle_halo", "vortex"): "旋涡",
 }
 
 SCHEME_LABELS = {

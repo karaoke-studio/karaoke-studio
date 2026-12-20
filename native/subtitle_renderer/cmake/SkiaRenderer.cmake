@@ -35,6 +35,8 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/visualizer_kit.cpp
             src/skia/core/visualizer_neon_ring.cpp
             src/skia/core/visualizer_dot_wave.cpp
+            src/skia/core/visualizer_led_equalizer.cpp
+            src/skia/core/visualizer_particle_halo.cpp
             src/skia/core/prepared_line.cpp
             src/skia/core/noise_transition.cpp src/skia/core/visual_exit.cpp
             src/skia/core/signal_transition.cpp

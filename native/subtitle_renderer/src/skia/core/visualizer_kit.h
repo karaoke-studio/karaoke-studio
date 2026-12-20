@@ -39,7 +39,7 @@ float smoothNoise(double t, std::uint32_t seed);
 SkPoint polar(SkPoint center, float radius, float angle);
 
 // Analysis bands grouped into `count` drawn bands, each keeping its group's peak,
-// blended with its neighbours and shaped so quiet bands stay low.
+// blended with its neighbours and shaped so quiet bands stay low. Returns exactly `count` values.
 std::vector<float> displayHeights(const std::vector<float>& bands, int count, float scale, float intensity);
 
 // The clock particles and drifting elements run on: wall time plus a share of the
@@ -114,6 +114,10 @@ private:
 
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);
+void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                      float width, float height, float alpha);
+void drawParticleHalo(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                      float width, float height, float alpha);
 void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                  float width, float height, float alpha);
 

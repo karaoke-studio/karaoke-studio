@@ -355,7 +355,8 @@ def test_decode_command_reads_first_audio_stream_as_mono_float() -> None:
 # --------------------------------------------------------------------------- P2：场景描述与导出
 
 
-def _feature_file(tmp_path: Path, seconds: float = 3.0) -> "VisualizerFeatureFile":
+def _feature_file(tmp_path: Path, seconds: float = 3.0, config: AudioVisualizerConfig | None = None
+                  ) -> "VisualizerFeatureFile":
     """一段 3 秒的合成音频：1 秒静音后接带鼓点的正弦。"""
     rate = 48_000
     t = np.arange(int(seconds * rate)) / rate
@@ -365,14 +366,14 @@ def _feature_file(tmp_path: Path, seconds: float = 3.0) -> "VisualizerFeatureFil
         samples[window] += 0.9 * np.sin(2 * np.pi * 55 * (t[window] - kick)) * np.exp(-(t[window] - kick) * 40)
     audio = tmp_path / "song.wav"
     audio.write_bytes(b"synthetic")
-    return load_or_analyze(audio, AudioVisualizerConfig().analysis_params(),
+    return load_or_analyze(audio, (config or AudioVisualizerConfig()).analysis_params(),
                            decoder=lambda _path, _sr: samples.astype(np.float32),
                            cache_dir=tmp_path / "cache")
 
 
 def _scene(tmp_path: Path, **config) -> VisualizerScene:
-    features = _feature_file(tmp_path)
     settings = dict(enabled=True) | config
+    features = _feature_file(tmp_path, config=AudioVisualizerConfig(**settings))
     return VisualizerScene(AudioVisualizerConfig(**settings).normalized(), features, start_ms=0,
                            end_ms=features.duration_ms)
 
@@ -547,12 +548,36 @@ def test_sidecar_frames_depend_only_on_their_time(binary, tmp_path, preset) -> N
 
 
 @pytest.mark.real_skia
-def test_sidecar_refuses_a_shape_from_another_preset(binary, tmp_path) -> None:
+@pytest.mark.parametrize(("preset", "variant"), [("neon_ring", "dot_ring"), ("neon_ring", "led_mirror"),
+                                                 ("dot_wave", "vortex"), ("particle_halo", "circular_bands")])
+def test_sidecar_refuses_a_shape_from_another_preset(binary, tmp_path, preset, variant) -> None:
     from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 
     ir = _scene(tmp_path).to_ir()
     with pytest.raises(NativeRendererError, match="形态与预设不符"):
-        _render(binary, dict(ir, preset="neon_ring", variant="dot_ring"), [900])
+        _render(binary, dict(ir, preset=preset, variant=variant), [900])
+
+
+def test_every_preset_shape_and_scheme_has_a_translated_label() -> None:
+    import json
+
+    from krok_helper.subtitle_render.domain.audio_visualizer import VISUALIZER_COLOR_SCHEMES
+    from krok_helper.subtitle_render.frontend.properties.pages.audio_visualizer import (
+        PRESET_LABELS,
+        SCHEME_LABELS,
+        variant_label,
+    )
+
+    catalog = json.loads(Path("krok_helper/assets/i18n/render_properties.json").read_text(encoding="utf-8"))
+    table = catalog["RenderProperties"]
+    labels = [PRESET_LABELS[preset] for preset in VISUALIZER_PRESETS]
+    labels += [variant_label(preset, variant) for preset in VISUALIZER_PRESETS for variant in variants_for(preset)]
+    labels += [SCHEME_LABELS[scheme] for scheme in VISUALIZER_COLOR_SCHEMES]
+    for label in labels:
+        assert label in table and all(table[label]), label
+    for preset in IMPLEMENTED_PRESETS:
+        shown = [variant_label(preset, variant) for variant in variants_for(preset)]
+        assert len(set(shown)) == len(shown) and "默认形态" not in shown, preset
 
 
 def test_dot_wave_offers_rays_and_dot_columns() -> None:
@@ -640,10 +665,11 @@ def test_sidecar_draws_the_cover_at_the_centre(binary, tmp_path, preset) -> None
     plain = _render(binary, _scene(tmp_path, preset=preset, variant=variant).to_ir(), [2_600])[0]
     with_cover = _render(binary, _scene(tmp_path, preset=preset, variant=variant, cover_image=str(cover)).to_ir(),
                          [2_600])[0]
-    center = with_cover[130:140, 235:245, :3].astype(int)
-    # BGRA: the green cover dominates the centre only when it is set.
-    assert center[..., 1].mean() > center[..., 0].mean() + 40
-    assert not np.array_equal(plain[130:140, 235:245], with_cover[130:140, 235:245])
+    # Wherever the presets put the cover, the pixels it changed are its green (BGRA order).
+    changed = np.abs(with_cover[..., :3].astype(int) - plain[..., :3].astype(int)).max(axis=2) > 30
+    assert changed.sum() > 400
+    region = with_cover[changed][:, :3].astype(int)
+    assert region[:, 1].mean() > region[:, 0].mean() + 30 and region[:, 1].mean() > region[:, 2].mean() + 30
 
 
 @pytest.mark.real_skia
@@ -785,3 +811,15 @@ def test_editor_follows_the_interface_language(editor, monkeypatch) -> None:
     assert ed._variant_combo.currentText() == "Ring spikes"
     assert ed._progress_check.text() == "Show playback progress"
     assert ed._variant_combo.currentData() == "default"
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset", sorted(IMPLEMENTED_PRESETS))
+def test_sidecar_draws_from_the_fewest_analysis_bands(binary, tmp_path, preset) -> None:
+    """Presets draw more columns/spokes than 8 bands; they must reuse bands, not read past them."""
+    from krok_helper.subtitle_render.domain.audio_visualizer import BAND_COUNT_MIN
+
+    ir = _scene(tmp_path, preset=preset, band_count=BAND_COUNT_MIN).to_ir()
+    first, again, _other, later = _render(binary, ir, [2_600, 2_600, 1_200, 2_600])
+    assert np.array_equal(first, again) and np.array_equal(first, later)
+    assert first[..., 3].max() == 255

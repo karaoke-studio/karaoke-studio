@@ -1752,6 +1752,10 @@
     "封面图片": ["Cover image", "カバー画像"],
     "这个预设还在制作中。": ["This preset is still being made.", "このプリセットは制作中です。"],
     "即将推出": ["Coming soon", "近日公開"],
-    "加载中…": ["Loading…", "読み込み中…"]
+    "加载中…": ["Loading…", "読み込み中…"],
+    "立柱倒影": ["Bars with reflection", "バーと反射"],
+    "上下对称": ["Mirrored", "上下対称"],
+    "向外喷射": ["Outward burst", "外向きの噴射"],
+    "旋涡": ["Vortex", "渦巻き"]
   }
 }

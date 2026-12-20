@@ -49,6 +49,12 @@ void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height)
     case VisualizerPreset::DotWave:
         viz::drawDotWave(canvas, *this, frame, tMs, width, height, alpha);
         return;
+    case VisualizerPreset::LedEqualizer:
+        viz::drawLedEqualizer(canvas, *this, frame, tMs, width, height, alpha);
+        return;
+    case VisualizerPreset::ParticleHalo:
+        viz::drawParticleHalo(canvas, *this, frame, tMs, width, height, alpha);
+        return;
     default:
         throw std::runtime_error("Skia 音频可视化预设尚未实现");
     }

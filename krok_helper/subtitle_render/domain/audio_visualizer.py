@@ -74,6 +74,14 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         VARIANT_DEFAULT,  # 射线与端点圆点
         "dot_ring",
     ),
+    VISUALIZER_PRESET_LED_EQUALIZER: (
+        VARIANT_DEFAULT,  # 底部立柱与倒影
+        "led_mirror",
+    ),
+    VISUALIZER_PRESET_PARTICLE_HALO: (
+        VARIANT_DEFAULT,  # 向外喷射
+        "vortex",
+    ),
 }
 """各预设可选的形态；未列出的预设只有默认形态。"""
 
