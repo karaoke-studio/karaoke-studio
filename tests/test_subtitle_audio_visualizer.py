@@ -822,6 +822,48 @@ def test_editor_gallery_fits_the_panel_width(editor) -> None:
     QApplication.processEvents()
     assert ed._gallery._columns == 2
     assert ed._gallery.height() >= 3 * next(iter(ed._cards.values())).height()
+    _assert_cards_do_not_overlap(ed)
+
+
+def _assert_cards_do_not_overlap(ed) -> None:
+    cards = list(ed._cards.values())
+    rects = [card.geometry() for card in cards]
+    assert max(r.bottom() for r in rects) < ed._gallery.height()
+    for i, a in enumerate(rects):
+        if ed._gallery.isVisible():
+            assert ed._gallery.rect().contains(a)
+        for b in rects[i + 1:]:
+            assert not a.intersects(b)
+
+
+def test_editor_gallery_lays_cards_out_before_it_is_shown(editor) -> None:
+    # A freshly built section, never resized, must already hold every card side by side.
+    _host, ed, _emitted = editor
+    _assert_cards_do_not_overlap(ed)
+    card_height = next(iter(ed._cards.values())).height()
+    assert ed._gallery.height() >= 2 * card_height
+
+
+def test_editor_gallery_stays_apart_in_a_real_panel(qapp) -> None:
+    from PyQt6.QtWidgets import QApplication
+
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+    from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+
+    panel = PropertyPanel()
+    try:
+        panel.resize(860, 1000)
+        panel.show()
+        panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, preset="hud_radar"))
+        panel.setCurrentIndex(property_page_index("background"))
+        for _ in range(5):
+            QApplication.processEvents()
+        ed = panel._audio_visualizer_editor
+        assert ed._gallery.isVisible() and ed._gallery._columns >= 2
+        _assert_cards_do_not_overlap(ed)
+    finally:
+        panel.close()
+        panel.deleteLater()
 
 
 def test_editor_follows_the_interface_language(editor, monkeypatch) -> None:
@@ -851,3 +893,20 @@ def test_sidecar_draws_from_the_fewest_analysis_bands(binary, tmp_path, preset) 
     first, again, _other, later = _render(binary, ir, [2_600, 2_600, 1_200, 2_600])
     assert np.array_equal(first, again) and np.array_equal(first, later)
     assert first[..., 3].max() == 255
+
+
+def test_preset_backdrop_only_replaces_a_solid_background(tmp_path) -> None:
+    from krok_helper.subtitle_render.engine.visualizer.scene import config_for_background, has_media_background
+
+    config = AudioVisualizerConfig(enabled=True, show_background=True)
+    video = tmp_path / "v.mp4"
+    assert config_for_background(config, BackgroundSource(kind="solid"), None).show_background
+    assert config_for_background(config, None, None).show_background
+    for source in (BackgroundSource(kind="video", path=str(video)), BackgroundSource(kind="image", path="a.png"),
+                   BackgroundSource(kind="image_sequence", path="f_%04d.png")):
+        assert has_media_background(source)
+        assert not config_for_background(config, source, None).show_background
+    assert not config_for_background(config, None, video).show_background
+    off = AudioVisualizerConfig(enabled=True, show_background=False)
+    assert config_for_background(off, BackgroundSource(kind="solid"), None) is off
+    assert config_for_background(None, BackgroundSource(kind="solid"), None) is None

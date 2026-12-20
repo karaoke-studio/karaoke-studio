@@ -170,47 +170,58 @@ class VisualizerPresetCard(QWidget):
 
 
 class _PresetGallery(QWidget):
-    """Preset cards in as many columns as the panel width allows."""
+    """Preset cards in as many columns as the panel width allows.
+
+    Cards have a fixed size, so they are placed by hand: a grid layout squeezes its rows into
+    whatever height it is given and lets fixed-size cards overlap.
+    """
+
+    _H_SPACING = 8
+    _V_SPACING = 6
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self._grid = QGridLayout(self)
-        self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setHorizontalSpacing(8)
-        self._grid.setVerticalSpacing(6)
         self._cards: list[QWidget] = []
-        self._columns = 0
+        self._columns = 3
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
     def add_card(self, card: QWidget) -> None:
+        card.setParent(self)
         self._cards.append(card)
-        self._arrange(3)
+        self._arrange(self._columns_for(self.width()) if self.width() > 0 else self._columns)
 
     def _columns_for(self, width: int) -> int:
         if not self._cards:
             return 1
-        step = self._cards[0].width() + self._grid.horizontalSpacing()
-        return max(1, min(3, (width + self._grid.horizontalSpacing()) // step))
+        step = self._cards[0].width() + self._H_SPACING
+        return max(1, min(3, (width + self._H_SPACING) // step))
 
     def _arrange(self, columns: int) -> None:
-        if columns == self._columns:
-            return
         self._columns = columns
-        for card in self._cards:
-            self._grid.removeWidget(card)
         for index, card in enumerate(self._cards):
-            self._grid.addWidget(card, index // columns, index % columns)
-        self._grid.setColumnStretch(columns, 1)
+            row, column = divmod(index, columns)
+            card.move(column * (card.width() + self._H_SPACING), row * (card.height() + self._V_SPACING))
+            card.show()
         rows = (len(self._cards) + columns - 1) // columns
         card_height = self._cards[0].height() if self._cards else 0
-        self.setFixedHeight(rows * card_height + max(rows - 1, 0) * self._grid.verticalSpacing())
+        height = rows * card_height + max(rows - 1, 0) * self._V_SPACING
+        if self.height() != height or self.minimumHeight() != height:
+            self.setFixedHeight(height)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        if not self._cards:
+            return QSize(0, 0)
+        card = self._cards[0]
+        return QSize(3 * card.width() + 2 * self._H_SPACING, self.height())
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
         return QSize(self._cards[0].width() if self._cards else 0, self.height())
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        self._arrange(self._columns_for(event.size().width()))
+        columns = self._columns_for(event.size().width())
+        if columns != self._columns:
+            self._arrange(columns)
 
 
 class AudioVisualizerEditor:
@@ -272,7 +283,7 @@ class AudioVisualizerEditor:
         layout.addLayout(fields)
 
         self._background_check = caption(CheckBox("绘制预设背景", section))
-        bind(self._background_check.setToolTip, "关闭后可视化直接叠在工程背景（视频、图片或纯色）上。")
+        bind(self._background_check.setToolTip, "用预设的底图代替纯色背景；视频或图片背景始终显示在可视化之下，不会被遮住。")
         self._background_check.toggled.connect(lambda checked: self._update(show_background=bool(checked)))
         self._progress_check = caption(CheckBox("显示播放进度", section))
         self._progress_check.toggled.connect(lambda checked: self._update(show_progress=bool(checked)))

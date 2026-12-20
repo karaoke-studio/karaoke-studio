@@ -547,10 +547,12 @@ def _prepare_visualizer_ir(job: RenderJob, ffmpeg_path, duration_ms: int, roll_p
     if config is None or not config.enabled:
         return None
     from krok_helper.subtitle_render.engine.visualizer.scene import (
+        config_for_background,
         prepare_visualizer_scene,
         visualizer_audio_path,
     )
 
+    config = config_for_background(config, job.background_source, job.background_video_path)
     active_roll = roll_plan is not None and roll_plan.active
     start_ms = roll_plan.pre_ms if active_roll else 0
     end_ms = roll_plan.main_end_ms if active_roll else duration_ms

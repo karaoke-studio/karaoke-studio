@@ -6,7 +6,7 @@ Skia sidecar 在字幕之下按预设枚举绘制可视化；这里决定用哪�
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -78,6 +78,29 @@ def visualizer_audio_path(
     return background_video_path if background_source is None else None
 
 
+def has_media_background(
+    background_source: Optional[BackgroundSource],
+    background_video_path: Optional[Path] = None,
+) -> bool:
+    """工程背景是视频、图片或图片序列（而不是纯色）。"""
+    if background_source is None:
+        return background_video_path is not None
+    return background_source.kind in {"video", "image", "image_sequence"} and bool(background_source.path)
+
+
+def config_for_background(
+    config: Optional[AudioVisualizerConfig],
+    background_source: Optional[BackgroundSource],
+    background_video_path: Optional[Path] = None,
+) -> Optional[AudioVisualizerConfig]:
+    """预设底图只代替纯色背景：视频或图片背景上不画，免得把背景整个遮住。"""
+    if config is None or not config.show_background:
+        return config
+    if not has_media_background(background_source, background_video_path):
+        return config
+    return replace(config, show_background=False)
+
+
 def require_supported_preset(config: AudioVisualizerConfig) -> None:
     if config.normalized().preset not in IMPLEMENTED_PRESETS:
         raise ProcessingError(SourceMessage("这个音频可视化预设还没有实现，请先选择其他预设。"))
@@ -123,6 +146,8 @@ def prepare_visualizer_scene(
 __all__ = [
     "IMPLEMENTED_PRESETS",
     "VisualizerScene",
+    "config_for_background",
+    "has_media_background",
     "prepare_visualizer_scene",
     "require_supported_preset",
     "visualizer_audio_path",

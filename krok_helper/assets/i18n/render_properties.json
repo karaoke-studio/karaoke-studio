@@ -1746,7 +1746,7 @@
     "配色": ["Colors", "配色"],
     "频谱高度的倍率，100% 为预设原样。": ["Scales the spectrum height; 100% is the preset as designed.", "スペクトラムの高さの倍率です。100% でプリセットのままです。"],
     "绘制预设背景": ["Draw preset background", "プリセットの背景を描く"],
-    "关闭后可视化直接叠在工程背景（视频、图片或纯色）上。": ["When off, the visualizer is drawn straight over the project background (video, image or solid color).", "オフにすると、プロジェクトの背景（動画・画像・単色）の上に直接重ねます。"],
+    "用预设的底图代替纯色背景；视频或图片背景始终显示在可视化之下，不会被遮住。": ["Replaces a solid-colour background with the preset's backdrop. A video or image background always shows beneath the visualizer and is never covered.", "単色の背景をプリセットの背景画像に置き換えます。動画や画像の背景は常にビジュアライザーの下に表示され、隠れません。"],
     "显示播放进度": ["Show playback progress", "再生の進み具合を表示"],
     "未设置（圆心显示预设图案）": ["Not set (the centre shows the preset's own design)", "未設定（中央にはプリセットの図柄を表示）"],
     "封面图片": ["Cover image", "カバー画像"],

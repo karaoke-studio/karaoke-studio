@@ -7471,10 +7471,13 @@ class SubtitleRenderWindow(QWidget):
             return
         from krok_helper.subtitle_render.engine.visualizer.scene import (
             IMPLEMENTED_PRESETS,
+            config_for_background,
             visualizer_audio_path,
         )
 
-        config = self._project_document.audio_visualizer
+        config = config_for_background(
+            self._project_document.audio_visualizer, self._background_source, self._video_path
+        )
         audio = None
         if config is not None and config.enabled and config.normalized().preset in IMPLEMENTED_PRESETS:
             separate_audio = (
