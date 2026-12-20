@@ -408,7 +408,10 @@ def test_prepared_window_follows_pre_roll_and_ends_with_the_audio(tmp_path) -> N
     assert prepare_visualizer_scene(AudioVisualizerConfig(enabled=False), audio, start_ms=0) is None
 
 
-def test_unimplemented_presets_and_missing_audio_are_refused(tmp_path) -> None:
+def test_unimplemented_presets_and_missing_audio_are_refused(tmp_path, monkeypatch) -> None:
+    from krok_helper.subtitle_render.engine.visualizer import scene
+
+    monkeypatch.setattr(scene, "IMPLEMENTED_PRESETS", IMPLEMENTED_PRESETS - {"audio_tunnel"})
     with pytest.raises(ProcessingError, match="还没有实现"):
         prepare_visualizer_scene(AudioVisualizerConfig(enabled=True, preset="audio_tunnel"), tmp_path / "a.wav",
                                  start_ms=0, decoder=lambda _p, _sr: np.zeros(10, dtype=np.float32))
@@ -447,7 +450,10 @@ def _export_inputs(tmp_path: Path, **changes) -> ExportJobInputs:
     return ExportJobInputs(**(values | changes))
 
 
-def test_export_without_subtitles_needs_an_enabled_visualizer(tmp_path) -> None:
+def test_export_without_subtitles_needs_an_enabled_visualizer(tmp_path, monkeypatch) -> None:
+    from krok_helper.subtitle_render.engine.visualizer import scene
+
+    monkeypatch.setattr(scene, "IMPLEMENTED_PRESETS", IMPLEMENTED_PRESETS - {"hud_radar"})
     (tmp_path / "song.wav").write_bytes(b"audio")
     with pytest.raises(ProcessingError, match="请先加载字幕文件"):
         ExportJobController.build(_export_inputs(tmp_path))
@@ -549,7 +555,8 @@ def test_sidecar_frames_depend_only_on_their_time(binary, tmp_path, preset) -> N
 
 @pytest.mark.real_skia
 @pytest.mark.parametrize(("preset", "variant"), [("neon_ring", "dot_ring"), ("neon_ring", "led_mirror"),
-                                                 ("dot_wave", "vortex"), ("particle_halo", "circular_bands")])
+                                                 ("dot_wave", "vortex"), ("particle_halo", "circular_bands"),
+                                                 ("hud_radar", "hexagon"), ("audio_tunnel", "sweep")])
 def test_sidecar_refuses_a_shape_from_another_preset(binary, tmp_path, preset, variant) -> None:
     from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 
@@ -759,19 +766,40 @@ def test_editor_edits_are_reported_whole(editor) -> None:
                                                 color_scheme="gold", show_background=False).normalized()
 
 
-def test_editor_only_offers_implemented_presets(editor) -> None:
-    from PyQt6.QtCore import QPoint, Qt
-    from PyQt6.QtTest import QTest
+def test_every_preset_is_implemented() -> None:
+    assert IMPLEMENTED_PRESETS == frozenset(VISUALIZER_PRESETS)
 
-    host, ed, emitted = editor
+
+def test_editor_only_offers_implemented_presets(monkeypatch) -> None:
+    from PyQt6.QtCore import QPoint, Qt, pyqtSignal
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QVBoxLayout, QWidget
+
+    from krok_helper.subtitle_render.engine.visualizer import scene
+    from krok_helper.subtitle_render.frontend.properties.pages.audio_visualizer import AudioVisualizerEditor
+
+    # A preset whose drawing is not built yet is shown but cannot be chosen.
+    monkeypatch.setattr(scene, "IMPLEMENTED_PRESETS", IMPLEMENTED_PRESETS - {"audio_tunnel"})
+
+    class Host(QWidget):
+        audioVisualizerChanged = pyqtSignal(object)
+        audioVisualizerCoverBrowseRequested = pyqtSignal()
+
+    host = Host()
+    emitted: list = []
+    host.audioVisualizerChanged.connect(emitted.append)
+    ed = AudioVisualizerEditor(host)
+    QVBoxLayout(host).addWidget(ed.section)
     ed.set_config(AudioVisualizerConfig(enabled=True))
     host.show()
     for preset, card in ed._cards.items():
-        assert card.available == (preset in IMPLEMENTED_PRESETS)
+        assert card.available == (preset != "audio_tunnel")
     QTest.mouseClick(ed._cards["audio_tunnel"], Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
     assert not emitted
     QTest.mouseClick(ed._cards["dot_wave"], Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
     assert emitted[-1].preset == "dot_wave"
+    host.close()
+    host.deleteLater()
 
 
 def test_editor_controls_follow_the_switch(editor) -> None:

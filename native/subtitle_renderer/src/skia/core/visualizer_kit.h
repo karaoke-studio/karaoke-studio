@@ -118,6 +118,10 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
                       float width, float height, float alpha);
 void drawParticleHalo(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                       float width, float height, float alpha);
+void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                     float width, float height, float alpha);
+void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                  float width, float height, float alpha);
 void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                  float width, float height, float alpha);
 

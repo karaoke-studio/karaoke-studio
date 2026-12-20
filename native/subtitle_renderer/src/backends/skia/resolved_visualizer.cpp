@@ -161,13 +161,15 @@ VisualizerPreset preset(const QString& value) {
     if (value == "dot_wave") return VisualizerPreset::DotWave;
     if (value == "led_equalizer") return VisualizerPreset::LedEqualizer;
     if (value == "particle_halo") return VisualizerPreset::ParticleHalo;
+    if (value == "audio_tunnel") return VisualizerPreset::AudioTunnel;
+    if (value == "hud_radar") return VisualizerPreset::HudRadar;
     // Known keys whose drawing is not built yet: refuse clearly rather than drawing something else.
     throw BackendError("Skia 音频可视化预设尚未实现");
 }
 
 VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     protocol::requireKnownValue(value, {"default", "circular_bands", "linear_spikes", "linear_bands", "dot_ring",
-                                        "led_mirror", "vortex"},
+                                        "led_mirror", "vortex", "hexagon", "sweep"},
                                 "音频可视化形态");
     // Each shape belongs to one preset; Python only sends a preset's own shapes.
     const auto owned = [&](VisualizerPreset owner, VisualizerVariant result) {
@@ -180,6 +182,8 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     if (value == "dot_ring") return owned(VisualizerPreset::DotWave, VisualizerVariant::DotRing);
     if (value == "led_mirror") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::LedMirror);
     if (value == "vortex") return owned(VisualizerPreset::ParticleHalo, VisualizerVariant::Vortex);
+    if (value == "hexagon") return owned(VisualizerPreset::AudioTunnel, VisualizerVariant::Hexagon);
+    if (value == "sweep") return owned(VisualizerPreset::HudRadar, VisualizerVariant::Sweep);
     return VisualizerVariant::Default;
 }
 

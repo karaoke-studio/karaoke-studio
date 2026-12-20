@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 
 namespace subtitle::skia {
 namespace {
@@ -55,8 +54,12 @@ void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height)
     case VisualizerPreset::ParticleHalo:
         viz::drawParticleHalo(canvas, *this, frame, tMs, width, height, alpha);
         return;
-    default:
-        throw std::runtime_error("Skia 音频可视化预设尚未实现");
+    case VisualizerPreset::AudioTunnel:
+        viz::drawAudioTunnel(canvas, *this, frame, tMs, width, height, alpha);
+        return;
+    case VisualizerPreset::HudRadar:
+        viz::drawHudRadar(canvas, *this, frame, tMs, width, height, alpha);
+        return;
     }
 }
 } // namespace subtitle::skia

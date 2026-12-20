@@ -1756,6 +1756,10 @@
     "立柱倒影": ["Bars with reflection", "バーと反射"],
     "上下对称": ["Mirrored", "上下対称"],
     "向外喷射": ["Outward burst", "外向きの噴射"],
-    "旋涡": ["Vortex", "渦巻き"]
+    "旋涡": ["Vortex", "渦巻き"],
+    "圆环隧道": ["Ring tunnel", "リングトンネル"],
+    "六边形隧道": ["Hexagon tunnel", "六角形トンネル"],
+    "仪表盘": ["Dashboard", "ダッシュボード"],
+    "雷达扫描": ["Radar sweep", "レーダースイープ"]
   }
 }

@@ -82,6 +82,14 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         VARIANT_DEFAULT,  # 向外喷射
         "vortex",
     ),
+    VISUALIZER_PRESET_AUDIO_TUNNEL: (
+        VARIANT_DEFAULT,  # 圆环隧道
+        "hexagon",
+    ),
+    VISUALIZER_PRESET_HUD_RADAR: (
+        VARIANT_DEFAULT,  # 仪表盘
+        "sweep",
+    ),
 }
 """各预设可选的形态；未列出的预设只有默认形态。"""
 

@@ -55,6 +55,10 @@ VARIANT_LABELS = {
     ("led_equalizer", "led_mirror"): "上下对称",
     ("particle_halo", "default"): "向外喷射",
     ("particle_halo", "vortex"): "旋涡",
+    ("audio_tunnel", "default"): "圆环隧道",
+    ("audio_tunnel", "hexagon"): "六边形隧道",
+    ("hud_radar", "default"): "仪表盘",
+    ("hud_radar", "sweep"): "雷达扫描",
 }
 
 SCHEME_LABELS = {
