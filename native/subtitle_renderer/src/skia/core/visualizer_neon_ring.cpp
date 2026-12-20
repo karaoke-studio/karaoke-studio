@@ -182,10 +182,10 @@ void drawLatticeRing(SkCanvas& canvas, const VisualizerFrame& frame, SkPoint cen
                      const Palette& colors, float unit, float alpha, float flash, float intensity, int tMs) {
     // AE's Audio Spectrum along a circle, drawn on both sides of the path: every frequency sets an
     // outer and an inner point, joined into two outlines and braced by one zigzag running round the
-    // ring. A bin louder than its neighbours shoots out as a hatched diamond needle across the ring;
-    // quiet stretches stay a thin chain of triangles. The spectrum runs once round the ring clockwise
-    // from ten o'clock, so the lows stand up over the top.
-    constexpr int kSamples = 84;
+    // ring. A loud stretch fans out as a hatched crystal across the ring, its edge jagged where the
+    // bins alternate; quiet stretches stay a thin chain of triangles. The spectrum runs once round
+    // the ring clockwise from ten o'clock, so the lows stand up over the top.
+    constexpr int kSamples = 120;
     const std::vector<float> raw = displayHeights(frame.bands, kSamples, 1.f, intensity);
     float mean = 0.f, peak = 0.f;
     for (float v : raw) {
@@ -197,21 +197,21 @@ void drawLatticeRing(SkCanvas& canvas, const VisualizerFrame& frame, SkPoint cen
     std::vector<float> lift(static_cast<std::size_t>(kSamples));
     for (int i = 0; i < kSamples; ++i) {
         const float above = std::max(raw[std::size_t(i)] - 1.05f * mean, 0.f) / std::max(peak - 1.05f * mean, .2f);
-        // Neighbouring bins flicker on their own, which breaks a lobe into separate needles.
-        const float flicker = std::max(1.f + .6f * smoothNoise(seconds * 5.0, 1300u + std::uint32_t(i)), 0.f);
+        // Neighbouring bins flicker on their own, which roughens a lobe's edge.
+        const float flicker = std::max(1.f + .35f * smoothNoise(seconds * 5.0, 1300u + std::uint32_t(i)), 0.f);
         lift[std::size_t(i)] = std::clamp(above * flicker, 0.f, 1.25f);
     }
     std::vector<float> heights(static_cast<std::size_t>(kSamples));
+    const auto at = [&](int i) { return lift[std::size_t((i + kSamples) % kSamples)]; };
     for (int i = 0; i < kSamples; ++i) {
         const float u = float(i) / float(kSamples - 1);
-        const float here = lift[std::size_t(i)];
-        const float side = .5f * (lift[std::size_t((i + kSamples - 1) % kSamples)] + lift[std::size_t((i + 1) % kSamples)]);
-        // A bin that stands over its neighbours is drawn out into a needle; its shoulders sink.
-        const float sharp = std::clamp(here + .9f * (here - side), .3f * here, 1.1f);
-        const float tilt = .15f + 1.15f * std::pow(1.f - u, 1.5f);
+        // Lobes several bins wide, with every other bin cut back so the outer edge zigzags.
+        const float lobe = .3f * at(i) + .22f * (at(i - 1) + at(i + 1)) + .13f * (at(i - 2) + at(i + 2));
+        const float sharp = std::min(lobe * (i % 2 == 0 ? 1.15f : .8f), 1.1f);
+        const float tilt = .35f + .9f * std::pow(1.f - u, 1.3f);
         // Every bin keeps a little life of its own, so even the quiet ladder is lumpy.
         const float ripple = 14.f * unit * std::pow(raw[std::size_t(i)], 2.f) * (1.f + .5f * smoothNoise(seconds * 6.0, 1400u + std::uint32_t(i)));
-        heights[std::size_t(i)] = ripple + 150.f * unit * tilt * std::pow(sharp, 2.2f);
+        heights[std::size_t(i)] = ripple + 200.f * unit * tilt * std::pow(sharp, 1.9f);
     }
     const float start = rotation - kPi * 5.f / 6.f;
     const float step = 2.f * kPi / float(kSamples);
@@ -254,18 +254,18 @@ void drawLatticeRing(SkCanvas& canvas, const VisualizerFrame& frame, SkPoint cen
     fill.setBlendMode(SkBlendMode::kPlus);
     fill.setColor4f(withAlpha(colors.fill, alpha * (.06f + .05f * flash)));
     canvas.drawPath(outlinePath, fill);
-    const SkColor4f edge = mix(colors.core, rgb(0xffe6a0), .35f);
+    const SkColor4f edge = mix(colors.core, rgb(0xffe6a0), .6f);
     const SkPath trussPath = truss.detach();
     // A soft coral halo hugs the outline, the way the reference's glow does: a few wide, faint
     // strokes stacked, which costs far less than blurring the ring on the CPU.
     const SkColor4f halo = mix(colors.fill, colors.core, .3f);
     const float haloAlpha = alpha * (1.f + .35f * flash);
-    strokeHot(canvas, outlinePath, halo, 22.f * unit, haloAlpha * .05f, 0.f);
-    strokeHot(canvas, outlinePath, halo, 13.f * unit, haloAlpha * .07f, 0.f);
-    strokeHot(canvas, outlinePath, halo, 7.f * unit, haloAlpha * .1f, 0.f);
-    strokeHot(canvas, rungs.detach(), edge, 1.3f * unit, alpha * .7f, .15f);
-    strokeHot(canvas, trussPath, edge, 1.5f * unit, alpha * .85f, .2f);
-    strokeHot(canvas, outlinePath, edge, 2.4f * unit, alpha, .45f);
+    strokeHot(canvas, outlinePath, halo, 22.f * unit, haloAlpha * .035f, 0.f);
+    strokeHot(canvas, outlinePath, halo, 12.f * unit, haloAlpha * .05f, 0.f);
+    strokeHot(canvas, outlinePath, halo, 6.f * unit, haloAlpha * .08f, 0.f);
+    strokeHot(canvas, rungs.detach(), edge, 1.2f * unit, alpha * .75f, .15f);
+    strokeHot(canvas, trussPath, edge, 1.3f * unit, alpha * .85f, .2f);
+    strokeHot(canvas, outlinePath, edge, 1.7f * unit, alpha, .3f);
 }
 
 // Panes of lavender glass thrown out of the ring, smeared by their own speed.
