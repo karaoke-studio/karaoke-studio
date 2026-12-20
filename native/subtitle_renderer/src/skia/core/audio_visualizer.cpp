@@ -59,6 +59,9 @@ void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height)
         return;
     case VisualizerPreset::HudRadar:
         viz::drawHudRadar(canvas, *this, frame, tMs, width, height, alpha);
+        break;
+    case VisualizerPreset::TwinWave:
+        viz::drawTwinWave(canvas, *this, frame, tMs, width, height, alpha);
         return;
     }
 }

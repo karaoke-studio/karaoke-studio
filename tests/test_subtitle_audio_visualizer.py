@@ -101,7 +101,7 @@ def test_config_normalizes_out_of_range_values() -> None:
 
 
 def test_config_dict_round_trip_keeps_every_preset() -> None:
-    assert len(VISUALIZER_PRESETS) == 6
+    assert len(VISUALIZER_PRESETS) == 7
     for preset in VISUALIZER_PRESETS:
         variant = variants_for(preset)[-1]
         config = AudioVisualizerConfig(enabled=True, preset=preset, color_scheme="ruby", variant=variant,

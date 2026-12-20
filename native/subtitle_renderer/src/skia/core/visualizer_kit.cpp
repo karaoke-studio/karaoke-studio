@@ -2,6 +2,7 @@
 #include "post_filter.h"
 #include "../../effects/unit_hash.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkPaint.h"
@@ -312,6 +313,146 @@ void LensLayer::finish() {
 
 LensLayer::~LensLayer() {
     delete impl_; // an unfinished layer restores its canvas unfiltered
+}
+
+struct BloomLayer::Impl {
+    std::optional<PostFilterLayer> layer;
+};
+
+namespace {
+sk_sp<SkImageFilter> gainedBlur(float sigma, float gain, SkColor4f tint) {
+    // Identity blended towards "tint x luminance": white sources glow in the tint colour.
+    const float k = std::clamp(tint.fA, 0.f, 1.f);
+    const float tr[3] = {tint.fR, tint.fG, tint.fB};
+    const float luma[3] = {.30f, .59f, .11f};
+    float m[20] = {};
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col)
+            m[row * 5 + col] = gain * ((1.f - k) * (row == col ? 1.f : 0.f) + k * tr[row] * luma[col] * 1.6f);
+    m[18] = gain;
+    return SkImageFilters::ColorFilter(SkColorFilters::Matrix(m),
+                                       SkImageFilters::Blur(sigma, sigma, SkTileMode::kDecal, nullptr));
+}
+} // namespace
+
+BloomLayer::BloomLayer(SkCanvas& canvas, float unit, float strength, float spread, SkColor4f tint) {
+    if (strength <= .001f) return;
+    const float s = std::max(spread, .1f) * unit;
+    SkColor4f soft = tint;
+    soft.fA *= .5f; // the tight halo keeps more of the source colour
+    sk_sp<SkImageFilter> filter =
+        SkImageFilters::Blend(SkBlendMode::kPlus, nullptr, gainedBlur(3.f * s, .95f * strength, soft));
+    filter = SkImageFilters::Blend(SkBlendMode::kPlus, filter, gainedBlur(12.f * s, .85f * strength, tint));
+    filter = SkImageFilters::Blend(SkBlendMode::kPlus, filter, gainedBlur(46.f * s, 1.05f * strength, tint));
+    impl_ = new Impl;
+    impl_->layer.emplace(canvas, std::move(filter), 130.f * s);
+}
+
+void BloomLayer::finish() {
+    if (impl_ && impl_->layer) impl_->layer->finish();
+}
+
+BloomLayer::~BloomLayer() {
+    finish();
+    delete impl_;
+}
+
+void strokeHot(SkCanvas& canvas, const SkPath& path, SkColor4f color, float width, float alpha, float heat,
+               float blur) {
+    if (alpha <= .002f || width <= 0.f) return;
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeJoin(SkPaint::kRound_Join);
+    paint.setStrokeCap(SkPaint::kRound_Cap);
+    paint.setBlendMode(SkBlendMode::kPlus);
+    if (blur > .5f) paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur));
+    paint.setStrokeWidth(width);
+    paint.setColor4f(withAlpha(color, alpha));
+    canvas.drawPath(path, paint);
+    if (heat > 0.f && blur < width * 2.f) {
+        paint.setStrokeWidth(std::max(width * .38f, .6f));
+        paint.setColor4f(withAlpha(mix(color, SkColor4f{1, 1, 1, 1}, std::clamp(heat, 0.f, 1.f)), alpha * .9f));
+        canvas.drawPath(path, paint);
+    }
+}
+
+void drawHotDot(SkCanvas& canvas, SkPoint center, float radius, SkColor4f color, float alpha) {
+    if (alpha <= .002f || radius <= 0.f) return;
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setBlendMode(SkBlendMode::kPlus);
+    paint.setShader(radial(center, radius * 3.f,
+                           {withAlpha(color, alpha * .55f), withAlpha(color, alpha * .18f), withAlpha(color, 0.f)},
+                           {0.f, .35f, 1.f}));
+    canvas.drawCircle(center, radius * 3.f, paint);
+    paint.setShader(nullptr);
+    paint.setColor4f(withAlpha(mix(color, SkColor4f{1, 1, 1, 1}, .85f), alpha));
+    canvas.drawCircle(center, radius, paint);
+}
+
+void drawBokeh(SkCanvas& canvas, SkPoint center, float radius, SkColor4f color, float alpha, bool hexagon) {
+    if (alpha <= .002f || radius <= 0.f) return;
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setBlendMode(SkBlendMode::kPlus);
+    paint.setShader(radial(center, radius,
+                           {withAlpha(color, alpha * .5f), withAlpha(color, alpha * .62f), withAlpha(color, alpha * .8f),
+                            withAlpha(color, 0.f)},
+                           {0.f, .72f, .9f, 1.f}));
+    paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, std::max(radius * .12f, .5f)));
+    if (!hexagon) {
+        canvas.drawCircle(center, radius, paint);
+        return;
+    }
+    SkPathBuilder hex;
+    for (int corner = 0; corner < 6; ++corner) {
+        const SkPoint p = polar(center, radius, float(corner) * kPi / 3.f + kPi / 6.f);
+        corner == 0 ? hex.moveTo(p) : hex.lineTo(p);
+    }
+    hex.close();
+    canvas.drawPath(hex.detach(), paint);
+}
+
+void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f face) {
+    if (shard.alpha <= .003f || shard.size <= .5f) return;
+    const auto h = [&](std::uint32_t salt) { return hash01(shard.seed, 0x5a4du ^ salt); };
+    // Local outline: a long, thin, irregular triangle (or a slightly skewed square).
+    std::array<SkPoint, 4> corners;
+    int count = 3;
+    if (shard.square) {
+        count = 4;
+        const float skew = (h(1) - .5f) * .3f;
+        corners = {SkPoint{-1.f + skew, -1.f}, SkPoint{1.f + skew, -1.f}, SkPoint{1.f - skew, 1.f},
+                   SkPoint{-1.f - skew, 1.f}};
+    } else {
+        corners = {SkPoint{-.35f - .4f * h(2), -1.f}, SkPoint{.35f + .45f * h(3), -.7f + .5f * h(4)},
+                   SkPoint{-.1f + .3f * h(5), 1.1f + .5f * h(6)}, SkPoint{0, 0}};
+    }
+    const float flatten = std::max(std::abs(std::cos(shard.tilt)), .08f);
+    SkMatrix local = SkMatrix::Translate(shard.center.x(), shard.center.y());
+    local.preRotate(shard.turn * 180.f / kPi);
+    local.preScale(shard.size * flatten, shard.size);
+    SkPathBuilder outline;
+    for (int i = 0; i < count; ++i) {
+        const SkPoint p = local.mapPoint(corners[std::size_t(i)]);
+        i == 0 ? outline.moveTo(p) : outline.lineTo(p);
+    }
+    outline.close();
+    const SkPath path = outline.detach();
+    // Faces catch the light when turned towards the camera: brightest edge-on glints.
+    const float glint = std::pow(1.f - flatten, 3.f);
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setBlendMode(SkBlendMode::kPlus);
+    if (shard.blur > .5f) paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, shard.blur));
+    paint.setColor4f(withAlpha(face, shard.alpha * (shard.square ? .05f + .08f * flatten : .12f + .25f * flatten)));
+    canvas.drawPath(path, paint);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeJoin(SkPaint::kMiter_Join);
+    paint.setStrokeWidth(std::max(shard.size * .07f, .8f));
+    paint.setColor4f(withAlpha(mix(edge, SkColor4f{1, 1, 1, 1}, .35f + .5f * glint), shard.alpha * (.55f + .45f * glint)));
+    canvas.drawPath(path, paint);
 }
 
 } // namespace subtitle::skia::viz

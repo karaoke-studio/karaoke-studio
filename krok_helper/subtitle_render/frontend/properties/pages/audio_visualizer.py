@@ -42,6 +42,7 @@ PRESET_LABELS = {
     "particle_halo": "粒子光环",
     "dot_wave": "圆点波形",
     "hud_radar": "科幻 HUD 雷达",
+    "twin_wave": "双线声波",
 }
 
 VARIANT_LABELS = {
@@ -59,6 +60,7 @@ VARIANT_LABELS = {
     ("audio_tunnel", "hexagon"): "六边形隧道",
     ("hud_radar", "default"): "仪表盘",
     ("hud_radar", "sweep"): "雷达扫描",
+    ("twin_wave", "default"): "镜像双线",
 }
 
 SCHEME_LABELS = {

@@ -112,6 +112,43 @@ private:
     Impl* impl_ = nullptr;
 };
 
+// Bloom like a stack of After Effects glows: everything drawn while this is alive is
+// composited with three additive blurred copies (tight, medium and wide), so bright
+// strokes get hot halos without blurring each path on its own.
+class BloomLayer {
+public:
+    // `tint` (when its alpha is above zero) colours the halos by brightness, so white-hot
+    // cores still glow in the palette colour; its alpha sets how much.
+    BloomLayer(SkCanvas& canvas, float unit, float strength, float spread = 1.f, SkColor4f tint = {0, 0, 0, 0});
+    ~BloomLayer();
+    BloomLayer(const BloomLayer&) = delete;
+    BloomLayer& operator=(const BloomLayer&) = delete;
+    void finish();
+
+private:
+    struct Impl;
+    Impl* impl_ = nullptr;
+};
+
+// A neon stroke for use inside a BloomLayer: a coloured body and a near-white core,
+// both additive, so overlaps and the core burn towards white.
+void strokeHot(SkCanvas& canvas, const SkPath& path, SkColor4f color, float width, float alpha, float heat = .8f,
+               float blur = 0.f);
+// Light-emitting dot: a white core inside a coloured soft disc.
+void drawHotDot(SkCanvas& canvas, SkPoint center, float radius, SkColor4f color, float alpha);
+// An out-of-focus highlight: a soft disc (or hexagon) with a slightly brighter rim.
+void drawBokeh(SkCanvas& canvas, SkPoint center, float radius, SkColor4f color, float alpha, bool hexagon = false);
+
+// A thin glass splinter tumbling in 3D: `turn` spins it in the picture plane, `tilt`
+// (radians) turns it about its long axis so it flattens and shows its bright edges.
+struct Shard {
+    SkPoint center;
+    float size = 0, turn = 0, tilt = 0, alpha = 0, blur = 0;
+    std::uint32_t seed = 0;
+    bool square = false;
+};
+void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f face);
+
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);
 void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
@@ -121,6 +158,8 @@ void drawParticleHalo(SkCanvas& canvas, const AudioVisualizer& visualizer, const
 void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                      float width, float height, float alpha);
 void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                  float width, float height, float alpha);
+void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);
 void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                  float width, float height, float alpha);

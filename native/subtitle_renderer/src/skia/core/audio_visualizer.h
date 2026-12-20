@@ -23,7 +23,7 @@ struct VisualizerFeatures {
     std::vector<float> waveform; // frames * points
 };
 
-enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar };
+enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave };
 enum class VisualizerVariant { Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep };
 enum class VisualizerScheme { Default, Gold, Emerald, Ruby, Violet, Rose };
 

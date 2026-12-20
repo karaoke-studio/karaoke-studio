@@ -35,6 +35,9 @@ VISUALIZER_PRESET_DOT_WAVE = "dot_wave"
 VISUALIZER_PRESET_HUD_RADAR = "hud_radar"
 """科幻 HUD 雷达：多层高低频圆环、刻度与随重拍扩散的雷达波。"""
 
+VISUALIZER_PRESET_TWIN_WAVE = "twin_wave"
+"""双线声波：上下镜像的两条白色频谱细线，带拖影与低频缩放（参考 TouchDesigner 工程）。"""
+
 VISUALIZER_PRESETS: tuple[str, ...] = (
     VISUALIZER_PRESET_LED_EQUALIZER,
     VISUALIZER_PRESET_NEON_RING,
@@ -42,6 +45,7 @@ VISUALIZER_PRESETS: tuple[str, ...] = (
     VISUALIZER_PRESET_PARTICLE_HALO,
     VISUALIZER_PRESET_DOT_WAVE,
     VISUALIZER_PRESET_HUD_RADAR,
+    VISUALIZER_PRESET_TWIN_WAVE,
 )
 DEFAULT_VISUALIZER_PRESET = VISUALIZER_PRESET_NEON_RING
 
@@ -90,6 +94,7 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         VARIANT_DEFAULT,  # 仪表盘
         "sweep",
     ),
+    VISUALIZER_PRESET_TWIN_WAVE: (VARIANT_DEFAULT,),
 }
 """各预设可选的形态；未列出的预设只有默认形态。"""
 
