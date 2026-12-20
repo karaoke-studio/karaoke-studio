@@ -116,10 +116,10 @@ def test_run_with_omission_retries_only_scene_rejections():
         run_with_omission(SceneInputs(_track(), Style(sing_fx='heart')), crash, is_scene_rejection)
 
 
-def test_titles_beyond_the_limit_are_left_out_and_the_lyrics_still_draw(binary, project):  # noqa: F811
+def test_title_with_too_many_rows_is_left_out_and_the_lyrics_still_draw(binary, project):  # noqa: F811
     track, style = project
-    titles = [replace(solid_title(style), text_template='T', font_size_px=20, offset_y=10 + 20 * i) for i in range(17)]
-    style = replace(style, title_overlays=titles)
+    title = replace(solid_title(style), text_template='\n'.join(['T'] * 33))
+    style = replace(style, title_overlays=[title])
     times = [400, 900, 1500]
     with SkiaRendererProcess(binary, selection=selection('raster'), omit_unsupported=False) as process:
         with pytest.raises(NativeRendererError):

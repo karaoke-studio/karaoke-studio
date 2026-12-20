@@ -196,6 +196,4 @@ def build_title_sources(titles, build_source, **kwargs):
             if title.get(field) == 'crystal_shatter':
                 item[field] = 'crystal_shatter'
         sources.append(item)
-        if len(sources) > 16:
-            raise ValueError(SourceMessage('Skia 最多支持 16 个标题条目'))
     return sources

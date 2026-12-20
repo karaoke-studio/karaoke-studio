@@ -11,6 +11,7 @@ from PyQt6.QtGui import QColor, QFontDatabase, QImage
 from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.frame_rate import frame_timestamp
+from krok_helper.subtitle_render.domain.models import TitleTimeWindow
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, KaraokeColors, PaintFill
 from krok_helper.subtitle_render.domain.roll import RollSegmentConfig
 from krok_helper.subtitle_render.engine.export.render_job import (
@@ -19,7 +20,7 @@ from krok_helper.subtitle_render.engine.export.render_job import (
 )
 from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
-from test_subtitle_skia_protocol import application, binary, collect, export_ffmpeg, selection, supported_project
+from test_subtitle_skia_protocol import application, binary, collect, export_ffmpeg, selection, solid_title, supported_project
 
 # Thumbnail/export tests drive the real Skia sidecar (default tests swap in a null renderer).
 pytestmark = pytest.mark.real_skia
@@ -77,6 +78,26 @@ def export(job, ffmpeg, target):
     assert any(f'Skia 字幕后端：{executor}' in entry for entry in log), log
     assert progress == [(frame, len(progress)) for frame in range(1, len(progress) + 1)]
     return result, len(progress)
+
+
+def test_export_keeps_each_title_in_a_long_medley(binary, supported_project, export_target, tmp_path):
+    track, style = supported_project
+    # Title windows include their end time. Give each 20 fps frame exactly one title.
+    titles = [
+        replace(solid_title(style), text_template='T', font_size_px=32, offset_x=10 + 14 * i, offset_y=5,
+                fill=PaintFill(color='#0000FF'), custom_windows=[TitleTimeWindow(i * 50, i * 50 + 49, 0, 0)])
+        for i in range(20)
+    ]
+    style = replace(style, title_overlays=titles, custom_style_schemes={})
+    job = RenderJob(track, style, tmp_path / 'unused', tmp_path / 'medley', width=WIDTH, height=HEIGHT,
+                    fps=20, duration_ms=1000, output_format=OUTPUT_FORMAT_PNG_TRANSPARENT, include_audio=False,
+                    gpu_export_enabled=export_target == 'gpu')
+    result, count = export(job, export_ffmpeg(tmp_path), export_target)
+    assert count == len(titles)
+    for path, title in zip(sorted(result.glob('*.png')), titles, strict=True):
+        frame = read_png(path)
+        _, x = np.where((frame[..., 2] > 200) & (frame[..., 0] < 50) & (frame[..., 3] > 200))
+        assert x.size and title.offset_x <= x.min() < title.offset_x + 10
 
 
 def test_default_mp4_preserves_sung_and_unsung_colours(binary, supported_project, export_target, tmp_path):

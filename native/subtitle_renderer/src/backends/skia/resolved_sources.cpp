@@ -107,7 +107,7 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
     auto& fontFiles = sharedFontFiles ? *sharedFontFiles : localFontFiles;
     if (!ir.contains("skia_titles")) return resolvedLyricsInput(ir, images, resources, fontFiles);
     const auto titles = ir.value("skia_titles").toArray();
-    if (titles.isEmpty() || titles.size() > 16) throw BackendError("Skia 标题数量无效");
+    if (titles.isEmpty()) throw BackendError("Skia 标题数量无效");
     auto lyrics = ir;
     lyrics.remove("skia_titles");
     auto result = resolvedLyricsInput(lyrics, images, resources, fontFiles);
