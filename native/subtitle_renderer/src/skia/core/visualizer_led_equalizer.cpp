@@ -390,8 +390,12 @@ void drawParticleStream(SkCanvas& canvas, const Palette& colors, const Visualize
             const int k = ((column + kOffset[layer]) % kColumns + kColumns) % kColumns;
             const float a = spread[std::size_t(k)] * kReach[layer] + 4.f * unit * float(layer);
             const float strength = alpha * (1.f - .2f * float(layer));
-            for (int side : {-1, 1})
+            for (int side : {-1, 1}) {
+                // Strands are broken here and there, as the template's are.
+                if (hash01(std::uint32_t(column + 7) * 31u + std::uint32_t(layer), 0x5e7du + std::uint32_t(side + 1)) < .35f)
+                    continue;
                 drawHotDot(canvas, {x, y + float(side) * a}, (3.2f - .3f * float(layer)) * unit, colors.tip, strength);
+            }
         }
         for (int side : {-1, 1}) {
             if (h(5 + side) < .25f)
@@ -463,7 +467,7 @@ void drawHud(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& fra
     paint.setColor4f(withAlpha(mix(colors.main, rgb(0x6a5cff), .35f), alpha * .9f));
     canvas.drawArc(oval(height * .39f), -90.f - 108.f, 216.f, false, paint);
     paint.setStrokeCap(SkPaint::kButt_Cap);
-    // Tick arcs at the sides: a full outer meter, and inner ones that open up with the bass.
+    // Tick arcs at the sides: a full outer meter, and an inner one that opens wide on loud bass.
     const auto ticks = [&](float r, float length, float span, float spacing, float strength) {
         SkPathBuilder marks;
         for (float side : {0.f, 180.f}) {
@@ -477,7 +481,7 @@ void drawHud(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& fra
     };
     ticks(height * .555f, 50.f * unit, 25.f, 1.6f, .95f);
     const float bass = std::clamp(frame.low * intensity, 0.f, 1.f);
-    ticks(height * .5f, 26.f * unit, 6.f + 16.f * bass, 1.6f, .85f);
+    ticks(height * .45f, 26.f * unit, 6.f + 44.f * bass * bass, 1.6f, .85f);
     // A short bright block at the heart of each side meter.
     paint.setStrokeCap(SkPaint::kRound_Cap);
     paint.setStrokeWidth(14.f * unit);
@@ -547,7 +551,7 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
             if (visualizer.progress) drawHotDot(canvas, {width * progress, center.y()}, 7.f * unit, colors.core, alpha);
             break;
         case VisualizerVariant::RadialLines: {
-            const float radius = height * .385f, limit = height * .2f;
+            const float radius = height * .385f, limit = height * .24f;
             drawRadialLines(canvas, colors, frame, tMs,
                             smoothed(peaked(spectrumRow(frame.bands, 120, intensity, tMs, .25f, .3f), 24.f * unit,
                                             limit, 1.5f, .75f),
