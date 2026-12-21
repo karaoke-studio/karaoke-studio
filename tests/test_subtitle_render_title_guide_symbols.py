@@ -29,6 +29,7 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingTrack,
     TimingTrackMeta,
 )
+from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_text
 from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
     LyricsPanel,
     _line_content_text,
@@ -255,10 +256,6 @@ def test_title_guide_symbols_migrate_on_unit_basis():
 
 
 def test_resolve_title_text_composes_metadata_combining_marks():
-    from krok_helper.subtitle_render.engine.style.title_semantics import (
-        resolve_title_text,
-    )
-
     track = _title_track()
     track.meta = TimingTrackMeta(title="テ\u3099スト", artist="う\u3099")
     title = TitleOverlay(enabled=True, text_template="{title} / {artist}")
@@ -266,3 +263,36 @@ def test_resolve_title_text_composes_metadata_combining_marks():
     assert "デ" in text and "ゔ" in text
 
 
+def test_title_preserves_literal_punctuation():
+    text = "輝く世界の魔法 –Magical Step Forward Remix–\n~Ver.~"
+    assert resolve_title_text(TitleOverlay(text_template=text), TimingTrack()) == text
+
+
+def test_default_title_without_artist_keeps_the_song_name():
+    track = TimingTrack(meta=TimingTrackMeta(title="–Remix–"))
+    assert resolve_title_text(TitleOverlay(), track) == "–Remix–"
+
+
+@pytest.mark.parametrize(
+    "song, artist, album, expected",
+    [
+        ("A", "B", "C", "A - B - C"),
+        (None, "B", "C", "B - C"),
+        ("A", None, "C", "A - C"),
+        ("A", "B", None, "A - B"),
+        (None, None, "C", "C"),
+        ("A", None, None, "A"),
+        (None, "B", None, "B"),
+        (None, None, None, ""),
+    ],
+)
+def test_title_joins_only_populated_fields(song, artist, album, expected):
+    track = TimingTrack(meta=TimingTrackMeta(title=song, artist=artist, album=album))
+    title = TitleOverlay(text_template="{title} - {artist} - {album}")
+    assert resolve_title_text(title, track) == expected
+
+
+def test_title_keeps_the_separator_before_the_next_value_on_each_line():
+    track = TimingTrack(meta=TimingTrackMeta(title="曲名", album="专辑"))
+    title = TitleOverlay(text_template="~{title} / {artist} ・ {album}~\n{artist} | {title}")
+    assert resolve_title_text(title, track) == "~曲名 ・ 专辑~\n曲名"

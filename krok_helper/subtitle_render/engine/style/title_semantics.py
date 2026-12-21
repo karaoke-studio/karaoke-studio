@@ -330,13 +330,9 @@ def title_available_tags(track: TimingTrack) -> list[tuple[str, str]]:
 
 
 def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
-    """Replace ``{tag}`` placeholders from source tags and clean orphan separators.
+    """按标签名替换占位符，忽略大小写，未知标签保留原文。
 
-    任意标签占位符（``{title}`` / ``{artist}`` / 自定义 ``@Key`` → ``{Key}``）
-    都按 :func:`title_available_tags` 的大小写不敏感查表替换；未知占位符
-    原样保留。返回值按 :func:`title_line_units` 组合规范化（テ+゙→デ，
-    issue #14）：占位符替换进来的元数据同样可能带分解形浊点，Painter 与
-    GPU 两条后端都以这里的输出为对位基。
+    只清理占位符之间的模板分隔符，保留手写文字和标签值里的标点。
     """
     template = title.text_template or ""
     if "{" not in template:
@@ -354,19 +350,29 @@ def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
     ):
         lookup.setdefault(name, str(raw or ""))
 
-    def _substitute(match: "re.Match[str]") -> str:
-        return lookup.get(match.group(1).strip().lower(), match.group(0))
-
-    text = _PLACEHOLDER_RE.sub(_substitute, template)
-    return _normalize_title_lines(text)
+    parts: list[str] = []
+    end = 0
+    group_has_value = False
+    for match in _PLACEHOLDER_RE.finditer(template):
+        literal = template[end : match.start()]
+        value = lookup.get(match.group(1).lower(), match.group(0))
+        # 普通文字和换行隔开不同组。每组从第二个非空值起，保留它前面的分隔符。
+        if end == 0 or literal.strip(_TITLE_SEPARATOR_CHARS):
+            parts.append(literal)
+            group_has_value = False
+        elif group_has_value and value:
+            parts.append(literal)
+        if value:
+            parts.append(value)
+            group_has_value = True
+        end = match.end()
+    parts.append(template[end:])
+    return _normalize_title_lines("".join(parts))
 
 
 def _normalize_title_lines(text: str) -> str:
-    """逐行组合规范化（单元格拼接）并清理孤儿分隔符 / 首尾空行。"""
-    lines = [
-        "".join(title_line_units(raw.strip().strip(_TITLE_SEPARATOR_CHARS).strip()))
-        for raw in str(text).split("\n")
-    ]
+    """去掉每行两端的空白和首尾空行，按标题单元格组合浊点等记号。"""
+    lines = ["".join(title_line_units(raw.strip())) for raw in text.split("\n")]
     return "\n".join(lines).strip("\n")
 
 
