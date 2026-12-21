@@ -1,8 +1,11 @@
 #include "scanline_feather.h"
 #include "character_wipe.h"
 
+#include "include/core/SkBlender.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkSurface.h"
+#include "include/effects/SkImageFilters.h"
 #include "include/core/SkString.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
@@ -184,6 +187,7 @@ void applyScanlineFeather(SkCanvas& canvas, const SkRect& layer, float front, fl
     canvas.drawRect(layer, paint);
 }
 
+namespace {
 sk_sp<SkBlender> scanlineBlender(ScanlineBlendMode mode) {
     if (mode == ScanlineBlendMode::Normal) return nullptr;
     if (mode == ScanlineBlendMode::Screen) {
@@ -218,6 +222,54 @@ sk_sp<SkBlender> scanlineBlender(ScanlineBlendMode mode) {
         return result.effect->makeBlender(nullptr);
     }();
     return add;
+}
+}
+
+void drawScanlineLayer(SkCanvas& canvas, const SkRect* bounds, ScanlineBlendMode mode, float alpha,
+                       const std::function<void(SkCanvas&)>& draw) {
+    auto blender = scanlineBlender(mode);
+    SkAutoCanvasRestore restore(&canvas, false);
+    if (!blender || !canvas.recordingContext()) {
+        SkPaint layer;
+        layer.setAlphaf(std::min(alpha, 1.f));
+        layer.setBlender(std::move(blender));
+        canvas.saveLayer(bounds, &layer);
+        draw(canvas);
+        return;
+    }
+
+    // Ganesh's destination sampler stores the texture offset and reciprocal
+    // size in half precision. At large coordinates this can shift the backdrop
+    // by a pixel. Use the same blend equations as an image filter in device space.
+    canvas.save();
+    if (bounds) canvas.clipRect(*bounds);
+    const auto clip = canvas.getDeviceClipBounds();
+    if (clip.isEmpty()) return;
+    const auto info = canvas.imageInfo().makeWH(clip.width(), clip.height()).makeAlphaType(kPremul_SkAlphaType);
+    auto surface = canvas.makeSurface(info);
+    if (!surface) throw std::runtime_error("Skia scanline surface unavailable");
+    auto& band = *surface->getCanvas();
+    band.clear(SK_ColorTRANSPARENT);
+    band.translate(-clip.left(), -clip.top());
+    band.concat(canvas.getLocalToDevice());
+    draw(band);
+    if (alpha < 1.f) {
+        SkPaint fade;
+        fade.setAlphaf(alpha);
+        fade.setBlendMode(SkBlendMode::kDstIn);
+        band.drawPaint(fade);
+    }
+
+    auto image = surface->makeImageSnapshot();
+    if (!image) throw std::runtime_error("Skia scanline image unavailable");
+    auto foreground = SkImageFilters::Image(image, SkRect::Make(image->bounds()), SkRect::Make(clip), {});
+    auto blend = SkImageFilters::Blend(std::move(blender), nullptr, std::move(foreground));
+    // The filtered backdrop already includes the destination alpha. Restore
+    // it with Src so partially covered edges are not composited twice.
+    canvas.resetMatrix();
+    SkPaint replace;
+    replace.setBlendMode(SkBlendMode::kSrc);
+    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &replace, blend.get(), 0));
 }
 
 void applyWipeFeatherMask(SkCanvas& canvas, const SkRect& bounds, float edge, float halfFeather,

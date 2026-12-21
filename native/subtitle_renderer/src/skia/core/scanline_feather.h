@@ -1,8 +1,7 @@
 #pragma once
 #include "scanline_paint.h"
-#include "include/core/SkBlender.h"
 #include "include/core/SkRect.h"
-#include "include/core/SkRefCnt.h"
+#include <functional>
 
 class SkCanvas;
 
@@ -17,9 +16,9 @@ void maskScanlineSlice(SkCanvas&, float low, float high, bool vertical = false);
 // (smoothstep weight per slice) on the sung or unsung side of the front.
 void maskScanlineSide(SkCanvas&, float front, float halfWidth, float softness, int count,
                       bool negativeSide, bool vertical = false);
-// Destination-alpha-preserving blenders for Screen / Add scanline highlights
-// (null for Normal). Safe for transparent exports without silhouette bloat.
-sk_sp<SkBlender> scanlineBlender(ScanlineBlendMode mode);
+// Apply alpha and blend mode to the masked stack. Draw into the supplied canvas.
+void drawScanlineLayer(SkCanvas&, const SkRect* bounds, ScanlineBlendMode mode, float alpha,
+                       const std::function<void(SkCanvas&)>& draw);
 // Smoothstep crossfade mask (DstIn) for soft karaoke wipe transitions.
 void applyWipeFeatherMask(SkCanvas&, const SkRect& bounds, float edge, float halfFeather,
                           bool after, bool vertical, bool rtl);

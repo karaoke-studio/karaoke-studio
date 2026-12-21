@@ -63,7 +63,7 @@ struct ScanlineBand {
     // feather slices. The glyph stack is composed opaquely first and the slice
     // weights are applied once, so a translucent body never lets its outline
     // layer show through; the blend mode applies to the composed stack.
-    // paintSlice(layer, after, opacity) receives opacity 1 and draws normally;
+    // paintSlice(target, layer, after, opacity) receives opacity 1 and draws normally;
     // ``alpha`` (fades) also applies to the composed stack.
     template <class PaintSlice>
     void drawSlices(SkCanvas& canvas, float front, PaintSlice&& paintSlice, float alpha = 1.f) const {
@@ -78,13 +78,10 @@ struct ScanlineBand {
                                          : SkRect::MakeLTRB(lo - 1.f, -1e6f, hi + 1.f, 1e6f);
             canvas.clipRect(pixelAligned(side), SkClipOp::kIntersect, false);
             if (canvas.isClipEmpty()) continue;
-            SkPaint layerPaint;
-            if (auto blender = scanlineBlender(paint.blend))
-                layerPaint.setBlender(std::move(blender));
-            layerPaint.setAlphaf(std::min(alpha, 1.f));
-            canvas.saveLayer(nullptr, &layerPaint);
-            for (int layer = 0; layer < 3; ++layer) paintSlice(layer, after, 1.f);
-            maskScanlineSide(canvas, front, halfWidth, softness, count, negativeSide, vertical);
+            drawScanlineLayer(canvas, nullptr, paint.blend, alpha, [&](SkCanvas& target) {
+                for (int layer = 0; layer < 3; ++layer) paintSlice(target, layer, after, 1.f);
+                maskScanlineSide(target, front, halfWidth, softness, count, negativeSide, vertical);
+            });
         }
     }
     // Utopia singing: the line front only gates the band. Each sweeping cell
@@ -102,11 +99,12 @@ struct ScanlineBand {
             const float start = vertical ? c.top : c.left;
             const float end = vertical ? c.bottom : c.right;
             if (!(edge - halfWidth < end + solidPad && start - solidPad < edge + halfWidth)) continue;
-            drawSlices(canvas, edge, [&](int layer, bool after, float opacity) { paintLayer(i, layer, after, opacity); },
-                       alphaOf(i));
+            drawSlices(canvas, edge, [&](SkCanvas& target, int layer, bool after, float opacity) {
+                paintLayer(target, i, layer, after, opacity);
+            }, alphaOf(i));
         }
     }
-    // paintCell(index, sung) repaints one cell's stack with the palette side.
+    // paintCell(target, index, sung) repaints one cell's stack with the palette side.
     template <class Cell, class PaintCell>
     void draw(SkCanvas& canvas, const std::vector<Cell>& cells, int t, float inkStart, float inkTop, PaintCell&& paintCell) const {
         const auto front = frontAt(cells, t, inkStart);
@@ -114,7 +112,6 @@ struct ScanlineBand {
         const float bandStart = *front - halfWidth, bandEnd = *front + halfWidth;
         const SkRect band = vertical ? SkRect::MakeLTRB(-1e6f, bandStart, 1e6f, bandEnd)
                                     : SkRect::MakeLTRB(bandStart, -1e6f, bandEnd, 1e6f);
-        SkAutoCanvasRestore restore(&canvas, false);
         // The cells are composed opaquely in one layer and the band coverage
         // (feather or hard edge) is applied once, so an anti-aliased edge never
         // lets an outline layer show through the body painted over it.
@@ -122,44 +119,42 @@ struct ScanlineBand {
         if (!layer.intersect(canvas.getLocalClipBounds())) return;
         // Whole pixels, so the coverage mask reaches every pixel the layer holds.
         layer = SkRect::Make(layer.roundOut());
-        SkPaint layerPaint;
-        if (auto blender = scanlineBlender(paint.blend))
-            layerPaint.setBlender(std::move(blender));
-        canvas.saveLayer(layer, &layerPaint);
         const SkRect covered = pixelAligned(vertical ? band.makeOutset(0.f, 1.f) : band.makeOutset(1.f, 0.f));
-        const auto paintCells = [&](bool sung) {
+        const auto paintCells = [&](SkCanvas& target, bool sung) {
             for (std::size_t i = 0; i < cells.size(); ++i) {
                 const auto& c = cells[i];
                 const float cellStart = vertical ? c.top : c.left;
                 const float cellEnd = vertical ? c.bottom : c.right;
                 if (!sweeping(c, t) || !(bandStart < cellEnd + solidPad && cellStart - solidPad < bandEnd)) continue;
-                SkAutoCanvasRestore keep(&canvas, true);
-                canvas.clipRect(covered, SkClipOp::kIntersect, false);
-                paintCell(i, sung);
+                SkAutoCanvasRestore keep(&target, true);
+                target.clipRect(covered, SkClipOp::kIntersect, false);
+                paintCell(target, i, sung);
             }
         };
-        if (paint.splitAtFront()) {
-            // The GPU offsets before/after by +1/-1 in physical x. Each phase is
-            // composed in its own layer and masked by its exact coverage, so the
-            // split stays fractional without anti-aliased clips.
-            for (const bool sung : {false, true}) {
-                const float edge = *front + (sung ? -1.f : 1.f);
-                const bool positiveSide = sung == rightToLeft;
-                canvas.saveLayer(layer, nullptr);
-                paintCells(sung);
-                maskScanlineSlice(canvas, positiveSide ? edge : -1e6f, positiveSide ? 1e6f : edge, vertical);
-                canvas.restore();
+        drawScanlineLayer(canvas, &layer, paint.blend, 1.f, [&](SkCanvas& target) {
+            if (paint.splitAtFront()) {
+                // The GPU offsets before/after by +1/-1 in physical x. Each phase is
+                // composed in its own layer and masked by its exact coverage, so the
+                // split stays fractional without anti-aliased clips.
+                for (const bool sung : {false, true}) {
+                    const float edge = *front + (sung ? -1.f : 1.f);
+                    const bool positiveSide = sung == rightToLeft;
+                    target.saveLayer(layer, nullptr);
+                    paintCells(target, sung);
+                    maskScanlineSlice(target, positiveSide ? edge : -1e6f, positiveSide ? 1e6f : edge, vertical);
+                    target.restore();
+                }
+            } else {
+                paintCells(target, false);
             }
-        } else {
-            paintCells(false);
-        }
-        if (softness > 0) {
-            const float maskLeft = (vertical ? layer.fLeft : band.fLeft) - solidPad;
-            const float maskTop = (vertical ? band.fTop : inkTop) - solidPad;
-            applyScanlineFeather(canvas, layer, *front, halfWidth, softness, maskLeft, maskTop, vertical);
-        } else {
-            maskScanlineSlice(canvas, bandStart, bandEnd, vertical);
-        }
+            if (softness > 0) {
+                const float maskLeft = (vertical ? layer.fLeft : band.fLeft) - solidPad;
+                const float maskTop = (vertical ? band.fTop : inkTop) - solidPad;
+                applyScanlineFeather(target, layer, *front, halfWidth, softness, maskLeft, maskTop, vertical);
+            } else {
+                maskScanlineSlice(target, bandStart, bandEnd, vertical);
+            }
+        });
     }
 };
 }
