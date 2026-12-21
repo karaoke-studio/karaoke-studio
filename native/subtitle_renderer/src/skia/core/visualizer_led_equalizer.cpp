@@ -45,7 +45,7 @@ Palette palette(VisualizerScheme scheme, VisualizerVariant variant) {
     }
     // Each style keeps the colours it has in the template.
     switch (variant) {
-    case VisualizerVariant::FineLines: return make(0xff2ad4, 0xffd8f6, 0xff6ae8, 0x3c0a42);
+    case VisualizerVariant::FineLines: return make(0xff2ad4, 0xffd8f6, 0xff6ae8, 0x3a0a32);
     case VisualizerVariant::Mountain: return make(0xff3a1c, 0xffeec4, 0xf49ce4, 0x3a0808);
     case VisualizerVariant::ParticleStream: return make(0x2cff5a, 0xe8ffd0, 0x9cff4a, 0x041e0a);
     case VisualizerVariant::RadialLines: return make(0xff2234, 0xffd0c8, 0xff3cc8, 0x4a0a0e);
@@ -66,7 +66,9 @@ std::vector<float> spectrumRow(const std::vector<float>& bands, int count, float
     const double seconds = double(tMs) / 1000.0;
     for (int i = 0; i < count; ++i) {
         const float x = (float(i) + .5f) / float(count);
-        const float f = std::pow(x, 1.1f) * float(n - 1);
+        // The top bands, above about 7 kHz, are left off: they are mostly air and would leave the
+        // right of every row asleep.
+        const float f = std::pow(x, 1.1f) * float(n - 1) * .85f;
         const int j = int(f);
         const float t = f - float(j);
         const float v = bands[std::size_t(j)] * (1.f - t) + bands[std::size_t(std::min(j + 1, n - 1))] * t;
@@ -117,7 +119,7 @@ std::vector<float> fineLineHeights(const std::vector<float>& bands, float intens
                                    float reach) {
     constexpr int kLines = 170;
     std::vector<float> outline =
-        peaked(smoothed(spectrumRow(bands, kLines, intensity, tMs, .25f, 0.f), 3), 14.f * unit, reach * .88f, 2.1f, .62f);
+        peaked(smoothed(spectrumRow(bands, kLines, intensity, tMs, .1f, 0.f), 1), 12.f * unit, reach * .88f, 2.6f, .6f);
     const double seconds = double(tMs) / 1000.0;
     for (int i = 0; i < kLines; ++i) {
         const float jitter = .5f + .5f * smoothNoise(seconds * 9.0, 5200u + std::uint32_t(i));
@@ -359,14 +361,14 @@ void drawFineLines(SkCanvas& canvas, const Palette& colors, const std::vector<fl
                    float unit, float alpha) {
     const int count = int(h.size());
     // The glow of the template: a wash of colour under the loud stretches of lines.
-    drawRowGlow(canvas, h, baseline, width, mix(colors.main, rgb(0xff1a50), .4f), unit, alpha * .6f);
+    drawRowGlow(canvas, h, baseline, width, mix(colors.main, rgb(0xff1a50), .5f), unit, alpha * .55f);
     SkPathBuilder lines;
     for (int i = 0; i < count; ++i) {
         const float x = (float(i) + .5f) * width / float(count);
         lines.moveTo(x, baseline);
         lines.lineTo(x, baseline - std::max(h[std::size_t(i)], 2.f * unit));
     }
-    strokeHot(canvas, lines.detach(), colors.tip, 2.f * unit, alpha, .65f);
+    strokeHot(canvas, lines.detach(), colors.tip, 2.f * unit, alpha, .35f);
 }
 
 void drawMountain(SkCanvas& canvas, const Palette& colors, const std::vector<float>& h, int tMs, float baseline,
@@ -395,7 +397,7 @@ void drawMountain(SkCanvas& canvas, const Palette& colors, const std::vector<flo
     const float seconds = float(tMs) / 1000.f;
     const float drift = .45f + .25f * std::sin(seconds * .23f);           // where the pink sits
     const float warmth = std::pow(.5f + .5f * std::sin(seconds * .11f - 1.5f), 3.f); // a yellow spell
-    const SkColor4f cream = mix(mix(colors.core, colors.main, .1f), rgb(0xfff070), .5f * warmth);
+    const SkColor4f cream = mix(mix(colors.core, colors.main, .1f), rgb(0xfff060), .8f * warmth);
     const SkColor4f pink = mix(colors.tip, cream, .6f * warmth);
     fill.setShader(linear({0, 0}, {width, 0},
                           {withAlpha(cream, alpha * .85f), withAlpha(mix(cream, pink, .45f), alpha * .82f),
@@ -640,7 +642,7 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
             break;
         case VisualizerVariant::Mountain:
             drawMountain(canvas, colors,
-                         peaked(spectrumRow(frame.bands, 64, intensity, tMs, .35f, .45f), 10.f * unit, reach * .85f,
+                         peaked(spectrumRow(frame.bands, 64, intensity, tMs, .2f, .45f), 10.f * unit, reach * .85f,
                                 2.3f, .7f),
                          tMs, baseline, width, unit, alpha);
             drawTrack(canvas, colors, baseline, 0, width, progress, visualizer.progress, unit, alpha);
