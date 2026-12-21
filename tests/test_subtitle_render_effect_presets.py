@@ -421,6 +421,56 @@ def test_panel_saves_then_applies_a_preset_as_one_style_change(qapp, info_bars, 
         panel.deleteLater()
 
 
+def test_preset_updates_effect_controls_before_editing_back_to_previous_values(
+    qapp, info_bars, monkeypatch
+):
+    panel = PropertyPanel()
+    try:
+        original = Style(entry_anim="fade", karaoke_anim="none", scanline_width_px=16)
+        panel.set_style(original)
+        # 主窗口把提交的样式原样回传，等值时不会再次回填控件。
+        emitted: list[Style] = []
+        panel.styleChanged.connect(emitted.append)
+        panel.styleChanged.connect(panel.set_style)
+        source = replace(
+            original,
+            entry_anim="char_fade",
+            entry_lead_ms=700,
+            karaoke_anim="utopia",
+            karaoke_stroke_flash=True,
+            stroke_flash_strength_pct=75,
+            scanline_enabled=True,
+            scanline_mode="brighten",
+            scanline_width_px=42,
+        )
+        blocks = ["animation", "scanline"]
+        preset = _preset(**ep.capture_effect_blocks(source, blocks))
+        monkeypatch.setattr(epd, "ApplyEffectPresetDialog", _FakeDialog(selected_blocks=blocks))
+        assert panel._apply_effect_preset(preset)
+        assert len(emitted) == 1
+        assert emitted[0].entry_anim == "char_fade"
+        assert panel._entry_anim_combo.currentData() == "char_fade"
+        assert panel._entry_lead_spin.value() == 700
+        assert panel._karaoke_anim_combo.currentData() == "utopia"
+        assert panel._stroke_flash_check.isChecked()
+        assert panel._stroke_flash_strength.isEnabled()
+        assert panel._stroke_flash_strength.value() == 75
+        assert panel._scanline_mode_combo.currentData() == "brighten"
+        assert panel._scanline_width_spin.value() == 42
+
+        panel._entry_anim_combo.setCurrentIndex(panel._entry_anim_combo.findData("fade"))
+        panel._karaoke_anim_combo.setCurrentIndex(panel._karaoke_anim_combo.findData("none"))
+        panel._stroke_flash_check.click()
+        panel._scanline_width_spin.setValue(16)
+        assert len(emitted) == 5
+        assert emitted[-1].entry_anim == original.entry_anim
+        assert emitted[-1].karaoke_anim == original.karaoke_anim
+        assert not emitted[-1].karaoke_stroke_flash
+        assert emitted[-1].scanline_width_px == original.scanline_width_px
+    finally:
+        panel.deleteLater()
+
+
 def test_library_dialog_rename_group_reorder_delete(qapp, info_bars, monkeypatch):
     library = InMemoryEffectPresetLibrary(
         ep.effect_presets_to_rows(

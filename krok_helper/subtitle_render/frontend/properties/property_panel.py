@@ -6963,8 +6963,8 @@ class PropertyPanel(QWidget):
                 duration=2500,
             )
             return False
-        # 一次 _update_style = 一次样式提交，宿主据此记成一个撤销步。
-        self._update_style(_force_global=True, **changes)
+        # 预设没有触发编辑的控件，需主动回填整页。宿主回传等值样式时会跳过同步。
+        self._update_style(_force_global=True, _sync_all_effects=True, **changes)
         InfoBar.success(
             title=t("已应用特效预设"),
             content=t("已把“{name}”应用到当前工程。", name=preset.name),
@@ -8278,8 +8278,14 @@ class PropertyPanel(QWidget):
             # 扫字线颜色不在方案/指示灯的再同步集合里：选色后按钮必须
             # 立即回显新值（宿主回流 set_style 会走等值快路径跳过）。
             self._scanline_color_btn.set_color(self._style.scanline_color)
+        if changes.intersection(_LIT_FIELDS):
+            self._sync_lit_controls()
+        if changes.intersection(_LINE_BAND_FIELDS):
+            self._sync_line_band_controls()
 
-    def _update_style(self, _force_global: bool = False, **changes) -> None:
+    def _update_style(
+        self, _force_global: bool = False, *, _sync_all_effects: bool = False, **changes
+    ) -> None:
         if self._syncing:
             return
         if self._appearance_only:
@@ -8375,7 +8381,10 @@ class PropertyPanel(QWidget):
         self._syncing = True
         try:
             if "effects" not in self._pending_pages:
-                self._sync_effects_changes(changes)
+                if _sync_all_effects:
+                    self._sync_effects_controls()
+                else:
+                    self._sync_effects_changes(changes)
             if set(changes).intersection(
                 _SCHEME_FIELDS | {"singer_style_overrides", "custom_style_schemes"}
             ):
@@ -8394,10 +8403,6 @@ class PropertyPanel(QWidget):
                 # 应用主文字配色），勾选框要立即跟上；宿主回流 set_style 走
                 # 等值快路径不会补这次同步。
                 self._sync_ruby_color_follow_controls()
-            if set(changes).intersection(_LIT_FIELDS):
-                self._sync_lit_controls()
-            if set(changes).intersection(_LINE_BAND_FIELDS):
-                self._sync_line_band_controls()
             if self._touches_character_layout(changes):
                 # 字符排版回显以布局为源：布局目录/全局字符字段被外部改动
                 # （预设应用、撤销重做、换布局）时控件必须同一次跟上，不能
