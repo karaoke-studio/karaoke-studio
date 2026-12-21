@@ -45,7 +45,7 @@ Palette palette(VisualizerScheme scheme, VisualizerVariant variant) {
     }
     // Each style keeps the colours it has in the template.
     switch (variant) {
-    case VisualizerVariant::FineLines: return make(0xff2ad4, 0xffd8f6, 0xff6ae8, 0x3a0a32);
+    case VisualizerVariant::FineLines: return make(0xff2ad4, 0xffd8f6, 0xff4ce6, 0x480a3e);
     case VisualizerVariant::Mountain: return make(0xff3a1c, 0xffeec4, 0xf49ce4, 0x3a0808);
     case VisualizerVariant::ParticleStream: return make(0x2cff5a, 0xe8ffd0, 0x9cff4a, 0x041e0a);
     case VisualizerVariant::RadialLines: return make(0xff2234, 0xffd0c8, 0xff3cc8, 0x4a0a0e);
@@ -361,7 +361,7 @@ void drawFineLines(SkCanvas& canvas, const Palette& colors, const std::vector<fl
                    float unit, float alpha) {
     const int count = int(h.size());
     // The glow of the template: a wash of colour under the loud stretches of lines.
-    drawRowGlow(canvas, h, baseline, width, mix(colors.main, rgb(0xff1a50), .5f), unit, alpha * .55f);
+    drawRowGlow(canvas, h, baseline, width, mix(colors.main, rgb(0xff1a50), .5f), unit, alpha * .45f);
     SkPathBuilder lines;
     for (int i = 0; i < count; ++i) {
         const float x = (float(i) + .5f) * width / float(count);
@@ -501,7 +501,7 @@ void drawRadialLines(SkCanvas& canvas, const Palette& colors, bool templateColou
         rays.moveTo(polar(center, radius, a));
         rays.lineTo(polar(center, radius + len, a));
         // A second spectrum of square dots scattered inwards from the ring.
-        const float dot = 5.5f * unit;
+        const float dot = 7.f * unit;
         for (std::uint32_t k = 0; k < 2; ++k) {
             const std::uint32_t seed = std::uint32_t(i) * 2u + k;
             if (hash01(seed, 0xd07u) < .45f) continue;
@@ -631,7 +631,8 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
                            : shape == VisualizerVariant::Default || shape == VisualizerVariant::RadialLines ||
                                      shape == VisualizerVariant::ParticleStream
                                ? .4f
-                               : .9f;
+                           : shape == VisualizerVariant::FineLines ? .55f
+                                                                   : .9f;
         BloomLayer bloom(canvas, unit, glow + .3f * frame.pulse, 1.2f, withAlpha(colors.main, .6f));
         switch (shape) {
         case VisualizerVariant::FineLines:
@@ -654,8 +655,8 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
         case VisualizerVariant::RadialLines: {
             const float radius = height * .385f, limit = height * .24f;
             drawRadialLines(canvas, colors, visualizer.scheme == VisualizerScheme::Default, tMs,
-                            smoothed(peaked(spectrumRow(frame.bands, 120, intensity, tMs, .25f, .3f), 20.f * unit,
-                                            limit, 1.9f, .7f),
+                            smoothed(peaked(spectrumRow(frame.bands, 120, intensity, tMs, .2f, .3f), 20.f * unit,
+                                            limit, 1.5f, .6f),
                                      5),
                             center, radius, unit, alpha);
             drawTrack(canvas, colors, center.y(), center.x() - radius * .95f, center.x() + radius * .95f, progress,
