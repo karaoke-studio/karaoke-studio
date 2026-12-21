@@ -301,15 +301,21 @@ def title_available_tags(track: TimingTrack) -> list[tuple[str, str]]:
     ``@Key=Value`` 行（功能性 / 信息性 / 用户自定义一视同仁）；排除
     ``@Emoji*`` 图片标签与 ``@RubyN`` 注音（非文字信息，无可读值）。
     """
+    return [(name, value) for name, value in _title_tags(track) if value]
+
+
+def _title_tags(track: TimingTrack) -> list[tuple[str, str]]:
+    """保留空标签供模板识别，同名标签取第一个非空值。"""
     tags: list[tuple[str, str]] = []
-    seen: set[str] = set()
+    populated: set[str] = set()
 
     def add(name: str, value: object) -> None:
-        text = str(value or "").strip()
         key = name.lower()
-        if not name or not text or key in seen:
+        if not name or key in populated:
             return
-        seen.add(key)
+        text = str(value or "").strip()
+        if text:
+            populated.add(key)
         tags.append((name, text))
 
     meta = track.meta
@@ -337,18 +343,7 @@ def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
     template = title.text_template or ""
     if "{" not in template:
         return _normalize_title_lines(template)
-    lookup = {name.lower(): value for name, value in title_available_tags(track)}
-    # 具名字段即使没值也按「已知但为空」替换成空串（沿用旧行为：缺 artist 时
-    # ``{title} / {artist}`` 清成 ``曲名``）；只有文件里不存在的未知占位符才
-    # 原样保留，方便用户看出哪个标签没解析到。
-    meta = track.meta
-    for name, raw in (
-        ("title", meta.title),
-        ("artist", meta.artist),
-        ("album", meta.album),
-        ("tagging_by", meta.tagging_by),
-    ):
-        lookup.setdefault(name, str(raw or ""))
+    lookup = {name.lower(): value for name, value in _title_tags(track)}
 
     parts: list[str] = []
     end = 0

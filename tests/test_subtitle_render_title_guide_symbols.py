@@ -29,7 +29,10 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingTrack,
     TimingTrackMeta,
 )
-from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_text
+from krok_helper.subtitle_render.engine.style.title_semantics import (
+    resolve_title_text,
+    title_available_tags,
+)
 from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
     LyricsPanel,
     _line_content_text,
@@ -296,3 +299,10 @@ def test_title_keeps_the_separator_before_the_next_value_on_each_line():
     track = TimingTrack(meta=TimingTrackMeta(title="曲名", album="专辑"))
     title = TitleOverlay(text_template="~{title} / {artist} ・ {album}~\n{artist} | {title}")
     assert resolve_title_text(title, track) == "~曲名 ・ 专辑~\n曲名"
+
+
+def test_title_distinguishes_empty_custom_tags_from_unknown_tags():
+    track = TimingTrack(meta=TimingTrackMeta(custom=["@Band=乐队", "@Vocal="]))
+    title = TitleOverlay(text_template="{band} / {Vocal}\n{Unknown}（{vocal}）")
+    assert resolve_title_text(title, track) == "乐队\n{Unknown}（）"
+    assert title_available_tags(track) == [("Band", "乐队")]
