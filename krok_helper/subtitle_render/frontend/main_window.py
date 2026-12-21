@@ -10678,9 +10678,8 @@ class SubtitleRenderWindow(QWidget):
         if title is None or self._timing_track is None:
             return
         resolved = resolve_title_text(title, self._timing_track)
-        # Resolution also strips row-edge whitespace/separators and empty edge
-        # rows, even without placeholders. The picker already uses that result;
-        # retaining the source text would reject its labels on length checks.
+        # Even literal titles can lose outer whitespace or combine characters.
+        # Freeze the same text the picker used so its label indices still match.
         if resolved == title.text_template:
             return
         if not resolved:
