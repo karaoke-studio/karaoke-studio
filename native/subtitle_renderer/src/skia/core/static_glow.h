@@ -70,7 +70,7 @@ public:
         std::optional<SkRect> outputClip;
     };
 
-    static std::vector<PreparedGlow> prepare(const StaticGlow&, bool mergeMatchingPhases = true);
+    static std::vector<PreparedGlow> prepare(const StaticGlow&);
     void prepareBytePasses();
     void appendCell(const SkPath&, const SkMatrix& peak = SkMatrix::I(), const GlowGradients& gradients = {},
                     const GlowImages& images = {}, std::array<bool, 2> glyphSpace = {});

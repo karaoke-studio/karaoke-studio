@@ -1,4 +1,5 @@
 #include "scanline_feather.h"
+#include "character_wipe.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -41,12 +42,53 @@ void drawDstInMask(SkCanvas& canvas, sk_sp<SkShader> shader) {
 }
 }
 
-void clipScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {
-    // The path is already in physical line coordinates.
-    const auto bounds = vertical ? SkRect::MakeLTRB(-1e6f, low - 1.f, 1e6f, high + 1.f)
-                                 : SkRect::MakeLTRB(low - 1.f, -1e6f, high + 1.f, 1e6f);
-    canvas.clipRect(bounds, SkClipOp::kIntersect, false);
-    canvas.clipShader(sliceCoverage(low, high, vertical));
+WipePaint hardWipePaint(const SkRect& bounds, float edge, bool vertical, bool reverse,
+                        sk_sp<SkShader> before, SkColor beforeColor,
+                        sk_sp<SkShader> after, SkColor afterColor) {
+    // Preserve the solid brush's exact premultiplication and rounding when
+    // there is no color transition, including translucent protected outlines.
+    if (before == after && (before || beforeColor == afterColor)) return {false, std::move(before)};
+    const float low = vertical ? bounds.top() : bounds.left();
+    const float high = vertical ? bounds.bottom() : bounds.right();
+    if (edge <= low || edge >= high) {
+        const bool sung = (edge >= high) != reverse;
+        return {sung, sung ? std::move(after) : std::move(before)};
+    }
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader low;
+            uniform shader high;
+            uniform float2 axis;
+            uniform float edge;
+            half4 main(float2 p) {
+                return dot(p, axis) < edge ? low.eval(p) : high.eval(p);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    if (!before) before = SkShaders::Color(beforeColor);
+    if (!after) after = SkShaders::Color(afterColor);
+    SkRuntimeShaderBuilder builder(effect);
+    builder.child("low") = reverse ? before : after;
+    builder.child("high") = reverse ? after : before;
+    builder.uniform("axis") = vertical ? SkV2{0, 1} : SkV2{1, 0};
+    builder.uniform("edge") = edge;
+    auto shader = builder.makeShader();
+    if (!shader) throw std::runtime_error("Skia hard wipe shader unavailable");
+    return {false, std::move(shader)};
+}
+
+void clipWipePixels(SkCanvas& canvas, const SkRect& pixels) {
+    const auto bounds = SkRect::Make(canvas.getDeviceClipBounds());
+    if (!SkRect::Intersects(bounds, pixels)) {
+        canvas.clipRect(SkRect::MakeEmpty());
+        return;
+    }
+    if (pixels.left() > bounds.left() || pixels.right() < bounds.right())
+        canvas.clipShader(sliceCoverage(pixels.left(), pixels.right(), false));
+    if (pixels.top() > bounds.top() || pixels.bottom() < bounds.bottom())
+        canvas.clipShader(sliceCoverage(pixels.top(), pixels.bottom(), true));
 }
 
 void maskScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {

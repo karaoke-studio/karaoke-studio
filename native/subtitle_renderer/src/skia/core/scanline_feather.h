@@ -9,7 +9,6 @@ class SkCanvas;
 namespace subtitle::skia {
 void applyScanlineFeather(SkCanvas&, const SkRect& layer, float front, float halfWidth,
                          float softness, float maskLeft, float maskTop, bool vertical = false);
-void clipScanlineSlice(SkCanvas&, float low, float high, bool vertical = false);
 // DstIn masks applied once to an opaquely composed glyph stack, so a
 // translucent edge never lets an outline layer show through the body.
 // Pixel coverage of [low, high] along the band axis:
