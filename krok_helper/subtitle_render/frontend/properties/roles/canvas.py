@@ -7,7 +7,7 @@ from math import hypot
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QApplication, QMenu, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QWidget
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
@@ -41,8 +41,12 @@ class RoleCanvas(QWidget):
     resized = pyqtSignal(str, int)
     zoomChanged = pyqtSignal(int)
 
-    def __init__(self, parent):
+    def __init__(self, parent, swap_button):
         super().__init__(parent)
+        self.swap_button = swap_button
+        header = QHBoxLayout(self)
+        header.setContentsMargins(0, 3, 0, 0)
+        header.addWidget(swap_button, alignment=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedHeight(250)
@@ -114,6 +118,7 @@ class RoleCanvas(QWidget):
             self.cancel()
         self.role_style = style
         self.fonts, self.script, self.subject, self.phase = fonts, script, subject, phase
+        self.swap_button.setVisible(not fonts)
         self.update()
         if self.isVisible() and not self._timer.isActive():
             self._timer.start()
@@ -433,9 +438,7 @@ class RoleCanvas(QWidget):
                 _, subject, layer, _ = self.hover
                 mask = sample.masks.get((phase, subject, layer))
                 if mask and not self.fonts:
-                    p.setOpacity(0.65)
-                    p.drawImage(self.mapped(col, mask.rect), mask.highlight(QColor("#26D9FC")))
-                    p.setOpacity(1.0)
+                    p.drawImage(self.mapped(col, mask.rect), mask.highlight(self._scale() / sample.scale))
             for subject in ("main", "ruby"):
                 box = self.box(col, subject)
                 if box.isEmpty():
@@ -444,7 +447,7 @@ class RoleCanvas(QWidget):
                 over = self.hover and self.hover[:2] == (col, subject)
                 if active or over or (col, subject) in self.affected:
                     p.setBrush(Qt.BrushStyle.NoBrush)
-                    pen = QPen(accent if active else QColor("#22CFE8"), 1.3)
+                    pen = QPen(accent if active else fg, 1.3)
                     if not self.fonts or not active:
                         pen.setStyle(Qt.PenStyle.DashLine)
                     p.setPen(pen)

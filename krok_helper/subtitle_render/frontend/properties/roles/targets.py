@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractButton,
@@ -26,6 +26,19 @@ LAYER_NAMES = dict(zip(LAYERS, ("文字", "描边", "描边2", "阴影", "发光
 SUBJECTS = {"main": "主文字", "ruby": "注音"}
 PHASES = ("走字后", "走字前")
 SCRIPTS = ("日文", "英数")
+
+
+def paint_selection_mark(p, bar):
+    """Keep selection legible on any paint, including a transparent swatch."""
+    p.save()
+    p.translate(bar.right() - 3, bar.top() + 3)
+    p.setBrush(QColor("#17191E"))
+    p.setPen(QPen(QColor("white"), 1.2))
+    p.drawEllipse(QPointF(), 7, 7)
+    p.setPen(QPen(QColor("white"), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(-3, 0), QPointF(-1, 2))
+    p.drawLine(QPointF(-1, 2), QPointF(3, -2.5))
+    p.restore()
 
 
 def _label(fonts, column, subject, layer):
@@ -57,6 +70,8 @@ class _Swatch(QAbstractButton):
             p.setPen(QColor(pal.input_border))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(rect)
+            if self.isChecked():
+                paint_selection_mark(p, rect)
         p.end()
 
 

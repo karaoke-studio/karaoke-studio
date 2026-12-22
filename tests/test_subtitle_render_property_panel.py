@@ -5395,13 +5395,19 @@ def test_property_panel_swaps_complete_before_after_color_states(qapp):
     button = panel._color_state_swap_button
     assert not button.icon().isNull()
     assert button.toolTip() == "交换走字前后配色"
-    for width in (520, 900):
+    editor = panel._role_editor
+    canvas = editor.canvas
+    for width in (520, 901):
         panel.resize(width, 900)
         qapp.processEvents()
-        picker = panel._role_editor.color_target
-        assert button.isVisible() and button.geometry().left() > picker.geometry().right()
-        assert abs(button.geometry().center().y() - picker.geometry().center().y()) <= 1
-        assert button.geometry().bottom() < panel._color_tab_panel.geometry().top()
+        assert button.isVisible() and button.parentWidget() is canvas
+        seam = (canvas.area(0).right() + canvas.area(1).left()) / 2
+        assert button.x() + button.width() / 2 == pytest.approx(seam, abs=0.5)
+        assert button.geometry().center().y() == pytest.approx(15, abs=1)
+    editor.set_mode("font")
+    assert not button.isVisible()
+    editor.set_mode("color")
+    assert button.isVisible() and not emitted
 
     button.click()
 

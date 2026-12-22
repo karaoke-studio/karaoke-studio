@@ -128,7 +128,8 @@ class RoleColorPropertyPageBuilder:
         host._color_state_swap_button.setObjectName("ColorStateSwapButton")
         host._color_state_swap_button.setIcon(foreground_icon(QIcon(str(self._color_state_swap_icon))))
         host._color_state_swap_button.setIconSize(QSize(16, 16))
-        host._color_state_swap_button.setFixedSize(22, 22)
+        side = 26 if visual else 22
+        host._color_state_swap_button.setFixedSize(side, side)
         host._color_state_swap_button.setFocusPolicy(
             Qt.FocusPolicy.StrongFocus if visual else Qt.FocusPolicy.NoFocus
         )
@@ -143,7 +144,9 @@ class RoleColorPropertyPageBuilder:
                 "QToolButton#ColorStateSwapButton {"
                 f" background: {palette().card_bg};"
                 f" border: 1px solid {palette().input_border};"
-                " border-radius: 11px; padding: 2px; }"
+                f" border-radius: {side // 2}px; padding: 2px; }}"
+                "QToolButton#ColorStateSwapButton:focus {"
+                f" border-color: {palette().input_border_focus}; }}"
                 "QToolButton#ColorStateSwapButton:hover {"
                 f" background: {palette().secondary_button_hover_bg}; }}"
                 "QToolButton#ColorStateSwapButton:pressed {"

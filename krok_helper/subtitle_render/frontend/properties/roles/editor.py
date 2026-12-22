@@ -40,7 +40,7 @@ from ..pages.timing import timing_spin
 from ..text import add_choice, bind, caption, icon_tip, t
 from .canvas import SCRIPTS, RoleCanvas, size_field
 from .sample import LAYERS, SAMPLES, font_pixels
-from .targets import LAYER_NAMES, TargetButton
+from .targets import LAYER_NAMES, TargetButton, paint_selection_mark
 
 
 class _FontLabel(QLabel):
@@ -75,14 +75,14 @@ class LayerButton(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         pal = palette()
-        active = self.isChecked() or self.hasFocus()
+        active = self.isChecked()
+        over = self.pointed or self.underMouse() or self.hasFocus()
         border = pal.accent_primary if active else pal.input_border
-        if self.pointed or self.underMouse():
-            border = "#20BCD8"
-        elif self.nearby:
+        if not active and (over or self.nearby):
             border = pal.input_border_focus
-        p.setBrush(QColor(pal.accent_subtle_bg if active else pal.shell_bg))
-        p.setPen(QPen(QColor(border), 1.5 if active or self.pointed else 1))
+        bg = pal.input_hover_bg if over else pal.shell_bg
+        p.setBrush(QColor(pal.accent_subtle_bg if active else bg))
+        p.setPen(QPen(QColor(border), 1.5 if active or over else 1))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 7, 7)
         bar = QRectF(8, 8, self.width() - 16, 17)
         if self.fill:
@@ -91,6 +91,8 @@ class LayerButton(QAbstractButton):
             p.fillRect(bar, QColor(100, 100, 100, 120))
             p.setPen(QPen(QColor("white"), 1.5))
             p.drawLine(bar.bottomLeft(), bar.topRight())
+        if active:
+            paint_selection_mark(p, bar)
         p.setPen(QColor(pal.result_accent_text if active else pal.text_primary))
         font = p.font()
         font.setPointSizeF(9)
@@ -130,7 +132,7 @@ class RoleEditor(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._sample_window = None
         self._sample_requested = False
-        self.canvas = RoleCanvas(self)
+        self.canvas = RoleCanvas(self, host._color_state_swap_button)
         self.canvas.openSample.connect(self.open_sample_window)
         self.canvas.picked.connect(self._pick)
         self.canvas.candidates.connect(self._remember_candidates)
@@ -313,8 +315,6 @@ class RoleEditor(QWidget):
         button.picked.connect(self._pick)
         header.addWidget(button)
         header.addStretch(1)
-        if not fonts:
-            header.addWidget(self.host._color_state_swap_button)
         layout.insertLayout(0, header)
         return button
 

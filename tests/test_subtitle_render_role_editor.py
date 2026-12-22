@@ -239,6 +239,25 @@ def test_font_accept_and_favorites_preserve_other_settings(panel, monkeypatch):
     assert data == {"another": True, "role_fonts_star": [name], "role_fonts_recent": [name]}
 
 
+@pytest.mark.parametrize("scale", [0.3, 1.0, 4.0])
+def test_layer_hover_has_light_dark_and_clear_bands_only_inside_ink(scale):
+    import numpy as np
+
+    from krok_helper.subtitle_render.frontend.properties.roles.sample import LayerMask
+
+    pixels = np.zeros((12, 48), dtype=np.uint8)
+    pixels[1:6] = 255
+    pixels[6:11] = 35  # Faint shadow
+    mask = LayerMask(pixels, QRectF(0, 0, 48, 12))
+    image = mask.highlight(scale)
+    for row in (0, 11):
+        assert not any(image.pixelColor(x, row).alpha() for x in range(image.width()))
+    for row in (2, 8):
+        colors = [image.pixelColor(x, row) for x in range(image.width())]
+        assert any(c.alpha() == 0 for c in colors)
+        assert {c.name() for c in colors if c.alpha()} >= {"#000000", "#ffffff"}
+
+
 def test_facing_edges_do_not_expand_into_the_other_sample(panel):
     canvas = panel._role_editor.canvas
     sample = canvas.sample(0)
