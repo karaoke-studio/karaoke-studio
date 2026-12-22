@@ -32,12 +32,14 @@ class RolePropertyPageBuilder:
         role_header_factory: Callable[..., Any],
         font_preview_factory: Callable[..., Any],
         property_pair_factory: Callable[..., Any],
+        editor_factory: Callable[..., Any] | None = None,
     ) -> None:
         self._host = host
         self._plain_card_factory = plain_card_factory
         self._role_header_factory = role_header_factory
         self._font_preview_factory = font_preview_factory
         self._property_pair_factory = property_pair_factory
+        self._editor_factory = editor_factory
 
     def make_font_color_section(self, *, incremental: bool = False):
         steps = self._make_font_color_section_steps()
@@ -91,7 +93,12 @@ class RolePropertyPageBuilder:
                 "}"
             ),
         )
-        row.set_widgets(host._color_section, divider, host._font_section)
+        if self._editor_factory and not host._appearance_only:
+            host._role_editor = self._editor_factory(host, row)
+            row.set_widgets(host._role_editor, divider, host._role_editor.inspector)
+        else:
+            # The lower-reading dialog edits a single appearance without role navigation.
+            row.set_widgets(host._color_section, divider, host._font_section)
         layout.addWidget(row)
         return section
 

@@ -342,6 +342,11 @@ class SkiaThumbnailSlot(QObject):
         return self._entry is not None
 
     @property
+    def loop(self):
+        """Frames with their original canvas coordinates for registered overlays."""
+        return self._entry
+
+    @property
     def rows(self):
         return self._entry.rows if self._entry is not None else ()
 

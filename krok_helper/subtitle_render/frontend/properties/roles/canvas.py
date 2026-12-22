@@ -1,0 +1,422 @@
+"""Interactive comparison canvas for the role page. All lettering comes from Skia."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from math import hypot
+
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtWidgets import QWidget
+
+from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.frontend.widgets.theme import palette
+
+from ..controls.font_preview import _resolve_font_preview_families
+from ..text import bind, t
+from .sample import AFTER, BEFORE, PHASES, SAMPLES, RoleSample, font_pixels
+
+SCRIPTS = ("japanese", "latin")
+SIZE_FIELDS = {
+    ("main", "japanese"): "font_size_px",
+    ("main", "latin"): "latin_font_size_px",
+    ("ruby", "japanese"): "ruby_font_size_px",
+    ("ruby", "latin"): "ruby_latin_font_size_px",
+}
+
+
+def size_field(style, subject, script):
+    field = SIZE_FIELDS[subject, script]
+    if subject == "ruby" and getattr(style, field[:-2] + "pct"):
+        return field[:-2] + "pct"
+    return field
+
+
+class RoleCanvas(QWidget):
+    picked = pyqtSignal(int, str, str)
+    candidates = pyqtSignal(tuple)
+    pointing = pyqtSignal(object)
+    editFont = pyqtSignal()
+    resized = pyqtSignal(str, int)
+    zoomChanged = pyqtSignal(int)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFixedHeight(250)
+        bind(self.setAccessibleName, "角色样字")
+        self.samples = {script: RoleSample(self, self.update) for script in SCRIPTS}
+        self.texts = dict(SAMPLES)
+        self.style = Style()
+        self.fonts = False
+        self.script, self.subject, self.phase = "japanese", "main", "after"
+        self.background = 0
+        self.zoom = 1.0
+        self.pan = QPointF()
+        self._panning = None
+        self.hover = None
+        self.affected = ()
+        self._drag = None
+        self._fixed_scale = None
+        self._preview_style = None
+        self._timer = QTimer(self, singleShot=True, interval=28)
+        self._timer.timeout.connect(self._request)
+        self._play = QTimer(self, interval=50)
+        self._play.timeout.connect(self._advance)
+        self._time = 1000
+        self._identity = None
+
+    @property
+    def column(self):
+        return SCRIPTS.index(self.script) if self.fonts else int(self.phase == "before")
+
+    def sample(self, column):
+        return self.samples[SCRIPTS[column] if self.fonts else self.script]
+
+    def _phase(self, column):
+        return PHASES[self.phase] if self.fonts else (AFTER, BEFORE)[column]
+
+    def set_target(self, style, key, fonts, script, subject, phase):
+        identity = (key, fonts, script if not fonts else None)
+        if identity != self._identity:
+            self._identity = identity
+            self.fit()
+            self.hover = None
+        if self.style != style or (self.script, self.subject) != (script, subject):
+            self.cancel()
+        self.style = style
+        self.fonts, self.script, self.subject, self.phase = fonts, script, subject, phase
+        self.update()
+        if self.isVisible() and not self._timer.isActive():
+            self._timer.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._timer.start()
+
+    def hideEvent(self, event):
+        self.cancel()
+        self._play.stop()
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _request(self):
+        style = _resolve_font_preview_families(
+            replace(
+                self._preview_style or self.style, custom_style_schemes={}, singer_style_overrides={}
+            )
+        )
+        for script in SCRIPTS if self.fonts else (self.script,):
+            self.samples[script].request(
+                style, script, self.texts[script], fonts=self.fonts, wipe=self._play.isActive()
+            )
+
+    def play(self, on):
+        self._time = 1000
+        self._play.start() if on else self._play.stop()
+        self.hover = None
+        self._request()
+        self.update()
+
+    def _advance(self):
+        if self.sample(0).picture.ready:
+            self._time = self._time + 50 if self._time < 2000 else 1000
+            self.update()
+
+    def keep_scale_for_resize(self, style):
+        if self._fixed_scale is not None or not self.sample(0).display:
+            return
+        if any(font_pixels(self.style, *slot) != font_pixels(style, *slot) for slot in SIZE_FIELDS):
+            self._fixed_scale = self._scale() / self.zoom
+
+    def fit(self):
+        self._fixed_scale = None
+        self.zoom = 1.0
+        self.pan = QPointF()
+        self.zoomChanged.emit(100)
+        self.update()
+
+    def zoom_by(self, factor):
+        self.zoom = max(0.3, min(4.0, self.zoom * factor))
+        self.zoomChanged.emit(round(self.zoom * 100))
+        self.update()
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.zoom_by(1.15 if event.angleDelta().y() > 0 else 1 / 1.15)
+            event.accept()
+        else:
+            event.ignore()
+
+    def area(self, column):
+        width = self.width() / 2
+        return QRectF(width * column + 3, 1, width - 6, self.height() - 2)
+
+    def _scale(self):
+        if self._fixed_scale is not None:
+            return self._fixed_scale * self.zoom
+        scales = []
+        for col in range(2):
+            sample = self.sample(col)
+            if sample.display:
+                image = sample.display.images[0]
+                scales.extend(
+                    (
+                        (self.area(col).width() - 30) * sample.scale / image.width(),
+                        (self.height() - 62) * sample.scale / image.height(),
+                    )
+                )
+        return max(0.001, min(scales, default=1.0)) * self.zoom
+
+    def target(self, column):
+        sample = self.sample(column)
+        if not sample.display:
+            return QRectF()
+        image = sample.display.images[0]
+        scale = self._scale() / sample.scale
+        rect = QRectF(0, 0, scale * image.width(), scale * image.height())
+        rect.moveCenter(self.area(column).center() + self.pan)
+        return rect
+
+    def mapped(self, column, bounds):
+        target = self.target(column)
+        scale = self._scale() / self.sample(column).scale
+        return QRectF(
+            target.x() + bounds.x() * scale,
+            target.y() + bounds.y() * scale,
+            bounds.width() * scale,
+            bounds.height() * scale,
+        )
+
+    def box(self, col, subject):
+        sample = self.sample(col)
+        if subject in sample.boxes:
+            return self.mapped(col, sample.boxes[subject]).adjusted(-3, -3, 3, 3)
+        return QRectF()
+
+    def handles(self):
+        box = self.box(self.column, self.subject)
+        if box.isEmpty() or not self.fonts or (self._preview_style is not None and not self._drag):
+            return {}
+        handles = {"size": box.bottomRight()}
+        if self.script == "latin":
+            handles.update(
+                left=QPointF(box.left(), box.center().y()), right=QPointF(box.right(), box.center().y())
+            )
+        return handles
+
+    def _handle(self, pos):
+        for key, pt in self.handles().items():
+            if (pt - pos).manhattanLength() < 13:
+                return key
+        return None
+
+    def hit(self, pos):
+        col = int(pos.x() >= self.width() / 2)
+        sample = self.sample(col)
+        if self._play.isActive() or not sample.display or sample.picture.loading:
+            return None
+        relative = (pos - self.target(col).topLeft()) * (sample.scale / self._scale())
+        candidates = sample.candidates(
+            self._phase(col), relative.x(), relative.y(), 3.5 * sample.scale / self._scale()
+        )
+        if candidates:
+            subject, layer = candidates[0]
+            return col, subject, layer, tuple(k for s, k in candidates if s == subject)
+        for subject in ("ruby", "main"):
+            if self.box(col, subject).contains(pos):
+                return col, subject, "text", ("text",)
+        return None
+
+    def point(self, target):
+        if self.hover != target:
+            self.hover = target
+            self.pointing.emit(target)
+            self.update()
+
+    def _press_handle(self, handle, pos):
+        field = size_field(self.style, self.subject, self.script)
+        value = getattr(self.style, field) or font_pixels(self.style, self.subject, self.script)
+        if handle != "size":
+            field = ("ruby_" if self.subject == "ruby" else "") + "latin_font_stretch_pct"
+            value = getattr(self.style, field) or self.style.latin_font_stretch_pct or 100
+        self._fixed_scale = self._scale() / self.zoom
+        self._drag = (handle, field, value, pos, self.box(self.column, self.subject))
+        self.setFocus()
+
+    def preview_value(self, field, value):
+        if self._fixed_scale is None:
+            self._fixed_scale = self._scale() / self.zoom
+        self._preview_style = replace(self.style, **{field: value})
+        if not self._timer.isActive():
+            self._timer.start()
+        self.update()
+
+    def cancel(self):
+        self._drag = self._panning = None
+        if self._preview_style is not None:
+            self._preview_style = None
+            self._timer.start()
+            self.update()
+
+    def mousePressEvent(self, event):
+        pos = event.position()
+        if event.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
+            self._panning = pos - self.pan
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        handle = self._handle(pos)
+        if handle:
+            self._press_handle(handle, pos)
+        elif hit := self.hit(pos):
+            self.picked.emit(*hit[:3])
+            self.point(hit)
+            if not self.fonts:
+                self.candidates.emit(hit[3])
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        if self._panning is not None:
+            self.pan = pos - self._panning
+            self.update()
+            return
+        if self._drag:
+            handle, field, original, start, box = self._drag
+            delta = pos - start
+            if handle == "size":
+                change = (delta.x() * box.width() + delta.y() * box.height()) / max(
+                    1.0, hypot(box.width(), box.height()) ** 2
+                )
+                lo = (
+                    1
+                    if field.endswith("pct") or self.script == "latin"
+                    else (8 if self.subject == "ruby" else 12)
+                )
+                hi = 400 if field.endswith("pct") else 4096
+            else:
+                change = delta.x() * (-1 if handle == "left" else 1) / max(1.0, box.width())
+                lo, hi = 50, 200
+            step = 5 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+            self.preview_value(field, max(lo, min(hi, step * round(original * (1 + change) / step))))
+            return
+        handle = self._handle(pos)
+        self.point(None if handle else self.hit(pos))
+        cursor = Qt.CursorShape
+        self.setCursor(
+            cursor.SizeFDiagCursor
+            if handle == "size"
+            else cursor.SizeHorCursor
+            if handle
+            else cursor.PointingHandCursor
+            if self.hover
+            else cursor.ArrowCursor
+        )
+
+    def mouseReleaseEvent(self, event):
+        self._panning = None
+        if self._drag and event.button() == Qt.MouseButton.LeftButton:
+            _, field, original, _, _ = self._drag
+            self._drag = None
+            if self._preview_style is not None:
+                value = getattr(self._preview_style, field)
+                self.cancel()
+                if value != original:
+                    self.resized.emit(field, value)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.cancel()
+        else:
+            super().keyPressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.fonts and self.hit(event.position()) and not self._handle(event.position()):
+            self.editFont.emit()
+
+    def leaveEvent(self, event):
+        if not self._drag:
+            self.point(None)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        for col in range(2):
+            p.save()
+            self._paint_column(p, col)
+            p.restore()
+        p.end()
+
+    def _paint_column(self, p, col):
+        area = self.area(col)
+        sample = self.sample(col)
+        selected = col == self.column
+        accent = QColor(palette().accent_primary)
+        p.setPen(QPen(accent if selected else QColor(palette().input_border), 1.5 if selected else 1))
+        p.setBrush(QColor(("#101319", "#F5F6FA", "#353A43")[self.background]))
+        p.drawRoundedRect(area, 9, 9)
+        p.setClipRect(area.adjusted(2, 2, -2, -2))
+        if self.background == 2:
+            for i in range(0, int(area.width()), 12):
+                for j in range(i % 24, self.height(), 24):
+                    p.fillRect(QRectF(area.x() + i, j, 12, 12), QColor("#464D59"))
+        fg = QColor("#222632" if self.background == 1 else "#F3F6FA")
+        phase = self._phase(col)
+        if sample.display:
+            img = sample.display.frame_at(self._time if self._play.isActive() else phase)
+            p.drawImage(self.target(col), img)
+            if self.hover and self.hover[0] == col and not self._drag:
+                _, subject, layer, _ = self.hover
+                mask = sample.masks.get((phase, subject, layer))
+                if mask and not self.fonts:
+                    p.setOpacity(0.65)
+                    p.drawImage(self.mapped(col, mask.rect), mask.highlight(QColor("#26D9FC")))
+                    p.setOpacity(1.0)
+            for subject in ("main", "ruby"):
+                box = self.box(col, subject)
+                if box.isEmpty():
+                    continue
+                active = selected and self.subject == subject
+                over = self.hover and self.hover[:2] == (col, subject)
+                if active or over or (col, subject) in self.affected:
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    pen = QPen(accent if active else QColor("#22CFE8"), 1.3)
+                    if not self.fonts or not active:
+                        pen.setStyle(Qt.PenStyle.DashLine)
+                    p.setPen(pen)
+                    p.drawRoundedRect(box, 4, 4)
+            if selected:
+                for name, pt in self.handles().items():
+                    p.setPen(QPen(QColor("#16191F"), 1.2))
+                    p.setBrush(accent if name == "size" else QColor("white"))
+                    p.drawEllipse(pt, 5.5, 5.5)
+        else:
+            p.setPen(fg)
+            p.drawText(
+                area,
+                Qt.AlignmentFlag.AlignCenter,
+                t("正在渲染…") if sample.picture.loading else t("样字暂不可用"),
+            )
+        label = ("日文", "英数") if self.fonts else ("走字后", "走字前")
+        p.setPen(fg)
+        p.drawText(QRectF(area.x(), 4, area.width(), 23), Qt.AlignmentFlag.AlignCenter, t(label[col]))
+        if self.fonts:
+            style = self._preview_style or self.style
+            main, ruby = (font_pixels(style, s, SCRIPTS[col]) for s in ("main", "ruby"))
+            caption = t("主文字 {main}  ·  注音 {ruby} px", main=main, ruby=ruby)
+            if self.area(col).width() < 158:
+                caption = f"{main} / {ruby} px"
+            if self._drag and selected and self._preview_style:
+                field = self._drag[1]
+                caption = str(getattr(style, field)) + (" %" if field.endswith("pct") else " px")
+            font = p.font()
+            font.setPointSizeF(8.5)
+            p.setFont(font)
+            p.drawText(
+                QRectF(area.x(), area.bottom() - 25, area.width(), 22),
+                Qt.AlignmentFlag.AlignCenter,
+                caption,
+            )

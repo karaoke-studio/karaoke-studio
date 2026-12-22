@@ -181,8 +181,9 @@ class RoleColorPropertyPageBuilder:
                 mode=str(host._fill_mode_combo.currentData())
             )
         )
-        # 填充方式改竖排按钮列，与隐藏 combo 双向同步：
-        # 横/纵渐变合入「渐变」按钮并新增「径向」，保持 5 个对称按钮；
+        # The role canvas owns the layer rail. The standalone lower-reading
+        # editor retains the original vertical selectors.
+        visual = inline and not getattr(host, "_appearance_only", False)
         # 按钮 → combo 触发 _update_current_fill，_sync_color_fill_controls 设 combo → 按钮跟随。
         host._fill_mode_pill = PillSelector(
             (
@@ -194,7 +195,7 @@ class RoleColorPropertyPageBuilder:
                 ("material", "材质"),
             ),
             section,
-            vertical=True,
+            vertical=not visual,
             icons=self._fill_mode_icons_provider(),
         )
 
@@ -414,8 +415,12 @@ class RoleColorPropertyPageBuilder:
         columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
         columns.setSpacing(10)
-        columns.addWidget(host._color_layer_pill, 0, Qt.AlignmentFlag.AlignTop)
-        columns.addWidget(host._fill_mode_pill, 0, Qt.AlignmentFlag.AlignTop)
+        if visual:
+            host._color_layer_pill.hide()
+            host._color_tab_panel.content_layout.addWidget(host._fill_mode_pill)
+        else:
+            columns.addWidget(host._color_layer_pill, 0, Qt.AlignmentFlag.AlignTop)
+            columns.addWidget(host._fill_mode_pill, 0, Qt.AlignmentFlag.AlignTop)
         editors = QVBoxLayout()
         editors.setContentsMargins(0, 0, 0, 0)
         editors.setSpacing(10)

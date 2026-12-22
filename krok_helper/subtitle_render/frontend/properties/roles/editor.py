@@ -1,0 +1,742 @@
+"""Role appearance editor: two views of one target, using the existing property controls."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtWidgets import (
+    QAbstractButton,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import CheckBox, LineEdit, PushButton, ToolButton
+from qfluentwidgets import FluentIcon as FIF
+
+from krok_helper.subtitle_render.engine.ruby.style_semantics import (
+    font_style_for_ruby_cell,
+)
+from krok_helper.subtitle_render.engine.text.font_slots import (
+    font_style_for_cell,
+    is_n3_latin_text,
+)
+from krok_helper.subtitle_render.frontend.widgets.role_colors import (
+    fill_description,
+    paint_fill_swatch,
+)
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+
+from ..color_controls import recent_colors, selected_color_value
+from ..controls.inputs import DynamicStackedWidget, WheelFocusedComboBox
+from ..controls.widgets import PillSelector
+from ..pages.timing import timing_spin
+from ..text import add_choice, bind, caption, icon_tip, t
+from .canvas import SCRIPTS, RoleCanvas, size_field
+from .sample import LAYERS, SAMPLES, font_pixels
+
+LAYER_NAMES = dict(zip(LAYERS, ("文字", "描边", "描边2", "阴影", "发光")))
+
+
+class _FontLabel(QLabel):
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setPen(QColor(palette().text_primary))
+        text = p.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        p.end()
+
+
+class RecentSwatch(QAbstractButton):
+    color = "#FFFFFF"
+
+    def sizeHint(self):
+        return QSize(24, 24)
+
+    def paintEvent(self, event):
+        from ..color_controls import display_color
+
+        p = QPainter(self)
+        paint_fill_swatch(p, QRectF(self.rect()).adjusted(2, 2, -2, -2), display_color(self.color))
+        if self.hasFocus() or self.underMouse():
+            p.setPen(QColor(palette().accent_primary))
+            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.end()
+
+
+class LayerButton(QAbstractButton):
+    """An equal-sized target even for transparent or disabled paint."""
+
+    def __init__(self, layer, parent):
+        super().__init__(parent)
+        self.layer = layer
+        self.fill = None
+        self.off = self.pointed = self.nearby = False
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFixedHeight(56)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        bind(self.setText, LAYER_NAMES[layer])
+        bind(self.setAccessibleName, LAYER_NAMES[layer])
+
+    def sizeHint(self):
+        return QSize(62, 56)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = palette()
+        active = self.isChecked() or self.hasFocus()
+        border = pal.accent_primary if active else pal.input_border
+        if self.pointed or self.underMouse():
+            border = "#20BCD8"
+        elif self.nearby:
+            border = pal.input_border_focus
+        p.setBrush(QColor(pal.accent_subtle_bg if active else pal.shell_bg))
+        p.setPen(QPen(QColor(border), 1.5 if active or self.pointed else 1))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 7, 7)
+        bar = QRectF(8, 8, self.width() - 16, 17)
+        if self.fill:
+            paint_fill_swatch(p, bar, self.fill)
+        if self.off:
+            p.fillRect(bar, QColor(100, 100, 100, 120))
+            p.setPen(QPen(QColor("white"), 1.5))
+            p.drawLine(bar.bottomLeft(), bar.topRight())
+        p.setPen(QColor(pal.result_accent_text if active else pal.text_primary))
+        font = p.font()
+        font.setPointSizeF(9)
+        p.setFont(font)
+        p.drawText(
+            QRectF(0, 26, self.width(), 26),
+            Qt.AlignmentFlag.AlignCenter,
+            p.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width() - 4),
+        )
+        p.end()
+
+
+def _row():
+    box = QHBoxLayout()
+    box.setContentsMargins(0, 0, 0, 0)
+    box.setSpacing(5)
+    return box
+
+
+def _tool(parent, icon, label, action):
+    button = ToolButton(icon, parent)
+    button.setFixedSize(29, 29)
+    icon_tip(button, label)
+    button.clicked.connect(lambda _checked: action())
+    return button
+
+
+class RoleEditor(QWidget):
+    def __init__(self, host, parent):
+        super().__init__(parent)
+        self.host = host
+        self._busy = False
+        self.inspector = DynamicStackedWidget(parent)
+        self.inspector.addWidget(host._color_section)
+        self.inspector.addWidget(host._font_section)
+        self.inspector.set_stable_width(358)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.canvas = RoleCanvas(self)
+        self.canvas.picked.connect(self._pick)
+        self.canvas.candidates.connect(self._remember_candidates)
+        self.canvas.pointing.connect(self._point)
+        self.canvas.resized.connect(self._resize_font)
+        self.canvas.editFont.connect(self._browse)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        toolbar = _row()
+        self.mode = PillSelector((("color", "配色编辑"), ("font", "字体编辑")), self)
+        self.mode.changed.connect(self.set_mode)
+        toolbar.addWidget(self.mode)
+        toolbar.addStretch(1)
+        self.background = _tool(self, FIF.BRUSH, "切换样字背景（深色、浅色、棋盘格）", self._background)
+        toolbar.addWidget(self.background)
+        self.custom = _tool(self, FIF.EDIT, "自定义样字", self._custom)
+        toolbar.addWidget(self.custom)
+        layout.addLayout(toolbar)
+        self.inputs = QWidget(self)
+        inputs = _row()
+        self.inputs.setLayout(inputs)
+        self.edits = []
+        for label, limit in (("主文字", 4), ("注音", 6)):
+            edit = LineEdit(self.inputs)
+            edit.setMaxLength(limit)
+            bind(edit.setPlaceholderText, label)
+            bind(edit.setAccessibleName, label)
+            edit.editingFinished.connect(self._apply_sample)
+            inputs.addWidget(edit)
+            self.edits.append(edit)
+        inputs.addWidget(_tool(self, FIF.SYNC, "恢复默认样字", self._reset_sample))
+        self.inputs.hide()
+        layout.addWidget(self.inputs)
+        layout.addWidget(self.canvas)
+        tools = _row()
+        self.script = PillSelector((("japanese", "日文"), ("latin", "英数")), self)
+        self.script.changed.connect(self._script)
+        tools.addWidget(self.script)
+        self.browse = caption(PushButton("试用字体", self))
+        self.browse.clicked.connect(self._browse)
+        tools.addWidget(self.browse)
+        self.font_info = _FontLabel(self)
+        self.font_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.font_info.setTextFormat(Qt.TextFormat.PlainText)
+        self.font_info.hide()
+        tools.addWidget(self.font_info, 1)
+        self.play = ToolButton(FIF.PLAY, self)
+        self.play.setFixedSize(29, 29)
+        icon_tip(self.play, "按住查看走字")
+        self.play.pressed.connect(lambda: self.canvas.play(True))
+        self.play.released.connect(lambda: self.canvas.play(False))
+        tools.addWidget(self.play)
+        self.tool_space = QWidget(self)
+        tools.addWidget(self.tool_space, 1)
+        tools.addWidget(_tool(self, FIF.REMOVE, "缩小", lambda: self.canvas.zoom_by(0.8)))
+        self.fit_button = PushButton("100%", self)
+        self.fit_button.setFixedSize(62, 29)
+        icon_tip(self.fit_button, "适应窗口")
+        self.fit_button.clicked.connect(self.canvas.fit)
+        self.canvas.zoomChanged.connect(lambda value: self.fit_button.setText(f"{value}%"))
+        tools.addWidget(self.fit_button)
+        tools.addWidget(_tool(self, FIF.ADD, "放大", lambda: self.canvas.zoom_by(1.25)))
+        layout.addLayout(tools)
+        self.layers = QWidget(self)
+        rail = _row()
+        self.layers.setLayout(rail)
+        self.buttons = {}
+        for key in LAYERS:
+            button = LayerButton(key, self.layers)
+            self.buttons[key] = button
+            button.clicked.connect(lambda checked, layer=key: self._select_layer(layer))
+            button.installEventFilter(self)
+            rail.addWidget(button, 1)
+        layout.addWidget(self.layers)
+        self.slider_row = QWidget(self)
+        size_row = _row()
+        self.slider_row.setLayout(size_row)
+        self.size_label = QLabel(self.slider_row)
+        size_row.addWidget(self.size_label)
+        self.slider = QSlider(Qt.Orientation.Horizontal, self.slider_row)
+        bind(self.slider.setAccessibleName, "字号")
+        self.slider.valueChanged.connect(self._slide)
+        self.slider.sliderReleased.connect(self._end_slide)
+        size_row.addWidget(self.slider, 1)
+        layout.addWidget(self.slider_row)
+        self.hint = QLabel(self)
+        self.hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.hint.setWordWrap(True)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        themed(self.hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
+        layout.addWidget(self.hint)
+        self._quick_controls()
+        self._size_modes()
+        for tabs in (host._font_tab_panel, host._color_tab_panel):
+            for button in tabs._buttons.values():
+                button.setStyleSheet("QPushButton#FolderTabButton { padding: 0 6px; }")
+        for pill in (self.script, self.mode):
+            for button in pill._buttons.values():
+                button.setStyleSheet("QPushButton#ColorPillCell { padding: 0 6px; }")
+                button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._scope = {}
+        self._watch(self.quick, "geometry")
+        self._watch(host._glow_strength_field, "all")
+        self._watch(host._fill_editor_stack, "fill")
+        self._watch(host._shadow_x_field, "decoration")
+        self._watch(host._shadow_y_field, "decoration")
+        self._watch(host._glow_concentration_field, "decoration")
+        self._watch(host._glow_radius_field, "before")
+        self._watch(host._glow_after_radius_field, "after")
+        self._watch(host._shadow_blur_field, "both")
+        self._watch(host._shadow_spread_field, "both")
+        self._watch(self.slider_row, "size")
+        self._watch(host._font_size_spin, "size")
+        self._watch(host._ruby_font_size_spin, "size")
+        self._watch(host._font_latin_size_spin, "size")
+        self._watch(host._ruby_font_latin_size_spin, "size")
+        self.browser = None
+        self._sample_script = None
+        self.slider_row.hide()
+        self.browse.hide()
+        self._scheme = None
+        self._candidates = ()
+
+    def sizeHint(self):
+        return QSize(326, super().sizeHint().height())
+
+    def _size_modes(self):
+        # One exclusive choice for ruby size. Retain the original controls as
+        # the source of truth for import, undo and the shared lower-ruby editor.
+        self.size_modes = {}
+        for slot, (check, spin) in self.host._ruby_font_size_ratio_controls.items():
+            choices = WheelFocusedComboBox(check.parentWidget())
+            bind(choices.setAccessibleName, "注音字号")
+            add_choice(choices, "固定字号", "fixed")
+            add_choice(choices, "按主文字比例", "ratio")
+            if slot[1] == "latin":
+                add_choice(choices, "跟随注音日文", "follow")
+                self.host._font_size_follow_checks[slot].hide()
+            check.hide()
+            check.parentWidget().layout().insertWidget(0, choices, 1)
+            choices.currentIndexChanged.connect(lambda _, s=slot: self._size_mode_changed(s))
+            self.size_modes[slot] = choices
+            self._sync_size_mode(slot)
+
+    def _sync_size_mode(self, slot):
+        check, spin = self.host._ruby_font_size_ratio_controls[slot]
+        follow = self.host._font_size_follow_checks.get(slot)
+        mode = "ratio" if check.isChecked() else "follow" if follow and follow.isChecked() else "fixed"
+        choices = self.size_modes[slot]
+        with QSignalBlocker(choices):
+            choices.setCurrentIndex(choices.findData(mode))
+        spin.setVisible(mode == "ratio")
+
+    def _size_mode_changed(self, slot):
+        h = self.host
+        if h._syncing:
+            return
+        mode = self.size_modes[slot].currentData()
+        check, _ = h._ruby_font_size_ratio_controls[slot]
+        if mode == "follow":
+            # Both changes belong to one edit, including ratio -> follow.
+            changes = h._scheme_local_inheritance_changes("ruby_latin_font_size_px")
+            changes.update(ruby_latin_font_size_pct=0, ruby_latin_font_size_px=None)
+            h._update_ruby_font_override(**changes)
+        elif mode == "ratio" or check.isChecked():
+            h._on_ruby_font_size_ratio_toggled(slot, mode == "ratio")
+        else:
+            h._on_font_size_follow_toggled(slot, False)
+
+    def _quick_controls(self):
+        host = self.host
+        self.quick = QWidget(host._color_section)
+        row = _row()
+        self.quick.setLayout(row)
+        self.quick_label = QLabel(self.quick)
+        row.addWidget(self.quick_label)
+        self.enable = CheckBox("", self.quick)
+        icon_tip(self.enable, "启用或关闭描边 2")
+        self.enable.setFixedWidth(28)
+        self.enable.stateChanged.connect(self._enable_stroke)
+        row.addWidget(self.enable)
+        self.width_spin = timing_spin(0, 120, suffix=" px")
+        self.width_spin.valueChanged.connect(self._width)
+        row.addWidget(self.width_spin, 1)
+        self.font_summary = _FontLabel(self.quick)
+        self.font_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.font_summary.setTextFormat(Qt.TextFormat.PlainText)
+        row.addWidget(self.font_summary, 1)
+        self.quick_size = timing_spin(1, 4096, suffix=" px")
+        self.quick_size.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.quick_size.setMaximumWidth(98)
+        bind(self.quick_size.setAccessibleName, "字号")
+        self.quick_size.valueChanged.connect(self._quick_resize)
+        row.addWidget(self.quick_size, 1)
+        self.open_font = caption(PushButton("字体编辑", self.quick))
+        self.open_font.clicked.connect(lambda: self.set_mode("font"))
+        row.addWidget(self.open_font)
+        host._color_tab_panel.content_layout.addWidget(self.quick)
+        self.recent = QWidget(host._color_section)
+        recent = _row()
+        self.recent.setLayout(recent)
+        recent.addWidget(caption(QLabel("最近使用", self.recent)))
+        self.swatches = []
+        for _ in range(7):
+            btn = RecentSwatch(self.recent)
+            btn.clicked.connect(lambda checked, b=btn: host._update_current_fill(color=b.color))
+            recent.addWidget(btn)
+            self.swatches.append(btn)
+        recent.addStretch(1)
+        host._color_tab_panel.content_layout.addWidget(self.recent)
+        self.recent.hide()
+        self._history_timer = QTimer(self, interval=200, singleShot=True)
+        self._history_timer.timeout.connect(self._history)
+
+    @property
+    def fonts(self):
+        return self.mode.current() == "font"
+
+    @property
+    def slot(self):
+        return self.canvas.subject, self.canvas.script
+
+    def set_mode(self, mode):
+        host = self.host
+        if self.browser and self.browser.canvas:
+            self._close_browser()
+        self.mode.set_current(mode)
+        self.canvas.cancel()
+        self.canvas.point(None)
+        self._busy = True
+        try:
+            if self.fonts:
+                host._font_tab_panel.set_right(host._current_color_subject_key())
+                host._sync_font_settings_page()
+            else:
+                host._on_color_subject_tab_changed(host._font_tab_panel.current_right())
+            self.inspector.setCurrentIndex(int(self.fonts))
+            self.layers.setVisible(not self.fonts)
+            self.script.setVisible(not self.fonts)
+            self.play.setVisible(not self.fonts)
+            self.slider_row.setVisible(self.fonts)
+            self.browse.setVisible(self.fonts)
+            self.font_info.setVisible(self.fonts)
+            self.tool_space.setVisible(not self.fonts)
+            self.inspector.currentWidget().layout().addWidget(host._font_preview_widget)
+        finally:
+            self._busy = False
+        self.refresh()
+
+    def _background(self):
+        self.canvas.background = (self.canvas.background + 1) % 3
+        self.canvas.update()
+
+    def _custom(self):
+        self.inputs.setVisible(self.inputs.isHidden())
+        if not self.inputs.isHidden():
+            self.edits[0].setFocus()
+
+    def _apply_sample(self):
+        script = self._sample_script
+        if script is None:
+            return
+        values = tuple(
+            edit.text().strip() or default for edit, default in zip(self.edits, SAMPLES[script])
+        )
+        if any(is_n3_latin_text(value) != (script == "latin") for value in values):
+            for edit, old in zip(self.edits, self.canvas.texts[script]):
+                edit.setText(old)
+            self.hint.setText(t("请使用与当前文字类型匹配的样字。"))
+            return
+        self.canvas.texts[script] = values
+        self.canvas.fit()
+        self.canvas._request()
+
+    def _reset_sample(self):
+        for edit, value in zip(self.edits, SAMPLES[self.canvas.script]):
+            edit.setText(value)
+        self._apply_sample()
+
+    def _script(self, key):
+        self.host._font_tab_panel.set_left(key)
+        self.host._on_font_script_changed(key)
+
+    def _pick(self, column, subject, layer):
+        host = self.host
+        if self.browser and self.browser.canvas:
+            self._close_browser()
+        self._candidates = ()
+        self._busy = True
+        try:
+            if self.fonts:
+                host._font_tab_panel.set_right(subject)
+                self._script(SCRIPTS[column])
+            else:
+                host._on_color_subject_tab_changed(subject)
+                host._set_combo_data(host._color_state_combo, ("after", "before")[column])
+                host._set_combo_data(host._color_layer_combo, layer)
+        finally:
+            self._busy = False
+        self.sync_selection()
+
+    def _select_layer(self, layer):
+        self._candidates = ()
+        self.host._set_combo_data(self.host._color_layer_combo, layer)
+        self.sync_selection()
+
+    def _remember_candidates(self, candidates):
+        self._candidates = candidates if len(candidates) > 1 else ()
+        self._point(self.canvas.hover)
+
+    def _point(self, target):
+        for layer, btn in self.buttons.items():
+            btn.pointed = bool(target and target[2] == layer)
+            btn.nearby = layer in (target[3] if target and target[3] else self._candidates)
+            btn.update()
+        self._hint()
+
+    def _watch(self, widget, scope):
+        self._scope[widget] = scope
+        widget.installEventFilter(self)
+
+    def eventFilter(self, widget, event):
+        if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            inside = event.type() == QEvent.Type.Enter
+            if isinstance(widget, LayerButton):
+                self.canvas.point(
+                    (self.canvas.column, self.canvas.subject, widget.layer, ()) if inside else None
+                )
+            elif widget in getattr(self, "_scope", {}):
+                self.canvas.affected = self._affected(self._scope[widget]) if inside else ()
+                self.canvas.update()
+        return super().eventFilter(widget, event)
+
+    def _affected(self, scope):
+        c = self.canvas
+        if scope == "size":
+            affected = [(c.column, c.subject)]
+            if c.column == 0:
+                if c.subject == "main" and not c.style.latin_font_size_px:
+                    affected.append((1, "main"))
+                if c.subject == "main" and c.style.ruby_font_size_pct:
+                    affected.append((0, "ruby"))
+                if (c.subject == "main" and c.style.ruby_latin_font_size_pct) or (
+                    (0, "ruby") in affected
+                    and not c.style.ruby_latin_font_size_px
+                    and not c.style.ruby_latin_font_size_pct
+                ):
+                    affected.append((1, "ruby"))
+            return affected
+        if scope == "geometry":
+            return [(0, c.subject), (1, c.subject)]
+        both = scope in ("both", "all") or (scope == "decoration" and c.style.decoration_before_sync)
+        subjects = (
+            ("main", "ruby")
+            if scope == "all" or (c.subject == "main" and c.style.ruby_colors_follow_main)
+            else (c.subject,)
+        )
+        column = {"before": 1, "after": 0}.get(scope, c.column)
+        return [(col, sub) for col in ((0, 1) if both else (column,)) for sub in subjects]
+
+    def _history(self):
+        if not self.isVisible() or self.fonts or self.host._current_paint_fill().mode != "solid":
+            self.recent.hide()
+            return
+        colors = recent_colors()
+        for i, button in enumerate(self.swatches):
+            button.setVisible(i < len(colors))
+            if i < len(colors):
+                button.color = selected_color_value(colors[i])
+                button.setToolTip(button.color)
+                button.setAccessibleName(button.color)
+                button.update()
+        self.recent.setVisible(bool(colors))
+
+    def _hint(self):
+        c = self.canvas
+        if self.fonts:
+            linked = self.host._font_size_follow_checks.get(self.slot)
+            if linked is not None and linked.isChecked():
+                hint = "字号正在跟随日文。拖动角点将改用独立字号。"
+            elif size_field(c.style, *self.slot).endswith("pct"):
+                hint = "拖动角点调整注音占主文字的比例。"
+            else:
+                hint = "拖动角点调整字号，拖动英数侧边调整字宽。双击试用字体。"
+            self.hint.setText(t(hint))
+            return
+        col, subject, layer, nearby = c.hover or (
+            c.column,
+            c.subject,
+            self.host._current_color_layer_key(),
+            self._candidates,
+        )
+        parts = [
+            t(("走字后", "走字前")[col]),
+            t("主文字" if subject == "main" else "注音"),
+            t(LAYER_NAMES[layer]),
+        ]
+        if subject == "ruby" and c.style.ruby_colors_follow_main:
+            parts.append(t("改色将解除注音配色跟随"))
+        elif len(nearby) > 1:
+            parts.append(t("可用色条选择相邻图层"))
+        self.hint.setText("  ·  ".join(parts))
+
+    def _resize_font(self, field, value):
+        # One history entry per drag. Font trial, zoom and hover never touch the project.
+        if self.host._merged_scheme_style() != self.canvas.style:
+            self.refresh()
+            return
+        changes = {field: value}
+        if field.startswith("ruby_") and field.endswith("size_px"):
+            changes["ruby_font_follow_main"] = False
+        self.host._update_style(**changes)
+
+    def _quick_resize(self, pixels):
+        field = size_field(self.canvas.style, *self.slot)
+        if field.endswith("pct"):
+            pixels = self.host._ruby_size_pct_for(self.canvas.style, pixels)
+        self._resize_font(field, pixels)
+
+    def _slide(self, value):
+        field = size_field(self.canvas.style, *self.slot)
+        if self.slider.isSliderDown():
+            self.canvas.preview_value(field, value)
+            self.size_label.setText(str(value) + (" %" if field.endswith("pct") else " px"))
+        else:
+            self._resize_font(field, value)
+
+    def _end_slide(self):
+        field = size_field(self.canvas.style, *self.slot)
+        if self.canvas._preview_style is not None:
+            self.canvas.cancel()
+            self._resize_font(field, self.slider.value())
+
+    def _width(self, value):
+        controls = self.host._font_stroke_controls[self.slot]
+        controls[2 if self.host._current_color_layer_key() == "stroke2" else 0].setValue(value)
+
+    def _enable_stroke(self, state):
+        self.host._font_stroke_controls[self.slot][1].setCheckState(Qt.CheckState(state))
+
+    def _sync_tools(self):
+        c = self.canvas
+        field = size_field(c.style, *self.slot)
+        pixels = font_pixels(c.style, *self.slot)
+        ratio = field.endswith("pct")
+        value = getattr(c.style, field) or pixels
+        with QSignalBlocker(self.slider):
+            lo = 1 if ratio or c.script == "latin" else (8 if c.subject == "ruby" else 12)
+            self.slider.setRange(lo, 400 if ratio else max(240, value))
+            self.slider.setValue(value)
+        self.size_label.setText(f"{value}% · {pixels} px" if ratio else f"{value} px")
+        h = self.host
+        for subject, spin in (("main", h._font_latin_size_spin), ("ruby", h._ruby_font_latin_size_spin)):
+            spin.setSpecialValueText(f"↳ {font_pixels(c.style, subject, 'japanese')} px")
+            parent = h._font_stroke_controls[subject, "japanese"]
+            for i in (0, 2):
+                h._font_stroke_controls[subject, "latin"][i].setSpecialValueText(
+                    f"↳ {parent[i].value()} px"
+                )
+        for slot in self.size_modes:
+            self._sync_size_mode(slot)
+        resolve = font_style_for_ruby_cell if c.subject == "ruby" else font_style_for_cell
+        font, _ = resolve(c.style, SAMPLES[c.script][0])
+        if self.fonts:
+            # Keep the N3 inheritance entries (data=0) in the menu. Outside
+            # the menu show the font and weight actually used for this slot.
+            combo, weight, _ = h._font_controls[self.slot]
+            if combo.is_inherited():
+                combo.setText(f"↳ {font.font_family}")
+            if weight.currentData() == 0:
+                weight.setText(f"↳ {font.font_weight}")
+            self.size_label.setToolTip(f"{font.font_family} · {font.font_weight}")
+            self.font_info.setText(f"{font.font_family}  ·  {font.font_weight}")
+            self.font_info.setToolTip(self.font_info.text())
+            return
+        layer = h._current_color_layer_key()
+        state = getattr(h._current_editing_karaoke_colors(), c.phase)
+        first, enabled, second = h._font_stroke_controls[self.slot]
+        if c.script == "latin":
+            parent = h._font_stroke_controls[c.subject, "japanese"]
+        else:
+            parent = (first, enabled, second)
+        stroke = first.value() or parent[0].value()
+        outer = second.value() or parent[2].value()
+        flag = enabled.checkState()
+        for check in (parent[1], h._stroke2_enabled_check):
+            if flag == Qt.CheckState.PartiallyChecked:
+                flag = check.checkState()
+        off = {
+            "stroke": not stroke,
+            "stroke2": not outer or flag == Qt.CheckState.Unchecked,
+            "shadow": not h._shadow_enabled_check.isChecked(),
+            "glow": not h._glow_enabled_check.isChecked(),
+        }
+        for key, button in self.buttons.items():
+            button.fill = getattr(state, key) or state.shadow
+            button.off = off.get(key, False)
+            details = [t(LAYER_NAMES[key]), fill_description(button.fill)]
+            if button.off:
+                details.append(t("未启用"))
+            button.setToolTip(" · ".join(details))
+            button.setChecked(layer == key)
+            button.nearby = key in self._candidates
+            button.update()
+        self.quick.setVisible(layer in ("text", "stroke", "stroke2"))
+        self.font_summary.setText(font.font_family)
+        self.font_summary.setToolTip(self.font_summary.text())
+        self.font_summary.setVisible(layer == "text")
+        self.quick_size.setVisible(layer == "text")
+        self.width_spin.setVisible(layer != "text")
+        self.quick_label.setVisible(layer != "text")
+        with QSignalBlocker(self.quick_size):
+            self.quick_size.setRange(lo if not ratio else 1, max(4096, pixels))
+            self.quick_size.setValue(pixels)
+        self.enable.setVisible(layer == "stroke2")
+        self.quick_label.setText(t("描边宽度") if layer == "stroke" else t("描边 2"))
+        with QSignalBlocker(self.enable), QSignalBlocker(self.width_spin):
+            self.enable.setTristate(enabled.isTristate())
+            self.enable.setCheckState(enabled.checkState())
+            control = second if layer == "stroke2" else first
+            self.width_spin.setSpecialValueText(control.specialValueText())
+            self.width_spin.setValue(control.value())
+            self.width_spin.setEnabled(control.isEnabled())
+        self._history_timer.start()
+
+    def sync_selection(self):
+        if self._busy:
+            return
+        h = self.host
+        script = h.current_font_script()
+        subject = h._font_tab_panel.current_right() if self.fonts else h._current_color_subject_key()
+        self.script.set_current(script)
+        if self._sample_script != script:
+            self._sample_script = script
+            for edit, text in zip(self.edits, self.canvas.texts[script]):
+                edit.setText(text)
+        phase = h._current_color_state_key()
+        if (script, subject, phase, self.fonts) != (
+            self.canvas.script,
+            self.canvas.subject,
+            self.canvas.phase,
+            self.canvas.fonts,
+        ):
+            self._candidates = ()
+            self.canvas.point(None)
+        self.canvas.set_target(
+            self.canvas.style, h.current_scheme_key(), self.fonts, script, subject, phase
+        )
+        self._sync_tools()
+        self._hint()
+
+    def refresh(self):
+        if self._busy:
+            return
+        style = self.host._merged_scheme_style()
+        scheme = self.host.current_scheme_key()
+        if self.canvas.style != style or scheme != self._scheme:
+            self._candidates = ()
+            self.canvas.cancel()
+            if scheme == self._scheme:
+                self.canvas.keep_scale_for_resize(style)
+            self.canvas.style = style
+            self._scheme = scheme
+            if self.browser is not None and self.browser.canvas:
+                self._close_browser()
+        self.sync_selection()
+
+    def _browse(self):
+        from .type_browser import TypeBrowser
+
+        if self.browser is None:
+            self.browser = TypeBrowser(self.inspector)
+            self.browser.finished.connect(self._close_browser)
+            self.inspector.addWidget(self.browser)
+        self.inspector.setCurrentWidget(self.browser)
+        self.slider_row.hide()
+        self.browser.start(self.canvas, self.host._font_controls[self.slot][0])
+
+    def _close_browser(self):
+        self.browser.stop()
+        self.inspector.setCurrentIndex(int(self.fonts))
+        self.slider_row.setVisible(self.fonts)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._history_timer.start()
+
+    def hideEvent(self, event):
+        self._history_timer.stop()
+        if self.browser and self.browser.canvas:
+            self._close_browser()
+        super().hideEvent(event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and hasattr(self, "_scheme"):
+            self.sync_selection()

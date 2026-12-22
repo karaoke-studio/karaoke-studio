@@ -1,0 +1,202 @@
+"""Interaction and project isolation in the role property editor."""
+
+from copy import deepcopy
+
+import pytest
+from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtTest import QTest
+from test_subtitle_skia_protocol import binary  # noqa: F401 - fixture
+
+from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+from krok_helper.subtitle_render.frontend.properties.roles.sample import LAYERS, PHASES
+
+
+@pytest.fixture
+def panel(qtbot):
+    widget = PropertyPanel()
+    qtbot.addWidget(widget)
+    widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    widget.resize(950, 740)
+    widget.show()
+    return widget
+
+
+def test_all_paint_targets_and_font_views_are_non_mutating(panel):
+    e = panel._role_editor
+    panel.set_style(Style(ruby_colors_follow_main=True, stroke2_enabled=False))
+    before = deepcopy(panel.subtitle_style)
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    for col, phase in enumerate(("after", "before")):
+        for subject in ("main", "ruby"):
+            e._pick(col, subject, "text")
+            for layer in LAYERS:
+                e.buttons[layer].click()
+                assert panel._current_color_subject_key() == subject
+                assert panel._current_color_state_key() == phase
+                assert panel._current_color_layer_key() == layer
+                assert e.buttons[layer].isChecked()
+    assert e.buttons["glow"].off
+    e.mode._buttons["font"].click()
+    for col, script in enumerate(("japanese", "latin")):
+        for subject in ("main", "ruby"):
+            e._pick(col, subject, "text")
+            assert e.slot == (subject, script)
+            assert panel._font_tab_stack.currentIndex() == col + 2 * int(subject == "ruby")
+    e.canvas.zoom_by(1.25)
+    e._background()
+    e.set_mode("color")
+    assert e.slot == ("ruby", "latin")
+    assert not writes and panel.subtitle_style == before
+
+
+def test_width_and_size_edits_reach_the_selected_font_slot(panel):
+    e = panel._role_editor
+    e.script._buttons["latin"].click()
+    e._pick(1, "ruby", "stroke2")
+    e.width_spin.setValue(9)
+    assert panel.subtitle_style.ruby_latin_stroke2_width_px == 9
+    assert panel.subtitle_style.stroke2_width_px == 5
+    e._pick(1, "ruby", "text")
+    e.quick_size.setValue(52)
+    assert panel.subtitle_style.ruby_latin_font_size_px == 52
+    assert panel.subtitle_style.ruby_colors_follow_main
+    panel._update_current_fill(color="#009988")
+    style = panel.subtitle_style
+    assert not style.ruby_colors_follow_main
+    assert style.ruby_karaoke_colors.before.text.color == "#009988"
+    assert style.ruby_karaoke_colors.after.text.color != "#009988"
+
+
+def test_ratio_switch_to_follow_and_back_is_atomic(panel):
+    panel.set_style(Style(font_size_px=200, ruby_font_size_px=50, ruby_latin_font_size_pct=40))
+    editor = panel._role_editor
+    editor.set_mode("font")
+    editor._pick(1, "ruby", "text")
+    choices = editor.size_modes[editor.slot]
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    assert choices.currentData() == "ratio" and editor.slider.value() == 40
+    choices.setCurrentIndex(choices.findData("follow"))
+    assert len(writes) == 1 and writes[0].ruby_latin_font_size_px is None
+    assert writes[0].ruby_latin_font_size_pct == 0 and editor.slider.value() == 50
+    choices.setCurrentIndex(choices.findData("fixed"))
+    assert len(writes) == 2 and writes[-1].ruby_latin_font_size_px == 50
+    choices.setCurrentIndex(choices.findData("ratio"))
+    assert len(writes) == 3 and writes[-1].ruby_latin_font_size_pct == 25
+    editor.slider.setValue(37)
+    assert writes[-1].ruby_latin_font_size_pct == 37
+    assert writes[-1].ruby_font_size_px == 50
+
+
+def test_trial_font_cancel_and_switch_roles_never_write(panel, qtbot):
+    panel.set_roles(["A", "B"])
+    panel.set_current_scheme_key("custom:A")
+    e = panel._role_editor
+    e.set_mode("font")
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    e.browse.click()
+    b = e.browser
+    assert b.list.count() > 1
+    b.list.setCurrentRow(1)
+    qtbot.waitUntil(lambda: e.canvas._preview_style is not None)
+    QTest.keyClick(b.search, Qt.Key.Key_Escape)
+    assert e.canvas._preview_style is None and e.inspector.currentWidget() is panel._font_section
+    e.browse.click()
+    panel.set_current_scheme_key("custom:B")
+    assert b.canvas is None and e.canvas._preview_style is None
+    assert not writes
+
+
+def test_font_accept_and_favorites_preserve_other_settings(panel, monkeypatch):
+    from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+
+    data = {"another": True}
+    monkeypatch.setattr(SubtitleRenderSettingsStore, "load", lambda self: dict(data))
+
+    def update(self, key, merge):
+        data[key] = merge(data.get(key))
+        return data[key]
+
+    monkeypatch.setattr(SubtitleRenderSettingsStore, "update_field", update)
+    editor = panel._role_editor
+    editor.set_mode("font")
+    editor.browse.click()
+    b = editor.browser
+    b.list.setCurrentRow(0 if panel._font_combo.currentIndex() != 0 else 1)
+    name = b.list.currentItem().text()
+    b.star.click()
+    b.tabs._buttons["star"].click()
+    assert b.list.count() == 1 and b.list.currentItem().text() == name
+    b.apply.click()
+    assert panel.subtitle_style.font_family == name
+    assert data == {"another": True, "role_fonts_star": [name], "role_fonts_recent": [name]}
+
+
+@pytest.mark.real_skia
+@pytest.mark.usefixtures("binary")
+def test_skia_layers_and_font_handle_use_actual_sample_pixels(panel, qtbot):
+    panel.set_style(Style(decoration_kind="both", ruby_font_size_pct=45))
+    c = panel._role_editor.canvas
+    sample = c.sample(0)
+    qtbot.waitUntil(lambda: len(sample.masks) == 20, timeout=15000)
+    assert all(
+        (time, s, layer) in sample.masks
+        for time in PHASES.values()
+        for s in ("ruby", "main")
+        for layer in LAYERS
+    )
+    for col, time in enumerate((2500, 500)):
+        for subject in ("main", "ruby"):
+            for layer in LAYERS:
+                mask = sample.masks[time, subject, layer]
+                y, x = divmod(int(mask.pixels.argmax()), mask.pixels.shape[1])
+                point = c.mapped(col, mask.rect).topLeft() + QPointF(x + 0.5, y + 0.5) * (
+                    c._scale() / sample.scale
+                )
+                hit = c.hit(point)
+                assert hit and hit[0] == col and hit[1] == subject and layer in hit[3]
+    # The two default black layers must still be distinct targets.
+    for layer in ("stroke2", "shadow"):
+        mask = sample.masks[2500, "main", layer]
+        point = c.mapped(0, mask.rect)
+        found = next(
+            (
+                QPoint(x, y)
+                for y in range(int(point.top()), int(point.bottom()))
+                for x in range(int(point.left()), int(point.right()))
+                if (hit := c.hit(QPointF(x, y))) and hit[:3] == (0, "main", layer)
+            ),
+            None,
+        )
+        assert found is not None
+        QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=found)
+        assert panel._current_color_layer_key() == layer
+    panel._role_editor.set_mode("font")
+    qtbot.waitUntil(lambda: c.sample(1).boxes.get("main") is not None, timeout=15000)
+    c.picked.emit(0, "ruby", "text")
+    start = c.handles()["size"].toPoint()
+    scale = c._scale()
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(c, start + QPoint(15, 6))
+    assert not writes
+    QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=start + QPoint(15, 6))
+    assert len(writes) == 1 and writes[-1].ruby_font_size_pct > 45
+    assert c._scale() == pytest.approx(scale)
+
+    qtbot.waitUntil(lambda: c.sample(1).picture.ready and "main" in c.sample(1).boxes, timeout=15000)
+    c.picked.emit(1, "main", "text")
+    start = c.handles()["right"].toPoint()
+    QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(c, start + QPoint(18, 0))
+    QTest.keyClick(c, Qt.Key.Key_Escape)
+    QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=start + QPoint(18, 0))
+    assert len(writes) == 1
+    QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(c, start + QPoint(18, 0))
+    QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=start + QPoint(18, 0))
+    assert len(writes) == 2 and writes[-1].latin_font_stretch_pct > 100

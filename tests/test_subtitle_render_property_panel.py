@@ -3946,35 +3946,27 @@ def test_title_timing_timecode_edit_does_not_touch_undo_or_dirty_state(qapp, tmp
     assert emitted == [3_500]
 
 
-def test_property_panel_font_and_color_sections_are_side_by_side(qapp):
+def test_property_panel_role_canvas_and_inspector_are_side_by_side(qapp):
     panel = PropertyPanel()
     panel.resize(900, 800)
     panel.show()
     qapp.processEvents()
 
-    subtitle_layout = panel.widget(0).widget().layout()
-    assert subtitle_layout.count() == 2  # 一张组合卡片 + 底部 stretch
+    editor = panel._role_editor
     assert panel._font_color_section.isAncestorOf(panel._role_navigation)
     assert panel._scheme_section is panel._font_color_section
     assert panel._role_navigation.geometry().bottom() < panel._font_color_row.geometry().top()
-    assert panel._font_section.parentWidget() is panel._font_color_row
-    assert panel._color_section.parentWidget() is panel._font_color_row
-    assert panel._font_section.geometry().top() == panel._color_section.geometry().top()
-    # 颜色在左、字体在右（与 nicokara maker3 的编辑顺序一致）。
-    assert panel._color_section.geometry().right() < panel._font_section.geometry().left()
-    # 两张卡的 preferred 宽度不同（颜色 324 / 字体 253），并排时按 preferred
-    # 分配而不是 1:1 等分；等分会让色卡右侧的注音 tab 与取色按钮被裁。
-    assert panel._color_section.width() >= panel._color_section.sizeHint().width()
-    assert panel._font_section.width() >= panel._font_section.sizeHint().width()
-    # 顶部只留单行角色导航，预览嵌入色卡下方；两张卡片仍做顶部对齐。
-    assert panel._color_section.isAncestorOf(panel._font_preview_widget)
-    assert (
-        panel._font_tab_panel.mapTo(panel._font_section, QPoint()).y()
-        == panel._color_tab_panel.mapTo(panel._color_section, QPoint()).y()
-    )
-    font_header_top = panel._font_section.mapTo(panel._font_color_row, QPoint()).y()
-    color_header_top = panel._color_section.mapTo(panel._font_color_row, QPoint()).y()
-    assert font_header_top == color_header_top
+    assert not panel._font_color_row.is_stacked()
+    assert editor.geometry().right() < editor.inspector.geometry().left()
+    assert editor.geometry().top() == editor.inspector.geometry().top()
+    assert editor.canvas.isVisible()
+    for mode, section in (("color", panel._color_section), ("font", panel._font_section)):
+        editor.mode._buttons[mode].click()
+        qapp.processEvents()
+        assert editor.inspector.currentWidget() is section
+        assert section.isVisible() and section.isAncestorOf(panel._font_preview_widget)
+        assert section.width() >= section.minimumSizeHint().width()
+        assert editor.canvas.isVisible()
     # 注音排版是排版语义，卡片挪到了「布局」页；字体列只留字体本体
     assert panel._ruby_section.header.text() == "注音"
     assert panel._pages[1].isAncestorOf(panel._ruby_section)
@@ -3988,7 +3980,7 @@ def test_property_panel_font_and_color_sections_are_side_by_side(qapp):
     assert subgroup_titles == ["字体"]
 
 
-def test_property_panel_font_and_color_sections_stack_in_narrow_viewport(qapp):
+def test_property_panel_canvas_and_inspector_stack_in_narrow_viewport(qapp):
     panel = PropertyPanel()
     panel.resize(520, 800)
     panel.show()
@@ -3996,9 +3988,10 @@ def test_property_panel_font_and_color_sections_stack_in_narrow_viewport(qapp):
 
     row = panel._font_color_row
     assert row.is_stacked()
-    assert panel._color_section.geometry().bottom() < panel._font_section.geometry().top()
-    assert panel._color_section.geometry().right() <= row.rect().right()
-    assert panel._font_section.geometry().right() <= row.rect().right()
+    editor = panel._role_editor
+    assert editor.geometry().bottom() < editor.inspector.geometry().top()
+    assert editor.geometry().right() <= row.rect().right()
+    assert editor.inspector.geometry().right() <= row.rect().right()
 
     subtitle_page = panel.widget(0)
     assert subtitle_page.widget().width() <= subtitle_page.viewport().width()
@@ -5119,6 +5112,7 @@ def test_default_style_stroke2_sub_slots_show_inherited_state(qapp):
 def test_stroke2_checkbox_sits_tightly_beside_width_input(qapp):
     panel = PropertyPanel()
     panel.resize(900, 800)
+    panel._role_editor.set_mode("font")
     panel.show()
     qapp.processEvents()
 
@@ -5134,6 +5128,7 @@ def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
     """日文页只有 3 行，不能被英数页（6 行）撑高，同排标签高度须对齐。"""
     panel = PropertyPanel()
     panel.resize(900, 800)
+    panel._role_editor.set_mode("font")
     panel.show()
     qapp.processEvents()
 
@@ -5153,7 +5148,7 @@ def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
     assert stroke_field.height() == stroke2_field.height()
     assert stroke_field.geometry().top() == stroke2_field.geometry().top()
 
-    color_width_jp = panel._color_section.width()
+    canvas_width_jp = panel._role_editor.canvas.width()
     font_width_jp = panel._font_section.width()
     jp_stack_height = panel._font_tab_stack.height()
 
@@ -5161,7 +5156,7 @@ def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
     qapp.processEvents()
     assert panel._font_tab_stack.height() == latin_page.sizeHint().height()
     assert panel._font_tab_stack.height() > jp_stack_height
-    assert panel._color_section.width() == color_width_jp
+    assert panel._role_editor.canvas.width() == canvas_width_jp
     assert panel._font_section.width() == font_width_jp
 
     panel._font_tab_panel._buttons[("left", "japanese")].click()
@@ -6247,9 +6242,12 @@ def test_vertical_gradient_and_split_use_compact_matching_bar_layout(qapp):
         control = field_layout.itemAt(1).widget()
         return control.geometry().top() - label.geometry().bottom() - 1
 
-    assert label_control_gap(panel._gradient_color_field) == label_control_gap(
-        panel._stroke_width_field
-    )
+    gradient_gap = label_control_gap(panel._gradient_color_field)
+    panel._role_editor.set_mode("font")
+    qapp.processEvents()
+    assert gradient_gap == label_control_gap(panel._stroke_width_field)
+    panel._role_editor.set_mode("color")
+    qapp.processEvents()
 
     panel._fill_mode_combo.setCurrentIndex(
         panel._fill_mode_combo.findData("gradient_horizontal")

@@ -368,7 +368,7 @@ class _FontPreviewWidget(QWidget):
             self.target_caption.setAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
             )
-            self.target_caption.setMinimumWidth(80)
+            self.target_caption.setMinimumWidth(64)
             self.target_caption.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
             )

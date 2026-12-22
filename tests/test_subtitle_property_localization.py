@@ -102,6 +102,9 @@ def test_deferred_editors_restore_imports_and_prioritize_the_visible_tab(qtbot, 
     panel._timing_scope_combo.setCurrentIndex(1)
     assert panel._line_lead_spin.value() == 456
     assert not writes
+    assert panel._role_editor.canvas.isVisible()
+    panel._role_editor.set_mode("font")
+    assert not writes
     assert panel._font_size_spin.isVisible()
     panel._font_size_spin.setValue(73)
     assert writes[-1].custom_style_schemes["Alice"].font_size_px == 73
@@ -810,3 +813,27 @@ def test_layout_editor_switches_language_without_committing(qapp, monkeypatch):
             assert editor.history_index == 2
     finally:
         editor.reject()
+
+
+def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypatch):
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.resize(760, 780)
+    panel.show()
+    editor = panel._role_editor
+    editor.set_mode("font")
+    editor._pick(1, "ruby", "text")
+    editor.browse.click()
+    editor.browser.search.setText("a")
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    for locale in ("en_US", "ja_JP", "zh_CN"):
+        _use_catalog(monkeypatch, locale)
+        retranslate_properties(panel)
+        assert editor.mode._buttons["font"].text() == t("字体编辑")
+        assert editor.browser.search.text() == "a"
+        assert editor.inspector.currentWidget() is editor.browser
+        assert editor.slot == ("ruby", "latin")
+        assert editor.size_modes[editor.slot].currentText() == t("跟随注音日文")
+    assert not writes

@@ -239,14 +239,14 @@ _FONT_SAMPLE_END_MS = 2000
 FONT_SAMPLE_TIME_MS = (_FONT_SAMPLE_START_MS + _FONT_SAMPLE_END_MS) // 2
 
 
-def font_sample_clip(style, script: str, dpr: float) -> ThumbnailClip:
+def font_sample_clip(style, script: str, dpr: float, *, sample: tuple[str, str] | None = None) -> ThumbnailClip:
     """The role sample at the moment its wipe crosses the middle.
 
     The sample is one timing cell and one reading group, so main text and
     reading both show the before and after looks side by side. Singing motion
     effects stay off; the sample is about fonts, colors and decorations.
     """
-    text, reading = FONT_SAMPLE_TEXT["latin" if script == "latin" else "japanese"]
+    text, reading = sample or FONT_SAMPLE_TEXT["latin" if script == "latin" else "japanese"]
     start, end = _FONT_SAMPLE_START_MS, _FONT_SAMPLE_END_MS
     line = TimingLine(chars=[TimingChar(text, start)], end_ms=end, track_line_index=0,
                       display_start_override_ms=0, display_end_override_ms=end + 1000)

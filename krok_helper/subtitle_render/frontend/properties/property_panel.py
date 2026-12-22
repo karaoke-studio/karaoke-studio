@@ -945,6 +945,8 @@ def retranslate_properties(panel: QWidget) -> None:
         combo.refresh_inheritance_caption()
     if hasattr(panel, "_singer_combo"):
         panel._sync_scheme_combo_width()
+    if hasattr(panel, "_role_editor"):
+        panel._role_editor.sync_selection()
     for nav in panel.findChildren(PropertyPageNavigation):
         nav.refresh_caption_widths()
 
@@ -1143,8 +1145,10 @@ class PropertyPanel(QWidget):
             layout_schematic_factory=_LayoutSchematic,
             schematic_board_factory=_SchematicBoard,
         )
+        from .roles.editor import RoleEditor
         self._role_page_builder = RolePropertyPageBuilder(
             self,
+            editor_factory=RoleEditor,
             plain_card_factory=lambda: _plain_card(self._section_parent),
             role_header_factory=_ResponsiveRoleHeader,
             font_preview_factory=lambda parent: _FontPreviewWidget(
@@ -2123,6 +2127,8 @@ class PropertyPanel(QWidget):
     def _sync_font_preview(self) -> None:
         if "font" in self._pending_pages or not hasattr(self, "_font_preview_widget"):
             return
+        if hasattr(self, "_role_editor"):
+            self._role_editor.refresh()
         inline_visible = self._font_preview_requested and self.currentIndex() == 0
         if not inline_visible and not self._font_preview_widget.sample_window_visible():
             return
@@ -2329,6 +2335,8 @@ class PropertyPanel(QWidget):
         subject_index = 0 if self._font_tab_panel.current_right() == "main" else 1
         script_index = 0 if self._font_tab_panel.current_left() == "japanese" else 1
         self._font_tab_stack.setCurrentIndex(subject_index * 2 + script_index)
+        if hasattr(self, "_role_editor"):
+            self._role_editor.sync_selection()
 
     def _on_font_stroke2_toggled(
         self, field_name: str, width_spin: FluentSpinBox, checked: bool
@@ -5979,12 +5987,15 @@ class PropertyPanel(QWidget):
         """
         if not hasattr(self, "_fill_mode_combo"):
             return
+        if hasattr(self, "_role_editor"):
+            self._role_editor.sync_selection()
         self._sync_radial_gradient_dialog()
         fill = self._current_paint_fill()
         # 判重必须带上「当前编辑的是哪一格颜色」（方案 / before-after / 图层）：
         # 换格子时新旧填充可能恰好相等，但可见性等仍要按新格子重算。
         slot = (
             self._current_scheme_key(),
+            self._current_color_subject_key(),
             self._current_color_state_key(),
             self._current_color_layer_key(),
         )
