@@ -208,6 +208,32 @@ def test_linear_spectrum_has_no_aliases_of_high_tones() -> None:
     assert middle[features.spectrum_hz < 170.0].max() < 0.1
 
 
+@pytest.mark.parametrize("freq", [440, 5200])
+def test_snap_spectrum_peaks_at_the_tone_and_follows_its_start(freq: int) -> None:
+    samples = _sine(freq, 2.0, 0.5)
+    samples[: SAMPLE_RATE] = 0.0
+    features = analyze_samples(samples, SAMPLE_RATE, VisualizerAnalysisParams())
+    row = features.snap[int(1.5 * features.snap_rate)]
+    assert abs(features.snap_hz[int(np.argmax(row))] - freq) <= 50.0
+    # 窗口只有 100 毫秒：起音前后各 60 毫秒就已经分明。
+    tone = features.snap[:, int(np.argmax(row))]
+    assert tone[int(0.94 * features.snap_rate)] < 0.02
+    assert tone[int(1.06 * features.snap_rate)] > 0.95
+
+
+def test_amplitude_follows_the_loudness_linearly() -> None:
+    quiet, loud = _sine(440.0, 1.0, amplitude=0.2), _sine(440.0, 1.0, amplitude=0.8)
+    samples = np.concatenate([np.zeros(SAMPLE_RATE, np.float32), quiet, loud])
+    features = analyze_samples(samples, SAMPLE_RATE, VisualizerAnalysisParams())
+    at = lambda seconds: float(features.amplitude[int(seconds * features.rate)])  # noqa: E731
+    assert at(0.5) == 0.0
+    assert at(1.5) == pytest.approx(0.25, abs=0.01)
+    assert at(2.5) == pytest.approx(1.0, abs=0.01)
+    assert at(0.96) < 0.01
+    assert at(1.04) > 0.22
+    assert float(features.amplitude.max()) <= 1.0
+
+
 def test_silence_stays_dark() -> None:
     features = analyze_samples(np.zeros(SAMPLE_RATE, np.float32), SAMPLE_RATE, VisualizerAnalysisParams())
     assert float(features.bands.max()) == 0.0
@@ -215,6 +241,7 @@ def test_silence_stays_dark() -> None:
     assert float(features.beat.max()) == 0.0
     assert float(np.abs(features.waveform).max()) == 0.0
     assert float(features.spectrum.max()) == 0.0
+    assert float(features.snap.max()) == 0.0
 
 
 def test_beats_are_detected_on_kicks() -> None:
@@ -274,6 +301,11 @@ def test_feature_file_round_trip(tmp_path: Path) -> None:
     np.testing.assert_allclose(restored.spectrum_hz, features.spectrum_hz)
     np.testing.assert_allclose(restored.spectrum_peaks, features.spectrum_peaks)
     np.testing.assert_allclose(restored.spectrum, features.spectrum, atol=1 / 65535)
+    assert restored.snap_rate == features.snap_rate
+    np.testing.assert_allclose(restored.snap_hz, features.snap_hz)
+    np.testing.assert_allclose(restored.snap_peaks, features.snap_peaks)
+    np.testing.assert_allclose(restored.snap, features.snap, atol=1 / 65535)
+    np.testing.assert_allclose(restored.amplitude, features.amplitude, atol=1 / 65535)
     path = tmp_path / "a.lkvz"
     path.write_bytes(data)
     header = read_feature_header(path)
@@ -567,7 +599,8 @@ def test_sidecar_draws_every_shape_over_a_transparent_layer(binary, tmp_path, pr
     ir = _scene(tmp_path, preset=preset, variant=variant, show_background=False).to_ir()
     frame = _render(binary, ir, [2_600])[0]
     alpha = frame[..., 3]
-    assert alpha[0, 0] == 0 and alpha.max() > 200
+    # 预设背景会让整屏不透明；没有它时大片像素近乎透明（隧道的环会飞过四角，霓虹环底部有环境光）。
+    assert (alpha < 16).mean() > 0.1 and alpha.max() > 200
     assert 0.002 < (alpha > 64).mean() < 0.5
 
 

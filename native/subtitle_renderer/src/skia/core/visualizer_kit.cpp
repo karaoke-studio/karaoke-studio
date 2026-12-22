@@ -1,6 +1,7 @@
 #include "visualizer_kit.h"
 #include "post_filter.h"
 #include "../../effects/unit_hash.h"
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
@@ -17,6 +18,18 @@
 #include <optional>
 
 namespace subtitle::skia::viz {
+
+SkColor4f turnHue(SkColor4f color, float degrees) {
+    const float high = std::max({color.fR, color.fG, color.fB}), low = std::min({color.fR, color.fG, color.fB});
+    const float range = high - low;
+    if (range <= 1e-5f) return color;
+    float hue = high == color.fR   ? std::fmod((color.fG - color.fB) / range + 6.f, 6.f)
+                : high == color.fG ? (color.fB - color.fR) / range + 2.f
+                                   : (color.fR - color.fG) / range + 4.f;
+    SkColor4f turned = hsv(hue * 60.f + degrees, range / high, high);
+    turned.fA = color.fA;
+    return turned;
+}
 
 SkColor4f rgb(std::uint32_t value, float alpha) {
     return {float((value >> 16) & 0xff) / 255.f, float((value >> 8) & 0xff) / 255.f, float(value & 0xff) / 255.f,
@@ -60,27 +73,38 @@ float smoothNoise(double t, std::uint32_t seed) {
     return float(.5 * std::sin(t + a) + .3 * std::sin(t * 1.731 + b) + .2 * std::sin(t * 2.417 + c));
 }
 
+float amplitudeAt(const VisualizerFeatures& features, double audioMs) {
+    const auto& curve = features.amplitude;
+    const double position = audioMs * double(features.rate) / 1000.0;
+    if (curve.empty() || position < 0.0) return 0.f;
+    const std::size_t first = std::min(std::size_t(position), curve.size() - 1);
+    const std::size_t second = std::min(first + 1, curve.size() - 1);
+    return curve[first] + (curve[second] - curve[first]) * std::min(float(position - double(first)), 1.f);
+}
+
 SkPoint polar(SkPoint center, float radius, float angle) {
     return {center.x() + std::cos(angle) * radius, center.y() + std::sin(angle) * radius};
 }
 
-std::vector<float> linearRow(const VisualizerFrame& frame, float low, float high, int count, float width) {
+namespace {
+std::vector<float> spectrumRow(const LinearSpectrum& source, const std::vector<float>& values, float low, float high,
+                               int count, float width, float referenceLow, float referenceHigh) {
     std::vector<float> out(static_cast<std::size_t>(std::max(count, 1)), 0.f);
-    if (!frame.features || frame.spectrum.size() < 2) return out;
-    const std::vector<float>& hz = frame.features->spectrumHz;
-    const std::vector<float>& peaks = frame.features->spectrumPeaks;
+    const std::vector<float>& hz = source.hz;
+    const std::vector<float>& peaks = source.peaks;
+    if (hz.size() < 2 || values.size() != hz.size()) return out;
     float loudest = 0.f;
     for (std::size_t bin = 0; bin < hz.size(); ++bin)
-        if (hz[bin] >= low - 2.f && hz[bin] <= high + 2.f) loudest = std::max(loudest, peaks[bin]);
+        if (hz[bin] >= referenceLow - 2.f && hz[bin] <= referenceHigh + 2.f) loudest = std::max(loudest, peaks[bin]);
     // A range that is all but silent beside the rest of the song is not blown up to full height.
     const float gain = 1.f / std::max(loudest, .01f);
     const auto level = [&](float f) {
         const auto next = std::upper_bound(hz.begin(), hz.end(), f);
-        if (next == hz.begin()) return frame.spectrum.front();
-        if (next == hz.end()) return frame.spectrum.back();
+        if (next == hz.begin()) return values.front();
+        if (next == hz.end()) return values.back();
         const std::size_t j = std::size_t(next - hz.begin());
         const float t = (f - hz[j - 1]) / std::max(hz[j] - hz[j - 1], 1e-3f);
-        return frame.spectrum[j - 1] + (frame.spectrum[j] - frame.spectrum[j - 1]) * t;
+        return values[j - 1] + (values[j] - values[j - 1]) * t;
     };
     for (std::size_t i = 0; i < out.size(); ++i) {
         const float f = out.size() == 1 ? .5f * (low + high) : low + (high - low) * float(i) / float(out.size() - 1);
@@ -96,6 +120,94 @@ std::vector<float> linearRow(const VisualizerFrame& frame, float low, float high
         out[i] = gain * std::sqrt(energy / 5.f);
     }
     return out;
+}
+} // namespace
+
+std::vector<float> linearRow(const VisualizerFrame& frame, float low, float high, int count, float width) {
+    if (!frame.features) return std::vector<float>(static_cast<std::size_t>(std::max(count, 1)), 0.f);
+    return spectrumRow(frame.features->spectrum, frame.spectrum, low, high, count, width, low, high);
+}
+
+std::vector<float> snapRow(const VisualizerFrame& frame, float low, float high, int count) {
+    if (!frame.features) return std::vector<float>(static_cast<std::size_t>(std::max(count, 1)), 0.f);
+    return spectrumRow(frame.features->snap, frame.snap, low, high, count, 0.f, 100.f, 1000.f);
+}
+
+namespace {
+// `at(position, offset)` maps 0..1 along the base and a signed distance from it to the canvas.
+template <typename At>
+SkPath spectrumPath(const VisualizerFrame& frame, const SpectrumRing& ring, At&& at, bool closed = false) {
+    const std::vector<float> levels = snapRow(frame, ring.low, ring.high, ring.count);
+    const int count = int(levels.size());
+    const float step = 1.f / float(std::max(closed ? count : count - 1, 1));
+    SkPathBuilder path;
+    if (ring.style == SpectrumRing::Style::Line && ring.outside && ring.inside) {
+        // One line across both sides swings from one to the other, band by band.
+        for (int i = 0; i < count; ++i) {
+            const SkPoint tip = at(float(i) * step, (i % 2 ? -1.f : 1.f) * ring.height * levels[std::size_t(i)]);
+            i == 0 ? path.moveTo(tip) : path.lineTo(tip);
+        }
+        return path.detach();
+    }
+    for (const float side : {1.f, -1.f}) {
+        if (side > 0.f ? !ring.outside : !ring.inside) continue;
+        for (int i = 0; i < count; ++i) {
+            const SkPoint tip = at(float(i) * step, side * ring.height * levels[std::size_t(i)]);
+            if (ring.style == SpectrumRing::Style::Line) {
+                i == 0 ? path.moveTo(tip) : path.lineTo(tip);
+                continue;
+            }
+            path.moveTo(ring.style == SpectrumRing::Style::Bars ? at(float(i) * step, 0.f) : tip);
+            path.lineTo(tip.x() + .01f, tip.y()); // never empty, so round caps always draw
+        }
+        if (closed && ring.style == SpectrumRing::Style::Line) path.close();
+    }
+    return path.detach();
+}
+} // namespace
+
+SkPath spectrumRing(const VisualizerFrame& frame, const SpectrumRing& ring, SkPoint center) {
+    return spectrumPath(frame, ring, [&](float t, float offset) {
+        return polar(center, std::max(ring.radius + offset, 0.f), ring.start - t * 2.f * kPi);
+    }, true);
+}
+
+SkPath spectrumLine(const VisualizerFrame& frame, const SpectrumRing& ring, float left, float right, float y) {
+    return spectrumPath(frame, ring, [&](float t, float offset) {
+        return SkPoint{left + (right - left) * t, y - offset};
+    });
+}
+
+void drawFourColors(SkCanvas& canvas, const ColorPoint (&points)[4], float width, float height, float alpha,
+                    float brightness) {
+    // Far too smooth to need a colour per pixel: a coarse grid, stretched.
+    constexpr int kColumns = 48, kRows = 27;
+    SkBitmap grid;
+    if (!grid.tryAllocPixels(SkImageInfo::Make(kColumns, kRows, kRGBA_F32_SkColorType, kPremul_SkAlphaType))) return;
+    for (int row = 0; row < kRows; ++row) {
+        for (int column = 0; column < kColumns; ++column) {
+            const SkPoint p{(float(column) + .5f) * width / float(kColumns), (float(row) + .5f) * height / float(kRows)};
+            float total = 0.f, sum[3] = {};
+            for (const ColorPoint& point : points) {
+                const float distance = SkPoint::Distance(p, point.at) / height;
+                const float weight = 1.f / (1e-4f + distance * distance);
+                total += weight;
+                sum[0] += weight * point.color.fR;
+                sum[1] += weight * point.color.fG;
+                sum[2] += weight * point.color.fB;
+            }
+            auto* cell = static_cast<float*>(grid.getAddr(column, row));
+            for (int channel = 0; channel < 3; ++channel) cell[channel] = brightness * sum[channel] / total;
+            cell[3] = 1.f;
+        }
+    }
+    grid.setImmutable();
+    SkPaint paint;
+    paint.setAlphaf(alpha);
+    // Half a cell in from the edges is where the outermost samples lie.
+    canvas.drawImageRect(grid.asImage(), SkRect::MakeLTRB(.5f, .5f, float(kColumns) - .5f, float(kRows) - .5f),
+                         SkRect::MakeWH(width, height), SkSamplingOptions(SkFilterMode::kLinear), &paint,
+                         SkCanvas::kFast_SrcRectConstraint);
 }
 
 SkColor4f hsv(float degrees, float saturation, float value) {
@@ -391,6 +503,19 @@ BloomLayer::BloomLayer(SkCanvas& canvas, float unit, float strength, float sprea
     impl_->layer.emplace(canvas, std::move(filter), 130.f * s);
 }
 
+BloomLayer::BloomLayer(SkCanvas& canvas, std::initializer_list<Halo> halos) {
+    sk_sp<SkImageFilter> filter;
+    float reach = 0.f;
+    for (const Halo& halo : halos) {
+        if (halo.sigma <= 0.f || halo.gain <= 0.f) continue;
+        filter = SkImageFilters::Blend(SkBlendMode::kPlus, filter, gainedBlur(halo.sigma, halo.gain, {0, 0, 0, 0}));
+        reach = std::max(reach, 3.f * halo.sigma);
+    }
+    if (!filter) return;
+    impl_ = new Impl;
+    impl_->layer.emplace(canvas, std::move(filter), reach);
+}
+
 void BloomLayer::finish() {
     if (impl_ && impl_->layer) impl_->layer->finish();
 }
@@ -455,6 +580,44 @@ void drawBokeh(SkCanvas& canvas, SkPoint center, float radius, SkColor4f color, 
     }
     hex.close();
     canvas.drawPath(hex.detach(), paint);
+}
+
+void drawCube(SkCanvas& canvas, SkPoint center, float side, float yaw, float pitch, float roll, SkColor4f color,
+              float blur, bool flat) {
+    if (color.fA <= .003f || side <= .4f) return;
+    const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+    const float cr = std::cos(roll), sr = std::sin(roll);
+    const auto turned = [&](float x, float y, float z) {
+        const float x1 = cy * x + sy * z, z1 = -sy * x + cy * z;
+        const float y2 = cp * y - sp * z1, z2 = sp * y + cp * z1;
+        return std::array<float, 3>{cr * x1 - sr * y2, sr * x1 + cr * y2, z2};
+    };
+    const std::array<std::array<float, 3>, 3> axes{turned(1, 0, 0), turned(0, 1, 0), turned(0, 0, 1)};
+    const float half = side * .5f;
+    SkPathBuilder faces, edges;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (flat && axis != 2) continue;
+        const auto& n = axes[std::size_t(axis)];
+        const auto& u = axes[std::size_t((axis + 1) % 3)];
+        const auto& v = axes[std::size_t((axis + 2) % 3)];
+        const float toward = flat ? 0.f : n[2] >= 0.f ? 1.f : -1.f; // only the three faces turned to the camera
+        SkPoint corner[4];
+        const float du[4] = {-1, 1, 1, -1}, dv[4] = {-1, -1, 1, 1};
+        for (int i = 0; i < 4; ++i)
+            corner[i] = {center.x() + half * (toward * n[0] + du[i] * u[0] + dv[i] * v[0]),
+                         center.y() + half * (toward * n[1] + du[i] * u[1] + dv[i] * v[1])};
+        faces.moveTo(corner[0]).lineTo(corner[1]).lineTo(corner[2]).lineTo(corner[3]).close();
+        edges.moveTo(corner[0]).lineTo(corner[1]).lineTo(corner[2]).lineTo(corner[3]).close();
+    }
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    if (blur > .5f) paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur));
+    paint.setColor4f(color);
+    canvas.drawPath(faces.detach(), paint);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeWidth(std::clamp(side * .03f, .5f, 1.2f));
+    paint.setColor4f(withAlpha(color, color.fA * .45f));
+    canvas.drawPath(edges.detach(), paint);
 }
 
 void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f face) {

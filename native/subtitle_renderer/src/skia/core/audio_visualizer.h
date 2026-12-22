@@ -8,6 +8,14 @@
 
 class SkCanvas;
 namespace subtitle::skia {
+struct LinearSpectrum {
+    int rate = 40;
+    int frames = 0;
+    std::vector<float> hz;     // ascending bin frequencies
+    std::vector<float> peaks;  // a high percentile of every bin over the whole song
+    std::vector<float> values; // frames * bins, row major
+};
+
 // Audio features analysed ahead of time by Python (LKVZ file), resampled per
 // frame here. Every value is 0..1 except the waveform (-1..1) and the
 // monotonically increasing level integral (seconds of full-scale loudness).
@@ -19,14 +27,13 @@ struct VisualizerFeatures {
     int durationMs = 0;
     std::vector<float> bandValues; // frames * bands, row major
     std::vector<float> level, low, high, beat, pulse;
+    std::vector<float> amplitude; // linear loudness of the last moment, 1 at the song's loudest
     std::vector<double> levelIntegral;
     std::vector<float> waveform; // frames * points
-    // Linear magnitude spectrum of the lows (10 Hz to 2 kHz) at its own, lower frame rate.
-    int spectrumRate = 40;
-    int spectrumFrames = 0;
-    std::vector<float> spectrumHz;    // ascending bin frequencies
-    std::vector<float> spectrumPeaks; // a high percentile of every bin over the whole song
-    std::vector<float> spectrum;      // spectrumFrames * bins, row major
+    // Linear magnitudes at their own, lower frame rates: `spectrum` separates neighbouring
+    // notes (10 Hz to 2 kHz, windows of a few hundred ms), `snap` follows every note's attack
+    // (20 Hz to 7 kHz, 100 ms windows).
+    LinearSpectrum spectrum, snap;
 };
 
 enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave };
@@ -59,7 +66,7 @@ struct VisualizerFrame {
     float level = 0, low = 0, high = 0, beat = 0, pulse = 0;
     double levelIntegral = 0;
     std::vector<float> waveform;
-    std::vector<float> spectrum; // one value per features->spectrumHz
+    std::vector<float> spectrum, snap; // one value per bin of the spectra in `features`
     const VisualizerFeatures* features = nullptr;
 };
 VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double audioMs);

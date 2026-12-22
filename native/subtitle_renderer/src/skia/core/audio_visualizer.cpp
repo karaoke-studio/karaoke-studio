@@ -7,6 +7,21 @@
 namespace subtitle::skia {
 namespace {
 constexpr int kFadeMs = 350; // the layer fades in/out at the audio window edges
+// A note shows as soon as it sounds rather than when its analysis window is centred on it.
+constexpr double kSnapLeadMs = 50.0;
+
+void sampleSpectrum(const LinearSpectrum& source, double audioMs, std::vector<float>& out) {
+    const std::size_t bins = source.hz.size();
+    out.assign(bins, 0.f);
+    if (source.frames <= 0) return;
+    const double at = std::clamp(audioMs * double(source.rate) / 1000.0, 0.0, double(source.frames - 1));
+    const std::size_t low = std::size_t(at), high = std::min(low + 1, std::size_t(source.frames - 1));
+    const float part = float(at - double(low));
+    for (std::size_t bin = 0; bin < bins; ++bin) {
+        const float a = source.values[low * bins + bin], b = source.values[high * bins + bin];
+        out[bin] = a + (b - a) * part;
+    }
+}
 } // namespace
 
 VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double audioMs) {
@@ -34,18 +49,8 @@ VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double
     frame.beat = features.beat[t < .5f ? first : second];
     frame.levelIntegral = features.levelIntegral[first]
         + (features.levelIntegral[second] - features.levelIntegral[first]) * double(t);
-    const std::size_t bins = features.spectrumHz.size();
-    frame.spectrum.assign(bins, 0.f);
-    if (features.spectrumFrames > 0) {
-        const double at = std::clamp(audioMs * double(features.spectrumRate) / 1000.0, 0.0,
-                                     double(features.spectrumFrames - 1));
-        const std::size_t low = std::size_t(at), high = std::min(low + 1, std::size_t(features.spectrumFrames - 1));
-        const float part = float(at - double(low));
-        for (std::size_t bin = 0; bin < bins; ++bin) {
-            const float a = features.spectrum[low * bins + bin], b = features.spectrum[high * bins + bin];
-            frame.spectrum[bin] = a + (b - a) * part;
-        }
-    }
+    sampleSpectrum(features.spectrum, audioMs, frame.spectrum);
+    sampleSpectrum(features.snap, audioMs + kSnapLeadMs, frame.snap);
     return frame;
 }
 

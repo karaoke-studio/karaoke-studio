@@ -24,16 +24,16 @@ VISUALIZER_PRESET_NEON_RING = "neon_ring"
 """霓虹环形频谱：以频谱为半径的发光多边形光环与飞散碎片。"""
 
 VISUALIZER_PRESET_AUDIO_TUNNEL = "audio_tunnel"
-"""音浪隧道：随频段跳动、由近及远流动的多边形环。"""
+"""音浪隧道：从中心飞向镜头的一圈圈光弧，弧长取它离开中心那一刻的响度。"""
 
 VISUALIZER_PRESET_PARTICLE_HALO = "particle_halo"
 """粒子光环：中心徽章四周随低频喷射的多层粒子。"""
 
 VISUALIZER_PRESET_DOT_WAVE = "dot_wave"
-"""圆点波形：中心圆盘、频谱圆点环与贯穿画面的水平波形线。"""
+"""圆点波形：绕圆一周的频谱细柱、轮廓线与圆点，配贯穿画面的水平波形线。"""
 
 VISUALIZER_PRESET_HUD_RADAR = "hud_radar"
-"""科幻 HUD 雷达：多层高低频圆环、刻度与随重拍扩散的雷达波。"""
+"""科幻 HUD 雷达：多层各自转动的频谱圆环、向外扩散的细波纹与飞散光楔。"""
 
 VISUALIZER_PRESET_TWIN_WAVE = "twin_wave"
 """双线声波：上下镜像的两条白色频谱细线，带拖影与低频缩放（参考 TouchDesigner 工程）。"""
@@ -75,7 +75,7 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         "linear_bands",
     ),
     VISUALIZER_PRESET_DOT_WAVE: (
-        VARIANT_DEFAULT,  # 射线与端点圆点
+        VARIANT_DEFAULT,  # 向内的细柱、白色轮廓线与波形线
         "dot_ring",
     ),
     VISUALIZER_PRESET_LED_EQUALIZER: (

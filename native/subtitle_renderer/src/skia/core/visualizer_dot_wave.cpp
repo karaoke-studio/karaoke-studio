@@ -1,11 +1,10 @@
-// Preset "dot_wave": a dark centre disc ringed by a spectrum of rays (or dot
-// columns), a waveform line running across the whole frame, orbiting comets
-// and drifting bokeh over a diagonal gradient.
+// Preset "dot_wave": spectra bent around one circle (fine bars pointing in, a white line and
+// dots pointing out, loose dots inside), white waveform lines running off to both edges, and
+// small white cubes tumbling outwards over a four-colour gradient. The dot ring drops the
+// lines, shortens the bars and swaps the cubes for thin plates.
 #include "visualizer_kit.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
-#include "include/core/SkPathBuilder.h"
-#include "include/effects/SkImageFilters.h"
 
 #include <algorithm>
 
@@ -13,272 +12,155 @@ namespace subtitle::skia::viz {
 namespace {
 
 struct Palette {
-    SkColor4f bgFrom, bgTo, ring, glow, accent;
+    SkColor4f bars, barCore, innerDots, outerDots;
+    SkColor4f sky[4]; // top right of the bottom edge, top, left, bottom right
 };
 
-Palette palette(VisualizerScheme scheme) {
+Palette palette(VisualizerScheme scheme, bool dotRing) {
+    Palette colors{{1, 0, .46f, 1},
+                   {1, .27f, 1, 1},
+                   {1, .56f, .76f, 1},
+                   {.93f, .32f, .62f, 1},
+                   {{.615f, .056f, .55f, 1},
+                    dotRing ? SkColor4f{.965f, 0, .328f, 1} : SkColor4f{.732f, 0, .292f, 1},
+                    {.133f, .03f, .19f, 1},
+                    {.005f, .003f, .006f, 1}}};
+    float turn = 0.f, pale = 0.f;
     switch (scheme) {
-    case VisualizerScheme::Default: return {rgb(0xd8157c), rgb(0x3420a2), rgb(0xffffff), rgb(0xff7ad2), rgb(0x55e4ff)};
-    case VisualizerScheme::Gold: return {rgb(0xe8961c), rgb(0x6e1e10), rgb(0xfff6e0), rgb(0xffc45c), rgb(0xfff0a0)};
-    case VisualizerScheme::Emerald: return {rgb(0x0fae96), rgb(0x0c2c6a), rgb(0xeafffa), rgb(0x66ffd6), rgb(0x9feeff)};
-    case VisualizerScheme::Ruby: return {rgb(0xdc1f3a), rgb(0x420d58), rgb(0xfff0f0), rgb(0xff7484), rgb(0xffbfd0)};
-    case VisualizerScheme::Violet: return {rgb(0x8638f8), rgb(0x18145c), rgb(0xf5f0ff), rgb(0xc29aff), rgb(0x80d2ff)};
-    case VisualizerScheme::Rose: return {rgb(0xff68a6), rgb(0x763eae), rgb(0xfff5fa), rgb(0xffaed6), rgb(0xffe2f2)};
+    case VisualizerScheme::Default: return colors;
+    case VisualizerScheme::Gold: turn = 72.f; break;
+    case VisualizerScheme::Emerald: turn = -168.f; break;
+    case VisualizerScheme::Ruby: turn = 26.f; break;
+    case VisualizerScheme::Violet: turn = -58.f; break;
+    case VisualizerScheme::Rose: turn = 6.f, pale = .3f; break;
     }
-    return palette(VisualizerScheme::Default);
+    const auto shift = [&](SkColor4f& color) { color = mix(turnHue(color, turn), SkColor4f{1, 1, 1, 1}, pale); };
+    for (SkColor4f* color : {&colors.bars, &colors.barCore, &colors.innerDots, &colors.outerDots}) shift(*color);
+    for (SkColor4f& color : colors.sky) color = turnHue(color, turn);
+    if (pale > 0.f)
+        for (int i = 0; i < 2; ++i) colors.sky[i] = mix(colors.sky[i], SkColor4f{1, .8f, .9f, 1}, .35f);
+    return colors;
 }
 
-void drawBackground(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, SkPoint center,
-                    float width, float height, float alpha) {
+void drawBackground(SkCanvas& canvas, const Palette& colors, float width, float height, float alpha) {
+    const float sx = width / 1920.f, sy = height / 1080.f;
+    drawFourColors(canvas,
+                   {{{812 * sx, 1896 * sy}, colors.sky[0]},
+                    {{508 * sx, -197 * sy}, colors.sky[1]},
+                    {{-96 * sx, 1332 * sy}, colors.sky[2]},
+                    {{1104 * sx, 1548 * sy}, colors.sky[3]}},
+                   width, height, alpha, .91f);
+}
+
+// Darkened corners, over everything else in the picture.
+void drawVignette(SkCanvas& canvas, SkPoint center, float width, float height, float alpha) {
+    SkMatrix oval = SkMatrix::Translate(center.x(), center.y());
+    oval.preScale(1.f, height / width);
     SkPaint paint;
-    paint.setShader(linear({width * .2f, 0.f}, {width * .8f, height},
-                           {withAlpha(colors.bgFrom, alpha), withAlpha(mix(colors.bgFrom, colors.bgTo, .55f), alpha),
-                            withAlpha(colors.bgTo, alpha)},
-                           {0.f, .5f, 1.f}));
+    const auto dark = [alpha](float amount) { return SkColor4f{0, 0, 0, amount * alpha}; };
+    paint.setShader(radial({0, 0}, width * .707f,
+                           {dark(0), dark(0), dark(.04f), dark(.12f), dark(.26f), dark(.46f), dark(.67f), dark(.82f)},
+                           {0.f, .5f, .636f, .707f, .778f, .849f, .919f, 1.f}, &oval));
     canvas.drawPaint(paint);
-    const float diagonal = std::hypot(width, height);
-    paint.setShader(radial(center, diagonal * .45f,
-                           {withAlpha(colors.glow, alpha * (.10f + .10f * frame.low)), withAlpha(colors.glow, 0.f)},
-                           {0.f, 1.f}));
-    paint.setBlendMode(SkBlendMode::kPlus);
-    canvas.drawPaint(paint);
-    // Vignette.
-    paint.setBlendMode(SkBlendMode::kSrcOver);
-    paint.setShader(radial(center, diagonal * .62f,
-                           {SkColor4f{0, 0, 0, 0}, SkColor4f{0, 0, 0, 0}, SkColor4f{0, 0, 0, .42f * alpha}},
-                           {0.f, .55f, 1.f}));
-    canvas.drawPaint(paint);
 }
 
-// Soft discs (and a few small diamonds) drifting upwards; positions wrap around the frame.
-void drawBokeh(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, float width,
-               float height, float unit, float alpha) {
-    const double clock = motionClock(tMs, frame, .8f);
-    const float margin = 40.f * unit;
-    const float spanX = width + 2.f * margin, spanY = height + 2.f * margin;
-    const auto wrap = [](double value, float span) {
-        const double m = std::fmod(value, double(span));
-        return float(m < 0 ? m + span : m);
-    };
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setBlendMode(SkBlendMode::kPlus);
-    constexpr int kBokeh = 56;
-    for (int index = 0; index < kBokeh; ++index) {
-        const auto h = [index](std::uint32_t salt) { return hash01(std::uint32_t(index), 0xb0c3u ^ salt); };
-        const float vx = (h(4) - .5f) * 14.f * unit, vy = -(6.f + 26.f * h(3)) * unit;
-        const float sway = 10.f * unit * std::sin(float(clock) * (.4f + .5f * h(10)) + h(11) * 6.28f);
-        const float x = wrap(double(h(1) * spanX) + double(vx) * clock + double(sway), spanX) - margin;
-        const float y = wrap(double(h(2) * spanY) + double(vy) * clock, spanY) - margin;
-        const float size = (3.f + 20.f * h(5) * h(5)) * unit;
-        const float twinkle = .6f + .4f * std::sin(float(clock) * (1.f + 2.f * h(7)) + h(8) * 6.28f);
-        const float a = alpha * (.12f + .36f * h(6)) * twinkle * (.7f + .5f * frame.high);
-        const SkColor4f tint = h(12) < .35f ? colors.accent : mix(colors.ring, colors.glow, h(13));
-        if (h(9) < .22f) {
-            // Small rotated square.
-            paint.setShader(nullptr);
-            paint.setColor4f(withAlpha(tint, a * 1.2f));
-            SkAutoCanvasRestore restore(&canvas, true);
-            canvas.translate(x, y);
-            canvas.rotate(float(clock) * 30.f * (h(14) - .5f) + h(15) * 90.f);
-            const float side = size * .55f;
-            canvas.drawRect(SkRect::MakeLTRB(-side, -side, side, side), paint);
-            continue;
+// Cubes (or thin plates) born small all over the space and growing as they fly towards the
+// camera; the ones near the edge of the frame are out of focus.
+void drawDebris(SkCanvas& canvas, const VisualizerFrame& frame, int tMs, SkPoint center, float width, float height,
+                float unit, float alpha, bool plates) {
+    const double clock = motionClock(tMs, frame, .35f);
+    forEachParticle(plates ? 58 : 42, clock, .95f, .2f, 0xc0beu, [&](const Particle& particle) {
+        const auto h = [&](std::uint32_t salt) { return hash01(particle.seed, salt); };
+        const float age = particle.age;
+        const float depth = 2.f + (h(1) * 2.f - 1.f) * 1.115f - .45f * age; // distance to the camera
+        const float x = (h(2) * 2.f - 1.f) * .7f, y = (h(3) * 2.f - 1.f) * .5f;
+        const float away = 1.f + .35f * age;
+        const float scale = 2.f / std::max(depth, .75f);
+        const SkPoint at{center.x() + x * away * scale * width * .62f,
+                         center.y() + (y * away - .04f * age) * scale * width * .62f};
+        const float side = (4.f + 34.f * age) * (.5f + h(4)) * scale * unit;
+        if (at.x() < -side || at.y() < -side || at.x() > width + side || at.y() > height + side) return;
+        const float edge = std::hypot((at.x() - center.x()) / (width * .5f), (at.y() - center.y()) / (height * .5f));
+        const float blur = std::clamp((edge - .85f) * 9.f, 0.f, 3.f) * unit;
+        const float fade = std::min({1.f, age * 8.f, (1.f - age) * 5.f});
+        const float spin = float(kPi) * age;
+        const SkColor4f white{1, 1, 1, alpha * .74f * fade};
+        if (plates) {
+            // Mostly seen edge-on, lying roughly level.
+            const float tilt = kPi * .5f + (h(5) - .5f) * .34f + spin * .14f * (h(6) - .5f);
+            drawCube(canvas, at, side * (1.1f + 1.9f * h(7)), (h(8) - .5f) * .8f, tilt,
+                     (h(9) - .5f) * .7f, white, blur, true);
+        } else {
+            drawCube(canvas, at, side, h(5) * 6.28f + spin, h(6) * 6.28f + spin * .6f, h(7) * 6.28f, white, blur);
         }
-        paint.setShader(radial({x, y}, size, {withAlpha(tint, a), withAlpha(tint, a * .55f), withAlpha(tint, 0.f)},
-                               {0.f, .6f, 1.f}));
-        canvas.drawCircle(x, y, size, paint);
-    }
+    });
 }
 
-float waveformAt(const std::vector<float>& waveform, float position) {
-    if (waveform.empty()) return 0.f;
-    position = std::clamp(position, 0.f, float(waveform.size() - 1));
-    const int first = int(position);
-    const int second = std::min(first + 1, int(waveform.size()) - 1);
-    const float t = position - float(first);
-    return waveform[std::size_t(first)] + (waveform[std::size_t(second)] - waveform[std::size_t(first)]) * t;
-}
-
-// The waveform is strongest beside the disc and settles to a flat line at both edges.
-void drawWaveLine(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, SkPoint center, float width,
-                  float unit, float alpha, float flash, float intensity) {
-    const float half = width * .5f;
-    const float amplitude = 150.f * unit * intensity * (.35f + .9f * frame.level);
-    constexpr int kSteps = 420; // per side
-    const float last = float(std::max(int(frame.waveform.size()) - 1, 0));
-    SkPathBuilder line;
-    for (int side = -1; side <= 1; side += 2) {
-        for (int step = 0; step <= kSteps; ++step) {
-            const float d = float(step) / float(kSteps);
-            const float envelope = std::pow(1.f - d, 1.35f);
-            // Four back-and-forth passes over the analysed window give the line a finer texture.
-            const float pass = d * 4.f, phase = pass - std::floor(pass);
-            const float sample = waveformAt(frame.waveform, (int(pass) % 2 ? 1.f - phase : phase) * last);
-            const SkPoint p{center.x() + float(side) * d * half, center.y() - float(side) * amplitude * envelope * sample};
-            step == 0 ? line.moveTo(p) : line.lineTo(p);
-        }
-    }
-    NeonColors neon{colors.ring, colors.glow, colors.glow};
-    drawNeon(canvas, line.detach(), nullptr, neon, unit, alpha * .9f, flash, .7f);
-}
-
-void drawRays(SkCanvas& canvas, const Palette& colors, const std::vector<float>& heights, SkPoint center,
-              float radius, float unit, float alpha, float flash) {
-    const int bands = int(heights.size());
-    SkPathBuilder rays;
-    SkPathBuilder dots;
-    rays.addCircle(center.x(), center.y(), radius + 2.f * unit);
-    for (int spike = 0; spike < 2 * bands; ++spike) {
-        const int band = spike < bands ? spike : 2 * bands - 1 - spike;
-        const float offset = (float(band) + .5f) / float(bands) * kPi;
-        const float angle = -kPi * .5f + (spike < bands ? offset : -offset);
-        const float length = std::max(heights[std::size_t(band)], 2.f * unit);
-        const SkPoint from = polar(center, radius + 8.f * unit, angle);
-        const SkPoint to = polar(center, radius + 8.f * unit + length, angle);
-        rays.moveTo(from);
-        rays.lineTo(to);
-        const SkPoint tip = polar(center, radius + 15.f * unit + length, angle);
-        dots.addCircle(tip.x(), tip.y(), 2.6f * unit);
-    }
-    NeonColors neon{colors.ring, colors.glow, colors.glow};
-    drawNeon(canvas, rays.detach(), nullptr, neon, unit, alpha, flash, .8f);
-    const SkPath dotPath = dots.detach();
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setBlendMode(SkBlendMode::kPlus);
-    paint.setColor4f(withAlpha(colors.glow, alpha * .6f));
-    paint.setImageFilter(SkImageFilters::Blur(4.f * unit, 4.f * unit, SkTileMode::kDecal, nullptr));
-    canvas.drawPath(dotPath, paint);
-    paint.setImageFilter(nullptr);
-    paint.setBlendMode(SkBlendMode::kSrcOver);
-    paint.setColor4f(withAlpha(colors.ring, alpha * (.85f + .15f * flash)));
-    canvas.drawPath(dotPath, paint);
-}
-
-void drawDotColumns(SkCanvas& canvas, const Palette& colors, const std::vector<float>& heights, SkPoint center,
-                    float radius, float unit, float alpha, float flash) {
-    const int bands = int(heights.size());
-    const float pitch = 8.f * unit, dot = 2.4f * unit;
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    SkPaint glow = paint;
-    glow.setBlendMode(SkBlendMode::kPlus);
-    glow.setImageFilter(SkImageFilters::Blur(4.f * unit, 4.f * unit, SkTileMode::kDecal, nullptr));
-    // Dots fade outwards; one path per ring keeps the draw count independent of the band count.
-    const int rings = std::max(1, int(std::ceil(*std::max_element(heights.begin(), heights.end()) / pitch)) + 1);
-    for (int ring = 0; ring < rings; ++ring) {
-        SkPathBuilder path;
-        for (int spike = 0; spike < 2 * bands; ++spike) {
-            const int band = spike < bands ? spike : 2 * bands - 1 - spike;
-            if (float(ring) * pitch > heights[std::size_t(band)] && ring > 0) continue;
-            const float offset = (float(band) + .5f) / float(bands) * kPi;
-            const float angle = -kPi * .5f + (spike < bands ? offset : -offset);
-            const SkPoint p = polar(center, radius + 10.f * unit + float(ring) * pitch, angle);
-            path.addCircle(p.x(), p.y(), dot);
-        }
-        const SkPath dots = path.detach();
-        const float fade = 1.f - .7f * float(ring) / float(rings);
-        glow.setColor4f(withAlpha(colors.glow, alpha * .5f * fade));
-        canvas.drawPath(dots, glow);
-        paint.setColor4f(withAlpha(mix(colors.ring, colors.glow, float(ring) / float(rings)),
-                                   alpha * fade * (.8f + .2f * flash)));
-        canvas.drawPath(dots, paint);
-    }
-}
-
-// Bright arcs orbiting the ring, each with a fading tail.
-void drawComets(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, SkPoint center,
-                float radius, float unit, float alpha) {
-    const double clock = motionClock(tMs, frame, 2.f);
+void stroke(SkCanvas& canvas, const SkPath& path, SkColor4f color, float width, float alpha) {
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setStrokeCap(SkPaint::kRound_Cap);
-    paint.setBlendMode(SkBlendMode::kPlus);
-    struct Comet {
-        float radius, speed, sweep, width, strength;
-    };
-    const Comet comets[] = {{radius + 30.f * unit, 1.1f, 1.25f, 3.2f * unit, 1.f},
-                            {radius + 48.f * unit, -.7f, .9f, 2.f * unit, .55f}};
-    constexpr int kSegments = 24;
-    for (const auto& comet : comets) {
-        const float head = float(std::fmod(clock * double(comet.speed), 2.0 * double(kPi)));
-        const SkRect oval = SkRect::MakeLTRB(center.x() - comet.radius, center.y() - comet.radius,
-                                             center.x() + comet.radius, center.y() + comet.radius);
-        for (int segment = 0; segment < kSegments; ++segment) {
-            const float t0 = float(segment) / float(kSegments), t1 = float(segment + 1) / float(kSegments);
-            const float direction = comet.speed > 0.f ? -1.f : 1.f; // the tail trails behind the head
-            const float a0 = head + direction * comet.sweep * t0, a1 = head + direction * comet.sweep * t1;
-            const float fade = (1.f - t0) * (1.f - t0);
-            paint.setStrokeWidth(comet.width * (1.f - .6f * t0));
-            paint.setColor4f(withAlpha(colors.accent, alpha * comet.strength * fade * (.7f + .3f * frame.level)));
-            const float start = std::min(a0, a1) * 180.f / kPi, sweep = std::abs(a1 - a0) * 180.f / kPi;
-            SkPathBuilder arc;
-            arc.arcTo(oval, start, sweep, true);
-            canvas.drawPath(arc.detach(), paint);
-        }
-        // Glowing head.
-        const SkPoint tip = polar(center, comet.radius, head);
-        SkPaint glow;
-        glow.setAntiAlias(true);
-        glow.setBlendMode(SkBlendMode::kPlus);
-        glow.setShader(radial(tip, 16.f * unit, {withAlpha(SkColor4f{1, 1, 1, 1}, alpha * comet.strength * .8f),
-                                                 withAlpha(colors.accent, alpha * comet.strength * .4f),
-                                                 withAlpha(colors.accent, 0.f)},
-                              {0.f, .3f, 1.f}));
-        canvas.drawCircle(tip, 16.f * unit, glow);
-    }
-}
-
-void drawDisc(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, SkPoint center, float radius,
-              float unit, float alpha, float flash, const SkImage* cover) {
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    // Halo behind the disc.
-    paint.setBlendMode(SkBlendMode::kPlus);
-    paint.setShader(radial(center, radius * 1.9f,
-                           {withAlpha(colors.glow, alpha * (.18f + .25f * frame.low)), withAlpha(colors.glow, 0.f)},
-                           {.45f, 1.f}));
-    canvas.drawCircle(center, radius * 1.9f, paint);
-    paint.setBlendMode(SkBlendMode::kSrcOver);
-    paint.setShader(radial(center, radius, {withAlpha(rgb(0x1a0d24), alpha), withAlpha(rgb(0x050308), alpha)},
-                           {0.f, 1.f}));
-    canvas.drawCircle(center, radius - 4.f * unit, paint);
-    if (cover) drawCover(canvas, *cover, center, radius - 4.f * unit, alpha);
-    paint.setShader(nullptr);
-    paint.setStyle(SkPaint::kStroke_Style);
-    SkPathBuilder rim;
-    rim.addCircle(center.x(), center.y(), radius - 4.f * unit);
-    NeonColors neon{colors.ring, colors.glow, colors.glow};
-    drawNeon(canvas, rim.detach(), nullptr, neon, unit, alpha * .8f, flash, .6f);
+    paint.setStrokeJoin(SkPaint::kMiter_Join);
+    paint.setStrokeMiter(3.f);
+    paint.setStrokeWidth(width);
+    paint.setColor4f(withAlpha(color, alpha));
+    canvas.drawPath(path, paint);
 }
 } // namespace
 
 void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                  float width, float height, float alpha) {
-    const auto colors = palette(visualizer.scheme);
+    using Style = SpectrumRing::Style;
+    const bool dotRing = visualizer.variant == VisualizerVariant::DotRing;
+    const auto colors = palette(visualizer.scheme, dotRing);
     const float unit = std::min(width, height) / 1080.f;
     const SkPoint center{width * .5f, height * .5f};
-    const float flash = std::clamp(frame.pulse, 0.f, 1.f);
-    if (visualizer.background) drawBackground(canvas, colors, frame, center, width, height, alpha);
-    drawBokeh(canvas, colors, frame, tMs, width, height, unit, alpha);
+    const SkColor4f white{1, 1, 1, 1};
+    if (visualizer.background) drawBackground(canvas, colors, width, height, alpha);
 
-    SkAutoCanvasRestore restore(&canvas, true);
-    canvas.concat(cameraMatrix(tMs, frame, center, unit, .03f, 8.f, .5f));
-    const float radius = 165.f * unit * (1.f + .04f * flash);
-    drawWaveLine(canvas, colors, frame, center, width, unit, alpha, flash, visualizer.intensity);
-    const bool dots = visualizer.variant == VisualizerVariant::DotRing;
-    const auto heights = displayHeights(frame.bands, dots ? 30 : 36, (dots ? 105.f : 125.f) * unit, visualizer.intensity);
-    if (dots)
-        drawDotColumns(canvas, colors, heights, center, radius, unit, alpha, flash);
-    else
-        drawRays(canvas, colors, heights, center, radius, unit, alpha, flash);
-    drawComets(canvas, colors, frame, tMs, center, radius, unit, alpha);
-    drawDisc(canvas, colors, frame, center, radius, unit, alpha, flash, visualizer.cover.get());
+    const float radius = 267.f * unit;
+    // Pixels at level 1 for a layer of the given nominal height.
+    const auto reach = [&](float nominal) { return nominal * .1145f * unit * visualizer.intensity; };
+    if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius - 4.f * unit, alpha);
+    drawDebris(canvas, frame, tMs, center, width, height, unit, alpha, dotRing);
+
+    if (!dotRing) {
+        const float left = -36.f * unit, right = width + 12.f * unit, y = center.y() - 4.f * unit;
+        const float reachLeft = center.x() - 260.f * unit, reachRight = center.x() + 272.f * unit;
+        for (const Style style : {Style::Line, Style::Bars}) {
+            SpectrumRing low{20, 2000, 74, 0, reach(1400), style, true, true};
+            SpectrumRing high{3101, 6601, 74, 0, reach(1400), style, true, true};
+            stroke(canvas, spectrumLine(frame, low, left, reachLeft, y), white, 3.f * unit, alpha * .92f);
+            stroke(canvas, spectrumLine(frame, high, reachRight, right, y), white, 3.f * unit, alpha * .92f);
+        }
+    }
+
+    const SkPath line = spectrumRing(frame, {100, 1000, 121, radius, reach(1430), Style::Line}, center);
+    const SkPath bars = spectrumRing(
+        frame, {1901, 801, 339, dotRing ? radius * .97f : radius, reach(dotRing ? 711 : 2050), Style::Bars, false, true},
+        center);
+    const SkPath inner = spectrumRing(
+        frame, {100, 1000, 121, dotRing ? radius * .93f : radius, reach(2800), Style::Dots, false, true}, center);
+    const SkPath outer = spectrumRing(frame, {100, 1000, 121, radius, reach(2100), Style::Dots}, center);
+    const SkPath far = spectrumRing(frame, {100, 1000, 121, radius * 1.13f, reach(2100 * 1.13f), Style::Dots}, center);
+    {
+        BloomLayer bloom(canvas, {{3.f * unit, 1.f}, {8.5f * unit, 2.1f}});
+        stroke(canvas, bars, colors.bars, 1.9f * unit, alpha);
+        stroke(canvas, inner, colors.bars, 3.4f * unit, alpha);
+        stroke(canvas, line, white, 1.7f * unit, alpha);
+        bloom.finish();
+    }
+    stroke(canvas, bars, colors.barCore, 1.6f * unit, alpha * .85f);
+    stroke(canvas, far, colors.outerDots, 2.f * unit, alpha * .9f);
+    stroke(canvas, outer, colors.outerDots, 2.f * unit, alpha * .9f);
+    stroke(canvas, inner, colors.innerDots, 4.4f * unit, alpha);
+    stroke(canvas, inner, colors.bars, 1.3f * unit, alpha * .5f);
+    stroke(canvas, line, white, 1.7f * unit, alpha);
+
     if (visualizer.progress)
-        drawProgressArc(canvas, progressAt(visualizer, tMs), center, radius - 16.f * unit, colors.ring, colors.accent,
-                        unit, alpha);
+        drawProgressArc(canvas, progressAt(visualizer, tMs), center, radius * .6f, white, colors.barCore, unit, alpha);
+    if (visualizer.background) drawVignette(canvas, center, width, height, alpha);
 }
 
 } // namespace subtitle::skia::viz

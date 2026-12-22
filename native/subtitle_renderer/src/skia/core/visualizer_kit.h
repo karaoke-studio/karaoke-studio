@@ -48,7 +48,39 @@ std::vector<float> displayHeights(const std::vector<float>& bands, int count, fl
 // `width` averages the energy over that many Hz around every level.
 std::vector<float> linearRow(const VisualizerFrame& frame, float low, float high, int count, float width = 0.f);
 
+// The same from 100 ms windows (20 Hz to 7 kHz): neighbouring notes run together, but every
+// attack shows at once. 1 is the loudest 100 Hz to 1 kHz get over the song whatever the range,
+// so rows of different ranges keep their proportions; `low` may be above `high`.
+std::vector<float> snapRow(const VisualizerFrame& frame, float low, float high, int count);
+
+// A spectrum bent around a circle, as AE's Audio Spectrum follows a round mask: band 0 sits at
+// `start` (radians, clockwise from the right) and the bands run anticlockwise round to it again.
+struct SpectrumRing {
+    enum class Style { Bars, Line, Dots };
+    float low = 100.f, high = 1000.f; // Hz, evenly spaced
+    int count = 121;
+    float radius = 0.f;
+    float height = 0.f; // at level 1
+    Style style = Style::Bars;
+    bool outside = true, inside = false; // a Line on both sides swings between them
+    float start = -kPi * .5f;
+};
+// Strokes for Bars and Line; for Dots, points to be stroked with round caps.
+SkPath spectrumRing(const VisualizerFrame& frame, const SpectrumRing& ring, SkPoint center);
+// The same along a horizontal line from `left` to `right` at height `y`.
+SkPath spectrumLine(const VisualizerFrame& frame, const SpectrumRing& ring, float left, float right, float y);
+
+// Four colours spread from four points and blended across the whole frame.
+struct ColorPoint {
+    SkPoint at;
+    SkColor4f color;
+};
+void drawFourColors(SkCanvas& canvas, const ColorPoint (&points)[4], float width, float height, float alpha,
+                    float brightness = 1.f);
+
 SkColor4f hsv(float degrees, float saturation, float value);
+// The same colour with its hue turned; a preset's other schemes keep its contrasts this way.
+SkColor4f turnHue(SkColor4f color, float degrees);
 
 // The clock particles and drifting elements run on: wall time plus a share of the
 // accumulated loudness, so motion speeds up while the music is loud without any
@@ -94,6 +126,9 @@ void drawStarFlare(SkCanvas& canvas, SkPoint center, SkColor4f tint, float unit,
 // An image filling a circle (centre-cropped), with a soft darkening towards the rim.
 void drawCover(SkCanvas& canvas, const SkImage& image, SkPoint center, float radius, float alpha);
 
+// The linear loudness at any moment, not just this frame's: 1 is the song's loudest, 0 before it starts.
+float amplitudeAt(const VisualizerFeatures& features, double audioMs);
+
 // How far playback is through the visualizer window, 0..1.
 float progressAt(const AudioVisualizer& visualizer, int tMs);
 // A thin track with a glowing filled part and head.
@@ -128,6 +163,11 @@ public:
     // `tint` (when its alpha is above zero) colours the halos by brightness, so white-hot
     // cores still glow in the palette colour; its alpha sets how much.
     BloomLayer(SkCanvas& canvas, float unit, float strength, float spread = 1.f, SkColor4f tint = {0, 0, 0, 0});
+    // Two or three halos of your own: blur radius in pixels and gain.
+    struct Halo {
+        float sigma = 0, gain = 0;
+    };
+    BloomLayer(SkCanvas& canvas, std::initializer_list<Halo> halos);
     ~BloomLayer();
     BloomLayer(const BloomLayer&) = delete;
     BloomLayer& operator=(const BloomLayer&) = delete;
@@ -158,6 +198,9 @@ struct Shard {
     float face = 1.f;       // scales the face fill: low values give a hollow outline
 };
 void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f face);
+// A small translucent cube seen at any angle, its nearer edges lit. `flat` draws one face of it only.
+void drawCube(SkCanvas& canvas, SkPoint center, float side, float yaw, float pitch, float roll, SkColor4f color,
+              float blur, bool flat = false);
 
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);

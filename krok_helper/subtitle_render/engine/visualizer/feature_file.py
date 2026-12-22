@@ -14,6 +14,8 @@
     f32[bins]                      低频谱各频点 Hz
     f32[bins]                      低频谱各频点的高分位幅度
     u16[spectrum_frames * bins]    低频谱线性幅度（行优先，帧 × 频点）
+    （以上低频谱段再重复一次，内容为快速谱；格式 3 起）
+    u16[frames]                    线性振幅 amplitude（格式 3 起）
 
 强度量化为 ``round(x * 65535)``，波形为 ``round(x * 32767)``。``level_integral``
 保留双精度。新增内容只能追加在末尾并递增 :data:`FORMAT_VERSION`。
@@ -30,12 +32,13 @@ from krok_helper.subtitle_render.domain.audio_visualizer import VisualizerAnalys
 from krok_helper.subtitle_render.engine.visualizer.analysis import VisualizerFeatures
 
 MAGIC = b"LKVZ"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 _HEADER = struct.Struct("<4sHHIIIHHIff")
 _SPECTRUM_HEADER = struct.Struct("<III")
 _UNIT_SCALE = 65535.0
 _WAVE_SCALE = 32767.0
 _ENERGY_FIELDS = ("level", "low", "high", "beat", "pulse")
+_SPECTRA = ("spectrum", "snap")
 
 
 class FeatureFileError(ValueError):
@@ -70,11 +73,13 @@ def encode_features(features: VisualizerFeatures) -> bytes:
     parts.extend(_quantize_unit(getattr(features, name)).tobytes() for name in _ENERGY_FIELDS)
     parts.append(np.asarray(features.level_integral, dtype="<f8").tobytes())
     parts.append(np.rint(np.clip(features.waveform, -1.0, 1.0) * _WAVE_SCALE).astype("<i2").tobytes())
-    spectrum_frames, bins = features.spectrum.shape
-    parts.append(_SPECTRUM_HEADER.pack(features.spectrum_rate, spectrum_frames, bins))
-    parts.append(np.asarray(features.spectrum_hz, dtype="<f4").tobytes())
-    parts.append(np.asarray(features.spectrum_peaks, dtype="<f4").tobytes())
-    parts.append(_quantize_unit(features.spectrum).tobytes())
+    for name in _SPECTRA:
+        values = getattr(features, name)
+        parts.append(_SPECTRUM_HEADER.pack(getattr(features, f"{name}_rate"), *values.shape))
+        parts.append(np.asarray(getattr(features, f"{name}_hz"), dtype="<f4").tobytes())
+        parts.append(np.asarray(getattr(features, f"{name}_peaks"), dtype="<f4").tobytes())
+        parts.append(_quantize_unit(values).tobytes())
+    parts.append(_quantize_unit(features.amplitude).tobytes())
     return b"".join(parts)
 
 
@@ -98,12 +103,15 @@ def decode_features(data: bytes, params: VisualizerAnalysisParams | None = None)
         + 8 * frames
         + 2 * frames * points
     )
-    if len(data) < expected + _SPECTRUM_HEADER.size:
-        raise FeatureFileError("audio visualizer feature file size does not match its header")
-    spectrum_rate, spectrum_frames, bins = _SPECTRUM_HEADER.unpack_from(data, expected)
-    if spectrum_rate <= 0 or spectrum_frames <= 0 or bins <= 1:
-        raise FeatureFileError("audio visualizer spectrum header is invalid")
-    if len(data) != expected + _SPECTRUM_HEADER.size + 8 * bins + 2 * spectrum_frames * bins:
+    for _name in _SPECTRA:
+        if len(data) < expected + _SPECTRUM_HEADER.size:
+            raise FeatureFileError("audio visualizer feature file size does not match its header")
+        spectrum_rate, spectrum_frames, bins = _SPECTRUM_HEADER.unpack_from(data, expected)
+        if spectrum_rate <= 0 or spectrum_frames <= 0 or bins <= 1:
+            raise FeatureFileError("audio visualizer spectrum header is invalid")
+        expected += _SPECTRUM_HEADER.size + 8 * bins + 2 * spectrum_frames * bins
+    expected += 2 * frames
+    if len(data) != expected:
         raise FeatureFileError("audio visualizer feature file size does not match its header")
     offset = _HEADER.size
 
@@ -120,10 +128,16 @@ def decode_features(data: bytes, params: VisualizerAnalysisParams | None = None)
     }
     integral = take("<f8", frames).astype(np.float64)
     waveform = take("<i2", frames * points).reshape(frames, points).astype(np.float32) / _WAVE_SCALE
-    offset += _SPECTRUM_HEADER.size
-    spectrum_hz = take("<f4", bins).astype(np.float64)
-    spectrum_peaks = take("<f4", bins).astype(np.float32)
-    spectrum = take("<u2", spectrum_frames * bins).reshape(spectrum_frames, bins).astype(np.float32) / _UNIT_SCALE
+    spectra: dict[str, int | np.ndarray] = {}
+    for name in _SPECTRA:
+        spectrum_rate, spectrum_frames, bins = _SPECTRUM_HEADER.unpack_from(data, offset)
+        offset += _SPECTRUM_HEADER.size
+        spectra[f"{name}_rate"] = int(spectrum_rate)
+        spectra[f"{name}_hz"] = take("<f4", bins).astype(np.float64)
+        spectra[f"{name}_peaks"] = take("<f4", bins).astype(np.float32)
+        values = take("<u2", spectrum_frames * bins).reshape(spectrum_frames, bins)
+        spectra[name] = values.astype(np.float32) / _UNIT_SCALE
+    spectra["amplitude"] = take("<u2", frames).astype(np.float32) / _UNIT_SCALE
     if params is None:
         params = VisualizerAnalysisParams(
             band_count=int(bands), min_freq_hz=float(min_freq), max_freq_hz=float(max_freq)
@@ -137,10 +151,7 @@ def decode_features(data: bytes, params: VisualizerAnalysisParams | None = None)
         bands=band_values,
         level_integral=integral,
         waveform=waveform,
-        spectrum_rate=int(spectrum_rate),
-        spectrum_hz=spectrum_hz,
-        spectrum_peaks=spectrum_peaks,
-        spectrum=spectrum,
+        **spectra,
         **energies,
     )
 

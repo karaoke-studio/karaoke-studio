@@ -43,6 +43,14 @@ SPECTRUM_LOW_WINDOW_SECONDS = 0.35
 SPECTRUM_HIGH_WINDOW_SECONDS = 0.25
 SPECTRUM_PEAK_PERCENTILE = 98.0
 
+AMPLITUDE_WINDOW_SECONDS = 0.04
+AMPLITUDE_PEAK_PERCENTILE = 99.8
+SNAP_RATE = 50
+SNAP_WINDOW_SECONDS = 0.1
+"""快速谱：窗口只有 100 毫秒，单个音符起落分明，代价是相邻音高会连成一片。"""
+SNAP_SPLIT_HZ = 2_000.0
+SNAP_MAX_HZ = 7_000.0
+
 LOW_ENERGY_HZ = (20.0, 150.0)
 HIGH_ENERGY_HZ = (4_000.0, 16_000.0)
 
@@ -88,6 +96,16 @@ class VisualizerFeatures:
     """各频点在整首歌里的高分位幅度，绘制端据此给所取频段定标。"""
     spectrum: np.ndarray
     """线性幅度谱（帧 × 频点，按 ``spectrum_rate``）；整首歌的最大值为 1。"""
+    snap_rate: int
+    snap_hz: np.ndarray
+    snap_peaks: np.ndarray
+    snap: np.ndarray
+    """窗口只有 100 毫秒的线性幅度谱，含义同上，延伸到 7 kHz。"""
+    amplitude: np.ndarray
+    """40 毫秒窗的线性均方根振幅（按 ``rate``）；整首歌的高分位为 1，更响处截到 1。
+
+    ``level`` 是对数响度，密集的混音里几乎总贴着上沿；这条曲线保留鼓点之间的落差。
+    """
 
     @property
     def frame_count(self) -> int:
@@ -222,9 +240,14 @@ def spectrum_frequencies() -> np.ndarray:
     return np.concatenate([np.arange(10.0, SPECTRUM_SPLIT_HZ, 3.0), np.arange(SPECTRUM_SPLIT_HZ, 2001.0, 10.0)])
 
 
-def _decimated(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray, float]:
-    """低通后抽取到 6 kHz 左右，低频谱的长窗口因此只有两千来个样本。"""
-    factor = max(sample_rate // 6000, 1)
+def snap_frequencies() -> np.ndarray:
+    """快速谱的频点：2 kHz 以下每 10 Hz 一个，往上到 7 kHz 每 50 Hz 一个。"""
+    return np.concatenate([np.arange(20.0, SNAP_SPLIT_HZ, 10.0), np.arange(SNAP_SPLIT_HZ, SNAP_MAX_HZ + 1.0, 50.0)])
+
+
+def _decimated(samples: np.ndarray, sample_rate: int, target: int) -> tuple[np.ndarray, float]:
+    """低通后抽取到 ``target`` Hz 左右，减少每个分析窗口的样本数。"""
+    factor = max(sample_rate // target, 1)
     if factor == 1 or samples.size == 0:
         return samples, float(sample_rate)
     half = 8 * factor
@@ -244,11 +267,30 @@ def _linear_spectrum(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray,
     窗口长数百毫秒，所以相邻音高各自成峰，峰与峰之间落回底部。
     """
     frequencies = spectrum_frequencies()
-    mono, rate = _decimated(samples, sample_rate)
-    frames = frame_count_for(samples.size, sample_rate, SPECTRUM_RATE)
-    result = np.empty((frames, frequencies.size), dtype=np.float32)
     low = frequencies < SPECTRUM_SPLIT_HZ
-    for chosen, seconds in ((low, SPECTRUM_LOW_WINDOW_SECONDS), (~low, SPECTRUM_HIGH_WINDOW_SECONDS)):
+    windows = ((low, SPECTRUM_LOW_WINDOW_SECONDS), (~low, SPECTRUM_HIGH_WINDOW_SECONDS))
+    return _spectrum(samples, sample_rate, frequencies, windows, SPECTRUM_RATE, 6_000)
+
+
+def _snap_spectrum(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """与 :func:`_linear_spectrum` 相同，窗口更短、频段更宽。"""
+    frequencies = snap_frequencies()
+    windows = ((np.ones(frequencies.size, dtype=bool), SNAP_WINDOW_SECONDS),)
+    return _spectrum(samples, sample_rate, frequencies, windows, SNAP_RATE, 16_000)
+
+
+def _spectrum(
+    samples: np.ndarray,
+    sample_rate: int,
+    frequencies: np.ndarray,
+    windows: tuple[tuple[np.ndarray, float], ...],
+    frame_rate: int,
+    target_rate: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    mono, rate = _decimated(samples, sample_rate, target_rate)
+    frames = frame_count_for(samples.size, sample_rate, frame_rate)
+    result = np.empty((frames, frequencies.size), dtype=np.float32)
+    for chosen, seconds in windows:
         size = max(int(round(seconds * rate)), 8)
         window = np.hanning(size + 2)[1:-1]
         phase = 2.0 * np.pi * np.outer(np.arange(size), frequencies[chosen]) / rate
@@ -256,7 +298,7 @@ def _linear_spectrum(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray,
         real, imaginary = (np.cos(phase) * scale).astype(np.float32), (np.sin(phase) * scale).astype(np.float32)
         half = size // 2
         padded = np.concatenate([np.zeros(half, np.float32), mono, np.zeros(size + int(rate), np.float32)])
-        starts = np.rint(np.arange(frames) * rate / SPECTRUM_RATE).astype(np.int64)
+        starts = np.rint(np.arange(frames) * rate / frame_rate).astype(np.int64)
         offsets = np.arange(size)
         for start in range(0, frames, _CHUNK_FRAMES):
             blocks = padded[starts[start:start + _CHUNK_FRAMES, None] + offsets[None, :]]
@@ -306,6 +348,18 @@ def _beats(low_db: np.ndarray, low_level: np.ndarray, rate: int) -> tuple[np.nda
     return beat, pulse
 
 
+def _amplitude(mono: np.ndarray, sample_rate: int, rate: int, frame_total: int) -> np.ndarray:
+    energy = np.concatenate(([0.0], np.cumsum(np.square(mono, dtype=np.float64))))
+    centers = np.arange(frame_total) * sample_rate / rate
+    half = AMPLITUDE_WINDOW_SECONDS * sample_rate / 2
+    first = np.clip(np.rint(centers - half).astype(np.int64), 0, mono.size)
+    last = np.clip(np.rint(centers + half).astype(np.int64), 0, mono.size)
+    values = np.sqrt(np.maximum(energy[last] - energy[first], 0.0) / (2 * half))
+    # 用高分位定标：个别瞬间的尖峰不该把整首歌压低。
+    peak = float(np.percentile(values, AMPLITUDE_PEAK_PERCENTILE)) if values.size else 0.0
+    return np.clip(values / peak if peak > 1e-6 else np.zeros_like(values), 0.0, 1.0).astype(np.float32)
+
+
 def analyze_samples(
     samples: np.ndarray,
     sample_rate: int,
@@ -349,6 +403,7 @@ def analyze_samples(
     level_integral = np.cumsum(level.astype(np.float64)) / rate
     duration_ms = int(round(mono.size * 1000 / sample_rate))
     spectrum_hz, spectrum_peaks, spectrum = _linear_spectrum(mono, sample_rate)
+    snap_hz, snap_peaks, snap = _snap_spectrum(mono, sample_rate)
     return VisualizerFeatures(
         rate=rate,
         sample_rate=sample_rate,
@@ -367,6 +422,11 @@ def analyze_samples(
         spectrum_hz=spectrum_hz,
         spectrum_peaks=spectrum_peaks,
         spectrum=spectrum,
+        snap_rate=SNAP_RATE,
+        snap_hz=snap_hz,
+        snap_peaks=snap_peaks,
+        snap=snap,
+        amplitude=_amplitude(mono, sample_rate, rate, frame_total),
     )
 
 
@@ -380,5 +440,6 @@ __all__ = [
     "band_edges",
     "frame_count_for",
     "smooth_attack_release",
+    "snap_frequencies",
     "spectrum_frequencies",
 ]
