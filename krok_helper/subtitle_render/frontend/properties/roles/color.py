@@ -7,7 +7,7 @@ from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
 from qfluentwidgets import CheckBox, PushButton as FluentPushButton
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
@@ -74,15 +74,14 @@ class RoleColorPropertyPageBuilder:
         self, parent: Optional[QWidget] = None, *, inline: bool = False
     ):
         host = self._host
+        visual = inline and not getattr(host, "_appearance_only", False)
         section, layout = (
-            inline_property_section("颜色", parent)
+            inline_property_section("配色" if visual else "颜色", parent)
             if inline
             else property_section("颜色")
         )
 
-        # 编辑对象 / 走字前后 / 图层 / 填充方式的下拉全部转为隐藏取值后端，
-        # 界面换成文件夹式 tab + 竖排按钮列；依赖 currentData 的取值 / 同步
-        # 逻辑与测试都无需改动。
+        # 画布、对象选择器和独立注音编辑器共用这些业务键和同步逻辑。
         host._color_subject_combo = self._combo_factory(section)
         add_choice(host._color_subject_combo, "主文字", "main")
         add_choice(host._color_subject_combo, "注音", "ruby")
@@ -111,25 +110,28 @@ class RoleColorPropertyPageBuilder:
             lambda _index: host._on_color_target_combo_changed()
         )
 
-        # 文件夹式 tab 面板：左上走字后/走字前，右上主文字/注音。
         host._color_tab_panel = FolderTabPanel(
             (("after", "走字后"), ("before", "走字前")),
             (("main", "主文字"), ("ruby", "注音")),
             section,
+            show_tabs=not visual,
         )
         host._color_tab_panel.leftChanged.connect(host._on_color_state_tab_changed)
         host._color_tab_panel.rightChanged.connect(host._on_color_subject_tab_changed)
-        host._color_state_swap_button = self._anchored_action_factory(
-            host._color_tab_panel,
-            ("left", "after"),
-            ("left", "before"),
-            section,
-        )
+        if visual:
+            host._color_state_swap_button = QToolButton(section)
+            bind(host._color_state_swap_button.setAccessibleName, "交换走字前后配色")
+        else:
+            host._color_state_swap_button = self._anchored_action_factory(
+                host._color_tab_panel, ("left", "after"), ("left", "before"), section,
+            )
         host._color_state_swap_button.setObjectName("ColorStateSwapButton")
         host._color_state_swap_button.setIcon(foreground_icon(QIcon(str(self._color_state_swap_icon))))
         host._color_state_swap_button.setIconSize(QSize(16, 16))
         host._color_state_swap_button.setFixedSize(22, 22)
-        host._color_state_swap_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        host._color_state_swap_button.setFocusPolicy(
+            Qt.FocusPolicy.StrongFocus if visual else Qt.FocusPolicy.NoFocus
+        )
         host._color_state_swap_button.setCursor(Qt.CursorShape.PointingHandCursor)
         bind(host._color_state_swap_button.setToolTip, "交换走字前后配色")
         host._color_state_swap_button.clicked.connect(
@@ -183,7 +185,6 @@ class RoleColorPropertyPageBuilder:
         )
         # The role canvas owns the layer rail. The standalone lower-reading
         # editor retains the original vertical selectors.
-        visual = inline and not getattr(host, "_appearance_only", False)
         # 按钮 → combo 触发 _update_current_fill，_sync_color_fill_controls 设 combo → 按钮跟随。
         host._fill_mode_pill = PillSelector(
             (
@@ -410,8 +411,7 @@ class RoleColorPropertyPageBuilder:
         ruby_color_actions_layout.addWidget(host._ruby_apply_main_btn, 1)
         host._set_ruby_color_controls_visible(False)
 
-        # tab 内容区：左·图层列 + 填充方式列（竖排按钮），右·填充编辑和
-        # 整个配色方案共用的装饰参数。描边尺寸已经归入字体卡片。
+        # 角色页的填充方式横排在上方，独立注音编辑器保留左侧的图层和填充方式。
         columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
         columns.setSpacing(10)

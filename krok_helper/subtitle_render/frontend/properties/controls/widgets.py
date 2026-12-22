@@ -274,8 +274,12 @@ class FolderTabPanel(QWidget):
         left_options: tuple[tuple[str, str], ...],
         right_options: tuple[tuple[str, str], ...],
         parent: Optional[QWidget] = None,
+        *,
+        show_tabs: bool = True,
     ) -> None:
         super().__init__(parent)
+        # An external picker can drive these same two axes without a tab strip.
+        self._keys = {"left": dict(left_options), "right": dict(right_options)}
         self._current = {
             "left": left_options[0][0] if left_options else "",
             "right": right_options[0][0] if right_options else "",
@@ -286,15 +290,16 @@ class FolderTabPanel(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        tab_row = QHBoxLayout()
-        tab_row.setContentsMargins(12, 0, 12, 0)
-        tab_row.setSpacing(0)
-        for key, label in left_options:
-            tab_row.addWidget(self._make_tab("left", key, label), 0)
-        tab_row.addStretch(1)
-        for key, label in right_options:
-            tab_row.addWidget(self._make_tab("right", key, label), 0)
-        root.addLayout(tab_row)
+        if show_tabs:
+            tab_row = QHBoxLayout()
+            tab_row.setContentsMargins(12, 0, 12, 0)
+            tab_row.setSpacing(0)
+            for key, label in left_options:
+                tab_row.addWidget(self._make_tab("left", key, label), 0)
+            tab_row.addStretch(1)
+            for key, label in right_options:
+                tab_row.addWidget(self._make_tab("right", key, label), 0)
+            root.addLayout(tab_row)
 
         self._content = QWidget(self)
         self.content_layout = QVBoxLayout(self._content)
@@ -341,7 +346,7 @@ class FolderTabPanel(QWidget):
         self._set_current("right", key)
 
     def _set_current(self, side: str, key: str) -> None:
-        if key != self._current[side] and (side, key) in self._buttons:
+        if key != self._current[side] and key in self._keys[side]:
             self._current[side] = key
         self._refresh_checked()
 

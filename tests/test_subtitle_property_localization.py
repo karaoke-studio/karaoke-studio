@@ -833,6 +833,9 @@ def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypat
         _use_catalog(monkeypatch, locale)
         retranslate_properties(panel)
         assert editor.mode._buttons["font"].text() == t("字体编辑")
+        assert editor.font_target.text() == " · ".join((t("英数"), t("注音")))
+        assert editor.color_target.text() == " · ".join((t("走字后"), t("主文字"), t("文字")))
+        assert editor.font_target.toolTip() == t("选择字体对象")
         assert editor.browser.search.text() == "a"
         assert editor.inspector.currentWidget() is editor.browser
         assert editor.slot == ("ruby", "latin")

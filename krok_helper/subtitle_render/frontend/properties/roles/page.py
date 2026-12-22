@@ -122,6 +122,7 @@ class RolePropertyPageBuilder:
             (("japanese", "日文"), ("latin", "英数")),
             (("main", "主文字"), ("ruby", "注音")),
             section,
+            show_tabs=not hasattr(host, "_role_quick"),
         )
         host._font_tab_stack = DynamicStackedWidget(host._font_tab_panel)
         host._font_stroke_controls = {}

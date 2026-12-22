@@ -51,6 +51,65 @@ def test_all_paint_targets_and_font_views_are_non_mutating(panel):
     assert not writes and panel.subtitle_style == before
 
 
+def test_picker_routes_all_layers_and_font_slots_without_writes(panel):
+    editor = panel._role_editor
+    panel.set_style(Style(ruby_colors_follow_main=True, stroke2_enabled=False, decoration_kind="none"))
+    before = deepcopy(panel.subtitle_style)
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    for mode, picker, count in (("color", editor.color_target, 20), ("font", editor.font_target, 4)):
+        editor.set_mode(mode)
+        QTest.mouseClick(picker, Qt.MouseButton.LeftButton)
+        menu = picker.menu
+        assert menu.isVisible() and len(menu.buttons) == count
+        for key, button in menu.buttons.items():
+            column, subject, layer = key
+            if not menu.isVisible():
+                picker.click()
+            assert menu.buttons[picker.target].isChecked()
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            assert not menu.isVisible()
+            assert picker.target == key and picker.text() == button.accessibleName()
+            assert editor.canvas.subject == subject and editor.canvas.column == column
+            if mode == "color":
+                assert editor.buttons[layer].isChecked()
+                assert panel._current_color_layer_key() == layer
+                assert panel._current_color_state_key() == ("after", "before")[column]
+                assert panel._current_color_subject_key() == subject
+            else:
+                assert panel._font_tab_stack.currentIndex() == column + 2 * int(subject == "ruby")
+        editor.set_mode(mode)
+        assert picker.target == key
+    assert not writes and panel.subtitle_style == before
+
+
+def test_keyboard_picker_cancel_and_subject_sync(panel, qtbot):
+    editor = panel._role_editor
+    picker = editor.color_target
+    QTest.keyClick(picker, Qt.Key.Key_Down)
+    menu = picker.menu
+    active = menu.buttons[picker.target]
+    QTest.keyClick(active, Qt.Key.Key_Right)
+    qtbot.waitUntil(lambda: menu.focusWidget() is menu.buttons[0, "main", "stroke"])
+    QTest.keyClick(menu.focusWidget(), Qt.Key.Key_Escape)
+    assert not menu.isVisible() and picker.target == (0, "main", "text")
+    picker.click()
+    QTest.keyClick(menu.buttons[picker.target], Qt.Key.Key_Down)
+    QTest.keyClick(menu.focusWidget(), Qt.Key.Key_Return)
+    assert picker.target == (0, "ruby", "text")
+    editor.set_mode("font")
+    assert editor.font_target.target == (0, "ruby", "text")
+    editor.canvas.picked.emit(1, "main", "text")
+    assert editor.font_target.target == (1, "main", "text")
+    editor.set_mode("color")
+    assert picker.target == (0, "main", "text") and editor.script.current() == "latin"
+    picker.click()
+    panel.setCurrentIndex(1)
+    assert not menu.isVisible()
+    panel.setCurrentIndex(0)
+    assert not menu.isVisible() and picker.target == (0, "main", "text")
+
+
 def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
     from krok_helper.theme_workbench import (
         ThemeMode,

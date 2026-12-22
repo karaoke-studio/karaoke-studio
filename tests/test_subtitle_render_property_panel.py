@@ -4438,7 +4438,7 @@ def test_property_panel_reports_role_page_and_font_script_changes(qapp):
 
     panel.setCurrentIndex(1)
     panel.setCurrentIndex(0)
-    panel._font_tab_panel._buttons[("left", "latin")].click()
+    panel._role_editor.script._buttons["latin"].click()
 
     assert pages == [1, 0]
     assert panel.current_font_script() == "latin"
@@ -5104,36 +5104,35 @@ def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
     font_width_jp = panel._font_section.width()
     jp_stack_height = panel._font_tab_stack.height()
 
-    panel._font_tab_panel._buttons[("left", "latin")].click()
+    panel._role_editor.canvas.picked.emit(1, "main", "text")
     qapp.processEvents()
     assert panel._font_tab_stack.height() == latin_page.sizeHint().height()
     assert panel._font_tab_stack.height() > jp_stack_height
     assert panel._role_editor.canvas.width() == canvas_width_jp
     assert panel._font_section.width() == font_width_jp
 
-    panel._font_tab_panel._buttons[("left", "japanese")].click()
+    panel._role_editor.canvas.picked.emit(0, "main", "text")
     qapp.processEvents()
     assert panel._font_tab_stack.height() == jp_stack_height
 
 
-def test_font_scripts_are_tabs_and_spacing_lives_on_layout_page(qapp):
+def test_font_picker_switches_slots_and_spacing_lives_on_layout_page(qapp):
     panel = PropertyPanel()
 
     assert not hasattr(panel, "_font_latin_check")
     assert panel._font_tab_stack.count() == 4
-    assert panel._font_tab_panel._buttons[("left", "japanese")].text() == "日文"
-    assert panel._font_tab_panel._buttons[("left", "latin")].text() == "英数"
-    assert panel._font_tab_panel._buttons[("right", "main")].text() == "主文字"
-    assert panel._font_tab_panel._buttons[("right", "ruby")].text() == "注音"
+    assert not panel._font_tab_panel._buttons
     assert panel._font_tab_stack.currentIndex() == 0
-
-    panel._font_tab_panel._buttons[("left", "latin")].click()
-    qapp.processEvents()
+    panel._role_editor.set_mode("font")
+    picker = panel._role_editor.font_target
+    assert picker.text() == "日文 · 主文字"
+    picker.picked.emit(1, "main", "text")
+    assert picker.text() == "英数 · 主文字"
     assert panel._font_tab_stack.currentIndex() == 1
     assert panel._font_latin_combo.isEnabled()
 
-    panel._font_tab_panel._buttons[("right", "ruby")].click()
-    qapp.processEvents()
+    picker.picked.emit(1, "ruby", "text")
+    assert picker.text() == "英数 · 注音"
     assert panel._font_tab_stack.currentIndex() == 3
     assert panel._ruby_font_latin_combo.isEnabled()
 
@@ -5393,25 +5392,16 @@ def test_property_panel_swaps_complete_before_after_color_states(qapp):
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
-    tabs = panel._color_tab_panel
     button = panel._color_state_swap_button
     assert not button.icon().isNull()
     assert button.toolTip() == "交换走字前后配色"
-    after_tab = tabs._buttons[("left", "after")]
-    before_tab = tabs._buttons[("left", "before")]
-    after_origin = after_tab.mapTo(panel._color_section, QPoint(0, 0))
-    before_origin = before_tab.mapTo(panel._color_section, QPoint(0, 0))
-    assert button.geometry().bottom() < after_origin.y()
-    seam_x = (after_origin.x() + after_tab.width() - 1 + before_origin.x()) / 2
-    assert button.geometry().center().x() == pytest.approx(seam_x, abs=1)
-
-    panel.resize(900, 900)
-    qapp.processEvents()
-    after_origin = after_tab.mapTo(panel._color_section, QPoint(0, 0))
-    before_origin = before_tab.mapTo(panel._color_section, QPoint(0, 0))
-    seam_x = (after_origin.x() + after_tab.width() - 1 + before_origin.x()) / 2
-    assert button.geometry().bottom() < after_origin.y()
-    assert button.geometry().center().x() == pytest.approx(seam_x, abs=1)
+    for width in (520, 900):
+        panel.resize(width, 900)
+        qapp.processEvents()
+        picker = panel._role_editor.color_target
+        assert button.isVisible() and button.geometry().left() > picker.geometry().right()
+        assert abs(button.geometry().center().y() - picker.geometry().center().y()) <= 1
+        assert button.geometry().bottom() < panel._color_tab_panel.geometry().top()
 
     button.click()
 
@@ -5439,26 +5429,19 @@ def test_property_panel_swaps_complete_before_after_color_states(qapp):
     panel.close()
 
 
-def test_color_tabs_put_karaoke_state_left_and_subject_right(qapp):
+def test_color_target_reflects_canvas_and_external_selection(qapp):
     panel = PropertyPanel()
-    panel.resize(520, 900)
-    panel.show()
-    qapp.processEvents()
-
-    tabs = panel._color_tab_panel
-    assert tabs._buttons[("left", "after")].text() == "走字后"
-    assert tabs._buttons[("left", "before")].text() == "走字前"
-    assert tabs._buttons[("right", "main")].text() == "主文字"
-    assert tabs._buttons[("right", "ruby")].text() == "注音"
-    assert tabs.current_left() == "after"
-    assert tabs.current_right() == "main"
-
-    tabs._buttons[("left", "before")].click()
-    tabs._buttons[("right", "ruby")].click()
-    qapp.processEvents()
-
+    editor = panel._role_editor
+    assert not panel._color_tab_panel._buttons
+    assert editor.color_target.text() == "走字后 · 主文字 · 文字"
+    editor.canvas.picked.emit(1, "ruby", "stroke2")
+    assert editor.color_target.text() == "走字前 · 注音 · 描边2"
     assert panel._color_state_combo.currentData() == "before"
     assert panel._color_subject_combo.currentData() == "ruby"
+    editor.buttons["shadow"].click()
+    assert editor.color_target.text() == "走字前 · 注音 · 阴影"
+    panel._color_state_combo.setCurrentIndex(panel._color_state_combo.findData("after"))
+    assert editor.color_target.text() == "走字后 · 注音 · 阴影"
     panel.close()
 
 

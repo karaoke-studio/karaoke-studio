@@ -40,8 +40,7 @@ from ..pages.timing import timing_spin
 from ..text import add_choice, bind, caption, icon_tip, t
 from .canvas import SCRIPTS, RoleCanvas, size_field
 from .sample import LAYERS, SAMPLES, font_pixels
-
-LAYER_NAMES = dict(zip(LAYERS, ("文字", "描边", "描边2", "阴影", "发光")))
+from .targets import LAYER_NAMES, TargetButton
 
 
 class _FontLabel(QLabel):
@@ -168,6 +167,7 @@ class RoleEditor(QWidget):
         layout.addWidget(self.inputs)
         layout.addWidget(self.canvas)
         tools = _row()
+        tools.setSpacing(4)
         self.script = PillSelector((("japanese", "日文"), ("latin", "英数")), self)
         self.script.changed.connect(self._script)
         tools.addWidget(self.script)
@@ -189,7 +189,9 @@ class RoleEditor(QWidget):
         tools.addWidget(self.tool_space, 1)
         tools.addWidget(_tool(self, FIF.REMOVE, "缩小", lambda: self.canvas.zoom_by(0.8)))
         self.fit_button = PushButton("100%", self)
-        self.fit_button.setFixedSize(62, 29)
+        self.fit_button.setFixedHeight(29)
+        self.fit_button.setMinimumWidth(50)
+        self.fit_button.setMaximumWidth(62)
         icon_tip(self.fit_button, "适应窗口")
         self.fit_button.clicked.connect(self.canvas.fit)
         self.canvas.zoomChanged.connect(lambda value: self.fit_button.setText(f"{value}%"))
@@ -226,9 +228,8 @@ class RoleEditor(QWidget):
         layout.addWidget(self.hint)
         self._quick_controls()
         self._size_modes()
-        for tabs in (host._font_tab_panel, host._color_tab_panel):
-            for button in tabs._buttons.values():
-                button.setStyleSheet("QPushButton#FolderTabButton { padding: 0 6px; }")
+        self.color_target = self._target_header(host._color_section, fonts=False)
+        self.font_target = self._target_header(host._font_section, fonts=True)
         for pill in (self.script, self.mode):
             for button in pill._buttons.values():
                 button.setStyleSheet("QPushButton#ColorPillCell { padding: 0 6px; }")
@@ -302,6 +303,21 @@ class RoleEditor(QWidget):
         else:
             h._on_font_size_follow_toggled(slot, False)
 
+    def _target_header(self, section, *, fonts):
+        layout = section.layout()
+        title = layout.takeAt(0).widget()
+        header = _row()
+        header.setSpacing(9)
+        header.addWidget(title)
+        button = TargetButton(self.host, section, fonts=fonts)
+        button.picked.connect(self._pick)
+        header.addWidget(button)
+        header.addStretch(1)
+        if not fonts:
+            header.addWidget(self.host._color_state_swap_button)
+        layout.insertLayout(0, header)
+        return button
+
     def _quick_controls(self):
         host = self.host
         self.quick = host._role_quick
@@ -348,6 +364,8 @@ class RoleEditor(QWidget):
         host = self.host
         if self.browser and self.browser.canvas:
             self._close_browser()
+        if self.canvas.fonts == (mode == "font"):
+            return
         self.mode.set_current(mode)
         self.canvas.cancel()
         self.canvas.point(None)
@@ -635,6 +653,10 @@ class RoleEditor(QWidget):
             for edit, text in zip(self.edits, self.canvas.texts[script]):
                 edit.setText(text)
         phase = h._current_color_state_key()
+        self.color_target.sync(
+            int(phase == "before"), h._current_color_subject_key(), h._current_color_layer_key()
+        )
+        self.font_target.sync(SCRIPTS.index(script), h._font_tab_panel.current_right(), "text")
         if (script, subject, phase, self.fonts) != (
             self.canvas.script,
             self.canvas.subject,
