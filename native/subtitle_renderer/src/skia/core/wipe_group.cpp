@@ -48,7 +48,8 @@ std::optional<ResolvedCell> posedUnit(const ResolvedCell& cell, const CharacterT
         if (*layer) {
             auto& outline = **layer;
             outline.path = outline.protectBody ? outline.path.makeTransform(transform.matrix)
-                                               : prepareOutlinePath(visual.path, outline.width);
+                                               : prepareOutlinePath(visual.path, outline.width,
+                                                                    layer == &visual.outline);
         }
     }
     return visual;
