@@ -251,7 +251,8 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
             anchor_boxes.extend((c['layout_left'], c['layout_right']) for r in rubies for c in r.cells)
         else:
             # Legacy alignment unions main ink with the lower readings' unit boxes.
-            anchor_boxes = [(local.ink[0], local.ink[2])] if local.ink else [(0, max(local.layout_width, 1))]
+            main_anchor = (local.ink[0], local.ink[2]) if local.ink else (0, max(local.layout_width, 1))
+            anchor_boxes = [local.visual_anchor or main_anchor]
             anchor_boxes.extend((c['layout_left'], c['layout_right']) for r in rubies if r.target.lower
                                 for c in r.cells)
         anchor = (min(box[0] for box in anchor_boxes), max(box[1] for box in anchor_boxes))

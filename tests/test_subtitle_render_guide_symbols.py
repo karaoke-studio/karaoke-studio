@@ -314,6 +314,31 @@ def test_after_transparent_check_follows_after_image(tmp_path):
     guide_replacement_module.remember_bitmap_settings({})
 
 
+def test_svg_options_keep_vector_outline_and_restore_bitmap_mode(tmp_path):
+    original = _symbol(tmp_path)
+    assert not any(k.startswith("bitmap_") for k in guide_symbol_to_dict(original))
+    dialog = guide_replacement_module.GuideBitmapSettingsDialog(
+        before_path=str(tmp_path / "lead.svg"), defaults={"zoom_mode": "Fix", "no_decor": True},
+    )
+    row = dialog.options_row
+    assert row.zoom_mode_combo.currentText() == "Zoom"
+    assert not row.zoom_mode_combo.isEnabled() and row.zoom_value_edit.isEnabled()
+    assert not row.no_decor_check.isEnabled() and not row.after_transparent_check.isEnabled()
+    row.zoom_value_edit.setText("125")
+    row.offset_x_edit.setText("-12")
+    row.offset_y_edit.setText("7")
+    symbol = guide_replacement_module.guide_symbol_from_bitmap_dialog(dialog)
+    assert symbol == replace(original, bitmap_zoom_percent=125, bitmap_margin_left_px=-12,
+                             bitmap_margin_right_px=12, bitmap_margin_bottom_px=-7)
+    assert vector_glyph_width(symbol, Style(font_size_px=40)) == 50
+    assert vector_glyph_width(replace(symbol, bitmap_margin_right_px=-100), Style(font_size_px=40)) == 0
+    dialog.before_edit.setText("before.png")
+    assert row.zoom_mode_combo.currentText() == "Fix" and not row.zoom_value_edit.isEnabled()
+    assert row.no_decor_check.isEnabled() and row.no_decor_check.isChecked()
+    assert row.after_transparent_check.isEnabled()
+    dialog.close()
+
+
 def test_vector_dispatch_follows_svg_suffix(tmp_path):
     assert is_vector_guide_symbol_file(tmp_path / "lead.svg")
     assert is_vector_guide_symbol_file("a.SVG")
@@ -765,6 +790,7 @@ def test_char_role_dialog_replaces_only_selected_source_chars_with_svg(
         monkeypatch,
         lyrics_list_module,
         before=str(replacement_path),
+        options={"zoom_value": 120, "margin_left_px": 4, "margin_right_px": -10, "margin_bottom_px": 6},
     )
     dialog = _CharRoleDialog(
         0,
@@ -786,6 +812,8 @@ def test_char_role_dialog_replaces_only_selected_source_chars_with_svg(
     assert symbols[2] is not None
     assert symbols[2].name == "replacement"
     assert symbols[2].kind == "vector"
+    assert (symbols[2].bitmap_zoom_percent, symbols[2].bitmap_margin_left_px,
+            symbols[2].bitmap_margin_right_px, symbols[2].bitmap_margin_bottom_px) == (120, 4, -10, 6)
     dialog.close()
 
 
@@ -1688,7 +1716,7 @@ def test_batch_prefix_replacement_is_one_undoable_command(tmp_path, monkeypatch)
             return None
 
         def bitmap_options(self):
-            return {}
+            return {"zoom_value": 80, "margin_left_px": -7, "margin_right_px": 10, "margin_bottom_px": 4}
 
         def selected_matches(self):
             return matches
@@ -1721,6 +1749,10 @@ def test_batch_prefix_replacement_is_one_undoable_command(tmp_path, monkeypatch)
     assert all(line.guide_symbol is None for line in track.lines)
     window._redo_edit()
     assert all(line.guide_symbol is not None for line in track.lines)
+    for line in track.lines:
+        guide = line.guide_symbol
+        assert (guide.bitmap_zoom_percent, guide.bitmap_margin_left_px,
+                guide.bitmap_margin_right_px, guide.bitmap_margin_bottom_px) == (80, -7, 10, 4)
     window.close()
 
 
@@ -2042,7 +2074,8 @@ def test_project_payload_keeps_optional_line_guide_symbols(tmp_path):
 
 
 def test_project_payload_and_reload_keep_inline_guide_symbols(tmp_path):
-    symbol = _symbol(tmp_path)
+    symbol = replace(_symbol(tmp_path), bitmap_zoom_percent=135, bitmap_margin_left_px=8,
+                     bitmap_margin_right_px=-16, bitmap_margin_bottom_px=-4)
     row = {"1": guide_symbol_to_dict(symbol)}
 
     payload = project_payload(

@@ -195,6 +195,8 @@ class GuideSymbol:
     kind: Literal["vector", "bitmap"] = "vector"
     bitmap_before_path: Optional[str] = None
     bitmap_after_path: Optional[str] = None
+    # 图片与 SVG 共用缩放百分比和三侧像素余白，沿用工程已有的 bitmap_ 字段名。
+    # Fix、NoDecor 和走字后图片相关选项仅用于位图。
     bitmap_zoom_percent: int = 100
     bitmap_fix_size: bool = False
     bitmap_no_decor: bool = False

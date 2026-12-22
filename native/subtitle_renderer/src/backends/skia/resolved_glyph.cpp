@@ -101,16 +101,26 @@ SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
     if (!path.isFinite()) throw BackendError("Skia 导唱符轮廓包含非有限坐标");
     return path;
 }
-// The existing GPU builds the guide from M/L/C/Q/Z commands scaled by
-// max(size, 1) / unitsPerEm (y-down, baseline 0, winding fill, open figures
-// filled), translates it to the cell's left edge and advances by
-// max(size * advanceWidth / unitsPerEm, 1). Advance and ink are re-derived here.
+// Zoom scales the shared outline at the role's font size. Per-cell margins
+// are logical pixels, applied after zoom and before the output DPR.
 ::subtitle::skia::ResolvedCell ResolvedGlyphContext::vectorCell(const QJsonObject& cell, const VectorGlyph& glyph,
                                                               const QString& glyphId, double size,
                                                               int start, int end, std::uint32_t before, std::uint32_t after,
                                                               double wipePad) const {
     if (!std::isfinite(size) || size <= 0 || size > 4096 || glyph.commands.empty() || glyph.commands.size() > 65536)
         throw BackendError("Skia 导唱符尺寸或轮廓无效");
+    const auto metrics = cell.value("metrics").toObject();
+    double dx = 0, dy = 0, rightMargin = 0;
+    if (metrics.contains("vector_layout")) {
+        const auto layout = metrics.value("vector_layout").toObject();
+        const auto zoom = finite(layout, "zoom_percent");
+        if (zoom < 1 || size * zoom / 100 > 4096)
+            throw BackendError("Skia 导唱符尺寸或轮廓无效");
+        size = std::max(size * zoom / 100, 1.0);
+        dx = finite(layout, "margin_left_px");
+        dy = -finite(layout, "margin_bottom_px");
+        rightMargin = finite(layout, "margin_right_px");
+    }
     std::string identity;
     const auto append = [&](const auto& value) {
         identity.append(reinterpret_cast<const char*>(&value), sizeof(value));
@@ -123,9 +133,9 @@ SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
     }
     const SkPath path = resources ? resources->sourcePath(identity, [&] { return vectorGlyphPath(glyph, size); })
                                  : vectorGlyphPath(glyph, size);
-    const SkRect ink = path.isEmpty() ? SkRect::MakeEmpty() : path.computeTightBounds();
-    const double advance = std::max(size * std::max(glyph.advanceWidth, 0.0f) / std::max(glyph.unitsPerEm, 1.0f), 1.0);
-    const auto metrics = cell.value("metrics").toObject();
+    const SkRect ink = path.isEmpty() ? SkRect::MakeEmpty() : path.computeTightBounds().makeOffset(float(dx), float(dy));
+    const double width = std::max(size * std::max(glyph.advanceWidth, 0.0f) / std::max(glyph.unitsPerEm, 1.0f), 1.0);
+    const double advance = std::max(width + dx + rightMargin, 0.0);
     const auto inkValue = metrics.value("ink").toArray();
     if (glyphId.isEmpty() || metrics.value("vector_glyph_id").toString() != glyphId
         || metrics.value("font_identity").toString() != QStringLiteral("vector:") + glyphId
@@ -139,7 +149,7 @@ SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
     if (right < left || (!ink.isEmpty() && (std::abs(left - x - ink.left() + wipePad) > 1e-3
                                             || std::abs(right - x - ink.right() - wipePad) > 1e-3)))
         throw BackendError("Skia 导唱符走字边界与轮廓墨迹不一致");
-    auto positioned = transform(path, SkMatrix::Translate(float(x), float(y)));
+    auto positioned = transform(path, SkMatrix::Translate(float(x + dx), float(y + dy)));
     positioned = transform(positioned, SkMatrix::Scale(float(dpr), float(dpr)));
     return {positioned, float(left * dpr), float(right * dpr), start, end, before, after};
 }

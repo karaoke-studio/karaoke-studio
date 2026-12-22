@@ -61,6 +61,10 @@ def import_svg_guide_symbol(
     duration_ms: int = 1000,
     count: int = 1,
     role_label: str | None = None,
+    zoom_percent: int = 100,
+    margin_left_px: int = 0,
+    margin_right_px: int = 0,
+    margin_bottom_px: int = 0,
 ) -> GuideSymbol:
     """把常见 SVG path/shape 展开并归一化为 1000 em 的行内字形。"""
     try:
@@ -121,6 +125,10 @@ def import_svg_guide_symbol(
         path_commands=commands,
         units_per_em=units_per_em,
         advance_width=float(units_per_em),
+        bitmap_zoom_percent=max(int(zoom_percent), 1),
+        bitmap_margin_left_px=int(margin_left_px),
+        bitmap_margin_right_px=int(margin_right_px),
+        bitmap_margin_bottom_px=int(margin_bottom_px),
         duration_ms=max(int(duration_ms), 0),
         count=max(int(count), 1),
         role_label=role_label or None,

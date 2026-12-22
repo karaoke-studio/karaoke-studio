@@ -317,19 +317,24 @@ def guide_symbol_to_dict(symbol: Optional[GuideSymbol]) -> Optional[dict[str, ob
     }
     if symbol.replacement_anchor:
         data["replacement_anchor"] = list(symbol.replacement_anchor)
-    if symbol.kind != "vector" or symbol.bitmap_before_path:
+    bitmap = symbol.kind != "vector" or symbol.bitmap_before_path
+    if (bitmap or symbol.bitmap_zoom_percent != 100 or symbol.bitmap_margin_left_px
+            or symbol.bitmap_margin_right_px or symbol.bitmap_margin_bottom_px):
+        data.update(
+            bitmap_zoom_percent=max(int(symbol.bitmap_zoom_percent), 1),
+            bitmap_margin_left_px=int(symbol.bitmap_margin_left_px),
+            bitmap_margin_right_px=int(symbol.bitmap_margin_right_px),
+            bitmap_margin_bottom_px=int(symbol.bitmap_margin_bottom_px),
+        )
+    if bitmap:
         data.update(
             {
                 "kind": symbol.kind,
                 "bitmap_before_path": symbol.bitmap_before_path,
                 "bitmap_after_path": symbol.bitmap_after_path,
-                "bitmap_zoom_percent": max(int(symbol.bitmap_zoom_percent), 1),
                 "bitmap_fix_size": bool(symbol.bitmap_fix_size),
                 "bitmap_no_decor": bool(symbol.bitmap_no_decor),
                 "bitmap_force_wipe_decor": bool(symbol.bitmap_force_wipe_decor),
-                "bitmap_margin_left_px": int(symbol.bitmap_margin_left_px),
-                "bitmap_margin_right_px": int(symbol.bitmap_margin_right_px),
-                "bitmap_margin_bottom_px": int(symbol.bitmap_margin_bottom_px),
                 "prefix_timing": symbol.prefix_timing,
             }
         )

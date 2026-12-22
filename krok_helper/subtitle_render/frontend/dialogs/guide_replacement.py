@@ -377,6 +377,25 @@ def bitmap_options_kwargs(options: dict) -> dict:
     }
 
 
+def import_guide_image(
+    before: Path | str | None, after: Path | str | None, options: dict,
+    *, duration_ms: int = 1000, count: int = 1,
+) -> GuideSymbol:
+    """单字、行前和批量替换共用同一套图片导入规则。"""
+    kwargs = bitmap_options_kwargs(options)
+    if before and is_vector_guide_symbol_file(before):
+        return import_svg_guide_symbol(
+            Path(before), duration_ms=duration_ms, count=count,
+            zoom_percent=kwargs["zoom_percent"],
+            margin_left_px=kwargs["margin_left_px"],
+            margin_right_px=kwargs["margin_right_px"],
+            margin_bottom_px=kwargs["margin_bottom_px"],
+        )
+    return import_bitmap_guide_symbol(
+        before or None, after or None, duration_ms=duration_ms, count=count, **kwargs,
+    )
+
+
 class GuideBitmapOptionsRow(QWidget):
     """缩放、装饰与 X/Y 偏移；高级选项保留 @Emoji 左右下余白。
 
@@ -485,6 +504,7 @@ class GuideBitmapOptionsRow(QWidget):
         self.offset_x_edit.textChanged.connect(self._offsets_changed)
         self.offset_y_edit.textChanged.connect(self._offsets_changed)
 
+        self._saved_bitmap_mode = None
         self.set_options(defaults or {})
 
     def _margins_changed(self) -> None:
@@ -516,7 +536,7 @@ class GuideBitmapOptionsRow(QWidget):
 
     def options(self) -> dict:
         return {
-            "zoom_mode": self.zoom_mode_combo.currentText(),
+            "zoom_mode": self._saved_bitmap_mode or self.zoom_mode_combo.currentText(),
             "zoom_value": self._edit_int(self.zoom_value_edit, 100),
             "no_decor": self.no_decor_check.isChecked(),
             "after_transparent": self.after_transparent_check.isChecked(),
@@ -539,9 +559,18 @@ class GuideBitmapOptionsRow(QWidget):
             getattr(self, f"{key}_edit").setText(str(options.get(key, 0)))
         self._margins_changed()
 
-    def set_after_image_selected(self, selected: bool) -> None:
-        """走字后图片已选择时「走字后透明」不起作用，置灰但保留勾选状态。"""
-        self.after_transparent_check.setEnabled(not selected)
+    def set_image_paths(self, before: Path | str | None, after: Path | str | None) -> None:
+        """SVG 始终按字号缩放，切回位图时恢复固定尺寸等选择。"""
+        vector = bool(before and is_vector_guide_symbol_file(before))
+        if vector and self._saved_bitmap_mode is None:
+            self._saved_bitmap_mode = self.zoom_mode_combo.currentText()
+            self.zoom_mode_combo.setCurrentText(self.ZOOM_MODE)
+        elif not vector and self._saved_bitmap_mode is not None:
+            self.zoom_mode_combo.setCurrentText(self._saved_bitmap_mode)
+            self._saved_bitmap_mode = None
+        self.zoom_mode_combo.setEnabled(not vector)
+        self.no_decor_check.setEnabled(not vector)
+        self.after_transparent_check.setEnabled(not vector and not after)
 
     @staticmethod
     def _edit_int(edit: LineEdit, default: int) -> int:
@@ -558,7 +587,7 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
     哪个槽位由用户决定（不存在「选图固定进走字前」）；走字前留空渲染为
     透明，走字后留空时沿用走字前图片（勾选「走字后透明」则唱过后透明），两侧
     都留空无法应用。走字前选择 SVG 时保持原有矢量替换，此时
-    走字后图片与选项无效。未显式传值时按上次记忆预填。
+    可调缩放、偏移和余白。未显式传值时按上次记忆预填。
     """
 
     def __init__(
@@ -584,7 +613,7 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
             "走字前图片在走字到达前显示，走字后图片在走字经过后显示。"
             "走字前留空时走字到达前保持透明；走字后留空时一直显示走字前图片，"
             "勾选「走字后透明」则唱过后变透明。两侧都留空则无法应用。"
-            "走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项无效。",
+            "走字前选择 SVG 时保留矢量轮廓，可调缩放、偏移和余白，忽略走字后图片。",
             self,
         ))
         hint.setWordWrap(True)
@@ -655,7 +684,7 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
             edit.setText(path)
 
     def _sync_ok_button(self, *_args) -> None:
-        self.options_row.set_after_image_selected(bool(self.after_path()))
+        self.options_row.set_image_paths(self.before_path(), self.after_path())
         self.ok_button.setEnabled(bool(self.before_path() or self.after_path()))
 
     def before_path(self) -> str:
@@ -683,24 +712,14 @@ def guide_symbol_from_bitmap_dialog(
 ) -> Optional[GuideSymbol]:
     """把已确认的图片导唱符设置变成 :class:`GuideSymbol`，失败弹错并返回 None。
 
-    走字前是 SVG 时保持原有矢量替换；否则按位图导入并带上缩放 / 文字装饰 /
-    余白选项。成功路径上先把这次设置记入记忆（覆盖图片与选项键，保留批量
+    先把这次设置记入记忆（覆盖图片与选项键，保留批量
     对话框的 ``marker`` / ``non_prefix``），供下次打开预填。
     """
     remember_bitmap_settings({**last_bitmap_settings(), **dialog.settings()})
-    before = dialog.before_path()
-    after = dialog.after_path()
     try:
-        if before and is_vector_guide_symbol_file(before):
-            return import_svg_guide_symbol(
-                Path(before), duration_ms=duration_ms, count=count
-            )
-        return import_bitmap_guide_symbol(
-            before or None,
-            after or None,
-            duration_ms=duration_ms,
-            count=count,
-            **bitmap_options_kwargs(dialog.options()),
+        return import_guide_image(
+            dialog.before_path(), dialog.after_path(), dialog.options(),
+            duration_ms=duration_ms, count=count,
         )
     except GuideSymbolImportError as exc:
         fluent_error(dialog, t("无法导入导唱符"), localized_processing_message(exc))
@@ -740,7 +759,7 @@ class GuidePrefixReplaceDialog(WorkflowLanguageMixin, ModelessDialog):
             "默认识别歌词行开头的连续同名打轴单元；可选择搜索句中标记。原始字幕文件不会被修改，导唱符会保留每个标记的原始时间。\n"
             "走字前 / 走字后图片均可留空，至少选择一张；走字前留空则走字到达前透明，"
             "走字后留空则沿用走字前图片（勾选「走字后透明」则唱过后透明）。"
-            "走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项对其无效。",
+            "走字前选择 SVG 时保留矢量轮廓，可调缩放、偏移和余白，忽略走字后图片。",
             self,
         ))
         hint.setWordWrap(True)
@@ -1036,7 +1055,7 @@ class GuidePrefixReplaceDialog(WorkflowLanguageMixin, ModelessDialog):
     def _sync_ok_button(self, *_args) -> None:
         if not hasattr(self, "ok_button"):
             return
-        self.options_row.set_after_image_selected(self.after_path() is not None)
+        self.options_row.set_image_paths(self.before_path(), self.after_path())
         has_selection = bool(self.selected_matches())
         self.ok_button.setEnabled(
             (self.before_path() is not None or self.after_path() is not None)

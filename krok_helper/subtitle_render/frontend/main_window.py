@@ -189,12 +189,7 @@ from krok_helper.subtitle_render.engine.export.render_job import (
     OUTPUT_FORMAT_MP4,
     RenderJob,
 )
-from krok_helper.subtitle_render.sources.guide_symbols import (
-    GuideSymbolImportError,
-    import_bitmap_guide_symbol,
-    import_svg_guide_symbol,
-    is_vector_guide_symbol_file,
-)
+from krok_helper.subtitle_render.sources.guide_symbols import GuideSymbolImportError
 from krok_helper.subtitle_render.frontend.workflow.background_tasks import (
     _WorkerBenchmarkWorker,
     _MediaProbeWorker,
@@ -231,7 +226,7 @@ from krok_helper.subtitle_render.frontend.dialogs.guide_replacement import (
     GuideBitmapSettingsDialog,
     GuidePrefixMatch,
     GuidePrefixReplaceDialog,
-    bitmap_options_kwargs,
+    import_guide_image,
     choose_guide_role_scheme,
     guide_symbol_from_bitmap_dialog,
     last_bitmap_settings,
@@ -11074,15 +11069,7 @@ class SubtitleRenderWindow(QWidget):
         if (before_path is None and after_path is None) or not selected:
             return
         try:
-            if before_path is not None and is_vector_guide_symbol_file(before_path):
-                base_symbol = import_svg_guide_symbol(before_path)
-            else:
-                options = dialog.bitmap_options()
-                base_symbol = import_bitmap_guide_symbol(
-                    before_path,
-                    after_path,
-                    **bitmap_options_kwargs(options),
-                )
+            base_symbol = import_guide_image(before_path, after_path, dialog.bitmap_options())
         except GuideSymbolImportError as exc:
             fluent_error(dialog, render_text("无法导入导唱符"), localized_processing_message(exc))
             return

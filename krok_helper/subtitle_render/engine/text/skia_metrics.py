@@ -96,7 +96,7 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
             if glyph_id is None:
                 raise ValueError(SourceMessage('Skia 导唱符缺少矢量轮廓'))
             row.append(vector_guide_metrics(glyph_table.payload[glyph_id], selected.font_size_px,
-                                            measured[run]['font_metrics'], glyph_id))
+                                            measured[run]['font_metrics'], glyph_id, char.vector_glyph))
         cells = tuple(row)
         edge_sizes = tuple(max(int(selected.stroke_width_px), 0) for _, _, selected in references)
         geometry = [(cell['advance'], 0.0) if char.vector_glyph is not None
@@ -107,7 +107,7 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
         # uses the existing integer guide width for both timing weights.
         timing_widths = tuple(
             bitmap_guide_timing_width(char.vector_glyph, selected) if guide_symbol_is_bitmap(char.vector_glyph)
-            else max(round(width), 1) if char.vector_glyph is not None
+            else round(width) if char.vector_glyph is not None
             else interval_width(char.text, cell, selected, edge_size=edge)
             for char, width, cell, (_, _, selected), edge
             in zip(line.chars, widths, cells, references, edge_sizes, strict=True))
