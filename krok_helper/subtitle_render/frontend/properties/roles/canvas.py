@@ -7,10 +7,10 @@ from math import hypot
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
 
 from krok_helper.subtitle_render.domain.models import Style
-from krok_helper.subtitle_render.frontend.widgets.theme import palette
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 
 from ..controls.font_preview import _resolve_font_preview_families
 from ..text import bind, t
@@ -34,6 +34,7 @@ def size_field(style, subject, script):
 
 class RoleCanvas(QWidget):
     picked = pyqtSignal(int, str, str)
+    phasePicked = pyqtSignal(int)
     candidates = pyqtSignal(tuple)
     pointing = pyqtSignal(object)
     editFont = pyqtSignal()
@@ -45,8 +46,24 @@ class RoleCanvas(QWidget):
         super().__init__(parent)
         self.swap_button = swap_button
         header = QHBoxLayout(self)
-        header.setContentsMargins(0, 3, 0, 0)
-        header.addWidget(swap_button, alignment=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        inset = swap_button.width() // 2
+        header.setContentsMargins(inset, 6, inset, 0)
+        header.setSpacing(0)
+        self.phase_buttons = []
+        for col, label in enumerate(("走字后", "走字前")):
+            if col:
+                header.addWidget(swap_button, 0, Qt.AlignmentFlag.AlignTop)
+            button = QPushButton(self)
+            bind(button.setText, label)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setChecked(col == 0)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFixedHeight(23)
+            button.clicked.connect(lambda _, index=col: self.phasePicked.emit(index))
+            self.phase_buttons.append(button)
+            header.addWidget(button, 1, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        themed(self, self._phase_style)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedHeight(250)
@@ -82,6 +99,21 @@ class RoleCanvas(QWidget):
         self._play.timeout.connect(self._advance)
         self._time = 1000
         self._identity = None
+
+    @staticmethod
+    def _phase_style():
+        pal = palette()
+        return f"""
+            QPushButton {{
+                background: {pal.card_bg}; color: {pal.text_secondary};
+                border: 1px solid {pal.input_border}; border-radius: 11px; padding: 0 10px;
+            }}
+            QPushButton:hover, QPushButton:focus {{ border-color: {pal.accent_primary}; }}
+            QPushButton:checked {{
+                background: {pal.accent_primary}; color: {pal.on_accent};
+                font-weight: 600; border-color: {pal.accent_primary};
+            }}
+        """
 
     @property
     def background(self):
@@ -119,6 +151,9 @@ class RoleCanvas(QWidget):
         self.role_style = style
         self.fonts, self.script, self.subject, self.phase = fonts, script, subject, phase
         self.swap_button.setVisible(not fonts)
+        for button in self.phase_buttons:
+            button.setVisible(not fonts)
+        self.phase_buttons[int(phase == "before")].setChecked(True)
         self.update()
         if self.isVisible() and not self._timer.isActive():
             self._timer.start()
@@ -405,23 +440,31 @@ class RoleCanvas(QWidget):
             self.point(None)
         super().leaveEvent(event)
 
+    def _hover_mask(self):
+        if self.fonts or not self.hover or self._play.isActive():
+            return None
+        col, subject, layer, _ = self.hover
+        return self.sample(col).masks.get((self._phase(col), subject, layer))
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        mask = self._hover_mask()
         for col in range(2):
             p.save()
-            self._paint_column(p, col)
+            self._paint_column(p, col, mask)
             p.restore()
         p.end()
 
-    def _paint_column(self, p, col):
+    def _paint_column(self, p, col, mask):
         area = self.area(col)
         sample = self.sample(col)
         selected = col == self.column
         background = self.background
         accent = QColor(palette().accent_primary)
-        p.setPen(QPen(accent if selected else QColor(palette().input_border), 1.5 if selected else 1))
+        border = 1.5 if self.fonts else 2
+        p.setPen(QPen(accent if selected else QColor(palette().input_border), border if selected else 1))
         p.setBrush(QColor(("#101319", "#F5F6FA", "#353A43")[background]))
         p.drawRoundedRect(area, 9, 9)
         p.setClipRect(area.adjusted(2, 2, -2, -2))
@@ -433,12 +476,16 @@ class RoleCanvas(QWidget):
         phase = self._phase(col)
         if sample.display:
             img = sample.display.frame_at(self._time if self._play.isActive() else phase)
-            p.drawImage(self.target(col), img)
-            if self.hover and self.hover[0] == col and not self._drag:
-                _, subject, layer, _ = self.hover
-                mask = sample.masks.get((phase, subject, layer))
-                if mask and not self.fonts:
-                    p.drawImage(self.mapped(col, mask.rect), mask.highlight(self._scale() / sample.scale))
+            if mask and self.hover[0] == col:
+                p.drawImage(self.target(col), mask.emphasize(img))
+                p.drawImage(self.mapped(col, mask.rect), mask.highlight(self._scale() / sample.scale))
+            else:
+                if mask:
+                    p.setOpacity(0.35)
+                elif not self.fonts and not selected and not self._play.isActive():
+                    p.setOpacity(0.65)
+                p.drawImage(self.target(col), img)
+                p.setOpacity(1.0)
             for subject in ("main", "ruby"):
                 box = self.box(col, subject)
                 if box.isEmpty():
@@ -464,10 +511,11 @@ class RoleCanvas(QWidget):
                 Qt.AlignmentFlag.AlignCenter,
                 t("正在渲染…") if sample.picture.loading else t("样字暂不可用"),
             )
-        label = ("日文", "英数") if self.fonts else ("走字后", "走字前")
-        p.setPen(fg)
-        p.drawText(QRectF(area.x(), 4, area.width(), 23), Qt.AlignmentFlag.AlignCenter, t(label[col]))
         if self.fonts:
+            p.setPen(fg)
+            p.drawText(
+                QRectF(area.x(), 4, area.width(), 23), Qt.AlignmentFlag.AlignCenter, t(("日文", "英数")[col])
+            )
             style = self._preview_style or self.role_style
             main, ruby = (font_pixels(style, s, SCRIPTS[col]) for s in ("main", "ruby"))
             caption = t("主文字 {main}  ·  注音 {ruby} px", main=main, ruby=ruby)

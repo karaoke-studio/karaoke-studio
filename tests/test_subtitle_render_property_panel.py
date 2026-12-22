@@ -5403,7 +5403,9 @@ def test_property_panel_swaps_complete_before_after_color_states(qapp):
         assert button.isVisible() and button.parentWidget() is canvas
         seam = (canvas.area(0).right() + canvas.area(1).left()) / 2
         assert button.x() + button.width() / 2 == pytest.approx(seam, abs=0.5)
-        assert button.geometry().center().y() == pytest.approx(15, abs=1)
+        for col, title in enumerate(canvas.phase_buttons):
+            assert title.x() + title.width() / 2 == pytest.approx(canvas.area(col).center().x(), abs=1)
+            assert button.geometry().center().y() == pytest.approx(title.geometry().center().y(), abs=2)
     editor.set_mode("font")
     assert not button.isVisible()
     editor.set_mode("color")

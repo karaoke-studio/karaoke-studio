@@ -6114,6 +6114,8 @@ class PropertyPanel(QWidget):
         is_shadow = decoration_kind in {"shadow", "both"}
         is_glow = decoration_kind in {"glow", "both"}
         self._decoration_type_field.setVisible(is_decoration)
+        self._shadow_enabled_check.setVisible(layer == "shadow")
+        self._glow_enabled_check.setVisible(layer == "glow")
         if hasattr(self, "_decoration_sync_check"):
             self._decoration_sync_check.setVisible(is_decoration and not after)
         self._shadow_x_field.setVisible(layer == "shadow" and is_shadow)

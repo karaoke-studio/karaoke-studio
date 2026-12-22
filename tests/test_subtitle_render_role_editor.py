@@ -239,6 +239,57 @@ def test_font_accept_and_favorites_preserve_other_settings(panel, monkeypatch):
     assert data == {"another": True, "role_fonts_star": [name], "role_fonts_recent": [name]}
 
 
+def test_phase_buttons_keep_layer_and_subject_and_show_only_its_switch(panel):
+    editor = panel._role_editor
+    after, before = editor.canvas.phase_buttons
+    panel.set_style(Style(decoration_kind="both"))
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    editor._pick(0, "ruby", "shadow")
+    assert after.isChecked() and not before.isChecked()
+    assert panel._shadow_enabled_check.isVisible() and not panel._glow_enabled_check.isVisible()
+    assert not panel._decoration_sync_check.isVisible()
+    QTest.mouseClick(before, Qt.MouseButton.LeftButton)
+    assert editor.color_target.target == (1, "ruby", "shadow")
+    assert before.isChecked() and not after.isChecked()
+    assert panel._decoration_sync_check.isVisible()
+    editor.buttons["glow"].click()
+    assert panel._glow_enabled_check.isVisible() and not panel._shadow_enabled_check.isVisible()
+    after.click()
+    assert editor.color_target.target == (0, "ruby", "glow")
+    editor.set_mode("font")
+    assert not after.isVisible() and not before.isVisible()
+    editor.set_mode("color")
+    assert after.isVisible() and after.isChecked() and not writes
+    editor._pick(0, "main", "glow")
+    panel._glow_enabled_check.click()
+    assert panel.subtitle_style.decoration_kind == "shadow"
+    assert panel._glow_enabled_check.isVisible() and not panel._glow_enabled_check.isChecked()
+    assert not panel._shadow_enabled_check.isVisible()
+    panel._glow_enabled_check.click()
+    assert panel.subtitle_style.decoration_kind == "both"
+    editor.buttons["shadow"].click()
+    panel._shadow_enabled_check.click()
+    assert panel.subtitle_style.decoration_kind == "glow"
+
+
+def test_hover_keeps_target_and_dims_other_pixels_without_changing_source():
+    import numpy as np
+    from PyQt6.QtGui import QColor, QImage
+
+    from krok_helper.subtitle_render.frontend.properties.roles.sample import LayerMask
+
+    frame = QImage(13, 8, QImage.Format.Format_ARGB32_Premultiplied)
+    frame.fill(QColor(0, 0, 255, 160))
+    frame.setPixelColor(1, 1, QColor("transparent"))
+    original = frame.copy()
+    mask = LayerMask(np.array([[255, 0], [0, 255]], dtype=np.uint8), QRectF(4, 2, 2, 2))
+    result = mask.emphasize(frame)
+    assert result.pixelColor(4, 2) == result.pixelColor(5, 3) == frame.pixelColor(4, 2)
+    assert 0 < result.pixelColor(5, 2).alpha() == result.pixelColor(12, 7).alpha() < 160
+    assert result.pixelColor(1, 1).alpha() == 0 and frame == original
+
+
 @pytest.mark.parametrize("scale", [0.3, 1.0, 4.0])
 def test_layer_hover_has_light_dark_and_clear_bands_only_inside_ink(scale):
     import numpy as np

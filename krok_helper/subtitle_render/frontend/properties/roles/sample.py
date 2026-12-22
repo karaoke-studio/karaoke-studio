@@ -29,6 +29,8 @@ SAMPLES = {"japanese": ("人", "ひと"), "latin": ("Aa", "hito")}
 LAYERS = ("text", "stroke", "stroke2", "shadow", "glow")
 # Make faint shadows and glows legible without extending their footprint.
 _HATCH_ALPHA = np.minimum(np.arange(256) * 3, 215).astype(np.uint8)
+# Restore full opacity early enough to bring out soft shadow and glow edges.
+_FOCUS_ALPHA = np.interp(np.arange(256), [0, 96], [88, 255]).astype(np.uint8)
 
 
 def font_pixels(style, subject, script):
@@ -75,6 +77,20 @@ def _rgba(image):
 class LayerMask:
     pixels: np.ndarray
     rect: QRectF
+
+    def emphasize(self, frame: QImage) -> QImage:
+        """Attenuate the rest of this frame, leaving the shared Skia image intact."""
+        coverage = QImage(frame.size(), QImage.Format.Format_Alpha8)
+        coverage.fill(int(_FOCUS_ALPHA[0]))
+        rows = np.frombuffer(coverage.bits().asarray(coverage.sizeInBytes()), np.uint8).reshape(
+            coverage.height(), coverage.bytesPerLine()
+        )
+        x, y = int(self.rect.x()), int(self.rect.y())
+        h, w = self.pixels.shape
+        rows[y : y + h, x : x + w] = _FOCUS_ALPHA[self.pixels]
+        focused = QImage(frame)
+        focused.setAlphaChannel(coverage)
+        return focused
 
     def highlight(self, scale):
         # Paired dark/light hatch lines, spaced in screen pixels. Gaps keep

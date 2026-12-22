@@ -135,6 +135,9 @@ class RoleEditor(QWidget):
         self.canvas = RoleCanvas(self, host._color_state_swap_button)
         self.canvas.openSample.connect(self.open_sample_window)
         self.canvas.picked.connect(self._pick)
+        self.canvas.phasePicked.connect(
+            lambda col: self._pick(col, self.canvas.subject, host._current_color_layer_key())
+        )
         self.canvas.candidates.connect(self._remember_candidates)
         self.canvas.pointing.connect(self._point)
         self.canvas.resized.connect(self._resize_font)
