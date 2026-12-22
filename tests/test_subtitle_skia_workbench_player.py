@@ -127,18 +127,23 @@ viewport=graphics.viewport()
 origin=viewport.mapTo(window,QPoint())
 assert loader.x()==origin.x() and loader.y()==origin.y()
 assert loader.width()==viewport.width() and loader.height()==viewport.height()
-# The native controls preserve the old QWidget layout, rather than introducing
-# a second preview UI. Compare coordinates against the retained source widgets.
-window._top_controls.layout().activate()
-transport.layout().activate()
-for name,widget in [('closeButton',window._close_button),('fullscreenButton',window._maximize_button),
-                    ('minimizeButton',window._minimize_button),('qualityControl',transport._preview_quality_combo),
-                    ('playButton',transport._play_btn),('seekControl',transport._slider),
-                    ('timecode',transport._timecode),('volumeControl',transport._volume_slider)]:
-    item=surface.rootObject().findChild(QQuickItem,name)
-    actual=item.mapToScene(QPointF(item.width()/2,item.height()/2))
-    expected=widget.mapTo(window,QPoint(widget.width()//2,widget.height()//2))
-    assert abs(actual.x()-expected.x())<=2 and abs(actual.y()-expected.y())<=2,(name,actual,expected)
+def check_controls():
+    root=surface.rootObject()
+    sizes=(window.size(),surface.size(),surface.contentItem().size().toSize(),root.size().toSize())
+    assert all(size==window.size() for size in sizes),sizes
+    # Compare the native controls against the retained source widgets.
+    window._top_controls.layout().activate()
+    transport.layout().activate()
+    for name,widget in [('closeButton',window._close_button),('fullscreenButton',window._maximize_button),
+                        ('minimizeButton',window._minimize_button),('qualityControl',transport._preview_quality_combo),
+                        ('playButton',transport._play_btn),('seekControl',transport._slider),
+                        ('timecode',transport._timecode),('volumeControl',transport._volume_slider)]:
+        item=root.findChild(QQuickItem,name)
+        actual=item.mapToScene(QPointF(item.width()/2,item.height()/2))
+        expected=widget.mapTo(window,QPoint(widget.width()//2,widget.height()//2))
+        assert abs(actual.x()-expected.x())<=2 and abs(actual.y()-expected.y())<=2,(name,actual,expected)
+
+check_controls()
 window.set_media_title(Path('project.yurika'))
 assert surface.controls.title=='project.yurika'
 transport.set_duration(4500);assert surface.controls.duration==4500
@@ -188,6 +193,26 @@ surface.controls.seek(900)
 click('volumeControl');assert abs(transport._volume_slider.value()-50)<=1
 surface.controls.setVolume(37)
 closed=[];window.userClosed.connect(lambda:closed.append(True))
+# Closing destroys the native child. Reopening computes a new workspace size
+# before showing it, unlike a page switch which only hides the player.
+if not full_workbench:
+    owner.resize(1600,900)
+workspace_size=window.size()
+for previous in (QSize(600,355),QSize(1120,710),None):
+    if previous is None:
+        click('fullscreenButton');wait(window._is_expanded)
+    else:
+        window.resize(previous)
+    wait(lambda:surface.rootObject().size().toSize()==window.size())
+    click('closeButton');wait(lambda:not window.isVisible())
+    if full_workbench:
+        owner._show_preview_window()
+    else:
+        window.show_near_workspace()
+    wait(surface.isExposed)
+    QTest.qWait(50)
+    assert window.size()==workspace_size,(window.size(),workspace_size)
+    check_controls()
 click('closeButton');wait(lambda:not window.isVisible())
 assert closed and transport.current_time_ms==900 and not transport.is_playing()
 window.show();window.show_controls();wait(surface.container.isVisible)

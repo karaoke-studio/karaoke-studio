@@ -201,6 +201,13 @@ class SkiaThreadedCanvas(QQuickView, SkiaQuickSurface):
 
     def _visibility_changed(self, visible):
         if visible:
+            # Closing destroys the native child. On Windows it can be recreated
+            # at the new workspace size without a resize event, leaving both
+            # Quick's content item and the SizeRootObjectToView pane stale.
+            size = self.size().toSizeF()
+            for item in (self.contentItem(), self.rootObject()):
+                if item.size() != size:
+                    item.setSize(size)
             self._status_timer.start()
             self.controls.changed.emit()
         else:
