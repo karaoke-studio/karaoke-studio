@@ -54,9 +54,9 @@ VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double
     return frame;
 }
 
-std::vector<float> snapSpectrumAt(const VisualizerFeatures& features, double audioMs) {
+std::vector<float> spectrumAt(const LinearSpectrum& source, double audioMs) {
     std::vector<float> values;
-    sampleSpectrum(features.snap, audioMs, values);
+    sampleSpectrum(source, audioMs, values);
     return values;
 }
 

@@ -1,6 +1,7 @@
-// Preset "neon_ring", shape "pulse": not modelled on a template. A star of faceted crystals
-// that lives on the song's beat grid - it draws in just before a beat, bursts on it, turns one
-// notch, and throws out a shock wave shaped like the spectrum of that very moment. Verses sit
+// Preset "neon_ring", shape "pulse": not modelled on a template. A plain ring
+// out of which only the notes that are sounding grow, as faceted crystals. The ring lives on the
+// song's beat grid - it draws in just before a beat, bursts on it, and throws
+// out a shock wave shaped like the spectrum of that very moment. Verses sit
 // back, choruses open up.
 #include "visualizer_kit.h"
 #include "include/core/SkCanvas.h"
@@ -40,44 +41,70 @@ sk_sp<SkShader> aroundRing(SkPoint center, SkColor4f a, SkColor4f b, float turn,
     return SkShaders::SweepGradient(center, SkGradient({colors, {}, SkTileMode::kRepeat}, {}), &local);
 }
 
-constexpr int kSegments = 6; // mirrored in pairs: three bass crystals, three treble valleys
-constexpr int kPerSegment = 9;
-constexpr int kSpikes = kSegments * kPerSegment;
+constexpr int kBands = 48;          // from the bass at the top down to the treble at the bottom...
+constexpr int kSpikes = 2 * kBands; // ...on both sides alike
+constexpr float kLowHz = 50.f, kHighHz = 1900.f;
 
-// One segment's levels, bass first, spread evenly in pitch. Each level jumps up with its note
-// and falls back over a tenth of a second or so, so that attacks look struck.
-std::vector<float> segmentLevels(const VisualizerFeatures& features, double audioMs) {
-    constexpr float kLow = 45.f, kHigh = 2600.f, kStep = 10.f;
-    constexpr int kLookback = 5;
-    std::vector<float> out(std::size_t(kPerSegment), 0.f);
-    for (int back = 0; back <= kLookback; ++back) {
-        VisualizerFrame past;
-        past.features = &features;
-        past.snap = snapSpectrumAt(features, audioMs - 28.0 * back);
-        const std::vector<float> row = snapRow(past, kLow, kHigh, int((kHigh - kLow) / kStep) + 1);
-        const float fallen = std::exp(-float(back) * .24f);
-        for (int i = 0; i < kPerSegment; ++i) {
-            const auto edge = [](float at) { return kLow * std::pow(kHigh / kLow, at / float(kPerSegment)); };
-            const float low = edge(float(i)), high = edge(float(i) + 1.f);
-            const int first = int((low - kLow) / kStep), last = std::max(int((high - kLow) / kStep), first + 1);
-            float peak = 0.f;
-            for (int at = first; at < last && at < int(row.size()); ++at) peak = std::max(peak, row[std::size_t(at)]);
-            // Upper notes carry less energy than they are heard with.
-            const float v = std::pow(std::min(peak * std::pow(std::max(low, 90.f) / 90.f, .42f), 1.6f), .85f);
-            out[std::size_t(i)] = std::max(out[std::size_t(i)], v * fallen);
+float valueAt(const std::vector<float>& hz, const std::vector<float>& values, float f) {
+    const auto next = std::upper_bound(hz.begin(), hz.end(), f);
+    if (next == hz.begin()) return values.front();
+    if (next == hz.end()) return values.back();
+    const std::size_t j = std::size_t(next - hz.begin());
+    return values[j - 1] + (values[j] - values[j - 1]) * (f - hz[j - 1]) / std::max(hz[j] - hz[j - 1], 1e-3f);
+}
+
+// One value per band out of a spectrum, each measured mostly against what that band reaches
+// over the song: a melody shows beside the bass.
+std::vector<float> bandRow(const LinearSpectrum& source, const std::vector<float>& values) {
+    std::vector<float> out(std::size_t(kBands), 0.f), peaks(std::size_t(kBands), 0.f);
+    if (source.hz.size() < 2 || values.size() != source.hz.size()) return out;
+    for (int i = 0; i < kBands; ++i) {
+        for (int k = -2; k <= 2; ++k) {
+            const float f = kLowHz * std::pow(kHighHz / kLowHz, (float(i) + .25f * float(k)) / float(kBands - 1));
+            out[std::size_t(i)] = std::max(out[std::size_t(i)], valueAt(source.hz, values, f));
+            peaks[std::size_t(i)] = std::max(peaks[std::size_t(i)], valueAt(source.hz, source.peaks, f));
         }
     }
+    const float loudest = std::max(*std::max_element(peaks.begin(), peaks.end()), .01f);
+    for (int i = 0; i < kBands; ++i)
+        out[std::size_t(i)] /= std::pow(std::max(peaks[std::size_t(i)], .02f * loudest), .75f) * std::pow(loudest, .25f);
     return out;
 }
 
-float spikeLevel(const std::vector<float>& segment, int spike) {
-    const int part = spike / kPerSegment, at = spike % kPerSegment;
-    return segment[std::size_t(part % 2 == 0 ? at : kPerSegment - 1 - at)];
+// What is sounding, and nothing else. The slow spectrum tells neighbouring notes apart, the fast
+// one tells when they are struck: a band needs both. Whatever half of the bands do at the moment
+// counts as silence, so the ring lies flat except where a note stands out of the mix.
+std::vector<float> soundingBands(const VisualizerFeatures& features, double audioMs) {
+    std::vector<float> out(std::size_t(kBands), 0.f);
+    for (int back = 0; back < 3; ++back) {
+        const double at = audioMs - 28.0 * back;
+        const auto notes = bandRow(features.spectrum, spectrumAt(features.spectrum, at));
+        const auto struck = bandRow(features.snap, spectrumAt(features.snap, at + 50.0));
+        std::vector<float> level(std::size_t(kBands), 0.f);
+        for (std::size_t i = 0; i < level.size(); ++i) level[i] = std::sqrt(notes[i] * struck[i]);
+        std::vector<float> ordered = level;
+        std::nth_element(ordered.begin(), ordered.begin() + kBands / 2, ordered.end());
+        const float floor = 1.1f * ordered[std::size_t(kBands / 2)];
+        const float fallen = std::exp(-.35f * float(back));
+        for (std::size_t i = 0; i < level.size(); ++i)
+            out[i] = std::max(out[i], fallen * std::min(std::pow(std::max(level[i] - floor, 0.f), 1.15f) * 1.25f, 1.1f));
+    }
+    // Every note is a small cluster: a tall crystal with a shorter one leaning on either side.
+    std::vector<float> clustered = out;
+    for (int i = 0; i < kBands; ++i)
+        for (const int beside : {i - 1, i + 1})
+            if (beside >= 0 && beside < kBands)
+                clustered[std::size_t(i)] = std::max(clustered[std::size_t(i)], .45f * out[std::size_t(beside)]);
+    return clustered;
+}
+
+float spikeLevel(const std::vector<float>& bands, int spike) {
+    return bands[std::size_t(spike < kBands ? spike : kSpikes - 1 - spike)];
 }
 
 constexpr float kStep = 2.f * kPi / float(kSpikes);
 
-// The star's outline: a point per spike, a notch between neighbours.
+// The ring's outline: a point per sounding band, the bare circle everywhere else.
 SkPath starOutline(const std::vector<float>& segment, SkPoint center, float radius, float height, float rotation) {
     SkPathBuilder path;
     for (int i = 0; i < kSpikes; ++i) {
@@ -184,7 +211,7 @@ void drawShockWaves(SkCanvas& canvas, const Palette& colors, const VisualizerFea
         const float life = beat.bar ? 1.1f : .8f, x = (now - beat.seconds) / life;
         if (x >= 1.f || (!beat.bar && beat.strength < .45f)) return;
         const float energy = energyAt(features, audioMs);
-        const auto segment = segmentLevels(features, double(beat.seconds) * 1000.0 + 50.0);
+        const auto segment = soundingBands(features, double(beat.seconds) * 1000.0 + 40.0);
         const float out = 1.f - std::pow(1.f - x, 2.6f);
         const float r = radius * (1.05f + (beat.bar ? 1.75f : 1.1f) * out);
         const float fade = std::pow(1.f - x, 1.7f) * std::min(x / .05f, 1.f);
@@ -243,7 +270,8 @@ void drawCrystals(SkCanvas& canvas, const Palette& colors, const std::vector<flo
     SkPathBuilder lit, shaded, edges;
     for (int i = 0; i < kSpikes; ++i) {
         const float a = rotation + float(i) * kStep, middle = a + kStep * .5f;
-        const float h = 5.f * unit + height * spikeLevel(segment, i);
+        const float h = height * spikeLevel(segment, i);
+        if (h < 2.f * unit) continue;
         const SkPoint left = polar(center, radius, a), right = polar(center, radius, a + kStep);
         for (const float side : {1.f, -.42f}) {
             const SkPoint tip = polar(center, std::max(radius + side * h, radius * .45f), middle);
@@ -297,9 +325,9 @@ void drawEchoes(SkCanvas& canvas, const Palette& colors, const VisualizerFeature
     middle.addCircle(center.x(), center.y(), radius);
     canvas.clipPath(middle.detach(), SkClipOp::kDifference, true);
     for (int k = 1; k <= 5; ++k) {
-        const auto segment = segmentLevels(features, audioMs - 55.0 * k);
-        const float grown = 1.f + .05f * float(k);
-        const SkPath star = starOutline(segment, center, radius * grown, height * grown, rotation - .022f * float(k));
+        const auto segment = soundingBands(features, audioMs - 55.0 * k);
+        const float grown = 1.f + .09f * float(k);
+        const SkPath star = starOutline(segment, center, radius, height * grown, rotation - .022f * float(k));
         const SkColor4f tint = mix(colors.a, colors.b, float(k) / 5.f);
         paint.setColor4f(withAlpha(tint, alpha * .13f * std::pow(.78f, float(k))));
         canvas.drawPath(star, paint);
@@ -356,12 +384,13 @@ void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
     drawBackground(canvas, colors, beat, seconds, center, width, height, alpha, visualizer.background);
 
     // Drawn in before the beat, thrown open on it.
-    const float radius = 268.f * unit * (.88f + .12f * beat.energy) * (1.f + .085f * beat.punch - .045f * beat.inhale);
-    const float spikes = 205.f * unit * std::min(visualizer.intensity, 1.35f) * (.7f + .3f * beat.energy)
-        * (1.f + .22f * beat.punch);
-    const float rotation = -kPi * .5f + float(seconds) * .03f + beat.turns * 2.f * kPi / float(kSpikes);
+    const float radius = 268.f * unit * (.88f + .12f * beat.energy) * (1.f + .055f * beat.punch - .04f * beat.inhale);
+    // The height belongs to the sound alone: beats move the ring, not the spectrum.
+    const float spikes = 225.f * unit * std::min(visualizer.intensity, 1.35f);
+    // Every pitch keeps its place, or the ring could not be read; the dial and the colours turn.
+    const float rotation = -kPi * .5f + .02f * smoothNoise(seconds * .2, 34u);
     const float colorTurn = float(seconds) * .25f + beat.turns * .3f;
-    const auto segment = segmentLevels(features, audioMs + 50.0);
+    const auto segment = soundingBands(features, audioMs);
 
     {
         SkAutoCanvasRestore restore(&canvas, true);

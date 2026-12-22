@@ -78,6 +78,6 @@ struct VisualizerFrame {
     const VisualizerFeatures* features = nullptr;
 };
 VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double audioMs);
-// The 100 ms spectrum at any moment, one value per bin of `features.snap`.
-std::vector<float> snapSpectrumAt(const VisualizerFeatures& features, double audioMs);
+// A spectrum at any moment, one value per bin.
+std::vector<float> spectrumAt(const LinearSpectrum& source, double audioMs);
 }

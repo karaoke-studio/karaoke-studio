@@ -652,6 +652,26 @@ def test_sidecar_frames_depend_only_on_their_time(binary, tmp_path, preset) -> N
 
 
 @pytest.mark.real_skia
+def test_pulse_shape_stays_flat_where_nothing_sounds(binary, tmp_path) -> None:
+    """单音只让自己所在的位置凸起，其余频段贴着圆环。"""
+    audio = tmp_path / "tone.wav"
+    audio.write_bytes(b"tone")
+    config = AudioVisualizerConfig(enabled=True, variant="pulse", show_background=False, show_progress=False)
+    features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: _sine(300.0, 4.0),
+                               cache_dir=tmp_path / "cache")
+    ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+    alpha = _render(binary, ir, [3_000])[0][..., 3]
+    rows, columns = np.mgrid[0:270, 0:480]
+    radius, angle = np.hypot(rows - 135, columns - 240), np.degrees(np.arctan2(rows - 135, columns - 240))
+    outside = (radius > 78) & (radius < 105)  # 圆环半径约 67，尖峰最高到 120 左右
+    # 50–1900 Hz 从正上方按音高排到正下方：300 Hz 恰好在左右两侧的正中。
+    sounding = outside & (np.minimum(np.abs(angle), 180 - np.abs(angle)) < 5)
+    silent = outside & (np.minimum(np.abs(angle), 180 - np.abs(angle)) > 25)
+    assert alpha[sounding].max() > 200
+    assert (alpha[silent] > 120).mean() < 0.01
+
+
+@pytest.mark.real_skia
 def test_pulse_shape_flares_on_the_beat(binary, tmp_path) -> None:
     from krok_helper.subtitle_render.engine.visualizer.feature_file import decode_features as decode
 
