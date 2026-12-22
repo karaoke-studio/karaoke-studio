@@ -341,6 +341,10 @@ class SkiaThumbnailSlot(QObject):
     def ready(self) -> bool:
         return self._entry is not None
 
+    @property
+    def rows(self):
+        return self._entry.rows if self._entry is not None else ()
+
     def frame(self, t_ms: float) -> Optional[QImage]:
         """The cropped frame at or just before ``t_ms`` (the first one before it)."""
         return None if self._entry is None else self._entry.frame_at(t_ms)

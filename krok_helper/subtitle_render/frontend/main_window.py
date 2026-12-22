@@ -4336,6 +4336,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.set_title_duration_provider(
             self._title_total_duration_ms
         )
+        self._property_panel.set_layout_source_provider(self._layout_editor_source)
         self._property_panel.set_layout_usage_provider(
             self._layout_usage_summary
         )
@@ -9753,6 +9754,21 @@ class SubtitleRenderWindow(QWidget):
             self._record_track_mutation(mutation)
             self._refresh_after_layout_assignment()
 
+    def _layout_editor_source(self):
+        from ..domain.models import style_for_track
+        from .properties.layout_preview import LayoutSource
+
+        track = self._active_track()
+        plan = self._current_roll_plan()
+        now = self._transport_bar.current_time_ms
+        return LayoutSource(
+            track=track,
+            time_ms=now - plan.lyric_shift_ms - style_for_track(self._style, track).timing_offset_ms,
+            video=self._video_path,
+            video_ms=max(0, now - plan.pre_ms),
+            ffmpeg_dir=self._resolve_ffmpeg_dir(),
+        )
+
     def _layout_usage_summary(self) -> dict[str, tuple[int, int]]:
         """当前工程各布局的在用量（布局名 → (页面数, 歌词行数)）。
 
@@ -9765,23 +9781,23 @@ class SubtitleRenderWindow(QWidget):
         for track in self._all_tracks():
             plan = track.page_plan
             if plan is not None:
-                for page in getattr(plan, "pages", ()):
-                    layout_id = str(getattr(page, "layout_id", ""))
-                    if layout_id and layout_id != "default":
+                for section in plan.sections:
+                    for page in section.pages:
+                        layout_id = page.layout_id or "default"
                         pages_by_id[layout_id] = pages_by_id.get(layout_id, 0) + 1
             else:
                 for line in track.lines:
                     index = int(getattr(line, "layout_index", 0) or 0)
-                    if index > 0:
+                    if index >= 0 and not line.is_blank and line.chars:
                         lines_by_index[index] = lines_by_index.get(index, 0) + 1
         summary: dict[str, tuple[int, int]] = {}
-        for layout in self._style.layouts:
+        for layout in (self._style.default_layout, *self._style.layouts):
             pages = pages_by_id.get(str(layout.layout_id or ""), 0)
             if pages:
                 summary[layout.name] = (pages, 0)
         for index, lines in lines_by_index.items():
-            if 1 <= index <= len(self._style.layouts):
-                name = self._style.layouts[index - 1].name
+            if 0 <= index <= len(self._style.layouts):
+                name = self._style.layouts[index - 1].name if index else self._style.default_layout.name
                 pages, known_lines = summary.get(name, (0, 0))
                 summary[name] = (pages, known_lines + lines)
         return summary

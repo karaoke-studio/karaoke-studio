@@ -474,3 +474,43 @@ def test_line_band_preview_shows_skia_and_a_placeholder_while_pending(skia_servi
     finally:
         band_preview_dialog.band_placeholder_pixmap = original
         label.deleteLater()
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_layout_editor_uses_rendered_row_boxes_and_free_offsets(binary, application, vertical):
+    from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar(c, 1000 + row * 2000 + i * 300) for i, c in enumerate(text)],
+                   end_ms=2500 + row * 2000)
+        for row, text in enumerate(("AB", "CD"))
+    ])
+    style = Style(font_size_px=38, vertical=vertical, smart_horizontal="none", line_y_margin_px=50)
+    layout = style.default_layout
+    sample = page_clip(track, (0, 1), style, layout, (640, 480))
+    before = _render(sample)
+    assert len(before.rows) == 2
+    assert _ink(before.images[0]) > 0
+    moved = replace(layout, line_offsets_y=[-18, 7])
+    after = _render(page_clip(track, (0, 1), style, moved, (640, 480)))
+    for old, new, dy in zip(before.rows, after.rows, moved.line_offsets_y, strict=True):
+        assert new.rect[0] == old.rect[0]
+        assert new.rect[1] == pytest.approx(old.rect[1] + dy)
+    if not vertical:
+        assert after.origin[1] == before.origin[1] - 18
+        assert after.images[0].height() == before.images[0].height() + 25
+    assert track.lines[0].display_start_override_ms is None
+
+
+def test_layout_editor_single_line_shows_smart_center_shift(binary, application):
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    style = Style(font_size_px=32, line_alignments=["left"], line_y_margin_px=50,
+                  horizontal_margin_px=21, smart_horizontal="equal_margins")
+    track = sample_lyric_track(1000)
+    loop = _render(page_clip(track, (0,), style, style.default_layout, (1280, 720)))
+    row, = loop.rows
+    assert row.rect[0] + row.rect[2] / 2 == pytest.approx(640)
+    assert row.shift == pytest.approx(row.rect[0] - 21)
+    assert _ink(loop.images[0]) > 0

@@ -41,6 +41,13 @@ def lane_offset_x(
     return int(style.line_offsets_x[index]) if index < len(style.line_offsets_x) else 0
 
 
+def lane_offset_y(
+    style: Style, lane: int | None, page_line_count: int | None = None,
+) -> int:
+    index = lane_slot(style, lane, page_line_count)
+    return int(style.line_offsets_y[index]) if index < len(style.line_offsets_y) else 0
+
+
 def row_layout_params(style: Style, lane: int | None) -> tuple[str, int, int]:
     if lane == 1:
         return style.row2_align, style.row2_offset_x, style.row2_offset_y

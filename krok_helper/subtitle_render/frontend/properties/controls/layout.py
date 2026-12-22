@@ -716,19 +716,40 @@ class _LayoutSchematic(QWidget):
     """布局示意图（借鉴 N3）：微缩屏幕 + 色条，不读数字也能看懂当前布局的
     行数、对齐、锚定和余白。跟随属性修改实时刷新。"""
 
+    activated = Signal()
     _DEFAULT_VIRTUAL_W = 1920.0
     _DEFAULT_VIRTUAL_H = 1080.0
     _DISPLAY_HEIGHT = 150
-    # 色条宽度做些许长短变化，模拟真实歌词行（N3 同款处理）
-    _BAR_RATIOS = (0.58, 0.46, 0.53, 0.42, 0.5, 0.44, 0.55, 0.47)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        bind(self.setToolTip, "点击编辑布局")
+        bind(self.setAccessibleName, "布局编辑器")
         self._state: dict = {}
         self._virtual_width = self._DEFAULT_VIRTUAL_W
         self._virtual_height = self._DEFAULT_VIRTUAL_H
         self.setFixedHeight(self._DISPLAY_HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
+            self.activated.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.activated.emit()
+        else:
+            super().keyPressEvent(event)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
 
     def set_output_size(self, width: int, height: int) -> None:
         """Use the real output canvas for pixel mapping and screen aspect ratio."""
@@ -750,21 +771,9 @@ class _LayoutSchematic(QWidget):
             self.update()
 
     def _bar_specs(self) -> list[tuple[str, float, float]]:
-        """Return ``(align, offset_x, offset_y)`` per displayed row."""
-        state = self._state
-        mode = state.get("mode", "asymmetric")
-        alignments = list(state.get("alignments") or ["left"])
-        if not state.get("dual_line", True):
-            alignments = alignments[:1]
-        if mode == "per_row":
-            return [
-                (align, float(dx), float(dy))
-                for align, dx, dy in state.get("rows", [("left", 0, 0)])
-            ]
-        if mode == "center":
-            return [("center", 0.0, 0.0) for _ in alignments]
-        offsets = list(state.get("offsets_x") or []) + [0] * len(alignments)
-        return [(align, float(offsets[index]), 0.0) for index, align in enumerate(alignments)]
+        from ..layout_edit import row_specs
+
+        return row_specs(self._state["layout"]) if self._state else []
 
     def paintEvent(self, event: Any) -> None:
         state = self._state
@@ -792,126 +801,35 @@ class _LayoutSchematic(QWidget):
             return
         painter.setClipRect(screen)
 
-        font_px = max(20.0, min(200.0, float(state.get("font_px", 70))))
-        gap = float(state.get("gap", 0))
-        y_margin = float(state.get("y_margin", 0))
-        h_margin = float(state.get("h_margin", 0))
-        y_position = state.get("y_position", "bottom")
-        specs = self._bar_specs()
+        from ..layout_edit import row_boxes
 
-        guide_color = QColor(p.text_secondary)
-        guide_color.setAlphaF(0.55)
-        guide_pen = QPen(guide_color, 1, Qt.PenStyle.DashLine)
-
-        bar_color = QColor(p.accent_primary)
-
-        if state.get("vertical"):
-            self._paint_vertical(
-                painter, screen, scale, specs, font_px, gap, y_margin, h_margin,
-                y_position, guide_pen, bar_color,
-            )
-        else:
-            self._paint_horizontal(
-                painter, screen, scale, specs, font_px, gap, y_margin, h_margin,
-                y_position, guide_pen, bar_color,
-            )
+        layout = state["layout"]
+        vertical = state["vertical"]
+        boxes, _ = row_boxes(layout, (self._virtual_width, self._virtual_height),
+                             state["font_px"], vertical)
+        color = QColor(p.text_secondary)
+        color.setAlphaF(.55)
+        painter.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
+        m = layout.horizontal_margin_px * scale
+        if not vertical and m > 0:
+            for x in (screen.left() + m, screen.right() - m):
+                painter.drawLine(QPointF(x, screen.top()), QPointF(x, screen.bottom()))
+        margin = layout.line_y_margin_px * scale
+        if margin > 0 and layout.line_y_position != "center":
+            y = screen.top() + margin if layout.line_y_position == "top" else screen.bottom() - margin
+            painter.drawLine(QPointF(screen.left(), y), QPointF(screen.right(), y))
+        painter.translate(screen.topLeft())
+        painter.scale(scale, scale)
+        for box in boxes:
+            painter.fillRect(box, QColor(p.accent_primary))
+        painter.resetTransform()
+        if self.underMouse() or self.hasFocus():
+            painter.setPen(QColor("#FFFFFF"))
+            painter.setBrush(QColor("#243044"))
+            box = QRectF(screen.right() - 30, screen.top() + 6, 24, 24)
+            painter.drawRoundedRect(box, 5, 5)
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "⤢")
         painter.end()
-
-    def _paint_horizontal(
-        self, painter, screen, scale, specs, font_px, gap, y_margin, h_margin,
-        y_position, guide_pen, bar_color,
-    ) -> None:
-        count = len(specs)
-        bar_h = font_px
-        block_h = count * bar_h + (count - 1) * gap
-        if y_position == "top":
-            y0 = y_margin
-        elif y_position == "center":
-            y0 = (self._virtual_height - block_h) / 2
-        else:
-            y0 = self._virtual_height - y_margin - block_h
-
-        painter.setPen(guide_pen)
-        if h_margin > 0:
-            for x in (h_margin, self._virtual_width - h_margin):
-                painter.drawLine(
-                    QPointF(screen.left() + x * scale, screen.top()),
-                    QPointF(screen.left() + x * scale, screen.bottom()),
-                )
-        if y_margin > 0 and y_position != "center":
-            guide_y = (
-                y_margin if y_position == "top" else self._virtual_height - y_margin
-            )
-            painter.drawLine(
-                QPointF(screen.left(), screen.top() + guide_y * scale),
-                QPointF(screen.right(), screen.top() + guide_y * scale),
-            )
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(bar_color)
-        usable_w = max(100.0, self._virtual_width - 2 * h_margin)
-        for index, (align, dx, dy) in enumerate(specs):
-            bar_w = usable_w * self._BAR_RATIOS[index % len(self._BAR_RATIOS)]
-            if align == "left":
-                x = h_margin
-            elif align == "right":
-                x = self._virtual_width - h_margin - bar_w
-            else:
-                x = (self._virtual_width - bar_w) / 2
-            y = y0 + index * (bar_h + gap)
-            painter.drawRect(
-                QRectF(
-                    screen.left() + (x + dx) * scale,
-                    screen.top() + (y + dy) * scale,
-                    bar_w * scale,
-                    bar_h * scale,
-                )
-            )
-
-    def _paint_vertical(
-        self, painter, screen, scale, specs, font_px, gap, y_margin, h_margin,
-        y_position, guide_pen, bar_color,
-    ) -> None:
-        """竖排近似示意：行变成从右往左排的竖条，对齐映射到上/中/下。"""
-        count = len(specs)
-        col_w = font_px
-        block_w = count * col_w + (count - 1) * gap
-        if y_position == "top":
-            x0 = y_margin
-        elif y_position == "center":
-            x0 = (self._virtual_width - block_w) / 2
-        else:
-            x0 = self._virtual_width - y_margin - block_w
-
-        painter.setPen(guide_pen)
-        if h_margin > 0:
-            for y in (h_margin, self._virtual_height - h_margin):
-                painter.drawLine(
-                    QPointF(screen.left(), screen.top() + y * scale),
-                    QPointF(screen.right(), screen.top() + y * scale),
-                )
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(bar_color)
-        usable_h = max(100.0, self._virtual_height - 2 * h_margin)
-        for index, (align, dx, dy) in enumerate(specs):
-            col_h = usable_h * self._BAR_RATIOS[index % len(self._BAR_RATIOS)]
-            if align == "left":
-                y = h_margin
-            elif align == "right":
-                y = self._virtual_height - h_margin - col_h
-            else:
-                y = (self._virtual_height - col_h) / 2
-            # 第1行在最右（竖排从右往左读）
-            x = x0 + (count - 1 - index) * (col_w + gap)
-            painter.drawRect(
-                QRectF(
-                    screen.left() + (x + dx) * scale,
-                    screen.top() + (y + dy) * scale,
-                    col_w * scale,
-                    col_h * scale,
-                )
-            )
 
 
 class _SchematicBoard(QWidget):

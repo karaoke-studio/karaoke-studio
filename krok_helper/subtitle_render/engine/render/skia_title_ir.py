@@ -68,7 +68,9 @@ def position_title_row(title, local, item, line, width, baselines):
         x = width - style.horizontal_margin_px - half_edge - local.layout_width
     else:
         x = (width - local.layout_width) / 2
-    return local, LinePosition(x + row_offset, baselines[row])
+    offsets_y = title.get('row_offsets_y') or ()
+    dy = offsets_y[row] if row < len(offsets_y) else 0
+    return local, LinePosition(x + row_offset, baselines[row] + dy)
 
 
 def _title_color(title):

@@ -254,6 +254,7 @@ from krok_helper.subtitle_render.domain.models import (
     layout_capacity,
     layout_display_name,
     LYRICS_LAYOUT_CHAR_FIELDS,
+    LYRICS_LAYOUT_GEOMETRY_FIELDS,
     effective_ruby_font_size_px,
     effective_ruby_latin_font_size_px,
     materialize_ruby_decoration_changes,
@@ -1022,6 +1023,8 @@ class PropertyPanel(QWidget):
         self._pending_before_state = False
         self._role_sample_allowed = True
         self._layout_output_size = None
+        self._layout_source_provider = None
+        self._layout_editor = None
         self._lit_bpm_source_provider = None
         self._section_parent = None
         self._style = (
@@ -1570,6 +1573,8 @@ class PropertyPanel(QWidget):
     def set_project_generation(self, generation: int) -> None:
         """记录当前编辑的工程代号（宿主切换工程时推进）。"""
         if self._project_generation != generation:
+            if self._layout_editor is not None:
+                self._layout_editor.reject()
             self._singer_combo.close_stale_menu()
             if hasattr(self, "_layout_combo"):
                 self._layout_combo.close_stale_menu()
@@ -4085,15 +4090,14 @@ class PropertyPanel(QWidget):
         usage = (self._layout_usage_provider() or {}).get(name)
         if not usage:
             return ""
-        parts = []
         pages, lines = usage
-        if pages:
-            parts.append(t("{pages} 个页面", pages=pages))
-        if lines:
-            parts.append(t("{lines} 行歌词", lines=lines))
-        if not parts:
+        if not pages and not lines:
             return ""
-        return t("当前工程正在使用该布局（{usage}）。", usage='、'.join(parts))
+        if pages and lines:
+            detail = t("{pages} 个页面、{lines} 行歌词", pages=pages, lines=lines)
+        else:
+            detail = t("{pages} 个页面", pages=pages) if pages else t("{lines} 行歌词", lines=lines)
+        return t("当前工程正在使用该布局（{usage}）。", usage=detail)
 
     def _title_total_duration_ms(self) -> Optional[int]:
         if self._title_duration_provider is None:
@@ -4687,7 +4691,54 @@ class PropertyPanel(QWidget):
         return assign_btn_row
 
     def _make_row_structure_section(self) -> QFrame:
-        return self._layout_page_builder.make_row_structure_section()
+        section = self._layout_page_builder.make_row_structure_section()
+        self._layout_schematic.activated.connect(self._open_layout_editor)
+        return section
+
+    def set_layout_source_provider(self, provider):
+        self._layout_source_provider = provider
+
+    def _editable_layout(self):
+        source = self._current_layout_source()
+        return replace(source, line_alignments=self._current_layout_alignments())
+
+    def _open_layout_editor(self):
+        from .layout_editor import LayoutEditor
+        from .layout_preview import LayoutSource
+
+        if self._layout_editor is not None:
+            self._layout_editor.raise_()
+            self._layout_editor.activateWindow()
+            return
+        original = self._editable_layout()
+        index = self._current_layout_index()
+        source = self._layout_source_provider() if self._layout_source_provider else LayoutSource()
+        editor = LayoutEditor(original, self._style, self._layout_output_size or (1920, 1080),
+                              source, self._layout_usage_text(original.name), self)
+        self._layout_editor = editor
+
+        def finish(result):
+            self._layout_editor = None
+            editor.deleteLater()
+            if not result or editor.draft == original:
+                return
+            if self._current_layout_index() != index or self._editable_layout() != original:
+                fluent_warning(self, t("布局编辑器"), t("当前布局已改变，本次编辑未应用。请重新打开布局编辑器。"))
+                return
+            self._apply_edited_layout(editor.draft)
+            self._sync_layout_editor_controls()
+
+        editor.finished.connect(finish)
+        editor.show()
+
+    def _apply_edited_layout(self, layout):
+        index = self._current_layout_index()
+        changes = {key: getattr(layout, key) for key in LYRICS_LAYOUT_GEOMETRY_FIELDS}
+        if not index and self._style.horizontal_margin_px != layout.horizontal_margin_px:
+            changes.update(upper_line_left_margin_px=layout.horizontal_margin_px,
+                           lower_line_right_margin_px=layout.horizontal_margin_px)
+        self._update_style(_force_global=True, dual_line_layout=True, line_horizontal_layout="asymmetric",
+                           **self._layout_controller.field_changes(self._style, index, changes))
 
     def _make_vertical_layout_section(self) -> QFrame:
         return self._layout_page_builder.make_vertical_section()
@@ -5051,33 +5102,6 @@ class PropertyPanel(QWidget):
         offsets[index] = value
         self._update_layout_field(line_offsets_x=offsets)
 
-    def _update_direct_line_alignments(
-        self, alignments: list[str], offsets: list[int] | None = None,
-    ) -> None:
-        """行列表是新 UI 的唯一水平布局来源，写入时将旧模式归一化。"""
-        normalized = [_normalize_horizontal_align(value) for value in alignments]
-        if offsets is None:
-            offsets = self._current_layout_offsets()
-        offsets = (list(offsets) + [0] * len(normalized))[:len(normalized)]
-        index = self._current_layout_index()
-        if index <= 0:
-            self._update_style(
-                line_alignments=normalized,
-                line_offsets_x=offsets,
-                dual_line_layout=True,
-                line_horizontal_layout="asymmetric",
-            )
-            return
-        layouts = list(self._style.layouts)
-        layouts[index - 1] = replace(
-            layouts[index - 1], line_alignments=normalized, line_offsets_x=offsets
-        )
-        self._update_style(
-            layouts=layouts,
-            dual_line_layout=True,
-            line_horizontal_layout="asymmetric",
-        )
-
     def _rebuild_line_alignment_rows(self) -> None:
         while self._line_alignment_rows.count():
             item = self._line_alignment_rows.takeAt(0)
@@ -5125,49 +5149,32 @@ class PropertyPanel(QWidget):
         alignments = self._current_layout_alignments()
         if not (0 <= index < len(alignments)) or alignments[index] == value:
             return
-        alignments[index] = value
-        self._update_direct_line_alignments(alignments)
+        alignments[index] = _normalize_horizontal_align(value)
+        self._apply_edited_layout(replace(self._editable_layout(), line_alignments=alignments))
 
     def _on_add_line_alignment(self) -> None:
-        alignments = self._current_layout_alignments()
-        if len(alignments) >= 8:
-            return
-        offsets = self._current_layout_offsets()
-        if self._current_layout_source().line_y_position == "bottom":
-            offsets.insert(0, 0)
-            alignments.insert(0, alignments[0])
-        else:
-            alignments.append(alignments[-1])
-            offsets.append(0)
-        self._update_direct_line_alignments(alignments, offsets)
-        self._rebuild_line_alignment_rows()
+        self._resize_layout_rows()
 
     def _on_remove_line_alignment(self, index: int) -> None:
-        alignments = self._current_layout_alignments()
-        if len(alignments) <= 1 or not (0 <= index < len(alignments)):
-            return
-        offsets = self._current_layout_offsets()
-        del offsets[index]
-        del alignments[index]
-        self._update_direct_line_alignments(alignments, offsets)
-        self._rebuild_line_alignment_rows()
+        if 0 <= index < len(self._current_layout_alignments()):
+            self._resize_layout_rows(index)
+
+    def _resize_layout_rows(self, remove=None):
+        from .layout_edit import resize_rows
+
+        current = self._editable_layout()
+        updated = resize_rows(current, remove)
+        if current != updated:
+            self._apply_edited_layout(updated)
+            self._rebuild_line_alignment_rows()
 
     def _refresh_layout_schematic(self) -> None:
         if "layout" in self._pending_pages or not hasattr(self, "_layout_schematic"):
             return
-        values = self._current_layout_values()
-        style = self._style
         self._layout_schematic.set_state(
-            mode="asymmetric",
-            dual_line=True,
-            alignments=self._current_layout_alignments(),
-            offsets_x=self._current_layout_offsets(),
-            y_position=values["line_y_position"],
-            y_margin=int(values["line_y_margin_px"]),
-            gap=int(values["line_gap_px"]),
-            h_margin=int(values["horizontal_margin_px"]),
-            font_px=int(style.font_size_px or 70),
-            vertical=bool(style.vertical),
+            layout=self._editable_layout(),
+            font_px=max(int(self._style.font_size_px), 1),
+            vertical=bool(self._style.vertical),
         )
 
     def _make_timing_section(self) -> QFrame:

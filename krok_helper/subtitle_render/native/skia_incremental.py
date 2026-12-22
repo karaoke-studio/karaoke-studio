@@ -37,7 +37,7 @@ def encode_preview_scene(ir):
 def _key(tracks, style, options):
     return (capabilities_generation(), _signature((tracks, style), colors=True, animations=True),
             value_signature({k: v for k, v in options.items()
-                if k not in {'metrics_session', 'layout_cache', 'extra_tracks', 'missing_fallbacks'}}))
+                if k not in {'metrics_session', 'layout_cache', 'extra_tracks', 'missing_fallbacks', 'on_layout'}}))
 
 
 def _signature(value, *, colors=False, animations=False):
@@ -141,6 +141,8 @@ class SkiaSceneCompiler:
         if not isinstance(track, TimingTrack) or not isinstance(style, Style):
             return full_compile(track, style, **options)
         style = snapshot_lower_romaji_options(style)
+        # An editor needs the measured boxes even on a paint-only change.
+        force_full = force_full or options.get('on_layout') is not None
         tracks = (track, *(options.get('extra_tracks') or ()))
         # The signature is immutable even when the GUI later edits its models.
         with layout_pass():

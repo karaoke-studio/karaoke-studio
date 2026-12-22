@@ -248,3 +248,28 @@ def test_layout_catalog_with_reference_height_mismatch_imports(
     assert imported.line_gap_px == 30  # 60 (1080) → 30 (540)
     window.close()
     window.deleteLater()
+
+
+def test_canvas_applies_as_one_workbench_edit(qapp, answer_dialogs):
+    from krok_helper.subtitle_render.domain.timing import TimingTrack, TrackPagePlan, TrackSection, TrackPage
+
+    window = mw.SubtitleRenderWindow(embedded=True, settings_provider=_Recorder())
+    panel = window._property_panel
+    panel.select_layout_index(0)
+    original = panel.subtitle_style.default_layout
+    panel._layout_schematic.activated.emit()
+    editor = panel._layout_editor
+    editor.mode.setCurrentIndex(1)
+    editor.y.setValue(-11)
+    editor.fields["line_gap_px"].setValue(89)
+    editor.accept()
+    assert window._style.line_offsets_y[0] == -11
+    assert window._style.line_gap_px == 89
+    window._undo_edit()
+    assert window._style.default_layout == original
+    window._redo_edit()
+    assert window._style.line_offsets_y[0] == -11
+    window._timing_track = TimingTrack(page_plan=TrackPagePlan([TrackSection([TrackPage(2)])]))
+    assert window._layout_usage_summary()[original.name] == (1, 0)
+    window.close()
+    window.deleteLater()

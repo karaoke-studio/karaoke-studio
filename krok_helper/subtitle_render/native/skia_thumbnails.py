@@ -37,6 +37,7 @@ class ThumbnailClip:
     dpr: float
     times_ms: tuple[int, ...]
     duration_ms: int
+    measure_rows: bool = False
 
     @property
     def pixel_size(self) -> tuple[int, int]:
@@ -51,6 +52,7 @@ class ThumbnailLoop:
     images: tuple[QImage, ...]
     origin: tuple[int, int]
     pixel_size: tuple[int, int]
+    rows: tuple[ThumbnailRow, ...] = ()
 
     @property
     def nbytes(self) -> int:
@@ -98,6 +100,7 @@ def thumbnail_style(style, **overrides):
         line_horizontal_layout="center",
         line_alignments=["center"],
         line_offsets_x=[],
+        line_offsets_y=[],
         horizontal_margin_px=0,
         smart_horizontal="none",
         layouts=[],
@@ -129,6 +132,45 @@ def thumbnail_logical_size(style, pixel_size: tuple[int, int], *, font_px: float
     return logical, width / logical[0]
 
 
+@dataclass(frozen=True)
+class ThumbnailRow:
+    slot: int
+    rect: tuple[float, float, float, float]
+    shift: float
+    extra: float
+
+
+def thumbnail_rows(prepared, width, height):
+    """Capture aligned row boxes in output pixels, before cropping the preview."""
+    from ..engine.layout.line.alignment import lane_slot
+    from ..engine.layout.line.skia_placement import horizontal_frame
+    from ..engine.layout.line.skia_vertical import vertical_line_box
+
+    geometry = prepared.geometry
+    for item in prepared.plan.lines:
+        i = item.track_index
+        style = item.layout_style
+        measured = prepared.measured.lines[i]
+        slot = lane_slot(style, item.lane, item.page_line_count)
+        if style.vertical:
+            extra = geometry.vertical_reading_allowances[i]
+            count = len(geometry.locals[i].cells)
+            x, y, step, _ = vertical_line_box(item, measured, count, width, height, extra)
+            size = style.font_size_px
+            yield ThumbnailRow(slot, (x - size / 2, y, size, count * step), 0, extra)
+        else:
+            left, right = geometry.horizontal_extent(item, width, height)
+            up, down, extra = horizontal_frame(style, measured.baseline_metrics, measured.row_frame)
+            y = geometry.position(item, width, height).baseline_y - up
+            shift = geometry.smart.shift(item, width)
+            if item.center_override:
+                # Single-line smart centering is part of the base anchor.
+                margin = style.horizontal_margin_px
+                delta = (width - (right - left)) / 2 - margin
+                shift = {"left": delta, "center": 0, "right": -delta}[style.line_alignments[slot]]
+            yield ThumbnailRow(slot, (left, y, right - left, up + down), shift, extra)
+
+
 class SkiaThumbnailRenderer:
     """A raster Skia sidecar owned by one worker thread."""
 
@@ -151,13 +193,19 @@ class SkiaThumbnailRenderer:
         process = self._ensure()
         try:
             width, height = clip.logical_size
+            options = {}
+            rows = []
+            if clip.measure_rows:
+                def capture(prepared):
+                    rows[:] = thumbnail_rows(prepared, width, height)
+                options["on_layout"] = capture
             process.configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
-                              fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1))
+                              fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
             times = sorted({int(t) for t in clip.times_ms})
             frames: dict[int, QImage] = {}
             for start in range(0, len(times), _CHUNK_FRAMES):
                 frames.update(self._render_range(process, times[start:start + _CHUNK_FRAMES]))
-            return crop_loop(frames, clip.pixel_size)
+            return replace(crop_loop(frames, clip.pixel_size), rows=tuple(rows))
         except BaseException:
             # A failed configure or range leaves the sidecar in an unknown
             # protocol state; the next clip starts a fresh process.

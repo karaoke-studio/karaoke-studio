@@ -492,6 +492,8 @@ class LyricsLayout:
     )
     line_offsets_x: list[int] = field(default_factory=list)
     """各布局行位的额外水平偏移（px）；缺省为 0，正值向右。"""
+    line_offsets_y: list[int] = field(default_factory=list)
+    """空列表采用规则布局；自由布局为每个行位保存相对行网格的偏移，正值向下。"""
     letter_spacing_px: Optional[int] = None
     space_width_percent: Optional[int] = None
     """空格宽度（占字号百分比）的布局级覆盖；``None`` 继承全局 ``Style``。"""
@@ -511,6 +513,7 @@ LYRICS_LAYOUT_GEOMETRY_FIELDS: tuple[str, ...] = (
     "horizontal_margin_px",
     "line_alignments",
     "line_offsets_x",
+    "line_offsets_y",
     "force_top_bottom_n3",
 )
 
@@ -1211,6 +1214,8 @@ class Style:
     长度，因此 Bottom 锚定的「从下往上取列表末尾」与正序索引等价。"""
     line_offsets_x: list[int] = field(default_factory=list)
     """各布局行位的额外水平偏移（px）；缺省为 0，正值向右。"""
+    line_offsets_y: list[int] = field(default_factory=list)
+    """空列表采用规则布局；自由布局为每个行位保存相对行网格的偏移，正值向下。"""
 
     horizontal_margin_px: int = 50
     """左右余白（N3 ``HorizontalMargin``）：Left 行左缘贴此值，Right 行右缘贴
@@ -3195,7 +3200,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             )
         elif key == "smart_horizontal":
             changes[key] = value if value in SMART_HORIZONTALS else defaults.smart_horizontal
-        elif key == "line_offsets_x":
+        elif key in {"line_offsets_x", "line_offsets_y"}:
             changes[key] = _line_offsets_from_payload(value)
         elif key == "line_alignments":
             changes[key] = _line_alignments_from_payload(value)
@@ -3853,6 +3858,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
             line_gap_px=scaled(layout.line_gap_px),
             horizontal_margin_px=scaled(layout.horizontal_margin_px),
             line_offsets_x=[scaled(value) for value in layout.line_offsets_x],
+            line_offsets_y=[scaled(value) for value in layout.line_offsets_y],
             letter_spacing_px=(
                 None
                 if layout.letter_spacing_px is None
@@ -3876,6 +3882,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
         line_gap_px=scaled(style.line_gap_px),
         horizontal_margin_px=margin,
         line_offsets_x=[scaled(value) for value in style.line_offsets_x],
+        line_offsets_y=[scaled(value) for value in style.line_offsets_y],
         letter_spacing_px=scaled(style.letter_spacing_px),
         ruby_interval_px=scaled(style.ruby_interval_px),
         ruby_gap_px=scaled(style.ruby_gap_px),
@@ -4149,6 +4156,7 @@ def lyrics_layout_to_dict(layout: LyricsLayout) -> dict:
         "horizontal_margin_px": layout.horizontal_margin_px,
         "line_alignments": list(layout.line_alignments),
         "line_offsets_x": list(layout.line_offsets_x),
+        "line_offsets_y": list(layout.line_offsets_y),
         "force_top_bottom_n3": layout.force_top_bottom_n3,
         "letter_spacing_px": layout.letter_spacing_px,
         "space_width_percent": layout.space_width_percent,
@@ -4181,6 +4189,7 @@ def lyrics_layout_from_dict(payload: object) -> LyricsLayout:
         ),
         line_alignments=_line_alignments_from_payload(payload.get("line_alignments")),
         line_offsets_x=_line_offsets_from_payload(payload.get("line_offsets_x")),
+        line_offsets_y=_line_offsets_from_payload(payload.get("line_offsets_y")),
         letter_spacing_px=(
             _int_value(payload.get("letter_spacing_px"), 0)
             if payload.get("letter_spacing_px") is not None

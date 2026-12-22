@@ -293,7 +293,7 @@ def _signal_font_box(item, measured):
             max(float(run['descent']) for run in reference))
 
 
-def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, **kwargs):
+def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, on_layout=None, **kwargs):
     if style.vertical:
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
@@ -321,6 +321,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
                                          dpr=kwargs.get('dpr', 1), cache=layout_cache, **plan_kwargs)
         if source_style.vertical:
             result = replace(result, plan=project_vertical_line_animations(result.plan))
+        if on_layout is not None:
+            on_layout(result)
         prepared.append(result)
         return result.plan
 

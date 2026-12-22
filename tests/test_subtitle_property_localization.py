@@ -790,3 +790,23 @@ def test_animation_category_tabs_and_headers_localize_across_languages(qapp, mon
     finally:
         panel.close()
         panel.deleteLater()
+
+
+def test_layout_editor_switches_language_without_committing(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+    from krok_helper.subtitle_render.frontend.properties.layout_editor import LayoutEditor
+
+    editor = LayoutEditor(LyricsLayout(name="上移"), Style(), (1280, 720))
+    editor.show()
+    try:
+        editor.mode.setCurrentIndex(1)
+        editor.y.setValue(14)
+        for language, expected in (("en_US", "Free layout"), ("ja_JP", "自由配置"), ("zh_CN", "自由布局")):
+            _use_catalog(monkeypatch, language)
+            qapp.sendEvent(editor, QEvent(QEvent.Type.LanguageChange))
+            assert editor.name.text() == "上移"
+            assert editor.mode.currentText() == expected
+            assert editor.draft.line_offsets_y == [14, 0]
+            assert editor.history_index == 2
+    finally:
+        editor.reject()
