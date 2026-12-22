@@ -13,8 +13,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import CheckBox, LineEdit, PushButton, ToolButton
 from qfluentwidgets import FluentIcon as FIF
+from qfluentwidgets import LineEdit, PushButton, ToolButton
 
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     font_style_for_ruby_cell,
@@ -304,19 +304,23 @@ class RoleEditor(QWidget):
 
     def _quick_controls(self):
         host = self.host
-        self.quick = QWidget(host._color_section)
+        self.quick = host._role_quick
         row = _row()
         self.quick.setLayout(row)
         self.quick_label = QLabel(self.quick)
         row.addWidget(self.quick_label)
-        self.enable = CheckBox("", self.quick)
-        icon_tip(self.enable, "启用或关闭描边 2")
-        self.enable.setFixedWidth(28)
-        self.enable.stateChanged.connect(self._enable_stroke)
-        row.addWidget(self.enable)
-        self.width_spin = timing_spin(0, 120, suffix=" px")
-        self.width_spin.valueChanged.connect(self._width)
-        row.addWidget(self.width_spin, 1)
+        # Reuse each slot's actual controls, including its three-state switch
+        # and inheritance rules. Only the selected layer takes up space.
+        strokes = _row()
+        strokes.setSpacing(2)
+        row.addLayout(strokes)
+        for first, enabled, second in host._font_stroke_controls.values():
+            bind(first.setAccessibleName, "描边宽度")
+            bind(enabled.setAccessibleName, "启用或关闭描边 2")
+            bind(second.setAccessibleName, "描边 2")
+            strokes.addWidget(first, 1)
+            strokes.addWidget(enabled)
+            strokes.addWidget(second, 1)
         self.font_summary = _FontLabel(self.quick)
         self.font_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.font_summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -537,13 +541,6 @@ class RoleEditor(QWidget):
             self.canvas.cancel()
             self._resize_font(field, self.slider.value())
 
-    def _width(self, value):
-        controls = self.host._font_stroke_controls[self.slot]
-        controls[2 if self.host._current_color_layer_key() == "stroke2" else 0].setValue(value)
-
-    def _enable_stroke(self, state):
-        self.host._font_stroke_controls[self.slot][1].setCheckState(Qt.CheckState(state))
-
     def _sync_tools(self):
         c = self.canvas
         field = size_field(c.role_style, *self.slot)
@@ -615,20 +612,15 @@ class RoleEditor(QWidget):
         self.font_summary.setToolTip(self.font_summary.text())
         self.font_summary.setVisible(layer == "text")
         self.quick_size.setVisible(layer == "text")
-        self.width_spin.setVisible(layer != "text")
         self.quick_label.setVisible(layer != "text")
         with QSignalBlocker(self.quick_size):
             self.quick_size.setRange(lo if not ratio else 1, max(4096, pixels))
             self.quick_size.setValue(pixels)
-        self.enable.setVisible(layer == "stroke2")
         self.quick_label.setText(t("描边宽度") if layer == "stroke" else t("描边 2"))
-        with QSignalBlocker(self.enable), QSignalBlocker(self.width_spin):
-            self.enable.setTristate(enabled.isTristate())
-            self.enable.setCheckState(enabled.checkState())
-            control = second if layer == "stroke2" else first
-            self.width_spin.setSpecialValueText(control.specialValueText())
-            self.width_spin.setValue(control.value())
-            self.width_spin.setEnabled(control.isEnabled())
+        for slot, (width, check, width2) in h._font_stroke_controls.items():
+            width.setVisible(slot == self.slot and layer == "stroke")
+            check.setVisible(slot == self.slot and layer == "stroke2")
+            width2.setVisible(slot == self.slot and layer == "stroke2")
 
     def sync_selection(self):
         if self._busy:

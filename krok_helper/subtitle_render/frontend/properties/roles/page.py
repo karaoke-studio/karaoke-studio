@@ -58,6 +58,11 @@ class RolePropertyPageBuilder:
         host._font_color_row = row
         host._color_section = yield from section_steps(host._make_color_section(parent=row, inline=True))
         yield
+        visual = self._editor_factory is not None and not host._appearance_only
+        if visual:
+            # Give the outline controls their final owner during incremental
+            # construction, before the role editor assembles the quick row.
+            host._role_quick = QWidget(host._color_section)
         host._font_section = yield from section_steps(host._make_font_section(parent=row, inline=True))
         yield
         for child in (host._color_section, host._font_section):
@@ -83,7 +88,7 @@ class RolePropertyPageBuilder:
                 "}"
             ),
         )
-        if self._editor_factory and not host._appearance_only:
+        if visual:
             host._role_editor = self._editor_factory(host, row)
             row.set_widgets(host._role_editor, divider, host._role_editor.inspector)
         else:
@@ -143,7 +148,7 @@ class RolePropertyPageBuilder:
             page_layout = page.layout()
             if page_layout is not None:
                 page_layout.activate()
-        # 四个字体页行数不同（日文 3 行、英数 6 行），用 DynamicStackedWidget 按当前页
+        # 四个字体页行数不同，用 DynamicStackedWidget 按当前页
         # 报告高度，避免日文页被英数页撑高；同时锁定最宽最小宽度，切 tab 时两侧分栏
         # 比例与断点不跳变。
         max_page_width = max(

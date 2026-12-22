@@ -389,7 +389,16 @@ def test_font_sample_clip_is_one_half_sung_cell_with_its_reading(script):
         FONT_SAMPLE_TEXT, FONT_SAMPLE_TIME_MS, font_sample_clip,
     )
 
-    clip = font_sample_clip(Style(font_size_px=80, karaoke_anim="utopia", sing_fx="heart"), script, 3.0)
+    source = Style(font_size_px=80, karaoke_anim="utopia", sing_fx="heart", entry_fx="sparkle",
+                   exit_fx="ripple", scanline_enabled=True, scanline_effect="sparkle",
+                   line_band_enabled=True, line_band_image="preset:stars", decoration_kind="both")
+    clip = font_sample_clip(source, script, 3.0)
+    assert not clip.style.line_band_enabled and source.line_band_enabled
+    assert not clip.style.scanline_enabled and clip.style.scanline_effect == "none"
+    assert clip.style.entry_fx == clip.style.exit_fx == "none"
+    assert clip.style.decoration_kind == "both"
+    assert clip.style.karaoke_colors == source.karaoke_colors
+    assert clip.style.stroke_width_px == source.stroke_width_px
     text, reading = FONT_SAMPLE_TEXT[script]
     line = clip.track.lines[0]
     assert [c.text for c in line.chars] == [text]

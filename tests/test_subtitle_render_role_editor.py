@@ -76,7 +76,7 @@ def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
             image = canvas.grab().toImage()
             assert (image.pixelColor(20, 20).lightness() < 128) == theme.is_dark
             assert editor.buttons["stroke"].isChecked() and editor.slot == ("ruby", "latin")
-            assert editor.width_spin.text() == "随日文 10 px"
+            assert panel._ruby_latin_stroke_width_spin.text() == "随日文 10 px"
         editor.background.click()
         editor.background.click()
         assert canvas.background == 2
@@ -99,7 +99,8 @@ def test_width_and_size_edits_reach_the_selected_font_slot(panel):
     e = panel._role_editor
     e.script._buttons["latin"].click()
     e._pick(1, "ruby", "stroke2")
-    e.width_spin.setValue(9)
+    assert panel._ruby_latin_stroke2_width_spin.isVisible()
+    panel._ruby_latin_stroke2_width_spin.setValue(9)
     assert panel.subtitle_style.ruby_latin_stroke2_width_px == 9
     assert panel.subtitle_style.stroke2_width_px == 5
     e._pick(1, "ruby", "text")
@@ -193,31 +194,36 @@ def test_facing_edges_do_not_expand_into_the_other_sample(panel):
 
 @pytest.mark.real_skia
 @pytest.mark.usefixtures("binary")
-def test_stars_do_not_expand_or_move_role_selection_masks(panel, qtbot):
-    from dataclasses import replace
+def test_role_samples_ignore_background_and_particles_in_both_modes(panel, qtbot):
+    from krok_helper.subtitle_render.engine.fx.particles import line_has_fx_particles
 
-    canvas = panel._role_editor.canvas
+    editor = panel._role_editor
+    canvas = editor.canvas
+    style = Style(
+        decoration_kind="both",
+        line_band_image="preset:stars",
+        line_band_enabled=True,
+        entry_fx="sparkle",
+        exit_fx="ripple",
+        sing_fx="twinkle",
+        scanline_enabled=True,
+        scanline_effect="sparkle",
+    )
+    panel.set_style(style)
+    canvas._request()
     sample = canvas.sample(0)
-    style = Style(decoration_kind="both", line_band_image="preset:stars")
-
-    def coverage(enabled):
-        panel.set_style(replace(style, line_band_enabled=enabled))
-        qtbot.waitUntil(
-            lambda: sample.picture.ready
-            and sample.clip.style.line_band_enabled == enabled
-            and sample.clip.style.line_band_image == "preset:stars"
-            and len(sample.masks) == 20,
-            timeout=15000,
-        )
-        # Compare coordinates on the uncropped canvas. The visible stars
-        # change the crop, but must not affect any selectable layer.
-        return {key: mask.rect.translated(*sample.display.origin) for key, mask in sample.masks.items()}
-
-    plain = coverage(False)
-    assert coverage(True) == plain
-    panel._role_editor.set_mode("font")
+    qtbot.waitUntil(lambda: len(sample.masks) == 20, timeout=15000)
+    assert not sample.clip.style.line_band_enabled and not line_has_fx_particles(sample.clip.style)
+    canvas.play(True)
+    qtbot.waitUntil(lambda: sample.picture.ready and len(sample.display.images) == 21, timeout=15000)
+    assert not sample.clip.style.line_band_enabled and not line_has_fx_particles(sample.clip.style)
+    canvas.play(False)
+    editor.set_mode("font")
     qtbot.waitUntil(lambda: canvas.sample(1).boxes.get("main") is not None, timeout=15000)
+    assert panel.subtitle_style.line_band_enabled and line_has_fx_particles(panel.subtitle_style)
     for col in (0, 1):
+        display_style = canvas.sample(col).clip.style
+        assert not display_style.line_band_enabled and not line_has_fx_particles(display_style)
         assert canvas.box(col, "ruby").bottom() < canvas.box(col, "main").top()
 
 

@@ -4860,7 +4860,7 @@ def test_space_width_spin_readback_follows_selected_layout(qapp):
     qapp.processEvents()
 
 
-def test_font_tabs_own_four_independent_stroke_groups(qapp):
+def test_role_colors_own_four_independent_stroke_groups(qapp):
     panel = PropertyPanel()
     panel.set_style(
         Style(
@@ -4886,20 +4886,19 @@ def test_font_tabs_own_four_independent_stroke_groups(qapp):
     assert panel._latin_stroke2_enabled_check.isChecked() is False
     assert panel._latin_stroke2_width_spin.value() == 4
     assert panel._latin_stroke2_width_spin.isEnabled() is False
-    for prefix in ("", "latin_", "ruby_", "ruby_latin_"):
-        enabled_check = getattr(panel, f"_{prefix}stroke2_enabled_check")
-        enabled_field = getattr(panel, f"_{prefix}stroke2_enabled_field")
-        width_field = getattr(panel, f"_{prefix}stroke2_width_field")
-        assert enabled_check.text() == ""
-        assert enabled_field is width_field
-    for field in (
-        panel._stroke_width_field,
-        panel._latin_stroke_width_field,
-        panel._ruby_stroke_width_field,
-        panel._ruby_latin_stroke_width_field,
-    ):
-        assert panel._font_section.isAncestorOf(field)
-        assert not panel._color_section.isAncestorOf(field)
+    editor = panel._role_editor
+    panel.resize(900, 800)
+    panel.show()
+    for (subject, script), (width, check, width2) in panel._font_stroke_controls.items():
+        editor.script._buttons[script].click()
+        editor._pick(0, subject, "stroke")
+        assert all(editor.quick.isAncestorOf(control) for control in (width, check, width2))
+        assert width.isVisible() and not check.isVisible() and not width2.isVisible()
+        editor.buttons["stroke2"].click()
+        assert not width.isVisible() and check.isVisible() and width2.isVisible()
+        editor.set_mode("font")
+        assert not any(control.isVisible() for control in (width, check, width2))
+        editor.set_mode("color")
 
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
@@ -5066,11 +5065,12 @@ def test_default_style_stroke2_sub_slots_show_inherited_state(qapp):
 def test_stroke2_checkbox_sits_tightly_beside_width_input(qapp):
     panel = PropertyPanel()
     panel.resize(900, 800)
-    panel._role_editor.set_mode("font")
+    panel._role_editor.buttons["stroke2"].click()
     panel.show()
     qapp.processEvents()
 
     checkbox = panel._stroke2_enabled_check
+    assert checkbox.isVisible()
     width_spin = panel._stroke2_width_spin
     assert checkbox.width() <= 30
     assert checkbox.parentWidget() is width_spin.parentWidget()
@@ -5079,7 +5079,7 @@ def test_stroke2_checkbox_sits_tightly_beside_width_input(qapp):
 
 
 def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
-    """日文页只有 3 行，不能被英数页（6 行）撑高，同排标签高度须对齐。"""
+    """日文页不能被英数页撑高，同排标签高度须对齐。"""
     panel = PropertyPanel()
     panel.resize(900, 800)
     panel._role_editor.set_mode("font")
@@ -5097,10 +5097,8 @@ def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
     assert size_field.height() == weight_field.height() == italic_field.height()
     assert size_field.geometry().top() == weight_field.geometry().top() == italic_field.geometry().top()
 
-    stroke_field = panel._stroke_width_spin.parentWidget()
-    stroke2_field = panel._stroke2_width_spin.parentWidget().parentWidget()
-    assert stroke_field.height() == stroke2_field.height()
-    assert stroke_field.geometry().top() == stroke2_field.geometry().top()
+    assert not panel._font_section.isAncestorOf(panel._stroke_width_spin)
+    assert not panel._font_section.isAncestorOf(panel._stroke2_width_spin)
 
     canvas_width_jp = panel._role_editor.canvas.width()
     font_width_jp = panel._font_section.width()
@@ -6199,7 +6197,7 @@ def test_vertical_gradient_and_split_use_compact_matching_bar_layout(qapp):
     gradient_gap = label_control_gap(panel._gradient_color_field)
     panel._role_editor.set_mode("font")
     qapp.processEvents()
-    assert gradient_gap == label_control_gap(panel._stroke_width_field)
+    assert gradient_gap == label_control_gap(panel._font_size_spin.parentWidget())
     panel._role_editor.set_mode("color")
     qapp.processEvents()
 
@@ -6490,15 +6488,13 @@ def test_property_panel_decoration_controls_visibility_and_emit_style(qapp):
     panel.styleChanged.connect(emitted.append)
 
     assert panel._decoration_type_field.isHidden()
-    assert not panel._stroke_width_field.isHidden()
-    assert not panel._stroke2_width_field.isHidden()
-    assert panel._font_section.isAncestorOf(panel._stroke_width_field)
-    assert panel._font_section.isAncestorOf(panel._stroke2_width_field)
+    assert panel._stroke_width_spin.isHidden()
+    assert panel._stroke2_width_spin.isHidden()
 
     panel._color_layer_combo.setCurrentIndex(panel._color_layer_combo.findData("shadow"))
     assert not panel._decoration_type_field.isHidden()
-    assert not panel._stroke_width_field.isHidden()
-    assert not panel._stroke2_width_field.isHidden()
+    assert panel._stroke_width_spin.isHidden()
+    assert panel._stroke2_width_spin.isHidden()
     assert not panel._shadow_x_field.isHidden()
     assert not panel._shadow_y_field.isHidden()
 

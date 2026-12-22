@@ -243,8 +243,9 @@ def font_sample_clip(style, script: str, dpr: float, *, sample: tuple[str, str] 
     """The role sample at the moment its wipe crosses the middle.
 
     The sample is one timing cell and one reading group, so main text and
-    reading both show the before and after looks side by side. Singing motion
-    effects stay off; the sample is about fonts, colors and decorations.
+    reading both show the before and after looks side by side. Keep the
+    glyph paints, outlines, shadow and glow. Exclude scene effects from
+    both the displayed frames and the masks derived from this clip.
     """
     text, reading = sample or FONT_SAMPLE_TEXT["latin" if script == "latin" else "japanese"]
     start, end = _FONT_SAMPLE_START_MS, _FONT_SAMPLE_END_MS
@@ -253,9 +254,12 @@ def font_sample_clip(style, script: str, dpr: float, *, sample: tuple[str, str] 
     ruby = RubyAnnotation(text, reading, pos_start_ms=start, pos_end_ms=end, reading_parts=[reading],
                           target_line_index=0, target_char_start=0, target_char_end=1)
     track = TimingTrack(lines=[line], rubies=[ruby])
-    clip_style = thumbnail_style(style, entry_anim="none", exit_anim="none", karaoke_anim="none",
-                                 karaoke_stroke_flash=False, scanline_enabled=False, sing_fx="none",
-                                 post_filter_enabled=False)
+    clip_style = thumbnail_style(
+        style, line_band_enabled=False, entry_anim="none", exit_anim="none",
+        entry_fx="none", exit_fx="none", sing_fx="none", karaoke_anim="none",
+        karaoke_stroke_flash=False, scanline_enabled=False, scanline_effect="none",
+        post_filter_enabled=False,
+    )
     size = max(float(getattr(style, "font_size_px", 0) or 0), 1.0)
     logical = (max(round(size * (2.5 + 1.5 * len(text))), 1), max(round(size * 4), 1))
     return ThumbnailClip(track=track, style=clip_style, logical_size=logical, dpr=dpr,

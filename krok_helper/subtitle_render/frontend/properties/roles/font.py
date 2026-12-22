@@ -165,8 +165,9 @@ class RoleFontSettingsPageBuilder:
             ),
         }[(subject, script)]
         stroke_width_field, stroke2_enabled_field, stroke2_width_field = stroke_fields
+        stroke_parent = getattr(host, "_role_quick", page)
         stroke_width_spin = self._spin_factory(0, 120, suffix=" px")
-        stroke2_enabled_check = CheckBox("", page)
+        stroke2_enabled_check = CheckBox("", stroke_parent)
         bind(stroke2_enabled_check.setToolTip, "启用或关闭描边 2")
         inherits_stroke2 = inherits_script or subject == "ruby"
         if inherits_stroke2:
@@ -358,6 +359,14 @@ class RoleFontSettingsPageBuilder:
             )
             host._font_weight_follow_checks[slot] = weight_follow_check
             layout.addWidget(weight_follow_check)
+
+        if stroke_parent is not page:
+            stroke_width_spin.setParent(stroke_parent)
+            stroke2_width_spin.setParent(stroke_parent)
+            for control in host._font_stroke_controls[slot]:
+                control.hide()
+            layout.addStretch(1)
+            return page
 
         stroke_row = QWidget(page)
         stroke_layout = QGridLayout(stroke_row)

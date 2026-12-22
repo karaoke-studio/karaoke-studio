@@ -59,17 +59,7 @@ def marked_style(style: Style, part: str) -> Style:
     else:
         main = KaraokeColors(effects, effects) if part == "main" else KaraokeColors(off, off)
         ruby = KaraokeColors(effects, effects) if part == "ruby" else KaraokeColors(off, off)
-    # Only the display pass may draw the line band or particles. Their RGB
-    # values would otherwise be read as glyphs, outlines and selectable effects.
-    return replace(
-        style,
-        karaoke_colors=main,
-        ruby_karaoke_colors=ruby,
-        ruby_colors_follow_main=False,
-        line_band_enabled=False,
-        entry_fx="none",
-        exit_fx="none",
-    )
+    return replace(style, karaoke_colors=main, ruby_karaoke_colors=ruby, ruby_colors_follow_main=False)
 
 
 def _rgba(image):
