@@ -725,7 +725,7 @@ class _LayoutSchematic(QWidget):
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        bind(self.setToolTip, "点击编辑布局")
+        bind(self.setAccessibleDescription, "点击编辑布局")
         bind(self.setAccessibleName, "布局编辑器")
         self._state: dict = {}
         self._virtual_width = self._DEFAULT_VIRTUAL_W
@@ -818,18 +818,33 @@ class _LayoutSchematic(QWidget):
         if margin > 0 and layout.line_y_position != "center":
             y = screen.top() + margin if layout.line_y_position == "top" else screen.bottom() - margin
             painter.drawLine(QPointF(screen.left(), y), QPointF(screen.right(), y))
-        painter.translate(screen.topLeft())
-        painter.scale(scale, scale)
-        for box in boxes:
+        bars = [QRectF(screen.left() + box.x() * scale, screen.top() + box.y() * scale,
+                       box.width() * scale, box.height() * scale) for box in boxes]
+        for box in bars:
             painter.fillRect(box, QColor(p.accent_primary))
-        painter.resetTransform()
         if self.underMouse() or self.hasFocus():
-            painter.setPen(QColor("#FFFFFF"))
-            painter.setBrush(QColor("#243044"))
-            box = QRectF(screen.right() - 30, screen.top() + 6, 24, 24)
-            painter.drawRoundedRect(box, 5, 5)
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "⤢")
+            self._paint_edit_hint(painter, screen, bars, QColor(p.accent_primary))
         painter.end()
+
+    def _paint_edit_hint(self, painter, screen, bars, accent):
+        # The whole canvas is the target. Keep its hint inside the preview,
+        # clear of the lyrics and the alignment controls above it.
+        painter.setPen(QPen(accent, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        frame = screen.adjusted(4, 4, -4, -4)
+        for x, dx in ((frame.left(), 1), (frame.right(), -1)):
+            for y, dy in ((frame.top(), 1), (frame.bottom(), -1)):
+                corner = QPointF(x, y)
+                painter.drawLine(corner, QPointF(x + dx * 10, y))
+                painter.drawLine(corner, QPointF(x, y + dy * 10))
+
+        hint = self.accessibleDescription()
+        bounds = QRectF(painter.fontMetrics().boundingRect(hint)).adjusted(-6, -4, 6, 4)
+        for fraction in (.5, .22, .78):
+            bounds.moveCenter(QPointF(frame.center().x(), frame.top() + fraction * frame.height()))
+            if frame.contains(bounds) and not any(bounds.intersects(bar) for bar in bars):
+                painter.setPen(QColor("#E2E6EF"))
+                painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, hint)
+                break
 
 
 class _SchematicBoard(QWidget):
