@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PyQt6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractButton,
@@ -29,7 +29,11 @@ from krok_helper.subtitle_render.frontend.widgets.role_colors import (
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 
-from ..color_controls import recent_colors, selected_color_value
+from ..controls.font_preview import (
+    _FontSampleWindow,
+    _resolve_font_preview_families,
+    _scheme_display_name,
+)
 from ..controls.inputs import DynamicStackedWidget, WheelFocusedComboBox
 from ..controls.widgets import PillSelector
 from ..pages.timing import timing_spin
@@ -46,23 +50,6 @@ class _FontLabel(QLabel):
         p.setPen(QColor(palette().text_primary))
         text = p.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
         p.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
-        p.end()
-
-
-class RecentSwatch(QAbstractButton):
-    color = "#FFFFFF"
-
-    def sizeHint(self):
-        return QSize(24, 24)
-
-    def paintEvent(self, event):
-        from ..color_controls import display_color
-
-        p = QPainter(self)
-        paint_fill_swatch(p, QRectF(self.rect()).adjusted(2, 2, -2, -2), display_color(self.color))
-        if self.hasFocus() or self.underMouse():
-            p.setPen(QColor(palette().accent_primary))
-            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
         p.end()
 
 
@@ -142,7 +129,10 @@ class RoleEditor(QWidget):
         self.inspector.addWidget(host._font_section)
         self.inspector.set_stable_width(358)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self._sample_window = None
+        self._sample_requested = False
         self.canvas = RoleCanvas(self)
+        self.canvas.openSample.connect(self.open_sample_window)
         self.canvas.picked.connect(self._pick)
         self.canvas.candidates.connect(self._remember_candidates)
         self.canvas.pointing.connect(self._point)
@@ -341,21 +331,6 @@ class RoleEditor(QWidget):
         self.open_font.clicked.connect(lambda: self.set_mode("font"))
         row.addWidget(self.open_font)
         host._color_tab_panel.content_layout.addWidget(self.quick)
-        self.recent = QWidget(host._color_section)
-        recent = _row()
-        self.recent.setLayout(recent)
-        recent.addWidget(caption(QLabel("最近使用", self.recent)))
-        self.swatches = []
-        for _ in range(7):
-            btn = RecentSwatch(self.recent)
-            btn.clicked.connect(lambda checked, b=btn: host._update_current_fill(color=b.color))
-            recent.addWidget(btn)
-            self.swatches.append(btn)
-        recent.addStretch(1)
-        host._color_tab_panel.content_layout.addWidget(self.recent)
-        self.recent.hide()
-        self._history_timer = QTimer(self, interval=200, singleShot=True)
-        self._history_timer.timeout.connect(self._history)
 
     @property
     def fonts(self):
@@ -387,14 +362,12 @@ class RoleEditor(QWidget):
             self.browse.setVisible(self.fonts)
             self.font_info.setVisible(self.fonts)
             self.tool_space.setVisible(not self.fonts)
-            self.inspector.currentWidget().layout().addWidget(host._font_preview_widget)
         finally:
             self._busy = False
         self.refresh()
 
     def _background(self):
-        self.canvas.background = (self.canvas.background + 1) % 3
-        self.canvas.update()
+        self.canvas.cycle_background()
 
     def _custom(self):
         self.inputs.setVisible(self.inputs.isHidden())
@@ -481,41 +454,29 @@ class RoleEditor(QWidget):
         if scope == "size":
             affected = [(c.column, c.subject)]
             if c.column == 0:
-                if c.subject == "main" and not c.style.latin_font_size_px:
+                if c.subject == "main" and not c.role_style.latin_font_size_px:
                     affected.append((1, "main"))
-                if c.subject == "main" and c.style.ruby_font_size_pct:
+                if c.subject == "main" and c.role_style.ruby_font_size_pct:
                     affected.append((0, "ruby"))
-                if (c.subject == "main" and c.style.ruby_latin_font_size_pct) or (
+                if (c.subject == "main" and c.role_style.ruby_latin_font_size_pct) or (
                     (0, "ruby") in affected
-                    and not c.style.ruby_latin_font_size_px
-                    and not c.style.ruby_latin_font_size_pct
+                    and not c.role_style.ruby_latin_font_size_px
+                    and not c.role_style.ruby_latin_font_size_pct
                 ):
                     affected.append((1, "ruby"))
             return affected
         if scope == "geometry":
             return [(0, c.subject), (1, c.subject)]
-        both = scope in ("both", "all") or (scope == "decoration" and c.style.decoration_before_sync)
+        both = scope in ("both", "all") or (
+            scope == "decoration" and c.role_style.decoration_before_sync
+        )
         subjects = (
             ("main", "ruby")
-            if scope == "all" or (c.subject == "main" and c.style.ruby_colors_follow_main)
+            if scope == "all" or (c.subject == "main" and c.role_style.ruby_colors_follow_main)
             else (c.subject,)
         )
         column = {"before": 1, "after": 0}.get(scope, c.column)
         return [(col, sub) for col in ((0, 1) if both else (column,)) for sub in subjects]
-
-    def _history(self):
-        if not self.isVisible() or self.fonts or self.host._current_paint_fill().mode != "solid":
-            self.recent.hide()
-            return
-        colors = recent_colors()
-        for i, button in enumerate(self.swatches):
-            button.setVisible(i < len(colors))
-            if i < len(colors):
-                button.color = selected_color_value(colors[i])
-                button.setToolTip(button.color)
-                button.setAccessibleName(button.color)
-                button.update()
-        self.recent.setVisible(bool(colors))
 
     def _hint(self):
         c = self.canvas
@@ -523,7 +484,7 @@ class RoleEditor(QWidget):
             linked = self.host._font_size_follow_checks.get(self.slot)
             if linked is not None and linked.isChecked():
                 hint = "字号正在跟随日文。拖动角点将改用独立字号。"
-            elif size_field(c.style, *self.slot).endswith("pct"):
+            elif size_field(c.role_style, *self.slot).endswith("pct"):
                 hint = "拖动角点调整注音占主文字的比例。"
             else:
                 hint = "拖动角点调整字号，拖动英数侧边调整字宽。双击试用字体。"
@@ -540,7 +501,7 @@ class RoleEditor(QWidget):
             t("主文字" if subject == "main" else "注音"),
             t(LAYER_NAMES[layer]),
         ]
-        if subject == "ruby" and c.style.ruby_colors_follow_main:
+        if subject == "ruby" and c.role_style.ruby_colors_follow_main:
             parts.append(t("改色将解除注音配色跟随"))
         elif len(nearby) > 1:
             parts.append(t("可用色条选择相邻图层"))
@@ -548,7 +509,7 @@ class RoleEditor(QWidget):
 
     def _resize_font(self, field, value):
         # One history entry per drag. Font trial, zoom and hover never touch the project.
-        if self.host._merged_scheme_style() != self.canvas.style:
+        if self.host._merged_scheme_style() != self.canvas.role_style:
             self.refresh()
             return
         changes = {field: value}
@@ -557,13 +518,13 @@ class RoleEditor(QWidget):
         self.host._update_style(**changes)
 
     def _quick_resize(self, pixels):
-        field = size_field(self.canvas.style, *self.slot)
+        field = size_field(self.canvas.role_style, *self.slot)
         if field.endswith("pct"):
-            pixels = self.host._ruby_size_pct_for(self.canvas.style, pixels)
+            pixels = self.host._ruby_size_pct_for(self.canvas.role_style, pixels)
         self._resize_font(field, pixels)
 
     def _slide(self, value):
-        field = size_field(self.canvas.style, *self.slot)
+        field = size_field(self.canvas.role_style, *self.slot)
         if self.slider.isSliderDown():
             self.canvas.preview_value(field, value)
             self.size_label.setText(str(value) + (" %" if field.endswith("pct") else " px"))
@@ -571,7 +532,7 @@ class RoleEditor(QWidget):
             self._resize_font(field, value)
 
     def _end_slide(self):
-        field = size_field(self.canvas.style, *self.slot)
+        field = size_field(self.canvas.role_style, *self.slot)
         if self.canvas._preview_style is not None:
             self.canvas.cancel()
             self._resize_font(field, self.slider.value())
@@ -585,10 +546,10 @@ class RoleEditor(QWidget):
 
     def _sync_tools(self):
         c = self.canvas
-        field = size_field(c.style, *self.slot)
-        pixels = font_pixels(c.style, *self.slot)
+        field = size_field(c.role_style, *self.slot)
+        pixels = font_pixels(c.role_style, *self.slot)
         ratio = field.endswith("pct")
-        value = getattr(c.style, field) or pixels
+        value = getattr(c.role_style, field) or pixels
         with QSignalBlocker(self.slider):
             lo = 1 if ratio or c.script == "latin" else (8 if c.subject == "ruby" else 12)
             self.slider.setRange(lo, 400 if ratio else max(240, value))
@@ -596,24 +557,26 @@ class RoleEditor(QWidget):
         self.size_label.setText(f"{value}% · {pixels} px" if ratio else f"{value} px")
         h = self.host
         for subject, spin in (("main", h._font_latin_size_spin), ("ruby", h._ruby_font_latin_size_spin)):
-            spin.setSpecialValueText(f"↳ {font_pixels(c.style, subject, 'japanese')} px")
+            spin.setSpecialValueText(
+                t("随日文 {value} px", value=font_pixels(c.role_style, subject, "japanese"))
+            )
             parent = h._font_stroke_controls[subject, "japanese"]
             for i in (0, 2):
                 h._font_stroke_controls[subject, "latin"][i].setSpecialValueText(
-                    f"↳ {parent[i].value()} px"
+                    t("随日文 {value} px", value=parent[i].value())
                 )
         for slot in self.size_modes:
             self._sync_size_mode(slot)
         resolve = font_style_for_ruby_cell if c.subject == "ruby" else font_style_for_cell
-        font, _ = resolve(c.style, SAMPLES[c.script][0])
+        font, _ = resolve(c.role_style, SAMPLES[c.script][0])
         if self.fonts:
             # Keep the N3 inheritance entries (data=0) in the menu. Outside
             # the menu show the font and weight actually used for this slot.
             combo, weight, _ = h._font_controls[self.slot]
             if combo.is_inherited():
-                combo.setText(f"↳ {font.font_family}")
+                combo.setText(t("跟随 · {value}", value=font.font_family))
             if weight.currentData() == 0:
-                weight.setText(f"↳ {font.font_weight}")
+                weight.setText(t("跟随 · {value}", value=font.font_weight))
             self.size_label.setToolTip(f"{font.font_family} · {font.font_weight}")
             self.font_info.setText(f"{font.font_family}  ·  {font.font_weight}")
             self.font_info.setToolTip(self.font_info.text())
@@ -666,7 +629,6 @@ class RoleEditor(QWidget):
             self.width_spin.setSpecialValueText(control.specialValueText())
             self.width_spin.setValue(control.value())
             self.width_spin.setEnabled(control.isEnabled())
-        self._history_timer.start()
 
     def sync_selection(self):
         if self._busy:
@@ -675,7 +637,8 @@ class RoleEditor(QWidget):
         script = h.current_font_script()
         subject = h._font_tab_panel.current_right() if self.fonts else h._current_color_subject_key()
         self.script.set_current(script)
-        if self._sample_script != script:
+        script_changed = self._sample_script != script
+        if script_changed:
             self._sample_script = script
             for edit, text in zip(self.edits, self.canvas.texts[script]):
                 edit.setText(text)
@@ -689,26 +652,57 @@ class RoleEditor(QWidget):
             self._candidates = ()
             self.canvas.point(None)
         self.canvas.set_target(
-            self.canvas.style, h.current_scheme_key(), self.fonts, script, subject, phase
+            self.canvas.role_style, h.current_scheme_key(), self.fonts, script, subject, phase
         )
         self._sync_tools()
         self._hint()
+        if script_changed:
+            self._refresh_sample_window()
 
     def refresh(self):
         if self._busy:
             return
         style = self.host._merged_scheme_style()
         scheme = self.host.current_scheme_key()
-        if self.canvas.style != style or scheme != self._scheme:
+        changed = self.canvas.role_style != style or scheme != self._scheme
+        if changed:
             self._candidates = ()
             self.canvas.cancel()
             if scheme == self._scheme:
                 self.canvas.keep_scale_for_resize(style)
-            self.canvas.style = style
+            self.canvas.role_style = style
             self._scheme = scheme
             if self.browser is not None and self.browser.canvas:
                 self._close_browser()
         self.sync_selection()
+        if changed:
+            self._refresh_sample_window()
+
+    def open_sample_window(self):
+        if self._sample_window is None:
+            self._sample_window = _FontSampleWindow(self)
+            self._sample_window.renderRequested.connect(self._refresh_sample_window)
+            self._sample_window.rejected.connect(self._dismiss_sample)
+        self._sample_requested = True
+        self.sync_sample_visibility()
+        if self._sample_window.isVisible():
+            self._sample_window.raise_()
+            self._sample_window.activateWindow()
+
+    def _dismiss_sample(self):
+        self._sample_requested = False
+
+    def sync_sample_visibility(self):
+        if self._sample_window is not None:
+            self._sample_window.setVisible(self._sample_requested and self.host._role_sample_allowed)
+
+    def _refresh_sample_window(self):
+        window = self._sample_window
+        if window is not None and window.isVisible():
+            bind(window.setWindowTitle, "样式预览 · {name}", name=_scheme_display_name(self._scheme))
+            window.canvas.request_sample(
+                _resolve_font_preview_families(self.canvas.role_style), self.canvas.script
+            )
 
     def _browse(self):
         from .type_browser import TypeBrowser
@@ -726,12 +720,7 @@ class RoleEditor(QWidget):
         self.inspector.setCurrentIndex(int(self.fonts))
         self.slider_row.setVisible(self.fonts)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._history_timer.start()
-
     def hideEvent(self, event):
-        self._history_timer.stop()
         if self.browser and self.browser.canvas:
             self._close_browser()
         super().hideEvent(event)

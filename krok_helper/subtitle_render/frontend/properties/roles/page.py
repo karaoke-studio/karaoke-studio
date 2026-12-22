@@ -22,7 +22,7 @@ from ..text import bind, caption
 
 
 class RolePropertyPageBuilder:
-    """Compose role navigation, preview, color and font sub-sections."""
+    """Compose role navigation, color and font sub-sections."""
 
     def __init__(
         self,
@@ -30,14 +30,12 @@ class RolePropertyPageBuilder:
         *,
         plain_card_factory: Callable[..., Any],
         role_header_factory: Callable[..., Any],
-        font_preview_factory: Callable[..., Any],
         property_pair_factory: Callable[..., Any],
         editor_factory: Callable[..., Any] | None = None,
     ) -> None:
         self._host = host
         self._plain_card_factory = plain_card_factory
         self._role_header_factory = role_header_factory
-        self._font_preview_factory = font_preview_factory
         self._property_pair_factory = property_pair_factory
         self._editor_factory = editor_factory
 
@@ -60,14 +58,6 @@ class RolePropertyPageBuilder:
         host._font_color_row = row
         host._color_section = yield from section_steps(host._make_color_section(parent=row, inline=True))
         yield
-        if not getattr(host, "_appearance_only", False):
-            host._font_preview_requested = True
-            host._font_preview_widget = self._font_preview_factory(
-                host._color_section
-            )
-            color_layout = host._color_section.layout()
-            if color_layout is not None:
-                color_layout.addWidget(host._font_preview_widget)
         host._font_section = yield from section_steps(host._make_font_section(parent=row, inline=True))
         yield
         for child in (host._color_section, host._font_section):

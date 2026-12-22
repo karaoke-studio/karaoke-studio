@@ -3964,7 +3964,7 @@ def test_property_panel_role_canvas_and_inspector_are_side_by_side(qapp):
         editor.mode._buttons[mode].click()
         qapp.processEvents()
         assert editor.inspector.currentWidget() is section
-        assert section.isVisible() and section.isAncestorOf(panel._font_preview_widget)
+        assert section.isVisible() and not section.findChildren(pp._FontPreviewWidget)
         assert section.width() >= section.minimumSizeHint().width()
         assert editor.canvas.isVisible()
     # 注音排版是排版语义，卡片挪到了「布局」页；字体列只留字体本体
@@ -4014,10 +4014,7 @@ def test_role_navigation_keeps_all_fixed_controls_at_minimum_panel_width(qapp):
     ):
         assert button.isVisible()
         assert button.size() == QSize(30, 30)
-    assert panel._font_preview_button.isVisible()
-    assert panel._font_preview_button.size() == QSize(
-        panel._font_preview_button.sizeHint().width(), 30
-    )
+    assert not hasattr(panel, "_font_preview_button")
 
 
 def test_subtitle_preview_frame_keeps_child_at_16_9(qapp):
@@ -4445,7 +4442,7 @@ def test_property_panel_reports_role_page_and_font_script_changes(qapp):
 
     assert pages == [1, 0]
     assert panel.current_font_script() == "latin"
-    assert panel._font_preview_widget._script == "latin"
+    assert panel._role_editor.canvas.script == "latin"
 
 
 def test_font_preview_uses_role_japanese_ruby_and_latin_samples(qapp):
@@ -4551,62 +4548,28 @@ def test_font_preview_neutralizes_project_overlays_and_layout(qapp):
     assert preview._style.entry_anim == "none"
 
 
-def test_font_preview_button_lives_in_role_navigation(qapp):
-    panel = PropertyPanel()
-    button = panel._font_preview_button
-
-    assert panel._role_navigation.isAncestorOf(button)
-    assert not panel._navigation_row.isAncestorOf(button)
-    assert button.text() == "显示/隐藏预览"
-
-
-def test_font_preview_widget_embeds_below_color_panel(qapp):
-    panel = PropertyPanel()
-    preview = panel._font_preview_widget
-    panel.resize(1200, 700)
-    panel.show()
-    qapp.processEvents()
-
-    assert panel._color_section.isAncestorOf(preview)
-    assert preview.geometry().top() > panel._color_tab_panel.geometry().bottom()
-    assert panel._font_color_row.geometry().top() < 80
-    assert preview.canvas.size() == QSize(168, 76)
-    assert preview.target_caption.text() == "编辑对象：全局默认"
-
-    height_with_preview = panel._color_section.sizeHint().height()
-    panel._font_preview_button.click()
-    qapp.processEvents()
-    assert not preview.isVisible()
-    assert panel._color_section.sizeHint().height() < height_with_preview
-
-
-def test_font_preview_canvas_geometry_is_stable_across_scripts(qapp):
+def test_role_sample_context_menu_distinguishes_panning_from_clicks(qapp):
     panel = PropertyPanel()
     panel.resize(1200, 700)
     panel.show()
     qapp.processEvents()
-    preview = panel._font_preview_widget
-    japanese_geometry = preview.geometry()
-    japanese_canvas_size = preview.canvas.size()
-
-    panel._font_tab_panel._buttons[("left", "latin")].click()
-    qapp.processEvents()
-
-    assert preview.geometry() == japanese_geometry
-    assert preview.canvas.size() == japanese_canvas_size == QSize(168, 76)
-    assert preview._sample_text == "LinK"
-
-
-def test_font_preview_caption_tracks_scheme_selection(qapp):
-    panel = PropertyPanel()
-    preview = panel._font_preview_widget
-    assert preview.target_caption.text() == "编辑对象：全局默认"
-
-    panel.set_current_scheme_key("custom:标题")
-    assert preview.target_caption.text() == "编辑对象：标题"
-
-    panel._add_custom_scheme("角色A")
-    assert preview.target_caption.text() == "编辑对象：角色A"
+    editor = panel._role_editor
+    canvas = editor.canvas
+    assert not hasattr(panel, "_font_preview_widget")
+    assert not hasattr(editor, "recent")
+    assert canvas.isVisible()
+    start = canvas.rect().center()
+    end = start + QPoint(30, 10)
+    QTest.mousePress(canvas, Qt.MouseButton.RightButton, pos=start)
+    QTest.mouseMove(canvas, end)
+    QTest.mouseRelease(canvas, Qt.MouseButton.RightButton, pos=end)
+    assert not canvas.menu.isVisible() and canvas.pan.toPoint() == end - start
+    QTest.mouseClick(canvas, Qt.MouseButton.RightButton, pos=start)
+    assert canvas.menu.isVisible() and canvas.open_action.text() == "打开独立预览"
+    canvas.menu.hide()
+    canvas.open_action.trigger()
+    assert editor._sample_window.isVisible()
+    panel.close()
 
 
 def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
@@ -4614,16 +4577,16 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     panel = PropertyPanel()
     panel.show()
     qapp.processEvents()
-    preview = panel._font_preview_widget
+    preview = panel._role_editor
     assert preview._sample_window is None
 
-    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     window = preview._sample_window
     assert window is not None and window.isWindow() and window.isVisible()
     assert window.windowModality() == Qt.WindowModality.NonModal
     assert isinstance(window.titleBar, FluentTitleBar)
     assert window.titleBar.isVisible() and window.titleBar.closeBtn.isVisible()
-    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     assert preview._sample_window is window
 
     def sample_scale():
@@ -4638,7 +4601,6 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     assert small > 0 and sample_scale() > small * 1.5
     assert window.titleBar.width() == window.width()
     assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
-    assert preview.canvas.size() == QSize(168, 76)
     # 把浮窗停在自己选的位置后，移动和拉伸主窗均应保留浮窗的位置和大小。
     window.move(panel.pos() + QPoint(60, 40))
     qapp.processEvents()
@@ -4649,8 +4611,7 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     panel.resize(panel.size() + QSize(60, 48))
     qapp.processEvents()
     assert window.frameGeometry() == floating_geometry
-    # 即使先收起内嵌小样，关闭宿主时也不能留下一个独立浮窗。
-    panel._font_preview_button.click()
+    panel.setCurrentIndex(1)
     assert window.isVisible()
     panel.close()
     qapp.processEvents()
@@ -4665,7 +4626,7 @@ def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp, monke
     panel.show()
     qapp.processEvents()
     panel.set_current_scheme_key("custom:主唱")
-    preview = panel._font_preview_widget
+    preview = panel._role_editor
     QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     window = preview._sample_window
     assert window is not None and "主唱" in window.windowTitle()
@@ -4694,7 +4655,7 @@ def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp, monke
     QTest.mouseClick(window.titleBar.closeBtn, Qt.MouseButton.LeftButton)
     assert not window.isVisible()
     panel.set_current_scheme_key("custom:主唱")
-    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     assert preview._sample_window is window
     assert window.isVisible() and "主唱" in window.windowTitle()
     assert current_image() == color_changed
@@ -4716,8 +4677,8 @@ def test_role_font_preview_window_follows_workspace_navigation(qapp):
     try:
         qapp.processEvents()
         panel = workspace._property_panel
-        preview = panel._font_preview_widget
-        QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+        preview = panel._role_editor
+        QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
         window = preview._sample_window
         assert window is not None and window.isVisible()
         window.move(host.pos() + QPoint(80, 64))
@@ -4765,25 +4726,18 @@ def test_role_font_preview_window_follows_workspace_navigation(qapp):
         host.close()
 
 
-def test_font_preview_restores_open_state_after_page_round_trip(qapp):
+def test_role_canvas_restores_selection_after_page_round_trip(qapp):
     panel = PropertyPanel()
     panel.show()
     qapp.processEvents()
-    assert panel._font_preview_widget.isVisible()
-
+    editor = panel._role_editor
+    editor._pick(1, "ruby", "stroke2")
     panel.setCurrentIndex(1)
-    assert not panel._font_preview_widget.isVisible()
+    assert not editor.canvas.isVisible()
     panel.setCurrentIndex(0)
-    assert panel._font_preview_widget.isVisible()
-
-    panel._font_preview_button.click()
-    assert not panel._font_preview_widget.isVisible()
-    panel.setCurrentIndex(1)
-    panel.setCurrentIndex(0)
-    assert not panel._font_preview_widget.isVisible()
-
-    panel._font_preview_button.click()
-    assert panel._font_preview_widget.isVisible()
+    assert editor.canvas.isVisible()
+    assert editor.canvas.subject == "ruby" and editor.canvas.phase == "before"
+    assert editor.buttons["stroke2"].isChecked()
 
 
 def test_font_preview_survives_repeated_panel_teardown(qapp):
@@ -4794,7 +4748,7 @@ def test_font_preview_survives_repeated_panel_teardown(qapp):
         panel.show()
         panel.setCurrentIndex(1)
         panel.setCurrentIndex(0)
-        panel._font_preview_button.click()
+        panel._role_editor.set_mode("font")
         panel.close()
         panel.deleteLater()
         # processEvents alone does not drain DeferredDelete in this tight loop.

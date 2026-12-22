@@ -51,6 +51,50 @@ def test_all_paint_targets_and_font_views_are_non_mutating(panel):
     assert not writes and panel.subtitle_style == before
 
 
+def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
+    from krok_helper.theme_workbench import (
+        ThemeMode,
+        _sync_fluent_theme,
+        palette,
+        theme,
+    )
+
+    editor = panel._role_editor
+    canvas = editor.canvas
+    editor.script._buttons["latin"].click()
+    editor._pick(1, "ruby", "stroke")
+    before = deepcopy(panel.subtitle_style)
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    original = theme.mode
+    try:
+        for mode in (ThemeMode.DARK, ThemeMode.LIGHT, ThemeMode.DARK):
+            theme.mode = mode
+            _sync_fluent_theme(theme.is_dark)
+            qtbot.waitUntil(lambda: palette().text_secondary in editor.hint.styleSheet())
+            assert canvas.style() is not None
+            image = canvas.grab().toImage()
+            assert (image.pixelColor(20, 20).lightness() < 128) == theme.is_dark
+            assert editor.buttons["stroke"].isChecked() and editor.slot == ("ruby", "latin")
+            assert editor.width_spin.text() == "随日文 10 px"
+        editor.background.click()
+        editor.background.click()
+        assert canvas.background == 2
+        editor.set_mode("font")
+        editor.browse.click()
+        editor.browser.search.setText("a")
+        theme.mode = ThemeMode.LIGHT
+        _sync_fluent_theme(False)
+        qtbot.waitUntil(lambda: palette().shell_bg in editor.browser.list.styleSheet())
+        assert editor.browser.search.text() == "a" and canvas.background == 2
+        canvas.follow_background.trigger()
+        assert canvas.background == 1
+        assert not writes and panel.subtitle_style == before
+    finally:
+        theme.mode = original
+        _sync_fluent_theme(theme.is_dark)
+
+
 def test_width_and_size_edits_reach_the_selected_font_slot(panel):
     e = panel._role_editor
     e.script._buttons["latin"].click()

@@ -71,13 +71,11 @@ def test_role_builder_preserves_composition_order_and_contracts(qapp) -> None:
         host,
         plain_card_factory=_plain_card,
         role_header_factory=_Container,
-        font_preview_factory=QWidget,
         property_pair_factory=_Container,
     ).make_font_color_section()
 
     assert section is host._scheme_section
-    assert host._font_preview_requested is True
-    assert host._font_preview_widget.parentWidget() is host._color_section
+    assert not hasattr(host, '_font_preview_widget')
     assert host._font_color_row.parts[0] is host._color_section
     assert host._font_color_row.parts[2] is host._font_section
     assert host._font_color_row.spacing == 6
@@ -92,7 +90,6 @@ def test_role_font_builder_preserves_page_order_and_flags(qapp) -> None:
         host,
         plain_card_factory=_plain_card,
         role_header_factory=_Container,
-        font_preview_factory=QWidget,
         property_pair_factory=_Container,
     )
     section = builder.make_font_section()
@@ -118,7 +115,6 @@ def test_role_font_builder_routes_role_flags(qapp) -> None:
         host,
         plain_card_factory=_plain_card,
         role_header_factory=_Container,
-        font_preview_factory=QWidget,
         property_pair_factory=_Container,
     )
     # Keep the parent alive while exercising its child controls.

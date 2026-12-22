@@ -88,11 +88,11 @@ def test_shortcuts_use_spare_space_and_follow_live_color(panel):
     QApplication.processEvents()
     panel._update_current_fill(color="#39C5BB")
     assert panel._role_targets.buttons[1].property("swatch") == QColor("#39C5BB")
-    panel.resize(480, 640)
+    panel.resize(390, 640)
     QApplication.processEvents()
     assert not panel._role_targets.buttons
     assert panel._singer_combo.currentText() == "上移"
-    assert panel._role_navigation.rect().contains(panel._font_preview_button.geometry())
+    assert panel._role_navigation.rect().contains(panel._add_scheme_button.geometry())
     panel.resize(880, 640)
     QApplication.processEvents()
     assert panel._role_targets.buttons[1].isChecked()
@@ -111,7 +111,7 @@ def test_twenty_roles_browse_select_and_edit_last_role(panel, width):
     panel.styleChanged.connect(edits.append)
     panel.schemeSelectionChanged.connect(selections.append)
     QApplication.processEvents()
-    assert strip.y() == panel._font_preview_button.y()
+    assert strip.y() == panel._add_scheme_button.y()
     assert [b.accessibleName() for b in strip.buttons] == panel.role_names
     assert 0 < strip.viewport.width() < strip.track.width()
 

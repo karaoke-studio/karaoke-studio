@@ -170,7 +170,7 @@ class TypeBrowser(QWidget):
         changes = {_FIELDS[self.slot]: item.text()}
         if self.slot[0] == "ruby":
             changes["ruby_font_follow_main"] = False
-        self.canvas._preview_style = replace(self.canvas.style, **changes)
+        self.canvas._preview_style = replace(self.canvas.role_style, **changes)
         self.canvas._request()
 
     def _remember(self, name, favorites):

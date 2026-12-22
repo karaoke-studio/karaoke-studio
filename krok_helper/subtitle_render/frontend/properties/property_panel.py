@@ -1151,9 +1151,6 @@ class PropertyPanel(QWidget):
             editor_factory=RoleEditor,
             plain_card_factory=lambda: _plain_card(self._section_parent),
             role_header_factory=_ResponsiveRoleHeader,
-            font_preview_factory=lambda parent: _FontPreviewWidget(
-                parent, compact=True
-            ),
             property_pair_factory=_ResponsivePropertyPair,
         )
         self._role_font_page_builder = RoleFontSettingsPageBuilder(
@@ -1371,8 +1368,6 @@ class PropertyPanel(QWidget):
             self._sync_subtitle_scheme_controls()
             if self._pending_before_state:
                 self._select_before_state()
-            self._font_preview_widget.setVisible(self.currentIndex() == 0)
-            self.set_role_sample_context_allowed(self._role_sample_allowed)
             self._sync_font_preview()
             for combo in scroll.findChildren(WheelFocusedFontComboBox):
                 combo.refresh_inheritance_caption()
@@ -1486,12 +1481,8 @@ class PropertyPanel(QWidget):
     def _on_page_changed(self, index: int) -> None:
         if self._pending_pages and self._stack.isVisible():
             self._update_page_loading(index)
-        if "font" not in self._pending_pages and hasattr(self, "_font_preview_widget"):
-            self._font_preview_widget.setVisible(
-                index == 0 and self._font_preview_requested
-            )
-            if index == 0 and self._font_preview_requested:
-                self._sync_font_preview()
+        if index == 0:
+            self._sync_font_preview()
         if index == property_page_index("effects") and "effects" not in self._pending_pages:
             # 特效页颜色条依赖 set_style 全量同步；任何只刷新子集的路径
             # 漏掉它们时，用户首次切到特效页会看到默认白色，点一下才显示
@@ -2125,37 +2116,14 @@ class PropertyPanel(QWidget):
         return self._font_tab_panel.current_left() or "japanese"
 
     def _sync_font_preview(self) -> None:
-        if "font" in self._pending_pages or not hasattr(self, "_font_preview_widget"):
-            return
-        if hasattr(self, "_role_editor"):
+        if "font" not in self._pending_pages and hasattr(self, "_role_editor"):
             self._role_editor.refresh()
-        inline_visible = self._font_preview_requested and self.currentIndex() == 0
-        if not inline_visible and not self._font_preview_widget.sample_window_visible():
-            return
-        self._font_preview_widget.set_preview_state(
-            self._style,
-            self.current_scheme_key(),
-            self.current_font_script(),
-        )
 
     def set_role_sample_context_allowed(self, allowed: bool) -> None:
-        """让独立样字窗跟随编辑工作区，恢复时补上隐藏期间的角色和样式修改。"""
+        """切换工作区时收起或恢复独立样字窗。"""
         self._role_sample_allowed = allowed
-        preview = getattr(self, "_font_preview_widget", None)
-        if preview is None:
-            return
-        was_visible = preview.sample_window_visible()
-        preview.set_sample_window_context_allowed(allowed)
-        if not was_visible and preview.sample_window_visible():
-            self._sync_font_preview()
-
-    def _toggle_font_preview(self) -> None:
-        self._font_preview_requested = not self._font_preview_requested
-        self._font_preview_widget.setVisible(
-            self.currentIndex() == 0 and self._font_preview_requested
-        )
-        if self._font_preview_requested:
-            self._sync_font_preview()
+        if hasattr(self, "_role_editor"):
+            self._role_editor.sync_sample_visibility()
 
     def _make_font_settings_page(
         self, subject: str, script: str, parent: QWidget
@@ -3698,15 +3666,8 @@ class PropertyPanel(QWidget):
         save_group_layout.setSpacing(0)
         save_group_layout.addWidget(self._save_scheme_button)
         save_group_layout.addWidget(self._save_scheme_menu_button)
+        save_group.setFixedSize(save_group_layout.sizeHint())
         row_layout.addWidget(save_group)
-
-        self._font_preview_button = caption(FluentPushButton("显示/隐藏预览", nav))
-        self._font_preview_button.setFixedSize(
-            self._font_preview_button.sizeHint().width(), 30
-        )
-        bind(self._font_preview_button.setToolTip, "显示或隐藏样式预览")
-        self._font_preview_button.clicked.connect(self._toggle_font_preview)
-        row_layout.addWidget(self._font_preview_button)
 
         themed(
             nav,
@@ -6658,10 +6619,9 @@ class PropertyPanel(QWidget):
         self._fit_role_navigation()
 
     def _fit_role_navigation(self) -> None:
-        if not hasattr(self, "_font_preview_button"):
+        if not hasattr(self, "_save_scheme_menu_button"):
             return
         layout = self._role_navigation_layout
-        self._font_preview_button.setFixedWidth(self._font_preview_button.sizeHint().width())
         margins = layout.contentsMargins()
         buttons = [layout.itemAt(index).widget() for index in range(layout.count())]
         inset = margins.left() + margins.right()

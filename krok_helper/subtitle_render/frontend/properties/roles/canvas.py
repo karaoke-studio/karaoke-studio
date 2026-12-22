@@ -7,7 +7,7 @@ from math import hypot
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
@@ -37,6 +37,7 @@ class RoleCanvas(QWidget):
     candidates = pyqtSignal(tuple)
     pointing = pyqtSignal(object)
     editFont = pyqtSignal()
+    openSample = pyqtSignal()
     resized = pyqtSignal(str, int)
     zoomChanged = pyqtSignal(int)
 
@@ -46,12 +47,23 @@ class RoleCanvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedHeight(250)
         bind(self.setAccessibleName, "角色样字")
+        bind(self.setAccessibleDescription, "右键或按回车打开独立预览")
+        self.menu = QMenu(self)
+        self.open_action = self.menu.addAction("")
+        bind(self.open_action.setText, "打开独立预览")
+        self.open_action.triggered.connect(lambda: self.openSample.emit())
+        self._right_press = None
         self.samples = {script: RoleSample(self, self.update) for script in SCRIPTS}
         self.texts = dict(SAMPLES)
-        self.style = Style()
+        self.role_style = Style()
         self.fonts = False
         self.script, self.subject, self.phase = "japanese", "main", "after"
-        self.background = 0
+        self._background_override = None
+        self.follow_background = self.menu.addAction("")
+        bind(self.follow_background.setText, "样字背景跟随主题")
+        self.follow_background.setCheckable(True)
+        self.follow_background.setChecked(True)
+        self.follow_background.triggered.connect(self._follow_theme)
         self.zoom = 1.0
         self.pan = QPointF()
         self._panning = None
@@ -66,6 +78,21 @@ class RoleCanvas(QWidget):
         self._play.timeout.connect(self._advance)
         self._time = 1000
         self._identity = None
+
+    @property
+    def background(self):
+        if self._background_override is None:
+            return 0 if palette().is_dark else 1
+        return self._background_override
+
+    def _follow_theme(self, enabled):
+        self._background_override = None if enabled else self.background
+        self.update()
+
+    def cycle_background(self):
+        self._background_override = (self.background + 1) % 3
+        self.follow_background.setChecked(False)
+        self.update()
 
     @property
     def column(self):
@@ -83,9 +110,9 @@ class RoleCanvas(QWidget):
             self._identity = identity
             self.fit()
             self.hover = None
-        if self.style != style or (self.script, self.subject) != (script, subject):
+        if self.role_style != style or (self.script, self.subject) != (script, subject):
             self.cancel()
-        self.style = style
+        self.role_style = style
         self.fonts, self.script, self.subject, self.phase = fonts, script, subject, phase
         self.update()
         if self.isVisible() and not self._timer.isActive():
@@ -104,7 +131,9 @@ class RoleCanvas(QWidget):
     def _request(self):
         style = _resolve_font_preview_families(
             replace(
-                self._preview_style or self.style, custom_style_schemes={}, singer_style_overrides={}
+                self._preview_style or self.role_style,
+                custom_style_schemes={},
+                singer_style_overrides={},
             )
         )
         for script in SCRIPTS if self.fonts else (self.script,):
@@ -127,7 +156,7 @@ class RoleCanvas(QWidget):
     def keep_scale_for_resize(self, style):
         if self._fixed_scale is not None or not self.sample(0).display:
             return
-        if any(font_pixels(self.style, *slot) != font_pixels(style, *slot) for slot in SIZE_FIELDS):
+        if any(font_pixels(self.role_style, *slot) != font_pixels(style, *slot) for slot in SIZE_FIELDS):
             self._fixed_scale = self._scale() / self.zoom
 
     def fit(self):
@@ -236,11 +265,13 @@ class RoleCanvas(QWidget):
             self.update()
 
     def _press_handle(self, handle, pos):
-        field = size_field(self.style, self.subject, self.script)
-        value = getattr(self.style, field) or font_pixels(self.style, self.subject, self.script)
+        field = size_field(self.role_style, self.subject, self.script)
+        value = getattr(self.role_style, field) or font_pixels(
+            self.role_style, self.subject, self.script
+        )
         if handle != "size":
             field = ("ruby_" if self.subject == "ruby" else "") + "latin_font_stretch_pct"
-            value = getattr(self.style, field) or self.style.latin_font_stretch_pct or 100
+            value = getattr(self.role_style, field) or self.role_style.latin_font_stretch_pct or 100
         self._fixed_scale = self._scale() / self.zoom
         self._drag = (handle, field, value, pos, self.box(self.column, self.subject))
         self.setFocus()
@@ -248,7 +279,7 @@ class RoleCanvas(QWidget):
     def preview_value(self, field, value):
         if self._fixed_scale is None:
             self._fixed_scale = self._scale() / self.zoom
-        self._preview_style = replace(self.style, **{field: value})
+        self._preview_style = replace(self.role_style, **{field: value})
         if not self._timer.isActive():
             self._timer.start()
         self.update()
@@ -262,6 +293,7 @@ class RoleCanvas(QWidget):
 
     def mousePressEvent(self, event):
         pos = event.position()
+        self._right_press = pos if event.button() == Qt.MouseButton.RightButton else None
         if event.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
             self._panning = pos - self.pan
             return
@@ -279,6 +311,10 @@ class RoleCanvas(QWidget):
     def mouseMoveEvent(self, event):
         pos = event.position()
         if self._panning is not None:
+            if self._right_press is not None:
+                if (pos - self._right_press).manhattanLength() < QApplication.startDragDistance():
+                    return
+                self._right_press = None
             self.pan = pos - self._panning
             self.update()
             return
@@ -315,6 +351,14 @@ class RoleCanvas(QWidget):
         )
 
     def mouseReleaseEvent(self, event):
+        if (
+            self._panning is not None
+            and self._right_press is not None
+            and event.button() == Qt.MouseButton.RightButton
+            and (event.position() - self._right_press).manhattanLength() < QApplication.startDragDistance()
+        ):
+            self.menu.popup(event.globalPosition().toPoint())
+        self._right_press = None
         self._panning = None
         if self._drag and event.button() == Qt.MouseButton.LeftButton:
             _, field, original, _, _ = self._drag
@@ -328,6 +372,11 @@ class RoleCanvas(QWidget):
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.cancel()
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if not event.isAutoRepeat():
+                self.openSample.emit()
+        elif event.key() == Qt.Key.Key_Menu:
+            self.menu.popup(self.mapToGlobal(self.rect().center()))
         else:
             super().keyPressEvent(event)
 
@@ -354,16 +403,17 @@ class RoleCanvas(QWidget):
         area = self.area(col)
         sample = self.sample(col)
         selected = col == self.column
+        background = self.background
         accent = QColor(palette().accent_primary)
         p.setPen(QPen(accent if selected else QColor(palette().input_border), 1.5 if selected else 1))
-        p.setBrush(QColor(("#101319", "#F5F6FA", "#353A43")[self.background]))
+        p.setBrush(QColor(("#101319", "#F5F6FA", "#353A43")[background]))
         p.drawRoundedRect(area, 9, 9)
         p.setClipRect(area.adjusted(2, 2, -2, -2))
-        if self.background == 2:
+        if background == 2:
             for i in range(0, int(area.width()), 12):
                 for j in range(i % 24, self.height(), 24):
                     p.fillRect(QRectF(area.x() + i, j, 12, 12), QColor("#464D59"))
-        fg = QColor("#222632" if self.background == 1 else "#F3F6FA")
+        fg = QColor("#222632" if background == 1 else "#F3F6FA")
         phase = self._phase(col)
         if sample.display:
             img = sample.display.frame_at(self._time if self._play.isActive() else phase)
@@ -404,7 +454,7 @@ class RoleCanvas(QWidget):
         p.setPen(fg)
         p.drawText(QRectF(area.x(), 4, area.width(), 23), Qt.AlignmentFlag.AlignCenter, t(label[col]))
         if self.fonts:
-            style = self._preview_style or self.style
+            style = self._preview_style or self.role_style
             main, ruby = (font_pixels(style, s, SCRIPTS[col]) for s in ("main", "ruby"))
             caption = t("主文字 {main}  ·  注音 {ruby} px", main=main, ruby=ruby)
             if self.area(col).width() < 158:
