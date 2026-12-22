@@ -42,6 +42,14 @@ SkPoint polar(SkPoint center, float radius, float angle);
 // blended with its neighbours and shaped so quiet bands stay low. Returns exactly `count` values.
 std::vector<float> displayHeights(const std::vector<float>& bands, int count, float scale, float intensity);
 
+// `count` levels spread evenly in Hz from `low` to `high`, as AE's Audio Spectrum spreads its
+// bands: linear magnitudes, not decibels, so single notes stand up and the space between them
+// falls back to nothing. 1 is the loudest the range gets over the song (briefly exceeded);
+// `width` averages the energy over that many Hz around every level.
+std::vector<float> linearRow(const VisualizerFrame& frame, float low, float high, int count, float width = 0.f);
+
+SkColor4f hsv(float degrees, float saturation, float value);
+
 // The clock particles and drifting elements run on: wall time plus a share of the
 // accumulated loudness, so motion speeds up while the music is loud without any
 // per-frame state.

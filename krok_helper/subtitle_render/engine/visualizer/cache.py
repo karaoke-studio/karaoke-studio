@@ -142,7 +142,13 @@ def _write_atomically(target: Path, data: bytes) -> None:
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
-        os.replace(temporary, target)
+        try:
+            os.replace(temporary, target)
+        except PermissionError:
+            # Windows 上另一个进程刚写好并正在读取同名文件时不能替换；内容相同，用它即可。
+            if not target.is_file() or target.read_bytes() != data:
+                raise
+            os.unlink(temporary)
     except BaseException:
         try:
             os.unlink(temporary)

@@ -36,6 +36,13 @@ SILENCE_REFERENCE_DB = -80.0
 ABSOLUTE_FLOOR_DB = -100.0
 """绝对底噪：低于它的一律为 0（数字静音经倾斜补偿后也不会亮）。"""
 
+SPECTRUM_RATE = 40
+"""线性低频谱的帧率：窗口有数百毫秒长，40 帧/秒插值已足够平滑。"""
+SPECTRUM_SPLIT_HZ = 400.0
+SPECTRUM_LOW_WINDOW_SECONDS = 0.35
+SPECTRUM_HIGH_WINDOW_SECONDS = 0.25
+SPECTRUM_PEAK_PERCENTILE = 98.0
+
 LOW_ENERGY_HZ = (20.0, 150.0)
 HIGH_ENERGY_HZ = (4_000.0, 16_000.0)
 
@@ -74,6 +81,13 @@ class VisualizerFeatures:
     pulse: np.ndarray
     level_integral: np.ndarray
     waveform: np.ndarray
+    spectrum_rate: int
+    spectrum_hz: np.ndarray
+    """线性低频谱各频点的频率（Hz，递增）。"""
+    spectrum_peaks: np.ndarray
+    """各频点在整首歌里的高分位幅度，绘制端据此给所取频段定标。"""
+    spectrum: np.ndarray
+    """线性幅度谱（帧 × 频点，按 ``spectrum_rate``）；整首歌的最大值为 1。"""
 
     @property
     def frame_count(self) -> int:
@@ -203,6 +217,60 @@ def _waveform(samples: np.ndarray, sample_rate: int, rate: int, frame_total: int
     return result
 
 
+def spectrum_frequencies() -> np.ndarray:
+    """线性低频谱的频点：400 Hz 以下每 3 Hz 一个，往上到 2 kHz 每 10 Hz 一个。"""
+    return np.concatenate([np.arange(10.0, SPECTRUM_SPLIT_HZ, 3.0), np.arange(SPECTRUM_SPLIT_HZ, 2001.0, 10.0)])
+
+
+def _decimated(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray, float]:
+    """低通后抽取到 6 kHz 左右，低频谱的长窗口因此只有两千来个样本。"""
+    factor = max(sample_rate // 6000, 1)
+    if factor == 1 or samples.size == 0:
+        return samples, float(sample_rate)
+    half = 8 * factor
+    taps = np.arange(-half, half + 1)
+    kernel = (np.sinc(taps / factor) * np.hanning(taps.size)).astype(np.float32)
+    kernel /= kernel.sum()
+    count = -(-samples.size // factor)
+    padded = np.concatenate([np.zeros(half, np.float32), samples, np.zeros(half + factor, np.float32)])
+    windows = np.lib.stride_tricks.sliding_window_view(padded, taps.size)[::factor][:count]
+    return windows @ kernel, sample_rate / factor
+
+
+def _linear_spectrum(samples: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """返回 (频点, 各频点高分位幅度, 帧 × 频点的线性幅度谱)。
+
+    AE 的 Audio Spectrum 画的就是这种谱：一小段低频按 Hz 等距铺开、幅度不取对数，
+    窗口长数百毫秒，所以相邻音高各自成峰，峰与峰之间落回底部。
+    """
+    frequencies = spectrum_frequencies()
+    mono, rate = _decimated(samples, sample_rate)
+    frames = frame_count_for(samples.size, sample_rate, SPECTRUM_RATE)
+    result = np.empty((frames, frequencies.size), dtype=np.float32)
+    low = frequencies < SPECTRUM_SPLIT_HZ
+    for chosen, seconds in ((low, SPECTRUM_LOW_WINDOW_SECONDS), (~low, SPECTRUM_HIGH_WINDOW_SECONDS)):
+        size = max(int(round(seconds * rate)), 8)
+        window = np.hanning(size + 2)[1:-1]
+        phase = 2.0 * np.pi * np.outer(np.arange(size), frequencies[chosen]) / rate
+        scale = (window / (window.sum() / 2.0))[:, None]
+        real, imaginary = (np.cos(phase) * scale).astype(np.float32), (np.sin(phase) * scale).astype(np.float32)
+        half = size // 2
+        padded = np.concatenate([np.zeros(half, np.float32), mono, np.zeros(size + int(rate), np.float32)])
+        starts = np.rint(np.arange(frames) * rate / SPECTRUM_RATE).astype(np.int64)
+        offsets = np.arange(size)
+        for start in range(0, frames, _CHUNK_FRAMES):
+            blocks = padded[starts[start:start + _CHUNK_FRAMES, None] + offsets[None, :]]
+            result[start:start + len(blocks), chosen] = np.hypot(blocks @ real, blocks @ imaginary)
+    # 频点高于奈奎斯特频率的部分只会是镜像。
+    result[:, frequencies >= rate / 2.0] = 0.0
+    peak = float(result.max()) if result.size else 0.0
+    if peak > 10.0 ** (SILENCE_REFERENCE_DB / 20.0):
+        result /= peak
+    else:
+        result[:] = 0.0
+    return frequencies, np.percentile(result, SPECTRUM_PEAK_PERCENTILE, axis=0).astype(np.float32), result
+
+
 def _beats(low_db: np.ndarray, low_level: np.ndarray, rate: int) -> tuple[np.ndarray, np.ndarray]:
     """低频能量的正向跃变做起拍检测，返回 (起拍强度脉冲, 指数衰减包络)。
 
@@ -280,6 +348,7 @@ def analyze_samples(
     beat, pulse = _beats(low_db, low_level, rate)
     level_integral = np.cumsum(level.astype(np.float64)) / rate
     duration_ms = int(round(mono.size * 1000 / sample_rate))
+    spectrum_hz, spectrum_peaks, spectrum = _linear_spectrum(mono, sample_rate)
     return VisualizerFeatures(
         rate=rate,
         sample_rate=sample_rate,
@@ -294,6 +363,10 @@ def analyze_samples(
         pulse=pulse,
         level_integral=level_integral,
         waveform=_waveform(mono, sample_rate, rate, frame_total),
+        spectrum_rate=SPECTRUM_RATE,
+        spectrum_hz=spectrum_hz,
+        spectrum_peaks=spectrum_peaks,
+        spectrum=spectrum,
     )
 
 
@@ -307,4 +380,5 @@ __all__ = [
     "band_edges",
     "frame_count_for",
     "smooth_attack_release",
+    "spectrum_frequencies",
 ]

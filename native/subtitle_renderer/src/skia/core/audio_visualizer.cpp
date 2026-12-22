@@ -11,6 +11,7 @@ constexpr int kFadeMs = 350; // the layer fades in/out at the audio window edges
 
 VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double audioMs) {
     VisualizerFrame frame;
+    frame.features = &features;
     frame.bands.assign(std::size_t(std::max(features.bands, 0)), 0.f);
     frame.waveform.assign(std::size_t(std::max(features.points, 0)), 0.f);
     if (features.frames <= 0) return frame;
@@ -33,6 +34,18 @@ VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double
     frame.beat = features.beat[t < .5f ? first : second];
     frame.levelIntegral = features.levelIntegral[first]
         + (features.levelIntegral[second] - features.levelIntegral[first]) * double(t);
+    const std::size_t bins = features.spectrumHz.size();
+    frame.spectrum.assign(bins, 0.f);
+    if (features.spectrumFrames > 0) {
+        const double at = std::clamp(audioMs * double(features.spectrumRate) / 1000.0, 0.0,
+                                     double(features.spectrumFrames - 1));
+        const std::size_t low = std::size_t(at), high = std::min(low + 1, std::size_t(features.spectrumFrames - 1));
+        const float part = float(at - double(low));
+        for (std::size_t bin = 0; bin < bins; ++bin) {
+            const float a = features.spectrum[low * bins + bin], b = features.spectrum[high * bins + bin];
+            frame.spectrum[bin] = a + (b - a) * part;
+        }
+    }
     return frame;
 }
 

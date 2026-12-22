@@ -48,7 +48,7 @@ void drawBackground(SkCanvas& canvas, const Palette& colors, const VisualizerFra
     paint.setBlendMode(SkBlendMode::kPlus);
     // Haze around the ring.
     paint.setShader(radial(center, height * .95f,
-                           {withAlpha(mix(colors.bgInner, colors.glow, .25f), alpha * (.32f + .2f * frame.low)),
+                           {withAlpha(mix(colors.bgInner, colors.glow, .25f), alpha * (.2f + .14f * frame.low)),
                             withAlpha(colors.bgInner, alpha * .16f), withAlpha(colors.bgInner, 0.f)},
                            {0.f, .45f, 1.f}));
     canvas.drawPaint(paint);
@@ -178,55 +178,33 @@ void drawSplinters(SkCanvas& canvas, const Palette& colors, const VisualizerFram
     });
 }
 
+// The crystal ring reads 20 to 1000 Hz once round the circle, anticlockwise from the upper right,
+// which is where the template puts its lows; the bass therefore stands up over the top.
+constexpr float kRingLow = 20.f, kRingHigh = 1000.f;
+constexpr float kRingStart = -kPi * 40.f / 180.f;
+
 void drawLatticeRing(SkCanvas& canvas, const VisualizerFrame& frame, SkPoint center, float radius, float rotation,
                      const Palette& colors, float unit, float alpha, float flash, float intensity, int tMs) {
-    // AE's Audio Spectrum along a circle, drawn on both sides of the path: every frequency sets an
-    // outer and an inner point, joined into two outlines and braced by one zigzag running round the
-    // ring. A loud stretch fans out as a hatched crystal across the ring, its edge jagged where the
-    // bins alternate; quiet stretches stay a thin chain of triangles. The spectrum runs once round
-    // the ring clockwise from ten o'clock, so the lows stand up over the top.
-    constexpr int kSamples = 120;
-    const std::vector<float> raw = displayHeights(frame.bands, kSamples, 1.f, intensity);
-    float mean = 0.f, peak = 0.f;
-    for (float v : raw) {
-        mean += v;
-        peak = std::max(peak, v);
-    }
-    mean /= float(kSamples);
+    // AE's Audio Spectrum along a circle, drawn on both sides of the path: every band sets an outer
+    // and an inner point the same distance from the circle. Joined up they make two mirrored
+    // outlines, hatched with one spoke per band: loud notes stand out as crystals across the ring,
+    // quiet stretches close to a narrow ladder.
+    constexpr int kSamples = 100;
+    std::vector<float> heights = linearRow(frame, kRingLow, kRingHigh, kSamples);
+    for (float& h : heights) h = std::min(185.f * unit * h * intensity, 215.f * unit);
     const double seconds = double(tMs) / 1000.0;
-    std::vector<float> lift(static_cast<std::size_t>(kSamples));
-    for (int i = 0; i < kSamples; ++i) {
-        const float above = std::max(raw[std::size_t(i)] - 1.05f * mean, 0.f) / std::max(peak - 1.05f * mean, .2f);
-        // Neighbouring bins flicker on their own, which roughens a lobe's edge.
-        const float flicker = std::max(1.f + .35f * smoothNoise(seconds * 5.0, 1300u + std::uint32_t(i)), 0.f);
-        lift[std::size_t(i)] = std::clamp(above * flicker, 0.f, 1.25f);
-    }
-    std::vector<float> heights(static_cast<std::size_t>(kSamples));
-    const auto at = [&](int i) { return lift[std::size_t((i + kSamples) % kSamples)]; };
-    for (int i = 0; i < kSamples; ++i) {
-        const float u = float(i) / float(kSamples - 1);
-        // Lobes several bins wide, with every other bin cut back so the outer edge zigzags.
-        const float lobe = .3f * at(i) + .22f * (at(i - 1) + at(i + 1)) + .13f * (at(i - 2) + at(i + 2));
-        const float sharp = std::min(lobe * (i % 2 == 0 ? 1.15f : .8f), 1.1f);
-        const float tilt = .35f + .9f * std::pow(1.f - u, 1.3f);
-        // Every bin keeps a little life of its own, so even the quiet ladder is lumpy.
-        const float ripple = 14.f * unit * std::pow(raw[std::size_t(i)], 2.f) * (1.f + .5f * smoothNoise(seconds * 6.0, 1400u + std::uint32_t(i)));
-        heights[std::size_t(i)] = ripple + 200.f * unit * tilt * std::pow(sharp, 1.9f);
-    }
-    const float start = rotation - kPi * 5.f / 6.f;
+    const float start = rotation + kRingStart;
     const float step = 2.f * kPi / float(kSamples);
-    const float band = 7.f * unit;
     std::vector<SkPoint> outer(static_cast<std::size_t>(kSamples)), inner(static_cast<std::size_t>(kSamples));
     for (int i = 0; i < kSamples; ++i) {
-        const float a = start + float(i) * step;
+        const float a = start - float(i) * step;
         // The path itself wobbles a little, so the ladder never reads as a drawn circle.
-        const float r = radius * (1.f + .035f * smoothNoise(seconds * .6 + double(i) * .08, 1500u));
-        const float h = heights[std::size_t(i)];
-        outer[std::size_t(i)] = polar(center, r + band + h, a);
-        // Crystals grow inwards too, so a loud bin reads as a diamond across the ring.
-        inner[std::size_t(i)] = polar(center, std::max(r - band - .7f * h, r * .45f), a);
+        const float r = radius * (1.f + .012f * smoothNoise(seconds * .6 + double(i) * .08, 1500u));
+        const float h = heights[std::size_t(i)] + 4.f * unit;
+        outer[std::size_t(i)] = polar(center, r + h, a);
+        inner[std::size_t(i)] = polar(center, std::max(r - h, r * .35f), a);
     }
-    SkPathBuilder outline, rungs, truss;
+    SkPathBuilder outline, rungs;
     for (int i = 0; i < kSamples; ++i) {
         i == 0 ? outline.moveTo(outer[0]) : outline.lineTo(outer[std::size_t(i)]);
     }
@@ -235,15 +213,7 @@ void drawLatticeRing(SkCanvas& canvas, const VisualizerFrame& frame, SkPoint cen
         i == 0 ? outline.moveTo(inner[0]) : outline.lineTo(inner[std::size_t(i)]);
     }
     outline.close();
-    // The ring is a truss: one zigzag runs round it, so quiet stretches read as a chain of triangles.
-    for (int i = 0; i <= kSamples; ++i) {
-        const std::size_t k = std::size_t(i % kSamples);
-        const SkPoint point = (i % 2 == 0) ? inner[k] : outer[k];
-        i == 0 ? truss.moveTo(point) : truss.lineTo(point);
-    }
-    // Crystals are hatched across as well.
     for (int i = 0; i < kSamples; ++i) {
-        if (heights[std::size_t(i)] < 16.f * unit) continue;
         rungs.moveTo(inner[std::size_t(i)]);
         rungs.lineTo(outer[std::size_t(i)]);
     }
@@ -252,19 +222,17 @@ void drawLatticeRing(SkCanvas& canvas, const VisualizerFrame& frame, SkPoint cen
     SkPaint fill;
     fill.setAntiAlias(true);
     fill.setBlendMode(SkBlendMode::kPlus);
-    fill.setColor4f(withAlpha(colors.fill, alpha * (.06f + .05f * flash)));
+    fill.setColor4f(withAlpha(colors.fill, alpha * (.09f + .06f * flash)));
     canvas.drawPath(outlinePath, fill);
-    const SkColor4f edge = mix(colors.core, rgb(0xffe6a0), .6f);
-    const SkPath trussPath = truss.detach();
+    const SkColor4f edge = mix(colors.core, rgb(0xffe48c), .75f);
     // A soft coral halo hugs the outline, the way the reference's glow does: a few wide, faint
     // strokes stacked, which costs far less than blurring the ring on the CPU.
     const SkColor4f halo = mix(colors.fill, colors.core, .3f);
     const float haloAlpha = alpha * (1.f + .35f * flash);
-    strokeHot(canvas, outlinePath, halo, 22.f * unit, haloAlpha * .035f, 0.f);
-    strokeHot(canvas, outlinePath, halo, 12.f * unit, haloAlpha * .05f, 0.f);
-    strokeHot(canvas, outlinePath, halo, 6.f * unit, haloAlpha * .08f, 0.f);
-    strokeHot(canvas, rungs.detach(), edge, 1.2f * unit, alpha * .75f, .15f);
-    strokeHot(canvas, trussPath, edge, 1.3f * unit, alpha * .85f, .2f);
+    strokeHot(canvas, outlinePath, halo, 22.f * unit, haloAlpha * .02f, 0.f);
+    strokeHot(canvas, outlinePath, halo, 12.f * unit, haloAlpha * .025f, 0.f);
+    strokeHot(canvas, outlinePath, halo, 6.f * unit, haloAlpha * .035f, 0.f);
+    strokeHot(canvas, rungs.detach(), edge, 1.2f * unit, alpha * .6f, .1f);
     strokeHot(canvas, outlinePath, edge, 1.7f * unit, alpha, .3f);
 }
 
@@ -446,6 +414,15 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         mean /= float(std::max<std::size_t>(half.size(), 1));
         for (float& h : half) h = std::max(h - (spikes ? 1.f : .8f) * mean, 0.f) * (spikes ? 2.8f : 2.3f);
     }
+    if (circular && spikes) {
+        // The streaks behind the crystal ring follow the note standing in front of them.
+        const std::vector<float> row = linearRow(frame, kRingLow, kRingHigh, 100);
+        for (std::size_t i = 0; i < half.size(); ++i) {
+            const float turn = (kRingStart / (2.f * kPi)) - (float(i) + .5f) / float(half.size());
+            const float at = (turn - std::floor(turn)) * 100.f;
+            half[i] = 185.f * unit * visualizer.intensity * row[std::size_t(at) % row.size()];
+        }
+    }
     const float diagonal = std::hypot(width, height);
     const SkMatrix camera = cameraMatrix(tMs, frame, center, unit, .03f, 12.f, .6f);
     // Like the template's particle systems, the splinters and panes start sparse and build up.
@@ -459,7 +436,7 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         SkPaint glow;
         glow.setBlendMode(SkBlendMode::kPlus);
         glow.setShader(radial(center, radius * 1.9f,
-                              {withAlpha(colors.fill, alpha * (.14f + .12f * frame.low + .08f * flash)),
+                              {withAlpha(colors.fill, alpha * (.05f + .06f * frame.low + .06f * flash)),
                                withAlpha(colors.fill, alpha * (.05f + .04f * frame.low)), withAlpha(colors.fill, 0.f)},
                               {0.f, .45f, 1.f}));
         canvas.drawPaint(glow);
@@ -472,7 +449,7 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         LensLayer lens(canvas, tMs, center, unit, alpha * (.10f + .25f * flash), 0.f);
         {
             // The crystal ring keeps orange-gold lines inside a red-pink halo.
-            BloomLayer bloom(canvas, unit, 1.15f + .35f * flash, circular && spikes ? 1.6f : 1.4f,
+            BloomLayer bloom(canvas, unit, (circular && spikes ? 1.05f : 1.15f) + .35f * flash, circular && spikes ? 1.6f : 1.4f,
                              circular && spikes ? withAlpha(mix(colors.core, colors.fill, .55f), .9f)
                                                 : withAlpha(mix(colors.core, colors.glow, .5f), .9f));
             if (circular) {

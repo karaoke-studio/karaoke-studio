@@ -14,6 +14,7 @@
 #include <QtGui/QImage>
 #include <QtGui/QImageReader>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -30,7 +31,7 @@ using ::subtitle::skia::VisualizerScheme;
 using ::subtitle::skia::VisualizerVariant;
 
 constexpr int kSchema = 1;
-constexpr std::uint16_t kFormatVersion = 1;
+constexpr std::uint16_t kFormatVersion = 2;
 constexpr qsizetype kHeaderSize = 36; // <4sHHIIIHHIff>
 constexpr qint64 kMaxFileBytes = qint64(1) << 31;
 
@@ -65,7 +66,15 @@ std::shared_ptr<const VisualizerFeatures> decodeFeatures(const QByteArray& bytes
     const qint64 frames = features->frames, bands = features->bands, points = features->points;
     const qint64 expected = kHeaderSize + (bands + 1) * 4 + frames * bands * 2 + frames * 2 * 5 + frames * 8
         + frames * points * 2;
-    if (bytes.size() != expected) throw BackendError("Skia 音频可视化特征文件长度不符");
+    constexpr qint64 kSpectrumHeader = 12;
+    if (bytes.size() < expected + kSpectrumHeader) throw BackendError("Skia 音频可视化特征文件长度不符");
+    const qint64 spectrumFrames = readLe<std::uint32_t>(data + expected + 4), bins = readLe<std::uint32_t>(data + expected + 8);
+    features->spectrumRate = int(readLe<std::uint32_t>(data + expected));
+    features->spectrumFrames = int(spectrumFrames);
+    if (features->spectrumRate < 1 || features->spectrumRate > 1000 || spectrumFrames < 1
+        || spectrumFrames > 100'000'000 || bins < 2 || bins > 4096)
+        throw BackendError("Skia 音频可视化特征文件头无效");
+    if (bytes.size() != expected + kSpectrumHeader + bins * 8 + spectrumFrames * bins * 2) throw BackendError("Skia 音频可视化特征文件长度不符");
     const char* cursor = data + kHeaderSize + (bands + 1) * 4; // band edges are only informative here
     const auto unit = [&cursor](std::vector<float>& out, qint64 count) {
         out.resize(std::size_t(count));
@@ -87,6 +96,19 @@ std::shared_ptr<const VisualizerFeatures> decodeFeatures(const QByteArray& bytes
     features->waveform.resize(std::size_t(frames * points));
     for (qint64 index = 0; index < frames * points; ++index, cursor += 2)
         features->waveform[std::size_t(index)] = float(readLe<std::int16_t>(cursor)) / 32767.f;
+    cursor += kSpectrumHeader;
+    for (auto* values : {&features->spectrumHz, &features->spectrumPeaks}) {
+        values->resize(std::size_t(bins));
+        for (float& value : *values) {
+            const auto bits = readLe<std::uint32_t>(cursor);
+            std::memcpy(&value, &bits, sizeof(value));
+            cursor += 4;
+            if (!std::isfinite(value)) throw BackendError("Skia 音频可视化特征文件包含无效数值");
+        }
+    }
+    if (!std::is_sorted(features->spectrumHz.begin(), features->spectrumHz.end()))
+        throw BackendError("Skia 音频可视化特征文件包含无效数值");
+    unit(features->spectrum, spectrumFrames * bins);
     return features;
 }
 

@@ -64,6 +64,49 @@ SkPoint polar(SkPoint center, float radius, float angle) {
     return {center.x() + std::cos(angle) * radius, center.y() + std::sin(angle) * radius};
 }
 
+std::vector<float> linearRow(const VisualizerFrame& frame, float low, float high, int count, float width) {
+    std::vector<float> out(static_cast<std::size_t>(std::max(count, 1)), 0.f);
+    if (!frame.features || frame.spectrum.size() < 2) return out;
+    const std::vector<float>& hz = frame.features->spectrumHz;
+    const std::vector<float>& peaks = frame.features->spectrumPeaks;
+    float loudest = 0.f;
+    for (std::size_t bin = 0; bin < hz.size(); ++bin)
+        if (hz[bin] >= low - 2.f && hz[bin] <= high + 2.f) loudest = std::max(loudest, peaks[bin]);
+    // A range that is all but silent beside the rest of the song is not blown up to full height.
+    const float gain = 1.f / std::max(loudest, .01f);
+    const auto level = [&](float f) {
+        const auto next = std::upper_bound(hz.begin(), hz.end(), f);
+        if (next == hz.begin()) return frame.spectrum.front();
+        if (next == hz.end()) return frame.spectrum.back();
+        const std::size_t j = std::size_t(next - hz.begin());
+        const float t = (f - hz[j - 1]) / std::max(hz[j] - hz[j - 1], 1e-3f);
+        return frame.spectrum[j - 1] + (frame.spectrum[j] - frame.spectrum[j - 1]) * t;
+    };
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const float f = out.size() == 1 ? .5f * (low + high) : low + (high - low) * float(i) / float(out.size() - 1);
+        if (width <= 0.f) {
+            out[i] = gain * level(f);
+            continue;
+        }
+        float energy = 0.f;
+        for (int k = -2; k <= 2; ++k) {
+            const float v = level(f + width * .25f * float(k));
+            energy += v * v;
+        }
+        out[i] = gain * std::sqrt(energy / 5.f);
+    }
+    return out;
+}
+
+SkColor4f hsv(float degrees, float saturation, float value) {
+    const float h = (degrees - 360.f * std::floor(degrees / 360.f)) / 60.f;
+    const auto channel = [&](float n) {
+        const float k = std::fmod(n + h, 6.f);
+        return value * (1.f - saturation * std::clamp(std::min(k, 4.f - k), 0.f, 1.f));
+    };
+    return {channel(5.f), channel(3.f), channel(1.f), 1.f};
+}
+
 std::vector<float> displayHeights(const std::vector<float>& bands, int count, float scale, float intensity) {
     const int source = int(bands.size());
     // Always exactly `count` values: with more groups than bands, neighbouring groups share a band.

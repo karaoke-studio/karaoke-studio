@@ -187,12 +187,34 @@ def test_sine_energy_lands_in_its_band(freq: float) -> None:
     assert middle.max() > 0.9
 
 
+@pytest.mark.parametrize("freq", [40.0, 130.0, 330.0, 1200.0])
+@pytest.mark.parametrize("sample_rate", [8000, SAMPLE_RATE])
+def test_linear_spectrum_peaks_at_the_tone(freq: float, sample_rate: int) -> None:
+    times = np.arange(sample_rate) / sample_rate
+    tone = (0.5 * np.sin(2 * np.pi * freq * times)).astype(np.float32)
+    features = analyze_samples(tone, sample_rate, VisualizerAnalysisParams())
+    middle = features.spectrum[len(features.spectrum) // 2]
+    assert abs(features.spectrum_hz[int(np.argmax(middle))] - freq) <= 10.0
+    assert middle.max() > 0.9
+    # 离开这个音 30 Hz 以上就落回底部，相邻音高才能各自成峰。
+    assert middle[np.abs(features.spectrum_hz - freq) > 30.0].max() < 0.05
+
+
+def test_linear_spectrum_has_no_aliases_of_high_tones() -> None:
+    loud = _sine(5900.0, 1.0) + _sine(200.0, 1.0, 0.1)
+    features = analyze_samples(loud, SAMPLE_RATE, VisualizerAnalysisParams())
+    middle = features.spectrum[len(features.spectrum) // 2]
+    assert abs(features.spectrum_hz[int(np.argmax(middle))] - 200.0) <= 3.0
+    assert middle[features.spectrum_hz < 170.0].max() < 0.1
+
+
 def test_silence_stays_dark() -> None:
     features = analyze_samples(np.zeros(SAMPLE_RATE, np.float32), SAMPLE_RATE, VisualizerAnalysisParams())
     assert float(features.bands.max()) == 0.0
     assert float(features.level.max()) == 0.0
     assert float(features.beat.max()) == 0.0
     assert float(np.abs(features.waveform).max()) == 0.0
+    assert float(features.spectrum.max()) == 0.0
 
 
 def test_beats_are_detected_on_kicks() -> None:
@@ -248,6 +270,10 @@ def test_feature_file_round_trip(tmp_path: Path) -> None:
     np.testing.assert_allclose(restored.pulse, features.pulse, atol=1 / 65535)
     np.testing.assert_allclose(restored.waveform, features.waveform, atol=1 / 32767)
     np.testing.assert_array_equal(restored.level_integral, features.level_integral)
+    assert restored.spectrum_rate == features.spectrum_rate
+    np.testing.assert_allclose(restored.spectrum_hz, features.spectrum_hz)
+    np.testing.assert_allclose(restored.spectrum_peaks, features.spectrum_peaks)
+    np.testing.assert_allclose(restored.spectrum, features.spectrum, atol=1 / 65535)
     path = tmp_path / "a.lkvz"
     path.write_bytes(data)
     header = read_feature_header(path)
@@ -313,6 +339,21 @@ def test_cache_regenerates_corrupt_file(tmp_path: Path) -> None:
     again = load_or_analyze(audio, VisualizerAnalysisParams(), decoder=decoder, cache_dir=tmp_path)
     assert decoder.calls == 2
     assert again.sha256 == first.sha256
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_cache_accepts_the_same_file_written_by_another_process(tmp_path: Path, monkeypatch) -> None:
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"x")
+    decoder = _CountingDecoder(_sine(440, 0.3))
+
+    def replace_loses_the_race(source, target) -> None:
+        Path(target).write_bytes(Path(source).read_bytes())
+        raise PermissionError(5, "in use")
+
+    monkeypatch.setattr(os, "replace", replace_loses_the_race)
+    found = load_or_analyze(audio, VisualizerAnalysisParams(), decoder=decoder, cache_dir=tmp_path)
+    assert found.sha256 == file_sha256(found.path)
     assert not list(tmp_path.glob("*.tmp"))
 
 

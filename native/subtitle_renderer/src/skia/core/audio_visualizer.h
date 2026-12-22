@@ -21,6 +21,12 @@ struct VisualizerFeatures {
     std::vector<float> level, low, high, beat, pulse;
     std::vector<double> levelIntegral;
     std::vector<float> waveform; // frames * points
+    // Linear magnitude spectrum of the lows (10 Hz to 2 kHz) at its own, lower frame rate.
+    int spectrumRate = 40;
+    int spectrumFrames = 0;
+    std::vector<float> spectrumHz;    // ascending bin frequencies
+    std::vector<float> spectrumPeaks; // a high percentile of every bin over the whole song
+    std::vector<float> spectrum;      // spectrumFrames * bins, row major
 };
 
 enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave };
@@ -53,6 +59,8 @@ struct VisualizerFrame {
     float level = 0, low = 0, high = 0, beat = 0, pulse = 0;
     double levelIntegral = 0;
     std::vector<float> waveform;
+    std::vector<float> spectrum; // one value per features->spectrumHz
+    const VisualizerFeatures* features = nullptr;
 };
 VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double audioMs);
 }
