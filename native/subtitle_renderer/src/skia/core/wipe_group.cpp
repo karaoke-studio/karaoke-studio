@@ -384,8 +384,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
                                         : singingFront(cell, timeMs, originX, cell.path.computeTightBounds(), rightToLeft_);
             if (edge + band.halfWidth <= inkStart - pad || edge - band.halfWidth >= inkEnd + pad)
                 continue;
-            band.drawSlices(canvas, edge, [&](int layer, bool after, float opacity) {
-                paintRubyLayer(canvas, brush, cell, layer,
+            band.drawSlices(canvas, edge, [&](SkCanvas& target, int layer, bool after, float opacity) {
+                paintRubyLayer(target, brush, cell, layer,
                     [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
                     opacity, scanlineGradients_[layer][after]);
             }, bandAlpha);
@@ -396,8 +396,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
     if (front + band.halfWidth <= inkStart - pad || front - band.halfWidth >= inkEnd + pad) return;
     for (const auto& cell : cells_) {
         if (cell.path.isEmpty() || !ScanlineBand::sweeping(cell, timeMs)) continue;
-        band.drawSlices(canvas, front, [&](int layer, bool after, float opacity) {
-            paintRubyLayer(canvas, brush, cell, layer,
+        band.drawSlices(canvas, front, [&](SkCanvas& target, int layer, bool after, float opacity) {
+            paintRubyLayer(target, brush, cell, layer,
                 [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
                 opacity, scanlineGradients_[layer][after]);
         }, bandAlpha);

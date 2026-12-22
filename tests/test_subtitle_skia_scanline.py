@@ -2145,7 +2145,8 @@ def test_skia_wipe_feather_smooth_transition_and_alpha_conservation(binary, read
     assert has_blended, 'Expected smooth intermediate blended pixels in feathered wipe band'
 
 
-def test_skia_scanline_blend_modes_normal_screen_add_transparent_safe(binary, reading):
+@pytest.mark.parametrize('dpr', [1, 4])
+def test_skia_scanline_blend_modes_normal_screen_add_transparent_safe(binary, reading, dpr):
     from krok_helper.subtitle_render.domain.paint import PaintFill
     from test_subtitle_skia_outline_ruby import render_skia
 
@@ -2158,15 +2159,18 @@ def test_skia_scanline_blend_modes_normal_screen_add_transparent_safe(binary, re
     base_style = replace(
         band(style, 48),
         karaoke_colors=colors,
+        # Right-aligned lyrics exercise both body and ruby near the edge of a large frame.
+        line_horizontal_layout='asymmetric',
+        line_alignments=['right'],
         scanline_mode='color',
         scanline_color='#FF6080A0',
         scanline_glow_px=12,
         stroke_width_px=2,
     )
-    bare_gpu, _ = render_skia(binary, upper_ir(binary, (track, replace(base_style, scanline_enabled=False)), 1), (1100,))
+    bare_gpu, _ = render_skia(binary, upper_ir(binary, (track, replace(base_style, scanline_enabled=False)), dpr), (1100,))
     rendered = {}
     for blend in ('normal', 'screen', 'add'):
-        ir = upper_ir(binary, (track, replace(base_style, scanline_blend_mode=blend)), 1)
+        ir = upper_ir(binary, (track, replace(base_style, scanline_blend_mode=blend)), dpr)
         gpu, raster = render_skia(binary, ir, (1100,))
         mask = (gpu[0][..., 3] > 16) | (raster[0][..., 3] > 16)
         assert mask.any()
@@ -2177,6 +2181,7 @@ def test_skia_scanline_blend_modes_normal_screen_add_transparent_safe(binary, re
         # Transparent-export safety: Screen and Add preserve exact destination glyph alpha
         # with zero bleed onto transparent background or AA silhouette bloat.
         if blend in {'screen', 'add'}:
+            assert np.any(gpu[0][mask, :3] > bare_gpu[0][mask, :3])
             alpha_delta = np.abs(gpu[0][..., 3].astype(np.int16) - bare_gpu[0][..., 3].astype(np.int16))
             assert int(alpha_delta.max()) <= 1, (blend, int(alpha_delta.max()))
 
