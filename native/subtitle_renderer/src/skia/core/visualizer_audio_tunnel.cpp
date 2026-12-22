@@ -88,7 +88,7 @@ void strokeSoft(SkCanvas& canvas, const SkPath& path, SkColor4f color, float wid
     }
 }
 
-// A bright dot out of focus is the aperture itself: an evenly lit pentagon.
+// A bright dot out of focus is the aperture itself: a soft, evenly lit hexagon.
 void drawLens(SkCanvas& canvas, SkPoint at, float radius, float blur, SkColor4f color, float alpha) {
     const float size = radius + .8f * blur;
     const float a = alpha * std::clamp(.8f * radius / size, 0.f, 1.f);
@@ -101,19 +101,16 @@ void drawLens(SkCanvas& canvas, SkPoint at, float radius, float blur, SkColor4f 
         canvas.drawCircle(at, size, paint);
         return;
     }
-    SkPathBuilder blades;
-    for (int i = 0; i < 5; ++i) {
-        const SkPoint corner = polar(at, size * 1.08f, (float(i) * 72.f - 90.f) * kPi / 180.f);
-        i == 0 ? blades.moveTo(corner) : blades.lineTo(corner);
-    }
-    blades.close();
-    const SkPath shape = blades.detach();
-    paint.setColor4f(withAlpha(color, a * .5f));
-    canvas.drawPath(shape, paint);
-    // Softened corners: the same shape again, a little smaller and round.
+    // Softened edges: the same shape again and again, a little smaller each time.
     paint.setColor4f(withAlpha(color, a * .25f));
-    canvas.drawCircle(at, size * .9f, paint);
-    canvas.drawCircle(at, size * .7f, paint);
+    for (const float share : {1.16f, 1.04f, .92f, .8f}) {
+        SkPathBuilder blades;
+        for (int i = 0; i < 6; ++i) {
+            const SkPoint corner = polar(at, size * share, (float(i) * 60.f - 90.f) * kPi / 180.f);
+            i == 0 ? blades.moveTo(corner) : blades.lineTo(corner);
+        }
+        canvas.drawPath(blades.close().detach(), paint);
+    }
 }
 
 void drawBackground(SkCanvas& canvas, const Palette& colors, SkPoint center, float unit, float alpha, float mist) {
@@ -124,7 +121,8 @@ void drawBackground(SkCanvas& canvas, const Palette& colors, SkPoint center, flo
     paint.setBlendMode(SkBlendMode::kPlus);
     const SkColor4f haze = colors.haze;
     paint.setShader(radial(center, 1100.f * unit,
-                           {withAlpha(haze, alpha * mist), withAlpha(haze, alpha * mist * .77f), withAlpha(haze, alpha * mist * .43f),
+                           {withAlpha(haze, alpha * mist), withAlpha(haze, alpha * mist * .77f),
+                            withAlpha(haze, alpha * mist * .43f),
                             withAlpha(haze, alpha * mist * .3f), withAlpha(haze, alpha * mist * .15f)},
                            {.15f, .36f, .55f, .78f, 1.f}));
     canvas.drawPaint(paint);
@@ -169,7 +167,7 @@ void drawNeonArms(SkCanvas& canvas, const Palette& colors, const SkPath& path, c
     if (burn <= 0.f) return;
     // White-hot while sharp, back to the tunnel's own colour once the light is spread out.
     const float spread = std::clamp(ring.blur / (17.f * unit), 0.f, 1.f);
-    const float a = alpha * burn * (1.f - .45f * age);
+    const float a = alpha * burn * (1.f - .3f * age) * std::clamp(1.f - 3.2f * (age - .38f), .25f, 1.f);
     strokeSoft(canvas, path, mix(colors.flash, mix(colors.line, SkColor4f{1, 1, 1, 1}, .22f), spread),
                3.f * ring.scale, ring.blur * .9f, a);
     strokeSoft(canvas, path, mix(colors.flash, SkColor4f{1, 1, 1, 1}, .7f), 2.4f * ring.scale, ring.blur * .5f,
@@ -284,12 +282,12 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         Ring ring;
         ring.index = newest - i;
         const double left = i < 0 ? now : double(ring.index) * pace.emitMs;
-        if (left < 0.0) break; // the tunnel starts empty
+        if (left < 0.0 && !hexagon) break; // the round tunnel starts empty
         if (i < 0) ring.index = 3, ring.burn = std::clamp((loud - .6f) * 5.f, 0.f, 1.f);
         ring.scale = 1500.f / (1000.f - float((now - left) / pace.flightMs) * kTravel) * unit;
         const float radius = 110.f * ring.scale;
         if (radius > beyond) break;
-        ring.level = frame.features ? amplitudeAt(*frame.features, left) : 0.f;
+        ring.level = frame.features ? amplitudeAt(*frame.features, std::max(left, 0.0)) : 0.f;
         ring.seconds = float(left / 1000.0);
         ring.blur = lensBlur(radius, unit);
         if (ring.blur < 1.6f * unit) ring.blur = 0.f;
