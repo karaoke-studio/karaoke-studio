@@ -149,12 +149,6 @@ def make_post_filter_sliders(
 _TRIGGER_LABELS = {key: label for label, key in POST_FILTER_TRIGGER_OPTIONS}
 
 
-def post_filter_entry_summary(entry: PostFilterEntry) -> str:
-    """列表行的副标题：触发时机与强度。"""
-    return t("{trigger} · {strength}%", trigger=t(_TRIGGER_LABELS.get(entry.trigger, "全程")),
-             strength=entry.strength_pct)
-
-
 def post_filter_stack_label(entries) -> str:
     """一组滤镜的简称，例如「柔焦+颗粒」；没有启用的滤镜时返回空串。"""
     names = [str(t(post_filter_entry_name(entry))) for entry in entries

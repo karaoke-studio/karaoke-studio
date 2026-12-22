@@ -15,10 +15,6 @@ class PropertyPageDefinition:
     label: str
     builder: Callable[[Any, Callable[[], Any], Callable[[Any, Any], Any]], Any]
 
-    @property
-    def builder_name(self) -> str:
-        return self.builder.__name__
-
 
 def finish_construction(steps: Generator):
     """Synchronous callers consume the same steps as idle prewarming."""

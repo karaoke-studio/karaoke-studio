@@ -19,7 +19,6 @@ from krok_helper.types import Logger
 WAVEFORM_SAMPLE_RATE = 8_000
 WAVEFORM_PEAKS_PER_SECOND = 80
 AUTO_ALIGN_SEARCH_SECONDS = 6.0
-ALIGNED_VIDEO_EXTENSION = ".mp4"
 DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE = "{video_name}_aligned"
 DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE = "{audio_name}_aligned"
 ENCODE_MODE_SOFTWARE = "software"
@@ -198,16 +197,6 @@ def format_offset(seconds: float) -> str:
     return f"{sign}{abs(seconds):.3f}s"
 
 
-def default_aligned_video_path(video_path: Path) -> Path:
-    stem = DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE.format(video_name=video_path.stem)
-    return video_path.with_name(f"{stem}{ALIGNED_VIDEO_EXTENSION}")
-
-
-def default_aligned_audio_path(audio_path: Path) -> Path:
-    stem = DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE.format(audio_name=audio_path.stem)
-    return audio_path.with_name(f"{stem}.wav")
-
-
 def _build_waveform_command(ffmpeg_path: str, media_path: Path) -> list[str]:
     return [
         ffmpeg_path,
@@ -294,63 +283,10 @@ def _audio_streams(payload: dict) -> list[dict]:
     return [stream for stream in payload.get("streams", []) if stream.get("codec_type") == "audio"]
 
 
-def _subtitle_streams(payload: dict) -> list[dict]:
-    return [stream for stream in payload.get("streams", []) if stream.get("codec_type") == "subtitle"]
-
-
-def _stream_count(payload: dict, codec_type: str) -> int:
-    return sum(1 for stream in payload.get("streams", []) if stream.get("codec_type") == codec_type)
-
-
-def _duration_from_payload(payload: dict) -> float | None:
-    format_info = payload.get("format", {})
-    raw_duration = format_info.get("duration")
-    if raw_duration not in (None, "", "N/A"):
-        try:
-            duration = float(raw_duration)
-            if duration > 0:
-                return duration
-        except (TypeError, ValueError):
-            pass
-
-    durations: list[float] = []
-    for stream in payload.get("streams", []):
-        raw_stream_duration = stream.get("duration")
-        if raw_stream_duration in (None, "", "N/A"):
-            continue
-        try:
-            duration = float(raw_stream_duration)
-        except (TypeError, ValueError):
-            continue
-        if duration > 0:
-            durations.append(duration)
-
-    if durations:
-        return max(durations)
-    return None
-
-
 def _parse_fraction(raw_value: str | None, fallback: str = "30") -> str:
     if not raw_value or raw_value == "0/0":
         return fallback
     return raw_value
-
-
-def _channel_layout(audio_stream: dict) -> str:
-    layout = str(audio_stream.get("channel_layout") or "").strip()
-    if layout and layout != "unknown":
-        return layout
-
-    channels_raw = audio_stream.get("channels")
-    try:
-        channels = int(channels_raw)
-    except (TypeError, ValueError):
-        channels = 2
-    if channels == 1:
-        return "mono"
-    if channels == 2:
-        return "stereo"
-    return f"{channels}c"
 
 
 def target_video_codec(source_codec: str | None, video_format: str = OUTPUT_SOURCE) -> str:
@@ -1103,72 +1039,6 @@ def build_alignment_preview_command(
         "wav",
         "pipe:1",
     ]
-
-
-def start_alignment_preview(
-    video_path: Path,
-    audio_path: Path,
-    offset_seconds: float,
-    ffmpeg_dir: Path | None,
-    logger: Logger,
-    *,
-    target_track: str,
-    preview_start_seconds: float = 0.0,
-) -> AlignmentPreviewProcess:
-    ffmpeg_path = find_tool("ffmpeg.exe", ffmpeg_dir)
-    ffplay_path = find_tool("ffplay.exe", ffmpeg_dir)
-    moving_label = "字幕视频音轨" if target_track == "video" else "原唱音源"
-    logger(SourceMessage(
-        "播放预览: 从 {preview_start_seconds:.3f}s 开始，{moving_label}偏移 {offset}",
-        preview_start_seconds=preview_start_seconds, moving_label=SourceMessage(moving_label),
-        offset=format_offset(offset_seconds),
-    ))
-    logger(SourceMessage("预览混音: 字幕视频音轨 + 原唱音源"))
-
-    ffmpeg_command = build_alignment_preview_command(
-        ffmpeg_path=ffmpeg_path,
-        video_path=video_path,
-        audio_path=audio_path,
-        offset_seconds=offset_seconds,
-        target_track=target_track,
-        preview_start_seconds=preview_start_seconds,
-    )
-    ffplay_command = [
-        ffplay_path,
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nodisp",
-        "-autoexit",
-        "-i",
-        "pipe:0",
-    ]
-
-    ffmpeg_process = subprocess.Popen(
-        ffmpeg_command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        **_build_subprocess_kwargs(),
-    )
-    assert ffmpeg_process.stdout is not None
-    try:
-        ffplay_process = subprocess.Popen(
-            ffplay_command,
-            stdin=ffmpeg_process.stdout,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **_build_subprocess_kwargs(),
-        )
-    except Exception:
-        ffmpeg_process.terminate()
-        raise
-    finally:
-        ffmpeg_process.stdout.close()
-
-    return AlignmentPreviewProcess(
-        ffmpeg_process=ffmpeg_process,
-        ffplay_process=ffplay_process,
-    )
 
 
 def build_aligned_video_command(

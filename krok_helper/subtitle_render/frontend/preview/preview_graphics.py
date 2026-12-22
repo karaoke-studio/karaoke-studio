@@ -1265,10 +1265,6 @@ class PreviewGraphicsView(QGraphicsView):
     def _output_height(self, height: int) -> None:
         self.set_output_size(self._output_w, height)
 
-    @property
-    def current_video_frame(self):
-        return None
-
     # ------------------------------------------------------------------ internal
 
     def _sync_video_position(self, *, force: bool = False) -> None:

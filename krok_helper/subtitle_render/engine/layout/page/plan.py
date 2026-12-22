@@ -474,14 +474,6 @@ def section_edge_page_line_indices(
     return frozenset(heads), frozenset(tails)
 
 
-def page_for_track_line(
-    track: TimingTrack, style: Style, track_line_index: int
-) -> Optional[ResolvedPage]:
-    resolved = resolve_page_plan(track, style)
-    line = resolved.line_for_track_index(track_line_index)
-    return resolved.pages[line.global_page_index] if line is not None else None
-
-
 def set_pages_layout(
     track: TimingTrack,
     style: Style,

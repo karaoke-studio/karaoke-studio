@@ -190,13 +190,6 @@ class ProjectFolderState(QObject):
         self.changed.emit()
         self.folder_switched.emit()
 
-    def forget_recent(self, path: Path | str) -> None:
-        target = Path(str(path))
-        recent = [str(item) for item in self.recent_dirs() if not _same_path(item, target)]
-        self._data[RECENT_KEY] = recent
-        self._persist()
-        self.changed.emit()
-
     def create(self, name: str, root: Path | str | None = None) -> Path:
         """在 ``root``（默认为新建位置）下建文件夹并设为当前作品文件夹。
 

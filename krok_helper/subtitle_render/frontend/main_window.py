@@ -44,7 +44,6 @@ if TYPE_CHECKING:  # 只为类型标注，运行时不引入宿主包，保持�
 
 from PyQt6.QtCore import (
     QEventLoop,
-    QObject,
     QThread,
     QTimer,
     QUrl,
@@ -1325,11 +1324,6 @@ class SubtitleRenderWindow(QWidget):
         return self._auto_save_runtime.thread
 
     @property
-    def _auto_save_worker(self) -> Optional[QObject]:
-        """Compatibility view of the extracted auto-save runtime worker."""
-        return self._auto_save_runtime.worker
-
-    @property
     def _auto_save_pending(self) -> bool:
         return self._auto_save_runtime.pending
 
@@ -1379,22 +1373,9 @@ class SubtitleRenderWindow(QWidget):
         return self._source_watch_runtime.watcher
 
     @property
-    def _source_change_timer(self) -> QTimer:
-        """Compatibility view of the extracted source debounce timer."""
-        return self._source_watch_runtime.timer
-
-    @property
     def _source_watch_states(self) -> dict[str, _WatchedSubtitleState]:
         """Compatibility view of externally watched source baselines."""
         return self._source_watch_runtime.states
-
-    @property
-    def _pending_source_reload_keys(self) -> set[str]:
-        return self._source_watch_runtime.pending_keys
-
-    @property
-    def _source_reload_retries(self) -> dict[str, int]:
-        return self._source_watch_runtime.retries
 
     def __init__(
         self,
@@ -2171,11 +2152,6 @@ class SubtitleRenderWindow(QWidget):
         self._project_bar_right_balance.setFixedWidth(left.sizeHint().width())
         layout.addWidget(self._project_bar_right_balance)
         return bar
-
-    @staticmethod
-    def _recent_project_path_key(path: Path | str) -> str:
-        """Return the platform-normalized key used to deduplicate recent paths."""
-        return RecentProjectPolicy.path_key(path)
 
     def _load_recent_projects(self, data=None) -> list[str]:
         """Load valid native projects and prune stale or duplicate entries."""
@@ -6098,10 +6074,6 @@ class SubtitleRenderWindow(QWidget):
     def _subtitle_source_key(path: Path) -> str:
         return subtitle_source_key(path)
 
-    @staticmethod
-    def _subtitle_source_digest(path: Path) -> str:
-        return subtitle_source_digest(path)
-
     def _set_subtitle_source_baseline(self, path: Path, track: TimingTrack) -> None:
         self._source_watch_runtime.register_baseline(path, track)
 
@@ -7743,12 +7715,6 @@ class SubtitleRenderWindow(QWidget):
         return True
 
     @staticmethod
-    def _line_break_rows(track: Optional[TimingTrack]) -> Optional[list[str]]:
-        if track is None:
-            return None
-        return [str(getattr(line, "break_before", "none")) for line in track.lines]
-
-    @staticmethod
     def _display_override_rows(track: Optional[TimingTrack]) -> Optional[list]:
         """采集逐行显示/隐藏覆盖：与 ``track.lines`` 对齐，无覆盖的行为 None。"""
         if track is None:
@@ -7771,24 +7737,6 @@ class SubtitleRenderWindow(QWidget):
             return None
         rows = [line_animation_override_to_dict(line.animation_override) for line in track.lines]
         return rows if any(row is not None for row in rows) else None
-
-    def _collect_char_role_labels(self) -> Optional[list]:
-        """收集主字幕每行逐字角色标签用于项目持久化；全部为空则返回 None（不写盘）。"""
-        if self._timing_track is None:
-            return None
-        return self._char_role_rows(self._timing_track)
-
-    @staticmethod
-    def _char_role_rows(track: TimingTrack) -> Optional[list]:
-        rows: list = []
-        any_label = False
-        for line in track.lines:
-            if any(ch.role_label for ch in line.chars):
-                any_label = True
-                rows.append([ch.role_label for ch in line.chars])
-            else:
-                rows.append(None)
-        return rows if any_label else None
 
     @staticmethod
     def _guide_symbol_rows(track: Optional[TimingTrack]) -> Optional[list]:
@@ -12722,16 +12670,6 @@ class SubtitleRenderWindow(QWidget):
         self._style_presets_baseline = deepcopy(loaded)
         self._style_presets = merged
         if hasattr(self, "_property_panel"):
-            self._property_panel.set_preset_schemes(merged)
-
-    def _adopt_saved_style_presets(self, presets: dict) -> None:
-        """Take the freshly merged library as both current state and baseline."""
-
-        merged = dict(presets)
-        changed = merged != self._style_presets or list(merged) != list(self._style_presets)
-        self._style_presets = merged
-        self._style_presets_baseline = deepcopy(merged)
-        if changed and hasattr(self, "_property_panel"):
             self._property_panel.set_preset_schemes(merged)
 
     def _save_builtin_scheme_default(self, key: str) -> None:

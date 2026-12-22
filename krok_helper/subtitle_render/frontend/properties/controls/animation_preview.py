@@ -461,16 +461,6 @@ def _lyric_font() -> QFont:
     return font
 
 
-def _stagger_progress(progress: float, index: int, count: int) -> float:
-    """Mirror the 7:5 stagger-to-travel schedule used by transitions.py."""
-    if count <= 1:
-        return _clamp01(progress)
-    stagger_share = 7.0 / 12.0
-    travel_share = 5.0 / 12.0
-    start = stagger_share * (index / float(count - 1))
-    return _clamp01((progress - start) / travel_share)
-
-
 class EffectPreviewCanvas(QWidget):
     """Keep the playback clock at zero while Skia prepares the hovered loop."""
 

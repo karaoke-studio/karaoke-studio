@@ -167,7 +167,6 @@ from .widgets import (
     format_time,
     image_to_jpeg,
     palette,
-    split_tags,
     themed,
     tint,
 )
@@ -252,10 +251,6 @@ class _Metadata:
 
 def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
     return image_to_jpeg(image, max_width)
-
-
-def _split_tags(text: str) -> list[str]:
-    return split_tags(text)
 
 
 def _fetch(session: CreatorSession, url: str) -> bytes:

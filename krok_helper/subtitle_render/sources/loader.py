@@ -41,12 +41,6 @@ class SubtitleSourceLoader:
         return load_nicokara_lrc(path, keep_singer_label_text=keep_singer_label_text)
 
     @staticmethod
-    def load_lrc(path: Path, *, keep_singer_label_text: bool = False) -> TimingTrack:
-        return load_nicokara_lrc(
-            Path(path), keep_singer_label_text=keep_singer_label_text
-        )
-
-    @staticmethod
     def load_sug(
         path: Path,
         *,

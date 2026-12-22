@@ -223,10 +223,6 @@ class ArrangementView(QWidget):
     def selected_clip(self) -> MergeClip | None:
         return self._selected
 
-    def set_bar_colors(self, colors: tuple[str, ...]) -> None:
-        self._bar_colors = tuple(colors) or DEFAULT_BAR_COLORS
-        self.update()
-
     def set_playhead(self, seconds: float, *, from_player: bool = False) -> None:
         previous = self._playhead
         self._playhead = max(0.0, seconds)

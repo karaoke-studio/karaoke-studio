@@ -299,10 +299,6 @@ def subprocess_env_for_current_settings() -> dict[str, str]:
     return subprocess_env_for_app_settings(load_current_app_settings())
 
 
-def subprocess_kwargs_for_app_settings(app_settings: Any) -> dict[str, Any]:
-    return {"env": subprocess_env_for_app_settings(app_settings)}
-
-
 def proxy_cli_args_for_app_settings(app_settings: Any) -> list[str]:
     url = proxy_url_for_app_settings(app_settings)
     return ["--proxy", url] if url else []

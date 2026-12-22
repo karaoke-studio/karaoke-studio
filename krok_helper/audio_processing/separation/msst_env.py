@@ -48,14 +48,6 @@ class MsstEnvironment:
     root: Path
     python: Path
 
-    @property
-    def scripts_dir(self) -> Path:
-        return self.root / "scripts"
-
-    @property
-    def pretrain_dir(self) -> Path:
-        return self.root / "pretrain"
-
 
 def find_python(root: str | os.PathLike) -> Path | None:
     """MSST 自带的解释器；找不到返回 None。"""

@@ -628,9 +628,6 @@ class CoverView(_Clickable, QWidget):
         self._note = note
         self.update()
 
-    def has_image(self) -> bool:
-        return not self._pixmap.isNull()
-
     def _restyle(self) -> None:
         self.update()
 

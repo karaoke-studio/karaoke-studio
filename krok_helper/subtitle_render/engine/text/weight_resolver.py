@@ -155,10 +155,6 @@ class ResolvedFontInstance:
             return "越界"
         return None
 
-    @property
-    def synthetic_bold_requested(self) -> bool:
-        return self.synthetic_bold
-
 
 def _upright(faces: list[FontFace]) -> list[FontFace]:
     upright = [f for f in faces if not f.is_italic]

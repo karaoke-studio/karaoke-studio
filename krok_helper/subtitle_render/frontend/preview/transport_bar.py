@@ -551,9 +551,6 @@ class TransportBar(QWidget):
             return False
         return self.current_time_ms < self._roll_offset_ms
 
-    def _media_display_offset(self) -> int:
-        return self._roll_offset_ms
-
     def set_roll_audio_position_provider(self, provider) -> None:
         """注入段音频锚定源（``fn(display_ms) -> display 位置或 None``）。"""
         self._roll_audio_position_provider = provider

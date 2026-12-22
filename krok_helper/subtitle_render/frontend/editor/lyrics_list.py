@@ -2419,11 +2419,6 @@ class LyricsPanel(DropPanel):
             self._refresh_presentation(rows=[display_row])
 
     @property
-    def list_widget(self):
-        """向后兼容。"""
-        return self._table
-
-    @property
     def table_widget(self) -> FluentTableWidget:
         return self._table
 

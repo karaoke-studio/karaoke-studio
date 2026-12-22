@@ -551,10 +551,6 @@ def _as_path(value: object) -> Optional[Path]:
     return Path(cleaned) if cleaned else None
 
 
-def is_project_file(path: object) -> bool:
-    return isinstance(path, (str, Path)) and str(path).endswith(PROJECT_FILE_SUFFIX)
-
-
 def project_output_payload(
     *,
     encoder_mode: str,

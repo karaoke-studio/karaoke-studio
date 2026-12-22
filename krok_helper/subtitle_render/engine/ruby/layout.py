@@ -10,7 +10,6 @@ from krok_helper.subtitle_render.engine.layout.layout_context import _LAYOUT_PAS
 from krok_helper.subtitle_render.engine.ruby.selection import (
     effective_ruby_for_target,
     ruby_target_indices,
-    ruby_target_x_range,
 )
 from krok_helper.subtitle_render.engine.ruby.style import (
     build_ruby_font,
@@ -259,26 +258,6 @@ def ruby_unit_layouts(
         _RUBY_UNIT_LAYOUT_CACHE.clear()
     _RUBY_UNIT_LAYOUT_CACHE[layout_key] = result
     return result
-
-
-def positioned_ruby_targets(line, intervals, char_x_ranges, rubies, style):
-    """Resolve the same target cells, styles and spans for drawing and alignment."""
-    lower_rubies = []
-    if style.lower_ruby_enabled:
-        from krok_helper.subtitle_render.engine.ruby.lower import lower_rubies_for_line
-        lower_rubies = lower_rubies_for_line(line, rubies, intervals, style)
-    for ruby in [*rubies, *lower_rubies]:
-        indices = ruby_target_indices(ruby, line, intervals)
-        if not indices:
-            continue
-        target_range = ruby_target_x_range(ruby, line, intervals, char_x_ranges)
-        if target_range is None:
-            continue
-        paint_ruby = effective_ruby_for_target(ruby, indices, intervals)
-        lower = ruby in lower_rubies
-        brush_style = ruby.render_style if lower else ruby_style_for_target_indices(style, line, indices)
-        ruby_style = ruby_script_stroke_style(brush_style, paint_ruby.reading)
-        yield paint_ruby, indices, target_range, brush_style, ruby_style, lower
 
 
 def ruby_char_gaps(

@@ -22,8 +22,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-import numpy as np
-
 from krok_helper.messages import SourceMessage
 from krok_helper.process_priority import lower_process_priority
 from krok_helper.subtitle_render.engine.export.progress_watchdog import (
@@ -93,12 +91,6 @@ def heartbeat_lease_s() -> float:
     except ValueError:
         return _DEFAULT_HEARTBEAT_LEASE_S
     return value if value > 0 else _DEFAULT_HEARTBEAT_LEASE_S
-
-
-def abandoned_shared_memory_count() -> int:
-    """detach 尚未返回的共享内存块数（含刚被放弃的那些，诊断用）。"""
-    with _ABANDONED_SHARED_MEMORY_LOCK:
-        return len(_ABANDONED_SHARED_MEMORY)
 
 
 def _sidecar_subprocess_kwargs(platform: str | None = None) -> dict[str, Any]:
@@ -186,18 +178,6 @@ class NativeRendererStallError(NativeRendererError):
     """
 
 
-class NativeQueueFullError(NativeRendererError):
-    """Raised when the sidecar reports ``gpu_queue_full``.
-
-    这是流控信号（in-flight 池满，常见于某 worker 短暂停顿时的提交堆积），
-    不是渲染器故障：调用方应短暂退避后重发，而不是重启 sidecar。
-    """
-
-    def __init__(self, response: dict[str, Any]) -> None:
-        super().__init__(sidecar_diagnostic(str(response.get("error") or response)))
-        self.response = response
-
-
 class StaleSharedFrameSlotError(NativeRendererError):
     """共享环槽位已被更新的帧复用，事件所指向的帧已不存在。
 
@@ -223,28 +203,6 @@ class SharedFrameSlot:
     stride: int
     pixel_format: str
     payload: bytes
-
-    def to_qimage(self):
-        """Return a detached ``QImage`` backed by this slot payload copy."""
-        if self.pixel_format not in {"rgba8888", "bgra8888_premultiplied"}:
-            raise NativeRendererError(f"unsupported shared frame pixel format: {self.pixel_format}")
-        from PyQt6.QtGui import QImage
-
-        image_format = (
-            QImage.Format.Format_RGBA8888
-            if self.pixel_format == "rgba8888"
-            else QImage.Format.Format_ARGB32_Premultiplied
-        )
-        image = QImage(
-            self.payload,
-            self.width,
-            self.height,
-            self.stride,
-            image_format,
-        )
-        if image.isNull():
-            raise NativeRendererError("failed to construct QImage from shared frame payload")
-        return image.copy()
 
 
 class SharedFrameRingReader:
@@ -453,138 +411,6 @@ class SharedFrameRingReader:
             pixel_format=pixel_format,
             payload=payload,
         )
-
-    def read_qimage(self, frame_ready_event: dict[str, Any]):
-        """Copy a ready RGBA slot directly into one detached ``QImage``.
-
-        Unlike ``read_frame(...).to_qimage()``, this path performs one full-frame
-        copy (shared memory -> QImage) instead of staging through a Python
-        ``bytes`` object. It is the G2 preview consumption path.
-        """
-        from PyQt6.QtGui import QImage
-
-        self._validate_event_payload(frame_ready_event)
-        self.attach()
-        assert self._shared is not None
-
-        slot_offset = _event_int(frame_ready_event, "slot_offset")
-        header_bytes = _event_int(frame_ready_event, "header_bytes")
-        payload_offset = _event_int(frame_ready_event, "payload_offset")
-        payload_bytes = _event_int(frame_ready_event, "payload_bytes")
-        slot_bytes = _event_int(frame_ready_event, "slot_bytes")
-        if header_bytes < _SHARED_FRAME_HEADER.size:
-            raise NativeRendererError(f"shared frame header is too small: {header_bytes}")
-        if slot_offset < 0 or payload_offset < 0 or payload_bytes < 0 or slot_bytes <= 0:
-            raise NativeRendererError("shared frame event contains invalid slot bounds")
-        if payload_offset < slot_offset + header_bytes:
-            raise NativeRendererError("shared frame payload overlaps slot header")
-        shared_size = int(self._shared.size())
-        if slot_offset + slot_bytes > shared_size or payload_offset + payload_bytes > shared_size:
-            raise NativeRendererError("shared frame slot exceeds shared memory size")
-
-        if not self._shared.lock():
-            raise NativeRendererError(
-                f"failed to lock native shared memory {self.shm_key!r}: "
-                f"{self._shared.errorString()}"
-            )
-        try:
-            pointer = self._shared.constData()
-            pointer.setsize(shared_size)
-            source = memoryview(pointer)
-            header = _SHARED_FRAME_HEADER.unpack_from(source, slot_offset)
-            (
-                state,
-                generation,
-                _frame_index,
-                t_ms,
-                width,
-                height,
-                stride,
-                format_id,
-                header_payload_offset,
-                header_payload_bytes,
-            ) = header
-            if state != _SHARED_FRAME_READY:
-                raise NativeRendererError(f"shared frame slot is not ready: state={state}")
-            pixel_format = _SHARED_FRAME_PIXEL_FORMATS.get(format_id)
-            if pixel_format not in {
-                "rgba8888",
-                "bgra8888_premultiplied",
-                "bgra8888_premultiplied_bands",
-            }:
-                raise NativeRendererError(f"unsupported shared frame pixel format id: {format_id}")
-            if slot_offset + header_payload_offset != payload_offset:
-                raise StaleSharedFrameSlotError(
-                    "shared frame payload offset does not match slot header"
-                )
-            if header_payload_bytes != payload_bytes:
-                raise StaleSharedFrameSlotError(
-                    "shared frame payload byte count does not match slot header"
-                )
-            self._validate_header_matches_event(
-                frame_ready_event,
-                generation=generation,
-                frame_index=_frame_index,
-                t_ms=t_ms,
-                width=width,
-                height=height,
-                stride=stride,
-                pixel_format=pixel_format,
-            )
-            banded = pixel_format == "bgra8888_premultiplied_bands"
-            if width <= 0 or height <= 0 or stride < width * 4:
-                raise NativeRendererError("shared frame contains invalid RGBA dimensions")
-            bands = (
-                _validated_readback_bands(
-                    frame_ready_event,
-                    width=width,
-                    height=height,
-                    stride=stride,
-                    payload_bytes=payload_bytes,
-                )
-                if banded
-                else [(0, height, 0)]
-            )
-            if not banded and payload_bytes < stride * height:
-                raise NativeRendererError("shared frame contains truncated RGBA payload")
-
-            image_format = (
-                QImage.Format.Format_RGBA8888
-                if pixel_format == "rgba8888"
-                else QImage.Format.Format_ARGB32_Premultiplied
-            )
-            image = QImage(width, height, image_format)
-            if image.isNull():
-                raise NativeRendererError("failed to allocate QImage for shared frame")
-            if banded:
-                image.fill(0)
-            destination_pointer = image.bits()
-            destination_pointer.setsize(image.sizeInBytes())
-            destination = memoryview(destination_pointer)
-            destination_stride = image.bytesPerLine()
-            # numpy 块拷贝：逐行 memoryview 切片赋值在 ~1500 行的预览帧上要
-            # 10ms+（2026-10 预览帧率地板的主要成分之一），按条带整块拷贝
-            # 降到 ~1ms 量级。
-            row_bytes = width * 4
-            destination_rows = np.frombuffer(
-                destination, dtype=np.uint8
-            ).reshape(height, destination_stride)
-            source_bytes = np.frombuffer(source, dtype=np.uint8)
-            for top, band_height, packed_top in bands:
-                band_source = source_bytes[
-                    payload_offset + packed_top * stride : payload_offset
-                    + (packed_top + band_height) * stride
-                ].reshape(band_height, stride)[:, :row_bytes]
-                destination_rows[top : top + band_height, :row_bytes] = band_source
-            if "realization_path_ready" in frame_ready_event:
-                image.setText(
-                    "gpu_realization_path",
-                    "baked" if frame_ready_event["realization_path_ready"] else "raw",
-                )
-                image.setText("gpu_generation", str(generation))
-            return image
-        finally:
-            self._shared.unlock()
 
     @contextmanager
     def borrow_packed_rgba_view(self, frame_ready_event: dict[str, Any]):
@@ -961,14 +787,6 @@ class SidecarProcess:
         阶段是否「新鲜」由调用方按 at 判定。
         """
         return self._progress_snapshot
-
-    def last_heartbeat_age_s(self) -> float | None:
-        """Seconds since the last sidecar progress heartbeat (None = never)."""
-
-        last = self._last_heartbeat_monotonic
-        if not last:
-            return None
-        return max(time.monotonic() - last, 0.0)
 
     @property
     def process_id(self) -> int | None:

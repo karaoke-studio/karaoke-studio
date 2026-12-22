@@ -5632,14 +5632,6 @@ class PropertyPanel(QWidget):
         ]
         self._update_style(scanline_image_color_layers=",".join(tokens))
 
-    def _scanline_image_missing(self) -> bool:
-        """素材是否处于「两级查找都失败」状态（仅提示用）。"""
-
-        path = str(getattr(self._style, "scanline_image_path", "") or "").strip()
-        if not path:
-            return False
-        return not scanline_image_available(path)
-
     def _reset_line_band_tint(self) -> None:
         preset = band_preset(
             preset_id_for_image(self._style.line_band_image or "") or ""
@@ -5713,12 +5705,6 @@ class PropertyPanel(QWidget):
             return "main"
         data = self._color_subject_combo.currentData()
         return "ruby" if data == "ruby" else "main"
-
-    def _scheme_glow_radius(self, *, after: bool) -> int:
-        value = int(
-            self._scheme_value("glow_after_radius_px" if after else "glow_before_radius_px")
-        )
-        return max(value, 0)
 
     def _current_karaoke_colors(self) -> KaraokeColors:
         return self._style_controller.current_karaoke_colors(
@@ -8269,13 +8255,6 @@ class PropertyPanel(QWidget):
         self.styleChanged.emit(self._style)
 
 
-def _scaled_panel_signed_px(value: int, scale: float) -> int:
-    if value == 0:
-        return 0
-    sign = 1 if value > 0 else -1
-    return sign * max(1, int(round(abs(value) * scale)))
-
-
 def _fill_stack_index(mode: str) -> int:
     if mode in {"gradient_horizontal", "gradient_vertical", "gradient_radial"}:
         return 1
@@ -8433,31 +8412,3 @@ def _scroll_page(parent=None) -> tuple[FluentScrollArea, QVBoxLayout]:
     layout.setSpacing(10)
     scroll.setWidget(page)
     return scroll, layout
-
-
-def _grid_adder(grid: QGridLayout):
-    """Return an ``add(label, control)`` that fills a 2-column grid left→right."""
-    pos = [0, 0]
-
-    def add(label: Optional[str], control: QWidget) -> None:
-        widget = _field(label, control) if label is not None else control
-        grid.addWidget(widget, pos[0], pos[1])
-        pos[1] += 1
-        if pos[1] >= 2:
-            pos[0] += 1
-            pos[1] = 0
-
-    return add
-
-
-def _solid_paint_fill(color: str) -> PaintFill:
-    normalized = _normalize_hex(color)
-    return PaintFill(
-        mode="solid",
-        color=normalized,
-        start_color=normalized,
-        end_color=normalized,
-        gradient_stops=[(0, normalized), (100, normalized)],
-        split_top_color=normalized,
-        split_bottom_color=normalized,
-    )

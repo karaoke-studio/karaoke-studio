@@ -18,12 +18,6 @@ def _repository_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def bundled_skia_sidecar_present() -> bool:
-    if not getattr(sys, 'frozen', False):
-        return False
-    return (Path(sys.executable).resolve().parent / _skia_executable_name()).is_file()
-
-
 def skia_sidecar_available() -> bool:
     """Return True when a packaged or locally built Skia sidecar can be found."""
     name = _skia_executable_name()

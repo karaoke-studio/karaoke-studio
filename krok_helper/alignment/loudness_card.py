@@ -253,9 +253,6 @@ class LoudnessCard(CardWidget):
     def manual_gain_db(self) -> float:
         return round(self.manual_spin.value(), 1)
 
-    def measurement_state(self) -> str:
-        return self._measure_state
-
     def measurements(self) -> tuple[LoudnessStats | None, LoudnessStats | None]:
         return self._video_stats, self._audio_stats
 

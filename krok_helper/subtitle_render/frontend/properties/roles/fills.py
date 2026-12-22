@@ -514,11 +514,6 @@ class GradientStopsEditor(QWidget):
             ratio = (point.y() - rect.top()) / max(rect.height(), 1.0)
         return _normalized_stop_position(round(ratio * 100, 3))
 
-    def _nearest_stop_index(self, position: float) -> Optional[int]:
-        if not self._stops:
-            return None
-        return min(range(len(self._stops)), key=lambda index: abs(self._stops[index][0] - position))
-
     def _nearest_marker_index(self, point: QPointF) -> Optional[int]:
         if not self._stops:
             return None
@@ -935,10 +930,6 @@ class RadialGradientPad(QWidget):
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
         bind(self.setToolTip, "拖动蓝点移动中心，拖动白点调整半径。拖动椭圆虚线旋转，按住 Shift 每 15° 吸附，双击虚线将角度归零。")
-
-    @property
-    def lock_aspect(self) -> bool:
-        return self._lock_aspect
 
     def set_lock_aspect(self, locked: bool) -> None:
         self._lock_aspect = bool(locked)

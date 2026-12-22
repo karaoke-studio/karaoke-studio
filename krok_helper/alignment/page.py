@@ -698,8 +698,6 @@ class AlignmentPage(QWidget):
         self.align_export_button.clicked.connect(self._start_aligned_export)
         self.align_export_button.setEnabled(False)
 
-        self._align_nudge_step = 0.01
-
         self.align_video_zone = AlignmentDropCard(
             media_label="字幕视频",
             title="选择字幕视频",
@@ -1530,14 +1528,6 @@ class AlignmentPage(QWidget):
             self.align_lead_fill_black_radio.setChecked(True)
             self._update_head_mode_buttons("black")
 
-    def _set_alignment_nudge_step(self, seconds: float) -> None:
-        """记下微调步长。
-
-        原本后面还有一段给「小步/大步」两个按钮上色的代码，但那两个控件是早期
-        布局的遗留、全仓从未创建，被 ``hasattr`` 守卫挡着恒不执行，已一并删除。
-        """
-        self._align_nudge_step = seconds
-
     def _trigger_alignment_export(self, target: str) -> None:
         if target == ALIGN_TARGET_VIDEO:
             self.align_target_video_radio.setChecked(True)
@@ -2260,12 +2250,6 @@ class AlignmentPage(QWidget):
         _bind_status(self.align_status_label, "自动对齐失败", "error")
         self._refresh_alignment_preview_controls()
         show_fluent_error(self, message)
-
-    def _handle_align_target_changed(self) -> None:
-        target_track = ALIGN_TARGET_VIDEO if self.align_target_video_radio.isChecked() else ALIGN_TARGET_AUDIO
-        self._stop_alignment_preview(log_message=False)
-        self.waveform_view.set_target_track(target_track)
-        self._refresh_align_target_ui()
 
     def _refresh_align_target_ui(self) -> None:
         is_video_target = self._is_align_video_target()
