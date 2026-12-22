@@ -5126,12 +5126,12 @@ def test_font_picker_switches_slots_and_spacing_lives_on_layout_page(qapp):
     panel._role_editor.set_mode("font")
     picker = panel._role_editor.font_target
     assert picker.text() == "日文 · 主文字"
-    picker.picked.emit(1, "main", "text")
+    picker.picked.emit(1, "main")
     assert picker.text() == "英数 · 主文字"
     assert panel._font_tab_stack.currentIndex() == 1
     assert panel._font_latin_combo.isEnabled()
 
-    picker.picked.emit(1, "ruby", "text")
+    picker.picked.emit(1, "ruby")
     assert picker.text() == "英数 · 注音"
     assert panel._font_tab_stack.currentIndex() == 3
     assert panel._ruby_font_latin_combo.isEnabled()

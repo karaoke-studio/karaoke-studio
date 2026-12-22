@@ -14,7 +14,15 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 
 from ..controls.font_preview import _resolve_font_preview_families
 from ..text import bind, t
-from .sample import AFTER, BEFORE, PHASES, SAMPLES, RoleSample, font_pixels
+from .sample import (
+    AFTER,
+    BEFORE,
+    HOVER_DIM_OPACITY,
+    PHASES,
+    SAMPLES,
+    RoleSample,
+    font_pixels,
+)
 
 SCRIPTS = ("japanese", "latin")
 SIZE_FIELDS = {
@@ -34,7 +42,7 @@ def size_field(style, subject, script):
 
 class RoleCanvas(QWidget):
     picked = pyqtSignal(int, str, str)
-    phasePicked = pyqtSignal(int)
+    colorSubjectPicked = pyqtSignal(int, str)
     candidates = pyqtSignal(tuple)
     pointing = pyqtSignal(object)
     editFont = pyqtSignal()
@@ -60,7 +68,7 @@ class RoleCanvas(QWidget):
             button.setChecked(col == 0)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFixedHeight(23)
-            button.clicked.connect(lambda _, index=col: self.phasePicked.emit(index))
+            button.clicked.connect(lambda _, index=col: self.colorSubjectPicked.emit(index, self.subject))
             self.phase_buttons.append(button)
             header.addWidget(button, 1, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         themed(self, self._phase_style)
@@ -68,7 +76,7 @@ class RoleCanvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedHeight(250)
         bind(self.setAccessibleName, "角色样字")
-        bind(self.setAccessibleDescription, "右键或按回车打开独立预览")
+        bind(self.setAccessibleDescription, "配色时左右键切换走字前后，上下键选择注音或主文字。右键或按回车打开独立预览。")
         self.menu = QMenu(self)
         self.open_action = self.menu.addAction("")
         bind(self.open_action.setText, "打开独立预览")
@@ -421,12 +429,19 @@ class RoleCanvas(QWidget):
                     self.resized.emit(field, value)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape:
+        key = event.key()
+        if not self.fonts and key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.point(None)
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                self.colorSubjectPicked.emit(int(key == Qt.Key.Key_Right), self.subject)
+            else:
+                self.colorSubjectPicked.emit(self.column, "ruby" if key == Qt.Key.Key_Up else "main")
+        elif key == Qt.Key.Key_Escape:
             self.cancel()
-        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             if not event.isAutoRepeat():
                 self.openSample.emit()
-        elif event.key() == Qt.Key.Key_Menu:
+        elif key == Qt.Key.Key_Menu:
             self.menu.popup(self.mapToGlobal(self.rect().center()))
         else:
             super().keyPressEvent(event)
@@ -465,27 +480,28 @@ class RoleCanvas(QWidget):
         accent = QColor(palette().accent_primary)
         border = 1.5 if self.fonts else 2
         p.setPen(QPen(accent if selected else QColor(palette().input_border), border if selected else 1))
-        p.setBrush(QColor(("#101319", "#F5F6FA", "#353A43")[background]))
+        # Keep both samples at their real opacity. Only the card recedes.
+        secondary = not self.fonts and not selected and not self._play.isActive()
+        bases = ("#292D36", "#E3E6ED", "#2D323B") if secondary else ("#101319", "#F5F6FA", "#353A43")
+        p.setBrush(QColor(bases[background]))
         p.drawRoundedRect(area, 9, 9)
         p.setClipRect(area.adjusted(2, 2, -2, -2))
         if background == 2:
+            tile = QColor("#383E48" if secondary else "#464D59")
             for i in range(0, int(area.width()), 12):
                 for j in range(i % 24, self.height(), 24):
-                    p.fillRect(QRectF(area.x() + i, j, 12, 12), QColor("#464D59"))
+                    p.fillRect(QRectF(area.x() + i, j, 12, 12), tile)
         fg = QColor("#222632" if background == 1 else "#F3F6FA")
         phase = self._phase(col)
         if sample.display:
             img = sample.display.frame_at(self._time if self._play.isActive() else phase)
-            if mask and self.hover[0] == col:
-                p.drawImage(self.target(col), mask.emphasize(img))
-                p.drawImage(self.mapped(col, mask.rect), mask.highlight(self._scale() / sample.scale))
-            else:
-                if mask:
-                    p.setOpacity(0.35)
-                elif not self.fonts and not selected and not self._play.isActive():
-                    p.setOpacity(0.65)
-                p.drawImage(self.target(col), img)
-                p.setOpacity(1.0)
+            if mask:
+                if self.hover[0] == col:
+                    img = mask.emphasize(img)
+                else:
+                    p.setOpacity(HOVER_DIM_OPACITY)
+            p.drawImage(self.target(col), img)
+            p.setOpacity(1.0)
             for subject in ("main", "ruby"):
                 box = self.box(col, subject)
                 if box.isEmpty():

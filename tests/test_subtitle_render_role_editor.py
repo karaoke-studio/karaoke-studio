@@ -51,63 +51,76 @@ def test_all_paint_targets_and_font_views_are_non_mutating(panel):
     assert not writes and panel.subtitle_style == before
 
 
-def test_picker_routes_all_layers_and_font_slots_without_writes(panel):
+def test_plain_color_label_and_canvas_keyboard_selection(panel):
+    from PyQt6.QtWidgets import QLabel
+
     editor = panel._role_editor
-    panel.set_style(Style(ruby_colors_follow_main=True, stroke2_enabled=False, decoration_kind="none"))
-    before = deepcopy(panel.subtitle_style)
+    assert isinstance(editor.color_target, QLabel)
+    assert editor.color_target.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert editor.hint.isHidden()
+    editor.buttons["stroke2"].click()
     writes = []
     panel.styleChanged.connect(writes.append)
-    for mode, picker, count in (("color", editor.color_target, 20), ("font", editor.font_target, 4)):
-        editor.set_mode(mode)
-        QTest.mouseClick(picker, Qt.MouseButton.LeftButton)
-        menu = picker.menu
-        assert menu.isVisible() and len(menu.buttons) == count
-        for key, button in menu.buttons.items():
-            column, subject, layer = key
-            if not menu.isVisible():
-                picker.click()
-            assert menu.buttons[picker.target].isChecked()
-            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-            assert not menu.isVisible()
-            assert picker.target == key and picker.text() == button.accessibleName()
-            assert editor.canvas.subject == subject and editor.canvas.column == column
-            if mode == "color":
-                assert editor.buttons[layer].isChecked()
-                assert panel._current_color_layer_key() == layer
-                assert panel._current_color_state_key() == ("after", "before")[column]
-                assert panel._current_color_subject_key() == subject
-            else:
-                assert panel._font_tab_stack.currentIndex() == column + 2 * int(subject == "ruby")
-        editor.set_mode(mode)
-        assert picker.target == key
-    assert not writes and panel.subtitle_style == before
+    QTest.keyClick(editor.canvas, Qt.Key.Key_Right)
+    QTest.keyClick(editor.canvas, Qt.Key.Key_Up)
+    assert editor.color_target.text() == "走字前 · 注音 · 描边2"
+    editor.canvas.point((0, "main", "text", ("text",)))
+    assert editor.color_target.text() == "走字前 · 注音 · 描边2" and editor.hint.isHidden()
+    QTest.keyClick(editor.canvas, Qt.Key.Key_Left)
+    QTest.keyClick(editor.canvas, Qt.Key.Key_Down)
+    assert editor.color_target.text() == "走字后 · 主文字 · 描边2"
+    assert not editor.canvas.hover and not writes
+
+
+def test_font_picker_routes_all_slots_without_writes(panel):
+    editor = panel._role_editor
+    editor.set_mode("font")
+    picker = editor.font_target
+    assert editor.hint.isVisible()
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    QTest.mouseClick(picker, Qt.MouseButton.LeftButton)
+    menu = picker.menu
+    assert menu.isVisible() and len(menu.buttons) == 4
+    for key, button in menu.buttons.items():
+        column, subject = key
+        if not menu.isVisible():
+            picker.click()
+        assert menu.buttons[picker.target].isChecked()
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert not menu.isVisible()
+        assert picker.target == key and picker.text() == button.accessibleName()
+        assert editor.canvas.subject == subject and editor.canvas.column == column
+        assert panel._font_tab_stack.currentIndex() == column + 2 * int(subject == "ruby")
+    editor.set_mode("font")
+    assert picker.target == key and not writes
 
 
 def test_keyboard_picker_cancel_and_subject_sync(panel, qtbot):
     editor = panel._role_editor
-    picker = editor.color_target
+    editor.set_mode("font")
+    picker = editor.font_target
     QTest.keyClick(picker, Qt.Key.Key_Down)
     menu = picker.menu
-    active = menu.buttons[picker.target]
-    QTest.keyClick(active, Qt.Key.Key_Right)
-    qtbot.waitUntil(lambda: menu.focusWidget() is menu.buttons[0, "main", "stroke"])
+    QTest.keyClick(menu.buttons[picker.target], Qt.Key.Key_Down)
+    qtbot.waitUntil(lambda: menu.focusWidget() is menu.buttons[0, "ruby"])
     QTest.keyClick(menu.focusWidget(), Qt.Key.Key_Escape)
-    assert not menu.isVisible() and picker.target == (0, "main", "text")
+    assert not menu.isVisible() and picker.target == (0, "main")
     picker.click()
     QTest.keyClick(menu.buttons[picker.target], Qt.Key.Key_Down)
     QTest.keyClick(menu.focusWidget(), Qt.Key.Key_Return)
-    assert picker.target == (0, "ruby", "text")
-    editor.set_mode("font")
-    assert editor.font_target.target == (0, "ruby", "text")
-    editor.canvas.picked.emit(1, "main", "text")
-    assert editor.font_target.target == (1, "main", "text")
+    assert picker.target == (0, "ruby")
     editor.set_mode("color")
-    assert picker.target == (0, "main", "text") and editor.script.current() == "latin"
+    assert editor.color_target.text() == "走字后 · 注音 · 文字"
+    assert editor.hint.isHidden()
+    editor.canvas.picked.emit(1, "main", "text")
+    editor.set_mode("font")
+    assert picker.target == (0, "main")
     picker.click()
     panel.setCurrentIndex(1)
     assert not menu.isVisible()
     panel.setCurrentIndex(0)
-    assert not menu.isVisible() and picker.target == (0, "main", "text")
+    assert not menu.isVisible() and picker.target == (0, "main")
 
 
 def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
@@ -130,7 +143,8 @@ def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
         for mode in (ThemeMode.DARK, ThemeMode.LIGHT, ThemeMode.DARK):
             theme.mode = mode
             _sync_fluent_theme(theme.is_dark)
-            qtbot.waitUntil(lambda: palette().text_secondary in editor.hint.styleSheet())
+            qtbot.waitUntil(lambda: palette().text_secondary in editor.color_target.styleSheet())
+            assert editor.hint.isHidden()
             assert canvas.style() is not None
             image = canvas.grab().toImage()
             assert (image.pixelColor(20, 20).lightness() < 128) == theme.is_dark
@@ -140,6 +154,7 @@ def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
         editor.background.click()
         assert canvas.background == 2
         editor.set_mode("font")
+        qtbot.waitUntil(lambda: palette().text_secondary in editor.hint.styleSheet())
         editor.browse.click()
         editor.browser.search.setText("a")
         theme.mode = ThemeMode.LIGHT
@@ -250,13 +265,13 @@ def test_phase_buttons_keep_layer_and_subject_and_show_only_its_switch(panel):
     assert panel._shadow_enabled_check.isVisible() and not panel._glow_enabled_check.isVisible()
     assert not panel._decoration_sync_check.isVisible()
     QTest.mouseClick(before, Qt.MouseButton.LeftButton)
-    assert editor.color_target.target == (1, "ruby", "shadow")
+    assert editor.color_target.text() == "走字前 · 注音 · 阴影"
     assert before.isChecked() and not after.isChecked()
     assert panel._decoration_sync_check.isVisible()
     editor.buttons["glow"].click()
     assert panel._glow_enabled_check.isVisible() and not panel._shadow_enabled_check.isVisible()
     after.click()
-    assert editor.color_target.target == (0, "ruby", "glow")
+    assert editor.color_target.text() == "走字后 · 注音 · 发光"
     editor.set_mode("font")
     assert not after.isVisible() and not before.isVisible()
     editor.set_mode("color")
@@ -290,23 +305,42 @@ def test_hover_keeps_target_and_dims_other_pixels_without_changing_source():
     assert result.pixelColor(1, 1).alpha() == 0 and frame == original
 
 
-@pytest.mark.parametrize("scale", [0.3, 1.0, 4.0])
-def test_layer_hover_has_light_dark_and_clear_bands_only_inside_ink(scale):
+def test_phase_selection_only_changes_card_and_hover_leaves_layer_unmarked(panel):
+    from types import SimpleNamespace
+
     import numpy as np
+    from PyQt6.QtGui import QColor, QImage
 
     from krok_helper.subtitle_render.frontend.properties.roles.sample import LayerMask
 
-    pixels = np.zeros((12, 48), dtype=np.uint8)
-    pixels[1:6] = 255
-    pixels[6:11] = 35  # Faint shadow
-    mask = LayerMask(pixels, QRectF(0, 0, 48, 12))
-    image = mask.highlight(scale)
-    for row in (0, 11):
-        assert not any(image.pixelColor(x, row).alpha() for x in range(image.width()))
-    for row in (2, 8):
-        colors = [image.pixelColor(x, row) for x in range(image.width())]
-        assert any(c.alpha() == 0 for c in colors)
-        assert {c.name() for c in colors if c.alpha()} >= {"#000000", "#ffffff"}
+    canvas = panel._role_editor.canvas
+    frame = QImage(60, 60, QImage.Format.Format_ARGB32_Premultiplied)
+    ink = QColor("#26D9FC")
+    frame.fill(ink)
+    sample = canvas.sample(0)
+    sample.display = SimpleNamespace(images=[frame], frame_at=lambda time: frame)
+    sample.masks[PHASES["after"], "main", "text"] = LayerMask(
+        np.full((60, 30), 255, dtype=np.uint8), QRectF(0, 0, 30, 60)
+    )
+
+    def colors():
+        image = canvas.grab().toImage()
+        dpr = image.devicePixelRatio()
+        centers = [canvas.target(col).center() for col in (0, 1)]
+        return [
+            [image.pixelColor(((center + QPointF(x, 0)) * dpr).toPoint()) for x in range(-24, 24)]
+            for center in centers
+        ]
+
+    for button in reversed(canvas.phase_buttons):
+        button.click()
+        assert colors() == [[ink] * 48] * 2
+    canvas.point((0, "main", "text", ("text",)))
+    left, right = colors()
+    assert left[:20] == [ink] * 20
+    assert ink not in left[-20:] and ink not in right
+    canvas.point(None)
+    assert colors() == [[ink] * 48] * 2
 
 
 def test_facing_edges_do_not_expand_into_the_other_sample(panel):

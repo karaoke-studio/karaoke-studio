@@ -465,7 +465,9 @@ def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_ch
             assert window.windowTitle() == window.titleBar.titleLabel.toolTip() == title
             assert window.titleBar.titleLabel.textFormat() == Qt.TextFormat.PlainText
             assert window.titleBar.closeBtn.accessibleName() == t("关闭样字预览")
-            assert preview.canvas.accessibleDescription() == t("右键或按回车打开独立预览")
+            assert preview.canvas.accessibleDescription() == t(
+                "配色时左右键切换走字前后，上下键选择注音或主文字。右键或按回车打开独立预览。"
+            )
             assert window.frameGeometry() == geometry
             assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
             assert sample_requests == []  # 切换语言不得重新渲染样字

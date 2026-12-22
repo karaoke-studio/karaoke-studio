@@ -40,7 +40,7 @@ from ..pages.timing import timing_spin
 from ..text import add_choice, bind, caption, icon_tip, t
 from .canvas import SCRIPTS, RoleCanvas, size_field
 from .sample import LAYERS, SAMPLES, font_pixels
-from .targets import LAYER_NAMES, TargetButton, paint_selection_mark
+from .targets import LAYER_NAMES, FontTargetButton, color_label, paint_selection_mark
 
 
 class _FontLabel(QLabel):
@@ -135,8 +135,8 @@ class RoleEditor(QWidget):
         self.canvas = RoleCanvas(self, host._color_state_swap_button)
         self.canvas.openSample.connect(self.open_sample_window)
         self.canvas.picked.connect(self._pick)
-        self.canvas.phasePicked.connect(
-            lambda col: self._pick(col, self.canvas.subject, host._current_color_layer_key())
+        self.canvas.colorSubjectPicked.connect(
+            lambda col, subject: self._pick(col, subject, host._current_color_layer_key())
         )
         self.canvas.candidates.connect(self._remember_candidates)
         self.canvas.pointing.connect(self._point)
@@ -233,8 +233,14 @@ class RoleEditor(QWidget):
         layout.addWidget(self.hint)
         self._quick_controls()
         self._size_modes()
-        self.color_target = self._target_header(host._color_section, fonts=False)
-        self.font_target = self._target_header(host._font_section, fonts=True)
+        self.color_target = QLabel(host._color_section)
+        self.color_target.setTextFormat(Qt.TextFormat.PlainText)
+        self.color_target.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        themed(self.color_target, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
+        self.font_target = FontTargetButton(host._font_section)
+        self.font_target.picked.connect(self._pick)
+        self._target_header(host._color_section, self.color_target)
+        self._target_header(host._font_section, self.font_target)
         for pill in (self.script, self.mode):
             for button in pill._buttons.values():
                 button.setStyleSheet("QPushButton#ColorPillCell { padding: 0 6px; }")
@@ -308,18 +314,19 @@ class RoleEditor(QWidget):
         else:
             h._on_font_size_follow_toggled(slot, False)
 
-    def _target_header(self, section, *, fonts):
+    @staticmethod
+    def _target_header(section, target):
         layout = section.layout()
         title = layout.takeAt(0).widget()
         header = _row()
         header.setSpacing(9)
         header.addWidget(title)
-        button = TargetButton(self.host, section, fonts=fonts)
-        button.picked.connect(self._pick)
-        header.addWidget(button)
-        header.addStretch(1)
+        if isinstance(target, FontTargetButton):
+            header.addWidget(target)
+            header.addStretch(1)
+        else:
+            header.addWidget(target, 1)
         layout.insertLayout(0, header)
-        return button
 
     def _quick_controls(self):
         host = self.host
@@ -410,7 +417,9 @@ class RoleEditor(QWidget):
             for edit, old in zip(self.edits, self.canvas.texts[script]):
                 edit.setText(old)
             self.hint.setText(t("请使用与当前文字类型匹配的样字。"))
+            self.hint.show()
             return
+        self._hint()
         self.canvas.texts[script] = values
         self.canvas.fit()
         self.canvas._request()
@@ -424,7 +433,7 @@ class RoleEditor(QWidget):
         self.host._font_tab_panel.set_left(key)
         self.host._on_font_script_changed(key)
 
-    def _pick(self, column, subject, layer):
+    def _pick(self, column, subject, layer="text"):
         host = self.host
         if self.browser and self.browser.canvas:
             self._close_browser()
@@ -456,7 +465,6 @@ class RoleEditor(QWidget):
             btn.pointed = bool(target and target[2] == layer)
             btn.nearby = layer in (target[3] if target and target[3] else self._candidates)
             btn.update()
-        self._hint()
 
     def _watch(self, widget, scope):
         self._scope[widget] = scope
@@ -504,6 +512,7 @@ class RoleEditor(QWidget):
         return [(col, sub) for col in ((0, 1) if both else (column,)) for sub in subjects]
 
     def _hint(self):
+        self.hint.setVisible(self.fonts)
         c = self.canvas
         if self.fonts:
             linked = self.host._font_size_follow_checks.get(self.slot)
@@ -514,23 +523,6 @@ class RoleEditor(QWidget):
             else:
                 hint = "拖动角点调整字号，拖动英数侧边调整字宽。双击试用字体。"
             self.hint.setText(t(hint))
-            return
-        col, subject, layer, nearby = c.hover or (
-            c.column,
-            c.subject,
-            self.host._current_color_layer_key(),
-            self._candidates,
-        )
-        parts = [
-            t(("走字后", "走字前")[col]),
-            t("主文字" if subject == "main" else "注音"),
-            t(LAYER_NAMES[layer]),
-        ]
-        if subject == "ruby" and c.role_style.ruby_colors_follow_main:
-            parts.append(t("改色将解除注音配色跟随"))
-        elif len(nearby) > 1:
-            parts.append(t("可用色条选择相邻图层"))
-        self.hint.setText("  ·  ".join(parts))
 
     def _resize_font(self, field, value):
         # One history entry per drag. Font trial, zoom and hover never touch the project.
@@ -656,10 +648,10 @@ class RoleEditor(QWidget):
             for edit, text in zip(self.edits, self.canvas.texts[script]):
                 edit.setText(text)
         phase = h._current_color_state_key()
-        self.color_target.sync(
-            int(phase == "before"), h._current_color_subject_key(), h._current_color_layer_key()
+        self.color_target.setText(
+            color_label(phase, h._current_color_subject_key(), h._current_color_layer_key())
         )
-        self.font_target.sync(SCRIPTS.index(script), h._font_tab_panel.current_right(), "text")
+        self.font_target.sync(SCRIPTS.index(script), h._font_tab_panel.current_right())
         if (script, subject, phase, self.fonts) != (
             self.canvas.script,
             self.canvas.subject,

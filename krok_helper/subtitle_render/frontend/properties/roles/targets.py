@@ -1,4 +1,4 @@
-"""Alternate access to small, overlapping or transparent role sample layers."""
+"""Role color labels, swatch marks and font selection."""
 
 from __future__ import annotations
 
@@ -7,19 +7,14 @@ from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QFrame,
-    QGridLayout,
-    QLabel,
     QPushButton,
     QSizePolicy,
+    QVBoxLayout,
 )
 
-from krok_helper.subtitle_render.frontend.widgets.role_colors import (
-    fill_description,
-    paint_fill_swatch,
-)
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 
-from ..text import bind, caption, t
+from ..text import bind, t
 from .sample import LAYERS
 
 LAYER_NAMES = dict(zip(LAYERS, ("文字", "描边", "描边2", "阴影", "发光")))
@@ -41,38 +36,12 @@ def paint_selection_mark(p, bar):
     p.restore()
 
 
-def _label(fonts, column, subject, layer):
-    axis = SCRIPTS if fonts else PHASES
-    parts = [t(axis[column]), t(SUBJECTS[subject])]
-    if not fonts:
-        parts.append(t(LAYER_NAMES[layer]))
-    return " · ".join(parts)
+def color_label(phase, subject, layer):
+    return " · ".join((t(PHASES[int(phase == "before")]), t(SUBJECTS[subject]), t(LAYER_NAMES[layer])))
 
 
-class _Swatch(QAbstractButton):
-    fill = None
-
-    def sizeHint(self):
-        return QSize(48, 34)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pal = palette()
-        if self.isChecked() or self.hasFocus() or self.underMouse():
-            border = pal.accent_primary if self.isChecked() else pal.input_border_focus
-            p.setPen(QPen(QColor(border), 2 if self.isChecked() else 1))
-            p.setBrush(QColor(pal.accent_subtle_bg))
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
-        if self.fill is not None:
-            rect = QRectF(self.rect()).adjusted(6, 6, -6, -6)
-            paint_fill_swatch(p, rect, self.fill)
-            p.setPen(QColor(pal.input_border))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRect(rect)
-            if self.isChecked():
-                paint_selection_mark(p, rect)
-        p.end()
+def _font_label(column, subject):
+    return " · ".join((t(SCRIPTS[column]), t(SUBJECTS[subject])))
 
 
 class _TargetMenu(QFrame):
@@ -81,34 +50,21 @@ class _TargetMenu(QFrame):
         self.owner = owner
         self.setObjectName("RoleTargetMenu")
         themed(self, self._style_sheet)
-        grid = QGridLayout(self)
-        grid.setContentsMargins(10, 9, 10, 9)
-        grid.setHorizontalSpacing(5)
-        grid.setVerticalSpacing(3)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 9, 10, 9)
+        layout.setSpacing(3)
         self.buttons = {}
-        self.labels = {}
-        self.layers = ("text",) if owner.fonts else LAYERS
-        if not owner.fonts:
-            for col, layer in enumerate(self.layers, 1):
-                label = caption(QLabel(LAYER_NAMES[layer], self))
-                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                grid.addWidget(label, 0, col)
-        for i in range(4):
-            column, subject = i // 2, ("main", "ruby")[i % 2]
-            if not owner.fonts:
-                label = QLabel(self)
-                self.labels[column, subject] = label
-                grid.addWidget(label, i + 1, 0)
-            for j, layer in enumerate(self.layers):
-                key = (column, subject, layer)
-                button = QPushButton(self) if owner.fonts else _Swatch(self)
+        for column in range(len(SCRIPTS)):
+            for subject in SUBJECTS:
+                key = (column, subject)
+                button = QPushButton(self)
                 button.setCheckable(True)
                 button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
                 button.clicked.connect(lambda _, target=key: self.choose(target))
                 button.installEventFilter(self)
-                grid.addWidget(button, i + 1, j + int(not owner.fonts))
+                layout.addWidget(button)
                 self.buttons[key] = button
 
     @staticmethod
@@ -116,7 +72,6 @@ class _TargetMenu(QFrame):
         pal = palette()
         return f"""
             QFrame#RoleTargetMenu {{ background: {pal.card_bg}; border: 1px solid {pal.input_border}; }}
-            QFrame#RoleTargetMenu QLabel {{ color: {pal.text_primary}; font-size: 9pt; padding: 0 4px; }}
             QFrame#RoleTargetMenu QPushButton {{
                 color: {pal.text_primary}; border: 1px solid transparent; border-radius: 6px;
                 background: transparent; padding: 6px 14px; text-align: left;
@@ -137,26 +92,11 @@ class _TargetMenu(QFrame):
 
     def refresh(self):
         owner = self.owner
-        if not owner.fonts:
-            host = owner.host
-            colors = {
-                "main": host._current_karaoke_colors(),
-                "ruby": host._current_ruby_karaoke_colors(),
-            }
-            for (column, subject), label in self.labels.items():
-                label.setText(" · ".join((t(PHASES[column]), t(SUBJECTS[subject]))))
         for key, button in self.buttons.items():
-            column, subject, layer = key
-            label = _label(owner.fonts, *key)
+            label = _font_label(*key)
             button.setAccessibleName(label)
             button.setChecked(key == owner.target)
-            if owner.fonts:
-                button.setText(label)
-            else:
-                state = getattr(colors[subject], ("after", "before")[column])
-                button.fill = getattr(state, layer) or state.shadow
-                button.setToolTip(label + " · " + fill_description(button.fill))
-                button.update()
+            button.setText(label)
         self.adjustSize()
         pos = owner.mapToGlobal(QPoint(0, owner.height() + 4))
         area = owner.screen().availableGeometry()
@@ -176,42 +116,32 @@ class _TargetMenu(QFrame):
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 button.click()
                 return True
-            arrows = {
-                Qt.Key.Key_Up: (-1, 0),
-                Qt.Key.Key_Down: (1, 0),
-                Qt.Key.Key_Left: (0, -1),
-                Qt.Key.Key_Right: (0, 1),
-            }
-            if key in arrows:
+            if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
                 buttons = list(self.buttons.values())
-                width = len(self.layers)
-                row, col = divmod(buttons.index(button), width)
-                dy, dx = arrows[key]
-                buttons[((row + dy) % 4) * width + (col + dx) % width].setFocus()
+                step = -1 if key == Qt.Key.Key_Up else 1
+                buttons[(buttons.index(button) + step) % len(buttons)].setFocus()
                 return True
         return super().eventFilter(button, event)
 
 
-class TargetButton(QAbstractButton):
-    picked = pyqtSignal(int, str, str)
+class FontTargetButton(QAbstractButton):
+    picked = pyqtSignal(int, str)
 
-    def __init__(self, host, section, *, fonts=False):
+    def __init__(self, section):
         super().__init__(section)
-        self.host = host
-        self.fonts = fonts
         self.menu = None
-        self.target = (0, "main", "text")
+        self.target = (0, "main")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(72)
         self.clicked.connect(self.open_menu)
-        bind(self.setToolTip, "选择字体对象" if fonts else "选择配色对象")
+        bind(self.setToolTip, "选择字体对象")
         self.sync(*self.target)
 
-    def sync(self, column, subject, layer):
-        self.target = (column, subject, layer)
-        label = _label(self.fonts, *self.target)
+    def sync(self, column, subject):
+        self.target = (column, subject)
+        label = _font_label(*self.target)
         self.setText(label)
         self.setAccessibleName(label)
         if self.menu and self.menu.isVisible():

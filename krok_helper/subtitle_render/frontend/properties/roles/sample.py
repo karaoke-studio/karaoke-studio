@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import numpy as np
-from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QGradient, QImage, QLinearGradient, QPainter
+from PyQt6.QtCore import QRectF
+from PyQt6.QtGui import QImage
 
 from krok_helper.subtitle_render.domain.models import (
     Style,
@@ -27,10 +27,9 @@ BEFORE, AFTER = 500, 2500
 PHASES = {"before": BEFORE, "after": AFTER}
 SAMPLES = {"japanese": ("人", "ひと"), "latin": ("Aa", "hito")}
 LAYERS = ("text", "stroke", "stroke2", "shadow", "glow")
-# Make faint shadows and glows legible without extending their footprint.
-_HATCH_ALPHA = np.minimum(np.arange(256) * 3, 215).astype(np.uint8)
+HOVER_DIM_OPACITY = 0.35
 # Restore full opacity early enough to bring out soft shadow and glow edges.
-_FOCUS_ALPHA = np.interp(np.arange(256), [0, 96], [88, 255]).astype(np.uint8)
+_FOCUS_ALPHA = np.interp(np.arange(256), [0, 96], [round(255 * HOVER_DIM_OPACITY), 255]).astype(np.uint8)
 
 
 def font_pixels(style, subject, script):
@@ -91,26 +90,6 @@ class LayerMask:
         focused = QImage(frame)
         focused.setAlphaChannel(coverage)
         return focused
-
-    def highlight(self, scale):
-        # Paired dark/light hatch lines, spaced in screen pixels. Gaps keep
-        # the underlying paint visible, even on very thick outlines.
-        image = QImage(self.pixels.shape[1], self.pixels.shape[0], QImage.Format.Format_RGBA8888)
-        step = max(3.0, 4 / scale)  # Keep both stripes when magnifying small samples.
-        stripe = QLinearGradient(0, 0, step, step)
-        stripe.setSpread(QGradient.Spread.RepeatSpread)
-        stripe.setColorAt(0, QColor("black"))
-        stripe.setColorAt(0.20, QColor("black"))
-        stripe.setColorAt(0.21, QColor("white"))
-        stripe.setColorAt(0.41, QColor("white"))
-        stripe.setColorAt(0.42, QColor("transparent"))
-        image.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(image)
-        painter.fillRect(image.rect(), stripe)
-        painter.end()
-        alpha = np.frombuffer(image.bits().asarray(image.sizeInBytes()), np.uint8).reshape(-1, 4)[:, 3]
-        np.minimum(alpha, _HATCH_ALPHA[self.pixels.ravel()], out=alpha)
-        return image
 
 
 class RoleSample:
