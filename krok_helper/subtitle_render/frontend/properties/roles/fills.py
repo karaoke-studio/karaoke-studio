@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QSizePolicy,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -73,15 +74,18 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     property_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
-from ..text import PropertyDialog, add_choice, bind, caption, t
+from ..text import PropertyDialog, add_choice, bind, caption, icon_tip, t
+from .fill_tools import compact_stops, group, tool
 
 
 class GradientStopsEditor(QWidget):
     """Compact gradient stop editor for horizontal/vertical PaintFill gradients."""
 
     stopsChanged = Signal(list)
+    stopsReversed = Signal(list)
     selectedChanged = Signal(int)
     gradientCopied = Signal()
+    colorRequested = Signal()
     infoPasted = Signal()
     clipboardPasteRejected = Signal(str)
 
@@ -108,6 +112,7 @@ class GradientStopsEditor(QWidget):
         self._selected = 0
         self._orientation = "horizontal"
         self._hard_edges = False
+        self._strip = False
         self._dragging = False
         self._drag_moved = False
         self._drag_snapshot: Optional[list[tuple[float, str]]] = None
@@ -161,6 +166,29 @@ class GradientStopsEditor(QWidget):
         self.setMinimumHeight(132 if orientation == "vertical" else 52)
         self.updateGeometry()
         self.update()
+
+    def use_horizontal_strip(self, *, split: bool = False) -> None:
+        # Direction belongs to the paint. The role editor always runs from 0 to 100.
+        self.set_orientation("gradient_horizontal")
+        self._strip = True
+        self._hard_edges = split
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        bind(self.setAccessibleName, "拼色" if split else "渐变")
+        self.update()
+
+    def reverse_stops(self) -> None:
+        positions = [_normalized_stop_position(100 - p) for p, _ in reversed(self._stops)]
+        colors = [color for _, color in reversed(self._stops)]
+        if self._hard_edges:
+            # A split stop colors the interval on its right. The last point
+            # closes the final band and isn't a band of its own.
+            colors = colors[1:] + [colors[-1]]
+        self._selected = len(positions) - 1 - self._selected
+        self._stops = list(zip(positions, colors))
+        self.update()
+        self.selectedChanged.emit(self._selected)
+        self.stopsReversed.emit(self.stops)
 
     def set_stops(self, stops: list[tuple[float, str]]) -> None:
         selected_position = self._stops[self._selected][0] if self._stops else 0
@@ -229,10 +257,13 @@ class GradientStopsEditor(QWidget):
                     next_position = self._stops[index + 1][0]
                     top = rect.top() + rect.height() * position / 100.0
                     bottom = rect.top() + rect.height() * next_position / 100.0
-                    painter.fillRect(
-                        QRectF(rect.left(), top, rect.width(), max(bottom - top, 0.0)),
-                        display_color(color),
-                    )
+                    if self._strip:
+                        left = rect.left() + rect.width() * position / 100.0
+                        width = rect.width() * (next_position - position) / 100.0
+                        band = QRectF(left, rect.top(), width, rect.height())
+                    else:
+                        band = QRectF(rect.left(), top, rect.width(), max(bottom - top, 0.0))
+                    painter.fillRect(band, display_color(color))
                 painter.restore()
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(rect, 4, 4)
@@ -256,12 +287,20 @@ class GradientStopsEditor(QWidget):
                 position, _color = self._stops[index]
                 selected = index == self._selected
                 marker = self._marker_polygon(position, selected=selected)
-                painter.setBrush(
-                    QColor(self._POINTER_BLUE if selected else palette().input_bg)
-                )
-                painter.setPen(
-                    QPen(QColor(self._POINTER_OUTLINE), 1.5)
-                )
+                if self._strip:
+                    if selected:
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.setPen(QPen(QColor("#14161B"), 4, join=Qt.PenJoinStyle.RoundJoin))
+                        painter.drawPolygon(marker)
+                    painter.setBrush(QColor(palette().input_bg))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.drawPolygon(marker)
+                    painter.setBrush(display_color(_color))
+                    painter.setPen(QPen(QColor("#FFFFFF" if selected else palette().text_secondary),
+                                        1.7 if selected else 1, join=Qt.PenJoinStyle.RoundJoin))
+                else:
+                    painter.setBrush(QColor(self._POINTER_BLUE if selected else palette().input_bg))
+                    painter.setPen(QPen(QColor(self._POINTER_OUTLINE), 1.5))
                 painter.drawPolygon(marker)
         finally:
             painter.end()
@@ -269,6 +308,8 @@ class GradientStopsEditor(QWidget):
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
             return
+        if self._strip:
+            QToolTip.hideText()
         pos = self._position_from_point(event.position())
         nearest = self._nearest_marker_index(event.position())
         if self._dragging:
@@ -287,6 +328,13 @@ class GradientStopsEditor(QWidget):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if not self._dragging:
+            if self._strip:
+                index = self._nearest_marker_index(event.position())
+                if index is None:
+                    QToolTip.hideText()
+                else:
+                    pos, color = self._stops[index]
+                    QToolTip.showText(event.globalPosition().toPoint(), f"{pos:.3f}%  ·  {color}", self)
             return
         self._apply_drag_position(self._position_from_point(event.position()))
 
@@ -294,6 +342,36 @@ class GradientStopsEditor(QWidget):
         if not self._dragging:
             return
         self._end_drag(merge=True)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if self._strip and event.button() == Qt.MouseButton.LeftButton:
+            index = self._nearest_marker_index(event.position())
+            if index is not None:
+                self._end_drag(merge=False)
+                self._selected = index
+                self.selectedChanged.emit(index)
+                self.update()
+                self.colorRequested.emit()
+            # The first press already inserted a stop if this was empty space.
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self._strip and not self._dragging:
+            key = event.key()
+            if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                self.delete_selected_stop()
+                return
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                step = 1 if key == Qt.Key.Key_Right else -1
+                self._selected = (self._selected + step) % len(self._stops)
+                self.selectedChanged.emit(self._selected)
+                self.update()
+                return
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.colorRequested.emit()
+                return
+        super().keyPressEvent(event)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802
         label = "拼色" if self._hard_edges else "渐变"
@@ -341,6 +419,8 @@ class GradientStopsEditor(QWidget):
 
     def _bar_rect(self) -> QRectF:
         if self._orientation == "horizontal":
+            if self._strip:
+                return QRectF(10, 2, max(self.width() - 20, 1), 25)
             return QRectF(15, 8, max(self.width() - 30, 1), 22)
         return QRectF(
             self._BAR_LEFT, 15, self._vertical_bar_width(), max(self.height() - 30, 1)
@@ -363,9 +443,9 @@ class GradientStopsEditor(QWidget):
         if self._orientation == "horizontal":
             top = self._bar_rect().bottom() + self._POINTER_GAP + self._POINTER_ARROW_LENGTH
             return QRectF(
-                15,
+                self._bar_rect().left(),
                 top,
-                max(self.width() - 30, 1),
+                self._bar_rect().width(),
                 self._POINTER_HALF_THICKNESS * 2,
             )
         left = self._bar_rect().right() + self._POINTER_GAP + self._POINTER_ARROW_LENGTH
@@ -400,11 +480,12 @@ class GradientStopsEditor(QWidget):
     def _marker_polygon(self, position: float, *, selected: bool) -> QPolygonF:
         """Return an external pointer aimed at the exact stop position."""
         tip = self._marker_tip(position)
-        del selected
         half_thickness = self._POINTER_HALF_THICKNESS
+        if self._strip:
+            half_thickness = 7 if selected else 6
         if self._orientation == "horizontal":
             body_top = tip.y() + self._POINTER_ARROW_LENGTH
-            body_bottom = self._pointer_lane_rect().bottom()
+            body_bottom = self._pointer_lane_rect().bottom() + (2 if self._strip and selected else 0)
             points = [
                 tip,
                 QPointF(tip.x() - half_thickness, body_top),
@@ -463,7 +544,8 @@ class GradientStopsEditor(QWidget):
         )
         center = self._marker_center(self._stops[nearest][0])
         distance_sq = (center.x() - point.x()) ** 2 + (center.y() - point.y()) ** 2
-        return nearest if containing or distance_sq <= 20**2 else None
+        radius = 11 if self._strip else 20
+        return nearest if containing or distance_sq <= radius**2 else None
 
     def _index_for_position(self, position: float) -> int:
         return min(range(len(self._stops)), key=lambda index: abs(self._stops[index][0] - position))
@@ -1496,7 +1578,7 @@ class RoleFillPagesBuilder:
     def _make_quick_angle_button(label: str, tooltip: str, parent: QWidget) -> QToolButton:
         btn = QToolButton(parent)
         bind(btn.setText, label)
-        bind(btn.setToolTip, tooltip)
+        icon_tip(btn, tooltip)
         btn.setFixedSize(32, 30)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1523,6 +1605,10 @@ class RoleFillPagesBuilder:
         layout.setContentsMargins(0, 0, 0, 0)
         host._paint_solid_btn = host._paint_color_button("color", "#FFFFFF", role_fill=True)
         layout.addWidget(host._paint_solid_btn)
+        if hasattr(host, "_role_fill_toolbar"):
+            host._solid_copy_btn = tool(page, FIF.COPY, "复制色号", host._paint_solid_btn._copy_color_to_clipboard)
+            host._solid_paste_btn = tool(page, FIF.PASTE, "粘贴色号", host._paint_solid_btn._paste_color_from_clipboard)
+            host._role_fill_toolbar.register("solid", group(host._solid_copy_btn, host._solid_paste_btn))
         return page
 
     def make_gradient_page(self) -> QWidget:
@@ -1552,6 +1638,7 @@ class RoleFillPagesBuilder:
         )
         host._paint_gradient_start_btn.hide()
         host._paint_gradient_end_btn.hide()
+        compact = hasattr(host, "_role_fill_toolbar")
         host._gradient_editor = self._gradient_editor_factory(page)
         host._gradient_editor.stopsChanged.connect(host._update_gradient_stops)
         host._gradient_editor.selectedChanged.connect(
@@ -1587,7 +1674,8 @@ class RoleFillPagesBuilder:
             button.clicked.connect(callback)
             setattr(host, name, button)
             gradient_actions_layout.addWidget(button)
-        gradient_actions_layout.addStretch(1)
+        if not compact:
+            gradient_actions_layout.addStretch(1)
 
         host._gradient_stop_color_btn = self._color_button_factory("#FFFFFF", page)
         host._wire_color_edit_session(host._gradient_stop_color_btn)
@@ -1615,21 +1703,22 @@ class RoleFillPagesBuilder:
         host._gradient_stop_delete_btn.clicked.connect(
             host._gradient_editor.delete_selected_stop
         )
-        host._gradient_color_field = property_field(
-            "关键点颜色",
-            host._gradient_stop_color_btn,
-        )
-        position_row = QWidget(page)
-        position_layout = QHBoxLayout(position_row)
-        position_layout.setContentsMargins(0, 0, 0, 0)
-        position_layout.setSpacing(6)
-        position_layout.addWidget(host._gradient_stop_position_spin, 1)
-        position_layout.addWidget(
-            host._gradient_stop_delete_btn,
-            0,
-            Qt.AlignmentFlag.AlignBottom,
-        )
-        host._gradient_position_field = property_field("关键点位置", position_row)
+        if not compact:
+            host._gradient_color_field = property_field(
+                "关键点颜色",
+                host._gradient_stop_color_btn,
+            )
+            position_row = QWidget(page)
+            position_layout = QHBoxLayout(position_row)
+            position_layout.setContentsMargins(0, 0, 0, 0)
+            position_layout.setSpacing(6)
+            position_layout.addWidget(host._gradient_stop_position_spin, 1)
+            position_layout.addWidget(
+                host._gradient_stop_delete_btn,
+                0,
+                Qt.AlignmentFlag.AlignBottom,
+            )
+            host._gradient_position_field = property_field("关键点位置", position_row)
 
         # 极简渐变参数区：线性模式仅 1 行（角度 + 范围），径向模式仅 2 行（中心/半径 + 范围）
         host._gradient_footer = QWidget(page)
@@ -1670,14 +1759,15 @@ class RoleFillPagesBuilder:
                 mode="gradient_vertical", gradient_angle_deg=None
             )
         )
-        angle_row = QWidget(host._gradient_linear_options_row)
-        angle_row_layout = QHBoxLayout(angle_row)
-        angle_row_layout.setContentsMargins(0, 0, 0, 0)
-        angle_row_layout.setSpacing(4)
-        angle_row_layout.addWidget(host._gradient_angle_spin, 1)
-        angle_row_layout.addWidget(host._gradient_angle_h_btn, 0)
-        angle_row_layout.addWidget(host._gradient_angle_v_btn, 0)
-        host._gradient_angle_field = property_field("角度", angle_row)
+        if not compact:
+            angle_row = QWidget(host._gradient_linear_options_row)
+            angle_row_layout = QHBoxLayout(angle_row)
+            angle_row_layout.setContentsMargins(0, 0, 0, 0)
+            angle_row_layout.setSpacing(4)
+            angle_row_layout.addWidget(host._gradient_angle_spin, 1)
+            angle_row_layout.addWidget(host._gradient_angle_h_btn, 0)
+            angle_row_layout.addWidget(host._gradient_angle_v_btn, 0)
+            host._gradient_angle_field = property_field("角度", angle_row)
         host._gradient_space_combo = self._make_space_combo(
             host._gradient_linear_options_row
         )
@@ -1687,9 +1777,10 @@ class RoleFillPagesBuilder:
                 gradient_space=str(host._gradient_space_combo.currentData() or "glyph")
             )
         )
-        host._gradient_space_field = self._make_space_field(host._gradient_space_combo)
-        linear_opts_layout.addWidget(host._gradient_angle_field, 1)
-        linear_opts_layout.addWidget(host._gradient_space_field, 0)
+        if not compact:
+            host._gradient_space_field = self._make_space_field(host._gradient_space_combo)
+            linear_opts_layout.addWidget(host._gradient_angle_field, 1)
+            linear_opts_layout.addWidget(host._gradient_space_field, 0)
         footer_layout.addWidget(host._gradient_linear_options_row)
 
         host._gradient_radial_options_grid = QWidget(host._gradient_footer)
@@ -1766,6 +1857,9 @@ class RoleFillPagesBuilder:
         )
         footer_layout.addWidget(host._ruby_horizontal_gradient_with_main_check)
         host._gradient_editor_layout = layout
+        if compact:
+            compact_stops(host, page, split=False)
+            return page
         host._arrange_stop_editor(
             layout,
             host._gradient_bar_field,
@@ -1794,6 +1888,7 @@ class RoleFillPagesBuilder:
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setHorizontalSpacing(8)
         layout.setVerticalSpacing(8)
+        compact = hasattr(host, "_role_fill_toolbar")
         host._split_editor = self._gradient_editor_factory(page)
         host._split_editor.set_orientation("split_vertical")
         host._split_editor.stopsChanged.connect(host._update_split_stops)
@@ -1825,7 +1920,8 @@ class RoleFillPagesBuilder:
             button.clicked.connect(callback)
             setattr(host, name, button)
             split_actions_layout.addWidget(button)
-        split_actions_layout.addStretch(1)
+        if not compact:
+            split_actions_layout.addStretch(1)
 
         host._split_stop_color_btn = self._color_button_factory("#FFFFFF", page)
         host._wire_color_edit_session(host._split_stop_color_btn)
@@ -1853,21 +1949,22 @@ class RoleFillPagesBuilder:
         host._split_stop_delete_btn.clicked.connect(
             host._split_editor.delete_selected_stop
         )
-        host._split_color_field = property_field(
-            "分段颜色",
-            host._split_stop_color_btn,
-        )
-        position_row = QWidget(page)
-        position_layout = QHBoxLayout(position_row)
-        position_layout.setContentsMargins(0, 0, 0, 0)
-        position_layout.setSpacing(6)
-        position_layout.addWidget(host._split_stop_position_spin, 1)
-        position_layout.addWidget(
-            host._split_stop_delete_btn,
-            0,
-            Qt.AlignmentFlag.AlignBottom,
-        )
-        host._split_position_field = property_field("分段位置", position_row)
+        if not compact:
+            host._split_color_field = property_field(
+                "分段颜色",
+                host._split_stop_color_btn,
+            )
+            position_row = QWidget(page)
+            position_layout = QHBoxLayout(position_row)
+            position_layout.setContentsMargins(0, 0, 0, 0)
+            position_layout.setSpacing(6)
+            position_layout.addWidget(host._split_stop_position_spin, 1)
+            position_layout.addWidget(
+                host._split_stop_delete_btn,
+                0,
+                Qt.AlignmentFlag.AlignBottom,
+            )
+            host._split_position_field = property_field("分段位置", position_row)
 
         host._split_options_row = QWidget(page)
         split_opts_layout = QHBoxLayout(host._split_options_row)
@@ -1899,14 +1996,15 @@ class RoleFillPagesBuilder:
         host._split_angle_v_btn.clicked.connect(
             lambda: host._update_current_fill(gradient_angle_deg=None)
         )
-        split_angle_row = QWidget(host._split_options_row)
-        split_angle_layout = QHBoxLayout(split_angle_row)
-        split_angle_layout.setContentsMargins(0, 0, 0, 0)
-        split_angle_layout.setSpacing(4)
-        split_angle_layout.addWidget(host._split_angle_spin, 1)
-        split_angle_layout.addWidget(host._split_angle_h_btn, 0)
-        split_angle_layout.addWidget(host._split_angle_v_btn, 0)
-        host._split_angle_field = property_field("角度", split_angle_row)
+        if not compact:
+            split_angle_row = QWidget(host._split_options_row)
+            split_angle_layout = QHBoxLayout(split_angle_row)
+            split_angle_layout.setContentsMargins(0, 0, 0, 0)
+            split_angle_layout.setSpacing(4)
+            split_angle_layout.addWidget(host._split_angle_spin, 1)
+            split_angle_layout.addWidget(host._split_angle_h_btn, 0)
+            split_angle_layout.addWidget(host._split_angle_v_btn, 0)
+            host._split_angle_field = property_field("角度", split_angle_row)
         host._split_space_combo = self._make_space_combo(host._split_options_row)
         host._split_space_combo.setFixedWidth(96)
         host._split_space_combo.currentIndexChanged.connect(
@@ -1914,11 +2012,15 @@ class RoleFillPagesBuilder:
                 gradient_space=str(host._split_space_combo.currentData() or "glyph")
             )
         )
-        host._split_space_field = self._make_space_field(host._split_space_combo, "拼色范围")
-        split_opts_layout.addWidget(host._split_angle_field, 1)
-        split_opts_layout.addWidget(host._split_space_field, 0)
+        if not compact:
+            host._split_space_field = self._make_space_field(host._split_space_combo, "拼色范围")
+            split_opts_layout.addWidget(host._split_angle_field, 1)
+            split_opts_layout.addWidget(host._split_space_field, 0)
 
         host._split_editor_layout = layout
+        if compact:
+            compact_stops(host, page, split=True)
+            return page
         host._arrange_stop_editor(
             layout,
             host._split_bar_field,
@@ -1959,7 +2061,14 @@ class RoleFillPagesBuilder:
         path_layout.setContentsMargins(0, 0, 0, 0)
         path_layout.setSpacing(4)
         path_layout.addWidget(host._paint_image_path_edit, 1)
-        path_layout.addWidget(host._paint_image_browse_btn)
+        if hasattr(host, "_role_fill_toolbar"):
+            icon_tip(host._paint_image_browse_btn, "选择填充图像")
+            host._paint_image_reload_btn = tool(
+                page, FIF.SYNC, "重新加载样字填充图像", lambda: host._role_editor.reload_image()
+            )
+            host._role_fill_toolbar.register("image", group(host._paint_image_browse_btn, host._paint_image_reload_btn))
+        else:
+            path_layout.addWidget(host._paint_image_browse_btn)
         layout.addWidget(property_field("图像文件", path_row), 0, 0, 1, 2)
         layout.addWidget(property_field("缩放", host._paint_image_scale_spin), 1, 0)
         layout.setColumnStretch(0, 1)
@@ -2053,8 +2162,15 @@ class RoleFillPagesBuilder:
             lambda value: host._update_current_fill(material_scale_pct=value)
         )
 
-        layout.addWidget(property_field("材质样式", host._paint_material_kind_combo), 0, 0)
-        layout.addWidget(property_field("范围", host._paint_material_space_combo), 0, 1)
+        if hasattr(host, "_role_fill_toolbar"):
+            bind(host._paint_material_kind_combo.setAccessibleName, "材质样式")
+            host._paint_material_kind_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            host._paint_material_kind_combo.setFixedWidth(162)
+            host._role_fill_toolbar.register("material", host._paint_material_kind_combo)
+            layout.addWidget(property_field("范围", host._paint_material_space_combo), 0, 0, 1, 2)
+        else:
+            layout.addWidget(property_field("材质样式", host._paint_material_kind_combo), 0, 0)
+            layout.addWidget(property_field("范围", host._paint_material_space_combo), 0, 1)
         host._paint_material_grid = layout
         host._paint_material_color_field = property_field("主色调", host._paint_material_color_btn)
         host._paint_material_spot_field = property_field(

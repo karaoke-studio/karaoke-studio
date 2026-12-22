@@ -348,31 +348,29 @@ void applyResolvedStyle(
     // saved ruby width draw stroke2 even though the main text had it switched
     // off; gating the inherited width a second time made an explicitly enabled
     // ruby with no width of its own collapse to 0.
-    const bool rubyStroke2On = source.rubyStroke2Enabled.value_or(source.stroke2Enabled);
+    const bool rubyStroke2On = source.rubyOutlineFollowsMain
+        ? source.stroke2Enabled : source.rubyStroke2Enabled.value_or(source.stroke2Enabled);
     const int rubyStroke2RawPx = source.rubyStroke2WidthPx.value_or(
         scaledFromMain(source.stroke2RawWidthPx)
     );
     const int rubyStroke2Px = rubyStroke2On ? rubyStroke2RawPx : 0;
     target.rubyStrokeWidth = static_cast<float>(rubyStrokePx * scale);
     target.rubyStroke2Width = static_cast<float>(rubyStroke2Px * scale);
-    // Ruby-latin strokes for alnum readings (CPU: ruby_script_stroke_style):
-    // an unset or non-positive latin width follows the ruby Japanese-track
-    // value; the latin stroke2 flag follows the ruby flag when unset, and the
-    // ungated ruby width keeps an explicitly enabled latin stroke2 from
-    // collapsing when the ruby track itself is switched off.
-    const int rubyLatinStrokePx =
-        (source.rubyLatinStrokeWidthPx.has_value()
-            && *source.rubyLatinStrokeWidthPx > 0)
-            ? *source.rubyLatinStrokeWidthPx
-            : rubyStrokePx;
-    const bool rubyLatinStroke2On = source.rubyLatinStroke2Enabled.value_or(
-        rubyStroke2On
-    );
-    const int rubyLatinStroke2RawPx =
-        (source.rubyLatinStroke2WidthPx.has_value()
-            && *source.rubyLatinStroke2WidthPx > 0)
-            ? *source.rubyLatinStroke2WidthPx
-            : rubyStroke2RawPx;
+    // In ratio mode the Latin track scales its own main outlines. In fixed
+    // mode unset widths still inherit from the Japanese reading.
+    auto latinReadingWidth = [&](const std::optional<int> &width, int inherited,
+                                 const std::optional<int> &latinMain, int main) {
+        if (width.value_or(0) > 0) return *width;
+        if (source.rubyLatinFontSizePct <= 0) return inherited;
+        return scaledRubyPixels(source, latinMain.value_or(0) > 0 ? *latinMain : main, *latinSize);
+    };
+    const int rubyLatinStrokePx = latinReadingWidth(
+        source.rubyLatinStrokeWidthPx, rubyStrokePx, source.latinStrokeWidthPx, source.strokeWidthPx);
+    const bool rubyLatinStroke2On = source.rubyOutlineFollowsMain
+        ? source.latinStroke2Enabled.value_or(source.stroke2Enabled)
+        : source.rubyLatinStroke2Enabled.value_or(rubyStroke2On);
+    const int rubyLatinStroke2RawPx = latinReadingWidth(
+        source.rubyLatinStroke2WidthPx, rubyStroke2RawPx, source.latinStroke2WidthPx, source.stroke2RawWidthPx);
     const int rubyLatinStroke2Px = rubyLatinStroke2On ? rubyLatinStroke2RawPx : 0;
     target.rubyLatinStrokeWidth = static_cast<float>(rubyLatinStrokePx * scale);
     target.rubyLatinStroke2Width = static_cast<float>(rubyLatinStroke2Px * scale);

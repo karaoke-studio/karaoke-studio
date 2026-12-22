@@ -18,6 +18,9 @@ from krok_helper.subtitle_render.domain.paint import (
     KaraokeColorState,
     PaintFill,
 )
+from krok_helper.subtitle_render.engine.ruby.style_semantics import (
+    linked_outline_switches,
+)
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 
 from ..controls.skia_thumbnail_clips import font_sample_clip
@@ -61,7 +64,8 @@ def marked_style(style: Style, part: str) -> Style:
     else:
         main = KaraokeColors(effects, effects) if part == "main" else KaraokeColors(off, off)
         ruby = KaraokeColors(effects, effects) if part == "ruby" else KaraokeColors(off, off)
-    return replace(style, karaoke_colors=main, ruby_karaoke_colors=ruby, ruby_colors_follow_main=False)
+    return replace(style, karaoke_colors=main, ruby_karaoke_colors=ruby,
+                   ruby_colors_follow_main=False, **linked_outline_switches(style))
 
 
 def _rgba(image):
@@ -104,6 +108,7 @@ class RoleSample:
         self.pending = []
         self.display = None
         self.key = None
+        self.image_revision = None
 
     def request(self, style, script, sample, *, fonts=False, wipe=False):
         largest = max(font_pixels(style, s, script) for s in ("main", "ruby"))
@@ -117,7 +122,7 @@ class RoleSample:
             logical_size=size,
             times_ms=(BEFORE, AFTER),
         )
-        key = ("role_sample", script, sample, size, scale, value_signature(clip.style), fonts, wipe)
+        key = ("role_sample", script, sample, size, scale, value_signature(clip.style), fonts, wipe, self.image_revision)
         if key == self.key and self.picture.active:
             return
         self.key = key

@@ -375,6 +375,8 @@ struct ResolvedStyle {
     QString rubyMainProgressMode = QStringLiteral("checkpoint_segments");
     bool rubyHorizontalGradientWithMain = true;
     bool rubyColorsFollowMain = true;
+    // Legacy palette fallback may use main paints even for an independent reading.
+    bool rubyOutlineFollowsMain = true;
     // These ruby fallbacks are "unset" until a scheme sets them explicitly.
     // Empty/nullopt means "follow the effective (role) main text", resolved in
     // applyGpuResolvedStyle against the role-resolved style — mirroring the CPU
@@ -564,11 +566,15 @@ inline int effectiveRubySize(const ResolvedStyle &style) {
 }
 
 // Match the signed, nearest-even rounding and nonzero minimum in domain.models.
-inline int scaledRubyPixels(const ResolvedStyle &style, int value) {
+inline int scaledRubyPixels(const ResolvedStyle &style, int value, int readingSize) {
     if (!value) return 0;
-    const double ratio = static_cast<double>(effectiveRubySize(style)) / std::max(1, style.fontSizePx);
+    const double ratio = static_cast<double>(readingSize) / std::max(1, style.fontSizePx);
     const auto pixels = std::max(1.0, std::nearbyint(std::abs(static_cast<double>(value)) * ratio));
     return static_cast<int>(value < 0 ? -pixels : pixels);
+}
+
+inline int scaledRubyPixels(const ResolvedStyle &style, int value) {
+    return scaledRubyPixels(style, value, effectiveRubySize(style));
 }
 
 inline int rubyGlowRadiusForState(const ResolvedStyle &style, bool after) {

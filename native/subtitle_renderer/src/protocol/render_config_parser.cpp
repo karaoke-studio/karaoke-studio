@@ -1121,7 +1121,9 @@ ResolvedStyle styleWithOverrides(const ResolvedStyle &base, const QJsonObject &s
         refreshLegacyMainFills(cfg);
     }
 
-    // The follow switch controls paints only. Ruby geometry was resolved above.
+    // The second outline switch follows the palette link, independently of widths.
+    cfg.rubyOutlineFollowsMain = scheme.value(QStringLiteral("ruby_colors_follow_main"))
+                                    .toBool(base.rubyOutlineFollowsMain);
     const bool rubyColorsFollowMain =
         scheme.value(QStringLiteral("ruby_colors_follow_main")).isBool()
         && scheme.value(QStringLiteral("ruby_colors_follow_main")).toBool();
@@ -2061,6 +2063,7 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
     } else {
         base.rubyColorsFollowMain = !hasRubyKaraokeColors;
     }
+    base.rubyOutlineFollowsMain = base.rubyColorsFollowMain;
     cfg.singerStyleOverrides = style.value(QStringLiteral("singer_style_overrides")).toObject();
     cfg.customStyleSchemes = style.value(QStringLiteral("custom_style_schemes")).toObject();
     const QJsonObject mainKaraokeColors = style.value(QStringLiteral("karaoke_colors")).toObject();

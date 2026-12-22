@@ -253,6 +253,139 @@ def test_ruby_color_follow_preserves_explicit_sizes_and_scales_unset_effects(pan
     assert panel._shadow_x_spin.value() == 3 and panel._shadow_y_spin.value() == -3
 
 
+@pytest.mark.parametrize("script", ["japanese", "latin"])
+def test_ratio_relinks_both_outline_widths_but_keeps_switch_with_palette(panel, script):
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.engine.ruby.style_semantics import (
+        ruby_script_stroke_style,
+        ruby_stroke2_width,
+        ruby_stroke_width,
+    )
+    from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role
+
+    panel.set_style(Style(
+        font_size_px=100, stroke_width_px=16, stroke2_enabled=True, stroke2_width_px=8,
+        ruby_stroke_width_px=11, ruby_stroke2_width_px=9, ruby_stroke2_enabled=False,
+        ruby_latin_stroke_width_px=13, ruby_latin_stroke2_width_px=7,
+        shadow_offset_x=16, shadow_offset_y=-12, glow_after_radius_px=20, decoration_kind="both",
+        custom_style_schemes={"A": SubtitleStyleScheme(ruby_colors_follow_main=True)},
+    ))
+    panel.set_roles(["A"])
+    panel.set_current_scheme_key("custom:A")
+    e = panel._role_editor
+    e.script._buttons[script].click()
+    e._pick(0, "ruby", "stroke2")
+    first, enabled, second = panel._font_stroke_controls[e.slot]
+    choices = e.size_modes[e.slot]
+    _, percent = panel._ruby_font_size_ratio_controls[e.slot]
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    choices.setCurrentIndex(choices.findData("ratio"))
+    assert len(writes) == 1
+    percent.setValue(50)
+
+    def resolved():
+        style = style_for_role(panel.subtitle_style, "A")
+        return ruby_script_stroke_style(style, "a" if script == "latin" else "字")
+
+    assert (ruby_stroke_width(resolved()), ruby_stroke2_width(resolved())) == (8, 4)
+    assert enabled.isChecked() and not enabled.isEnabled() and second.isEnabled()
+    second.setValue(6)
+    percent.setValue(25)
+    assert (ruby_stroke_width(resolved()), ruby_stroke2_width(resolved())) == (4, 6)
+    assert panel.subtitle_style.ruby_stroke_width_px == 11
+    if script == "japanese":
+        assert (first.value(), second.value()) == (4, 6)
+        assert panel._shadow_x_spin.value() == 4 and panel._shadow_y_spin.value() == -3
+        assert panel._glow_after_radius_spin.value() == 5
+    panel._stroke2_enabled_check.setChecked(False)
+    assert ruby_stroke2_width(resolved()) == 0 and not enabled.isChecked()
+    panel._ruby_colors_follow_main_check.click()
+    assert enabled.isEnabled() and not enabled.isChecked()
+    panel._stroke2_enabled_check.setChecked(True)
+    assert not enabled.isChecked() and ruby_stroke2_width(resolved()) == 0
+    panel._ruby_colors_follow_main_check.click()
+    assert enabled.isChecked() and ruby_stroke2_width(resolved()) == 6
+
+
+def test_strip_pointer_editing_and_angle_are_independent(panel, qtbot, monkeypatch):
+    from PyQt6.QtGui import QColor
+
+    from krok_helper.subtitle_render.frontend.properties import property_panel
+
+    panel._update_current_fill(mode="gradient_vertical", gradient_space="glyph",
+                               gradient_stops=[(0, "#000000"), (100, "#FFFFFF")])
+    bar = panel._gradient_editor
+    qtbot.waitUntil(lambda: bar.isVisible() and bar.width() > 250)
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar._bar_rect().center().toPoint())
+    pos, color = bar.selected_stop
+    assert abs(pos - 50) < 0.3 and abs(QColor(color).red() - 128) <= 1
+    panel._gradient_stop_position_spin.setValue(24.125)
+    monkeypatch.setattr(property_panel, "_select_color", lambda *args: QColor("#007ACC"))
+    marker = bar._marker_center(24.125).toPoint()
+    QTest.mouseDClick(bar, Qt.MouseButton.LeftButton, pos=marker)
+    assert bar.selected_stop == (24.125, "#007ACC")
+    assert bar.grab().toImage().pixelColor(marker * bar.devicePixelRatio()) == QColor("#007ACC")
+    panel._gradient_reverse_btn.click()
+    assert bar.selected_stop == (75.875, "#007ACC")
+    assert panel._current_paint_fill().gradient_stops == bar.stops
+    assert panel._current_paint_fill().mode == "gradient_vertical"
+    QTest.mouseClick(panel._gradient_dial, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.ShiftModifier, pos=QPoint(26, 25))
+    assert panel._current_paint_fill().gradient_angle_deg == 45
+    panel._gradient_angle_h_btn.click()
+    panel._gradient_space_combo.setCurrentIndex(panel._gradient_space_combo.findData("line"))
+    assert panel._ruby_horizontal_gradient_with_main_check.isVisible()
+    panel._gradient_angle_v_btn.click()
+    assert not panel._ruby_horizontal_gradient_with_main_check.isVisible()
+    assert bar._orientation == "horizontal" and bar.selected_stop == (75.875, "#007ACC")
+    QTest.keyClick(bar, Qt.Key.Key_Delete)
+    assert len(panel._current_paint_fill().gradient_stops) == 2
+    QTest.keyClick(bar, Qt.Key.Key_Delete)
+    assert len(bar.stops) == 2
+
+
+def test_toolbar_reversal_keeps_drawn_gradient_editable(panel):
+    from krok_helper.subtitle_render.domain.paint import GradientPath
+
+    path = GradientPath(
+        points=[(0.0, 0.0), (0.2, 0.5), (0.5, 0.5), (1.0, 0.0)],
+        anchors=[(0, "#FFFFFF"), (1, "#AABBCC"), (2, "#884422"), (3, "#FF0000")],
+        waypoint_ids=[2, 1],
+    )
+    stops = [(0, "#FFFFFF"), (20, "#AABBCC"), (70, "#884422"), (100, "#FF0000")]
+    panel._update_current_fill(mode="gradient_radial", gradient_stops=stops, gradient_path=path)
+    panel._gradient_reverse_btn.click()
+    fill = panel._current_paint_fill()
+    assert fill.gradient_path.points == path.points[::-1]
+    assert fill.gradient_path.anchors[1] == (1, "#884422")
+    assert fill.gradient_path.waypoint_ids == [1, 2]
+    assert fill.gradient_stops[1] == (30, "#884422")
+    panel._gradient_reverse_btn.click()
+    assert panel._current_paint_fill().gradient_path == path
+    assert panel._current_paint_fill().gradient_stops == stops
+
+
+def test_toolbar_preserves_split_bands_and_solid_clipboard(panel, qapp):
+    color = "#80ABCDEF"
+    panel._update_current_fill(mode="solid", color=color)
+    panel._solid_copy_btn.click()
+    assert qapp.clipboard().text() == color
+    panel._role_editor._pick(1, "main", "text")
+    panel._solid_paste_btn.click()
+    assert panel._current_paint_fill().color == color
+    stops = [(0, "#001122"), (20, "#335577"), (55, "#888888"), (100, "#888888")]
+    panel._update_current_fill(mode="split_vertical", split_stops=stops)
+    panel._split_reverse_btn.click()
+    assert panel._current_paint_fill().split_stops == [
+        (0, "#888888"), (45, "#335577"), (80, "#001122"), (100, "#001122")
+    ]
+    panel._split_reverse_btn.click()
+    assert panel._current_paint_fill().split_stops == stops
+    panel._fill_mode_pill._buttons["solid"].click()
+    assert panel._current_paint_fill().color == color
+
+
 def test_trial_font_cancel_and_switch_roles_never_write(panel, qtbot):
     panel.set_roles(["A", "B"])
     panel.set_current_scheme_key("custom:A")

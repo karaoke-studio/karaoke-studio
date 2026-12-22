@@ -18,6 +18,7 @@ from qfluentwidgets import LineEdit, PushButton, ToolButton
 
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     font_style_for_ruby_cell,
+    ruby_latin_inherited_widths,
 )
 from krok_helper.subtitle_render.engine.text.font_slots import (
     font_style_for_cell,
@@ -288,6 +289,7 @@ class RoleEditor(QWidget):
             check.parentWidget().hide()
             choices = WheelFocusedComboBox(self.ruby_size_row)
             bind(choices.setAccessibleName, "注音字号")
+            bind(choices.setToolTip, "切换到「按主文字比例」时，两层描边宽度都会重新换算。之后手动修改只固定当前层。")
             add_choice(choices, "固定字号", "fixed")
             add_choice(choices, "按主文字比例", "ratio")
             if slot[1] == "latin":
@@ -590,15 +592,19 @@ class RoleEditor(QWidget):
             self.slider.setValue(value)
         self.size_label.setText(f"{value}% · {pixels} px" if ratio else f"{value} px")
         h = self.host
+        latin_widths = ruby_latin_inherited_widths(c.role_style)
         for subject, spin in (("main", h._font_latin_size_spin), ("ruby", h._ruby_font_latin_size_spin)):
             spin.setSpecialValueText(
                 t("随日文 {value} px", value=font_pixels(c.role_style, subject, "japanese"))
             )
             parent = h._font_stroke_controls[subject, "japanese"]
             for i in (0, 2):
-                h._font_stroke_controls[subject, "latin"][i].setSpecialValueText(
-                    t("随日文 {value} px", value=parent[i].value())
-                )
+                if subject == "ruby" and c.role_style.ruby_latin_font_size_pct:
+                    width = latin_widths[i // 2]
+                    text = t("按比例 {value} px", value=width)
+                else:
+                    text = t("随日文 {value} px", value=parent[i].value())
+                h._font_stroke_controls[subject, "latin"][i].setSpecialValueText(text)
         for slot in self.size_modes:
             self._sync_size_mode(slot)
         resolve = font_style_for_ruby_cell if c.subject == "ruby" else font_style_for_cell
@@ -624,6 +630,9 @@ class RoleEditor(QWidget):
             parent = (first, enabled, second)
         stroke = first.value() or parent[0].value()
         outer = second.value() or parent[2].value()
+        if self.slot == ("ruby", "latin"):
+            inner, outer_width = latin_widths
+            stroke, outer = first.value() or inner, second.value() or outer_width
         flag = enabled.checkState()
         for check in (parent[1], h._stroke2_enabled_check):
             if flag == Qt.CheckState.PartiallyChecked:
@@ -714,6 +723,13 @@ class RoleEditor(QWidget):
         self.sync_selection()
         if changed:
             self._refresh_sample_window()
+
+    def reload_image(self):
+        # A file can change on disk while its project path stays identical.
+        for sample in self.canvas.samples.values():
+            sample.image_revision = object()
+        self.canvas._request()
+        self._sync_tools()
 
     def open_sample_window(self):
         if self._sample_window is None:

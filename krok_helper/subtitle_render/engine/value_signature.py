@@ -30,7 +30,6 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "shadow_color",
     "karaoke_colors",
     "ruby_color",
-    "ruby_colors_follow_main",
     "ruby_karaoke_colors",
     "lit_fill_color",
     "lit_image_path",
@@ -209,7 +208,6 @@ _LYRIC_LAYOUT_EXCLUDED_SCHEME_FIELDS = frozenset({
     "shadow_color",
     "ruby_color",
     "karaoke_colors",
-    "ruby_colors_follow_main",
     "ruby_karaoke_colors",
     # 装饰（阴影/发光）与注音渐变共享是纯绘制字段：跨页避让的碰撞包络
     # 按纯主字形 path 测量（Ruby、描边、阴影、发光全部刻意排除），

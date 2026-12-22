@@ -134,7 +134,7 @@ UNITS=(('字',20.,0.,0.,20.),('字',10.,0.,0.,10.),('字',20.,0.,0.,20.))
     ('center',0,[15.,35.,45.]),('center',-4,[19.,35.,41.]),
 ])
 def test_ruby_alignment_uses_existing_integer_rounding(mode,interval,expected):
-    style=Style(ruby_stroke_width_px=0,ruby_stroke2_enabled=False,ruby_alignment=mode,ruby_interval_px=interval)
+    style=Style(ruby_colors_follow_main=False,ruby_stroke_width_px=0,ruby_stroke2_enabled=False,ruby_alignment=mode,ruby_interval_px=interval)
     placed=measured_ruby_origins(UNITS,0,80,style=style,base_text='字')
     assert [c[1] for c in placed]==expected
     assert measured_ruby_width(UNITS,80,style,'字')==80

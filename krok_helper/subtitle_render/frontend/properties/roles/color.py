@@ -32,6 +32,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import Fol
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.ui_kit import foreground_icon
 from ..text import add_choice, bind, caption
+from .fill_tools import FillToolbar
 
 
 def _plain_double_spin(minimum: float, maximum: float, *, decimals: int = 2):
@@ -272,6 +273,8 @@ class RoleColorPropertyPageBuilder:
         )
 
         host._fill_editor_stack = DynamicStackedWidget(section)
+        if visual:
+            host._role_fill_toolbar = FillToolbar(host, section)
         fill_pages = []
         for factory in (
             host._make_solid_fill_page, host._make_gradient_fill_page,
@@ -401,7 +404,7 @@ class RoleColorPropertyPageBuilder:
         ))
         host._ruby_colors_follow_main_check.setChecked(True)
         bind(host._ruby_colors_follow_main_check.setToolTip,
-             "仅跟随主文字的颜色和填充。注音字号、描边宽度、阴影和发光参数保持不变。")
+             "跟随主文字的颜色、填充和描边 2 开关。注音字号、描边宽度、阴影和发光参数保持不变。")
         host._ruby_colors_follow_main_check.toggled.connect(
             host._on_ruby_colors_follow_main_toggled
         )
@@ -420,7 +423,7 @@ class RoleColorPropertyPageBuilder:
         columns.setSpacing(10)
         if visual:
             host._color_layer_pill.hide()
-            host._color_tab_panel.content_layout.addWidget(host._fill_mode_pill)
+            host._color_tab_panel.content_layout.addWidget(host._role_fill_toolbar)
         else:
             columns.addWidget(host._color_layer_pill, 0, Qt.AlignmentFlag.AlignTop)
             columns.addWidget(host._fill_mode_pill, 0, Qt.AlignmentFlag.AlignTop)

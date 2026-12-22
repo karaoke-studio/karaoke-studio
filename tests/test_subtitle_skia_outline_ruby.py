@@ -380,6 +380,32 @@ def test_lower_annotated_solid_outlines_match_gpu_raster(binary, source, dpr):
     assert_annotated_parity(LOWER_TIMES, gpu, raster, (*sample, 'raster'), 3)
 
 
+@pytest.mark.parametrize('text,first,second', [('AA', 4, 2), ('字字', 8, 4)])
+def test_ruby_ratio_links_outer_switch_separately_from_width(binary, reading, text, first, second):
+    track, style = upper_source(reading, 2)
+    ruby = replace(track.rubies[0], reading=text, reading_parts=[text[0], '', text[1]])
+    track = replace(track, rubies=[ruby])
+    style = replace(style, font_size_px=80, ruby_font_size_pct=50, ruby_latin_font_size_pct=25,
+                    stroke_width_px=16, stroke2_width_px=8, stroke2_enabled=True,
+                    latin_stroke_width_px=None, latin_stroke2_width_px=None, latin_stroke2_enabled=None,
+                    ruby_colors_follow_main=True, ruby_karaoke_colors=None,
+                    ruby_stroke_width_px=None, ruby_stroke2_width_px=None, ruby_stroke2_enabled=False,
+                    ruby_latin_stroke_width_px=None, ruby_latin_stroke2_width_px=None,
+                    ruby_latin_stroke2_enabled=False)
+    ir = upper_ir(binary, (track, style), 1)
+    outlines = ir['skia_layout']['lines'][0]['ruby_groups'][0]['outlines']
+    assert (outlines['stroke']['width'], outlines['stroke2']['width']) == (first, second)
+    fixed = replace(style, ruby_stroke_width_px=first, ruby_stroke2_width_px=second,
+                    ruby_latin_stroke_width_px=first, ruby_latin_stroke2_width_px=second,
+                    ruby_stroke2_enabled=True, ruby_latin_stroke2_enabled=True)
+    baseline = render_skia(binary, upper_ir(binary, (track, fixed), 1), [400, 1500])
+    for actual, expected in zip(render_skia(binary, ir, [400, 1500]), baseline, strict=True):
+        assert np.array_equal(actual, expected)
+    for disabled in (replace(fixed, stroke2_enabled=False), replace(style, ruby_colors_follow_main=False)):
+        ir = upper_ir(binary, (track, disabled), 1)
+        assert 'stroke2' not in ir['skia_layout']['lines'][0]['ruby_groups'][0]['outlines']
+
+
 @pytest.mark.parametrize('text,width', [('AA', 7), ('字字', 3), ('A字', 3)])
 def test_annotation_outline_width_follows_the_whole_reading_script(binary, reading, text, width):
     from skia_reference import render_raster_reference

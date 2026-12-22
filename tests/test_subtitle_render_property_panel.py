@@ -5055,11 +5055,9 @@ def test_default_style_stroke2_sub_slots_show_inherited_state(qapp):
 
     # 日文-主文字是唯一非三态槽，默认仍是显式勾选。
     assert panel._stroke2_enabled_check.isChecked() is True
-    # 出厂预设（74f5c7b）显式开启注音描边 2；英数与注音英数保持半选继承。
-    assert panel._ruby_stroke2_enabled_check.checkState() is Qt.CheckState.Checked
-    for prefix in ("latin_", "ruby_latin_"):
-        check = getattr(panel, f"_{prefix}stroke2_enabled_check")
-        assert check.checkState() == Qt.CheckState.PartiallyChecked
+    assert panel._latin_stroke2_enabled_check.checkState() == Qt.CheckState.PartiallyChecked
+    for check in (panel._ruby_stroke2_enabled_check, panel._ruby_latin_stroke2_enabled_check):
+        assert check.checkState() == Qt.CheckState.Checked and not check.isEnabled()
 
 
 def test_stroke2_checkbox_sits_tightly_beside_width_input(qapp):
@@ -5841,9 +5839,7 @@ def test_split_bar_copy_and_paste_preserves_hard_color_bands(qapp, monkeypatch):
     assert notices[0]["content"] == "拼色信息已复制到剪贴板。"
     assert panel._split_copy_btn.accessibleName() == "复制拼色信息"
     assert panel._split_paste_btn.accessibleName() == "粘贴拼色信息"
-    assert panel._split_editor_layout.getItemPosition(
-        panel._split_editor_layout.indexOf(panel._split_actions_row)
-    ) == (2, 0, 1, 1)
+    assert panel._role_fill_toolbar.isAncestorOf(panel._split_actions_row)
 
     panel._color_layer_combo.setCurrentIndex(
         panel._color_layer_combo.findData("stroke2")
@@ -6158,47 +6154,30 @@ def test_property_panel_fill_editor_height_follows_current_page(qapp):
     assert solid_height < gradient_height
 
 
-def test_vertical_gradient_and_split_use_compact_matching_bar_layout(qapp):
+def test_role_stop_bars_stay_horizontal_with_mode_specific_tools(qapp):
     panel = PropertyPanel()
-    panel.resize(900, 800)
+    panel.resize(930, 800)
     panel.show()
-    panel._fill_mode_combo.setCurrentIndex(
-        panel._fill_mode_combo.findData("gradient_vertical")
-    )
-    qapp.processEvents()
-    layout = panel._gradient_editor_layout
-
-    bar_position = layout.getItemPosition(layout.indexOf(panel._gradient_bar_field))
-    color_position = layout.getItemPosition(layout.indexOf(panel._gradient_color_field))
-    stop_position = layout.getItemPosition(layout.indexOf(panel._gradient_position_field))
-    actions_position = layout.getItemPosition(layout.indexOf(panel._gradient_actions_row))
-    assert bar_position == (0, 0, 2, 1)
-    assert color_position == (0, 1, 1, 1)
-    assert stop_position == (1, 1, 1, 1)
-    assert actions_position == (2, 0, 1, 1)
-    assert panel._gradient_editor.sizeHint().width() == panel._split_editor.sizeHint().width()
-    assert panel._gradient_editor._bar_rect().width() == panel._split_editor._bar_rect().width()
-
-    def label_control_gap(field):
-        field_layout = field.layout()
-        label = field_layout.itemAt(0).widget()
-        control = field_layout.itemAt(1).widget()
-        return control.geometry().top() - label.geometry().bottom() - 1
-
-    gradient_gap = label_control_gap(panel._gradient_color_field)
-    panel._role_editor.set_mode("font")
-    qapp.processEvents()
-    assert gradient_gap == label_control_gap(panel._font_size_spin.parentWidget())
-    panel._role_editor.set_mode("color")
-    qapp.processEvents()
-
-    panel._fill_mode_combo.setCurrentIndex(
-        panel._fill_mode_combo.findData("gradient_horizontal")
-    )
-    bar_position = layout.getItemPosition(layout.indexOf(panel._gradient_bar_field))
-    assert bar_position == (0, 0, 1, 2)
-    assert layout.getItemPosition(layout.indexOf(panel._gradient_actions_row)) == (1, 0, 1, 2)
-    assert layout.getItemPosition(layout.indexOf(panel._gradient_color_field)) == (2, 0, 1, 1)
+    bar = panel._gradient_editor
+    for mode in ("gradient_vertical", "gradient_horizontal", "gradient_radial", "split_vertical"):
+        panel._fill_mode_combo.setCurrentIndex(panel._fill_mode_combo.findData(mode))
+        qapp.processEvents()
+        split = mode == "split_vertical"
+        editor = panel._split_editor if split else bar
+        assert editor._orientation == "horizontal" and editor._hard_edges == split
+        assert editor.width() > editor.height() * 5
+        assert panel._gradient_actions_row.isVisible() != split
+        assert panel._split_actions_row.isVisible() == split
+        assert panel._role_fill_toolbar.isAncestorOf(panel._gradient_actions_row)
+        assert panel._role_fill_toolbar.height() < 40
+        if mode != "gradient_radial":
+            assert panel._fill_editor_stack.sizeHint().height() < 155
+    panel._fill_mode_pill._buttons["solid"].click()
+    assert panel._solid_copy_btn.isVisible() and not panel._split_actions_row.isVisible()
+    panel._fill_mode_pill._buttons["image"].click()
+    assert panel._paint_image_browse_btn.isVisible() and not panel._solid_copy_btn.isVisible()
+    panel._fill_mode_pill._buttons["material"].click()
+    assert panel._paint_material_kind_combo.isVisible() and not panel._paint_image_browse_btn.isVisible()
 
 
 def test_gradient_and_split_editors_do_not_show_redundant_titles(qapp):
@@ -6259,7 +6238,7 @@ def test_split_fill_editor_supports_multiple_hard_color_bands(qapp):
     )
 
     editor = panel._split_editor
-    assert editor._orientation == "vertical"
+    assert editor._orientation == "horizontal"
     assert editor._hard_edges is True
 
     panel._update_split_stops(
@@ -8698,14 +8677,9 @@ def test_apply_n3_preset_to_global_keeps_ruby_stroke2_follow(qapp):
 
     assert panel.subtitle_style.ruby_stroke2_enabled is None
     assert panel.subtitle_style.ruby_latin_stroke2_enabled is None
-    assert (
-        panel._ruby_stroke2_enabled_check.checkState()
-        is Qt.CheckState.PartiallyChecked
-    )
-    assert (
-        panel._ruby_latin_stroke2_enabled_check.checkState()
-        is Qt.CheckState.PartiallyChecked
-    )
+    panel._stroke2_enabled_check.setChecked(False)
+    for check in (panel._ruby_stroke2_enabled_check, panel._ruby_latin_stroke2_enabled_check):
+        assert check.checkState() is Qt.CheckState.Unchecked and not check.isEnabled()
 
 
 def test_property_panel_can_apply_preset_to_global_and_role(qapp):

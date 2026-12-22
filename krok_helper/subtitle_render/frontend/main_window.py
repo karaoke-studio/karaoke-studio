@@ -850,7 +850,7 @@ def _edited_window_fades(
 _PAINT_ONLY_STYLE_FIELDS: frozenset[str] = frozenset({
     "base_color", "fill_color", "fill_gradient_enabled", "fill_gradient_start_color",
     "fill_gradient_end_color", "fill_gradient_angle_deg", "stroke_color", "shadow_color",
-    "karaoke_colors", "ruby_color", "ruby_colors_follow_main", "ruby_karaoke_colors",
+    "karaoke_colors", "ruby_color", "ruby_karaoke_colors",
     "lit_fill_color", "lit_image_path",
     "lit_stroke_color", "volume_fill_color", "volume_stroke_color",
     "volume_overlay_fill_color", "volume_overlay_stroke_color",
@@ -901,7 +901,7 @@ _PAINT_ONLY_STYLE_FIELDS: frozenset[str] = frozenset({
 _PAINT_ONLY_SCHEME_FIELDS: frozenset[str] = frozenset({
     "base_color", "fill_color", "fill_gradient_enabled", "fill_gradient_start_color",
     "fill_gradient_end_color", "fill_gradient_angle_deg", "stroke_color", "shadow_color",
-    "ruby_color", "karaoke_colors", "ruby_colors_follow_main", "ruby_karaoke_colors",
+    "ruby_color", "karaoke_colors", "ruby_karaoke_colors",
     "ruby_horizontal_gradient_with_main",
     # 装饰（阴影/发光）参数只影响绘制：跨页避让的碰撞包络按纯主字形
     # path 测量（``_display_line_horizontal_ink_rect`` ——Ruby、描边、

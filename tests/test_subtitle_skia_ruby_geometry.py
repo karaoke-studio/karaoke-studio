@@ -38,7 +38,7 @@ def annotated(mixed):
     _,style=mixed
     style=replace(style,latin_font_size_px=50,latin_font_stretch_pct=100,
                   ruby_font_size_px=28,ruby_latin_font_size_px=37,ruby_latin_font_stretch_pct=125,
-                  ruby_stroke_width_px=0,ruby_stroke2_enabled=False,ruby_interval_px=4)
+                  ruby_colors_follow_main=False,ruby_stroke_width_px=0,ruby_stroke2_enabled=False,ruby_interval_px=4)
     line=TimingLine(chars=[TimingChar(t,200+i*300) for i,t in enumerate(['字','A','字','字'])],end_ms=1500)
     rubies=[RubyAnnotation('字','AAA字',pos_start_ms=200,pos_end_ms=500,
                           target_line_index=0,target_char_start=0,target_char_end=1),

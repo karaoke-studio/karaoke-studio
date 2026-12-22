@@ -839,7 +839,7 @@ def test_ruby_pair_gap_floors_math(qapp):
 
     # 二重描边关闭时需要量降到一重：ab 对描边预留恰好覆盖 → 0；
     # bc 对的右单元墨迹距盒左缘仅 2px（< 预留的一半描边），一重仍缺 3。
-    no_edge2 = replace(style, ruby_stroke2_enabled=False)
+    no_edge2 = replace(style, ruby_colors_follow_main=False, ruby_stroke2_enabled=False)
     assert ruby_layout.ruby_pair_gap_floors(fakes, no_edge2) == [0.0, 3.0]
 
     # 余量充足（假名典型形态）→ 全 0，布局不受影响。

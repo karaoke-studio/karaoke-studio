@@ -23,7 +23,7 @@ from .orchestrator import _rebind_plan_line_styles
 _DRAW_FIELDS = frozenset('''
     base_color fill_color fill_gradient_enabled fill_gradient_start_color
     fill_gradient_end_color fill_gradient_angle_deg stroke_color shadow_color
-    karaoke_colors ruby_color ruby_colors_follow_main ruby_karaoke_colors
+    karaoke_colors ruby_color ruby_karaoke_colors
     ruby_horizontal_gradient_with_main decoration_kind decoration_kind_before
     decoration_before_sync glow_radius_px glow_before_radius_px glow_after_radius_px
     glow_concentration_level glow_before_concentration_level glow_strength
@@ -57,7 +57,7 @@ _DRAW_FIELDS = frozenset('''
 # These dimensions affect measurement, but never select a different physical
 # face. Keep ruby_font_size_px: its default value participates in inheritance.
 _FONT_NEUTRAL_FIELDS = frozenset(LYRICS_LAYOUT_FIELDS) | {
-    'font_size_px', 'latin_font_size_px', 'stroke_width_px', 'stroke2_enabled',
+    'ruby_colors_follow_main', 'font_size_px', 'latin_font_size_px', 'stroke_width_px', 'stroke2_enabled',
     'stroke2_width_px', 'latin_stroke_width_px', 'latin_stroke2_enabled',
     'latin_stroke2_width_px', 'ruby_stroke_width_px', 'ruby_stroke2_enabled',
     'ruby_stroke2_width_px', 'ruby_latin_stroke_width_px', 'ruby_latin_stroke2_enabled',

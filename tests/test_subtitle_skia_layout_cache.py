@@ -166,6 +166,12 @@ def effect_style(style, kind, variant=0):
 def test_effect_edits_reuse_layout_and_match_fresh_ir(binary, scene, monkeypatch, kind, composition):
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
     track, style = scene
+    # Palette linking now also controls outline 2. Establish the link state
+    # before checking that edits to the paints alone reuse geometry.
+    if kind == 'ruby':
+        style = replace(style, ruby_colors_follow_main=False)
+    if kind == 'lower':
+        style = replace(style, lower_ruby_style=dict(style.lower_ruby_style, ruby_colors_follow_main=False))
     # Keep singer geometry established while changing its paint later.
     track.lines[0].singer_id = 1
     style = replace(style, singer_style_overrides={1: SubtitleStyleScheme()})
@@ -189,12 +195,13 @@ def test_effect_edits_reuse_layout_and_match_fresh_ir(binary, scene, monkeypatch
 
 
 @pytest.mark.parametrize('changes', [dict(stroke_width_px=4), dict(stroke2_width_px=4),
-    dict(ruby_gap_px=12), dict(ruby_stroke_width_px=7), dict(ruby_interval_px=3),
+    dict(ruby_colors_follow_main=False), dict(ruby_gap_px=12), dict(ruby_stroke_width_px=7), dict(ruby_interval_px=3),
     dict(letter_spacing_px=3), dict(latin_font_stretch_pct=130), dict(volume_column_width=24),
     dict(karaoke_anim='zoom_pulse'), dict(lower_ruby_style={'ruby_font_size_px': 31})])
 def test_geometry_or_reference_edits_still_rebuild(binary, scene, monkeypatch, changes):
     track, style = scene
-    style = replace(style, karaoke_anim='none')
+    style = replace(style, karaoke_anim='none', ruby_colors_follow_main=True,
+                    stroke2_enabled=True, ruby_stroke2_enabled=False)
     cache = SkiaLayoutCache()
     prepare(binary, track, style, cache=cache)
     changed = replace(style, **changes)
@@ -216,6 +223,8 @@ def test_effect_rebinding_updates_actual_upper_and_lower_targets(binary, scene, 
     track, style = scene
     track.lines[0].chars[1] = replace(track.lines[0].chars[1], role_label='lead' if kind == 'role' else None)
     track.lines[0].singer_id = 1
+    if kind == 'lower':
+        style = replace(style, lower_ruby_style=dict(style.lower_ruby_style, ruby_colors_follow_main=False))
     style = replace(style, lower_ruby_enabled=True, lower_ruby_follow_upper=kind != 'lower',
                     singer_style_overrides={1: SubtitleStyleScheme()})
     list(iter_prepare_skia_fallbacks(track, style))

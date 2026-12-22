@@ -229,6 +229,12 @@ from krok_helper.subtitle_render.n3.font_catalog import (
     canonicalize_n3_font_family,
     n3_font_families,
 )
+from krok_helper.subtitle_render.engine.ruby.style_semantics import (
+    linked_outline_switches,
+    ruby_stroke_width,
+    ruby_stroke2_enabled,
+    ruby_stroke2_width_value,
+)
 from krok_helper.subtitle_render.domain.models import (
     N3_FONT_INHERITANCE_FIELDS,
     PRESET_REFERENCE_HEIGHT,
@@ -2907,7 +2913,14 @@ class PropertyPanel(QWidget):
         size = self._ruby_slot_font_size(merged, slot)
         pct_field, px_field = self._RUBY_SIZE_RATIO_FIELDS[slot]
         if checked:
-            self._update_style(**{pct_field: self._ruby_size_pct_for(merged, size)})
+            # Only entering ratio mode relinks both widths. Later manual edits
+            # pin a single layer, even when changing the percentage again.
+            prefix = "ruby_latin_" if slot[1] == "latin" else "ruby_"
+            widths = (prefix + "stroke_width_px", prefix + "stroke2_width_px")
+            changes = self._scheme_local_inheritance_changes(*widths)
+            changes.update(dict.fromkeys(widths))
+            changes[pct_field] = self._ruby_size_pct_for(merged, size)
+            self._update_style(**changes)
         else:
             self._update_style(**{pct_field: 0, px_field: size})
 
@@ -5848,16 +5861,19 @@ class PropertyPanel(QWidget):
                 self._fill_mode_combo.setCurrentIndex(mode_index)
                 self._fill_editor_stack.setCurrentIndex(_fill_stack_index(fill.mode))
                 self._fill_editor_stack.updateGeometry()
-                self._gradient_editor.set_orientation(fill.mode)
-                self._arrange_stop_editor(
-                    self._gradient_editor_layout,
-                    self._gradient_bar_field,
-                    self._gradient_color_field,
-                    self._gradient_position_field,
-                    vertical=fill.mode == "gradient_vertical",
-                    footer=self._gradient_footer,
-                    actions=self._gradient_actions_row,
-                )
+                if hasattr(self, "_role_fill_toolbar"):
+                    self._role_fill_toolbar.select(fill.mode)
+                else:
+                    self._gradient_editor.set_orientation(fill.mode)
+                    self._arrange_stop_editor(
+                        self._gradient_editor_layout,
+                        self._gradient_bar_field,
+                        self._gradient_color_field,
+                        self._gradient_position_field,
+                        vertical=fill.mode == "gradient_vertical",
+                        footer=self._gradient_footer,
+                        actions=self._gradient_actions_row,
+                    )
                 self._gradient_linear_options_row.setVisible(is_linear)
                 self._gradient_radial_options_grid.setVisible(is_radial)
             self._ruby_horizontal_gradient_with_main_check.setVisible(
@@ -5911,6 +5927,8 @@ class PropertyPanel(QWidget):
                 self._sync_split_stop_controls()
             if previous is None or previous.image_path != fill.image_path:
                 self._paint_image_path_edit.setText(fill.image_path)
+                if hasattr(self, "_paint_image_reload_btn"):
+                    self._paint_image_reload_btn.setEnabled(bool(fill.image_path))
             if previous is None or previous.image_scale_pct != fill.image_scale_pct:
                 self._paint_image_scale_spin.setValue(fill.image_scale_pct)
             if hasattr(self, "_paint_material_kind_combo"):
@@ -6343,7 +6361,7 @@ class PropertyPanel(QWidget):
         style = style_for_role(self._style, role)
         if self._current_color_subject_key() == "ruby":
             from krok_helper.subtitle_render.engine.ruby.style_semantics import (
-                font_style_for_ruby_cell, ruby_stroke_width, ruby_stroke2_width,
+                font_style_for_ruby_cell, ruby_stroke2_width,
             )
 
             stroke, stroke2 = ruby_stroke_width(style), ruby_stroke2_width(style)
@@ -7479,26 +7497,10 @@ class PropertyPanel(QWidget):
             0 if latin_width2_value is None else int(latin_width2_value)
         )
 
-        ruby_width_value = self._scheme_value("ruby_stroke_width_px")
-        ruby_enabled_value = self._scheme_value("ruby_stroke2_enabled")
-        ruby_width2_value = self._scheme_value("ruby_stroke2_width_px")
-        scale = self._effective_ruby_font_size() / max(
-            int(self._scheme_value("font_size_px")), 1
-        )
-        ruby_width = (
-            _scaled_panel_px(main_width, scale)
-            if ruby_width_value is None
-            else int(ruby_width_value)
-        )
-        ruby_enabled = (
-            main_enabled if ruby_enabled_value is None else bool(ruby_enabled_value)
-        )
-        ruby_width2 = (
-            _scaled_panel_px(main_width2, scale)
-            if ruby_width2_value is None
-            else int(ruby_width2_value)
-        )
-
+        merged = self._merged_scheme_style()
+        ruby_width = ruby_stroke_width(merged)
+        ruby_enabled = ruby_stroke2_enabled(merged)
+        ruby_width2 = ruby_stroke2_width_value(merged)
         ruby_latin_width_value = self._scheme_value("ruby_latin_stroke_width_px")
         ruby_latin_enabled_value = self._scheme_value("ruby_latin_stroke2_enabled")
         ruby_latin_width2_value = self._scheme_value("ruby_latin_stroke2_width_px")
@@ -7508,9 +7510,7 @@ class PropertyPanel(QWidget):
             ("ruby", "japanese"): (ruby_width, ruby_enabled, ruby_width2),
             ("ruby", "latin"): (
                 0 if ruby_latin_width_value is None else int(ruby_latin_width_value),
-                False
-                if ruby_latin_enabled_value is None
-                else bool(ruby_latin_enabled_value),
+                ruby_stroke2_enabled(merged, latin=True),
                 0
                 if ruby_latin_width2_value is None
                 else int(ruby_latin_width2_value),
@@ -7518,13 +7518,18 @@ class PropertyPanel(QWidget):
         }
         inherited_enabled = {
             ("main", "latin"): latin_enabled_value is None,
-            ("ruby", "japanese"): ruby_enabled_value is None,
+            ("ruby", "japanese"): merged.ruby_stroke2_enabled is None,
             ("ruby", "latin"): ruby_latin_enabled_value is None,
         }
+        linked = merged.ruby_colors_follow_main
         for key, (width, enabled, width2) in values.items():
             width_spin, enabled_check, width2_spin = self._font_stroke_controls[key]
             width_spin.setValue(width)
             inherited = inherited_enabled.get(key, False)
+            if key[0] == "ruby":
+                enabled_check.setEnabled(not linked)
+                if linked:
+                    inherited = False
             if inherited:
                 enabled_check.setCheckState(Qt.CheckState.PartiallyChecked)
             else:
@@ -7962,7 +7967,7 @@ class PropertyPanel(QWidget):
         if scheme_hit & {"font_size_px", "ruby_font_size_px", "ruby_font_size_pct"}:
             # 左侧面板的注音阴影/发光在跟随时按 注音÷主字号 换算显示。
             groups.add("color")
-        if scheme_hit & _STROKE_SYNC_FIELDS:
+        if scheme_hit & _STROKE_SYNC_FIELDS or "ruby_colors_follow_main" in scheme_hit:
             groups.add("stroke")
         remaining = scheme_hit - _FONT_SYNC_FIELDS - _STROKE_SYNC_FIELDS
         if remaining:
@@ -8139,6 +8144,9 @@ class PropertyPanel(QWidget):
     ) -> None:
         if self._syncing:
             return
+        if changes.get("ruby_colors_follow_main") is False:
+            for key, value in linked_outline_switches(self._merged_scheme_style()).items():
+                changes.setdefault(key, value)
         if self._appearance_only:
             result = self._style_controller.update(self._style, changes, force_global=True)
             self._style = result.style
@@ -8259,12 +8267,6 @@ class PropertyPanel(QWidget):
         self._refresh_layout_schematic()
         self._sync_font_preview()
         self.styleChanged.emit(self._style)
-
-
-def _scaled_panel_px(value: int, scale: float) -> int:
-    if value <= 0:
-        return 0
-    return max(1, int(round(value * scale)))
 
 
 def _scaled_panel_signed_px(value: int, scale: float) -> int:
