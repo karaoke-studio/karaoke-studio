@@ -78,6 +78,7 @@ def _rgba(image):
 class LayerMask:
     pixels: np.ndarray
     rect: QRectF
+    rivals: np.ndarray | None = None  # Strongest coverage of the other layers here.
 
     @cached_property
     def anchors(self) -> np.ndarray:
@@ -85,8 +86,15 @@ class LayerMask:
 
         Soft glows never reach full coverage, so "solid" is relative to the
         layer's own peak. The depth lets a callout dot avoid adjacent layers.
+        Color edits repeat this for every new frame, so large samples are thinned.
         """
-        solid = np.pad(self.pixels >= max(1, int(self.pixels.max()) * 0.6), 1)
+        step = max(1, max(self.pixels.shape) // 300)
+        pixels = self.pixels[::step, ::step]
+        if self.rivals is not None:
+            # A glow also shines through its shadow. Point at where it stands alone.
+            own = np.where(pixels > self.rivals[::step, ::step], pixels, 0)
+            pixels = own if own.any() else pixels
+        solid = np.pad(pixels >= max(1, int(pixels.max()) * 0.35), 1)
         depth = solid.astype(np.uint8)
         for _ in range(11):
             inner = solid.copy()
@@ -95,7 +103,9 @@ class LayerMask:
             depth += solid
         depth = depth[1:-1, 1:-1]
         ys, xs = np.nonzero(depth)
-        points = np.column_stack((xs + self.rect.x() + 0.5, ys + self.rect.y() + 0.5, depth[ys, xs]))
+        points = np.column_stack(
+            (xs * step + self.rect.x() + 0.5, ys * step + self.rect.y() + 0.5, depth[ys, xs] * float(step))
+        )
         return points[:: max(1, len(points) // 6000)]
 
 
@@ -137,6 +147,11 @@ class RoleSample:
             clip = replace(clip, times_ms=tuple(range(1000, 2001, 50)))
         self.picture.show(key, lambda: clip)
         self._advance()
+
+    @property
+    def busy(self):
+        """Layers are still being measured, so a missing mask is not final."""
+        return self.picture.loading or self.index.loading or bool(self.pending)
 
     def _advance(self):
         if not self.picture.ready:
@@ -185,7 +200,8 @@ class RoleSample:
                     continue
                 a, b, c, d = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
                 rect = QRectF(a + x, b + y, c - a, d - b)
-                mask = LayerMask(values[b:d, a:c].copy(), rect)
+                others = (rgb[b:d, a:c, other] for other in range(3) if other != channel)
+                mask = LayerMask(values[b:d, a:c].copy(), rect, np.maximum(*others))
                 if part == "ink":
                     self.boxes[subject] = self.boxes.get(subject, QRectF()).united(rect)
                     for time in PHASES.values():

@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt
 from PyQt6.QtTest import QTest
 from test_subtitle_skia_protocol import binary  # noqa: F401 - fixture
 
@@ -473,11 +473,17 @@ def test_callout_anchors_sit_inside_visible_paint_even_for_soft_layers():
     pixels = np.zeros((9, 20), dtype=np.uint8)
     pixels[1:8, 1:8] = 60  # A soft glow that never reaches full coverage.
     pixels[4, 8:19] = 60  # A hairline has to stay reachable.
-    pixels[:, 19] = 20
+    pixels[:, 19] = 15
     anchors = LayerMask(pixels, QRectF(4, 2, 20, 9)).anchors
     deepest = anchors[anchors[:, 2].argmax()]
     assert tuple(deepest) == (8.5, 6.5, 4)
     assert anchors[:, 0].max() == 22.5 and len(anchors) == 49 + 11
+    rivals = np.zeros_like(pixels)
+    rivals[:, :8] = 200  # The shadow owns this area, even though the glow reaches it.
+    assert LayerMask(pixels, QRectF(4, 2, 20, 9), rivals).anchors[:, 0].min() == 12.5
+    assert len(LayerMask(pixels, QRectF(4, 2, 20, 9), np.full_like(pixels, 200)).anchors) == 49 + 11
+    large = LayerMask(np.pad(np.full((900, 900), 255, dtype=np.uint8), 150), QRectF(10, 20, 1200, 1200)).anchors
+    assert large[:, 0].min() >= 160 and large[:, 1].max() < 1070 and large[:, 2].max() > 8
 
 
 def test_phase_selection_and_hover_callout_never_change_sample_colors(panel):
@@ -511,6 +517,8 @@ def test_phase_selection_and_hover_callout_never_change_sample_colors(panel):
         button.click()
         assert colors() == [[ink] * 48] * 2
     sample.masks[PHASES["before"], "main", "text"] = sample.masks[PHASES["after"], "main", "text"]
+    assert canvas.layer == "text" and canvas.column == 0
+    canvas.layer = "glow"  # The edited layer has no paint, hence no callout.
     plain = canvas.grab().toImage()
     for col in (0, 1):
         canvas.point((col, "main", "text", ("text",)))
@@ -522,13 +530,70 @@ def test_phase_selection_and_hover_callout_never_change_sample_colors(panel):
             assert (marked.copy(*part) != plain.copy(*part)) == (side == col)
     canvas.point(None)
     assert canvas.grab().toImage() == plain
+    canvas.layer = "text"
+    assert canvas.grab().toImage() != plain and colors() == [[ink] * 48] * 2
+
+
+def test_callout_follows_the_edited_layer_and_yields_to_the_pointer(panel):
+    editor = panel._role_editor
+    canvas = editor.canvas
+    editor._pick(1, "ruby", "stroke")
+    assert canvas._callout_target() == (1, "ruby", "stroke")
+    editor.buttons["shadow"].click()
+    assert canvas._callout_target() == (1, "ruby", "shadow")
+    canvas.point((0, "main", "text", ("text",)))
+    assert canvas._callout_target() == (0, "main", "text")
+    canvas.point(None)
+    assert canvas._callout_target() == (1, "ruby", "shadow")
+    canvas.phase_buttons[0].click()
+    assert canvas._callout_target() == (0, "ruby", "shadow")
+    canvas._play.start()
+    assert canvas._callout_target() is None
+    canvas._play.stop()
+    editor.set_mode("font")
+    assert canvas._callout_target() is None
+
+
+@pytest.mark.real_skia
+@pytest.mark.usefixtures("binary")
+def test_edited_layer_callout_never_blinks_while_its_paint_or_width_changes(panel, qtbot, monkeypatch):
+    from dataclasses import replace
+
+    from PyQt6.QtGui import QPainter
+
+    style = Style(decoration_kind="both")
+    panel.set_style(style)
+    editor = panel._role_editor
+    canvas = editor.canvas
+    sample = canvas.sample(0)
+    qtbot.waitUntil(lambda: len(sample.masks) == 20, timeout=15000)
+    editor.buttons["stroke"].click()
+    drawn = []
+    draw = QPainter.drawText
+    monkeypatch.setattr(QPainter, "drawText", lambda p, *args: (drawn.append(args[-1]), draw(p, *args))[1])
+    for width in (style.stroke_width_px + 2, style.stroke_width_px + 4):
+        panel.set_style(replace(style, stroke_width_px=width))
+        canvas._request()
+        frames = 0
+        while sample.busy or not sample.masks:
+            drawn.clear()
+            canvas.grab()
+            assert "描边" in drawn
+            frames += 1
+            qtbot.wait(1)
+        assert frames
+    panel.set_style(replace(style, stroke_width_px=0))
+    canvas._request()
+    qtbot.waitUntil(lambda: not sample.busy, timeout=15000)
+    drawn.clear()
+    canvas.grab()
+    assert "描边" not in drawn
 
 
 def test_callout_stays_in_the_card_and_avoids_its_own_label(panel):
     from types import SimpleNamespace
 
     import numpy as np
-    from PyQt6.QtCore import QSizeF
     from PyQt6.QtGui import QImage
 
     from krok_helper.subtitle_render.frontend.properties.roles.sample import LayerMask
@@ -539,13 +604,12 @@ def test_callout_stays_in_the_card_and_avoids_its_own_label(panel):
     mask = LayerMask(np.full((60, 60), 255, dtype=np.uint8), QRectF(0, 0, 60, 60))
     for col, subject, zoom in ((0, "main", 1), (1, "main", 4), (0, "ruby", 1), (1, "ruby", 4)):
         canvas.zoom = zoom
-        canvas.hover = (col, subject, "text", ())
-        label, anchor = canvas._callout(col, mask, QSizeF(60, 22))
+        label, anchor = canvas._callout(col, subject, mask, QSizeF(60, 22))
         assert canvas.area(col).contains(label) and canvas.area(col).contains(anchor)
         assert not label.contains(anchor)
         assert (label.center().y() < canvas.height() / 2) == (subject == "ruby")
     canvas.pan = QPointF(5000, 0)
-    assert canvas._callout(1, mask, QSizeF(60, 22))[1] is None
+    assert canvas._callout(1, "ruby", mask, QSizeF(60, 22))[1] is None
 
 
 def test_facing_edges_do_not_expand_into_the_other_sample(panel):
@@ -618,6 +682,12 @@ def test_skia_layers_and_font_handle_use_actual_sample_pixels(panel, qtbot):
                 )
                 hit = c.hit(point)
                 assert hit and hit[0] == col and hit[1] == subject and layer in hit[3]
+    # Overlapping layers must not share the spot their callouts point at.
+    for subject in ("main", "ruby"):
+        spots = [
+            c._callout(0, subject, sample.masks[2500, subject, layer], QSizeF(40, 22))[1] for layer in LAYERS
+        ]
+        assert all((a - b).manhattanLength() > 3 for i, a in enumerate(spots) for b in spots[:i])
     # The two default black layers must still be distinct targets.
     for layer in ("stroke2", "shadow"):
         mask = sample.masks[2500, "main", layer]

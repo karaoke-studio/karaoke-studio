@@ -88,6 +88,8 @@ class RoleCanvas(QWidget):
         self.role_style = Style()
         self.fonts = False
         self.script, self.subject, self.phase = "japanese", "main", "after"
+        self.layer = "text"
+        self._last_callout = None
         self._background_override = None
         self.follow_background = self.menu.addAction("")
         bind(self.follow_background.setText, "样字背景跟随主题")
@@ -149,7 +151,7 @@ class RoleCanvas(QWidget):
     def _phase(self, column):
         return PHASES[self.phase] if self.fonts else (AFTER, BEFORE)[column]
 
-    def set_target(self, style, key, fonts, script, subject, phase):
+    def set_target(self, style, key, fonts, script, subject, phase, layer):
         identity = (key, fonts, script if not fonts else None)
         if identity != self._identity:
             self._identity = identity
@@ -159,6 +161,7 @@ class RoleCanvas(QWidget):
             self.cancel()
         self.role_style = style
         self.fonts, self.script, self.subject, self.phase = fonts, script, subject, phase
+        self.layer = layer
         self.swap_button.setVisible(not fonts)
         for button in self.phase_buttons:
             button.setVisible(not fonts)
@@ -456,29 +459,28 @@ class RoleCanvas(QWidget):
             self.point(None)
         super().leaveEvent(event)
 
-    def _hover_mask(self):
-        if self.fonts or not self.hover or self._play.isActive():
+    def _callout_target(self):
+        """The pointed layer, or the one being edited while the pointer is elsewhere."""
+        if self.fonts or self._play.isActive():
             return None
-        col, subject, layer, _ = self.hover
-        return self.sample(col).masks.get((self._phase(col), subject, layer))
+        return self.hover[:3] if self.hover else (self.column, self.subject, self.layer)
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        mask = self._hover_mask()
         for col in range(2):
             p.save()
-            self._paint_column(p, col, mask)
+            self._paint_column(p, col)
             p.restore()
         p.end()
 
-    def _callout(self, col, mask, size):
+    def _callout(self, col, subject, mask, size):
         """Label rectangle in a card corner and a nearby point where its dot fits the paint."""
         area = self.area(col)
         label = QRectF(QPointF(), size)
         label.moveBottomRight(area.bottomRight() - QPointF(8, 8))
-        if self.hover[1] == "ruby":
+        if subject == "ruby":
             label.moveTop(area.top() + 34)  # Below the phase button, level with the reading.
         target = self.target(col).topLeft()
         points = mask.anchors * (self._scale() / self.sample(col).scale) + (target.x(), target.y(), 0)
@@ -496,17 +498,25 @@ class RoleCanvas(QWidget):
         best = (distance - 12 * np.minimum(points[:, 2], 3.5)).argmin()
         return label, QPointF(points[best, 0], points[best, 1])
 
-    def _paint_callout(self, p, col, mask, light):
-        """Name the pointed layer beside the lettering, leaving its paint untouched."""
+    def _paint_callout(self, p, target, light):
+        """Name the target layer beside the lettering, leaving its paint untouched."""
+        col, subject, layer = target
+        sample = self.sample(col)
+        mask = sample.masks.get((self._phase(col), subject, layer))
+        if not mask and not (sample.busy and self._last_callout and self._last_callout[0] == target):
+            return
         ink, halo = QColor("#16191F"), QColor("#FFFFFF")
         if not light:
             ink, halo = halo, ink
         font = p.font()
         font.setPointSizeF(9)
         p.setFont(font)
-        text = t(LAYER_NAMES[self.hover[2]])
+        text = t(LAYER_NAMES[layer])
         width = p.fontMetrics().horizontalAdvance(text) + 16
-        label, anchor = self._callout(col, mask, QSizeF(width, 22))
+        if mask:
+            self._last_callout = target, self._callout(col, subject, mask, QSizeF(width, 22))
+        # Editing a width measures the layers again. Hold still instead of blinking.
+        label, anchor = self._last_callout[1]
         if anchor is not None:
             for color, line, dot in ((halo, 4, 5), (ink, 1.6, 3.5)):
                 p.setPen(QPen(color, line, cap=Qt.PenCapStyle.RoundCap))
@@ -520,7 +530,7 @@ class RoleCanvas(QWidget):
         p.setPen(halo)
         p.drawText(label, Qt.AlignmentFlag.AlignCenter, text)
 
-    def _paint_column(self, p, col, mask):
+    def _paint_column(self, p, col):
         area = self.area(col)
         sample = self.sample(col)
         selected = col == self.column
@@ -562,8 +572,9 @@ class RoleCanvas(QWidget):
                     p.setPen(QPen(QColor("#16191F"), 1.2))
                     p.setBrush(accent if name == "size" else QColor("white"))
                     p.drawEllipse(pt, 5.5, 5.5)
-            if mask and self.hover[0] == col:
-                self._paint_callout(p, col, mask, background == 1)
+            target = self._callout_target()
+            if target and target[0] == col:
+                self._paint_callout(p, target, background == 1)
         else:
             p.setPen(fg)
             p.drawText(

@@ -698,7 +698,13 @@ class RoleEditor(QWidget):
             self._candidates = ()
             self.canvas.point(None)
         self.canvas.set_target(
-            self.canvas.role_style, h.current_scheme_key(), self.fonts, script, subject, phase
+            self.canvas.role_style,
+            h.current_scheme_key(),
+            self.fonts,
+            script,
+            subject,
+            phase,
+            h._current_color_layer_key(),
         )
         self._sync_tools()
         self._hint()
