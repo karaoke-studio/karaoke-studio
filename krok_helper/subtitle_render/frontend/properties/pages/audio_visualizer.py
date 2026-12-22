@@ -50,6 +50,7 @@ VARIANT_LABELS = {
     ("neon_ring", "circular_bands"): "环形柱",
     ("neon_ring", "linear_spikes"): "直线尖峰",
     ("neon_ring", "linear_bands"): "直线柱",
+    ("neon_ring", "pulse"): "律动晶环",
     ("dot_wave", "default"): "射线",
     ("dot_wave", "dot_ring"): "圆点列",
     ("dot_wave", "swirl"): "旋转光弧",

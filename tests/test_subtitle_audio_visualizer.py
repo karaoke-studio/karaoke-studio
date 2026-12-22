@@ -242,6 +242,7 @@ def test_silence_stays_dark() -> None:
     assert float(np.abs(features.waveform).max()) == 0.0
     assert float(features.spectrum.max()) == 0.0
     assert float(features.snap.max()) == 0.0
+    assert features.beats.shape == (0, 3) and float(features.energy.max()) == 0.0
 
 
 def test_beats_are_detected_on_kicks() -> None:
@@ -253,6 +254,24 @@ def test_beats_are_detected_on_kicks() -> None:
     first = int(round(times[0] * ANALYSIS_RATE))
     assert features.pulse[first + 6] < features.pulse[first]
     assert features.low[first + 2] > features.low[first - 12]
+
+
+def test_beat_grid_keeps_time_through_a_missing_kick() -> None:
+    kicks = [0.5 * index for index in range(1, 16) if index != 8]
+    features = analyze_samples(_kicks(kicks, 8.0) + _sine(440, 8.0, 0.2), SAMPLE_RATE, VisualizerAnalysisParams())
+    times, strength, bar = features.beats.T
+    gaps = np.diff(times)
+    assert np.all(np.abs(gaps - 0.5) < 0.04)
+    assert np.all(np.abs(times - np.rint(times * 2) / 2) < 0.04)
+    skipped = int(np.argmin(np.abs(times - 4.0)))
+    assert strength[skipped] < strength[skipped - 1] and strength[skipped] < strength[skipped + 1]
+    assert set(np.diff(np.nonzero(bar)[0])) == {4}
+
+
+def test_section_energy_separates_quiet_and_loud_passages() -> None:
+    signal = np.concatenate([_sine(220, 8.0, 0.05), _sine(220, 8.0, 0.8)])
+    energy = analyze_samples(signal, SAMPLE_RATE, VisualizerAnalysisParams()).energy
+    assert energy[4 * ANALYSIS_RATE] == 0.0 and energy[12 * ANALYSIS_RATE] == 1.0
 
 
 def test_level_integral_is_monotonic_double_precision() -> None:
@@ -289,7 +308,8 @@ def test_analysis_is_deterministic() -> None:
 
 def test_feature_file_round_trip(tmp_path: Path) -> None:
     params = VisualizerAnalysisParams(band_count=32)
-    features = analyze_samples(_kicks([0.2], 0.6) + _sine(1500, 0.6, 0.3), SAMPLE_RATE, params)
+    features = analyze_samples(_kicks([0.5, 1.0, 1.5], 2.2) + _sine(1500, 2.2, 0.3), SAMPLE_RATE, params)
+    assert len(features.beats) >= 3
     data = encode_features(features)
     restored = decode_features(data, params)
     assert restored.frame_count == features.frame_count
@@ -306,6 +326,8 @@ def test_feature_file_round_trip(tmp_path: Path) -> None:
     np.testing.assert_allclose(restored.snap_peaks, features.snap_peaks)
     np.testing.assert_allclose(restored.snap, features.snap, atol=1 / 65535)
     np.testing.assert_allclose(restored.amplitude, features.amplitude, atol=1 / 65535)
+    np.testing.assert_allclose(restored.energy, features.energy, atol=1 / 65535)
+    np.testing.assert_array_equal(restored.beats, features.beats)
     path = tmp_path / "a.lkvz"
     path.write_bytes(data)
     header = read_feature_header(path)
@@ -322,6 +344,8 @@ def test_feature_file_rejects_corruption() -> None:
         decode_features(b"XXXX" + data[4:])
     with pytest.raises(FeatureFileError):
         decode_features(data[:8])
+    with pytest.raises(FeatureFileError):
+        decode_features(data + b"\0" * 12)
 
 
 # --------------------------------------------------------------------------- 缓存
@@ -628,8 +652,21 @@ def test_sidecar_frames_depend_only_on_their_time(binary, tmp_path, preset) -> N
 
 
 @pytest.mark.real_skia
+def test_pulse_shape_flares_on_the_beat(binary, tmp_path) -> None:
+    from krok_helper.subtitle_render.engine.visualizer.feature_file import decode_features as decode
+
+    scene = _scene(tmp_path, variant="pulse")
+    ir = scene.to_ir()
+    beats = decode(Path(ir["features"]["path"]).read_bytes()).beats
+    assert len(beats) >= 2
+    beat = int(ir["start_ms"] + 1000 * beats[len(beats) // 2, 0])
+    before, on = _render(binary, ir, [beat - 40, beat + 40])
+    assert on[..., :3].mean() > 1.1 * before[..., :3].mean()
+
+
+@pytest.mark.real_skia
 @pytest.mark.parametrize(("preset", "variant"), [("neon_ring", "dot_ring"), ("neon_ring", "led_mirror"),
-                                                 ("dot_wave", "vortex"), ("neon_ring", "swirl"), ("particle_halo", "circular_bands"),
+                                                 ("dot_wave", "vortex"), ("neon_ring", "swirl"), ("dot_wave", "pulse"), ("particle_halo", "circular_bands"),
                                                  ("hud_radar", "hexagon"), ("audio_tunnel", "sweep")])
 def test_sidecar_refuses_a_shape_from_another_preset(binary, tmp_path, preset, variant) -> None:
     from krok_helper.subtitle_render.native.sidecar import NativeRendererError

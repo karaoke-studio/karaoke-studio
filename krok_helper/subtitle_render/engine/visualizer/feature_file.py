@@ -16,6 +16,9 @@
     u16[spectrum_frames * bins]    低频谱线性幅度（行优先，帧 × 频点）
     （以上低频谱段再重复一次，内容为快速谱；格式 3 起）
     u16[frames]                    线性振幅 amplitude（格式 3 起）
+    u16[frames]                    段落能量 energy（格式 4 起）
+    u32                            节拍网格的拍数（格式 4 起）
+    f32[beats * 3]                 每拍的时刻（秒）、力度、是否小节首拍
 
 强度量化为 ``round(x * 65535)``，波形为 ``round(x * 32767)``。``level_integral``
 保留双精度。新增内容只能追加在末尾并递增 :data:`FORMAT_VERSION`。
@@ -32,9 +35,10 @@ from krok_helper.subtitle_render.domain.audio_visualizer import VisualizerAnalys
 from krok_helper.subtitle_render.engine.visualizer.analysis import VisualizerFeatures
 
 MAGIC = b"LKVZ"
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 _HEADER = struct.Struct("<4sHHIIIHHIff")
 _SPECTRUM_HEADER = struct.Struct("<III")
+_COUNT = struct.Struct("<I")
 _UNIT_SCALE = 65535.0
 _WAVE_SCALE = 32767.0
 _ENERGY_FIELDS = ("level", "low", "high", "beat", "pulse")
@@ -80,6 +84,9 @@ def encode_features(features: VisualizerFeatures) -> bytes:
         parts.append(np.asarray(getattr(features, f"{name}_peaks"), dtype="<f4").tobytes())
         parts.append(_quantize_unit(values).tobytes())
     parts.append(_quantize_unit(features.amplitude).tobytes())
+    parts.append(_quantize_unit(features.energy).tobytes())
+    parts.append(_COUNT.pack(len(features.beats)))
+    parts.append(np.asarray(features.beats, dtype="<f4").tobytes())
     return b"".join(parts)
 
 
@@ -110,7 +117,11 @@ def decode_features(data: bytes, params: VisualizerAnalysisParams | None = None)
         if spectrum_rate <= 0 or spectrum_frames <= 0 or bins <= 1:
             raise FeatureFileError("audio visualizer spectrum header is invalid")
         expected += _SPECTRUM_HEADER.size + 8 * bins + 2 * spectrum_frames * bins
-    expected += 2 * frames
+    expected += 2 * 2 * frames + _COUNT.size
+    if len(data) < expected:
+        raise FeatureFileError("audio visualizer feature file size does not match its header")
+    (beat_total,) = _COUNT.unpack_from(data, expected - _COUNT.size)
+    expected += 4 * 3 * beat_total
     if len(data) != expected:
         raise FeatureFileError("audio visualizer feature file size does not match its header")
     offset = _HEADER.size
@@ -138,6 +149,9 @@ def decode_features(data: bytes, params: VisualizerAnalysisParams | None = None)
         values = take("<u2", spectrum_frames * bins).reshape(spectrum_frames, bins)
         spectra[name] = values.astype(np.float32) / _UNIT_SCALE
     spectra["amplitude"] = take("<u2", frames).astype(np.float32) / _UNIT_SCALE
+    spectra["energy"] = take("<u2", frames).astype(np.float32) / _UNIT_SCALE
+    offset += _COUNT.size
+    spectra["beats"] = take("<f4", 3 * beat_total).reshape(beat_total, 3).astype(np.float32)
     if params is None:
         params = VisualizerAnalysisParams(
             band_count=int(bands), min_freq_hz=float(min_freq), max_freq_hz=float(max_freq)

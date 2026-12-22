@@ -129,6 +129,27 @@ void drawCover(SkCanvas& canvas, const SkImage& image, SkPoint center, float rad
 // The linear loudness at any moment, not just this frame's: 1 is the song's loudest, 0 before it starts.
 float amplitudeAt(const VisualizerFeatures& features, double audioMs);
 
+// How loud the passage around a moment is, 0 (a quiet verse) to 1 (a chorus).
+float energyAt(const VisualizerFeatures& features, double audioMs);
+
+// Where the music stands on its beat grid. Everything is continuous in time and worked out from
+// the whole song, so a picture can draw breath before a beat it knows is coming.
+struct Rhythm {
+    float energy = 0;  // the passage, as energyAt
+    float punch = 0;   // 1 on a hard beat, gone within a third of a second; weaker in quiet passages
+    float inhale = 0;  // rises over the last moment before a beat, let go on it
+    float turns = 0;   // beats so far, each easing in as a step: for things that move notch by notch
+};
+Rhythm rhythmAt(const VisualizerFeatures& features, double audioMs);
+
+// Visits the beats of the last `seconds`, oldest first, with their index in the song.
+template <typename Visit>
+void forEachRecentBeat(const VisualizerFeatures& features, double audioMs, float seconds, Visit&& visit) {
+    const float now = float(audioMs / 1000.0);
+    for (std::size_t index = 0; index < features.beats.size() && features.beats[index].seconds <= now; ++index)
+        if (now - features.beats[index].seconds < seconds) visit(features.beats[index], int(index));
+}
+
 // How far playback is through the visualizer window, 0..1.
 float progressAt(const AudioVisualizer& visualizer, int tMs);
 // A thin track with a glowing filled part and head.
@@ -204,6 +225,9 @@ void drawCube(SkCanvas& canvas, SkPoint center, float side, float yaw, float pit
 
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);
+// The neon ring's "pulse" shape, a picture of its own.
+void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                   float width, float height, float alpha);
 void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                       float width, float height, float alpha);
 void drawParticleHalo(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,

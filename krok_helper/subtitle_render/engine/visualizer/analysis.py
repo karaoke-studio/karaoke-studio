@@ -63,6 +63,25 @@ BEAT_MIN_LEVEL = 0.35
 BEAT_LEVEL_LOOKAHEAD_SECONDS = 0.06
 PULSE_DECAY_SECONDS = 0.18
 
+GRID_RATE = 100
+"""节拍网格的分析帧率；10 毫秒的误差肉眼看不出。"""
+GRID_FFT_SIZE = 1024
+GRID_BANDS = 40
+GRID_BPM_RANGE = (50.0, 240.0)
+GRID_BPM_CENTER = 120.0
+GRID_BPM_SPREAD_OCTAVES = 0.7
+"""速度先验：同样吻合时偏向每分钟 120 拍附近，避免取到一半或两倍速度。"""
+GRID_LOW_WEIGHT = 6.0
+GRID_TIGHTNESS = 100.0
+"""越大，拍距越贴近全曲速度；越小，越迁就单个音头。"""
+GRID_MIN_STRENGTH = 0.3
+GRID_SILENCE_LEVEL = 0.12
+BEATS_PER_BAR = 4
+
+ENERGY_WINDOW_SECONDS = 3.0
+ENERGY_QUIET_RATIO = 0.3
+"""段落能量：几秒内的平均振幅低于响段的这个比例时记为 0。"""
+
 _CHUNK_FRAMES = 512
 _EPSILON = 1e-12
 
@@ -106,6 +125,15 @@ class VisualizerFeatures:
 
     ``level`` 是对数响度，密集的混音里几乎总贴着上沿；这条曲线保留鼓点之间的落差。
     """
+
+    beats: np.ndarray
+    """节拍网格（拍 × 3）：时刻（秒，递增）、力度 0–1、是否小节首拍（0 或 1）。
+
+    ``beat`` 只标出低频突跳，密集的混音里会漏拍；这里按全曲速度推出均匀的拍点，
+    力度取该处音头的强弱，近乎无声处的拍点不收录。
+    """
+    energy: np.ndarray
+    """段落能量（按 ``rate``）：数秒平均振幅相对整首响段的高低，主歌低、副歌高。"""
 
     @property
     def frame_count(self) -> int:
@@ -360,6 +388,98 @@ def _amplitude(mono: np.ndarray, sample_rate: int, rate: int, frame_total: int) 
     return np.clip(values / peak if peak > 1e-6 else np.zeros_like(values), 0.0, 1.0).astype(np.float32)
 
 
+def _onset_strength(mono: np.ndarray, sample_rate: int) -> np.ndarray:
+    """各频段对数幅度的上升量之和（每秒 ``GRID_RATE`` 帧）：鼓点与换音处成峰。"""
+    half = GRID_FFT_SIZE // 2
+    frames = frame_count_for(mono.size, sample_rate, GRID_RATE)
+    padded = np.concatenate([np.zeros(half, np.float32), mono, np.zeros(GRID_FFT_SIZE + sample_rate // GRID_RATE, np.float32)])
+    window = np.hanning(GRID_FFT_SIZE).astype(np.float32)
+    freqs = np.arange(half + 1) * (sample_rate / GRID_FFT_SIZE)
+    edges = np.unique(np.searchsorted(freqs, np.geomspace(30.0, min(16_000.0, sample_rate / 2), GRID_BANDS + 1)))
+    starts = _frame_centers(frames, sample_rate, GRID_RATE)
+    offsets = np.arange(GRID_FFT_SIZE)
+    levels = np.empty((frames, edges.size - 1), dtype=np.float32)
+    for start in range(0, frames, _CHUNK_FRAMES):
+        blocks = padded[starts[start:start + _CHUNK_FRAMES, None] + offsets[None, :]] * window
+        totals = np.cumsum(np.abs(np.fft.rfft(blocks, axis=1)), axis=1)
+        totals = np.concatenate([np.zeros((len(blocks), 1)), totals], axis=1)
+        levels[start:start + len(blocks)] = (totals[:, edges[1:]] - totals[:, edges[:-1]]) / np.diff(edges)
+    peak = float(np.percentile(levels, REFERENCE_PERCENTILE))
+    if frames < 3 or peak <= 1e-3:
+        return np.zeros(frames)
+    decibels = 20.0 * np.log10(np.maximum(levels, 1e-3 * peak))
+    flux = np.zeros(frames)
+    # 底鼓和贝斯定拍，踩镲常在反拍上：低频段加重。
+    weights = np.where(freqs[edges[:-1]] < LOW_ENERGY_HZ[1], GRID_LOW_WEIGHT, 1.0)
+    flux[1:-1] = np.maximum(decibels[2:] - decibels[:-2], 0.0) @ (weights / weights.sum())
+    flux = np.maximum(flux - np.convolve(flux, np.ones(GRID_RATE) / GRID_RATE, "same")[:frames], 0.0)
+    kernel = np.exp(-0.5 * (np.arange(-8, 9) / 2.0) ** 2)
+    smooth = np.convolve(flux, kernel, "same")[:frames]
+    deviation = float(flux.std())
+    return smooth / deviation if deviation > 1e-9 else np.zeros(frames)
+
+
+def _beat_period(onsets: np.ndarray) -> int:
+    """全曲一拍的帧数：自相关在一、二、四拍处都高的间隔，按速度先验加权。"""
+    slowest, fastest = (int(round(60.0 * GRID_RATE / bpm)) for bpm in GRID_BPM_RANGE)
+    lags = np.arange(fastest, slowest + 1)
+    size = 1 << int(np.ceil(np.log2(onsets.size + 4 * slowest + 1)))
+    spectrum = np.fft.rfft(onsets, size)
+    correlation = np.fft.irfft(spectrum * np.conj(spectrum), size)
+    comb = correlation[lags] + 0.5 * correlation[2 * lags] + 0.25 * correlation[4 * lags]
+    octaves = np.log2(lags * GRID_BPM_CENTER / (60.0 * GRID_RATE))
+    return int(lags[int(np.argmax(comb * np.exp(-0.5 * (octaves / GRID_BPM_SPREAD_OCTAVES) ** 2)))])
+
+
+def _beat_grid(mono: np.ndarray, sample_rate: int, level: np.ndarray, rate: int) -> np.ndarray:
+    """动态规划求拍点：既落在音头上，相邻间隔又贴近全曲速度。"""
+    onsets = _onset_strength(mono, sample_rate)
+    empty = np.zeros((0, 3), dtype=np.float32)
+    if onsets.size < GRID_RATE or not onsets.any():
+        return empty
+    period = _beat_period(onsets)
+    reach = np.arange(-2 * period, -(period // 2) + 1)
+    penalty = -GRID_TIGHTNESS * np.log(-reach / period) ** 2
+    score = onsets.copy()
+    previous = np.full(onsets.size, -1)
+    for index in range(2 * period, onsets.size):
+        options = score[index + reach] + penalty
+        best = int(np.argmax(options))
+        score[index] = onsets[index] + options[best]
+        previous[index] = index + reach[best]
+    tail = max(onsets.size - 2 * period, 0)
+    index = tail + int(np.argmax(score[tail:]))
+    found = []
+    while index >= 0:
+        found.append(index)
+        index = int(previous[index])
+    frames = np.array(found[::-1])
+    seconds = frames / GRID_RATE
+    heard = level[np.minimum(np.rint(seconds * rate).astype(np.int64), level.size - 1)] >= GRID_SILENCE_LEVEL
+    frames, seconds = frames[heard], seconds[heard]
+    if frames.size == 0:
+        return empty
+    hits = np.array([onsets[max(i - 3, 0):i + 4].max() for i in frames])
+    reference = max(float(np.percentile(hits, 80)), 1e-6)
+    strength = np.clip(GRID_MIN_STRENGTH + (1.0 - GRID_MIN_STRENGTH) * hits / reference, 0.0, 1.0)
+    # 小节首拍：四种相位里平均力度最大的一种。
+    phases = [float(strength[phase::BEATS_PER_BAR].mean()) for phase in range(min(BEATS_PER_BAR, strength.size))]
+    bar = (np.arange(strength.size) - int(np.argmax(phases))) % BEATS_PER_BAR == 0
+    return np.stack([seconds, strength, bar], axis=1).astype(np.float32)
+
+
+def _section_energy(amplitude: np.ndarray, rate: int) -> np.ndarray:
+    width = max(int(ENERGY_WINDOW_SECONDS * rate), 1)
+    totals = np.concatenate(([0.0], np.cumsum(amplitude, dtype=np.float64)))
+    centers = np.arange(amplitude.size)
+    first, last = np.maximum(centers - width // 2, 0), np.minimum(centers + width // 2 + 1, amplitude.size)
+    mean = (totals[last] - totals[first]) / (last - first)
+    loud = float(np.percentile(mean, 90))
+    if loud <= 1e-6:
+        return np.zeros(amplitude.size, dtype=np.float32)
+    return np.clip((mean / loud - ENERGY_QUIET_RATIO) / (0.95 - ENERGY_QUIET_RATIO), 0.0, 1.0).astype(np.float32)
+
+
 def analyze_samples(
     samples: np.ndarray,
     sample_rate: int,
@@ -404,6 +524,7 @@ def analyze_samples(
     duration_ms = int(round(mono.size * 1000 / sample_rate))
     spectrum_hz, spectrum_peaks, spectrum = _linear_spectrum(mono, sample_rate)
     snap_hz, snap_peaks, snap = _snap_spectrum(mono, sample_rate)
+    amplitude = _amplitude(mono, sample_rate, rate, frame_total)
     return VisualizerFeatures(
         rate=rate,
         sample_rate=sample_rate,
@@ -426,7 +547,9 @@ def analyze_samples(
         snap_hz=snap_hz,
         snap_peaks=snap_peaks,
         snap=snap,
-        amplitude=_amplitude(mono, sample_rate, rate, frame_total),
+        amplitude=amplitude,
+        beats=_beat_grid(mono, sample_rate, level, rate),
+        energy=_section_energy(amplitude, rate),
     )
 
 

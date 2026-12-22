@@ -16,6 +16,12 @@ struct LinearSpectrum {
     std::vector<float> values; // frames * bins, row major
 };
 
+// One beat of the song's steady grid.
+struct VisualizerBeat {
+    float seconds = 0, strength = 0; // strength 0..1: how hard the beat is hit
+    bool bar = false;                // the first beat of a bar
+};
+
 // Audio features analysed ahead of time by Python (LKVZ file), resampled per
 // frame here. Every value is 0..1 except the waveform (-1..1) and the
 // monotonically increasing level integral (seconds of full-scale loudness).
@@ -28,6 +34,8 @@ struct VisualizerFeatures {
     std::vector<float> bandValues; // frames * bands, row major
     std::vector<float> level, low, high, beat, pulse;
     std::vector<float> amplitude; // linear loudness of the last moment, 1 at the song's loudest
+    std::vector<float> energy;    // loudness of the passage (a few seconds): low in a verse, 1 in a chorus
+    std::vector<VisualizerBeat> beats; // in time order; silence has none
     std::vector<double> levelIntegral;
     std::vector<float> waveform; // frames * points
     // Linear magnitudes at their own, lower frame rates: `spectrum` separates neighbouring
@@ -39,7 +47,7 @@ struct VisualizerFeatures {
 enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave };
 enum class VisualizerVariant {
     Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep,
-    FineLines, Mountain, ParticleStream, RadialLines, RadialSegments, Swirl
+    FineLines, Mountain, ParticleStream, RadialLines, RadialSegments, Swirl, Pulse
 };
 enum class VisualizerScheme { Default, Gold, Emerald, Ruby, Violet, Rose };
 
@@ -70,4 +78,6 @@ struct VisualizerFrame {
     const VisualizerFeatures* features = nullptr;
 };
 VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double audioMs);
+// The 100 ms spectrum at any moment, one value per bin of `features.snap`.
+std::vector<float> snapSpectrumAt(const VisualizerFeatures& features, double audioMs);
 }

@@ -82,6 +82,36 @@ float amplitudeAt(const VisualizerFeatures& features, double audioMs) {
     return curve[first] + (curve[second] - curve[first]) * std::min(float(position - double(first)), 1.f);
 }
 
+float energyAt(const VisualizerFeatures& features, double audioMs) {
+    if (features.energy.empty()) return 0.f;
+    const double at = std::clamp(audioMs * double(features.rate) / 1000.0, 0.0, double(features.energy.size() - 1));
+    return features.energy[std::size_t(at)]; // changes over seconds: no need to interpolate
+}
+
+Rhythm rhythmAt(const VisualizerFeatures& features, double audioMs) {
+    Rhythm rhythm;
+    rhythm.energy = energyAt(features, audioMs);
+    const float now = float(audioMs / 1000.0);
+    for (const VisualizerBeat& beat : features.beats) {
+        const float since = now - beat.seconds;
+        if (since < -.16f) break;
+        const float weight = beat.strength * (beat.bar ? 1.f : .8f);
+        if (since < 0.f) {
+            const float near = 1.f + since / .16f;
+            rhythm.inhale = std::max(rhythm.inhale, weight * near * near);
+            continue;
+        }
+        // The step overshoots its notch slightly and settles.
+        const float x = std::min(since / .34f, 1.f) - 1.f;
+        rhythm.turns += 1.f + 2.2f * x * x * x + 1.2f * x * x;
+        rhythm.inhale = std::max(rhythm.inhale, weight * (1.f - since / .05f));
+        rhythm.punch = std::max(rhythm.punch, weight * std::min(since / .025f, 1.f) * std::exp(-since / .15f));
+    }
+    rhythm.punch *= .4f + .6f * rhythm.energy;
+    rhythm.inhale *= .4f + .6f * rhythm.energy;
+    return rhythm;
+}
+
 SkPoint polar(SkPoint center, float radius, float angle) {
     return {center.x() + std::cos(angle) * radius, center.y() + std::sin(angle) * radius};
 }

@@ -31,7 +31,7 @@ using ::subtitle::skia::VisualizerScheme;
 using ::subtitle::skia::VisualizerVariant;
 
 constexpr int kSchema = 1;
-constexpr std::uint16_t kFormatVersion = 3;
+constexpr std::uint16_t kFormatVersion = 4;
 constexpr qsizetype kHeaderSize = 36; // <4sHHIIIHHIff>
 constexpr qint64 kMaxFileBytes = qint64(1) << 31;
 
@@ -79,7 +79,10 @@ std::shared_ptr<const VisualizerFeatures> decodeFeatures(const QByteArray& bytes
         spectrum->peaks.resize(std::size_t(bins));
         spectrumAt += kSpectrumHeader + bins * 8 + rows * bins * 2;
     }
-    if (bytes.size() != spectrumAt + frames * 2) throw BackendError("Skia 音频可视化特征文件长度不符");
+    const qint64 beatsAt = spectrumAt + frames * 2 * 2;
+    if (bytes.size() < beatsAt + 4) throw BackendError("Skia 音频可视化特征文件长度不符");
+    const qint64 beats = readLe<std::uint32_t>(data + beatsAt);
+    if (bytes.size() != beatsAt + 4 + beats * 12) throw BackendError("Skia 音频可视化特征文件长度不符");
     const char* cursor = data + kHeaderSize + (bands + 1) * 4; // band edges are only informative here
     const auto unit = [&cursor](std::vector<float>& out, qint64 count) {
         out.resize(std::size_t(count));
@@ -116,6 +119,22 @@ std::shared_ptr<const VisualizerFeatures> decodeFeatures(const QByteArray& bytes
         unit(spectrum->values, qint64(spectrum->frames) * qint64(spectrum->hz.size()));
     }
     unit(features->amplitude, frames);
+    unit(features->energy, frames);
+    cursor += 4;
+    features->beats.resize(std::size_t(beats));
+    float previous = 0.f;
+    for (auto& beat : features->beats) {
+        float values[3];
+        for (float& value : values) {
+            const auto bits = readLe<std::uint32_t>(cursor);
+            std::memcpy(&value, &bits, sizeof(value));
+            cursor += 4;
+        }
+        if (!(values[0] >= previous && values[0] <= 1e7f) || !(values[1] >= 0.f && values[1] <= 1.f))
+            throw BackendError("Skia 音频可视化特征文件包含无效数值");
+        previous = values[0];
+        beat = {values[0], values[1], values[2] > .5f};
+    }
     return features;
 }
 
@@ -200,7 +219,7 @@ VisualizerPreset preset(const QString& value) {
 VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     protocol::requireKnownValue(value, {"default", "circular_bands", "linear_spikes", "linear_bands", "dot_ring",
                                         "led_mirror", "vortex", "hexagon", "sweep", "fine_lines", "mountain",
-                                        "particle_stream", "radial_lines", "radial_segments", "swirl"},
+                                        "particle_stream", "radial_lines", "radial_segments", "swirl", "pulse"},
                                 "音频可视化形态");
     // Each shape belongs to one preset; Python only sends a preset's own shapes.
     const auto owned = [&](VisualizerPreset owner, VisualizerVariant result) {
@@ -210,6 +229,7 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     if (value == "circular_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::CircularBands);
     if (value == "linear_spikes") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearSpikes);
     if (value == "linear_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearBands);
+    if (value == "pulse") return owned(VisualizerPreset::NeonRing, VisualizerVariant::Pulse);
     if (value == "dot_ring") return owned(VisualizerPreset::DotWave, VisualizerVariant::DotRing);
     if (value == "swirl") return owned(VisualizerPreset::DotWave, VisualizerVariant::Swirl);
     // "led_mirror" was an early LED shape; projects that saved it get the default bars.

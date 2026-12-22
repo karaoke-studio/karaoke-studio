@@ -54,6 +54,12 @@ VisualizerFrame sampleVisualizerFrame(const VisualizerFeatures& features, double
     return frame;
 }
 
+std::vector<float> snapSpectrumAt(const VisualizerFeatures& features, double audioMs) {
+    std::vector<float> values;
+    sampleSpectrum(features.snap, audioMs, values);
+    return values;
+}
+
 void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height) const {
     if (!visibleAt(tMs) || width < 1.f || height < 1.f) return;
     const float alpha = std::clamp(std::min(float(tMs - startMs), float(endMs - tMs)) / float(kFadeMs), 0.f, 1.f);

@@ -73,6 +73,7 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         "circular_bands",
         "linear_spikes",
         "linear_bands",
+        "pulse",  # 多棱晶环，随节拍收缩、迸发并抛出冲击波
     ),
     VISUALIZER_PRESET_DOT_WAVE: (
         VARIANT_DEFAULT,  # 向内的细柱、白色轮廓线与波形线

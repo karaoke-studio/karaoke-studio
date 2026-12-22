@@ -394,6 +394,10 @@ void drawLinearBands(SkCanvas& canvas, const std::vector<float>& half, float wid
 
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha) {
+    if (visualizer.variant == VisualizerVariant::Pulse) {
+        drawNeonPulse(canvas, visualizer, frame, tMs, width, height, alpha);
+        return;
+    }
     const auto colors = palette(visualizer.scheme);
     const float unit = std::min(width, height) / 1080.f;
     const SkPoint center{width * .5f, height * .5f};
