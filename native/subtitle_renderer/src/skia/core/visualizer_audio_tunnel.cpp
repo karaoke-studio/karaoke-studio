@@ -90,8 +90,8 @@ void strokeSoft(SkCanvas& canvas, const SkPath& path, SkColor4f color, float wid
 
 // A bright dot out of focus is the aperture itself: an evenly lit pentagon.
 void drawLens(SkCanvas& canvas, SkPoint at, float radius, float blur, SkColor4f color, float alpha) {
-    const float size = radius + blur;
-    const float a = alpha * std::clamp(1.05f * radius / size, 0.f, 1.f);
+    const float size = radius + .8f * blur;
+    const float a = alpha * std::clamp(.8f * radius / size, 0.f, 1.f);
     if (a <= .003f) return;
     SkPaint paint;
     paint.setAntiAlias(true);
@@ -116,7 +116,7 @@ void drawLens(SkCanvas& canvas, SkPoint at, float radius, float blur, SkColor4f 
     canvas.drawCircle(at, size * .7f, paint);
 }
 
-void drawBackground(SkCanvas& canvas, const Palette& colors, SkPoint center, float unit, float alpha) {
+void drawBackground(SkCanvas& canvas, const Palette& colors, SkPoint center, float unit, float alpha, float mist) {
     SkPaint paint;
     paint.setColor4f(SkColor4f{.028f, .012f, .06f, alpha});
     canvas.drawPaint(paint);
@@ -124,8 +124,8 @@ void drawBackground(SkCanvas& canvas, const Palette& colors, SkPoint center, flo
     paint.setBlendMode(SkBlendMode::kPlus);
     const SkColor4f haze = colors.haze;
     paint.setShader(radial(center, 1100.f * unit,
-                           {withAlpha(haze, alpha), withAlpha(haze, alpha * .85f), withAlpha(haze, alpha * .38f),
-                            withAlpha(haze, alpha * .16f), withAlpha(haze, 0.f)},
+                           {withAlpha(haze, alpha * mist), withAlpha(haze, alpha * mist * .77f), withAlpha(haze, alpha * mist * .43f),
+                            withAlpha(haze, alpha * mist * .3f), withAlpha(haze, alpha * mist * .15f)},
                            {.15f, .36f, .55f, .78f, 1.f}));
     canvas.drawPaint(paint);
 }
@@ -162,14 +162,17 @@ void drawLamp(SkCanvas& canvas, const Palette& colors, SkPoint center, float hei
 void drawNeonArms(SkCanvas& canvas, const Palette& colors, const SkPath& path, const Ring& ring, float burn,
                   float unit, float alpha) {
     const float age = std::clamp((ring.scale / unit - 1.5f) / 10.5f, 0.f, 1.f);
-    strokeSoft(canvas, path, colors.line, 3.f * ring.scale, ring.blur, alpha * (.88f - .3f * age));
+    // The further it has come, the dimmer and the deeper its colour.
+    const SkColor4f deep{colors.line.fR * .7f, colors.line.fG * .65f, colors.line.fB * .97f, 1.f};
+    strokeSoft(canvas, path, mix(colors.line, deep, std::min(1.f, age * 2.2f)), 3.f * ring.scale, ring.blur,
+               alpha * (.95f - .42f * age));
     if (burn <= 0.f) return;
     // White-hot while sharp, back to the tunnel's own colour once the light is spread out.
     const float spread = std::clamp(ring.blur / (17.f * unit), 0.f, 1.f);
-    const float a = alpha * burn * (1.f - .3f * age);
-    strokeSoft(canvas, path, mix(colors.flash, SkColor4f{colors.line.fR * .95f, colors.line.fG, 1.f, 1.f}, spread),
+    const float a = alpha * burn * (1.f - .45f * age);
+    strokeSoft(canvas, path, mix(colors.flash, mix(colors.line, SkColor4f{1, 1, 1, 1}, .22f), spread),
                3.f * ring.scale, ring.blur * .9f, a);
-    strokeSoft(canvas, path, mix(colors.flash, SkColor4f{1, 1, 1, 1}, .7f), 1.7f * ring.scale, ring.blur * .5f,
+    strokeSoft(canvas, path, mix(colors.flash, SkColor4f{1, 1, 1, 1}, .7f), 2.4f * ring.scale, ring.blur * .5f,
                a * (1.f - spread));
 }
 
@@ -271,7 +274,7 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     const bool hexagon = visualizer.variant == VisualizerVariant::Hexagon;
     const double now = double(tMs - visualizer.startMs);
     const float loud = frame.features ? amplitudeAt(*frame.features, now) : 0.f;
-    if (visualizer.background) drawBackground(canvas, colors, center, unit, alpha);
+    if (visualizer.background) drawBackground(canvas, colors, center, unit, alpha, hexagon ? .65f : .4f);
 
     const float beyond = std::hypot(width, height) * .5f + 90.f * unit;
     std::vector<Ring> rings; // from the centre outwards, the one still being made first
@@ -281,6 +284,7 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         Ring ring;
         ring.index = newest - i;
         const double left = i < 0 ? now : double(ring.index) * pace.emitMs;
+        if (left < 0.0) break; // the tunnel starts empty
         if (i < 0) ring.index = 3, ring.burn = std::clamp((loud - .6f) * 5.f, 0.f, 1.f);
         ring.scale = 1500.f / (1000.f - float((now - left) / pace.flightMs) * kTravel) * unit;
         const float radius = 110.f * ring.scale;
@@ -297,7 +301,7 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         for (const Ring& ring : rings)
             if (((ring.index % 5) + 5) % 5 == 1) drawWall(canvas, colors, ring, center, alpha);
     {
-        BloomLayer bloom(canvas, {{5.f * unit, .42f}, {18.f * unit, .4f}, {70.f * unit, .38f}});
+        BloomLayer bloom(canvas, {{5.f * unit, .5f}, {18.f * unit, .55f}, {70.f * unit, .42f}});
         for (const Ring& ring : rings) {
             if (hexagon) drawHexagonRing(canvas, colors, ring, visualizer.intensity, center, unit, alpha);
             else drawCircleRing(canvas, colors, ring, visualizer.intensity, center, unit, alpha);

@@ -147,6 +147,7 @@ SkPath spectrumPath(const VisualizerFrame& frame, const SpectrumRing& ring, At&&
             const SkPoint tip = at(float(i) * step, (i % 2 ? -1.f : 1.f) * ring.height * levels[std::size_t(i)]);
             i == 0 ? path.moveTo(tip) : path.lineTo(tip);
         }
+        if (closed) path.close();
         return path.detach();
     }
     for (const float side : {1.f, -1.f}) {
