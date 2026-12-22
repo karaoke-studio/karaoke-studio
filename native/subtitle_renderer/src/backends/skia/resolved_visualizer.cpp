@@ -200,7 +200,7 @@ VisualizerPreset preset(const QString& value) {
 VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     protocol::requireKnownValue(value, {"default", "circular_bands", "linear_spikes", "linear_bands", "dot_ring",
                                         "led_mirror", "vortex", "hexagon", "sweep", "fine_lines", "mountain",
-                                        "particle_stream", "radial_lines", "radial_segments"},
+                                        "particle_stream", "radial_lines", "radial_segments", "swirl"},
                                 "音频可视化形态");
     // Each shape belongs to one preset; Python only sends a preset's own shapes.
     const auto owned = [&](VisualizerPreset owner, VisualizerVariant result) {
@@ -211,6 +211,7 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     if (value == "linear_spikes") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearSpikes);
     if (value == "linear_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearBands);
     if (value == "dot_ring") return owned(VisualizerPreset::DotWave, VisualizerVariant::DotRing);
+    if (value == "swirl") return owned(VisualizerPreset::DotWave, VisualizerVariant::Swirl);
     // "led_mirror" was an early LED shape; projects that saved it get the default bars.
     if (value == "led_mirror") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::Default);
     if (value == "fine_lines") return owned(VisualizerPreset::LedEqualizer, VisualizerVariant::FineLines);

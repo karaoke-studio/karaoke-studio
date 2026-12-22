@@ -52,6 +52,7 @@ VARIANT_LABELS = {
     ("neon_ring", "linear_bands"): "直线柱",
     ("dot_wave", "default"): "射线",
     ("dot_wave", "dot_ring"): "圆点列",
+    ("dot_wave", "swirl"): "旋转光弧",
     ("led_equalizer", "default"): "分段立柱",
     ("led_equalizer", "fine_lines"): "细线频谱",
     ("led_equalizer", "mountain"): "山峰频谱",

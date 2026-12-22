@@ -629,7 +629,7 @@ def test_sidecar_frames_depend_only_on_their_time(binary, tmp_path, preset) -> N
 
 @pytest.mark.real_skia
 @pytest.mark.parametrize(("preset", "variant"), [("neon_ring", "dot_ring"), ("neon_ring", "led_mirror"),
-                                                 ("dot_wave", "vortex"), ("particle_halo", "circular_bands"),
+                                                 ("dot_wave", "vortex"), ("neon_ring", "swirl"), ("particle_halo", "circular_bands"),
                                                  ("hud_radar", "hexagon"), ("audio_tunnel", "sweep")])
 def test_sidecar_refuses_a_shape_from_another_preset(binary, tmp_path, preset, variant) -> None:
     from krok_helper.subtitle_render.native.sidecar import NativeRendererError
@@ -662,7 +662,7 @@ def test_every_preset_shape_and_scheme_has_a_translated_label() -> None:
 
 
 def test_dot_wave_offers_rays_and_dot_columns() -> None:
-    assert variants_for(VISUALIZER_PRESET_DOT_WAVE) == ("default", "dot_ring")
+    assert variants_for(VISUALIZER_PRESET_DOT_WAVE) == ("default", "dot_ring", "swirl")
     config = AudioVisualizerConfig(preset=VISUALIZER_PRESET_DOT_WAVE, variant="linear_bands").normalized()
     assert config.variant == "default"
 

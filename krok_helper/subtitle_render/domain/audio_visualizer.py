@@ -77,6 +77,7 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
     VISUALIZER_PRESET_DOT_WAVE: (
         VARIANT_DEFAULT,  # 向内的细柱、白色轮廓线与波形线
         "dot_ring",
+        "swirl",  # 频谱折线扭成旋涡状光弧，外侧是向外的细柱与一圈刻度
     ),
     VISUALIZER_PRESET_LED_EQUALIZER: (
         VARIANT_DEFAULT,  # 分段立柱
