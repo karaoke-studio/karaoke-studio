@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 import numpy as np
 from PyQt6.QtCore import QRectF
@@ -30,8 +31,6 @@ BEFORE, AFTER = 500, 2500
 PHASES = {"before": BEFORE, "after": AFTER}
 SAMPLES = {"japanese": ("人", "ひと"), "latin": ("Aa", "hito")}
 LAYERS = ("text", "stroke", "stroke2", "shadow", "glow")
-# Restore full opacity early enough to bring out soft shadow and glow edges.
-_FOCUS_ALPHA = np.interp(np.arange(256), [0, 96], [round(255 * 0.35), 255]).astype(np.uint8)
 
 
 def font_pixels(style, subject, script):
@@ -80,19 +79,24 @@ class LayerMask:
     pixels: np.ndarray
     rect: QRectF
 
-    def emphasize(self, frame: QImage) -> QImage:
-        """Attenuate the rest of this frame, leaving the shared Skia image intact."""
-        coverage = QImage(frame.size(), QImage.Format.Format_Alpha8)
-        coverage.fill(int(_FOCUS_ALPHA[0]))
-        rows = np.frombuffer(coverage.bits().asarray(coverage.sizeInBytes()), np.uint8).reshape(
-            coverage.height(), coverage.bytesPerLine()
-        )
-        x, y = int(self.rect.x()), int(self.rect.y())
-        h, w = self.pixels.shape
-        rows[y : y + h, x : x + w] = _FOCUS_ALPHA[self.pixels]
-        focused = QImage(frame)
-        focused.setAlphaChannel(coverage)
-        return focused
+    @cached_property
+    def anchors(self) -> np.ndarray:
+        """Visible paint as (x, y, distance to the layer's edge) in image pixels.
+
+        Soft glows never reach full coverage, so "solid" is relative to the
+        layer's own peak. The depth lets a callout dot avoid adjacent layers.
+        """
+        solid = np.pad(self.pixels >= max(1, int(self.pixels.max()) * 0.6), 1)
+        depth = solid.astype(np.uint8)
+        for _ in range(11):
+            inner = solid.copy()
+            inner[1:-1, 1:-1] &= solid[:-2, 1:-1] & solid[2:, 1:-1] & solid[1:-1, :-2] & solid[1:-1, 2:]
+            solid = inner
+            depth += solid
+        depth = depth[1:-1, 1:-1]
+        ys, xs = np.nonzero(depth)
+        points = np.column_stack((xs + self.rect.x() + 0.5, ys + self.rect.y() + 0.5, depth[ys, xs]))
+        return points[:: max(1, len(points) // 6000)]
 
 
 class RoleSample:

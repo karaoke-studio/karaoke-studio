@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from math import hypot
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+import numpy as np
+from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidget
 
@@ -22,6 +23,7 @@ from .sample import (
     RoleSample,
     font_pixels,
 )
+from .targets import LAYER_NAMES
 
 SCRIPTS = ("japanese", "latin")
 SIZE_FIELDS = {
@@ -471,6 +473,53 @@ class RoleCanvas(QWidget):
             p.restore()
         p.end()
 
+    def _callout(self, col, mask, size):
+        """Label rectangle in a card corner and a nearby point where its dot fits the paint."""
+        area = self.area(col)
+        label = QRectF(QPointF(), size)
+        label.moveBottomRight(area.bottomRight() - QPointF(8, 8))
+        if self.hover[1] == "ruby":
+            label.moveTop(area.top() + 34)  # Below the phase button, level with the reading.
+        target = self.target(col).topLeft()
+        points = mask.anchors * (self._scale() / self.sample(col).scale) + (target.x(), target.y(), 0)
+
+        def within(rect):
+            x, y = points[:, 0], points[:, 1]
+            return (x > rect.left()) & (x < rect.right()) & (y > rect.top()) & (y < rect.bottom())
+
+        points = points[within(area.adjusted(6, 6, -6, -6)) & ~within(label.adjusted(-6, -6, 6, 6))]
+        if not len(points):
+            return label, None
+        center = label.center()
+        distance = np.hypot(points[:, 0] - center.x(), points[:, 1] - center.y())
+        # Accept a slightly longer line for a wider spot, up to the dot's radius.
+        best = (distance - 12 * np.minimum(points[:, 2], 3.5)).argmin()
+        return label, QPointF(points[best, 0], points[best, 1])
+
+    def _paint_callout(self, p, col, mask, light):
+        """Name the pointed layer beside the lettering, leaving its paint untouched."""
+        ink, halo = QColor("#16191F"), QColor("#FFFFFF")
+        if not light:
+            ink, halo = halo, ink
+        font = p.font()
+        font.setPointSizeF(9)
+        p.setFont(font)
+        text = t(LAYER_NAMES[self.hover[2]])
+        width = p.fontMetrics().horizontalAdvance(text) + 16
+        label, anchor = self._callout(col, mask, QSizeF(width, 22))
+        if anchor is not None:
+            for color, line, dot in ((halo, 4, 5), (ink, 1.6, 3.5)):
+                p.setPen(QPen(color, line, cap=Qt.PenCapStyle.RoundCap))
+                p.drawLine(anchor, label.center())
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(color)
+                p.drawEllipse(anchor, dot, dot)
+        p.setPen(QPen(halo, 1.2))
+        p.setBrush(ink)
+        p.drawRoundedRect(label, 6, 6)
+        p.setPen(halo)
+        p.drawText(label, Qt.AlignmentFlag.AlignCenter, text)
+
     def _paint_column(self, p, col, mask):
         area = self.area(col)
         sample = self.sample(col)
@@ -494,8 +543,6 @@ class RoleCanvas(QWidget):
         phase = self._phase(col)
         if sample.display:
             img = sample.display.frame_at(self._time if self._play.isActive() else phase)
-            if mask and self.hover[0] == col:
-                img = mask.emphasize(img)
             p.drawImage(self.target(col), img)
             for subject in ("main", "ruby"):
                 box = self.box(col, subject)
@@ -515,6 +562,8 @@ class RoleCanvas(QWidget):
                     p.setPen(QPen(QColor("#16191F"), 1.2))
                     p.setBrush(accent if name == "size" else QColor("white"))
                     p.drawEllipse(pt, 5.5, 5.5)
+            if mask and self.hover[0] == col:
+                self._paint_callout(p, col, mask, background == 1)
         else:
             p.setPen(fg)
             p.drawText(

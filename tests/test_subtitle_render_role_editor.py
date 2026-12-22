@@ -465,24 +465,22 @@ def test_phase_buttons_keep_layer_and_subject_and_show_only_its_switch(panel):
     assert panel.subtitle_style.decoration_kind == "glow"
 
 
-def test_hover_keeps_target_and_dims_other_pixels_without_changing_source():
+def test_callout_anchors_sit_inside_visible_paint_even_for_soft_layers():
     import numpy as np
-    from PyQt6.QtGui import QColor, QImage
 
     from krok_helper.subtitle_render.frontend.properties.roles.sample import LayerMask
 
-    frame = QImage(13, 8, QImage.Format.Format_ARGB32_Premultiplied)
-    frame.fill(QColor(0, 0, 255, 160))
-    frame.setPixelColor(1, 1, QColor("transparent"))
-    original = frame.copy()
-    mask = LayerMask(np.array([[255, 0], [0, 255]], dtype=np.uint8), QRectF(4, 2, 2, 2))
-    result = mask.emphasize(frame)
-    assert result.pixelColor(4, 2) == result.pixelColor(5, 3) == frame.pixelColor(4, 2)
-    assert 0 < result.pixelColor(5, 2).alpha() == result.pixelColor(12, 7).alpha() < 160
-    assert result.pixelColor(1, 1).alpha() == 0 and frame == original
+    pixels = np.zeros((9, 20), dtype=np.uint8)
+    pixels[1:8, 1:8] = 60  # A soft glow that never reaches full coverage.
+    pixels[4, 8:19] = 60  # A hairline has to stay reachable.
+    pixels[:, 19] = 20
+    anchors = LayerMask(pixels, QRectF(4, 2, 20, 9)).anchors
+    deepest = anchors[anchors[:, 2].argmax()]
+    assert tuple(deepest) == (8.5, 6.5, 4)
+    assert anchors[:, 0].max() == 22.5 and len(anchors) == 49 + 11
 
 
-def test_phase_selection_only_changes_card_and_hover_leaves_layer_unmarked(panel):
+def test_phase_selection_and_hover_callout_never_change_sample_colors(panel):
     from types import SimpleNamespace
 
     import numpy as np
@@ -512,16 +510,42 @@ def test_phase_selection_only_changes_card_and_hover_leaves_layer_unmarked(panel
     for button in reversed(canvas.phase_buttons):
         button.click()
         assert colors() == [[ink] * 48] * 2
-    canvas.point((0, "main", "text", ("text",)))
-    left, right = colors()
-    assert left[:20] == [ink] * 20
-    assert ink not in left[-20:] and right == [ink] * 48
     sample.masks[PHASES["before"], "main", "text"] = sample.masks[PHASES["after"], "main", "text"]
-    canvas.point((1, "main", "text", ("text",)))
-    left, right = colors()
-    assert left == [ink] * 48 and right[:20] == [ink] * 20 and ink not in right[-20:]
+    plain = canvas.grab().toImage()
+    for col in (0, 1):
+        canvas.point((col, "main", "text", ("text",)))
+        assert colors() == [[ink] * 48] * 2
+        marked = canvas.grab().toImage()
+        half = marked.width() // 2
+        for side in (0, 1):
+            part = (side * half, 0, half, marked.height())
+            assert (marked.copy(*part) != plain.copy(*part)) == (side == col)
     canvas.point(None)
-    assert colors() == [[ink] * 48] * 2
+    assert canvas.grab().toImage() == plain
+
+
+def test_callout_stays_in_the_card_and_avoids_its_own_label(panel):
+    from types import SimpleNamespace
+
+    import numpy as np
+    from PyQt6.QtCore import QSizeF
+    from PyQt6.QtGui import QImage
+
+    from krok_helper.subtitle_render.frontend.properties.roles.sample import LayerMask
+
+    canvas = panel._role_editor.canvas
+    frame = QImage(60, 60, QImage.Format.Format_ARGB32_Premultiplied)
+    canvas.sample(0).display = SimpleNamespace(images=[frame], frame_at=lambda time: frame)
+    mask = LayerMask(np.full((60, 60), 255, dtype=np.uint8), QRectF(0, 0, 60, 60))
+    for col, subject, zoom in ((0, "main", 1), (1, "main", 4), (0, "ruby", 1), (1, "ruby", 4)):
+        canvas.zoom = zoom
+        canvas.hover = (col, subject, "text", ())
+        label, anchor = canvas._callout(col, mask, QSizeF(60, 22))
+        assert canvas.area(col).contains(label) and canvas.area(col).contains(anchor)
+        assert not label.contains(anchor)
+        assert (label.center().y() < canvas.height() / 2) == (subject == "ruby")
+    canvas.pan = QPointF(5000, 0)
+    assert canvas._callout(1, mask, QSizeF(60, 22))[1] is None
 
 
 def test_facing_edges_do_not_expand_into_the_other_sample(panel):
