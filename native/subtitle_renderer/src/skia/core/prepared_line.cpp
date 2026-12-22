@@ -33,6 +33,8 @@ sk_sp<SkColorFilter> byteOpacityFilter(float opacityByte) {
 
 void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool textVisible, float titleOpacity,
                              int mediaTimeMs, bool historySample) const {
+    // Titles keep their wipe clock at zero, but their surfaces follow playback.
+    const int materialTimeMs = line.titleWindows.empty() ? tMs : mediaTimeMs;
     SkPaint paint;
     paint.setAntiAlias(true);
     const auto animation = textVisible ? line.animation.at(tMs, line.startMs, line.endMs)
@@ -600,7 +602,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     pair[phase] = tiles[phase].shaderAt(canvas.getTotalMatrix());
                     follows[phase] = false;
                 } else if (surfaces[phase]) {
-                    pair[phase] = surfaces[phase].shaderAt(tMs);
+                    pair[phase] = surfaces[phase].shaderAt(materialTimeMs);
                     follows[phase] = true;
                 }
             }
@@ -769,6 +771,23 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 state.phase == Phase::Wiping
                     ? std::optional<float>(state.edge) : std::nullopt};
         }, line.vertical, reverse, line.cellShadows);
+    } else if (!line.titleWindows.empty() && (line.shadow.visible() || !line.cellShadows.empty())) {
+        // Resolve title shadow materials separately without advancing their wipe.
+        const auto animatedShadow = [&](StaticShadow shadow) {
+            for (auto* state : {&shadow.before, &shadow.after}) {
+                if (!state->material) continue;
+                state->shader = state->material.shaderAt(materialTimeMs);
+                state->material = {};
+                state->glyphShader = true;
+            }
+            return shadow;
+        };
+        auto shadow = animatedShadow(line.shadow);
+        std::vector<StaticShadow> cellShadows;
+        cellShadows.reserve(line.cellShadows.size());
+        for (const auto& cell : line.cellShadows) cellShadows.push_back(animatedShadow(cell));
+        shadow.draw(canvas, line.cells, tMs, line.decorationInk, line.vertical, line.wipeRightToLeft,
+                    titleOpacity, line.noWipe, cellShadows);
     } else {
         line.shadow.draw(canvas, line.cells, tMs, line.decorationInk, line.vertical, line.wipeRightToLeft,
                          titleOpacity, line.noWipe, line.cellShadows);

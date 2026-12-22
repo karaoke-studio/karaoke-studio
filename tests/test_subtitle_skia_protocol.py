@@ -1629,3 +1629,31 @@ def test_unsupported_product_export_reports_the_error(binary, monkeypatch, tmp_p
         renderer.render_subtitle_video(job, ffmpeg_dir=Path(ffmpeg).parent, logger=logs.append)
     assert not job.output_path.exists()
     assert not any('回退到旧渲染器' in line for line in logs)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('layer', ['text', 'stroke', 'stroke2', 'shadow'])
+@pytest.mark.parametrize('speed', [0, 100])
+def test_title_role_material_uses_playback_clock(binary, target, layer, speed):
+    """Title role materials animate and seek without taking the sung palette."""
+    track, style = role_title(outlined=True)
+    title = replace(style.title_overlays[0], text_template='Skia',
+                    char_role_labels=[['accent'] * 4],
+                    custom_windows=[TitleTimeWindow(300, 1800, 0, 0)])
+    role = style.custom_style_schemes['accent']
+    material = PaintFill(mode='material', color='#88CCFF', material_kind='chrome',
+                         material_speed_pct=speed)
+    before = replace(role.karaoke_colors.before, **{layer: material})
+    after = KaraokeColorState(text=PaintFill(color='#00FF00'))
+    role = replace(role, karaoke_colors=KaraokeColors(before=before, after=after),
+                   decoration_kind='shadow' if layer == 'shadow' else 'none',
+                   shadow_offset_x=35, shadow_offset_y=25)
+    style = replace(style, title_overlays=[title], custom_style_schemes={'accent': role})
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, fps=60)
+        (early, late, replay, hidden), _ = collect(process, [500, 1300, 500, 1900])
+    assert early.any() and late.any()
+    assert np.array_equal(early, replay)
+    assert not hidden.any()
+    assert np.array_equal(early, late) == (speed == 0)
+    assert not ((late[..., 1] > 240) & (late[..., 0] < 10) & (late[..., 2] < 10) & (late[..., 3] > 200)).any()
