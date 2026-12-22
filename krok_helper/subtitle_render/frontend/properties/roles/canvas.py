@@ -220,9 +220,20 @@ class RoleCanvas(QWidget):
 
     def box(self, col, subject):
         sample = self.sample(col)
-        if subject in sample.boxes:
-            return self.mapped(col, sample.boxes[subject]).adjusted(-3, -3, 3, 3)
-        return QRectF()
+        if subject not in sample.boxes:
+            return QRectF()
+        rect = self.mapped(col, sample.boxes[subject])
+        # Keep the facing edges in the gap, even when zoomed out. Never
+        # shrink the glyphs themselves if the style deliberately overlaps.
+        top = bottom = 3.0
+        if "main" in sample.boxes and "ruby" in sample.boxes:
+            gap = sample.boxes["main"].top() - sample.boxes["ruby"].bottom()
+            padding = min(3.0, max(0.0, (gap * self._scale() / sample.scale - 2.0) / 2))
+            if subject == "ruby":
+                bottom = padding
+            else:
+                top = padding
+        return rect.adjusted(-3, -top, 3, bottom)
 
     def handles(self):
         box = self.box(self.column, self.subject)

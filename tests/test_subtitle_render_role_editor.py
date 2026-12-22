@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
 from PyQt6.QtTest import QTest
 from test_subtitle_skia_protocol import binary  # noqa: F401 - fixture
 
@@ -177,6 +177,48 @@ def test_font_accept_and_favorites_preserve_other_settings(panel, monkeypatch):
     b.apply.click()
     assert panel.subtitle_style.font_family == name
     assert data == {"another": True, "role_fonts_star": [name], "role_fonts_recent": [name]}
+
+
+def test_facing_edges_do_not_expand_into_the_other_sample(panel):
+    canvas = panel._role_editor.canvas
+    sample = canvas.sample(0)
+    sample.boxes = {"ruby": QRectF(8, 0, 85, 42), "main": QRectF(0, 44, 100, 94)}
+    for factor in (1.0, 0.3, 10):
+        canvas.zoom_by(factor)
+        for col in (0, 1):
+            assert canvas.box(col, "ruby").bottom() < canvas.box(col, "main").top()
+            for subject, bounds in sample.boxes.items():
+                assert canvas.box(col, subject).contains(canvas.mapped(col, bounds))
+
+
+@pytest.mark.real_skia
+@pytest.mark.usefixtures("binary")
+def test_stars_do_not_expand_or_move_role_selection_masks(panel, qtbot):
+    from dataclasses import replace
+
+    canvas = panel._role_editor.canvas
+    sample = canvas.sample(0)
+    style = Style(decoration_kind="both", line_band_image="preset:stars")
+
+    def coverage(enabled):
+        panel.set_style(replace(style, line_band_enabled=enabled))
+        qtbot.waitUntil(
+            lambda: sample.picture.ready
+            and sample.clip.style.line_band_enabled == enabled
+            and sample.clip.style.line_band_image == "preset:stars"
+            and len(sample.masks) == 20,
+            timeout=15000,
+        )
+        # Compare coordinates on the uncropped canvas. The visible stars
+        # change the crop, but must not affect any selectable layer.
+        return {key: mask.rect.translated(*sample.display.origin) for key, mask in sample.masks.items()}
+
+    plain = coverage(False)
+    assert coverage(True) == plain
+    panel._role_editor.set_mode("font")
+    qtbot.waitUntil(lambda: canvas.sample(1).boxes.get("main") is not None, timeout=15000)
+    for col in (0, 1):
+        assert canvas.box(col, "ruby").bottom() < canvas.box(col, "main").top()
 
 
 @pytest.mark.real_skia
