@@ -453,7 +453,7 @@
     "勾选后新建工程自动带入该布局；不改变已保存工程。": ["Include this layout in new projects. Saved projects retain their settings.", "このレイアウトを新規プロジェクトに含めます。保存済みプロジェクトの設定は維持されます。"],
     "勾选后，改日文字号时英数字号跟着一起变。": ["Match Latin font size to Japanese.", "英数字のサイズを日本語に合わせます。"],
     "勾选后，改日文字重时英数字重跟着一起变。": ["Match Latin font weight to Japanese.", "英数字の太さを日本語に合わせます。"],
-    "勾选后，注音的文字、描边、描边2、装饰及全部填充参数实时跟随主文字配色；取消勾选后整卡转为独立设置（当前值自动保留）。": ["Link ruby text, both outlines, decoration and fills to the main text colors. Unlink to edit them independently from their current values.", "オンでルビの文字・縁取り1・2・装飾とすべての塗りを本文に連動させます。オフで現在値を保ったまま独立して編集できます。"],
+    "仅跟随主文字的颜色和填充。注音字号、描边宽度、阴影和发光参数保持不变。": ["Only colors and fills follow the main text. Ruby size, outline widths, shadow and glow settings stay unchanged.", "本文の色と塗りだけに連動します。ルビの文字サイズ、縁取り幅、影、発光の設定は変わりません。"],
     "勾选时拖动手柄保持横纵半径比例一致；取消可自由拉伸椭圆": ["Keep the radii proportional while dragging. Clear to stretch the ellipse freely.", "オンでハンドルをドラッグすると縦横比を保持します。オフで楕円を自由に伸縮できます。"],
     "勾选时，走字前的装饰类型、发光浓度、阴影 X/Y 与走字后保持一致；发光宽度始终前后独立。旧工程默认不勾选。": ["Match decoration type, glow density and shadow offsets before and after singing. Glow widths remain independent. Off by default in older projects.", "歌唱前後で装飾の種類、発光濃度、影の X/Y を揃えます。発光幅は個別です。旧プロジェクトの既定はオフです。"],
     "十六分音符": ["Sixteenth note", "十六分音符"],

@@ -17,7 +17,6 @@ from ..text import bind, t
 from .sample import (
     AFTER,
     BEFORE,
-    HOVER_DIM_OPACITY,
     PHASES,
     SAMPLES,
     RoleSample,
@@ -495,13 +494,9 @@ class RoleCanvas(QWidget):
         phase = self._phase(col)
         if sample.display:
             img = sample.display.frame_at(self._time if self._play.isActive() else phase)
-            if mask:
-                if self.hover[0] == col:
-                    img = mask.emphasize(img)
-                else:
-                    p.setOpacity(HOVER_DIM_OPACITY)
+            if mask and self.hover[0] == col:
+                img = mask.emphasize(img)
             p.drawImage(self.target(col), img)
-            p.setOpacity(1.0)
             for subject in ("main", "ruby"):
                 box = self.box(col, subject)
                 if box.isEmpty():

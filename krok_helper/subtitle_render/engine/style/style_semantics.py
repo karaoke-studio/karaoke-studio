@@ -22,7 +22,6 @@ from krok_helper.subtitle_render.domain.models import (
     SCANLINE_GLOBAL_ROLE_KEY,
     Style,
     SubtitleStyleScheme,
-    materialize_ruby_decoration_changes,
 )
 
 
@@ -160,18 +159,10 @@ def _role_style(style: Style, role_label: str) -> Style:
         scheme.karaoke_colors is not None or has_legacy_color_changes
     ):
         changes["ruby_karaoke_colors"] = None
-    # 方案显式「默认跟随主文字」时注音整体同步本方案主文字。方案侧的
-    # None 槽在上面会被 ``style_scheme_changes`` 过滤掉、合并后落到全局的
-    # 独立值上，必须显式清空注音覆盖槽（配色矩阵 + 装饰参数），否则全局
-    # 的独立注音外观会顶掉角色自己的跟随语义。只看方案自己的表态：全局
-    # follow=True 时全局槽位按迁移不变量本就为 None，无需在这里代劳。
+    # Unset ruby effects scale from this role's own main text, independently of its palette.
+    changes.update({key: getattr(scheme, key) for key in RUBY_DECORATION_OVERRIDE_FIELDS})
     if changes.get("ruby_colors_follow_main") is True:
         changes["ruby_karaoke_colors"] = None
-        changes.update(
-            {field_name: None for field_name in RUBY_DECORATION_OVERRIDE_FIELDS}
-        )
-    if not changes:
-        return style
     return replace(style, **changes)
 
 
@@ -209,10 +200,6 @@ def materialize_independent_scheme(
     # Keep legacy colors as legacy fields when the role already resolves them
     # that way.  Turning them into a matrix would hide later same-role edits.
     # Explicit/global matrices are copied by the field loop above.
-    if not merged.ruby_colors_follow_main:
-        for field, value in materialize_ruby_decoration_changes(merged).items():
-            if getattr(scheme, field) is None:
-                values[field] = value
     # N3's child-slot None means "follow this scheme's main font".  Also use
     # that meaning when the old global child slot was empty at migration time.
     if not scheme.n3_font_inheritance and any(

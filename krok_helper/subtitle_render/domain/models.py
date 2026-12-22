@@ -2680,8 +2680,8 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
     渲染侧（Python ``engine/render/effects/metrics.py`` 与 native
     ``gpu_scene_projection.cpp``）对未设定的注音装饰槽按主文字值 × 注音/
     主文字字号比例回退。本函数把同一回退值填进 None 槽，只填空槽、已设
-    值原样保留，因此物化前后渲染结果不变。「关闭默认跟随主文字」的整卡
-    快照与旧工程迁移都走这里。发光半径物化时不吃浓度门控（保留主文字的
+    值原样保留。仅用于解析尺寸和独立的下方注音快照，切换配色跟随时保留
+    空槽以便继续按字号换算。发光半径物化时不吃浓度门控（保留主文字的
     潜在半径，供之后切换装饰类型继续编辑）；``ruby_glow_radius_px`` 是
     旧字段，渲染链为 before/after → 旧字段 → 主文字缩放，物化同样按该
     链取值。
@@ -2772,29 +2772,6 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
             else normalize_glow_concentration_level(main_before_concentration)
         )
     return changes
-
-
-def _migrate_ruby_follow_independence(style: Style) -> Style:
-    """旧工程迁移到「跟随开关管全部注音装饰」的新语义（外观不变）。
-
-    - 开关为开却存有注音装饰独立覆盖 → 翻转为关：旧渲染本就按字段优先
-      绘制，翻转只是让开关诚实。配色矩阵不参与翻转：跟随中的矩阵副本
-      （如 N3 导入）走「编辑主文字颜色即清空」的既有同步路径。
-    - 开关为关且装饰槽仍有 None → 按主文字当前值物化：旧版这些槽实时
-      跟随主文字（阴影 X/Y 等 BUG），物化后冻结为独立值，画面与旧版一致。
-    """
-    has_decoration_override = any(
-        getattr(style, field_name) is not None
-        for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-    )
-    if style.ruby_colors_follow_main:
-        if not has_decoration_override:
-            return style
-        style = replace(style, ruby_colors_follow_main=False)
-    changes = materialize_ruby_decoration_changes(style)
-    if changes:
-        style = replace(style, **changes)
-    return style
 
 
 def _migrate_line_band_edge_effects(style: "Style", payload: dict) -> "Style":
@@ -3612,7 +3589,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
     _migrate_signal_offset_px_base(changes, payload)
     style = ensure_page_layout_defaults(Style(**changes))
     style = _migrate_line_band_edge_effects(style, payload)
-    return resolve_lit_bpm_timing(_migrate_ruby_follow_independence(style))
+    return resolve_lit_bpm_timing(style)
 
 
 def _migrate_scanline_toggle(changes: dict, payload: dict) -> None:
@@ -4417,22 +4394,7 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = None if value is None else _int_value(value, 0)
         else:
             changes[key] = value
-    has_ruby_override = (
-        changes.get("ruby_karaoke_colors") is not None
-        or any(
-            changes.get(field_name) is not None
-            for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-        )
-    )
-    if "ruby_colors_follow_main" not in payload and has_ruby_override:
-        # 旧角色方案保存过独立注音矩阵/装饰时，保留原行为。
-        changes["ruby_colors_follow_main"] = False
-    if changes.get("ruby_colors_follow_main") and any(
-        changes.get(field_name) is not None
-        for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-    ):
-        # 与全局迁移同款翻转：开关为开却带装饰独立覆盖 → 关（渲染本就按
-        # 字段优先）；矩阵副本不参与翻转，跟随 N3 导入映射的既有语义。
+    if "ruby_colors_follow_main" not in payload and changes.get("ruby_karaoke_colors") is not None:
         changes["ruby_colors_follow_main"] = False
     return SubtitleStyleScheme(**changes)
 

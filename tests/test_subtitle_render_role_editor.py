@@ -178,7 +178,7 @@ def test_width_and_size_edits_reach_the_selected_font_slot(panel):
     assert panel.subtitle_style.ruby_latin_stroke2_width_px == 9
     assert panel.subtitle_style.stroke2_width_px == 5
     e._pick(1, "ruby", "text")
-    e.quick_size.setValue(52)
+    e.ruby_pixels.setValue(52)
     assert panel.subtitle_style.ruby_latin_font_size_px == 52
     assert panel.subtitle_style.ruby_colors_follow_main
     panel._update_current_fill(color="#009988")
@@ -188,12 +188,16 @@ def test_width_and_size_edits_reach_the_selected_font_slot(panel):
     assert style.ruby_karaoke_colors.after.text.color != "#009988"
 
 
-def test_ratio_switch_to_follow_and_back_is_atomic(panel):
+def test_ratio_switch_to_follow_and_back_is_atomic(panel, qtbot):
     panel.set_style(Style(font_size_px=200, ruby_font_size_px=50, ruby_latin_font_size_pct=40))
     editor = panel._role_editor
-    editor.set_mode("font")
-    editor._pick(1, "ruby", "text")
+    editor.script._buttons["latin"].click()
+    editor._pick(1, "ruby", "shadow")
     choices = editor.size_modes[editor.slot]
+    _, percent = panel._ruby_font_size_ratio_controls[editor.slot]
+    qtbot.waitUntil(lambda: percent.isVisible() and percent.width() >= 70)
+    assert choices.isVisible() and editor.ruby_size_row.rect().contains(percent.geometry())
+    assert not editor.ruby_pixels.isVisible()
     writes = []
     panel.styleChanged.connect(writes.append)
     assert choices.currentData() == "ratio" and editor.slider.value() == 40
@@ -202,11 +206,51 @@ def test_ratio_switch_to_follow_and_back_is_atomic(panel):
     assert writes[0].ruby_latin_font_size_pct == 0 and editor.slider.value() == 50
     choices.setCurrentIndex(choices.findData("fixed"))
     assert len(writes) == 2 and writes[-1].ruby_latin_font_size_px == 50
+    assert editor.ruby_pixels.isVisible() and not percent.isVisible()
     choices.setCurrentIndex(choices.findData("ratio"))
     assert len(writes) == 3 and writes[-1].ruby_latin_font_size_pct == 25
+    editor.set_mode("font")
+    assert not choices.isVisible() and not percent.isVisible()
     editor.slider.setValue(37)
     assert writes[-1].ruby_latin_font_size_pct == 37
     assert writes[-1].ruby_font_size_px == 50
+
+
+def test_ruby_color_follow_preserves_explicit_sizes_and_scales_unset_effects(panel):
+    from krok_helper.subtitle_render.domain.models import style_from_dict, style_to_dict
+
+    panel.set_style(Style(
+        font_size_px=100, ruby_font_size_pct=50, decoration_kind="both",
+        shadow_offset_x=16, shadow_offset_y=-12, glow_after_radius_px=20,
+        stroke_width_px=16, ruby_stroke_width_px=None,
+    ))
+    e = panel._role_editor
+    e._pick(0, "ruby", "shadow")
+    assert panel._shadow_x_spin.value() == 8 and panel._shadow_y_spin.value() == -6
+    panel._shadow_x_spin.setValue(3)
+    e.buttons["glow"].click()
+    assert panel._glow_after_radius_spin.value() == 10
+    panel._glow_after_radius_spin.setValue(7)
+    e.buttons["stroke"].click()
+    width, _, _ = panel._font_stroke_controls[e.slot]
+    assert width.value() == 8
+    width.setValue(4)
+    follow = panel._ruby_colors_follow_main_check
+    assert follow.isChecked() and panel.subtitle_style.ruby_colors_follow_main
+    follow.click()
+    panel._ruby_apply_main_btn.click()
+    assert not panel.subtitle_style.ruby_colors_follow_main
+    follow.click()
+    panel._ruby_font_size_pct_spin.setValue(25)
+    saved = style_from_dict(style_to_dict(panel.subtitle_style))
+    assert saved.ruby_colors_follow_main and saved.ruby_font_size_pct == 25
+    assert saved.ruby_shadow_offset_x == 3 and saved.ruby_shadow_offset_y is None
+    assert saved.ruby_glow_after_radius_px == 7 and saved.ruby_stroke_width_px == 4
+    panel.set_style(saved)
+    e._pick(0, "main", "shadow")
+    panel._shadow_x_spin.setValue(24)
+    e._pick(0, "ruby", "shadow")
+    assert panel._shadow_x_spin.value() == 3 and panel._shadow_y_spin.value() == -3
 
 
 def test_trial_font_cancel_and_switch_roles_never_write(panel, qtbot):
@@ -338,7 +382,11 @@ def test_phase_selection_only_changes_card_and_hover_leaves_layer_unmarked(panel
     canvas.point((0, "main", "text", ("text",)))
     left, right = colors()
     assert left[:20] == [ink] * 20
-    assert ink not in left[-20:] and ink not in right
+    assert ink not in left[-20:] and right == [ink] * 48
+    sample.masks[PHASES["before"], "main", "text"] = sample.masks[PHASES["after"], "main", "text"]
+    canvas.point((1, "main", "text", ("text",)))
+    left, right = colors()
+    assert left == [ink] * 48 and right[:20] == [ink] * 20 and ink not in right[-20:]
     canvas.point(None)
     assert colors() == [[ink] * 48] * 2
 

@@ -356,6 +356,8 @@ struct ResolvedStyle {
     std::optional<int> rubyShadowBeforeOffsetX;
     std::optional<int> rubyShadowBeforeOffsetY;
     int rubyFontSizePx = 30;
+    int rubyFontSizePct = 0;
+    int rubyLatinFontSizePct = 0;
     QString rubyFontFamily;
     QString rubyFontFamilyLatin;
     std::optional<int> rubyFontWeight;
@@ -551,6 +553,24 @@ inline int glowRadiusForState(const ResolvedStyle &style, bool after) {
     return std::max(value, 0);
 }
 
+// Resolve percentages only after the singer and role have supplied their main size.
+inline int rubySizeFromPercent(const ResolvedStyle &style, int pct) {
+    return std::max(1, static_cast<int>(std::lround(style.fontSizePx * static_cast<double>(pct) / 100.0)));
+}
+
+inline int effectiveRubySize(const ResolvedStyle &style) {
+    return style.rubyFontSizePct > 0 ? rubySizeFromPercent(style, style.rubyFontSizePct)
+                                    : style.rubyFontSizePx;
+}
+
+// Match the signed, nearest-even rounding and nonzero minimum in domain.models.
+inline int scaledRubyPixels(const ResolvedStyle &style, int value) {
+    if (!value) return 0;
+    const double ratio = static_cast<double>(effectiveRubySize(style)) / std::max(1, style.fontSizePx);
+    const auto pixels = std::max(1.0, std::nearbyint(std::abs(static_cast<double>(value)) * ratio));
+    return static_cast<int>(value < 0 ? -pixels : pixels);
+}
+
 inline int rubyGlowRadiusForState(const ResolvedStyle &style, bool after) {
     if (rubyGlowConcentrationForState(style, after) < 0) {
         return 0;
@@ -561,14 +581,7 @@ inline int rubyGlowRadiusForState(const ResolvedStyle &style, bool after) {
     if (value.has_value()) {
         return std::max(*value, 0);
     }
-    return std::max(
-        static_cast<int>(std::lround(
-            glowRadiusForState(style, after)
-            * (static_cast<double>(style.rubyFontSizePx)
-               / static_cast<double>(std::max(style.fontSizePx, 1)))
-        )),
-        0
-    );
+    return scaledRubyPixels(style, glowRadiusForState(style, after));
 }
 
 inline QString rubyDecorationKindForState(const ResolvedStyle &style, bool after) {
@@ -616,13 +629,13 @@ inline int rubyShadowOffsetXForState(const ResolvedStyle &style, bool after) {
         after = true;
     }
     if (after) {
-        return style.rubyShadowOffsetX.value_or(style.shadowOffsetX);
+        return style.rubyShadowOffsetX.value_or(scaledRubyPixels(style, style.shadowOffsetX));
     }
     if (style.rubyShadowBeforeOffsetX.has_value()) {
         return *style.rubyShadowBeforeOffsetX;
     }
     return style.rubyShadowOffsetX.value_or(
-        shadowOffsetXForState(style, false)
+        scaledRubyPixels(style, shadowOffsetXForState(style, false))
     );
 }
 
@@ -631,13 +644,13 @@ inline int rubyShadowOffsetYForState(const ResolvedStyle &style, bool after) {
         after = true;
     }
     if (after) {
-        return style.rubyShadowOffsetY.value_or(style.shadowOffsetY);
+        return style.rubyShadowOffsetY.value_or(scaledRubyPixels(style, style.shadowOffsetY));
     }
     if (style.rubyShadowBeforeOffsetY.has_value()) {
         return *style.rubyShadowBeforeOffsetY;
     }
     return style.rubyShadowOffsetY.value_or(
-        shadowOffsetYForState(style, false)
+        scaledRubyPixels(style, shadowOffsetYForState(style, false))
     );
 }
 

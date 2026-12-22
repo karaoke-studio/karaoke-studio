@@ -27,9 +27,8 @@ BEFORE, AFTER = 500, 2500
 PHASES = {"before": BEFORE, "after": AFTER}
 SAMPLES = {"japanese": ("人", "ひと"), "latin": ("Aa", "hito")}
 LAYERS = ("text", "stroke", "stroke2", "shadow", "glow")
-HOVER_DIM_OPACITY = 0.35
 # Restore full opacity early enough to bring out soft shadow and glow edges.
-_FOCUS_ALPHA = np.interp(np.arange(256), [0, 96], [round(255 * HOVER_DIM_OPACITY), 255]).astype(np.uint8)
+_FOCUS_ALPHA = np.interp(np.arange(256), [0, 96], [round(255 * 0.35), 255]).astype(np.uint8)
 
 
 def font_pixels(style, subject, script):

@@ -247,6 +247,9 @@ class RoleEditor(QWidget):
                 button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._scope = {}
         self._watch(self.quick, "geometry")
+        self._watch(self.ruby_size_row, "geometry")
+        self._ruby_rows = (self.ruby_size_row, host._ruby_color_actions_row)
+        host._ruby_color_actions_row.installEventFilter(self)
         self._watch(host._glow_strength_field, "all")
         self._watch(host._fill_editor_stack, "fill")
         self._watch(host._shadow_x_field, "decoration")
@@ -274,20 +277,35 @@ class RoleEditor(QWidget):
     def _size_modes(self):
         # One exclusive choice for ruby size. Retain the original controls as
         # the source of truth for import, undo and the shared lower-ruby editor.
+        self.ruby_size_row = QWidget(self.host._color_section)
+        outer = _row()
+        self.ruby_size_row.setLayout(outer)
+        outer.addWidget(caption(QLabel("注音字号", self.ruby_size_row)))
+        row = _row()
+        outer.addLayout(row, 1)
         self.size_modes = {}
         for slot, (check, spin) in self.host._ruby_font_size_ratio_controls.items():
-            choices = WheelFocusedComboBox(check.parentWidget())
+            check.parentWidget().hide()
+            choices = WheelFocusedComboBox(self.ruby_size_row)
             bind(choices.setAccessibleName, "注音字号")
             add_choice(choices, "固定字号", "fixed")
             add_choice(choices, "按主文字比例", "ratio")
             if slot[1] == "latin":
                 add_choice(choices, "跟随注音日文", "follow")
                 self.host._font_size_follow_checks[slot].hide()
-            check.hide()
-            check.parentWidget().layout().insertWidget(0, choices, 1)
+            choices.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            row.addWidget(choices, 2)
+            row.addWidget(spin, 1)
+            spin.setMaximumWidth(98)
             choices.currentIndexChanged.connect(lambda _, s=slot: self._size_mode_changed(s))
             self.size_modes[slot] = choices
-            self._sync_size_mode(slot)
+        self.ruby_pixels = timing_spin(1, 4096, suffix=" px")
+        bind(self.ruby_pixels.setAccessibleName, "注音字号")
+        self.ruby_pixels.setMaximumWidth(98)
+        self.ruby_pixels.valueChanged.connect(self._quick_resize)
+        row.addWidget(self.ruby_pixels, 1)
+        layout = self.host._color_tab_panel.content_layout
+        layout.insertWidget(layout.indexOf(self.quick), self.ruby_size_row)
 
     def _sync_size_mode(self, slot):
         check, spin = self.host._ruby_font_size_ratio_controls[slot]
@@ -296,7 +314,8 @@ class RoleEditor(QWidget):
         choices = self.size_modes[slot]
         with QSignalBlocker(choices):
             choices.setCurrentIndex(choices.findData(mode))
-        spin.setVisible(mode == "ratio")
+        choices.setVisible(slot == self.slot)
+        spin.setVisible(slot == self.slot and mode == "ratio")
 
     def _size_mode_changed(self, slot):
         h = self.host
@@ -471,6 +490,11 @@ class RoleEditor(QWidget):
         widget.installEventFilter(self)
 
     def eventFilter(self, widget, event):
+        if event.type() == QEvent.Type.Resize and widget in getattr(self, "_ruby_rows", ()):
+            direction = QHBoxLayout.Direction
+            widget.layout().setDirection(
+                direction.TopToBottom if event.size().width() < 302 else direction.LeftToRight
+            )
         if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
             inside = event.type() == QEvent.Type.Enter
             if isinstance(widget, LayerButton):
@@ -505,7 +529,7 @@ class RoleEditor(QWidget):
         )
         subjects = (
             ("main", "ruby")
-            if scope == "all" or (c.subject == "main" and c.role_style.ruby_colors_follow_main)
+            if scope == "all" or (scope == "fill" and c.subject == "main" and c.role_style.ruby_colors_follow_main)
             else (c.subject,)
         )
         column = {"before": 1, "after": 0}.get(scope, c.column)
@@ -624,11 +648,15 @@ class RoleEditor(QWidget):
         self.font_summary.setText(font.font_family)
         self.font_summary.setToolTip(self.font_summary.text())
         self.font_summary.setVisible(layer == "text")
-        self.quick_size.setVisible(layer == "text")
+        ruby = c.subject == "ruby"
+        self.ruby_size_row.setVisible(ruby)
+        self.ruby_pixels.setVisible(ruby and not ratio)
+        self.quick_size.setVisible(not ruby and layer == "text")
         self.quick_label.setVisible(layer != "text")
-        with QSignalBlocker(self.quick_size):
-            self.quick_size.setRange(lo if not ratio else 1, max(4096, pixels))
-            self.quick_size.setValue(pixels)
+        size_spin = self.ruby_pixels if ruby else self.quick_size
+        with QSignalBlocker(size_spin):
+            size_spin.setRange(lo if not ratio else 1, max(4096, pixels))
+            size_spin.setValue(pixels)
         self.quick_label.setText(t("描边宽度") if layer == "stroke" else t("描边 2"))
         for slot, (width, check, width2) in h._font_stroke_controls.items():
             width.setVisible(slot == self.slot and layer == "stroke")

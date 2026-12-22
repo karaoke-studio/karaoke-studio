@@ -7777,8 +7777,7 @@ def test_role_ruby_follow_off_keeps_own_overrides(qapp):
     assert merged.ruby_shadow_offset_x == 4
 
 
-def test_role_card_ruby_follow_toggle_materializes_scheme_slots(qapp):
-    """角色卡片关跟随：装饰按角色自己的主文字物化进方案槽。"""
+def test_role_color_unlink_keeps_effect_sizes_relative(qapp):
     panel = PropertyPanel()
     panel.set_style(
         Style(
@@ -7801,9 +7800,11 @@ def test_role_card_ruby_follow_toggle_materializes_scheme_slots(qapp):
 
     scheme = emitted[-1].custom_style_schemes["A"]
     assert scheme.ruby_colors_follow_main is False
-    # 物化基于角色自己的主文字阴影 X（20 × 50/100 = 10），不是全局的 10。
-    assert scheme.ruby_shadow_offset_x == 10
-    assert scheme.ruby_decoration_kind == "shadow"
+    assert scheme.ruby_shadow_offset_x is None
+    assert scheme.ruby_decoration_kind is None
+    assert panel._effective_ruby_decoration()["ruby_shadow_offset_x"] == 10
+    panel._update_style(ruby_font_size_pct=25)
+    assert panel._effective_ruby_decoration()["ruby_shadow_offset_x"] == 5
     assert scheme.ruby_karaoke_colors is not None
 
 

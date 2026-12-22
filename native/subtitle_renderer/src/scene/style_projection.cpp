@@ -247,7 +247,7 @@ void applyResolvedStyle(
         && !source.rubyFontWeight.has_value()
         && !source.rubyLatinFontSizePx.has_value()
         && !source.rubyLatinFontWeight.has_value()
-        && source.rubyFontSizePx == 45;
+        && source.rubyFontSizePx == 45 && !source.rubyFontSizePct && !source.rubyLatinFontSizePct;
     target.rubyFontFamily = (
         rubyUsesMainFont || source.rubyFontFamily.isEmpty()
             ? source.fontFamily
@@ -261,9 +261,13 @@ void applyResolvedStyle(
     target.rubyLatinFontFamily = rubyLatinFamily.isEmpty()
         ? std::nullopt
         : std::optional<std::wstring>(rubyLatinFamily.toStdWString());
-    target.rubyFontSize = static_cast<float>(source.rubyFontSizePx * scale);
-    target.rubyLatinFontSize = source.rubyLatinFontSizePx.has_value()
-        ? std::optional<float>(static_cast<float>(*source.rubyLatinFontSizePx * scale))
+    target.rubyFontSize = static_cast<float>(effectiveRubySize(source) * scale);
+    auto latinSize = source.rubyLatinFontSizePx;
+    if (source.rubyLatinFontSizePct > 0) {
+        latinSize = rubySizeFromPercent(source, source.rubyLatinFontSizePct);
+    }
+    target.rubyLatinFontSize = latinSize.has_value()
+        ? std::optional<float>(static_cast<float>(*latinSize * scale))
         : std::nullopt;
     target.rubyFontWeight = rubyUsesMainFont
         ? source.fontWeight
@@ -332,10 +336,8 @@ void applyResolvedStyle(
     // effective main text (same derivation the base parser used to bake from the
     // global main). Resolving here — against the role-resolved ``source`` — is
     // what keeps each role's ruby tied to its own main instead of the global.
-    const double rubyScale = static_cast<double>(source.rubyFontSizePx)
-        / static_cast<double>(std::max(source.fontSizePx, 1));
     auto scaledFromMain = [&](int mainPx) {
-        return std::max(0, static_cast<int>(std::lround(mainPx * rubyScale)));
+        return scaledRubyPixels(source, std::max(0, mainPx));
     };
     const int rubyStrokePx = source.rubyStrokeWidthPx.value_or(
         scaledFromMain(source.strokeWidthPx)
@@ -406,28 +408,16 @@ void applyResolvedStyle(
                 )
             )
         );
-    target.rubyShadowOffsetX = static_cast<float>(
-        source.rubyShadowOffsetX.value_or(source.shadowOffsetX) * scale
-    );
-    target.rubyShadowOffsetY = static_cast<float>(
-        source.rubyShadowOffsetY.value_or(source.shadowOffsetY) * scale
-    );
+    target.rubyShadowOffsetX = static_cast<float>(rubyShadowOffsetXForState(source, true) * scale);
+    target.rubyShadowOffsetY = static_cast<float>(rubyShadowOffsetYForState(source, true) * scale);
     target.rubyShadowBlur = static_cast<float>(
         source.rubyShadowBlurPx.value_or(scaledFromMain(source.shadowBlurPx)) * scale
     );
     target.rubyShadowSpread = static_cast<float>(
         source.rubyShadowSpreadPx.value_or(scaledFromMain(source.shadowSpreadPx)) * scale
     );
-    target.rubyShadowBeforeOffsetX = static_cast<float>(
-        source.rubyShadowBeforeOffsetX.value_or(
-            source.rubyShadowOffsetX.value_or(beforeShadowX)
-        ) * scale
-    );
-    target.rubyShadowBeforeOffsetY = static_cast<float>(
-        source.rubyShadowBeforeOffsetY.value_or(
-            source.rubyShadowOffsetY.value_or(beforeShadowY)
-        ) * scale
-    );
+    target.rubyShadowBeforeOffsetX = static_cast<float>(rubyShadowOffsetXForState(source, false) * scale);
+    target.rubyShadowBeforeOffsetY = static_cast<float>(rubyShadowOffsetYForState(source, false) * scale);
     target.litEnabled = source.litEnabled;
     target.litStyle = source.litStyle.toStdString();
     target.litAppearanceMode = source.litAppearanceMode.toStdString();

@@ -234,7 +234,6 @@ from krok_helper.subtitle_render.domain.models import (
     PRESET_REFERENCE_HEIGHT,
     clamp_particle_speed_pct,
     ensure_page_layout_defaults,
-    RUBY_DECORATION_OVERRIDE_FIELDS,
     StylePreset,
     SubtitleStyleScheme,
     Style,
@@ -3133,30 +3132,17 @@ class PropertyPanel(QWidget):
     def _apply_main_colors_to_ruby(self) -> None:
         if self._syncing:
             return
-        # 只复制颜色和填充矩阵；装饰参数保持当前生效值（跟随中则先物化
-        # 快照），字体卡片里的描边尺寸不属于这个按钮的职责。
-        changes = self._ruby_independence_changes()
-        changes["ruby_karaoke_colors"] = deepcopy(self._current_karaoke_colors())
-        self._update_style(**changes)
+        self._update_style(
+            ruby_colors_follow_main=False,
+            ruby_karaoke_colors=deepcopy(self._current_karaoke_colors()),
+        )
 
     def _on_ruby_colors_follow_main_toggled(self, checked: bool) -> None:
-        if self._syncing:
-            return
-        if checked:
-            # 打开跟随：清空全部独立覆盖（配色矩阵 + 装饰参数），文字、
-            # 描边、装饰及填充全部实时同步主文字。
+        if not self._syncing:
             self._update_style(
-                ruby_colors_follow_main=True,
-                ruby_karaoke_colors=None,
-                **{
-                    field_name: None
-                    for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-                },
+                ruby_colors_follow_main=checked,
+                ruby_karaoke_colors=None if checked else deepcopy(self._effective_ruby_matrix()),
             )
-            return
-        # 关闭跟随：整卡快照当前生效值，颜色矩阵与装饰参数全部转为独立，
-        # 保证外观不跳变。
-        self._update_style(**self._ruby_independence_changes())
 
     def _sync_ruby_color_follow_controls(self) -> None:
         if not hasattr(self, "_ruby_colors_follow_main_check"):
@@ -3336,26 +3322,17 @@ class PropertyPanel(QWidget):
         self._update_shared_decoration(decoration_kind=new_kind)
 
     def _update_shared_decoration(self, **changes) -> None:
-        """装饰编辑按配色主体路由：主文字槽位是权威存储；注音在独立模式
-        下写自己的覆盖槽，跟随中编辑则先整卡快照退出跟随（与编辑注音填充
-        颜色的行为一致）。"""
+        """装饰和尺寸按当前对象单独编辑，保留未编辑的比例回退槽。"""
         routed = self._route_decoration_changes(changes)
         routed = self._implied_decoration_kind(routed)
         routed = self._seed_visible_decoration(routed, changes)
         if self._current_color_subject_key() == "ruby":
-            self._update_ruby_decoration(**routed)
-            return
-        shared = dict(routed)
-        if bool(self._scheme_value("ruby_colors_follow_main")):
-            # 跟随中：注音装饰实时读主文字，清掉遗留独立覆盖保持同步。
-            shared.update(
-                {
-                    ruby_field: None
-                    for field, ruby_field in _RUBY_DECORATION_SLOTS.items()
-                    if field in routed
-                }
-            )
-        self._update_style(**shared)
+            routed = {
+                _RUBY_DECORATION_SLOTS[field]: value
+                for field, value in routed.items()
+                if field in _RUBY_DECORATION_SLOTS
+            }
+        self._update_style(**routed)
 
     def _update_glow_strength(self, value: float) -> None:
         """发光强度是主文字槽位，走字前后与注音共用，不经注音路由。"""
@@ -3363,122 +3340,27 @@ class PropertyPanel(QWidget):
             return
         self._update_style(glow_strength=round(float(value), 2))
 
-    def _update_ruby_decoration(self, **changes) -> None:
-        snapshot: dict[str, object] = {}
-        if bool(self._scheme_value("ruby_colors_follow_main")):
-            snapshot.update(self._ruby_independence_changes())
-        snapshot.update(
-            {
-                _RUBY_DECORATION_SLOTS[field]: value
-                for field, value in changes.items()
-                if field in _RUBY_DECORATION_SLOTS
-            }
-        )
-        self._update_style(**snapshot)
-
     def _on_decoration_sync_toggled(self, checked: bool) -> None:
         if self._syncing:
             return
-        if checked:
-            # 开启同步：以走字前当前生效值为源，物化并复制到走字后；之后
-            # 任一侧编辑都会同时写两侧。发光宽度保持前后独立。
-            kind = self._scheme_value("decoration_kind_before")
-            kind = (
-                str(kind)
-                if kind is not None
-                else str(self._scheme_value("decoration_kind"))
-            )
-            concentration = self._scheme_value("glow_before_concentration_level")
-            concentration = (
-                int(concentration)
-                if concentration is not None
-                else int(self._scheme_value("glow_concentration_level"))
-            )
-            shadow_x = self._scheme_value("shadow_before_offset_x")
-            shadow_x = (
-                int(shadow_x)
-                if shadow_x is not None
-                else int(self._scheme_value("shadow_offset_x"))
-            )
-            shadow_y = self._scheme_value("shadow_before_offset_y")
-            shadow_y = (
-                int(shadow_y)
-                if shadow_y is not None
-                else int(self._scheme_value("shadow_offset_y"))
-            )
-            changes: dict[str, object] = {
-                "decoration_before_sync": True,
-                "decoration_kind_before": kind,
-                "decoration_kind": kind,
-                "glow_before_concentration_level": concentration,
-                "glow_concentration_level": concentration,
-                "shadow_before_offset_x": shadow_x,
-                "shadow_offset_x": shadow_x,
-                "shadow_before_offset_y": shadow_y,
-                "shadow_offset_y": shadow_y,
-            }
-            if not bool(self._scheme_value("ruby_colors_follow_main")):
-                # 注音独立模式同样以注音走字前值为源复制到走字后；发光
-                # 宽度不参与同步，保持各自槽位。
-                before_values = self._effective_ruby_decoration_values(
-                    after=False
-                )
-                after_field_by_before = {
-                    "ruby_decoration_kind_before": "ruby_decoration_kind",
-                    "ruby_glow_before_concentration_level": (
-                        "ruby_glow_concentration_level"
-                    ),
-                    "ruby_shadow_before_offset_x": "ruby_shadow_offset_x",
-                    "ruby_shadow_before_offset_y": "ruby_shadow_offset_y",
-                }
-                for before_field, after_field in after_field_by_before.items():
-                    changes[before_field] = before_values[before_field]
-                    changes[after_field] = before_values[before_field]
-            self._update_style(**changes)
-            return
-        # 关闭同步：把当前生效的走字前值物化到独立槽，外观不跳变。
-        kind = self._scheme_value("decoration_kind_before")
-        kind = (
-            str(kind)
-            if kind is not None
-            else str(self._scheme_value("decoration_kind"))
-        )
-        concentration = self._scheme_value("glow_before_concentration_level")
-        concentration = (
-            int(concentration)
-            if concentration is not None
-            else int(self._scheme_value("glow_concentration_level"))
-        )
-        shadow_x = self._scheme_value("shadow_before_offset_x")
-        shadow_x = (
-            int(shadow_x)
-            if shadow_x is not None
-            else int(self._scheme_value("shadow_offset_x"))
-        )
-        shadow_y = self._scheme_value("shadow_before_offset_y")
-        shadow_y = (
-            int(shadow_y)
-            if shadow_y is not None
-            else int(self._scheme_value("shadow_offset_y"))
-        )
-        changes: dict[str, object] = {
-            "decoration_before_sync": False,
-            "decoration_kind_before": kind,
-            "glow_before_concentration_level": concentration,
-            "shadow_before_offset_x": shadow_x,
-            "shadow_before_offset_y": shadow_y,
-        }
-        if not bool(self._scheme_value("ruby_colors_follow_main")):
-            # 注音独立模式：同步物化注音自己的走字前值；跟随模式继续镜像
-            # 主文字，不写入独立槽。
-            before_values = self._effective_ruby_decoration_values(after=False)
-            for field in (
-                "ruby_decoration_kind_before",
-                "ruby_glow_before_concentration_level",
-                "ruby_shadow_before_offset_x",
-                "ruby_shadow_before_offset_y",
-            ):
-                changes[field] = before_values[field]
+        # 前后同步仅复制有独立值的注音参数。两个空槽继续按字号缩放。
+        changes = {"decoration_before_sync": checked}
+        for after, before in _DECORATION_BEFORE_SLOTS.items():
+            value = self._scheme_value(before)
+            if value is None:
+                value = self._scheme_value(after)
+            changes[before] = value
+            if checked:
+                changes[after] = value
+            ruby_before = _RUBY_DECORATION_SLOTS[before]
+            ruby_after = _RUBY_DECORATION_SLOTS[after]
+            override = self._scheme_value(ruby_before)
+            if override is None:
+                override = self._scheme_value(ruby_after)
+            if override is not None:
+                changes[ruby_before] = override
+                if checked:
+                    changes[ruby_after] = override
         self._update_style(**changes)
 
     def _make_solid_fill_page(self) -> QWidget:
@@ -5858,17 +5740,6 @@ class PropertyPanel(QWidget):
         if isinstance(value, KaraokeColors):
             return deepcopy(value)
         return self._current_karaoke_colors()
-
-    def _ruby_independence_changes(self) -> dict[str, object]:
-        """退出「跟随主文字」的整卡快照：矩阵取当前生效矩阵，装饰参数按
-        渲染同款回退物化（只填 None 槽），外观不跳变。"""
-        merged = style_for_role(self._style, self._current_custom_scheme_name())
-        changes: dict[str, object] = {
-            "ruby_colors_follow_main": False,
-            "ruby_karaoke_colors": deepcopy(self._effective_ruby_matrix()),
-        }
-        changes.update(materialize_ruby_decoration_changes(merged))
-        return changes
 
     def _effective_ruby_decoration_values(self, *, after: bool) -> dict[str, object]:
         """注音装饰的生效值：覆盖槽有值取槽值，否则按渲染回退物化。"""
@@ -8375,13 +8246,7 @@ class PropertyPanel(QWidget):
                 # 角色方案表换了键（新建 / 改名 / 删除）：标题卡片的「基础
                 # 配色方案」下拉也要跟着重建，否则被删角色会一直留在列表里。
                 self._sync_title_controls()
-            if set(changes).intersection(
-                {"ruby_colors_follow_main", "ruby_karaoke_colors"}
-                | set(_RUBY_DECORATION_SLOTS.values())
-            ):
-                # 跟随开关可能在编辑中被翻转（注音装饰/填充编辑自动退出跟随、
-                # 应用主文字配色），勾选框要立即跟上；宿主回流 set_style 走
-                # 等值快路径不会补这次同步。
+            if set(changes).intersection({"ruby_colors_follow_main", "ruby_karaoke_colors"}):
                 self._sync_ruby_color_follow_controls()
             if self._touches_character_layout(changes):
                 # 字符排版回显以布局为源：布局目录/全局字符字段被外部改动
@@ -8502,12 +8367,10 @@ def _auto_role_scheme(base: SubtitleStyleScheme, index: int) -> SubtitleStyleSch
     colors = _apply_legacy_color_to_matrix(colors, "fill_color", color) or colors
     ruby_updates: dict[str, object] = {}
     if base.ruby_colors_follow_main is not False:
-        # 跟随模式下新建角色不能残留基底的 ruby_karaoke_colors / 装饰覆盖，
+        # 跟随模式下新建角色不能残留基底的 ruby_karaoke_colors，
         # 否则新角色的注音会停留在基底（全局默认）的配色上。
         ruby_updates["ruby_color"] = color
         ruby_updates["ruby_karaoke_colors"] = None
-        for field_name in RUBY_DECORATION_OVERRIDE_FIELDS:
-            ruby_updates[field_name] = None
     return replace(
         deepcopy(base),
         fill_color=color,

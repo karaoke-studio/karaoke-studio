@@ -400,8 +400,8 @@ class RoleColorPropertyPageBuilder:
             "默认跟随主文字", host._ruby_color_actions_row
         ))
         host._ruby_colors_follow_main_check.setChecked(True)
-        bind(host._ruby_colors_follow_main_check.setToolTip, "勾选后，注音的文字、描边、描边2、装饰及全部填充参数实时跟随主文字配色；"
-            "取消勾选后整卡转为独立设置（当前值自动保留）。")
+        bind(host._ruby_colors_follow_main_check.setToolTip,
+             "仅跟随主文字的颜色和填充。注音字号、描边宽度、阴影和发光参数保持不变。")
         host._ruby_colors_follow_main_check.toggled.connect(
             host._on_ruby_colors_follow_main_toggled
         )
