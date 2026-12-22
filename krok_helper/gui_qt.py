@@ -2138,7 +2138,7 @@ class KrokHelperQtApp(QMainWindow):
         choice = self._pending_language
         if choice == self.settings.ui_language:
             return
-        from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
+        from strange_uta_game.frontend.editor.line_detail_dialog import LineDetailDialog
 
         # This editor parses its pause-point cells in the language they were
         # displayed in. Some dialog policies let it stay open alongside the host.

@@ -27,7 +27,7 @@ def test_embedded_fluent_editors_fit_shell_and_keep_input(qtbot):
     from qfluentwidgets import LineEdit
     from krok_helper.sug_compat import _patch_embedded_controls, fit_inline_values
     from krok_helper.theme_workbench import build_shell_qss
-    from strange_uta_game.frontend.editor.line_interface import LineDetailDialog, Sentence
+    from strange_uta_game.frontend.editor.line_detail_dialog import LineDetailDialog, Sentence
     from strange_uta_game.frontend.editor.timing.inline_edit_label import InlineEditableCaptionLabel
     from strange_uta_game.frontend.fluent_widgets import ThemedMenuLineEdit
 
