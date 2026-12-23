@@ -106,8 +106,10 @@ from krok_helper.subtitle_render.engine.timing.timeline import (
 from krok_helper.subtitle_render.engine.layout.line.alignment import (
     lane_alignment,
     row_layout_params,
+    short_page_row_offset,
 )
 from krok_helper.subtitle_render.engine.layout.line.style import (
+    lane_count,
     layout_style_for_line,
     line_layout_index,
 )
@@ -3066,12 +3068,18 @@ class LyricsPanel(DropPanel):
             row_count_of = lambda line: max(  # noqa: E731
                 len(layout_style_for_line(style, line).line_alignments), 1
             )
-        lanes, page_starts, _page_rows = assign_lanes(
+        lanes, page_starts, page_rows = assign_lanes(
             render_lines,
             self._lane_count(),
             row_count_of,
             section_gap_ms=self._style.section_gap_ms,
         )
+        for index, start in enumerate(page_starts):
+            # 不满的页按布局靠下或居中，行位与渲染端一致。
+            page_style = layout_style_for_line(self._style, render_lines[start])
+            lanes[index] += short_page_row_offset(
+                page_style.line_y_position, lane_count(page_style), page_rows[index]
+            )
         self._render_lanes = lanes
         ordinal = -1
         seen_start: Optional[int] = None

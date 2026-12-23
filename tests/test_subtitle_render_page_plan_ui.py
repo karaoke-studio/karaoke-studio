@@ -240,6 +240,26 @@ def test_lyrics_sit_where_their_layout_puts_them_on_screen(qapp):
     panel.deleteLater()
 
 
+@pytest.mark.parametrize("explicit_plan", [True, False])
+def test_short_page_shows_the_same_sides_as_the_video(qapp, explicit_plan):
+    """三行布局靠下只排两行时是「中、右」，行位提示也写画面上的实际行。"""
+    style = Style(line_alignments=["left", "center", "right"], line_y_position="bottom")
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("歌", i * 1000)], end_ms=i * 1000 + 500) for i in range(5)
+    ])
+    if explicit_plan:
+        track.page_plan = TrackPagePlan([TrackSection([TrackPage(3), TrackPage(2)])])
+        project_page_plan_to_legacy_fields(track, style)
+    else:
+        track.lines[3].break_before = "page"
+    panel = LyricsPanel()
+    panel.set_style(style)
+    panel.set_track(track)
+    assert _content_alignments(panel) == ["left", "center", "right", "center", "right"]
+    assert panel._render_lanes == [0, 1, 2, 1, 2]
+    panel.deleteLater()
+
+
 def test_title_rows_follow_the_title_layout(qapp):
     from krok_helper.subtitle_render.domain.models import LyricsLayout
 

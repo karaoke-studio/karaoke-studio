@@ -221,6 +221,23 @@ def test_persisted_short_pages_layout_override_and_blank_lines(binary,grid,posit
     assert rows[2]['cells'][0]['baseline_y']-rows[1]['cells'][0]['baseline_y']==pytest.approx(70,abs=1e-4)
 
 
+@pytest.mark.parametrize('semantics',['legacy','n3_1074'])
+@pytest.mark.parametrize('position,rows',[('bottom',[1,2]),('center',[1,2]),('top',[0,1])])
+@pytest.mark.parametrize('authored',[True,False],ids=['page-plan','timed-breaks'])
+def test_short_page_lines_line_up_with_the_same_rows_of_a_full_page(binary,grid,semantics,position,rows,authored):
+    """三行布局 [左,中,右] 靠下只排两行时是「中、右」，不能两行都靠右。"""
+    track,style=grid
+    style=replace(style,layout_semantics=semantics,line_y_position=position,line_alignments=['left','center','right'],
+        line_offsets_x=[3,5,-7],line_horizontal_layout='asymmetric',smart_horizontal='none')
+    lines=[replace(track.lines[0],chars=[replace(char,start_ms=char.start_ms+i*4000) for char in track.lines[0].chars],
+                   end_ms=track.lines[0].end_ms+i*4000,break_before='page' if i==3 else 'none') for i in range(5)]
+    plan=TrackPagePlan(sections=[TrackSection(pages=[TrackPage(3),TrackPage(2)])]) if authored else None
+    ir=ir_for(binary,(replace(track,lines=lines,page_plan=plan),style))
+    at=[(line['cells'][0]['origin_x'],line['cells'][0]['baseline_y']) for line in ir['skia_layout']['lines']]
+    assert at[0][0]<at[1][0]<at[2][0]
+    assert at[3:]==[pytest.approx(at[row],abs=1e-4) for row in rows]
+
+
 def test_deleting_a_used_row_preset_keeps_the_project_renderable(binary,grid):
     # Regression: deleting the 3-row preset sent 3-line pages to a 2-row
     # default layout and the third line failed with an invalid grid lane.

@@ -58,6 +58,32 @@ def test_single_page_alignment_and_offset_share_the_row(rows, force_bottom):
     assert lane_offset_x(style, 0, 1) == (9 + rows if force_bottom else 10)
 
 
+@pytest.mark.parametrize("position,rows", [("bottom", [1, 2]), ("center", [1, 2]), ("top", [0, 1])])
+def test_short_page_uses_the_alignment_and_offset_of_the_rows_it_sits_on(position, rows):
+    """分页已把短页的行位下移，对齐和偏移不能再移一次，否则两行会都取到最后一行。"""
+    from krok_helper.subtitle_render.engine.layout.line.alignment import (
+        lane_alignment, lane_offset_x, lane_offset_y, short_page_row_offset,
+    )
+
+    style = replace(base_style(), line_y_position=position, dual_line_layout=True,
+                    line_alignments=["left", "center", "right"],
+                    line_offsets_x=[10, 20, 30], line_offsets_y=[1, 2, 3])
+    shift = short_page_row_offset(position, 3, 2)
+    assert [shift, shift + 1] == rows
+    for row in rows:
+        assert lane_alignment(style, row, 2) == style.line_alignments[row]
+        assert lane_offset_x(style, row, 2) == style.line_offsets_x[row]
+        assert lane_offset_y(style, row, 2) == style.line_offsets_y[row]
+
+
+def test_forced_single_line_keeps_the_last_slot_when_lifted_by_a_collision():
+    from krok_helper.subtitle_render.engine.layout.line.alignment import lane_alignment
+
+    style = replace(base_style(), line_y_position="bottom", dual_line_layout=True,
+                    line_alignments=["left", "center", "right"], force_top_bottom_n3=True)
+    assert [lane_alignment(style, row, 1) for row in (1, 2)] == ["right", "right"]
+
+
 def test_offset_editor_catalog_add_remove_and_restore(qapp):
     panel = PropertyPanel()
     original = Style(line_offsets_x=[12, -34])
