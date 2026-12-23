@@ -4582,6 +4582,7 @@ class PropertyPanel(QWidget):
             self._layout_stage.set_provider(provider and self._read_layout_source)
 
     def _read_layout_source(self):
+        self._layout_stage.set_appearance(self._style)  # Title edits do not refresh the canvas themselves.
         index = self._current_layout_index()
         return replace(self._layout_source_provider(index), layout_index=index)
 

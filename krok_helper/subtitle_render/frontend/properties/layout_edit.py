@@ -58,7 +58,11 @@ def realign(layout, index, align):
 
 
 def row_boxes(layout: LyricsLayout, size, font, vertical, measured=()):
-    """Predict row frames during a drag, using the last page's measured sizes."""
+    """Predict row frames during a drag, using the last page's measured sizes.
+
+    Without measured lyrics the rows are where the alignment and margins put
+    them. SmartHorizon moves rows by the width of real lyrics, and never titles.
+    """
     w, h = size
     n = len(layout.line_alignments)
     m, edge = layout.horizontal_margin_px, layout.line_y_margin_px
@@ -86,11 +90,13 @@ def row_boxes(layout: LyricsLayout, size, font, vertical, measured=()):
             shifts.append(0)
             continue
         x = {"left": m, "center": (w - length) / 2, "right": w - m - length}[align]
-        shift = smart_horizontal_shift(
-            layout.smart_horizontal, width=w, own_width=length, own_font=font,
-            alignment=align, margin=m, maxima=maxima, page_head_font=font)
-        if (n == 1 or len(sizes) == 1 and i in sizes) and layout.smart_horizontal != "none":
+        shift = 0
+        if len(sizes) == 1 and i in sizes and layout.smart_horizontal != "none":
             shift = (w - length) / 2 - x
+        elif sizes:
+            shift = smart_horizontal_shift(
+                layout.smart_horizontal, width=w, own_width=length, own_font=font,
+                alignment=align, margin=m, maxima=maxima, page_head_font=font)
         boxes.append(QRectF(x + shift + dx, y0 + i * (height + gap) + dy, length, height))
         shifts.append(shift)
     return boxes, shifts

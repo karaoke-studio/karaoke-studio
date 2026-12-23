@@ -375,6 +375,66 @@ def test_layout_page_only_shows_lyrics_that_use_the_layout(qtbot):
     assert not changed
 
 
+@pytest.mark.parametrize("mode", ("equal_margins", "center_position"))
+@pytest.mark.parametrize("align", (["left"], ["right"], ["center"], ["left", "right"], ["left", "center", "right"]))
+def test_layout_blocks_are_where_alignment_and_margins_put_them(mode, align):
+    """SmartHorizon needs the width of real lyrics, and titles never use it."""
+    from krok_helper.subtitle_render.frontend.properties.layout_edit import row_boxes
+    from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailRow
+
+    layout = LyricsLayout(line_alignments=align, smart_horizontal=mode, horizontal_margin_px=50)
+    size = (1920, 1080)
+    boxes, shifts = row_boxes(layout, size, 100, False)
+    assert boxes == row_boxes(replace(layout, smart_horizontal="none"), size, 100, False)[0]
+    assert not any(shifts)
+    for side, box in zip(align, boxes, strict=True):
+        assert {"left": box.left() == 50, "right": box.right() == 1870, "center": box.center().x() == 960}[side]
+
+    # Lyrics on the page are predicted with it. A single row goes to the center.
+    row = ThumbnailRow(0, (700, 900, 520, 100), 0, 0, 0)
+    (first, *_), (shift, *_) = row_boxes(layout, size, 100, False, (row,))
+    assert first.center().x() == 960 and (shift != 0) is (align[0] != "center")
+
+
+def test_layout_page_says_that_a_title_uses_the_layout(qtbot):
+    from krok_helper.subtitle_render.domain.models import TitleOverlay
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    def style(enabled, index):
+        return Style(layouts=[LyricsLayout(name="a", line_alignments=["left"]), LyricsLayout(name="b")],
+                     title_overlays=[TitleOverlay(enabled=enabled, layout_index=index)])
+
+    source = LayoutSource(track=_page_track("AB", "CD"), time_ms=0)
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_style(style(True, 1))
+    panel.set_layout_source_provider(lambda _index: source)
+    panel.setCurrentIndex(1)
+    panel.select_layout_index(1)
+    panel.show()
+    status, title, none = panel._layout_stage.status, "标题正在使用这个布局", "没有歌词使用这个布局"
+    qtbot.waitUntil(lambda: status.text().startswith(title))
+    canvas = panel._layout_stage.canvas
+    assert canvas.geometry_rows()[0][0].left() == panel._horizontal_margin_spin.value()
+    panel.select_layout_index(2)
+    qtbot.waitUntil(lambda: status.text().startswith(none))
+    panel.set_style(style(True, 2))
+    qtbot.waitUntil(lambda: status.text().startswith(title))
+    panel.set_style(style(False, 2))  # A title that is switched off is not drawn.
+    qtbot.waitUntil(lambda: status.text().startswith(none))
+    panel.setCurrentIndex(4)
+    panel._on_title_enabled_toggled(0, True)
+    assert panel.subtitle_style.title_overlays[0].enabled
+    panel.setCurrentIndex(1)
+    qtbot.waitUntil(lambda: status.text().startswith(title))
+
+    # The lyrics come first where both use it.
+    panel.set_style(style(True, 0))
+    panel.select_layout_index(0)
+    qtbot.waitUntil(lambda: panel._layout_stage.lyrics)
+    assert not status.text().startswith((title, none))
+
+
 def test_dragging_a_row_keeps_its_picture(qtbot):
     """Only another layout drops the lyrics. An edit moves them."""
     from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
