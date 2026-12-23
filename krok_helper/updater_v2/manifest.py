@@ -64,6 +64,7 @@ def version_newer(remote: str, local: str) -> bool:
 
 
 def platform_key(platform: str | None = None) -> str:
+    import platform as host_platform
     import sys
 
     if platform is not None:
@@ -71,7 +72,7 @@ def platform_key(platform: str | None = None) -> str:
     if sys.platform == "win32":
         return "windows-x64"
     if sys.platform.startswith("linux"):
-        return "linux-x64"
+        return "linux-arm64" if host_platform.machine().lower() in {"aarch64", "arm64"} else "linux-x64"
     return "unsupported"
 
 

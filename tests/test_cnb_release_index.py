@@ -243,6 +243,19 @@ class TestCNBRequiredAssets(TestCase):
         # 既有门槛不受影响：Linux zip 的旁车仍按原规则要求。
         assert "KaraokeStudio-linux.zip.sha256" in sync.required_assets("v4.5.1")
 
+
+    def test_linux_arm64_assets_are_required_from_4_6_0(self):
+        before = sync.required_assets("v4.5.7")
+        current = sync.required_assets("v4.6.0")
+        for name in (
+            "KaraokeStudio-linux-arm64.zip",
+            "KaraokeStudio-linux-arm64.zip.sha256",
+            "KaraokeStudio-linux-arm64.tar.xz",
+            "KaraokeStudio-linux-arm64.tar.xz.sha256",
+        ):
+            assert name not in before
+            assert name in current
+
 class TestCNBUpdaterBootstrap(TestCase):
     def _assets(self, root: Path, entries: dict[str, bytes] | None = None) -> tuple[Path, dict]:
         part = root / sync.UPDATER_PART_ASSET
@@ -289,4 +302,3 @@ class TestCNBUpdaterBootstrap(TestCase):
             expected[sync.UPDATER_PART_ASSET] = ((root / sync.UPDATER_PART_ASSET).stat().st_size, "0" * 64)
             with self.assertRaisesRegex(ValueError, "只含"):
                 sync.verify_update_files(root, "v4.5.7", expected)
-

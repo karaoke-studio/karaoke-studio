@@ -93,7 +93,13 @@ def required_assets(tag):
         required.add("KaraokeStudio-linux.zip")
     if version >= (4, 5, 1):
         required.add("KaraokeStudio-linux.tar.xz")
-    for name in ("KaraokeStudio-linux.zip", "KaraokeStudio-linux.tar.xz"):
+    if version >= (4, 6, 0):
+        required.add("KaraokeStudio-linux-arm64.zip")
+        required.add("KaraokeStudio-linux-arm64.tar.xz")
+    for name in (
+        "KaraokeStudio-linux.zip", "KaraokeStudio-linux.tar.xz",
+        "KaraokeStudio-linux-arm64.zip", "KaraokeStudio-linux-arm64.tar.xz",
+    ):
         if name in required:
             required.add(f"{name}.sha256")
     if version > UPDATER_BOOTSTRAP_AFTER:
@@ -203,7 +209,8 @@ def verify_update_files(directory, tag, expected):
 def verify_v2_assets(directory, tag, expected):
     """可选校验 v2 清单与差分包；旧版本没有 v2 资产时跳过。"""
     for asset_base, platform in (("KaraokeStudio-windows", "windows-x64"),
-                                 ("KaraokeStudio-linux", "linux-x64")):
+                                 ("KaraokeStudio-linux", "linux-x64"),
+                                 ("KaraokeStudio-linux-arm64", "linux-arm64")):
         manifest_name = f"{asset_base}-v2.json"
         if manifest_name not in expected:
             continue

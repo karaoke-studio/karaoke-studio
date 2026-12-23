@@ -32,12 +32,27 @@ SUG_SRC="$PROJECT_ROOT/krok_helper/lyrics_timing/src"
 SUG_PACKAGE="$SUG_SRC/strange_uta_game"
 PYQT6_BINDING_VERSION="6.11.0"
 PYQT6_QT_VERSION="6.11.0"
-SKIA_QT_ROOT="${SKIA_QT_ROOT:-$HOME/qt-krok/$PYQT6_QT_VERSION/gcc_64}"
-SKIA_NATIVE_DIR="$HOME/.cache/krok-helper/skia-deps/native/linux-x64-vulkan"
+ARCH="$(uname -m)"
+if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+  SKIA_ARCH=arm64
+  QT_ARCH=gcc_arm64
+  ASSET_NAME="KaraokeStudio-linux-arm64.zip"
+  TAR_ASSET_NAME="KaraokeStudio-linux-arm64.tar.xz"
+  DIST_PATH="$PROJECT_ROOT/dist/linux-arm64"
+  WORK_PATH="$PROJECT_ROOT/build/pyinstaller-linux-arm64"
+  SPEC_PATH="$PROJECT_ROOT/build/spec-linux-arm64"
+else
+  SKIA_ARCH=x64
+  QT_ARCH=gcc_64
+fi
+APP_DIST="$DIST_PATH/$APP_NAME"
+APP_INTERNAL="$APP_DIST/_internal"
+SKIA_QT_ROOT="${SKIA_QT_ROOT:-$HOME/qt-krok/$PYQT6_QT_VERSION/$QT_ARCH}"
+SKIA_NATIVE_DIR="$HOME/.cache/krok-helper/skia-deps/native/linux-$SKIA_ARCH-vulkan"
 SKIA_RENDERER_NAME="krok_skia_subtitle_renderer"
 
-if [ "$(uname -m)" != "x86_64" ]; then
-  echo "Only x86_64 Linux packages are built (got $(uname -m))."
+if [ "$ARCH" != "x86_64" ] && [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
+  echo "Unsupported Linux architecture: $ARCH"
   exit 1
 fi
 
@@ -122,7 +137,7 @@ PY
 # sounddevice finds PortAudio through the system; the package ships a copy for
 # users who have not installed libportaudio2 (see linux_portaudio_rthook.py).
 # Consume all of ldconfig -p so set -o pipefail does not fail on SIGPIPE.
-PORTAUDIO_LIB="${PORTAUDIO_LIB:-$(/sbin/ldconfig -p | awk '/libportaudio\.so\.2 \(.*x86-64/ && !p {p=$NF} END {if (p) print p}')}"
+PORTAUDIO_LIB="${PORTAUDIO_LIB:-$(/sbin/ldconfig -p | awk '/libportaudio\.so\.2/ && !p {p=$NF} END {if (p) print p}')}"
 if [ -z "$PORTAUDIO_LIB" ] || [ ! -f "$PORTAUDIO_LIB" ]; then
   echo "libportaudio.so.2 not found. Install libportaudio2 or set PORTAUDIO_LIB."
   exit 1
@@ -144,7 +159,7 @@ else
     echo "Qt $PYQT6_QT_VERSION SDK not found at $SKIA_QT_ROOT (set SKIA_QT_ROOT)."
     exit 1
   fi
-  "$BASE_PYTHON" scripts/build_skia_renderer.py --platform linux --arch x64 --gpu-api vulkan --qt-root "$SKIA_QT_ROOT"
+  "$BASE_PYTHON" scripts/build_skia_renderer.py --platform linux --arch "$SKIA_ARCH" --gpu-api vulkan --qt-root "$SKIA_QT_ROOT"
 fi
 
 echo "Building GUI Updater..."

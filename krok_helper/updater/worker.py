@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import platform
 import re
 import sys
 import time
@@ -128,6 +129,8 @@ def current_asset_name() -> str:
     if sys.platform == "darwin":
         return "KaraokeStudio-macos.zip"
     if sys.platform.startswith("linux"):
+        if platform.machine().lower() in {"aarch64", "arm64"}:
+            return "KaraokeStudio-linux-arm64.zip"
         # 4.5.0 起发布；与其余资产同用 ``KaraokeStudio-`` 前缀。
         return "KaraokeStudio-linux.zip"
     return "KaraokeStudio-windows.zip"

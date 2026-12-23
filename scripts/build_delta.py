@@ -59,14 +59,17 @@ _force_utf8_stdio()
 ASSET_BASES = {
     "windows-x64": "KaraokeStudio-windows",
     "linux-x64": "KaraokeStudio-linux",
+    "linux-arm64": "KaraokeStudio-linux-arm64",
 }
 APP_DIR_NAMES = {
     "windows-x64": "Lin-K Lyrics",
     "linux-x64": "Lin-K Lyrics",
+    "linux-arm64": "Lin-K Lyrics",
 }
 UPDATER_NAMES = {
     "windows-x64": "Updater.exe",
     "linux-x64": "Updater",
+    "linux-arm64": "Updater",
 }
 LOCAL_MANIFEST_NAMES = {
     "_internal/.installed_manifest.json",
@@ -548,7 +551,7 @@ def run(args) -> int:
         "files": {rel: {
             "sha256": entry.sha256,
             "size": entry.size,
-            **({"mode": entry.mode} if platform == "linux-x64" else {}),
+            **({"mode": entry.mode} if platform in {"linux-x64", "linux-arm64"} else {}),
             **({"symlink": entry.symlink} if entry.symlink is not None else {}),
         } for rel, entry in sorted(new_entries.items())},
         "runtime_files": runtime_files(new_entries),

@@ -143,3 +143,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main
+  linux-arm64:
+    name: Linux ARM64 caches
+    runs-on: ubuntu-22.04-arm
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout cache key files
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            native/subtitle_renderer/skia.lock.json
+            scripts/skia_build/configuration.py
+          sparse-checkout-cone-mode: false
+
+      - name: Look up Qt SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/qt-krok
+          key: qt-6.11.0-linux-arm64-qtbase-qtdeclarative-icu-v1
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Look up Skia dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/krok-helper/skia-deps
+          key: skia-m150-linux-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}-g++12
+          lookup-only: true
+          fail-on-cache-miss: true
