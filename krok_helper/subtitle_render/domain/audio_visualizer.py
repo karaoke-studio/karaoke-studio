@@ -39,6 +39,9 @@ VISUALIZER_PRESET_HUD_RADAR = "hud_radar"
 VISUALIZER_PRESET_TWIN_WAVE = "twin_wave"
 """双线声波：上下镜像的两条白色频谱细线，带拖影与低频缩放（参考 TouchDesigner 工程）。"""
 
+VISUALIZER_PRESET_BAR_RING = "bar_ring"
+"""水面光柱：黑色水面上围成一圈的发光方柱，镜头缓缓绕行（参考独立程序 Music Visualizer V2）。"""
+
 VISUALIZER_PRESETS: tuple[str, ...] = (
     VISUALIZER_PRESET_LED_EQUALIZER,
     VISUALIZER_PRESET_NEON_RING,
@@ -47,6 +50,7 @@ VISUALIZER_PRESETS: tuple[str, ...] = (
     VISUALIZER_PRESET_DOT_WAVE,
     VISUALIZER_PRESET_HUD_RADAR,
     VISUALIZER_PRESET_TWIN_WAVE,
+    VISUALIZER_PRESET_BAR_RING,
 )
 DEFAULT_VISUALIZER_PRESET = VISUALIZER_PRESET_NEON_RING
 
@@ -114,6 +118,10 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         "pulse",  # 实时频谱围着圆盘，指针每小节转一圈、一拍一跳
     ),
     VISUALIZER_PRESET_TWIN_WAVE: (VARIANT_DEFAULT,),
+    VISUALIZER_PRESET_BAR_RING: (
+        VARIANT_DEFAULT,  # 单圈蓝色方柱
+        "pulse",  # 内外两圈，每拍一道水波扫过，镜头随拍推进
+    ),
 }
 """各预设可选的形态；未列出的预设只有默认形态。"""
 

@@ -209,7 +209,7 @@ sk_sp<SkImage> loadCover(const QString& path) {
 
 VisualizerPreset preset(const QString& value) {
     protocol::requireKnownValue(value, {"led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave",
-                                        "hud_radar", "twin_wave"}, "音频可视化预设");
+                                        "hud_radar", "twin_wave", "bar_ring"}, "音频可视化预设");
     if (value == "neon_ring") return VisualizerPreset::NeonRing;
     if (value == "dot_wave") return VisualizerPreset::DotWave;
     if (value == "led_equalizer") return VisualizerPreset::LedEqualizer;
@@ -217,6 +217,7 @@ VisualizerPreset preset(const QString& value) {
     if (value == "audio_tunnel") return VisualizerPreset::AudioTunnel;
     if (value == "hud_radar") return VisualizerPreset::HudRadar;
     if (value == "twin_wave") return VisualizerPreset::TwinWave;
+    if (value == "bar_ring") return VisualizerPreset::BarRing;
     // Known keys whose drawing is not built yet: refuse clearly rather than drawing something else.
     throw BackendError("Skia 音频可视化预设尚未实现");
 }
@@ -234,7 +235,7 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     if (value == "circular_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::CircularBands);
     if (value == "linear_spikes") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearSpikes);
     if (value == "linear_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearBands);
-    if (value == "pulse") { // every template has one of its own; the twin wave has none
+    if (value == "pulse") { // every other preset has one of its own; the twin wave has none
         if (preset == VisualizerPreset::TwinWave) throw BackendError("Skia 音频可视化形态与预设不符");
         return VisualizerVariant::Pulse;
     }

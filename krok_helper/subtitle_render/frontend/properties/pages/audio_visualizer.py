@@ -76,6 +76,7 @@ PRESET_LABELS = {
     "dot_wave": "圆点波形",
     "hud_radar": "科幻 HUD 雷达",
     "twin_wave": "双线声波",
+    "bar_ring": "水面光柱",
 }
 
 VARIANT_LABELS = {
@@ -105,6 +106,8 @@ VARIANT_LABELS = {
     ("hud_radar", "sweep"): "雷达扫描",
     ("hud_radar", "pulse"): "律动雷达",
     ("twin_wave", "default"): "镜像双线",
+    ("bar_ring", "default"): "单圈光柱",
+    ("bar_ring", "pulse"): "律动水环",
 }
 
 SCHEME_LABELS = {

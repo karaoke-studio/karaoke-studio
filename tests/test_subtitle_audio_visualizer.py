@@ -111,7 +111,7 @@ def test_config_normalizes_out_of_range_values() -> None:
 
 
 def test_config_dict_round_trip_keeps_every_preset() -> None:
-    assert len(VISUALIZER_PRESETS) == 7
+    assert len(VISUALIZER_PRESETS) == 8
     for preset in VISUALIZER_PRESETS:
         variant = variants_for(preset)[-1]
         config = AudioVisualizerConfig(enabled=True, preset=preset, color_scheme="ruby", variant=variant,
@@ -812,7 +812,7 @@ def test_pulse_shape_stays_flat_where_nothing_sounds(binary, tmp_path) -> None:
     assert (alpha[silent] > 120).mean() < 0.01
 
 
-PULSE_PRESETS = ["led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave", "hud_radar"]
+PULSE_PRESETS = ["led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave", "hud_radar", "bar_ring"]
 
 
 @pytest.mark.real_skia
@@ -843,6 +843,31 @@ def test_pulse_shapes_depend_only_on_their_time(binary, tmp_path, preset) -> Non
     first, later, again = _render(binary, ir, [2_600, 1_200, 2_600])
     assert np.array_equal(first, again)
     assert not np.array_equal(first, later)
+
+
+@pytest.mark.real_skia
+def test_bar_ring_raises_one_column_per_note_and_circles_it(binary, tmp_path) -> None:
+    """单音只升起一根光柱；换音换一根，镜头绕行时光柱随之移动，其余的都贴着水面。"""
+    def tallest(hz: float) -> list[tuple[int, int]]:
+        audio = tmp_path / f"{hz:.0f}.wav"
+        audio.write_bytes(str(hz).encode())
+        config = AudioVisualizerConfig(enabled=True, preset="bar_ring", show_background=False, show_progress=False,
+                                       show_decor=False)
+        features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: _sine(hz, 4.0),
+                                   cache_dir=tmp_path / "cache")
+        ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+        spots = []
+        for frame in _render(binary, ir, [1_000, 3_000]):
+            lit = (frame[..., 3] > 200) & (frame[..., 1] > 205)  # 高柱偏青，矮柱是深蓝
+            rows, columns = np.where(lit)
+            assert rows.size > 30 and np.ptp(columns) < 70  # 只有一处
+            spots.append((int(columns.mean()), int(rows.mean())))
+        return spots
+
+    low, high = tallest(200.0), tallest(700.0)
+    assert np.hypot(low[0][0] - high[0][0], low[0][1] - high[0][1]) > 40
+    for early, late in (low, high):
+        assert np.hypot(early[0] - late[0], early[1] - late[1]) > 8
 
 
 def test_scene_ir_splits_the_beat_only_in_six_eight(tmp_path) -> None:

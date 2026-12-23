@@ -329,6 +329,8 @@ void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
                   float width, float height, float alpha);
 void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);
+void drawBarRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                 float width, float height, float alpha);
 void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                  float width, float height, float alpha);
 
