@@ -232,6 +232,8 @@ void drawProgressBar(SkCanvas& canvas, float progress, float left, float right, 
 void drawProgressArc(SkCanvas& canvas, float progress, SkPoint center, float radius, SkColor4f track, SkColor4f fill,
                      float unit, float alpha);
 
+void drawSongInfo(SkCanvas& canvas, const AudioVisualizer& visualizer, int tMs, float width, float height, float alpha);
+
 // Everything drawn while this is alive goes through the existing subtitle post
 // filters (chromatic split and anamorphic flare), restricted to the content bounds
 // on Raster canvases.

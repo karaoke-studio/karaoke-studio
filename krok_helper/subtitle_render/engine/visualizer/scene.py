@@ -14,6 +14,7 @@ from krok_helper.errors import ProcessingError
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     COLOR_SCHEME_CUSTOM,
+    COVER_CORNER,
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
 )
@@ -73,7 +74,27 @@ class VisualizerScene:
             ir["show_decor"] = False
         if config.cover_image:
             ir["cover_image"] = config.cover_image
+        if info := song_info(config):
+            ir["song_info"] = info
         return ir
+
+
+def song_info(config: Optional[AudioVisualizerConfig]) -> Optional[dict[str, Any]]:
+    """歌曲信息栏的描述；字体在编译场景时才换成字体文件（见 ``song_info.py``）。"""
+    if config is None or not config.enabled:
+        return None
+    config = config.normalized()
+    if not config.show_song_info:
+        return None
+    return {
+        "title": config.song_title,
+        "artist": config.song_artist,
+        "font_family": config.info_font,
+        "bold": config.info_bold,
+        "cover": bool(config.cover_image) and config.cover_placement == COVER_CORNER,
+        "offset_y": round(float(config.info_offset_y), 4),
+        "scale": round(float(config.info_scale), 4),
+    }
 
 
 def visualizer_audio_path(
@@ -161,5 +182,6 @@ __all__ = [
     "has_media_background",
     "prepare_visualizer_scene",
     "require_supported_preset",
+    "song_info",
     "visualizer_audio_path",
 ]

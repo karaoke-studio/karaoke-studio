@@ -5,11 +5,13 @@ from krok_helper.localization import localized_processing_message
 from krok_helper.messages import exception_message
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
+from itertools import chain
 from time import monotonic
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
 
 from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
+from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
 from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResourceMissingError
 from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsSession
@@ -166,8 +168,9 @@ class SkiaQuickScene(QObject):
             return
         revision, track, style, options = self._pending
         if self._font_steps is None:
-            self._font_steps = self._fonts.prepare(track, style, options.get('extra_tracks'),
-                                                  prepare_function=iter_prepare_fonts)
+            self._font_steps = chain(
+                self._fonts.prepare(track, style, options.get('extra_tracks'), prepare_function=iter_prepare_fonts),
+                iter_prepare_song_info((options.get('audio_visualizer') or {}).get('song_info'), style))
         deadline = monotonic() + 0.008
         while monotonic() < deadline:
             try:

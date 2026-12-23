@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
+from itertools import chain
 import logging
 import os
 import time
@@ -686,9 +687,12 @@ class PreviewGraphicsView(QGraphicsView):
         if renderer is None:
             return
         from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
-        steps = renderer.font_preparation_cache.prepare(
-            self._track, self._style, self._subtitle_item._extra_tracks,
-            prepare_function=iter_prepare_fonts)
+        from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
+        steps = chain(
+            renderer.font_preparation_cache.prepare(
+                self._track, self._style, self._subtitle_item._extra_tracks,
+                prepare_function=iter_prepare_fonts),
+            iter_prepare_song_info((getattr(self, "_audio_visualizer", None) or {}).get("song_info"), self._style))
         timer = QTimer(self)
         timer.setInterval(1)
         self._font_preparation_timer = timer

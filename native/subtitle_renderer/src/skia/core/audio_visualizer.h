@@ -1,8 +1,10 @@
 #pragma once
 #include "include/core/SkColor.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkPath.h"
 #include "include/core/SkRefCnt.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -57,6 +59,20 @@ struct VisualizerColors {
     SkColor4f main{1, 1, 1, 1}, accent{1, 1, 1, 1}, ground{0, 0, 0, 1};
 };
 
+// Cover, artist, title, elapsed time and progress line along the bottom of the frame.
+struct SongInfo {
+    static constexpr float kEm = 100.f; // the size the outlines below are set in
+    struct Text {
+        SkPath path; // baseline at y = 0
+        float width = 0.f;
+    };
+    Text title, artist;
+    std::array<Text, 11> clock; // the digits 0 to 9 and the colon
+    sk_sp<SkImage> cover;
+    bool progress = true;       // the line and the time
+    float offsetY = 0.f, scale = 1.f;
+};
+
 struct AudioVisualizer {
     VisualizerPreset preset = VisualizerPreset::NeonRing;
     VisualizerVariant variant = VisualizerVariant::Default;
@@ -71,6 +87,7 @@ struct AudioVisualizer {
     bool background = true;
     bool progress = true;      // playback progress, drawn in the preset's own style
     sk_sp<SkImage> cover;      // optional centre image, premultiplied
+    std::shared_ptr<const SongInfo> info; // takes over the progress, and the cover if it has one
     float intensity = 1.f;
     int beatDivision = 1;      // hand steps within one beat: 3 in 6/8, whose beat is three quavers
     int startMs = 0; // display time of audio sample 0

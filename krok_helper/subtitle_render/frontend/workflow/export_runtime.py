@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,8 @@ class ExportRuntimeController:
         nvenc_ffmpeg_dir: Path | None = None,
     ) -> ExportRuntimeHandles:
         from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
+        from krok_helper.subtitle_render.engine.visualizer.scene import song_info
+        from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
         thread = self._thread_factory(parent)
         worker = self._worker_factory(
             job,
@@ -74,7 +77,8 @@ class ExportRuntimeController:
         thread.finished.connect(callbacks.thread_finished)
         thread.started.connect(worker.run)
         handles = ExportRuntimeHandles(thread=thread, worker=worker)
-        steps = iter_prepare_fonts(job.track, job.style, list(job.extra_tracks))
+        steps = chain(iter_prepare_fonts(job.track, job.style, list(job.extra_tracks)),
+                      iter_prepare_song_info(song_info(job.audio_visualizer), job.style))
         if isinstance(parent, QObject):
             timer = QTimer(parent)
             timer.setInterval(1)

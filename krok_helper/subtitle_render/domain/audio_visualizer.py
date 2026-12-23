@@ -128,6 +128,17 @@ SCALE_MIN = 0.1
 SCALE_MAX = 3.0
 
 
+INFO_OFFSET_MIN = -0.8
+INFO_OFFSET_MAX = 0.05
+INFO_SCALE_MIN = 0.5
+INFO_SCALE_MAX = 2.0
+SONG_TEXT_LIMIT = 200
+COVER_CORNER = "corner"
+COVER_CENTER = "center"
+COVER_PLACEMENTS = (COVER_CORNER, COVER_CENTER)
+"""开启歌曲信息栏时封面放哪里；没有信息栏时封面总在图案中央。"""
+
+
 METER_AUTO = "auto"
 VISUALIZER_METERS = (METER_AUTO, "4/4", "3/4", "2/4", "6/8")
 """拍号；自动只区分四拍与三拍一小节。只有律动形态（``pulse``）画小节。"""
@@ -187,6 +198,14 @@ def _hex_colors(value: object) -> tuple[str, str, str]:
     return colors[0], colors[1], colors[2]
 
 
+def _one_line(value: object) -> str:
+    """一行可显示的文字：换行、制表符等并成空格。"""
+    if not isinstance(value, str):
+        return ""
+    printable = "".join(char if char >= " " and not "\x7f" <= char <= "\x9f" else " " for char in value)
+    return " ".join(printable.split())[:SONG_TEXT_LIMIT].strip()
+
+
 @dataclass(frozen=True)
 class VisualizerAnalysisParams:
     """决定音频特征内容的全部参数；改动任一项都会使缓存失效。"""
@@ -238,7 +257,18 @@ class AudioVisualizerConfig:
     show_progress: bool = True
     """显示播放进度（各预设自带样式）。"""
     cover_image: str = ""
-    """中心封面图片路径；空串表示不显示。"""
+    """封面图片路径；空串表示不显示。"""
+    show_song_info: bool = False
+    """画面下方的歌曲信息栏：封面、歌手、歌名、已播放时间与进度线。"""
+    song_title: str = ""
+    song_artist: str = ""
+    info_font: str = ""
+    """信息栏文字的字体；空串表示用歌词的字体。"""
+    info_bold: bool = False
+    info_offset_y: float = 0.0
+    """信息栏向下移动画面高的多少（负数向上）。"""
+    info_scale: float = 1.0
+    cover_placement: str = COVER_CORNER
     meter: str = METER_AUTO
     """拍号，见 :data:`VISUALIZER_METERS`；决定哪一拍是小节的强拍。"""
     band_count: int = DEFAULT_BAND_COUNT
@@ -272,6 +302,14 @@ class AudioVisualizerConfig:
             intensity=_clamp_float(self.intensity, INTENSITY_MIN, INTENSITY_MAX, DEFAULT_INTENSITY),
             show_progress=self.show_progress is not False,
             cover_image=self.cover_image.strip() if isinstance(self.cover_image, str) else "",
+            show_song_info=self.show_song_info is True,
+            song_title=_one_line(self.song_title),
+            song_artist=_one_line(self.song_artist),
+            info_font=_one_line(self.info_font),
+            info_bold=self.info_bold is True,
+            info_offset_y=_clamp_float(self.info_offset_y, INFO_OFFSET_MIN, INFO_OFFSET_MAX, 0.0),
+            info_scale=_clamp_float(self.info_scale, INFO_SCALE_MIN, INFO_SCALE_MAX, 1.0),
+            cover_placement=self.cover_placement if self.cover_placement in COVER_PLACEMENTS else COVER_CORNER,
             meter=self.meter if self.meter in VISUALIZER_METERS else METER_AUTO,
             band_count=_clamp_int(self.band_count, BAND_COUNT_MIN, BAND_COUNT_MAX, DEFAULT_BAND_COUNT),
             min_freq_hz=min_freq,
@@ -309,6 +347,14 @@ def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:
         "intensity": normalized.intensity,
         "show_progress": normalized.show_progress,
         "cover_image": normalized.cover_image,
+        "show_song_info": normalized.show_song_info,
+        "song_title": normalized.song_title,
+        "song_artist": normalized.song_artist,
+        "info_font": normalized.info_font,
+        "info_bold": normalized.info_bold,
+        "info_offset_y": normalized.info_offset_y,
+        "info_scale": normalized.info_scale,
+        "cover_placement": normalized.cover_placement,
         "meter": normalized.meter,
         "band_count": normalized.band_count,
         "min_freq_hz": normalized.min_freq_hz,
@@ -337,6 +383,14 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
         intensity=payload.get("intensity", defaults.intensity),  # type: ignore[arg-type]
         show_progress=payload.get("show_progress") is not False,
         cover_image=str(payload.get("cover_image") or ""),
+        show_song_info=payload.get("show_song_info") is True,
+        song_title=payload.get("song_title", defaults.song_title),  # type: ignore[arg-type]
+        song_artist=payload.get("song_artist", defaults.song_artist),  # type: ignore[arg-type]
+        info_font=payload.get("info_font", defaults.info_font),  # type: ignore[arg-type]
+        info_bold=payload.get("info_bold") is True,
+        info_offset_y=payload.get("info_offset_y", defaults.info_offset_y),  # type: ignore[arg-type]
+        info_scale=payload.get("info_scale", defaults.info_scale),  # type: ignore[arg-type]
+        cover_placement=payload.get("cover_placement", defaults.cover_placement),  # type: ignore[arg-type]
         meter=str(payload.get("meter") or defaults.meter),
         band_count=payload.get("band_count", defaults.band_count),  # type: ignore[arg-type]
         min_freq_hz=payload.get("min_freq_hz", defaults.min_freq_hz),  # type: ignore[arg-type]
@@ -406,6 +460,16 @@ def has_decor(preset: str, variant: str) -> bool:
     return variant == "pulse" or preset not in {VISUALIZER_PRESET_AUDIO_TUNNEL, VISUALIZER_PRESET_PARTICLE_HALO}
 
 
+def with_song_details(
+    previous: Optional[AudioVisualizerConfig], config: AudioVisualizerConfig, title: object, artist: object
+) -> AudioVisualizerConfig:
+    """刚打开歌曲信息栏、歌名和歌手都还空着时，填入字幕文件里记的歌名和歌手。"""
+    was_shown = previous is not None and previous.show_song_info
+    if was_shown or not config.show_song_info or config.song_title or config.song_artist:
+        return config
+    return replace(config, song_title=title or "", song_artist=artist or "").normalized()
+
+
 def with_shape(config: AudioVisualizerConfig, preset: str, variant: str) -> AudioVisualizerConfig:
     """换形态；原来用的是快捷位置时，换成新形态自己的那一套数值。"""
     config = config.normalized()
@@ -428,6 +492,7 @@ __all__ = [
     "strip_placement",
     "has_decor",
     "with_shape",
+    "with_song_details",
     "AudioVisualizerConfig",
     "VisualizerAnalysisParams",
     "VISUALIZER_PRESETS",
@@ -441,6 +506,9 @@ __all__ = [
     "VISUALIZER_COLOR_SCHEMES",
     "COLOR_SCHEME_CUSTOM",
     "DEFAULT_CUSTOM_COLORS",
+    "COVER_CENTER",
+    "COVER_CORNER",
+    "COVER_PLACEMENTS",
     "VISUALIZER_VARIANTS",
     "VISUALIZER_METERS",
     "METER_AUTO",

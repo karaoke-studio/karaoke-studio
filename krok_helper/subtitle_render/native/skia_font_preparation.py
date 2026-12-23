@@ -152,12 +152,17 @@ def _scene_fallback_requests(track, style, extra_tracks):
 
 
 def iter_prepare_skia_fallbacks(track, style, extra_tracks=()):
+    yield from iter_prepare_font_requests(scene_fallback_requests(track, style, extra_tracks))
+
+
+def iter_prepare_font_requests(requests):
+    """Prepare ``{(family, weight, italic): texts}`` on the GUI thread, one face per step."""
     from krok_helper.subtitle_render.engine.text.font_fallback import prewarm_fallback, grapheme_clusters
     from ..engine.text.font_slots import body_symbol_family
     from .skia_font_aliases import gui_font_instance, prepare_safe_system_fallback
     prepare_safe_system_fallback(400, False)
     symbol_requests = set()
-    for (family, weight, italic), texts in scene_fallback_requests(track, style, extra_tracks).items():
+    for (family, weight, italic), texts in requests.items():
         instance = gui_font_instance(family, weight, italic)  # Includes verified localized aliases.
         prepare_safe_system_fallback(weight, italic)
         for text in texts:

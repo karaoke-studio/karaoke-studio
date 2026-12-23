@@ -26,6 +26,7 @@ from __future__ import annotations
 from functools import wraps
 from copy import deepcopy
 from dataclasses import dataclass, fields as dataclass_fields, replace
+from itertools import chain
 from math import isfinite
 import logging
 import os
@@ -5442,8 +5443,17 @@ class SubtitleRenderWindow(QWidget):
             self.set_solid_background(color.name())
 
     def _on_panel_audio_visualizer_changed(self, config) -> None:
-        if config == self._project_document.audio_visualizer:
+        previous = self._project_document.audio_visualizer
+        if config == previous:
             return
+        if self._timing_track is not None:
+            from krok_helper.subtitle_render.domain.audio_visualizer import with_song_details
+
+            meta = self._timing_track.meta
+            filled = with_song_details(previous, config, meta.title, meta.artist)
+            if filled != config:
+                config = filled
+                self._property_panel.set_audio_visualizer_state(config)
         self._project_document.audio_visualizer = config
         self._mark_project_dirty()
         self._refresh_audio_visualizer()
@@ -13513,6 +13523,8 @@ class SubtitleRenderWindow(QWidget):
             self._export_start_pending = False
 
         from ..engine.text.font_preparation import iter_prepare_fonts
+        from ..engine.visualizer.scene import song_info
+        from ..engine.visualizer.song_info import iter_prepare_song_info
         self._benchmark_active = True
         self._export_start_button.setEnabled(False)
         self._export_clip_button.setEnabled(False)
@@ -13540,7 +13552,8 @@ class SubtitleRenderWindow(QWidget):
         self._render_worker = worker
         runtime = ExportRuntimeHandles(thread=thread, worker=worker)
         self._render_runtime = runtime
-        steps = iter_prepare_fonts(job.track, job.style, list(job.extra_tracks))
+        steps = chain(iter_prepare_fonts(job.track, job.style, list(job.extra_tracks)),
+                      iter_prepare_song_info(song_info(job.audio_visualizer), job.style))
         timer = QTimer(self)
         timer.setInterval(1)
         runtime.preparation_timer = timer

@@ -24,6 +24,12 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     COLOR_SCHEME_CUSTOM,
+    COVER_CORNER,
+    COVER_PLACEMENTS,
+    INFO_OFFSET_MAX,
+    INFO_OFFSET_MIN,
+    INFO_SCALE_MAX,
+    INFO_SCALE_MIN,
     INTENSITY_MAX,
     INTENSITY_MIN,
     METER_AUTO,
@@ -31,6 +37,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     PLACEMENT_RESET,
     SCALE_MAX,
     SCALE_MIN,
+    SONG_TEXT_LIMIT,
     VISUALIZER_COLOR_SCHEMES,
     VISUALIZER_METERS,
     VISUALIZER_PRESETS,
@@ -48,7 +55,10 @@ from krok_helper.subtitle_render.frontend.properties.color_controls import (
     editing_color,
     selected_color_value,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.inputs import NoWheelSpinBox
+from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
+    NoWheelSpinBox,
+    WheelFocusedFontComboBox,
+)
 from krok_helper.subtitle_render.frontend.properties.controls.layout import property_field, property_section
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..text import add_choice, bind, caption, t
@@ -108,6 +118,8 @@ CUSTOM_COLOR_LABELS = (
     ("背景色", "预设背景的底色；只在绘制预设背景时看得到。"),
 )
 
+COVER_LABELS = {"corner": "左下角", "center": "图案中央"}
+
 METER_LABELS = {METER_AUTO: "自动"}
 """拍号本身（4/4、3/4……）各语言写法相同，直接显示业务键。"""
 
@@ -115,6 +127,7 @@ _THUMB_SIZE = QSize(160, 90)
 _LOOP_START_MS = 400
 _LOOP_SPAN_MS = 3160
 _FRAME_INTERVAL_MS = 40
+_TYPING_PAUSE_MS = 400
 
 
 def variant_label(preset: str, variant: str) -> str:
@@ -422,10 +435,18 @@ class AudioVisualizerEditor:
         cover_box.setLayout(cover_row)
         layout.addWidget(property_field("封面图片", cover_box))
 
+        self._info_check = caption(CheckBox("显示歌曲信息栏", section))
+        bind(self._info_check.setToolTip,
+             "画面下方的封面、歌手、歌名、已播放时间和进度线。时间和进度线随「显示播放进度」一起开关。")
+        self._info_check.toggled.connect(lambda checked: self._update(show_song_info=bool(checked)))
+        layout.addWidget(self._info_check)
+        self._info_box = self._make_song_info_box()
+        layout.addWidget(self._info_box)
+
         self._controls = (gallery, self._variant_combo, self._scheme_combo, self._intensity_spin,
                           self._meter_combo, self._custom_colors, self._offset_x_spin, self._offset_y_spin,
                           self._scale_spin, place_box, self._background_check, self._progress_check,
-                          self._decor_check, cover_box)
+                          self._decor_check, cover_box, self._info_check, self._info_box)
         self.set_config(self._config)
 
     # ------------------------------------------------------------------ building blocks
@@ -438,6 +459,58 @@ class AudioVisualizerEditor:
         spin.valueChanged.connect(lambda value: self._update(**{field: value / 100.0}))
         bind(spin.setToolTip, tip)
         return spin
+
+    def _make_song_info_box(self) -> QWidget:
+        box = QWidget(self.section)
+        self._typing = QTimer(box)
+        self._typing.setSingleShot(True)
+        self._typing.setInterval(_TYPING_PAUSE_MS)
+        self._typing.timeout.connect(self._flush_typing)
+        self._title_edit = self._song_text_edit(box)
+        self._artist_edit = self._song_text_edit(box)
+        self._info_font_combo = WheelFocusedFontComboBox(box)
+        self._info_font_combo.enable_inheritance("跟随歌词字体")
+        self._info_font_combo.currentFontChanged.connect(lambda font: self._update(
+            info_font="" if self._info_font_combo.is_inherited() else font.family()))
+        self._cover_place_combo = FluentComboBox(box)
+        for placement in COVER_PLACEMENTS:
+            add_choice(self._cover_place_combo, COVER_LABELS[placement], userData=placement)
+        self._cover_place_combo.currentIndexChanged.connect(lambda _index: self._update(
+            cover_placement=str(self._cover_place_combo.currentData() or COVER_CORNER)))
+        bind(self._cover_place_combo.setToolTip, "左下角是信息栏里的方形封面；图案中央与不显示信息栏时相同。")
+        self._info_offset_spin = self._percent_spin(
+            "info_offset_y", round(INFO_OFFSET_MIN * 100), round(INFO_OFFSET_MAX * 100),
+            "信息栏向上移为负，按画面高度的百分比；与歌词重叠时可以上移。")
+        self._info_scale_spin = self._percent_spin(
+            "info_scale", round(INFO_SCALE_MIN * 100), round(INFO_SCALE_MAX * 100), "封面、文字和进度线的大小。")
+        self._info_bold_check = caption(CheckBox("粗体", box))
+        self._info_bold_check.toggled.connect(lambda checked: self._update(info_bold=bool(checked)))
+
+        rows = QGridLayout(box)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(8)
+        rows.addWidget(property_field("歌名", self._title_edit), 0, 0)
+        rows.addWidget(property_field("歌手", self._artist_edit), 0, 1)
+        rows.addWidget(property_field("字体", self._info_font_combo), 1, 0)
+        rows.addWidget(property_field("封面位置", self._cover_place_combo), 1, 1)
+        rows.addWidget(property_field("信息栏位置", self._info_offset_spin), 2, 0)
+        rows.addWidget(property_field("信息栏大小", self._info_scale_spin), 2, 1)
+        rows.addWidget(self._info_bold_check, 3, 0)
+        rows.setColumnStretch(0, 1)
+        rows.setColumnStretch(1, 1)
+        return box
+
+    def _song_text_edit(self, parent: QWidget) -> FluentLineEdit:
+        edit = FluentLineEdit(parent)
+        edit.setMaxLength(SONG_TEXT_LIMIT)
+        edit.textEdited.connect(lambda _text: self._typing.start())
+        edit.editingFinished.connect(self._flush_typing)
+        return edit
+
+    def _flush_typing(self) -> None:
+        """Typed text is taken over after a short pause, or as soon as anything else happens."""
+        self._typing.stop()
+        self._update(song_title=self._title_edit.text(), song_artist=self._artist_edit.text())
 
     def _place_button(self, label: str, tip: str, placement) -> FluentPushButton:
         button = caption(FluentPushButton(label, self.section))
@@ -482,6 +555,7 @@ class AudioVisualizerEditor:
 
     def set_config(self, config: Optional[AudioVisualizerConfig]) -> None:
         """Show ``config`` without reporting it back to the host."""
+        self._typing.stop()
         self._config = (config or AudioVisualizerConfig()).normalized()
         self._syncing = True
         try:
@@ -500,6 +574,19 @@ class AudioVisualizerEditor:
             self._background_check.setChecked(config.show_background)
             self._progress_check.setChecked(config.show_progress)
             self._cover_edit.setText(config.cover_image)
+            self._info_check.setChecked(config.show_song_info)
+            self._info_box.setVisible(config.show_song_info)
+            for edit, text in ((self._title_edit, config.song_title), (self._artist_edit, config.song_artist)):
+                if " ".join(edit.text().split()) != text:  # a space just typed at the end stays
+                    edit.setText(text)
+            if config.info_font:
+                self._info_font_combo.setCurrentFont(QFont(config.info_font))
+            else:
+                self._info_font_combo.setInherited()
+            self._cover_place_combo.setCurrentIndex(max(self._cover_place_combo.findData(config.cover_placement), 0))
+            self._info_offset_spin.setValue(round(config.info_offset_y * 100))
+            self._info_scale_spin.setValue(round(config.info_scale * 100))
+            self._info_bold_check.setChecked(config.info_bold)
             self._meter_combo.setCurrentIndex(max(self._meter_combo.findData(config.meter), 0))
             for preset, card in self._cards.items():
                 card.set_selected(preset == config.preset)
@@ -529,11 +616,15 @@ class AudioVisualizerEditor:
 
     def _choose_shape(self, preset: str, variant: str) -> None:
         if not self._syncing:
+            if self._typing.isActive():
+                self._flush_typing()
             self._report(with_shape(self._config, preset, variant))
 
     def _update(self, **changes) -> None:
         if self._syncing:
             return
+        if self._typing.isActive():
+            changes = {"song_title": self._title_edit.text(), "song_artist": self._artist_edit.text(), **changes}
         self._report(replace(self._config, **changes).normalized())
 
     def _report(self, updated: AudioVisualizerConfig) -> None:

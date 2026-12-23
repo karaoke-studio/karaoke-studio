@@ -114,6 +114,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
 
     def _reprepare_fonts(self):
         from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
+        from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
         with self._condition:
             state, stopped = self._state, self._stopped
             if stopped or not state or state[0] is None or state[1] is None:
@@ -123,6 +124,8 @@ class SkiaAsyncSubtitleRenderer(QObject):
             # GUI thread and synchronous: no set_state can interleave here.
             self.font_preparation_cache.clear()
             prepare_fonts(state[0], state[1], state[2])
+            for _ in iter_prepare_song_info((state[6] or {}).get("song_info"), state[1]):
+                pass
         finally:
             with self._condition:
                 self._font_change_pending = False

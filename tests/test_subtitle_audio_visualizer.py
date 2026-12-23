@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 
 import numpy as np
@@ -1423,3 +1423,164 @@ def test_editor_draws_every_thumbnail_although_the_queue_is_shorter(binary, qapp
         qapp.processEvents()
         time.sleep(0.01)
     assert [preset for preset, card in ed._cards.items() if not card._skia.ready] == []
+
+
+# --------------------------------------------------------------------------- song information
+
+
+SONG = dict(show_song_info=True, song_title="ただ君に晴れ", song_artist="Artist 01")
+
+
+def _song_ir(tmp_path, config) -> dict:
+    return _scene(tmp_path, **{field.name: getattr(config, field.name) for field in fields(config)}).to_ir()
+
+
+def test_song_info_round_trips_and_ignores_garbage() -> None:
+    config = AudioVisualizerConfig(
+        enabled=True, song_title="A  b", song_artist="C", show_song_info=True, info_font="Arial", info_bold=True,
+        info_offset_y=-0.3, info_scale=1.25, cover_placement="center",
+    )
+    assert audio_visualizer_from_dict(audio_visualizer_to_dict(config)) == replace(config, song_title="A b").normalized()
+    broken = audio_visualizer_from_dict({
+        "show_song_info": "yes", "song_title": 3, "song_artist": "two\nlines\t", "info_font": None,
+        "info_offset_y": -9, "info_scale": "x", "cover_placement": "moon", "info_bold": 1,
+    })
+    assert not broken.show_song_info and not broken.info_bold and broken.cover_placement == "corner"
+    assert (broken.song_title, broken.song_artist, broken.info_font) == ("", "two lines", "")
+    assert broken.info_offset_y == -0.8 and broken.info_scale == 1.0
+
+
+def test_song_info_is_described_only_when_shown(tmp_path) -> None:
+    from krok_helper.subtitle_render.engine.visualizer.scene import song_info
+
+    assert song_info(None) is None and song_info(AudioVisualizerConfig(enabled=True, song_title="x")) is None
+    assert song_info(AudioVisualizerConfig(enabled=False, **SONG)) is None
+    assert "song_info" not in _song_ir(tmp_path, AudioVisualizerConfig(enabled=True, song_title="x"))
+    shown = _song_ir(tmp_path, AudioVisualizerConfig(enabled=True, cover_image="c.png", **SONG))["song_info"]
+    assert shown["title"] == SONG["song_title"] and shown["cover"] is True
+    centred = AudioVisualizerConfig(enabled=True, cover_image="c.png", cover_placement="center", **SONG)
+    assert song_info(centred)["cover"] is False
+
+
+def test_song_details_come_from_the_lyrics_once() -> None:
+    from krok_helper.subtitle_render.domain.audio_visualizer import with_song_details
+
+    off, on = AudioVisualizerConfig(enabled=True), AudioVisualizerConfig(enabled=True, show_song_info=True)
+    filled = with_song_details(off, on, "Title", None)
+    assert (filled.song_title, filled.song_artist) == ("Title", "")
+    assert with_song_details(on, on, "Title", "Artist") == on  # cleared by hand: stays empty
+    assert with_song_details(None, replace(on, song_title="Mine"), "Title", "Artist").song_artist == ""
+    assert with_song_details(None, off, "Title", "Artist") == off
+
+
+@pytest.fixture
+def cover_file(tmp_path):
+    from PyQt6.QtGui import QColor, QImage
+
+    image = QImage(80, 40, QImage.Format.Format_RGB32)
+    image.fill(QColor("#00FF00"))
+    path = tmp_path / "cover.png"
+    assert image.save(str(path))
+    return path
+
+
+def _green(frame) -> np.ndarray:
+    return (frame[..., 1] > 200) & (frame[..., 0] < 60) & (frame[..., 2] < 60) & (frame[..., 3] > 200)
+
+
+@pytest.mark.parametrize("preset,variant", [(p, v) for p in VISUALIZER_PRESETS for v in ("default", "pulse")
+                                            if v in variants_for(p)])
+@pytest.mark.real_skia
+def test_sidecar_draws_the_song_info_under_every_preset(binary, qapp, tmp_path, cover_file, preset, variant) -> None:
+    config = AudioVisualizerConfig(enabled=True, preset=preset, variant=variant, show_background=False,
+                                   intensity=0.1, cover_image=str(cover_file), **SONG)
+    ir = _song_ir(tmp_path, config)
+    end = ir["end_ms"]  # away from the fades at both ends
+    early, late = _render(binary, ir, [end // 4, end * 3 // 4])
+    # 480 x 270: the square cover stands 14.5 px from the left, 21 px above the bottom.
+    corner = _green(late)[180:, :90]
+    rows, columns = np.where(corner)
+    assert 47 <= columns.max() - columns.min() <= 51 and 47 <= rows.max() - rows.min() <= 51
+    assert 13 <= columns.min() <= 16 and 67 <= rows.max() <= 70
+    # The line's white knob moves on with the song.
+    knob = [int(np.argmax(frame[255, :, :3].min(axis=1))) for frame in (early, late)]
+    assert knob[1] > knob[0] + 40
+    # Words beside the cover, the time at the right.
+    white = late[..., :3].min(axis=2) > 150  # letters this small are mostly soft edges
+    assert white[234:252, 69:160].sum() > 60 and white[240:252, 430:468].sum() > 25
+
+
+@pytest.mark.real_skia
+def test_sidecar_leaves_the_cover_in_the_middle_when_asked(binary, qapp, tmp_path, cover_file) -> None:
+    config = AudioVisualizerConfig(enabled=True, preset="neon_ring", show_background=False, show_progress=False,
+                                   cover_image=str(cover_file), cover_placement="center", **SONG)
+    frame = _render(binary, _song_ir(tmp_path, config), [1_000])[0]
+    assert _green(frame)[135, 240] and not _green(frame)[200:, :80].any()
+    white = frame[..., :3].min(axis=2) > 200
+    assert white[234:252, 14:110].sum() > 60  # without a cover beside them the words start at the margin
+    assert not white[240:252, 430:468].any()  # and the time goes with the progress line
+
+
+@pytest.mark.real_skia
+def test_sidecar_moves_and_resizes_the_song_info(binary, qapp, tmp_path, cover_file) -> None:
+    config = AudioVisualizerConfig(enabled=True, preset="neon_ring", show_background=False, intensity=0.1,
+                                   cover_image=str(cover_file), info_offset_y=-0.5, info_scale=0.5, **SONG)
+    rows, columns = np.where(_green(_render(binary, _song_ir(tmp_path, config), [1_000])[0]))
+    assert 23 <= rows.max() - rows.min() <= 26 and columns.min() == pytest.approx(14.5, abs=1.5)
+    assert rows.max() < 135
+
+
+@pytest.mark.real_skia
+def test_sidecar_shows_song_info_in_any_script_and_length(binary, qapp, tmp_path) -> None:
+    config = AudioVisualizerConfig(enabled=True, show_song_info=True, song_title="한국어 العربية 🎵 " + "長" * 180,
+                                   song_artist="e\u0301 \U0001F600", show_background=False, info_font="No Such Font")
+    frame = _render(binary, _song_ir(tmp_path, config), [1_000])[0]
+    assert (frame[..., 3] > 0).any()
+
+
+def test_editor_edits_the_song_info(editor) -> None:
+    from PyQt6.QtTest import QTest
+
+    _host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    assert ed._info_box.isHidden()
+    ed._info_check.setChecked(True)
+    assert emitted[-1].show_song_info and not ed._info_box.isHidden()
+    count = len(emitted)
+    QTest.keyClicks(ed._title_edit, "My song ")
+    assert len(emitted) == count  # not for every key
+    ed._info_bold_check.setChecked(True)  # any other edit takes the typed words along
+    assert emitted[-1].song_title == "My song" and emitted[-1].info_bold
+    assert ed._title_edit.text() == "My song "
+    QTest.keyClicks(ed._artist_edit, "Me")
+    ed._artist_edit.editingFinished.emit()
+    assert emitted[-1].song_artist == "Me" and len(emitted) == count + 2
+    ed._cover_place_combo.setCurrentIndex(ed._cover_place_combo.findData("center"))
+    ed._info_offset_spin.setValue(-20)
+    assert emitted[-1].cover_placement == "center" and emitted[-1].info_offset_y == -0.2
+    assert emitted[-1].info_font == "" and ed._info_font_combo.is_inherited()
+    ed._info_font_combo.setCurrentIndex(1)
+    assert emitted[-1].info_font == ed._info_font_combo.currentText()
+
+
+def test_song_fonts_are_ready_for_a_worker_thread(qapp) -> None:
+    """Preview and export compile the scene off the GUI thread, where no font may be looked up."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from krok_helper.subtitle_render.engine.visualizer.scene import song_info
+    from krok_helper.subtitle_render.engine.visualizer.song_info import compile_song_info, iter_prepare_song_info
+    from krok_helper.subtitle_render.native.skia_fonts import SkiaFontResolver
+
+    style = Style(font_family="Yu Gothic", font_family_latin="Georgia")
+    configs = [AudioVisualizerConfig(enabled=True, info_font=font, info_bold=bold, **SONG | {"song_artist": "한 a"})
+               for font in ("", "Courier New") for bold in (False, True)]
+    for info in map(song_info, configs):
+        for _ in iter_prepare_song_info(info, style):
+            pass
+        resolver = SkiaFontResolver()
+        with ThreadPoolExecutor(1) as pool:
+            compiled = pool.submit(compile_song_info, info, style, resolver).result()
+        assert [cell["text"] for cell in compiled["title"]] == list(SONG["song_title"])
+        assert len(compiled["clock"]) == 11 and compiled["fonts"]
+        assert all(run["size"] == 100 for run in compiled["runs"])
+        assert not {"font_family", "bold"} & set(compiled)

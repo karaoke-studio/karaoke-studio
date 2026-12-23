@@ -68,25 +68,26 @@ void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height)
     switch (preset) {
     case VisualizerPreset::NeonRing:
         viz::drawNeonRing(canvas, *this, frame, tMs, width, height, alpha);
-        return;
+        break;
     case VisualizerPreset::DotWave:
         viz::drawDotWave(canvas, *this, frame, tMs, width, height, alpha);
-        return;
+        break;
     case VisualizerPreset::LedEqualizer:
         viz::drawLedEqualizer(canvas, *this, frame, tMs, width, height, alpha);
-        return;
+        break;
     case VisualizerPreset::ParticleHalo:
         viz::drawParticleHalo(canvas, *this, frame, tMs, width, height, alpha);
-        return;
+        break;
     case VisualizerPreset::AudioTunnel:
         viz::drawAudioTunnel(canvas, *this, frame, tMs, width, height, alpha);
-        return;
+        break;
     case VisualizerPreset::HudRadar:
         viz::drawHudRadar(canvas, *this, frame, tMs, width, height, alpha);
         break;
     case VisualizerPreset::TwinWave:
         viz::drawTwinWave(canvas, *this, frame, tMs, width, height, alpha);
-        return;
+        break;
     }
+    if (info) viz::drawSongInfo(canvas, *this, tMs, width, height, alpha);
 }
 } // namespace subtitle::skia

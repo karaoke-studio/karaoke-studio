@@ -3,12 +3,14 @@
 #include "../../protocol/json_value.h"
 
 #include "include/core/SkImageInfo.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkPixmap.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QtEndian>
 #include <QtGui/QImage>
@@ -21,10 +23,13 @@
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace krok::subtitle::native {
 namespace {
 using ::subtitle::skia::AudioVisualizer;
+using ::subtitle::skia::SongInfo;
 using ::subtitle::skia::VisualizerFeatures;
 using ::subtitle::skia::VisualizerPreset;
 using ::subtitle::skia::VisualizerScheme;
@@ -281,9 +286,50 @@ SkColor4f color(const QJsonValue& value) {
     if (!valid) throw BackendError("Skia 音频可视化自定义颜色无效");
     return SkColor4f::FromColor(SkColorSetRGB((rgb >> 16) & 255u, (rgb >> 8) & 255u, rgb & 255u));
 }
+
+// Python names the fonts and splits the words into cells; the outlines are kept at one size.
+std::shared_ptr<const SongInfo> songInfo(const QJsonObject& object, scene::SkiaFontFileSnapshot& fontFiles) {
+    auto result = std::make_shared<SongInfo>();
+    result->offsetY = decimal(object, "offset_y", 0.0, -2.0, 2.0);
+    result->scale = decimal(object, "scale", 1.0, .05, 10.0);
+    const auto resources = scene::loadSkiaFontResources(object.value("fonts").toObject(), &fontFiles);
+    std::vector<std::vector<std::shared_ptr<const ::subtitle::skia::text::FontInstance>>> runs;
+    std::vector<bool> mixed;
+    for (const auto& value : object.value("runs").toArray()) {
+        const auto run = value.toObject();
+        if (run.value("size").toDouble() != double(SongInfo::kEm)) throw BackendError("Skia 歌曲信息字号无效");
+        runs.push_back(scene::skiaRunFonts(run, resources));
+        mixed.push_back(run.value("mixed_fallback").toBool());
+    }
+    const auto words = [&](const QJsonValue& cells) {
+        SongInfo::Text text;
+        SkPathBuilder path;
+        if (cells.toArray().size() > 512) throw BackendError("Skia 歌曲信息文字过长");
+        for (const auto& value : cells.toArray()) {
+            const auto cell = value.toObject();
+            const int run = integer(cell, "run", 0, int(runs.size()) - 1);
+            // A letter no font has shows as a box; it must not cost the whole picture.
+            const auto shaped = ::subtitle::skia::text::shapeCell(cell.value("text").toString().toStdString(),
+                                                                  runs[std::size_t(run)], "und", false,
+                                                                  mixed[std::size_t(run)], true);
+            path.addPath(shaped.outline.makeTransform(SkMatrix::Translate(text.width, 0.f)));
+            text.width += shaped.advance;
+        }
+        text.path = path.detach();
+        return text;
+    };
+    result->title = words(object.value("title"));
+    result->artist = words(object.value("artist"));
+    const auto clock = object.value("clock").toArray();
+    if (clock.size() != qsizetype(result->clock.size())) throw BackendError("Skia 歌曲信息缺少时间数字");
+    for (qsizetype index = 0; index < clock.size(); ++index)
+        result->clock[std::size_t(index)] = words(QJsonArray{clock.at(index)});
+    return result;
+}
 } // namespace
 
-std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& value) {
+std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& value,
+                                                              scene::SkiaFontFileSnapshot& fontFiles) {
     if (value.isUndefined() || value.isNull()) return nullptr;
     if (!value.isObject()) throw BackendError("Skia 音频可视化描述必须是对象");
     const auto object = value.toObject();
@@ -305,6 +351,13 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     result->background = object.value("show_background").toBool(true);
     result->progress = object.value("show_progress").toBool(true);
     if (const auto cover = object.value("cover_image").toString(); !cover.isEmpty()) result->cover = loadCover(cover);
+    if (object.contains("song_info")) {
+        const auto described = object.value("song_info").toObject();
+        auto info = std::make_shared<SongInfo>(*songInfo(described, fontFiles));
+        info->progress = std::exchange(result->progress, false);
+        if (described.value("cover").toBool()) info->cover = std::exchange(result->cover, nullptr);
+        result->info = std::move(info);
+    }
     const double intensity = object.value("intensity").toDouble(1.0);
     if (!std::isfinite(intensity) || intensity < 0.05 || intensity > 10.0)
         throw BackendError("Skia 音频可视化强度无效");

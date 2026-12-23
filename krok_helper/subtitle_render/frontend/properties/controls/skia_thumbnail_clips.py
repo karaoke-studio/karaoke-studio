@@ -313,7 +313,7 @@ def visualizer_clip(config, features, pixel_size: tuple[int, int] = VISUALIZER_T
     from krok_helper.subtitle_render.domain.models import Style
     from krok_helper.subtitle_render.engine.visualizer.scene import VisualizerScene
 
-    shown = replace(config.normalized(), enabled=True, cover_image="", show_progress=False)
+    shown = replace(config.normalized(), enabled=True, cover_image="", show_progress=False, show_song_info=False)
     scene = VisualizerScene(config=shown, features=features, start_ms=0, end_ms=features.duration_ms)
     return ThumbnailClip(track=TimingTrack(), style=thumbnail_style(Style()), logical_size=pixel_size, dpr=1.0,
                          times_ms=VISUALIZER_THUMB_TIMES, duration_ms=max(features.duration_ms, 1),

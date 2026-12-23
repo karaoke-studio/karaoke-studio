@@ -46,6 +46,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/visualizer_audio_tunnel.cpp
             src/skia/core/visualizer_hud_radar.cpp
             src/skia/core/visualizer_twin_wave.cpp
+            src/skia/core/visualizer_song_info.cpp
             src/skia/core/prepared_line.cpp
             src/skia/core/noise_transition.cpp src/skia/core/visual_exit.cpp
             src/skia/core/signal_transition.cpp

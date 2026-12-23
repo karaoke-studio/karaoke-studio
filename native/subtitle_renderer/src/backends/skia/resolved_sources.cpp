@@ -108,7 +108,7 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
     auto& fontFiles = sharedFontFiles ? *sharedFontFiles : localFontFiles;
     if (!ir.contains("skia_titles")) {
         auto result = resolvedLyricsInput(ir, images, resources, fontFiles);
-        result.visualizer = resolveAudioVisualizer(ir.value("audio_visualizer"));
+        result.visualizer = resolveAudioVisualizer(ir.value("audio_visualizer"), fontFiles);
         return result;
     }
     const auto titles = ir.value("skia_titles").toArray();
@@ -149,7 +149,7 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
     }
     lines.insert(lines.end(), std::make_move_iterator(result.lines.begin()), std::make_move_iterator(result.lines.end()));
     result.lines = std::move(lines);
-    result.visualizer = resolveAudioVisualizer(ir.value("audio_visualizer"));
+    result.visualizer = resolveAudioVisualizer(ir.value("audio_visualizer"), fontFiles);
     return result;
 }
 }
