@@ -12,7 +12,13 @@ from typing import Callable
 from krok_helper.audio_loudness import NO_GAIN, TRACK_AUDIO, TRACK_VIDEO, GainPlan, describe_plan, gain_filters
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.messages import SourceMessage, exception_message
-from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool, probe_media, run_command
+from krok_helper.ffmpeg import (
+    SQUARE_PIXEL_SCALE,
+    _build_subprocess_kwargs,
+    find_tool,
+    probe_media,
+    run_command,
+)
 from krok_helper.types import Logger
 
 
@@ -1152,9 +1158,10 @@ def build_aligned_video_command(
     canvas = output.canvas_size
     if canvas is not None:
         width, height = canvas
+        # A fixed canvas has square pixels; keeping the source size also keeps its SAR.
         video_filter += (
-            f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={output.pad_color}"
+            f",{SQUARE_PIXEL_SCALE},scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={output.pad_color},setsar=1"
         )
     video_filter += f",fps=fps={target_frame_rate}[v]"
     filters = [video_filter]

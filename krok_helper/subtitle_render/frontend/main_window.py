@@ -3978,7 +3978,7 @@ class SubtitleRenderWindow(QWidget):
         # reference heights before changing the canvas instead of scaling the
         # values a second time (for example, 180 px must stay 180 px at 4K).
         if self._video_info is not None:
-            video_height = int(self._video_info.video_height or 0)
+            video_height = self._video_info.display_size[1]
             if video_height > 0:
                 self._style = self._n3_import_controller.rebase_style_for_video(
                     self._style,

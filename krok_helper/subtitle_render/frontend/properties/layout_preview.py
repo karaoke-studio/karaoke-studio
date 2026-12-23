@@ -9,7 +9,7 @@ from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSig
 from PyQt6.QtGui import QImage
 
 from krok_helper.errors import MissingMediaToolError
-from krok_helper.ffmpeg import find_tool
+from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE, find_tool
 from krok_helper.linux_environment import external_subprocess_env, needs_linux_library_path_cleanup
 
 from ...domain.timing import TimingTrack, TrackPage, TrackPagePlan, TrackSection
@@ -119,7 +119,7 @@ class VideoStill(QObject):
         self.pending = ms
         self.process.start(program, ["-nostdin", "-v", "error", "-ss", f"{ms / 1000:.3f}",
                                      "-i", str(self.source.video), "-frames:v", "1", "-vf",
-                                     "scale=1920:1080:force_original_aspect_ratio=decrease",
+                                     f"{SQUARE_PIXEL_SCALE},scale=1920:1080:force_original_aspect_ratio=decrease",
                                      "-f", "image2pipe", "-vcodec", "png", "-"])
         self.timeout.start()
 

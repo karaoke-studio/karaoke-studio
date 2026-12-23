@@ -18,6 +18,15 @@ from krok_helper.messages import SourceMessage
 from krok_helper.types import Logger
 
 
+# Expand non-square pixels (SAR != 1) to the size players show, matching
+# ``krok_helper.models.square_pixel_size``. Square-pixel frames pass through.
+# Follow the last scale/crop/pad with ``setsar=1`` so rounding leaves no residue.
+SQUARE_PIXEL_SCALE = (
+    "scale=w='if(gt(sar,1),2*round(iw*sar/2),iw)'"
+    ":h='if(lt(sar,1),2*round(ih/sar/2),ih)'"
+)
+
+
 def _build_subprocess_kwargs() -> dict:
     if os.name != "nt":
         if needs_linux_library_path_cleanup():
@@ -90,6 +99,15 @@ def _color_tag(value: object) -> str:
     return "unknown" if text in {"", "n/a", "unknown", "unspecified", "reserved"} else text
 
 
+def _sample_aspect(value: object) -> float | None:
+    """Parse ffprobe's ``sample_aspect_ratio``; ``0:1`` and a missing tag mean unknown."""
+    try:
+        num, denom = (int(part) for part in str(value or "").split(":"))
+    except ValueError:
+        return None
+    return num / denom if num > 0 and denom > 0 else None
+
+
 def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     command = [
         ffprobe_path,
@@ -156,6 +174,7 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
 
     video_width = None
     video_height = None
+    video_sample_aspect = None
     video_fps = None
     video_codec = None
     video_field_order = None
@@ -171,6 +190,7 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
             video_width = int(width_raw)
         if height_raw not in (None, "N/A", ""):
             video_height = int(height_raw)
+        video_sample_aspect = _sample_aspect(first_video.get("sample_aspect_ratio"))
         video_codec = str(first_video.get("codec_name") or "").strip().lower() or None
         video_color_space = _color_tag(first_video.get("color_space"))
         video_color_range = _color_tag(first_video.get("color_range"))
@@ -210,6 +230,7 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         channels=channels,
         video_width=video_width,
         video_height=video_height,
+        video_sample_aspect=video_sample_aspect,
         video_fps=video_fps,
         video_codec=video_codec,
         video_field_order=video_field_order,

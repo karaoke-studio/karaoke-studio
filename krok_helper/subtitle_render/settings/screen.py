@@ -7,6 +7,7 @@ from math import isfinite
 from typing import Any
 
 from krok_helper.messages import SourceMessage
+from krok_helper.models import square_pixel_size
 from krok_helper.subtitle_render.domain.frame_rate import frame_rate
 
 
@@ -166,6 +167,10 @@ def resolve_source_screen(settings: ScreenSettings, video_info: Any) -> ScreenSe
         height = int(getattr(video_info, "video_height", 0) or 0)
         if width <= 0 or height <= 0:
             raise ValueError(SourceMessage("无法读取原视频分辨率，请选择自定义分辨率。"))
+        # Follow the size players show, not the stored size of a non-square-pixel video.
+        width, height = square_pixel_size(
+            width, height, getattr(video_info, "video_sample_aspect", None)
+        )
         multiplier = 2 if settings.resolution_mode == "source_2x" else 1
         # Keep the existing even-dimension policy for yuv420p encoders.
         width, height = width * multiplier, height * multiplier
