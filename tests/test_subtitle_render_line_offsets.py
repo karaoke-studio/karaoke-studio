@@ -225,7 +225,7 @@ def test_larger_window_borrows_the_page_canvas_and_edits_the_project(qtbot):
     assert panel._layout_editor is None
     assert board.window() is panel and board.isVisible() and board.parentWidget() is panel._layout_section
     assert (canvas.guides, canvas.snap, canvas.rulers) == (True, True, False)
-    assert stage.view.currentData() == "lyrics" and stage.view.isHidden() and not stage.expand.isHidden()
+    assert stage.view.isHidden() and not stage.expand.isHidden()
     qtbot.waitUntil(lambda: canvas.size() == on_page)
     assert panel.subtitle_style is kept and len(changed) == count
     stage.expand.click()
@@ -301,6 +301,111 @@ def test_escape_or_closing_the_window_puts_a_drag_back(qtbot):
     editor.reject()
     assert canvas.draft == before and canvas._drag is None
     assert not changed
+
+
+def test_layout_page_only_shows_lyrics_that_use_the_layout(qtbot):
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    source = LayoutSource(track=_page_track("AB", "CD", "EFGH", "GH", "IJ", "KL"), time_ms=9500)
+    lines, size = source.track.lines, (1280, 720)
+    lines[2].layout_index = lines[3].layout_index = 1
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_output_size(*size)
+    panel.set_style(Style(smart_horizontal="none", layouts=[
+        LyricsLayout(name="used", line_offsets_y=[5, 0], smart_horizontal="none"),
+        LyricsLayout(name="unused", smart_horizontal="none")]))
+    panel.set_layout_source_provider(lambda _index: source)
+    panel.set_layout_usage_provider(lambda: {
+        layout.name: (1, 0) for i, layout in enumerate([panel.subtitle_style.default_layout, *panel.subtitle_style.layouts])
+        if any(line.layout_index == i for line in lines)})
+    changed = []
+    panel.styleChanged.connect(changed.append)
+    panel.setCurrentIndex(1)
+    panel.show()
+    stage, canvas = panel._layout_stage, panel._layout_stage.canvas
+    stage.expand.click()  # Only the window offers a choice of views.
+    unbound = "没有歌词使用这个布局"
+
+    def shows(*pages):
+        qtbot.waitUntil(lambda: not stage.reload_timer.isActive() and stage.pages == list(pages))
+        assert stage.lyrics is stage.view.isEnabled() is bool(pages)
+        assert stage.view.currentData() == ("lyrics" if pages else "blocks")
+        assert stage.page_label.isHidden() is stage.longest.isHidden() is not pages
+        assert stage.status.text().startswith(unbound) is not pages
+        assert panel._layout_editor.usage_label.isHidden() is not pages
+
+    # The page at the playhead and the longest line are looked up among these pages only.
+    shows((0, 1), (4, 5))
+    assert stage.page_label.text() == "2 / 2"
+    stage.longest.click()
+    assert stage.page == 0
+
+    # The last picture goes at once. It never appears under the other layout.
+    canvas.show_page(_page_picture(stage.draft, size), stage.draft)
+    panel.select_layout_index(2)
+    assert canvas.frame is None and canvas.waiting and not stage.lyrics
+    shows()
+    assert not canvas.waiting and canvas.background is None
+    panel.select_layout_index(1)
+    shows((2, 3))
+    panel.select_layout_index(2)
+    shows()
+
+    # Assigning it to a page brings the lyrics, and taking it away the blocks.
+    lines[4].layout_index = lines[5].layout_index = 2
+    panel.refresh_layout_source()
+    shows((4, 5))
+    canvas.show_page(_page_picture(stage.draft, size), stage.draft)
+    lines[4].layout_index = lines[5].layout_index = 0
+    panel.refresh_layout_source()
+    shows()
+    assert canvas.frame is None
+
+    # The blocks were not the user's choice. One that is stays for the other layouts.
+    panel.select_layout_index(0)
+    shows((0, 1), (4, 5))
+    stage.view.setCurrentIndex(stage.view.findData("blocks"))
+    panel.select_layout_index(2)
+    panel.select_layout_index(1)
+    qtbot.waitUntil(lambda: stage.pages == [(2, 3)])
+    assert stage.view.isEnabled() and stage.view.currentData() == "blocks" and not stage.lyrics
+    panel._layout_editor.reject()
+    assert stage.lyrics
+    assert not changed
+
+
+def test_dragging_a_row_keeps_its_picture(qtbot):
+    """Only another layout drops the lyrics. An edit moves them."""
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    source = LayoutSource(track=_page_track("AB", "CD"), time_ms=0)
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_output_size(1280, 720)
+    panel.set_style(Style(smart_horizontal="none"))
+    panel.set_layout_source_provider(lambda _index: source)
+    panel.setCurrentIndex(1)
+    panel.show()
+    stage = panel._layout_stage
+    qtbot.waitUntil(lambda: bool(stage.pages))
+    picture = _page_picture(stage.draft, (1280, 720))
+    stage.canvas.show_page(picture, stage.draft)
+    panel._line_gap_spin.setValue(95)
+    assert stage.canvas.frame is picture and not stage.canvas.waiting
+
+
+def test_preview_pages_leave_out_lines_of_another_layout():
+    """Without a page plan the lines of one page may use different layouts."""
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource, preview_pages
+
+    track = _page_track("AB", "CD", "EF", "GH")
+    track.lines[1].layout_index = 1
+    track.lines[2].layout_index = 7  # That layout does not exist, so the default one is drawn.
+    style = Style(layouts=[LyricsLayout(name="a", line_alignments=["left", "right"]), LyricsLayout(name="b")])
+    assert preview_pages(LayoutSource(track=track), style, 2)[0] == [(0,), (2, 3)]
+    assert preview_pages(LayoutSource(track=track, layout_index=1), style, 2)[0] == [(1,)]
+    assert preview_pages(LayoutSource(track=track, layout_index=2), style, 2) == ([], 0)
 
 
 def test_preview_pages_keep_all_lines_when_capacity_shrinks():
@@ -640,7 +745,7 @@ def test_layout_page_writes_a_drag_once_and_follows_the_project(qtbot):
     panel = PropertyPanel()
     qtbot.addWidget(panel)
     panel.set_style(Style(line_gap_px=35, smart_horizontal="none"))
-    panel.set_layout_source_provider(lambda: reads.append(1) or source)
+    panel.set_layout_source_provider(lambda _index: reads.append(1) or source)
     panel.resize(1000, 900)
     panel.show()
     qtbot.waitExposed(panel)
@@ -703,7 +808,7 @@ def test_larger_window_keeps_the_page_and_follows_the_lyrics(qtbot):
     panel = PropertyPanel()
     qtbot.addWidget(panel)
     panel.set_style(Style(line_gap_px=35, layouts=[LyricsLayout(name="other", line_alignments=["left", "right"])]))
-    panel.set_layout_source_provider(lambda: source)
+    panel.set_layout_source_provider(lambda _index: source)
     panel.setCurrentIndex(1)
     panel.show()
     stage = panel._layout_stage
@@ -716,12 +821,12 @@ def test_larger_window_keeps_the_page_and_follows_the_lyrics(qtbot):
     # Selecting lyrics turns the page here too. An edit made before stays with its layout.
     panel._line_gap_spin.setValue(80)
     panel.follow_lyric_lines([source.track.lines[4]])
-    qtbot.waitUntil(lambda: stage.page == 2)
+    qtbot.waitUntil(lambda: stage.pages == [(4, 5)])
     assert panel.current_layout_index() == 1
     assert panel.subtitle_style.line_gap_px == 80 != panel._line_gap_spin.value()
     panel._layout_editor.reject()
     qtbot.wait(20)
-    assert (panel.current_layout_index(), stage.page) == (1, 2)
+    assert (panel.current_layout_index(), stage.pages) == (1, [(4, 5)])
 
 
 def test_layout_page_follows_the_lines_selected_in_the_lyrics_list(qtbot):
@@ -735,7 +840,7 @@ def test_layout_page_follows_the_lines_selected_in_the_lyrics_list(qtbot):
     panel = PropertyPanel()
     qtbot.addWidget(panel)
     panel.set_style(Style(smart_horizontal="none", layouts=[single]))
-    panel.set_layout_source_provider(lambda: source)
+    panel.set_layout_source_provider(lambda _index: source)
     changed = []
     panel.styleChanged.connect(changed.append)
 
@@ -746,14 +851,14 @@ def test_layout_page_follows_the_lines_selected_in_the_lyrics_list(qtbot):
     stage = panel._layout_stage
     qtbot.waitUntil(lambda: bool(stage.pages))
     assert panel.current_layout_index() == 1
-    assert stage.pages[stage.page] == (4,)
+    assert stage.pages == [(4,)]
 
-    # The layout changes first, so the page is cut to its number of rows.
+    # The layout changes first. Its pages leave out the lines of the other one.
     panel.follow_lyric_lines([lines[3]])
-    qtbot.waitUntil(lambda: stage.pages[stage.page] == (2, 3))
+    qtbot.waitUntil(lambda: stage.pages == [(0, 1), (2, 3), (5,)] and stage.page == 1)
     assert panel.current_layout_index() == 0
     panel.follow_lyric_lines([lines[5]])
-    qtbot.waitUntil(lambda: 5 in stage.pages[stage.page])
+    qtbot.waitUntil(lambda: stage.page == 2)
     assert panel.current_layout_index() == 0
 
     # Paging by hand is not pulled back by a later refresh.

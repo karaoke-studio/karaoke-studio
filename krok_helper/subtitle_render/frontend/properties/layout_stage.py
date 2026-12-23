@@ -8,7 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 
-from PyQt6.QtCore import QEvent, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QSignalBlocker, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
 from qfluentwidgets import CheckBox, FluentIcon as FIF, TransparentToolButton
 
@@ -63,6 +63,7 @@ class LayoutStage(QWidget):
         self.pages, self.page = [], 0
         self._requested = None  # Layout of the newest render request.
         self._show_video = True  # The user's own choice, kept when a video fails.
+        self._show = "lyrics"  # The same for a layout without lyrics.
         self.canvas = LayoutCanvas(size, style, self)
         self.canvas.draft = layout
         self.slot = SkiaThumbnailSlot(self.canvas, on_change=self._preview_ready)
@@ -126,7 +127,20 @@ class LayoutStage(QWidget):
 
     @property
     def lyrics(self):
-        return bool(self.pages) and self.view.currentData() == "lyrics"
+        return bool(self.pages) and self._show == "lyrics"
+
+    def switch_to(self, index, layout):
+        """Edit this layout of the project, with the lyrics that use it."""
+        if index != self.source.layout_index:
+            # Lyrics of the previous layout never appear in this one, not even
+            # until the reload.
+            self.source = replace(self.source, layout_index=index)
+            self.pages, self.page = [], 0
+            if self.canvas.frame is not None:
+                self.canvas.show_page(None, None)
+                self.canvas.waiting = True
+            self.reload()
+        self.set_layout(layout)
 
     def set_layout(self, layout, commit=True):
         """Show ``layout`` at once by moving the rows, then render it after a commit."""
@@ -205,7 +219,7 @@ class LayoutStage(QWidget):
             self.pages, self.page = preview_pages(source, self.appearance, len(self.draft.line_alignments))
         turned = self._turn_to_lines()
         self._sync_pages()
-        if turned or self.canvas.frame is None:
+        if turned or self.canvas.frame is None or not self.lyrics:
             self._request()
         else:
             self._schedule()
@@ -242,6 +256,8 @@ class LayoutStage(QWidget):
             sum(len(c.text) for c in lines[j].chars) for j in self.pages[i])))
 
     def _sync_pages(self):
+        with QSignalBlocker(self.view):
+            self.view.setCurrentIndex(self.view.findData(self._show if self.pages else "blocks"))
         self.view.setEnabled(bool(self.pages))
         for item in (self.prev, self.page_label, self.next, self.longest):
             item.setVisible(bool(self.pages))
@@ -253,7 +269,8 @@ class LayoutStage(QWidget):
 
     # ------------------------------------------------------------------ lyrics
 
-    def _view(self, _key):
+    def _view(self, key):
+        self._show = key
         if self.lyrics:
             self._request()
         else:
@@ -278,6 +295,7 @@ class LayoutStage(QWidget):
             self.canvas.waiting = False
             self.canvas.show_page(None, None)
             self._status()
+            self.changed.emit()
             return
         self._requested = self.draft
         clip = page_clip(self.source.track, self.pages[self.page], self.appearance, self.draft,
@@ -311,6 +329,8 @@ class LayoutStage(QWidget):
             text = "正在排版…"
         elif self.lyrics and not self.slot.ready and not loading:
             text = "歌词预览不可用，已显示示意图。"
+        elif self.source.track is not None and not self.pages:
+            text = "没有歌词使用这个布局，已显示布局示意。把它指定给歌词页后，这里会显示真实歌词。"
         elif self.enlarged:
             text = "点击歌词行或注音显示它的设置，框选或按 Ctrl + A 可整组拖动，松手生效。双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。"
         else:

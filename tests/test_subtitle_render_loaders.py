@@ -3595,7 +3595,7 @@ def test_selected_lyrics_bring_the_layout_page_along(qapp, monkeypatch, tmp_path
 
     def shown():
         QTest.qWait(20)
-        page = stage.pages[stage.page]
+        page = stage.pages[stage.page] if stage.pages else ()
         return panel.current_layout_index(), [stage.source.track.lines[i] for i in page]
 
     def line_layout(line):
@@ -3633,7 +3633,7 @@ def test_selected_lyrics_bring_the_layout_page_along(qapp, monkeypatch, tmp_path
     combo.setCurrentIndex(combo.findData(manual))
     win._undo_edit()
     assert line_layout(primary()[3]) == current
-    assert shown()[0] == manual
+    assert shown() == (manual, [])  # 没有歌词用它，只显示布局示意
     win._redo_edit()
     main = win._active_track()
 

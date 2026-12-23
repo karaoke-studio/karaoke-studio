@@ -9715,11 +9715,15 @@ class SubtitleRenderWindow(QWidget):
             self._record_track_mutation(mutation)
             self._refresh_after_layout_assignment()
 
-    def _layout_editor_source(self):
+    def _layout_editor_source(self, layout_index: int):
         from ..domain.models import style_for_track
-        from .properties.layout_preview import LayoutSource
+        from .properties.layout_preview import LayoutSource, uses_layout
 
-        track = self._active_track()
+        # 当前字幕没有歌词用这个布局时，改看用到它的另一条字幕。
+        track = active = self._active_track()
+        if active is not None and not uses_layout(active, self._style, layout_index):
+            track = next((other for other in self._all_tracks()
+                          if uses_layout(other, self._style, layout_index)), active)
         plan = self._current_roll_plan()
         shift = plan.lyric_shift_ms + style_for_track(self._style, track).timing_offset_ms
         return LayoutSource(

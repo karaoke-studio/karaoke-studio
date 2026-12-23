@@ -13,6 +13,7 @@ from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE, find_tool
 from krok_helper.linux_environment import external_subprocess_env, needs_linux_library_path_cleanup
 
 from ...domain.timing import TimingTrack, TrackPage, TrackPagePlan, TrackSection
+from ...engine.layout.line.style import line_layout_index
 from ...engine.layout.page.pagination import renderable_page_map
 from ...native.skia_thumbnails import ThumbnailClip, thumbnail_style
 
@@ -24,9 +25,16 @@ class LayoutSource:
     video: Path | None = None
     video_shift_ms: int = 0  # Background video time minus lyric time.
     ffmpeg_dir: Path | None = None
+    layout_index: int = 0  # The layout being edited. Only its own lyrics are shown.
+
+
+def uses_layout(track, style, index):
+    return any(line.chars and not line.is_blank and line_layout_index(style, line) == index
+               for line in track.lines)
 
 
 def preview_pages(source, style, capacity):
+    """The pages drawn with the layout being edited, and the one at the playhead."""
     if source.track is None:
         return [], 0
     track = source.track
@@ -37,13 +45,15 @@ def preview_pages(source, style, capacity):
     for line in track.lines:
         page = mapping.get(id(line))
         if page and page[0][0] is line and line.chars:
+            # Without a page plan the lines of one page may use different layouts.
+            page = [member for member, _ in page if line_layout_index(style, member) == source.layout_index]
             # Shrinking the layout splits an authored page. Never hide a
             # trailing line from page navigation or the longest-line search.
             for start in range(0, len(page), capacity):
                 chunk = page[start:start + capacity]
-                if chunk[0][0].chars[0].start_ms <= source.time_ms:
+                if chunk[0].chars[0].start_ms <= source.time_ms:
                     current = len(pages)
-                pages.append(tuple(indices[id(member)] for member, _ in chunk))
+                pages.append(tuple(indices[id(member)] for member in chunk))
     return pages, current
 
 

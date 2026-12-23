@@ -278,3 +278,30 @@ def test_larger_layout_window_uses_the_workbench_history(qapp, answer_dialogs):
     assert window._layout_usage_summary()[original.name] == (1, 0)
     window.close()
     window.deleteLater()
+
+
+def test_layout_canvas_reads_the_track_that_uses_the_layout(qapp, answer_dialogs):
+    from types import SimpleNamespace
+
+    from krok_helper.subtitle_render.domain.models import TitleOverlay
+    from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
+
+    def track(index):
+        return TimingTrack(lines=[TimingLine(chars=[TimingChar("A", 1000)], end_ms=2000, layout_index=index)])
+
+    window = mw.SubtitleRenderWindow(embedded=True, settings_provider=_Recorder())
+    window._style = Style(title_overlays=[TitleOverlay(layout_index=3)],
+                          layouts=[LyricsLayout(name=name) for name in "abc"])
+    main, second, third = track(0), track(1), track(1)
+    window._timing_track = main
+    window._extra_sources[:] = [SimpleNamespace(track=second), SimpleNamespace(track=third)]
+    read = lambda index: window._layout_editor_source(index).track
+    assert window._active_track() is main
+    assert read(0) is main
+    assert read(1) is second
+    # Nothing but the title uses the last one, and a title is not lyrics.
+    assert read(2) is read(3) is main
+    window._active_source_index = 2
+    assert read(1) is third  # The subtitles on screen come first.
+    window.close()
+    window.deleteLater()

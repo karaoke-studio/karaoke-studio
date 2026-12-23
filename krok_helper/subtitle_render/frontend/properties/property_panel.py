@@ -229,6 +229,7 @@ from krok_helper.subtitle_render.n3.font_catalog import (
     canonicalize_n3_font_family,
     n3_font_families,
 )
+from krok_helper.subtitle_render.engine.layout.line.style import line_layout_index
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     linked_outline_switches,
     ruby_stroke_width,
@@ -4459,7 +4460,7 @@ class PropertyPanel(QWidget):
 
         stage = LayoutStage(self._editable_layout(), self._style, self._layout_output_size or (1920, 1080),
                             parent=parent)
-        stage.set_provider(self._layout_source_provider)
+        stage.set_provider(self._layout_source_provider and self._read_layout_source)
         stage.show_lines(self._lyric_lines)
         stage.edited.connect(self._on_layout_stage_edited)
         stage.expandRequested.connect(self._open_layout_editor)
@@ -4575,9 +4576,14 @@ class PropertyPanel(QWidget):
         self._sync_row_distance()
 
     def set_layout_source_provider(self, provider):
+        """``provider(layout_index)`` returns the lyrics and video for editing that layout."""
         self._layout_source_provider = provider
         if hasattr(self, "_layout_stage"):
-            self._layout_stage.set_provider(provider)
+            self._layout_stage.set_provider(provider and self._read_layout_source)
+
+    def _read_layout_source(self):
+        index = self._current_layout_index()
+        return replace(self._layout_source_provider(index), layout_index=index)
 
     def refresh_layout_source(self) -> None:
         """The lyrics or the background video changed."""
@@ -4700,9 +4706,7 @@ class PropertyPanel(QWidget):
         if not lines:
             return
         self._lyric_lines = tuple(lines)
-        index = int(lines[0].layout_index or 0)
-        if not 0 <= index <= len(self._style.layouts):
-            index = 0  # 引用了不存在的布局，渲染时按默认布局处理
+        index = line_layout_index(self._style, lines[0])
         if index != self._current_layout_index():
             self.select_layout_index(index)
         if hasattr(self, "_layout_stage"):
@@ -4963,7 +4967,7 @@ class PropertyPanel(QWidget):
         if "layout" in self._pending_pages or not hasattr(self, "_layout_stage"):
             return
         self._layout_stage.set_appearance(self._style)
-        self._layout_stage.set_layout(self._editable_layout())
+        self._layout_stage.switch_to(self._current_layout_index(), self._editable_layout())
         self._sync_layout_inspector()
 
     def _make_timing_section(self) -> QFrame:

@@ -39,10 +39,16 @@ def lane_count(style: Style) -> int:
     return max(len(style.line_alignments), 1)
 
 
+def line_layout_index(style: Style, line: TimingLine) -> int:
+    """The layout a line is drawn with. One that no longer exists means the default, 0."""
+    index = int(getattr(line, "layout_index", 0) or 0)
+    return index if 0 < index <= len(style.layouts) else 0
+
+
 def layout_style_for_line(style: Style, line: TimingLine) -> Style:
     """Apply the layout definition referenced by one line to the base style."""
-    index = int(getattr(line, "layout_index", 0) or 0)
-    if index <= 0 or index > len(style.layouts):
+    index = line_layout_index(style, line)
+    if not index:
         return style
     layout = style.layouts[index - 1]
     changes = {
@@ -246,6 +252,7 @@ __all__ = [
     "exit_animation_resolver",
     "lane_count",
     "layout_style_for_line",
+    "line_layout_index",
     "force_top_bottom_resolver",
     "line_end_ms",
     "line_start_ms",
