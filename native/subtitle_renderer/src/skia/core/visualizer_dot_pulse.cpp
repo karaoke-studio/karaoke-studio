@@ -15,6 +15,7 @@ namespace {
 const SkColor4f kWhite{1, 1, 1, 1};
 const PulsePalette kOwn{rgb(0xffd2f0), rgb(0xff2f8e), rgb(0xb3004c), rgb(0x2a0a38)};
 constexpr int kColumns = 64;
+constexpr int kMostExtra = 160; // of a much smaller sheet, only so many dots are drawn
 
 struct Ripple {
     float front, width, strength;
@@ -23,8 +24,8 @@ struct Ripple {
 
 void drawDotPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame&, int tMs, float width,
                   float height, float alpha) {
-    auto colors = pulsePalette(visualizer.scheme, kOwn);
-    if (visualizer.scheme != VisualizerScheme::Default) { // a flat, saturated ground rather than near-black
+    auto colors = pulsePalette(visualizer, kOwn);
+    if (visualizer.scheme != VisualizerScheme::Default && visualizer.scheme != VisualizerScheme::Custom) { // a flat, saturated ground rather than near-black
         colors.bgInner = mix(colors.bgInner, colors.b, .42f);
         colors.bgOuter = mix(colors.bgOuter, colors.bgInner, .3f);
         colors.a = mix(colors.a, kWhite, .55f);
@@ -46,6 +47,10 @@ void drawDotPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
                         {{width * 1.05f, height * (.9f + .3f * std::sin(drift))}, colors.bgOuter}},
                        width, height, alpha, .62f + .1f * beat.energy + .1f * beat.punch);
     }
+
+    const Stage stage = stageFor(visualizer, center, width, height);
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stage.matrix);
 
     std::vector<Ripple> ripples;
     forEachRecentBeat(features, now, 1.3f, [&](const VisualizerBeat& hit, int) {
@@ -76,11 +81,20 @@ void drawDotPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
     const float cover = visualizer.cover ? 150.f * unit * (1.f + .05f * beat.punch - .03f * beat.inhale) : 0.f;
     const float rows = float(half) * .86f * std::min(visualizer.intensity, 1.3f);
     LightMap still(1, 6), lit(5, 1), capDots(1, 5);
-    for (int column = 0; column < kColumns; ++column) {
+    // The sheet covers the frame wherever the spectrum stands on it.
+    int firstColumn = 0, lastColumn = kColumns - 1, firstRow = -half, lastRow = half;
+    if (stage.moved) {
+        firstColumn = std::max(int(std::floor(stage.visible.left() / pitch)), -kMostExtra);
+        lastColumn = std::min(int(std::ceil(stage.visible.right() / pitch)), kColumns + kMostExtra);
+        firstRow = std::max(int(std::floor((stage.visible.top() - center.y()) / pitch)), -kMostExtra);
+        lastRow = std::min(int(std::ceil((stage.visible.bottom() - center.y()) / pitch)), kMostExtra);
+    }
+    for (int column = firstColumn; column <= lastColumn; ++column) {
         const float x = (float(column) + .5f) * pitch;
-        const float level = live[std::size_t(column)], tall = level * rows;
-        const float capRow = std::round(caps[std::size_t(column)] * rows);
-        for (int row = -half; row <= half; ++row) {
+        const bool sounding = column >= 0 && column < kColumns;
+        const float level = sounding ? live[std::size_t(column)] : 0.f, tall = level * rows;
+        const float cap = sounding ? caps[std::size_t(column)] : 0.f, capRow = std::round(cap * rows);
+        for (int row = firstRow; row <= lastRow; ++row) {
             SkPoint at{x, center.y() + float(row) * pitch};
             const float dx = at.x() - center.x(), dy = at.y() - center.y(), away = std::max(std::hypot(dx, dy), 1.f);
             if (cover > 0.f && away < cover + pitch * .7f) continue;
@@ -99,7 +113,7 @@ void drawDotPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
                 const float r = pitch * (.13f + inside * (.31f - .10f * std::min(along, 1.f)) + .03f * lift);
                 lit.at(std::min(along, .99f), 1.f)->addCircle(at.x(), at.y(), r);
             } else if (capRow >= 1.f && from == capRow) {
-                if (SkPathBuilder* into = capDots.at(0.f, std::min(.35f + caps[std::size_t(column)], 1.f)))
+                if (SkPathBuilder* into = capDots.at(0.f, std::min(.35f + cap, 1.f)))
                     into->addCircle(at.x(), at.y(), pitch * (.2f + .04f * lift));
             } else if (SkPathBuilder* into = still.at(0.f, .2f + .8f * lift)) {
                 into->addCircle(at.x(), at.y(), pitch * (.062f + .15f * lift));
@@ -130,6 +144,7 @@ void drawDotPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         rim.addCircle(center.x(), center.y(), cover);
         strokeHot(canvas, rim.detach(), kWhite, (3.f + 3.f * beat.punch) * unit, alpha * .9f, 0.f);
     }
+    placed.restore();
     if (visualizer.progress)
         drawProgressBar(canvas, progressAt(visualizer, tMs), width * .03f, width * .97f, height * .955f, kWhite, kWhite,
                         unit, alpha);

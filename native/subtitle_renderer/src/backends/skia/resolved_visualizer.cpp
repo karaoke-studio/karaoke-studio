@@ -249,12 +249,13 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
 }
 
 VisualizerScheme scheme(const QString& value) {
-    protocol::requireKnownValue(value, {"default", "gold", "emerald", "ruby", "violet", "rose"}, "音频可视化配色");
+    protocol::requireKnownValue(value, {"default", "gold", "emerald", "ruby", "violet", "rose", "custom"}, "音频可视化配色");
     if (value == "gold") return VisualizerScheme::Gold;
     if (value == "emerald") return VisualizerScheme::Emerald;
     if (value == "ruby") return VisualizerScheme::Ruby;
     if (value == "violet") return VisualizerScheme::Violet;
     if (value == "rose") return VisualizerScheme::Rose;
+    if (value == "custom") return VisualizerScheme::Custom;
     return VisualizerScheme::Default;
 }
 
@@ -264,6 +265,21 @@ int integer(const QJsonObject& object, const char* key, int low, int high) {
     if (!value.isDouble() || !std::isfinite(number) || number != std::floor(number) || number < low || number > high)
         throw BackendError("Skia 音频可视化描述包含无效数值");
     return int(number);
+}
+float decimal(const QJsonObject& object, const char* key, double fallback, double low, double high) {
+    const auto value = object.value(QLatin1String(key));
+    if (value.isUndefined()) return float(fallback);
+    const double number = value.toDouble(std::nan(""));
+    if (!std::isfinite(number) || number < low || number > high) throw BackendError("Skia 音频可视化描述包含无效数值");
+    return float(number);
+}
+
+SkColor4f color(const QJsonValue& value) {
+    const auto text = value.toString();
+    bool valid = false;
+    const uint rgb = text.size() == 7 && text.startsWith('#') ? text.mid(1).toUInt(&valid, 16) : 0u;
+    if (!valid) throw BackendError("Skia 音频可视化自定义颜色无效");
+    return SkColor4f::FromColor(SkColorSetRGB((rgb >> 16) & 255u, (rgb >> 8) & 255u, rgb & 255u));
 }
 } // namespace
 
@@ -277,6 +293,15 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     result->preset = preset(object.value("preset").toString());
     result->variant = variant(result->preset, object.value("variant").toString("default"));
     result->scheme = scheme(object.value("color_scheme").toString("default"));
+    if (result->scheme == VisualizerScheme::Custom) {
+        const auto colors = object.value("custom_colors").toArray();
+        if (colors.size() != 3) throw BackendError("Skia 音频可视化自定义颜色无效");
+        result->custom = {color(colors.at(0)), color(colors.at(1)), color(colors.at(2))};
+    }
+    result->offsetX = decimal(object, "offset_x", 0.0, -2.0, 2.0);
+    result->offsetY = decimal(object, "offset_y", 0.0, -2.0, 2.0);
+    result->scale = decimal(object, "scale", 1.0, .05, 10.0);
+    result->decor = object.value("show_decor").toBool(true);
     result->background = object.value("show_background").toBool(true);
     result->progress = object.value("show_progress").toBool(true);
     if (const auto cover = object.value("cover_image").toString(); !cover.isEmpty()) result->cover = loadCover(cover);

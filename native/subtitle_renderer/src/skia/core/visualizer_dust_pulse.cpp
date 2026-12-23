@@ -32,7 +32,7 @@ SkColor4f dustColor(const PulsePalette& colors, float pitch) {
 
 void drawDustPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame&, int tMs, float width,
                    float height, float alpha) {
-    const auto colors = pulsePalette(visualizer.scheme, kOwn);
+    const auto colors = pulsePalette(visualizer, kOwn);
     const auto& features = *visualizer.features;
     const double now = double(tMs - visualizer.startMs), seconds = now / 1000.0;
     const float unit = std::min(width, height) / 1080.f, diagonal = std::hypot(width, height);
@@ -41,6 +41,8 @@ void drawDustPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
     const float radius = 172.f * unit * (1.f + .05f * beat.punch - .035f * beat.inhale);
     const float reach = 400.f * unit * std::min(visualizer.intensity, 1.5f);
 
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stageFor(visualizer, center, width, height).matrix);
     SkPaint paint;
     if (visualizer.background) {
         paint.setShader(radial(center, diagonal * .56f,
@@ -64,7 +66,7 @@ void drawDustPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
     paint.setAntiAlias(true);
     paint.setBlendMode(SkBlendMode::kPlus);
     // Far stars, drifting outwards a notch per beat.
-    forEachParticle(170, seconds * .035 + double(beat.turns) * .018, 1.f, .4f, 0x90d3u, [&](const Particle& p) {
+    if (visualizer.decor) forEachParticle(170, seconds * .035 + double(beat.turns) * .018, 1.f, .4f, 0x90d3u, [&](const Particle& p) {
         const auto h = [&](std::uint32_t salt) { return hash01(p.seed, salt); };
         const float r = radius * 1.2f + diagonal * .52f * std::pow(h(1), .7f) + diagonal * .10f * p.age;
         paint.setColor4f(withAlpha(mix(colors.a, kWhite, .6f), alpha * std::sin(p.age * kPi) * (.12f + .5f * h(2) * h(2))));

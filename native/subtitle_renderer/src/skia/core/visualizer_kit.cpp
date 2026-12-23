@@ -174,8 +174,31 @@ std::vector<float> NoteMap::at(double audioMs, int hold) const {
     return out;
 }
 
-PulsePalette pulsePalette(VisualizerScheme scheme, const PulsePalette& own) {
-    switch (scheme) {
+Stage stageFor(const AudioVisualizer& visualizer, SkPoint anchor, float width, float height) {
+    Stage stage;
+    stage.visible = SkRect::MakeWH(width, height);
+    stage.moved = visualizer.offsetX != 0.f || visualizer.offsetY != 0.f || visualizer.scale != 1.f;
+    if (!stage.moved) return stage;
+    stage.matrix = SkMatrix::Translate(anchor.x() + visualizer.offsetX * width, anchor.y() + visualizer.offsetY * height);
+    stage.matrix.preScale(visualizer.scale, visualizer.scale);
+    stage.matrix.preTranslate(-anchor.x(), -anchor.y());
+    if (const auto back = stage.matrix.invert()) stage.visible = back->mapRect(stage.visible);
+    return stage;
+}
+
+float Stage::reach(SkPoint center, float least) const {
+    if (!moved) return least;
+    const float x = std::max(center.x() - visible.left(), visible.right() - center.x());
+    const float y = std::max(center.y() - visible.top(), visible.bottom() - center.y());
+    return std::max(std::hypot(x, y), least);
+}
+
+PulsePalette pulsePalette(const AudioVisualizer& visualizer, const PulsePalette& own) {
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Custom: {
+        const auto& [main, accent, ground] = visualizer.custom;
+        return {main, accent, ground, mix(ground, SkColor4f{0, 0, 0, 1}, .72f)};
+    }
     case VisualizerScheme::Default: return own;
     case VisualizerScheme::Gold: return {rgb(0xffa51f), rgb(0xff3d14), rgb(0x3a1c10), rgb(0x0a0503)};
     case VisualizerScheme::Emerald: return {rgb(0x2dffa6), rgb(0x18a8ff), rgb(0x0c3338), rgb(0x03090b)};

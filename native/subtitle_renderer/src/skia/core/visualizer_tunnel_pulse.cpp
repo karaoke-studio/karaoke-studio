@@ -50,18 +50,27 @@ struct Slice {
 
 void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame&, int tMs, float width,
                      float height, float alpha) {
-    const auto colors = pulsePalette(visualizer.scheme, kOwn);
+    const auto colors = pulsePalette(visualizer, kOwn);
     const auto& features = *visualizer.features;
     const double now = double(tMs - visualizer.startMs), seconds = now / 1000.0;
     const float unit = std::min(width, height) / 1080.f;
     const Rhythm beat = rhythmAt(features, now);
-    const float beyond = std::hypot(width, height) * .5f * 1.05f;
+    const SkPoint middle{width * .5f, height * .5f};
+    const Stage stage = stageFor(visualizer, middle, width, height);
+    const float beyond = stage.reach(middle, std::hypot(width, height) * .5f) * 1.05f;
+    // A smaller tunnel does not grow to fill the picture: it fades away where it used to leave it.
+    const float ends = std::hypot(width, height) * .5f * 1.05f, small = std::clamp((1.f - visualizer.scale) / .25f, 0.f, 1.f);
+    const auto presence = [&](float radius) {
+        return 1.f - small * std::clamp((radius / ends - .55f) / .45f, 0.f, 1.f);
+    };
     const float start = 128.f * unit; // where the wall leaves the dark at the end of the tunnel
     const SkPoint center{width * .5f + 16.f * unit * smoothNoise(seconds * .23, 71u),
                          height * .5f + 10.f * unit * smoothNoise(seconds * .19, 72u)};
     const float here = flown(features, now);
     const auto radiusAt = [&](double ms) { return start * std::exp(1.12f * (here - flown(features, ms))); };
 
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stage.matrix);
     SkPaint paint;
     if (visualizer.background) {
         paint.setShader(radial(center, beyond,
@@ -76,8 +85,10 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     paint.setBlendMode(SkBlendMode::kPlus);
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setStrokeWidth(1.3f * unit);
-    paint.setShader(radial(center, beyond, {withAlpha(colors.a, 0.f), withAlpha(colors.a, alpha * .26f), withAlpha(colors.a, alpha * .10f)},
-                           {start / beyond, .35f, 1.f}));
+    const float seams = small > 0.f ? ends : beyond;
+    paint.setShader(radial(center, seams,
+                           {withAlpha(colors.a, 0.f), withAlpha(colors.a, alpha * .26f), withAlpha(colors.a, alpha * .10f * (1.f - small))},
+                           {start / seams, .35f, 1.f}));
     for (int seam = 0; seam < 16; ++seam) {
         const float angle = kPi * .5f + float(seam) * kPi / 8.f;
         canvas.drawLine(polar(center, start, angle), polar(center, beyond, angle), paint);
@@ -98,7 +109,8 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     for (std::size_t s = 0; s + 1 < slices.size(); ++s) {
         const Slice& far = slices[s];
         const Slice& near = slices[s + 1]; // older, so further along
-        const float seen = std::min(far.radius / beyond, 1.f), fade = 1.f - .55f * seen * seen;
+        const float seen = std::min(far.radius / beyond, 1.f), fade = (1.f - .55f * seen * seen) * presence(far.radius);
+        if (fade <= 0.f) continue;
         for (int band = 0; band < kBands; ++band) {
             const float level = far.levels[std::size_t(band)];
             if (level < .07f) continue;
@@ -141,7 +153,7 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
             const float close = radius / beyond;
             SkPathBuilder ring;
             ring.addCircle(center.x(), center.y(), radius);
-            const float strength = alpha * hit.strength * (hit.bar ? .95f : .5f) * (.5f + .5f * beat.energy) * (1.f - .6f * close);
+            const float strength = alpha * hit.strength * (hit.bar ? .95f : .5f) * (.5f + .5f * beat.energy) * (1.f - .6f * close) * presence(radius);
             strokeHot(canvas, ring.detach(), hit.bar ? colors.b : colors.a, ((hit.bar ? 3.f : 1.8f) + 9.f * close) * unit,
                       strength, .75f);
         });
@@ -149,13 +161,13 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         // Dust streaming past, stretched by every leap.
         paint.setStrokeCap(SkPaint::kRound_Cap);
         const float speed = beat.punch;
-        forEachParticle(110, double(here) * .55, 1.f, .4f, 0x3d71u, [&](const Particle& p) {
+        if (visualizer.decor) forEachParticle(110, double(here) * .55, 1.f, .4f, 0x3d71u, [&](const Particle& p) {
             const auto h = [&](std::uint32_t salt) { return hash01(p.seed, salt); };
             const float radius = start * 1.05f * std::pow(beyond / start, p.age * (.75f + .5f * h(1)));
             const float angle = h(2) * 2.f * kPi, length = radius * (.015f + .22f * speed) * (.4f + h(3));
             paint.setStrokeWidth((.8f + 2.6f * radius / beyond * h(4)) * unit);
             paint.setColor4f(withAlpha(mix(h(5) < .5f ? colors.a : colors.b, kWhite, .6f),
-                                       alpha * std::min(p.age * 6.f, 1.f) * (1.f - p.age) * (.2f + .55f * h(6))));
+                                       alpha * std::min(p.age * 6.f, 1.f) * (1.f - p.age) * (.2f + .55f * h(6)) * presence(radius)));
             canvas.drawLine(polar(center, radius, angle), polar(center, radius + length, angle), paint);
         });
 

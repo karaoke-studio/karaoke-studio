@@ -21,7 +21,14 @@ struct Palette {
     SkColor4f young, old, spark;
 };
 
-Palette palette(VisualizerScheme scheme) {
+Palette palette(const AudioVisualizer& visualizer) {
+    if (visualizer.scheme == VisualizerScheme::Custom) {
+        const auto& [main, accent, ground] = visualizer.custom;
+        const SkColor4f white{1, 1, 1, 1}, black{0, 0, 0, 1};
+        return {ground, mix(ground, black, .7f), {mix(main, white, .15f), main, mix(main, black, .2f)},
+                {mix(accent, white, .15f), accent, mix(accent, black, .15f)}, main, mix(main, black, .45f),
+                mix(main, white, .35f), accent, mix(accent, white, .5f)};
+    }
     Palette colors{rgb(0x1f2236),
                    rgb(0x020d1c),
                    {rgb(0x5cf5bc), rgb(0x55f0dc), rgb(0x4fa9dc)},
@@ -32,8 +39,9 @@ Palette palette(VisualizerScheme scheme) {
                    rgb(0xd2589e),
                    rgb(0xf5c98c)};
     float main = 0.f, accent = 0.f;
-    switch (scheme) {
-    case VisualizerScheme::Default: return colors;
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Default:
+    case VisualizerScheme::Custom: return colors;
     case VisualizerScheme::Gold: main = -128.f, accent = -145.f; break;
     case VisualizerScheme::Emerald: main = -18.f, accent = 55.f; break;
     case VisualizerScheme::Ruby: main = -172.f, accent = -168.f; break;
@@ -62,10 +70,11 @@ void drawBackground(SkCanvas& canvas, const Palette& colors, SkPoint center, flo
     paint.setBlendMode(SkBlendMode::kPlus);
     paint.setShader(nullptr);
     const float step = 87.6f * unit;
-    const int columns = int(width / step / 2.f) + 1, rows = int(height / step / 2.f) + 1;
+    const int left = int(center.x() / step) + 1, right = int((width - center.x()) / step) + 1;
+    const int above = int(center.y() / step) + 1, below = int((height - center.y()) / step) + 1;
     SkPathBuilder crosses;
-    for (int row = -rows; row < rows; ++row) {
-        for (int column = -columns; column < columns; ++column) {
+    for (int row = -above; row < below; ++row) {
+        for (int column = -left; column < right; ++column) {
             const SkPoint at{center.x() + (float(column) + .5f) * step, center.y() + (float(row) + .5f) * step};
             const float away = SkPoint::Distance(at, center) / unit;
             const float side = std::clamp((away - 480.f) / 260.f, 0.f, 1.f);
@@ -321,9 +330,12 @@ void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         return;
     }
     const float unit = std::min(width / 1920.f, height / 1080.f);
-    const auto colors = palette(visualizer.scheme);
+    const auto colors = palette(visualizer);
     const SkPoint center{width * .5f, height * .5f};
-    if (visualizer.background) drawBackground(canvas, colors, center, width, height, unit, alpha);
+    const Stage stage = stageFor(visualizer, center, width, height);
+    if (visualizer.background) drawBackground(canvas, colors, stage.map(center), width, height, unit, alpha);
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stage.matrix);
 
     const float seconds = float(double(tMs) / 1000.0);
     const float zoom = unit * (.99f + .035f * swing(frame.low)); // the camera leans in with the bass
@@ -332,6 +344,7 @@ void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         BloomLayer bloom(canvas, {{2.5f * unit, .45f}, {22.f * unit, .35f}});
         const float side = std::min(755.f * zoom, width * .404f);
         for (const float direction : {-1.f, 1.f}) {
+            if (!visualizer.decor) break;
             const Dial satellite{{center.x() + direction * side, center.y()}, zoom * .3f, alpha * .8f, false};
             // They stand further away, out of focus.
             SkPaint soft;
@@ -349,7 +362,7 @@ void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         drawDial(canvas, colors, frame, visualizer, seconds, dial);
         if (visualizer.variant == VisualizerVariant::Sweep)
             drawSweep(canvas, colors, frame, tMs, center, 450.f * zoom, unit, alpha);
-        drawBurst(canvas, colors, frame, tMs, dial);
+        if (visualizer.decor) drawBurst(canvas, colors, frame, tMs, dial);
         bloom.finish();
     }
     if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, 150.f * unit, alpha);

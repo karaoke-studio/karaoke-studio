@@ -120,7 +120,7 @@ struct Row {
 
 void drawRidgePulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame&, int tMs, float width,
                     float height, float alpha) {
-    const auto colors = pulsePalette(visualizer.scheme, kOwn);
+    const auto colors = pulsePalette(visualizer, kOwn);
     const auto& features = *visualizer.features;
     const double now = double(tMs - visualizer.startMs);
     const float unit = std::min(width, height) / 1080.f;
@@ -129,10 +129,15 @@ void drawRidgePulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     const NoteMap notes(features, kBands, 50.f, 5200.f);
     const float tall = height * .40f * std::min(visualizer.intensity, 1.5f);
 
+    const Stage stage = stageFor(visualizer, {width * .5f, view.front}, width, height);
     if (visualizer.background) {
-        drawSky(canvas, colors, beat, view, height, alpha);
-        drawStars(canvas, beat, now / 1000.0, view, alpha);
+        View sky = view; // the light over the horizon follows the mountains
+        if (stage.moved) sky.horizon = std::clamp(stage.map({0.f, view.horizon}).y(), height * .1f, height * .68f);
+        drawSky(canvas, colors, beat, sky, height, alpha);
+        if (visualizer.decor) drawStars(canvas, beat, now / 1000.0, sky, alpha);
     }
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stage.matrix);
 
     // From the front backwards, remembering how high the ground already reaches in every column:
     // whatever a later row has below that is hidden behind the earlier ones.
@@ -191,13 +196,17 @@ void drawRidgePulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     };
     // The sun stands behind the mountains. It is part of the scenery, so it stays away from a
     // picture of the user's own, unless it is there to carry the cover.
-    if (visualizer.background || visualizer.cover) {
+    if ((visualizer.background && visualizer.decor) || visualizer.cover) {
         SkAutoCanvasRestore restore(&canvas, true);
         SkPathBuilder sky;
-        sky.moveTo(-10.f, -10.f);
+        const SkRect& seen = stage.visible;
+        const float ground = view.ground(view.depth(kPastSeconds));
+        sky.moveTo(seen.left() - 10.f, seen.top() - 10.f);
+        if (stage.moved) sky.lineTo(seen.left() - 10.f, ground).lineTo(0.f, ground);
         for (int c = 0; c < columns; ++c)
-            sky.lineTo(float(c) * step, std::min(top[std::size_t(c)], view.ground(view.depth(kPastSeconds))));
-        sky.lineTo(width + 10.f, -10.f).close();
+            sky.lineTo(float(c) * step, std::min(top[std::size_t(c)], ground));
+        if (stage.moved) sky.lineTo(width, ground).lineTo(seen.right() + 10.f, ground);
+        sky.lineTo(seen.right() + 10.f, seen.top() - 10.f).close();
         canvas.clipPath(sky.detach(), true);
         drawSun(canvas, colors, visualizer, beat, view, height, alpha);
     }
@@ -253,6 +262,7 @@ void drawRidgePulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
             canvas.drawPath(closed(view.front), fill);
         }
     }
+    placed.restore();
     if (visualizer.progress)
         drawProgressBar(canvas, progressAt(visualizer, tMs), width * .03f, width * .97f, height * .955f,
                         mix(colors.a, kWhite, .5f), colors.a, unit, alpha);

@@ -24,8 +24,12 @@ struct Palette {
     SkColor4f line, glow, echo, cloud, bg;
 };
 
-Palette palette(VisualizerScheme scheme) {
-    switch (scheme) {
+Palette palette(const AudioVisualizer& visualizer) {
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Custom: {
+        const auto& [main, accent, ground] = visualizer.custom;
+        return {main, mix(main, accent, .5f), accent, mix(accent, SkColor4f{.6f, .6f, .65f, 1}, .6f), ground};
+    }
     // The look of the TouchDesigner recording: a magenta line, violet glow, blue echoes.
     case VisualizerScheme::Default:
         return {rgb(0xff5ad0), rgb(0xc060ff), rgb(0x5a4cff), rgb(0x7f9cc0), rgb(0x000000)};
@@ -36,7 +40,7 @@ Palette palette(VisualizerScheme scheme) {
     case VisualizerScheme::Violet: return {rgb(0xd8b0ff), rgb(0x9a60ff), rgb(0x4058ff), rgb(0x8a80c8), rgb(0x020106)};
     case VisualizerScheme::Rose: return {rgb(0xffa0dc), rgb(0xff50b8), rgb(0xff3060), rgb(0xc08aa8), rgb(0x050104)};
     }
-    return palette(VisualizerScheme::Default);
+    return {};
 }
 
 // Height of the spectrum line at each drawn point: the analysis bands, sharpened into
@@ -168,7 +172,7 @@ void drawSparks(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& 
 
 void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha) {
-    const auto colors = palette(visualizer.scheme);
+    const auto colors = palette(visualizer);
     const float unit = std::min(width, height) / 1080.f;
     const SkPoint center{width * .5f, height * .5f};
     if (visualizer.background) {
@@ -176,15 +180,16 @@ void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         bg.setColor4f(withAlpha(colors.bg, alpha));
         canvas.drawPaint(bg);
     }
-    drawWisps(canvas, colors, frame, tMs, width, height, unit, alpha);
+    if (visualizer.decor) drawWisps(canvas, colors, frame, tMs, width, height, unit, alpha);
     const float left = 0.f, right = width, amplitude = height * .26f;
     const int rate = visualizer.features ? visualizer.features->rate : 120;
 
     SkAutoCanvasRestore restore(&canvas, true);
+    canvas.concat(stageFor(visualizer, center, width, height).matrix);
     // TouchDesigner scales and turns the finished picture with the bass.
     const float bass = std::clamp(frame.low, 0.f, 1.f);
     canvas.translate(center.x(), center.y());
-    canvas.rotate((bass - .35f) * 2.f);
+    if (visualizer.decor) canvas.rotate((bass - .35f) * 2.f);
     canvas.scale(1.f + .1f * bass, 1.f + .1f * bass);
     canvas.translate(-center.x(), -center.y());
 
@@ -214,7 +219,7 @@ void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
               .45f);
     strokeHot(canvas, linePath(now, now.down, width, center.y(), 1.f, 3.f * unit), colors.line, 3.f * unit, alpha,
               .45f);
-    drawSparks(canvas, colors, frame, tMs, width, center.y(), amplitude, unit, alpha);
+    if (visualizer.decor) drawSparks(canvas, colors, frame, tMs, width, center.y(), amplitude, unit, alpha);
     bloom.finish();
     if (visualizer.cover) {
         // The cover sits on the quiet left end of the lines, in a thin ring.

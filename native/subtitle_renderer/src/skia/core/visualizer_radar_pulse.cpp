@@ -128,7 +128,7 @@ void addBlock(SkPathBuilder& path, SkPoint center, float near, float far, float 
 
 void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs, float width,
                     float height, float alpha) {
-    const auto colors = pulsePalette(visualizer.scheme, kOwn);
+    const auto colors = pulsePalette(visualizer, kOwn);
     const auto& features = *visualizer.features;
     const double now = double(tMs - visualizer.startMs);
     const float seconds = float(now / 1000.0), unit = std::min(width, height) / 1080.f;
@@ -142,6 +142,9 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     const std::vector<Strike> struck = strikes(features, parts, division, seconds);
     const float pointing = handAt(struck, seconds) * 2.f * kPi - kPi * .5f;
 
+    const Stage stage = stageFor(visualizer, center, width, height);
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stage.matrix);
     SkPaint paint;
     if (visualizer.background) {
         paint.setShader(radial(center, reach * 1.1f,
@@ -154,7 +157,7 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     paint.setAntiAlias(true);
 
     // Small crosses all over the picture, lit by the wave every beat sends out.
-    {
+    if (visualizer.decor) {
         LightMap crosses(2, 6);
         const float cell = 60.f * unit;
         const auto wave = [&](float distance) {
@@ -167,8 +170,10 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
             });
             return light;
         };
-        for (float y = std::fmod(center.y(), cell); y < height; y += cell)
-            for (float x = std::fmod(center.x(), cell); x < width; x += cell) {
+        const SkRect& seen = stage.visible;
+        const auto first = [cell](float middle, float edge) { return middle - std::floor((middle - edge) / cell) * cell; };
+        for (float y = first(center.y(), seen.top()); y < seen.bottom(); y += cell)
+            for (float x = first(center.x(), seen.left()); x < seen.right(); x += cell) {
                 const float distance = std::hypot(x - center.x(), y - center.y());
                 if (distance < base) continue;
                 const SkPoint light = wave(distance);
@@ -362,6 +367,7 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     bloom.finish();
     if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, rim * .5f, alpha);
     restore.restore();
+    placed.restore();
     if (visualizer.progress)
         drawProgressBar(canvas, progressAt(visualizer, tMs), width * .03f, width * .97f, height * .955f,
                         mix(colors.a, kWhite, .5f), colors.a, unit, alpha);

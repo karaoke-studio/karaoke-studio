@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional
 from krok_helper.errors import ProcessingError
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.audio_visualizer import (
+    COLOR_SCHEME_CUSTOM,
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
 )
@@ -62,6 +63,14 @@ class VisualizerScene:
         }
         if config.meter == "6/8" and config.variant == "pulse":
             ir["beat_division"] = 3  # 一拍是附点四分音符，内含三个八分音符
+        if config.color_scheme == COLOR_SCHEME_CUSTOM:
+            ir["custom_colors"] = list(config.custom_colors)
+        for key, neutral in (("offset_x", 0.0), ("offset_y", 0.0), ("scale", 1.0)):
+            value = round(float(getattr(config, key)), 4)
+            if value != neutral:
+                ir[key] = value
+        if not config.show_decor:
+            ir["show_decor"] = False
         if config.cover_image:
             ir["cover_image"] = config.cover_image
         return ir

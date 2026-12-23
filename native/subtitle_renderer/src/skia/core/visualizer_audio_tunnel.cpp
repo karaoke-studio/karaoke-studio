@@ -27,12 +27,18 @@ struct Palette {
     SkColor4f line, dot, flash, edge, wall, haze, lamp;
 };
 
-Palette palette(VisualizerScheme scheme) {
+Palette palette(const AudioVisualizer& visualizer) {
+    if (visualizer.scheme == VisualizerScheme::Custom) {
+        const auto& [main, accent, ground] = visualizer.custom;
+        const SkColor4f white{1, 1, 1, 1}, black{0, 0, 0, 1};
+        return {main, mix(accent, white, .3f), mix(main, white, .6f), mix(main, black, .35f), mix(ground, main, .1f), ground, accent};
+    }
     Palette colors{{.50f, .19f, .97f, 1}, {.60f, .62f, .95f, 1},      {1, .70f, 1, 1}, {.42f, .17f, .72f, 1},
                    {.12f, .03f, .30f, 1}, {.115f, .040f, .34f, 1}, {.42f, .43f, .95f, 1}};
     float turn = 0.f;
-    switch (scheme) {
-    case VisualizerScheme::Default: return colors;
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Default:
+    case VisualizerScheme::Custom: return colors;
     case VisualizerScheme::Gold: turn = 130.f; break;
     case VisualizerScheme::Emerald: turn = -112.f; break;
     case VisualizerScheme::Ruby: turn = 88.f; break;
@@ -270,15 +276,23 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         drawTunnelPulse(canvas, visualizer, frame, tMs, width, height, alpha);
         return;
     }
-    const auto colors = palette(visualizer.scheme);
+    const auto colors = palette(visualizer);
     const float unit = std::min(width / 1920.f, height / 1080.f);
     const SkPoint center{width * .5f, height * .5f};
     const bool hexagon = visualizer.variant == VisualizerVariant::Hexagon;
     const double now = double(tMs - visualizer.startMs);
     const float loud = frame.features ? amplitudeAt(*frame.features, now) : 0.f;
+    const Stage stage = stageFor(visualizer, center, width, height);
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stage.matrix);
     if (visualizer.background) drawBackground(canvas, colors, center, unit, alpha, hexagon ? .65f : .4f);
 
-    const float beyond = std::hypot(width, height) * .5f + 90.f * unit;
+    const float beyond = stage.reach(center, std::hypot(width, height) * .5f) + 90.f * unit;
+    // Where a flight ends. Usually out of the picture; in a smaller tunnel the rings fade out there.
+    const float last = 110.f * 1500.f / (1000.f - kTravel) * unit;
+    const auto presence = [&](const Ring& ring) {
+        return beyond <= last ? alpha : alpha * std::clamp((last - 110.f * ring.scale) / (.35f * last), 0.f, 1.f);
+    };
     std::vector<Ring> rings; // from the centre outwards, the one still being made first
     const Pace pace = hexagon ? kHexagons : kCircles;
     const auto newest = std::int64_t(std::floor(now / pace.emitMs));
@@ -301,16 +315,21 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     // would dim what lies behind them there.
     if (visualizer.background && !hexagon)
         for (const Ring& ring : rings)
-            if (((ring.index % 5) + 5) % 5 == 1) drawWall(canvas, colors, ring, center, alpha);
+            if (((ring.index % 5) + 5) % 5 == 1) drawWall(canvas, colors, ring, center, presence(ring));
     {
         BloomLayer bloom(canvas, {{5.f * unit, .5f}, {18.f * unit, .55f}, {70.f * unit, .42f}});
         for (const Ring& ring : rings) {
-            if (hexagon) drawHexagonRing(canvas, colors, ring, visualizer.intensity, center, unit, alpha);
-            else drawCircleRing(canvas, colors, ring, visualizer.intensity, center, unit, alpha);
+            if (hexagon) drawHexagonRing(canvas, colors, ring, visualizer.intensity, center, unit, presence(ring));
+            else drawCircleRing(canvas, colors, ring, visualizer.intensity, center, unit, presence(ring));
         }
         bloom.finish();
     }
-    if (visualizer.background) drawLamp(canvas, colors, center, height, unit, loud, alpha);
+    if (visualizer.background) { // hangs from the top of the frame, wherever the tunnel is
+        placed.restore();
+        drawLamp(canvas, colors, center, height, unit, loud, alpha);
+    }
+    SkAutoCanvasRestore placedAgain(&canvas, true);
+    if (visualizer.background) canvas.concat(stage.matrix);
     SkPaint disc;
     disc.setAntiAlias(true);
     disc.setColor4f(SkColor4f{.02f, .012f, .035f, alpha});

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PyQt6.QtGui import QColor
 
 from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.domain.audio_visualizer import (
@@ -16,11 +17,15 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     INTENSITY_MAX,
     VISUALIZER_PRESETS,
     VISUALIZER_PRESET_DOT_WAVE,
+    PLACEMENT_RESET,
     AudioVisualizerConfig,
     VisualizerAnalysisParams,
     audio_visualizer_from_dict,
     audio_visualizer_to_dict,
+    bottom_placement,
+    strip_placement,
     variants_for,
+    with_shape,
 )
 from krok_helper.subtitle_render.engine.visualizer import analysis
 from krok_helper.subtitle_render.engine.visualizer import cache as visualizer_cache
@@ -1257,3 +1262,164 @@ def test_preset_backdrop_only_replaces_a_solid_background(tmp_path) -> None:
     off = AudioVisualizerConfig(enabled=True, show_background=False)
     assert config_for_background(off, BackgroundSource(kind="solid"), None) is off
     assert config_for_background(None, BackgroundSource(kind="solid"), None) is None
+
+
+# --------------------------------------------------------------------------- 自定义颜色与位置
+
+
+CUSTOM = AudioVisualizerConfig(enabled=True, preset="led_equalizer", color_scheme="custom",
+                               custom_colors=("#FF8000", "#00FFCC", "#102030"), offset_x=-0.1, offset_y=0.255,
+                               scale=0.8, show_decor=False)
+
+
+def test_custom_colors_and_placement_round_trip() -> None:
+    assert audio_visualizer_from_dict(audio_visualizer_to_dict(CUSTOM)) == CUSTOM.normalized()
+    assert CUSTOM.analysis_params() == AudioVisualizerConfig(preset="led_equalizer").analysis_params()
+
+
+def test_custom_colors_and_placement_tolerate_garbage() -> None:
+    default = AudioVisualizerConfig()
+    broken = audio_visualizer_from_dict({"custom_colors": ["#abcdef", "red", 7], "offset_x": "left",
+                                         "offset_y": 9, "scale": 0, "show_decor": None})
+    assert broken.custom_colors == ("#ABCDEF", *default.custom_colors[1:])
+    assert (broken.offset_x, broken.offset_y, broken.scale, broken.show_decor) == (0.0, 1.0, 0.1, True)
+    assert audio_visualizer_from_dict({"custom_colors": "#112233"}).custom_colors == default.custom_colors
+
+
+def test_scene_ir_mentions_colors_and_placement_only_when_used(tmp_path) -> None:
+    fields = {"custom_colors", "offset_x", "offset_y", "scale", "show_decor"}
+    assert not fields & set(_scene(tmp_path).to_ir())
+    assert not fields & set(_scene(tmp_path, custom_colors=CUSTOM.custom_colors).to_ir())
+    ir = _scene(tmp_path, **{key: getattr(CUSTOM, key) for key in (*fields, "color_scheme")}).to_ir()
+    assert {key: ir[key] for key in fields} == {"custom_colors": ["#FF8000", "#00FFCC", "#102030"], "offset_x": -0.1,
+                                                "offset_y": 0.255, "scale": 0.8, "show_decor": False}
+
+
+def test_quick_placement_follows_the_shape_until_it_is_changed_by_hand() -> None:
+    bars = AudioVisualizerConfig(preset="led_equalizer")
+    strip = replace(bars, **strip_placement("led_equalizer", "default"))
+    line = with_shape(strip, "neon_ring", "linear_bands")
+    assert strip_placement("neon_ring", "linear_bands").items() <= vars(line).items()
+    # 圆形没有细条：改用它自己的贴底部位置，强度与装饰恢复原样。
+    ring = with_shape(strip, "neon_ring", "default")
+    assert {**PLACEMENT_RESET, **bottom_placement("neon_ring", "default")}.items() <= vars(ring).items()
+    by_hand = replace(bars, offset_x=0.1, offset_y=-0.2)
+    assert vars(with_shape(by_hand, "neon_ring", "default")).items() >= {"offset_x": 0.1, "offset_y": -0.2}.items()
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize(("preset", "variant"), IMPLEMENTED_SHAPES)
+def test_sidecar_colors_every_shape_with_the_custom_colors(binary, tmp_path, preset, variant) -> None:
+    def tint(colors):
+        ir = _scene(tmp_path, preset=preset, variant=variant, color_scheme="custom", custom_colors=colors).to_ir()
+        return _render(binary, ir, [2_600])[0][..., :3].astype(int).sum(axis=(0, 1))
+
+    red = tint(("#FF2010", "#FF6040", "#300000"))
+    blue = tint(("#1020FF", "#4060FF", "#000030"))
+    assert red[0] > 1.3 * red[2] and blue[2] > 1.3 * blue[0]
+
+
+def _middle(frame) -> tuple[float, float]:
+    alpha = frame[..., 3].astype(float) ** 2  # 图案比四周的光晕重
+    ys, xs = np.indices(alpha.shape)
+    return float((alpha * xs).sum() / alpha.sum()), float((alpha * ys).sum() / alpha.sum())
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize(("preset", "variant"), IMPLEMENTED_SHAPES)
+def test_sidecar_moves_and_resizes_every_shape(binary, tmp_path, preset, variant) -> None:
+    def frame(**placement):
+        ir = _scene(tmp_path, preset=preset, variant=variant, show_background=False, show_progress=False,
+                    show_decor=False, **placement).to_ir()
+        return _render(binary, ir, [2_600])[0]
+
+    small = {"scale": 0.4}
+    here = _middle(frame(**small))
+    moved = _middle(frame(**small, offset_x=0.2, offset_y=-0.2))
+    # 贯穿画面的线与满屏的点阵不随中心整体移动，只要求明显偏过去。
+    least = 0.35 if preset in {"audio_tunnel", "dot_wave", "hud_radar", "neon_ring"} else 0.6
+    assert moved[0] - here[0] > least * 0.2 * 480 and here[1] - moved[1] > least * 0.2 * 270
+    full = frame()
+    assert (frame(**small)[..., 3] > 128).sum() < 0.6 * (full[..., 3] > 128).sum()
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize(("preset", "variant"), [shape for shape in IMPLEMENTED_SHAPES if strip_placement(*shape)])
+def test_sidecar_keeps_a_strip_inside_the_black_bar(binary, tmp_path, preset, variant) -> None:
+    ir = _scene(tmp_path, preset=preset, variant=variant, show_background=False,
+                **strip_placement(preset, variant)).to_ir()
+    solid = _render(binary, ir, [2_600])[0][..., 3] > 160
+    bar = 270 * (1 - 16 / 9 / 2.39) / 2
+    assert solid[int(270 - bar):].sum() > 200
+    assert solid[: int(270 - bar)].sum() < 0.05 * solid.sum()
+
+
+@pytest.mark.real_skia
+def test_sidecar_background_fills_the_frame_wherever_the_shape_is(binary, tmp_path) -> None:
+    for preset, variant in IMPLEMENTED_SHAPES:
+        ir = _scene(tmp_path, preset=preset, variant=variant, scale=0.3, offset_x=0.4, offset_y=0.4).to_ir()
+        assert _render(binary, ir, [2_600])[0][..., 3].min() == 255, (preset, variant)
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("broken", [{"custom_colors": ["#FF0000"]}, {"custom_colors": ["red", "#000000", "#000000"]},
+                                    {"scale": 0}, {"offset_x": "left"}])
+def test_sidecar_refuses_broken_colors_and_placement(binary, tmp_path, broken) -> None:
+    from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+
+    ir = dict(_scene(tmp_path, color_scheme="custom").to_ir(), **broken)
+    with pytest.raises(NativeRendererError):
+        _render(binary, ir, [900])
+
+
+def test_editor_offers_color_buttons_for_the_custom_scheme_only(editor) -> None:
+    host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    assert ed._custom_colors.isHidden()
+    ed._scheme_combo.setCurrentIndex(ed._scheme_combo.findData("custom"))
+    assert not ed._custom_colors.isHidden()
+    # 透明度不保留；按钮显示的就是存下来的颜色。
+    ed._color_buttons[0].colorEntered.emit("#80FF8000")
+    assert emitted[-1].custom_colors[0] == "#FF8000" == ed._color_buttons[0].color.upper()
+    assert emitted[-1].custom_colors[1:] == AudioVisualizerConfig().custom_colors[1:]
+    picked: list = []
+    host._begin_screen_color_pick = lambda button, apply: (picked.append(button), apply(QColor("#123456")))
+    ed._color_buttons[2].screenPickRequested.emit()
+    assert picked == [ed._color_buttons[2]] and emitted[-1].custom_colors[2] == "#123456"
+
+
+def test_editor_places_the_spectrum(editor) -> None:
+    _host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True, preset="led_equalizer"))
+    ed._offset_x_spin.setValue(-12)
+    ed._scale_spin.setValue(70)
+    assert (emitted[-1].offset_x, emitted[-1].scale) == (-0.12, 0.7)
+    ed._strip_button.click()
+    assert strip_placement("led_equalizer", "default").items() <= vars(emitted[-1]).items()
+    assert ed._intensity_spin.value() == 15 and not ed._decor_check.isChecked()
+    ed._reset_place_button.click()
+    assert PLACEMENT_RESET.items() <= vars(emitted[-1]).items()
+    ed._cards["neon_ring"].chosen.emit("neon_ring")
+    assert not ed._strip_button.isEnabled() and ed._bottom_button.isEnabled()
+    ed._bottom_button.click()
+    assert bottom_placement("neon_ring", "default").items() <= vars(emitted[-1]).items()
+    ed._cards["particle_halo"].chosen.emit("particle_halo")
+    assert not ed._decor_check.isEnabled()
+
+
+@pytest.mark.real_skia
+def test_editor_draws_every_thumbnail_although_the_queue_is_shorter(binary, qapp, editor, monkeypatch) -> None:
+    from krok_helper.subtitle_render.frontend.properties.controls import skia_thumbnail_clips, skia_thumbnail_service
+
+    monkeypatch.setattr(skia_thumbnail_clips, "VISUALIZER_THUMB_TIMES", (1_000, 2_000))
+    monkeypatch.setattr(skia_thumbnail_service.SkiaThumbnailService, "enabled", staticmethod(lambda: True))
+    host, ed, _emitted = editor
+    host.show()
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    ed.set_config(AudioVisualizerConfig(enabled=True, color_scheme="custom", custom_colors=("#118833",) * 3))
+    assert len(ed._cards) > skia_thumbnail_service._MAX_PENDING
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not all(card._skia.ready for card in ed._cards.values()):
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert [preset for preset, card in ed._cards.items() if not card._skia.ready] == []

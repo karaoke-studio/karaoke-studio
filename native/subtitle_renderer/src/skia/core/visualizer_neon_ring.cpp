@@ -20,8 +20,13 @@ struct Palette {
     SkColor4f core, glow, fill, bgInner, bgOuter;
 };
 
-Palette palette(VisualizerScheme scheme) {
-    switch (scheme) {
+Palette palette(const AudioVisualizer& visualizer) {
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Custom: {
+        const auto& [main, accent, ground] = visualizer.custom;
+        const SkColor4f white{1, 1, 1, 1}, black{0, 0, 0, 1};
+        return {mix(accent, white, .4f), main, mix(main, accent, .35f), ground, mix(ground, black, .72f)};
+    }
     case VisualizerScheme::Default: return {rgb(0xc8f6ff), rgb(0x2ab8ff), rgb(0x2a6cff), rgb(0x30365a), rgb(0x0a0b18)};
     case VisualizerScheme::Gold: return {rgb(0xfff0c0), rgb(0xffaa22), rgb(0xff7000), rgb(0x4a3020), rgb(0x0e0805)};
     case VisualizerScheme::Emerald: return {rgb(0xd0fff0), rgb(0x22e6a8), rgb(0x00b57c), rgb(0x24433e), rgb(0x060d0c)};
@@ -29,13 +34,14 @@ Palette palette(VisualizerScheme scheme) {
     case VisualizerScheme::Violet: return {rgb(0xeee0ff), rgb(0xa060ff), rgb(0x6a2cff), rgb(0x382c5c), rgb(0x0b0918)};
     case VisualizerScheme::Rose: return {rgb(0xffe0f2), rgb(0xff55bc), rgb(0xe8208e), rgb(0x4c2846), rgb(0x0f0710)};
     }
-    return palette(VisualizerScheme::Default);
+    return {};
 }
 
 // `base` paints the dark gradient, only when the preset supplies the background; the light
-// on top of it (haze, the source below, triangles and bokeh) is added over any background.
+// on top of it (haze round `middle`, the source below, triangles and bokeh) is added over any
+// background.
 void drawBackground(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, SkPoint center,
-                    float width, float height, float unit, float alpha, bool base) {
+                    SkPoint middle, float width, float height, float unit, float alpha, bool base, bool decor) {
     SkPaint paint;
     if (base) {
         paint.setShader(linear({0, 0}, {0, height},
@@ -47,11 +53,12 @@ void drawBackground(SkCanvas& canvas, const Palette& colors, const VisualizerFra
     }
     paint.setBlendMode(SkBlendMode::kPlus);
     // Haze around the ring.
-    paint.setShader(radial(center, height * .95f,
+    paint.setShader(radial(middle, height * .95f,
                            {withAlpha(mix(colors.bgInner, colors.glow, .25f), alpha * (.2f + .14f * frame.low)),
                             withAlpha(colors.bgInner, alpha * .16f), withAlpha(colors.bgInner, 0.f)},
                            {0.f, .45f, 1.f}));
     canvas.drawPaint(paint);
+    if (!decor) return;
     // The light source just below the frame, flaring sideways.
     const SkPoint source{center.x(), height * 1.04f};
     const float glow = alpha * (.55f + .45f * frame.low + .25f * frame.pulse);
@@ -74,12 +81,12 @@ void drawBackground(SkCanvas& canvas, const Palette& colors, const VisualizerFra
     for (int block = 0; block < 6; ++block) {
         const auto h = [block](std::uint32_t salt) { return hash01(std::uint32_t(block), 0xb10cu ^ salt); };
         const float orbit = float(seconds) * (.006f + .01f * h(1)) * (h(2) < .5f ? 1.f : -1.f);
-        const SkPoint middle = polar(center, diagonal * (.18f + .28f * h(3)), h(4) * 2.f * kPi + orbit);
+        const SkPoint at = polar(center, diagonal * (.18f + .28f * h(3)), h(4) * 2.f * kPi + orbit);
         const float size = (300.f + 380.f * h(5)) * unit;
         const float spin = h(6) * 2.f * kPi + float(seconds) * (.015f + .025f * h(7)) * (h(8) < .5f ? 1.f : -1.f);
         SkPathBuilder triangle;
         for (int corner = 0; corner < 3; ++corner) {
-            const SkPoint p = polar(middle, size * (.55f + .45f * h(12 + corner)),
+            const SkPoint p = polar(at, size * (.55f + .45f * h(12 + corner)),
                                     spin + float(corner) * 2.f * kPi / 3.f + (h(9 + corner) - .5f) * .6f);
             corner == 0 ? triangle.moveTo(p) : triangle.lineTo(p);
         }
@@ -398,10 +405,12 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         drawNeonPulse(canvas, visualizer, frame, tMs, width, height, alpha);
         return;
     }
-    const auto colors = palette(visualizer.scheme);
+    const auto colors = palette(visualizer);
     const float unit = std::min(width, height) / 1080.f;
     const SkPoint center{width * .5f, height * .5f};
-    drawBackground(canvas, colors, frame, tMs, center, width, height, unit, alpha, visualizer.background);
+    const Stage stage = stageFor(visualizer, center, width, height);
+    drawBackground(canvas, colors, frame, tMs, center, stage.map(center), width, height, unit, alpha, visualizer.background,
+                   visualizer.decor);
     const float flash = std::clamp(frame.pulse, 0.f, 1.f);
     const bool circular = visualizer.variant == VisualizerVariant::Default
         || visualizer.variant == VisualizerVariant::CircularBands;
@@ -428,12 +437,14 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         }
     }
     const float diagonal = std::hypot(width, height);
-    const SkMatrix camera = cameraMatrix(tMs, frame, center, unit, .03f, 12.f, .6f);
+    const bool still = !visualizer.decor && !circular;
+    const SkMatrix camera = still ? SkMatrix() : cameraMatrix(tMs, frame, center, unit, .03f, 12.f, .6f);
     // Like the template's particle systems, the splinters and panes start sparse and build up.
     const float warm = std::clamp(float(tMs - visualizer.startMs - 2500) / 6000.f, 0.f, 1.f);
 
     {
     SkAutoCanvasRestore restore(&canvas, true);
+    canvas.concat(stage.matrix);
     canvas.concat(camera);
     if (circular) {
         // Light from behind the ring, deep red-pink, swelling with the bass.
@@ -445,9 +456,9 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
                               {0.f, .45f, 1.f}));
         canvas.drawPaint(glow);
         drawRadialStreaks(canvas, colors, half, center, radius, rotation, unit, alpha * (spikes ? .55f : 1.f));
-        if (spikes) drawGlassPanes(canvas, colors, frame, tMs, center, radius, diagonal * .35f, unit, alpha, warm);
+        if (spikes && visualizer.decor) drawGlassPanes(canvas, colors, frame, tMs, center, radius, diagonal * .35f, unit, alpha, warm);
     }
-    else drawLightColumns(canvas, colors, half, width * .03f, width * .97f, center.y(), height, unit, alpha);
+    else if (visualizer.decor) drawLightColumns(canvas, colors, half, width * .03f, width * .97f, center.y(), height, unit, alpha);
     if (circular && visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius * .82f, alpha);
     {
         LensLayer lens(canvas, tMs, center, unit, alpha * (.10f + .25f * flash), 0.f);
@@ -456,7 +467,9 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
             BloomLayer bloom(canvas, unit, (circular && spikes ? 1.05f : 1.15f) + .35f * flash, circular && spikes ? 1.6f : 1.4f,
                              circular && spikes ? withAlpha(mix(colors.core, colors.fill, .55f), .9f)
                                                 : withAlpha(mix(colors.core, colors.glow, .5f), .9f));
-            if (circular) {
+            if (!visualizer.decor) {
+                // The spectrum alone.
+            } else if (circular) {
                 drawSplinters(canvas, colors, frame, tMs, unit, diagonal * (spikes ? .5f : .36f), alpha, warm, !spikes,
                               [&](const auto& h, SkPoint& start, SkPoint& direction) {
                                   const float angle = h(1) * 2.f * kPi;

@@ -26,7 +26,14 @@ struct Palette {
     SkColor4f ticks = bars, swirl = bars;
 };
 
-Palette palette(VisualizerScheme scheme, bool dotRing, bool swirl) {
+Palette palette(const AudioVisualizer& visualizer, bool dotRing, bool swirl) {
+    if (visualizer.scheme == VisualizerScheme::Custom) {
+        const auto& [main, accent, ground] = visualizer.custom;
+        const SkColor4f white{1, 1, 1, 1}, black{0, 0, 0, 1};
+        return {main, mix(main, white, .3f), mix(accent, white, .45f), accent,
+                {ground, mix(ground, accent, .12f), mix(ground, black, .7f), mix(ground, black, .97f)},
+                main, mix(accent, black, .3f)};
+    }
     Palette colors{{1, 0, .46f, 1},
                    {1, .27f, 1, 1},
                    {1, .56f, .76f, 1},
@@ -45,8 +52,9 @@ Palette palette(VisualizerScheme scheme, bool dotRing, bool swirl) {
         colors.sky[3] = {0, .27f, .82f, 1};
     }
     float turn = 0.f, pale = 0.f;
-    switch (scheme) {
-    case VisualizerScheme::Default: return colors;
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Default:
+    case VisualizerScheme::Custom: return colors;
     case VisualizerScheme::Gold: turn = 72.f; break;
     case VisualizerScheme::Emerald: turn = -168.f; break;
     case VisualizerScheme::Ruby: turn = 26.f; break;
@@ -276,22 +284,26 @@ void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Visu
     using Style = SpectrumRing::Style;
     const bool dotRing = visualizer.variant == VisualizerVariant::DotRing;
     const bool swirl = visualizer.variant == VisualizerVariant::Swirl;
-    const auto colors = palette(visualizer.scheme, dotRing, swirl);
+    const auto colors = palette(visualizer, dotRing, swirl);
     const float unit = std::min(width, height) / 1080.f;
     const SkPoint center{width * .5f, height * .5f};
     const SkColor4f white{1, 1, 1, 1};
     if (visualizer.background) drawBackground(canvas, colors, width, height, alpha, swirl);
 
+    const Stage stage = stageFor(visualizer, center, width, height);
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stage.matrix);
     const float radius = 267.f * unit;
     // Pixels at level 1 for a layer of the given nominal height.
     const auto reach = [&](float nominal) { return nominal * .1145f * unit * visualizer.intensity; };
     const float coverRadius = swirl ? 200.f * unit : radius - 4.f * unit;
     if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, coverRadius, alpha);
-    drawDebris(canvas, frame, tMs, center, width, height, unit, alpha, dotRing, swirl);
+    if (visualizer.decor) drawDebris(canvas, frame, tMs, center, width, height, unit, alpha, dotRing, swirl);
     const auto finish = [&] {
         if (visualizer.progress)
             drawProgressArc(canvas, progressAt(visualizer, tMs), center, radius * .6f, white, colors.barCore, unit,
                             alpha);
+        placed.restore();
         if (visualizer.background) drawVignette(canvas, center, width, height, alpha);
     };
     if (swirl) {
@@ -301,7 +313,9 @@ void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Visu
     }
 
     if (!dotRing) {
-        const float left = -36.f * unit, right = width + 12.f * unit, y = center.y() - 4.f * unit;
+        // The lines run out of the picture on both sides, wherever the ring stands.
+        const float left = std::min(stage.visible.left(), 0.f) - 36.f * unit;
+        const float right = std::max(stage.visible.right(), width) + 12.f * unit, y = center.y() - 4.f * unit;
         const float reachLeft = center.x() - 260.f * unit, reachRight = center.x() + 272.f * unit;
         for (const Style style : {Style::Line, Style::Bars}) {
             SpectrumRing low{20, 2000, 74, 0, reach(1400), style, true, true};

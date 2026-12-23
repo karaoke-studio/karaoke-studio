@@ -29,7 +29,7 @@ struct Palette {
     SkColor4f block; // the tumbling blocks and shards
 };
 
-Palette palette(VisualizerScheme scheme, VisualizerVariant variant) {
+Palette palette(const AudioVisualizer& visualizer) {
     const auto make = [](std::uint32_t main, std::uint32_t core, std::uint32_t tip, std::uint32_t deep,
                          std::uint32_t block = 0) {
         return Palette{rgb(main), rgb(core), rgb(tip), rgb(deep), rgb(block ? block : main)};
@@ -38,7 +38,11 @@ Palette palette(VisualizerScheme scheme, VisualizerVariant variant) {
         return Palette{rgb(main), rgb(core), mix(rgb(main), rgb(core), .35f), mix(rgb(main), rgb(0x000000), .82f),
                        rgb(main)};
     };
-    switch (scheme) {
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Custom: {
+        const auto& [main, accent, ground] = visualizer.custom;
+        return {main, mix(accent, SkColor4f{1, 1, 1, 1}, .55f), accent, ground, accent};
+    }
     case VisualizerScheme::Gold: return scheme_only(0xffa62a, 0xfff0c0);
     case VisualizerScheme::Emerald: return scheme_only(0x22e6a0, 0xd8fff0);
     case VisualizerScheme::Ruby: return scheme_only(0xff2f45, 0xffd8dc);
@@ -47,7 +51,7 @@ Palette palette(VisualizerScheme scheme, VisualizerVariant variant) {
     case VisualizerScheme::Default: break;
     }
     // Each style keeps the colours it has in the template.
-    switch (variant) {
+    switch (visualizer.variant) {
     case VisualizerVariant::FineLines: return make(0xff14cc, 0xffd8f6, 0xff4ce6, 0x5c0040);
     case VisualizerVariant::Mountain: return make(0xff2408, 0xffeec4, 0xf49ce4, 0x480600, 0xff7a14);
     case VisualizerVariant::ParticleStream: return make(0x24ff20, 0xe8ffc0, 0x9cff40, 0x032002);
@@ -126,7 +130,7 @@ void drawBase(SkCanvas& canvas, const Palette& colors, float throb, SkPoint focu
         paint.setShader(linear({0, 0}, {0, height},
                                {withAlpha(mix(colors.deep, rgb(0x000000), .72f), alpha), withAlpha(lit, alpha),
                                 withAlpha(mix(colors.deep, rgb(0x000000), .4f), alpha)},
-                               {0.f, focus.y() / height, 1.f}));
+                               {0.f, std::clamp(focus.y() / height, .02f, .98f), 1.f}));
     }
     canvas.drawPaint(paint);
     // Vignette.
@@ -183,7 +187,7 @@ void drawCube(SkCanvas& canvas, SkPoint at, float size, float yaw, float pitch, 
 }
 
 void drawAtmosphere(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, int tMs, SkPoint focus,
-                    bool radialStyle, bool cubes, float warm, float glow, float throb, float width, float height, float unit,
+                    bool radialStyle, bool decor, bool cubes, float warm, float glow, float throb, float width, float height, float unit,
                     float alpha) {
     SkPaint paint;
     paint.setAntiAlias(true);
@@ -205,6 +209,7 @@ void drawAtmosphere(SkCanvas& canvas, const Palette& colors, const VisualizerFra
     }
     canvas.drawPaint(paint);
     paint.setShader(nullptr);
+    if (!decor) return;
     // Translucent blocks tumbling slowly out of focus: cubes in the first style, pyramids'
     // triangular faces in the others. Like the template's, they build up over the first seconds.
     const double seconds = double(tMs) / 1000.0;
@@ -279,22 +284,24 @@ void drawTrack(SkCanvas& canvas, const Palette& colors, float y, float left, flo
 }
 
 void drawStripedBars(SkCanvas& canvas, const Palette& colors, const std::vector<float>& h, float baseline,
-                     float width, float height, float unit, float alpha) {
+                     float width, float height, float unit, float alpha, float intensity) {
     const int count = int(h.size());
     const float pitch = width / float(count), gap = 10.f * unit;
-    const float stripe = 10.6f * unit, step = 18.f * unit;
+    // Low bars get finer stripes, or they would only ever be two or three high.
+    const float fine = std::clamp(1.7f * intensity, .34f, 1.f);
+    const float stripe = 10.6f * unit * fine, step = 18.f * unit * fine;
     SkPathBuilder lit, held, columns;
     for (int i = 0; i < count; ++i) {
         const float x0 = float(i) * pitch + gap * .5f, x1 = float(i + 1) * pitch - gap * .5f;
         const int rows = std::max(int(h[std::size_t(i)] / step), 1);
         for (int row = 0; row < rows + 2; ++row) {
-            const float y = baseline - 3.f * unit - float(row) * step;
+            const float y = baseline - 3.f * unit * fine - float(row) * step;
             if (y - stripe < 0) break;
             // Dim stripes at the foot of every bar and two more over its top.
             (row >= 2 && row < rows ? lit : held).addRect(SkRect::MakeLTRB(x0, y - stripe, x1, y));
         }
         // Light between the stripes keeps each bar a solid column.
-        const float top = std::max(baseline - 3.f * unit - float(rows) * step, 0.f);
+        const float top = std::max(baseline - 3.f * unit * fine - float(rows) * step, 0.f);
         columns.addRect(SkRect::MakeLTRB(x0, top, x1, baseline));
     }
     SkPaint paint;
@@ -386,8 +393,9 @@ void drawParticleStream(SkCanvas& canvas, const Palette& colors, const Visualize
     band.setBlendMode(SkBlendMode::kPlus);
     band.setColor4f(withAlpha(colors.main, alpha * (.1f + .03f * frame.level)));
     band.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 1.5f * unit));
-    canvas.drawRect(SkRect::MakeLTRB(-10.f * unit, y - 52.f * unit, width + 10.f * unit, y - 8.f * unit), band);
-    canvas.drawRect(SkRect::MakeLTRB(-10.f * unit, y + 8.f * unit, width + 10.f * unit, y + 52.f * unit), band);
+    const float edge = 8.f * unit + 44.f * unit * std::clamp(1.4f * intensity, .3f, 1.f);
+    canvas.drawRect(SkRect::MakeLTRB(-10.f * unit, y - edge, width + 10.f * unit, y - 8.f * unit), band);
+    canvas.drawRect(SkRect::MakeLTRB(-10.f * unit, y + 8.f * unit, width + 10.f * unit, y + edge), band);
     SkPathBuilder rail;
     rail.moveTo(0, y);
     rail.lineTo(width, y);
@@ -540,7 +548,7 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
         return;
     }
     const VisualizerVariant shape = visualizer.variant;
-    const auto colors = palette(visualizer.scheme, shape);
+    const auto colors = palette(visualizer);
     const float unit = std::min(width, height) / 1080.f;
     const bool radialStyle = radialShape(shape);
     const bool templateColours = visualizer.scheme == VisualizerScheme::Default;
@@ -548,18 +556,22 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
     const SkPoint center{width * .5f, height * .5f};
     const SkPoint focus = radialStyle || shape == VisualizerVariant::ParticleStream ? center
                                                                                      : SkPoint{width * .5f, baseline};
+    const Stage stage = stageFor(visualizer, focus, width, height);
     const bool dimBase = shape == VisualizerVariant::RadialLines || shape == VisualizerVariant::ParticleStream;
     // The stage light swells with the 130 to 150 Hz band, as the template's does.
     const float throb = std::min(linearRow(frame, 140.f, 140.f, 1, 20.f).front(), 1.2f);
     if (visualizer.background)
-        drawBase(canvas, colors, throb, focus, radialStyle, dimBase ? .4f : 1.f, width, height, alpha);
+        drawBase(canvas, colors, throb, stage.map(focus), radialStyle, dimBase ? .4f : 1.f, width, height, alpha);
     const float warm = std::clamp(float(tMs - visualizer.startMs) / 20000.f, 0.f, 1.f);
-    drawAtmosphere(canvas, colors, frame, tMs, focus, radialStyle, shape == VisualizerVariant::Default, warm,
+    drawAtmosphere(canvas, colors, frame, tMs, stage.map(focus), radialStyle, visualizer.decor,
+                   shape == VisualizerVariant::Default, warm,
                    shape == VisualizerVariant::ParticleStream ? .4f : shape == VisualizerVariant::RadialLines ? .55f : 1.f,
                    throb, width, height, unit, alpha);
 
-    const SkMatrix camera = cameraMatrix(tMs, frame, center, unit, .015f, 5.f, .25f);
+    const bool still = !visualizer.decor && !radialStyle;
+    const SkMatrix camera = still ? SkMatrix() : cameraMatrix(tMs, frame, center, unit, .015f, 5.f, .25f);
     SkAutoCanvasRestore restore(&canvas, true);
+    canvas.concat(stage.matrix);
     canvas.concat(camera);
     // The cover first: it must not hide the spectrum.
     if (visualizer.cover) {
@@ -608,9 +620,9 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
             break;
         default:
             drawStripedBars(canvas, colors,
-                            scaled(linearRow(frame, 100.f, 350.f, 16, 10.f), .7f * height * intensity, .06f * height,
+                            scaled(linearRow(frame, 100.f, 350.f, 16, 10.f), .7f * height * intensity, .06f * height * std::min(intensity, 1.f),
                                    baseline * 1.05f),
-                            baseline, width, height, unit, alpha);
+                            baseline, width, height, unit, alpha, intensity);
             drawTrack(canvas, colors, baseline, 0, width, progress, visualizer.progress, unit, alpha);
             break;
         }

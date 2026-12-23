@@ -10,9 +10,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from math import isfinite
-from typing import Any
+from typing import Any, Optional
 
 
 # --------------------------------------------------------------------------- 预设
@@ -54,6 +55,9 @@ DEFAULT_VISUALIZER_PRESET = VISUALIZER_PRESET_NEON_RING
 COLOR_SCHEME_DEFAULT = "default"
 """预设自带的配色（霓虹环形频谱为冰蓝）。"""
 
+COLOR_SCHEME_CUSTOM = "custom"
+"""用户自选的三个颜色，见 ``AudioVisualizerConfig.custom_colors``。"""
+
 VISUALIZER_COLOR_SCHEMES: tuple[str, ...] = (
     COLOR_SCHEME_DEFAULT,
     "gold",
@@ -61,8 +65,12 @@ VISUALIZER_COLOR_SCHEMES: tuple[str, ...] = (
     "ruby",
     "violet",
     "rose",
+    COLOR_SCHEME_CUSTOM,
 )
 DEFAULT_COLOR_SCHEME = COLOR_SCHEME_DEFAULT
+
+DEFAULT_CUSTOM_COLORS = ("#3AA8FF", "#FF5FA8", "#0B1430")
+"""自定义配色的主色、辅色、背景色；其余深浅由渲染程序从这三色推出。"""
 
 VARIANT_DEFAULT = "default"
 """各预设的默认形态。"""
@@ -109,10 +117,15 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
 }
 """各预设可选的形态；未列出的预设只有默认形态。"""
 
-INTENSITY_MIN = 0.25
+INTENSITY_MIN = 0.1
 INTENSITY_MAX = 3.0
 DEFAULT_INTENSITY = 1.0
 """频谱高度的倍率。"""
+
+OFFSET_LIMIT = 1.0
+"""位置最多移动一整个画面宽（高）。"""
+SCALE_MIN = 0.1
+SCALE_MAX = 3.0
 
 
 METER_AUTO = "auto"
@@ -164,6 +177,16 @@ def _clamp_float(value: object, low: float, high: float, default: float) -> floa
     return min(max(number, low), high)
 
 
+def _hex_colors(value: object) -> tuple[str, str, str]:
+    given = list(value) if isinstance(value, (list, tuple)) else []
+    colors = []
+    for index, fallback in enumerate(DEFAULT_CUSTOM_COLORS):
+        text = given[index] if index < len(given) else None
+        valid = isinstance(text, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", text)
+        colors.append(text.upper() if valid else fallback)
+    return colors[0], colors[1], colors[2]
+
+
 @dataclass(frozen=True)
 class VisualizerAnalysisParams:
     """决定音频特征内容的全部参数；改动任一项都会使缓存失效。"""
@@ -199,6 +222,16 @@ class AudioVisualizerConfig:
     preset: str = DEFAULT_VISUALIZER_PRESET
     color_scheme: str = DEFAULT_COLOR_SCHEME
     variant: str = VARIANT_DEFAULT
+    custom_colors: tuple[str, str, str] = DEFAULT_CUSTOM_COLORS
+    """主色、辅色、背景色（``#RRGGBB``），只在配色为 ``custom`` 时使用。"""
+    offset_x: float = 0.0
+    """频谱向右移动画面宽的多少（负数向左）；预设背景不动。"""
+    offset_y: float = 0.0
+    """频谱向下移动画面高的多少（负数向上）。"""
+    scale: float = 1.0
+    """频谱大小的倍率，绕自身中心（立柱绕底边）缩放。"""
+    show_decor: bool = True
+    """绘制频谱四周的漂浮方块、碎片、尘埃等装饰。"""
     show_background: bool = True
     """绘制预设自带的背景；关闭时可视化叠在工程背景上。"""
     intensity: float = DEFAULT_INTENSITY
@@ -230,6 +263,11 @@ class AudioVisualizerConfig:
             preset=preset,
             color_scheme=scheme,
             variant=variant,
+            custom_colors=_hex_colors(self.custom_colors),
+            offset_x=_clamp_float(self.offset_x, -OFFSET_LIMIT, OFFSET_LIMIT, 0.0),
+            offset_y=_clamp_float(self.offset_y, -OFFSET_LIMIT, OFFSET_LIMIT, 0.0),
+            scale=_clamp_float(self.scale, SCALE_MIN, SCALE_MAX, 1.0),
+            show_decor=self.show_decor is not False,
             show_background=self.show_background is not False,
             intensity=_clamp_float(self.intensity, INTENSITY_MIN, INTENSITY_MAX, DEFAULT_INTENSITY),
             show_progress=self.show_progress is not False,
@@ -262,6 +300,11 @@ def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:
         "preset": normalized.preset,
         "color_scheme": normalized.color_scheme,
         "variant": normalized.variant,
+        "custom_colors": list(normalized.custom_colors),
+        "offset_x": normalized.offset_x,
+        "offset_y": normalized.offset_y,
+        "scale": normalized.scale,
+        "show_decor": normalized.show_decor,
         "show_background": normalized.show_background,
         "intensity": normalized.intensity,
         "show_progress": normalized.show_progress,
@@ -285,6 +328,11 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
         preset=str(payload.get("preset") or defaults.preset),
         color_scheme=str(payload.get("color_scheme") or defaults.color_scheme),
         variant=str(payload.get("variant") or defaults.variant),
+        custom_colors=payload.get("custom_colors", defaults.custom_colors),  # type: ignore[arg-type]
+        offset_x=payload.get("offset_x", defaults.offset_x),  # type: ignore[arg-type]
+        offset_y=payload.get("offset_y", defaults.offset_y),  # type: ignore[arg-type]
+        scale=payload.get("scale", defaults.scale),  # type: ignore[arg-type]
+        show_decor=payload.get("show_decor") is not False,
         show_background=payload.get("show_background") is not False,
         intensity=payload.get("intensity", defaults.intensity),  # type: ignore[arg-type]
         show_progress=payload.get("show_progress") is not False,
@@ -298,7 +346,88 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
     ).normalized()
 
 
+# --------------------------------------------------------------------------- 快捷位置
+
+_STANDING = frozenset({
+    (VISUALIZER_PRESET_LED_EQUALIZER, VARIANT_DEFAULT),
+    (VISUALIZER_PRESET_LED_EQUALIZER, "fine_lines"),
+    (VISUALIZER_PRESET_LED_EQUALIZER, "mountain"),
+})
+"""从底边往上长的频谱。"""
+_LEVEL = frozenset({
+    (VISUALIZER_PRESET_LED_EQUALIZER, "particle_stream"),
+    (VISUALIZER_PRESET_NEON_RING, "linear_spikes"),
+    (VISUALIZER_PRESET_NEON_RING, "linear_bands"),
+    (VISUALIZER_PRESET_TWIN_WAVE, VARIANT_DEFAULT),
+})
+"""以一条横线为中轴、上下都有的频谱。"""
+
+_STRIP_INTENSITY = {
+    (VISUALIZER_PRESET_LED_EQUALIZER, VARIANT_DEFAULT): 0.15,
+    (VISUALIZER_PRESET_LED_EQUALIZER, "fine_lines"): 0.11,
+    (VISUALIZER_PRESET_LED_EQUALIZER, "mountain"): 0.12,
+    (VISUALIZER_PRESET_LED_EQUALIZER, "particle_stream"): 0.11,
+}
+"""压成细条时的强度：让响的段落也基本留在黑边之内；未列出的为 0.25。"""
+
+PLACEMENT_RESET: dict[str, Any] = {
+    "offset_x": 0.0, "offset_y": 0.0, "scale": 1.0, "intensity": DEFAULT_INTENSITY, "show_decor": True,
+}
+
+
+def bottom_placement(preset: str, variant: str) -> dict[str, Any]:
+    """把频谱放到画面底部：立柱底边贴着画面下沿，圆形缩小后落在下方。"""
+    shape = (preset, variant)
+    if shape in _STANDING:
+        return {"offset_x": 0.0, "offset_y": 0.25, "scale": 1.0}
+    if shape in _LEVEL:
+        return {"offset_x": 0.0, "offset_y": 0.27, "scale": 1.0}
+    if shape == (VISUALIZER_PRESET_LED_EQUALIZER, "pulse"):
+        return {"offset_x": 0.0, "offset_y": 0.15, "scale": 1.0}
+    return {"offset_x": 0.0, "offset_y": 0.24, "scale": 0.5}
+
+
+def strip_placement(preset: str, variant: str) -> Optional[dict[str, Any]]:
+    """压成贴着画面下沿的一条，约占画面高的 13%，能放进 2.39:1 影片的黑边；圆形等没有这种排法。"""
+    shape = (preset, variant)
+    if shape not in _STANDING | _LEVEL:
+        return None
+    return {
+        "offset_x": 0.0,
+        "offset_y": 0.25 if shape in _STANDING else 0.435,
+        "scale": 1.0,
+        "intensity": _STRIP_INTENSITY.get(shape, 0.25),
+        "show_decor": False,
+    }
+
+
+def has_decor(preset: str, variant: str) -> bool:
+    """这种形态有没有可以关掉的漂浮装饰（隧道与粒子光环的粒子就是频谱本身）。"""
+    return variant == "pulse" or preset not in {VISUALIZER_PRESET_AUDIO_TUNNEL, VISUALIZER_PRESET_PARTICLE_HALO}
+
+
+def with_shape(config: AudioVisualizerConfig, preset: str, variant: str) -> AudioVisualizerConfig:
+    """换形态；原来用的是快捷位置时，换成新形态自己的那一套数值。"""
+    config = config.normalized()
+
+    def follows(values: Optional[dict[str, Any]]) -> bool:
+        return values is not None and all(getattr(config, key) == value for key, value in values.items())
+
+    changes: dict[str, Any] = {}
+    if follows(strip_placement(config.preset, config.variant)):
+        strip = strip_placement(preset, variant)
+        changes = strip or {**PLACEMENT_RESET, **bottom_placement(preset, variant)}
+    elif follows(bottom_placement(config.preset, config.variant)):
+        changes = bottom_placement(preset, variant)
+    return replace(config, preset=preset, variant=variant, **changes).normalized()
+
+
 __all__ = [
+    "PLACEMENT_RESET",
+    "bottom_placement",
+    "strip_placement",
+    "has_decor",
+    "with_shape",
     "AudioVisualizerConfig",
     "VisualizerAnalysisParams",
     "VISUALIZER_PRESETS",
@@ -310,6 +439,8 @@ __all__ = [
     "VISUALIZER_PRESET_HUD_RADAR",
     "DEFAULT_VISUALIZER_PRESET",
     "VISUALIZER_COLOR_SCHEMES",
+    "COLOR_SCHEME_CUSTOM",
+    "DEFAULT_CUSTOM_COLORS",
     "VISUALIZER_VARIANTS",
     "VISUALIZER_METERS",
     "METER_AUTO",

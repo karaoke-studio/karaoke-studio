@@ -1,4 +1,5 @@
 #pragma once
+#include "include/core/SkColor.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkRefCnt.h"
 
@@ -49,12 +50,24 @@ enum class VisualizerVariant {
     Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep,
     FineLines, Mountain, ParticleStream, RadialLines, RadialSegments, Swirl, Pulse
 };
-enum class VisualizerScheme { Default, Gold, Emerald, Ruby, Violet, Rose };
+enum class VisualizerScheme { Default, Gold, Emerald, Ruby, Violet, Rose, Custom };
+
+// The user's own three colours, for VisualizerScheme::Custom.
+struct VisualizerColors {
+    SkColor4f main{1, 1, 1, 1}, accent{1, 1, 1, 1}, ground{0, 0, 0, 1};
+};
 
 struct AudioVisualizer {
     VisualizerPreset preset = VisualizerPreset::NeonRing;
     VisualizerVariant variant = VisualizerVariant::Default;
     VisualizerScheme scheme = VisualizerScheme::Default;
+    VisualizerColors custom;
+    // Where the spectrum stands: moved by shares of the frame, and resized about its own middle
+    // or baseline. The background always fills the frame.
+    float offsetX = 0.f, offsetY = 0.f, scale = 1.f;
+    // What floats about the spectrum: blocks, splinters, dust, stars. Without it a level spectrum
+    // also lies still, so that it can stand on an edge of the picture.
+    bool decor = true;
     bool background = true;
     bool progress = true;      // playback progress, drawn in the preset's own style
     sk_sp<SkImage> cover;      // optional centre image, premultiplied

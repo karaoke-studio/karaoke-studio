@@ -9,6 +9,7 @@
 #include "include/core/SkPath.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkPoint.h"
+#include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkShader.h"
 
@@ -168,12 +169,25 @@ private:
     Source notes_, struck_;
 };
 
+// Where the user has put the spectrum. Everything belonging to it is drawn through `matrix`;
+// grounds, scenery and progress bars keep to the frame.
+struct Stage {
+    SkMatrix matrix;
+    SkRect visible;    // the frame, seen from inside `matrix`
+    bool moved = false;
+    SkPoint map(SkPoint point) const { return matrix.mapPoint(point); }
+    // From `center` to the furthest corner still to be seen, never less than `least`.
+    float reach(SkPoint center, float least) const;
+};
+// `anchor` keeps its place while the spectrum is resized: its centre, or the foot of its columns.
+Stage stageFor(const AudioVisualizer& visualizer, SkPoint anchor, float width, float height);
+
 // Two contrasting lights over a near-black ground, for the "pulse" shapes. The default scheme is
 // the preset's own.
 struct PulsePalette {
     SkColor4f a, b, bgInner, bgOuter;
 };
-PulsePalette pulsePalette(VisualizerScheme scheme, const PulsePalette& own);
+PulsePalette pulsePalette(const AudioVisualizer& visualizer, const PulsePalette& own);
 
 // Collects many small shapes into few draws, sorted by tone (0..1) and brightness (0..1].
 class LightMap {

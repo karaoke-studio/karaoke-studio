@@ -23,14 +23,30 @@ from qfluentwidgets import (
 )
 
 from krok_helper.subtitle_render.domain.audio_visualizer import (
+    COLOR_SCHEME_CUSTOM,
     INTENSITY_MAX,
     INTENSITY_MIN,
     METER_AUTO,
+    OFFSET_LIMIT,
+    PLACEMENT_RESET,
+    SCALE_MAX,
+    SCALE_MIN,
     VISUALIZER_COLOR_SCHEMES,
     VISUALIZER_METERS,
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
+    bottom_placement,
+    has_decor,
+    strip_placement,
     variants_for,
+    with_shape,
+)
+from krok_helper.subtitle_render.frontend.properties.color_controls import (
+    ColorButton,
+    _select_color,
+    display_color,
+    editing_color,
+    selected_color_value,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import NoWheelSpinBox
 from krok_helper.subtitle_render.frontend.properties.controls.layout import property_field, property_section
@@ -83,7 +99,14 @@ SCHEME_LABELS = {
     "ruby": "红宝石",
     "violet": "紫罗兰",
     "rose": "玫瑰",
+    "custom": "自定义",
 }
+
+CUSTOM_COLOR_LABELS = (
+    ("主色", "频谱本身的颜色。"),
+    ("辅色", "高光、碎片和第二层图案的颜色。"),
+    ("背景色", "预设背景的底色；只在绘制预设背景时看得到。"),
+)
 
 METER_LABELS = {METER_AUTO: "自动"}
 """拍号本身（4/4、3/4……）各语言写法相同，直接显示业务键。"""
@@ -102,6 +125,7 @@ class VisualizerPresetCard(QWidget):
     """One preset: a looping Skia thumbnail with its name; unavailable presets are greyed out."""
 
     chosen = Signal(str)
+    settled = Signal()
 
     def __init__(self, preset: str, available: bool, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -114,6 +138,7 @@ class VisualizerPresetCard(QWidget):
         self._selected = False
         self._started = time.monotonic()
         self._skia = SkiaThumbnailSlot(self)
+        self._skia.settled.connect(self.settled)
         self._preview = None
         self._timer = QTimer(self)
         self._timer.setInterval(_FRAME_INTERVAL_MS)
@@ -124,7 +149,13 @@ class VisualizerPresetCard(QWidget):
         if not available:
             bind(self.setToolTip, "这个预设还在制作中。")
 
+    @property
+    def loading(self) -> bool:
+        return self._skia.loading
+
     def show_preview(self, key, build_clip) -> None:
+        if self._preview is not None and self._preview[0] == key and self._skia.active:
+            return
         self._preview = (key, build_clip)
         if self.available:
             self._skia.show(key, build_clip)
@@ -251,6 +282,7 @@ class AudioVisualizerEditor:
         self._host = host
         self._config = AudioVisualizerConfig()
         self._syncing = False
+        self._waiting_thumbnails: list[tuple] = []
         section, layout = property_section("音频可视化", switch=True)
         self.section = section
         self._enabled = section.header_switch
@@ -270,13 +302,16 @@ class AudioVisualizerEditor:
         for preset in VISUALIZER_PRESETS:
             card = VisualizerPresetCard(preset, preset in IMPLEMENTED_PRESETS, gallery)
             card.chosen.connect(self._choose_preset)
+            card.settled.connect(self._draw_waiting_thumbnails)
             gallery.add_card(card)
             self._cards[preset] = card
         layout.addWidget(gallery)
 
         self._variant_combo = FluentComboBox(section)
         self._variant_combo.currentIndexChanged.connect(
-            lambda _index: self._update(variant=str(self._variant_combo.currentData() or "default"))
+            lambda _index: self._choose_shape(
+                self._config.preset, str(self._variant_combo.currentData() or "default")
+            )
         )
         self._scheme_combo = FluentComboBox(section)
         for scheme in VISUALIZER_COLOR_SCHEMES:
@@ -310,16 +345,59 @@ class AudioVisualizerEditor:
         fields.addWidget(property_field("拍号", self._meter_combo), 1, 0)
         layout.addLayout(fields)
 
+        self._color_buttons = [self._custom_color_button(index) for index in range(len(CUSTOM_COLOR_LABELS))]
+        self._custom_colors = QWidget(section)
+        color_row = QGridLayout(self._custom_colors)
+        color_row.setContentsMargins(0, 0, 0, 0)
+        color_row.setSpacing(8)
+        for index, (label, _tip) in enumerate(CUSTOM_COLOR_LABELS):
+            color_row.addWidget(property_field(label, self._color_buttons[index]), 0, index)
+        layout.addWidget(self._custom_colors)
+
+        limit = round(OFFSET_LIMIT * 100)
+        self._offset_x_spin = self._percent_spin("offset_x", -limit, limit, "向右为正，按画面宽度的百分比；预设背景不动。")
+        self._offset_y_spin = self._percent_spin("offset_y", -limit, limit, "向下为正，按画面高度的百分比；预设背景不动。")
+        self._scale_spin = self._percent_spin("scale", round(SCALE_MIN * 100), round(SCALE_MAX * 100),
+                                              "整个频谱的大小；只想压低或拉高频谱时请调「强度」。")
+        place_fields = QGridLayout()
+        place_fields.setContentsMargins(0, 0, 0, 0)
+        place_fields.setSpacing(8)
+        place_fields.addWidget(property_field("水平位置", self._offset_x_spin), 0, 0)
+        place_fields.addWidget(property_field("垂直位置", self._offset_y_spin), 0, 1)
+        place_fields.addWidget(property_field("大小", self._scale_spin), 0, 2)
+        layout.addLayout(place_fields)
+
+        self._bottom_button = self._place_button(
+            "贴底部", "把频谱移到画面底部；圆形的会同时缩小一半。",
+            lambda config: bottom_placement(config.preset, config.variant))
+        self._strip_button = self._place_button(
+            "底部细条", "压成贴着画面下沿的一条，可以放进宽银幕视频下方的黑边；只适用于立柱和横线类形态。",
+            lambda config: strip_placement(config.preset, config.variant))
+        self._reset_place_button = self._place_button(
+            "恢复原位", "位置、大小、强度和装饰都回到预设原样。", lambda _config: PLACEMENT_RESET)
+        place_box = QWidget(section)
+        place_row = QHBoxLayout(place_box)
+        place_row.setContentsMargins(0, 0, 0, 0)
+        place_row.setSpacing(8)
+        for button in (self._bottom_button, self._strip_button, self._reset_place_button):
+            place_row.addWidget(button)
+        place_row.addStretch(1)
+        layout.addWidget(place_box)
+
         self._background_check = caption(CheckBox("绘制预设背景", section))
         bind(self._background_check.setToolTip, "用预设的底图代替纯色背景；视频或图片背景始终显示在可视化之下，不会被遮住。")
         self._background_check.toggled.connect(lambda checked: self._update(show_background=bool(checked)))
         self._progress_check = caption(CheckBox("显示播放进度", section))
         self._progress_check.toggled.connect(lambda checked: self._update(show_progress=bool(checked)))
+        self._decor_check = caption(CheckBox("显示装饰", section))
+        bind(self._decor_check.setToolTip, "频谱四周漂浮的方块、碎片和星点；关掉后只留频谱，横向的频谱也不再随节拍倾斜。")
+        self._decor_check.toggled.connect(lambda checked: self._update(show_decor=bool(checked)))
         toggles = QHBoxLayout()
         toggles.setContentsMargins(0, 0, 0, 0)
         toggles.setSpacing(16)
         toggles.addWidget(self._background_check)
         toggles.addWidget(self._progress_check)
+        toggles.addWidget(self._decor_check)
         toggles.addStretch(1)
         layout.addLayout(toggles)
 
@@ -345,8 +423,56 @@ class AudioVisualizerEditor:
         layout.addWidget(property_field("封面图片", cover_box))
 
         self._controls = (gallery, self._variant_combo, self._scheme_combo, self._intensity_spin,
-                          self._meter_combo, self._background_check, self._progress_check, cover_box)
+                          self._meter_combo, self._custom_colors, self._offset_x_spin, self._offset_y_spin,
+                          self._scale_spin, place_box, self._background_check, self._progress_check,
+                          self._decor_check, cover_box)
         self.set_config(self._config)
+
+    # ------------------------------------------------------------------ building blocks
+
+    def _percent_spin(self, field: str, low: int, high: int, tip: str) -> NoWheelSpinBox:
+        spin = NoWheelSpinBox(self.section)
+        spin.setRange(low, high)
+        spin.setSuffix(" %")
+        spin.setKeyboardTracking(False)
+        spin.valueChanged.connect(lambda value: self._update(**{field: value / 100.0}))
+        bind(spin.setToolTip, tip)
+        return spin
+
+    def _place_button(self, label: str, tip: str, placement) -> FluentPushButton:
+        button = caption(FluentPushButton(label, self.section))
+        button.setMinimumHeight(30)
+        bind(button.setToolTip, tip)
+        button.clicked.connect(lambda: self._update(**(placement(self._config) or {})))
+        return button
+
+    def _custom_color_button(self, index: int) -> ColorButton:
+        button = ColorButton(self._config.custom_colors[index], self.section)
+        bind(button.setToolTip, CUSTOM_COLOR_LABELS[index][1])
+        button.colorEntered.connect(lambda color: self._set_custom_color(index, color))
+        button.clicked.connect(lambda: self._open_color_dialog(index))
+        button.screenPickRequested.connect(
+            lambda: self._host._begin_screen_color_pick(
+                button, lambda color: self._set_custom_color(index, selected_color_value(color))
+            )
+        )
+        return button
+
+    def _open_color_dialog(self, index: int) -> None:
+        current = editing_color(self._config.custom_colors[index])
+        color = _select_color(current, self._host, t("选择颜色"), rgb_only=True)
+        if color.isValid():
+            self._set_custom_color(index, selected_color_value(color))
+
+    def _set_custom_color(self, index: int, value: str) -> None:
+        color = display_color(value)
+        if not color.isValid():
+            return
+        colors = list(self._config.custom_colors)
+        colors[index] = color.name(QColor.NameFormat.HexRgb).upper()
+        self._update(custom_colors=tuple(colors))
+        # Transparency is not kept, so the button may have been showing another value.
+        self._color_buttons[index].set_color(self._config.custom_colors[index])
 
     # ------------------------------------------------------------------ state
 
@@ -364,6 +490,13 @@ class AudioVisualizerEditor:
             self._fill_variants(config.preset, config.variant)
             self._scheme_combo.setCurrentIndex(max(self._scheme_combo.findData(config.color_scheme), 0))
             self._intensity_spin.setValue(round(config.intensity * 100))
+            self._offset_x_spin.setValue(round(config.offset_x * 100))
+            self._offset_y_spin.setValue(round(config.offset_y * 100))
+            self._scale_spin.setValue(round(config.scale * 100))
+            self._decor_check.setChecked(config.show_decor)
+            for button, color in zip(self._color_buttons, config.custom_colors):
+                button.set_color(color)
+            self._custom_colors.setVisible(config.color_scheme == COLOR_SCHEME_CUSTOM)
             self._background_check.setChecked(config.show_background)
             self._progress_check.setChecked(config.show_progress)
             self._cover_edit.setText(config.cover_image)
@@ -373,6 +506,8 @@ class AudioVisualizerEditor:
             for control in self._controls:
                 control.setEnabled(config.enabled)
             self._meter_combo.setEnabled(config.enabled and config.variant == "pulse")
+            self._strip_button.setEnabled(strip_placement(config.preset, config.variant) is not None)
+            self._decor_check.setEnabled(config.enabled and has_decor(config.preset, config.variant))
         finally:
             self._syncing = False
         self._refresh_thumbnails()
@@ -390,12 +525,18 @@ class AudioVisualizerEditor:
 
     def _choose_preset(self, preset: str) -> None:
         if preset != self._config.preset:
-            self._update(preset=preset, variant="default")
+            self._choose_shape(preset, "default")
+
+    def _choose_shape(self, preset: str, variant: str) -> None:
+        if not self._syncing:
+            self._report(with_shape(self._config, preset, variant))
 
     def _update(self, **changes) -> None:
         if self._syncing:
             return
-        updated = replace(self._config, **changes).normalized()
+        self._report(replace(self._config, **changes).normalized())
+
+    def _report(self, updated: AudioVisualizerConfig) -> None:
         if updated == self._config:
             return
         self.set_config(updated)
@@ -406,13 +547,30 @@ class AudioVisualizerEditor:
         from krok_helper.subtitle_render.engine.visualizer.preview_sample import SAMPLE_VERSION
 
         config = self._config
+        waiting = []
         for preset, card in self._cards.items():
             # The selected card previews the chosen shape; the others show their default one.
-            shown = replace(config, preset=preset, variant=config.variant if preset == config.preset else "default")
+            if preset == config.preset:
+                shown = config
+            else:  # in its usual place: how one shape was moved says nothing about another
+                shown = replace(config, preset=preset, variant="default", **PLACEMENT_RESET)
             shown = shown.normalized()
             key = ("audio_visualizer", preset, shown.variant, shown.color_scheme, shown.show_background,
-                   round(shown.intensity, 2), shown.analysis_params(), ANALYSIS_VERSION, SAMPLE_VERSION)
-            card.show_preview(key, lambda shown=shown: _preview_clip(shown))
+                   shown.custom_colors if shown.color_scheme == COLOR_SCHEME_CUSTOM else None, shown.show_decor,
+                   shown.offset_x, shown.offset_y, shown.scale, round(shown.intensity, 2),
+                   shown.analysis_params(), ANALYSIS_VERSION, SAMPLE_VERSION)
+            waiting.append((card, key, lambda shown=shown: _preview_clip(shown)))
+        # The thumbnail queue holds fewer clips than there are presets and drops the oldest, so the
+        # chosen preset is asked for at once and the others one after another.
+        waiting.sort(key=lambda item: item[0].preset != config.preset)
+        chosen, *self._waiting_thumbnails = waiting
+        chosen[0].show_preview(*chosen[1:])
+        self._draw_waiting_thumbnails()
+
+    def _draw_waiting_thumbnails(self) -> None:
+        while self._waiting_thumbnails and not any(card.loading for card in self._cards.values()):
+            card, key, build = self._waiting_thumbnails.pop(0)
+            card.show_preview(key, build)
 
 
 def _preview_clip(config: AudioVisualizerConfig):
@@ -422,4 +580,4 @@ def _preview_clip(config: AudioVisualizerConfig):
     return visualizer_clip(config, preview_features(config))
 
 
-__all__ = ["AudioVisualizerEditor", "METER_LABELS", "PRESET_LABELS", "SCHEME_LABELS", "VARIANT_LABELS", "VisualizerPresetCard"]
+__all__ = ["AudioVisualizerEditor", "CUSTOM_COLOR_LABELS", "METER_LABELS", "PRESET_LABELS", "SCHEME_LABELS", "VARIANT_LABELS", "VisualizerPresetCard"]

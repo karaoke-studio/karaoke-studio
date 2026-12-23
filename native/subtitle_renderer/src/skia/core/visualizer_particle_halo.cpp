@@ -21,8 +21,12 @@ struct Palette {
     SkColor4f bgCenter, bgEdge, particle, spark, flare;
 };
 
-Palette palette(VisualizerScheme scheme) {
-    switch (scheme) {
+Palette palette(const AudioVisualizer& visualizer) {
+    switch (visualizer.scheme) {
+    case VisualizerScheme::Custom: {
+        const auto& [main, accent, ground] = visualizer.custom;
+        return {ground, mix(ground, SkColor4f{0, 0, 0, 1}, .85f), main, mix(main, SkColor4f{1, 1, 1, 1}, .85f), accent};
+    }
     case VisualizerScheme::Default: return {rgb(0x10224a), rgb(0x020309), rgb(0x52c8ff), rgb(0xffffff), rgb(0xffb46a)};
     case VisualizerScheme::Gold: return {rgb(0x3a2208), rgb(0x070402), rgb(0xffb43c), rgb(0xfff4d6), rgb(0xffd890)};
     case VisualizerScheme::Emerald: return {rgb(0x063a34), rgb(0x010605), rgb(0x3dffc2), rgb(0xeafff8), rgb(0x9dfbff)};
@@ -30,7 +34,7 @@ Palette palette(VisualizerScheme scheme) {
     case VisualizerScheme::Violet: return {rgb(0x24104e), rgb(0x04020b), rgb(0xa77bff), rgb(0xf2ecff), rgb(0x7fe0ff)};
     case VisualizerScheme::Rose: return {rgb(0x4a1236), rgb(0x0a0308), rgb(0xff86c0), rgb(0xfff2f8), rgb(0xffd0e6)};
     }
-    return palette(VisualizerScheme::Default);
+    return {};
 }
 
 void drawBackground(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& frame, SkPoint center,
@@ -175,11 +179,13 @@ void drawParticleHalo(SkCanvas& canvas, const AudioVisualizer& visualizer, const
         return;
     }
     const float unit = std::min(width / 1920.f, height / 1080.f);
-    const auto colors = palette(visualizer.scheme);
+    const auto colors = palette(visualizer);
     const SkPoint center{width * .5f, height * .5f};
     const float radius = 190.f * unit;
     const float reach = std::hypot(width, height) * .55f;
 
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stageFor(visualizer, center, width, height).matrix);
     if (visualizer.background) {
         drawBackground(canvas, colors, frame, center, width, height, alpha);
         drawRays(canvas, colors, frame, tMs, center, reach, alpha);

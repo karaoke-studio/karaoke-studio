@@ -318,7 +318,7 @@ void drawDial(SkCanvas& canvas, const Palette& colors, const Rhythm& beat, SkPoi
 
 void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                    float width, float height, float alpha) {
-    const auto colors = pulsePalette(visualizer.scheme, kOwn);
+    const auto colors = pulsePalette(visualizer, kOwn);
     const auto& features = *visualizer.features;
     const double audioMs = double(tMs - visualizer.startMs), seconds = audioMs / 1000.0;
     const float unit = std::min(width, height) / 1080.f;
@@ -326,6 +326,8 @@ void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
     const SkPoint center{width * .5f, height * .5f};
     const Rhythm beat = rhythmAt(features, audioMs);
 
+    SkAutoCanvasRestore placed(&canvas, true);
+    canvas.concat(stageFor(visualizer, center, width, height).matrix);
     drawBackground(canvas, colors, beat, seconds, center, width, height, alpha, visualizer.background);
 
     // Drawn in before the beat, thrown open on it.
@@ -348,7 +350,7 @@ void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
         canvas.concat(camera);
 
         drawRays(canvas, colors, segment, beat, center, radius, diagonal * .56f, rotation, alpha);
-        drawWarp(canvas, colors, beat, seconds, center, radius, diagonal * .5f, unit, alpha);
+        if (visualizer.decor) drawWarp(canvas, colors, beat, seconds, center, radius, diagonal * .5f, unit, alpha);
         if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius * .56f, alpha);
         LensLayer lens(canvas, tMs, center, unit, alpha * (.05f + .4f * beat.punch), 0.f);
         {
@@ -362,6 +364,7 @@ void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
         }
         lens.finish();
     }
+    placed.restore();
     if (visualizer.progress) {
         drawProgressBar(canvas, progressAt(visualizer, tMs), width * .03f, width * .97f, height * .935f,
                         mix(colors.a, kWhite, .5f), colors.a, unit, alpha);
