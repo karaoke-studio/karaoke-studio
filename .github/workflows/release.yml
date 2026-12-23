@@ -335,7 +335,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
-          key: skia-m150-macos-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          # 编译环境指纹含系统版本，macos-26 不能用 macos-15 的产物，单独存一份。
+          key: skia-m150-macos-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}${{ inputs.macos_runner == 'macos-26' && '-macos-26' || '' }}
 
       # Runner 镜像更新会重装 Xcode，SDK/工具链头文件的修改时间随之晚于缓存里的 Skia 产物，ninja 因此
       # 整体重编（1655 个目标，约 6.5 分钟），而命中缓存时不会回存，之后每次构建都要重编。缓存键含
@@ -357,12 +358,15 @@ jobs:
           grep 'ninja explain' "$RUNNER_TEMP/skia-ninja-plan.txt" | head -n 6 || true
           tail -n 1 "$RUNNER_TEMP/skia-ninja-plan.txt"
 
+      # 未指定时编译器取打包机器的系统版本，macos-26 会抬高用户的最低系统要求。
+      - name: Keep the macOS 15 minimum on newer runners
+        if: inputs.macos_runner == 'macos-26'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
+
       - name: Build macOS package
         env:
           # skia.lock.json pins the Xcode used for the Skia sidecar.
           DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
-          # 未指定时编译器取打包机器的系统版本，换到 macos-26 会抬高用户的最低系统要求。
-          MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: bash ./scripts/build_macos.command
 
       - name: Verify minimum macOS version
