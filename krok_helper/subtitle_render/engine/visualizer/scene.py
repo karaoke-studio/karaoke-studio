@@ -66,10 +66,13 @@ class VisualizerScene:
             ir["beat_division"] = 3  # 一拍是附点四分音符，内含三个八分音符
         if config.color_scheme == COLOR_SCHEME_CUSTOM:
             ir["custom_colors"] = list(config.custom_colors)
-        for key, neutral in (("offset_x", 0.0), ("offset_y", 0.0), ("scale", 1.0)):
+        for key, neutral in (("offset_x", 0.0), ("offset_y", 0.0), ("scale", 1.0), ("rotation", 0.0)):
             value = round(float(getattr(config, key)), 4)
             if value != neutral:
                 ir[key] = value
+        for key in ("mirror", "flip"):
+            if getattr(config, key):
+                ir[key] = True
         if not config.show_decor:
             ir["show_decor"] = False
         if config.cover_image:

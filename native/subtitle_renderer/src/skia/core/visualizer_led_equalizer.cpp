@@ -115,7 +115,7 @@ bool radialShape(VisualizerVariant variant) {
 // The dark base, only when the preset supplies the background: brightest along the baseline
 // (or round the ring), falling to black at the top and the corners.
 void drawBase(SkCanvas& canvas, const Palette& colors, float throb, SkPoint focus, bool radialStyle,
-              float lift, float width, float height, float alpha) {
+              float lift, const SkMatrix& ground, float width, float height, float alpha) {
     SkPaint paint;
     const SkColor4f lit = mix(colors.deep, colors.main, lift * (.05f + .1f * throb));
     if (radialStyle) {
@@ -127,12 +127,15 @@ void drawBase(SkCanvas& canvas, const Palette& colors, float throb, SkPoint focu
                                 withAlpha(rgb(0x000000), alpha)},
                                {0.f, .55f, 1.f}, &wide));
     } else {
+        const SkAutoCanvasRestore turned(&canvas, true);
+        canvas.concat(ground);
         paint.setShader(linear({0, 0}, {0, height},
                                {withAlpha(mix(colors.deep, rgb(0x000000), .72f), alpha), withAlpha(lit, alpha),
                                 withAlpha(mix(colors.deep, rgb(0x000000), .4f), alpha)},
-                               {0.f, std::clamp(focus.y() / height, .02f, .98f), 1.f}));
+                               {0.f, std::clamp(groundHeight(ground, focus) / height, .02f, .98f), 1.f}));
+        canvas.drawPaint(paint);
     }
-    canvas.drawPaint(paint);
+    if (radialStyle) canvas.drawPaint(paint);
     // Vignette.
     paint.setShader(radial({width * .5f, height * .5f}, std::hypot(width, height) * .55f,
                            {withAlpha(rgb(0x000000), 0.f), withAlpha(rgb(0x000000), 0.f),
@@ -561,7 +564,8 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
     // The stage light swells with the 130 to 150 Hz band, as the template's does.
     const float throb = std::min(linearRow(frame, 140.f, 140.f, 1, 20.f).front(), 1.2f);
     if (visualizer.background)
-        drawBase(canvas, colors, throb, stage.map(focus), radialStyle, dimBase ? .4f : 1.f, width, height, alpha);
+        drawBase(canvas, colors, throb, stage.map(focus), radialStyle, dimBase ? .4f : 1.f,
+                 groundMatrix(visualizer, width, height), width, height, alpha);
     const float warm = std::clamp(float(tMs - visualizer.startMs) / 20000.f, 0.f, 1.f);
     drawAtmosphere(canvas, colors, frame, tMs, stage.map(focus), radialStyle, visualizer.decor,
                    shape == VisualizerVariant::Default, warm,
@@ -577,9 +581,10 @@ void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const
     if (visualizer.cover) {
         const SkPoint at = radialStyle || shape == VisualizerVariant::ParticleStream ? center
                                                                                      : SkPoint{width * .5f, height * .4f};
-        drawCover(canvas, *visualizer.cover, at, height * (radialStyle ? .26f : .16f), alpha);
+        drawCover(canvas, visualizer, at, height * (radialStyle ? .26f : .16f), alpha);
     }
-    const float progress = progressAt(visualizer, tMs);
+    // The playing dot travels along the spectrum, from left to right even if that is mirrored.
+    const float progress = visualizer.mirror ? 1.f - progressAt(visualizer, tMs) : progressAt(visualizer, tMs);
     const float intensity = visualizer.intensity;
     {
         // The filled mountain is already bright, so it glows less.

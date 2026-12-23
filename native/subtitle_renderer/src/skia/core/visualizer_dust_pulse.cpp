@@ -192,7 +192,7 @@ void drawDustPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
             canvas.drawCircle(center, radius, core);
         }
     }
-    if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius * .93f, alpha);
+    if (visualizer.cover) drawCover(canvas, visualizer, center, radius * .93f, alpha);
     else drawStarFlare(canvas, center, colors.b, unit, alpha * (.35f + .2f * beat.energy + .75f * beat.punch), tMs, 1.f);
     if (visualizer.progress)
         drawProgressArc(canvas, progressAt(visualizer, tMs), center, radius * .84f, withAlpha(colors.a, .3f), colors.b, unit, alpha);

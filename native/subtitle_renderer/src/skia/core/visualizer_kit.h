@@ -126,7 +126,8 @@ void drawStarFlare(SkCanvas& canvas, SkPoint center, SkColor4f tint, float unit,
                    float size = 1.f);
 
 // An image filling a circle (centre-cropped), with a soft darkening towards the rim.
-void drawCover(SkCanvas& canvas, const SkImage& image, SkPoint center, float radius, float alpha);
+// The cover stays upright and readable however the spectrum is turned.
+void drawCover(SkCanvas& canvas, const AudioVisualizer& visualizer, SkPoint center, float radius, float alpha);
 
 // The linear loudness at any moment, not just this frame's: 1 is the song's loudest, 0 before it starts.
 float amplitudeAt(const VisualizerFeatures& features, double audioMs);
@@ -173,7 +174,8 @@ private:
 // grounds, scenery and progress bars keep to the frame.
 struct Stage {
     SkMatrix matrix;
-    SkRect visible;    // the frame, seen from inside `matrix`
+    SkRect visible;    // the frame, seen from inside `matrix`: what encloses it if it is turned
+    std::array<SkPoint, 4> corners; // of the frame, likewise
     bool moved = false;
     SkPoint map(SkPoint point) const { return matrix.mapPoint(point); }
     // From `center` to the furthest corner still to be seen, never less than `least`.
@@ -181,6 +183,10 @@ struct Stage {
 };
 // `anchor` keeps its place while the spectrum is resized: its centre, or the foot of its columns.
 Stage stageFor(const AudioVisualizer& visualizer, SkPoint anchor, float width, float height);
+// Turns a ground that has an up and a down along with the spectrum, still covering the frame.
+SkMatrix groundMatrix(const AudioVisualizer& visualizer, float width, float height);
+// The height within that ground of a point of the frame.
+float groundHeight(const SkMatrix& ground, SkPoint point);
 
 // Two contrasting lights over a near-black ground, for the "pulse" shapes. The default scheme is
 // the preset's own.

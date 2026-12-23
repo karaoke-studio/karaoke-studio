@@ -177,20 +177,43 @@ std::vector<float> NoteMap::at(double audioMs, int hold) const {
 Stage stageFor(const AudioVisualizer& visualizer, SkPoint anchor, float width, float height) {
     Stage stage;
     stage.visible = SkRect::MakeWH(width, height);
-    stage.moved = visualizer.offsetX != 0.f || visualizer.offsetY != 0.f || visualizer.scale != 1.f;
+    stage.corners = {SkPoint{0, 0}, SkPoint{width, 0}, SkPoint{width, height}, SkPoint{0, height}};
+    stage.moved = visualizer.offsetX != 0.f || visualizer.offsetY != 0.f || visualizer.scale != 1.f ||
+                  visualizer.rotation != 0.f || visualizer.mirror || visualizer.flip;
     if (!stage.moved) return stage;
     stage.matrix = SkMatrix::Translate(anchor.x() + visualizer.offsetX * width, anchor.y() + visualizer.offsetY * height);
-    stage.matrix.preScale(visualizer.scale, visualizer.scale);
+    stage.matrix.preRotate(visualizer.rotation);
+    stage.matrix.preScale(visualizer.mirror ? -visualizer.scale : visualizer.scale,
+                          visualizer.flip ? -visualizer.scale : visualizer.scale);
     stage.matrix.preTranslate(-anchor.x(), -anchor.y());
-    if (const auto back = stage.matrix.invert()) stage.visible = back->mapRect(stage.visible);
+    if (const auto back = stage.matrix.invert()) {
+        stage.visible = back->mapRect(stage.visible);
+        for (SkPoint& corner : stage.corners) corner = back->mapPoint(corner);
+    }
     return stage;
+}
+
+SkMatrix groundMatrix(const AudioVisualizer& visualizer, float width, float height) {
+    if (visualizer.rotation == 0.f && !visualizer.flip) return SkMatrix();
+    const float angle = visualizer.rotation * kPi / 180.f;
+    const float across = std::abs(std::cos(angle)), along = std::abs(std::sin(angle));
+    const float tall = (across * height + along * width) / height;
+    SkMatrix ground = SkMatrix::Translate(width * .5f, height * .5f);
+    ground.preRotate(visualizer.rotation);
+    ground.preScale((across * width + along * height) / width, visualizer.flip ? -tall : tall);
+    ground.preTranslate(-width * .5f, -height * .5f);
+    return ground;
+}
+
+float groundHeight(const SkMatrix& ground, SkPoint point) {
+    const auto back = ground.invert();
+    return back ? back->mapPoint(point).y() : point.y();
 }
 
 float Stage::reach(SkPoint center, float least) const {
     if (!moved) return least;
-    const float x = std::max(center.x() - visible.left(), visible.right() - center.x());
-    const float y = std::max(center.y() - visible.top(), visible.bottom() - center.y());
-    return std::max(std::hypot(x, y), least);
+    for (const SkPoint& corner : corners) least = std::max(least, SkPoint::Distance(corner, center));
+    return least;
 }
 
 PulsePalette pulsePalette(const AudioVisualizer& visualizer, const PulsePalette& own) {
@@ -475,9 +498,16 @@ void drawStarFlare(SkCanvas& canvas, SkPoint center, SkColor4f tint, float unit,
     canvas.drawCircle(center, 175.f * unit * size, paint);
 }
 
-void drawCover(SkCanvas& canvas, const SkImage& image, SkPoint center, float radius, float alpha) {
-    if (radius <= 1.f || alpha <= 0.f) return;
+void drawCover(SkCanvas& canvas, const AudioVisualizer& visualizer, SkPoint center, float radius, float alpha) {
+    if (!visualizer.cover || radius <= 1.f || alpha <= 0.f) return;
+    const SkImage& image = *visualizer.cover;
     SkAutoCanvasRestore restore(&canvas, true);
+    if (visualizer.rotation != 0.f || visualizer.mirror || visualizer.flip) {
+        canvas.translate(center.x(), center.y());
+        canvas.scale(visualizer.mirror ? -1.f : 1.f, visualizer.flip ? -1.f : 1.f);
+        canvas.rotate(-visualizer.rotation);
+        canvas.translate(-center.x(), -center.y());
+    }
     SkPathBuilder circle;
     circle.addCircle(center.x(), center.y(), radius);
     canvas.clipPath(circle.detach(), true);

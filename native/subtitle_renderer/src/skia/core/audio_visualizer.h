@@ -81,6 +81,9 @@ struct AudioVisualizer {
     // Where the spectrum stands: moved by shares of the frame, and resized about its own middle
     // or baseline. The background always fills the frame.
     float offsetX = 0.f, offsetY = 0.f, scale = 1.f;
+    // Turned clockwise about that same point, after being mirrored left to right or upside down.
+    float rotation = 0.f; // degrees
+    bool mirror = false, flip = false;
     // What floats about the spectrum: blocks, splinters, dust, stars. Without it a level spectrum
     // also lies still, so that it can stand on an edge of the picture.
     bool decor = true;

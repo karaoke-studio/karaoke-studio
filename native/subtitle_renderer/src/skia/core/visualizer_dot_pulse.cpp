@@ -139,7 +139,7 @@ void drawDotPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         });
     }
     if (visualizer.cover) {
-        drawCover(canvas, *visualizer.cover, center, cover, alpha);
+        drawCover(canvas, visualizer, center, cover, alpha);
         SkPathBuilder rim;
         rim.addCircle(center.x(), center.y(), cover);
         strokeHot(canvas, rim.detach(), kWhite, (3.f + 3.f * beat.punch) * unit, alpha * .9f, 0.f);

@@ -297,7 +297,7 @@ void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Visu
     // Pixels at level 1 for a layer of the given nominal height.
     const auto reach = [&](float nominal) { return nominal * .1145f * unit * visualizer.intensity; };
     const float coverRadius = swirl ? 200.f * unit : radius - 4.f * unit;
-    if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, coverRadius, alpha);
+    if (visualizer.cover) drawCover(canvas, visualizer, center, coverRadius, alpha);
     if (visualizer.decor) drawDebris(canvas, frame, tMs, center, width, height, unit, alpha, dotRing, swirl);
     const auto finish = [&] {
         if (visualizer.progress)

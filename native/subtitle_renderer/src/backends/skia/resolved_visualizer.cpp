@@ -347,6 +347,9 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     result->offsetX = decimal(object, "offset_x", 0.0, -2.0, 2.0);
     result->offsetY = decimal(object, "offset_y", 0.0, -2.0, 2.0);
     result->scale = decimal(object, "scale", 1.0, .05, 10.0);
+    result->rotation = decimal(object, "rotation", 0.0, -360.0, 360.0);
+    result->mirror = object.value("mirror").toBool(false);
+    result->flip = object.value("flip").toBool(false);
     result->decor = object.value("show_decor").toBool(true);
     result->background = object.value("show_background").toBool(true);
     result->progress = object.value("show_progress").toBool(true);

@@ -336,7 +336,7 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     const float radius = kDisc * unit;
     if (hexagon) canvas.drawPath(hexagonPath(center, 172.f * unit), disc);
     else canvas.drawCircle(center, radius, disc);
-    if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, hexagon ? 148.f * unit : radius, alpha);
+    if (visualizer.cover) drawCover(canvas, visualizer, center, hexagon ? 148.f * unit : radius, alpha);
     if (visualizer.progress)
         drawProgressArc(canvas, progressAt(visualizer, tMs), center, (hexagon ? 136.f : 146.f) * unit,
                         withAlpha(colors.dot, .18f), colors.line, unit, alpha);

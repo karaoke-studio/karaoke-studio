@@ -34,7 +34,12 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     INTENSITY_MIN,
     METER_AUTO,
     OFFSET_LIMIT,
+    EDGE_BOTTOM,
+    EDGE_LEFT,
+    EDGE_RIGHT,
+    EDGE_TOP,
     PLACEMENT_RESET,
+    ROTATION_LIMIT,
     SCALE_MAX,
     SCALE_MIN,
     SONG_TEXT_LIMIT,
@@ -42,7 +47,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     VISUALIZER_METERS,
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
-    bottom_placement,
+    edge_placement,
     has_decor,
     strip_placement,
     variants_for,
@@ -372,29 +377,52 @@ class AudioVisualizerEditor:
         self._offset_y_spin = self._percent_spin("offset_y", -limit, limit, "向下为正，按画面高度的百分比；预设背景不动。")
         self._scale_spin = self._percent_spin("scale", round(SCALE_MIN * 100), round(SCALE_MAX * 100),
                                               "整个频谱的大小；只想压低或拉高频谱时请调「强度」。")
+        turn = round(ROTATION_LIMIT)
+        self._rotation_spin = self._number_spin("rotation", -turn, turn, "°", 1.0,
+                                                "顺时针为正；绕频谱自身的中心转，立柱绕底边转。封面始终保持正立。")
+        self._mirror_check = self._turn_check("左右镜像", "mirror", "低音和高音左右对调。")
+        self._flip_check = self._turn_check("上下翻转", "flip", "频谱上下颠倒，立柱朝下长。")
         place_fields = QGridLayout()
         place_fields.setContentsMargins(0, 0, 0, 0)
         place_fields.setSpacing(8)
         place_fields.addWidget(property_field("水平位置", self._offset_x_spin), 0, 0)
         place_fields.addWidget(property_field("垂直位置", self._offset_y_spin), 0, 1)
         place_fields.addWidget(property_field("大小", self._scale_spin), 0, 2)
+        place_fields.addWidget(property_field("旋转", self._rotation_spin), 1, 0)
+        turn_row = QHBoxLayout()
+        turn_row.setContentsMargins(0, 0, 0, 0)
+        turn_row.setSpacing(16)
+        turn_row.addWidget(self._mirror_check)
+        turn_row.addWidget(self._flip_check)
+        turn_row.addStretch(1)
+        place_fields.addLayout(turn_row, 1, 1, 1, 2, Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(place_fields)
 
-        self._bottom_button = self._place_button(
-            "贴底部", "把频谱移到画面底部；圆形的会同时缩小一半。",
-            lambda config: bottom_placement(config.preset, config.variant))
+        self._edge_buttons = {
+            edge: self._place_button(label, tip, lambda config, edge=edge: edge_placement(
+                config.preset, config.variant, edge, self._aspect()))
+            for edge, label, tip in (
+                (EDGE_BOTTOM, "贴底部", "把频谱移到画面底部；圆形的会同时缩小一半。"),
+                (EDGE_TOP, "贴顶部", "把频谱移到画面顶部，立柱朝下长；圆形的会同时缩小一半。"),
+                (EDGE_LEFT, "贴左侧", "把频谱竖着放到画面左侧，长度与画面一样高；圆形的不转，只缩小一半。"),
+                (EDGE_RIGHT, "贴右侧", "把频谱竖着放到画面右侧，长度与画面一样高；圆形的不转，只缩小一半。"),
+            )
+        }
+        self._bottom_button = self._edge_buttons[EDGE_BOTTOM]
         self._strip_button = self._place_button(
             "底部细条", "压成贴着画面下沿的一条，可以放进宽银幕视频下方的黑边；只适用于立柱和横线类形态。",
             lambda config: strip_placement(config.preset, config.variant))
         self._reset_place_button = self._place_button(
-            "恢复原位", "位置、大小、强度和装饰都回到预设原样。", lambda _config: PLACEMENT_RESET)
+            "恢复原位", "位置、大小、方向、强度和装饰都回到预设原样。", lambda _config: PLACEMENT_RESET)
         place_box = QWidget(section)
-        place_row = QHBoxLayout(place_box)
-        place_row.setContentsMargins(0, 0, 0, 0)
-        place_row.setSpacing(8)
-        for button in (self._bottom_button, self._strip_button, self._reset_place_button):
-            place_row.addWidget(button)
-        place_row.addStretch(1)
+        place_rows = QGridLayout(place_box)
+        place_rows.setContentsMargins(0, 0, 0, 0)
+        place_rows.setSpacing(8)
+        for column, button in enumerate(self._edge_buttons.values()):
+            place_rows.addWidget(button, 0, column)
+            place_rows.setColumnStretch(column, 1)
+        place_rows.addWidget(self._strip_button, 1, 0, 1, 2)
+        place_rows.addWidget(self._reset_place_button, 1, 2, 1, 2)
         layout.addWidget(place_box)
 
         self._background_check = caption(CheckBox("绘制预设背景", section))
@@ -445,20 +473,35 @@ class AudioVisualizerEditor:
 
         self._controls = (gallery, self._variant_combo, self._scheme_combo, self._intensity_spin,
                           self._meter_combo, self._custom_colors, self._offset_x_spin, self._offset_y_spin,
-                          self._scale_spin, place_box, self._background_check, self._progress_check,
+                          self._scale_spin, self._rotation_spin, self._mirror_check, self._flip_check, place_box, self._background_check, self._progress_check,
                           self._decor_check, cover_box, self._info_check, self._info_box)
         self.set_config(self._config)
 
     # ------------------------------------------------------------------ building blocks
 
     def _percent_spin(self, field: str, low: int, high: int, tip: str) -> NoWheelSpinBox:
+        return self._number_spin(field, low, high, " %", 100.0, tip)
+
+    def _number_spin(self, field: str, low: int, high: int, suffix: str, per_unit: float, tip: str) -> NoWheelSpinBox:
         spin = NoWheelSpinBox(self.section)
         spin.setRange(low, high)
-        spin.setSuffix(" %")
+        spin.setSuffix(suffix)
         spin.setKeyboardTracking(False)
-        spin.valueChanged.connect(lambda value: self._update(**{field: value / 100.0}))
+        spin.valueChanged.connect(lambda value: self._update(**{field: value / per_unit}))
         bind(spin.setToolTip, tip)
         return spin
+
+    def _turn_check(self, label: str, field: str, tip: str) -> CheckBox:
+        check = caption(CheckBox(label, self.section))
+        bind(check.setToolTip, tip)
+        check.toggled.connect(lambda checked: self._update(**{field: bool(checked)}))
+        return check
+
+    def _aspect(self) -> float:
+        """Width over height of the picture being made."""
+        size = getattr(self._host, "screen_size", None)
+        width, height = size()[:2] if size is not None else (16, 9)
+        return width / max(height, 1)
 
     def _make_song_info_box(self) -> QWidget:
         box = QWidget(self.section)
@@ -567,6 +610,9 @@ class AudioVisualizerEditor:
             self._offset_x_spin.setValue(round(config.offset_x * 100))
             self._offset_y_spin.setValue(round(config.offset_y * 100))
             self._scale_spin.setValue(round(config.scale * 100))
+            self._rotation_spin.setValue(round(config.rotation))
+            self._mirror_check.setChecked(config.mirror)
+            self._flip_check.setChecked(config.flip)
             self._decor_check.setChecked(config.show_decor)
             for button, color in zip(self._color_buttons, config.custom_colors):
                 button.set_color(color)
@@ -618,7 +664,7 @@ class AudioVisualizerEditor:
         if not self._syncing:
             if self._typing.isActive():
                 self._flush_typing()
-            self._report(with_shape(self._config, preset, variant))
+            self._report(with_shape(self._config, preset, variant, self._aspect()))
 
     def _update(self, **changes) -> None:
         if self._syncing:
@@ -648,7 +694,7 @@ class AudioVisualizerEditor:
             shown = shown.normalized()
             key = ("audio_visualizer", preset, shown.variant, shown.color_scheme, shown.show_background,
                    shown.custom_colors if shown.color_scheme == COLOR_SCHEME_CUSTOM else None, shown.show_decor,
-                   shown.offset_x, shown.offset_y, shown.scale, round(shown.intensity, 2),
+                   shown.offset_x, shown.offset_y, shown.scale, shown.rotation, shown.mirror, shown.flip, round(shown.intensity, 2),
                    shown.analysis_params(), ANALYSIS_VERSION, SAMPLE_VERSION)
             waiting.append((card, key, lambda shown=shown: _preview_clip(shown)))
         # The thumbnail queue holds fewer clips than there are presets and drops the oldest, so the

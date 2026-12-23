@@ -22,7 +22,9 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     VisualizerAnalysisParams,
     audio_visualizer_from_dict,
     audio_visualizer_to_dict,
-    bottom_placement,
+    EDGE_BOTTOM,
+    PLACEMENT_EDGES,
+    edge_placement,
     strip_placement,
     variants_for,
     with_shape,
@@ -1302,7 +1304,7 @@ def test_quick_placement_follows_the_shape_until_it_is_changed_by_hand() -> None
     assert strip_placement("neon_ring", "linear_bands").items() <= vars(line).items()
     # 圆形没有细条：改用它自己的贴底部位置，强度与装饰恢复原样。
     ring = with_shape(strip, "neon_ring", "default")
-    assert {**PLACEMENT_RESET, **bottom_placement("neon_ring", "default")}.items() <= vars(ring).items()
+    assert {**PLACEMENT_RESET, **edge_placement("neon_ring", "default", EDGE_BOTTOM)}.items() <= vars(ring).items()
     by_hand = replace(bars, offset_x=0.1, offset_y=-0.2)
     assert vars(with_shape(by_hand, "neon_ring", "default")).items() >= {"offset_x": 0.1, "offset_y": -0.2}.items()
 
@@ -1402,7 +1404,7 @@ def test_editor_places_the_spectrum(editor) -> None:
     ed._cards["neon_ring"].chosen.emit("neon_ring")
     assert not ed._strip_button.isEnabled() and ed._bottom_button.isEnabled()
     ed._bottom_button.click()
-    assert bottom_placement("neon_ring", "default").items() <= vars(emitted[-1]).items()
+    assert edge_placement("neon_ring", "default", EDGE_BOTTOM).items() <= vars(emitted[-1]).items()
     ed._cards["particle_halo"].chosen.emit("particle_halo")
     assert not ed._decor_check.isEnabled()
 
@@ -1584,3 +1586,134 @@ def test_song_fonts_are_ready_for_a_worker_thread(qapp) -> None:
         assert len(compiled["clock"]) == 11 and compiled["fonts"]
         assert all(run["size"] == 100 for run in compiled["runs"])
         assert not {"font_family", "bold"} & set(compiled)
+
+
+# --------------------------------------------------------------------------- direction
+
+
+def test_direction_round_trips_and_reaches_the_scene_only_when_used(tmp_path) -> None:
+    turned = AudioVisualizerConfig(rotation=-37.0, mirror=True, flip=True)
+    assert audio_visualizer_from_dict(audio_visualizer_to_dict(turned)) == turned.normalized()
+    broken = audio_visualizer_from_dict({"rotation": "left", "mirror": "yes", "flip": 1})
+    assert (broken.rotation, broken.mirror, broken.flip) == (0.0, False, False)
+    assert audio_visualizer_from_dict({"rotation": 999}).rotation == 180.0
+    assert not {"rotation", "mirror", "flip"} & set(_scene(tmp_path).to_ir())
+    ir = _scene(tmp_path, rotation=-37.0, mirror=True, flip=True).to_ir()
+    assert (ir["rotation"], ir["mirror"], ir["flip"]) == (-37.0, True, True)
+
+
+@pytest.mark.parametrize("aspect", [16 / 9, 9 / 16, 1.0])
+def test_edge_placement_follows_the_shape(aspect) -> None:
+    for edge in PLACEMENT_EDGES:
+        for old in IMPLEMENTED_SHAPES:
+            placed = replace(AudioVisualizerConfig(preset=old[0], variant=old[1]),
+                             **edge_placement(*old, edge, aspect)).normalized()
+            for new in IMPLEMENTED_SHAPES[::3]:
+                followed = vars(with_shape(placed, *new, aspect))
+                expected = {**PLACEMENT_RESET, **edge_placement(*new, edge, aspect)}
+                assert expected.items() <= followed.items(), (edge, old, new)
+    # A direction of one's own is kept.
+    own = AudioVisualizerConfig(preset="led_equalizer", rotation=30.0, mirror=True)
+    kept = with_shape(own, "neon_ring", "default")
+    assert (kept.rotation, kept.mirror) == (30.0, True)
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset,variant", [("led_equalizer", "default"), ("led_equalizer", "fine_lines"),
+                                            ("led_equalizer", "mountain"), ("led_equalizer", "pulse"),
+                                            ("led_equalizer", "particle_stream"), ("neon_ring", "linear_bands"),
+                                            ("twin_wave", "default")])
+def test_sidecar_stands_the_spectrum_on_each_edge(binary, tmp_path, preset, variant) -> None:
+    def light(**place) -> np.ndarray:
+        ir = _scene(tmp_path, preset=preset, variant=variant, show_background=False, show_decor=False,
+                    show_progress=False, **place).to_ir()
+        return _render(binary, ir, [2_050])[0][..., :3].max(axis=2).astype(float)
+
+    for edge in PLACEMENT_EDGES:
+        drawn = light(**edge_placement(preset, variant, edge))
+        across = drawn.sum(axis=1 if edge in ("top", "bottom") else 0)
+        along = drawn.sum(axis=0 if edge in ("top", "bottom") else 1)
+        if edge in ("bottom", "right"):
+            across = across[::-1]
+        middle = (across * np.arange(across.size)).sum() / across.sum() / across.size
+        assert middle < 0.45, edge
+        # From one end of the edge to the other.
+        assert (along[: along.size // 8].max() > 0) and (along[-along.size // 8:].max() > 0), edge
+
+
+@pytest.mark.real_skia
+def test_sidecar_mirrors_and_turns_the_same_picture(binary, tmp_path) -> None:
+    def draw(**place) -> np.ndarray:
+        ir = _scene(tmp_path, preset="led_equalizer", variant="fine_lines", show_background=False, show_decor=False,
+                    show_progress=False, **place).to_ir()
+        return _render(binary, ir, [2_050])[0].astype(float)
+
+    lift = -0.23  # the base line on the middle of the picture, which is where it turns
+    plain, both = draw(offset_y=lift), draw(offset_y=lift, mirror=True, flip=True)
+    assert abs(draw(offset_y=lift, mirror=True)[:, ::-1] - plain).mean() < 1.0
+    assert abs(draw(offset_y=lift, flip=True)[::-1] - plain).mean() < 1.0
+    assert abs(draw(offset_y=lift, rotation=180.0) - both).mean() < 1.0
+    assert abs(both - plain).mean() > 5.0
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset,variant", [shape for shape in IMPLEMENTED_SHAPES
+                                            if shape[0] != "neon_ring" or not shape[1].startswith("linear")])
+def test_sidecar_keeps_the_cover_upright(binary, qapp, tmp_path, preset, variant) -> None:
+    from PyQt6.QtGui import QColor, QImage, QPainter
+
+    image = QImage(80, 80, QImage.Format.Format_RGB32)
+    painter = QPainter(image)
+    for x, y, color in ((0, 0, "#FF0000"), (40, 0, "#00FF00"), (0, 40, "#0000FF"), (40, 40, "#FFFFFF")):
+        painter.fillRect(x, y, 40, 40, QColor(color))
+    painter.end()
+    path = tmp_path / "quarters.png"
+    assert image.save(str(path))
+
+    def count(frame) -> dict[str, tuple[float, float]]:
+        red, green, blue = (frame[..., channel].astype(int) for channel in range(3))
+        found = {"red": (red > 170) & (green < 90) & (blue < 90), "green": (green > 170) & (red < 90) & (blue < 90),
+                 "blue": (blue > 170) & (green < 90) & (red < 90)}
+        return {name: tuple(np.argwhere(mask).mean(axis=0)) for name, mask in found.items() if mask.sum() > 20}
+
+    where = count(_render(binary, _scene(
+        tmp_path, preset=preset, variant=variant, cover_image=str(path), show_background=False, show_decor=False,
+        show_progress=False, intensity=0.1, color_scheme="custom", custom_colors=("#808080", "#808080", "#000000"),
+        rotation=90.0, mirror=True, scale=0.6).to_ir(), [900])[0])
+    assert set(where) == {"red", "green", "blue"}
+    assert where["green"][1] > where["red"][1] + 3 and abs(where["green"][0] - where["red"][0]) < 3
+    assert where["blue"][0] > where["red"][0] + 3 and abs(where["blue"][1] - where["red"][1]) < 3
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset,variant", IMPLEMENTED_SHAPES)
+def test_sidecar_ground_covers_the_frame_when_turned(binary, tmp_path, preset, variant) -> None:
+    ir = _scene(tmp_path, preset=preset, variant=variant, rotation=52.0, flip=True, offset_x=0.2).to_ir()
+    assert _render(binary, ir, [2_050])[0][..., 3].min() == 255
+
+
+@pytest.mark.real_skia
+def test_sidecar_refuses_a_broken_rotation(binary, tmp_path) -> None:
+    from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+
+    with pytest.raises(NativeRendererError):
+        _render(binary, dict(_scene(tmp_path).to_ir(), rotation="left"), [900])
+
+
+def test_editor_turns_the_spectrum(editor) -> None:
+    host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True, preset="led_equalizer"))
+    ed._rotation_spin.setValue(-30)
+    ed._mirror_check.setChecked(True)
+    ed._flip_check.setChecked(True)
+    assert (emitted[-1].rotation, emitted[-1].mirror, emitted[-1].flip) == (-30.0, True, True)
+    ed._reset_place_button.click()
+    assert PLACEMENT_RESET.items() <= vars(emitted[-1]).items()
+    assert ed._rotation_spin.value() == 0 and not ed._mirror_check.isChecked() and not ed._flip_check.isChecked()
+    host.screen_size = lambda: (1080, 1920, 60)
+    for edge, button in ed._edge_buttons.items():
+        button.click()
+        assert edge_placement("led_equalizer", "default", edge, 1080 / 1920).items() <= vars(emitted[-1]).items()
+    ed._cards["neon_ring"].chosen.emit("neon_ring")
+    assert edge_placement("neon_ring", "default", "right", 1080 / 1920).items() <= vars(emitted[-1]).items()
+    assert emitted[-1].rotation == 0.0

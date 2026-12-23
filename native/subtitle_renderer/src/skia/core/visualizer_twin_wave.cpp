@@ -229,7 +229,7 @@ void drawTwinWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         disc.setAntiAlias(true);
         disc.setColor4f(withAlpha(colors.bg, alpha));
         canvas.drawCircle(at, r * 1.08f, disc);
-        drawCover(canvas, *visualizer.cover, at, r, alpha);
+        drawCover(canvas, visualizer, at, r, alpha);
         SkPathBuilder ring;
         ring.addCircle(at.x(), at.y(), r * 1.08f);
         strokeHot(canvas, ring.detach(), colors.line, 1.6f * unit, alpha * (.8f + .2f * frame.pulse), .8f);

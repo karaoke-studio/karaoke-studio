@@ -459,7 +459,7 @@ void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         if (spikes && visualizer.decor) drawGlassPanes(canvas, colors, frame, tMs, center, radius, diagonal * .35f, unit, alpha, warm);
     }
     else if (visualizer.decor) drawLightColumns(canvas, colors, half, width * .03f, width * .97f, center.y(), height, unit, alpha);
-    if (circular && visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius * .82f, alpha);
+    if (circular && visualizer.cover) drawCover(canvas, visualizer, center, radius * .82f, alpha);
     {
         LensLayer lens(canvas, tMs, center, unit, alpha * (.10f + .25f * flash), 0.f);
         {

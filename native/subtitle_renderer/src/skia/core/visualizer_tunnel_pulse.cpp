@@ -184,7 +184,7 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         disc.setAntiAlias(true);
         disc.setColor4f(withAlpha(mix(colors.bgOuter, SkColor4f{0, 0, 0, 1}, .5f), alpha));
         canvas.drawCircle(center, swell, disc);
-        if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, swell * .94f, alpha);
+        if (visualizer.cover) drawCover(canvas, visualizer, center, swell * .94f, alpha);
         SkPathBuilder rim;
         rim.addCircle(center.x(), center.y(), swell);
         strokeHot(canvas, rim.detach(), mix(colors.a, kWhite, .25f), (2.5f + 3.f * beat.punch) * unit,

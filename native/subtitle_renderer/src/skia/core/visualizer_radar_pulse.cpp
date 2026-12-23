@@ -365,7 +365,7 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     strokeHot(canvas, needle.detach(), mix(colors.a, kWhite, .35f), (4.f + 5.f * beat.punch) * unit, alpha, .9f);
     strokeHot(canvas, circle(center, rim), colors.a, (3.f + 6.f * beat.punch) * unit, alpha * (.6f + .4f * beat.punch), .7f);
     bloom.finish();
-    if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, rim * .5f, alpha);
+    if (visualizer.cover) drawCover(canvas, visualizer, center, rim * .5f, alpha);
     restore.restore();
     placed.restore();
     if (visualizer.progress)

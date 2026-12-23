@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from math import isfinite
+from math import ceil, isfinite
 from typing import Any, Optional
 
 
@@ -126,6 +126,8 @@ OFFSET_LIMIT = 1.0
 """位置最多移动一整个画面宽（高）。"""
 SCALE_MIN = 0.1
 SCALE_MAX = 3.0
+ROTATION_LIMIT = 180.0
+"""旋转角度，顺时针为正。"""
 
 
 INFO_OFFSET_MIN = -0.8
@@ -249,6 +251,12 @@ class AudioVisualizerConfig:
     """频谱向下移动画面高的多少（负数向上）。"""
     scale: float = 1.0
     """频谱大小的倍率，绕自身中心（立柱绕底边）缩放。"""
+    rotation: float = 0.0
+    """频谱顺时针转多少度，绕自身中心（立柱绕底边）；封面始终保持正立。"""
+    mirror: bool = False
+    """频谱左右镜像（低音换到另一侧）。"""
+    flip: bool = False
+    """频谱上下翻转（立柱朝下）。"""
     show_decor: bool = True
     """绘制频谱四周的漂浮方块、碎片、尘埃等装饰。"""
     show_background: bool = True
@@ -297,6 +305,9 @@ class AudioVisualizerConfig:
             offset_x=_clamp_float(self.offset_x, -OFFSET_LIMIT, OFFSET_LIMIT, 0.0),
             offset_y=_clamp_float(self.offset_y, -OFFSET_LIMIT, OFFSET_LIMIT, 0.0),
             scale=_clamp_float(self.scale, SCALE_MIN, SCALE_MAX, 1.0),
+            rotation=_clamp_float(self.rotation, -ROTATION_LIMIT, ROTATION_LIMIT, 0.0),
+            mirror=self.mirror is True,
+            flip=self.flip is True,
             show_decor=self.show_decor is not False,
             show_background=self.show_background is not False,
             intensity=_clamp_float(self.intensity, INTENSITY_MIN, INTENSITY_MAX, DEFAULT_INTENSITY),
@@ -342,6 +353,9 @@ def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:
         "offset_x": normalized.offset_x,
         "offset_y": normalized.offset_y,
         "scale": normalized.scale,
+        "rotation": normalized.rotation,
+        "mirror": normalized.mirror,
+        "flip": normalized.flip,
         "show_decor": normalized.show_decor,
         "show_background": normalized.show_background,
         "intensity": normalized.intensity,
@@ -378,6 +392,9 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
         offset_x=payload.get("offset_x", defaults.offset_x),  # type: ignore[arg-type]
         offset_y=payload.get("offset_y", defaults.offset_y),  # type: ignore[arg-type]
         scale=payload.get("scale", defaults.scale),  # type: ignore[arg-type]
+        rotation=payload.get("rotation", defaults.rotation),  # type: ignore[arg-type]
+        mirror=payload.get("mirror") is True,
+        flip=payload.get("flip") is True,
         show_decor=payload.get("show_decor") is not False,
         show_background=payload.get("show_background") is not False,
         intensity=payload.get("intensity", defaults.intensity),  # type: ignore[arg-type]
@@ -425,20 +442,48 @@ _STRIP_INTENSITY = {
 """压成细条时的强度：让响的段落也基本留在黑边之内；未列出的为 0.25。"""
 
 PLACEMENT_RESET: dict[str, Any] = {
-    "offset_x": 0.0, "offset_y": 0.0, "scale": 1.0, "intensity": DEFAULT_INTENSITY, "show_decor": True,
+    "offset_x": 0.0, "offset_y": 0.0, "scale": 1.0, "rotation": 0.0, "mirror": False, "flip": False,
+    "intensity": DEFAULT_INTENSITY, "show_decor": True,
 }
 
+EDGE_BOTTOM, EDGE_TOP, EDGE_LEFT, EDGE_RIGHT = PLACEMENT_EDGES = ("bottom", "top", "left", "right")
+_WIDESCREEN = 16 / 9
 
-def bottom_placement(preset: str, variant: str) -> dict[str, Any]:
-    """把频谱放到画面底部：立柱底边贴着画面下沿，圆形缩小后落在下方。"""
+
+def edge_placement(preset: str, variant: str, edge: str, aspect: float = _WIDESCREEN) -> dict[str, Any]:
+    """把频谱贴到画面的一条边。
+
+    立柱从那条边往画面里长，横线类与它平行；放到两侧时转 90 度并缩到正好与画面一样高。
+    圆形不转，缩小后靠过去。``aspect`` 是画面的宽高比。
+    """
     shape = (preset, variant)
-    if shape in _STANDING:
-        return {"offset_x": 0.0, "offset_y": 0.25, "scale": 1.0}
-    if shape in _LEVEL:
-        return {"offset_x": 0.0, "offset_y": 0.27, "scale": 1.0}
-    if shape == (VISUALIZER_PRESET_LED_EQUALIZER, "pulse"):
-        return {"offset_x": 0.0, "offset_y": 0.15, "scale": 1.0}
-    return {"offset_x": 0.0, "offset_y": 0.24, "scale": 0.5}
+    side = edge in (EDGE_LEFT, EDGE_RIGHT)
+    towards = -1.0 if edge in (EDGE_LEFT, EDGE_TOP) else 1.0
+    ridge = shape == (VISUALIZER_PRESET_LED_EQUALIZER, "pulse")
+    if not (ridge or shape in _STANDING | _LEVEL):  # 圆形：圆心离边 0.26 个画面高
+        if side:
+            return {"offset_x": round(towards * (0.5 - 0.26 / aspect), 2), "offset_y": 0.0, "scale": 0.5}
+        return {"offset_x": 0.0, "offset_y": towards * 0.24, "scale": 0.5}
+    standing = ridge or shape in _STANDING
+    foot = 0.83 if ridge else 0.73 if standing else 0.5  # 自身的底边或中轴在画面高的哪里
+    if side:
+        margin = 0.02 / aspect if standing else 0.23 / aspect**2
+        return {
+            "offset_x": round(towards * (0.5 - margin), 2),
+            "offset_y": round(0.5 - foot, 2),
+            "scale": min(ceil(100 / aspect) / 100, SCALE_MAX),
+            "rotation": -90.0 * towards,
+            "flip": False,
+        }
+    margin = 0.02 if standing else 0.23
+    target = margin if edge == EDGE_TOP else 1.0 - margin
+    return {
+        "offset_x": 0.0,
+        "offset_y": round(target - foot, 2),
+        "scale": 1.0,
+        "rotation": 0.0,
+        "flip": standing and edge == EDGE_TOP,
+    }
 
 
 def strip_placement(preset: str, variant: str) -> Optional[dict[str, Any]]:
@@ -450,6 +495,8 @@ def strip_placement(preset: str, variant: str) -> Optional[dict[str, Any]]:
         "offset_x": 0.0,
         "offset_y": 0.25 if shape in _STANDING else 0.435,
         "scale": 1.0,
+        "rotation": 0.0,
+        "flip": False,
         "intensity": _STRIP_INTENSITY.get(shape, 0.25),
         "show_decor": False,
     }
@@ -470,7 +517,9 @@ def with_song_details(
     return replace(config, song_title=title or "", song_artist=artist or "").normalized()
 
 
-def with_shape(config: AudioVisualizerConfig, preset: str, variant: str) -> AudioVisualizerConfig:
+def with_shape(
+    config: AudioVisualizerConfig, preset: str, variant: str, aspect: float = _WIDESCREEN
+) -> AudioVisualizerConfig:
     """换形态；原来用的是快捷位置时，换成新形态自己的那一套数值。"""
     config = config.normalized()
 
@@ -478,17 +527,24 @@ def with_shape(config: AudioVisualizerConfig, preset: str, variant: str) -> Audi
         return values is not None and all(getattr(config, key) == value for key, value in values.items())
 
     changes: dict[str, Any] = {}
-    if follows(strip_placement(config.preset, config.variant)):
-        strip = strip_placement(preset, variant)
-        changes = strip or {**PLACEMENT_RESET, **bottom_placement(preset, variant)}
-    elif follows(bottom_placement(config.preset, config.variant)):
-        changes = bottom_placement(preset, variant)
+    old_strip = strip_placement(config.preset, config.variant)
+    if follows(old_strip):
+        new = strip_placement(preset, variant) or edge_placement(preset, variant, EDGE_BOTTOM, aspect)
+        changes = {**{key: PLACEMENT_RESET[key] for key in old_strip or ()}, **new}
+    else:
+        for edge in PLACEMENT_EDGES:
+            old = edge_placement(config.preset, config.variant, edge, aspect)
+            if follows(old):
+                changes = {**{key: PLACEMENT_RESET[key] for key in old},
+                           **edge_placement(preset, variant, edge, aspect)}
+                break
     return replace(config, preset=preset, variant=variant, **changes).normalized()
 
 
 __all__ = [
     "PLACEMENT_RESET",
-    "bottom_placement",
+    "PLACEMENT_EDGES",
+    "edge_placement",
     "strip_placement",
     "has_decor",
     "with_shape",

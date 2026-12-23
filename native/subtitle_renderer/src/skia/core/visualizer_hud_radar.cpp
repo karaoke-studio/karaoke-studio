@@ -365,7 +365,7 @@ void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vis
         if (visualizer.decor) drawBurst(canvas, colors, frame, tMs, dial);
         bloom.finish();
     }
-    if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, 150.f * unit, alpha);
+    if (visualizer.cover) drawCover(canvas, visualizer, center, 150.f * unit, alpha);
     if (visualizer.progress)
         drawProgressArc(canvas, progressAt(visualizer, tMs), center, 374.f * unit, colors.main[2], colors.accent[0],
                         unit, alpha);

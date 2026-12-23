@@ -351,7 +351,7 @@ void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
 
         drawRays(canvas, colors, segment, beat, center, radius, diagonal * .56f, rotation, alpha);
         if (visualizer.decor) drawWarp(canvas, colors, beat, seconds, center, radius, diagonal * .5f, unit, alpha);
-        if (visualizer.cover) drawCover(canvas, *visualizer.cover, center, radius * .56f, alpha);
+        if (visualizer.cover) drawCover(canvas, visualizer, center, radius * .56f, alpha);
         LensLayer lens(canvas, tMs, center, unit, alpha * (.05f + .4f * beat.punch), 0.f);
         {
             BloomLayer bloom(canvas, unit, .55f + .4f * beat.punch, 1.6f);

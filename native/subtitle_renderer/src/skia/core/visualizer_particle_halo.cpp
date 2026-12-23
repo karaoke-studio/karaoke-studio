@@ -148,7 +148,7 @@ void drawCore(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& fr
     SkPaint paint;
     paint.setAntiAlias(true);
     if (visualizer.cover) {
-        drawCover(canvas, *visualizer.cover, center, coreRadius, alpha);
+        drawCover(canvas, visualizer, center, coreRadius, alpha);
     } else {
         paint.setShader(radial(center, coreRadius,
                                {withAlpha(mix(colors.bgCenter, colors.particle, .35f), alpha),

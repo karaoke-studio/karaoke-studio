@@ -57,7 +57,8 @@ void drawSky(SkCanvas& canvas, const PulsePalette& colors, const Rhythm& beat, c
 }
 
 // Stars above the horizon, a few of them twinkling on each beat.
-void drawStars(SkCanvas& canvas, const Rhythm& beat, double seconds, const View& view, float alpha) {
+void drawStars(SkCanvas& canvas, const Rhythm& beat, double seconds, const View& view, const SkMatrix& ground,
+               float alpha) {
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setBlendMode(SkBlendMode::kPlus);
@@ -68,7 +69,7 @@ void drawStars(SkCanvas& canvas, const Rhythm& beat, double seconds, const View&
         const float flash = h(3) < .3f ? beat.punch : 0.f;
         paint.setColor4f(withAlpha(kWhite, alpha * (.12f + .4f * twinkle * h(4) + .6f * flash)
                                                * (1.f - .8f * at.y() / (view.horizon * 1.25f))));
-        canvas.drawCircle(at, (.8f + 1.5f * h(5) * h(5) + 1.2f * flash) * view.unit, paint);
+        canvas.drawCircle(ground.mapPoint(at), (.8f + 1.5f * h(5) * h(5) + 1.2f * flash) * view.unit, paint);
     }
 }
 
@@ -86,7 +87,7 @@ void drawSun(SkCanvas& canvas, const PulsePalette& colors, const AudioVisualizer
                            {0.f, .3f, .55f, 1.f}));
     canvas.drawCircle(center, radius * 3.f, paint);
     if (visualizer.cover) {
-        drawCover(canvas, *visualizer.cover, center, radius, alpha);
+        drawCover(canvas, visualizer, center, radius, alpha);
     } else {
         // Sliced by dark bars that widen downwards and sink with the beats.
         SkAutoCanvasRestore restore(&canvas, true);
@@ -132,9 +133,15 @@ void drawRidgePulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     const Stage stage = stageFor(visualizer, {width * .5f, view.front}, width, height);
     if (visualizer.background) {
         View sky = view; // the light over the horizon follows the mountains
-        if (stage.moved) sky.horizon = std::clamp(stage.map({0.f, view.horizon}).y(), height * .1f, height * .68f);
-        drawSky(canvas, colors, beat, sky, height, alpha);
-        if (visualizer.decor) drawStars(canvas, beat, now / 1000.0, sky, alpha);
+        const SkMatrix ground = groundMatrix(visualizer, width, height);
+        if (stage.moved)
+            sky.horizon = std::clamp(groundHeight(ground, stage.map({width * .5f, view.horizon})), height * .1f, height * .68f);
+        {
+            SkAutoCanvasRestore turned(&canvas, true);
+            canvas.concat(ground);
+            drawSky(canvas, colors, beat, sky, height, alpha);
+        }
+        if (visualizer.decor) drawStars(canvas, beat, now / 1000.0, sky, ground, alpha);
     }
     SkAutoCanvasRestore placed(&canvas, true);
     canvas.concat(stage.matrix);
