@@ -548,6 +548,7 @@ def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, 
         panel.resize(320, 760)
         panel.show()
         panel.setCurrentIndex(1)
+        panel._layout_project_section.set_expanded(True)
         panel.set_style(Style(layouts=[LyricsLayout(name="A"), LyricsLayout(name="B")]))
         panel.select_layout_index(1)
         switch = panel._include_ruby_in_line_width_check
@@ -827,15 +828,19 @@ def test_layout_page_canvas_switches_language_without_editing(qapp, monkeypatch)
     before = stage.draft
     try:
         for language, hint, expand in (
-            ("en_US", "Drag lyrics to move them.", "Edit in a larger window"),
-            ("ja_JP", "歌詞をドラッグして移動し", "大きなウィンドウで編集"),
-            ("zh_CN", "拖动歌词调整位置", "放大编辑"),
+            ("en_US", "Click a row or its ruby", "Edit in a larger window"),
+            ("ja_JP", "行やルビをクリック", "大きなウィンドウで編集"),
+            ("zh_CN", "点击歌词行或注音", "放大编辑"),
         ):
             _use_catalog(monkeypatch, language)
             retranslate_properties(panel)
             assert stage.status.text().startswith(hint)
             assert stage.expand.toolTip() == stage.expand.accessibleName() == expand
             assert stage.canvas.selection == {1}
+            assert panel._layout_inspector.page is panel._layout_row_group
+            assert panel._layout_inspector.whole.text() == t("整体")
+            assert panel._row_hint.text() == t(
+                "规则布局共用行间距，上下拖动会改变它。要单独移动这一行，请在「整体」里把「行排列」改为自由布局。")
             assert stage.draft == before
         assert not writes
     finally:

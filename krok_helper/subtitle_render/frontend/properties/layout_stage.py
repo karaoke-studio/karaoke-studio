@@ -144,7 +144,7 @@ class LayoutStage(QWidget):
         resized = count != len(self.draft.line_alignments)
         self.canvas.draft = layout
         if any(i >= count for i in self.canvas.selection):
-            self.canvas.selection = {count - 1}
+            self.canvas.selection = set() if self.compact else {count - 1}
         if resized:
             self._paginate()
         if commit and layout != self._requested:
@@ -289,7 +289,7 @@ class LayoutStage(QWidget):
         elif self.lyrics and not self.slot.ready and not loading:
             text = "歌词预览不可用，已显示示意图。"
         elif self.compact:
-            text = "拖动歌词调整位置，松手后生效。双击距离可输入数值，Ctrl + 滚轮缩放。"
+            text = "点击歌词行或注音显示它的设置，拖动后松手生效。双击距离可输入数值，Ctrl + 滚轮缩放。"
         else:
             text = "框选或全选可整组拖动，双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。"
         bind(self.status.setText, text)

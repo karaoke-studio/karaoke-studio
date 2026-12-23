@@ -42,22 +42,11 @@ def _build_role_page(host: Any, scroll_page: Callable, _section_pair: Callable) 
     return scroll
 
 
-def _build_layout_page(
-    host: Any,
-    scroll_page: Callable,
-    section_pair: Callable,
-) -> Any:
+def _build_layout_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
     scroll, layout = scroll_page()
-    layout.addWidget(host._make_row_structure_section())
+    layout.addWidget(host._make_layout_section())
     yield
-    host._ruby_section = host._make_ruby_section()
-    layout.addWidget(
-        section_pair(host._ruby_section, host._make_vertical_layout_section())
-    )
-    yield
-    viewport = host._make_viewport_section()
-    viewport.set_expanded(False)
-    layout.addWidget(viewport)
+    layout.addWidget(host._make_layout_project_section())
     layout.addStretch(1)
     yield
     return scroll

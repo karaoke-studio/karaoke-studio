@@ -62,17 +62,24 @@ def test_offset_editor_catalog_add_remove_and_restore(qapp):
     panel = PropertyPanel()
     original = Style(line_offsets_x=[12, -34])
     panel.set_style(original)
-    panel._on_line_offset_changed(1, -55)
+    inspector = panel._layout_inspector
+    inspector.rows[1].click()
+    assert panel._row_x_spin.value() == -34
+    panel._row_x_spin.setValue(-55)
     assert panel.subtitle_style.line_offsets_x == [12, -55]
-    panel._on_add_line_alignment()  # bottom: new slot at the beginning
+    inspector.add.click()  # bottom: new slot at the beginning
     assert panel.subtitle_style.line_offsets_x == [0, 12, -55]
-    panel._on_remove_line_alignment(1)
+    assert inspector.rows[0].isChecked()
+    inspector.rows[1].click()
+    panel._row_delete_button.click()
     assert panel.subtitle_style.line_offsets_x == [0, -55]
     panel.set_style(original)
-    assert panel._current_layout_offsets() == [12, -34]
+    inspector.rows[0].click()
+    assert panel._row_x_spin.value() == 12
     panel.set_style(Style(layouts=[LyricsLayout(name="custom", line_offsets_x=[4, 5])]))
     panel._layout_combo.setCurrentIndex(1)
-    panel._on_line_offset_changed(0, -23)
+    assert panel._row_x_spin.value() == 4  # Row 1 stays selected in the other layout.
+    panel._row_x_spin.setValue(-23)
     assert panel.subtitle_style.layouts[0].line_offsets_x == [-23, 5]
     assert panel.subtitle_style.line_offsets_x == []
     assert panel._layout_stage.draft.line_offsets_x == [-23, 5]
@@ -91,9 +98,11 @@ def test_free_layout_roundtrip_scale_and_row_identity(qapp):
     panel = PropertyPanel()
     panel.set_style(restored)
     panel.select_layout_index(1)
-    panel._on_add_line_alignment()
+    panel._layout_inspector.add.click()
     assert panel.subtitle_style.layouts[0].line_offsets_y == [0, -40, 21]
-    panel._on_remove_line_alignment(1)
+    panel._layout_inspector.rows[1].click()
+    assert panel._row_y_spin.value() == -40
+    panel._row_delete_button.click()
     assert panel.subtitle_style.layouts[0].line_offsets_y == [0, 21]
     draft = panel._layout_stage.draft
     assert (draft.line_alignments[1], draft.line_offsets_x[1], draft.line_offsets_y[1]) == ("right", 4, 21)
@@ -356,7 +365,8 @@ def _page_picture(layout, size, reading=30):
         painter.fillRect(box.left(), box.top() - reading, 80, reading, QColor("#00ff00"))
         painter.end()
         frames[t] = page.copy()
-    rows = tuple(ThumbnailRow(i, (b.x(), b.y(), b.width(), b.height()), 0, 0, i) for i, b in enumerate(boxes))
+    rows = tuple(ThumbnailRow(i, (b.x(), b.y(), b.width(), b.height()), 0, 0, i,
+                              readings=((b.left(), b.top() - reading, 80, reading),)) for i, b in enumerate(boxes))
     return split_page_rows(replace(crop_loop(frames, size), rows=rows), 1.)
 
 
@@ -371,7 +381,7 @@ def test_lyrics_follow_the_drag_until_the_next_picture_arrives(qtbot):
 
     size = (1280, 720)
     layout = LyricsLayout(line_offsets_y=[0, 0], smart_horizontal="none", line_gap_px=80)
-    canvas = LayoutCanvas(size, Style(), compact=True)
+    canvas = LayoutCanvas(size, Style())
     qtbot.addWidget(canvas)
     canvas.resize(900, 560)
     canvas.guides = False
@@ -402,7 +412,7 @@ def test_alignment_buttons_stay_clear_of_readings(qtbot):
     from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
 
     size = (1280, 720)
-    canvas = LayoutCanvas(size, Style(), compact=True)
+    canvas = LayoutCanvas(size, Style())
     qtbot.addWidget(canvas)
     canvas.resize(900, 560)
     canvas.show()
@@ -418,6 +428,135 @@ def test_alignment_buttons_stay_clear_of_readings(qtbot):
         assert not any(buttons.intersects(cover) for cover in canvas.ink_boxes())
         first, second = canvas.screen_boxes()
         assert (first.bottom() < buttons.top() and buttons.bottom() < second.top()) is between
+
+
+def test_page_canvas_selects_readings_and_drags_their_row(qtbot):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
+
+    size, layout = (1280, 720), LyricsLayout(line_offsets_y=[0, 0], smart_horizontal="none", line_gap_px=110)
+    left = Qt.MouseButton.LeftButton
+    for compact in (True, False):
+        canvas = LayoutCanvas(size, Style(), compact=compact)
+        qtbot.addWidget(canvas)
+        canvas.resize(900, 560)
+        canvas.draft = layout
+        canvas.show_page(_page_picture(layout, size), layout)
+        canvas.show()
+        edits = []
+
+        def edited(draft, commit, canvas=canvas, edits=edits):
+            canvas.draft = draft  # The stage around the canvas does this.
+            edits.append((draft, commit))
+
+        canvas.edited.connect(edited)
+        (_, first), (row, second) = canvas.reading_boxes()
+        assert row == 1 and second.bottom() <= canvas.screen_boxes()[1].top() + 1
+        QTest.mouseClick(canvas, left, pos=second.center().toPoint())
+        assert (canvas.selection, canvas.ruby) == (set(), compact)  # Only the page has settings for readings.
+        assert canvas.draft == layout
+        if not compact:
+            continue
+        # A drag that starts on a reading moves its row.
+        start = second.center().toPoint()
+        QTest.mousePress(canvas, left, pos=start)
+        for y in (2, 20, 40):
+            QTest.mouseMove(canvas, start - QPoint(0, y))
+        QTest.mouseRelease(canvas, left, pos=start - QPoint(0, 40))
+        assert (canvas.selection, canvas.ruby) == ({1}, False)
+        assert canvas.draft.line_offsets_y[0] == 0 > canvas.draft.line_offsets_y[1]
+        assert edits[-1] == (canvas.draft, True)
+        # The boxes follow the row before the next picture arrives.
+        assert canvas.reading_boxes()[0][1] == first and canvas.reading_boxes()[1][1].top() < second.top()
+        QTest.mouseClick(canvas, left, pos=canvas.screen_boxes()[0].center().toPoint())
+        assert (canvas.selection, canvas.ruby) == ({0}, False)
+
+
+def test_a_reading_inside_its_row_box_is_still_selectable(qtbot):
+    """With lower ruby the row box covers both readings."""
+    from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
+
+    size, layout = (1280, 720), LyricsLayout(smart_horizontal="none", line_gap_px=110)
+    canvas = LayoutCanvas(size, Style(), compact=True)
+    qtbot.addWidget(canvas)
+    canvas.resize(900, 560)
+    canvas.draft = layout
+    page = _page_picture(layout, size)
+    x, y, width, height = page.rows[0].rect
+    inside = replace(page.rows[0], readings=((x + 20, y + height - 15, 60, 12),))
+    canvas.show_page(replace(page, rows=(inside, page.rows[1])), layout)
+    (_, reading), _ = canvas.reading_boxes()
+    row = canvas.screen_boxes()[0]
+    assert row.contains(reading)
+    assert canvas._hit(reading.center()) == ("ruby", 0)
+    assert canvas._hit(row.center()) == 0
+
+
+def test_layout_settings_follow_the_canvas_selection(qtbot):
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_style(Style(line_offsets_x=[12, -34], layouts=[LyricsLayout(name="one", line_alignments=["left"])]))
+    panel.setCurrentIndex(1)
+    panel.resize(1000, 900)
+    panel.show()
+    qtbot.waitExposed(panel)
+    inspector, canvas = panel._layout_inspector, panel._layout_stage.canvas
+    qtbot.wait(20)
+    changed, frame = [], (inspector.geometry(), canvas.geometry())
+    panel.styleChanged.connect(changed.append)
+
+    def checked():
+        pills = {"whole": inspector.whole, "ruby": inspector.ruby, 0: inspector.rows[0], 1: inspector.rows[1]}
+        return {name for name, pill in pills.items() if pill.isChecked()}
+
+    assert (inspector.page, checked()) == (panel._layout_whole_group, {"whole"})
+    canvas.set_selection({1})
+    assert (inspector.page, checked()) == (panel._layout_row_group, {1})
+    assert (panel._row_align_seg.value(), panel._row_x_spin.value()) == ("right", -34)
+    # Rows share one spacing here, so there is no vertical offset to edit.
+    assert panel._row_y_field.isHidden() and "行间距" in panel._row_hint.text()
+    canvas.set_selection({0, 1})
+    assert (inspector.page, checked()) == (panel._layout_row_group, {0, 1})
+    assert panel._row_grid.isHidden() and panel._row_delete_button.isHidden()
+    canvas.set_selection((), ruby=True)
+    assert (inspector.page, checked()) == (panel._layout_ruby_group, {"ruby"})
+    inspector.whole.click()
+    inspector.whole.click()  # Clicking the current object keeps it selected.
+    assert (inspector.page, checked(), canvas.ruby) == (panel._layout_whole_group, {"whole"}, False)
+    qtbot.wait(20)
+    # Selecting never moves the canvas under the pointer or edits the project.
+    assert (inspector.geometry(), canvas.geometry()) == frame and not changed
+
+    panel._layout_mode_combo.setCurrentIndex(1)
+    assert panel.subtitle_style.line_offsets_y == [0, 0]
+    inspector.rows[0].click()
+    assert not panel._row_y_field.isHidden()
+    panel._row_y_spin.setValue(-9)
+    assert panel.subtitle_style.line_offsets_y == [-9, 0] == canvas.draft.line_offsets_y
+    panel._layout_mode_combo.setCurrentIndex(0)
+    assert panel.subtitle_style.line_offsets_y == [] and panel._row_y_field.isHidden()
+    panel._row_align_seg._buttons["center"].click()
+    assert panel.subtitle_style.line_alignments[0] == "center"
+    assert panel.subtitle_style.line_offsets_x == [0, -34] and panel._row_x_spin.value() == 0
+    assert len(changed) == 4
+
+    for _ in range(9):
+        inspector.add.click()
+    assert len(panel.subtitle_style.line_alignments) == 8 and not inspector.add.isEnabled()
+    panel.select_layout_index(1)  # One row left: it cannot be deleted.
+    inspector.rows[0].click()
+    assert panel._row_delete_button.isHidden() and inspector.rows[1].isHidden()
+
+
+def test_lower_ruby_hint_points_to_the_project_card(qtbot):
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    assert panel._lower_ruby_hint.isHidden()
+    panel._lower_ruby_enabled_check.setChecked(True)
+    assert not panel._lower_ruby_hint.isHidden()
+    assert panel._layout_project_section.isAncestorOf(panel._lower_ruby_gap_spin)
 
 
 def _page_track(*texts):

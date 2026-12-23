@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.qt_ui_font import windows_ui_font
+from krok_helper.ui_kit import ElidedLabel
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
@@ -108,15 +109,15 @@ class CollapsibleSection(QFrame):
         header_layout.setSpacing(0)
         header_layout.addWidget(self._header, 0)
         self._summary_text = ""
-        self._summary_label = QLabel(header_row)
+        self._summary_label = ElidedLabel(parent=header_row)
         self._summary_label.setObjectName("SubtitlePropertySectionSummary")
         self._summary_label.setVisible(False)
         themed(
             self._summary_label,
             lambda: f"color: {palette().text_secondary}; font-size: 9.5pt;",
         )
-        header_layout.addWidget(self._summary_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        header_layout.addStretch(1)
+        header_layout.addWidget(self._summary_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        header_layout.addStretch(0)  # Fills the row while the summary is hidden.
 
         self.header_switch: Optional[ToggleSwitch] = None
         if switch:
@@ -160,6 +161,30 @@ class CollapsibleSection(QFrame):
         collapsed = not self._header.isChecked()
         self._summary_label.setText(self._summary_text)
         self._summary_label.setVisible(collapsed and bool(self._summary_text))
+
+
+def style_pills(host: QWidget) -> None:
+    """Style the single-choice buttons (``ColorPillCell``) inside ``host``."""
+    themed(host, lambda: f"""
+        QPushButton#ColorPillCell {{
+            background: {palette().secondary_button_bg};
+            color: {palette().secondary_button_text};
+            border: 1px solid {palette().secondary_button_border};
+            border-radius: 6px;
+            padding: 0 10px;
+            font-size: 9.5pt;
+        }}
+        QPushButton#ColorPillCell[narrow="true"] {{ padding: 0; }}
+        QPushButton#ColorPillCell:hover {{
+            border-color: {palette().accent_primary};
+        }}
+        QPushButton#ColorPillCell:checked {{
+            background: {palette().accent_primary};
+            color: {palette().on_accent};
+            border-color: {palette().accent_primary};
+            font-weight: 600;
+        }}
+    """)
 
 
 class PillSelector(QWidget):
@@ -210,30 +235,7 @@ class PillSelector(QWidget):
             self._buttons[key] = btn
             row.addWidget(btn, 0)
         row.addStretch(1)
-        themed(
-            self,
-            lambda: (
-                f"""
-                QPushButton#ColorPillCell {{
-                    background: {palette().secondary_button_bg};
-                    color: {palette().secondary_button_text};
-                    border: 1px solid {palette().secondary_button_border};
-                    border-radius: 6px;
-                    padding: 0 10px;
-                    font-size: 9.5pt;
-                }}
-                QPushButton#ColorPillCell:hover {{
-                    border-color: {palette().accent_primary};
-                }}
-                QPushButton#ColorPillCell:checked {{
-                    background: {palette().accent_primary};
-                    color: {palette().on_accent};
-                    border-color: {palette().accent_primary};
-                    font-weight: 600;
-                }}
-                """
-            ),
-        )
+        style_pills(self)
         self._refresh_checked()
 
     def current(self) -> str:

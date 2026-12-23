@@ -144,8 +144,6 @@ from krok_helper.subtitle_render.domain.roll import (
     roll_config_with_defaults,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
-    _ALIGN_SEGMENT_OPTIONS,
-    _POSITION_SEGMENT_OPTIONS,
     _GlyphSegment,
     LayoutBoard,
     ResponsiveFieldGrid as _ResponsiveFieldGrid,
@@ -154,7 +152,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     compact_property_control as _compact_control,
     inline_property_section as _inline_section,
     plain_property_card as _plain_card,
-    property_field as _field,
     property_section as _section,
     property_section_pair as _section_pair,
 )
@@ -181,6 +178,12 @@ from krok_helper.subtitle_render.frontend.properties.pages.effects import (
     FX_PARTICLE_COLOR_MODE_OPTIONS,
     PARTICLE_TARGET_FIELDS,
     SCANLINE_PARTICLE_COLOR_MODE_OPTIONS,
+)
+from krok_helper.subtitle_render.frontend.properties.layout_edit import (
+    offsets,
+    realign,
+    resize_rows,
+    row_specs,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.layout import (
     LayoutPropertyPageBuilder,
@@ -213,7 +216,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     PillSelector as _PillSelector,
     SubGroup as _SubGroup,
     ToggleSwitch,
-    subgroup_label as _subgroup_label,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.title import (
     TitleCard,
@@ -293,7 +295,6 @@ from krok_helper.subtitle_render.settings.property_controllers import (
     normalize_decoration_kind as _normalize_decoration_kind,
     normalize_entry_animation as _normalize_entry_animation,
     normalize_exit_animation as _normalize_exit_animation,
-    normalize_horizontal_align as _normalize_horizontal_align,
     normalize_horizontal_layout as _normalize_horizontal_layout,
     normalize_karaoke_animation as _normalize_karaoke_animation,
     normalize_line_position as _normalize_line_position,
@@ -368,7 +369,6 @@ EDIT_COMMIT_DEBOUNCE_MS = 200
 更难受。降回 200ms：仍然覆盖得住正常打字的字符间隔，又不显眼。
 """
 _FONT_SIZE_MAX_PX = 4096
-_LAYOUT_SIZE_MAX_PX = 16_384
 _FILL_MODE_ICON_DIR = SUBTITLE_RENDER_ASSET_DIR / "fill_modes"
 _COLOR_STATE_SWAP_ICON = SUBTITLE_RENDER_ASSET_DIR / "swap-colors.svg"
 _AUTO_ROLE_COLORS = (
@@ -817,28 +817,6 @@ class _WheelFocusedSpinBox(WheelFocusedSpinBox):
         super().__init__(parent, commit_delay_ms=EDIT_COMMIT_DEBOUNCE_MS)
 
 
-class _CharacterSpacingSpinBox(_WheelFocusedSpinBox):
-    """Give both spacing inputs equal room while allowing a narrow board to shrink."""
-
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        # Qt's minimumSizeHint for the signed px range can exceed the preferred width.
-        self.setMaximumWidth(120)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        hint = super().sizeHint()
-        hint.setWidth(self.maximumWidth())
-        return hint
-
-
-class _LineOffsetSpinBox(_WheelFocusedSpinBox):
-    """Reserve room for a signed value and its unit in the compact row editor."""
-
-    def _sync_text_minimum(self) -> None:
-        super()._sync_text_minimum()
-        self.setMinimumWidth(max(96, self.minimumWidth() + 20))
-
-
 class _WheelFocusedDoubleSpinBox(WheelFocusedDoubleSpinBox):
     """Bind the shared decimal input to this panel's commit debounce."""
 
@@ -1147,6 +1125,7 @@ class PropertyPanel(QWidget):
             plain_card_factory=lambda: _plain_card(self._section_parent),
             glyph_segment_factory=_GlyphSegment,
             layout_stage_factory=self._make_layout_stage,
+            layout_inspector_factory=self._make_layout_inspector,
             layout_board_factory=LayoutBoard,
         )
         from .roles.editor import RoleEditor
@@ -3082,56 +3061,6 @@ class PropertyPanel(QWidget):
             }
         self._update_style(**changes)
 
-    def _make_character_layout_group(self, parent: QWidget) -> QWidget:
-        """左侧紧凑字符排版组，与智能水平共享幕布侧边区域。"""
-        group = QWidget(parent)
-        self._character_layout_section = group
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-
-        layout.addWidget(_subgroup_label("字符排版"))
-
-        fields = QWidget(group)
-        fields_layout = QHBoxLayout(fields)
-        fields_layout.setContentsMargins(0, 0, 0, 0)
-        fields_layout.setSpacing(8)
-
-        self._letter_spacing_spin = _spin(
-            -_LAYOUT_SIZE_MAX_PX, _LAYOUT_SIZE_MAX_PX, suffix=" px", cls=_CharacterSpacingSpinBox
-        )
-        self._letter_spacing_spin.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        bind(self._letter_spacing_spin.setToolTip,
-            "同一行内相邻字形之间的额外间距（N3 字間），可为负让文字收紧；"
-            "默认 7px 来自 N3。"
-        )
-        self._letter_spacing_spin.valueChanged.connect(
-            lambda value: self._update_layout_field(letter_spacing_px=value)
-        )
-        fields_layout.addWidget(_field("字间距", self._letter_spacing_spin))
-
-        self._space_width_spin = _spin(10, 100, suffix=" %", cls=_CharacterSpacingSpinBox)
-        self._space_width_spin.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        bind(self._space_width_spin.setToolTip,
-            "半角空格的渲染宽度相对原字体的百分比；日文歌词里的英文词间距用它微调。"
-        )
-        self._space_width_spin.valueChanged.connect(
-            lambda value: self._update_layout_field(space_width_percent=value)
-        )
-        fields_layout.addWidget(_field("空格宽度", self._space_width_spin))
-
-        layout.addWidget(fields)
-        return group
-
-    def _make_ruby_section(
-        self, parent: Optional[QWidget] = None, *, inline: bool = False
-    ) -> QWidget:
-        return self._layout_page_builder.make_ruby_section(parent, inline=inline)
-
     def _apply_main_colors_to_ruby(self) -> None:
         if self._syncing:
             return
@@ -4402,9 +4331,6 @@ class PropertyPanel(QWidget):
         self._post_filter_stack.set_filters(getattr(self._style, "post_filters", ()))
         self._post_filter_stack.setEnabled(enabled)
 
-    def _make_viewport_section(self) -> QFrame:
-        return self._layout_page_builder.make_viewport_section()
-
     def _make_layout_navigation(self, parent: QWidget) -> QFrame:
         """行结构卡片顶部的布局方案导航条。"""
         nav = QFrame(parent)
@@ -4490,29 +4416,6 @@ class PropertyPanel(QWidget):
         )
         return nav
 
-    def _make_smart_horizontal_field(self, parent: QWidget) -> QWidget:
-        """布局方案导航下方的智能水平配置。"""
-        self._smart_horizontal_combo = _WheelFocusedComboBox(parent)
-        _compact_control(self._smart_horizontal_combo)
-        self._smart_horizontal_combo.setFixedWidth(180)
-        for label, value in [
-            ("左右余白对齐", "equal_margins"),
-            ("中心位置对齐", "center_position"),
-            ("不调整", "none"),
-        ]:
-            add_choice(self._smart_horizontal_combo, label, value)
-        bind(self._smart_horizontal_combo.setToolTip,
-            "智能水平配置：短行自动向画面中央收拢。左右余白对齐 = "
-            "按页整体判断（N3 默认）；中心位置对齐 = 逐行判断；"
-            "不调整 = 行永远贴左右边距，同时关闭单行页居中。"
-        )
-        self._smart_horizontal_combo.currentIndexChanged.connect(
-            lambda _index: self._update_layout_field(
-                smart_horizontal=self._smart_horizontal_combo.currentData()
-            )
-        )
-        return _field("智能水平", self._smart_horizontal_combo)
-
     def _make_layout_assignment_actions(self, parent: QWidget) -> QWidget:
         """行结构工作区右上角的批量布局操作。"""
         assign_btn_row = QWidget(parent)
@@ -4544,8 +4447,11 @@ class PropertyPanel(QWidget):
             assign_btn_layout.addWidget(btn, 1)
         return assign_btn_row
 
-    def _make_row_structure_section(self) -> QFrame:
-        return self._layout_page_builder.make_row_structure_section()
+    def _make_layout_section(self) -> QFrame:
+        return self._layout_page_builder.make_layout_section()
+
+    def _make_layout_project_section(self) -> QFrame:
+        return self._layout_page_builder.make_project_section()
 
     def _make_layout_stage(self, parent: QWidget) -> QWidget:
         """The canvas on the layout page. It edits the project directly."""
@@ -4557,6 +4463,91 @@ class PropertyPanel(QWidget):
         stage.edited.connect(self._on_layout_stage_edited)
         stage.expandRequested.connect(self._open_layout_editor)
         return stage
+
+    def _make_layout_inspector(self, whole: QWidget, row: QWidget, ruby: QWidget, parent: QWidget) -> QWidget:
+        """The settings next to that canvas. They follow its selection."""
+        from .layout_inspector import LayoutInspector
+
+        inspector = LayoutInspector(whole, row, ruby, parent)
+        inspector.chosen.connect(self._on_layout_object_chosen)
+        inspector.addRequested.connect(self._on_add_layout_row)
+        self._layout_stage.changed.connect(self._sync_layout_inspector)
+        return inspector
+
+    def _on_layout_object_chosen(self, target) -> None:
+        self._layout_stage.canvas.set_selection(
+            {target} if isinstance(target, int) else (), ruby=target == "ruby")
+
+    def _sync_layout_inspector(self) -> None:
+        if "layout" in self._pending_pages:
+            return
+        canvas = self._layout_stage.canvas
+        layout, vertical = self._editable_layout(), self._style.vertical
+        count = len(layout.line_alignments)
+        rows = {row for row in canvas.selection if row < count}
+        free = bool(layout.line_offsets_y)
+        syncing, self._syncing = self._syncing, True
+        try:
+            self._layout_mode_combo.setCurrentIndex(self._layout_mode_combo.findData(free))
+            self._lower_ruby_hint.setVisible(self._style.lower_ruby_enabled and not vertical)
+            if len(rows) == 1:
+                row = next(iter(rows))
+                align, x, y = row_specs(layout)[row]
+                self._row_align_seg.setValue(align)
+                self._row_x_spin.setValue(x)
+                self._row_y_spin.setValue(y)
+                self._row_align_field.setVisible(not vertical)
+                self._row_y_field.setVisible(free)
+                self._row_grid.refresh_layout()
+                if free or vertical or count == 1:
+                    bind(self._row_hint.setText, "也可以在画布上拖动这一行，或用方向键微调。")
+                else:
+                    bind(self._row_hint.setText,
+                         "规则布局共用行间距，上下拖动会改变它。要单独移动这一行，请在「整体」里把「行排列」改为自由布局。")
+            elif rows:
+                bind(self._row_hint.setText, "已选 {count} 行。可以在画布上一起拖动，或用方向键微调。", count=len(rows))
+            self._row_grid.setVisible(len(rows) == 1)
+            self._row_delete_button.setVisible(len(rows) == 1 and count > 1)
+        finally:
+            self._syncing = syncing
+        self._layout_inspector.follow(count, rows, canvas.ruby)
+
+    def _edit_layout_row(self, edit) -> None:
+        """Change the row selected on the canvas."""
+        rows = self._layout_stage.canvas.selection
+        if self._syncing or len(rows) != 1:
+            return
+        current = self._editable_layout()
+        updated = edit(current, next(iter(rows)))
+        if updated != current:
+            self._apply_edited_layout(updated)
+
+    def _on_row_align_changed(self, align: str) -> None:
+        self._edit_layout_row(lambda layout, row: realign(layout, row, align))
+
+    def _on_row_offset_changed(self, field: str, value: int) -> None:
+        def edit(layout, row):
+            values = offsets(getattr(layout, field), len(layout.line_alignments))
+            values[row] = value
+            return replace(layout, **{field: values})
+
+        self._edit_layout_row(edit)
+
+    def _on_layout_mode_changed(self, free: bool) -> None:
+        if not self._syncing:
+            layout = self._editable_layout()
+            self._apply_edited_layout(replace(layout, line_offsets_y=[0] * len(layout.line_alignments) if free else []))
+
+    def _on_add_layout_row(self) -> None:
+        current = self._editable_layout()
+        updated = resize_rows(current)
+        if updated != current:
+            self._apply_edited_layout(updated)
+            self._on_layout_object_chosen(0 if current.line_y_position == "bottom" else len(current.line_alignments))
+
+    def _on_delete_layout_row(self) -> None:
+        self._edit_layout_row(resize_rows)
+        self._on_layout_object_chosen("whole")
 
     def _on_layout_stage_edited(self, layout, commit: bool) -> None:
         if commit and layout != self._editable_layout():
@@ -4616,9 +4607,6 @@ class PropertyPanel(QWidget):
         self._update_style(_force_global=True, dual_line_layout=True, line_horizontal_layout="asymmetric",
                            **self._layout_controller.field_changes(self._style, index, changes))
 
-    def _make_vertical_layout_section(self) -> QFrame:
-        return self._layout_page_builder.make_vertical_section()
-
     def _make_overlap_section(self) -> QFrame:
         return self._timing_page_builder.make_overlap_section()
 
@@ -4637,6 +4625,7 @@ class PropertyPanel(QWidget):
             bind(self._vertical_margin_label.setText, "上余白" if position == "top" else "下余白")
         if hasattr(self, "_vertical_margin_field"):
             self._vertical_margin_field.setVisible(position != "center")
+            self._layout_whole_grid.refresh_layout()
 
     def _on_horizontal_margin_changed(self, value: int) -> None:
         if self._current_layout_index() > 0:
@@ -4807,7 +4796,6 @@ class PropertyPanel(QWidget):
             self._horizontal_margin_spin.setValue(int(values["horizontal_margin_px"]))
             self._sync_character_layout_controls()
             self._force_top_bottom_check.setChecked(bool(values["force_top_bottom_n3"]))
-            self._rebuild_line_alignment_rows()
             self._sync_vertical_margin_enabled()
         finally:
             self._syncing = was_syncing
@@ -4918,40 +4906,11 @@ class PropertyPanel(QWidget):
             return
         self.defaultLayoutSaveRequested.emit(index)
 
-    def _make_line_alignments_box(self, parent: QWidget) -> QWidget:
-        """行布局编辑器（示意图右侧列）：每行一个对齐按钮组，自上而下即
-        第 1、2、…行——顺序即语义，不再需要「第N行」标签（N3 同款）。"""
-        box = self._line_alignments_box = QWidget(parent)
-        root = QVBoxLayout(box)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(6)
-        root.addWidget(_subgroup_label("行布局"))
-
-        self._line_alignment_rows_host = QWidget(box)
-        self._line_alignment_rows = QVBoxLayout(self._line_alignment_rows_host)
-        self._line_alignment_rows.setContentsMargins(0, 0, 0, 0)
-        self._line_alignment_rows.setSpacing(6)
-        root.addWidget(self._line_alignment_rows_host)
-
-        self._add_line_alignment_btn = caption(FluentPushButton("添加一行", box))
-        self._add_line_alignment_btn.setMinimumHeight(30)
-        bind(self._add_line_alignment_btn.setToolTip,
-            "底部锚定时在上方插入一行（复制第一行对齐），顶部/居中锚定时在下方"
-            "追加一行（复制最后一行对齐）——与 N3 一致。"
-        )
-        self._add_line_alignment_btn.clicked.connect(
-            lambda _checked=False: self._on_add_line_alignment()
-        )
-        root.addWidget(self._add_line_alignment_btn)
-        root.addStretch(1)
-        self._rebuild_line_alignment_rows()
-        return box
-
     def _current_layout_alignments(self) -> list:
         source = self._current_layout_source()
         alignments = list(source.line_alignments) or ["left"]
         # 旧项目可能仍带「单行 / 居中 / 逐行独立」字段。新界面不再
-        # 暴露这两个模式开关，因此把它们投影成右侧「行布局」的直接行列表。
+        # 暴露这两个模式开关，因此把它们投影成逐行对齐的列表。
         if not self._style.dual_line_layout:
             if self._style.line_horizontal_layout == "center":
                 return ["center"]
@@ -4964,91 +4923,12 @@ class PropertyPanel(QWidget):
             return [self._style.row1_align, self._style.row2_align]
         return alignments
 
-    def _current_layout_offsets(self) -> list[int]:
-        count = len(self._current_layout_alignments())
-        offsets = list(self._current_layout_source().line_offsets_x)
-        return (offsets + [0] * count)[:count]
-
-    def _on_line_offset_changed(self, index: int, value: int) -> None:
-        if self._syncing:
-            return
-        offsets = self._current_layout_offsets()
-        if not 0 <= index < len(offsets) or offsets[index] == value:
-            return
-        offsets[index] = value
-        self._update_layout_field(line_offsets_x=offsets)
-
-    def _rebuild_line_alignment_rows(self) -> None:
-        while self._line_alignment_rows.count():
-            item = self._line_alignment_rows.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        alignments = self._current_layout_alignments()
-        offsets = self._current_layout_offsets()
-        removable = len(alignments) > 1
-        for index, align in enumerate(alignments):
-            row = QWidget(self._line_alignment_rows_host)
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(6)
-            seg = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS, row)
-            bind(seg.setToolTip, "第 {row} 行对齐", row=index + 1)
-            seg.setValue(align)  # 先设值再连信号，避免建行时误触更新
-            seg.valueChanged.connect(
-                lambda value, idx=index: self._on_line_alignment_changed(idx, value)
-            )
-            remove_btn = FluentTransparentToolButton(FIF.CLOSE, row)
-            bind(remove_btn.setToolTip, "删除此行")
-            remove_btn.setEnabled(removable)
-            remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            remove_btn.clicked.connect(
-                lambda _checked=False, idx=index: self._on_remove_line_alignment(idx)
-            )
-            offset_spin = _spin(-16_384, 16_384, suffix=" px", cls=_LineOffsetSpinBox)
-            offset_spin.setObjectName(f"line_offset_x_{index}")
-            bind(offset_spin.setToolTip, "第 {row} 行额外水平偏移：正值向右，负值向左", row=index + 1)
-            offset_spin.setValue(offsets[index])
-            offset_spin.valueChanged.connect(
-                lambda value, idx=index: self._on_line_offset_changed(idx, value)
-            )
-            row_layout.addWidget(seg, 0)
-            row_layout.addWidget(offset_spin, 0)
-            row_layout.addStretch(1)
-            row_layout.addWidget(remove_btn, 0)
-            self._line_alignment_rows.addWidget(row)
-        self._add_line_alignment_btn.setEnabled(len(alignments) < 8)
-
-    def _on_line_alignment_changed(self, index: int, value: str) -> None:
-        if self._syncing:
-            return
-        alignments = self._current_layout_alignments()
-        if not (0 <= index < len(alignments)) or alignments[index] == value:
-            return
-        alignments[index] = _normalize_horizontal_align(value)
-        self._apply_edited_layout(replace(self._editable_layout(), line_alignments=alignments))
-
-    def _on_add_line_alignment(self) -> None:
-        self._resize_layout_rows()
-
-    def _on_remove_line_alignment(self, index: int) -> None:
-        if 0 <= index < len(self._current_layout_alignments()):
-            self._resize_layout_rows(index)
-
-    def _resize_layout_rows(self, remove=None):
-        from .layout_edit import resize_rows
-
-        current = self._editable_layout()
-        updated = resize_rows(current, remove)
-        if current != updated:
-            self._apply_edited_layout(updated)
-            self._rebuild_line_alignment_rows()
-
     def _refresh_layout_stage(self) -> None:
         if "layout" in self._pending_pages or not hasattr(self, "_layout_stage"):
             return
         self._layout_stage.set_appearance(self._style)
         self._layout_stage.set_layout(self._editable_layout())
+        self._sync_layout_inspector()
 
     def _make_timing_section(self) -> QFrame:
         return self._timing_page_builder.make_section()

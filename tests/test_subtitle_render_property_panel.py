@@ -3985,10 +3985,8 @@ def test_property_panel_role_canvas_and_inspector_are_side_by_side(qapp):
         assert section.isVisible() and not section.findChildren(pp._FontPreviewWidget)
         assert section.width() >= section.minimumSizeHint().width()
         assert editor.canvas.isVisible()
-    # 注音排版是排版语义，卡片挪到了「布局」页；字体列只留字体本体
-    assert panel._ruby_section.header.text() == "注音"
-    assert panel._pages[1].isAncestorOf(panel._ruby_section)
-    assert not panel._font_section.isAncestorOf(panel._ruby_section)
+    # 注音排版是排版语义，挪到了「布局」页；字体列只留字体本体
+    assert panel._pages[1].isAncestorOf(panel._layout_ruby_group)
     subgroup_titles = [
         label.text()
         for label in panel._font_section.findChildren(
@@ -4062,8 +4060,7 @@ def _show_layout_page(qapp, width, height=900):
 def _board_rects(panel):
     board = panel._layout_board
     widgets = (panel._layout_navigation, panel._layout_assignment_actions, panel._layout_stage,
-               panel._layout_margin_group, panel._line_alignments_box,
-               panel._character_layout_group, panel._page_anchor_checks)
+               panel._layout_inspector)
     rects = [QRect(widget.mapTo(board, QPoint()), widget.size()) for widget in widgets]
     for i, rect in enumerate(rects):
         assert board.rect().contains(rect)
@@ -4090,30 +4087,27 @@ def test_layout_canvas_keeps_output_ratio(qapp, size):
 def test_layout_board_moves_settings_below_a_narrow_canvas(qapp):
     # Wide: the settings sit beside a canvas that takes the remaining width.
     panel = _show_layout_page(qapp, 960)
-    navigation, actions, canvas, margins, rows, characters, checks = _board_rects(panel)
+    navigation, actions, canvas, settings = _board_rects(panel)
     assert panel._layout_board.beside
     assert canvas.width() > 480
     assert actions.left() > navigation.right() and actions.top() < canvas.top()
-    assert margins.left() > canvas.right() and margins.top() == canvas.top()
-    assert margins.bottom() < rows.top() < characters.top() < checks.top()
+    assert settings.left() > canvas.right() and settings.top() == canvas.top()
     panel.close()
 
-    # Narrow: the canvas takes the full width and the settings form two columns.
+    # Narrow: the canvas and the settings each take the full width.
     panel = _show_layout_page(qapp, 720)
-    *_, canvas, margins, rows, characters, checks = _board_rects(panel)
+    *_, canvas, settings = _board_rects(panel)
     assert not panel._layout_board.beside
-    assert canvas.width() == panel._layout_board.width()
-    assert canvas.bottom() < margins.top() == rows.top()
-    assert rows.left() > margins.right()
-    assert characters.top() == checks.top() > margins.bottom()
+    assert canvas.width() == settings.width() == panel._layout_board.width()
+    assert canvas.bottom() < settings.top()
 
-    # The same panel can shrink to one column and grow back.
+    # The same panel can shrink further and grow back.
     panel.resize(480, 1200)
     for _ in range(3):
         qapp.processEvents()
-    navigation, actions, canvas, margins, rows, characters, checks = _board_rects(panel)
+    navigation, actions, canvas, settings = _board_rects(panel)
     assert navigation.bottom() < actions.top() < canvas.top()
-    assert canvas.bottom() < margins.top() < rows.top() < characters.top() < checks.top()
+    assert canvas.bottom() < settings.top()
     panel.resize(960, 900)
     for _ in range(3):
         qapp.processEvents()
@@ -4165,16 +4159,13 @@ def test_property_panel_basic_page_has_no_screen_section(qapp):
     basic_layout = panel.widget(1).widget().layout()
     assert basic_layout.itemAt(0).widget() is panel._layout_section
     assert panel._layout_section.objectName() == "SubtitlePropertyCard"
-    pair = basic_layout.itemAt(1).widget()
-    assert [
-        pair.layout().itemAt(index).widget().header.text()
-        for index in range(pair.layout().count())
-    ] == ["注音", "垂直与方向"]
     assert not hasattr(panel, "_screen_preset_combo")
-    # 视图是低频的整体变换，默认折叠
-    viewport_section = basic_layout.itemAt(basic_layout.count() - 2).widget()
-    assert viewport_section.header.text() == "视图"
-    assert viewport_section.is_expanded() is False
+    # 当前布局之外，只有一张「整个工程」卡片，都是低频设置，默认折叠
+    assert basic_layout.count() == 3
+    project_section = basic_layout.itemAt(1).widget()
+    assert project_section is panel._layout_project_section
+    assert project_section.header.text() == "整个工程"
+    assert project_section.is_expanded() is False
 
     timing_layout = panel.widget(2).widget().layout()
     timing_titles = [
@@ -4192,8 +4183,7 @@ def test_layout_navigation_is_merged_above_row_structure(qapp):
     assert basic_layout.itemAt(0).widget() is panel._layout_section
     assert panel._layout_section.isAncestorOf(panel._layout_navigation)
     assert panel._layout_navigation.width() < panel._layout_section.width()
-    assert 105 <= panel._letter_spacing_spin.width() <= 120
-    assert 105 <= panel._space_width_spin.width() <= 120
+    assert abs(panel._letter_spacing_spin.width() - panel._space_width_spin.width()) <= 1
     for spin in (panel._letter_spacing_spin, panel._space_width_spin, panel._horizontal_margin_spin):
         assert spin.height() == panel._line_margin_spin.height()
     panel.close()
@@ -4951,17 +4941,16 @@ def test_font_picker_switches_slots_and_spacing_lives_on_layout_page(qapp):
 
     subgroup_titles = [
         label.text()
-        for label in panel._character_layout_section.findChildren(
+        for label in panel._layout_character_group.findChildren(
             QLabel, "SubtitlePropertySubheading"
         )
     ]
-    assert subgroup_titles == ["字符排版"]
-    assert panel._layout_section.isAncestorOf(panel._character_layout_section)
+    assert subgroup_titles == ["字符"]
+    assert panel._layout_section.isAncestorOf(panel._layout_character_group)
     assert not panel._layout_section.isAncestorOf(panel._ruby_font_size_spin)
     assert not panel._font_tab_panel.isAncestorOf(panel._letter_spacing_spin)
     assert not panel._font_tab_panel.isAncestorOf(panel._space_width_spin)
-    assert not panel._character_layout_section.isAncestorOf(panel._allow_biting_check)
-    assert panel._layout_board.isAncestorOf(panel._allow_biting_check)
+    assert panel._layout_character_group.isAncestorOf(panel._allow_biting_check)
 
     panel.set_style(
         Style(font_family="Yu Gothic UI", font_size_px=70, font_weight=800)
@@ -5134,17 +5123,16 @@ def test_layout_ruby_and_direction_controls_are_single_row(qapp):
     panel.show()
     qapp.processEvents()
 
-    assert not panel._ruby_section.isAncestorOf(panel._ruby_font_size_spin)
-    ruby_controls = [
-        panel._ruby_gap_spin,
-        panel._ruby_interval_spin,
-        panel._ruby_alignment_combo,
-    ]
-    assert len({control.geometry().top() for control in ruby_controls}) == 1
+    panel._layout_inspector.ruby.click()
+    panel._layout_project_section.set_expanded(True)
+    qapp.processEvents()
+    assert not panel._layout_ruby_group.isAncestorOf(panel._ruby_font_size_spin)
+    tops = {control.mapTo(panel, QPoint()).y() for control in (panel._ruby_gap_spin, panel._ruby_interval_spin)}
+    assert len(tops) == 1
     # The vertical box stays hidden unless the project already uses vertical layout.
     assert panel._vertical_check.isHidden()
     direction_controls = [
-        panel._line_gap_spin,
+        panel._include_ruby_in_line_width_check,
         panel._rtl_check,
     ]
     assert len({control.geometry().bottom() for control in direction_controls}) == 1
@@ -6584,15 +6572,16 @@ def test_property_panel_line_layout_directly_controls_rows(qapp):
     panel.styleChanged.connect(emitted.append)
 
     assert panel._current_layout_alignments() == ["left", "right"]
-    panel._on_line_alignment_changed(0, "center")
+    panel._layout_inspector.rows[0].click()
+    panel._row_align_seg._buttons["center"].click()
 
     assert emitted[-1].line_alignments == ["center", "right"]
     assert emitted[-1].dual_line_layout is True
     assert emitted[-1].line_horizontal_layout == "asymmetric"
 
-    panel._on_add_line_alignment()
+    panel._layout_inspector.add.click()
     assert len(emitted[-1].line_alignments) == 3
-    panel._on_remove_line_alignment(0)
+    panel._row_delete_button.click()
     assert len(emitted[-1].line_alignments) == 2
 
 
@@ -6607,9 +6596,8 @@ def test_property_panel_legacy_layout_modes_project_into_line_list(qapp):
         )
     )
     assert panel._current_layout_alignments() == ["center"]
-    assert not panel._line_alignments_box.isHidden()
-
-    panel._on_line_alignment_changed(0, "right")
+    panel._layout_inspector.rows[0].click()
+    panel._row_align_seg._buttons["right"].click()
     assert panel.subtitle_style.line_alignments == ["right"]
     assert panel.subtitle_style.dual_line_layout is True
     assert panel.subtitle_style.line_horizontal_layout == "asymmetric"
@@ -12391,16 +12379,15 @@ def test_latin_weight_follow_checkbox_materializes_on_uncheck(qapp):
 def test_line_offset_edit_undo_redo_restores_model_and_control(qapp, monkeypatch):
     win = _export_screen_window(monkeypatch)
     panel = win._property_panel
-    original = panel._current_layout_offsets()
-    panel._on_line_offset_changed(0, -123)
+    original = win._style.line_offsets_x
+    panel._layout_inspector.rows[0].click()
+    panel._row_x_spin.setValue(-123)
     assert win._style.line_offsets_x[0] == -123
     win._undo_edit()
-    assert panel._current_layout_offsets() == original
+    assert win._style.line_offsets_x == original
+    assert panel._row_x_spin.value() == 0
     win._redo_edit()
-    assert panel._current_layout_offsets()[0] == -123
-    row = panel._line_alignment_rows.itemAt(0).widget()
-    spin = row.findChild(QWidget, "line_offset_x_0")
-    assert spin.value() == -123
+    assert win._style.line_offsets_x[0] == panel._row_x_spin.value() == -123
 
 
 def test_delete_layout_confirm_shows_project_usage(qapp, monkeypatch):

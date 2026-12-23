@@ -33,6 +33,8 @@ class LayoutCanvas(QWidget):
         # Room for the distance labels around the screen.
         self.margins = (76, 60) if compact else (106, 100)
         self.selection = set() if compact else {0}
+        self.compact = compact
+        self.ruby = False  # The readings are selected. Only the layout page has settings for them.
         self.zoom = 1.0
         self.pan = QPointF()
         self.guides = self.snap = True
@@ -47,9 +49,11 @@ class LayoutCanvas(QWidget):
         exclude_from_middle_autoscroll(self)  # The middle button moves the picture.
         self.setMinimumSize(260, 180) if compact else self.setMinimumSize(320, 260)
         bind(self.setAccessibleName, "布局画布")
-        self.toolbar = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS, self)
-        self.toolbar.valueChanged.connect(self._align)
-        self.toolbar.hide()
+        self.toolbar = None
+        if not compact:  # The layout page shows the alignment next to the canvas.
+            self.toolbar = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS, self)
+            self.toolbar.valueChanged.connect(self._align)
+            self.toolbar.hide()
         self.editor = QSpinBox(self)
         self.editor.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.editor.setRange(-LIMIT, LIMIT)
@@ -62,8 +66,8 @@ class LayoutCanvas(QWidget):
         if len(self.selection) == 1:
             self.edited.emit(realign(self.draft, next(iter(self.selection)), value), True)
 
-    def set_selection(self, rows):
-        self.selection = set(rows)
+    def set_selection(self, rows, ruby=False):
+        self.selection, self.ruby = set(rows), ruby
         self.selectionChanged.emit()
         self.update()
 
@@ -128,6 +132,12 @@ class LayoutCanvas(QWidget):
                 ink = self._to_screen(QRectF(*row.layer.ink).translated(moved))
                 covers[row.slot] = covers[row.slot].united(ink)
         return covers
+
+    def reading_boxes(self):
+        """The readings of each row on screen."""
+        boxes = self.geometry_rows()[0]
+        return [(row.slot, self._to_screen(QRectF(*rect).translated(boxes[row.slot].topLeft() - QPointF(*row.rect[:2]))))
+                for row in self.measured if row.slot < len(boxes) for rect in row.readings]
 
     def _draw_lyrics(self, p, r):
         frame = self.frame
@@ -297,6 +307,11 @@ class LayoutCanvas(QWidget):
                 label = t(("左对齐", "居中", "右对齐")[ALIGN.index(a)])
                 p.setPen(WHITE)
                 p.drawText(box, Qt.AlignmentFlag.AlignCenter, str(i + 1) if self.vertical else f"{i + 1}   {label}")
+        if self.ruby and ready:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(accent, 2))
+            for _, box in self.reading_boxes():
+                p.drawRoundedRect(box.adjusted(-3, -3, 3, 3), 3, 3)
         p.restore()
         if self.guides:
             self._dimensions(p, r, scale, boxes)
@@ -304,6 +319,11 @@ class LayoutCanvas(QWidget):
             p.setPen(CYAN)
             p.fillRect(self._rubber, QColor(98, 216, 239, 35))
             p.drawRect(self._rubber)
+        if self.toolbar is not None:
+            self._place_toolbar(boxes)
+        p.end()
+
+    def _place_toolbar(self, boxes):
         show = bool(boxes) and len(self.selection) == 1 and not self.vertical
         show = show and self._drag is None and self.editor.isHidden()
         if show:
@@ -328,15 +348,18 @@ class LayoutCanvas(QWidget):
             else:
                 show = False
         self.toolbar.setVisible(show)
-        p.end()
 
     def _hit(self, pt):
         for key, (rect, _) in reversed(self._labels.items()):
             if rect.contains(pt):
                 return key
-        for i, box in reversed(list(enumerate(self.screen_boxes()))):
-            if box.adjusted(-3, -4, 3, 4).contains(pt):
-                return i
+        # A row with lower ruby is as tall as its readings, so they come first.
+        rows = [(i, box) for i, box in reversed(list(enumerate(self.screen_boxes())))]
+        readings = [(("ruby", i), box) for i, box in self.reading_boxes()] if self.compact else []
+        for grow in (0, 3):
+            for key, box in readings + rows:
+                if box.adjusted(-grow, -grow, grow, grow).contains(pt):
+                    return key
         return None
 
     def mouseDoubleClickEvent(self, event):
@@ -392,6 +415,7 @@ class LayoutCanvas(QWidget):
             hit = self._hit(pt)
             cursor = Qt.CursorShape
             self.setCursor(cursor.OpenHandCursor if self._space else
+                           cursor.PointingHandCursor if isinstance(hit, tuple) else
                            cursor.SizeAllCursor if isinstance(hit, int) else
                            cursor.SizeVerCursor if hit in ("line_y_margin_px", "line_gap_px") else
                            cursor.SizeHorCursor if hit else cursor.CrossCursor)
@@ -400,6 +424,14 @@ class LayoutCanvas(QWidget):
         delta = pt - start
         scale = self.viewport()[1]
         dx, dy = round(delta.x() / scale), round(delta.y() / scale)
+        if isinstance(key, tuple):
+            if delta.manhattanLength() < 4:
+                return
+            # Dragging a reading moves the row it belongs to.
+            if key[1] not in self.selection:
+                self.set_selection({key[1]})
+            key = "rows"
+            self._drag = (key, start, layout, boxes, pan)
         if key == "pan":
             self.pan = pan + delta
         elif key == "select":
@@ -425,6 +457,8 @@ class LayoutCanvas(QWidget):
         if key == "select" and self._rubber is not None:
             self.set_selection({i for i, box in enumerate(self.screen_boxes()) if self._rubber.intersects(box)})
             self._rubber = None
+        elif isinstance(key, tuple):
+            self.set_selection((), ruby=True)
         elif key != "pan":
             self.edited.emit(self.draft, True)
         self.update()

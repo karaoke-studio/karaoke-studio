@@ -534,6 +534,10 @@ def test_page_rows_are_cut_apart_with_their_readings(binary, application):
 
     first, second = sorted(page.rows, key=lambda row: row.line)
     assert first.layer.ink[1] < first.rect[1] - 5  # The reading sits above the row box.
+    (x, y, w, h), = first.readings
+    assert second.readings == ()
+    assert first.rect[0] - 5 < x < x + w < first.rect[0] + first.rect[2] / 2
+    assert first.layer.ink[1] <= y < y + h <= first.rect[1] + 1
     assert first.layer.ink[1] + first.layer.ink[3] > second.layer.ink[1]
     stacked = QImage(page.images[0].size(), QImage.Format.Format_ARGB32_Premultiplied)
     stacked.fill(0)
@@ -547,6 +551,31 @@ def test_page_rows_are_cut_apart_with_their_readings(binary, application):
     track.lines[0].chars[0].start_ms = 0
     early = page_clip(track, (0, 1), style, style.default_layout, (640, 480))
     assert not early.split_rows and early.times_ms == (0,)
+
+
+def test_vertical_page_places_readings_beside_their_characters(binary, application):
+    from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar(c, 1000 + i * 300) for i, c in enumerate("重日々")], end_ms=2500)],
+        rubies=[RubyAnnotation(kanji="日", reading="ひ", pos_start_ms=1300, pos_end_ms=1600)],
+    )
+    style = Style(font_size_px=60, vertical=True, smart_horizontal="none", line_y_margin_px=60,
+                  line_alignments=["left"])
+    page = _render(page_clip(track, (0,), style, style.default_layout, (640, 480)))
+    row, = page.rows
+    (x, y, w, h), = row.readings
+    step = row.rect[3] / 3
+    assert x >= row.rect[0] + row.rect[2] and (y, h) == pytest.approx((row.rect[1] + step, step))
+    # Something is drawn there, and nothing beside the character before it.
+    picture, origin = page.images[0], page.origin
+
+    def ink(top):
+        # Clear of the outlines around the characters.
+        return _ink(picture.copy(round(x - origin[0]) + 14, round(top - origin[1]) + 10, round(w) - 20, round(h) - 20))
+
+    assert ink(y) > 0 == ink(y - step)
 
 
 def test_layout_editor_single_line_shows_smart_center_shift(binary, application):

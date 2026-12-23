@@ -717,14 +717,15 @@ class LayoutBoard(QWidget):
 
     _SPACING = 12
     _CANVAS_WIDTH = 420  # Narrower than this, the canvas gets a row of its own.
+    _SETTINGS_WIDTH = 312
     _HEIGHTS = (440, 340)  # Tallest canvas beside and above the settings.
 
     def __init__(self, navigation: QWidget, actions: QWidget, canvas: QWidget,
-                 groups: tuple[QWidget, ...], parent: Optional[QWidget] = None) -> None:
+                 settings: QWidget, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._navigation, self._actions = navigation, actions
-        self._canvas, self._groups = canvas, groups
-        self._mode: Optional[tuple[bool, bool, bool]] = None
+        self._canvas, self._settings = canvas, settings
+        self._mode: Optional[tuple[bool, int]] = None
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
@@ -735,11 +736,7 @@ class LayoutBoard(QWidget):
         self._body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._body.setSpacing(self._SPACING)
         self._body.addWidget(canvas, 1, Qt.AlignmentFlag.AlignTop)
-        self._settings = QWidget(self)
-        self._grid = QGridLayout(self._settings)
-        self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setSpacing(self._SPACING)
-        self._body.addWidget(self._settings, 0, Qt.AlignmentFlag.AlignTop)
+        self._body.addWidget(settings, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(self._body)
         self._arrange()
 
@@ -756,7 +753,7 @@ class LayoutBoard(QWidget):
         # Report the stacked width. The wide arrangement would keep the panel
         # from ever becoming narrow enough to leave it.
         width = max(widget.minimumSizeHint().width() for widget in
-                    (self._navigation, self._actions, self._canvas, *self._groups))
+                    (self._navigation, self._actions, self._canvas, self._settings))
         return QSize(width, super().minimumSizeHint().height())
 
     def event(self, event: Any) -> bool:
@@ -770,25 +767,19 @@ class LayoutBoard(QWidget):
 
     def _arrange(self) -> None:
         width, spacing = self.width(), self._SPACING
-        widths = [self._width(group) for group in self._groups]
         header = width >= self._width(self._navigation) + self._width(self._actions) + spacing
-        beside = width >= max(widths) + spacing + self._CANVAS_WIDTH
-        paired = not beside and width >= max(widths[::2]) + spacing + max(widths[1::2])
-        mode = header, beside, paired
+        settings = max(self._SETTINGS_WIDTH, self._settings.minimumSizeHint().width())
+        if width < settings + spacing + self._CANVAS_WIDTH:
+            settings = 0  # Below the canvas, over the full width.
+        mode = header, settings
         if mode == self._mode:
             return
         self._mode = mode
         across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
         self._header.setDirection(across if header else down)
         self._header.setAlignment(self._actions, Qt.AlignmentFlag.AlignRight if header else Qt.AlignmentFlag.AlignLeft)
-        self._body.setDirection(across if beside else down)
-        self._canvas.height_limit = self._HEIGHTS[0 if beside else 1]
-        while self._grid.count():
-            self._grid.takeAt(0)
-        columns = 2 if paired else 1
-        for i, group in enumerate(self._groups):
-            self._grid.addWidget(group, i // columns, i % columns,
-                                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self._grid.setColumnStretch(0, int(paired))
-        self._grid.setColumnStretch(1, int(paired))
+        self._body.setDirection(across if settings else down)
+        self._canvas.height_limit = self._HEIGHTS[0 if settings else 1]
+        self._settings.setMinimumWidth(settings)
+        self._settings.setMaximumWidth(settings or QWIDGETSIZE_MAX)
         self.updateGeometry()

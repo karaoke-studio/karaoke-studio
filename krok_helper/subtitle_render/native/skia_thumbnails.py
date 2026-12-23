@@ -152,6 +152,7 @@ class ThumbnailRow:
     extra: float
     line: int = 0
     layer: RowLayer | None = None
+    readings: tuple[tuple[float, float, float, float], ...] = ()  # Around the glyphs of each reading.
 
 
 _INK_ALPHA = 64
@@ -201,6 +202,30 @@ def split_page_rows(loop: ThumbnailLoop, dpr: float) -> ThumbnailLoop:
                    rows=tuple(replace(row, layer=layers.get(row.line)) for row in loop.rows))
 
 
+def _vertical_reading_rects(prepared, i, style, right, top, step):
+    from ..engine.ruby.style_semantics import ruby_font_size
+
+    if prepared.vertical_readings is None:
+        return
+    for target, _, _ in prepared.vertical_readings.entries[i][1]:
+        first, end = min(target.indices), max(target.indices) + 1
+        yield right + style.ruby_gap_px, top + first * step, ruby_font_size(target.style), (end - first) * step
+
+
+def _reading_rects(geometry, i, position):
+    if geometry.ruby is None:
+        return
+    for group in geometry.ruby.lines[i].rubies:
+        glyphs = [(cell["origin_x"], cell["baseline_y"], *ink) for cell in group.cells
+                  if (ink := cell["metrics"]["ink"])[2] > ink[0] and ink[3] > ink[1]]
+        if glyphs:
+            left = min(x + ink_left for x, _, ink_left, _, _, _ in glyphs)
+            top = min(y + ink_top for _, y, _, ink_top, _, _ in glyphs)
+            right = max(x + ink_right for x, _, _, _, ink_right, _ in glyphs)
+            bottom = max(y + ink_bottom for _, y, _, _, _, ink_bottom in glyphs)
+            yield left + position.offset_x, top + position.baseline_y, right - left, bottom - top
+
+
 def thumbnail_rows(prepared, width, height):
     """Capture aligned row boxes in output pixels, before cropping the preview."""
     from ..engine.layout.line.alignment import lane_slot
@@ -218,18 +243,21 @@ def thumbnail_rows(prepared, width, height):
             count = len(geometry.locals[i].cells)
             x, y, step, _ = vertical_line_box(item, measured, count, width, height, extra)
             size = style.font_size_px
-            yield ThumbnailRow(slot, (x - size / 2, y, size, count * step), 0, extra, i)
+            yield ThumbnailRow(slot, (x - size / 2, y, size, count * step), 0, extra, i,
+                               readings=tuple(_vertical_reading_rects(prepared, i, style, x + size / 2, y, step)))
         else:
             left, right = geometry.horizontal_extent(item, width, height)
             up, down, extra = horizontal_frame(style, measured.baseline_metrics, measured.row_frame)
-            y = geometry.position(item, width, height).baseline_y - up
+            position = geometry.position(item, width, height)
+            y = position.baseline_y - up
             shift = geometry.smart.shift(item, width)
             if item.center_override:
                 # Single-line smart centering is part of the base anchor.
                 margin = style.horizontal_margin_px
                 delta = (width - (right - left)) / 2 - margin
                 shift = {"left": delta, "center": 0, "right": -delta}[style.line_alignments[slot]]
-            yield ThumbnailRow(slot, (left, y, right - left, up + down), shift, extra, i)
+            yield ThumbnailRow(slot, (left, y, right - left, up + down), shift, extra, i,
+                               readings=tuple(_reading_rects(geometry, i, position)))
 
 
 class SkiaThumbnailRenderer:
