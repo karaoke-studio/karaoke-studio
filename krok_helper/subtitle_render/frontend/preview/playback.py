@@ -1,4 +1,4 @@
-"""单一共享媒体播放器（单播放器统一 步骤2，§10.9）。
+"""单一共享媒体播放器（单播放器统一）。
 
 统一前预览把同一文件用 **3 个** ``QMediaPlayer`` 各自解码（TransportBar 音频 /
 PreviewGraphicsView 视频 / PreviewCanvas raster 视频），仅靠墙钟 + 漂移 seek 松散对齐

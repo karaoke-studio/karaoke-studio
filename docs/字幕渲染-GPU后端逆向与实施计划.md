@@ -16,8 +16,8 @@
 预览/导出管线的逆向结论，以及 Karaoke Studio 后续 C++ Direct2D 后端的实施方法持久化。
 新会话若要继续 GPU 工作，应先读本文，再读：
 
-1. [`字幕渲染核心C++化方案.md`](字幕渲染核心C++化方案.md)：已有 CPU QPainter sidecar、Render IR、共享内存 ring 与历史 benchmark；
-2. [`字幕渲染-管线优化调研.md`](字幕渲染-管线优化调研.md)：Python/GIL、LayerCompositor、预览同步与 GPU/CPU 差异；
+1. `字幕渲染核心C++化方案.md`（已删除，见 git 历史）：已有 CPU QPainter sidecar、Render IR、共享内存 ring 与历史 benchmark；
+2. `字幕渲染-管线优化调研.md`（已删除，见 git 历史）：Python/GIL、LayerCompositor、预览同步与 GPU/CPU 差异；
 3. [`字幕渲染模块-需求设计.md`](字幕渲染模块-需求设计.md)：当前正式功能、产品边界与导出约束；
 4. [`NicokaraMaker3字幕布局逆向.md`](NicokaraMaker3字幕布局逆向.md)：N3 字符布局、描边与 Direct2D glow 语义。
 
@@ -836,7 +836,7 @@ GPU 与 CPU 不要求逐像素完全一致。报告至少包含：
 2. `git status --short`，保护用户未提交改动；
 3. 完整阅读本文；
 4. 阅读 `AGENTS.md` §9；
-5. 阅读 `字幕渲染核心C++化方案.md` 的 §3～§5、§7、§9；
+5. 阅读 `字幕渲染核心C++化方案.md`（已删除，见 git 历史）的 §3～§5、§7、§9；
 6. 检查 `native/subtitle_renderer/CMakeLists.txt`、`src/main.cpp`、`native_protocol.py`、
    `native_backend.py`、native tests；
 7. 先固定 G0 benchmark 输入和 JSON 事件，不写产品 UI；
@@ -876,7 +876,7 @@ GPU 与 CPU 不要求逐像素完全一致。报告至少包含：
 - 确认「native 比 Python 卡」不构成 native 渲染能力不行的证据，GPU 路线的预期起点上调；
 - 清理已完结的 C0 探针：删除 `native/subtitle_renderer_probe/`、
   `scripts/run_native_qpainter_probe.ps1` 与本机 `build/native-probe/` 产物
-  （C0 结论仍保留在 `字幕渲染核心C++化方案.md`）；`.vscode/settings.json` 的 CMake
+  （C0 结论见 git 历史中的 `字幕渲染核心C++化方案.md`）；`.vscode/settings.json` 的 CMake
   源目录改指 `native/subtitle_renderer`；
 - 保留 `native/subtitle_renderer/`、Python 协议/客户端/导出 adapter 与全部 native 测试，
   作为 G0 复用地基；QPainter CPU 渲染核心的移除并入 G0 骨架拆分执行。

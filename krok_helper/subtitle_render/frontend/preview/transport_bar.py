@@ -478,7 +478,7 @@ class TransportBar(QWidget):
         self._player: Optional[QMediaPlayer] = None
         self._audio_out: Optional[QAudioOutput] = None
         self._has_audio = False
-        # 单播放器统一（步骤2，§10.9）：attach_playback_controller 后用共享 controller
+        # 单播放器统一：attach_playback_controller 后用共享 controller
         # 取代自建音频 player（同一个播放器同时驱动音视频）。controller=None → 旧路径完全不变。
         self._controller = None
 
