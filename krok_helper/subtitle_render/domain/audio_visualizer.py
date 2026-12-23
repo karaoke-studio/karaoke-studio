@@ -103,7 +103,7 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
     VISUALIZER_PRESET_HUD_RADAR: (
         VARIANT_DEFAULT,  # 仪表盘
         "sweep",
-        "pulse",  # 指针每两小节转一圈，扫过处留下音符
+        "pulse",  # 实时频谱围着圆盘，指针每小节转一圈、一拍一跳
     ),
     VISUALIZER_PRESET_TWIN_WAVE: (VARIANT_DEFAULT,),
 }
@@ -113,6 +113,11 @@ INTENSITY_MIN = 0.25
 INTENSITY_MAX = 3.0
 DEFAULT_INTENSITY = 1.0
 """频谱高度的倍率。"""
+
+
+METER_AUTO = "auto"
+VISUALIZER_METERS = (METER_AUTO, "4/4", "3/4", "2/4", "6/8")
+"""拍号；自动只区分四拍与三拍一小节。只有律动形态（``pulse``）画小节。"""
 
 
 def variants_for(preset: str) -> tuple[str, ...]:
@@ -168,6 +173,7 @@ class VisualizerAnalysisParams:
     max_freq_hz: float = DEFAULT_MAX_FREQ_HZ
     attack_ms: int = DEFAULT_ATTACK_MS
     release_ms: int = DEFAULT_RELEASE_MS
+    meter: str = METER_AUTO
 
     def identity(self) -> dict[str, Any]:
         """稳定的、可 JSON 序列化的参数身份（参与缓存键）。"""
@@ -177,6 +183,7 @@ class VisualizerAnalysisParams:
             "max_freq_hz": round(self.max_freq_hz, 3),
             "attack_ms": self.attack_ms,
             "release_ms": self.release_ms,
+            "meter": self.meter,
         }
 
 
@@ -199,6 +206,8 @@ class AudioVisualizerConfig:
     """显示播放进度（各预设自带样式）。"""
     cover_image: str = ""
     """中心封面图片路径；空串表示不显示。"""
+    meter: str = METER_AUTO
+    """拍号，见 :data:`VISUALIZER_METERS`；决定哪一拍是小节的强拍。"""
     band_count: int = DEFAULT_BAND_COUNT
     min_freq_hz: float = DEFAULT_MIN_FREQ_HZ
     max_freq_hz: float = DEFAULT_MAX_FREQ_HZ
@@ -225,6 +234,7 @@ class AudioVisualizerConfig:
             intensity=_clamp_float(self.intensity, INTENSITY_MIN, INTENSITY_MAX, DEFAULT_INTENSITY),
             show_progress=self.show_progress is not False,
             cover_image=self.cover_image.strip() if isinstance(self.cover_image, str) else "",
+            meter=self.meter if self.meter in VISUALIZER_METERS else METER_AUTO,
             band_count=_clamp_int(self.band_count, BAND_COUNT_MIN, BAND_COUNT_MAX, DEFAULT_BAND_COUNT),
             min_freq_hz=min_freq,
             max_freq_hz=max_freq,
@@ -240,6 +250,8 @@ class AudioVisualizerConfig:
             max_freq_hz=normalized.max_freq_hz,
             attack_ms=normalized.attack_ms,
             release_ms=normalized.release_ms,
+            # 其他形态不画小节：换拍号不必重新分析。
+            meter=normalized.meter if normalized.variant == "pulse" else METER_AUTO,
         )
 
 
@@ -254,6 +266,7 @@ def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:
         "intensity": normalized.intensity,
         "show_progress": normalized.show_progress,
         "cover_image": normalized.cover_image,
+        "meter": normalized.meter,
         "band_count": normalized.band_count,
         "min_freq_hz": normalized.min_freq_hz,
         "max_freq_hz": normalized.max_freq_hz,
@@ -276,6 +289,7 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
         intensity=payload.get("intensity", defaults.intensity),  # type: ignore[arg-type]
         show_progress=payload.get("show_progress") is not False,
         cover_image=str(payload.get("cover_image") or ""),
+        meter=str(payload.get("meter") or defaults.meter),
         band_count=payload.get("band_count", defaults.band_count),  # type: ignore[arg-type]
         min_freq_hz=payload.get("min_freq_hz", defaults.min_freq_hz),  # type: ignore[arg-type]
         max_freq_hz=payload.get("max_freq_hz", defaults.max_freq_hz),  # type: ignore[arg-type]
@@ -297,6 +311,8 @@ __all__ = [
     "DEFAULT_VISUALIZER_PRESET",
     "VISUALIZER_COLOR_SCHEMES",
     "VISUALIZER_VARIANTS",
+    "VISUALIZER_METERS",
+    "METER_AUTO",
     "variants_for",
     "audio_visualizer_to_dict",
     "audio_visualizer_from_dict",

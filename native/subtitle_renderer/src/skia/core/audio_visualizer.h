@@ -59,6 +59,7 @@ struct AudioVisualizer {
     bool progress = true;      // playback progress, drawn in the preset's own style
     sk_sp<SkImage> cover;      // optional centre image, premultiplied
     float intensity = 1.f;
+    int beatDivision = 1;      // hand steps within one beat: 3 in 6/8, whose beat is three quavers
     int startMs = 0; // display time of audio sample 0
     int endMs = 0;   // exclusive
     std::shared_ptr<const VisualizerFeatures> features;

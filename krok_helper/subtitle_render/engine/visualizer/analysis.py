@@ -15,7 +15,7 @@ from math import ceil, exp
 
 import numpy as np
 
-from krok_helper.subtitle_render.domain.audio_visualizer import VisualizerAnalysisParams
+from krok_helper.subtitle_render.domain.audio_visualizer import METER_AUTO, VisualizerAnalysisParams
 
 ANALYSIS_RATE = 120
 """分析帧率（帧/秒）。60 与 120fps 导出的每一帧都落在分析帧上或其间。"""
@@ -76,7 +76,13 @@ GRID_TIGHTNESS = 100.0
 """越大，拍距越贴近全曲速度；越小，越迁就单个音头。"""
 GRID_MIN_STRENGTH = 0.3
 GRID_SILENCE_LEVEL = 0.12
-BEATS_PER_BAR = 4
+METER_BEATS = {"4/4": 4, "3/4": 3, "2/4": 2, "6/8": 2}
+"""一小节的拍数；6/8 按两个附点四分音符算两拍。"""
+COMPOUND_BPM_RANGE = (40.0, 140.0)
+COMPOUND_BPM_CENTER = 75.0
+TRIPLE_MIN_BEATS = 24
+TRIPLE_MARGIN = 0.08
+"""自动判为三拍子所需的优势；拿不准时按最常见的四拍。"""
 
 ENERGY_WINDOW_SECONDS = 3.0
 ENERGY_QUIET_RATIO = 0.3
@@ -419,25 +425,86 @@ def _onset_strength(mono: np.ndarray, sample_rate: int) -> np.ndarray:
     return smooth / deviation if deviation > 1e-9 else np.zeros(frames)
 
 
-def _beat_period(onsets: np.ndarray) -> int:
-    """全曲一拍的帧数：自相关在一、二、四拍处都高的间隔，按速度先验加权。"""
-    slowest, fastest = (int(round(60.0 * GRID_RATE / bpm)) for bpm in GRID_BPM_RANGE)
+def _beat_period(onsets: np.ndarray, meter: str) -> int:
+    """全曲一拍的帧数：自相关在一拍、数拍处都高的间隔，按速度先验加权。"""
+    compound = meter == "6/8"
+    bpm_range, center = (COMPOUND_BPM_RANGE, COMPOUND_BPM_CENTER) if compound else (GRID_BPM_RANGE, GRID_BPM_CENTER)
+    slowest, fastest = (int(round(60.0 * GRID_RATE / bpm)) for bpm in bpm_range)
     lags = np.arange(fastest, slowest + 1)
-    size = 1 << int(np.ceil(np.log2(onsets.size + 4 * slowest + 1)))
+    size = 1 << int(np.ceil(np.log2(onsets.size + 6 * slowest + 1)))
     spectrum = np.fft.rfft(onsets, size)
     correlation = np.fft.irfft(spectrum * np.conj(spectrum), size)
-    comb = correlation[lags] + 0.5 * correlation[2 * lags] + 0.25 * correlation[4 * lags]
-    octaves = np.log2(lags * GRID_BPM_CENTER / (60.0 * GRID_RATE))
-    return int(lags[int(np.argmax(comb * np.exp(-0.5 * (octaves / GRID_BPM_SPREAD_OCTAVES) ** 2)))])
+    near, far = (3, 6) if meter == "3/4" else (2, 4)
+    comb = correlation[lags] + 0.5 * correlation[near * lags] + 0.25 * correlation[far * lags]
+    if compound:
+        # 一拍要能再分成三个八分音符，否则会把两个八分音符当成一拍。
+        comb = comb + 0.5 * correlation[np.rint(lags / 3).astype(int)] + 0.5 * correlation[np.rint(2 * lags / 3).astype(int)]
+    octaves = np.log2(lags * center / (60.0 * GRID_RATE))
+    period = int(lags[int(np.argmax(comb * np.exp(-0.5 * (octaves / GRID_BPM_SPREAD_OCTAVES) ** 2)))])
+    if meter == "3/4" and period >= 2 * fastest:
+        # 快歌也可能两拍当一拍：那样隔一拍半（正好一小节）反而比隔一拍更像。
+        window = np.arange(int(round(1.5 * period)) - 2, int(round(1.5 * period)) + 3)
+        if correlation[window].max() > correlation[period]:
+            period = int(round(window[int(np.argmax(correlation[window]))] / 3))
+    if meter == "3/4" and period >= 3 * fastest:
+        # 快速圆舞曲容易把整个小节当成一拍：三分之一处若也有清楚的重复，那才是拍。
+        third = int(round(period / 3))
+        window = np.arange(third - 2, third + 3)
+        if correlation[window].max() > 0.3 * correlation[period]:
+            period = int(window[int(np.argmax(correlation[window]))])
+    return period
 
 
-def _beat_grid(mono: np.ndarray, sample_rate: int, level: np.ndarray, rate: int) -> np.ndarray:
+def _beats_per_bar(profiles: np.ndarray, strength: np.ndarray) -> int:
+    """三拍还是四拍一小节：看相隔几拍的音色与力度最像。"""
+    if len(profiles) < TRIPLE_MIN_BEATS:
+        return 4
+    # 只看拍与拍之间的差别；每段减去附近的平均，免得主副歌的差异盖过小节。
+    kernel = np.ones(12) / 12
+    features = np.column_stack([profiles, strength[:, None] * np.sqrt(profiles.shape[1])])
+    spread = np.maximum(features.std(axis=0), 1e-6)
+    features = features / spread
+    local = np.apply_along_axis(lambda column: np.convolve(column, kernel, "same"), 0, features)
+    features = (features - local)[6:-6]
+    norms = np.maximum(np.linalg.norm(features, axis=1), 1e-6)
+    features = features / norms[:, None]
+
+    def likeness(lag: int) -> float:
+        return float((features[lag:] * features[:-lag]).sum(axis=1).mean()) if len(features) > lag else 0.0
+
+    triple = (likeness(3) + likeness(6) + likeness(9)) / 3
+    quadruple = (likeness(2) + likeness(4) + likeness(8)) / 3
+    return 3 if triple > max(quadruple, 0.0) + TRIPLE_MARGIN else 4
+
+
+def _downbeat_phase(hits: np.ndarray, profiles: np.ndarray, heard: np.ndarray, per_bar: int) -> int:
+    """小节首拍是哪一种相位：平均起音重，而且前后各一小节的音色差别大（和弦多在小节线上换）。"""
+    totals = np.concatenate([np.zeros((1, profiles.shape[1])), np.cumsum(profiles, axis=0)])
+    change = np.zeros(hits.size)
+    if hits.size > 2 * per_bar:
+        # 两边各取整小节，鼓点的花样在每种相位里都一样，互相抵消。
+        after = totals[2 * per_bar:] - totals[per_bar:-per_bar]
+        before = totals[per_bar:-per_bar] - totals[:-2 * per_bar]
+        change[per_bar:hits.size - per_bar + 1] = np.linalg.norm(after - before, axis=1)
+    phase = np.arange(hits.size) % per_bar
+
+    def shares(values: np.ndarray) -> np.ndarray:
+        means = np.array([values[heard & (phase == k)].mean() if (heard & (phase == k)).any() else 0.0
+                          for k in range(per_bar)])
+        return means / max(float(means.mean()), 1e-9)
+
+    return int(np.argmax(shares(np.minimum(hits, 2.0)) + shares(change)))
+
+
+def _beat_grid(
+    mono: np.ndarray, sample_rate: int, level: np.ndarray, rate: int, bands: np.ndarray, meter: str = METER_AUTO
+) -> np.ndarray:
     """动态规划求拍点：既落在音头上，相邻间隔又贴近全曲速度。"""
     onsets = _onset_strength(mono, sample_rate)
     empty = np.zeros((0, 3), dtype=np.float32)
     if onsets.size < GRID_RATE or not onsets.any():
         return empty
-    period = _beat_period(onsets)
+    period = _beat_period(onsets, meter)
     reach = np.arange(-2 * period, -(period // 2) + 1)
     penalty = -GRID_TIGHTNESS * np.log(-reach / period) ** 2
     score = onsets.copy()
@@ -455,17 +522,19 @@ def _beat_grid(mono: np.ndarray, sample_rate: int, level: np.ndarray, rate: int)
         index = int(previous[index])
     frames = np.array(found[::-1])
     seconds = frames / GRID_RATE
-    heard = level[np.minimum(np.rint(seconds * rate).astype(np.int64), level.size - 1)] >= GRID_SILENCE_LEVEL
-    frames, seconds = frames[heard], seconds[heard]
-    if frames.size == 0:
+    at = np.minimum(np.rint(seconds * rate).astype(np.int64), level.size - 1)
+    heard = level[at] >= GRID_SILENCE_LEVEL
+    if not heard.any():
         return empty
     hits = np.array([onsets[max(i - 3, 0):i + 4].max() for i in frames])
-    reference = max(float(np.percentile(hits, 80)), 1e-6)
+    reference = max(float(np.percentile(hits[heard], 80)), 1e-6)
     strength = np.clip(GRID_MIN_STRENGTH + (1.0 - GRID_MIN_STRENGTH) * hits / reference, 0.0, 1.0)
-    # 小节首拍：四种相位里平均力度最大的一种。
-    phases = [float(strength[phase::BEATS_PER_BAR].mean()) for phase in range(min(BEATS_PER_BAR, strength.size))]
-    bar = (np.arange(strength.size) - int(np.argmax(phases))) % BEATS_PER_BAR == 0
-    return np.stack([seconds, strength, bar], axis=1).astype(np.float32)
+    # 每拍起音后的一小段：低音与和声在小节首拍换，军鼓在弱拍响。
+    profiles = np.stack([bands[i:i + max(int(0.12 * rate), 1)].mean(axis=0) for i in at])
+    per_bar = _beats_per_bar(profiles[heard], strength[heard]) if meter == METER_AUTO else METER_BEATS[meter]
+    # 静音处的拍也要数，停顿之后才不会错位。
+    bar = (np.arange(strength.size) - _downbeat_phase(hits / reference, profiles, heard, per_bar)) % per_bar == 0
+    return np.stack([seconds, strength, bar], axis=1)[heard].astype(np.float32)
 
 
 def _section_energy(amplitude: np.ndarray, rate: int) -> np.ndarray:
@@ -548,7 +617,7 @@ def analyze_samples(
         snap_peaks=snap_peaks,
         snap=snap,
         amplitude=amplitude,
-        beats=_beat_grid(mono, sample_rate, level, rate),
+        beats=_beat_grid(mono, sample_rate, level, rate, bands, params.meter),
         energy=_section_energy(amplitude, rate),
     )
 

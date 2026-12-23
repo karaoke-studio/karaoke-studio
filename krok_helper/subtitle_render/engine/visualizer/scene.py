@@ -60,6 +60,8 @@ class VisualizerScene:
                 "rate": self.features.rate,
             },
         }
+        if config.meter == "6/8" and config.variant == "pulse":
+            ir["beat_division"] = 3  # 一拍是附点四分音符，内含三个八分音符
         if config.cover_image:
             ir["cover_image"] = config.cover_image
         return ir

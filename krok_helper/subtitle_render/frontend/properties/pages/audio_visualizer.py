@@ -25,7 +25,9 @@ from qfluentwidgets import (
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     INTENSITY_MAX,
     INTENSITY_MIN,
+    METER_AUTO,
     VISUALIZER_COLOR_SCHEMES,
+    VISUALIZER_METERS,
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
     variants_for,
@@ -82,6 +84,9 @@ SCHEME_LABELS = {
     "violet": "紫罗兰",
     "rose": "玫瑰",
 }
+
+METER_LABELS = {METER_AUTO: "自动"}
+"""拍号本身（4/4、3/4……）各语言写法相同，直接显示业务键。"""
 
 _THUMB_SIZE = QSize(160, 90)
 _LOOP_START_MS = 400
@@ -287,12 +292,22 @@ class AudioVisualizerEditor:
         self._intensity_spin.valueChanged.connect(lambda value: self._update(intensity=value / 100.0))
         bind(self._intensity_spin.setToolTip, "频谱高度的倍率，100% 为预设原样。")
 
+        self._meter_combo = FluentComboBox(section)
+        for meter in VISUALIZER_METERS:
+            add_choice(self._meter_combo, METER_LABELS.get(meter, meter), userData=meter)
+        self._meter_combo.currentIndexChanged.connect(
+            lambda _index: self._update(meter=str(self._meter_combo.currentData() or METER_AUTO))
+        )
+        bind(self._meter_combo.setToolTip,
+             "决定哪一拍是小节的强拍，只对「律动」形态有效。自动只区分 4/4 和 3/4；2/4、6/8 或判断不对时请手动选择。")
+
         fields = QGridLayout()
         fields.setContentsMargins(0, 0, 0, 0)
         fields.setSpacing(8)
         fields.addWidget(property_field("形态", self._variant_combo), 0, 0)
         fields.addWidget(property_field("配色", self._scheme_combo), 0, 1)
         fields.addWidget(property_field("强度", self._intensity_spin), 0, 2)
+        fields.addWidget(property_field("拍号", self._meter_combo), 1, 0)
         layout.addLayout(fields)
 
         self._background_check = caption(CheckBox("绘制预设背景", section))
@@ -330,7 +345,7 @@ class AudioVisualizerEditor:
         layout.addWidget(property_field("封面图片", cover_box))
 
         self._controls = (gallery, self._variant_combo, self._scheme_combo, self._intensity_spin,
-                          self._background_check, self._progress_check, cover_box)
+                          self._meter_combo, self._background_check, self._progress_check, cover_box)
         self.set_config(self._config)
 
     # ------------------------------------------------------------------ state
@@ -352,10 +367,12 @@ class AudioVisualizerEditor:
             self._background_check.setChecked(config.show_background)
             self._progress_check.setChecked(config.show_progress)
             self._cover_edit.setText(config.cover_image)
+            self._meter_combo.setCurrentIndex(max(self._meter_combo.findData(config.meter), 0))
             for preset, card in self._cards.items():
                 card.set_selected(preset == config.preset)
             for control in self._controls:
                 control.setEnabled(config.enabled)
+            self._meter_combo.setEnabled(config.enabled and config.variant == "pulse")
         finally:
             self._syncing = False
         self._refresh_thumbnails()
@@ -405,4 +422,4 @@ def _preview_clip(config: AudioVisualizerConfig):
     return visualizer_clip(config, preview_features(config))
 
 
-__all__ = ["AudioVisualizerEditor", "PRESET_LABELS", "SCHEME_LABELS", "VARIANT_LABELS", "VisualizerPresetCard"]
+__all__ = ["AudioVisualizerEditor", "METER_LABELS", "PRESET_LABELS", "SCHEME_LABELS", "VARIANT_LABELS", "VisualizerPresetCard"]

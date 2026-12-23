@@ -2,7 +2,8 @@
 // The spectrum of this very moment stands all round a small screen, low notes at the bottom and
 // rising up both sides. Four times a beat the notes that are sounding leave as a ring of echoes;
 // every beat shoves all of them outwards, so the rhythm is seen as rings racing out of the
-// picture. The hand strikes a quarter turn on each beat and is back at the top on every bar.
+// picture. The hand strikes once a beat and is back at the top on every bar, so the
+// screen is cut in four, three or two as the song is counted (in six for 6/8).
 #include "visualizer_kit.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -27,14 +28,48 @@ float strike(float since) {
     return 1.f + 2.6f * x * x * x + 1.6f * x * x;
 }
 
-// Where the hand points, in turns: a quarter per beat, whole on every bar.
-float handAt(const VisualizerFeatures& features, float seconds) {
+// The song's bar: how many beats it has, and into how many parts the screen is cut for it.
+int beatsPerBar(const VisualizerFeatures& features) {
+    std::vector<int> lengths;
+    int last = -1;
+    for (int i = 0; i < int(features.beats.size()); ++i) {
+        if (!features.beats[std::size_t(i)].bar) continue;
+        if (last >= 0) lengths.push_back(i - last);
+        last = i;
+    }
+    if (lengths.empty()) return 4;
+    // A pause can cut a bar short; most of them are whole.
+    std::nth_element(lengths.begin(), lengths.begin() + std::ptrdiff_t(lengths.size() / 2), lengths.end());
+    return std::clamp(lengths[lengths.size() / 2], 2, 6);
+}
+
+// One strike of the hand: when, and where it lands in turns - whole on the first beat of a bar.
+struct Strike {
+    float seconds = 0, target = 0;
+    bool bar = false, beat = true; // `beat` is false for the steps in between, in 6/8
+};
+std::vector<Strike> strikes(const VisualizerFeatures& features, int parts, int division, float until) {
+    std::vector<Strike> out;
+    float target = 0.f;
+    for (std::size_t i = 0; i < features.beats.size() && features.beats[i].seconds <= until; ++i) {
+        const VisualizerBeat& beat = features.beats[i];
+        target = beat.bar ? std::floor(target + 1.f - 1e-3f) : target + 1.f / float(parts);
+        out.push_back({beat.seconds, target, beat.bar, true});
+        if (division < 2 || i + 1 >= features.beats.size()) continue;
+        const float step = (features.beats[i + 1].seconds - beat.seconds) / float(division);
+        for (int k = 1; k < division && beat.seconds + step * float(k) <= until && step < 1.f; ++k) {
+            target += 1.f / float(parts);
+            out.push_back({beat.seconds + step * float(k), target, false, false});
+        }
+    }
+    return out;
+}
+
+float handAt(const std::vector<Strike>& struck, float seconds) {
     float hand = 0.f, target = 0.f;
-    for (const VisualizerBeat& beat : features.beats) {
-        if (beat.seconds > seconds) break;
-        const float next = beat.bar ? std::floor(target + 1.f - 1e-3f) : target + .25f;
-        hand += (next - target) * strike(seconds - beat.seconds);
-        target = next;
+    for (const Strike& one : struck) {
+        hand += (one.target - target) * strike(seconds - one.seconds);
+        target = one.target;
     }
     return hand;
 }
@@ -49,8 +84,9 @@ float driftAt(const VisualizerFeatures& features, float seconds) {
     return drift;
 }
 
-// The moments echoes leave at: every quarter of a beat, or eight times a second without a grid.
-std::vector<float> departures(const VisualizerFeatures& features, float from, float to) {
+// The moments echoes leave at: every quarter of a beat (every sixth in 6/8), or eight times a
+// second without a grid.
+std::vector<float> departures(const VisualizerFeatures& features, int parts, float from, float to) {
     std::vector<float> out;
     const auto& beats = features.beats;
     const auto add = [&](float at) {
@@ -62,7 +98,7 @@ std::vector<float> departures(const VisualizerFeatures& features, float from, fl
     }
     for (std::size_t i = 0; i < beats.size(); ++i) {
         const float length = i + 1 < beats.size() ? beats[i + 1].seconds - beats[i].seconds : beats[i].seconds - beats[i - 1].seconds;
-        for (int part = 0; part < 4; ++part) add(beats[i].seconds + length * .25f * float(part));
+        for (int part = 0; part < parts; ++part) add(beats[i].seconds + length * float(part) / float(parts));
     }
     return out;
 }
@@ -102,7 +138,9 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     // Beats move the screen; how tall the notes stand is the sound's alone.
     const float rim = 196.f * unit * (.9f + .1f * beat.energy) * (1.f + .085f * beat.punch - .06f * beat.inhale);
     const float base = rim + 20.f * unit, tall = 232.f * unit * std::min(visualizer.intensity, 1.2f);
-    const float pointing = handAt(features, seconds) * 2.f * kPi - kPi * .5f;
+    const int division = visualizer.beatDivision, parts = beatsPerBar(features) * division;
+    const std::vector<Strike> struck = strikes(features, parts, division, seconds);
+    const float pointing = handAt(struck, seconds) * 2.f * kPi - kPi * .5f;
 
     SkPaint paint;
     if (visualizer.background) {
@@ -189,7 +227,7 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     {
         LightMap echoes(6, 8);
         const float carried = driftAt(features, seconds);
-        for (const float left : departures(features, seconds - kEchoSeconds, seconds)) {
+        for (const float left : departures(features, division > 1 ? 2 * division : 4, seconds - kEchoSeconds, seconds)) {
             const float age = (seconds - left) / kEchoSeconds, way = carried - driftAt(features, left);
             const float at = base + reach * way * (.46f + .22f * way);
             if (at > reach * 1.1f) continue;
@@ -265,28 +303,21 @@ void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
         canvas.drawPath(tops.detach(), fill);
     }
 
-    // The screen: dark glass, with the quarter just struck alight.
+    // The screen: dark glass, with the part just struck alight.
     SkPaint glass;
     glass.setAntiAlias(true);
     glass.setColor4f(withAlpha(colors.bgOuter, alpha * .72f));
     canvas.drawCircle(center, rim, glass);
     {
-        float target = 0.f;
-        std::vector<SkPoint> struck; // when, and where the hand landed
-        for (const VisualizerBeat& hit : features.beats) {
-            if (hit.seconds > seconds) break;
-            target = hit.bar ? std::floor(target + 1.f - 1e-3f) : target + .25f;
-            struck.push_back({hit.seconds, target});
-        }
         const SkRect box = SkRect::MakeLTRB(center.x() - rim, center.y() - rim, center.x() + rim, center.y() + rim);
-        for (std::size_t i = struck.size() > 4 ? struck.size() - 4 : 0; i < struck.size(); ++i) {
-            const float since = seconds - struck[i].x(), degrees = struck[i].y() * 360.f - 180.f;
-            const bool bar = std::abs(struck[i].y() - std::round(struck[i].y())) < .01f;
-            const float shine = std::exp(-since / .22f) * (.4f + .6f * beat.energy);
-            SkPathBuilder quarter;
-            quarter.moveTo(center).arcTo(box, degrees, 90.f, false).close();
-            fill.setColor4f(withAlpha(bar ? colors.b : colors.a, alpha * (.05f + .42f * shine)));
-            canvas.drawPath(quarter.detach(), fill);
+        const float slice = 360.f / float(parts);
+        for (std::size_t i = struck.size() > std::size_t(parts) ? struck.size() - std::size_t(parts) : 0; i < struck.size(); ++i) {
+            const Strike& one = struck[i];
+            const float shine = std::exp(-(seconds - one.seconds) / .22f) * (.4f + .6f * beat.energy) * (one.beat ? 1.f : .45f);
+            SkPathBuilder wedge; // the part the hand has just swept
+            wedge.moveTo(center).arcTo(box, one.target * 360.f - 90.f - slice, slice, false).close();
+            fill.setColor4f(withAlpha(one.bar ? colors.b : colors.a, alpha * (.05f + .42f * shine)));
+            canvas.drawPath(wedge.detach(), fill);
         }
     }
     SkPaint line;

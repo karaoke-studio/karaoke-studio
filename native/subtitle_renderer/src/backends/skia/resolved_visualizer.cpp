@@ -284,6 +284,7 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     if (!std::isfinite(intensity) || intensity < 0.05 || intensity > 10.0)
         throw BackendError("Skia 音频可视化强度无效");
     result->intensity = float(intensity);
+    if (object.contains("beat_division")) result->beatDivision = integer(object, "beat_division", 1, 4);
     result->startMs = integer(object, "start_ms", 0, 86'400'000);
     result->endMs = integer(object, "end_ms", 0, 86'400'000);
     if (result->endMs < result->startMs) throw BackendError("Skia 音频可视化时间范围无效");

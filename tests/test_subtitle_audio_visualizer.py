@@ -128,6 +128,16 @@ def test_config_from_dict_tolerates_garbage() -> None:
     assert restored.preset == DEFAULT_VISUALIZER_PRESET
 
 
+def test_meter_is_saved_and_only_matters_to_the_pulse_shapes() -> None:
+    config = AudioVisualizerConfig(enabled=True, preset="hud_radar", variant="pulse", meter="6/8")
+    assert audio_visualizer_from_dict(audio_visualizer_to_dict(config)) == config
+    assert audio_visualizer_from_dict({"enabled": True}).meter == "auto"
+    assert AudioVisualizerConfig(meter="5/4").normalized().meter == "auto"
+    assert config.analysis_params().meter == "6/8"
+    # 其他形态不画小节，换拍号不必重新分析。
+    assert replace(config, variant="default").analysis_params().meter == "auto"
+
+
 def test_analysis_params_follow_normalized_config() -> None:
     params = AudioVisualizerConfig(band_count=3, release_ms=50).analysis_params()
     assert params.band_count == 8
@@ -266,6 +276,49 @@ def test_beat_grid_keeps_time_through_a_missing_kick() -> None:
     skipped = int(np.argmin(np.abs(times - 4.0)))
     assert strength[skipped] < strength[skipped - 1] and strength[skipped] < strength[skipped + 1]
     assert set(np.diff(np.nonzero(bar)[0])) == {4}
+
+
+def _song(per_bar: int, beat: float, bars: int, division: int = 2) -> np.ndarray:
+    """每小节首拍底鼓重、换一个响满整小节的和弦，其余拍较轻；每拍再分 ``division`` 个短促的高音。"""
+    out = np.zeros(int((bars * per_bar * beat + 1) * SAMPLE_RATE), np.float32)
+
+    def put(at: float, freq: float, seconds: float, amplitude: float) -> None:
+        t = np.arange(int(seconds * SAMPLE_RATE)) / SAMPLE_RATE
+        start = int(at * SAMPLE_RATE)
+        out[start:start + t.size] += (amplitude * np.sin(2 * np.pi * freq * t) * np.exp(-t * 6 / seconds)).astype(np.float32)
+
+    for index in range(bars * per_bar):
+        at, first = 0.25 + index * beat, index % per_bar == 0
+        put(at, 60, 0.18, 0.6 if first else 0.2)
+        root = (220, 262, 196, 294)[index // per_bar % 4]
+        for ratio in (1.0, 1.26, 1.5) if first else ():
+            put(at, root * ratio, per_bar * beat, 0.1)
+        put(at, root / 2, beat * 0.8, 0.2 if first else 0.1)
+        for part in range(division):
+            put(at + part * beat / division, 5_000, 0.03, 0.12)
+    return out
+
+
+@pytest.mark.parametrize(("meter", "per_bar", "beat", "division", "expected"), [
+    ("auto", 4, 0.5, 2, 4), ("auto", 3, 0.5, 2, 3), ("3/4", 3, 1 / 3, 2, 3), ("2/4", 2, 0.5, 2, 2), ("6/8", 2, 0.9, 3, 2),
+])
+def test_bars_follow_the_meter(meter, per_bar, beat, division, expected) -> None:
+    song = _song(per_bar, beat, bars=int(24 / (per_bar * beat)), division=division)
+    beats = analyze_samples(song, SAMPLE_RATE, VisualizerAnalysisParams(meter=meter)).beats
+    assert np.median(np.diff(beats[:, 0])) == pytest.approx(beat, abs=0.02)
+    bars = np.nonzero(beats[:, 2])[0]
+    assert set(np.diff(bars)) == {expected}
+    into = (beats[bars, 0] - 0.25) / (per_bar * beat)
+    assert np.abs(into - np.rint(into)).max() < 0.08  # 强拍落在真正的小节首拍
+
+
+def test_bars_stay_in_step_across_a_pause() -> None:
+    song = _song(4, 0.5, bars=14)
+    song[int(10.2 * SAMPLE_RATE):int(13.7 * SAMPLE_RATE)] = 0.0  # 停七拍，不是整数小节
+    beats = analyze_samples(song, SAMPLE_RATE, VisualizerAnalysisParams(meter="4/4")).beats
+    assert np.diff(beats[:, 0]).max() > 2.0
+    into = (beats[beats[:, 2] > 0, 0] - 0.25) / 2.0
+    assert np.abs(into - np.rint(into)).max() < 0.08
 
 
 def test_section_energy_separates_quiet_and_loud_passages() -> None:
@@ -435,9 +488,10 @@ def test_cache_key_depends_on_every_analysis_param() -> None:
             VisualizerAnalysisParams(max_freq_hz=15_000),
             VisualizerAnalysisParams(attack_ms=16),
             VisualizerAnalysisParams(release_ms=181),
+            VisualizerAnalysisParams(meter="3/4"),
         )
     }
-    assert len(keys) == 6
+    assert len(keys) == 7
     assert feature_cache_key("abd", base) not in keys
 
 
@@ -704,6 +758,39 @@ def test_pulse_shapes_depend_only_on_their_time(binary, tmp_path, preset) -> Non
     assert not np.array_equal(first, later)
 
 
+def test_scene_ir_splits_the_beat_only_in_six_eight(tmp_path) -> None:
+    radar = dict(preset="hud_radar", variant="pulse")
+    assert _scene(tmp_path, **radar, meter="6/8").to_ir()["beat_division"] == 3
+    assert "beat_division" not in _scene(tmp_path, **radar, meter="3/4").to_ir()
+    assert "beat_division" not in _scene(tmp_path, preset="hud_radar", meter="6/8").to_ir()
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize(("meter", "steps"), [("4/4", 4), ("3/4", 3), ("2/4", 2), ("6/8", 6)])
+def test_radar_hand_goes_round_once_a_bar(binary, tmp_path, meter, steps) -> None:
+    """指针每一步停在圆盘的等分线上，走完一小节正好回到正上方。"""
+    division = 3 if meter == "6/8" else 1
+    per_bar, beat = steps // division, 0.9 if division == 3 else 0.5
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(meter.encode())
+    config = AudioVisualizerConfig(enabled=True, preset="hud_radar", variant="pulse", meter=meter, show_progress=False)
+    samples = _song(per_bar, beat, bars=int(9 / (per_bar * beat)), division=3 if division == 3 else 2)
+    features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: samples,
+                               cache_dir=tmp_path / "cache")
+    ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+    first = 0.25 + per_bar * beat  # 第二小节首拍（已在 4 秒的画面时长之内）
+    times = [int(1000 * (first + (k + 0.85) * beat / division)) for k in range(steps)]
+    y, x = np.mgrid[0:270, 0:480]
+    radius, turn = np.hypot(x - 240, y - 127.4), (np.degrees(np.arctan2(y - 127.4, x - 240)) + 90) % 360
+    for k, frame in enumerate(_render(binary, ir, times)):
+        # 圆心与边缘之间，最亮的方向就是指针。
+        ring = (radius > 38) & (radius < 43)
+        light = np.bincount((np.rint(turn[ring] / 6).astype(int)) % 60, frame[..., :3][ring].astype(float).mean(axis=1), 60)
+        light /= np.bincount((np.rint(turn[ring] / 6).astype(int)) % 60, minlength=60)
+        away = (int(np.argmax(light)) * 6 - k * 360 / steps + 180) % 360 - 180
+        assert abs(away) <= 8, (meter, k, away)
+
+
 @pytest.mark.real_skia
 @pytest.mark.parametrize("preset", PULSE_PRESETS)
 def test_pulse_shape_flares_on_the_beat(binary, tmp_path, preset) -> None:
@@ -737,6 +824,7 @@ def test_every_preset_shape_and_scheme_has_a_translated_label() -> None:
 
     from krok_helper.subtitle_render.domain.audio_visualizer import VISUALIZER_COLOR_SCHEMES
     from krok_helper.subtitle_render.frontend.properties.pages.audio_visualizer import (
+        METER_LABELS,
         PRESET_LABELS,
         SCHEME_LABELS,
         variant_label,
@@ -746,7 +834,7 @@ def test_every_preset_shape_and_scheme_has_a_translated_label() -> None:
     table = catalog["RenderProperties"]
     labels = [PRESET_LABELS[preset] for preset in VISUALIZER_PRESETS]
     labels += [variant_label(preset, variant) for preset in VISUALIZER_PRESETS for variant in variants_for(preset)]
-    labels += [SCHEME_LABELS[scheme] for scheme in VISUALIZER_COLOR_SCHEMES]
+    labels += [SCHEME_LABELS[scheme] for scheme in VISUALIZER_COLOR_SCHEMES] + [*METER_LABELS.values(), "拍号"]
     for label in labels:
         assert label in table and all(table[label]), label
     for preset in IMPLEMENTED_PRESETS:
@@ -931,6 +1019,18 @@ def test_editor_edits_are_reported_whole(editor) -> None:
     ed._background_check.setChecked(False)
     assert emitted[-1] == AudioVisualizerConfig(enabled=True, preset="dot_wave", variant="dot_ring",
                                                 color_scheme="gold", show_background=False).normalized()
+
+
+def test_editor_offers_the_meter_for_pulse_shapes_only(editor) -> None:
+    _host, ed, emitted = editor
+    ed.set_config(AudioVisualizerConfig(enabled=True, preset="hud_radar"))
+    assert not ed._meter_combo.isEnabled()
+    ed._variant_combo.setCurrentIndex(ed._variant_combo.findData("pulse"))
+    assert ed._meter_combo.isEnabled() and ed._meter_combo.currentData() == "auto"
+    ed._meter_combo.setCurrentIndex(ed._meter_combo.findData("3/4"))
+    assert emitted[-1].meter == "3/4" and emitted[-1].variant == "pulse"
+    ed._cards["dot_wave"].chosen.emit("dot_wave")
+    assert emitted[-1].meter == "3/4" and not ed._meter_combo.isEnabled()  # 换预设不丢
 
 
 def test_every_preset_is_implemented() -> None:
