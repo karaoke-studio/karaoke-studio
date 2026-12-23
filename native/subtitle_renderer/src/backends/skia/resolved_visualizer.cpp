@@ -229,7 +229,10 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     if (value == "circular_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::CircularBands);
     if (value == "linear_spikes") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearSpikes);
     if (value == "linear_bands") return owned(VisualizerPreset::NeonRing, VisualizerVariant::LinearBands);
-    if (value == "pulse") return owned(VisualizerPreset::NeonRing, VisualizerVariant::Pulse);
+    if (value == "pulse") { // every template has one of its own; the twin wave has none
+        if (preset == VisualizerPreset::TwinWave) throw BackendError("Skia 音频可视化形态与预设不符");
+        return VisualizerVariant::Pulse;
+    }
     if (value == "dot_ring") return owned(VisualizerPreset::DotWave, VisualizerVariant::DotRing);
     if (value == "swirl") return owned(VisualizerPreset::DotWave, VisualizerVariant::Swirl);
     // "led_mirror" was an early LED shape; projects that saved it get the default bars.

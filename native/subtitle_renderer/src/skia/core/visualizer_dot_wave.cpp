@@ -269,6 +269,10 @@ void drawSwirl(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& f
 
 void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                  float width, float height, float alpha) {
+    if (visualizer.variant == VisualizerVariant::Pulse) {
+        drawDotPulse(canvas, visualizer, frame, tMs, width, height, alpha);
+        return;
+    }
     using Style = SpectrumRing::Style;
     const bool dotRing = visualizer.variant == VisualizerVariant::DotRing;
     const bool swirl = visualizer.variant == VisualizerVariant::Swirl;

@@ -112,6 +112,80 @@ Rhythm rhythmAt(const VisualizerFeatures& features, double audioMs) {
     return rhythm;
 }
 
+NoteMap::NoteMap(const VisualizerFeatures& features, int count, float lowHz, float highHz)
+    : count_(count), low_(lowHz), high_(highHz), notes_(source(features.spectrum)), struck_(source(features.snap)) {}
+
+NoteMap::Source NoteMap::source(const LinearSpectrum& spectrum) const {
+    Source source;
+    const auto& hz = spectrum.hz;
+    if (hz.size() < 2 || spectrum.peaks.size() != hz.size()) return source;
+    source.spectrum = &spectrum;
+    std::vector<float> peaks(std::size_t(count_), 0.f);
+    for (int band = 0; band < count_; ++band) {
+        for (int k = -2; k <= 2; ++k) {
+            const float f = low_ * std::pow(high_ / low_, (float(band) + .25f * float(k)) / float(count_ - 1));
+            const auto next = std::upper_bound(hz.begin(), hz.end(), f);
+            const std::size_t j = std::clamp(std::size_t(next - hz.begin()), std::size_t(1), hz.size() - 1);
+            const float share = std::clamp((f - hz[j - 1]) / std::max(hz[j] - hz[j - 1], 1e-3f), 0.f, 1.f);
+            source.bin.push_back(j - 1);
+            source.share.push_back(share);
+            peaks[std::size_t(band)] = std::max(peaks[std::size_t(band)],
+                                                spectrum.peaks[j - 1] + (spectrum.peaks[j] - spectrum.peaks[j - 1]) * share);
+        }
+    }
+    const float loudest = std::max(*std::max_element(peaks.begin(), peaks.end()), .01f);
+    for (const float peak : peaks)
+        source.gain.push_back(1.f / (std::pow(std::max(peak, .02f * loudest), .75f) * std::pow(loudest, .25f)));
+    return source;
+}
+
+void NoteMap::read(const Source& source, double audioMs, std::vector<float>& out) const {
+    out.assign(std::size_t(count_), 0.f);
+    if (!source.spectrum) return;
+    const auto values = spectrumAt(*source.spectrum, audioMs);
+    if (values.size() != source.spectrum->hz.size()) return;
+    for (std::size_t i = 0; i < source.bin.size(); ++i) {
+        const float v = values[source.bin[i]] + (values[source.bin[i] + 1] - values[source.bin[i]]) * source.share[i];
+        out[i / 5] = std::max(out[i / 5], v * source.gain[i / 5]);
+    }
+}
+
+// The slow spectrum tells neighbouring notes apart, the fast one tells when they are struck: a
+// band needs both. Above the slow one's range the fast one has to do.
+std::vector<float> NoteMap::at(double audioMs, int hold) const {
+    std::vector<float> out(std::size_t(count_), 0.f), notes, struck, ordered;
+    const float top = notes_.spectrum ? notes_.spectrum->hz.back() : 0.f;
+    for (int back = 0; back < hold; ++back) {
+        if (audioMs - 28.0 * back < 0.0) break;
+        read(notes_, audioMs - 28.0 * back, notes);
+        read(struck_, audioMs - 28.0 * back + 50.0, struck);
+        for (int band = 0; band < count_; ++band) {
+            const std::size_t i = std::size_t(band);
+            const bool above = low_ * std::pow(high_ / low_, float(band) / float(count_ - 1)) > top;
+            notes[i] = above ? struck[i] : std::sqrt(notes[i] * struck[i]);
+        }
+        ordered = notes;
+        std::nth_element(ordered.begin(), ordered.begin() + count_ / 2, ordered.end());
+        const float floor = 1.1f * ordered[std::size_t(count_ / 2)];
+        const float fallen = std::exp(-.35f * float(back));
+        for (std::size_t i = 0; i < out.size(); ++i)
+            out[i] = std::max(out[i], fallen * std::min(std::pow(std::max(notes[i] - floor, 0.f), 1.15f) * 1.25f, 1.1f));
+    }
+    return out;
+}
+
+PulsePalette pulsePalette(VisualizerScheme scheme, const PulsePalette& own) {
+    switch (scheme) {
+    case VisualizerScheme::Default: return own;
+    case VisualizerScheme::Gold: return {rgb(0xffa51f), rgb(0xff3d14), rgb(0x3a1c10), rgb(0x0a0503)};
+    case VisualizerScheme::Emerald: return {rgb(0x2dffa6), rgb(0x18a8ff), rgb(0x0c3338), rgb(0x03090b)};
+    case VisualizerScheme::Ruby: return {rgb(0xff9a3c), rgb(0xff2a6d), rgb(0x3b1030), rgb(0x0b040b)};
+    case VisualizerScheme::Violet: return {rgb(0xb06bff), rgb(0x3f7bff), rgb(0x24144e), rgb(0x070410)};
+    case VisualizerScheme::Rose: return {rgb(0xff6ec7), rgb(0xff9f7a), rgb(0x42163a), rgb(0x0d050d)};
+    }
+    return own;
+}
+
 SkPoint polar(SkPoint center, float radius, float angle) {
     return {center.x() + std::cos(angle) * radius, center.y() + std::sin(angle) * radius};
 }

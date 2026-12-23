@@ -16,21 +16,8 @@ namespace {
 
 const SkColor4f kWhite{1, 1, 1, 1};
 
-struct Palette {
-    SkColor4f a, b, bgInner, bgOuter; // two contrasting lights over a near-black ground
-};
-
-Palette palette(VisualizerScheme scheme) {
-    switch (scheme) {
-    case VisualizerScheme::Default: return {rgb(0x1fd2ff), rgb(0x9a4bff), rgb(0x141a45), rgb(0x04050f)};
-    case VisualizerScheme::Gold: return {rgb(0xffa51f), rgb(0xff3d14), rgb(0x3a1c10), rgb(0x0a0503)};
-    case VisualizerScheme::Emerald: return {rgb(0x2dffa6), rgb(0x18a8ff), rgb(0x0c3338), rgb(0x03090b)};
-    case VisualizerScheme::Ruby: return {rgb(0xff9a3c), rgb(0xff2a6d), rgb(0x3b1030), rgb(0x0b040b)};
-    case VisualizerScheme::Violet: return {rgb(0xb06bff), rgb(0x3f7bff), rgb(0x24144e), rgb(0x070410)};
-    case VisualizerScheme::Rose: return {rgb(0xff6ec7), rgb(0xff9f7a), rgb(0x42163a), rgb(0x0d050d)};
-    }
-    return palette(VisualizerScheme::Default);
-}
+using Palette = PulsePalette;
+const Palette kOwn{rgb(0x1fd2ff), rgb(0x9a4bff), rgb(0x141a45), rgb(0x04050f)};
 
 // The two colours alternating around the circle.
 sk_sp<SkShader> aroundRing(SkPoint center, SkColor4f a, SkColor4f b, float turn, float alpha) {
@@ -45,50 +32,8 @@ constexpr int kBands = 48;          // from the bass at the top down to the treb
 constexpr int kSpikes = 2 * kBands; // ...on both sides alike
 constexpr float kLowHz = 50.f, kHighHz = 1900.f;
 
-float valueAt(const std::vector<float>& hz, const std::vector<float>& values, float f) {
-    const auto next = std::upper_bound(hz.begin(), hz.end(), f);
-    if (next == hz.begin()) return values.front();
-    if (next == hz.end()) return values.back();
-    const std::size_t j = std::size_t(next - hz.begin());
-    return values[j - 1] + (values[j] - values[j - 1]) * (f - hz[j - 1]) / std::max(hz[j] - hz[j - 1], 1e-3f);
-}
-
-// One value per band out of a spectrum, each measured mostly against what that band reaches
-// over the song: a melody shows beside the bass.
-std::vector<float> bandRow(const LinearSpectrum& source, const std::vector<float>& values) {
-    std::vector<float> out(std::size_t(kBands), 0.f), peaks(std::size_t(kBands), 0.f);
-    if (source.hz.size() < 2 || values.size() != source.hz.size()) return out;
-    for (int i = 0; i < kBands; ++i) {
-        for (int k = -2; k <= 2; ++k) {
-            const float f = kLowHz * std::pow(kHighHz / kLowHz, (float(i) + .25f * float(k)) / float(kBands - 1));
-            out[std::size_t(i)] = std::max(out[std::size_t(i)], valueAt(source.hz, values, f));
-            peaks[std::size_t(i)] = std::max(peaks[std::size_t(i)], valueAt(source.hz, source.peaks, f));
-        }
-    }
-    const float loudest = std::max(*std::max_element(peaks.begin(), peaks.end()), .01f);
-    for (int i = 0; i < kBands; ++i)
-        out[std::size_t(i)] /= std::pow(std::max(peaks[std::size_t(i)], .02f * loudest), .75f) * std::pow(loudest, .25f);
-    return out;
-}
-
-// What is sounding, and nothing else. The slow spectrum tells neighbouring notes apart, the fast
-// one tells when they are struck: a band needs both. Whatever half of the bands do at the moment
-// counts as silence, so the ring lies flat except where a note stands out of the mix.
 std::vector<float> soundingBands(const VisualizerFeatures& features, double audioMs) {
-    std::vector<float> out(std::size_t(kBands), 0.f);
-    for (int back = 0; back < 3; ++back) {
-        const double at = audioMs - 28.0 * back;
-        const auto notes = bandRow(features.spectrum, spectrumAt(features.spectrum, at));
-        const auto struck = bandRow(features.snap, spectrumAt(features.snap, at + 50.0));
-        std::vector<float> level(std::size_t(kBands), 0.f);
-        for (std::size_t i = 0; i < level.size(); ++i) level[i] = std::sqrt(notes[i] * struck[i]);
-        std::vector<float> ordered = level;
-        std::nth_element(ordered.begin(), ordered.begin() + kBands / 2, ordered.end());
-        const float floor = 1.1f * ordered[std::size_t(kBands / 2)];
-        const float fallen = std::exp(-.35f * float(back));
-        for (std::size_t i = 0; i < level.size(); ++i)
-            out[i] = std::max(out[i], fallen * std::min(std::pow(std::max(level[i] - floor, 0.f), 1.15f) * 1.25f, 1.1f));
-    }
+    const std::vector<float> out = NoteMap(features, kBands, kLowHz, kHighHz).at(audioMs, 3);
     // Every note is a small cluster: a tall crystal with a shorter one leaning on either side.
     std::vector<float> clustered = out;
     for (int i = 0; i < kBands; ++i)
@@ -373,7 +318,7 @@ void drawDial(SkCanvas& canvas, const Palette& colors, const Rhythm& beat, SkPoi
 
 void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                    float width, float height, float alpha) {
-    const auto colors = palette(visualizer.scheme);
+    const auto colors = pulsePalette(visualizer.scheme, kOwn);
     const auto& features = *visualizer.features;
     const double audioMs = double(tMs - visualizer.startMs), seconds = audioMs / 1000.0;
     const float unit = std::min(width, height) / 1080.f;

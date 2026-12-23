@@ -316,6 +316,10 @@ void drawSweep(SkCanvas& canvas, const Palette& colors, const VisualizerFrame& f
 
 void drawHudRadar(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha) {
+    if (visualizer.variant == VisualizerVariant::Pulse) {
+        drawRadarPulse(canvas, visualizer, frame, tMs, width, height, alpha);
+        return;
+    }
     const float unit = std::min(width / 1920.f, height / 1080.f);
     const auto colors = palette(visualizer.scheme);
     const SkPoint center{width * .5f, height * .5f};

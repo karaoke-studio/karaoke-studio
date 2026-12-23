@@ -7,6 +7,7 @@
 #include "include/core/SkColor.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPath.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkPoint.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkShader.h"
@@ -142,6 +143,64 @@ struct Rhythm {
 };
 Rhythm rhythmAt(const VisualizerFeatures& features, double audioMs);
 
+// Which pitches are sounding, and nothing else: what the "pulse" shapes draw. `count` bands evenly
+// spaced in pitch; each is measured mostly against what it reaches over the song, so a melody
+// shows beside the bass, and whatever half of the bands do at a moment counts as silence.
+class NoteMap {
+public:
+    NoteMap(const VisualizerFeatures& features, int count, float lowHz, float highHz);
+    // One level per band: 0 for most of them, up to 1.1 for the loudest notes. Every band
+    // rings on for `hold` steps of 28 ms.
+    std::vector<float> at(double audioMs, int hold = 1) const;
+    int count() const { return count_; }
+
+private:
+    struct Source {
+        const LinearSpectrum* spectrum = nullptr;
+        std::vector<std::size_t> bin; // five samples per band, each between this bin and the next...
+        std::vector<float> share;     // ...this far along
+        std::vector<float> gain;      // per band
+    };
+    Source source(const LinearSpectrum& spectrum) const;
+    void read(const Source& source, double audioMs, std::vector<float>& out) const;
+    int count_;
+    float low_, high_;
+    Source notes_, struck_;
+};
+
+// Two contrasting lights over a near-black ground, for the "pulse" shapes. The default scheme is
+// the preset's own.
+struct PulsePalette {
+    SkColor4f a, b, bgInner, bgOuter;
+};
+PulsePalette pulsePalette(VisualizerScheme scheme, const PulsePalette& own);
+
+// Collects many small shapes into few draws, sorted by tone (0..1) and brightness (0..1].
+class LightMap {
+public:
+    LightMap(int tones, int levels) : tones_(tones), levels_(levels), paths_(std::size_t(tones * levels)) {}
+    // Where a shape this bright goes; null when it is too dim to see.
+    SkPathBuilder* at(float tone, float brightness) {
+        const int level = int(std::ceil(std::min(brightness, 1.f) * float(levels_) - .35f));
+        if (level <= 0) return nullptr;
+        const int column = std::min(std::max(int(tone * float(tones_)), 0), tones_ - 1);
+        return &paths_[std::size_t(column * levels_ + level - 1)];
+    }
+    template <typename Visit>
+    void forEach(Visit&& visit) { // visit(tone, brightness, path)
+        for (int tone = 0; tone < tones_; ++tone)
+            for (int level = 0; level < levels_; ++level) {
+                SkPathBuilder& path = paths_[std::size_t(tone * levels_ + level)];
+                if (!path.isEmpty())
+                    visit((float(tone) + .5f) / float(tones_), float(level + 1) / float(levels_), path.detach());
+            }
+    }
+
+private:
+    int tones_, levels_;
+    std::vector<SkPathBuilder> paths_;
+};
+
 // Visits the beats of the last `seconds`, oldest first, with their index in the song.
 template <typename Visit>
 void forEachRecentBeat(const VisualizerFeatures& features, double audioMs, float seconds, Visit&& visit) {
@@ -225,9 +284,19 @@ void drawCube(SkCanvas& canvas, SkPoint center, float side, float yaw, float pit
 
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);
-// The neon ring's "pulse" shape, a picture of its own.
+// Every preset's "pulse" shape: pictures of their own, on the song's beat grid.
 void drawNeonPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                    float width, float height, float alpha);
+void drawRidgePulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                    float width, float height, float alpha);
+void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                     float width, float height, float alpha);
+void drawDustPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                   float width, float height, float alpha);
+void drawDotPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                  float width, float height, float alpha);
+void drawRadarPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                    float width, float height, float alpha);
 void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                       float width, float height, float alpha);
 void drawParticleHalo(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,

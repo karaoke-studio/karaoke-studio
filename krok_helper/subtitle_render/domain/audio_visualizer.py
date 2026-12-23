@@ -79,6 +79,7 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         VARIANT_DEFAULT,  # 向内的细柱、白色轮廓线与波形线
         "dot_ring",
         "swirl",  # 频谱折线扭成旋涡状光弧，外侧是向外的细柱与一圈刻度
+        "pulse",  # 满屏点阵，频谱把圆点撑大，每拍一圈涟漪扫过
     ),
     VISUALIZER_PRESET_LED_EQUALIZER: (
         VARIANT_DEFAULT,  # 分段立柱
@@ -87,18 +88,22 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         "particle_stream",
         "radial_lines",
         "radial_segments",
+        "pulse",  # 频谱逐行向远处推成山脊，每拍一道亮线
     ),
     VISUALIZER_PRESET_PARTICLE_HALO: (
         VARIANT_DEFAULT,  # 向外喷射
         "vortex",
+        "pulse",  # 正在响的音从各自的位置喷出星尘
     ),
     VISUALIZER_PRESET_AUDIO_TUNNEL: (
         VARIANT_DEFAULT,  # 圆环隧道
         "hexagon",
+        "pulse",  # 每个音点亮隧道壁上的一格，随节拍冲向镜头
     ),
     VISUALIZER_PRESET_HUD_RADAR: (
         VARIANT_DEFAULT,  # 仪表盘
         "sweep",
+        "pulse",  # 指针每两小节转一圈，扫过处留下音符
     ),
     VISUALIZER_PRESET_TWIN_WAVE: (VARIANT_DEFAULT,),
 }

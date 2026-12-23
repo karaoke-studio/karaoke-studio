@@ -535,6 +535,10 @@ void drawHud(SkCanvas& canvas, const Palette& colors, bool templateColours, cons
 
 void drawLedEqualizer(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                       float width, float height, float alpha) {
+    if (visualizer.variant == VisualizerVariant::Pulse) {
+        drawRidgePulse(canvas, visualizer, frame, tMs, width, height, alpha);
+        return;
+    }
     const VisualizerVariant shape = visualizer.variant;
     const auto colors = palette(visualizer.scheme, shape);
     const float unit = std::min(width, height) / 1080.f;

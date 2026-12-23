@@ -266,6 +266,10 @@ void drawHexagonRing(SkCanvas& canvas, const Palette& colors, const Ring& ring, 
 
 void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                      float width, float height, float alpha) {
+    if (visualizer.variant == VisualizerVariant::Pulse) {
+        drawTunnelPulse(canvas, visualizer, frame, tMs, width, height, alpha);
+        return;
+    }
     const auto colors = palette(visualizer.scheme);
     const float unit = std::min(width / 1920.f, height / 1080.f);
     const SkPoint center{width * .5f, height * .5f};

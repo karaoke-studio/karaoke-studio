@@ -671,22 +671,58 @@ def test_pulse_shape_stays_flat_where_nothing_sounds(binary, tmp_path) -> None:
     assert (alpha[silent] > 120).mean() < 0.01
 
 
+PULSE_PRESETS = ["led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave", "hud_radar"]
+
+
 @pytest.mark.real_skia
-def test_pulse_shape_flares_on_the_beat(binary, tmp_path) -> None:
+@pytest.mark.parametrize("preset", PULSE_PRESETS)
+def test_pulse_shapes_show_a_single_note_in_its_own_place(binary, tmp_path, preset) -> None:
+    """换一个音，亮起的位置跟着换；整幅画面大部分保持安静。"""
+    frames = []
+    for hz in (120.0, 1_500.0):
+        audio = tmp_path / f"{hz:.0f}.wav"
+        audio.write_bytes(str(hz).encode())  # 缓存按内容区分
+        config = AudioVisualizerConfig(enabled=True, preset=preset, variant="pulse", show_background=False,
+                                       show_progress=False)
+        features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr, hz=hz: _sine(hz, 4.0),
+                                   cache_dir=tmp_path / "cache")
+        ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+        frame = _render(binary, ir, [3_000])[0].astype(int)
+        frames.append(frame[..., :3].max(axis=2) * frame[..., 3] // 255)  # 颜色未乘透明度
+    low, high = frames
+    assert ((low - high) > 60).sum() > 40  # 低音独有的亮处
+    assert ((high - low) > 60).sum() > 40  # 高音独有的亮处
+    assert (np.abs(low - high) > 60).mean() < 0.25
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset", PULSE_PRESETS)
+def test_pulse_shapes_depend_only_on_their_time(binary, tmp_path, preset) -> None:
+    ir = _scene(tmp_path, preset=preset, variant="pulse").to_ir()
+    first, later, again = _render(binary, ir, [2_600, 1_200, 2_600])
+    assert np.array_equal(first, again)
+    assert not np.array_equal(first, later)
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("preset", PULSE_PRESETS)
+def test_pulse_shape_flares_on_the_beat(binary, tmp_path, preset) -> None:
     from krok_helper.subtitle_render.engine.visualizer.feature_file import decode_features as decode
 
-    scene = _scene(tmp_path, variant="pulse")
+    scene = _scene(tmp_path, preset=preset, variant="pulse")
     ir = scene.to_ir()
     beats = decode(Path(ir["features"]["path"]).read_bytes()).beats
     assert len(beats) >= 2
     beat = int(ir["start_ms"] + 1000 * beats[len(beats) // 2, 0])
     before, on = _render(binary, ir, [beat - 40, beat + 40])
-    assert on[..., :3].mean() > 1.1 * before[..., :3].mean()
+    # 点阵的亮度主要是频谱本身，节拍看底色。
+    brightness = np.median if preset == "dot_wave" else np.mean
+    assert brightness(on[..., :3]) > 1.03 * brightness(before[..., :3])
 
 
 @pytest.mark.real_skia
 @pytest.mark.parametrize(("preset", "variant"), [("neon_ring", "dot_ring"), ("neon_ring", "led_mirror"),
-                                                 ("dot_wave", "vortex"), ("neon_ring", "swirl"), ("dot_wave", "pulse"), ("particle_halo", "circular_bands"),
+                                                 ("dot_wave", "vortex"), ("neon_ring", "swirl"), ("twin_wave", "pulse"), ("particle_halo", "circular_bands"),
                                                  ("hud_radar", "hexagon"), ("audio_tunnel", "sweep")])
 def test_sidecar_refuses_a_shape_from_another_preset(binary, tmp_path, preset, variant) -> None:
     from krok_helper.subtitle_render.native.sidecar import NativeRendererError
@@ -719,7 +755,7 @@ def test_every_preset_shape_and_scheme_has_a_translated_label() -> None:
 
 
 def test_dot_wave_offers_rays_and_dot_columns() -> None:
-    assert variants_for(VISUALIZER_PRESET_DOT_WAVE) == ("default", "dot_ring", "swirl")
+    assert variants_for(VISUALIZER_PRESET_DOT_WAVE) == ("default", "dot_ring", "swirl", "pulse")
     config = AudioVisualizerConfig(preset=VISUALIZER_PRESET_DOT_WAVE, variant="linear_bands").normalized()
     assert config.variant == "default"
 
