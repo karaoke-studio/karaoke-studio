@@ -756,15 +756,15 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     assert panel._timing_scope_combo.count() == 2
     assert panel._timing_scope_combo.itemText(1) == "和声"
     panel._timing_scope_combo.setCurrentIndex(1)
-    assert not panel._line_lead_spin.isEnabled()
+    assert not panel._line_lead_slider.isEnabled()
     assert not panel._sync_entry_switch.isEnabled()
     assert not panel._section_ending_switch.isEnabled()
     assert not panel._timing_scope_card.isHidden()
     assert not panel._timing_follow_row.isHidden()
     assert panel._timing_follow_switch.isChecked() is True
-    assert panel._line_lead_spin.value() == Style().line_lead_in_ms
+    assert panel._line_lead_slider.value() == Style().line_lead_in_ms
     # 跟随态下的漏网编辑被整体忽略：不改道、也不泄漏进全局样式。
-    panel._line_lead_spin.setValue(2_000)
+    panel._line_lead_slider.setValue(2_000)
     assert emitted == []
     assert global_emitted == []
     assert panel._style.line_lead_in_ms == Style().line_lead_in_ms
@@ -772,8 +772,8 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     # 关闭跟随：发标记信号，控件恢复可编辑。
     panel._timing_follow_switch.setChecked(False)
     assert emitted == [(1, {"__follow_main__": False})]
-    assert panel._line_lead_spin.isEnabled()
-    panel._line_tail_spin.setValue(2_400)
+    assert panel._line_lead_slider.isEnabled()
+    panel._line_tail_slider.setValue(2_400)
     assert emitted[-1] == (1, {"line_tail_ms": 2_400})
     assert panel._style.line_tail_ms == Style().line_tail_ms
     assert len(global_emitted) == 0
@@ -781,8 +781,8 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     # 重新开启跟随：清空本地视图、回到只读并显示主轴值。
     panel._timing_follow_switch.setChecked(True)
     assert emitted[-1] == (1, {"__follow_main__": True})
-    assert not panel._line_lead_spin.isEnabled()
-    assert panel._line_tail_spin.value() == Style().line_tail_ms
+    assert not panel._line_lead_slider.isEnabled()
+    assert panel._line_tail_slider.value() == Style().line_tail_ms
 
 
 def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
@@ -796,7 +796,7 @@ def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
     )
     panel._timing_scope_combo.setCurrentIndex(1)
 
-    panel._line_tail_spin.setValue(2_400)
+    panel._line_tail_slider.setValue(2_400)
     panel._section_ending_switch._items["clear"].click()
 
     assert emitted == [
@@ -807,11 +807,11 @@ def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
     assert panel._style.line_tail_ms == Style().line_tail_ms
     assert panel._style.section_ending_mode == "hold"
     # 叠加视图随编辑更新。
-    assert panel._line_tail_spin.value() == 2_400
+    assert panel._line_tail_slider.value() == 2_400
 
     # 切回主轴 scope：走既有全局流。
     panel._timing_scope_combo.setCurrentIndex(0)
-    assert panel._line_tail_spin.value() == Style().line_tail_ms
+    assert panel._line_tail_slider.value() == Style().line_tail_ms
     panel._lane_gap_spin.setValue(444)
     assert panel._style.line_lane_gap_ms == 444
     assert emitted == [
@@ -889,9 +889,9 @@ def test_timing_context_reset_clamps_stale_scope(qapp):
     assert panel._timing_scope_combo.count() == 2
     assert panel._timing_scope_combo.currentIndex() == 0
     assert not panel._timing_follow_row.isVisibleTo(panel)
-    assert panel._line_lead_spin.isEnabled()
+    assert panel._line_lead_slider.isEnabled()
 
-    panel._line_lead_spin.setValue(3_000)
+    panel._line_lead_slider.setValue(3_000)
     assert panel._style.line_lead_in_ms == 3_000
     assert emitted == []
 
@@ -2983,8 +2983,8 @@ def test_property_panel_set_style_populates_controls(qapp):
     assert panel._current_layout_alignments() == ["center"]
     assert not hasattr(panel, "_dual_line_check")
     assert not hasattr(panel, "_horizontal_layout_combo")
-    assert panel._line_lead_spin.value() == 900
-    assert panel._line_tail_spin.value() == 1100
+    assert panel._line_lead_slider.value() == 900
+    assert panel._line_tail_slider.value() == 1100
     assert panel._line_offset_spin.value() == -120
     assert panel._ruby_main_progress_switch.currentRouteKey() == "reading_units"
     assert panel._section_gap_spin.value() == 5000
@@ -6604,8 +6604,8 @@ def test_property_panel_timing_controls_emit_style(qapp):
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
-    panel._line_lead_spin.setValue(1500)
-    panel._line_tail_spin.setValue(1200)
+    panel._line_lead_slider.setValue(1500)
+    panel._line_tail_slider.setValue(1200)
     panel._line_offset_spin.setValue(-250)
     panel._section_gap_spin.setValue(6000)
     panel._section_ending_switch._items["clear"].click()

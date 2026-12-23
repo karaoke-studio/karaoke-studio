@@ -17,6 +17,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     plain_property_card,
     property_section,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.line_window import (
+    LineWindowEditor,
+)
 from krok_helper.subtitle_render.frontend.properties.controls.timing_help import (
     install_timing_help_hover,
 )
@@ -130,12 +133,19 @@ class TimingPropertyPageBuilder:
     def _make_window_section(self) -> QFrame:
         host = self._host
         section, layout = self._section("一句歌词的显示时段")
-        host._line_lead_spin = self._add_spin(
-            layout, "提前入场", 0, 10_000, "line_lead_in_ms",
-        )
-        host._line_tail_spin = self._add_spin(
-            layout, "延迟退场", 0, 10_000, "line_tail_ms",
-        )
+        window = LineWindowEditor(self._spin_factory, section)
+        layout.addWidget(window)
+        host._line_lead_slider, host._line_tail_slider = window.lead, window.tail
+        for value, slider, model_field in (
+            (window.lead_value, window.lead, "line_lead_in_ms"),
+            (window.tail_value, window.tail, "line_tail_ms"),
+        ):
+            slider.valueChanged.connect(
+                lambda ms, field=model_field: host._update_style(**{field: ms})
+            )
+            value.label.setCursor(Qt.CursorShape.WhatsThisCursor)
+            self._install_help(value.label, model_field)
+            self._manage(slider)
         host._line_offset_spin = self._add_spin(
             layout, "整体偏移", -10_000, 10_000, "timing_offset_ms",
         )

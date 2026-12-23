@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPoint, Qt
-from PyQt6.QtGui import QHelpEvent
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QHelpEvent, QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from krok_helper.subtitle_render.frontend.properties.controls.timing_help import (
     TIMING_HELP_SPECS,
@@ -37,8 +37,8 @@ def test_timing_property_builder_preserves_section_and_control_contracts(qapp) -
     assert [section.header.text() for section in sections if hasattr(section, "header")] == [
         "一句歌词的显示时段", "前后句衔接", "自动避让",
     ]
-    assert host._line_lead_spin.minimum() == 0
-    assert host._line_lead_spin.maximum() == 10_000
+    assert host._line_lead_slider.minimum() == 0
+    assert host._line_lead_slider.maximum() == 10_000
     assert host._line_offset_spin.minimum() == -10_000
     assert host._section_gap_spin.maximum() == 60_000
     assert host._section_gap_spin.isHidden()
@@ -65,7 +65,7 @@ def test_timing_property_builder_routes_controls_to_style_fields(qapp) -> None:
     host = _Host()
     _sections = _build(host)
 
-    host._line_lead_spin.setValue(250)
+    host._line_lead_slider.setValue(250)
     host._line_offset_spin.setValue(-120)
     host._entry_anim_protect_spin.setValue(600)
     host._exit_anim_protect_spin.setValue(140)
@@ -95,6 +95,135 @@ def test_timing_property_builder_routes_controls_to_style_fields(qapp) -> None:
         # 「自动避让」关掉就是允许跨页叠放。
         {"allow_inter_page_line_overlap": True},
     ]
+
+
+def _show_page(qapp, sections) -> QWidget:
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    for section in sections:
+        layout.addWidget(section)
+    page.resize(480, 900)
+    page.show()
+    page.activateWindow()
+    qapp.processEvents()
+    return page
+
+
+def _drag(edge, distance: int, *, release: bool = True) -> None:
+    start = edge.rect().center()
+    QTest.mousePress(edge, Qt.MouseButton.LeftButton, pos=start)
+    target = edge.mapToGlobal(start) + QPoint(distance, 0)
+    # The edge follows the mouse, so send the position on the screen.
+    for step in (distance // 2, distance):
+        point = QPointF(edge.mapToGlobal(edge.rect().center()))
+        point.setX(target.x() - distance + step)
+        QApplication.sendEvent(edge, QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(edge.mapFromGlobal(point)), point,
+            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        ))
+    if release:
+        QTest.mouseRelease(edge, Qt.MouseButton.LeftButton)
+
+
+def test_line_window_edges_drag_outwards_and_apply_on_release(qapp) -> None:
+    host = _Host()
+    page = _show_page(qapp, _build(host))
+    lead, tail = host._line_lead_slider, host._line_tail_slider
+    bar = lead.parentWidget()
+    lead.setValue(1_234)
+    host.updates.clear()
+
+    # 只点一下不改掉精确输入过的数值。
+    _drag(lead, 0)
+    assert lead.value() == 1_234 and host.updates == []
+
+    # 拖动中数字跟着变，工程不变；松开才写入一次。
+    _drag(lead, -40, release=False)
+    shown = lead.sliderPosition()
+    assert shown > 1_234 and shown % 50 == 0
+    assert host.updates == [] and lead.value() == 1_234
+    value_button = bar.parentWidget().lead_value.button
+    assert value_button.text() == f"{shown} ms"
+    QTest.mouseRelease(lead, Qt.MouseButton.LeftButton)
+    assert host.updates == [{"line_lead_in_ms": shown}]
+
+    # 右端往右是变长，拖过演唱段停在 0。
+    _drag(tail, 40)
+    assert tail.value() > 0
+    _drag(tail, -300)
+    assert tail.value() == 0
+    page.close()
+
+
+def test_line_window_scale_grows_after_reaching_its_end(qapp) -> None:
+    host = _Host()
+    page = _show_page(qapp, _build(host))
+    tail = host._line_tail_slider
+    bar = tail.parentWidget()
+
+    assert bar.scale_ms == 3_000
+    _drag(tail, 2_000, release=False)
+    # 拖动途中刻度不变，否则手柄会从鼠标下跳走。
+    assert (tail.sliderPosition(), bar.scale_ms) == (3_000, 3_000)
+    QTest.mouseRelease(tail, Qt.MouseButton.LeftButton)
+    assert bar.scale_ms == 5_000
+    _drag(tail, 2_000)
+    assert (tail.value(), bar.scale_ms) == (5_000, 10_000)
+    tail.setValue(10_000)
+    assert bar.scale_ms == 10_000
+    assert tail.geometry().right() < bar.width()
+    tail.setValue(800)
+    assert bar.scale_ms == 3_000
+    page.close()
+
+
+def test_line_window_edges_work_from_the_keyboard(qapp) -> None:
+    host = _Host()
+    page = _show_page(qapp, _build(host))
+    lead = host._line_lead_slider
+    lead.setValue(1_000)
+    host.updates.clear()
+
+    # 左端向左是变长；按住连发只算一次修改。
+    for _ in range(3):
+        QTest.keyPress(lead, Qt.Key.Key_Left)
+    assert host.updates == []
+    QTest.keyRelease(lead, Qt.Key.Key_Left)
+    assert host.updates == [{"line_lead_in_ms": 1_030}]
+    QTest.keyClick(lead, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+    assert lead.value() == 930
+
+    # Esc 放弃还没松手的修改。
+    QTest.keyPress(lead, Qt.Key.Key_Right)
+    QTest.keyClick(lead, Qt.Key.Key_Escape)
+    assert lead.value() == lead.sliderPosition() == 930
+    page.close()
+
+
+def test_line_window_accepts_an_exact_value(qapp) -> None:
+    host = _Host()
+    page = _show_page(qapp, _build(host))
+    lead = host._line_lead_slider
+    value = lead.parentWidget().parentWidget().lead_value
+    lead.setValue(1_000)
+
+    QTest.mouseDClick(lead, Qt.MouseButton.LeftButton)
+    assert not value.editor.isHidden() and value.button.isHidden()
+    assert value.editor.value() == 1_000
+    QTest.keyClicks(value.editor.lineEdit(), "4321")
+    QTest.keyClick(value.editor, Qt.Key.Key_Return)
+    assert value.editor.isHidden() and value.button.text() == "4321 ms"
+    assert host.updates[-1] == {"line_lead_in_ms": 4_321}
+
+    # 点数字也能输入，Esc 恢复原值。
+    value.button.click()
+    value.editor.setValue(50)
+    QTest.keyClick(value.editor, Qt.Key.Key_Escape)
+    assert value.editor.isHidden() and lead.value() == 4_321
+
+    lead.setEnabled(False)
+    assert not value.button.isEnabled()
+    page.close()
 
 
 def test_timing_rows_without_effect_are_hidden(qapp) -> None:
@@ -137,13 +266,7 @@ def test_timing_limits_are_folded_with_their_values_in_the_header(qapp) -> None:
 def test_timing_switch_rows_toggle_from_label_and_keyboard(qapp) -> None:
     host = _Host()
     sections = _build(host)
-    page = QWidget()
-    layout = QVBoxLayout(page)
-    for section in sections:
-        layout.addWidget(section)
-    page.resize(480, 900)
-    page.show()
-    qapp.processEvents()
+    page = _show_page(qapp, sections)
 
     switch = host._auto_fill_section_time_switch
     row = switch.parentWidget()
@@ -199,12 +322,7 @@ def test_open_timing_diagrams_render_localized_badges(qapp, monkeypatch):
 def test_every_timing_name_opens_its_animated_help_card(qapp) -> None:
     host = _Host()
     sections = _build(host)
-    page = QWidget()
-    layout = QVBoxLayout(page)
-    for section in sections:
-        layout.addWidget(section)
-    page.show()
-    qapp.processEvents()
+    page = _show_page(qapp, sections)
 
     # 每个时间设置都有说明卡片，其余两张属于布局页。
     assert set(host._timing_help_hover_filters) == set(TIMING_HELP_SPECS) - {

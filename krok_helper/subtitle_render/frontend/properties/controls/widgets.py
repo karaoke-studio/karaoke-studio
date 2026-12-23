@@ -617,7 +617,8 @@ class SettingRow(QWidget):
         if card is not None and self.y() > card.layout().contentsRect().top():
             painter = QPainter(self)
             painter.setPen(QPen(QColor(palette().card_border), 0))  # One device pixel.
-            painter.drawLine(0, 0, self.width(), 0)
+            # Half a pixel down: at 125% scaling y = 0 can round to the row above.
+            painter.drawLine(QPointF(0, .5), QPointF(self.width(), .5))
             painter.end()
 
 

@@ -5053,8 +5053,8 @@ class PropertyPanel(QWidget):
         if combo is None:
             return
         timing = self._timing_scope_timing_view()
-        self._line_lead_spin.setValue(timing.line_lead_in_ms)
-        self._line_tail_spin.setValue(timing.line_tail_ms)
+        self._line_lead_slider.setValue(timing.line_lead_in_ms)
+        self._line_tail_slider.setValue(timing.line_tail_ms)
         self._line_offset_spin.setValue(timing.timing_offset_ms)
         self._section_ending_switch.setCurrentItem(timing.section_ending_mode)
         self._lane_gap_spin.setValue(timing.line_lane_gap_ms)

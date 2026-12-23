@@ -96,10 +96,10 @@ def test_deferred_editors_restore_imports_and_prioritize_the_visible_tab(qtbot, 
     assert panel._color_state_combo.currentData() == "before"
     assert panel.current_layout_index() == 1 and panel._line_gap_spin.value() == 47
     assert panel._viewport_x_spin.value() == 23
-    assert panel._line_lead_spin.value() == 1234
+    assert panel._line_lead_slider.value() == 1234
     assert panel._timing_scope_combo.itemText(1) == "T2"
     panel._timing_scope_combo.setCurrentIndex(1)
-    assert panel._line_lead_spin.value() == 456
+    assert panel._line_lead_slider.value() == 456
     assert not writes
     assert panel._role_editor.canvas.isVisible()
     panel._role_editor.set_mode("font")
