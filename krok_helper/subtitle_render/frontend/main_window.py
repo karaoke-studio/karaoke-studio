@@ -12639,12 +12639,27 @@ class SubtitleRenderWindow(QWidget):
             self._layout_presets_baseline = result.layout_baseline
 
     def _effect_override_counts(self) -> dict[str, int]:
-        """Lines (all tracks) whose per-line settings shadow a global effect block."""
+        """Lines (all tracks) whose per-line settings shadow a global effect block.
+
+        ``animation`` counts the preset block; the entries after it name the
+        single effects on the track of the effects page.
+        """
         tracks = [self._timing_track, *(source.track for source in self._extra_sources)]
-        counts = {"animation": 0, "post_filter": 0, "volume": 0, "lit": 0}
+        counts = dict.fromkeys((
+            "animation", "entry", "exit", "sing", "sing_fx", "flash", "scanline",
+            "post_filter", "volume", "lit",
+        ), 0)
         for track in tracks:
             for line in getattr(track, "lines", None) or ():
-                counts["animation"] += line.animation_override is not None
+                override = line.animation_override
+                if override is not None:
+                    # 逐行动画总是同时写明入场与退场，其余几项可以各自沿用全局。
+                    for key in ("animation", "entry", "exit"):
+                        counts[key] += 1
+                    counts["sing"] += override.karaoke_anim != "inherit"
+                    counts["sing_fx"] += override.sing_fx != "inherit"
+                    counts["flash"] += override.karaoke_stroke_flash is not None
+                    counts["scanline"] += override.scanline_enabled is not None
                 counts["post_filter"] += line.post_filter_override is not None
                 counts["volume"] += (
                     line.volume_head_override is not None

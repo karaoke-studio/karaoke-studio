@@ -2136,7 +2136,7 @@ def _apply_particle_speed(
             burst["time_scale"] = 1.0 / particle_speed_factor(speed_pct)
 
 
-_CUSTOM_LIFE_SING_KINDS = frozenset({
+CUSTOM_LIFE_SING_KINDS = frozenset({
     "twinkle", "twinkle_classic", "note", "heart",
     "petal", "feather", "snow", "snow_solid",
 })
@@ -2154,7 +2154,7 @@ def _apply_particle_lifetime(
         scanline = scope == "scanline" and kind == "scanline"
         if scope == "scanline" and not scanline:
             continue
-        if not scanline and kind not in _CUSTOM_LIFE_SING_KINDS:
+        if not scanline and kind not in CUSTOM_LIFE_SING_KINDS:
             continue
         prefix = "scanline_effect" if scanline else "fx_particle"
         mode = str(getattr(style, f"{prefix}_life_mode", "auto"))

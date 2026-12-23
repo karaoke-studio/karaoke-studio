@@ -232,11 +232,11 @@ class EffectFamily:
 
 
 _SYMBOL = EffectFamily("符号飘出", "图案", (("note", "音符"), ("heart", "爱心")))
-_FLOAT = EffectFamily("飘舞", "样式", (
+_FLOAT = EffectFamily("飘舞", "款式", (
     ("petal", "花瓣"), ("feather", "羽毛"), ("snow", "雪花（镂空）"), ("snow_solid", "雪花（实心）"),
 ))
-_SNOW = EffectFamily("雪花", "样式", (("snow", "镂空"), ("snow_solid", "实心")))
-_TWINKLE = EffectFamily("星光闪烁", "样式", (("twinkle", "上飘"), ("twinkle_classic", "原地闪烁（旧版）")))
+_SNOW = EffectFamily("雪花", "款式", (("snow", "镂空"), ("snow_solid", "实心")))
+_TWINKLE = EffectFamily("星光闪烁", "款式", (("twinkle", "上飘"), ("twinkle_classic", "原地闪烁（旧版）")))
 _FAMILIES = {
     "entry": (EffectFamily("整行移动", "方向", (("slide_in", "横向滑动"), ("rise", "向上移动"))), _SYMBOL, _FLOAT),
     "exit": (EffectFamily("整行移动", "方向", (("slide_out", "横向滑动"), ("rise", "向上移动"))), _SYMBOL, _FLOAT),

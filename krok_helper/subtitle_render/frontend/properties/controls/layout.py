@@ -135,8 +135,7 @@ def _card_qss(scope: str, p, *, header: bool) -> str:
             font-weight: 700;
             text-align: left;
         }}
-        {scope} QToolButton#SubtitlePropertySectionHeader:hover,
-        {scope} QToolButton#SubtitlePropertySectionHeader[cardLocated="true"] {{
+        {scope} QToolButton#SubtitlePropertySectionHeader:hover {{
             color: {p.result_accent_text};
         }}
     """ if header else ""

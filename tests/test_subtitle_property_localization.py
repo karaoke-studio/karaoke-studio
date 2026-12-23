@@ -180,7 +180,7 @@ def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
     assert warmed == [True]
     assert not panel._page_timer.isActive()
     assert not panel.widget(index).widget().isHidden()
-    assert panel._card_tabs.isVisible()
+    assert panel._effect_board.track.isVisible()
     assert panel._entry_anim_combo is entry
     assert entry.currentData() == "pudding_bounce"
     assert entry.currentText() == str(t("布丁回弹"))
@@ -199,6 +199,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     panel = PropertyPanel()
     panel.set_style(Style(sing_fx="note", fx_particle_life_mode="range",
                           fx_particle_life_min_ms=350, fx_particle_life_max_ms=950))
+    panel.select_effect("sing_fx")
     writes = []
     panel.styleChanged.connect(writes.append)
     try:
@@ -410,6 +411,8 @@ def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
             for name, title in names.items():
                 picker = panel._animation_direction_combos[name]
                 field = panel._animation_direction_fields[name]
+                # 段首段尾单独用到的方向，只在编辑那一端时显示。
+                panel.select_effect("entry" if "entry" in name else "exit")
                 assert not field.isHidden()
                 translated = str(t(title))
                 if language != "zh_CN":

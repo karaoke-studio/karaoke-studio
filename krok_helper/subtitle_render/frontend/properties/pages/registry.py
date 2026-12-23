@@ -64,24 +64,14 @@ def _build_timing_page(host: Any, scroll_page: Callable, _section_pair: Callable
 def _build_effects_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
     scroll, layout = scroll_page()
     layout.addWidget(host._make_effect_preset_bar())
-    animation = yield from section_steps(host._make_animation_section())
-    layout.addWidget(animation)
-    yield
-    layout.addWidget(host._make_scanline_section())
-    yield
-    layout.addWidget(host._make_particle_section())
-    yield
-    layout.addWidget(host._make_post_filter_section())
-    yield
-    volume = yield from section_steps(host._make_volume_section())
-    layout.addWidget(volume)
-    yield
-    lit = yield from section_steps(host._make_lit_section())
-    layout.addWidget(lit)
-    yield
-    # 行背景带排在音量柱/指示灯之后（2026-10-23 用户口径）。
-    line_band = yield from section_steps(host._make_line_band_section())
-    layout.addWidget(line_band)
+    for make_section in (
+        host._make_animation_section, host._make_post_filter_section,
+        host._make_volume_section, host._make_lit_section, host._make_line_band_section,
+    ):
+        yield from section_steps(make_section())
+        yield
+    # 各特效的先后与上下关系由演出轨表示，这里一次装齐。
+    layout.addWidget(host._make_effect_board())
     layout.addStretch(1)
     return scroll
 

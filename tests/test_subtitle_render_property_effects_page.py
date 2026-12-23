@@ -546,8 +546,8 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     host = _Host()
     section = EffectsPropertyPageBuilder(host).make_animation_section()
 
-    assert section.header.text() == "入退场/唱字动画"
-    assert host._animation_grid._max_columns == 2
+    assert section.header.text() == "入场"
+    assert section.isAncestorOf(host._entry_anim_combo) and section.isAncestorOf(host._entry_lead_spin)
     # 新增整行动画后，旧存档的 ID 和相对顺序继续有效；两端独立选择。
     for combo, slide, geo, light, particles in (
         (host._entry_anim_combo, "slide_in", ("tracking_in", "wave_in", "stretch_in"), "glow_in", "assemble_in"),
@@ -605,14 +605,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     ] == [
         "none", "sakura", "feather", "snow", "snow_solid", "star", "note",
     ]
-    # 粒子设置对象药丸：入退场 / 唱字装饰 / 扫字线三类独立配色。
-    assert [
-        host._fx_target_pill.items[key].text()
-        for key in host._fx_target_pill.items
-    ] == ["入退场动画", "唱字装饰粒子", "扫字线特效"]
-    assert host._fx_target_pill.currentRouteKey() == "sing"
     for selector in (
-        host._fx_target_pill,
         host._scanline_scope_pill,
         host._scanline_blend_pill,
     ):
@@ -629,24 +622,29 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
         host._scanline_shape_combo.itemText(index)
         for index in range(host._scanline_shape_combo.count())
     ] == ["普通高亮", "能量脉冲", "烈焰棒", "水泡", "自定义图片"]
-    # 下方粒子/闪光单独 3 列网格，和扫字线参数分栏。
-    assert host._fx_grid._max_columns == 3
     # 粒子速度调整：项目通用 slider+输入框复合控件，-1000~1000%，默认 0。
     assert isinstance(host._fx_speed_control, CanvasSliderSpinBox)
     assert host._fx_speed_control.input_range() == (-1000, 1000)
     assert host._fx_speed_control.slider_range() == (-1000, 1000)
     assert host._fx_speed_control.value() == 0
     assert host._fx_speed_control.toolTip()
-    particle_labels = [
-        label.text() for label in host._particle_section.findChildren(QLabel)
-    ]
-    assert "唱字粒子样式" not in particle_labels
-    assert "唱字闪光" not in particle_labels
-    assert host._particle_section.header.text() == "粒子设置"
-    animation_labels = [label.text() for label in section.findChildren(QLabel)]
-    assert "唱字粒子样式" in animation_labels
-    assert section.isAncestorOf(host._stroke_flash_check)
-    assert host._scanline_section.header.text() == "扫字线"
+    # 每个特效各有一块设置，互不混放。
+    for name, title, controls in (
+        ("_exit_section", "退场", (host._exit_anim_combo, host._exit_fade_spin)),
+        ("_sing_section", "唱字动画", (
+            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo,
+            host._wipe_feather_control, host._zoom_pulse_peak_control)),
+        ("_scanline_section", "扫字线", (
+            host._scanline_shape_combo, host._scanline_mode_combo, host._scanline_width_spin,
+            host._scanline_glow_spin, host._scanline_effect_combo)),
+        ("_sing_fx_section", "唱字粒子", (host._fx_sing_combo, host._fx_speed_control)),
+        ("_flash_section", "唱字闪光", (host._stroke_flash_color_btn, host._stroke_flash_strength)),
+    ):
+        effect = getattr(host, name)
+        assert effect.header.text() == title
+        for control in controls:
+            assert effect.isAncestorOf(control)
+    assert host._stroke_flash_check is host._flash_section.header_switch
     assert host._scanline_enabled_switch.isChecked() is False
     assert host._scanline_scope_pill.currentRouteKey() == "forward"
     # 整字放大速度等级：0（线性）~5 六档下拉，每档带速度说明；默认 1。
@@ -665,11 +663,8 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     assert host._zoom_pulse_peak_control.slider_range() == (100, 200)
     assert host._zoom_pulse_peak_control.value() == 125
     assert host._zoom_pulse_peak_control.toolTip()
-    peak_labels = [label.text() for label in section.findChildren(QLabel)]
-    assert "整字放大倍数" in peak_labels
-    # 扫字线独占一整行（与出入场动画两栏同宽）；参数永久激活，亮度与角色
-    # 下拉默认隐藏（默认单独颜色模式），宿主回显按模式互换第三列。
-    assert host._scanline_row is not None
+    # 扫字线参数永久激活，亮度与角色下拉默认隐藏（默认单独颜色模式），
+    # 宿主按模式换成对应的一项，名称随控件一起显示或收起。
     for control in (
         host._scanline_mode_combo,
         host._scanline_width_spin,
@@ -681,17 +676,6 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     assert not host._scanline_color_btn.isHidden()
     assert host._scanline_brightness_spin.isHidden()
     assert host._scanline_role_combo.isHidden()
-    # 两项整行动画共享响应式网格，唱字主项位于同卡的独立分组。
-    grid = host._animation_grid
-    assert grid.isAncestorOf(host._entry_anim_combo)
-    assert grid.isAncestorOf(host._exit_anim_combo)
-    assert not grid.isAncestorOf(host._karaoke_anim_combo)
-    assert section.isAncestorOf(host._karaoke_anim_combo)
-    assert host._scanline_section.header.text() == "扫字线"
-    node = host._scanline_row
-    while node is not None and node is not host._scanline_section:
-        node = node.parent()
-    assert node is host._scanline_section
 
 
 def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
@@ -717,8 +701,8 @@ def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
     assert host._section_head_anim_combo.findData("fade") != -1
     assert host._section_tail_anim_combo.findData("fade") != -1
 
-    # 两项段落覆盖都属于段首段尾详情，不会挤入顶层入退场网格。
-    edges = host._animation_card.section_edges
+    # 两项段落覆盖同属段首段尾一组，不混进入场、退场自己的样式。
+    edges = host._section_edge_group
     assert edges.isAncestorOf(host._section_head_anim_combo)
     assert edges.isAncestorOf(host._section_tail_anim_combo)
 
@@ -765,7 +749,6 @@ def test_effects_animation_builder_routes_controls_to_style_fields(qapp) -> None
     host._scanline_effect_combo.setCurrentIndex(
         host._scanline_effect_combo.findData("snow")
     )
-    host._fx_target_pill.setCurrentItem("scanline")
     host._fx_particle_mode_combo.setCurrentIndex(
         host._fx_particle_mode_combo.findData("sakura")
     )
@@ -786,7 +769,6 @@ def test_effects_animation_builder_routes_controls_to_style_fields(qapp) -> None
         {"scanline_brightness_pct": 75},
         {"scanline_shape": "flame"},
         {"scanline_effect": "snow"},
-        {"_fx_target": "scanline"},
         {"fx_target_size": 45},
         {"fx_target_count": 16},
         {"fx_target_speed": 250},
@@ -799,20 +781,20 @@ def test_effects_lit_builder_preserves_groups_ranges_and_initial_state(qapp) -> 
 
     assert section.header.text() == "指示灯"
     assert section.header_switch is host._lit_enabled_switch
-    assert not section.is_expanded()
-    assert list(host._lit_group_grids) == ["布局", "时序", "外观", "转场"]
+    assert list(section.groups) == ["样式", "颜色", "大小与位置", "时间", "转场"]
+    assert not section.more.button.isChecked()
     # 圆形/方形/圆角/星型/三种音符 + 图片（素材模式）。
     assert host._lit_style_combo.count() == 8
     assert host._lit_transition_angle_spin.minimum() == -360
     assert host._lit_transition_distance_spin.maximum() == 800
     assert host._lit_stroke_btn.objectName() == "lit_stroke_color"
-    # 外观模式（自动配合字体/复用配色方案/自定义）与 auto 专属「相对字号」
-    # 比例；「配色来源」下拉常驻但默认隐藏（role 档才显示）。
+    # 颜色来源（自选颜色/跟随歌词/借用角色颜色）与自动大小用的「相对字号」；
+    # 角色下拉默认隐藏，借用角色颜色时才显示。
     appearance_data = [
         host._lit_appearance_mode_combo.itemData(index)
         for index in range(host._lit_appearance_mode_combo.count())
     ]
-    assert appearance_data == ["auto", "role", "custom"]
+    assert appearance_data == ["custom", "auto", "role"]
     assert host._lit_role_combo.isHidden()
     assert host._lit_auto_size_ratio_spin.minimum() == 5
     assert host._lit_auto_size_ratio_spin.maximum() == 300
@@ -824,15 +806,15 @@ def test_effects_volume_builder_is_independent_and_compact(qapp) -> None:
 
     assert section.header.text() == "音量柱"
     assert section.header_switch is host._volume_enabled_switch
-    assert list(host._volume_group_grids) == ["时序", "布局", "动画", "外观"]
+    assert list(section.groups) == ["样式", "颜色", "大小与位置", "时间", "闪烁"]
     assert host._volume_column_count_spin.maximum() == 16
     assert host._volume_fill_btn.objectName() == "volume_fill_color"
-    # 外观模式三档与 role 档专属的「配色来源」下拉（默认隐藏）。
+    # 颜色来源三档，以及借用角色颜色时才显示的角色下拉。
     volume_appearance_data = [
         host._volume_appearance_mode_combo.itemData(index)
         for index in range(host._volume_appearance_mode_combo.count())
     ]
-    assert volume_appearance_data == ["auto", "role", "custom"]
+    assert volume_appearance_data == ["custom", "auto", "role"]
     assert host._volume_role_combo.isHidden()
 
 
@@ -874,7 +856,7 @@ def test_effects_lit_builder_routes_transformed_values(qapp) -> None:
     host._lit_transition_mode_combo.setCurrentIndex(2)
     host._lit_shadow_check.setChecked(True)
     host._lit_appearance_mode_combo.setCurrentIndex(
-        host._lit_appearance_mode_combo.findData("custom")
+        host._lit_appearance_mode_combo.findData("role")
     )
     host._lit_auto_size_ratio_spin.setValue(80)
 
@@ -887,7 +869,7 @@ def test_effects_lit_builder_routes_transformed_values(qapp) -> None:
         # 切到滑动且距离为 0 时自动补默认位移（否则视觉上等于淡入淡出）。
         {"lit_transition_distance": 24},
         {"lit_shadow": True},
-        {"lit_appearance_mode": "custom"},
+        {"lit_appearance_mode": "role"},
         {"lit_auto_size_ratio_pct": 80},
     ]
 
@@ -1031,7 +1013,7 @@ def test_stroke_flash_strength_roundtrip_and_control(qapp):
 
 
 def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> None:
-    """唱字闪光复选框悬停时弹出走字闪白演示卡片，并屏蔽重复文本 tooltip。"""
+    """唱字闪光开关悬停时弹出走字闪白演示卡片，并屏蔽重复文本 tooltip。"""
     from PyQt6.QtCore import QEvent, Qt
     from krok_helper.subtitle_render.frontend.properties.controls import (
         animation_preview as ap,
@@ -1039,7 +1021,8 @@ def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> No
     )
 
     host = _Host()
-    section = EffectsPropertyPageBuilder(host).make_animation_section()
+    _entry = EffectsPropertyPageBuilder(host).make_animation_section()
+    section = host._flash_section
     try:
         section.show()
         qapp.processEvents()
@@ -1292,7 +1275,7 @@ def test_post_filter_popup_tabs_filter_without_changing_the_selected_effect(qapp
 
 
 def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips) -> None:
-    """画面后期可折叠卡片路由 5 个模型字段，并带实时悬停说明动画预览。"""
+    """画面后期设置路由 5 个模型字段，并带实时悬停说明动画预览。"""
     from krok_helper.subtitle_render.domain.models import (
         POST_FILTER_LABELS,
         Style,
@@ -1313,14 +1296,12 @@ def test_post_filter_builder_routes_controls_and_hover_previews(qapp, skia_clips
         qapp.processEvents()
         assert section.header.text() == "画面后期"
         assert host._post_filter_enabled_switch.isChecked() is False
-        assert not section.is_expanded()
         combo = host._post_filter_kind_combo
         assert [combo.itemData(i) for i in range(combo.count())] == list(POST_FILTER_LABELS)
         assert host._post_filter_trigger_pill.currentRouteKey() == "always"
         assert host._post_filter_param_label.text() == "色散角度"
 
         host._post_filter_enabled_switch.setChecked(True)
-        assert section.is_expanded()
         # 列表为空时打开总开关，会先放入一个默认滤镜。
         assert host.updates[-1] == {"post_filter_enabled": True, "post_filters": (PostFilterEntry(),)}
 

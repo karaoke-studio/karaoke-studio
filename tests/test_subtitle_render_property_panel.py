@@ -3638,74 +3638,27 @@ def test_property_panel_subtitle_page_has_no_horizontal_scroll(qapp):
     assert panel._font_color_section is first_section
 
 
-def test_property_panel_sections_are_collapsible(qapp):
-    panel = PropertyPanel()
-    effects_page = panel.widget(3)
-    effects_layout = effects_page.widget().layout()
-    # The preset bar precedes the collapsible cards.
-    animation_section = next(
-        widget for index in range(effects_layout.count())
-        if (widget := effects_layout.itemAt(index).widget()) is not None
-        and widget.isAncestorOf(panel._animation_grid)
-    )
-    header = animation_section.header
-    content = animation_section.layout().itemAt(1).widget()
-
-    assert header.text() == "入退场/唱字动画"
-    assert not content.isHidden()
-    assert header.arrowType() == Qt.ArrowType.DownArrow
-
-    header.click()
-    assert content.isHidden()
-    assert header.arrowType() == Qt.ArrowType.RightArrow
-
-    header.click()
-    assert not content.isHidden()
-    assert header.arrowType() == Qt.ArrowType.DownArrow
-
-
-def test_effects_page_uses_compact_responsive_groups(qapp):
+def test_effects_page_groups_reflow_without_overflow(qapp):
     panel = PropertyPanel()
     panel.resize(1050, 820)
     panel.show()
     panel.setCurrentIndex(3)
-    qapp.processEvents()
+    page = panel.widget(3)
+    sections = panel._effect_board.sections
+    for key, title in (("volume", "音量柱"), ("lit", "指示灯")):
+        panel.resize(1050, 820)
+        panel.select_effect(key)
+        qapp.processEvents()
+        assert sections[key].header.text() == title
+        assert not sections[key].header_switch.isChecked()
+        assert list(sections[key].groups)[:4] == ["样式", "颜色", "大小与位置", "时间"]
+        group = sections[key].groups["大小与位置"]
+        assert group.fields._columns == 2
 
-    assert not panel._lit_section.header.isChecked()
-    assert not panel._volume_section.header.isChecked()
-    assert not panel._lit_section.is_expanded()
-    assert panel._lit_section.header.arrowType() == Qt.ArrowType.RightArrow
-
-    panel._lit_section.set_expanded(True)
-    panel._volume_section.set_expanded(True)
-    qapp.processEvents()
-    assert panel._animation_grid._columns == 2
-    assert panel._entry_anim_combo.parentWidget() is panel._entry_animation_row
-    assert panel._entry_lead_spin.parentWidget() is panel._entry_animation_row
-    assert panel._exit_anim_combo.parentWidget() is panel._exit_animation_row
-    assert panel._exit_fade_spin.parentWidget() is panel._exit_animation_row
-    assert panel._lit_group_grids["布局"]._columns == 2
-    assert panel._volume_group_grids["布局"]._columns == 2
-
-    subgroup_titles = [
-        label.text()
-        for label in panel.widget(3).findChildren(QLabel, "SubtitlePropertySubheading")
-    ]
-    assert "音量柱 · 尺寸" not in subgroup_titles
-    assert "音量柱 · 位置" not in subgroup_titles
-    assert "形状灯 · 尺寸" not in subgroup_titles
-    assert "形状灯 · 位置" not in subgroup_titles
-    assert "布局" in subgroup_titles
-
-    panel.resize(360, 820)
-    qapp.processEvents()
-    assert panel._animation_grid._columns == 1
-    # 单列之外还不能横向溢出：粒子双色槽在窄窗转竖排，网格最小宽度
-    # 必须落在视口内（此前六控件挤一行把最小宽度顶到 539px，右缘被裁）。
-    assert (
-        panel._animation_grid.minimumSizeHint().width()
-        <= panel.widget(3).viewport().width()
-    )
+        panel.resize(360, 820)
+        qapp.processEvents()
+        assert group.fields._columns == 1
+        assert page.widget().minimumSizeHint().width() <= page.viewport().width()
 
 
 def test_title_page_uses_compact_responsive_appearance_and_timing(qapp):
@@ -6770,11 +6723,9 @@ def test_property_panel_animation_controls_emit_style(qapp):
     )
     assert emitted[-1].reverse_karaoke_anim == "utopia"
     assert panel._scanline_width_spin.isEnabled()
-    # 粒子设置对象药丸：切到扫字线后颜色/尺寸/数量编辑扫字线独立字段。
-    assert panel._fx_target_pill.currentRouteKey() == "sing"
-    target_item = panel._fx_target_pill.widget("scanline")
-    QTest.mouseClick(target_item, Qt.MouseButton.LeftButton,
-                     pos=QPoint(target_item.width() // 2, target_item.height() - 2))
+    # 在演出轨上点中扫字线后，颜色/尺寸/数量编辑扫字线自己的字段。
+    tile = panel._effect_board.track.tiles["scanline"]
+    QTest.mouseClick(tile, Qt.MouseButton.LeftButton)
     assert panel._fx_particle_mode_combo.currentData() == "theme"
     assert panel._fx_count_spin.isEnabled()
     assert panel._scanline_effect_combo.currentData() == "none"
@@ -6927,6 +6878,7 @@ def test_property_panel_animation_controls_emit_style(qapp):
 def test_property_panel_particle_color_mode_controls(qapp):
     """粒子颜色模式（仿扫字线）+「入退场同用」开关的联动与回显。"""
     panel = PropertyPanel()
+    panel.select_effect("sing_fx")
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
@@ -6934,29 +6886,29 @@ def test_property_panel_particle_color_mode_controls(qapp):
         panel._fx_particle_mode_combo.itemText(index)
         for index in range(panel._fx_particle_mode_combo.count())
     ] == [
-        "默认颜色", "单独颜色", "跟随字体·前后各一",
-        "跟随字体·走字前", "跟随字体·走字后", "复用配色方案",
+        "自带颜色", "自选颜色", "跟随歌词 · 唱前唱后混合",
+        "跟随歌词 · 唱前颜色", "跟随歌词 · 唱后颜色", "借用角色颜色",
     ]
     assert [
         panel._fx_particle_layers_combo.itemText(index)
         for index in range(panel._fx_particle_layers_combo.count())
     ] == ["仅实色", "+描边", "+装饰", "全有"]
-    # 取色层级仅对来源配色四档启用：默认单独颜色灰显。
+    # 取色层级仅对来源配色四档有意义：默认单独颜色时不显示。
     assert not panel._fx_particle_layers_combo.isEnabled()
+    assert panel._fx_particle_layers_combo.isHidden()
     # 默认单独颜色：显示双色槽（两颗颜色按钮）、隐藏来源下拉。
     assert not panel._fx_color_slot.isHidden()
     assert not panel._fx_color_btn2.isHidden()
     assert panel._fx_particle_role_combo.isHidden()
-    # 药丸默认编辑唱字装饰粒子；扫字线目标额外有「特效主题色」档。
-    assert panel._fx_target_pill.currentRouteKey() == "sing"
+    # 只有扫字线粒子额外有「特效主题色」档。
     assert "theme" not in [
         panel._fx_particle_mode_combo.itemData(index)
         for index in range(panel._fx_particle_mode_combo.count())
     ]
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_particle_mode_combo.currentData() == "theme"
     assert panel._fx_particle_mode_combo.itemData(0) == "theme"
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     # 跟随字体档：双色槽与来源都隐藏（粒子无亮度参数）；取色层级启用。
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("follow_before")
@@ -6965,14 +6917,15 @@ def test_property_panel_particle_color_mode_controls(qapp):
     assert panel._fx_color_slot.isHidden()
     assert panel._fx_particle_role_combo.isHidden()
     assert panel._fx_particle_layers_combo.isEnabled()
+    assert not panel._fx_particle_layers_combo.isHidden()
     # 入退场/扫字线首次切到复用配色同样补默认来源，不能留 None。
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("role")
     )
     assert emitted[-1].anim_fx_color_mode == "role"
     assert emitted[-1].anim_fx_role_name == "__global__"
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("role")
     )
@@ -6985,11 +6938,11 @@ def test_property_panel_particle_color_mode_controls(qapp):
             scanline_effect_color_layers="decor",
         )
     )
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     assert panel._fx_particle_layers_combo.currentData() == "all"
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     assert panel._fx_particle_layers_combo.currentData() == "stroke"
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_particle_layers_combo.currentData() == "decor"
     # 切页/画布刷新颜色条时必须按当前目标取色，不能回落到唱字粒子。
     panel.set_style(
@@ -6999,13 +6952,13 @@ def test_property_panel_particle_color_mode_controls(qapp):
             scanline_effect_color="#333333",
         )
     )
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     panel._refresh_effects_page_color_buttons()
     assert panel._fx_color_btn.color == "#333333"
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     panel._refresh_effects_page_color_buttons()
     assert panel._fx_color_btn.color == "#222222"
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     # 复用配色方案：第三列换来源下拉；无引用时切入自动补第一个角色。
     panel.set_roles(["主唱", "和声"])
     panel._fx_particle_mode_combo.setCurrentIndex(
@@ -7062,6 +7015,7 @@ def test_property_panel_effects_page_switch_refreshes_color_buttons(qapp):
         volume_fill_color="#FEDCBA",
     )
     panel.set_style(style)
+    panel.select_effect("sing_fx")
     effects_index = pp.property_page_index("effects")
     assert effects_index is not None
 
@@ -7095,6 +7049,7 @@ def test_property_panel_rescaled_style_refreshes_effects_color_buttons(qapp):
             font_size_px=64,
         )
     )
+    panel.select_effect("sing_fx")
     rescaled = replace(
         panel.subtitle_style, font_size_px=96, scanline_color="#333333"
     )
@@ -12751,7 +12706,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     panel.set_style(Style(karaoke_anim="scanline"))
 
     # 唱字装饰粒子。
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("color")
     )
@@ -12768,12 +12723,10 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert style.fx_particle_count == 20
     assert style.fx_particle_speed_pct == -250
 
-    # 入退场动画：独立颜色/尺寸，数量控件保持可见但停用且不写字段。
-    panel._fx_target_pill.setCurrentItem("anim")
+    # 入退场动画：独立颜色/尺寸；粒子数量固定，不显示数量也不写字段。
+    panel.select_effect("entry")
     assert panel._fx_particle_mode_combo.currentData() == "sakura"
-    assert not panel._fx_count_spin.isHidden()
-    assert not panel._fx_count_spin.isEnabled()
-    assert panel._fx_count_spin.value() == 14
+    assert panel._fx_count_spin.isHidden()
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("color")
     )
@@ -12792,7 +12745,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert style.fx_particle_speed_pct == -250
 
     # 扫字线粒子：独立设置 + 主题色档。
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_particle_mode_combo.currentData() == "theme"
     assert "theme" in [
         panel._fx_particle_mode_combo.itemData(index)
@@ -12819,7 +12772,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert style.fx_particle_color == "#111111"
 
     # 切回唱字：控件回显原设置，不被后两类改写。
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     assert panel._fx_particle_mode_combo.currentData() == "color"
     assert panel._fx_color_btn.color == "#111111"
     assert panel._fx_color_btn2.color == "#222222"
@@ -12828,23 +12781,23 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert panel._fx_speed_control.value() == -250
 
     # 再切入退场：速度回显各自的值（不串档）。
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     assert panel._fx_speed_control.value() == 500
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_speed_control.value() == 1000
 
 
 def test_particle_lifetime_modes_are_separate_and_hidden_for_transitions(qapp):
     panel = PropertyPanel()
     panel.set_style(Style())
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     panel._fx_life_mode_combo.setCurrentIndex(panel._fx_life_mode_combo.findData("fixed"))
     panel._fx_life_min_spin.setValue(950)
     assert panel._style.fx_particle_life_mode == "fixed"
     assert panel._style.fx_particle_life_min_ms == 950
     assert panel._fx_life_max_field.isHidden()
 
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_life_mode_combo.currentData() == "auto"
     panel._fx_life_mode_combo.setCurrentIndex(panel._fx_life_mode_combo.findData("range"))
     panel._fx_life_min_spin.setValue(250)
@@ -12854,11 +12807,11 @@ def test_particle_lifetime_modes_are_separate_and_hidden_for_transitions(qapp):
     assert panel._style.scanline_effect_life_max_ms == 1100
     assert not panel._fx_life_max_field.isHidden()
 
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     assert panel._fx_life_mode_field.isHidden()
     assert panel._fx_life_min_field.isHidden()
     assert panel._fx_life_max_field.isHidden()
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     assert panel._fx_life_mode_combo.currentData() == "fixed"
     assert panel._fx_life_min_spin.value() == 950
 
@@ -12950,7 +12903,7 @@ def test_line_band_dynamic_notes_switch_is_staff_only():
     panel.styleChanged.connect(emitted.append)
     check = panel._line_band_dynamic_notes_check
     row = panel._line_band_dynamic_notes_row
-    assert check is not None and row is check
+    assert check is not None and row.isAncestorOf(check)
 
     # 没有静态变体的预设：整行隐藏，不留灰掉的开关。
     panel.set_style(Style(
@@ -13005,7 +12958,7 @@ def test_line_band_static_notes_switch_is_staff_only():
     panel.styleChanged.connect(emitted.append)
     check = panel._line_band_static_notes_check
     row = panel._line_band_static_notes_row
-    assert check is not None and row is check
+    assert check is not None and row.isAncestorOf(check)
 
     panel.set_style(Style(
         line_band_enabled=True,

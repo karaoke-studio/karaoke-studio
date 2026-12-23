@@ -59,7 +59,6 @@ from qfluentwidgets import (
     FlowLayout,
     Action,
     BodyLabel as FluentBodyLabel,
-    CaptionLabel,
     CheckBox,
     ComboBox as FluentComboBox,
     FluentIcon as FIF,
@@ -84,7 +83,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.role_target import
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
     role_swatch_icon, role_swatch_state, scheme_swatch_color,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.effects_card_locator import EffectsCardTabs
+from krok_helper.subtitle_render.frontend.properties.controls.effect_fields import effect_section
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import (
     PropertyPageNavigation,
     PropertyNavigationScrollArea,
@@ -97,10 +96,12 @@ from krok_helper.subtitle_render.domain.band_presets import (
     preset_id_for_image,
     resolve_band_render_image,
 )
+from krok_helper.ui_kit import ElidedLabel
 from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
     band_spec,
 )
+from krok_helper.subtitle_render.engine.fx.particles import CUSTOM_LIFE_SING_KINDS
 from krok_helper.subtitle_render.engine.fx.scanline_image_asset import (
     scanline_image_available,
 )
@@ -921,8 +922,8 @@ def retranslate_properties(panel: QWidget) -> None:
     """Update registered captions without calling any editor's style or model setters."""
     refresh_bound_text(panel)
     # Summaries include the newly translated choices. Preserve open disclosures and style values.
-    if getattr(panel, "_animation_card", None) is not None:
-        panel._animation_card.refresh()
+    if getattr(panel, "_effect_board", None) is not None:
+        panel._effect_board.refresh()
     for combo in panel.findChildren(WheelFocusedFontComboBox):
         combo.refresh_inheritance_caption()
     if hasattr(panel, "_singer_combo"):
@@ -1017,8 +1018,8 @@ class PropertyPanel(QWidget):
             if initial_style is not None else Style()
         )
         self._syncing = False
-        # 粒子设置对象（药丸切换）：anim / sing / scanline。三类粒子的
-        # 颜色/尺寸/数量独立保存，这里只是当前编辑目标，不写进样式。
+        # 粒子参数正在编辑哪一类：anim / sing / scanline，由演出轨选中的特效
+        # 决定。三类粒子的颜色/尺寸/数量独立保存，这个值不写进样式。
         self._fx_target = "sing"
         # 字重下拉最近一次重建对应的（字体库代际, 字体族），按槽位。
         # 代际或字体族变化才整表 clear+重填；选项不变时只调整选中项。
@@ -1116,7 +1117,9 @@ class PropertyPanel(QWidget):
         self._roll_self_transition_combos: dict[str, object] = {}
         self._effects_page_builder = EffectsPropertyPageBuilder(
             self,
-            section_factory=self._new_section,
+            section_factory=lambda title, *, switch=False: effect_section(
+                title, switch=switch, parent=self._section_parent
+            ),
             spin_factory=_spin,
         )
         self._layout_page_builder = LayoutPropertyPageBuilder(
@@ -1366,7 +1369,6 @@ class PropertyPanel(QWidget):
             self.set_rolls_state(*self._pending_rolls)
             self._pending_rolls = (None, None)
         elif route == "effects":
-            self._card_tabs = EffectsCardTabs(scroll)
             self._refresh_canvas_slider_ranges()
             self._sync_scanline_size_controls()
             self._refresh_scanline_role_combo()
@@ -1374,16 +1376,12 @@ class PropertyPanel(QWidget):
             if self._lit_bpm_source_provider is not None:
                 self._lit_bpm_controls.set_source_provider(self._lit_bpm_source_provider)
                 self.refresh_lit_bpm_source()
-            self._card_tabs.show()
 
     def _install_pages(self, pages) -> None:
         self._defer_pages = False
         self._section_parent = None
         for page, (route_key, label) in zip(pages, self._PAGE_SPECS):
             self._add_navigation_page(page, route_key, label)
-        # 导航随特效页显示，直接借用卡片标题行的空白区域。
-        if "effects" not in self._pending_pages:
-            self._card_tabs = EffectsCardTabs(self.widget(property_page_index("effects")))
         self._refresh_canvas_slider_ranges()
         self.setCurrentIndex(0)
         self.set_roles([])
@@ -1933,8 +1931,8 @@ class PropertyPanel(QWidget):
         self._sync_animation_directions()
         self._sync_lit_controls()
         self._sync_line_band_controls()
-        # 工程回填结束后统一重算详情摘要，覆盖信号被屏蔽的控件。
-        self._animation_card.refresh()
+        # 工程回填结束后统一刷新演出轨，覆盖信号被屏蔽的控件。
+        self._effect_board.refresh()
 
     def set_auto_appearance_track(self, track: object) -> None:
         """推送「跟随字体」大小推导基准的主轨（auto/role 档回显同源渲染）。
@@ -2464,12 +2462,12 @@ class PropertyPanel(QWidget):
             control.setEnabled(enabled)
 
     def _sync_fx_particle_controls(self) -> None:
-        """按药丸当前目标回显粒子颜色/尺寸/数量。
+        """按正在编辑的特效回显粒子颜色/尺寸/数量。
 
         三类目标字段彻底解耦：入退场 ``anim_fx_*``、唱字装饰
         ``fx_particle_*``、扫字线粒子 ``scanline_effect_*``。颜色模式决定
         第三列显示双色槽还是来源下拉；取色层级只对来源配色四档启用；
-        入退场粒子数量固定，目标为入退场时数量控件隐藏。
+        入退场粒子数量固定，编辑入退场时不显示数量。
         """
 
         target = self._fx_target if self._fx_target in PARTICLE_TARGET_FIELDS else "sing"
@@ -2540,12 +2538,8 @@ class PropertyPanel(QWidget):
             self._fx_count_spin.blockSignals(True)
             try:
                 if count_field is None:
-                    # 入退场数量固定 14：控件保持可见但停用（用户口径：
-                    # 不可调不等于隐藏）。
-                    self._fx_count_spin.setVisible(True)
-                    self._fx_count_spin.setEnabled(False)
-                    self._fx_count_spin.setRange(1, 64)
-                    self._fx_count_spin.setValue(14)
+                    # 入退场的粒子数量固定，没有可调的内容。
+                    self._fx_count_spin.setVisible(False)
                 else:
                     self._fx_count_spin.setVisible(True)
                     self._fx_count_spin.setEnabled(True)
@@ -2593,11 +2587,7 @@ class PropertyPanel(QWidget):
                     spin.setValue(int(getattr(self._style, field, 600 if slot == "life_min" else 1200)) if field else 600)
                 finally:
                     spin.blockSignals(False)
-            show_life = target != "anim"
-            self._fx_life_mode_field.setVisible(show_life)
-            self._fx_life_min_field.setVisible(show_life and life_mode != "auto")
-            self._fx_life_max_field.setVisible(show_life and life_mode == "range")
-            self._fx_grid.refresh_layout()
+            self._sync_fx_life_fields()
 
             color1 = str(
                 getattr(self._style, fields["color"], "#FFFFFF") or "#FFFFFF"
@@ -2615,9 +2605,7 @@ class PropertyPanel(QWidget):
             theme = mode == "theme"
             self._fx_color_slot.setVisible(mode == "color")
             self._fx_particle_role_combo.setVisible(role)
-            if hasattr(self, "_fx_color_field"):
-                self._fx_color_field.setVisible(mode == "color" or role)
-            self._fx_particle_layers_combo.setEnabled(
+            self._fx_particle_layers_combo.setVisible(
                 mode in {"follow_before", "follow_after", "follow_mix", "role"}
             )
             if role:
@@ -2637,8 +2625,20 @@ class PropertyPanel(QWidget):
         finally:
             self._syncing = was_syncing
 
+    def _sync_fx_life_fields(self) -> None:
+        """入退场粒子跟随动画时长；火焰、闪电等唱字粒子的寿命也是固定的，都不显示寿命。"""
+        target = self._fx_target
+        kind = self._style.sing_fx
+        adjustable = target == "scanline" or (
+            target == "sing" and (kind == "none" or kind in CUSTOM_LIFE_SING_KINDS)
+        )
+        mode = self._fx_life_mode_combo.currentData()
+        self._fx_life_mode_field.setVisible(adjustable)
+        self._fx_life_min_field.setVisible(adjustable and mode != "auto")
+        self._fx_life_max_field.setVisible(adjustable and mode == "range")
+
     def _on_fx_target_changed(self, target: str) -> None:
-        """药丸切换当前编辑的粒子对象（不写样式）。"""
+        """换到当前特效的粒子参数（不写样式）。"""
 
         if target not in PARTICLE_TARGET_FIELDS or target == self._fx_target:
             return
@@ -4288,14 +4288,15 @@ class PropertyPanel(QWidget):
     def _make_animation_section(self) -> QFrame | Generator[None, None, QFrame]:
         return self._effects_page_builder.make_animation_section(incremental=True)
 
-    def _make_scanline_section(self) -> QFrame:
-        return self._effects_page_builder.make_scanline_section()
-
-    def _make_particle_section(self) -> QFrame:
-        return self._effects_page_builder.make_particle_section()
-
     def _make_post_filter_section(self) -> QFrame:
         return self._effects_page_builder.make_post_filter_section()
+
+    def _make_effect_board(self) -> QWidget:
+        return self._effects_page_builder.make_effect_board()
+
+    def select_effect(self, key: str) -> None:
+        """在特效页选中一个特效（键见 ``effect_track.SLOTS``）。"""
+        self._effect_board.select(key)
 
     def _sync_post_filter_controls(self) -> None:
         if not hasattr(self, "_post_filter_enabled_switch"):
@@ -5134,7 +5135,7 @@ class PropertyPanel(QWidget):
         return button
 
     def _fx_color_button(self, slot: str, color: str) -> ColorButton:
-        """粒子目标颜色按钮（槽位在当前药丸目标里解析真实字段）。"""
+        """粒子颜色按钮（槽位在正在编辑的那类粒子里解析真实字段）。"""
 
         button = ColorButton(color)
         self._wire_color_edit_session(button)
@@ -6570,8 +6571,9 @@ class PropertyPanel(QWidget):
         row.setSpacing(3)
         label = caption(FluentBodyLabel("特效预设", bar))
         row.addWidget(label)
-        hint = caption(CaptionLabel("把整套特效存起来，在其他工程一键套用", bar))
-        themed(hint, lambda: f"color: {palette().text_secondary};")
+        hint = ElidedLabel(parent=bar)
+        bind(hint.setText, "把整套特效存起来，在其他工程一键套用")
+        themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         row.addWidget(hint, 1)
         self._effect_preset_library_btn = FluentTransparentToolButton(FIF.PALETTE, bar)
         icon_tip(self._effect_preset_library_btn, "特效预设库：浏览、整理并应用已保存的特效预设")
@@ -7470,35 +7472,15 @@ class PropertyPanel(QWidget):
             label = Path(image).name
         self._line_band_image_label.setText(label)
         # 两个音符开关只对带音符变体的预设（五线谱）显示；其余预设整行隐藏。
-        notes_rows_changed = False
         supports_note_variants = (
             preset is not None and preset.has_note_variants
         )
-        for check_attr, row_attr, field_name in (
-            (
-                "_line_band_static_notes_check",
-                "_line_band_static_notes_row",
-                "line_band_static_notes_enabled",
-            ),
-            (
-                "_line_band_dynamic_notes_check",
-                "_line_band_dynamic_notes_row",
-                "line_band_dynamic_notes_enabled",
-            ),
+        for check, enabled in (
+            (self._line_band_static_notes_check, style.line_band_static_notes_enabled),
+            (self._line_band_dynamic_notes_check, style.line_band_dynamic_notes_enabled),
         ):
-            check = getattr(self, check_attr, None)
-            if check is None:
-                continue
-            check.setChecked(bool(getattr(style, field_name, True)))
-            row = getattr(self, row_attr, check)
-            if row is not None and row.isHidden() == supports_note_variants:
-                row.setVisible(supports_note_variants)
-                notes_rows_changed = True
-        if notes_rows_changed:
-            grid = getattr(self, "_line_band_source_grid", None)
-            refresh = getattr(grid, "refresh_layout", None)
-            if callable(refresh):
-                refresh()
+            check.setChecked(enabled)
+            check.setVisible(supports_note_variants)
         for combo, value in (
             (self._line_band_fill_combo, style.line_band_fill_mode),
             (self._line_band_mid_combo, style.line_band_mid_mode),
@@ -7648,14 +7630,15 @@ class PropertyPanel(QWidget):
         image_mode = self._style.lit_style == "image"
         if self._lit_image_path_edit.text() != self._style.lit_image_path:
             self._lit_image_path_edit.setText(self._style.lit_image_path)
+        self._lit_image_row.setVisible(image_mode)
         for control in (
             self._lit_image_path_edit,
             self._lit_image_browse_btn,
             self._lit_image_clear_btn,
         ):
             control.setEnabled(image_mode)
-        # auto/role 模式下大小/颜色由主文字推导：控件停用但回显推导值，让
-        # 用户看到「自动配合字体」实际产出的数字与颜色。推导基准 = 主轨
+        # auto/role 模式下大小/颜色由主文字推导：对应控件不显示，仍同步推导值，
+        # 切到「自选颜色」前后读到的数字一致。推导基准 = 主轨
         # 信号宿主行最高频首角色方案（与渲染入口同一口径，宿主经
         # set_auto_appearance_track 推送轨道；未推送时回退全局主样式）。
         lit_auto_basis = auto_appearance_basis(self._style, self._auto_appearance_track)
@@ -7684,6 +7667,7 @@ class PropertyPanel(QWidget):
             self._style.lit_auto_size_ratio_pct
         )
         self._lit_auto_size_ratio_spin.setEnabled(not lit_manual)
+        self._lit_auto_size_ratio_spin.setVisible(not lit_manual)
         for control in (
             self._lit_stroke_btn,
             self._lit_stroke_width_spin,
@@ -7691,10 +7675,13 @@ class PropertyPanel(QWidget):
             self._lit_shadow_check,
         ):
             control.setEnabled(not image_mode and lit_manual)
+            control.setVisible(not image_mode and lit_manual)
         # 高光两档共用（auto 画在装饰栈之上），仅图片模式下停用。
         self._lit_edge_brightness_spin.setEnabled(not image_mode)
-        self._lit_size_spin.setEnabled(lit_manual)
-        self._lit_fill_btn.setEnabled(lit_manual)
+        self._lit_edge_brightness_spin.setVisible(not image_mode)
+        for control in (self._lit_size_spin, self._lit_fill_btn):
+            control.setEnabled(lit_manual)
+            control.setVisible(lit_manual)
         self._lit_number_spin.setValue(self._style.lit_number)
         self._lit_size_spin.setValue(lit_display_style.lit_size)
         self._lit_x_spin.setValue(self._offset_display_px(self._style.lit_offset_x))
@@ -7716,6 +7703,10 @@ class PropertyPanel(QWidget):
         self._lit_transition_mode_combo.setCurrentIndex(
             max(0, self._lit_transition_mode_combo.findData(self._style.lit_transition_mode))
         )
+        transition = self._lit_transition_mode_combo.currentData()
+        self._lit_transition_ratio_spin.setVisible(transition != "none")
+        self._lit_transition_angle_spin.setVisible(transition == "slide")
+        self._lit_transition_distance_spin.setVisible(transition == "slide")
         self._lit_transition_ratio_spin.setValue(self._style.lit_transition_ratio_pct)
         self._lit_transition_angle_spin.setValue(self._style.lit_transition_angle_deg)
         self._lit_transition_distance_spin.setValue(self._style.lit_transition_distance)
@@ -7727,8 +7718,7 @@ class PropertyPanel(QWidget):
                 ),
             )
         )
-        # auto/role 模式下大小/颜色由主文字推导：控件停用但回显推导值，让
-        # 用户看到「自动配合字体」实际产出的数字与颜色（基准同上：主轨
+        # 同指示灯：推导出来的大小和颜色不显示，只同步数值（基准同上：主轨
         # 信号宿主行最高频首角色方案）。
         volume_display_style = resolve_volume_appearance(
             self._style, auto_basis=lit_auto_basis
@@ -7750,6 +7740,8 @@ class PropertyPanel(QWidget):
             self._style.volume_auto_column_ratio_pct
         )
         self._volume_auto_column_ratio_spin.setEnabled(not volume_manual)
+        self._volume_auto_size_ratio_spin.setVisible(not volume_manual)
+        self._volume_auto_column_ratio_spin.setVisible(not volume_manual)
         self._volume_size_spin.setValue(volume_display_style.volume_size)
         self._volume_duration_spin.setValue(self._style.volume_duration_ms)
         self._volume_waiting_time_spin.setValue(self._style.volume_waiting_time_ms)
@@ -7794,6 +7786,7 @@ class PropertyPanel(QWidget):
             self._volume_overlay_stroke_btn,
         ):
             control.setEnabled(volume_manual)
+            control.setVisible(volume_manual)
 
     @staticmethod
     def _scheme_sync_groups_for_changes(

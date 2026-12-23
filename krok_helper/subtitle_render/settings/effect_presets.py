@@ -65,6 +65,7 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "reverse_karaoke_anim",
         "zoom_pulse_curve_level",
         "zoom_pulse_peak_pct",
+        "wipe_feather_px",
         "karaoke_stroke_flash",
         "stroke_flash_strength_pct",
         "stroke_flash_color",
@@ -86,7 +87,6 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "scanline_brightness_pct",
         "scanline_glow_px",
         "scanline_blend_mode",
-        "wipe_feather_px",
         "scanline_shape",
         "scanline_effect",
         "scanline_image_path",
@@ -259,6 +259,9 @@ EFFECT_IMAGE_FIELDS: tuple[str, ...] = (
     "lit_image_path",
 )
 """引用外部图片文件的字段；保存预设时复制进预设素材目录。"""
+
+_MOVED_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {"scanline": ("wipe_feather_px",)}
+"""改过归属的字段：旧预设仍存在原来的块里，应用那个块时照常带上。"""
 
 
 def effect_block_of(field_name: str) -> Optional[str]:
@@ -513,9 +516,11 @@ def apply_effect_blocks(
     data = style_to_dict(style)
     owned: list[str] = []
     for block in wanted:
-        names = EFFECT_BLOCK_FIELDS[block]
+        values = preset.blocks[block]
+        moved = [name for name in _MOVED_BLOCK_FIELDS.get(block, ()) if name in values]
+        names = (*EFFECT_BLOCK_FIELDS[block], *moved)
         owned.extend(names)
-        for name, value in preset.blocks[block].items():
+        for name, value in values.items():
             if name in names:
                 data[name] = deepcopy(value)
     for name_field in preset_role_names(preset, wanted):

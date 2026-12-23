@@ -1,0 +1,235 @@
+"""特效页主体：演出轨选择特效，下面只显示选中特效的设置。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PyQt6.QtCore import QSignalBlocker, pyqtSignal
+from PyQt6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
+
+from krok_helper.subtitle_render.domain.timing import (
+    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, visual_direction_field,
+)
+from ..controls.effect_fields import EffectSection
+from ..controls.effect_track import EffectState, EffectTrack
+from ..text import bind, t
+from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
+
+# 入场和退场共用一组粒子设置，唱字粒子和扫字线各有自己的一组。
+PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing_fx": "sing", "scanline": "scanline"}
+_CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade", "sing_fx": "twinkle"}
+_NONE = (None, "", "none")
+
+
+class EffectBoard(QWidget):
+    """只搬动控件和切换显示，参数仍由属性面板原来的入口写入。"""
+
+    currentChanged = pyqtSignal(str)
+
+    def __init__(self, host: Any, sections: dict[str, EffectSection], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._host = host
+        self.sections = sections
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+        self.track = EffectTrack(self)
+        root.addWidget(self.track)
+        for section in sections.values():
+            section.hide()
+            root.addWidget(section)
+
+        # 入场、退场和唱字粒子没有单独的开关字段，关闭就是选「无」；再打开时恢复刚才的选择。
+        self._choices = {"entry": host._entry_anim_combo, "exit": host._exit_anim_combo, "sing_fx": host._fx_sing_combo}
+        self._last_choice: dict[str, str] = {}
+        for key, combo in self._choices.items():
+            sections[key].header_switch.toggled.connect(lambda on, name=key: self._switch_choice(name, on))
+            combo.currentIndexChanged.connect(self.refresh)
+        for combo in (
+            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo,
+            host._section_head_anim_combo, host._section_tail_anim_combo,
+            host._scanline_shape_combo, host._scanline_effect_combo,
+            host._lit_style_combo, host._line_band_preset_combo,
+        ):
+            combo.currentIndexChanged.connect(self.refresh)
+        for check in (
+            host._section_edge_check, host._stroke_flash_check, host._scanline_enabled_switch,
+            host._volume_enabled_switch, host._lit_enabled_switch, host._line_band_enabled_switch,
+            host._post_filter_enabled_switch,
+        ):
+            check.toggled.connect(self.refresh)
+        for control in (host._stroke_flash_strength, host._volume_column_count_spin, host._lit_number_spin):
+            control.valueChanged.connect(self.refresh)
+        host._post_filter_stack.filtersChanged.connect(self.refresh)
+
+        self._current = ""
+        self.track.selected.connect(self.select)
+        self.track.set_current("entry")
+
+    def current(self) -> str:
+        return self._current
+
+    def select(self, key: str) -> None:
+        """切换正在编辑的特效。"""
+        if key == self._current:
+            return
+        self._current = key
+        self.track.set_current(key)
+        target = PARTICLE_TARGETS.get(key)
+        if target is not None:
+            # 参数控件只有一份，先换成目标特效的值，再搬过去。
+            self._host._on_fx_target_changed(target)
+        self.refresh()
+        for name, section in self.sections.items():
+            section.setVisible(name == key)
+        self.currentChanged.emit(key)
+
+    def _switch_choice(self, key: str, on: bool) -> None:
+        combo = self._choices[key]
+        value = self._last_choice.get(key, _CHOICE_DEFAULTS[key]) if on else "none"
+        combo.setCurrentIndex(max(0, combo.findData(value)))
+
+    def refresh(self, *_args) -> None:
+        """工程回填会屏蔽控件信号，回填结束后由属性面板再调用一次。"""
+        counts = self._line_counts()
+        self._sync_choice_switches()
+        self._place_edges()
+        self._place_directions()
+        self._place_particles(counts)
+        self._sync_zoom(counts)
+        self.track.set_states(self._states())
+        for key, section in self.sections.items():
+            count = counts.get(key, 0)
+            # 逐行设置优先于这里的值，先说清楚哪些行不会跟着变。
+            bind(section.note.setText, "{count} 行歌词单独设置" if count else "", count=count)
+
+    def _line_counts(self) -> dict[str, int]:
+        counter = getattr(self._host, "_effect_override_counts", None)
+        return counter() if callable(counter) else {}
+
+    def _sync_choice_switches(self) -> None:
+        for key, combo in self._choices.items():
+            value = combo.currentData()
+            on = value not in _NONE
+            if on:
+                self._last_choice[key] = value
+            switch = self.sections[key].header_switch
+            with QSignalBlocker(switch):
+                switch.setChecked(on)
+            switch.update()
+
+    def _place_edges(self) -> None:
+        """段首段尾的开关由入场和退场共用，选择框各归各的特效。"""
+        host = self._host
+        if self._current in ("entry", "exit"):
+            self._move(host._section_edge_group, host._edge_slots[self._current])
+        separate = host._section_edge_check.isChecked()
+        for key, field in (("entry", host._section_head_field), ("exit", host._section_tail_field)):
+            field.setVisible(separate and self._current == key)
+        host._section_edge_both_check.setVisible(separate)
+
+    def _place_directions(self) -> None:
+        """方向紧跟用到它的动画；只有段首段尾用到时，就显示在段首段尾那一组。"""
+        host = self._host
+        separate = host._section_edge_check.isChecked()
+        for key, combo, edge_combo in (
+            ("entry", host._entry_anim_combo, host._section_head_anim_combo),
+            ("exit", host._exit_anim_combo, host._section_tail_anim_combo),
+        ):
+            is_entry = key == "entry"
+            main = visual_direction_field(combo.currentData(), is_entry)
+            edge = visual_direction_field(edge_combo.currentData(), is_entry) if separate else None
+            style_grid = self.sections[key].groups["样式"].fields
+            edge_grid = host._section_edge_group.fields
+            for kind in ("wind_dissolve", "burn_erosion"):
+                name = visual_direction_field(kind, is_entry)
+                field = host._animation_direction_fields[name]
+                target, other = (edge_grid, style_grid) if name == edge and name != main else (style_grid, edge_grid)
+                if not target.has_widget(field):
+                    other.take_widget(field)
+                    target.add_widget(field)
+                field.setVisible(name == main or (name == edge and self._current == key))
+
+    def _place_particles(self, counts: dict[str, int]) -> None:
+        host = self._host
+        separate = host._section_edge_check.isChecked()
+
+        def uses(combo, animations) -> bool:
+            return combo.currentData() in animations
+
+        entry = uses(host._entry_anim_combo, ENTRY_PARTICLE_ANIMS) or (
+            separate and uses(host._section_head_anim_combo, ENTRY_PARTICLE_ANIMS))
+        exit_ = uses(host._exit_anim_combo, EXIT_PARTICLE_ANIMS) or (
+            separate and uses(host._section_tail_anim_combo, EXIT_PARTICLE_ANIMS))
+        # 逐行只能选样式，颜色和大小仍取这里的值，所以有行单独设置时也要能找到。
+        needed = {
+            "entry": entry or bool(counts.get("entry")),
+            "exit": exit_ or bool(counts.get("exit")),
+            "sing_fx": host._fx_sing_combo.currentData() not in _NONE or bool(counts.get("sing_fx")),
+            "scanline": host._scanline_effect_combo.currentData() not in _NONE,
+        }
+        if self._current not in needed:
+            return
+        slot = host._particle_slots[self._current]
+        self._move(host._particle_group, slot)
+        host._particle_group.setVisible(needed[self._current])
+        host._particle_shared_note.setVisible(PARTICLE_TARGETS[self._current] == "anim")
+        host._sync_fx_life_fields()
+
+    def _sync_zoom(self, counts: dict[str, int]) -> None:
+        host = self._host
+        used = "zoom_pulse" in (host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData())
+        host._zoom_group.setVisible(used or bool(counts.get("sing")))
+
+    @staticmethod
+    def _move(widget: QWidget, slot: QVBoxLayout) -> None:
+        if slot.indexOf(widget) < 0:
+            slot.addWidget(widget)
+
+    def _states(self) -> dict[str, EffectState]:
+        """格子上的文字直接取控件当前显示的内容，语言切换后自然一致。"""
+        host = self._host
+
+        def choice(combo) -> EffectState:
+            on = combo.currentData() not in _NONE
+            return EffectState(on, combo.currentText() if on else "")
+
+        def switched(switch, value: str) -> EffectState:
+            return EffectState(switch.isChecked(), value if switch.isChecked() else "")
+
+        sing = host._karaoke_anim_combo.currentText()
+        if host._reverse_karaoke_anim_combo.currentData() not in (None, "inherit"):
+            sing += " · " + t("反向 {effect}", effect=host._reverse_karaoke_anim_combo.currentText())
+        scanline = host._scanline_shape_combo.currentText()
+        if host._scanline_effect_combo.currentData() not in _NONE:
+            scanline += " · " + host._scanline_effect_combo.currentText()
+        return {
+            "post_filter": self._post_filter_state(),
+            "volume": switched(host._volume_enabled_switch,
+                               t("{count} 根柱", count=host._volume_column_count_spin.value())),
+            "lit": switched(host._lit_enabled_switch, t(
+                "{count} 个 · {shape}", count=host._lit_number_spin.value(),
+                shape=host._lit_style_combo.currentText())),
+            "entry": choice(host._entry_anim_combo),
+            "exit": choice(host._exit_anim_combo),
+            "sing": EffectState(True, sing),
+            "scanline": switched(host._scanline_enabled_switch, scanline),
+            "sing_fx": choice(host._fx_sing_combo),
+            "flash": switched(host._stroke_flash_check, f"{host._stroke_flash_strength.value()}%"),
+            "line_band": switched(host._line_band_enabled_switch, host._line_band_preset_combo.currentText()),
+        }
+
+    def _post_filter_state(self) -> EffectState:
+        host = self._host
+        filters = [entry for entry in host._post_filter_stack.filters() if entry.enabled]
+        if not (filters and host._post_filter_enabled_switch.isChecked()):
+            return EffectState(False, "")
+        label = post_filter_stack_label(filters)
+        triggers = {entry.trigger for entry in filters}
+        # 格子的长度就是滤镜生效的阶段；几种时机混用时按整句显示。
+        span = {"singing": (2, 3), "transition": (1, 4)}.get(triggers.pop() if len(triggers) == 1 else "")
+        if span is not None:
+            names = {trigger: name for name, trigger in POST_FILTER_TRIGGER_OPTIONS}
+            label += " · " + t(names[filters[0].trigger])
+        return EffectState(True, label, span)
