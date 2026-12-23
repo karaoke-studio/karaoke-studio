@@ -1,7 +1,7 @@
 """The layout canvas with the lyric page and video frame behind it.
 
-The layout page and the layout editor both use it. It never touches the
-project: ``edited`` hands every change to the owner.
+The layout page owns it and may lend it to a larger window. It never touches
+the project: ``edited`` hands every change to the owner.
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 from PyQt6.QtCore import QEvent, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
 from qfluentwidgets import CheckBox, FluentIcon as FIF, TransparentToolButton
 
 from ...engine.value_signature import value_signature
@@ -52,27 +52,25 @@ class LayoutStage(QWidget):
     changed = pyqtSignal()  # selection, page or measured rows
     expandRequested = pyqtSignal()
 
-    def __init__(self, layout, style, size, source=LayoutSource(), parent=None, *, compact=False, page=None):
+    def __init__(self, layout, style, size, parent=None):
         super().__init__(parent)
-        self.compact = compact
+        self.enlarged = False
         self.appearance = style
-        self.source = source
+        self.source = LayoutSource()
         self.provider = None
         self._lines = ()  # Lyric lines to turn to with the next reload.
         self.height_limit = 440
-        self.pages, self.page = preview_pages(source, style, len(layout.line_alignments))
-        if page is not None and page < len(self.pages):
-            self.page = page
+        self.pages, self.page = [], 0
         self._requested = None  # Layout of the newest render request.
         self._show_video = True  # The user's own choice, kept when a video fails.
-        self.canvas = LayoutCanvas(size, style, self, compact=compact)
+        self.canvas = LayoutCanvas(size, style, self)
         self.canvas.draft = layout
         self.slot = SkiaThumbnailSlot(self.canvas, on_change=self._preview_ready)
         self.timer = QTimer(self, interval=100, singleShot=True)
         self.timer.timeout.connect(self._request)
         self.reload_timer = QTimer(self, interval=0, singleShot=True)
         self.reload_timer.timeout.connect(self._reload)
-        self.video = VideoStill(source, self, keep=3 if compact else 8)
+        self.video = VideoStill(self.source, self)
         self.video.finished.connect(self._video_ready)
 
         root = QVBoxLayout(self)
@@ -80,15 +78,13 @@ class LayoutStage(QWidget):
         root.setSpacing(6)
         root.addWidget(self.canvas, 1)
         display = QHBoxLayout()
-        if compact:
-            display.setSpacing(3)
+        display.setSpacing(3)
         self.view = choices([("真实歌词", "lyrics"), ("布局示意", "blocks")], self._view)
-        self.view.setVisible(not compact)
+        self.view.hide()
         display.addWidget(self.view)
         self.video_box = check("视频背景", True, self._sync_video)
         self.video_box.clicked.connect(self._choose_video)
-        bind(self.video_box.setToolTip, "显示当前页第一句开始时的视频画面。" if compact else
-             "显示当前页第一句开始时的视频画面，仅在「真实歌词」下可用。")
+        bind(self.video_box.setToolTip, "显示当前页第一句开始时的视频画面。")
         display.addWidget(self.video_box)
         self.prev = self._tool(FIF.LEFT_ARROW, "上一页", lambda: self.go_to(self.page - 1))
         self.next = self._tool(FIF.RIGHT_ARROW, "下一页", lambda: self.go_to(self.page + 1))
@@ -98,23 +94,16 @@ class LayoutStage(QWidget):
         for item in (self.prev, self.page_label, self.next, self.longest):
             display.addWidget(item)
         display.addStretch()
-        if compact:
-            self.fit = self._tool(FIF.FIT_PAGE, "适应窗口", lambda: self.canvas.set_zoom(1.))
-            self.expand = self._tool(FIF.FULL_SCREEN, "放大编辑", lambda: self.expandRequested.emit())
-            display.addWidget(self.fit)
-            display.addWidget(self.expand)
-        else:
-            self.fit = button("适应窗口", lambda: self.canvas.set_zoom(1.))
-            display.addWidget(self.fit)
-            self.canvas.zoomChanged.connect(self._zoom)
+        self.fit = self._tool(FIF.FIT_PAGE, "适应窗口", lambda: self.canvas.set_zoom(1.))
+        self.expand = self._tool(FIF.FULL_SCREEN, "放大编辑", lambda: self.expandRequested.emit())
+        display.addWidget(self.fit)
+        display.addWidget(self.expand)
         self.canvas.zoomChanged.connect(self._sharpen)
         root.addLayout(display)
         self.status = QLabel()
-        self.status.setObjectName("Detail")
         self.status.setWordWrap(True)
-        if compact:
-            for label in (self.status, self.page_label):
-                themed(label, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
+        for label in (self.status, self.page_label):
+            themed(label, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         root.addWidget(self.status)
         self.canvas.edited.connect(self._canvas_edited)
         self.canvas.selectionChanged.connect(self.changed)
@@ -145,7 +134,7 @@ class LayoutStage(QWidget):
         resized = count != len(self.draft.line_alignments)
         self.canvas.draft = layout
         if any(i >= count for i in self.canvas.selection):
-            self.canvas.selection = set() if self.compact else {count - 1}
+            self.canvas.selection = set()
         if resized:
             self._paginate()
         if commit and layout != self._requested:
@@ -175,6 +164,22 @@ class LayoutStage(QWidget):
         """Read the lyrics and video again. A hidden canvas does it when it is shown."""
         if self.provider is not None and self.isVisible():
             self.reload_timer.start()
+
+    def set_enlarged(self, on):
+        """Fill a window, or go back to the height that fits the layout page."""
+        self.enlarged = on
+        canvas = self.canvas
+        canvas.margins = (106, 100) if on else (76, 60)
+        canvas.set_zoom(1.)
+        self.video.keep = 8 if on else 3
+        self.view.setVisible(on)
+        self.expand.setVisible(not on)
+        if not on:  # The page has no controls for these.
+            self.view.setCurrentIndex(self.view.findData("lyrics"))
+            canvas.guides = canvas.snap = True
+            canvas.rulers = False
+        self._fit_height()
+        self._status()
 
     def show_lines(self, lines):
         """Turn to the page of these lyric lines. A hidden canvas does it when it is shown."""
@@ -306,10 +311,10 @@ class LayoutStage(QWidget):
             text = "正在排版…"
         elif self.lyrics and not self.slot.ready and not loading:
             text = "歌词预览不可用，已显示示意图。"
-        elif self.compact:
-            text = "点击歌词行或注音显示它的设置，拖动后松手生效。双击距离可输入数值，Ctrl + 滚轮缩放。"
+        elif self.enlarged:
+            text = "点击歌词行或注音显示它的设置，框选或按 Ctrl + A 可整组拖动，松手生效。双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。"
         else:
-            text = "框选或全选可整组拖动，双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。"
+            text = "点击歌词行或注音显示它的设置，拖动后松手生效。双击距离可输入数值，Ctrl + 滚轮缩放。"
         bind(self.status.setText, text)
 
     # ------------------------------------------------------------------ video
@@ -343,18 +348,15 @@ class LayoutStage(QWidget):
         self.set_layout(layout, commit)
         self.edited.emit(layout, commit)
 
-    def _zoom(self):
-        if self.canvas.zoom == 1.:
-            bind(self.fit.setText, "适应窗口")
-        else:
-            bind(self.fit.setText, "{zoom}% · 适应窗口", zoom=round(self.canvas.zoom * 100))
-
     def _fit_height(self):
-        if self.compact:
-            w, h = self.canvas.output
-            across, along = self.canvas.margins
-            height = round((self.width() - across) * h / w) + along
-            self.canvas.setFixedHeight(max(200, min(height, self.height_limit)))
+        if self.enlarged:
+            self.canvas.setMinimumHeight(260)
+            self.canvas.setMaximumHeight(QWIDGETSIZE_MAX)
+            return
+        w, h = self.canvas.output
+        across, along = self.canvas.margins
+        height = round((self.width() - across) * h / w) + along
+        self.canvas.setFixedHeight(max(200, min(height, self.height_limit)))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -374,6 +376,7 @@ class LayoutStage(QWidget):
         super().changeEvent(event)
         if event.type() == QEvent.Type.LanguageChange:
             self.canvas.update()  # Block labels are translated while painting.
+            self.changed.emit()
 
     def hideEvent(self, event):
         self.stop()

@@ -1,15 +1,14 @@
-"""Interactive output-space guides for the layout property editor."""
+"""Interactive output-space guides for the layout page and its larger window."""
 from __future__ import annotations
 
 from dataclasses import replace
 
-from PyQt6.QtCore import QPointF, QRectF, QSignalBlocker, QSizeF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPen
 from PyQt6.QtWidgets import QSpinBox, QWidget
 from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
-from .controls.layout import _ALIGN_SEGMENT_OPTIONS, _GlyphSegment
-from .layout_edit import ALIGN, LIMIT, bounded, move_rows, realign, row_boxes
+from .layout_edit import ALIGN, LIMIT, bounded, move_rows, row_boxes
 from .text import bind, t
 from ..widgets.theme import palette
 
@@ -24,17 +23,15 @@ class LayoutCanvas(QWidget):
     selectionChanged = pyqtSignal()
     zoomChanged = pyqtSignal()
 
-    def __init__(self, size, style, parent=None, *, compact=False):
+    def __init__(self, size, style, parent=None):
         super().__init__(parent)
         self.output = size
         self.font_px = max(style.font_size_px, 1)
         self.vertical = style.vertical
         self.draft = None
-        # Room for the distance labels around the screen.
-        self.margins = (76, 60) if compact else (106, 100)
-        self.selection = set() if compact else {0}
-        self.compact = compact
-        self.ruby = False  # The readings are selected. Only the layout page has settings for them.
+        self.margins = (76, 60)  # Room for the distance labels around the screen.
+        self.selection = set()
+        self.ruby = False  # The readings are selected.
         self.zoom = 1.0
         self.pan = QPointF()
         self.guides = self.snap = True
@@ -47,13 +44,8 @@ class LayoutCanvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
         exclude_from_middle_autoscroll(self)  # The middle button moves the picture.
-        self.setMinimumSize(260, 180) if compact else self.setMinimumSize(320, 260)
+        self.setMinimumSize(260, 180)
         bind(self.setAccessibleName, "布局画布")
-        self.toolbar = None
-        if not compact:  # The layout page shows the alignment next to the canvas.
-            self.toolbar = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS, self)
-            self.toolbar.valueChanged.connect(self._align)
-            self.toolbar.hide()
         self.editor = QSpinBox(self)
         self.editor.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.editor.setRange(-LIMIT, LIMIT)
@@ -61,10 +53,6 @@ class LayoutCanvas(QWidget):
         self.editor.setFixedSize(108, 32)
         self.editor.hide()
         self.editor.editingFinished.connect(self._finish_number)
-
-    def _align(self, value):
-        if len(self.selection) == 1:
-            self.edited.emit(realign(self.draft, next(iter(self.selection)), value), True)
 
     def set_selection(self, rows, ruby=False):
         self.selection, self.ruby = set(rows), ruby
@@ -319,35 +307,7 @@ class LayoutCanvas(QWidget):
             p.setPen(CYAN)
             p.fillRect(self._rubber, QColor(98, 216, 239, 35))
             p.drawRect(self._rubber)
-        if self.toolbar is not None:
-            self._place_toolbar(boxes)
         p.end()
-
-    def _place_toolbar(self, boxes):
-        show = bool(boxes) and len(self.selection) == 1 and not self.vertical
-        show = show and self._drag is None and self.editor.isHidden()
-        if show:
-            i = next(iter(self.selection))
-            b = boxes[i]
-            show = b.intersects(QRectF(self.rect()))
-            with QSignalBlocker(self.toolbar):
-                self.toolbar.setValue(self.draft.line_alignments[i])
-            self.toolbar.adjustSize()
-            width, height = self.toolbar.width(), self.toolbar.height()
-            x = max(0, min(self.width() - width, b.center().x() - width / 2))
-            # Keep the buttons clear of lyrics, readings and editable dimensions.
-            covers = self.ink_boxes()
-            obstacles = covers + [rect for rect, _ in self._labels.values()]
-            for y in (covers[i].top() - height - 8, covers[i].bottom() + 8,
-                      min(box.top() for box in covers) - height - 8,
-                      max(box.bottom() for box in covers) + 8):
-                candidate = QRectF(x, y, width, height)
-                if 0 <= y <= self.height() - height and not any(candidate.intersects(rect) for rect in obstacles):
-                    self.toolbar.move(round(x), round(y))
-                    break
-            else:
-                show = False
-        self.toolbar.setVisible(show)
 
     def _hit(self, pt):
         for key, (rect, _) in reversed(self._labels.items()):
@@ -355,7 +315,7 @@ class LayoutCanvas(QWidget):
                 return key
         # A row with lower ruby is as tall as its readings, so they come first.
         rows = [(i, box) for i, box in reversed(list(enumerate(self.screen_boxes())))]
-        readings = [(("ruby", i), box) for i, box in self.reading_boxes()] if self.compact else []
+        readings = [(("ruby", i), box) for i, box in self.reading_boxes()]
         for grow in (0, 3):
             for key, box in readings + rows:
                 if box.adjusted(-grow, -grow, grow, grow).contains(pt):
@@ -463,6 +423,14 @@ class LayoutCanvas(QWidget):
             self.edited.emit(self.draft, True)
         self.update()
 
+    def cancel_drag(self):
+        """Put everything back where the drag picked it up."""
+        if self._drag:
+            layout = self._drag[2]
+            self._drag = self._guide = self._rubber = None
+            self.edited.emit(layout, False)
+            self.update()
+
     def _move(self, dx, dy):
         if self.selection:
             draft, _ = move_rows(self.draft, self.selection, dx, dy, self.geometry_rows()[0],
@@ -474,6 +442,11 @@ class LayoutCanvas(QWidget):
         directions = {key.Key_Left: (-1, 0), key.Key_Right: (1, 0), key.Key_Up: (0, -1), key.Key_Down: (0, 1)}
         if event.key() == key.Key_Space:
             self._space = True
+        elif event.key() == key.Key_Escape and (self._drag or not self.editor.isHidden()):
+            self.editor.hide()  # Drops the number: only a visible editor applies it.
+            self.cancel_drag()
+        elif event.matches(QKeySequence.StandardKey.SelectAll):
+            self.set_selection(range(len(self.draft.line_alignments)))
         elif event.key() in directions:
             step = 10 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
             x, y = directions[event.key()]
@@ -486,6 +459,10 @@ class LayoutCanvas(QWidget):
             self._space = False
         else:
             super().keyReleaseEvent(event)
+
+    def hideEvent(self, event):
+        self.cancel_drag()
+        super().hideEvent(event)
 
     def focusOutEvent(self, event):
         self._space = False

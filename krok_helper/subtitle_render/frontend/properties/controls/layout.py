@@ -720,11 +720,11 @@ class LayoutBoard(QWidget):
     _SETTINGS_WIDTH = 312
     _HEIGHTS = (440, 340)  # Tallest canvas beside and above the settings.
 
-    def __init__(self, navigation: QWidget, actions: QWidget, canvas: QWidget,
+    def __init__(self, navigation: QWidget, actions: QWidget, stage: QWidget,
                  settings: QWidget, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._navigation, self._actions = navigation, actions
-        self._canvas, self._settings = canvas, settings
+        self.stage, self._settings = stage, settings
         self._mode: Optional[tuple[bool, int]] = None
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -735,10 +735,15 @@ class LayoutBoard(QWidget):
         root.addLayout(self._header)
         self._body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._body.setSpacing(self._SPACING)
-        self._body.addWidget(canvas, 1, Qt.AlignmentFlag.AlignTop)
+        self._body.addWidget(stage, 1, Qt.AlignmentFlag.AlignTop)
         self._body.addWidget(settings, 0, Qt.AlignmentFlag.AlignTop)
-        root.addLayout(self._body)
+        root.addLayout(self._body, 1)
         self._arrange()
+
+    def set_enlarged(self, on: bool) -> None:
+        """Fill a window of its own, or follow the width of the page."""
+        self.stage.set_enlarged(on)
+        self._body.setAlignment(self.stage, Qt.AlignmentFlag(0) if on else Qt.AlignmentFlag.AlignTop)
 
     @staticmethod
     def _width(widget: QWidget) -> int:
@@ -753,7 +758,7 @@ class LayoutBoard(QWidget):
         # Report the stacked width. The wide arrangement would keep the panel
         # from ever becoming narrow enough to leave it.
         width = max(widget.minimumSizeHint().width() for widget in
-                    (self._navigation, self._actions, self._canvas, self._settings))
+                    (self._navigation, self._actions, self.stage, self._settings))
         return QSize(width, super().minimumSizeHint().height())
 
     def event(self, event: Any) -> bool:
@@ -779,7 +784,7 @@ class LayoutBoard(QWidget):
         self._header.setDirection(across if header else down)
         self._header.setAlignment(self._actions, Qt.AlignmentFlag.AlignRight if header else Qt.AlignmentFlag.AlignLeft)
         self._body.setDirection(across if settings else down)
-        self._canvas.height_limit = self._HEIGHTS[0 if settings else 1]
+        self.stage.height_limit = self._HEIGHTS[0 if settings else 1]
         self._settings.setMinimumWidth(settings)
         self._settings.setMaximumWidth(settings or QWIDGETSIZE_MAX)
         self.updateGeometry()

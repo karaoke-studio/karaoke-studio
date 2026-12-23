@@ -124,7 +124,6 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_info,
     fluent_question,
     fluent_role_delete_dialog,
-    fluent_warning,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_SPECS,
@@ -4459,7 +4458,7 @@ class PropertyPanel(QWidget):
         from .layout_stage import LayoutStage
 
         stage = LayoutStage(self._editable_layout(), self._style, self._layout_output_size or (1920, 1080),
-                            parent=parent, compact=True)
+                            parent=parent)
         stage.set_provider(self._layout_source_provider)
         stage.show_lines(self._lyric_lines)
         stage.edited.connect(self._on_layout_stage_edited)
@@ -4513,6 +4512,24 @@ class PropertyPanel(QWidget):
         finally:
             self._syncing = syncing
         self._layout_inspector.follow(count, rows, canvas.ruby)
+        self._sync_row_distance()
+
+    def _sync_row_distance(self) -> None:
+        """How far the selected row is from the edges of the picture, also while it is dragged."""
+        canvas = self._layout_stage.canvas
+        boxes, shifts = canvas.geometry_rows()
+        row = next(iter(canvas.selection)) if len(canvas.selection) == 1 else len(boxes)
+        self._row_distance.setVisible(row < len(boxes))
+        if row < len(boxes):
+            box, (width, height) = boxes[row], canvas.output
+            detail = t("左 {l} · 右 {r} · 上 {u} · 下 {d} px", l=round(box.left()), r=round(width - box.right()),
+                       u=round(box.top()), d=round(height - box.bottom()))
+            if shifts[row]:
+                detail += "\n" + t("智能水平调整 {value} px", value=f"{round(shifts[row]):+d}")
+            self._row_distance.setText(detail)
+        # A second line would squeeze the settings above it for one paint.
+        for group in (self._layout_row_group, self._layout_row_group.parentWidget()):
+            group.layout().activate()
 
     def _edit_layout_row(self, edit) -> None:
         """Change the row selected on the canvas."""
@@ -4555,6 +4572,7 @@ class PropertyPanel(QWidget):
         if commit and layout != self._editable_layout():
             self._apply_edited_layout(layout)
             self._sync_layout_editor_controls()
+        self._sync_row_distance()
 
     def set_layout_source_provider(self, provider):
         self._layout_source_provider = provider
@@ -4570,35 +4588,25 @@ class PropertyPanel(QWidget):
         source = self._current_layout_source()
         return replace(source, line_alignments=self._current_layout_alignments())
 
-    def _open_layout_editor(self):
+    def _open_layout_editor(self) -> None:
+        """Move the canvas and its settings into a larger window until that closes."""
+        from krok_helper.qfluent_compat import show_modeless_dialog
         from .layout_editor import LayoutEditor
-        from .layout_preview import LayoutSource
 
         if self._layout_editor is not None:
             self._layout_editor.raise_()
             self._layout_editor.activateWindow()
             return
-        original = self._editable_layout()
-        index = self._current_layout_index()
-        source = self._layout_source_provider() if self._layout_source_provider else LayoutSource()
-        editor = LayoutEditor(original, self._style, self._layout_output_size or (1920, 1080),
-                              source, self._layout_usage_text(original.name), self,
-                              page=self._layout_stage.page if self._layout_source_provider else None)
-        self._layout_editor = editor
+        editor = self._layout_editor = LayoutEditor(
+            self._layout_board, lambda: self._layout_usage_text(self._editable_layout().name), self)
+        editor.undoRequested.connect(self.undoRequested)
+        editor.redoRequested.connect(self.redoRequested)
 
-        def finish(result):
+        def closed(_result: int) -> None:
             self._layout_editor = None
-            editor.deleteLater()
-            if not result or editor.draft == original:
-                return
-            if self._current_layout_index() != index or self._editable_layout() != original:
-                fluent_warning(self, t("布局编辑器"), t("当前布局已改变，本次编辑未应用。请重新打开布局编辑器。"))
-                return
-            self._apply_edited_layout(editor.draft)
-            self._sync_layout_editor_controls()
 
-        editor.finished.connect(finish)
-        editor.show()
+        editor.finished.connect(closed)
+        show_modeless_dialog(editor)
 
     def _apply_edited_layout(self, layout):
         index = self._current_layout_index()
@@ -4688,11 +4696,8 @@ class PropertyPanel(QWidget):
         self._sync_layout_editor_controls()
 
     def follow_lyric_lines(self, lines) -> None:
-        """歌词列表选中了这些行：布局页切换到它们用的布局，并翻到所在页。
-
-        「放大编辑」窗口开着时不跟随——换掉当前布局会让窗口里的修改全部作废。
-        """
-        if not lines or self._layout_editor is not None:
+        """歌词列表选中了这些行：布局页切换到它们用的布局，并翻到所在页。"""
+        if not lines:
             return
         self._lyric_lines = tuple(lines)
         index = int(lines[0].layout_index or 0)

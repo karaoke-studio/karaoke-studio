@@ -799,24 +799,40 @@ def test_animation_category_tabs_and_headers_localize_across_languages(qapp, mon
         panel.deleteLater()
 
 
-def test_layout_editor_switches_language_without_committing(qapp, monkeypatch):
-    from krok_helper.subtitle_render.domain.models import LyricsLayout
-    from krok_helper.subtitle_render.frontend.properties.layout_editor import LayoutEditor
+def test_larger_layout_window_switches_language_without_editing(qapp, monkeypatch):
+    from qfluentwidgets import CheckBox
 
-    editor = LayoutEditor(LyricsLayout(name="上移"), Style(), (1280, 720))
-    editor.show()
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+
+    panel = PropertyPanel()
+    panel.set_style(Style(layouts=[LyricsLayout(name="上移", line_offsets_y=[14, 0])]))
+    panel.select_layout_index(1)
+    panel.set_layout_usage_provider(lambda: {"上移": (3, 0)})
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    panel._open_layout_editor()
+    editor = panel._layout_editor
     try:
-        editor.mode.setCurrentIndex(1)
-        editor.y.setValue(14)
-        for language, expected in (("en_US", "Free layout"), ("ja_JP", "自由配置"), ("zh_CN", "自由布局")):
+        for language, mode, guides, back, usage in (
+            ("en_US", "Free layout", "Guides", "Move back here", "3 pages"),
+            ("ja_JP", "自由配置", "ガイド", "ここに戻す", "3 ページ"),
+            ("zh_CN", "自由布局", "辅助线", "移回这里", "3 个页面"),
+        ):
             _use_catalog(monkeypatch, language)
             qapp.sendEvent(editor, QEvent(QEvent.Type.LanguageChange))
-            assert editor.name.text() == "上移"
-            assert editor.mode.currentText() == expected
-            assert editor.draft.line_offsets_y == [14, 0]
-            assert editor.history_index == 2
+            assert editor.windowTitle() == t("布局编辑器")
+            assert panel._layout_combo.currentText() == "上移"
+            assert panel._layout_mode_combo.currentText() == mode
+            assert guides in [box.text() for box in editor.findChildren(CheckBox)]
+            assert usage in editor.usage_label.text()
+            retranslate_properties(panel)
+            assert editor.return_button.text() == back
+            assert panel._layout_stage.draft.line_offsets_y == [14, 0]
+        assert not writes
     finally:
         editor.reject()
+        panel.close()
+        panel.deleteLater()
 
 
 def test_layout_page_canvas_switches_language_without_editing(qapp, monkeypatch):

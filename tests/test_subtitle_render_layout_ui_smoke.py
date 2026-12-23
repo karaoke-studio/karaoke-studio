@@ -250,7 +250,7 @@ def test_layout_catalog_with_reference_height_mismatch_imports(
     window.deleteLater()
 
 
-def test_canvas_applies_as_one_workbench_edit(qapp, answer_dialogs):
+def test_larger_layout_window_uses_the_workbench_history(qapp, answer_dialogs):
     from krok_helper.subtitle_render.domain.timing import TimingTrack, TrackPagePlan, TrackSection, TrackPage
 
     window = mw.SubtitleRenderWindow(embedded=True, settings_provider=_Recorder())
@@ -259,16 +259,21 @@ def test_canvas_applies_as_one_workbench_edit(qapp, answer_dialogs):
     original = panel.subtitle_style.default_layout
     panel._layout_stage.expand.click()
     editor = panel._layout_editor
-    editor.mode.setCurrentIndex(1)
-    editor.y.setValue(-11)
-    editor.fields["line_gap_px"].setValue(89)
-    editor.accept()
+    window._STYLE_UNDO_MERGE_WINDOW_S = -1.0  # Quick edits would become one step.
+    panel._layout_mode_combo.setCurrentIndex(1)
+    panel._layout_stage.canvas.set_selection({0})
+    panel._row_y_spin.setValue(-11)
     assert window._style.line_offsets_y[0] == -11
-    assert window._style.line_gap_px == 89
-    window._undo_edit()
+    # Every edit is a step of the workbench history, whichever window it was made in.
+    editor.undo_button.click()
+    assert window._style.line_offsets_y == [0, 0]
+    assert panel._layout_stage.draft.line_offsets_y == [0, 0]
+    editor.undo_button.click()
     assert window._style.default_layout == original
-    window._redo_edit()
-    assert window._style.line_offsets_y[0] == -11
+    editor.redo_button.click()
+    editor.redo_button.click()
+    editor.reject()
+    assert window._style.line_offsets_y[0] == panel._row_y_spin.value() == -11
     window._timing_track = TimingTrack(page_plan=TrackPagePlan([TrackSection([TrackPage(2)])]))
     assert window._layout_usage_summary()[original.name] == (1, 0)
     window.close()

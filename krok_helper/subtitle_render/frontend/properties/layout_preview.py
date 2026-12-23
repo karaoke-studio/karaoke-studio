@@ -87,7 +87,7 @@ class VideoStill(QObject):
     """Decode single frames of the background video. Hiding the canvas also stops FFmpeg."""
     finished = pyqtSignal(bool)  # False when the video could not be read
 
-    def __init__(self, source, parent, keep=8):
+    def __init__(self, source, parent, keep=3):
         super().__init__(parent)
         self.source = source
         self.keep = keep  # A decoded 1080p frame takes about 8 MB.
@@ -149,7 +149,7 @@ class VideoStill(QObject):
         ok = status == QProcess.ExitStatus.NormalExit and code == 0 and (data.isEmpty() or not image.isNull())
         if ok:
             self.frames[self.pending] = image
-            if len(self.frames) > self.keep:
+            while len(self.frames) > self.keep:
                 self.frames.popitem(last=False)
         self.finished.emit(ok)
 

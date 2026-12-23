@@ -147,7 +147,7 @@ def test_free_drag_snap_and_alt_preserve_independent_offsets():
     assert moved.line_offsets_x == [5, 23 + dx, 6]
 
 
-def test_layout_canvas_transaction_drag_edit_and_undo(qtbot):
+def test_larger_window_borrows_the_page_canvas_and_edits_the_project(qtbot):
     from PyQt6.QtCore import QPoint, Qt
     from PyQt6.QtTest import QTest
 
@@ -155,62 +155,152 @@ def test_layout_canvas_transaction_drag_edit_and_undo(qtbot):
     qtbot.addWidget(panel)
     original = Style(layouts=[LyricsLayout(name="test", layout_id="custom", line_gap_px=35, smart_horizontal="none")])
     panel.set_style(original)
+    panel.setCurrentIndex(1)
     panel.select_layout_index(1)
-    changed = []
+    panel.resize(1000, 900)
+    panel.show()
+    qtbot.waitExposed(panel)
+    changed, asked = [], []
     panel.styleChanged.connect(changed.append)
-    panel._layout_stage.expand.click()
+    panel.undoRequested.connect(lambda: asked.append("undo"))
+    panel.redoRequested.connect(lambda: asked.append("redo"))
+    stage, canvas, board = panel._layout_stage, panel._layout_stage.canvas, panel._layout_board
+    canvas.set_selection({1})
+    on_page = canvas.size()
+
+    stage.expand.click()
     editor = panel._layout_editor
     qtbot.waitExposed(editor)
-    canvas = editor.canvas
+    assert board.window() is editor and board.isVisible()
+    assert canvas.selection == {1} and panel._layout_inspector.page is panel._layout_row_group
+    assert canvas.width() > on_page.width() and canvas.height() > on_page.height()
+    assert editor.return_button.window() is panel and editor.return_button.isVisible()
+    panel._open_layout_editor()
+    assert panel._layout_editor is editor
+
+    # A drag is one edit of the project.
     start = canvas.screen_boxes()[0].center().toPoint()
     QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=start)
     for y in (10, 20, 30):
         QTest.mouseMove(canvas, start - QPoint(0, y))
+    top = canvas.geometry_rows()[0][0].top()
+    assert f"上 {round(top)} " in panel._row_distance.text()  # It keeps up with the drag.
+    assert not changed
     QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=start - QPoint(0, 30))
-    assert editor.history_index == 1
-    assert editor.draft.line_gap_px > 35
-    assert editor.draft.line_y_margin_px == original.layouts[0].line_y_margin_px
-    editor.undo_button.click()
-    assert editor.draft == original.layouts[0]
-    editor.redo_button.click()
-    assert editor.draft.line_gap_px > 35
-    editor.mode.setCurrentIndex(1)
-    QTest.keyClick(canvas, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
-    assert editor.draft.line_offsets_y == [10, 0]
-    assert not changed
-    editor.reject()
-    assert panel.subtitle_style.layouts[0] == original.layouts[0]
-    assert not changed
+    assert len(changed) == 1
+    layout = panel.subtitle_style.layouts[0]
+    assert layout.line_gap_px == canvas.draft.line_gap_px == panel._line_gap_spin.value() > 35
+    assert layout.line_y_margin_px == original.layouts[0].line_y_margin_px
 
-    panel._open_layout_editor()
-    editor = panel._layout_editor
-    qtbot.waitExposed(editor)
-    canvas = editor.canvas
+    # The project's own history is behind the buttons and shortcuts.
+    editor.undo_button.click()
+    editor.redo_button.click()
+    assert asked == ["undo", "redo"]
+    panel.set_style(original)
+    assert canvas.draft == original.layouts[0]
+
+    panel._on_layout_mode_changed(True)
+    canvas.set_selection({0})
+    QTest.keyClick(canvas, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+    assert panel.subtitle_style.layouts[0].line_offsets_y == [10, 0]
     qtbot.waitUntil(lambda: "horizontal_margin_px" in canvas._labels)
     pos = canvas._labels["horizontal_margin_px"][0].center().toPoint()
     QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, pos=pos)
     assert canvas.editor.isVisible()
     canvas.editor.setValue(123)
+    assigned = []
+    panel.layoutAssignAllRequested.connect(assigned.append)
+    panel.layoutAutoAssignRequested.connect(lambda: assigned.append("auto"))
     QTest.keyClick(canvas.editor, Qt.Key.Key_Return)
-    assert editor.draft.horizontal_margin_px == 123
-    editor.mode.setCurrentIndex(1)
-    editor.y.setValue(-21)
-    editor.accept()
-    assert len(changed) == 1
-    assert panel.subtitle_style.horizontal_margin_px == original.horizontal_margin_px
     assert panel.subtitle_style.layouts[0].horizontal_margin_px == 123
-    assert panel.subtitle_style.layouts[0].line_offsets_y == [-21, 0]
-    assert panel._horizontal_margin_spin.value() == 123
+    assert panel.subtitle_style.horizontal_margin_px == original.horizontal_margin_px
+    assert not assigned and panel._layout_editor is editor  # Enter pressed no button.
+
+    # Closing changes nothing. The page gets its canvas back as it was.
+    kept, count = panel.subtitle_style, len(changed)
+    canvas.guides = canvas.snap = False
+    canvas.rulers = True
+    stage.view.setCurrentIndex(1)
+    editor.return_button.click()
+    assert panel._layout_editor is None
+    assert board.window() is panel and board.isVisible() and board.parentWidget() is panel._layout_section
+    assert (canvas.guides, canvas.snap, canvas.rulers) == (True, True, False)
+    assert stage.view.currentData() == "lyrics" and stage.view.isHidden() and not stage.expand.isHidden()
+    qtbot.waitUntil(lambda: canvas.size() == on_page)
+    assert panel.subtitle_style is kept and len(changed) == count
+    stage.expand.click()
+    assert board.window() is panel._layout_editor is not editor
+    panel._layout_editor.reject()
 
 
-def test_layout_editor_rejects_on_project_change(qtbot):
+def test_row_distance_never_squeezes_the_settings_above_it(qtbot, monkeypatch):
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.setCurrentIndex(1)
+    panel.resize(1000, 900)
+    panel.show()
+    qtbot.waitExposed(panel)
+    canvas = panel._layout_stage.canvas
+    boxes, shifts = canvas.geometry_rows()[0], [0.0, 0.0]
+    monkeypatch.setattr(canvas, "geometry_rows", lambda: (boxes, shifts))
+    canvas.set_selection({0})
+    qtbot.wait(20)
+    fields = panel._row_align_seg.parentWidget()
+    height, below = fields.height(), panel._row_delete_button.y()
+    shifts[0] = 435.0
+    panel._sync_row_distance()
+    assert panel._row_distance.text().endswith("智能水平调整 +435 px")
+    assert fields.height() == height and panel._row_delete_button.y() > below
+
+
+def test_larger_window_closes_with_the_project(qtbot):
     panel = PropertyPanel()
     qtbot.addWidget(panel)
     panel._open_layout_editor()
-    panel._layout_editor.fields["line_gap_px"].setValue(30)
+    panel._line_gap_spin.setValue(30)
     panel.set_project_generation(10)
     assert panel._layout_editor is None
-    assert panel.subtitle_style.line_gap_px != 30
+    assert panel._layout_board.window() is panel
+    assert panel.subtitle_style.line_gap_px == 30
+
+
+def test_escape_or_closing_the_window_puts_a_drag_back(qtbot):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.setCurrentIndex(1)
+    panel.show()
+    changed = []
+    panel.styleChanged.connect(changed.append)
+    canvas = panel._layout_stage.canvas
+    before = canvas.draft
+
+    def drag():
+        start = canvas.screen_boxes()[0].center().toPoint()
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(canvas, start - QPoint(0, 25))
+        assert canvas.draft != before
+
+    panel._layout_stage.expand.click()
+    editor = panel._layout_editor
+    qtbot.waitExposed(editor)
+    drag()
+    QTest.keyClick(canvas, Qt.Key.Key_Escape)
+    assert canvas.draft == before and panel._layout_editor is editor
+    canvas.grab()
+    pos = canvas._labels["line_gap_px"][0].center().toPoint()
+    QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, pos=pos)
+    canvas.editor.setValue(300)
+    QTest.keyClick(canvas.editor, Qt.Key.Key_Escape)
+    assert canvas.editor.isHidden() and panel._layout_editor is editor
+    QTest.keyClick(canvas, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    assert canvas.selection == {0, 1}
+    drag()
+    editor.reject()
+    assert canvas.draft == before and canvas._drag is None
+    assert not changed
 
 
 def test_preview_pages_keep_all_lines_when_capacity_shrinks():
@@ -226,15 +316,15 @@ def test_preview_pages_keep_all_lines_when_capacity_shrinks():
     assert track.page_plan.sections[0].pages[0].line_count == 2
 
 
-def _video_editor(qtbot, tmp_path, *, size=(1280, 720), shift=0):
+def _video_stage(qtbot, tmp_path, *, size=(1280, 720), shift=0):
     """One row splits this into pages at 0/1/2/9 s over a 3 s clip that is red, then green, then blue."""
     import subprocess
 
     from krok_helper.errors import MissingMediaToolError
     from krok_helper.ffmpeg import find_tool
     from krok_helper.subtitle_render.domain.timing import TrackPage, TrackPagePlan, TrackSection
-    from krok_helper.subtitle_render.frontend.properties.layout_editor import LayoutEditor
     from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+    from krok_helper.subtitle_render.frontend.properties.layout_stage import LayoutStage
 
     try:
         ffmpeg = find_tool("ffmpeg", None)
@@ -252,15 +342,17 @@ def _video_editor(qtbot, tmp_path, *, size=(1280, 720), shift=0):
         page_plan=TrackPagePlan([TrackSection([TrackPage(4)])]),
     )
     source = LayoutSource(track=track, time_ms=1200 - shift, video=video, video_shift_ms=shift)
-    editor = LayoutEditor(LyricsLayout(line_alignments=["left"]), Style(), size, source)
-    qtbot.addWidget(editor)
-    editor.show()
-    qtbot.waitExposed(editor)
-    return editor
+    stage = LayoutStage(LyricsLayout(line_alignments=["left"]), Style(), size)
+    qtbot.addWidget(stage)
+    stage.set_provider(lambda: source)
+    stage.set_enlarged(True)
+    stage.show()
+    qtbot.waitUntil(lambda: bool(stage.pages))
+    return stage
 
 
-def _background_color(editor):
-    image = editor.canvas.background
+def _background_color(stage):
+    image = stage.canvas.background
     if image is None:
         return None
     color = image.pixelColor(image.width() // 2, image.height() // 2)
@@ -269,14 +361,15 @@ def _background_color(editor):
 
 
 @pytest.mark.parametrize("shift", [0, 700])
-def test_layout_editor_video_follows_the_page_and_only_backs_lyrics(qtbot, tmp_path, shift):
-    editor = _video_editor(qtbot, tmp_path, shift=shift)
-    stage = editor.stage
+def test_layout_video_follows_the_page_and_only_backs_lyrics(qtbot, tmp_path, shift):
+    from krok_helper.subtitle_render.frontend.properties.layout_edit import resize_rows
+
+    stage = _video_stage(qtbot, tmp_path, shift=shift)
 
     def wait_color(expected):
-        qtbot.waitUntil(lambda: _background_color(editor) == expected, timeout=10000)
+        qtbot.waitUntil(lambda: _background_color(stage) == expected, timeout=10000)
 
-    # Lyrics over the video are what the editor opens with.
+    # Lyrics over the video are what it starts with.
     assert stage.view.currentData() == "lyrics"
     assert stage.video_box.isEnabled() and stage.video_box.isChecked()
     assert stage.page == 1
@@ -284,7 +377,7 @@ def test_layout_editor_video_follows_the_page_and_only_backs_lyrics(qtbot, tmp_p
     stage.next.click()
     wait_color("blue")
     stage.prev.click()
-    assert _background_color(editor) == "green"  # Decoded frames are reused.
+    assert _background_color(stage) == "green"  # Decoded frames are reused.
     stage.longest.click()  # Its lyric starts after the video has ended.
     wait_color(None)
     assert stage.video_box.isChecked()
@@ -296,31 +389,28 @@ def test_layout_editor_video_follows_the_page_and_only_backs_lyrics(qtbot, tmp_p
     wait_color("red")
 
     stage.view.setCurrentIndex(1)
-    assert editor.canvas.background is None
+    assert stage.canvas.background is None
     assert not stage.video_box.isEnabled()
     stage.view.setCurrentIndex(0)
     assert stage.video_box.isEnabled() and stage.video_box.isChecked()
-    assert _background_color(editor) == "red"
+    assert _background_color(stage) == "red"
 
     # A second row merges lines 1 and 2 into one page, which starts with line 1.
     stage.next.click()
     wait_color("green")
-    editor.add.click()
+    stage.set_layout(resize_rows(stage.draft))
     assert stage.pages == [(0, 1), (2, 3)] and stage.page == 0
     wait_color("red")
-    editor.reject()
 
 
-def test_layout_editor_video_failure_unchecks_and_reports(qtbot, tmp_path):
-    editor = _video_editor(qtbot, tmp_path)
-    stage = editor.stage
-    qtbot.waitUntil(lambda: _background_color(editor) == "green", timeout=10000)
+def test_layout_video_failure_unchecks_and_reports(qtbot, tmp_path):
+    stage = _video_stage(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: _background_color(stage) == "green", timeout=10000)
     stage.source.video.unlink()
     stage.next.click()
     qtbot.waitUntil(lambda: not stage.video_box.isChecked(), timeout=10000)
-    assert editor.canvas.background is None
+    assert stage.canvas.background is None
     assert stage.status.text() == "无法读取当前视频帧。"
-    editor.reject()
 
 
 def test_layout_canvas_fits_video_with_black_bars(qtbot):
@@ -405,29 +495,6 @@ def test_lyrics_follow_the_drag_until_the_next_picture_arrives(qtbot):
     canvas.draft = replace(layout, line_alignments=["left"] * 3, line_offsets_y=[0, 0, 0])
     canvas.set_selection({0})
     assert _pixel(canvas, *inside) == "#ff0000"
-    assert canvas.toolbar.isHidden()
-
-
-def test_alignment_buttons_stay_clear_of_readings(qtbot):
-    from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
-
-    size = (1280, 720)
-    canvas = LayoutCanvas(size, Style())
-    qtbot.addWidget(canvas)
-    canvas.resize(900, 560)
-    canvas.show()
-    # Room for the buttons above the second row, unless its reading is counted.
-    layout = LyricsLayout(smart_horizontal="none", line_gap_px=110, line_y_margin_px=60)
-    for reading, between in ((1, True), (60, False)):
-        canvas.draft = layout
-        canvas.show_page(_page_picture(layout, size, reading), layout)
-        canvas.set_selection({1})
-        canvas.grab()
-        assert canvas.toolbar.isVisible()
-        buttons = QRectF(canvas.toolbar.geometry())
-        assert not any(buttons.intersects(cover) for cover in canvas.ink_boxes())
-        first, second = canvas.screen_boxes()
-        assert (first.bottom() < buttons.top() and buttons.bottom() < second.top()) is between
 
 
 def test_page_canvas_selects_readings_and_drags_their_row(qtbot):
@@ -438,40 +505,37 @@ def test_page_canvas_selects_readings_and_drags_their_row(qtbot):
 
     size, layout = (1280, 720), LyricsLayout(line_offsets_y=[0, 0], smart_horizontal="none", line_gap_px=110)
     left = Qt.MouseButton.LeftButton
-    for compact in (True, False):
-        canvas = LayoutCanvas(size, Style(), compact=compact)
-        qtbot.addWidget(canvas)
-        canvas.resize(900, 560)
-        canvas.draft = layout
-        canvas.show_page(_page_picture(layout, size), layout)
-        canvas.show()
-        edits = []
+    canvas = LayoutCanvas(size, Style())
+    qtbot.addWidget(canvas)
+    canvas.resize(900, 560)
+    canvas.draft = layout
+    canvas.show_page(_page_picture(layout, size), layout)
+    canvas.show()
+    edits = []
 
-        def edited(draft, commit, canvas=canvas, edits=edits):
-            canvas.draft = draft  # The stage around the canvas does this.
-            edits.append((draft, commit))
+    def edited(draft, commit):
+        canvas.draft = draft  # The stage around the canvas does this.
+        edits.append((draft, commit))
 
-        canvas.edited.connect(edited)
-        (_, first), (row, second) = canvas.reading_boxes()
-        assert row == 1 and second.bottom() <= canvas.screen_boxes()[1].top() + 1
-        QTest.mouseClick(canvas, left, pos=second.center().toPoint())
-        assert (canvas.selection, canvas.ruby) == (set(), compact)  # Only the page has settings for readings.
-        assert canvas.draft == layout
-        if not compact:
-            continue
-        # A drag that starts on a reading moves its row.
-        start = second.center().toPoint()
-        QTest.mousePress(canvas, left, pos=start)
-        for y in (2, 20, 40):
-            QTest.mouseMove(canvas, start - QPoint(0, y))
-        QTest.mouseRelease(canvas, left, pos=start - QPoint(0, 40))
-        assert (canvas.selection, canvas.ruby) == ({1}, False)
-        assert canvas.draft.line_offsets_y[0] == 0 > canvas.draft.line_offsets_y[1]
-        assert edits[-1] == (canvas.draft, True)
-        # The boxes follow the row before the next picture arrives.
-        assert canvas.reading_boxes()[0][1] == first and canvas.reading_boxes()[1][1].top() < second.top()
-        QTest.mouseClick(canvas, left, pos=canvas.screen_boxes()[0].center().toPoint())
-        assert (canvas.selection, canvas.ruby) == ({0}, False)
+    canvas.edited.connect(edited)
+    (_, first), (row, second) = canvas.reading_boxes()
+    assert row == 1 and second.bottom() <= canvas.screen_boxes()[1].top() + 1
+    QTest.mouseClick(canvas, left, pos=second.center().toPoint())
+    assert (canvas.selection, canvas.ruby) == (set(), True)
+    assert canvas.draft == layout
+    # A drag that starts on a reading moves its row.
+    start = second.center().toPoint()
+    QTest.mousePress(canvas, left, pos=start)
+    for y in (2, 20, 40):
+        QTest.mouseMove(canvas, start - QPoint(0, y))
+    QTest.mouseRelease(canvas, left, pos=start - QPoint(0, 40))
+    assert (canvas.selection, canvas.ruby) == ({1}, False)
+    assert canvas.draft.line_offsets_y[0] == 0 > canvas.draft.line_offsets_y[1]
+    assert edits[-1] == (canvas.draft, True)
+    # The boxes follow the row before the next picture arrives.
+    assert canvas.reading_boxes()[0][1] == first and canvas.reading_boxes()[1][1].top() < second.top()
+    QTest.mouseClick(canvas, left, pos=canvas.screen_boxes()[0].center().toPoint())
+    assert (canvas.selection, canvas.ruby) == ({0}, False)
 
 
 def test_a_reading_inside_its_row_box_is_still_selectable(qtbot):
@@ -479,7 +543,7 @@ def test_a_reading_inside_its_row_box_is_still_selectable(qtbot):
     from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
 
     size, layout = (1280, 720), LyricsLayout(smart_horizontal="none", line_gap_px=110)
-    canvas = LayoutCanvas(size, Style(), compact=True)
+    canvas = LayoutCanvas(size, Style())
     qtbot.addWidget(canvas)
     canvas.resize(900, 560)
     canvas.draft = layout
@@ -631,12 +695,14 @@ def test_layout_page_writes_a_drag_once_and_follows_the_project(qtbot):
     qtbot.waitUntil(lambda: len(reads) == 1)
 
 
-def test_layout_editor_opens_on_the_page_shown_by_the_layout_page(qtbot):
+def test_larger_window_keeps_the_page_and_follows_the_lyrics(qtbot):
     from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
 
-    source = LayoutSource(track=_page_track("AB", "CD", "EF", "GH"), time_ms=0)
+    source = LayoutSource(track=_page_track("AB", "CD", "EF", "GH", "IJ", "KL"), time_ms=0)
+    source.track.lines[4].layout_index = source.track.lines[5].layout_index = 1
     panel = PropertyPanel()
     qtbot.addWidget(panel)
+    panel.set_style(Style(line_gap_px=35, layouts=[LyricsLayout(name="other", line_alignments=["left", "right"])]))
     panel.set_layout_source_provider(lambda: source)
     panel.setCurrentIndex(1)
     panel.show()
@@ -644,10 +710,18 @@ def test_layout_editor_opens_on_the_page_shown_by_the_layout_page(qtbot):
     qtbot.waitUntil(lambda: bool(stage.pages))
     stage.next.click()
     stage.expand.click()
-    editor = panel._layout_editor
-    assert editor.stage.page == stage.page == 1
-    assert editor.stage.source.track is not source.track  # Later edits cannot shift its pages.
-    editor.reject()
+    qtbot.wait(20)
+    assert stage.page == 1
+
+    # Selecting lyrics turns the page here too. An edit made before stays with its layout.
+    panel._line_gap_spin.setValue(80)
+    panel.follow_lyric_lines([source.track.lines[4]])
+    qtbot.waitUntil(lambda: stage.page == 2)
+    assert panel.current_layout_index() == 1
+    assert panel.subtitle_style.line_gap_px == 80 != panel._line_gap_spin.value()
+    panel._layout_editor.reject()
+    qtbot.wait(20)
+    assert (panel.current_layout_index(), stage.page) == (1, 2)
 
 
 def test_layout_page_follows_the_lines_selected_in_the_lyrics_list(qtbot):
@@ -706,31 +780,3 @@ def test_layout_page_follows_the_lines_selected_in_the_lyrics_list(qtbot):
     qtbot.wait(20)
     assert stage.page == 0
     assert not changed  # Following a selection never edits the project.
-
-
-def test_layout_page_does_not_follow_while_the_editor_window_is_open(qtbot):
-    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
-
-    source = LayoutSource(track=_page_track("AB", "CD", "EF", "GH"), time_ms=0)
-    source.track.lines[2].layout_index = 1
-    panel = PropertyPanel()
-    qtbot.addWidget(panel)
-    panel.set_style(Style(line_gap_px=35, layouts=[LyricsLayout(name="other", line_alignments=["left", "right"])]))
-    panel.set_layout_source_provider(lambda: source)
-    panel.setCurrentIndex(1)
-    panel.show()
-    stage = panel._layout_stage
-    qtbot.waitUntil(lambda: bool(stage.pages))
-    stage.expand.click()
-    editor = panel._layout_editor
-    editor.fields["line_gap_px"].setValue(80)
-
-    # Another layout would make the window throw this edit away.
-    panel.follow_lyric_lines([source.track.lines[2]])
-    editor.accept()
-    assert panel.current_layout_index() == 0
-    assert panel.subtitle_style.line_gap_px == 80
-
-    panel.follow_lyric_lines([source.track.lines[2]])
-    assert panel.current_layout_index() == 1
-    qtbot.waitUntil(lambda: stage.page == 1)

@@ -247,6 +247,8 @@ class LayoutPropertyPageBuilder:
         grid.add_field("水平偏移", host._row_x_spin)
         grid.add_widget(host._row_y_field)
         layout.addWidget(grid)
+        host._row_distance = _hint(group)
+        layout.addWidget(host._row_distance)
         host._row_hint = _hint(group)
         layout.addWidget(host._row_hint)
         host._row_delete_button = caption(PushButton("删除此行", group))
@@ -305,7 +307,7 @@ class LayoutPropertyPageBuilder:
         grid.add_field("排布", host._ruby_alignment_combo)
         layout.addWidget(grid)
         host._lower_ruby_hint = _hint(group)
-        bind(host._lower_ruby_hint.setText, "下层注音对所有布局生效，在下方「整个工程」里设置。")
+        bind(host._lower_ruby_hint.setText, "下层注音对所有布局生效，在布局页的「整个工程」里设置。")
         layout.addWidget(host._lower_ruby_hint)
         return group
 
