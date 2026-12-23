@@ -26,10 +26,13 @@ Pane {
     }
     focus: true
     property bool controlsVisible: true
-    property real canvasX: (width-canvasWidth)/2
-    property real canvasY: 42+(height-42-canvasHeight)/2
-    property real canvasWidth: Math.min(width, Math.max(height-42,1)*16/9)
-    property real canvasHeight: canvasWidth*9/16
+    // SkiaThreadedCanvas.resize_surface() owns this geometry. Do not bind it to
+    // the window size: QObject.setProperty() leaves a binding alive, so the next
+    // resize would overwrite the project's shape.
+    property real canvasX: 0
+    property real canvasY: 0
+    property real canvasWidth: 0
+    property real canvasHeight: 0
     property color canvasBorder: "transparent"
     function showControls() { controlsVisible = true; idle.restart() }
     function clockText(ms) {

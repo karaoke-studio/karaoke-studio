@@ -238,6 +238,24 @@ assert window.size()==QSize(220,44) and not window._is_expanded()
 window._restore_from_collapsed();wait(surface.container.isVisible)
 window.resize(800,492)
 
+# Resizing must keep the project's own shape. A 16:9 canvas would crop the
+# top and bottom of every other shape, hiding titles placed near the edge.
+def check_canvas(step):
+    wait(lambda:surface.rootObject().size().toSize()==window.size())
+    QTest.qWait(50)
+    origin=viewport.mapTo(window,QPoint())
+    actual=(loader.x(),loader.y(),loader.width(),loader.height())
+    assert actual==(origin.x(),origin.y(),viewport.width(),viewport.height()),(step,window.size(),actual)
+
+for output in ((1080,720),(720,1280),(640,360)):
+    window.set_output_size(*output);panel.set_output_size(*output)
+    check_canvas((output,'output'))
+    for size in (QSize(1000,700),QSize(700,500)):
+        window.resize(size);check_canvas((output,'resize'))
+    click('fullscreenButton');wait(window._is_expanded);check_canvas((output,'fullscreen'))
+    click('fullscreenButton');wait(lambda:not window._is_expanded());check_canvas((output,'restored'))
+window.resize(800,492);fresh()
+
 # Pre/post roll retains the established compositor and its shared media sink.
 plan=build_roll_timeline(RollSegmentConfig(enabled=True,duration_ms=1000),
     RollSegmentConfig(enabled=True,duration_ms=1000),main_media_end_ms=3000,track_end_ms=3000)
