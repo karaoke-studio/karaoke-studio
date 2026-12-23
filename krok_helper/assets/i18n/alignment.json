@@ -300,6 +300,10 @@
       "Trim to audio end",
       "音声末尾に揃える"
     ],
+    "裁到视频末尾": [
+      "Trim to video end",
+      "動画末尾に揃える"
+    ],
     "片尾：": [
       "End:",
       "末尾："
@@ -544,17 +548,21 @@
       "Export aligned audio",
       "位置合わせ済みの音声を書き出す"
     ],
-    "仅在导出字幕视频时生效": [
-      "Video export only",
-      "動画の書き出し時のみ有効"
-    ],
     "手动尾裁到 {manual_trim:.3f}s": [
       "Trim end at {manual_trim:.3f}s",
       "終点 {manual_trim:.3f} 秒"
     ],
-    "自动最多保留到音频末尾 {duration:.3f}s": [
-      "Limit to audio end ({duration:.3f}s)",
-      "音声の末尾まで（{duration:.3f} 秒）"
+    "自动尾裁到 {duration:.3f}s": [
+      "Auto-trim to {duration:.3f}s",
+      "自動で {duration:.3f} 秒まで"
+    ],
+    "尾裁点超出音频末尾": [
+      "Past the audio end",
+      "音声の末尾より後"
+    ],
+    "尾裁点早于音频开头": [
+      "Before the audio starts",
+      "音声の開始より前"
     ],
     "自动尾裁已开启": [
       "Auto-trim enabled",

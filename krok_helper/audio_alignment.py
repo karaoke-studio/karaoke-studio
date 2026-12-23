@@ -668,6 +668,39 @@ def _remove_incomplete_output(output_path: Path, logger: Logger) -> None:
         ))
 
 
+def tail_trim_duration(
+    source_duration: float,
+    offset_seconds: float,
+    *end_points: float | None,
+) -> float | None:
+    """按尾裁位置算出被移动素材的导出时长；不需要裁时返回 ``None``。
+
+    导出文件从时间轴 0 秒开始，所以 ``end_points``（时间轴秒，``None`` 表示没设）
+    直接就是导出时长。多个位置取最早的一个，晚于素材末尾的不起作用，也不补长。
+    """
+    base_duration = max(0.0, source_duration + offset_seconds)
+    if base_duration <= 0:
+        return None
+    duration = min([base_duration, *(point for point in end_points if point is not None)])
+    if duration < base_duration - 0.001:
+        return max(0.001, duration)
+    return None
+
+
+def tail_trim_removes_all_audio(offset_seconds: float, output_duration_seconds: float | None) -> bool:
+    """尾裁位置不晚于原唱开头：裁完只剩前面补的静音。"""
+    if output_duration_seconds is None:
+        return False
+    return output_duration_seconds - max(0.0, offset_seconds) <= 0.001
+
+
+def ensure_audio_survives_tail_trim(offset_seconds: float, output_duration_seconds: float | None) -> None:
+    if tail_trim_removes_all_audio(offset_seconds, output_duration_seconds):
+        raise ProcessingError(SourceMessage(
+            "尾裁位置早于原唱音源的开头，导出后不会有声音。请调整尾裁点或偏移。"
+        ))
+
+
 def export_aligned_audio(
     audio_path: Path,
     output_path: Path,
@@ -677,9 +710,11 @@ def export_aligned_audio(
     *,
     should_cancel: Callable[[], bool] | None = None,
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
+    output_duration_seconds: float | None = None,
     gain_plan: GainPlan = NO_GAIN,
 ) -> Path:
     _raise_if_export_cancelled(should_cancel)
+    ensure_audio_survives_tail_trim(offset_seconds, output_duration_seconds)
     ffmpeg_path = find_tool("ffmpeg.exe", ffmpeg_dir)
     ffprobe_path = find_tool("ffprobe.exe", ffmpeg_dir)
     media_info = probe_media(ffprobe_path, audio_path)
@@ -699,6 +734,11 @@ def export_aligned_audio(
         logger(SourceMessage("处理方式: 给原唱音源前面补 {offset_seconds:.3f}s 静音", offset_seconds=offset_seconds))
     else:
         logger(SourceMessage("处理方式: 不改变时间轴，仅按目标格式重新封装"))
+    if output_duration_seconds is not None:
+        logger(SourceMessage(
+            "音频尾部裁剪: 输出时长限制为 {output_duration_seconds:.3f}s",
+            output_duration_seconds=output_duration_seconds,
+        ))
     logger(SourceMessage("音频格式: 导出 WAV PCM，保留未压缩音频形态"))
     loudness_message = describe_plan(gain_plan)
     if loudness_message is not None:
@@ -712,6 +752,7 @@ def export_aligned_audio(
                 output_path=output_path,
                 offset_seconds=offset_seconds,
                 source_payload=source_payload,
+                output_duration_seconds=output_duration_seconds,
                 gain_plan=gain_plan,
             ),
             logger,
@@ -741,6 +782,7 @@ def build_aligned_audio_command(
     offset_seconds: float,
     *,
     source_payload: dict | None = None,
+    output_duration_seconds: float | None = None,
     gain_plan: GainPlan = NO_GAIN,
 ) -> list[str]:
     if output_path.suffix.lower() != ".wav":
@@ -804,6 +846,8 @@ def build_aligned_audio_command(
     if channels:
         command.extend(["-ac", str(channels)])
 
+    if output_duration_seconds is not None:
+        command.extend(["-t", f"{max(0.001, output_duration_seconds):.6f}"])
     command.extend(["-f", "wav"])
     command.append(str(output_path))
     return command
