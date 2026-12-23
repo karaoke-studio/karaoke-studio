@@ -224,7 +224,7 @@ class RoleCanvas(QWidget):
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self.zoom_by(1.15 if event.angleDelta().y() > 0 else 1 / 1.15)
+            self.zoom_by(1.15 ** (event.angleDelta().y() / 120))
             event.accept()
         else:
             event.ignore()
