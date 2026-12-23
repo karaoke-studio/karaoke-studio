@@ -443,9 +443,10 @@ class KrokHelperQtApp(QMainWindow):
             self.setWindowIcon(app_icon)
         self._title_bar = None
         if QApplication.platformName() == "windows":
-            from krok_helper.workbench_titlebar import WorkbenchTitleBar
+            from krok_helper.workbench_titlebar import NativeDialogCaptions, WorkbenchTitleBar
 
             self._title_bar = WorkbenchTitleBar(self)
+            NativeDialogCaptions(self)
             self.setMenuWidget(self._title_bar)
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)

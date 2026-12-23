@@ -48,6 +48,7 @@ from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.background_throttle import UiActivityGuard, ui_active
 from krok_helper.localization import LocalizedText, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import (
+    ModelessDialog,
     dialog_actions,
     dialog_layout,
     vertical_scroll_area,
@@ -2232,7 +2233,7 @@ class VideoDownloadPage(QWidget):
         self._ytdlp_update_worker = None
 
     def _open_download_settings_dialog(self) -> None:
-        dialog = QDialog(resolve_fluent_dialog_parent(self))
+        dialog = ModelessDialog(resolve_fluent_dialog_parent(self))
         dialog.setMinimumWidth(560)
         parent_window = resolve_fluent_dialog_parent(self)
         if parent_window is not None:
@@ -2482,7 +2483,7 @@ class VideoDownloadPage(QWidget):
         return selected
 
     def _choose_bilibili_parts(self, infos: list[VideoInfo]) -> list[VideoInfo]:
-        dialog = QDialog(resolve_fluent_dialog_parent(self))
+        dialog = ModelessDialog(resolve_fluent_dialog_parent(self))
         dialog.setMinimumWidth(700)
         parent_window = resolve_fluent_dialog_parent(self)
         if parent_window is not None:

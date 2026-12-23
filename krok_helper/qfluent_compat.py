@@ -117,11 +117,47 @@ def dialog_actions(*buttons: QWidget, leading: QWidget | None = None) -> QHBoxLa
 
 
 class ModelessDialog(QDialog):
-    """QDialog whose synchronous API does not disable the workbench."""
+    """QDialog whose synchronous API does not disable the workbench.
+
+    On Windows it also wears the workbench title bar, so the caption follows the
+    theme together with the content instead of the system colors.
+    """
+
+    _title_bar = None
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         _prepare_modeless_dialog(self)
+
+    def setVisible(self, visible: bool) -> None:  # noqa: N802
+        # Subclasses build their layout and set their size after this class is
+        # constructed, so the first show is the earliest moment both are known.
+        if visible and self._title_bar is None and QApplication.platformName() == "windows":
+            from krok_helper.workbench_titlebar import install_dialog_titlebar
+
+            self._title_bar = install_dialog_titlebar(self)
+            if self._title_bar is not None and self.testAttribute(Qt.WidgetAttribute.WA_Resized):
+                # Qt creates the window with room for a system caption, which the
+                # title bar turns into client area. Take that height back unseen.
+                size = self.size()
+                self.winId()
+                self.resize(size)
+        super().setVisible(visible)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        if self._title_bar is not None and not event.spontaneous():
+            self._title_bar.claim_caption()
+            self._title_bar.sync_window()
+        super().showEvent(event)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and self._title_bar is not None:
+            self._title_bar.update_state()
+
+    def nativeEvent(self, event_type, message):  # noqa: N802
+        bar = self._title_bar
+        return bar.native_event(message) if bar is not None else (False, 0)
 
     def exec(self) -> int:
         return exec_modeless_dialog(self)

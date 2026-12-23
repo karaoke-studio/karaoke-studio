@@ -1,16 +1,17 @@
-"""Windows 工作台标题栏。只接管顶部，保留系统边框、拖动和贴靠。"""
+"""Windows 工作台与弹窗标题栏。只接管顶部，保留系统边框、拖动和贴靠。"""
 
 from __future__ import annotations
 
 import sys
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen, QRadialGradient
-from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QHBoxLayout, QWidget, QWIDGETSIZE_MAX
 
+from krok_helper.app_event_hub import app_event_hub
 from krok_helper.config import APP_NAME, APP_TITLE
 from krok_helper.localization import tr
-from krok_helper.theme_workbench import palette, theme
+from krok_helper.theme_workbench import palette, sync_shell_titlebar, theme
 from krok_helper.ui_motion import HoverMotion
 
 if sys.platform == "win32":
@@ -95,7 +96,7 @@ class _CaptionButton(HoverMotion, QAbstractButton):
     def __init__(self, action: str, parent: QWidget):
         super().__init__(parent)
         self.action = action
-        self.setFixedSize(46, 42)
+        self.setFixedSize(46, parent.height())
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     def paintEvent(self, event) -> None:
@@ -133,22 +134,31 @@ class _CaptionButton(HoverMotion, QAbstractButton):
                 paint.drawRoundedRect(QRectF(-5, -5, 10, 10), 2, 2)
 
 
-class WorkbenchTitleBar(QWidget):
+class _TitleBar(QWidget):
+    """工作台与弹窗共用：窗口按钮、品牌底光和系统边框消息。"""
+
+    HEIGHT = 42
+    ICON = QRect(24, 9, 24, 24)
+    ACTIONS = ("minimize", "maximize", "close")
+
     def __init__(self, window: QWidget):
         super().__init__(window)
         self._system_caption = _high_contrast()
-        self.setFixedHeight(42)
+        self.setFixedHeight(self.HEIGHT)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(24, 0, 0, 0)
         layout.setSpacing(0)
         layout.addStretch()
-        self.minimize = _CaptionButton("minimize", self)
-        self.maximize = _CaptionButton("maximize", self)
-        self.close_button = _CaptionButton("close", self)
-        for button in (self.minimize, self.maximize, self.close_button):
+        buttons = {action: _CaptionButton(action, self) for action in self.ACTIONS}
+        for button in buttons.values():
             layout.addWidget(button)
-        self.minimize.clicked.connect(window.showMinimized)
-        self.maximize.clicked.connect(lambda: toggle_maximized(self.window()))
+        self.minimize = buttons.get("minimize")
+        self.maximize = buttons.get("maximize")
+        self.close_button = buttons["close"]
+        if self.minimize is not None:
+            self.minimize.clicked.connect(window.showMinimized)
+        if self.maximize is not None:
+            self.maximize.clicked.connect(lambda: toggle_maximized(self.window()))
         self.close_button.clicked.connect(window.close)
         theme.changed.connect(self.update)
         self.update_state()
@@ -160,6 +170,10 @@ class WorkbenchTitleBar(QWidget):
             return
         self._system_caption = high_contrast
         self.update_state()
+        self.refresh_frame()
+
+    def refresh_frame(self) -> None:
+        """让系统按 :meth:`native_event` 重新计算客户区。"""
         handle = self.window().windowHandle()
         if handle is not None:
             flags = (win.SWP_FRAMECHANGED | win.SWP_NOMOVE | win.SWP_NOSIZE
@@ -167,18 +181,18 @@ class WorkbenchTitleBar(QWidget):
             win32gui.SetWindowPos(int(handle.winId()), 0, 0, 0, 0, 0, flags)
 
     def update_state(self) -> None:
-        window = self.window()
         # 全屏也保留标题栏：Windows 上的全屏只会是 Qt 自行标记的（见 is_expanded），
         # 藏起来就再也没有按钮能退出。
         self.setVisible(not self._system_caption)
         for button, source in (
             (self.minimize, "最小化"),
-            (self.maximize, "还原窗口" if is_expanded(window) else "最大化"),
+            (self.maximize, "还原窗口" if is_expanded(self.window()) else "最大化"),
             (self.close_button, "关闭窗口"),
         ):
-            text = tr("Shell", source)
-            button.setToolTip(text)
-            button.setAccessibleName(text)
+            if button is not None:
+                text = tr("Shell", source)
+                button.setToolTip(text)
+                button.setAccessibleName(text)
         self.update()
 
     def changeEvent(self, event) -> None:
@@ -186,42 +200,28 @@ class WorkbenchTitleBar(QWidget):
         if event.type() == QEvent.Type.LanguageChange:
             self.update_state()
 
-    def paintEvent(self, event) -> None:
+    def _paint_glow(self, paint: QPainter) -> None:
+        """左上角的品牌柔光，在标题栏下沿前完全淡出。"""
         p = palette()
-        with QPainter(self) as paint:
-            paint.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-            paint.fillRect(self.rect(), QColor(p.shell_bg))
-            if not self.isActiveWindow():
-                paint.setOpacity(0.72)
-            # 顶部柔光在工作流卡片前完全淡出。
-            paint.save()
-            paint.scale(6, 1)
-            glow = QRadialGradient(18, -6, 48)
-            accent = QColor(p.accent_primary)
-            accent.setAlpha(30 if p.is_dark else 22)
-            glow.setColorAt(0, accent)
-            accent.setAlpha(0)
-            glow.setColorAt(1, accent)
-            paint.fillRect(QRectF(0, 0, 66, 42), glow)
-            paint.restore()
-            self.window().windowIcon().paint(paint, 24, 9, 24, 24)
-            font = self.font()
-            font.setPixelSize(15)
-            font.setWeight(QFont.Weight.DemiBold)
-            paint.setFont(font)
-            paint.setPen(QColor(p.text_primary))
-            paint.drawText(self.rect().adjusted(58, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, APP_NAME)
-            x = 58 + paint.fontMetrics().horizontalAdvance(APP_NAME) + 12
-            pen = QPen(QColor(p.accent_primary), 2.2)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            paint.setPen(pen)
-            for i, amplitude in enumerate((1, 4, 7, 3, 1)):
-                paint.drawLine(x + 4 * i, 21 - amplitude, x + 4 * i, 21 + amplitude)
-            font.setPixelSize(13)
-            font.setWeight(QFont.Weight.Medium)
-            paint.setFont(font)
-            paint.setPen(QColor(p.text_secondary))
-            paint.drawText(self.rect().adjusted(x + 28, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, APP_TITLE)
+        paint.save()
+        paint.scale(6, 1)
+        glow = QRadialGradient(18, -6, self.HEIGHT + 6)
+        accent = QColor(p.accent_primary)
+        accent.setAlpha(30 if p.is_dark else 22)
+        glow.setColorAt(0, accent)
+        accent.setAlpha(0)
+        glow.setColorAt(1, accent)
+        paint.fillRect(QRectF(0, 0, self.HEIGHT + 24, self.HEIGHT), glow)
+        paint.restore()
+
+    def _paint_wave(self, paint: QPainter, x: int, bars=(1, 4, 7, 3, 1), width: float = 2.2) -> None:
+        """品牌波形：以 ``x`` 为左端、标题栏中线为轴。"""
+        pen = QPen(QColor(palette().accent_primary), width)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        paint.setPen(pen)
+        middle = self.HEIGHT // 2
+        for i, amplitude in enumerate(bars):
+            paint.drawLine(x + 4 * i, middle - amplitude, x + 4 * i, middle + amplitude)
 
     def _hit_test(self, msg) -> tuple[bool, int]:
         # lParam 是带符号的物理屏幕坐标，副屏可能在原点左侧。
@@ -231,15 +231,18 @@ class WorkbenchTitleBar(QWidget):
         x, y = x / scale, y / scale
         if not (0 <= y < self.height() and 0 <= x < self.width()):
             return False, 0
-        if y < 5 and not is_expanded(self.window()):
-            if x < 6:
-                return True, win.HTTOPLEFT
-            if x >= self.width() - 6:
-                return True, win.HTTOPRIGHT
+        window = self.window()
+        if y < 5 and not is_expanded(window) and window.minimumHeight() < window.maximumHeight():
+            if window.minimumWidth() < window.maximumWidth():
+                if x < 6:
+                    return True, win.HTTOPLEFT
+                if x >= self.width() - 6:
+                    return True, win.HTTOPRIGHT
             return True, win.HTTOP
-        if x < self.minimize.x():
-            return True, win.HTSYSMENU if 24 <= x < 48 and 9 <= y < 33 else win.HTCAPTION
-        if self.maximize.x() <= x < self.close_button.x():
+        if x < (self.minimize or self.maximize or self.close_button).x():
+            on_icon = QRectF(self.ICON).contains(QPointF(x, y))
+            return True, win.HTSYSMENU if on_icon else win.HTCAPTION
+        if self.maximize is not None and self.maximize.x() <= x < self.close_button.x():
             return True, win.HTMAXBUTTON
         return True, win.HTCLIENT
 
@@ -262,6 +265,8 @@ class WorkbenchTitleBar(QWidget):
             return True, 0
         if msg.message == win.WM_NCHITTEST and not self.isHidden():
             return self._hit_test(msg)
+        if self.maximize is None:
+            return False, 0
         # HTMAXBUTTON 保留 Win11 的贴靠菜单；非客户区按下后捕获到松开，
         # 只在原按钮内松开时触发。其余两个按钮走 Qt 的常规点击。
         if msg.message == win.WM_NCMOUSEMOVE:
@@ -284,3 +289,140 @@ class WorkbenchTitleBar(QWidget):
         elif msg.message == win.WM_CAPTURECHANGED:
             self.maximize.setDown(False)
         return False, 0
+
+
+class WorkbenchTitleBar(_TitleBar):
+    def paintEvent(self, event) -> None:
+        p = palette()
+        with QPainter(self) as paint:
+            paint.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            paint.fillRect(self.rect(), QColor(p.shell_bg))
+            if not self.isActiveWindow():
+                paint.setOpacity(0.72)
+            self._paint_glow(paint)
+            self.window().windowIcon().paint(paint, self.ICON)
+            font = self.font()
+            font.setPixelSize(15)
+            font.setWeight(QFont.Weight.DemiBold)
+            paint.setFont(font)
+            paint.setPen(QColor(p.text_primary))
+            paint.drawText(self.rect().adjusted(58, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, APP_NAME)
+            x = 58 + paint.fontMetrics().horizontalAdvance(APP_NAME) + 12
+            self._paint_wave(paint, x)
+            font.setPixelSize(13)
+            font.setWeight(QFont.Weight.Medium)
+            paint.setFont(font)
+            paint.setPen(QColor(p.text_secondary))
+            paint.drawText(self.rect().adjusted(x + 28, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, APP_TITLE)
+
+
+class DialogTitleBar(_TitleBar):
+    """弹窗标题栏：不画底色，直接透出弹窗自己的背景，两者之间没有接缝。"""
+
+    HEIGHT = 40
+    ICON = QRect(24, 10, 20, 20)
+    ACTIONS = ("close",)
+
+    def __init__(self, window: QDialog):
+        if window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint:
+            self.ACTIONS = ("maximize", "close")
+        super().__init__(window)
+        window.windowTitleChanged.connect(self.update)
+        window.windowIconChanged.connect(self.update)
+        theme.changed.connect(self.sync_window)
+
+    def claim_caption(self) -> None:
+        """原生窗口若早于标题栏建好，显示时收走它的系统标题栏。
+
+        在同一次调用里扣掉这段高度，客户区就一直是弹窗要的尺寸。
+        """
+        handle = self.window().windowHandle()
+        if self._system_caption or handle is None:
+            return
+        hwnd = int(handle.winId())
+        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+        caption = win32gui.ClientToScreen(hwnd, (0, 0))[1] - top
+        if caption > 0 and not is_expanded(self.window()):
+            flags = win.SWP_FRAMECHANGED | win.SWP_NOMOVE | win.SWP_NOZORDER | win.SWP_NOACTIVATE
+            win32gui.SetWindowPos(hwnd, 0, 0, 0, right - left, bottom - top - caption, flags)
+
+    def sync_window(self) -> None:
+        self.sync_contrast()
+        sync_shell_titlebar(self.window())
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self.sync_window()
+
+    def title(self) -> str:
+        """弹窗标题。去掉只对系统标题栏有意义的应用名前缀。"""
+        return self.window().windowTitle().removeprefix(f"{APP_TITLE} - ")
+
+    def paintEvent(self, event) -> None:
+        p = palette()
+        with QPainter(self) as paint:
+            paint.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            if not self.isActiveWindow():
+                paint.setOpacity(0.72)
+            self._paint_glow(paint)
+            x = self.ICON.left()
+            icon = self.window().windowIcon()
+            if not icon.isNull():
+                icon.paint(paint, self.ICON)
+                x += self.ICON.width() + 12
+            self._paint_wave(paint, x, (1, 3, 6, 2, 1), 2.0)
+            x += 26
+            # 正文里多半有同名的大标题，这里沿用主标题栏副标题的次要色。
+            font = self.font()
+            font.setPixelSize(13)
+            font.setWeight(QFont.Weight.Medium)
+            paint.setFont(font)
+            paint.setPen(QColor(p.text_secondary))
+            room = (self.maximize or self.close_button).x() - x - 12
+            title = paint.fontMetrics().elidedText(self.title(), Qt.TextElideMode.ElideRight, room)
+            paint.drawText(self.rect().adjusted(x, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, title)
+
+
+class NativeDialogCaptions(QObject):
+    """仍用系统标题栏的弹窗（主要来自打轴模块）：显示和换肤时染成工作台底色。"""
+
+    def __init__(self, parent: QObject):
+        super().__init__(parent)
+        app_event_hub().subscribe((QEvent.Type.Show,), self._shown)
+        theme.changed.connect(self.sync_visible)
+
+    def _shown(self, widget: QObject, _event: QEvent) -> None:
+        if isinstance(widget, QDialog):
+            sync_shell_titlebar(widget)
+
+    def sync_visible(self) -> None:
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, QDialog) and widget.isVisible():
+                sync_shell_titlebar(widget)
+
+
+def install_dialog_titlebar(dialog: QDialog) -> DialogTitleBar | None:
+    """给弹窗换上自绘标题栏。须在布局建好之后、首次显示之前调用。
+
+    标题栏占用客户区。弹窗显式设过的高度都是按内容量的，这里一并加上标题栏的高度。
+    """
+    layout = dialog.layout()
+    if layout is None or dialog.windowFlags() & Qt.WindowType.FramelessWindowHint:
+        return None
+    # 先让布局写入它自己推导的最小高度，剩下的不同值才是弹窗显式设置的。
+    layout.activate()
+    size, resized = dialog.size(), dialog.testAttribute(Qt.WidgetAttribute.WA_Resized)
+    minimum, maximum = dialog.minimumHeight(), dialog.maximumHeight()
+    explicit_minimum = minimum != layout.totalMinimumSize().height()
+    bar = DialogTitleBar(dialog)
+    layout.setMenuBar(bar)
+    if bar.isHidden():  # 系统高对比度：沿用原生标题栏
+        return bar
+    if maximum < QWIDGETSIZE_MAX:
+        dialog.setMaximumHeight(maximum + bar.HEIGHT)
+    if explicit_minimum:
+        dialog.setMinimumHeight(minimum + bar.HEIGHT)
+    if resized:
+        dialog.resize(size.width(), size.height() + bar.HEIGHT)
+    return bar
