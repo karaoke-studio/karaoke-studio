@@ -1487,6 +1487,27 @@ def test_bitmap_guide_halo_follows_the_glow_strength(binary, tmp_path):
     assert_glow_parity(times, None, *strong, 'bitmap_guide_strength', check_p00_edges=True)
 
 
+@pytest.mark.parametrize('dpr', [785 / 1920, 1.0], ids=['preview', 'export'])
+def test_n3_emoji_over_64_distinct_images_keep_both_phases(binary, project, tmp_path, dpr):
+    from krok_helper.subtitle_render.sources.subtitles import timing_track_from_nicokara_text
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    # Each singer has two PNGs. The 33rd pair used to become a 1px placeholder
+    # in native only, invalidating the layout and dropping every singer's avatar.
+    body, tags = [], []
+    for i in range(33):
+        image(tmp_path / f'{i}.png', color='#18F018' if i == 32 else '#808080')
+        image(tmp_path / f'{i}.1.png', color='#F018F0' if i == 32 else '#404040')
+        body.append(f'[00:{i:02}:20]【{i}】[00:{i:02}:60]A[00:{i:02}:95]')
+        tags.append(f'@Emoji=【{i}】,{i}.png,{i}.1.png,NoDecor')
+    track = timing_track_from_nicokara_text('\n'.join(body + [''] + tags), base_dir=tmp_path)
+    style = replace(project[1], entry_anim='none', exit_anim='none', karaoke_anim='none')
+    ir = ir_for(binary, (track, style), dpr=dpr)
+    for first, before, after in render_skia(binary, ir, (100, 32100, 32700)):
+        for frame, rgb in ((first, (128, 128, 128)), (before, (24, 240, 24)), (after, (240, 24, 240))):
+            assert (np.abs(frame[..., :3].astype(int) - rgb).max(axis=-1) < 7).sum() > 100
+
+
 def test_many_lines_with_oversized_bitmap_guide_glow_fit_scene_budget(binary, project, tmp_path):
     """High-res bitmap guides repeated across many lines share downscaled halos instead of blowing the 256 MiB budget."""
     from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
