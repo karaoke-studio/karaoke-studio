@@ -511,7 +511,7 @@ def test_metal_preview_under_active_api_validation(qml_dir):
     assert float(lines["coloured"]) > 0.05 and float(lines["moved"]) > 0.01, stderr
 
 
-# P03.6: the direct preview is one opaque Quick canvas (letterbox, background, Skia subtitles)
+# The direct preview is one opaque Quick canvas (letterbox, background, Skia subtitles)
 # inside the widget hierarchy. A transparent stack-on-top overlay over the old QGraphicsView was
 # rejected: it either hides the background (normal stacking) or covers overlapping widgets such
 # as the floating player's controls (WA_AlwaysStackOnTop, which ignores widget masks).

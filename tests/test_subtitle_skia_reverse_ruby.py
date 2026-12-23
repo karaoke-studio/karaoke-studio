@@ -389,8 +389,8 @@ def test_empty_reverse_line_needs_no_endpoint_capability(binary, marker_source, 
 
 
 def test_recorded_forward_endpoint_gap_without_overlap_requirement(binary, marker_source):
-    # Formerly a strict xfail (plan §14.38): about 1.05 physical px at end-1ms,
-    # DPR 1.5. Closed by §14.39's universal GPU endpoint; same 1px budget.
+    # Formerly a strict xfail: about 1.05 physical px at end-1ms,
+    # DPR 1.5. Closed by the universal GPU endpoint; same 1px budget.
     from skia_reference import render_raster_reference
     track, style, resolve = without_ruby(reverse_source(marker_source, 'upper'))
     track = replace(track, lines=[replace(track.lines[0], wipe_reverse=False)])

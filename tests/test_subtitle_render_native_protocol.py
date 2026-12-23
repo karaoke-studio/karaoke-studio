@@ -120,16 +120,6 @@ def test_track_ir_requires_resolved_plan_when_serializing_style():
         track_to_ir(TimingTrack(), Style())
 
 
-_NATIVE_PARITY_DIVERGED = pytest.mark.skipif(
-    os.environ.get("KROK_SUBTITLE_NATIVE_PARITY_STRICT") != "1",
-    reason=(
-        "已知漂移：native CPU 渲染语义落后于 2026-07 的 Python painter 布局改动"
-        "（N3 字体像素等），parity 恢复并入 GPU 计划（docs/字幕渲染-GPU后端逆向与实施计划.md §2.3）；"
-        "设 KROK_SUBTITLE_NATIVE_PARITY_STRICT=1 可强制运行"
-    ),
-)
-
-
 def _scoped_ir_track() -> TimingTrack:
     return TimingTrack(
         meta=TimingTrackMeta(title="曲名"),

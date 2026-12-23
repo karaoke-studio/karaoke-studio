@@ -258,13 +258,12 @@ git submodule status
 ### 接手前必读
 
 1. [`docs/字幕渲染模块-需求设计.md`](docs/字幕渲染模块-需求设计.md)：产品决策。其中「当前进度」是 2026-07-13 的快照。
-2. [`docs/N3项目导入兼容性与实施计划.md`](docs/N3项目导入兼容性与实施计划.md)：N3 字段矩阵、明确不做项、下一步 TDD 顺序。
-3. [`docs/字幕布局-N3对齐改造计划.md`](docs/字幕布局-N3对齐改造计划.md)：布局 P1-P4 历史、字符排版参数现状与兼容边界。
-4. [`docs/SUG与字幕渲染模块-Python走字差异.md`](docs/SUG与字幕渲染模块-Python走字差异.md)：SUG/LRC 数据保真边界。
-5. [`docs/字幕渲染-Skia跨平台后端架构与迁移实施计划.md`](docs/字幕渲染-Skia跨平台后端架构与迁移实施计划.md)：
-   涉及 Skia 时读。架构边界看 §3–§6，未完成的验收看 §8 与 §12.2，下文括号里的 §14.x 是对应的实施与验证记录。
-6. [`docs/字幕渲染-GPU后端逆向与实施计划.md`](docs/字幕渲染-GPU后端逆向与实施计划.md)：
-   只在需要 N3 10.74.80.0 行为逆向证据时查阅；其中的 Direct2D 实施记录已作废。
+2. [`docs/N3项目导入兼容性与实施计划.md`](docs/N3项目导入兼容性与实施计划.md)：N3 字段矩阵、布局语义边界、明确不做项。
+3. [`docs/SUG与字幕渲染模块-Python走字差异.md`](docs/SUG与字幕渲染模块-Python走字差异.md)：SUG/LRC 数据保真边界。
+4. [`docs/NicokaraMaker3字幕布局逆向.md`](docs/NicokaraMaker3字幕布局逆向.md)：需要 N3 10.74 布局行为证据时读。
+
+Skia 迁移、Direct2D 后端等已完成的实施计划已删除，需要追溯过程时查 git 历史。
+待补验收：Skia Vulkan 预览与导出在 Linux 真机显卡上还没有验收记录，已有记录只覆盖 llvmpipe 软件渲染。
 
 文档与现状冲突时，以本节规则和代码为准。文档或注释里“对齐 GPU/D2D”“源码 opt-in”“回退旧渲染器”
 “仍拒绝某组合”等说法是 Skia 成为唯一渲染器之前的状态。
@@ -294,7 +293,7 @@ git submodule status
   能力与数据是否一致或缺少 schema 而拒绝场景；`validateSkiaIrEnvelope` 只校验数据本身（版本、必需对象、数值范围、引用存在）。
   不要再加“声明 X 必须同时声明 Y”的交叉校验，也不要用 `(void)0 /* composition gate lifted */` 这类空判断。
 - **画不了的输入**：在单处明确拒绝，不得在 Skia 内近似；产品层按 `engine/render/skia_omission.py` 省略并提示。
-- **共享帧所有权**（§14.31）：Qt detach 在 Linux/macOS 不会自动 unlink。`commands/skia/posix_ring_owner` 持有独占创建的
+- **共享帧所有权**：Qt detach 在 Linux/macOS 不会自动 unlink。`commands/skia/posix_ring_owner` 持有独占创建的
   私有 key，客户端读完批次后确认释放，`native/skia_ipc.py` 统一处理确认与退出/abort 兜底。不能提前 unlink 尚未消费的批次，
   不能只清理正常退出，不能扫描删除其他进程的对象。ring 使用 POSIX native IPC key，不能退回 Mac 默认 System V 的大小限制。
 
@@ -302,19 +301,19 @@ git submodule status
 
 - **字体身份**由内容摘要、face、实际 axes、字号与粗斜体/stretch 组成，不能用路径、大小或 mtime 代替；改变字形几何时
   递增 `font_instance.cpp` 里的身份前缀。显示、页面和计划缓存的身份须包含正文、注音、参考串及全部回退候选的字体内容。
-- **字体准备在 GUI 线程**（§14.37、§14.40）：worker 只查 `prepared_font_instance`，不做系统字体发现，也不使用系统隐式回退；
+- **字体准备在 GUI 线程**：worker 只查 `prepared_font_instance`，不做系统字体发现，也不使用系统隐式回退；
   字体代际失效后由 GUI 线程重新准备，途中的旧帧作废。`SkiaFontResolver.snapshot()` 只缓存单次准备的摘要，下次须重读内容；
   准备中字体改变由 native SHA-256 校验拒绝，帧绘制不读字体。`native/skia_font_aliases` 只接受 name 表确证的本地化族名。
 - **度量**：`measure_text` 是独立 CPU 批量协议，不初始化 GPU。`glyph_outline` 在 em 尺度读取精细轮廓，不要改回
   `SkFont::getPath` 的 64px 归一化或像素字号的 FT advance 回调，接近整数边界的单元宽度会被截断 1px。
 - **行框与基线**：ascent/descent 在 USE_TYPO_METRICS 时取 OS/2 typo，否则取 OS/2 win，不用 hhea。字体基线度量始终查询主字字体
-  （没有实际字形时也要查），不能用字形墨迹或首字字体代替；源行框取整源实际使用的字体槽（§14.26），所有单元共享同一最终基线。
-- **单元字形**（§14.43）：普通单元按 nominal cmap/hmtx 排列；含补充平面字符，或多码点且含 Mn/Mc/Me/ZWJ 的单元才做 OpenType 塑形。
+  （没有实际字形时也要查），不能用字形墨迹或首字字体代替；源行框取整源实际使用的字体槽，所有单元共享同一最终基线。
+- **单元字形**：普通单元按 nominal cmap/hmtx 排列；含补充平面字符，或多码点且含 Mn/Mc/Me/ZWJ 的单元才做 OpenType 塑形。
   单元框始终取源 nominal 字形的 advance 与首尾 bearing，不要恢复整词 ligature/kerning。
-- **字体回退**（§14.32–33）：正文、角色与上下注音共用同一条显式候选链。单元内混排只在 ICU 字素与全部候选 HB cluster 的共同边界
+- **字体回退**：正文、角色与上下注音共用同一条显式候选链。单元内混排只在 ICU 字素与全部候选 HB cluster 的共同边界
   换 face，并保留整个单元的时钟；连接文字、IPA、ZWJ、emoji 不混排。彩色 emoji 由回退字体画成单色轮廓；
   带彩色图层的字形不能把单色基底当成完整结果。
-- **浊音与附加符**（§14.34、§14.47）：U+3099/U+309A 保留基字与标记并使用字体 GPOS，字素不可拆分，不能为此切换字体、改写原文或改时钟。
+- **浊音与附加符**：U+3099/U+309A 保留基字与标记并使用字体 GPOS，字素不可拆分，不能为此切换字体、改写原文或改时钟。
   注音中的独立附加符按 `ruby/skia_standalone_marks.py` 的码位开放，不插入占位圆圈，native 按 Unicode 码点检查。
 
 ### 布局与分页
@@ -334,19 +333,19 @@ git submodule status
 
 - **时钟只分配一次**：分段时钟由 `ruby/skia_timing.py` 准备，按等主字单元份额、float32 中间值与 duration half-up 取整；
   时差只在 Qt 边界叠加一次，绘制统一走 `effects/wipe_clock.h`。零时长起点、内部重复点和首个相交组的归属不能改。
-- **终点**（§14.39）：`skia_overlap.line_endpoints` 为正文与注音统一准备重叠终点，只调终点不改时钟；
+- **终点**：`skia_overlap.line_endpoints` 为正文与注音统一准备重叠终点，只调终点不改时钟；
   native 先校验原始曲线起止 0/1 再应用，不能用覆盖后的值掩盖非法数据。
 - **注音组**：`ruby_groups` 是最终结果，native 不得重新推导目标、几何或时钟；`skia/core/wipe_group` 按整组锋面裁剪，
   不能换成逐字形裁剪。注音基线取读音各槽最大 box descent；注音 Latin 的 family/weight 继承与主字 Latin 不同，以 `ruby/style_semantics.py` 为准。
 - **读音单元**：逐单元 NFC，不能按整段读音重组 checkpoint 或跨 part 合成。空读音不伪造字形，`^` 按单元绘制，
-  二者不覆盖正文时钟，也不占用后续读音的时钟；空文本计时单元保留索引与时钟（§14.49）。
+  二者不覆盖正文时钟，也不占用后续读音的时钟；空文本计时单元保留索引与时钟。
 - **下方罗马音**：参考度量来自 `ruby/skia_reference.py` 的固定参考串，不依赖实际歌词；间距走共享 `resolve_ruby_spacing`，
   不能覆盖主字时间。竖排时下方注音和右至左排列自动关闭。
-- **反向走字**（§14.36、§14.38）：只改时间顺序与裁剪方向，不移动字形，也不翻转 HarfBuzz 方向；反向行省略上下注音，但下方注音开关仍决定源行框。
-- **右至左排列**（§14.42–46）：按整单元框移位，不镜像字形、不反转字符串；物理走字方向为 `right_to_left XOR wipe_reverse`。
+- **反向走字**：只改时间顺序与裁剪方向，不移动字形，也不翻转 HarfBuzz 方向；反向行省略上下注音，但下方注音开关仍决定源行框。
+- **右至左排列**：按整单元框移位，不镜像字形、不反转字符串；物理走字方向为 `right_to_left XOR wipe_reverse`。
   多码点单元只接受 Python 与 native 同表的已验证码位。
-- **整字变色**（§14.35、§14.41）：以结束阈值切换，不重新分配时间，也不省略重叠终点或组裁剪。
-- **重叠正文层序**（§14.45）：未唱倒序、已唱、正在唱在最上，只改层序。
+- **整字变色**：以结束阈值切换，不重新分配时间，也不省略重叠终点或组裁剪。
+- **重叠正文层序**：未唱倒序、已唱、正在唱在最上，只改层序。
 
 ### 预览与导出
 

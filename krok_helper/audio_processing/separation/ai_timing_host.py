@@ -169,7 +169,7 @@ class KaraokeAiTimingHost:
         """本次会话已分离、与原音频严格匹配的人声。
 
         依据后端 resultReady 记录的本会话产物：严格 ``<stem>_人声.<ext>``
-        命名且位于原音频同目录；不猜相似名称（计划 §6.1）。
+        命名且位于原音频同目录；不猜相似名称。
         """
         source = Path(source_path)
         with self._lock:
