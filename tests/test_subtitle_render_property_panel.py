@@ -74,6 +74,7 @@ from krok_helper.subtitle_render.frontend.properties.property_panel import (  # 
     PropertyPanel,
     ScreenColorPicker,
     StylePresetManagerDialog,
+    property_page_index,
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role  # noqa: E402
 from krok_helper.subtitle_render.domain.models import (  # noqa: E402
@@ -737,9 +738,36 @@ def test_timing_page_shows_the_default_strategy(qapp):
     assert not panel._sync_range_switch.parentWidget().isHidden()
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
     assert not panel._overlap_fallback_switch.parentWidget().isHidden()
-    assert panel._protect_limits.summary.text() == "走字两侧 0 · 入场 250 · 退场 100 ms"
+    assert [
+        spin.value() for spin in (
+            panel._line_protect_spin, panel._entry_anim_protect_spin, panel._exit_anim_protect_spin,
+        )
+    ] == [0, 250, 100]
     # 只有主字幕时不占一行去选字幕轴。
     assert panel._timing_scope_card.isHidden()
+
+
+def test_timing_fields_share_one_width_under_the_panel_style(qapp):
+    panel = PropertyPanel()
+    page = property_page_index("timing")
+    panel.setCurrentIndex(page)
+    panel.resize(854, 557)
+    panel.show()
+    for _ in range(5):
+        qapp.processEvents()
+
+    fields = (
+        panel._lane_gap_spin, panel._section_ending_combo, panel._line_protect_spin,
+        panel._entry_anim_protect_spin, panel._exit_anim_protect_spin,
+    )
+    assert {field.width() for field in fields} == {112}
+    # 默认窗口里不滚动就能改到保护时间。
+    area = panel.widget(page)
+    assert area.verticalScrollBar().value() == 0
+    for spin in fields[2:]:
+        bottom = spin.mapTo(area.viewport(), spin.rect().bottomLeft()).y()
+        assert bottom < area.viewport().height()
+    panel.close()
 
 
 def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
@@ -758,7 +786,7 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     panel._timing_scope_combo.setCurrentIndex(1)
     assert not panel._line_lead_slider.isEnabled()
     assert not panel._sync_entry_switch.isEnabled()
-    assert not panel._section_ending_switch.isEnabled()
+    assert not panel._section_ending_combo.isEnabled()
     assert not panel._timing_scope_card.isHidden()
     assert not panel._timing_follow_row.isHidden()
     assert panel._timing_follow_switch.isChecked() is True
@@ -797,7 +825,7 @@ def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
     panel._timing_scope_combo.setCurrentIndex(1)
 
     panel._line_tail_slider.setValue(2_400)
-    panel._section_ending_switch._items["clear"].click()
+    panel._section_ending_combo.setCurrentIndex(panel._section_ending_combo.findData("clear"))
 
     assert emitted == [
         (1, {"line_tail_ms": 2_400}),
@@ -2990,7 +3018,7 @@ def test_property_panel_set_style_populates_controls(qapp):
     assert panel._section_gap_spin.value() == 5000
     assert panel._sync_entry_switch.isChecked()
     assert panel._sync_ending_switch.isChecked()
-    assert panel._section_ending_switch.currentRouteKey() == "clear"
+    assert panel._section_ending_combo.currentData() == "clear"
     assert panel._entry_anim_combo.currentData() == "utopia"
     assert panel._entry_lead_spin.value() == 450
     assert panel._exit_anim_combo.currentData() == "char_fade"
@@ -6608,7 +6636,7 @@ def test_property_panel_timing_controls_emit_style(qapp):
     panel._line_tail_slider.setValue(1200)
     panel._line_offset_spin.setValue(-250)
     panel._section_gap_spin.setValue(6000)
-    panel._section_ending_switch._items["clear"].click()
+    panel._section_ending_combo.setCurrentIndex(panel._section_ending_combo.findData("clear"))
     panel._sync_entry_switch.setChecked(True)
     panel._sync_ending_switch.setChecked(True)
     panel._allow_animation_overlap_switch.setChecked(True)

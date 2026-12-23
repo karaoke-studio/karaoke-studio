@@ -585,9 +585,9 @@ class SettingRow(QWidget):
     ) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setContentsMargins(0, 2, 0, 2)
         layout.setSpacing(12)
-        self.setMinimumHeight(_COMPACT_CONTROL_HEIGHT + 8)
+        self.setMinimumHeight(_COMPACT_CONTROL_HEIGHT + 4)
         self.label = caption(QLabel(title, self))
         self.label.setWordWrap(True)
         themed(self.label, lambda: f"color: {palette().text_primary}; font-size: 9.5pt;")

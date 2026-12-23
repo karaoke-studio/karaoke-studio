@@ -388,6 +388,7 @@ class ResponsiveFieldGrid(QWidget):
         self._min_column_width = max(1, min_column_width)
         self._max_columns = max(1, max_columns)
         self._items: list[QWidget] = []
+        self._spans: dict[QWidget, int] = {}
         self._columns = 0
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
@@ -410,6 +411,15 @@ class ResponsiveFieldGrid(QWidget):
         self._items.append(widget)
         self._relayout(force=True)
 
+    def set_span(self, widget: QWidget, columns: int) -> None:
+        """Let a wide field take several columns when there are that many."""
+        self._spans[widget] = columns
+        self._relayout(force=True)
+
+    def set_spacing(self, horizontal: int, vertical: int) -> None:
+        self._grid.setHorizontalSpacing(horizontal)
+        self._grid.setVerticalSpacing(vertical)
+
     def refresh_layout(self) -> None:
         """Re-flow after a field was explicitly hidden or shown again."""
         self._relayout(force=True)
@@ -420,6 +430,7 @@ class ResponsiveFieldGrid(QWidget):
         for widget in self._items:
             widget.deleteLater()
         self._items.clear()
+        self._spans.clear()
         self._columns = 0
 
     def _visible_items(self) -> list[QWidget]:
@@ -461,8 +472,13 @@ class ResponsiveFieldGrid(QWidget):
         self._columns = columns
         while self._grid.count():
             self._grid.takeAt(0)
-        for index, widget in enumerate(items):
-            self._grid.addWidget(widget, index // columns, index % columns)
+        row = column = 0
+        for widget in items:
+            span = min(self._spans.get(widget, 1), columns)
+            if column + span > columns:
+                row, column = row + 1, 0
+            self._grid.addWidget(widget, row, column, 1, span)
+            column += span
         for column in range(previous):
             self._grid.setColumnStretch(column, 1 if column < columns else 0)
         self.updateGeometry()

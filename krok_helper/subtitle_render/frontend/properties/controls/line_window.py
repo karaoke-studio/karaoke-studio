@@ -8,11 +8,11 @@ from PyQt6.QtCore import QEvent, QRect, QRectF, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractSlider,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
     QToolButton,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -23,7 +23,7 @@ from ..text import bind, caption
 _SCALES = (3_000, 5_000, 10_000)
 _DRAG_STEP = 50
 _EDGE_WIDTH = 16
-_TRACK = (9, 22)  # y, height
+_TRACK = (8, 22)  # y, height
 
 
 class WindowEdge(QAbstractSlider):
@@ -41,7 +41,7 @@ class WindowEdge(QAbstractSlider):
         self.setRange(0, _SCALES[-1])
         # A drag shows its value right away but changes the project on release.
         self.setTracking(False)
-        self.setFixedSize(_EDGE_WIDTH, 40)
+        self.setFixedSize(_EDGE_WIDTH, 38)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.SizeHorCursor)
         bind(self.setToolTip, "拖动调整，松开后生效。\n"
@@ -137,7 +137,7 @@ class LineWindowBar(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.scale_ms = _SCALES[0]
-        self.setFixedHeight(62)
+        self.setFixedHeight(56)
         self._sung = caption(QLabel("演唱", self))
         self._sung.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lead = WindowEdge(-1, self)
@@ -306,19 +306,49 @@ class LineWindowEditor(QWidget):
 
     def __init__(self, spin_factory: Callable[..., Any], parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(2)
+        self._middle: QWidget | None = None
+        self._wide: bool | None = None
+        grid = self._grid = QGridLayout(self)
+        grid.setContentsMargins(0, 2, 0, 0)
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(2, 1)
         bar = LineWindowBar()
         self.lead, self.tail = bar.lead, bar.tail
         self.lead_value, self.tail_value = (
             _EdgeValue(title, edge, spin_factory(edge.minimum(), edge.maximum(), suffix=" ms"))
             for title, edge in (("提前入场", bar.lead), ("延迟退场", bar.tail))
         )
-        values = QHBoxLayout()
-        values.setContentsMargins(0, 0, 0, 0)
-        values.addWidget(self.lead_value)
-        values.addStretch(1)
-        values.addWidget(self.tail_value)
-        layout.addLayout(values)
-        layout.addWidget(bar)
+        center = Qt.AlignmentFlag.AlignVCenter
+        grid.addWidget(self.lead_value, 0, 0, Qt.AlignmentFlag.AlignLeft | center)
+        grid.addWidget(self.tail_value, 0, 2, Qt.AlignmentFlag.AlignRight | center)
+        grid.addWidget(bar, 1, 0, 1, 3)
+
+    def set_middle(self, row: QWidget) -> None:
+        """Show ``row`` between the two values, or below the bar when it is narrow."""
+        self._middle = row
+        self._place_middle()
+
+    def _place_middle(self) -> None:
+        if self._middle is None:
+            return
+        # The number boxes count even while closed, so editing moves nothing.
+        side = max(
+            value.label.sizeHint().width() + value.editor.maximumWidth()
+            for value in (self.lead_value, self.tail_value)
+        )
+        needed = 2 * (side + 2 * self._grid.horizontalSpacing()) + self._middle.sizeHint().width()
+        wide = self.width() >= needed
+        if wide != self._wide:
+            self._wide = wide
+            self._grid.removeWidget(self._middle)
+            if wide:
+                self._grid.addWidget(self._middle, 0, 1)
+            else:
+                self._grid.addWidget(self._middle, 2, 0, 1, 3)
+
+    def event(self, event) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            self._place_middle()
+        return super().event(event)

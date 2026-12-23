@@ -6,13 +6,14 @@ from collections.abc import Generator
 from typing import Any, Callable
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QSizePolicy, QVBoxLayout, QWidget
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
     WheelFocusedSpinBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
+    ResponsiveFieldGrid,
     compact_property_control,
     plain_property_card,
     property_section,
@@ -24,16 +25,16 @@ from krok_helper.subtitle_render.frontend.properties.controls.timing_help import
     install_timing_help_hover,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
-    Disclosure,
     SettingRow,
     ToggleSwitch,
 )
-from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.widgets.workspace_switcher import (
     WorkspaceSwitcher,
 )
 from ..text import add_choice, bind, caption
 
+#: Number boxes and short lists share one width.
+_FIELD_WIDTH = 112
 
 SECTION_ENDING_OPTIONS = (("hold", "保持"), ("clear", "段末清屏"))
 SYNC_RANGE_OPTIONS = (("edges", "仅段首 / 段尾"), ("pages", "每一页"))
@@ -111,10 +112,14 @@ class TimingPropertyPageBuilder:
             lambda index: host._on_timing_scope_selected(index)
         )
         host._timing_scope_combo = combo
-        row = SettingRow("字幕轴", combo, parent=card)
+        grid = host._timing_scope_grid = self._grid(min_column_width=300, max_columns=2)
+        layout.addWidget(grid)
+        row = SettingRow("字幕轴", combo)
         # The names come from lyric files and can be long.
-        row.layout().setStretch(1, 3)
-        layout.addWidget(row)
+        row.label.setWordWrap(False)
+        row.layout().setStretch(0, 0)
+        row.layout().setStretch(1, 1)
+        grid.add_widget(row)
 
         description = (
             "开启时该轴的时间数值由主字幕轴推送、不可编辑；\n"
@@ -124,9 +129,9 @@ class TimingPropertyPageBuilder:
         follow = self._switch(description)
         follow.toggled.connect(lambda checked: host._update_track_timing_follow(checked))
         host._timing_follow_switch = follow
-        host._timing_follow_row = SettingRow("跟随主字幕时间策略", follow, parent=card)
+        host._timing_follow_row = SettingRow("跟随主字幕时间策略", follow)
         bind(host._timing_follow_row.setToolTip, description)
-        layout.addWidget(host._timing_follow_row)
+        grid.add_widget(host._timing_follow_row)
         card.hide()
         return card
 
@@ -147,8 +152,9 @@ class TimingPropertyPageBuilder:
             self._install_help(value.label, model_field)
             self._manage(slider)
         host._line_offset_spin = self._add_spin(
-            layout, "整体偏移", -10_000, 10_000, "timing_offset_ms",
+            window.set_middle, "整体偏移", -10_000, 10_000, "timing_offset_ms",
         )
+        host._line_offset_spin.parentWidget().label.setWordWrap(False)
 
         # This source-loading option remains available for state synchronization,
         # but its visible editor lives in the lyrics-list toolbar settings.
@@ -163,39 +169,53 @@ class TimingPropertyPageBuilder:
     def _make_handover_section(self) -> QFrame:
         host = self._host
         section, layout = self._section("前后句衔接")
+        grid = self._grid(min_column_width=180, max_columns=4)
+        layout.addWidget(grid)
+        place = grid.add_widget
         host._lane_gap_spin = self._add_spin(
-            layout, "同轨间隔", 0, 5_000, "line_lane_gap_ms",
+            place, "同轨间隔", 0, 5_000, "line_lane_gap_ms",
         )
         bind(host._lane_gap_spin.setToolTip, "同一显示轨上相邻两句之间保留的时间间隔。")
 
         host._auto_fill_section_time_switch = self._add_switch(
-            layout, "自动填充段内时间", "auto_fill_section_time",
+            place, "自动填充段内时间", "auto_fill_section_time",
             "开启时，段内非段尾页的每句挂到下一页同视觉行句子的入场前"
             "（隔一个同轨间隔），下一页没有同行句子则不挂；段尾页填充到"
             "本页自然结束。\n"
             "关闭时，每句仅保留自己的退场窗口。",
         )
         host._allow_animation_overlap_switch = self._add_switch(
-            layout, "允许出入场动画重叠", "allow_entry_exit_animation_overlap",
+            place, "允许出入场动画重叠", "allow_entry_exit_animation_overlap",
             "开启时，同轨间隔只约束主文字的稳定显示段，入场和退场动画可以互相重叠；\n"
             "关闭时，完整的入场、稳定显示和退场窗口都必须满足同轨间隔。",
         )
+        # A short list: two buttons side by side would need two columns.
+        combo = host._section_ending_combo = WheelFocusedComboBox()
+        compact_property_control(combo)
+        combo.setMaximumWidth(_FIELD_WIDTH)
+        for key, label in SECTION_ENDING_OPTIONS:
+            add_choice(combo, label, key)
+        combo.currentIndexChanged.connect(
+            lambda _index: host._update_style(section_ending_mode=combo.currentData())
+        )
+        self._add_row(place, "段落结束", combo, "section_ending_mode")
+
         host._sync_entry_switch = self._add_switch(
-            layout, "同步入场", "sync_entry",
+            place, "同步入场", "sync_entry",
             "未手工调整上屏时间的 T 会尽量提前到同步页的最早边界；默认只处理段首页，\n"
             "同步范围选“每一页”后处理每一页。"
             "提前量以“同位邻句消失时间 + 同轨间隔”为下界：够得着就与页内最早的 T "
             "对齐，够不着就停在该下界，绝不会为了提前而压缩上一页的消失时间。",
         )
         host._sync_ending_switch = self._add_switch(
-            layout, "同步退场", "sync_ending",
+            place, "同步退场", "sync_ending",
             "未手工调整消失时间的 T 会尽量延长到同步页的最晚边界；默认只处理段尾页，\n"
             "同步范围选“每一页”后处理每一页。"
             "发生像素碰撞时，各个 T 独立按先压缩前句退场、再压缩后句入场的"
             "顺序处理；不会改动未参与该次碰撞的页内兄弟行。",
         )
         host._sync_range_switch = self._add_choice(
-            layout, "同步范围", SYNC_RANGE_OPTIONS, "sync_each_page",
+            place, "同步范围", SYNC_RANGE_OPTIONS, "sync_each_page",
             "仅段首 / 段尾：同步入场只作用于每段第一页，同步退场只作用于每段最后一页；\n"
             "每一页：每一页都会分别执行同步入场和同步退场。",
             to_model=lambda key: key == "pages",
@@ -206,18 +226,16 @@ class TimingPropertyPageBuilder:
             range_row.setVisible(
                 host._sync_entry_switch.isChecked() or host._sync_ending_switch.isChecked()
             )
+            grid.refresh_layout()
 
+        grid.set_span(range_row, 2)
         host._sync_entry_switch.toggled.connect(show_range)
         host._sync_ending_switch.toggled.connect(show_range)
         show_range()
-
-        host._section_ending_switch = self._add_choice(
-            layout, "段落结束", SECTION_ENDING_OPTIONS, "section_ending_mode",
-        )
         return section
 
     def _make_avoidance_section(self) -> QFrame:
-        """「自动避让」：总开关在标题上，内容是压缩不够时的去处和压缩下限。"""
+        """「自动避让」：总开关在标题上，内容是压缩下限和压缩不够时的去处。"""
         host = self._host
         section, layout = self._section("自动避让", switch=True)
         # The model stores the opposite: whether lines may cover each other.
@@ -244,14 +262,38 @@ class TimingPropertyPageBuilder:
         self._manage(avoid)
         self._install_help(section.header, "allow_inter_page_line_overlap")
 
-        hint = caption(QLabel("两页抢同一行时，自动缩短显示时间错开。关闭后允许直接叠放。", section))
-        hint.setWordWrap(True)
-        themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
-        hint.setContentsMargins(0, 4, 0, 6)
-        layout.addWidget(hint)
+        # The minimums stay available without avoidance: the order in which the
+        # lines of one page leave respects them too.
+        limits = self._grid(min_column_width=180, max_columns=3)
+        layout.addWidget(limits)
+        host._line_protect_spin = self._add_spin(
+            limits.add_widget, "保护时间", 0, 10_000, "line_protect_ms",
+        )
+        bind(host._line_protect_spin.setToolTip, "自动避让压缩显示时间时，必须在走字两侧留下的最小余量：每句演唱结束后\n"
+            "至少保留这么久才消失，上屏也至少提前这么久。\n"
+            "0 = 不保护，提前入场 / 延迟退场可以被压光。实际生效值不会超过"
+            "「提前入场」与「延迟退场」中较小的那个。\n"
+            "手工拖动过上屏 / 消失时间的句子不受此限制。")
+        host._entry_anim_protect_spin = self._add_spin(
+            limits.add_widget, "入场动画保护时间", 0, 10_000, "entry_anim_protect_ms",
+        )
+        bind(host._entry_anim_protect_spin.setToolTip, "自动避让压缩显示时间时，入场动画最多被压到这么短"
+            "（整段动画按窗口加速播放，不会被截断）。\n"
+            "默认 250ms；0 = 不设下限，入场动画可以被完全压掉。\n"
+            "实际压缩底线为 max(本值, 保护时间)；关「允许出入场动画重叠」时"
+            "动画才参与压缩，开启时动画互相穿越、不压缩。")
+        host._exit_anim_protect_spin = self._add_spin(
+            limits.add_widget, "出场动画保护时间", 0, 10_000, "exit_anim_protect_ms",
+        )
+        bind(host._exit_anim_protect_spin.setToolTip, "自动避让压缩显示时间时，退场动画至少保留的可见时长"
+            "（整段动画按窗口加速播放，不会被截断）。\n"
+            "默认 100ms；0 = 不设下限，退场动画可以被完全压掉。\n"
+            "实际压缩底线为 max(本值, 保护时间)；关「允许出入场动画重叠」时"
+            "动画才参与压缩，开启时动画互相穿越、不压缩。")
 
+        # Compression stops at the minimums above; this decides what happens then.
         host._overlap_fallback_switch = self._add_choice(
-            layout, "时间不够时", OVERLAP_FALLBACK_OPTIONS, "overlap_fallback_mode",
+            layout.addWidget, "时间不够时", OVERLAP_FALLBACK_OPTIONS, "overlap_fallback_mode",
             "时间压缩（含两侧保护时间底线）仍无法消除跨页冲突时的收尾策略：\n"
             "吃掉走字时长（默认）= 由将要演唱的下一句直接顶掉还在走字的上一句："
             "被顶掉的句子按其「出场动画保护时间」播放退场动画，动画恰好在下一句"
@@ -266,49 +308,6 @@ class TimingPropertyPageBuilder:
         )
         fallback_row = host._overlap_fallback_switch.parentWidget()
         avoid.toggled.connect(fallback_row.setVisible)
-
-        # The minimums stay available without avoidance: the order in which the
-        # lines of one page leave respects them too.
-        limits = Disclosure("保护时间", section)
-        host._protect_limits = limits
-        limits.fields.setSpacing(0)
-        layout.addWidget(limits)
-        host._line_protect_spin = self._add_spin(
-            limits.fields, "保护时间", 0, 10_000, "line_protect_ms",
-        )
-        bind(host._line_protect_spin.setToolTip, "自动避让压缩显示时间时，必须在走字两侧留下的最小余量：每句演唱结束后\n"
-            "至少保留这么久才消失，上屏也至少提前这么久。\n"
-            "0 = 不保护，提前入场 / 延迟退场可以被压光。实际生效值不会超过"
-            "「提前入场」与「延迟退场」中较小的那个。\n"
-            "手工拖动过上屏 / 消失时间的句子不受此限制。")
-        host._entry_anim_protect_spin = self._add_spin(
-            limits.fields, "入场动画保护时间", 0, 10_000, "entry_anim_protect_ms",
-        )
-        bind(host._entry_anim_protect_spin.setToolTip, "自动避让压缩显示时间时，入场动画最多被压到这么短"
-            "（整段动画按窗口加速播放，不会被截断）。\n"
-            "默认 250ms；0 = 不设下限，入场动画可以被完全压掉。\n"
-            "实际压缩底线为 max(本值, 保护时间)；关「允许出入场动画重叠」时"
-            "动画才参与压缩，开启时动画互相穿越、不压缩。")
-        host._exit_anim_protect_spin = self._add_spin(
-            limits.fields, "出场动画保护时间", 0, 10_000, "exit_anim_protect_ms",
-        )
-        bind(host._exit_anim_protect_spin.setToolTip, "自动避让压缩显示时间时，退场动画至少保留的可见时长"
-            "（整段动画按窗口加速播放，不会被截断）。\n"
-            "默认 100ms；0 = 不设下限，退场动画可以被完全压掉。\n"
-            "实际压缩底线为 max(本值, 保护时间)；关「允许出入场动画重叠」时"
-            "动画才参与压缩，开启时动画互相穿越、不压缩。")
-        spins = (
-            host._line_protect_spin, host._entry_anim_protect_spin, host._exit_anim_protect_spin,
-        )
-
-        def show_limits(*_args) -> None:
-            line, entry, exit_ = (spin.value() for spin in spins)
-            bind(limits.set_summary, "走字两侧 {line} · 入场 {entry} · 退场 {exit} ms",
-                 line=line, entry=entry, exit=exit_)
-
-        for spin in spins:
-            spin.valueChanged.connect(show_limits)
-        show_limits()
         return section
 
     def _make_ruby_card(self) -> QFrame:
@@ -316,7 +315,7 @@ class TimingPropertyPageBuilder:
         card, layout = plain_property_card()
         layout.setContentsMargins(12, 4, 12, 4)
         host._ruby_main_progress_switch = self._add_choice(
-            layout, "注音词的走字", RUBY_PROGRESS_OPTIONS, "ruby_main_progress_mode",
+            layout.addWidget, "注音词的走字", RUBY_PROGRESS_OPTIONS, "ruby_main_progress_mode",
             "按注音字数：连词注音组按注音可视字符数切分正文，覆盖组内逐字时间点；"
             "按已有时间点：保留已有的正文逐字时间点，缺失时按注音时间段数切分。",
         )
@@ -324,9 +323,15 @@ class TimingPropertyPageBuilder:
 
     def _section(self, title: str, *, switch: bool = False) -> tuple[QFrame, QVBoxLayout]:
         section, layout = property_section(title, switch=switch)
-        layout.setContentsMargins(12, 0, 12, 6)
+        layout.setContentsMargins(12, 0, 12, 4)
         layout.setSpacing(0)
         return section, layout
+
+    def _grid(self, *, min_column_width: int, max_columns: int) -> ResponsiveFieldGrid:
+        """Rows side by side: the panel is much wider than high in the workspace."""
+        grid = ResponsiveFieldGrid(min_column_width=min_column_width, max_columns=max_columns)
+        grid.set_spacing(24, 0)
+        return grid
 
     def _manage(self, *controls: QWidget) -> None:
         self._host._timing_scope_managed_controls += controls
@@ -337,10 +342,14 @@ class TimingPropertyPageBuilder:
         )
 
     def _add_row(
-        self, layout: QVBoxLayout, title: str, control: QWidget, help_key: str,
+        self, place: Callable[[QWidget], Any], title: str, control: QWidget, help_key: str,
     ) -> SettingRow:
         row = SettingRow(title, control)
-        layout.addWidget(row)
+        if control.maximumWidth() == _FIELD_WIDTH:
+            # The style sheet resets minimum widths, so the box grows to its
+            # maximum before the name gets any of the remaining space.
+            row.layout().setStretch(1, 100)
+        place(row)
         self._install_help(row.label, help_key)
         if not isinstance(control, ToggleSwitch):
             row.label.setCursor(Qt.CursorShape.WhatsThisCursor)
@@ -348,16 +357,15 @@ class TimingPropertyPageBuilder:
         return row
 
     def _add_spin(
-        self, layout: QVBoxLayout, title: str, minimum: int, maximum: int, model_field: str,
+        self, place: Callable[[QWidget], Any], title: str, minimum: int, maximum: int, model_field: str,
     ) -> Any:
         spin = self._spin_factory(minimum, maximum, suffix=" ms")
         spin.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        spin.setMaximumWidth(112)
+        spin.setMaximumWidth(_FIELD_WIDTH)
         spin.valueChanged.connect(
             lambda value: self._host._update_style(**{model_field: value})
         )
-        row = self._add_row(layout, title, spin, model_field)
-        row.layout().setStretch(1, 1)  # All number boxes share the same width.
+        self._add_row(place, title, spin, model_field)
         return spin
 
     def _switch(self, description: str) -> ToggleSwitch:
@@ -367,18 +375,18 @@ class TimingPropertyPageBuilder:
         return switch
 
     def _add_switch(
-        self, layout: QVBoxLayout, title: str, model_field: str, description: str,
+        self, place: Callable[[QWidget], Any], title: str, model_field: str, description: str,
     ) -> ToggleSwitch:
         switch = self._switch(description)
         switch.toggled.connect(
             lambda checked: self._host._update_style(**{model_field: checked})
         )
-        self._add_row(layout, title, switch, model_field)
+        self._add_row(place, title, switch, model_field)
         return switch
 
     def _add_choice(
         self,
-        layout: QVBoxLayout,
+        place: Callable[[QWidget], Any],
         title: str,
         options: tuple[tuple[str, str], ...],
         model_field: str,
@@ -394,5 +402,5 @@ class TimingPropertyPageBuilder:
         choice.currentItemChanged.connect(
             lambda key: self._host._update_style(**{model_field: to_model(key)})
         )
-        self._add_row(layout, title, choice, model_field)
+        self._add_row(place, title, choice, model_field)
         return choice

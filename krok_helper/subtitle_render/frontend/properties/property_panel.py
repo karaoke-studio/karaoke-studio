@@ -5056,7 +5056,9 @@ class PropertyPanel(QWidget):
         self._line_lead_slider.setValue(timing.line_lead_in_ms)
         self._line_tail_slider.setValue(timing.line_tail_ms)
         self._line_offset_spin.setValue(timing.timing_offset_ms)
-        self._section_ending_switch.setCurrentItem(timing.section_ending_mode)
+        self._section_ending_combo.setCurrentIndex(
+            max(0, self._section_ending_combo.findData(timing.section_ending_mode))
+        )
         self._lane_gap_spin.setValue(timing.line_lane_gap_ms)
         self._line_protect_spin.setValue(timing.line_protect_ms)
         self._entry_anim_protect_spin.setValue(timing.entry_anim_protect_ms)
@@ -5087,6 +5089,7 @@ class PropertyPanel(QWidget):
         follow_switch = getattr(self, "_timing_follow_switch", None)
         if follow_switch is not None:
             self._timing_follow_row.setVisible(index > 0)
+            self._timing_scope_grid.refresh_layout()
             follow_switch.blockSignals(True)
             try:
                 follow_switch.setChecked(follow)

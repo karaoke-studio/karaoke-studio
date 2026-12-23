@@ -42,7 +42,8 @@ def test_timing_property_builder_preserves_section_and_control_contracts(qapp) -
     assert host._line_offset_spin.minimum() == -10_000
     assert host._section_gap_spin.maximum() == 60_000
     assert host._section_gap_spin.isHidden()
-    assert set(host._section_ending_switch._items) == {"hold", "clear"}
+    ending = host._section_ending_combo
+    assert [ending.itemData(i) for i in range(ending.count())] == ["hold", "clear"]
     assert host._lane_gap_spin.maximum() == 5_000
     assert host._entry_anim_protect_spin.minimum() == 0
     assert host._entry_anim_protect_spin.maximum() == 10_000
@@ -69,7 +70,7 @@ def test_timing_property_builder_routes_controls_to_style_fields(qapp) -> None:
     host._line_offset_spin.setValue(-120)
     host._entry_anim_protect_spin.setValue(600)
     host._exit_anim_protect_spin.setValue(140)
-    host._section_ending_switch._items["clear"].click()
+    host._section_ending_combo.setCurrentIndex(host._section_ending_combo.findData("clear"))
     host._sync_entry_switch.click()
     host._sync_range_switch._items["pages"].click()
     host._sync_range_switch._items["edges"].click()
@@ -244,28 +245,65 @@ def test_timing_rows_without_effect_are_hidden(qapp) -> None:
     assert not fallback.isHidden()
     host._avoid_overlap_switch.setChecked(False)
     assert fallback.isHidden()
-    assert not host._protect_limits.isHidden()
+    assert not host._line_protect_spin.parentWidget().isHidden()
     host._avoid_overlap_switch.setChecked(True)
     assert not fallback.isHidden()
 
 
-def test_timing_limits_are_folded_with_their_values_in_the_header(qapp) -> None:
+def _bottom(page, widget) -> int:
+    return widget.mapTo(page, widget.rect().bottomLeft()).y()
+
+
+def test_timing_limits_are_editable_without_scrolling(qapp) -> None:
     host = _Host()
-    _sections = _build(host)
-    limits = host._protect_limits
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setSpacing(10)
+    for section in _build(host):
+        layout.addWidget(section)
+    layout.addStretch(1)
+    host._sync_entry_switch.setChecked(True)  # The factory default shows the range row.
+    # 默认窗口 1480×960 里时间页的可视区域。
+    page.resize(852, 507)
+    page.show()
+    qapp.processEvents()
     spins = host._line_protect_spin, host._entry_anim_protect_spin, host._exit_anim_protect_spin
 
-    assert limits.button.accessibleName() == "保护时间"
     assert [spin.parentWidget().label.text() for spin in spins] == [
         "保护时间", "入场动画保护时间", "出场动画保护时间",
     ]
-    assert limits.body.isHidden()
-    host._line_protect_spin.setValue(80)
-    host._entry_anim_protect_spin.setValue(250)
-    host._exit_anim_protect_spin.setValue(100)
-    assert limits.summary.text() == "走字两侧 80 · 入场 250 · 退场 100 ms"
-    limits.button.click()
-    assert not limits.body.isHidden()
+    assert all(spin.isVisible() for spin in spins)
+    assert len({_bottom(page, spin) for spin in spins}) == 1
+    assert _bottom(page, spins[0]) < 420
+    page.close()
+
+
+def test_timing_rows_reflow_with_the_panel_width(qapp) -> None:
+    host = _Host()
+    page = _show_page(qapp, _build(host))
+    host._sync_entry_switch.setChecked(True)
+    offset = host._line_offset_spin
+    rows = [
+        control.parentWidget() for control in (
+            host._lane_gap_spin, host._auto_fill_section_time_switch,
+            host._allow_animation_overlap_switch, host._section_ending_combo,
+            host._sync_entry_switch, host._sync_ending_switch, host._sync_range_switch,
+        )
+    ]
+
+    def lines(width: int) -> list[int]:
+        page.resize(width, 900)
+        for _ in range(3):
+            qapp.processEvents()
+        tops = sorted({row.y() for row in rows})
+        return [tops.index(row.y()) for row in rows]
+
+    assert lines(480) == [0, 0, 1, 1, 2, 2, 3]
+    # 中间放不下时，整体偏移排到时间条下面。
+    assert _bottom(page, offset) > _bottom(page, host._line_lead_slider)
+    assert lines(850) == [0, 0, 0, 0, 1, 1, 1]
+    assert _bottom(page, offset) < _bottom(page, host._line_lead_slider)
+    page.close()
 
 
 def test_timing_switch_rows_toggle_from_label_and_keyboard(qapp) -> None:
