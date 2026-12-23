@@ -25,6 +25,13 @@ on:
         description: '复用同一提交的 Windows 产物所在运行 ID；留空重新构建'
         type: string
         default: ''
+      macos_runner:
+        description: 'macOS 打包机器；macos-15 长时间排不到时可临时换 macos-26'
+        type: choice
+        options:
+          - macos-15
+          - macos-26
+        default: macos-15
 
 permissions:
   actions: read
@@ -264,7 +271,7 @@ jobs:
   build-macos:
     name: Build macOS
     # Keep Apple Silicon while avoiding the macOS 26 runner allocation failures.
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
 
     steps:
       - name: Checkout
@@ -354,7 +361,19 @@ jobs:
         env:
           # skia.lock.json pins the Xcode used for the Skia sidecar.
           DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
+          # 未指定时编译器取打包机器的系统版本，换到 macos-26 会抬高用户的最低系统要求。
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: bash ./scripts/build_macos.command
+
+      - name: Verify minimum macOS version
+        run: |
+          cd "dist/macos/Lin-K Lyrics.app"
+          find . -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) -print0 \
+            | xargs -0 -n 50 otool -l 2>/dev/null \
+            | awk '/^\.\// {file=$0} $1 == "minos" || ($1 == "version" && legacy) {print $2, file} {legacy = ($2 == "LC_VERSION_MIN_MACOSX" || (legacy && $1 == "cmdsize"))}' \
+            | sort -u > "$RUNNER_TEMP/minos.txt" || true
+          grep krok_skia "$RUNNER_TEMP/minos.txt"
+          awk '$1 + 0 >= 16 {print "::error::requires macOS " $0; bad = 1} END {exit bad}' "$RUNNER_TEMP/minos.txt"
 
       # 只在 main 上写缓存（见文件顶部说明）。
       - name: Save Qt SDK for the Skia sidecar
