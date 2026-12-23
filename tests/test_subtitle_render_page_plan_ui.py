@@ -174,6 +174,82 @@ def test_columns_fit_role_and_layout_names_when_space_allows(qapp):
     panel.deleteLater()
 
 
+def _content_alignments(panel) -> list[str]:
+    from PyQt6.QtCore import Qt
+
+    names = {
+        Qt.AlignmentFlag.AlignLeft: "left",
+        Qt.AlignmentFlag.AlignHCenter: "center",
+        Qt.AlignmentFlag.AlignRight: "right",
+    }
+    table = panel.table_widget
+    return [
+        names[table.item(row, COL_CONTENT).textAlignment() & Qt.AlignmentFlag.AlignHorizontal_Mask]
+        for row in range(table.rowCount()) if panel.row_kind(row) == "lyric"
+    ]
+
+
+def test_lyrics_sit_where_their_layout_puts_them_on_screen(qapp):
+    """三行页左中右、四行页左右左右，一眼看得出每行在画面的哪一侧。"""
+    from krok_helper.subtitle_render.domain.models import default_page_layouts
+
+    style = Style(layouts=default_page_layouts(), line_y_position="bottom")
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("歌", i * 1000)], end_ms=i * 1000 + 500) for i in range(10)
+    ])
+    track.page_plan = TrackPagePlan([TrackSection([
+        TrackPage(3, "builtin-3"), TrackPage(4, "builtin-4"), TrackPage(2, "default"), TrackPage(1, "default"),
+    ])])
+    project_page_plan_to_legacy_fields(track, style)
+    panel = LyricsPanel()
+    panel.set_style(style)
+    panel.set_track(track)
+    expected = ["left", "center", "right", "left", "right", "left", "right", "left", "right", "center"]
+    assert _content_alignments(panel) == expected
+
+    # 改布局参数后跟着变：关掉智能水平后，单行页不再居中。
+    panel.set_style(replace(style, smart_horizontal="none"))
+    assert _content_alignments(panel) == [*expected[:-1], "left"]
+    panel.set_style(replace(style, line_alignments=["right", "center"]))
+    assert _content_alignments(panel)[7:9] == ["right", "center"]
+
+    # 画出来的位置也要对：文字左缘依次右移，右对齐的一行贴着内容列右缘。
+    panel.set_style(style)
+    panel.resize(700, 420)
+    panel.show()
+    qapp.processEvents()
+    table = panel.table_widget
+
+    def ink(row):
+        rect = table.visualItemRect(table.item(row, COL_CONTENT))
+        image = table.viewport().grab(rect).toImage()
+        ratio, middle = image.devicePixelRatio(), image.height() // 2
+        background = image.pixelColor(image.width() - 2, middle)
+        columns = [
+            x for x in range(round(16 * ratio), image.width())
+            if any(image.pixelColor(x, y) != background for y in range(middle - 6, middle + 6))
+        ]
+        return columns[0] / ratio, columns[-1] / ratio, rect.width()
+
+    first, second, third = ink(1), ink(2), ink(3)
+    assert first[0] < 40
+    assert first[0] < second[0] < third[0]
+    assert abs((second[0] + second[1]) / 2 - second[2] / 2) < 20
+    assert third[2] - third[1] < 20
+    panel.close()
+    panel.deleteLater()
+
+
+def test_title_rows_follow_the_title_layout(qapp):
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+
+    panel = LyricsPanel()
+    panel.set_style(Style(layouts=[LyricsLayout(name="标题", layout_id="t", line_alignments=["center", "right"])]))
+    panel.set_title(TitleOverlay(enabled=True, text_template="曲名\n作词\n作曲", layout_index=1))
+    assert _content_alignments(panel) == ["center", "right", "right"]  # 多出的行跟随最后一行
+    panel.deleteLater()
+
+
 def test_effect_column_only_labels_what_the_line_changes(qapp):
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
 

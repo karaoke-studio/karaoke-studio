@@ -8,7 +8,7 @@ UI 设计：
 
   - **页**：同一页的行共享页号，只画在首行；单击选中整页。播放位置所在的行带三角标记
   - **角色**：单击弹出菜单换角色，名字前带该方案走字前配色的色点
-  - **内容**：只读，统一左对齐，同页第二行起缩进；行首色带是角色走字后的颜色
+  - **内容**：只读，文字按该行在画面上的位置靠左、居中或靠右；左缘色带是角色走字后的颜色
   - **特效**：只显示本行单独改过的部分；双击编辑，右键可批量设置选中行
   - **布局**：按页设置，只画在页首行；单击弹出菜单更换
   - 有页计划时每段前有一行段标题；无页计划的兼容输入才把空行显示为间奏 ♪
@@ -26,7 +26,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Optional
 
-from dataclasses import dataclass, replace as _dataclass_replace
+from dataclasses import dataclass
 
 from PyQt6.QtCore import (
     QEvent,
@@ -103,10 +103,19 @@ from krok_helper.subtitle_render.engine.layout.display.section_edges import (
 from krok_helper.subtitle_render.engine.timing.timeline import (
     assign_lanes,
 )
+from krok_helper.subtitle_render.engine.layout.line.alignment import (
+    lane_alignment,
+    row_layout_params,
+)
+from krok_helper.subtitle_render.engine.layout.line.style import (
+    layout_style_for_line,
+    line_layout_index,
+)
 from krok_helper.subtitle_render.engine.layout.page.plan import (
     ResolvedPagePlan,
     resolve_page_plan,
 )
+from krok_helper.subtitle_render.engine.style.title_semantics import title_row_alignments
 from krok_helper.subtitle_render.engine.guide.metrics import bitmap_guide_image
 from krok_helper.subtitle_render.engine.guide.semantics import guide_symbol_is_bitmap
 from krok_helper.subtitle_render.sources.guide_symbols import (
@@ -138,7 +147,6 @@ from krok_helper.subtitle_render.domain.timing import (
     timing_line_start_ms,
 )
 from krok_helper.subtitle_render.domain.models import (
-    LYRICS_LAYOUT_FIELDS,
     Style,
     TITLE_SCHEME_NAME,
     TitleOverlay,
@@ -815,7 +823,15 @@ _LAYOUT_PRESENTATION_FIELDS: tuple[str, ...] = (
     "dual_line_layout",
     "line_alignments",
     "section_gap_ms",
-    # 布局列名称 + 逐行布局套用（_effective_layout_style）
+    # 内容列的左右位置
+    "line_horizontal_layout",
+    "row1_align",
+    "row2_align",
+    "smart_horizontal",
+    "line_y_position",
+    "vertical",
+    "force_top_bottom_n3",
+    # 布局列名称 + 逐行布局套用
     "layouts",
 )
 """会改变行内容或列宽的字段——只有它们需要重新量列宽。"""
@@ -861,15 +877,11 @@ def _animation_presentation_signature(style: Style) -> tuple:
     return tuple(getattr(style, name) for name in _ANIMATION_PRESENTATION_FIELDS)
 
 
-def _effective_layout_style(style: Style, line: TimingLine) -> Style:
-    """行引用的布局套用到 style 上（与渲染端 ``_layout_style_for_line`` 同语义）。"""
-    index = int(getattr(line, "layout_index", 0) or 0)
-    if index <= 0 or index > len(style.layouts):
-        return style
-    layout = style.layouts[index - 1]
-    return _dataclass_replace(
-        style, **{name: getattr(layout, name) for name in LYRICS_LAYOUT_FIELDS}
-    )
+_HORIZONTAL_ALIGN_FLAGS = {
+    "left": Qt.AlignmentFlag.AlignLeft,
+    "center": Qt.AlignmentFlag.AlignHCenter,
+    "right": Qt.AlignmentFlag.AlignRight,
+}
 
 
 _IMAGE_VISIBLE_CACHE: dict[int, bool] = {}
@@ -1487,8 +1499,12 @@ class LyricsPanel(DropPanel):
         # 段落最后一行标记（与渲染端 NKM3 式段落划分一致），随 style 阈值重算
         # 每个可渲染行的 lane / 页序号缓存（页首行布局定行数，与渲染端一致）
         self._render_lanes: list[int] = []
+        self._title: Optional[TitleOverlay] = None
         self._render_groups: list[int] = []
         self._page_heads: set[int] = set()
+        self._page_sizes: Counter[int] = Counter()
+        self._layout_styles: dict[int, Style] = {}
+        """布局编号 → 套用该布局后的样式；整表刷新时同一布局只算一次。"""
         self._page_drag_row: Optional[int] = None
         self._page_drag_start = QPoint()
         self._page_drag_active = False
@@ -1840,7 +1856,7 @@ class LyricsPanel(DropPanel):
         self._clamp_columns_to_viewport()
 
     def _refresh_layout_columns(self) -> None:
-        """布局档变化的窄刷新：页号 / 布局名（不动色点/特效列）。"""
+        """布局档变化的窄刷新：页号 / 内容位置 / 布局名（不动色点/特效列）。"""
         self._table.setColumnHidden(COL_LANE, self._lane_column_hidden())
         self._recompute_render_lanes()
         self._table.blockSignals(True)
@@ -1863,13 +1879,20 @@ class LyricsPanel(DropPanel):
         )
 
     def _update_page_items(self, row: int, line: TimingLine) -> None:
-        """重写一行的页号与布局名；是否画出来由委托按页首行决定。"""
+        """重写一行的页号、内容位置与布局名；页号和布局名是否画出来由委托决定。"""
         presentation = self._presentation_rows[row]
         render_index = self._row_meta[row][1]
         lane_item = self._table.item(row, COL_LANE)
         layout_item = self._table.item(row, COL_LAYOUT)
-        if lane_item is None or layout_item is None:
+        content_item = self._table.item(row, COL_CONTENT)
+        if lane_item is None or layout_item is None or content_item is None:
             return
+        content_item.setTextAlignment(
+            _HORIZONTAL_ALIGN_FLAGS.get(
+                self._line_alignment(row, line), Qt.AlignmentFlag.AlignLeft
+            )
+            | Qt.AlignmentFlag.AlignVCenter
+        )
         layout_ref = int(getattr(line, "layout_index", 0) or 0)
         layout_name = (
             self._style.layouts[layout_ref - 1].name
@@ -1900,6 +1923,27 @@ class LyricsPanel(DropPanel):
                 page=page, lane=self._render_lanes[render_index] + 1,
             )
         )
+
+    def _line_alignment(self, row: int, line: TimingLine) -> str:
+        """这一行在画面上靠左、居中还是靠右，与渲染端用同一套规则。"""
+        if self._title_mode and self._title is not None:
+            return title_row_alignments(self._style, self._title, row + 1)[row]
+        index = line_layout_index(self._style, line)
+        style = self._layout_styles.get(index)
+        if style is None:
+            style = self._layout_styles[index] = layout_style_for_line(self._style, line)
+        render_index = self._row_meta[row][1]
+        if not style.dual_line_layout or not 0 <= render_index < len(self._render_groups):
+            return "left"
+        lane = self._render_lanes[render_index]
+        if style.line_horizontal_layout == "center":
+            return "center"
+        if style.line_horizontal_layout == "per_row":
+            return row_layout_params(style, lane)[0]
+        page_size = self._page_sizes[self._render_groups[render_index]]
+        if page_size == 1 and style.smart_horizontal != "none":
+            return "center"
+        return lane_alignment(style, lane, page_size)
 
     def _update_section_item(self, row: int) -> None:
         """段标题行：段号，以及这一段的页数和行数。"""
@@ -2415,6 +2459,7 @@ class LyricsPanel(DropPanel):
         ]
         self.set_track(TimingTrack(lines=lines))
         self._title_mode = True
+        self._title = title
         # 标题没有时间轴，清掉按歌词算出的播放位置。
         self._playing_window = None
         self.set_time(self._time_ms)
@@ -2998,6 +3043,8 @@ class LyricsPanel(DropPanel):
         self._render_lanes = []
         self._render_groups = []
         self._page_heads = set()
+        self._page_sizes.clear()
+        self._layout_styles.clear()
         if self._track is None:
             return
         if self._track.page_plan is not None:
@@ -3008,7 +3055,7 @@ class LyricsPanel(DropPanel):
             for item in resolved.lines:
                 self._render_lanes[item.render_line_index] = item.lane
                 self._render_groups[item.render_line_index] = item.global_page_index
-            self._page_heads = self._first_rows_of_pages()
+            self._index_pages()
             return
         render_lines = [
             line for line in self._track.lines if not line.is_blank and line.chars
@@ -3017,7 +3064,7 @@ class LyricsPanel(DropPanel):
         if self._style.dual_line_layout and self._style.layouts:
             style = self._style
             row_count_of = lambda line: max(  # noqa: E731
-                len(_effective_layout_style(style, line).line_alignments), 1
+                len(layout_style_for_line(style, line).line_alignments), 1
             )
         lanes, page_starts, _page_rows = assign_lanes(
             render_lines,
@@ -3033,15 +3080,16 @@ class LyricsPanel(DropPanel):
                 ordinal += 1
                 seen_start = start
             self._render_groups.append(ordinal)
-        self._page_heads = self._first_rows_of_pages()
+        self._index_pages()
 
-    def _first_rows_of_pages(self) -> set[int]:
-        """各页首行的可渲染序号。"""
+    def _index_pages(self) -> None:
+        """按 ``_render_groups`` 记下各页首行的可渲染序号和每页行数。"""
         groups = self._render_groups
-        return {
+        self._page_heads = {
             index for index, group in enumerate(groups)
             if index == 0 or groups[index - 1] != group
         }
+        self._page_sizes = Counter(groups)
 
     def _page_track_rows(self, display_row: int) -> list[int]:
         """与 ``display_row`` 同页的全部 track 行。"""

@@ -45,8 +45,8 @@ _BAND = 3
 _BAND_GAP = 9
 _GUIDE_ICON = 16
 _BADGE_PAD = 7
-#: 同一页第二行起的缩进，让一页读起来像一个段落。
-_PAGE_INDENT = 20
+#: 内容列比最长的歌词多留的宽度，让这样的长句也看得出靠左还是靠右。
+_ALIGN_SLACK = 36
 _CONTENT_EXTRA_PT = 1.5
 
 _LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -77,13 +77,14 @@ class LyricsRowDelegate(QStyledItemDelegate):
         if column == COL_EFFECT:
             badge = str(item.data(DETAIL_ROLE) or "")
             return min(self.text_width(column, badge), EFFECT_HINT_W) if badge else 0
-        return self.text_width(column, item.text())
+        width = self.text_width(column, item.text())
+        return width + _ALIGN_SLACK if column == COL_CONTENT else width
 
     def text_width(self, column: int, text: str) -> int:
         """``text`` 放进 ``column`` 所需的列宽，含内边距、图标和箭头。"""
         if column == COL_CONTENT:
             advance = QFontMetrics(self._font("content"), self._table).horizontalAdvance(text)
-            return _PAD + _PAGE_INDENT + _BAND + _BAND_GAP + advance + _PAD
+            return _PAD + _BAND + _BAND_GAP + advance + _PAD
         advance = self._table.fontMetrics().horizontalAdvance(text)
         extra = {
             COL_LANE: _GAP + _PLAY_MARK,
@@ -212,7 +213,7 @@ class LyricsRowDelegate(QStyledItemDelegate):
             self._paint_chevron(painter, rect, p)
 
     def _paint_content(self, painter, rect, item, row, selected, hovered, p) -> None:
-        left = rect.left() + _PAD + (0 if self._panel.shows_page_value(row) else _PAGE_INDENT)
+        left = rect.left() + _PAD
         colors = self._panel.band_colors(row)
         band_height = 18
         top = rect.top() + (rect.height() - band_height) // 2
@@ -221,13 +222,21 @@ class LyricsRowDelegate(QStyledItemDelegate):
             part = band_height // len(colors)
             painter.fillRect(left, top + index * part, _BAND, part, color)
         left += _BAND + _BAND_GAP
+        painter.setFont(self._font("content"))
         icon = item.icon()
+        lead = 0 if icon.isNull() else _GUIDE_ICON + _GAP
+        # 色带固定在列的左缘，文字按这一行在画面上的位置靠左、居中或靠右。
+        spare = rect.right() + 1 - _PAD - left - lead - painter.fontMetrics().horizontalAdvance(item.text())
+        alignment = item.textAlignment()
+        if spare > 0 and alignment & Qt.AlignmentFlag.AlignRight:
+            left += spare
+        elif spare > 0 and alignment & Qt.AlignmentFlag.AlignHCenter:
+            left += spare // 2
         if not icon.isNull():
             icon.paint(painter, QRect(
                 left, rect.top() + (rect.height() - _GUIDE_ICON) // 2, _GUIDE_ICON, _GUIDE_ICON,
             ))
-            left += _GUIDE_ICON + _GAP
-        painter.setFont(self._font("content"))
+            left += lead
         self._draw_text(
             painter, QRect(left, rect.top(), rect.right() + 1 - _PAD - left, rect.height()), item.text(),
             p.result_accent_text if self._panel.is_playing_row(row) else p.text_primary,
