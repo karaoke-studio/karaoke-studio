@@ -260,6 +260,40 @@ def test_short_page_shows_the_same_sides_as_the_video(qapp, explicit_plan):
     panel.deleteLater()
 
 
+def test_hovering_a_lyric_tells_its_line_number(qapp):
+    """行号与诊断信息一致：按字幕源计数，空行也算。"""
+    from krok_helper.localization import apply_language
+    from krok_helper.subtitle_render.domain.timing import GuideSymbol
+    from krok_helper.subtitle_render.engine.layout.line_locator import line_label
+
+    track = _track()
+    track.lines.insert(2, TimingLine(is_blank=True))
+    track.lines[1].guide_symbol = GuideSymbol(name="圆点", count=3)
+    panel = LyricsPanel()
+    panel.set_style(Style())
+    panel.set_track(track)
+
+    def tips():
+        table = panel.table_widget
+        return [
+            table.item(row, COL_CONTENT).toolTip()
+            for row in range(table.rowCount()) if panel.row_kind(row) == "lyric"
+        ]
+
+    assert [tip.split("\n")[0] for tip in tips()] == ["第 1 行", "第 2 行", "第 4 行", "第 5 行"]
+    assert "圆点" in tips()[1].split("\n")[1]  # 原有的导唱符说明排在行号下面
+    assert tips()[2] in str(line_label(track, Style(), 3))
+    panel.refresh_row_role(3)
+    assert tips()[2] == "第 4 行"
+    try:
+        apply_language("en_US")
+        panel.retranslate_ui()
+        assert tips()[0] == "Line 1"
+    finally:
+        apply_language("zh_CN")
+    panel.deleteLater()
+
+
 def test_title_rows_follow_the_title_layout(qapp):
     from krok_helper.subtitle_render.domain.models import LyricsLayout
 

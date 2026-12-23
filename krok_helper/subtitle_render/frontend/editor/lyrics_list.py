@@ -803,6 +803,13 @@ def _line_guide_tooltip(line: TimingLine) -> str:
     return "\n".join(parts)
 
 
+def _line_content_tooltip(track_index: int, line: TimingLine) -> str:
+    """歌词单元格提示：第几行（与诊断信息同样按字幕源计数，空行也算），再加导唱符说明。"""
+    number = t("第 {row} 行", row=track_index + 1)
+    guides = _line_guide_tooltip(line)
+    return f"{number}\n{guides}" if guides else number
+
+
 def _line_guide_icon_symbol(line: TimingLine) -> Optional[GuideSymbol]:
     """Return the representative outline shown beside the lyrics preview text."""
     if line.guide_symbol is not None and line.guide_symbol.path_commands:
@@ -2377,7 +2384,9 @@ class LyricsPanel(DropPanel):
                 if icon_symbol is not None:
                     content_item.setIcon(_guide_symbol_icon(icon_symbol))
                 if not blank:
-                    content_item.setToolTip(_line_guide_tooltip(line))
+                    content_item.setToolTip(
+                        _line_content_tooltip(presentation.track_line_index, line)
+                    )
                 content_item.setFlags(
                     content_item.flags() & ~Qt.ItemFlag.ItemIsEditable
                 )
@@ -3180,7 +3189,7 @@ class LyricsPanel(DropPanel):
                 else:
                     content_item.setIcon(QIcon())
                 content_item.setToolTip(
-                    _line_guide_tooltip(line) if line is not None else ""
+                    _line_content_tooltip(track_index, line) if line is not None else ""
                 )
 
                 # ``role_label`` is the source of truth.  Whole-row/batch edits

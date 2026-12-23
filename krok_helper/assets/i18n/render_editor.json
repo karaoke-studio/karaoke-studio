@@ -126,6 +126,7 @@
     "当前字幕诊断": ["Subtitle diagnostics", "字幕診断"],
     "当前页面使用“{value}”。单击可选择同容量或更大容量的布局。": ["This page uses “{value}”. Click to choose a layout with the same or greater capacity.", "このページは「{value}」を使用中です。クリックすると同じ行数以上のレイアウトを選べます。"],
     "当前页面有 {page_rows} 行，此布局无法容纳。": ["This page has {page_rows} lines, exceeding this layout’s capacity.", "このページは {page_rows} 行で、このレイアウトには収まりません。"],
+    "第 {row} 行": ["Line {row}", "{row} 行目"],
     "第 {index} 段": ["Section {index}", "セクション {index}"],
     "第 {page} 页，显示在画面第 {lane} 行。单击选中整页。": ["Page {page}, on-screen line {lane}. Click to select the whole page.", "{page} ページ、画面の {lane} 行目に表示。クリックでページ全体を選択します。"],
     "当前项目有未保存的改动，是否先保存？": ["Save the changes to this project first?", "このプロジェクトの変更を先に保存しますか？"],
