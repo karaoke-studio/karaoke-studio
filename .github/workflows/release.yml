@@ -745,7 +745,6 @@ jobs:
             release-assets/linux/KaraokeStudio-linux-v2.json
             release-assets/linux/KaraokeStudio-linux-v2.json.sig
             release-assets/linux/KaraokeStudio-linux-delta-*.zip
-
             release-assets/linux-arm64/KaraokeStudio-linux-arm64.tar.xz
             release-assets/linux-arm64/KaraokeStudio-linux-arm64.tar.xz.sha256
             release-assets/linux-arm64/KaraokeStudio-linux-arm64.zip
