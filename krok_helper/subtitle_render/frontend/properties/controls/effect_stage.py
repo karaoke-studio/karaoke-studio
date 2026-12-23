@@ -1,0 +1,262 @@
+"""特效舞台：循环播放一句样句，叠加当前全部特效，改设置后立刻看到结果。"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Optional
+
+from PyQt6.QtCore import QCoreApplication, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QToolButton, QWidget
+from qfluentwidgets import FluentIcon, Theme
+
+from krok_helper.subtitle_render.engine.value_signature import value_signature
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import bind, caption, icon_tip, t
+from .stage_feed import FRAME_STEP_MS, StageFeed, StageFrames, stage_scene
+
+_log = logging.getLogger(__name__)
+
+_BACKDROP = "#11141B"
+_MAX_PIXEL_WIDTH = 1080
+_SETTLE_MS = 30
+
+
+class EffectStage(QWidget):
+    """只负责播放和重画；要画的样式由特效页在每次改动后送进来。"""
+
+    moved = pyqtSignal(float)
+    """播放位置，坐标与演出轨的阶段一致。"""
+
+    def __init__(self, parent: Optional[QWidget] = None, *, feed: Optional[StageFeed] = None) -> None:
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        bind(self.setAccessibleName, "特效舞台")
+        self._feed = feed or StageFeed()
+        self._feed.framesReady.connect(self._on_frames)
+        self._feed.failed.connect(self._on_failed)
+        self._style = None
+        self._output_height = 1080
+        self._effect = ""
+        self._signature = None
+        self._shown: Optional[StageFrames] = None
+        self._revision = 0
+        self._failed = False
+        self._drawn = None
+        self._ms = 0.0
+        self._last_tick = 0.0
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(FRAME_STEP_MS)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.timeout.connect(self._tick)
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(_SETTLE_MS)
+        self._settle.timeout.connect(self._refresh_scene)
+
+        self.play_button = QToolButton(self)
+        self.play_button.setIconSize(QSize(14, 14))
+        self.play_button.clicked.connect(self.toggle_playing)
+        self.loop_button = self._option("循环这段", "只循环播放所选特效出现的那一段")
+        self.loop_button.setChecked(True)
+        self.loop_button.toggled.connect(self._send_position)
+        self.solo_button = self._option("只看这项", "暂时不显示其他特效，不改动工程")
+        self.solo_button.toggled.connect(self._refresh_scene)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 0, 8, 7)
+        row.setSpacing(4)
+        row.addWidget(self.play_button, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addStretch(1)
+        row.addWidget(self.loop_button, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addWidget(self.solo_button, 0, Qt.AlignmentFlag.AlignBottom)
+        # 画面总是深色底，按钮不随界面明暗变化。
+        themed(self, lambda: f"""
+            QToolButton {{
+                color: #DCE3F0; background: rgba(255, 255, 255, 22); border: 0; border-radius: 6px;
+                padding: 3px 8px; font-size: 9pt;
+            }}
+            QToolButton:hover {{ background: rgba(255, 255, 255, 42); }}
+            QToolButton:checked {{ color: {palette().on_accent}; background: {palette().accent_primary}; }}
+        """)
+        self._playing = True
+        self._sync_play_button()
+
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._feed.close)
+        stop = self._feed.stop
+        self.destroyed.connect(lambda *_: stop())
+
+    def _option(self, title: str, tip: str) -> QToolButton:
+        button = caption(QToolButton(self))
+        bind(button.setText, title)
+        bind(button.setToolTip, tip)
+        button.setCheckable(True)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        return button
+
+    # ------------------------------------------------------------------ 内容
+
+    @staticmethod
+    def height_for(width: int) -> int:
+        return min(max(round(width * .26), 112), 176)
+
+    def set_source(self, style, output_height: int) -> None:
+        """样式变了。拖动滑块时会连续调用，稍等一下再取最后一次的值。"""
+        self._style, self._output_height = style, output_height
+        if self.isVisible() and not self._settle.isActive():
+            self._settle.start()
+
+    def set_effect(self, effect: str) -> None:
+        """换成正在编辑的特效，从它出现的地方开始播放。"""
+        if effect == self._effect:
+            return
+        self._effect = effect
+        if self._shown is not None and self.loop_button.isChecked():
+            self._ms = self._shown.scene.timeline.span(effect)[0]
+        self._send_position()
+        if self.solo_button.isChecked():
+            self._refresh_scene()
+
+    def _refresh_scene(self, *_args) -> None:
+        if self._style is None or not self.isVisible() or self.width() < 2:
+            return
+        ratio = max(self.devicePixelRatioF(), 1.0)
+        pixel_width = min(round(self.width() * ratio), _MAX_PIXEL_WIDTH)
+        # 样句连同左侧的音量柱大约 16 个字宽；上方还要放得下注音和指示灯。
+        font_px = min(pixel_width / 16, self.height() * pixel_width / self.width() / 4.2)
+        solo = self._effect if self.solo_button.isChecked() else ""
+        signature = value_signature(self._style), pixel_width, round(font_px, 2), self._output_height, solo
+        if signature == self._signature:
+            return
+        self._signature = signature
+        try:
+            scene = stage_scene(self._style, pixel_width, font_px, output_height=self._output_height, solo=solo)
+        except Exception:  # noqa: BLE001 - 舞台画不出来不能影响编辑
+            _log.warning("特效舞台场景生成失败", exc_info=True)
+            self._failed = True
+            self.update()
+            return
+        self._failed = False
+        self._revision = self._feed.show(scene)
+        self.update()
+
+    def _on_frames(self, frames: StageFrames) -> None:
+        shown = self._shown
+        if shown is None or frames.revision > shown.revision:
+            timeline = frames.scene.timeline
+            # 时间长短可能变了，按所在阶段的相同位置接着播放。
+            self._ms = (timeline.span(self._focus())[0] if shown is None
+                        else timeline.time_at(shown.scene.timeline.position(self._ms)))
+            self._shown = frames
+            self._failed = False
+        if frames is self._shown:
+            self.update()
+
+    def _on_failed(self, revision: int) -> None:
+        if revision == self._revision:
+            self._failed = True
+            self._shown = None
+            self.update()
+
+    # ------------------------------------------------------------------ 播放
+
+    def is_playing(self) -> bool:
+        return self._playing
+
+    def toggle_playing(self) -> None:
+        self._playing = not self._playing
+        self._sync_play_button()
+        self._last_tick = time.monotonic()
+
+    def _sync_play_button(self) -> None:
+        icon = FluentIcon.PAUSE_BOLD if self._playing else FluentIcon.PLAY_SOLID
+        self.play_button.setIcon(icon.icon(Theme.DARK))
+        icon_tip(self.play_button, "暂停" if self._playing else "播放")
+
+    def seek(self, position: float) -> None:
+        """跳到演出轨上的位置；播放中会从这里继续。"""
+        if self._shown is None:
+            return
+        self._ms = self._shown.scene.timeline.time_at(position)
+        self._send_position()
+        self.update()
+
+    def _focus(self) -> str:
+        return self._effect if self.loop_button.isChecked() else ""
+
+    def _send_position(self, *_args) -> None:
+        shown = self._shown
+        position = shown.scene.timeline.position(self._ms) if shown is not None else 0.0
+        self._feed.seek(position, self._focus())
+        if shown is not None:
+            self.moved.emit(position)
+
+    def _tick(self) -> None:
+        now = time.monotonic()
+        step = min((now - self._last_tick) * 1000, 100)
+        self._last_tick = now
+        shown = self._shown
+        if shown is None:
+            return
+        if self._playing:
+            times = shown.scene.clip.times_ms
+            first, last = shown.scene.timeline.span(self._focus())
+            target = self._ms + step
+            if self._ms < last <= target or target > times[-1]:
+                target = first
+            if shown.frame(target) is not None:  # 还没画到就停在这一帧等
+                self._ms = target
+                self.update()
+        self._send_position()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._last_tick = time.monotonic()
+        self._timer.start()
+        self._feed.set_active(True)
+        self._settle.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
+        self._settle.stop()
+        self._feed.set_active(False)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.isVisible():
+            self._settle.start()
+
+    # ------------------------------------------------------------------ 绘制
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ARG002
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        painter.setPen(QPen(QColor(palette().preview_border), 1))
+        painter.setBrush(QColor(_BACKDROP))
+        painter.drawRoundedRect(box, 8, 8)
+        frame = self._shown.frame(self._ms) if self._shown is not None else None
+        if frame is not None:
+            self._drawn = frame, self._shown.scene.clip.pixel_size
+        if self._shown is None or self._drawn is None:
+            painter.setPen(QColor("#DCE3F0"))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter,
+                             t("预览失败") if self._failed else t("正在渲染…"))
+            return
+        clip = QPainterPath()
+        clip.addRoundedRect(box.adjusted(.5, .5, -.5, -.5), 7.5, 7.5)
+        painter.setClipPath(clip)
+        # 跳到还没画好的位置时，先留着刚才那一帧。
+        (image, (left, top)), (width, height) = self._drawn
+        scale = self.width() / width
+        # 画布高度是成片高度，舞台只露出中间放着歌词的一条。
+        top = self.height() / 2 + (top - height / 2) * scale
+        painter.drawImage(QRectF(left * scale, top, image.width() * scale, image.height() * scale), image)
+
+
+__all__ = ["EffectStage"]

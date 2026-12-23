@@ -1,11 +1,11 @@
-"""演出轨：按一句歌词从开唱前到退场的顺序排开全部特效，每个特效一格。"""
+"""演出轨：按一句歌词从入场到退场的顺序排开全部特效，每个特效一格。"""
 
 from __future__ import annotations
 
 from typing import NamedTuple, Optional
 
 from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QFrame, QSizePolicy, QWidget
 
 from krok_helper.qt_ui_font import windows_ui_font
@@ -28,13 +28,14 @@ class _Slot(NamedTuple):
     span: tuple[float, float]
 
 
-PHASES = (("开唱前", 1.1), ("入场", .95), ("演唱", 2.2), ("退场", .95))
-# 横坐标以阶段为单位：1.0 是入场的开头，2.5 是演唱的正中。
+# 歌词先入场，再等音量柱和指示灯倒数到开唱，顺序与成片一致。
+PHASES = (("入场", .95), ("开唱前", 1.1), ("演唱", 2.2), ("退场", .95))
+# 横坐标以阶段为单位：1.0 是入场结束，2.5 是演唱的正中。
 SLOTS: dict[str, _Slot] = {
     "post_filter": _Slot("画面后期", 0, 1, (0, 4)),
-    "volume": _Slot("音量柱", 1, 1, (0, 1)),
-    "lit": _Slot("指示灯", 2, 1, (0, 1)),
-    "entry": _Slot("入场", 1, 2, (1, 2)),
+    "entry": _Slot("入场", 1, 2, (0, 1)),
+    "volume": _Slot("音量柱", 1, 1, (1, 2)),
+    "lit": _Slot("指示灯", 2, 1, (1, 2)),
     "sing": _Slot("唱字动画", 1, 1, (2, 2.5)),
     "scanline": _Slot("扫字线", 1, 1, (2.5, 3)),
     "sing_fx": _Slot("唱字粒子", 2, 1, (2, 2.5)),
@@ -165,10 +166,31 @@ class EffectTile(QAbstractButton):
         painter.end()
 
 
+class _Playhead(QWidget):
+    """舞台播放到的位置：一条细线盖在所有格子上面，不挡点击。"""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ARG002
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(palette().text_primary)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        middle = self.width() / 2
+        painter.drawPolygon(QPolygonF([QPointF(middle - 4, 0), QPointF(middle + 4, 0), QPointF(middle, 6)]))
+        color.setAlpha(150)
+        painter.fillRect(QRectF(middle - .5, 4, 1, self.height() - 4), color)
+
+
 class EffectTrack(QFrame):
-    """点一格只切换正在编辑的特效，不改动工程。"""
+    """点一格只切换正在编辑的特效，不改动工程；拖动上方的阶段名称条可以移动播放位置。"""
 
     selected = pyqtSignal(str)
+    seeked = pyqtSignal(float)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -189,6 +211,39 @@ class EffectTrack(QFrame):
             self._group.addButton(tile)
             tile.toggled.connect(lambda checked, name=key: checked and self.selected.emit(name))
             self.tiles[key] = tile
+        self._position: Optional[float] = None
+        self._playhead = _Playhead(self)
+
+    def set_position(self, position: float) -> None:
+        """播放位置，坐标与阶段相同。"""
+        self._position = position
+        self._place_playhead()
+
+    def _place_playhead(self) -> None:
+        if self._position is None:
+            return
+        x = round(self._x(self._position))
+        self._playhead.setGeometry(x - 4, 1, 9, self.height() - 7)
+        if self._playhead.isHidden():
+            self._playhead.show()
+            self._playhead.raise_()
+
+    def _seek_to(self, event) -> bool:
+        if self._position is None or not event.buttons() & Qt.MouseButton.LeftButton:
+            return False
+        x = min(max(event.position().x(), _MARGIN), self.width() - _MARGIN)
+        index = next((i for i in range(len(PHASES)) if x <= self._x(i + 1)), len(PHASES) - 1)
+        left, right = self._x(index), self._x(index + 1)
+        self.seeked.emit(index + (x - left) / max(right - left, 1))
+        return True
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.position().y() > _HEADER + 4 or not self._seek_to(event):
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if not self._seek_to(event):
+            super().mouseMoveEvent(event)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         return QSize(260, self.height())
@@ -228,6 +283,7 @@ class EffectTrack(QFrame):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._place()
+        self._place_playhead()
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)

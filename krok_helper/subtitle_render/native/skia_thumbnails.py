@@ -277,9 +277,20 @@ class SkiaThumbnailRenderer:
             self._process = process
         return self._process
 
+    def open(self, clip: ThumbnailClip, **options) -> SkiaRendererProcess:
+        """Compile ``clip``; ``frames_at`` then draws any of its timestamps."""
+        process = self._ensure()
+        width, height = clip.logical_size
+        process.configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
+                          fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
+        return process
+
+    def frames_at(self, times) -> dict[int, QImage]:
+        """Frames of the opened clip. Close the renderer after any failure."""
+        return self._render_range(self._process, times)
+
     def render(self, clip: ThumbnailClip) -> ThumbnailLoop:
         """Render one frame per distinct timestamp; raises on any renderer failure."""
-        process = self._ensure()
         try:
             width, height = clip.logical_size
             options = {}
@@ -288,8 +299,7 @@ class SkiaThumbnailRenderer:
                 def capture(prepared):
                     rows[:] = thumbnail_rows(prepared, width, height)
                 options["on_layout"] = capture
-            process.configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
-                              fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
+            process = self.open(clip, **options)
             times = sorted({int(t) for t in clip.times_ms})
             frames: dict[int, QImage] = {}
             for start in range(0, len(times), _CHUNK_FRAMES):

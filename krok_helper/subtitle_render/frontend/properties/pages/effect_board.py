@@ -1,17 +1,19 @@
-"""特效页主体：演出轨选择特效，下面只显示选中特效的设置。"""
+"""特效页主体：舞台播放样句，演出轨选择特效，下面只显示选中特效的设置。"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from PyQt6.QtCore import QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, QPoint, QSignalBlocker, pyqtSignal
+from PyQt6.QtWidgets import QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, visual_direction_field,
 )
 from ..controls.effect_fields import EffectSection
+from ..controls.effect_stage import EffectStage
 from ..controls.effect_track import EffectState, EffectTrack
+from ..controls.skia_thumbnail_service import SkiaThumbnailService
 from ..text import bind, t
 from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
 
@@ -34,6 +36,11 @@ class EffectBoard(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
+        # 设置较长时舞台跟着停在页面顶端，所以不交给布局，只在布局里占位。
+        self._stage_slot = QWidget(self)
+        self._stage_slot.hide()
+        root.addWidget(self._stage_slot)
+        self.stage: EffectStage | None = None
         self.track = EffectTrack(self)
         root.addWidget(self.track)
         for section in sections.values():
@@ -64,8 +71,61 @@ class EffectBoard(QWidget):
         host._post_filter_stack.filtersChanged.connect(self.refresh)
 
         self._current = ""
+        self._follows_scroll = False
         self.track.selected.connect(self.select)
+        if SkiaThumbnailService.enabled():
+            self._add_stage(EffectStage(self))
         self.track.set_current("entry")
+
+    def _add_stage(self, stage: EffectStage) -> None:
+        self.stage = stage
+        self._stage_slot.show()
+        stage.moved.connect(self.track.set_position)
+        self.track.seeked.connect(stage.seek)
+        self._host.styleChanged.connect(self._sync_stage)
+
+    def _sync_stage(self, *_args) -> None:
+        if self.stage is not None:
+            self.stage.set_source(self._host._style, getattr(self._host, "_output_height", 1080))
+
+    def _place_stage(self, *_args) -> None:
+        if self.stage is None:
+            return
+        slot = self._stage_slot
+        top = slot.y()
+        area = self._scroll_area()
+        # 窗口很矮时不固定，免得把设置都挡住。
+        if area is not None and area.viewport().height() >= 3 * slot.height():
+            hidden = -self.mapTo(area.viewport(), QPoint(0, 0)).y()
+            top = max(top, min(hidden, self.height() - slot.height()))
+        self.stage.setGeometry(slot.x(), top, slot.width(), slot.height())
+        self.stage.raise_()
+
+    def _scroll_area(self) -> QScrollArea | None:
+        parent = self.parentWidget()
+        while parent is not None and not isinstance(parent, QScrollArea):
+            parent = parent.parentWidget()
+        return parent
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        area = self._scroll_area()
+        if self.stage is not None and area is not None and not self._follows_scroll:
+            self._follows_scroll = True
+            area.verticalScrollBar().valueChanged.connect(self._place_stage)
+            self._stage_slot.installEventFilter(self)
+        self._place_stage()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self._stage_slot and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self._place_stage()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.stage is not None:
+            self._stage_slot.setFixedHeight(self.stage.height_for(self.width()))
+            self._place_stage()
 
     def current(self) -> str:
         return self._current
@@ -83,6 +143,8 @@ class EffectBoard(QWidget):
         self.refresh()
         for name, section in self.sections.items():
             section.setVisible(name == key)
+        if self.stage is not None:
+            self.stage.set_effect(key)
         self.currentChanged.emit(key)
 
     def _switch_choice(self, key: str, on: bool) -> None:
@@ -99,6 +161,7 @@ class EffectBoard(QWidget):
         self._place_particles(counts)
         self._sync_zoom(counts)
         self.track.set_states(self._states())
+        self._sync_stage()
         for key, section in self.sections.items():
             count = counts.get(key, 0)
             # 逐行设置优先于这里的值，先说清楚哪些行不会跟着变。
@@ -228,7 +291,7 @@ class EffectBoard(QWidget):
         label = post_filter_stack_label(filters)
         triggers = {entry.trigger for entry in filters}
         # 格子的长度就是滤镜生效的阶段；几种时机混用时按整句显示。
-        span = {"singing": (2, 3), "transition": (1, 4)}.get(triggers.pop() if len(triggers) == 1 else "")
+        span = {"singing": (2, 3), "transition": (0, 4)}.get(triggers.pop() if len(triggers) == 1 else "")
         if span is not None:
             names = {trigger: name for name, trigger in POST_FILTER_TRIGGER_OPTIONS}
             label += " · " + t(names[filters[0].trigger])

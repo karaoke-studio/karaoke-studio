@@ -1776,6 +1776,13 @@
     "粒子的第二种颜色，与第一种颜色随机混合。": ["Second particle color, mixed at random with the first.", "粒子の2色目。1色目とランダムに混ざります。"],
     "使用自定义图片时，同时保留普通高亮带。找不到图片时始终显示普通高亮带。": ["Keeps the standard band together with the custom image. If the image is missing, the standard band is always shown.", "カスタム画像と一緒に通常の帯も表示します。画像が見つからないときは必ず通常の帯を表示します。"],
     "粒子参数": ["Particle settings", "粒子の設定"],
-    "入场、退场与唱字": ["Entry, exit and singing", "入場・退場・歌唱"]
+    "入场、退场与唱字": ["Entry, exit and singing", "入場・退場・歌唱"],
+    "特效舞台": ["Effect stage", "エフェクトのステージ"],
+    "循环这段": ["Loop this part", "この区間を反復"],
+    "只循环播放所选特效出现的那一段": ["Play only the part where the selected effect appears", "選択中のエフェクトが現れる区間だけを繰り返し再生します"],
+    "只看这项": ["This effect only", "この効果だけ"],
+    "暂时不显示其他特效，不改动工程": ["Hides the other effects here without changing the project", "ほかのエフェクトを一時的に隠します。プロジェクトは変わりません"],
+    "播放": ["Play", "再生"],
+    "暂停": ["Pause", "一時停止"]
   }
 }
