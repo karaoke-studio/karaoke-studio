@@ -4701,10 +4701,12 @@ def test_role_colors_own_four_independent_stroke_groups(qapp):
     for (subject, script), (width, check, width2) in panel._font_stroke_controls.items():
         editor.script._buttons[script].click()
         editor._pick(0, subject, "stroke")
-        assert all(editor.quick.isAncestorOf(control) for control in (width, check, width2))
-        assert width.isVisible() and not check.isVisible() and not width2.isVisible()
+        assert width.parentWidget() is editor.buttons["stroke"]
+        assert width2.parentWidget() is editor.buttons["stroke2"]
+        assert editor.quick.isAncestorOf(check)
+        assert width.isVisible() and width2.isVisible() and not check.isVisible()
         editor.buttons["stroke2"].click()
-        assert not width.isVisible() and check.isVisible() and width2.isVisible()
+        assert width.isVisible() and width2.isVisible() and check.isVisible()
         editor.set_mode("font")
         assert not any(control.isVisible() for control in (width, check, width2))
         editor.set_mode("color")
@@ -4869,7 +4871,7 @@ def test_default_style_stroke2_sub_slots_show_inherited_state(qapp):
         assert check.checkState() == Qt.CheckState.Checked and not check.isEnabled()
 
 
-def test_stroke2_checkbox_sits_tightly_beside_width_input(qapp):
+def test_stroke2_checkbox_sits_tightly_beside_its_label(qapp):
     panel = PropertyPanel()
     panel.resize(900, 800)
     panel._role_editor.buttons["stroke2"].click()
@@ -4878,11 +4880,11 @@ def test_stroke2_checkbox_sits_tightly_beside_width_input(qapp):
 
     checkbox = panel._stroke2_enabled_check
     assert checkbox.isVisible()
-    width_spin = panel._stroke2_width_spin
+    label = panel._role_editor.quick_label
     assert checkbox.width() <= 30
-    assert checkbox.parentWidget() is width_spin.parentWidget()
-    gap = width_spin.geometry().left() - checkbox.geometry().right() - 1
-    assert 0 <= gap <= 2
+    assert checkbox.parentWidget() is label.parentWidget()
+    gap = checkbox.geometry().left() - label.geometry().right() - 1
+    assert 0 <= gap <= 6
 
 
 def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
@@ -6306,14 +6308,15 @@ def test_property_panel_decoration_controls_visibility_and_emit_style(qapp):
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
+    # 描边宽度常驻图层按钮，选中哪一层都能直接改。
     assert panel._decoration_type_field.isHidden()
-    assert panel._stroke_width_spin.isHidden()
-    assert panel._stroke2_width_spin.isHidden()
+    assert not panel._stroke_width_spin.isHidden()
+    assert not panel._stroke2_width_spin.isHidden()
 
     panel._color_layer_combo.setCurrentIndex(panel._color_layer_combo.findData("shadow"))
     assert not panel._decoration_type_field.isHidden()
-    assert panel._stroke_width_spin.isHidden()
-    assert panel._stroke2_width_spin.isHidden()
+    assert not panel._stroke_width_spin.isHidden()
+    assert not panel._stroke2_width_spin.isHidden()
     assert not panel._shadow_x_field.isHidden()
     assert not panel._shadow_y_field.isHidden()
 

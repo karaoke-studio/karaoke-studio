@@ -149,7 +149,8 @@ def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
             image = canvas.grab().toImage()
             assert (image.pixelColor(20, 20).lightness() < 128) == theme.is_dark
             assert editor.buttons["stroke"].isChecked() and editor.slot == ("ruby", "latin")
-            assert panel._ruby_latin_stroke_width_spin.text() == "随日文 10 px"
+            assert panel._ruby_latin_stroke_width_spin.text() == "↳ 10"
+            assert panel._ruby_latin_stroke_width_spin.toolTip() == "随日文 10 px"
         editor.background.click()
         editor.background.click()
         assert canvas.background == 2
@@ -188,6 +189,88 @@ def test_width_and_size_edits_reach_the_selected_font_slot(panel):
     assert style.ruby_karaoke_colors.after.text.color != "#009988"
 
 
+def test_single_sizes_are_edited_in_the_layer_row_without_selecting(panel, qtbot):
+    editor = panel._role_editor
+    panel.set_style(Style(font_size_px=96, stroke_width_px=8, stroke2_enabled=True, stroke2_width_px=6))
+    editor._pick(0, "main", "glow")
+    for spin, layer, field in (
+        (editor.quick_size, "text", "font_size_px"),
+        (panel._stroke_width_spin, "stroke", "stroke_width_px"),
+        (panel._stroke2_width_spin, "stroke2", "stroke2_width_px"),
+    ):
+        assert spin.isVisible() and spin.parentWidget() is editor.buttons[layer]
+        spin.setFocus()
+        spin.selectAll()
+        QTest.keyClicks(spin, "24")
+        QTest.keyClick(spin, Qt.Key.Key_Return)
+        assert getattr(panel.subtitle_style, field) == 24
+        assert panel._current_color_layer_key() == "glow"
+    # Longer numbers must not push the neighbouring layers around.
+    editor.quick_size.setValue(1234)
+    qtbot.wait(1)
+    widths = [button.width() for button in editor.buttons.values()]
+    assert max(widths) - min(widths) <= 1
+
+    panel._stroke2_enabled_check.setChecked(False)
+    assert not panel._stroke2_width_spin.isEnabled() and not panel._stroke2_enabled_check.isVisible()
+    QTest.mouseClick(editor.buttons["stroke2"], Qt.MouseButton.LeftButton, pos=QPoint(20, 60))
+    assert panel._current_color_layer_key() == "stroke2"
+    assert panel._stroke2_enabled_check.isVisible()
+
+
+def test_shadow_and_glow_pull_their_settings_out_below_the_row(panel):
+    editor = panel._role_editor
+    panel.set_style(Style(decoration_kind="shadow", shadow_offset_x=3, shadow_offset_y=-2, glow_after_radius_px=9))
+    shadow, glow = editor.buttons["shadow"], editor.buttons["glow"]
+    assert editor.details.isHidden()
+    assert (shadow.summary, glow.summary) == ("3, -2", "未启用")
+    writes = []
+    panel.styleChanged.connect(writes.append)
+
+    shadow.click()
+    assert editor.details.isVisible() and shadow.opened and editor.details.button is shadow
+    for spin in (panel._shadow_x_spin, panel._shadow_y_spin, panel._shadow_blur_spin, panel._shadow_spread_spin):
+        assert spin.isVisible() and editor.details.isAncestorOf(spin)
+    shadow.click()
+    assert editor.details.isHidden() and shadow.isChecked() and not shadow.opened
+    # Folding is a choice for the current layer, not a lasting mode.
+    editor._pick(0, "main", "text")
+    editor._pick(0, "main", "shadow")
+    assert editor.details.isVisible()
+
+    glow.click()
+    assert editor.details.button is glow and not panel._shadow_x_spin.isVisible()
+    assert panel._glow_enabled_check.isVisible() and not panel._glow_after_radius_spin.isVisible()
+    assert not writes
+    panel._glow_enabled_check.click()
+    assert panel._glow_after_radius_spin.isVisible() and glow.summary == "9 px"
+    panel._glow_after_radius_spin.setValue(12)
+    assert glow.summary == "12 px" and panel.subtitle_style.glow_after_radius_px == 12
+    editor.set_mode("font")
+    assert editor.details.isHidden()
+    editor.set_mode("color")
+    assert editor.details.isVisible()
+    editor.buttons["stroke"].click()
+    assert editor.details.isHidden()
+
+
+def test_opened_settings_scroll_into_view_in_a_short_panel(panel, qtbot):
+    from PyQt6.QtWidgets import QScrollArea
+
+    editor = panel._role_editor
+    panel.set_style(Style(decoration_kind="both"))
+    panel.resize(950, 440)
+    qtbot.wait(20)
+    area = editor.parentWidget()
+    while not isinstance(area, QScrollArea):
+        area = area.parentWidget()
+    for layer in ("shadow", "glow"):
+        area.verticalScrollBar().setValue(0)
+        editor.buttons[layer].click()
+        top = editor.details.mapTo(area.viewport(), QPoint()).y()
+        assert top >= 0 and top + editor.details.height() <= area.viewport().height()
+
+
 def test_ratio_switch_to_follow_and_back_is_atomic(panel, qtbot):
     panel.set_style(Style(font_size_px=200, ruby_font_size_px=50, ruby_latin_font_size_pct=40))
     editor = panel._role_editor
@@ -195,8 +278,9 @@ def test_ratio_switch_to_follow_and_back_is_atomic(panel, qtbot):
     editor._pick(1, "ruby", "shadow")
     choices = editor.size_modes[editor.slot]
     _, percent = panel._ruby_font_size_ratio_controls[editor.slot]
-    qtbot.waitUntil(lambda: percent.isVisible() and percent.width() >= 70)
-    assert choices.isVisible() and editor.ruby_size_row.rect().contains(percent.geometry())
+    qtbot.waitUntil(percent.isVisible)
+    assert choices.isVisible() and percent.parentWidget() is editor.buttons["text"]
+    assert editor.buttons["text"].rect().contains(percent.geometry())
     assert not editor.ruby_pixels.isVisible()
     writes = []
     panel.styleChanged.connect(writes.append)

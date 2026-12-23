@@ -449,6 +449,8 @@ class UnitProtectedSpinBoxMixin:
 class WheelFocusedSpinBox(UnitProtectedSpinBoxMixin, FluentSpinBox):
     """Direct-entry integer spin box with focused wheel input."""
 
+    fit_text = True  # False: the surrounding layout alone decides the width.
+
     def __init__(
         self,
         parent: Optional[QWidget] = None,
@@ -471,6 +473,9 @@ class WheelFocusedSpinBox(UnitProtectedSpinBoxMixin, FluentSpinBox):
         self._sync_text_minimum()
 
     def _sync_text_minimum(self) -> None:
+        if not self.fit_text:
+            self.setMinimumWidth(1)
+            return
         style = self.style()
         text_width = self.lineEdit().fontMetrics().horizontalAdvance(
             self.lineEdit().text()

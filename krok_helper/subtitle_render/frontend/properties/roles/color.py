@@ -268,8 +268,14 @@ class RoleColorPropertyPageBuilder:
         decoration_type_layout.addWidget(
             host._decoration_sync_check, 0, Qt.AlignmentFlag.AlignVCenter
         )
-        host._decoration_type_field = property_field(
-            "文字装饰", host._decoration_type_row
+        # The role editor pulls these settings out below the layer row, which
+        # already names them.
+        if visual:
+            decoration_type_layout.addStretch(1)
+        host._decoration_type_field = (
+            host._decoration_type_row
+            if visual
+            else property_field("文字装饰", host._decoration_type_row)
         )
 
         host._fill_editor_stack = DynamicStackedWidget(section)
@@ -300,7 +306,8 @@ class RoleColorPropertyPageBuilder:
             )
         )
 
-        detail_grid = QWidget(section)
+        detail_grid = host._decoration_details = QWidget(section)
+        detail_columns = 4 if visual else 2
         detail_layout = QGridLayout(detail_grid)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.setHorizontalSpacing(8)
@@ -325,13 +332,13 @@ class RoleColorPropertyPageBuilder:
             lambda value: host._update_shared_decoration(shadow_blur_px=value)
         )
         host._shadow_blur_field = property_field("阴影柔化", host._shadow_blur_spin)
-        detail_layout.addWidget(host._shadow_blur_field, 2, 0)
+        detail_layout.addWidget(host._shadow_blur_field, *((1, 2) if visual else (2, 0)))
         host._shadow_spread_spin = self._spin_factory(0, 120, suffix=" px")
         host._shadow_spread_spin.valueChanged.connect(
             lambda value: host._update_shared_decoration(shadow_spread_px=value)
         )
         host._shadow_spread_field = property_field("阴影扩张", host._shadow_spread_spin)
-        detail_layout.addWidget(host._shadow_spread_field, 2, 1)
+        detail_layout.addWidget(host._shadow_spread_field, *((1, 3) if visual else (2, 1)))
 
         host._glow_before_radius_spin = self._spin_factory(0, 120, suffix=" px")
         host._glow_before_radius_spin.valueChanged.connect(
@@ -390,10 +397,10 @@ class RoleColorPropertyPageBuilder:
         glow_row_layout.addWidget(host._glow_after_radius_field, 1)
         glow_row_layout.addWidget(host._glow_concentration_field, 1)
         glow_row_layout.addWidget(host._glow_strength_field, 1)
-        detail_layout.addWidget(host._glow_controls_row, 1, 0, 1, 2)
+        detail_layout.addWidget(host._glow_controls_row, 1, 0, 1, detail_columns)
 
-        detail_layout.setColumnStretch(0, 1)
-        detail_layout.setColumnStretch(1, 1)
+        for column in range(detail_columns):
+            detail_layout.setColumnStretch(column, 1)
 
         host._ruby_color_actions_row = QWidget(section)
         ruby_color_actions_layout = QHBoxLayout(host._ruby_color_actions_row)
@@ -430,9 +437,11 @@ class RoleColorPropertyPageBuilder:
         editors = QVBoxLayout()
         editors.setContentsMargins(0, 0, 0, 0)
         editors.setSpacing(10)
-        editors.addWidget(host._decoration_type_field)
+        if not visual:
+            editors.addWidget(host._decoration_type_field)
         editors.addWidget(host._fill_editor_stack)
-        editors.addWidget(detail_grid)
+        if not visual:
+            editors.addWidget(detail_grid)
         editors.addStretch(1)
         columns.addLayout(editors, 1)
         host._color_tab_panel.content_layout.addLayout(columns)
