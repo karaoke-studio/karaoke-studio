@@ -43,6 +43,18 @@ def _draw_slider_handle(painter: QPainter, center: QPointF) -> None:
     painter.restore()
 
 
+def paint_hue_saturation(painter: QPainter, rect: QRectF) -> None:
+    """Fill the rectangular HSV surface at V=1: hue rightwards, saturation upwards."""
+    hue = QLinearGradient(rect.topLeft(), rect.topRight())
+    for index in range(7):
+        hue.setColorAt(index / 6, QColor.fromHsvF((index % 6) / 6, 1, 1))
+    painter.fillRect(rect, hue)
+    saturation = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    saturation.setColorAt(0, QColor(255, 255, 255, 0))
+    saturation.setColorAt(1, QColor("#FFFFFF"))
+    painter.fillRect(rect, saturation)
+
+
 class HueSaturationPlane(QWidget):
     """N3-style hue (horizontal) / saturation (vertical) plane at full value."""
 
@@ -122,14 +134,7 @@ class HueSaturationPlane(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, 8, 8)
         painter.setClipPath(path)
-        hue = QLinearGradient(rect.topLeft(), rect.topRight())
-        for index in range(7):
-            hue.setColorAt(index / 6, QColor.fromHsvF((index % 6) / 6, 1, 1))
-        painter.fillRect(rect, hue)
-        saturation = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        saturation.setColorAt(0, QColor(255, 255, 255, 0))
-        saturation.setColorAt(1, QColor("#FFFFFF"))
-        painter.fillRect(rect, saturation)
+        paint_hue_saturation(painter, rect)
         if linear:
             painter.end()
             image.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgbLinear))

@@ -178,6 +178,82 @@ def smooth_points(points: list[Point]) -> list[Point]:
     return simplify_points(result, .003)
 
 
+def bounded_points(points: list[Point], limit: int = MAX_PATH_POINTS) -> list[Point]:
+    """Keep large scribbles within the persistence and sampling limit."""
+    tolerance = .003
+    while len(points) > limit:
+        tolerance *= 2
+        points = simplify_points(points, tolerance)
+    return points
+
+
+def hue_saturation_point(hue: float, saturation: float) -> Point:
+    """Disk point for normalized HS, distinguishing both ends of the hue axis.
+
+    A tiny saturation keeps the hue of a white pick, and stopping just short
+    of a full turn keeps a pick on the right edge from reading as the left one.
+    """
+    angle = min(1 - 1e-6, max(0, hue)) * math.tau
+    radius = min(1, max(1e-6, saturation))
+    return math.cos(angle) * radius, math.sin(angle) * radius
+
+
+def plane_route(points: list[Point]) -> list[Point]:
+    """Disk polyline following straight (hue, saturation) plane segments."""
+    # A straight plane line is an arc on the disk; 10 degree chords stay within
+    # .4% of its saturation without crowding the vertex handles. Only very long
+    # scribbles use coarser chords, which is cheap enough for every mouse move.
+    travel = sum(abs(b[0] - a[0]) for a, b in zip(points, points[1:]))
+    density = min(36, max(0, MAX_PATH_POINTS - len(points)) / travel) if travel else 0
+    result = []
+    for (h0, s0), (h1, s1) in zip(points, points[1:]):
+        steps = max(1, math.ceil(abs(h1 - h0) * density - 1e-9))
+        result.extend(hue_saturation_point(h0 + (h1 - h0) * i / steps, s0 + (s1 - s0) * i / steps)
+                      for i in range(steps))
+    result.append(hue_saturation_point(*points[-1]))
+    return result
+
+
+def plane_pieces(points: list[Point]) -> list[tuple[int, float, float, Point, Point]]:
+    """Project a disk polyline onto the plane, split where the hue wraps.
+
+    Each piece is (segment, start fraction, end fraction, start, end), with
+    both ends in normalized (hue, saturation) on the same copy of the plane.
+    """
+    def hue_of(point):
+        return math.atan2(point[1], point[0]) / math.tau % 1 if math.hypot(*point) > 1e-9 else None
+
+    def turn(first, last):
+        return (last - first + .5) % 1 - .5
+
+    # White has no hue of its own; it stays below the color it leads to.
+    hue = next((h for h in map(hue_of, points) if h is not None), 0.0)
+    pieces = []
+    for segment, (a, b) in enumerate(zip(points, points[1:])):
+        ends = hue_of(a), hue_of(b)
+        steps = max(1, math.ceil(abs(turn(*ends)) * 72)) if None not in ends else 1
+        for i in range(steps):
+            t0, t1 = i / steps, (i + 1) / steps
+            p, q = ((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for t in (t0, t1))
+            s0, s1 = min(1, math.hypot(*p)), min(1, math.hypot(*q))
+            target = hue_of(q)
+            following = hue if target is None else hue + turn(hue, target)
+            low, high = sorted((hue, following))
+            wrap = math.floor(high)
+            if low < wrap < high:
+                u = (wrap - hue) / (following - hue)
+                middle = (wrap, s0 + (s1 - s0) * u)
+                spans = ((t0, t0 + (t1 - t0) * u, (hue, s0), middle),
+                         (t0 + (t1 - t0) * u, t1, middle, (following, s1)))
+            else:
+                spans = ((t0, t1, (hue, s0), (following, s1)),)
+            for start, end, first, last in spans:
+                copy = math.floor((first[0] + last[0]) / 2)
+                pieces.append((segment, start, end, (first[0] - copy, first[1]), (last[0] - copy, last[1])))
+            hue = following
+    return pieces
+
+
 def path_samples(points: list[Point], start: str, end: str, count: int = 1025, *, linear=False) -> list[tuple[int, int, int, int]]:
     """Sample by arc length, independent of drawing speed and event density."""
     if not 2 <= len(points) <= MAX_PATH_POINTS:

@@ -10,8 +10,8 @@ from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import QApplication, QDialog
 
 from krok_helper.subtitle_render.domain.gradient_path import (
-    anchor_route, anchored_samples, bake_path, disk_point, hue_route, path_samples, replace_path_stops, rgba,
-    smooth_points,
+    anchor_route, anchored_samples, bake_path, disk_point, hue_route, path_samples, plane_pieces, replace_path_stops,
+    rgba, smooth_points,
 )
 from krok_helper.subtitle_render.domain.paint import GradientPath, PaintFill
 from krok_helper.subtitle_render.serialization.paint import paint_fill_from_dict, paint_fill_to_dict
@@ -928,3 +928,163 @@ def test_reverse_flips_colors_geometry_numbers_and_selection_together(qapp):
     dialog.undo_button.click()
     assert dialog.route() == after
     dialog.close()
+
+
+def _palette_dialog(fill=None):
+    from krok_helper.subtitle_render.frontend.properties.gradient_path_dialog import GradientPathDialog
+    dialog = GradientPathDialog(fill or _fill("#FF0000", "#00FFFF"))
+    dialog.surface_switch.setCurrentItem("palette")
+    dialog.resize(480, 660)
+    dialog.show()
+    QApplication.processEvents()
+    return dialog
+
+
+def _plane_mouse(wheel, kind, hue, saturation):
+    position = wheel._plane_screen((hue, saturation))
+    moving = kind == QEvent.Type.MouseMove
+    pressed = kind != QEvent.Type.MouseButtonRelease
+    QApplication.sendEvent(wheel, QMouseEvent(
+        kind, position, Qt.MouseButton.NoButton if moving else Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton if pressed else Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+
+
+def _plane_stroke(wheel, *points):
+    _plane_mouse(wheel, QEvent.Type.MouseButtonPress, *points[0])
+    for point in points[1:]:
+        _plane_mouse(wheel, QEvent.Type.MouseMove, *point)
+    _plane_mouse(wheel, QEvent.Type.MouseButtonRelease, *points[-1])
+
+
+def test_palette_switch_keeps_route_colors_history_and_unapplied_state(qapp):
+    from krok_helper.subtitle_render.frontend.properties.gradient_path_dialog import GradientPathDialog
+    dialog = GradientPathDialog(_fill())
+    assert [item.accessibleName() for item in dialog.surface_switch._items.values()] == ["色盘", "调色板"]
+    assert dialog.surface_switch.currentRouteKey() == "wheel"
+    dialog.surface_switch.setCurrentItem("palette")
+    assert dialog.wheel.palette_mode
+    assert dialog.wheel.accessibleName() == "渐变路径调色板"
+    assert not dialog.apply_button.isEnabled() and not dialog.undo_button.isEnabled()
+    dialog.long_button.click()
+    route, stops = dialog.route(), dialog.stops()
+    for mode in ("wheel", "palette"):
+        dialog.surface_switch.setCurrentItem(mode)
+        assert dialog.route() == route and dialog.stops() == stops
+    dialog.undo_button.click()
+    assert not dialog.undo_button.isEnabled()
+    dialog.reject()
+
+
+def test_palette_choice_is_remembered_without_touching_other_preferences(qapp):
+    from krok_helper.subtitle_render.frontend.properties.gradient_path_dialog import GradientPathDialog
+    from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+    store = SubtitleRenderSettingsStore()
+    store.save({"color_picker_mode": "wheel", "recent_colors": ["#80112233"]})
+    dialog = GradientPathDialog(_fill())
+    dialog.surface_switch.setCurrentItem("palette")
+    dialog.reject()
+    assert store.load() == {"color_picker_mode": "wheel", "recent_colors": ["#80112233"],
+                            "gradient_path_picker_mode": "palette"}
+    reopened = GradientPathDialog(_fill())
+    assert reopened.surface_switch.currentRouteKey() == "palette"
+    assert reopened.wheel.palette_mode
+    reopened.reject()
+
+
+def test_palette_stroke_across_full_width_passes_every_hue_in_order(qapp):
+    from PyQt6.QtGui import QColor
+    dialog = _palette_dialog()
+    wheel = dialog.wheel
+    # Only two pointer events: a fast drag must still follow the drawn line.
+    _plane_stroke(wheel, (0, 1), (1, 1))
+    assert all(math.hypot(*point) > .995 for point in wheel.points)
+    pieces = plane_pieces(wheel.points)
+    assert pieces[0][3][0] == pytest.approx(0) and pieces[-1][4][0] == pytest.approx(1, abs=1e-5)
+    assert all(b[0] > a[0] for *_ignored, a, b in pieces)
+    stops = dialog.stops()
+    for position, hue in ((0, 0), (25, .25), (50, .5), (75, .75), (100, 1)):
+        (p0, a), (p1, b) = next(pair for pair in zip(stops, stops[1:]) if pair[1][0] >= position)
+        t = (position - p0) / (p1 - p0)
+        color = QColor(*(round(x + (y - x) * t) for x, y in zip(rgba(a)[:3], rgba(b)[:3])))
+        assert abs((color.hueF() - hue + .5) % 1 - .5) < .01
+    dialog.reject()
+
+
+def test_palette_stroke_through_white_and_right_edge_stay_where_they_were_drawn(qapp):
+    dialog = _palette_dialog()
+    wheel = dialog.wheel
+    _plane_stroke(wheel, (.6, 1), (.6, 0))
+    start, end = wheel._anchor_positions()
+    assert start.x() == pytest.approx(end.x(), abs=.5)
+    assert rgba(dialog.stops()[-1][1]) == (255, 255, 255, 255)
+    _plane_stroke(wheel, (1, 1), (1, .3))
+    assert [p.x() for p in wheel._anchor_positions()] == pytest.approx([wheel.surface_rect().right()] * 2, abs=.5)
+    dialog.reject()
+
+
+def test_palette_scribble_stays_bounded_and_sampleable(qapp):
+    from krok_helper.subtitle_render.domain.gradient_path import MAX_PATH_POINTS
+    dialog = _palette_dialog()
+    points = [((i * .37) % 1, .5 + .45 * math.sin(i)) for i in range(400)]
+    _plane_mouse(dialog.wheel, QEvent.Type.MouseButtonPress, *points[0])
+    for point in points[1:]:
+        _plane_mouse(dialog.wheel, QEvent.Type.MouseMove, *point)
+        assert len(dialog.wheel.points) <= MAX_PATH_POINTS
+    _plane_mouse(dialog.wheel, QEvent.Type.MouseButtonRelease, *points[-1])
+    assert len(dialog.wheel.points) <= MAX_PATH_POINTS
+    assert 2 < len(dialog.stops()) <= 256
+    dialog.reject()
+
+
+def test_palette_wrapping_route_leaves_one_edge_and_enters_the_other():
+    pieces = plane_pieces(hue_route("#FF8000", "#FF00FF"))
+    assert all(0 <= x <= 1 for *_ignored, a, b in pieces for x in (a[0], b[0]))
+    jumps = [(a[4], b[3]) for a, b in zip(pieces, pieces[1:]) if a[4] != b[3]]
+    assert len(jumps) == 1
+    assert jumps[0][0][0] == 0 and jumps[0][1][0] == 1
+
+
+def test_palette_waypoints_can_be_added_dragged_and_deleted(qapp):
+    dialog = _palette_dialog(_fill("#FF0000", "#00FF80"))
+    dialog.short_button.click()
+    wheel = dialog.wheel
+    _plane_mouse(wheel, QEvent.Type.MouseButtonDblClick, .25, 1)
+    assert len(dialog.route().anchors) == 3
+    handle = wheel.endpoint_position(1)
+    expected = wheel._plane_screen((.25, 1))
+    assert (handle.x(), handle.y()) == pytest.approx((expected.x(), expected.y()), abs=2)
+    _plane_mouse(wheel, QEvent.Type.MouseButtonPress, .25, 1)
+    _plane_mouse(wheel, QEvent.Type.MouseMove, .4, .5)
+    _plane_mouse(wheel, QEvent.Type.MouseButtonRelease, .4, .5)
+    handle, expected = wheel.endpoint_position(1), wheel._plane_screen((.4, .5))
+    assert (handle.x(), handle.y()) == pytest.approx((expected.x(), expected.y()), abs=3)
+    dialog.point_editor.delete_button.click()
+    assert len(dialog.route().anchors) == 2
+    dialog.reject()
+
+
+@pytest.mark.parametrize("edge", [0, 1])
+def test_palette_red_handle_stays_on_the_edge_it_is_dragged_to(qapp, edge):
+    dialog = _palette_dialog(_fill("#00FF00", "#0000FF"))
+    dialog.short_button.click()
+    wheel = dialog.wheel
+    _plane_mouse(wheel, QEvent.Type.MouseButtonPress, 1 / 3, 1)
+    _plane_mouse(wheel, QEvent.Type.MouseMove, .5, .8)
+    _plane_mouse(wheel, QEvent.Type.MouseMove, edge, 1)
+    rect = wheel.surface_rect()
+    assert wheel.endpoint_position(0).x() == pytest.approx(rect.right() if edge else rect.left(), abs=.5)
+    assert rgba(dialog._colors()[0]) == (255, 0, 0, 255)
+    _plane_mouse(wheel, QEvent.Type.MouseButtonRelease, edge, 1)
+    dialog.reject()
+
+
+def test_palette_linear_route_keeps_hdr_intensity_and_opacity(qapp):
+    from krok_helper.subtitle_render.domain.color import rgba_float
+    dialog = _palette_dialog(_fill("linear(10,0,0,0.4)", "linear(0,4,0,0.7)"))
+    _plane_stroke(dialog.wheel, (.1, .5), (.5, .9))
+    for raw, intensity, alpha in zip(dialog._colors(), (10, 4), (.4, .7)):
+        color = rgba_float(raw)
+        assert max(color[:3]) == pytest.approx(intensity)
+        assert color[3] == pytest.approx(alpha)
+    assert not dialog.wheel.surface_image().isNull()
+    dialog.reject()
