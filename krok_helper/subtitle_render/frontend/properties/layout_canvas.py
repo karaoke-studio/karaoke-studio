@@ -6,6 +6,7 @@ from dataclasses import replace
 from PyQt6.QtCore import QPointF, QRectF, QSignalBlocker, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QSpinBox, QWidget
+from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
 from .controls.layout import _ALIGN_SEGMENT_OPTIONS, _GlyphSegment
 from .layout_edit import ALIGN, LIMIT, bounded, move_rows, realign, row_boxes
@@ -23,25 +24,28 @@ class LayoutCanvas(QWidget):
     selectionChanged = pyqtSignal()
     zoomChanged = pyqtSignal()
 
-    def __init__(self, size, style, parent=None):
+    def __init__(self, size, style, parent=None, *, compact=False):
         super().__init__(parent)
         self.output = size
         self.font_px = max(style.font_size_px, 1)
         self.vertical = style.vertical
         self.draft = None
-        self.selection = {0}
+        # Room for the distance labels around the screen.
+        self.margins = (76, 60) if compact else (106, 100)
+        self.selection = set() if compact else {0}
         self.zoom = 1.0
         self.pan = QPointF()
         self.guides = self.snap = True
         self.rulers = False
-        self.measured = ()
-        self.preview = self.background = None
+        self.frame = self.rendered = self.background = None
+        self.waiting = False  # The first page is still being rendered.
         self._labels = {}
         self._drag = self._guide = self._rubber = None
         self._space = False
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
-        self.setMinimumSize(320, 260)
+        exclude_from_middle_autoscroll(self)  # The middle button moves the picture.
+        self.setMinimumSize(260, 180) if compact else self.setMinimumSize(320, 260)
         bind(self.setAccessibleName, "布局画布")
         self.toolbar = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS, self)
         self.toolbar.valueChanged.connect(self._align)
@@ -76,24 +80,72 @@ class LayoutCanvas(QWidget):
 
     def viewport(self):
         w, h = self.output
-        scale = min((self.width() - 106) / w, (self.height() - 100) / h) * self.zoom
+        scale = min((self.width() - self.margins[0]) / w, (self.height() - self.margins[1]) / h) * self.zoom
         screen = QRectF(0, 0, w * scale, h * scale)
         screen.moveCenter(QPointF(self.rect().center()) + self.pan)
         return screen, scale
 
+    def show_page(self, frame, layout):
+        """Show lyrics rendered with ``layout``; ``None`` brings back the plain blocks."""
+        self.frame, self.rendered = frame, layout
+        self.update()
+
+    @property
+    def measured(self):
+        """Lyric rows of the picture, as long as it has one for every layout row."""
+        if self.frame is None or len(self.rendered.line_alignments) != len(self.draft.line_alignments):
+            return ()
+        return self.frame.rows
+
     def geometry_rows(self):
-        boxes, shifts = row_boxes(self.draft, self.output, self.font_px, self.vertical, self.measured)
-        if self.preview is not None and self.preview.ready:
-            for row in self.measured:
+        rows = self.measured
+        boxes, shifts = row_boxes(self.draft, self.output, self.font_px, self.vertical, rows)
+        if rows:
+            # Move the rendered rows by as much as the layout moved since then.
+            before, base = row_boxes(self.rendered, self.output, self.font_px, self.vertical, rows)
+            for row in rows:
                 if row.slot < len(boxes):
-                    boxes[row.slot] = QRectF(*row.rect)
-                    shifts[row.slot] = row.shift
+                    boxes[row.slot] = QRectF(*row.rect).translated(
+                        boxes[row.slot].topLeft() - before[row.slot].topLeft())
+                    shifts[row.slot] += row.shift - base[row.slot]
         return boxes, shifts
 
-    def screen_boxes(self):
+    def _to_screen(self, box):
         rect, scale = self.viewport()
-        return [QRectF(rect.left() + b.left() * scale, rect.top() + b.top() * scale,
-                       b.width() * scale, b.height() * scale) for b in self.geometry_rows()[0]]
+        return QRectF(rect.left() + box.left() * scale, rect.top() + box.top() * scale,
+                      box.width() * scale, box.height() * scale)
+
+    def screen_boxes(self):
+        return [self._to_screen(box) for box in self.geometry_rows()[0]]
+
+    def ink_boxes(self):
+        """What each row covers on screen, with its readings and outlines."""
+        boxes = self.geometry_rows()[0]
+        covers = [self._to_screen(box) for box in boxes]
+        for row in self.measured:
+            if row.layer is not None and row.slot < len(boxes):
+                moved = boxes[row.slot].topLeft() - QPointF(*row.rect[:2])
+                ink = self._to_screen(QRectF(*row.layer.ink).translated(moved))
+                covers[row.slot] = covers[row.slot].united(ink)
+        return covers
+
+    def _draw_lyrics(self, p, r):
+        frame = self.frame
+        sx, sy = r.width() / frame.pixel_size[0], r.height() / frame.pixel_size[1]
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        def draw(image, origin, moved=QPointF()):
+            p.drawImage(QRectF(r.left() + origin[0] * sx + moved.x(), r.top() + origin[1] * sy + moved.y(),
+                               image.width() * sx, image.height() * sy), image)
+
+        rows = self.measured
+        if self.draft == self.rendered or not rows:
+            draw(frame.images[0], frame.origin)
+            return
+        boxes, scale = self.geometry_rows()[0], self.viewport()[1]
+        for row in sorted(rows, key=lambda row: row.line, reverse=True):  # The first line is on top.
+            if row.layer is not None and row.slot < len(boxes):
+                draw(row.layer.image, row.layer.origin, (boxes[row.slot].topLeft() - QPointF(*row.rect[:2])) * scale)
 
     def _label(self, p, key, center, value, color):
         text = f"{round(value)} px"
@@ -141,15 +193,25 @@ class LayoutCanvas(QWidget):
             p.drawLine(QPointF(r.left() - 5, y), QPointF(r.left(), y))
             p.drawText(QRectF(r.left() - 49, y - 10, 42, 20), Qt.AlignmentFlag.AlignCenter, str(i))
 
+    def _gap_x(self, r, y, row):
+        """Where the row spacing can be shown without hiding readings, or else the middle."""
+        covers = [box.adjusted(3, 3, -3, -3) for box in self.ink_boxes()[row:row + 2]]
+        for x in (r.center().x(), *(x for box in reversed(covers) for x in (box.left() - 32, box.right() + 32))):
+            tag = QRectF(x - 27, y - 11, 54, 22)
+            if r.left() <= tag.left() and tag.right() <= r.right() and not any(tag.intersects(box) for box in covers):
+                return x
+        return r.center().x()
+
     def _dimensions(self, p, r, scale, boxes):
         layout = self.draft
         if not self.vertical:
             m = layout.horizontal_margin_px
-            self._label(p, "horizontal_margin_px", QPointF(r.left() + m * scale, r.top() + 17), m, CYAN)
+            y = r.bottom() - 17 if layout.line_y_position == "top" else r.top() + 17  # Away from the lyrics.
+            self._label(p, "horizontal_margin_px", QPointF(r.left() + m * scale, y), m, CYAN)
             if len(boxes) > 1 and not layout.line_offsets_y:
                 i = min(min(self.selection, default=0), len(boxes) - 2)
                 y1, y2 = boxes[i].bottom(), boxes[i + 1].top()
-                x = r.center().x()
+                x = self._gap_x(r, (y1 + y2) / 2, i)
                 p.setPen(CYAN)
                 p.drawLine(QPointF(x, y1), QPointF(x, y2))
                 self._label(p, "line_gap_px", QPointF(x, (y1 + y2) / 2), layout.line_gap_px, CYAN)
@@ -159,7 +221,7 @@ class LayoutCanvas(QWidget):
             p.setPen(CYAN)
             p.drawLine(QPointF(x, y), QPointF(x, y + (1 if top else -1) * layout.line_y_margin_px * scale))
             self._label(p, "line_y_margin_px", QPointF(x, y + (-19 if top else 19)), layout.line_y_margin_px, CYAN)
-        if len(self.selection) == 1:
+        if boxes and len(self.selection) == 1:
             i = next(iter(self.selection))
             b = boxes[i]
             y = b.center().y()
@@ -196,8 +258,15 @@ class LayoutCanvas(QWidget):
         p.setClipRect(r)
         if self.guides:
             self._draw_guides(p, r, scale)
-        ready = self.preview is not None and self.preview.paint(p, r, 0)
-        boxes = self.screen_boxes()
+        measured = self.measured
+        # Rows that could not be cut apart fall back to blocks while they move.
+        movable = bool(measured) and (self.draft == self.rendered or any(row.layer for row in measured))
+        ready = self.frame is not None and (movable or not measured)
+        if ready:
+            self._draw_lyrics(p, r)
+        # A picture with another number of rows stays up without boxes until the next one arrives.
+        blocks = not ready and (self.frame is not None or not self.waiting)
+        boxes = self.screen_boxes() if movable or blocks else []
         shifts = self.geometry_rows()[1]
         accent = QColor(palette().accent_primary)
         for i, box in enumerate(boxes):
@@ -235,7 +304,8 @@ class LayoutCanvas(QWidget):
             p.setPen(CYAN)
             p.fillRect(self._rubber, QColor(98, 216, 239, 35))
             p.drawRect(self._rubber)
-        show = len(self.selection) == 1 and not self.vertical and self._drag is None and self.editor.isHidden()
+        show = bool(boxes) and len(self.selection) == 1 and not self.vertical
+        show = show and self._drag is None and self.editor.isHidden()
         if show:
             i = next(iter(self.selection))
             b = boxes[i]
@@ -245,11 +315,12 @@ class LayoutCanvas(QWidget):
             self.toolbar.adjustSize()
             width, height = self.toolbar.width(), self.toolbar.height()
             x = max(0, min(self.width() - width, b.center().x() - width / 2))
-            # Keep the buttons clear of adjacent lyrics and editable dimensions.
-            obstacles = boxes + [rect for rect, _ in self._labels.values()]
-            for y in (b.top() - height - 8, b.bottom() + 8,
-                      min(box.top() for box in boxes) - height - 8,
-                      max(box.bottom() for box in boxes) + 8):
+            # Keep the buttons clear of lyrics, readings and editable dimensions.
+            covers = self.ink_boxes()
+            obstacles = covers + [rect for rect, _ in self._labels.values()]
+            for y in (covers[i].top() - height - 8, covers[i].bottom() + 8,
+                      min(box.top() for box in covers) - height - 8,
+                      max(box.bottom() for box in covers) + 8):
                 candidate = QRectF(x, y, width, height)
                 if 0 <= y <= self.height() - height and not any(candidate.intersects(rect) for rect in obstacles):
                     self.toolbar.move(round(x), round(y))

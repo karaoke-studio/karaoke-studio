@@ -1165,6 +1165,7 @@ class SubtitleRenderWindow(QWidget):
     @_video_path.setter
     def _video_path(self, value: Optional[Path]) -> None:
         self._project_document.video_path = value
+        self._refresh_layout_canvas()
 
     @property
     def _video_info(self) -> Optional[MediaInfo]:
@@ -2323,7 +2324,13 @@ class SubtitleRenderWindow(QWidget):
             self._auto_save_timer.stop()
         self._refresh_project_title()
 
+    def _refresh_layout_canvas(self) -> None:
+        """布局页画布显示当前字幕源的歌词和背景视频；画布会合并多次通知，隐藏时不读取。"""
+        if hasattr(self, "_property_panel"):
+            self._property_panel.refresh_layout_source()
+
     def _mark_project_dirty(self) -> None:
+        self._refresh_layout_canvas()
         if self._loading_project:
             return
         was_dirty, had_save_error = self._project_session.mark_dirty()
@@ -8096,6 +8103,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _refresh_source_ui(self) -> None:
         """刷新歌词面板的字幕源下拉；无主字幕时隐藏。"""
+        self._refresh_layout_canvas()
         self._push_timing_context()
         if self._timing_track is None:
             self._active_source_index = 0
@@ -8194,6 +8202,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _refresh_lyrics_panel_source(self, *, yield_cb=None) -> None:
         """把当前选中源的行喂给歌词列表。"""
+        self._refresh_layout_canvas()
         if self._title_source_active:
             title = self._active_title_overlay()
             if title is not None and self._timing_track is not None:

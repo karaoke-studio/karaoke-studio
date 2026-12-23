@@ -147,8 +147,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     _ALIGN_SEGMENT_OPTIONS,
     _POSITION_SEGMENT_OPTIONS,
     _GlyphSegment,
-    _LayoutSchematic,
-    _SchematicBoard,
+    LayoutBoard,
     ResponsiveFieldGrid as _ResponsiveFieldGrid,
     ResponsivePropertyPair as _ResponsivePropertyPair,
     ResponsiveRoleHeader as _ResponsiveRoleHeader,
@@ -1147,8 +1146,8 @@ class PropertyPanel(QWidget):
             spin_factory=_spin,
             plain_card_factory=lambda: _plain_card(self._section_parent),
             glyph_segment_factory=_GlyphSegment,
-            layout_schematic_factory=_LayoutSchematic,
-            schematic_board_factory=_SchematicBoard,
+            layout_stage_factory=self._make_layout_stage,
+            layout_board_factory=LayoutBoard,
         )
         from .roles.editor import RoleEditor
         self._role_page_builder = RolePropertyPageBuilder(
@@ -1378,8 +1377,6 @@ class PropertyPanel(QWidget):
                 combo.refresh_inheritance_caption()
         elif route == "layout":
             self._sync_layout_controls(self._pending_layout_index)
-            if self._layout_output_size:
-                self._sync_schematic_size(*self._layout_output_size)
         elif route == "timing":
             self._sync_timing_controls()
             if self._timing_scope_names:
@@ -1736,7 +1733,7 @@ class PropertyPanel(QWidget):
             self._syncing = was_syncing
 
     def set_output_size(self, width: int, height: int) -> None:
-        """Update output-dependent preset resolution and layout schematic."""
+        """Update output-dependent preset resolution and layout canvas."""
         width = int(width)
         height = int(height)
         if width <= 0 or height <= 0:
@@ -1746,15 +1743,8 @@ class PropertyPanel(QWidget):
         if hasattr(self, '_line_band_enabled_switch'):
             self._sync_line_band_controls()
         self._layout_output_size = (width, height)
-        if "layout" not in self._pending_pages:
-            self._sync_schematic_size(width, height)
-
-    def _sync_schematic_size(self, width: int, height: int) -> None:
-        if hasattr(self, "_layout_schematic"):
-            self._layout_schematic.set_output_size(width, height)
-        if hasattr(self, "_schematic_board"):
-            self._schematic_board._sync(force=True)
-            self._schematic_board.updateGeometry()
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.set_output_size((width, height))
 
     def set_n3_template_lyrics_directory(self, path: Optional[Path]) -> None:
         """Set the project lyrics directory used for delayed bitmap lookup."""
@@ -4555,12 +4545,33 @@ class PropertyPanel(QWidget):
         return assign_btn_row
 
     def _make_row_structure_section(self) -> QFrame:
-        section = self._layout_page_builder.make_row_structure_section()
-        self._layout_schematic.activated.connect(self._open_layout_editor)
-        return section
+        return self._layout_page_builder.make_row_structure_section()
+
+    def _make_layout_stage(self, parent: QWidget) -> QWidget:
+        """The canvas on the layout page. It edits the project directly."""
+        from .layout_stage import LayoutStage
+
+        stage = LayoutStage(self._editable_layout(), self._style, self._layout_output_size or (1920, 1080),
+                            parent=parent, compact=True)
+        stage.set_provider(self._layout_source_provider)
+        stage.edited.connect(self._on_layout_stage_edited)
+        stage.expandRequested.connect(self._open_layout_editor)
+        return stage
+
+    def _on_layout_stage_edited(self, layout, commit: bool) -> None:
+        if commit and layout != self._editable_layout():
+            self._apply_edited_layout(layout)
+            self._sync_layout_editor_controls()
 
     def set_layout_source_provider(self, provider):
         self._layout_source_provider = provider
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.set_provider(provider)
+
+    def refresh_layout_source(self) -> None:
+        """The lyrics or the background video changed."""
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.reload()
 
     def _editable_layout(self):
         source = self._current_layout_source()
@@ -4578,7 +4589,8 @@ class PropertyPanel(QWidget):
         index = self._current_layout_index()
         source = self._layout_source_provider() if self._layout_source_provider else LayoutSource()
         editor = LayoutEditor(original, self._style, self._layout_output_size or (1920, 1080),
-                              source, self._layout_usage_text(original.name), self)
+                              source, self._layout_usage_text(original.name), self,
+                              page=self._layout_stage.page if self._layout_source_provider else None)
         self._layout_editor = editor
 
         def finish(result):
@@ -4799,7 +4811,7 @@ class PropertyPanel(QWidget):
             self._sync_vertical_margin_enabled()
         finally:
             self._syncing = was_syncing
-        self._refresh_layout_schematic()
+        self._refresh_layout_stage()
 
     def _on_layout_combo_changed(self) -> None:
         if self._syncing:
@@ -5032,14 +5044,11 @@ class PropertyPanel(QWidget):
             self._apply_edited_layout(updated)
             self._rebuild_line_alignment_rows()
 
-    def _refresh_layout_schematic(self) -> None:
-        if "layout" in self._pending_pages or not hasattr(self, "_layout_schematic"):
+    def _refresh_layout_stage(self) -> None:
+        if "layout" in self._pending_pages or not hasattr(self, "_layout_stage"):
             return
-        self._layout_schematic.set_state(
-            layout=self._editable_layout(),
-            font_px=max(int(self._style.font_size_px), 1),
-            vertical=bool(self._style.vertical),
-        )
+        self._layout_stage.set_appearance(self._style)
+        self._layout_stage.set_layout(self._editable_layout())
 
     def _make_timing_section(self) -> QFrame:
         return self._timing_page_builder.make_section()
@@ -8249,8 +8258,8 @@ class PropertyPanel(QWidget):
                 self._sync_character_layout_controls()
         finally:
             self._syncing = False
-        # 布局示意图跟随所有影响排版的修改（set_state 内部有变更判重）
-        self._refresh_layout_schematic()
+        # 布局画布跟随所有影响排版的修改（隐藏时不渲染，相同画面不重复渲染）
+        self._refresh_layout_stage()
         self._sync_font_preview()
         self.styleChanged.emit(self._style)
 

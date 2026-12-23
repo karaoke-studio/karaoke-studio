@@ -69,8 +69,6 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (  # noq
 )
 from krok_helper.subtitle_render.frontend.properties.property_panel import (  # noqa: E402
     _ColorDialog,
-    _LayoutSchematic,
-    _SchematicBoard,
     _StylePresetDetailsDialog,
     ColorButton,
     PropertyPanel,
@@ -4051,201 +4049,77 @@ def test_subtitle_preview_frame_keeps_child_at_16_9(qapp):
     assert geometry.width() / geometry.height() == pytest.approx(16 / 9, rel=0.003)
 
 
-def test_layout_schematic_tracks_output_resolution_and_aspect_ratio(qapp):
-    schematic = _LayoutSchematic()
-
-    assert (schematic._virtual_width, schematic._virtual_height) == (1920, 1080)
-
-    # Same aspect ratio changes pixel mapping even though the widget shape is stable.
-    schematic.set_output_size(3840, 2160)
-    assert (schematic._virtual_width, schematic._virtual_height) == (3840, 2160)
-    assert schematic.width() / schematic.height() == pytest.approx(16 / 9, rel=0.01)
-
-    # A non-16:9 output also changes the visible curtain shape.
-    schematic.set_output_size(1024, 768)
-    assert (schematic._virtual_width, schematic._virtual_height) == (1024, 768)
-    assert schematic.width() / schematic.height() == pytest.approx(4 / 3, rel=0.01)
-
-
-def test_property_panel_forwards_output_size_to_layout_schematic(qapp):
-    panel = PropertyPanel()
-
-    panel.set_output_size(3840, 2160)
-
-    assert panel._n3_template_target_height == 2160
-    assert panel._layout_schematic._virtual_width == 3840
-    assert panel._layout_schematic._virtual_height == 2160
-
-
-def test_schematic_board_places_margin_controls_beside_and_below_screen(qapp):
-    left = QWidget()
-    top_left = QWidget()
-    top_center = QWidget()
-    bottom_left = QWidget()
-    bottom_right = QWidget()
-    center = QWidget()
-    bottom = QWidget()
-    right = QWidget()
-    left.setFixedSize(100, 60)
-    top_left.setFixedSize(100, 40)
-    top_center.setFixedSize(120, 40)
-    bottom_left.setFixedSize(120, 40)
-    bottom_right.setFixedSize(120, 24)
-    center.setFixedSize(320, 180)
-    bottom.setFixedSize(180, 32)
-    right.setFixedSize(100, 60)
-    board = _SchematicBoard(
-        left,
-        center,
-        bottom,
-        right,
-        top_left=top_left,
-        top_center=top_center,
-        bottom_left=bottom_left,
-        bottom_right=bottom_right,
-    )
-
-    board.resize(700, 240)
-    board.show()
-    qapp.processEvents()
-
-    assert left.geometry().right() < center.geometry().left()
-    assert center.geometry().left() - left.geometry().right() <= 13
-    assert top_left.geometry().right() < center.geometry().left()
-    assert top_left.geometry().top() == center.geometry().top()
-    assert top_center.geometry().bottom() < center.geometry().top()
-    assert top_center.geometry().center().x() == pytest.approx(
-        center.geometry().center().x(), abs=1
-    )
-    assert bottom_left.geometry().bottom() == bottom.geometry().bottom()
-    assert bottom_right.geometry().center().y() == bottom.geometry().center().y()
-    assert bottom_right.geometry().right() == board.contentsRect().right()
-    assert bottom_left.geometry().right() < center.geometry().left()
-    assert left.geometry().center().y() == pytest.approx(
-        center.geometry().center().y(), abs=1
-    )
-    assert bottom.geometry().top() > center.geometry().bottom()
-    assert bottom.geometry().center().x() == pytest.approx(
-        center.geometry().center().x(), abs=1
-    )
-
-
-def test_layout_schematic_preserves_columns_until_controls_would_collide(qapp):
+def _show_layout_page(qapp, width, height=900):
     panel = PropertyPanel()
     panel.setCurrentIndex(1)
-    # 「强制顶底(N3)」+「启用文字咬合」并排加宽右下角，三列断点随之抬高。
-    panel.resize(780, 800)
+    panel.resize(width, height)
     panel.show()
+    for _ in range(3):  # The canvas height follows its width one pass later.
+        qapp.processEvents()
+    return panel
+
+
+def _board_rects(panel):
+    board = panel._layout_board
+    widgets = (panel._layout_navigation, panel._layout_assignment_actions, panel._layout_stage,
+               panel._layout_margin_group, panel._line_alignments_box,
+               panel._character_layout_group, panel._page_anchor_checks)
+    rects = [QRect(widget.mapTo(board, QPoint()), widget.size()) for widget in widgets]
+    for i, rect in enumerate(rects):
+        assert board.rect().contains(rect)
+        assert not any(rect.intersects(other) for other in rects[i + 1:])
+    return rects
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1024, 768), (1080, 1920)])
+def test_layout_canvas_keeps_output_ratio(qapp, size):
+    panel = _show_layout_page(qapp, 1000)
+    panel.set_output_size(*size)
     qapp.processEvents()
+    canvas = panel._layout_stage.canvas
+    screen, scale = canvas.viewport()
 
-    assert panel._schematic_board._wide is True
-    assert panel._schematic_board.height() < 300
-    assert panel._layout_navigation.geometry().top() == (
-        panel._layout_assignment_actions.geometry().top()
-    )
-    assert panel._smart_horizontal_field.mapTo(
-        panel._schematic_board, QPoint()
-    ).x() < panel._layout_schematic.geometry().left()
-    assert panel._layout_schematic.geometry().right() < (
-        panel._line_alignments_box.geometry().left()
-    )
+    assert panel._n3_template_target_height == size[1]
+    assert canvas.output == size
+    assert screen.width() / screen.height() == pytest.approx(size[0] / size[1])
+    assert canvas.rect().contains(screen.toAlignedRect())
+    assert canvas.height() <= panel._layout_stage.height_limit
+    panel.close()
 
 
-def test_layout_schematic_reflows_into_semantic_groups(qapp):
-    panel = PropertyPanel()
-    panel.setCurrentIndex(1)
-    panel.resize(700, 1000)
-    panel.show()
-    qapp.processEvents()
+def test_layout_board_moves_settings_below_a_narrow_canvas(qapp):
+    # Wide: the settings sit beside a canvas that takes the remaining width.
+    panel = _show_layout_page(qapp, 960)
+    navigation, actions, canvas, margins, rows, characters, checks = _board_rects(panel)
+    assert panel._layout_board.beside
+    assert canvas.width() > 480
+    assert actions.left() > navigation.right() and actions.top() < canvas.top()
+    assert margins.left() > canvas.right() and margins.top() == canvas.top()
+    assert margins.bottom() < rows.top() < characters.top() < checks.top()
+    panel.close()
 
-    board = panel._schematic_board
-    assert board.width() < board._wide_width_hint()
-    assert board._wide is False
-    # 旧的单列堆叠把卡片撑到约 720px；分组压缩后应显著更低。
-    assert board.height() < 600
+    # Narrow: the canvas takes the full width and the settings form two columns.
+    panel = _show_layout_page(qapp, 720)
+    *_, canvas, margins, rows, characters, checks = _board_rects(panel)
+    assert not panel._layout_board.beside
+    assert canvas.width() == panel._layout_board.width()
+    assert canvas.bottom() < margins.top() == rows.top()
+    assert rows.left() > margins.right()
+    assert characters.top() == checks.top() > margins.bottom()
 
-    schematic = panel._layout_schematic.mapTo(board, QPoint())
-    line_position = panel._line_position_field.mapTo(board, QPoint())
-    vertical_margin = panel._vertical_margin_field.mapTo(board, QPoint())
-    left_controls = panel._left_layout_controls.mapTo(board, QPoint())
-    line_alignments = panel._line_alignments_box.mapTo(board, QPoint())
-    character_layout = panel._character_layout_group.mapTo(board, QPoint())
-    page_anchors = panel._page_anchor_checks.mapTo(board, QPoint())
-
-    # 余白组：示意图在左，水平余白组（智能水平 + 左右余白）居中，
-    # 垂直余白组（上下配置 + 下余白）在右。同类属性不拆散。
-    assert left_controls.x() >= schematic.x() + panel._layout_schematic.width()
-    assert line_position.x() > left_controls.x()
-    assert vertical_margin.x() == line_position.x()
-    assert vertical_margin.y() > line_position.y()
-
-    # 行组：字符排版在示意图下方，行布局在右；两组同一行。
-    assert character_layout.y() >= schematic.y() + panel._layout_schematic.height()
-    assert line_alignments.y() == character_layout.y()
-    assert line_alignments.x() > character_layout.x()
-
-    # 页锚点单独铺底。
-    assert page_anchors.y() > character_layout.y()
-
-    for widget in (
-        panel._layout_navigation,
-        panel._layout_assignment_actions,
-        panel._line_position_field,
-        panel._layout_schematic,
-        panel._vertical_margin_field,
-        panel._left_layout_controls,
-        panel._character_layout_group,
-        panel._line_alignments_box,
-        panel._page_anchor_checks,
-    ):
-        top_left = widget.mapTo(board, QPoint())
-        assert top_left.x() >= 0
-        assert top_left.x() + widget.width() <= board.width()
-
-
-def test_layout_schematic_stacks_semantic_groups_at_minimum_width(qapp):
-    panel = PropertyPanel()
-    panel.setCurrentIndex(1)
-    panel.resize(480, 1000)
-    panel.show()
-    qapp.processEvents()
-
-    board = panel._schematic_board
-    assert board._wide is False
-    assert board.height() < 700
-
-    schematic = panel._layout_schematic.mapTo(board, QPoint())
-    horizontal = panel._left_layout_controls.mapTo(board, QPoint())
-    line_position = panel._line_position_field.mapTo(board, QPoint())
-    vertical_margin = panel._vertical_margin_field.mapTo(board, QPoint())
-    character = panel._character_layout_group.mapTo(board, QPoint())
-    line = panel._line_alignments_box.mapTo(board, QPoint())
-    anchors = panel._page_anchor_checks.mapTo(board, QPoint())
-
-    # 示意图独占一行；余白组在下一行并排：水平余白在左、垂直余白在右。
-    assert horizontal.y() > schematic.y() + panel._layout_schematic.height()
-    assert line_position.y() == horizontal.y()
-    assert vertical_margin.x() == line_position.x()
-    assert vertical_margin.y() > line_position.y()
-    # 行组窄到放不下时上下排列：字符排版在上，行布局在下；锚点铺底。
-    assert character.y() > horizontal.y()
-    assert line.y() > character.y()
-    assert anchors.y() > line.y()
-
-    for widget in (
-        panel._layout_navigation,
-        panel._layout_assignment_actions,
-        panel._line_position_field,
-        panel._layout_schematic,
-        panel._vertical_margin_field,
-        panel._left_layout_controls,
-        panel._character_layout_group,
-        panel._line_alignments_box,
-        panel._page_anchor_checks,
-    ):
-        top_left = widget.mapTo(board, QPoint())
-        assert top_left.x() >= 0
-        assert top_left.x() + widget.width() <= board.width()
+    # The same panel can shrink to one column and grow back.
+    panel.resize(480, 1200)
+    for _ in range(3):
+        qapp.processEvents()
+    navigation, actions, canvas, margins, rows, characters, checks = _board_rects(panel)
+    assert navigation.bottom() < actions.top() < canvas.top()
+    assert canvas.bottom() < margins.top() < rows.top() < characters.top() < checks.top()
+    panel.resize(960, 900)
+    for _ in range(3):
+        qapp.processEvents()
+    _board_rects(panel)
+    assert panel._layout_board.beside
+    panel.close()
 
 
 def test_property_cards_keep_full_width_at_workspace_minimum_and_side_by_side(qapp):
@@ -4312,96 +4186,17 @@ def test_property_panel_basic_page_has_no_screen_section(qapp):
 
 
 def test_layout_navigation_is_merged_above_row_structure(qapp):
-    panel = PropertyPanel()
-    panel.setCurrentIndex(1)
-    panel.resize(1000, 800)
-    panel.show()
-    qapp.processEvents()
-
+    panel = _show_layout_page(qapp, 1000)
     basic_layout = panel.widget(1).widget().layout()
+
     assert basic_layout.itemAt(0).widget() is panel._layout_section
-    assert panel._layout_section.height() < 360
     assert panel._layout_section.isAncestorOf(panel._layout_navigation)
-    assert panel._layout_navigation.geometry().right() < (
-        panel._layout_assignment_actions.geometry().left()
-    )
-    assert panel._layout_navigation.geometry().top() == (
-        panel._layout_assignment_actions.geometry().top()
-    )
-    assert panel._layout_navigation.geometry().right() < (
-        panel._line_position_field.geometry().left()
-    )
-    assert panel._line_position_field.geometry().right() < (
-        panel._layout_assignment_actions.geometry().left()
-    )
     assert panel._layout_navigation.width() < panel._layout_section.width()
-    assert not panel._layout_navigation.isAncestorOf(panel._smart_horizontal_field)
-    smart_top_left = panel._smart_horizontal_field.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert smart_top_left.x() + panel._smart_horizontal_field.width() < (
-        panel._layout_schematic.geometry().left()
-    )
-    assert smart_top_left.y() == panel._layout_schematic.geometry().top()
-    horizontal_margin_top_left = panel._horizontal_margin_field.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert horizontal_margin_top_left.y() > (
-        smart_top_left.y() + panel._smart_horizontal_field.height()
-    )
-    assert panel._line_position_field.geometry().bottom() < (
-        panel._layout_schematic.geometry().top()
-    )
-    assert panel._line_position_field.geometry().center().x() == pytest.approx(
-        panel._layout_schematic.geometry().center().x(), abs=1
-    )
-    character_top_left = panel._character_layout_group.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert character_top_left.y() > (
-        horizontal_margin_top_left.y() + panel._horizontal_margin_field.height()
-    )
-    assert character_top_left.x() + panel._character_layout_group.width() < (
-        panel._layout_schematic.geometry().left()
-    )
     assert 105 <= panel._letter_spacing_spin.width() <= 120
     assert 105 <= panel._space_width_spin.width() <= 120
-    horizontal_gap = panel._layout_schematic.geometry().left() - (
-        horizontal_margin_top_left.x() + panel._horizontal_margin_field.width()
-    )
-    line_margin_top_left = panel._line_margin_spin.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    vertical_gap = line_margin_top_left.y() - (
-        panel._layout_schematic.geometry().top()
-        + panel._layout_schematic.height()
-    )
-    assert horizontal_gap == pytest.approx(vertical_gap, abs=1)
-    assert panel._letter_spacing_spin.height() == panel._line_margin_spin.height()
-    assert panel._space_width_spin.height() == panel._line_margin_spin.height()
-    letter_top_left = panel._letter_spacing_spin.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    space_top_left = panel._space_width_spin.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    line_margin_bottom = line_margin_top_left.y() + panel._line_margin_spin.height()
-    assert letter_top_left.y() + panel._letter_spacing_spin.height() == (
-        line_margin_bottom
-    )
-    assert space_top_left.y() + panel._space_width_spin.height() == (
-        line_margin_bottom
-    )
-    biting_top_left = panel._allow_biting_check.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert biting_top_left.y() + panel._allow_biting_check.height() / 2 == pytest.approx(
-        line_margin_top_left.y() + panel._line_margin_spin.height() / 2,
-        abs=1,
-    )
-    assert biting_top_left.x() + panel._allow_biting_check.width() - 1 == (
-        panel._schematic_board.contentsRect().right()
-    )
+    for spin in (panel._letter_spacing_spin, panel._space_width_spin, panel._horizontal_margin_spin):
+        assert spin.height() == panel._line_margin_spin.height()
+    panel.close()
 
 
 def test_property_panel_uses_scrollable_icon_tabs_in_expected_order(qapp):
@@ -5166,7 +4961,7 @@ def test_font_picker_switches_slots_and_spacing_lives_on_layout_page(qapp):
     assert not panel._font_tab_panel.isAncestorOf(panel._letter_spacing_spin)
     assert not panel._font_tab_panel.isAncestorOf(panel._space_width_spin)
     assert not panel._character_layout_section.isAncestorOf(panel._allow_biting_check)
-    assert panel._schematic_board.isAncestorOf(panel._allow_biting_check)
+    assert panel._layout_board.isAncestorOf(panel._allow_biting_check)
 
     panel.set_style(
         Style(font_family="Yu Gothic UI", font_size_px=70, font_weight=800)
@@ -11151,8 +10946,7 @@ def test_video_import_syncs_output_size_and_rescales_style(qapp, monkeypatch, tm
     assert win._style.line_gap_px == 90
     assert win._preview_panel.canvas._output_width == 3840
     assert win._preview_panel.canvas._output_height == 2160
-    assert win._property_panel._layout_schematic._virtual_width == 3840
-    assert win._property_panel._layout_schematic._virtual_height == 2160
+    assert win._property_panel._layout_stage.canvas.output == (3840, 2160)
 
     win.load_video(video_720p)
 
@@ -11163,8 +10957,7 @@ def test_video_import_syncs_output_size_and_rescales_style(qapp, monkeypatch, tm
     assert win._style.stroke_width_px == 10
     assert win._style.layout_reference_height == 720
     assert win._style.line_gap_px == 30
-    assert win._property_panel._layout_schematic._virtual_width == 1280
-    assert win._property_panel._layout_schematic._virtual_height == 720
+    assert win._property_panel._layout_stage.canvas.output == (1280, 720)
     win._flush_persisted_state_save()
     assert provider.data["screen"]["width"] == 1280
     assert provider.data["screen"]["height"] == 720
@@ -11238,8 +11031,7 @@ def test_main_window_export_screen_controls_update_and_persist(qapp, monkeypatch
     assert win._export_fps_combo.currentData() == 60
     assert win._preview_panel.canvas._output_width == 3840
     assert win._preview_panel.canvas._output_height == 2160
-    assert win._property_panel._layout_schematic._virtual_width == 3840
-    assert win._property_panel._layout_schematic._virtual_height == 2160
+    assert win._property_panel._layout_stage.canvas.output == (3840, 2160)
     assert provider.data["screen"] == {
         "preset_key": "uhd_4k",
         "par": "1:1",

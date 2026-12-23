@@ -7,6 +7,7 @@ from typing import Any, Callable
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -61,15 +62,15 @@ class LayoutPropertyPageBuilder:
         spin_factory: Callable[..., Any] = timing_spin,
         plain_card_factory: Callable[..., Any] | None = None,
         glyph_segment_factory: Callable[..., Any] | None = None,
-        layout_schematic_factory: Callable[..., Any] | None = None,
-        schematic_board_factory: Callable[..., Any] | None = None,
+        layout_stage_factory: Callable[..., Any] | None = None,
+        layout_board_factory: Callable[..., Any] | None = None,
     ) -> None:
         self._host = host
         self._spin_factory = spin_factory
         self._plain_card_factory = plain_card_factory
         self._glyph_segment_factory = glyph_segment_factory
-        self._layout_schematic_factory = layout_schematic_factory
-        self._schematic_board_factory = schematic_board_factory
+        self._layout_stage_factory = layout_stage_factory
+        self._layout_board_factory = layout_board_factory
 
     def make_viewport_section(self) -> QFrame:
         host = self._host
@@ -258,8 +259,8 @@ class LayoutPropertyPageBuilder:
             for factory in (
                 self._plain_card_factory,
                 self._glyph_segment_factory,
-                self._layout_schematic_factory,
-                self._schematic_board_factory,
+                self._layout_stage_factory,
+                self._layout_board_factory,
             )
         ):
             raise RuntimeError("row-structure widget factories are required")
@@ -303,24 +304,6 @@ class LayoutPropertyPageBuilder:
         )
 
         host._smart_horizontal_field = host._make_smart_horizontal_field(section)
-        host._left_layout_controls = QWidget(section)
-        host._left_layout_controls.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Preferred,
-        )
-        left_controls_layout = QVBoxLayout(host._left_layout_controls)
-        left_controls_layout.setContentsMargins(0, 0, 0, 0)
-        left_controls_layout.setSpacing(8)
-        left_controls_layout.addWidget(
-            host._smart_horizontal_field,
-            0,
-            Qt.AlignmentFlag.AlignLeft,
-        )
-        left_controls_layout.addWidget(
-            host._horizontal_margin_field,
-            0,
-            Qt.AlignmentFlag.AlignRight,
-        )
         host._character_layout_group = host._make_character_layout_group(section)
 
         host._force_top_bottom_check = caption(CheckBox("强制顶底(N3)", section))
@@ -354,8 +337,6 @@ class LayoutPropertyPageBuilder:
         anchor_checks_layout.addWidget(host._force_top_bottom_check)
         anchor_checks_layout.addWidget(host._allow_biting_check)
 
-        host._layout_schematic = self._layout_schematic_factory(section)
-        host._layout_schematic.setFixedWidth(round(150 * 16 / 9))
         host._line_margin_spin = self._spin_factory(
             -LAYOUT_SIZE_MAX_PX,
             LAYOUT_SIZE_MAX_PX,
@@ -376,9 +357,9 @@ class LayoutPropertyPageBuilder:
         retain_policy = host._vertical_margin_field.sizePolicy()
         retain_policy.setRetainSizeWhenHidden(True)
         host._vertical_margin_field.setSizePolicy(retain_policy)
-        vertical_margin_layout = QHBoxLayout(host._vertical_margin_field)
+        vertical_margin_layout = QVBoxLayout(host._vertical_margin_field)
         vertical_margin_layout.setContentsMargins(0, 0, 0, 0)
-        vertical_margin_layout.setSpacing(8)
+        vertical_margin_layout.setSpacing(4)
         host._vertical_margin_label = caption(QLabel(
             "下余白",
             host._vertical_margin_field,
@@ -390,20 +371,39 @@ class LayoutPropertyPageBuilder:
         vertical_margin_layout.addWidget(host._vertical_margin_label)
         vertical_margin_layout.addWidget(host._line_margin_spin)
 
-        host._schematic_board = self._schematic_board_factory(
-            QWidget(section),
-            host._layout_schematic,
+        host._layout_margin_group = QWidget(section)
+        margins = QGridLayout(host._layout_margin_group)
+        margins.setContentsMargins(0, 0, 0, 0)
+        margins.setHorizontalSpacing(12)
+        margins.setVerticalSpacing(8)
+        for index, field in enumerate((
+            host._line_position_field,
+            host._smart_horizontal_field,
+            host._horizontal_margin_field,
             host._vertical_margin_field,
-            host._make_line_alignments_box(section),
+        )):
+            margins.addWidget(
+                field,
+                index // 2,
+                index % 2,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+            )
+
+        line_alignments = host._make_line_alignments_box(section)
+        host._layout_stage = self._layout_stage_factory(section)
+        host._layout_board = self._layout_board_factory(
+            navigation,
+            assignment_actions,
+            host._layout_stage,
+            (
+                host._layout_margin_group,
+                line_alignments,
+                host._character_layout_group,
+                host._page_anchor_checks,
+            ),
             section,
-            header_left=navigation,
-            header_right=assignment_actions,
-            top_left=host._left_layout_controls,
-            top_center=host._line_position_field,
-            bottom_left=host._character_layout_group,
-            bottom_right=host._page_anchor_checks,
         )
-        layout.addWidget(host._schematic_board)
+        layout.addWidget(host._layout_board)
         return section
 
     def _add_spin(

@@ -4,44 +4,21 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 
-from PyQt6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
+from PyQt6.QtCore import QEvent, QSignalBlocker, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import (
-    QFormLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QVBoxLayout, QWidget,
-)
-from qfluentwidgets import CheckBox
+from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from ...engine.value_signature import value_signature
 from ..widgets.theme import control_qss, palette, themed
-from .controls.inputs import WheelFocusedComboBox, WheelFocusedSpinBox
+from .controls.inputs import WheelFocusedSpinBox
 from .controls.layout import _ALIGN_SEGMENT_OPTIONS, _POSITION_SEGMENT_OPTIONS, _GlyphSegment
-from .controls.skia_thumbnail_service import SkiaThumbnailSlot
-from .layout_canvas import LayoutCanvas
 from .layout_edit import LIMIT, offsets, realign, resize_rows
-from .layout_preview import LayoutSource, VideoStill, page_clip, page_video_ms, preview_pages
-from .text import PropertyDialog, add_choice, bind, caption, icon_tip, t
-
-
-def button(text, slot):
-    widget = caption(QPushButton(text))
-    widget.setAutoDefault(False)
-    widget.setMinimumHeight(32)
-    widget.clicked.connect(slot)
-    return widget
+from .layout_preview import LayoutSource
+from .layout_stage import LayoutStage, button, check, choices
+from .text import PropertyDialog, bind, caption, icon_tip, t
 
 
 def label(text):
     return caption(QLabel(text))
-
-
-def choices(items, slot):
-    widget = WheelFocusedComboBox()
-    widget.setMinimumHeight(32)
-    for text, key in items:
-        add_choice(widget, text, key)
-    widget.currentIndexChanged.connect(lambda: slot(widget.currentData()))
-    return widget
 
 
 def spin(slot):
@@ -51,13 +28,6 @@ def spin(slot):
     widget.setMinimumHeight(32)
     widget.setKeyboardTracking(False)
     widget.valueChanged.connect(slot)
-    return widget
-
-
-def check(text, initial, slot):
-    widget = caption(CheckBox(text))
-    widget.setChecked(initial)
-    widget.toggled.connect(slot)
     return widget
 
 
@@ -75,27 +45,18 @@ def _stylesheet():
 
 
 class LayoutEditor(PropertyDialog):
-    def __init__(self, layout, style, size, source=LayoutSource(), usage="", parent=None):
+    def __init__(self, layout, style, size, source=LayoutSource(), usage="", parent=None, page=None):
         super().__init__(parent)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.setObjectName("LayoutEditor")
         bind(self.setWindowTitle, "布局编辑器")
         available = self.screen().availableGeometry()
         self.resize(min(1320, round(available.width() * .93)), min(830, round(available.height() * .91)))
-        self.appearance = style
-        # The workbench stays interactive. Its active track may be reloaded
-        # while a page is queued for font discovery or rendering.
-        self.source = deepcopy(source)
-        self.pages, self.page = preview_pages(self.source, style, len(layout.line_alignments))
         self.history, self.history_index = [layout], 0
-        self.canvas = LayoutCanvas(size, style, self)
-        self.canvas.draft = layout
-        self.slot = SkiaThumbnailSlot(self.canvas, on_change=self._preview_ready)
-        self.timer = QTimer(self, interval=100, singleShot=True)
-        self.timer.timeout.connect(self._request_preview)
-        self.video = VideoStill(source, self)
-        self.video.finished.connect(self._video_ready)
-        self.finished.connect(self._stop)
+        # The workbench stays interactive and may reload its active track.
+        self.stage = LayoutStage(layout, style, size, deepcopy(source), self, page=page)
+        self.canvas = self.stage.canvas
+        self.finished.connect(self.stage.stop)
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
@@ -124,35 +85,7 @@ class LayoutEditor(PropertyDialog):
 
         body = QHBoxLayout()
         body.setSpacing(14)
-        left = QVBoxLayout()
-        left.addWidget(self.canvas, 1)
-        display = QHBoxLayout()
-        self.view = choices([("布局示意", "bars"), ("真实歌词", "lyrics")], self._view)
-        self.view.setEnabled(bool(self.pages))
-        display.addWidget(self.view)
-        self.video_box = check("视频背景", False, self._sync_video)
-        bind(self.video_box.setToolTip, "显示当前页第一句开始时的视频画面，仅在「真实歌词」下可用。")
-        self.video_box.setEnabled(False)
-        display.addWidget(self.video_box)
-        self.prev = button("‹", lambda: self._page(self.page - 1))
-        self.next = button("›", lambda: self._page(self.page + 1))
-        icon_tip(self.prev, "上一页")
-        icon_tip(self.next, "下一页")
-        self.page_label = QLabel()
-        self.longest = button("最长歌词", self._longest)
-        bind(self.longest.setToolTip, "跳到字数最多的歌词所在页")
-        for item in (self.prev, self.page_label, self.next, self.longest):
-            display.addWidget(item)
-            item.setVisible(bool(self.pages))
-        display.addStretch()
-        self.fit = button("适应窗口", lambda: self.canvas.set_zoom(1.))
-        display.addWidget(self.fit)
-        left.addLayout(display)
-        self.status = QLabel()
-        self.status.setObjectName("Detail")
-        self.status.setWordWrap(True)
-        left.addWidget(self.status)
-        body.addLayout(left, 1)
+        body.addWidget(self.stage, 1)
         body.addWidget(self._inspector())
         root.addLayout(body, 1)
 
@@ -170,15 +103,13 @@ class LayoutEditor(PropertyDialog):
         apply.setObjectName("Apply")
         bottom.addWidget(apply)
         root.addLayout(bottom)
-        self.canvas.edited.connect(self.edit)
-        self.canvas.selectionChanged.connect(self._selection)
-        self.canvas.zoomChanged.connect(self._zoom)
+        self.stage.edited.connect(self.edit)
+        self.stage.changed.connect(self._selection)
         for sequence, action in (("Ctrl+Z", self.undo_button.click), ("Ctrl+Y", self.redo_button.click),
                                  ("Ctrl+Shift+Z", self.redo_button.click), ("Ctrl+A", self._select_all)):
             QShortcut(QKeySequence(sequence), self, activated=action)
         themed(self, _stylesheet)
         self._sync()
-        self._status()
         self.canvas.setFocus()
 
     @property
@@ -213,7 +144,7 @@ class LayoutEditor(PropertyDialog):
         self.smart = choices([("左右余白对齐", "equal_margins"), ("中心位置对齐", "center_position"),
                               ("不调整", "none")], lambda v: self._field("smart_horizontal", v))
         for item in (self.smart, self.fields["horizontal_margin_px"]):
-            item.setEnabled(not self.appearance.vertical)
+            item.setEnabled(not self.canvas.vertical)
         main.addLayout(form)
         main.addWidget(label("智能水平"))
         main.addWidget(self.smart)
@@ -233,7 +164,7 @@ class LayoutEditor(PropertyDialog):
             bind(choose.setAccessibleName, "第 {row} 行", row=i + 1)
             choose.setCheckable(True)
             seg = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS)
-            seg.setDisabled(self.appearance.vertical)
+            seg.setDisabled(self.canvas.vertical)
             seg.valueChanged.connect(lambda v, j=i: self.edit(realign(self.draft, j, v)))
             remove = button("×", lambda _, j=i: self.edit(resize_rows(self.draft, j)))
             icon_tip(remove, "删除此行")
@@ -256,12 +187,6 @@ class LayoutEditor(PropertyDialog):
         main.addWidget(self.distance)
         main.addStretch()
         return area
-
-    def _zoom(self):
-        if self.canvas.zoom == 1.:
-            bind(self.fit.setText, "适应窗口")
-        else:
-            bind(self.fit.setText, "{zoom}% · 适应窗口", zoom=round(self.canvas.zoom * 100))
 
     def _toggle(self, key, on):
         setattr(self.canvas, key, on)
@@ -288,22 +213,11 @@ class LayoutEditor(PropertyDialog):
         self._field("line_offsets_y", [0] * len(self.draft.line_alignments) if free else [])
 
     def edit(self, layout, commit=True):
-        if layout != self.draft:
-            count = len(layout.line_alignments)
-            if self.pages and count != len(self.draft.line_alignments):
-                first = self.pages[self.page][0]
-                self.pages, _ = preview_pages(self.source, self.appearance, count)
-                self.page = next(i for i, page in enumerate(self.pages) if first in page)
-                self.canvas.measured = ()
-                self._sync_video()
-            self.canvas.draft = layout
-            self._invalidate()
+        self.stage.set_layout(layout, commit)
         if commit and layout != self.history[self.history_index]:
             self.history[self.history_index + 1:] = [layout]
             self.history_index += 1
         self._sync()
-        if commit and self.view.currentData() == "lyrics" and self.canvas.preview is None:
-            self.timer.start()
 
     def _history(self, step):
         self.history_index += step
@@ -312,8 +226,6 @@ class LayoutEditor(PropertyDialog):
     def _sync(self):
         layout = self.draft
         n = len(layout.line_alignments)
-        if any(i >= n for i in self.canvas.selection):
-            self.canvas.selection = {n - 1}
         self.undo_button.setEnabled(self.history_index > 0)
         self.redo_button.setEnabled(self.history_index + 1 < len(self.history))
         for combo, key in ((self.mode, bool(layout.line_offsets_y)), (self.smart, layout.smart_horizontal)):
@@ -322,7 +234,7 @@ class LayoutEditor(PropertyDialog):
         with QSignalBlocker(self.position):
             self.position.setValue(layout.line_y_position)
         bind(self.margin_label.setText, "上余白" if layout.line_y_position == "top" else "下余白")
-        self.fields["line_y_margin_px"].setEnabled(layout.line_y_position != "center" or self.appearance.vertical)
+        self.fields["line_y_margin_px"].setEnabled(layout.line_y_position != "center" or self.canvas.vertical)
         for key, field in self.fields.items():
             with QSignalBlocker(field):
                 field.setValue(getattr(layout, key))
@@ -333,11 +245,7 @@ class LayoutEditor(PropertyDialog):
                     seg.setValue(layout.line_alignments[i])
                 remove.setEnabled(n > 1)
         self.add.setEnabled(n < 8)
-        self.prev.setEnabled(self.page > 0)
-        self.next.setEnabled(self.page + 1 < len(self.pages))
-        self.page_label.setText(f"{self.page + 1} / {len(self.pages)}")
         self._selection()
-        self.canvas.update()
 
     def _selection(self):
         selected = self.canvas.selection
@@ -362,80 +270,7 @@ class LayoutEditor(PropertyDialog):
             detail += "\n" + t("智能水平调整 {value} px", value=f"{round(shifts[i]):+d}")
         self.distance.setText(detail)
 
-    def _page(self, index):
-        self.page = index
-        if self.view.currentData() != "lyrics":
-            self.view.setCurrentIndex(1)
-        else:
-            self._view("lyrics")
-        self._sync()
-
-    def _longest(self):
-        lines = self.source.track.lines
-        self._page(max(range(len(self.pages)), key=lambda i: max(
-            sum(len(c.text) for c in lines[j].chars) for j in self.pages[i])))
-
-    def _invalidate(self):
-        self.timer.stop()
-        self.canvas.preview = None
-        self.slot.clear()
-
-    def _view(self, key):
-        self._invalidate()
-        self.canvas.measured = ()
-        self._selection()
-        self.video_box.setEnabled(key == "lyrics" and self.source.video is not None)
-        self._sync_video()
-        self.canvas.update()
-        if key == "lyrics":
-            self._request_preview()
-        else:
-            self._status()
-
-    def _request_preview(self):
-        clip = page_clip(self.source.track, self.pages[self.page], self.appearance, self.draft, self.canvas.output)
-        self.slot.show(("layout-page", value_signature(clip)), lambda: clip)
-        self._preview_ready()
-
-    def _preview_ready(self):
-        if self.slot.ready:
-            self.canvas.preview = self.slot
-            self.canvas.measured = self.slot.rows
-            self._selection()
-            self.canvas.update()
-        self._status()
-
-    def _status(self):
-        if self.view.currentData() == "lyrics" and not self.slot.ready:
-            text = "正在排版…" if self.slot.loading or self.timer.isActive() else "歌词预览不可用，已显示示意图。"
-        else:
-            text = "框选或全选可整组拖动，双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。"
-        bind(self.status.setText, text)
-
-    def _sync_video(self):
-        """Follow the current page. Layout blocks never get a video behind them."""
-        if self.video_box.isEnabled() and self.video_box.isChecked():
-            image = self.video.frame(page_video_ms(self.source, self.pages[self.page]))
-            if image is None:
-                return  # Hold the previous page's frame instead of flashing black.
-            self.canvas.background = None if image.isNull() else image
-        else:
-            self.canvas.background = None
-        self.canvas.update()
-
-    def _video_ready(self, ok):
-        if ok:
-            self._sync_video()
-        elif self.video_box.isChecked():
-            self.video_box.setChecked(False)
-            bind(self.status.setText, "无法读取当前视频帧。")
-
-    def _stop(self):
-        self._invalidate()
-        self.video.close()
-
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.LanguageChange and hasattr(self, "distance"):
             self._selection()
-            self.canvas.update()

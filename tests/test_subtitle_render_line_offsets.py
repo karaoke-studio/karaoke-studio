@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 import pytest
+from PyQt6.QtCore import QRectF
 from PyQt6.QtWidgets import QApplication
 
 from krok_helper.subtitle_render.domain.models import (
@@ -74,7 +75,7 @@ def test_offset_editor_catalog_add_remove_and_restore(qapp):
     panel._on_line_offset_changed(0, -23)
     assert panel.subtitle_style.layouts[0].line_offsets_x == [-23, 5]
     assert panel.subtitle_style.line_offsets_x == []
-    assert panel._layout_schematic._bar_specs()[0][1] == -23
+    assert panel._layout_stage.draft.line_offsets_x == [-23, 5]
 
 
 def test_free_layout_roundtrip_scale_and_row_identity(qapp):
@@ -94,7 +95,8 @@ def test_free_layout_roundtrip_scale_and_row_identity(qapp):
     assert panel.subtitle_style.layouts[0].line_offsets_y == [0, -40, 21]
     panel._on_remove_line_alignment(1)
     assert panel.subtitle_style.layouts[0].line_offsets_y == [0, 21]
-    assert panel._layout_schematic._bar_specs()[1] == ("right", 4, 21)
+    draft = panel._layout_stage.draft
+    assert (draft.line_alignments[1], draft.line_offsets_x[1], draft.line_offsets_y[1]) == ("right", 4, 21)
     assert panel.subtitle_style.line_offsets_y == [13, -6]
     panel.close()
     panel.deleteLater()
@@ -147,7 +149,7 @@ def test_layout_canvas_transaction_drag_edit_and_undo(qtbot):
     panel.select_layout_index(1)
     changed = []
     panel.styleChanged.connect(changed.append)
-    QTest.mouseClick(panel._layout_schematic, Qt.MouseButton.LeftButton)
+    panel._layout_stage.expand.click()
     editor = panel._layout_editor
     qtbot.waitExposed(editor)
     canvas = editor.canvas
@@ -260,55 +262,55 @@ def _background_color(editor):
 @pytest.mark.parametrize("shift", [0, 700])
 def test_layout_editor_video_follows_the_page_and_only_backs_lyrics(qtbot, tmp_path, shift):
     editor = _video_editor(qtbot, tmp_path, shift=shift)
+    stage = editor.stage
 
     def wait_color(expected):
         qtbot.waitUntil(lambda: _background_color(editor) == expected, timeout=10000)
 
-    assert editor.view.currentData() == "bars"
-    assert not editor.video_box.isEnabled()
-    editor.view.setCurrentIndex(1)
-    assert editor.video_box.isEnabled()
-    editor.video_box.setChecked(True)
-    assert editor.page == 1
+    # Lyrics over the video are what the editor opens with.
+    assert stage.view.currentData() == "lyrics"
+    assert stage.video_box.isEnabled() and stage.video_box.isChecked()
+    assert stage.page == 1
     wait_color("green")
-    editor.next.click()
+    stage.next.click()
     wait_color("blue")
-    editor.prev.click()
+    stage.prev.click()
     assert _background_color(editor) == "green"  # Decoded frames are reused.
-    editor.longest.click()  # Its lyric starts after the video has ended.
+    stage.longest.click()  # Its lyric starts after the video has ended.
     wait_color(None)
-    assert editor.video_box.isChecked()
+    assert stage.video_box.isChecked()
 
     # Only the page where fast paging stops matters.
-    editor.video.frames.clear()
+    stage.video.frames.clear()
     for _ in range(3):
-        editor.prev.click()
+        stage.prev.click()
     wait_color("red")
 
-    editor.view.setCurrentIndex(0)
+    stage.view.setCurrentIndex(1)
     assert editor.canvas.background is None
-    assert not editor.video_box.isEnabled()
-    editor.view.setCurrentIndex(1)
-    assert editor.video_box.isEnabled() and editor.video_box.isChecked()
+    assert not stage.video_box.isEnabled()
+    stage.view.setCurrentIndex(0)
+    assert stage.video_box.isEnabled() and stage.video_box.isChecked()
     assert _background_color(editor) == "red"
 
     # A second row merges lines 1 and 2 into one page, which starts with line 1.
-    editor.next.click()
+    stage.next.click()
     wait_color("green")
     editor.add.click()
-    assert editor.pages == [(0, 1), (2, 3)] and editor.page == 0
+    assert stage.pages == [(0, 1), (2, 3)] and stage.page == 0
     wait_color("red")
     editor.reject()
 
 
 def test_layout_editor_video_failure_unchecks_and_reports(qtbot, tmp_path):
     editor = _video_editor(qtbot, tmp_path)
-    editor.source.video.unlink()
-    editor.view.setCurrentIndex(1)
-    editor.video_box.setChecked(True)
-    qtbot.waitUntil(lambda: not editor.video_box.isChecked(), timeout=10000)
+    stage = editor.stage
+    qtbot.waitUntil(lambda: _background_color(editor) == "green", timeout=10000)
+    stage.source.video.unlink()
+    stage.next.click()
+    qtbot.waitUntil(lambda: not stage.video_box.isChecked(), timeout=10000)
     assert editor.canvas.background is None
-    assert editor.status.text() == "无法读取当前视频帧。"
+    assert stage.status.text() == "无法读取当前视频帧。"
     editor.reject()
 
 
@@ -336,3 +338,174 @@ def test_layout_canvas_fits_video_with_black_bars(qtbot):
     # A square picture fills the middle half of a 2:1 output.
     assert [color(x) for x in (.05, .22, .28, .5, .72, .78, .95)] == [
         "#000000", "#000000", "#ff0000", "#ff0000", "#ff0000", "#000000", "#000000"]
+
+
+def _page_picture(layout, size, reading=30):
+    """Two rows drawn as solid blocks, each with a reading above it, like a rendered page."""
+    from PyQt6.QtGui import QColor, QImage, QPainter
+
+    from krok_helper.subtitle_render.frontend.properties.layout_edit import row_boxes
+    from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailRow, crop_loop, split_page_rows
+
+    boxes = [box.toRect() for box in row_boxes(layout, size, 50, False)[0]]
+    page, frames = QImage(*size, QImage.Format.Format_RGBA8888), {}
+    page.fill(0)
+    for t, box in enumerate(reversed(boxes)):
+        painter = QPainter(page)
+        painter.fillRect(box, QColor("#ff0000" if box == boxes[0] else "#0000ff"))
+        painter.fillRect(box.left(), box.top() - reading, 80, reading, QColor("#00ff00"))
+        painter.end()
+        frames[t] = page.copy()
+    rows = tuple(ThumbnailRow(i, (b.x(), b.y(), b.width(), b.height()), 0, 0, i) for i, b in enumerate(boxes))
+    return split_page_rows(replace(crop_loop(frames, size), rows=rows), 1.)
+
+
+def _pixel(canvas, x, y):
+    image = canvas.grab().toImage()
+    point = canvas._to_screen(QRectF(x, y, 0, 0)).topLeft() * image.devicePixelRatio()
+    return image.pixelColor(round(point.x()), round(point.y())).name()
+
+
+def test_lyrics_follow_the_drag_until_the_next_picture_arrives(qtbot):
+    from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
+
+    size = (1280, 720)
+    layout = LyricsLayout(line_offsets_y=[0, 0], smart_horizontal="none", line_gap_px=80)
+    canvas = LayoutCanvas(size, Style(), compact=True)
+    qtbot.addWidget(canvas)
+    canvas.resize(900, 560)
+    canvas.guides = False
+    canvas.draft = layout
+    picture = _page_picture(layout, size)
+    canvas.show_page(picture, layout)
+    first, second = canvas.geometry_rows()[0]
+    inside = first.left() + 40, first.center().y()
+    reading = first.left() + 40, first.top() - 15
+    assert (_pixel(canvas, *inside), _pixel(canvas, *reading)) == ("#ff0000", "#00ff00")
+
+    # Only the first row moves up by 200 px, together with its reading.
+    canvas.draft = replace(layout, line_offsets_y=[-200, 0])
+    assert canvas.geometry_rows()[0] == [first.translated(0, -200), second]
+    assert _pixel(canvas, *inside) == "#080b11"
+    assert _pixel(canvas, inside[0], inside[1] - 200) == "#ff0000"
+    assert _pixel(canvas, reading[0], reading[1] - 200) == "#00ff00"
+    assert _pixel(canvas, second.left() + 40, second.center().y()) == "#0000ff"
+
+    # Another number of rows keeps the old picture without boxes to grab.
+    canvas.draft = replace(layout, line_alignments=["left"] * 3, line_offsets_y=[0, 0, 0])
+    canvas.set_selection({0})
+    assert _pixel(canvas, *inside) == "#ff0000"
+    assert canvas.toolbar.isHidden()
+
+
+def test_alignment_buttons_stay_clear_of_readings(qtbot):
+    from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
+
+    size = (1280, 720)
+    canvas = LayoutCanvas(size, Style(), compact=True)
+    qtbot.addWidget(canvas)
+    canvas.resize(900, 560)
+    canvas.show()
+    # Room for the buttons above the second row, unless its reading is counted.
+    layout = LyricsLayout(smart_horizontal="none", line_gap_px=110, line_y_margin_px=60)
+    for reading, between in ((1, True), (60, False)):
+        canvas.draft = layout
+        canvas.show_page(_page_picture(layout, size, reading), layout)
+        canvas.set_selection({1})
+        canvas.grab()
+        assert canvas.toolbar.isVisible()
+        buttons = QRectF(canvas.toolbar.geometry())
+        assert not any(buttons.intersects(cover) for cover in canvas.ink_boxes())
+        first, second = canvas.screen_boxes()
+        assert (first.bottom() < buttons.top() and buttons.bottom() < second.top()) is between
+
+
+def _page_track(*texts):
+    return TimingTrack(lines=[
+        TimingLine(chars=[TimingChar(c, 1000 + row * 2000 + i * 100) for i, c in enumerate(text)],
+                   end_ms=2500 + row * 2000) for row, text in enumerate(texts)])
+
+
+def test_layout_page_writes_a_drag_once_and_follows_the_project(qtbot):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    source = LayoutSource(track=_page_track("AB", "CD", "EF", "GH"), time_ms=5500)
+    reads = []
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_style(Style(line_gap_px=35, smart_horizontal="none"))
+    panel.set_layout_source_provider(lambda: reads.append(1) or source)
+    panel.resize(1000, 900)
+    panel.show()
+    qtbot.waitExposed(panel)
+    qtbot.wait(20)
+    assert not reads  # Another page is open, so nothing is read or rendered.
+    panel.setCurrentIndex(1)
+    stage, canvas = panel._layout_stage, panel._layout_stage.canvas
+    qtbot.waitUntil(lambda: bool(stage.pages))
+    assert (stage.pages, stage.page) == ([(0, 1), (2, 3)], 1)
+
+    changed = []
+    panel.styleChanged.connect(changed.append)
+    start = canvas.screen_boxes()[0].center().toPoint()
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=start)
+    for y in (10, 20, 30):
+        QTest.mouseMove(canvas, start - QPoint(0, y))
+    assert canvas.draft.line_gap_px > 35
+    assert not changed
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=start - QPoint(0, 30))
+    assert len(changed) == 1
+    gap = panel.subtitle_style.line_gap_px
+    assert gap == canvas.draft.line_gap_px == panel._line_gap_spin.value() > 35
+
+    # A click selects a row without touching the project.
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=canvas.screen_boxes()[1].center().toPoint())
+    assert canvas.selection == {1}
+    assert len(changed) == 1
+
+    # The number fields and undo move the rows on the canvas too.
+    panel._line_gap_spin.setValue(60)
+    assert canvas.draft.line_gap_px == 60
+    panel.set_style(Style(line_gap_px=35, smart_horizontal="none"))
+    assert canvas.draft.line_gap_px == 35
+
+    # The same lyrics keep the page. Other lyrics start from the playhead.
+    source.track.lines[2].chars[0].text = "X"
+    stage.prev.click()
+    panel.refresh_layout_source()
+    qtbot.wait(20)
+    assert stage.page == 0
+    source = LayoutSource(track=_page_track("AB", "CD"), time_ms=0)
+    panel.refresh_layout_source()
+    qtbot.waitUntil(lambda: stage.pages == [(0, 1)])
+
+    # A hidden canvas waits until it is shown again.
+    panel.setCurrentIndex(0)
+    reads.clear()
+    panel.refresh_layout_source()
+    qtbot.wait(20)
+    assert not reads
+    panel.setCurrentIndex(1)
+    qtbot.waitUntil(lambda: len(reads) == 1)
+
+
+def test_layout_editor_opens_on_the_page_shown_by_the_layout_page(qtbot):
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    source = LayoutSource(track=_page_track("AB", "CD", "EF", "GH"), time_ms=0)
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_layout_source_provider(lambda: source)
+    panel.setCurrentIndex(1)
+    panel.show()
+    stage = panel._layout_stage
+    qtbot.waitUntil(lambda: bool(stage.pages))
+    stage.next.click()
+    stage.expand.click()
+    editor = panel._layout_editor
+    assert editor.stage.page == stage.page == 1
+    assert editor.stage.source.track is not source.track  # Later edits cannot shift its pages.
+    editor.reject()

@@ -7,10 +7,10 @@ from typing import Any, Optional
 from ..text import bind
 
 from PyQt6.QtCore import (
+    QEvent,
     QPointF,
     QRectF,
     QSize,
-    QTimer,
     Qt,
     pyqtSignal as Signal,
 )
@@ -712,590 +712,83 @@ class _GlyphSegment(QWidget):
         self.valueChanged.emit(value)
 
 
-class _LayoutSchematic(QWidget):
-    """布局示意图（借鉴 N3）：微缩屏幕 + 色条，不读数字也能看懂当前布局的
-    行数、对齐、锚定和余白。跟随属性修改实时刷新。"""
+class LayoutBoard(QWidget):
+    """The layout canvas with its settings: beside it on a wide panel, below it on a narrow one."""
 
-    activated = Signal()
-    _DEFAULT_VIRTUAL_W = 1920.0
-    _DEFAULT_VIRTUAL_H = 1080.0
-    _DISPLAY_HEIGHT = 150
+    _SPACING = 12
+    _CANVAS_WIDTH = 420  # Narrower than this, the canvas gets a row of its own.
+    _HEIGHTS = (440, 340)  # Tallest canvas beside and above the settings.
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, navigation: QWidget, actions: QWidget, canvas: QWidget,
+                 groups: tuple[QWidget, ...], parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        bind(self.setAccessibleDescription, "点击编辑布局")
-        bind(self.setAccessibleName, "布局编辑器")
-        self._state: dict = {}
-        self._virtual_width = self._DEFAULT_VIRTUAL_W
-        self._virtual_height = self._DEFAULT_VIRTUAL_H
-        self.setFixedHeight(self._DISPLAY_HEIGHT)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
-            self.activated.emit()
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self.activated.emit()
-        else:
-            super().keyPressEvent(event)
-
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        self.update()
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        self.update()
-
-    def set_output_size(self, width: int, height: int) -> None:
-        """Use the real output canvas for pixel mapping and screen aspect ratio."""
-        width = int(width)
-        height = int(height)
-        if width <= 0 or height <= 0:
-            return
-        if width == self._virtual_width and height == self._virtual_height:
-            return
-        self._virtual_width = float(width)
-        self._virtual_height = float(height)
-        self.setFixedWidth(round(self._DISPLAY_HEIGHT * width / height))
-        self.updateGeometry()
-        self.update()
-
-    def set_state(self, **state: Any) -> None:
-        if state != self._state:
-            self._state = state
-            self.update()
-
-    def _bar_specs(self) -> list[tuple[str, float, float]]:
-        from ..layout_edit import row_specs
-
-        return row_specs(self._state["layout"]) if self._state else []
-
-    def paintEvent(self, event: Any) -> None:
-        state = self._state
-        p = palette()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        scale = min(
-            self.width() / self._virtual_width,
-            self.height() / self._virtual_height,
-        )
-        screen_w = self._virtual_width * scale
-        screen_h = self._virtual_height * scale
-        screen = QRectF(
-            (self.width() - screen_w) / 2,
-            (self.height() - screen_h) / 2,
-            screen_w,
-            screen_h,
-        )
-        painter.setPen(QPen(QColor(p.card_border), 1))
-        painter.setBrush(QColor("#0B0D12"))
-        painter.drawRoundedRect(screen, 4, 4)
-        if not state:
-            painter.end()
-            return
-        painter.setClipRect(screen)
-
-        from ..layout_edit import row_boxes
-
-        layout = state["layout"]
-        vertical = state["vertical"]
-        boxes, _ = row_boxes(layout, (self._virtual_width, self._virtual_height),
-                             state["font_px"], vertical)
-        color = QColor(p.text_secondary)
-        color.setAlphaF(.55)
-        painter.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
-        m = layout.horizontal_margin_px * scale
-        if not vertical and m > 0:
-            for x in (screen.left() + m, screen.right() - m):
-                painter.drawLine(QPointF(x, screen.top()), QPointF(x, screen.bottom()))
-        margin = layout.line_y_margin_px * scale
-        if margin > 0 and layout.line_y_position != "center":
-            y = screen.top() + margin if layout.line_y_position == "top" else screen.bottom() - margin
-            painter.drawLine(QPointF(screen.left(), y), QPointF(screen.right(), y))
-        bars = [QRectF(screen.left() + box.x() * scale, screen.top() + box.y() * scale,
-                       box.width() * scale, box.height() * scale) for box in boxes]
-        for box in bars:
-            painter.fillRect(box, QColor(p.accent_primary))
-        if self.underMouse() or self.hasFocus():
-            self._paint_edit_hint(painter, screen, bars, QColor(p.accent_primary))
-        painter.end()
-
-    def _paint_edit_hint(self, painter, screen, bars, accent):
-        # The whole canvas is the target. Keep its hint inside the preview,
-        # clear of the lyrics and the alignment controls above it.
-        painter.setPen(QPen(accent, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        frame = screen.adjusted(4, 4, -4, -4)
-        for x, dx in ((frame.left(), 1), (frame.right(), -1)):
-            for y, dy in ((frame.top(), 1), (frame.bottom(), -1)):
-                corner = QPointF(x, y)
-                painter.drawLine(corner, QPointF(x + dx * 10, y))
-                painter.drawLine(corner, QPointF(x, y + dy * 10))
-
-        hint = self.accessibleDescription()
-        bounds = QRectF(painter.fontMetrics().boundingRect(hint)).adjusted(-6, -4, 6, 4)
-        for fraction in (.5, .22, .78):
-            bounds.moveCenter(QPointF(frame.center().x(), frame.top() + fraction * frame.height()))
-            if frame.contains(bounds) and not any(bounds.intersects(bar) for bar in bars):
-                painter.setPen(QColor("#E2E6EF"))
-                painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, hint)
-                break
-
-
-class _SchematicBoard(QWidget):
-    """N3 式空间编排：示意图居中，锚定贴左上，左右余白在左侧垂直
-    居中，上/下余白贴下边，行布局贴右边。窄面板退化为双列紧凑布局。"""
-
-    _WIDE_HYSTERESIS_PX = 24
-
-    def __init__(
-        self,
-        left: QWidget,
-        center: QWidget,
-        bottom: QWidget,
-        right: QWidget,
-        parent: Optional[QWidget] = None,
-        *,
-        header_left: Optional[QWidget] = None,
-        header_right: Optional[QWidget] = None,
-        top_left: Optional[QWidget] = None,
-        top_center: Optional[QWidget] = None,
-        bottom_left: Optional[QWidget] = None,
-        bottom_right: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self._left = left
-        self._center = center
-        self._bottom = bottom
-        self._right = right
-        self._header_left = header_left
-        self._header_right = header_right
-        self._top_left = top_left
-        self._top_center = top_center
-        self._bottom_left = bottom_left
-        self._bottom_right = bottom_right
-        self._wide: Optional[bool] = None
-        self._narrow_signature: Optional[tuple[bool, bool, bool, bool]] = None
-        self._grid = QGridLayout(self)
+        self._navigation, self._actions = navigation, actions
+        self._canvas, self._groups = canvas, groups
+        self._mode: Optional[tuple[bool, bool, bool]] = None
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(8)
+        self._header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._header.addWidget(navigation, 0, Qt.AlignmentFlag.AlignLeft)
+        self._header.addWidget(actions, 0, Qt.AlignmentFlag.AlignRight)
+        root.addLayout(self._header)
+        self._body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._body.setSpacing(self._SPACING)
+        self._body.addWidget(canvas, 1, Qt.AlignmentFlag.AlignTop)
+        self._settings = QWidget(self)
+        self._grid = QGridLayout(self._settings)
         self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setHorizontalSpacing(8)
-        self._grid.setVerticalSpacing(8)
-        for child in (
-            left,
-            center,
-            bottom,
-            right,
-            header_left,
-            header_right,
-            top_left,
-            top_center,
-            bottom_left,
-            bottom_right,
-        ):
-            if child is not None:
-                child.setParent(self)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self._sync(force=True)
+        self._grid.setSpacing(self._SPACING)
+        self._body.addWidget(self._settings, 0, Qt.AlignmentFlag.AlignTop)
+        root.addLayout(self._body)
+        self._arrange()
 
     @staticmethod
-    def _side_width(widget: QWidget) -> int:
+    def _width(widget: QWidget) -> int:
         return max(widget.minimumSizeHint().width(), widget.sizeHint().width())
 
-    def _wide_width_hint(self) -> int:
-        # 中列现在通常是固定 16:9 幕布；断点必须使用它的真实宽度，
-        # 否则 600px 左右的面板会误判为三列并导致行布局覆盖幕布。
-        center_width = max(
-            180,
-            self._center.minimumWidth(),
-            self._center.minimumSizeHint().width(),
-            self._center.sizeHint().width(),
-            self._side_width(self._top_center)
-            if self._top_center is not None
-            else 0,
-        )
-        return (
-            max(
-                self._side_width(self._left),
-                self._side_width(self._top_left) if self._top_left is not None else 0,
-            )
-            + max(
-                self._side_width(self._right),
-                self._side_width(self._bottom_right)
-                if self._bottom_right is not None
-                else 0,
-            )
-            + center_width
-            + self._grid.horizontalSpacing() * 2
-        )
+    @property
+    def beside(self) -> bool:
+        """The settings are to the right of the canvas."""
+        return bool(self._mode and self._mode[1])
 
-    def minimumSizeHint(self) -> QSize:
-        # 只汇报竖向堆叠的最小宽：宽模式的三列行宽会卡住父级收窄，
-        # 收窄不发生就永远不会切回堆叠（与 _ResponsiveFieldGrid 同款死锁）
-        base = super().minimumSizeHint()
-        width = max(
-            self._left.minimumSizeHint().width(),
-            self._right.minimumSizeHint().width(),
-            self._header_left.minimumSizeHint().width()
-            if self._header_left is not None
-            else 0,
-            self._header_right.minimumSizeHint().width()
-            if self._header_right is not None
-            else 0,
-            self._bottom.minimumSizeHint().width(),
-            self._center.minimumSizeHint().width(),
-            self._top_left.minimumSizeHint().width()
-            if self._top_left is not None
-            else 0,
-            self._top_center.minimumSizeHint().width()
-            if self._top_center is not None
-            else 0,
-            self._bottom_left.minimumSizeHint().width()
-            if self._bottom_left is not None
-            else 0,
-            self._bottom_right.minimumSizeHint().width()
-            if self._bottom_right is not None
-            else 0,
-        )
-        return QSize(width, base.height())
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        # Report the stacked width. The wide arrangement would keep the panel
+        # from ever becoming narrow enough to leave it.
+        width = max(widget.minimumSizeHint().width() for widget in
+                    (self._navigation, self._actions, self._canvas, *self._groups))
+        return QSize(width, super().minimumSizeHint().height())
 
-    def resizeEvent(self, event: Any) -> None:
-        self._sync()
+    def event(self, event: Any) -> bool:
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._arrange()  # Another language or number of rows needs other widths.
+        return super().event(event)
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802
+        self._arrange()
         super().resizeEvent(event)
 
-    def _narrow_layout_state(self) -> tuple[bool, bool, bool, bool]:
-        """Return the sub-layout decisions for the current narrow width.
-
-        ``_sync`` must react not only to wide↔narrow, but also to the three
-        inner breakpoints (header pair, compressed three-column block, and
-        side-by-side groups).  Without this signature the board kept the
-        first narrow arrangement after a later resize because ``self._wide``
-        did not change.
-        """
-        hspace = self._grid.horizontalSpacing()
-        center_w = max(
-            180,
-            self._center.minimumWidth(),
-            self._center.minimumSizeHint().width(),
-            self._center.sizeHint().width(),
-        )
-        left_w = (
-            self._side_width(self._top_left)
-            if self._top_left is not None
-            else 0
-        )
-        vertical_w = max(
-            self._side_width(self._top_center)
-            if self._top_center is not None
-            else 0,
-            self._side_width(self._bottom),
-        )
-        compressed = (
-            self._top_left is not None
-            and self._top_center is not None
-            and self.width() >= center_w + left_w + vertical_w + 2 * hspace
-        )
-        header_left_w = (
-            self._side_width(self._header_left)
-            if self._header_left is not None
-            else 0
-        )
-        header_right_w = (
-            self._side_width(self._header_right)
-            if self._header_right is not None
-            else 0
-        )
-        header_side = (
-            self._header_left is not None
-            and self._header_right is not None
-            and self.width() >= header_left_w + header_right_w + hspace
-        )
-        margins_side = compressed or (
-            self._top_left is not None
-            and self.width() >= left_w + vertical_w + hspace
-        )
-        char_w = (
-            self._side_width(self._bottom_left)
-            if self._bottom_left is not None
-            else 0
-        )
-        right_w = self._side_width(self._right)
-        layout_side = compressed or (
-            self._bottom_left is not None
-            and self.width() >= char_w + right_w + hspace
-        )
-        return (header_side, compressed, margins_side, layout_side)
-
-    def _sync(self, *, force: bool = False) -> None:
-        hint = self._wide_width_hint()
-        # 只给“退出宽布局”留迟滞：宽度一到 hint 就进入宽布局，避免窄布局
-        # 在断点附近反复切换；一旦进入，回缩到 hint-24 才退回双列。
-        if self._wide is True:
-            wide = self.width() >= hint - self._WIDE_HYSTERESIS_PX
-        else:
-            wide = self.width() >= hint
-        narrow_signature = None if wide else self._narrow_layout_state()
-        if (
-            not force
-            and wide == self._wide
-            and narrow_signature == self._narrow_signature
-        ):
+    def _arrange(self) -> None:
+        width, spacing = self.width(), self._SPACING
+        widths = [self._width(group) for group in self._groups]
+        header = width >= self._width(self._navigation) + self._width(self._actions) + spacing
+        beside = width >= max(widths) + spacing + self._CANVAS_WIDTH
+        paired = not beside and width >= max(widths[::2]) + spacing + max(widths[1::2])
+        mode = header, beside, paired
+        if mode == self._mode:
             return
-        self._wide = wide
-        self._narrow_signature = narrow_signature
-        # `left` is a wide-layout placeholder only.  The compact two-column
-        # branch does not re-add it, so hide it to avoid a stale geometry
-        # lingering over the new grid.
-        self._left.setVisible(wide)
+        self._mode = mode
+        across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
+        self._header.setDirection(across if header else down)
+        self._header.setAlignment(self._actions, Qt.AlignmentFlag.AlignRight if header else Qt.AlignmentFlag.AlignLeft)
+        self._body.setDirection(across if beside else down)
+        self._canvas.height_limit = self._HEIGHTS[0 if beside else 1]
         while self._grid.count():
             self._grid.takeAt(0)
-        if wide:
-            if self._header_left is not None:
-                self._grid.addWidget(
-                    self._header_left,
-                    0,
-                    0,
-                    1,
-                    2,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-            if self._header_right is not None:
-                self._grid.addWidget(
-                    self._header_right,
-                    0,
-                    1,
-                    1,
-                    2,
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
-                )
-            self._grid.addWidget(
-                self._left,
-                1,
-                0,
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-            )
-            if self._top_left is not None:
-                self._grid.addWidget(
-                    self._top_left,
-                    1,
-                    0,
-                    Qt.AlignmentFlag.AlignTop,
-                )
-            if self._top_center is not None:
-                self._grid.addWidget(
-                    self._top_center,
-                    0,
-                    1,
-                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
-                )
-            if self._bottom_left is not None:
-                self._grid.addWidget(
-                    self._bottom_left,
-                    1,
-                    0,
-                    2,
-                    1,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
-                )
-            self._grid.addWidget(self._center, 1, 1)
-            self._grid.addWidget(
-                self._right,
-                1,
-                2,
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-            )
-            self._grid.addWidget(
-                self._bottom,
-                2,
-                1,
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-            )
-            if self._bottom_right is not None:
-                self._grid.addWidget(
-                    self._bottom_right,
-                    2,
-                    2,
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                )
-            # 幕布是固定 16:9 的紧凑中心列；两侧列均分剩余空间。
-            # 左右余白在左列右对齐，因而紧贴幕布而不是贴中间列边界。
-            self._grid.setColumnStretch(0, 1)
-            self._grid.setColumnStretch(1, 0)
-            self._grid.setColumnStretch(2, 1)
-        else:
-            # 窄模式按宽模式的方位语义分组，而不是把控件随便塞进两列：
-            #   余白组 = 左右余白（智能水平 + 左右余白）+ 上下余白（上下配置 + 下余白）
-            #   行组   = 字符排版 + 行布局
-            #   页锚点 = 强制顶底 / 启用文字咬合
-            # 空间足够时示意图与余白组并排（类似宽模式），不够时整组下移；
-            # 行组够宽时并排，否则上下排列。
-            (
-                header_side,
-                compressed,
-                margins_side,
-                layout_side,
-            ) = self._narrow_signature or (False, False, False, False)
-            columns = 3 if compressed else 2
-
-            def add_full(widget: QWidget, row: int) -> None:
-                self._grid.addWidget(
-                    widget,
-                    row,
-                    0,
-                    1,
-                    columns,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-
-            next_row = 0
-            if header_side:
-                self._grid.addWidget(
-                    self._header_left,
-                    next_row,
-                    0,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                self._grid.addWidget(
-                    self._header_right,
-                    next_row,
-                    1,
-                    1,
-                    columns - 1,
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
-                )
-                next_row += 1
-            else:
-                if self._header_left is not None:
-                    add_full(self._header_left, next_row)
-                    next_row += 1
-                if self._header_right is not None:
-                    add_full(self._header_right, next_row)
-                    next_row += 1
-
-            if compressed:
-                # 示意图在左，水平余白组居中，垂直余白组在右。
-                self._grid.addWidget(
-                    self._center,
-                    next_row,
-                    0,
-                    2,
-                    1,
-                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                )
-                self._grid.addWidget(
-                    self._top_left,
-                    next_row,
-                    1,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                self._grid.addWidget(
-                    self._top_center,
-                    next_row,
-                    2,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                self._grid.addWidget(
-                    self._bottom,
-                    next_row + 1,
-                    2,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                next_row += 2
-            else:
-                self._grid.addWidget(
-                    self._center,
-                    next_row,
-                    0,
-                    1,
-                    2,
-                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                )
-                next_row += 1
-                if margins_side:
-                    self._grid.addWidget(
-                        self._top_left,
-                        next_row,
-                        0,
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                    )
-                    if self._top_center is not None:
-                        self._grid.addWidget(
-                            self._top_center,
-                            next_row,
-                            1,
-                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                        )
-                    self._grid.addWidget(
-                        self._bottom,
-                        next_row + 1,
-                        1,
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                    )
-                    next_row += 2
-                else:
-                    if self._top_left is not None:
-                        add_full(self._top_left, next_row)
-                        next_row += 1
-                    if self._top_center is not None:
-                        add_full(self._top_center, next_row)
-                        next_row += 1
-                    add_full(self._bottom, next_row)
-                    next_row += 1
-
-            if compressed:
-                if self._bottom_left is not None:
-                    self._grid.addWidget(
-                        self._bottom_left,
-                        next_row,
-                        0,
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                    )
-                self._grid.addWidget(
-                    self._right,
-                    next_row,
-                    1,
-                    1,
-                    2,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                next_row += 1
-            elif layout_side:
-                self._grid.addWidget(
-                    self._bottom_left,
-                    next_row,
-                    0,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                self._grid.addWidget(
-                    self._right,
-                    next_row,
-                    1,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                next_row += 1
-            else:
-                if self._bottom_left is not None:
-                    add_full(self._bottom_left, next_row)
-                    next_row += 1
-                add_full(self._right, next_row)
-                next_row += 1
-
-            if self._bottom_right is not None:
-                add_full(self._bottom_right, next_row)
-
-            if compressed:
-                self._grid.setColumnStretch(0, 0)
-                self._grid.setColumnStretch(1, 1)
-                self._grid.setColumnStretch(2, 1)
-            else:
-                self._grid.setColumnStretch(0, 1)
-                self._grid.setColumnStretch(1, 1)
-                self._grid.setColumnStretch(2, 0)
+        columns = 2 if paired else 1
+        for i, group in enumerate(self._groups):
+            self._grid.addWidget(group, i // columns, i % columns,
+                                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self._grid.setColumnStretch(0, int(paired))
+        self._grid.setColumnStretch(1, int(paired))
         self.updateGeometry()
-        # 换行后子控件的 sizeHint 可能改变；Qt 不一定会再派发一次
-        # resizeEvent。下一轮事件再核对一次，消除断点附近的迟滞。
-        QTimer.singleShot(0, self._sync)

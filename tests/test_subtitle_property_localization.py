@@ -818,6 +818,31 @@ def test_layout_editor_switches_language_without_committing(qapp, monkeypatch):
         editor.reject()
 
 
+def test_layout_page_canvas_switches_language_without_editing(qapp, monkeypatch):
+    panel = PropertyPanel()
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    stage = panel._layout_stage
+    stage.canvas.set_selection({1})
+    before = stage.draft
+    try:
+        for language, hint, expand in (
+            ("en_US", "Drag lyrics to move them.", "Edit in a larger window"),
+            ("ja_JP", "歌詞をドラッグして移動し", "大きなウィンドウで編集"),
+            ("zh_CN", "拖动歌词调整位置", "放大编辑"),
+        ):
+            _use_catalog(monkeypatch, language)
+            retranslate_properties(panel)
+            assert stage.status.text().startswith(hint)
+            assert stage.expand.toolTip() == stage.expand.accessibleName() == expand
+            assert stage.canvas.selection == {1}
+            assert stage.draft == before
+        assert not writes
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypatch):
     panel = PropertyPanel()
     qtbot.addWidget(panel)

@@ -38,6 +38,8 @@ class ThumbnailClip:
     times_ms: tuple[int, ...]
     duration_ms: int
     measure_rows: bool = False
+    # Each timestamp adds one more row, last row first. Needs measure_rows.
+    split_rows: bool = False
 
     @property
     def pixel_size(self) -> tuple[int, int]:
@@ -56,7 +58,8 @@ class ThumbnailLoop:
 
     @property
     def nbytes(self) -> int:
-        return sum(image.sizeInBytes() for image in self.images)
+        layers = (row.layer.image for row in self.rows if row.layer is not None)
+        return sum(image.sizeInBytes() for image in (*self.images, *layers))
 
     def frame_at(self, t_ms: float) -> QImage:
         """The frame at or just before ``t_ms`` (the first frame before the loop)."""
@@ -133,11 +136,69 @@ def thumbnail_logical_size(style, pixel_size: tuple[int, int], *, font_px: float
 
 
 @dataclass(frozen=True)
+class RowLayer:
+    """One lyric row with its readings and decorations, cut out of a page."""
+
+    image: QImage
+    origin: tuple[int, int]
+    ink: tuple[float, float, float, float]  # Clearly visible part, in output pixels.
+
+
+@dataclass(frozen=True)
 class ThumbnailRow:
     slot: int
     rect: tuple[float, float, float, float]
     shift: float
     extra: float
+    line: int = 0
+    layer: RowLayer | None = None
+
+
+_INK_ALPHA = 64
+
+
+def split_page_rows(loop: ThumbnailLoop, dpr: float) -> ThumbnailLoop:
+    """Cut a page into rows that stack back into exactly the same picture.
+
+    Every frame shows the frame before it plus one more row on top, so each row
+    is solved from ``frame = row over previous frame``. Cutting out rectangles
+    instead would tear glows and readings that reach into the next row.
+    """
+    import numpy as np
+
+    frames = []
+    for image in loop.images:
+        data = np.frombuffer(image.constBits().asstring(image.sizeInBytes()), np.uint8)
+        frames.append(data.reshape(image.height(), image.width(), 4))
+    layers = {}
+    below = np.zeros_like(frames[0])
+    for line, frame in zip(range(len(frames) - 1, -1, -1), frames, strict=True):
+        changed = (frame != below).any(axis=2)
+        ys, xs = np.flatnonzero(changed.any(axis=1)), np.flatnonzero(changed.any(axis=0))
+        if len(ys):
+            area = np.s_[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1]
+            top, under = frame[area].astype(np.float32), below[area].astype(np.float32)
+            covered = 255 - under[..., 3:]
+            alpha = np.where(covered > 0, (top[..., 3:] - under[..., 3:]) * 255 / np.maximum(covered, 1), 255)
+            row = np.clip(np.rint(top - under * (255 - alpha) / 255), 0, 255)
+            row[..., 3:] = np.clip(np.rint(alpha), 0, 255)
+            row[..., :3] = np.minimum(row[..., :3], row[..., 3:])
+            row = np.where(changed[area][..., None], row, 0).astype(np.uint8)
+            height, width = row.shape[:2]
+            origin = loop.origin[0] + int(xs[0]), loop.origin[1] + int(ys[0])
+            solid = row[..., 3] > _INK_ALPHA
+            if not solid.any():
+                solid = row[..., 3] > 0
+            iy, ix = np.flatnonzero(solid.any(axis=1)), np.flatnonzero(solid.any(axis=0))
+            layers[line] = RowLayer(
+                QImage(row.tobytes(), width, height, width * 4, QImage.Format.Format_ARGB32_Premultiplied).copy(),
+                origin,
+                ((origin[0] + int(ix[0])) / dpr, (origin[1] + int(iy[0])) / dpr,
+                 int(ix[-1] - ix[0] + 1) / dpr, int(iy[-1] - iy[0] + 1) / dpr),
+            )
+        below = frame
+    return replace(loop, times=loop.times[:1], images=loop.images[-1:],
+                   rows=tuple(replace(row, layer=layers.get(row.line)) for row in loop.rows))
 
 
 def thumbnail_rows(prepared, width, height):
@@ -157,7 +218,7 @@ def thumbnail_rows(prepared, width, height):
             count = len(geometry.locals[i].cells)
             x, y, step, _ = vertical_line_box(item, measured, count, width, height, extra)
             size = style.font_size_px
-            yield ThumbnailRow(slot, (x - size / 2, y, size, count * step), 0, extra)
+            yield ThumbnailRow(slot, (x - size / 2, y, size, count * step), 0, extra, i)
         else:
             left, right = geometry.horizontal_extent(item, width, height)
             up, down, extra = horizontal_frame(style, measured.baseline_metrics, measured.row_frame)
@@ -168,7 +229,7 @@ def thumbnail_rows(prepared, width, height):
                 margin = style.horizontal_margin_px
                 delta = (width - (right - left)) / 2 - margin
                 shift = {"left": delta, "center": 0, "right": -delta}[style.line_alignments[slot]]
-            yield ThumbnailRow(slot, (left, y, right - left, up + down), shift, extra)
+            yield ThumbnailRow(slot, (left, y, right - left, up + down), shift, extra, i)
 
 
 class SkiaThumbnailRenderer:
@@ -205,7 +266,8 @@ class SkiaThumbnailRenderer:
             frames: dict[int, QImage] = {}
             for start in range(0, len(times), _CHUNK_FRAMES):
                 frames.update(self._render_range(process, times[start:start + _CHUNK_FRAMES]))
-            return replace(crop_loop(frames, clip.pixel_size), rows=tuple(rows))
+            loop = replace(crop_loop(frames, clip.pixel_size), rows=tuple(rows))
+            return split_page_rows(loop, clip.dpr) if clip.split_rows else loop
         except BaseException:
             # A failed configure or range leaves the sidecar in an unknown
             # protocol state; the next clip starts a fresh process.
@@ -251,6 +313,6 @@ class SkiaThumbnailRenderer:
 
 
 __all__ = [
-    "SkiaThumbnailRenderer", "THUMBNAIL_FPS", "ThumbnailClip", "ThumbnailLoop", "crop_loop",
-    "thumbnail_logical_size", "thumbnail_style",
+    "RowLayer", "SkiaThumbnailRenderer", "THUMBNAIL_FPS", "ThumbnailClip", "ThumbnailLoop", "crop_loop",
+    "split_page_rows", "thumbnail_logical_size", "thumbnail_style",
 ]

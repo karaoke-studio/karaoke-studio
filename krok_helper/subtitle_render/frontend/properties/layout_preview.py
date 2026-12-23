@@ -47,14 +47,19 @@ def preview_pages(source, style, capacity):
     return pages, current
 
 
-def page_clip(track, page, style, layout, size):
+def page_clip(track, page, style, layout, size, max_px=1920):
     """Show every row together without changing the source clocks or page assignments."""
     indices = page[:len(layout.line_alignments)]
     remap = {old: i for i, old in enumerate(indices)}
     end = max((track.lines[i].end_ms or track.lines[i].chars[-1].start_ms) for i in indices) + 2000
+    # Rows appear one millisecond apart, so each one can be cut out and dragged
+    # by itself. A row cannot appear after its first syllable starts.
+    last = len(indices) - 1
+    split = all(track.lines[i].chars[0].start_ms >= last for i in indices)
     lines = [
         replace(track.lines[i], layout_index=0, track_line_index=remap[i], break_before="none",
-                display_start_override_ms=0, display_end_override_ms=end, animation_override=None)
+                display_start_override_ms=last - remap[i] if split else 0,
+                display_end_override_ms=end, animation_override=None)
         for i in indices
     ]
     readings = [replace(r, target_line_index=remap.get(r.target_line_index)) for r in track.rubies
@@ -68,7 +73,9 @@ def page_clip(track, page, style, layout, size):
         entry_anim="none", exit_anim="none", karaoke_anim="none",
         allow_inter_page_line_overlap=True, auto_fill_section_time=False,
     ).with_default_layout(layout)
-    return ThumbnailClip(sample, look, size, min(1., 1920 / max(size)), (0,), end, measure_rows=True)
+    times = tuple(range(last + 1)) if split else (0,)
+    return ThumbnailClip(sample, look, size, min(1., max_px / max(size)), times, end,
+                         measure_rows=True, split_rows=split)
 
 
 def page_video_ms(source, page):
@@ -77,13 +84,13 @@ def page_video_ms(source, page):
 
 
 class VideoStill(QObject):
-    """Decode single frames of the background video. Closing the dialog also stops FFmpeg."""
+    """Decode single frames of the background video. Hiding the canvas also stops FFmpeg."""
     finished = pyqtSignal(bool)  # False when the video could not be read
-    KEEP = 8  # A decoded 1080p frame takes about 8 MB.
 
-    def __init__(self, source, parent):
+    def __init__(self, source, parent, keep=8):
         super().__init__(parent)
         self.source = source
+        self.keep = keep  # A decoded 1080p frame takes about 8 MB.
         self.frames = OrderedDict()
         self.pending = 0
         self.process = QProcess(self)
@@ -91,6 +98,12 @@ class VideoStill(QObject):
         self.process.errorOccurred.connect(self._error)
         self.timeout = QTimer(self, singleShot=True, interval=15000)
         self.timeout.timeout.connect(self.process.kill)
+
+    def set_source(self, source):
+        if source.video != self.source.video:
+            self.stop()
+            self.frames.clear()
+        self.source = source
 
     def frame(self, ms):
         """Return the frame, a null image past the end of the video, or None while it decodes.
@@ -136,13 +149,14 @@ class VideoStill(QObject):
         ok = status == QProcess.ExitStatus.NormalExit and code == 0 and (data.isEmpty() or not image.isNull())
         if ok:
             self.frames[self.pending] = image
-            if len(self.frames) > self.KEEP:
+            if len(self.frames) > self.keep:
                 self.frames.popitem(last=False)
         self.finished.emit(ok)
 
-    def close(self):
-        self.blockSignals(True)
+    def stop(self):
         self.timeout.stop()
         if self.process.state() != QProcess.ProcessState.NotRunning:
+            blocked = self.blockSignals(True)
             self.process.kill()
             self.process.waitForFinished(1000)
+            self.blockSignals(blocked)

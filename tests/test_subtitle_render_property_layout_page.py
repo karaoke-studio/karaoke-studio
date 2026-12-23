@@ -56,11 +56,11 @@ class _GlyphSegment(QWidget):
         self.value = value
 
 
-class _SchematicBoard(QWidget):
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(args[4])
-        self.parts = args
-        self.slots = kwargs
+class _LayoutBoard(QWidget):
+    def __init__(self, navigation, actions, canvas, groups, parent) -> None:
+        super().__init__(parent)
+        self.canvas = canvas
+        self.groups = groups
 
 
 def _plain_card():
@@ -191,12 +191,12 @@ def _row_builder(host: _Host) -> LayoutPropertyPageBuilder:
         host,
         plain_card_factory=_plain_card,
         glyph_segment_factory=_GlyphSegment,
-        layout_schematic_factory=QWidget,
-        schematic_board_factory=_SchematicBoard,
+        layout_stage_factory=QWidget,
+        layout_board_factory=_LayoutBoard,
     )
 
 
-def test_layout_row_builder_preserves_schematic_slots_and_ranges(qapp) -> None:
+def test_layout_row_builder_preserves_groups_and_ranges(qapp) -> None:
     host = _Host()
     section = _row_builder(host).make_row_structure_section()
 
@@ -205,12 +205,15 @@ def test_layout_row_builder_preserves_schematic_slots_and_ranges(qapp) -> None:
     assert len(host._line_position_seg.options) == 3
     assert host._horizontal_margin_spin.minimum() == -16_384
     assert host._line_margin_spin.maximum() == 16_384
-    assert host._layout_schematic.width() == round(150 * 16 / 9)
+    assert host._layout_board.canvas is host._layout_stage
     assert host._vertical_margin_label.text() == "下余白"
     assert host._vertical_margin_field.sizePolicy().retainSizeWhenHidden()
-    # 右下槽位放的是「强制顶底/启用咬合」勾选框容器 _page_anchor_checks，
+    margins = host._layout_board.groups[0]
+    for spin in (host._horizontal_margin_spin, host._line_margin_spin):
+        assert margins.isAncestorOf(spin)
+    # 末组放的是「强制顶底/启用咬合」勾选框容器 _page_anchor_checks，
     # 而不是裸的咬合勾选框。
-    assert host._schematic_board.slots["bottom_right"] is host._page_anchor_checks
+    assert host._layout_board.groups[-1] is host._page_anchor_checks
 
 
 def test_layout_row_builder_routes_margin_and_biting_changes(qapp) -> None:

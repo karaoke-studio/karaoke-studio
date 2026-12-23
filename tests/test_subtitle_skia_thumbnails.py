@@ -4,7 +4,7 @@ import threading
 import time
 
 import pytest
-from PyQt6.QtGui import QImage
+from PyQt6.QtGui import QImage, QPainter
 
 from test_subtitle_skia_protocol import application, binary  # noqa: F401 - fixtures
 from krok_helper.subtitle_render.domain.models import Style
@@ -510,6 +510,43 @@ def test_layout_editor_uses_rendered_row_boxes_and_free_offsets(binary, applicat
         assert after.origin[1] == before.origin[1] - 18
         assert after.images[0].height() == before.images[0].height() + 25
     assert track.lines[0].display_start_override_ms is None
+
+
+def test_page_rows_are_cut_apart_with_their_readings(binary, application):
+    """Dragging one row uses its own layer, which must match the page exactly."""
+    from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar(c, 1000 + row * 2000 + i * 300) for i, c in enumerate("日々重")],
+                          end_ms=2500 + row * 2000) for row in range(2)],
+        rubies=[RubyAnnotation(kanji="日", reading="ひ", pos_start_ms=1000, pos_end_ms=1300)],
+    )
+    # Overlapping rows with a wide outline share pixels.
+    style = Style(font_size_px=60, stroke_width_px=12, smart_horizontal="none", line_gap_px=-20, line_y_margin_px=60)
+    clip = page_clip(track, (0, 1), style, style.default_layout, (640, 480))
+    assert clip.split_rows
+    lines = [replace(line, display_start_override_ms=0) for line in clip.track.lines]
+    whole = _render(replace(clip, track=replace(clip.track, lines=lines), times_ms=(0,), split_rows=False))
+    page = _render(clip)
+    assert page.images == whole.images and page.origin == whole.origin
+    assert [replace(row, layer=None) for row in page.rows] == list(whole.rows)
+
+    first, second = sorted(page.rows, key=lambda row: row.line)
+    assert first.layer.ink[1] < first.rect[1] - 5  # The reading sits above the row box.
+    assert first.layer.ink[1] + first.layer.ink[3] > second.layer.ink[1]
+    stacked = QImage(page.images[0].size(), QImage.Format.Format_ARGB32_Premultiplied)
+    stacked.fill(0)
+    painter = QPainter(stacked)
+    for row in (second, first):
+        painter.drawImage(row.layer.origin[0] - page.origin[0], row.layer.origin[1] - page.origin[1], row.layer.image)
+    painter.end()
+    assert stacked == page.images[0]
+
+    # A song that starts singing at once cannot stagger its rows.
+    track.lines[0].chars[0].start_ms = 0
+    early = page_clip(track, (0, 1), style, style.default_layout, (640, 480))
+    assert not early.split_rows and early.times_ms == (0,)
 
 
 def test_layout_editor_single_line_shows_smart_center_shift(binary, application):

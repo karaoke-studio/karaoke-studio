@@ -257,7 +257,7 @@ def test_canvas_applies_as_one_workbench_edit(qapp, answer_dialogs):
     panel = window._property_panel
     panel.select_layout_index(0)
     original = panel.subtitle_style.default_layout
-    panel._layout_schematic.activated.emit()
+    panel._layout_stage.expand.click()
     editor = panel._layout_editor
     editor.mode.setCurrentIndex(1)
     editor.y.setValue(-11)
