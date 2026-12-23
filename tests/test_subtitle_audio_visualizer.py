@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     variants_for,
 )
 from krok_helper.subtitle_render.engine.visualizer import analysis
+from krok_helper.subtitle_render.engine.visualizer import cache as visualizer_cache
 from krok_helper.subtitle_render.engine.visualizer.analysis import (
     ANALYSIS_RATE,
     analyze_samples,
@@ -33,6 +35,7 @@ from krok_helper.subtitle_render.engine.visualizer.cache import (
     feature_cache_key,
     file_sha256,
     load_or_analyze,
+    prune_cache,
 )
 from krok_helper.subtitle_render.engine.visualizer.feature_file import (
     FeatureFileError,
@@ -464,6 +467,83 @@ def test_cache_accepts_the_same_file_written_by_another_process(tmp_path: Path, 
     found = load_or_analyze(audio, VisualizerAnalysisParams(), decoder=decoder, cache_dir=tmp_path)
     assert found.sha256 == file_sha256(found.path)
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def _aged_feature_file(directory: Path, name: str, days: float, size: int = 100, suffix: str = ".lkvz") -> Path:
+    path = directory / f"{name * 64}{suffix}"
+    path.write_bytes(b"\0" * size)
+    used = time.time() - days * 86_400
+    os.utime(path, (used, used))
+    return path
+
+
+def test_cache_prune_removes_the_longest_unused_first(tmp_path: Path) -> None:
+    oldest, older, old = (_aged_feature_file(tmp_path, name, days) for name, days in (("a", 9), ("b", 5), ("c", 3)))
+    prune_cache(tmp_path, max_bytes=300)
+    assert oldest.exists() and older.exists() and old.exists()
+    prune_cache(tmp_path, max_bytes=250)
+    assert not oldest.exists() and older.exists() and old.exists()
+
+
+def test_cache_prune_keeps_recent_files_and_everything_it_did_not_write(tmp_path: Path) -> None:
+    recent = _aged_feature_file(tmp_path, "a", 0.5)
+    stale = _aged_feature_file(tmp_path, "b", 2)
+    abandoned = _aged_feature_file(tmp_path, "c", 2, suffix="xyz.tmp")
+    writing = _aged_feature_file(tmp_path, "d", 0, suffix="xyz.tmp")
+    foreign = [tmp_path / "preview-sample-v1.txt", tmp_path / "mine.lkvz"]
+    for path in foreign:
+        path.write_bytes(b"\0" * 100)
+        os.utime(path, (0, 0))
+    prune_cache(tmp_path, max_bytes=0)
+    assert not stale.exists() and not abandoned.exists()
+    assert recent.exists() and writing.exists() and all(path.exists() for path in foreign)
+
+
+def test_cache_prune_removes_abandoned_temporaries_below_the_limit(tmp_path: Path) -> None:
+    kept = _aged_feature_file(tmp_path, "a", 9)
+    abandoned = _aged_feature_file(tmp_path, "b", 2, suffix="xyz.tmp")
+    prune_cache(tmp_path)
+    assert kept.exists() and not abandoned.exists()
+
+
+def test_new_analysis_prunes_but_spares_files_of_open_projects(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(visualizer_cache.prune_cache, "__kwdefaults__", {"max_bytes": 0, "keep_seconds": 86_400})
+    decoder = _CountingDecoder(_sine(440, 0.3))
+    song = tmp_path / "song.wav"
+    song.write_bytes(b"open project")
+    cache = tmp_path / "cache"
+    opened = load_or_analyze(song, VisualizerAnalysisParams(), decoder=decoder, cache_dir=cache)
+    os.utime(opened.path, (0, 0))
+    unused = _aged_feature_file(cache, "a", 40)
+    song.write_bytes(b"another song")
+    added = load_or_analyze(song, VisualizerAnalysisParams(), decoder=decoder, cache_dir=cache)
+    assert opened.path.exists() and added.path.exists() and not unused.exists()
+
+
+def test_cache_hit_counts_as_use(tmp_path: Path) -> None:
+    song = tmp_path / "song.wav"
+    song.write_bytes(b"x")
+    decoder = _CountingDecoder(_sine(440, 0.3))
+    first = load_or_analyze(song, VisualizerAnalysisParams(), decoder=decoder, cache_dir=tmp_path)
+    os.utime(first.path, (0, 0))
+    assert load_or_analyze(song, VisualizerAnalysisParams(), decoder=decoder, cache_dir=tmp_path) == first
+    assert decoder.calls == 1 and time.time() - first.path.stat().st_mtime < 60
+
+
+def test_cache_prune_never_breaks_the_analysis(tmp_path: Path, monkeypatch) -> None:
+    locked = _aged_feature_file(tmp_path, "a", 9)
+    removable = _aged_feature_file(tmp_path, "b", 5)
+    unlink = Path.unlink
+
+    def refuse(self, *args, **kwargs) -> None:
+        if self == locked:
+            raise PermissionError(5, "in use")
+        unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    prune_cache(tmp_path, max_bytes=0)
+    assert locked.exists() and not removable.exists()
+    prune_cache(tmp_path / "missing", max_bytes=0)
 
 
 def test_cache_reports_missing_or_silent_audio(tmp_path: Path) -> None:
