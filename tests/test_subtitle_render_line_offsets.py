@@ -213,3 +213,126 @@ def test_preview_pages_keep_all_lines_when_capacity_shrinks():
     assert preview_pages(source, Style(), 2) == ([(0, 1), (2, 3)], 0)
     assert preview_pages(source, Style(), 1) == ([(0,), (1,), (2,), (3,)], 1)
     assert track.page_plan.sections[0].pages[0].line_count == 2
+
+
+def _video_editor(qtbot, tmp_path, *, size=(1280, 720), shift=0):
+    """One row splits this into pages at 0/1/2/9 s over a 3 s clip that is red, then green, then blue."""
+    import subprocess
+
+    from krok_helper.errors import MissingMediaToolError
+    from krok_helper.ffmpeg import find_tool
+    from krok_helper.subtitle_render.domain.timing import TrackPage, TrackPagePlan, TrackSection
+    from krok_helper.subtitle_render.frontend.properties.layout_editor import LayoutEditor
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    try:
+        ffmpeg = find_tool("ffmpeg", None)
+    except MissingMediaToolError:
+        pytest.skip("needs ffmpeg")
+    video = tmp_path / "背景.mp4"
+    inputs = [arg for color in ("red", "lime", "blue")
+              for arg in ("-f", "lavfi", "-i", f"color={color}:s=320x240:r=30:d=1")]
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", *inputs, "-filter_complex", "concat=n=3",
+                    "-pix_fmt", "yuv420p", str(video)], check=True, timeout=30)
+    starts = (100, 1100, 2100, 9000)
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar("A" * (i + 1), start - shift)], end_ms=start - shift + 500)
+               for i, start in enumerate(starts)],
+        page_plan=TrackPagePlan([TrackSection([TrackPage(4)])]),
+    )
+    source = LayoutSource(track=track, time_ms=1200 - shift, video=video, video_shift_ms=shift)
+    editor = LayoutEditor(LyricsLayout(line_alignments=["left"]), Style(), size, source)
+    qtbot.addWidget(editor)
+    editor.show()
+    qtbot.waitExposed(editor)
+    return editor
+
+
+def _background_color(editor):
+    image = editor.canvas.background
+    if image is None:
+        return None
+    color = image.pixelColor(image.width() // 2, image.height() // 2)
+    channels = color.red(), color.green(), color.blue()
+    return ("red", "green", "blue")[channels.index(max(channels))]
+
+
+@pytest.mark.parametrize("shift", [0, 700])
+def test_layout_editor_video_follows_the_page_and_only_backs_lyrics(qtbot, tmp_path, shift):
+    editor = _video_editor(qtbot, tmp_path, shift=shift)
+
+    def wait_color(expected):
+        qtbot.waitUntil(lambda: _background_color(editor) == expected, timeout=10000)
+
+    assert editor.view.currentData() == "bars"
+    assert not editor.video_box.isEnabled()
+    editor.view.setCurrentIndex(1)
+    assert editor.video_box.isEnabled()
+    editor.video_box.setChecked(True)
+    assert editor.page == 1
+    wait_color("green")
+    editor.next.click()
+    wait_color("blue")
+    editor.prev.click()
+    assert _background_color(editor) == "green"  # Decoded frames are reused.
+    editor.longest.click()  # Its lyric starts after the video has ended.
+    wait_color(None)
+    assert editor.video_box.isChecked()
+
+    # Only the page where fast paging stops matters.
+    editor.video.frames.clear()
+    for _ in range(3):
+        editor.prev.click()
+    wait_color("red")
+
+    editor.view.setCurrentIndex(0)
+    assert editor.canvas.background is None
+    assert not editor.video_box.isEnabled()
+    editor.view.setCurrentIndex(1)
+    assert editor.video_box.isEnabled() and editor.video_box.isChecked()
+    assert _background_color(editor) == "red"
+
+    # A second row merges lines 1 and 2 into one page, which starts with line 1.
+    editor.next.click()
+    wait_color("green")
+    editor.add.click()
+    assert editor.pages == [(0, 1), (2, 3)] and editor.page == 0
+    wait_color("red")
+    editor.reject()
+
+
+def test_layout_editor_video_failure_unchecks_and_reports(qtbot, tmp_path):
+    editor = _video_editor(qtbot, tmp_path)
+    editor.source.video.unlink()
+    editor.view.setCurrentIndex(1)
+    editor.video_box.setChecked(True)
+    qtbot.waitUntil(lambda: not editor.video_box.isChecked(), timeout=10000)
+    assert editor.canvas.background is None
+    assert editor.status.text() == "无法读取当前视频帧。"
+    editor.reject()
+
+
+def test_layout_canvas_fits_video_with_black_bars(qtbot):
+    from PyQt6.QtGui import QColor, QImage
+
+    from krok_helper.subtitle_render.frontend.properties.layout_canvas import LayoutCanvas
+
+    canvas = LayoutCanvas((1600, 800), Style())
+    qtbot.addWidget(canvas)
+    canvas.resize(1000, 600)
+    canvas.draft = LyricsLayout(line_alignments=["left"])
+    canvas.guides = False
+    canvas.background = QImage(400, 400, QImage.Format.Format_RGB32)
+    canvas.background.fill(QColor("red"))
+    image = canvas.grab().toImage()
+    ratio = image.devicePixelRatio()
+    screen, _ = canvas.viewport()
+
+    def color(x):
+        # The upper part of the frame stays clear of the lyric row.
+        return image.pixelColor(round((screen.left() + screen.width() * x) * ratio),
+                                round((screen.top() + screen.height() * .1) * ratio)).name()
+
+    # A square picture fills the middle half of a 2:1 output.
+    assert [color(x) for x in (.05, .22, .28, .5, .72, .78, .95)] == [
+        "#000000", "#000000", "#ff0000", "#ff0000", "#ff0000", "#000000", "#000000"]

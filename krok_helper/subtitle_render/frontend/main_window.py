@@ -9703,12 +9703,12 @@ class SubtitleRenderWindow(QWidget):
 
         track = self._active_track()
         plan = self._current_roll_plan()
-        now = self._transport_bar.current_time_ms
+        shift = plan.lyric_shift_ms + style_for_track(self._style, track).timing_offset_ms
         return LayoutSource(
             track=track,
-            time_ms=now - plan.lyric_shift_ms - style_for_track(self._style, track).timing_offset_ms,
+            time_ms=self._transport_bar.current_time_ms - shift,
             video=self._video_path,
-            video_ms=max(0, now - plan.pre_ms),
+            video_shift_ms=shift - plan.pre_ms,
             ffmpeg_dir=self._resolve_ffmpeg_dir(),
         )
 

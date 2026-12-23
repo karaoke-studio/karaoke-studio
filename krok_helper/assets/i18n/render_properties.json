@@ -52,6 +52,7 @@
     "布局示意": ["Layout blocks", "配置図"],
     "真实歌词": ["Lyrics", "実際の歌詞"],
     "智能水平调整 {value} px": ["Smart shift {value} px", "自動水平補正 {value} px"],
+    "显示当前页第一句开始时的视频画面，仅在「真实歌词」下可用。": ["Show the video frame where the first line of this page starts. Available with Lyrics only.", "このページの最初の行が始まる時点の映像を表示します。「実際の歌詞」表示でのみ使えます。"],
     "无法读取当前视频帧。": ["Could not read the current video frame.", "現在の動画フレームを読み込めません。"],
     "Y 偏移 {values}": ["Y offsets {values}", "Y オフセット {values}"],
     "点击编辑布局": ["Click to edit layout", "クリックして配置を編集"],

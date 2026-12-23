@@ -1,6 +1,7 @@
 """Isolated, static page samples for the layout canvas."""
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -21,7 +22,7 @@ class LayoutSource:
     track: TimingTrack | None = None
     time_ms: int = 0
     video: Path | None = None
-    video_ms: int = 0
+    video_shift_ms: int = 0  # Background video time minus lyric time.
     ffmpeg_dir: Path | None = None
 
 
@@ -70,33 +71,53 @@ def page_clip(track, page, style, layout, size):
     return ThumbnailClip(sample, look, size, min(1., 1920 / max(size)), (0,), end, measure_rows=True)
 
 
+def page_video_ms(source, page):
+    """Position in the background video where the first line of a page starts."""
+    return max(0, source.track.lines[page[0]].chars[0].start_ms + source.video_shift_ms)
+
+
 class VideoStill(QObject):
-    """Decode the playhead frame once. Cancelling the dialog also stops FFmpeg."""
-    finished = pyqtSignal(object)
+    """Decode single frames of the background video. Closing the dialog also stops FFmpeg."""
+    finished = pyqtSignal(bool)  # False when the video could not be read
+    KEEP = 8  # A decoded 1080p frame takes about 8 MB.
 
     def __init__(self, source, parent):
         super().__init__(parent)
         self.source = source
+        self.frames = OrderedDict()
+        self.pending = 0
         self.process = QProcess(self)
         self.process.finished.connect(self._read)
         self.process.errorOccurred.connect(self._error)
         self.timeout = QTimer(self, singleShot=True, interval=15000)
         self.timeout.timeout.connect(self.process.kill)
 
-    def start(self):
-        if self.process.state() != QProcess.ProcessState.NotRunning:
-            return
+    def frame(self, ms):
+        """Return the frame, a null image past the end of the video, or None while it decodes.
+
+        Only one FFmpeg runs at a time. Ask again after ``finished``: paging
+        quickly then skips every page except the one the user stopped at.
+        """
+        if ms in self.frames:
+            self.frames.move_to_end(ms)
+            return self.frames[ms]
+        if self.process.state() == QProcess.ProcessState.NotRunning:
+            self._start(ms)
+        return None
+
+    def _start(self, ms):
         try:
             program = find_tool("ffmpeg", self.source.ffmpeg_dir)
         except MissingMediaToolError:
-            self.finished.emit(None)
+            self.finished.emit(False)
             return
         if needs_linux_library_path_cleanup():
             env = QProcessEnvironment()
             for name, value in external_subprocess_env().items():
                 env.insert(name, value)
             self.process.setProcessEnvironment(env)
-        self.process.start(program, ["-nostdin", "-v", "error", "-ss", f"{self.source.video_ms / 1000:.3f}",
+        self.pending = ms
+        self.process.start(program, ["-nostdin", "-v", "error", "-ss", f"{ms / 1000:.3f}",
                                      "-i", str(self.source.video), "-frames:v", "1", "-vf",
                                      "scale=1920:1080:force_original_aspect_ratio=decrease",
                                      "-f", "image2pipe", "-vcodec", "png", "-"])
@@ -105,14 +126,22 @@ class VideoStill(QObject):
     def _error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
             self.timeout.stop()
-            self.finished.emit(None)
+            self.finished.emit(False)
 
-    def _read(self):
+    def _read(self, code, status):
         self.timeout.stop()
-        image = QImage.fromData(self.process.readAllStandardOutput())
-        self.finished.emit(None if image.isNull() else image)
+        data = self.process.readAllStandardOutput()
+        image = QImage.fromData(data)
+        # Seeking past the end succeeds without any output.
+        ok = status == QProcess.ExitStatus.NormalExit and code == 0 and (data.isEmpty() or not image.isNull())
+        if ok:
+            self.frames[self.pending] = image
+            if len(self.frames) > self.KEEP:
+                self.frames.popitem(last=False)
+        self.finished.emit(ok)
 
     def close(self):
+        self.blockSignals(True)
         self.timeout.stop()
         if self.process.state() != QProcess.ProcessState.NotRunning:
             self.process.kill()

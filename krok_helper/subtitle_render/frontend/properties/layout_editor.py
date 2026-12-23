@@ -19,7 +19,7 @@ from .controls.layout import _ALIGN_SEGMENT_OPTIONS, _POSITION_SEGMENT_OPTIONS, 
 from .controls.skia_thumbnail_service import SkiaThumbnailSlot
 from .layout_canvas import LayoutCanvas
 from .layout_edit import LIMIT, offsets, realign, resize_rows
-from .layout_preview import LayoutSource, VideoStill, page_clip, preview_pages
+from .layout_preview import LayoutSource, VideoStill, page_clip, page_video_ms, preview_pages
 from .text import PropertyDialog, add_choice, bind, caption, icon_tip, t
 
 
@@ -95,7 +95,6 @@ class LayoutEditor(PropertyDialog):
         self.timer.timeout.connect(self._request_preview)
         self.video = VideoStill(source, self)
         self.video.finished.connect(self._video_ready)
-        self.still = None
         self.finished.connect(self._stop)
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -131,8 +130,9 @@ class LayoutEditor(PropertyDialog):
         self.view = choices([("布局示意", "bars"), ("真实歌词", "lyrics")], self._view)
         self.view.setEnabled(bool(self.pages))
         display.addWidget(self.view)
-        self.video_box = check("视频背景", False, self._toggle_video)
-        self.video_box.setEnabled(source.video is not None)
+        self.video_box = check("视频背景", False, self._sync_video)
+        bind(self.video_box.setToolTip, "显示当前页第一句开始时的视频画面，仅在「真实歌词」下可用。")
+        self.video_box.setEnabled(False)
         display.addWidget(self.video_box)
         self.prev = button("‹", lambda: self._page(self.page - 1))
         self.next = button("›", lambda: self._page(self.page + 1))
@@ -295,6 +295,7 @@ class LayoutEditor(PropertyDialog):
                 self.pages, _ = preview_pages(self.source, self.appearance, count)
                 self.page = next(i for i, page in enumerate(self.pages) if first in page)
                 self.canvas.measured = ()
+                self._sync_video()
             self.canvas.draft = layout
             self._invalidate()
         if commit and layout != self.history[self.history_index]:
@@ -383,6 +384,8 @@ class LayoutEditor(PropertyDialog):
         self._invalidate()
         self.canvas.measured = ()
         self._selection()
+        self.video_box.setEnabled(key == "lyrics" and self.source.video is not None)
+        self._sync_video()
         self.canvas.update()
         if key == "lyrics":
             self._request_preview()
@@ -409,20 +412,23 @@ class LayoutEditor(PropertyDialog):
             text = "框选或全选可整组拖动，双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。"
         bind(self.status.setText, text)
 
-    def _toggle_video(self, on):
-        self.canvas.background = self.still if on else None
-        if on and self.still is None:
-            self.video.start()
+    def _sync_video(self):
+        """Follow the current page. Layout blocks never get a video behind them."""
+        if self.video_box.isEnabled() and self.video_box.isChecked():
+            image = self.video.frame(page_video_ms(self.source, self.pages[self.page]))
+            if image is None:
+                return  # Hold the previous page's frame instead of flashing black.
+            self.canvas.background = None if image.isNull() else image
+        else:
+            self.canvas.background = None
         self.canvas.update()
 
-    def _video_ready(self, image):
-        self.still = image
-        if self.video_box.isChecked():
-            if image is None:
-                self.video_box.setChecked(False)
-                bind(self.status.setText, "无法读取当前视频帧。")
-            else:
-                self._toggle_video(True)
+    def _video_ready(self, ok):
+        if ok:
+            self._sync_video()
+        elif self.video_box.isChecked():
+            self.video_box.setChecked(False)
+            bind(self.status.setText, "无法读取当前视频帧。")
 
     def _stop(self):
         self._invalidate()

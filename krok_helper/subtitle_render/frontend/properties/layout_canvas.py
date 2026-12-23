@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from PyQt6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSignalBlocker, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QSpinBox, QWidget
 
@@ -180,8 +180,13 @@ class LayoutCanvas(QWidget):
         r, scale = self.viewport()
         p.fillRect(r, QColor("#080b11"))
         if self.background is not None:
+            # Same contain rule and black bars as the main preview and the export.
+            p.fillRect(r, Qt.GlobalColor.black)
+            fitted = QRectF(QPointF(), QSizeF(self.background.size()).scaled(
+                r.size(), Qt.AspectRatioMode.KeepAspectRatio))
+            fitted.moveCenter(r.center())
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            p.drawImage(r, self.background)
+            p.drawImage(fitted, self.background)
         p.setPen(GUIDE)
         p.drawRect(r)
         self._labels.clear()
