@@ -25,13 +25,6 @@ on:
         description: '复用同一提交的 Windows 产物所在运行 ID；留空重新构建'
         type: string
         default: ''
-      macos_runner:
-        description: 'macOS 打包机器；macos-15 长时间排不到时可临时换 macos-26'
-        type: choice
-        options:
-          - macos-15
-          - macos-26
-        default: macos-15
 
 permissions:
   actions: read
@@ -271,7 +264,7 @@ jobs:
   build-macos:
     name: Build macOS
     # Keep Apple Silicon while avoiding the macOS 26 runner allocation failures.
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: macos-15
 
     steps:
       - name: Checkout
@@ -335,8 +328,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
-          # 编译环境指纹含系统版本，macos-26 不能用 macos-15 的产物，单独存一份。
-          key: skia-m150-macos-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}${{ inputs.macos_runner == 'macos-26' && '-macos-26' || '' }}
+          key: skia-m150-macos-arm64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
       # Runner 镜像更新会重装 Xcode，SDK/工具链头文件的修改时间随之晚于缓存里的 Skia 产物，ninja 因此
       # 整体重编（1655 个目标，约 6.5 分钟），而命中缓存时不会回存，之后每次构建都要重编。缓存键含
@@ -358,26 +350,11 @@ jobs:
           grep 'ninja explain' "$RUNNER_TEMP/skia-ninja-plan.txt" | head -n 6 || true
           tail -n 1 "$RUNNER_TEMP/skia-ninja-plan.txt"
 
-      # 未指定时编译器取打包机器的系统版本，macos-26 会抬高用户的最低系统要求。
-      - name: Keep the macOS 15 minimum on newer runners
-        if: inputs.macos_runner == 'macos-26'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
-
       - name: Build macOS package
         env:
           # skia.lock.json pins the Xcode used for the Skia sidecar.
           DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
         run: bash ./scripts/build_macos.command
-
-      - name: Verify minimum macOS version
-        run: |
-          cd "dist/macos/Lin-K Lyrics.app"
-          find . -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) -print0 \
-            | xargs -0 -n 50 otool -l 2>/dev/null \
-            | awk '/^\.\// {file=$0} $1 == "minos" || ($1 == "version" && legacy) {print $2, file} {legacy = ($2 == "LC_VERSION_MIN_MACOSX" || (legacy && $1 == "cmdsize"))}' \
-            | sort -u > "$RUNNER_TEMP/minos.txt" || true
-          grep krok_skia "$RUNNER_TEMP/minos.txt"
-          awk '$1 + 0 >= 16 {print "::error::requires macOS " $0; bad = 1} END {exit bad}' "$RUNNER_TEMP/minos.txt"
 
       # 只在 main 上写缓存（见文件顶部说明）。
       - name: Save Qt SDK for the Skia sidecar
