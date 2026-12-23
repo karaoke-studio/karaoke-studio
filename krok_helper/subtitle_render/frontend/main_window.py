@@ -10660,7 +10660,7 @@ class SubtitleRenderWindow(QWidget):
         if title is None or self._timing_track is None:
             return
         resolved = resolve_title_text(title, self._timing_track)
-        # Even literal titles can lose outer whitespace or combine characters.
+        # Even literal titles can change here: combining marks join their base.
         # Freeze the same text the picker used so its label indices still match.
         if resolved == title.text_template:
             return

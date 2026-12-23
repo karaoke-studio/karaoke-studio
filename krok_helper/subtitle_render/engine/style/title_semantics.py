@@ -292,6 +292,8 @@ _TITLE_SEPARATOR_CHARS = " \t/|・-–—~　"
 
 _CUSTOM_TAG_RE = re.compile(r"^@([^\s=]+)\s*=\s*(.*)$")
 _PLACEHOLDER_RE = re.compile(r"\{([^{}\s]+)\}")
+# 渲染器拒绝控制字符；制表符等按一个空格处理，单元格数量不变。
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def title_available_tags(track: TimingTrack) -> list[tuple[str, str]]:
@@ -338,21 +340,41 @@ def _title_tags(track: TimingTrack) -> list[tuple[str, str]]:
 def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
     """按标签名替换占位符，忽略大小写，未知标签保留原文。
 
-    只清理占位符之间的模板分隔符，保留手写文字和标签值里的标点。
+    手写的空格和空行原样保留，行首行尾和整段首尾也不例外：它们是排版的一部分，
+    逐字角色和导唱符也按这些位置对位。只清理占位符之间的模板分隔符，以及空标签
+    与文字之间留下的空白。整段没有可见文字时返回空串。
     """
-    template = title.text_template or ""
-    if "{" not in template:
-        return _normalize_title_lines(template)
     lookup = {name.lower(): value for name, value in _title_tags(track)}
+    rows = [
+        _resolve_title_line(_CONTROL_CHAR_RE.sub(" ", line), lookup)
+        for line in (title.text_template or "").split("\n")
+    ]
+    visible = [index for index, (text, _) in enumerate(rows) if text.strip()]
+    if not visible:
+        return ""
+    first, last = visible[0], visible[-1]
+    # 首尾的空标签行连同它与文字之间的空行一起去掉，外侧手写的空行保留。
+    head_end = next((i for i in range(first) if rows[i][1]), first)
+    tail_start = next(
+        (i + 1 for i in range(len(rows) - 1, last, -1) if rows[i][1]), last + 1
+    )
+    kept = [*rows[:head_end], *rows[first : last + 1], *rows[tail_start:]]
+    return "\n".join("".join(title_line_units(text)) for text, _ in kept)
 
+
+def _resolve_title_line(line: str, lookup: dict[str, str]) -> tuple[str, bool]:
+    """替换一行里的占位符，并返回这一行是否因标签为空而没有文字。"""
+    matches = list(_PLACEHOLDER_RE.finditer(line))
+    if not matches:
+        return line, False
     parts: list[str] = []
-    end = 0
+    end = matches[0].start()
     group_has_value = False
-    for match in _PLACEHOLDER_RE.finditer(template):
-        literal = template[end : match.start()]
+    for match in matches:
+        literal = line[end : match.start()]
         value = lookup.get(match.group(1).lower(), match.group(0))
-        # 普通文字和换行隔开不同组。每组从第二个非空值起，保留它前面的分隔符。
-        if end == 0 or literal.strip(_TITLE_SEPARATOR_CHARS):
+        # 普通文字隔开不同组。每组从第二个非空值起，保留它前面的分隔符。
+        if literal.strip(_TITLE_SEPARATOR_CHARS):
             parts.append(literal)
             group_has_value = False
         elif group_has_value and value:
@@ -361,14 +383,21 @@ def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
             parts.append(value)
             group_has_value = True
         end = match.end()
-    parts.append(template[end:])
-    return _normalize_title_lines("".join(parts))
-
-
-def _normalize_title_lines(text: str) -> str:
-    """去掉每行两端的空白和首尾空行，按标题单元格组合浊点等记号。"""
-    lines = ["".join(title_line_units(raw.strip())) for raw in text.split("\n")]
-    return "\n".join(lines).strip("\n")
+    head, body, tail = line[: matches[0].start()], "".join(parts), line[end:]
+    if not (head + body + tail).strip():
+        return "", True
+    # 占位符外侧的空白是手写缩进；内侧贴着行边的空白只可能来自空标签。
+    if not head.strip():
+        if body:
+            body = body.lstrip()
+        else:
+            tail = tail.lstrip()
+    if not tail.strip():
+        if body:
+            body = body.rstrip()
+        else:
+            head = head.rstrip()
+    return head + body + tail, False
 
 
 def title_show_window(
