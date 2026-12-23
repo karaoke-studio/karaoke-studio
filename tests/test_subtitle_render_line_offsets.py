@@ -648,3 +648,89 @@ def test_layout_editor_opens_on_the_page_shown_by_the_layout_page(qtbot):
     assert editor.stage.page == stage.page == 1
     assert editor.stage.source.track is not source.track  # Later edits cannot shift its pages.
     editor.reject()
+
+
+def test_layout_page_follows_the_lines_selected_in_the_lyrics_list(qtbot):
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    source = LayoutSource(track=_page_track("AB", "CD", "EF", "GH", "IJ", "KL"), time_ms=0)
+    lines = source.track.lines
+    single = LyricsLayout(name="single", line_alignments=["center"])
+    lines[4].layout_index = 1
+    lines[5].layout_index = 99  # That layout does not exist, so the default one is drawn.
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_style(Style(smart_horizontal="none", layouts=[single]))
+    panel.set_layout_source_provider(lambda: source)
+    changed = []
+    panel.styleChanged.connect(changed.append)
+
+    # Selected before the layout page was ever opened.
+    panel.follow_lyric_lines([lines[4]])
+    panel.show()
+    panel.setCurrentIndex(1)
+    stage = panel._layout_stage
+    qtbot.waitUntil(lambda: bool(stage.pages))
+    assert panel.current_layout_index() == 1
+    assert stage.pages[stage.page] == (4,)
+
+    # The layout changes first, so the page is cut to its number of rows.
+    panel.follow_lyric_lines([lines[3]])
+    qtbot.waitUntil(lambda: stage.pages[stage.page] == (2, 3))
+    assert panel.current_layout_index() == 0
+    panel.follow_lyric_lines([lines[5]])
+    qtbot.waitUntil(lambda: 5 in stage.pages[stage.page])
+    assert panel.current_layout_index() == 0
+
+    # Paging by hand is not pulled back by a later refresh.
+    stage.go_to(1)
+    panel.refresh_layout_source()
+    qtbot.wait(20)
+    assert stage.page == 1
+
+    # Several lines: the page that already shows one of them stays.
+    panel.follow_lyric_lines(lines[:4])
+    qtbot.wait(20)
+    assert stage.page == 1
+
+    # A hidden canvas turns the page when it is shown again.
+    panel.setCurrentIndex(0)
+    panel.follow_lyric_lines([lines[0]])
+    qtbot.wait(20)
+    assert stage.page == 1
+    panel.setCurrentIndex(1)
+    qtbot.waitUntil(lambda: stage.page == 0)
+
+    # A line of other lyrics is on no page.
+    panel.follow_lyric_lines([_page_track("XY").lines[0]])
+    qtbot.wait(20)
+    assert stage.page == 0
+    assert not changed  # Following a selection never edits the project.
+
+
+def test_layout_page_does_not_follow_while_the_editor_window_is_open(qtbot):
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    source = LayoutSource(track=_page_track("AB", "CD", "EF", "GH"), time_ms=0)
+    source.track.lines[2].layout_index = 1
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_style(Style(line_gap_px=35, layouts=[LyricsLayout(name="other", line_alignments=["left", "right"])]))
+    panel.set_layout_source_provider(lambda: source)
+    panel.setCurrentIndex(1)
+    panel.show()
+    stage = panel._layout_stage
+    qtbot.waitUntil(lambda: bool(stage.pages))
+    stage.expand.click()
+    editor = panel._layout_editor
+    editor.fields["line_gap_px"].setValue(80)
+
+    # Another layout would make the window throw this edit away.
+    panel.follow_lyric_lines([source.track.lines[2]])
+    editor.accept()
+    assert panel.current_layout_index() == 0
+    assert panel.subtitle_style.line_gap_px == 80
+
+    panel.follow_lyric_lines([source.track.lines[2]])
+    assert panel.current_layout_index() == 1
+    qtbot.waitUntil(lambda: stage.page == 1)

@@ -58,6 +58,7 @@ class LayoutStage(QWidget):
         self.appearance = style
         self.source = source
         self.provider = None
+        self._lines = ()  # Lyric lines to turn to with the next reload.
         self.height_limit = 440
         self.pages, self.page = preview_pages(source, style, len(layout.line_alignments))
         if page is not None and page < len(self.pages):
@@ -175,6 +176,11 @@ class LayoutStage(QWidget):
         if self.provider is not None and self.isVisible():
             self.reload_timer.start()
 
+    def show_lines(self, lines):
+        """Turn to the page of these lyric lines. A hidden canvas does it when it is shown."""
+        self._lines = tuple(lines)
+        self.reload()
+
     def stop(self):
         self.timer.stop()
         self.reload_timer.stop()
@@ -192,11 +198,23 @@ class LayoutStage(QWidget):
             self._paginate()
         else:
             self.pages, self.page = preview_pages(source, self.appearance, len(self.draft.line_alignments))
+        turned = self._turn_to_lines()
         self._sync_pages()
-        if self.canvas.frame is None:
+        if turned or self.canvas.frame is None:
             self._request()
         else:
             self._schedule()
+
+    def _turn_to_lines(self):
+        """Stay on the current page if it already has one of the lines."""
+        # Lines are compared by identity: those of another source are not on any page.
+        wanted, self._lines = {id(line) for line in self._lines}, ()
+        found = [i for i, page in enumerate(self.pages)
+                 if any(id(self.source.track.lines[j]) in wanted for j in page)] if wanted else []
+        if not found or self.page in found:
+            return False
+        self.page = found[0]
+        return True
 
     def _paginate(self):
         """Split the pages again and stay on the lyrics that are on screen."""

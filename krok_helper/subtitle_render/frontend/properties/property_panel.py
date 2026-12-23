@@ -1002,6 +1002,7 @@ class PropertyPanel(QWidget):
         self._defer_pages = defer_pages
         self._pending_pages: dict[str, Generator] = {}
         self._pending_layout_index = 0
+        self._lyric_lines = ()  # Selected in the lyrics list
         self._layout_order: tuple[str, ...] = ()
         self._pending_rolls = (None, None)
         self._pending_before_state = False
@@ -4460,6 +4461,7 @@ class PropertyPanel(QWidget):
         stage = LayoutStage(self._editable_layout(), self._style, self._layout_output_size or (1920, 1080),
                             parent=parent, compact=True)
         stage.set_provider(self._layout_source_provider)
+        stage.show_lines(self._lyric_lines)
         stage.edited.connect(self._on_layout_stage_edited)
         stage.expandRequested.connect(self._open_layout_editor)
         return stage
@@ -4685,6 +4687,34 @@ class PropertyPanel(QWidget):
         self._refresh_layout_combo(selected=resolved)
         self._sync_layout_editor_controls()
 
+    def follow_lyric_lines(self, lines) -> None:
+        """歌词列表选中了这些行：布局页切换到它们用的布局，并翻到所在页。
+
+        「放大编辑」窗口开着时不跟随——换掉当前布局会让窗口里的修改全部作废。
+        """
+        if not lines or self._layout_editor is not None:
+            return
+        self._lyric_lines = tuple(lines)
+        index = int(lines[0].layout_index or 0)
+        if not 0 <= index <= len(self._style.layouts):
+            index = 0  # 引用了不存在的布局，渲染时按默认布局处理
+        if index != self._current_layout_index():
+            self.select_layout_index(index)
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.show_lines(lines)
+
+    def refollow_lyric_lines(self, old, new) -> None:
+        """撤销或重做换掉了整条轨道；跟随的行若换回了别的布局，布局页也换回去。"""
+        pairs = [
+            (before, after)
+            for before, after in zip(old.lines, new.lines)
+            if any(before is line for line in self._lyric_lines)
+        ]
+        if pairs:
+            self._lyric_lines = tuple(after for _, after in pairs)
+            if pairs[0][0].layout_index != pairs[0][1].layout_index:
+                self.follow_lyric_lines(self._lyric_lines)
+
     def current_layout_index(self) -> int:
         """当前选中的布局条目（0 = 默认布局；布局库「保存当前」用）。"""
         return self._current_layout_index()
@@ -4804,6 +4834,7 @@ class PropertyPanel(QWidget):
     def _on_layout_combo_changed(self) -> None:
         if self._syncing:
             return
+        self._lyric_lines = ()  # Undo must not switch away from the user's own choice.
         self._refresh_layout_combo()
         self._sync_layout_editor_controls()
 

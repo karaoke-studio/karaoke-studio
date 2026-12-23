@@ -9048,9 +9048,14 @@ class SubtitleRenderWindow(QWidget):
     def _restore_track_snapshot(self, track_index: int, value: object) -> bool:
         if not isinstance(value, TimingTrack):
             return False
+        old = self._track_by_index(track_index)
         if not self._set_track_by_index(track_index, deepcopy(value)):
             return False
         self._refresh_after_track_structure_changed()
+        if old is not None:
+            self._property_panel.refollow_lyric_lines(
+                old, self._track_by_index(track_index)
+            )
         return True
 
     def _restore_tracks_snapshot(self, indices: object, values: object) -> bool:
@@ -9662,6 +9667,10 @@ class SubtitleRenderWindow(QWidget):
         if mutation is not None and mutation.changed:
             self._record_track_mutation(mutation)
             self._refresh_after_layout_assignment()
+            track = self._active_track()
+            self._property_panel.follow_lyric_lines(
+                [track.lines[row] for row in rows if 0 <= row < len(track.lines)]
+            )
 
     def _on_layout_assign_all(self, layout_index: int) -> None:
         track = self._active_track()
@@ -11884,7 +11893,7 @@ class SubtitleRenderWindow(QWidget):
         return True
 
     def _on_lyrics_row_clicked(self, row: int) -> None:
-        """点击歌词列表某行 → 预览跳转、底部轨道选中该句块并带回视口。"""
+        """点击歌词列表某行 → 预览跳转、底部轨道选中该句块并带回视口，布局页翻到该页。"""
         if self._title_source_active:
             return
         track = self._active_track()
@@ -11900,12 +11909,13 @@ class SubtitleRenderWindow(QWidget):
         self._tracks_view.select_line(
             max(int(self._active_source_index), 0), row
         )
+        self._property_panel.follow_lyric_lines([line])
 
     def _on_timeline_line_selected(self, track_index: int, line_index: int) -> None:
         """点击底部字幕轨道的句子块 → 歌词列表切到对应源并选中、滚动到该行。
 
         预览跳转由轨道自己的 ``seekRequested`` 负责（定位到点击的字符起始），
-        这里只联动歌词列表；源未变化时不重建面板，连点同轨句子保持轻量。
+        这里只联动歌词列表和布局页；源未变化时不重建面板，连点同轨句子保持轻量。
         """
         track = self._track_by_index(track_index)
         if track is None or not 0 <= line_index < len(track.lines):
@@ -11918,6 +11928,7 @@ class SubtitleRenderWindow(QWidget):
             self._refresh_source_ui()
             self._refresh_lyrics_panel_source()
         self._lyrics_panel.select_row(line_index)
+        self._property_panel.follow_lyric_lines([track.lines[line_index]])
 
     @staticmethod
     def _layout_name_for_index(style: Style, index: object) -> Optional[str]:

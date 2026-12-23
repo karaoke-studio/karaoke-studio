@@ -3565,6 +3565,93 @@ def test_lyrics_row_click_selects_and_reveals_timeline_block(qapp, monkeypatch):
     win.close()
 
 
+def test_selected_lyrics_bring_the_layout_page_along(qapp, monkeypatch, tmp_path):
+    """选中一行歌词 → 布局页切换到它用的布局并翻到那一页，不改动工程。"""
+
+    def track(*starts):
+        return TimingTrack(
+            lines=[
+                TimingLine(
+                    chars=[TimingChar(text="あ", start_ms=start)], end_ms=start + 900
+                )
+                for start in starts
+            ]
+        )
+
+    win = _make_window(qapp, monkeypatch)
+    main = track(1_000, 2_000, 20_000, 21_000, 40_000, 41_000)
+    win._apply_timing_track(main, None)
+    extra = track(1_200, 2_200, 30_000, 31_000)
+    win._extra_sources = [
+        mw.ExtraSubtitleSource(name="コーラス", path=tmp_path / "e.lrc", track=extra)
+    ]
+    win._refresh_source_ui()
+    win._sync_tracks_view()
+    panel = win._property_panel
+    win._video_settings_panel.set_populated(True)
+    panel.setCurrentIndex(1)
+    win.show()
+    stage = panel._layout_stage
+
+    def shown():
+        QTest.qWait(20)
+        page = stage.pages[stage.page]
+        return panel.current_layout_index(), [stage.source.track.lines[i] for i in page]
+
+    def line_layout(line):
+        return int(line.layout_index or 0)
+
+    win._lyrics_panel.rowClicked.emit(3)
+    assert shown() == (line_layout(main.lines[3]), main.lines[2:4])
+
+    # 在列表里给选中的行换布局，布局页跟着换
+    layouts = win._style.layouts
+    current = line_layout(main.lines[3])
+    other = next(
+        i
+        for i, layout in enumerate(layouts, 1)
+        if len(layout.line_alignments) >= 2 and i != current
+    )
+    win._lyrics_panel.layoutChangeRequested.emit([3], other)
+    assert line_layout(main.lines[3]) == other
+    index, lines = shown()
+    assert index == other
+    assert main.lines[3] in lines
+
+    # 撤销、重做这次换布局，布局页也跟着换回去；手动选过别的布局后就不再跟
+    def primary():
+        return win._active_track().lines
+
+    win._undo_edit()
+    index, lines = shown()
+    assert index == line_layout(primary()[3]) == current
+    assert primary()[3] in lines
+    win._redo_edit()
+    assert shown()[0] == line_layout(primary()[3]) == other
+    combo = panel._layout_combo
+    manual = next(i for i in range(len(layouts) + 1) if i not in (current, other))
+    combo.setCurrentIndex(combo.findData(manual))
+    win._undo_edit()
+    assert line_layout(primary()[3]) == current
+    assert shown()[0] == manual
+    win._redo_edit()
+    main = win._active_track()
+
+    # 点别的行回到它自己的布局；点轨道上的句子块会先切换字幕源
+    before = len(win._undo_stack)
+    win._lyrics_panel.rowClicked.emit(4)
+    index, lines = shown()
+    assert index == line_layout(main.lines[4]) != other
+    assert main.lines[4] in lines
+    win._tracks_view.lineSelected.emit(1, 2)
+    index, lines = shown()
+    assert stage.source.track is extra
+    assert index == line_layout(extra.lines[2])
+    assert extra.lines[2] in lines
+    assert len(win._undo_stack) == before
+    win.close()
+
+
 def test_playback_shortcut_is_disabled_outside_preview_tab(qapp, monkeypatch):
     win = _make_window(qapp, monkeypatch)
     toggles: list[bool] = []
