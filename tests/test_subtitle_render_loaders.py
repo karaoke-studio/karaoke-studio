@@ -56,7 +56,7 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     style_to_dict,
 )
 from krok_helper.subtitle_render.frontend import main_window as mw  # noqa: E402
-from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_CONTENT  # noqa: E402
+from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_CONTENT, COL_LANE  # noqa: E402
 from krok_helper.subtitle_render.frontend.project.source_watch import (  # noqa: E402
     SourceReloadDisposition,
     SubtitleSourceWatchRuntime,
@@ -1950,7 +1950,7 @@ def test_in_memory_sug_handoff_does_not_enable_file_watching(
     assert track.page_plan is not None
     assert track.loading_settings_mode == "global"
     assert any(
-        row.kind == "page_marker"
+        row.kind == "section_marker"
         for row in win._lyrics_panel._presentation_rows
     )
 
@@ -3767,7 +3767,7 @@ def test_preview_request_is_deferred_while_hidden_or_exporting(qapp, monkeypatch
     win.close()
 
 
-def test_lyrics_list_centers_only_explicit_single_line_page(qapp, monkeypatch):
+def test_lyrics_list_numbers_computed_pages_without_page_plan(qapp, monkeypatch):
     win = _make_window(qapp, monkeypatch)
     lines = [
         TimingLine(chars=[TimingChar(text=text, start_ms=i * 1000)], end_ms=(i + 1) * 1000)
@@ -3777,10 +3777,9 @@ def test_lyrics_list_centers_only_explicit_single_line_page(qapp, monkeypatch):
     lines[3].break_before = "paragraph"
     win._lyrics_panel.set_track(TimingTrack(lines=lines))
 
-    second_alignment = win._lyrics_panel._table.item(1, COL_CONTENT).textAlignment()
-    single_alignment = win._lyrics_panel._table.item(2, COL_CONTENT).textAlignment()
-    assert second_alignment & Qt.AlignmentFlag.AlignRight
-    assert single_alignment & Qt.AlignmentFlag.AlignHCenter
+    panel = win._lyrics_panel
+    assert [panel._table.item(row, COL_LANE).text() for row in range(4)] == ["P1", "P1", "P2", "P3"]
+    assert [panel.shows_page_value(row) for row in range(4)] == [True, False, True, True]
 
 
 def test_preview_window_corners_stay_above_player_controls(qapp, monkeypatch):

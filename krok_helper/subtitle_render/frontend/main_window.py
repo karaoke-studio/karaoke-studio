@@ -4430,6 +4430,7 @@ class SubtitleRenderWindow(QWidget):
             self._on_lit_host_edited
         )
         self._transport_bar.timeChanged.connect(self._tracks_view.set_time)
+        self._transport_bar.timeChanged.connect(self._lyrics_panel.set_time)
         return page
     def _init_shortcuts(self) -> None:
         # 空格键播放 / 暂停（窗口范围内有效，避免误伤未来的文本输入）

@@ -595,30 +595,42 @@ def test_same_mode_scheme_reaches_native_fluent_and_hidden_pages(qapp):
 
 def test_scheme_recolors_existing_effect_and_mention_without_rewriting_text(qapp):
     from PyQt6.QtGui import QColor
-    from PyQt6.QtWidgets import QStyleOptionViewItem, QTableWidget, QTableWidgetItem
     from qfluentwidgets import qconfig
     from krok_helper.bilibili_publish.mention_edit import MentionTextEdit
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_EFFECT, _ReadOnlyDelegate, _swatch_icon
+    from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_EFFECT, LyricsPanel
 
     wb = theme_workbench
     theme = wb.theme
     original = wb.color_scheme()
     customizer, accent = theme._palette_customizer, qconfig.get(qconfig.themeColor)
-    table = QTableWidget(1, COL_EFFECT + 1)
-    delegate = _ReadOnlyDelegate(table)
-    item = QTableWidgetItem(_swatch_icon(QColor(wb.palette().accent_primary)), "effect")
-    table.setItem(0, COL_EFFECT, item)
+    panel = LyricsPanel()
+    panel.set_track(TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("歌", 0)], end_ms=500, wipe_reverse=True),
+    ]))
+    panel.resize(660, 200)
+    panel.show()
+    table = panel.table_widget
+    item = table.item(0, COL_EFFECT)
+    effect_text = item.text()
+
+    def badge_background():
+        qapp.processEvents()
+        rect = table.visualItemRect(item)
+        # 标签左侧的内边距里没有文字，取到的就是底色。
+        image = table.viewport().grab(rect).toImage()
+        ratio = image.devicePixelRatio()
+        return image.pixelColor(round(14 * ratio), round(rect.height() / 2 * ratio))
+
     edit = MentionTextEdit()
     edit.setPlainText("Hi @Someone ")
     edit.set_known_mentions({"Someone": "42"})
     try:
         wb.set_color_scheme(BLUE)
         expected = QColor(wb.palette().accent_primary)
-        option = QStyleOptionViewItem()
-        delegate.initStyleOption(option, table.model().index(0, COL_EFFECT))
-        assert option.palette.text().color() == expected
-        assert option.icon.cacheKey() == _swatch_icon(expected).cacheKey()
+        assert badge_background() == QColor(wb.palette().accent_subtle_bg)
         assert table.item(0, COL_EFFECT) is item
+        assert item.text() == effect_text
         edit.show()
         qapp.processEvents()
         assert edit.toPlainText() == "Hi @Someone "
@@ -628,7 +640,8 @@ def test_scheme_recolors_existing_effect_and_mention_without_rewriting_text(qapp
     finally:
         edit.close()
         edit.deleteLater()
-        table.deleteLater()
+        panel.close()
+        panel.deleteLater()
         wb.set_color_scheme(original)
         theme.set_palette_customizer(customizer)
         qconfig.set(qconfig.themeColor, accent, save=False)

@@ -656,10 +656,12 @@ class TestSectionEdgeListRefresh:
 
     @staticmethod
     def _effect_texts(panel) -> list[str]:
+        from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_EFFECT
+
         table = panel.table_widget
         texts = []
         for row in range(table.rowCount()):
-            item = table.item(row, 2)  # COL_EFFECT
+            item = table.item(row, COL_EFFECT)
             if item is not None and item.text():
                 texts.append(item.text())
         return texts

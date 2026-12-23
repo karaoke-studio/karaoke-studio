@@ -23,7 +23,7 @@ from qfluentwidgets.components.widgets.menu import MenuAnimationType  # noqa: E4
 
 from krok_helper.subtitle_render.frontend import main_window as mw  # noqa: E402
 from krok_helper.subtitle_render.frontend.workflow import import_controller as import_controller_module  # noqa: E402
-from krok_helper.subtitle_render.frontend.editor import lyrics_list  # noqa: E402
+from krok_helper.subtitle_render.frontend.editor import lyrics_list, lyrics_row_delegate  # noqa: E402
 from krok_helper.subtitle_render import models as subtitle_models  # noqa: E402
 from krok_helper.subtitle_render.project import controller as project_controller_module  # noqa: E402
 from krok_helper.subtitle_render.project import store as project_store_module  # noqa: E402
@@ -3446,7 +3446,7 @@ def test_schema_v1_project_is_migrated_to_movable_page_plan_in_memory(
         for page in section.pages
     ] == ["builtin-4", "builtin-4"]
     assert any(
-        row.kind == "page_marker"
+        row.kind == "section_marker"
         for row in win._lyrics_panel._presentation_rows
     )
     assert not any(
@@ -4618,8 +4618,8 @@ def test_lyrics_table_elides_long_effects_within_auto_and_manual_widths(qapp):
     panel.set_track(track)
     qapp.processEvents()
     summary = table.item(0, effect).text()
-    assert table.fontMetrics().horizontalAdvance(summary) > lyrics_list._EFFECT_HINT_W
-    assert header.sectionSize(effect) <= lyrics_list._EFFECT_HINT_W
+    assert table.fontMetrics().horizontalAdvance(summary) > lyrics_row_delegate.EFFECT_HINT_W
+    assert header.sectionSize(effect) <= lyrics_row_delegate.EFFECT_HINT_W
     assert table.minimumWidth() == minimum
     assert table.textElideMode() == Qt.TextElideMode.ElideRight
     assert not table.wordWrap()

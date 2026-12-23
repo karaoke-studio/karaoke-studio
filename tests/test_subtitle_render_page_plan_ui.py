@@ -19,6 +19,7 @@ from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
     COL_LANE,
     COL_LAYOUT,
     COL_ROLE,
+    DETAIL_ROLE,
     LyricsPanel,
 )
 from krok_helper.subtitle_render.frontend.main_window import (
@@ -30,6 +31,7 @@ from krok_helper.subtitle_render.domain.models import (
     TimingChar,
     TimingLine,
     TimingTrack,
+    TitleOverlay,
     TrackPage,
     TrackPagePlan,
     TrackSection,
@@ -58,7 +60,7 @@ def _track() -> TimingTrack:
     return track
 
 
-def test_page_markers_layout_column_and_boundary_drag_mapping(qapp):
+def test_page_column_layout_column_and_boundary_drag_mapping(qapp):
     panel = LyricsPanel()
     panel.set_style(Style())
     panel.set_track(_track())
@@ -66,22 +68,158 @@ def test_page_markers_layout_column_and_boundary_drag_mapping(qapp):
 
     assert table.columnCount() == 5
     assert [table.item(row, COL_LANE).text() for row in range(table.rowCount())] == [
-        "♪♪♪ S1 ♪♪♪",
-        "♪ S1 · P1 ♪",
-        "T1",
-        "T2",
-        "♪ S1 · P2 ♪",
-        "T1",
-        "T2",
+        "第 1 段",
+        "P1",
+        "P1",
+        "P2",
+        "P2",
     ]
-    assert table.item(2, COL_LAYOUT).text() == "2 行布局（默认）"
-    assert panel._page_boundary_move_for_drag(5, 3) == (0, 0, 1)
+    assert table.item(0, COL_LANE).data(DETAIL_ROLE) == "2 页 · 4 行"
+    # 每行都存着页号和布局名，但只在页首行画出来，分页线也只画在两页之间。
+    assert [panel.shows_page_value(row) for row in range(1, 5)] == [True, False, True, False]
+    assert [panel.starts_page(row) for row in range(1, 5)] == [False, False, True, False]
+    assert table.item(1, COL_LAYOUT).text() == "2 行布局（默认）"
+    assert panel._page_boundary_move_for_drag(3, 2) == (0, 0, 1)
 
-    panel._on_cell_clicked(1, COL_LANE)
-    selected = {item.row() for item in table.selectedItems()}
-    assert {1, 2, 3} <= selected
+    def selected_rows():
+        return {item.row() for item in table.selectedItems()}
+
+    clicked = []
+    panel.rowClicked.connect(clicked.append)
+    panel._on_cell_clicked(4, COL_LANE)
+    assert selected_rows() == {3, 4}
+    assert clicked == [2]  # 跳到该页第一句，而不是被点的那一行
+    panel._on_cell_clicked(0, COL_LANE)
+    assert selected_rows() == {0, 1, 2, 3, 4}
     panel.deleteLater()
     qapp.processEvents()
+
+
+def test_ctrl_click_on_page_numbers_adds_and_removes_whole_pages(qapp, qtbot):
+    from PyQt6.QtCore import Qt
+
+    panel = LyricsPanel()
+    qtbot.addWidget(panel)
+    panel.set_style(Style())
+    panel.set_track(_track())
+    panel.resize(660, 420)
+    panel.show()
+    table = panel.table_widget
+
+    def click(row, modifier=Qt.KeyboardModifier.NoModifier):
+        # 整页选择读的是当前修饰键状态，要让真实的按键事件先更新它。
+        point = table.visualItemRect(table.item(row, COL_LANE)).center()
+        qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, modifier, point)
+        return {item.row() for item in table.selectedItems()}
+
+    assert click(2) == {1, 2}
+    assert click(3, Qt.KeyboardModifier.ControlModifier) == {1, 2, 3, 4}
+    assert click(1, Qt.KeyboardModifier.ControlModifier) == {3, 4}
+
+
+def test_playback_position_marks_only_the_line_being_sung(qapp):
+    track = _track()  # 每行从 index 秒唱到 index + 0.5 秒
+    panel = LyricsPanel()
+    panel.set_style(Style())
+    panel.set_track(track)
+
+    def playing():
+        return [row for row in range(1, 5) if panel.is_playing_row(row)]
+
+    for ms, expected in ((0, [1]), (499, [1]), (500, []), (1200, [2]), (3100, [4]), (200, [1])):
+        panel.set_time(ms)
+        assert playing() == expected, ms
+
+    # 换字幕源后按新时间轴重算，不沿用旧结果；标题没有时间轴。
+    panel.set_time(1200)
+    later = _track()
+    later.lines[1].chars[0].start_ms = 1400
+    panel.set_track(later)
+    assert playing() == []
+    panel.set_time(1450)
+    assert playing() == [2]
+    panel.set_title(TitleOverlay(enabled=True, text_template="标题"))
+    panel.set_time(0)
+    assert not panel.is_playing_row(0)
+    panel.deleteLater()
+
+
+def test_columns_fit_role_and_layout_names_when_space_allows(qapp):
+    """以前漏算内边距和色点，面板再宽角色和布局名也显示成省略号。"""
+    track = _track()
+    names = ["初音ミク", "とても長い役割の名前", "合唱", "合唱"]
+    for line, name in zip(track.lines, names):
+        line.chars[0].role_label = name
+    panel = LyricsPanel()
+    panel.set_style(Style())
+    panel.resize(900, 420)
+    panel.show()
+    panel.set_track(track)
+    qapp.processEvents()
+    header = panel.table_widget.horizontalHeader()
+    for column in (COL_ROLE, COL_LAYOUT):
+        needed = max(panel._cell_width_hint(row, column) for row in range(1, 5))
+        assert header.sectionSize(column) >= needed
+
+    # 空间不够时先压别的列，歌词仍然放得下。
+    track.lines[0].chars = [TimingChar(c, i * 50) for i, c in enumerate("少し長めの歌詞の一行です")]
+    track.lines[0].wipe_reverse = True
+    track.lines[0].volume_head_override = True
+    panel.set_track(track)
+    panel.resize(620, 420)
+    qapp.processEvents()
+    assert header.sectionSize(COL_CONTENT) >= panel._cell_width_hint(1, COL_CONTENT)
+    assert header.sectionSize(COL_EFFECT) < panel._cell_width_hint(1, COL_EFFECT)
+    panel.close()
+    panel.deleteLater()
+
+
+def test_effect_column_only_labels_what_the_line_changes(qapp):
+    from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
+
+    track = _track()
+    track.lines[1].animation_override = LineAnimationOverride(entry_anim="utopia", exit_anim="fade")
+    track.lines[2].wipe_reverse = True
+    track.lines[2].lit_head_override = False
+    panel = LyricsPanel()
+    panel.set_style(Style())
+    panel.set_track(track)
+    items = [panel.table_widget.item(row, COL_EFFECT) for row in range(1, 5)]
+    assert [item.data(DETAIL_ROLE) for item in items] == [
+        "", "Utopia / 淡出", "反向走字 · 指示灯特效强制关", "",
+    ]
+    assert items[0].text().startswith("全局：")  # 完整摘要仍在提示和无障碍文本里
+    assert items[0].text() in items[0].toolTip()
+    panel.deleteLater()
+
+
+def test_content_band_shows_wiped_colors_and_follows_role_edits(qapp):
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+
+    style = Style(fill_color="#112233", custom_style_schemes={
+        "A": SubtitleStyleScheme(base_color="#FFFFFF", fill_color="#FF0000"),
+        "B": SubtitleStyleScheme(base_color="#FFFFFF", fill_color="#0000FF"),
+    })
+    track = _track()
+    track.lines[0].chars = [TimingChar("あ", 0, role_label="A"), TimingChar("い", 200, role_label="B")]
+    panel = LyricsPanel()
+    panel.set_style(style)
+    panel.set_track(track)
+
+    def band(row):
+        return [color.name() for color in panel.band_colors(row)]
+
+    assert band(1) == ["#ff0000", "#0000ff"]
+    assert band(2) == ["#112233"]
+
+    track.lines[1].chars[0].role_label = "B"
+    panel.refresh_row_role(1)
+    assert band(2) == ["#0000ff"]
+    panel.set_style(replace(style, custom_style_schemes={
+        **style.custom_style_schemes, "B": SubtitleStyleScheme(base_color="#FFFFFF", fill_color="#00FF00"),
+    }))
+    assert band(2) == ["#00ff00"]
+    panel.deleteLater()
 
 
 @pytest.mark.parametrize("explicit_plan", [False, True])
@@ -93,7 +231,7 @@ def test_lyrics_group_tint_follows_computed_pages(qapp, explicit_plan):
     panel.set_style(Style())
     panel.set_track(track)
     tinted = [i for i in range(panel.table_widget.rowCount()) if panel._group_bg_for_row(i) is not None]
-    assert tinted == ([5, 6] if explicit_plan else [2, 3])
+    assert tinted == ([3, 4] if explicit_plan else [2, 3])
     panel.deleteLater()
 
 
