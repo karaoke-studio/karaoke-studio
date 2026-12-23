@@ -6,8 +6,9 @@ import math
 from functools import lru_cache
 from typing import Callable
 
+from PyQt6 import sip
 from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QEventLoop, QPoint, Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import Dialog, ScrollArea, SubtitleLabel, ToolTip
 
 from krok_helper.ui_motion import can_animate
@@ -198,6 +199,44 @@ def apply_qfluent_stylesheet_cache() -> None:
 
     render_qss._krok_cached = True
     sheets.renderQss = render_qss
+
+
+class _SharedStyleFactory:
+    """``QStyleFactory`` whose styles are shared and live as long as the application."""
+
+    def __init__(self, factory) -> None:
+        self._factory = factory
+        self._styles = {}
+
+    def create(self, key: str):
+        style = self._styles.get(key)
+        if style is None or sip.isdeleted(style):
+            style = self._factory.create(key)
+            if style is not None:
+                style.setParent(QApplication.instance())
+                self._styles[key] = style
+        return style
+
+
+def apply_qfluent_dynamic_style_patch() -> None:
+    """Keep the styles set by ``updateDynamicStyle`` alive longer than their widgets.
+
+    On Windows with Qt 6.8+, qfluentwidgets gives every text editor, list, table and
+    tree its own ``windowsvista`` style. ``QWidget.setStyle`` takes no ownership, so
+    only the widget's Python wrapper keeps that style. After ``deleteLater`` a garbage
+    collection could free the style while the widget still waited for its deferred
+    delete, and polishing the widget then crashed the process.
+    """
+    from qfluentwidgets.common import style_sheet as sheets
+
+    # Widgets import updateDynamicStyle by name. Replace what it looks up instead.
+    factory = getattr(sheets, "QStyleFactory", None)
+    if factory is not None and not isinstance(factory, _SharedStyleFactory):
+        sheets.QStyleFactory = _SharedStyleFactory(factory)
+
+
+# Memory safety must not depend on which page or test imports the shell first.
+apply_qfluent_dynamic_style_patch()
 
 
 ICON_CACHE_LIMIT = 512

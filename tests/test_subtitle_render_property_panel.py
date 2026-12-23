@@ -3946,6 +3946,21 @@ def test_title_timing_timecode_edit_does_not_touch_undo_or_dirty_state(qapp, tmp
     assert emitted == [3_500]
 
 
+def test_title_card_rebuild_survives_collection_before_deferred_delete(qapp):
+    """旧标题卡片断开引用后、延迟删除前发生 GC，不能让仍在的文本框用到已释放的样式。"""
+    import gc
+
+    panel = PropertyPanel()
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.show()
+    for name in ("第一版", "第二版"):
+        panel.set_style(Style(title_overlays=[TitleOverlay(name=name, text_template=name)]))
+        gc.collect()
+    qapp.processEvents()
+    assert panel._title_cards[0].text_edit.toPlainText() == "第二版"
+    panel.close()
+
+
 def test_property_panel_role_canvas_and_inspector_are_side_by_side(qapp):
     panel = PropertyPanel()
     panel.resize(900, 800)
