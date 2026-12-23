@@ -44,7 +44,6 @@ def size_field(style, subject, script):
 class RoleCanvas(QWidget):
     picked = pyqtSignal(int, str, str)
     colorSubjectPicked = pyqtSignal(int, str)
-    candidates = pyqtSignal(tuple)
     pointing = pyqtSignal(object)
     editFont = pyqtSignal()
     openSample = pyqtSignal()
@@ -156,7 +155,7 @@ class RoleCanvas(QWidget):
         if identity != self._identity:
             self._identity = identity
             self.fit()
-            self.hover = None
+            self.point(None)
         if self.role_style != style or (self.script, self.subject) != (script, subject):
             self.cancel()
         self.role_style = style
@@ -196,7 +195,7 @@ class RoleCanvas(QWidget):
     def play(self, on):
         self._time = 1000
         self._play.start() if on else self._play.stop()
-        self.hover = None
+        self.point(None)
         self._request()
         self.update()
 
@@ -368,8 +367,6 @@ class RoleCanvas(QWidget):
         elif hit := self.hit(pos):
             self.picked.emit(*hit[:3])
             self.point(hit)
-            if not self.fonts:
-                self.candidates.emit(hit[3])
 
     def mouseMoveEvent(self, event):
         pos = event.position()

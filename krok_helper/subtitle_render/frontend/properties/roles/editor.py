@@ -139,7 +139,6 @@ class RoleEditor(QWidget):
         self.canvas.colorSubjectPicked.connect(
             lambda col, subject: self._pick(col, subject, host._current_color_layer_key())
         )
-        self.canvas.candidates.connect(self._remember_candidates)
         self.canvas.pointing.connect(self._point)
         self.canvas.resized.connect(self._resize_font)
         self.canvas.editFont.connect(self._browse)
@@ -270,7 +269,6 @@ class RoleEditor(QWidget):
         self.slider_row.hide()
         self.browse.hide()
         self._scheme = None
-        self._candidates = ()
 
     def sizeHint(self):
         return QSize(326, super().sizeHint().height())
@@ -458,7 +456,6 @@ class RoleEditor(QWidget):
         host = self.host
         if self.browser and self.browser.canvas:
             self._close_browser()
-        self._candidates = ()
         self._busy = True
         try:
             if self.fonts:
@@ -473,18 +470,13 @@ class RoleEditor(QWidget):
         self.sync_selection()
 
     def _select_layer(self, layer):
-        self._candidates = ()
         self.host._set_combo_data(self.host._color_layer_combo, layer)
         self.sync_selection()
-
-    def _remember_candidates(self, candidates):
-        self._candidates = candidates if len(candidates) > 1 else ()
-        self._point(self.canvas.hover)
 
     def _point(self, target):
         for layer, btn in self.buttons.items():
             btn.pointed = bool(target and target[2] == layer)
-            btn.nearby = layer in (target[3] if target and target[3] else self._candidates)
+            btn.nearby = bool(target and layer in target[3])
             btn.update()
 
     def _watch(self, widget, scope):
@@ -651,7 +643,6 @@ class RoleEditor(QWidget):
                 details.append(t("未启用"))
             button.setToolTip(" · ".join(details))
             button.setChecked(layer == key)
-            button.nearby = key in self._candidates
             button.update()
         self.quick.setVisible(layer in ("text", "stroke", "stroke2"))
         self.font_summary.setText(font.font_family)
@@ -695,7 +686,6 @@ class RoleEditor(QWidget):
             self.canvas.phase,
             self.canvas.fonts,
         ):
-            self._candidates = ()
             self.canvas.point(None)
         self.canvas.set_target(
             self.canvas.role_style,
@@ -718,7 +708,6 @@ class RoleEditor(QWidget):
         scheme = self.host.current_scheme_key()
         changed = self.canvas.role_style != style or scheme != self._scheme
         if changed:
-            self._candidates = ()
             self.canvas.cancel()
             if scheme == self._scheme:
                 self.canvas.keep_scale_for_resize(style)

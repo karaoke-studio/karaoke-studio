@@ -5451,6 +5451,49 @@ def test_color_target_reflects_canvas_and_external_selection(qapp):
     panel.close()
 
 
+def test_layer_highlight_follows_pointer_after_canvas_click(qapp, monkeypatch):
+    """点样字后移开鼠标，邻近图层不能残留高亮边框。"""
+    panel = PropertyPanel()
+    panel.resize(900, 800)
+    panel.show()
+    qapp.processEvents()
+    editor = panel._role_editor
+    canvas = editor.canvas
+
+    def highlighted():
+        return {key for key, button in editor.buttons.items() if button.pointed or button.nearby}
+
+    def leave():
+        QApplication.sendEvent(canvas, QEvent(QEvent.Type.Leave))
+
+    for hit in (
+        (1, "ruby", "text", ("text", "stroke")),
+        (1, "ruby", "stroke", ("stroke", "stroke2", "shadow")),
+        (0, "main", "glow", ("glow", "shadow")),
+    ):
+        monkeypatch.setattr(canvas, "hit", lambda _pos, hit=hit: hit)
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=canvas.rect().center())
+        assert highlighted() == set(hit[3])  # 鼠标仍在样字上时照常提示邻近图层
+        leave()
+        assert highlighted() == set()
+        assert [key for key, button in editor.buttons.items() if button.isChecked()] == [hit[2]]
+        # 重新同步（如改颜色后刷新）也不能把旧高亮带回来。
+        editor.sync_selection()
+        assert highlighted() == set()
+
+    # 切换方案或播放走字会清掉指向，卡片必须一起复位。
+    canvas.point(hit)
+    canvas.play(True)
+    assert highlighted() == set()
+    canvas.play(False)
+    canvas.point(hit)
+    canvas.set_target(
+        canvas.role_style, "另一方案", False, canvas.script, canvas.subject, canvas.phase, canvas.layer
+    )
+    assert highlighted() == set()
+    panel.close()
+
+
 def test_hex_entry_and_screen_pick_record_recent_colors(qapp):
     """手动输入色号（含粘贴）和屏幕取色也按同一规则进入最近颜色。"""
     hex_argb = QColor.NameFormat.HexArgb
