@@ -90,19 +90,19 @@ TIMING_HELP_SPECS: dict[str, TimingHelpSpec] = {
     ),
     "line_protect_ms": TimingHelpSpec(
         key="line_protect_ms",
-        title="走字两侧余量",
+        title="保护时间",
         summary="同轨相邻页自动避让压缩时，走字两侧至少保留的入/退场余量底线。",
         cycle_ms=4200,
     ),
     "entry_anim_protect_ms": TimingHelpSpec(
         key="entry_anim_protect_ms",
-        title="入场动画的最短时长",
+        title="入场动画保护时间",
         summary="发生冲突压缩时，下一页入场动画段最多压到此底线（加速播完不截断）。",
         cycle_ms=4200,
     ),
     "exit_anim_protect_ms": TimingHelpSpec(
         key="exit_anim_protect_ms",
-        title="退场动画的最短时长",
+        title="出场动画保护时间",
         summary="发生冲突压缩时，上一页退场动画段至少保留此时长（加速播完不截断）。",
         cycle_ms=4200,
     ),

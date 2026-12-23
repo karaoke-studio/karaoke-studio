@@ -227,8 +227,8 @@ class TimingPropertyPageBuilder:
         bind(avoid.setAccessibleDescription, "开启时，系统按每一行不含注音、描边、阴影和发光的主文字字形"
             "像素范围检测真实跨页冲突，只缩短发生冲突的两行的提前入场和延迟"
             "退场时间，不会截断任何走字区间或改变页内上屏顺序。自动压缩可以"
-            "缩短动画时段，但非零的入场和退场动画不会被压到「最多压到多短」"
-            "里设定的时长以下；若动画时长或上屏时间由用户手工设定，"
+            "缩短动画时段，但非零的入场和退场动画不会被压到「入场动画保护时间」"
+            "和「出场动画保护时间」以下；若动画时长或上屏时间由用户手工设定，"
             "则保留用户值。是否允许入场和退场动画"
             "互相重叠，由“允许出入场动画重叠”单独控制。"
             "时间压缩仍无法消除冲突时，按「时间不够时」选择的策略处理。"
@@ -252,9 +252,9 @@ class TimingPropertyPageBuilder:
 
         host._overlap_fallback_switch = self._add_choice(
             layout, "时间不够时", OVERLAP_FALLBACK_OPTIONS, "overlap_fallback_mode",
-            "时间压缩（含两侧的最短余量）仍无法消除跨页冲突时的收尾策略：\n"
+            "时间压缩（含两侧保护时间底线）仍无法消除跨页冲突时的收尾策略：\n"
             "吃掉走字时长（默认）= 由将要演唱的下一句直接顶掉还在走字的上一句："
-            "被顶掉的句子按「最多压到多短」里的退场动画时长播放退场动画，动画恰好在下一句"
+            "被顶掉的句子按其「出场动画保护时间」播放退场动画，动画恰好在下一句"
             "上屏时刻结束（走字显示到退场开始为止，退场动画充当交接过渡）；手工"
             "拖过消失时间的句子不参与自动压缩、时间保持原值，顶掉只发生在渲染层。"
             "该模式不移动整页字幕（无页面平移避让）；单行页的行位上移"
@@ -269,12 +269,12 @@ class TimingPropertyPageBuilder:
 
         # The minimums stay available without avoidance: the order in which the
         # lines of one page leave respects them too.
-        limits = Disclosure("最多压到多短", section)
+        limits = Disclosure("保护时间", section)
         host._protect_limits = limits
         limits.fields.setSpacing(0)
         layout.addWidget(limits)
         host._line_protect_spin = self._add_spin(
-            limits.fields, "走字两侧余量", 0, 10_000, "line_protect_ms",
+            limits.fields, "保护时间", 0, 10_000, "line_protect_ms",
         )
         bind(host._line_protect_spin.setToolTip, "自动避让压缩显示时间时，必须在走字两侧留下的最小余量：每句演唱结束后\n"
             "至少保留这么久才消失，上屏也至少提前这么久。\n"
@@ -282,20 +282,20 @@ class TimingPropertyPageBuilder:
             "「提前入场」与「延迟退场」中较小的那个。\n"
             "手工拖动过上屏 / 消失时间的句子不受此限制。")
         host._entry_anim_protect_spin = self._add_spin(
-            limits.fields, "入场动画", 0, 10_000, "entry_anim_protect_ms",
+            limits.fields, "入场动画保护时间", 0, 10_000, "entry_anim_protect_ms",
         )
         bind(host._entry_anim_protect_spin.setToolTip, "自动避让压缩显示时间时，入场动画最多被压到这么短"
             "（整段动画按窗口加速播放，不会被截断）。\n"
             "默认 250ms；0 = 不设下限，入场动画可以被完全压掉。\n"
-            "实际压缩底线为 max(本值, 走字两侧余量)；关「允许出入场动画重叠」时"
+            "实际压缩底线为 max(本值, 保护时间)；关「允许出入场动画重叠」时"
             "动画才参与压缩，开启时动画互相穿越、不压缩。")
         host._exit_anim_protect_spin = self._add_spin(
-            limits.fields, "退场动画", 0, 10_000, "exit_anim_protect_ms",
+            limits.fields, "出场动画保护时间", 0, 10_000, "exit_anim_protect_ms",
         )
         bind(host._exit_anim_protect_spin.setToolTip, "自动避让压缩显示时间时，退场动画至少保留的可见时长"
             "（整段动画按窗口加速播放，不会被截断）。\n"
             "默认 100ms；0 = 不设下限，退场动画可以被完全压掉。\n"
-            "实际压缩底线为 max(本值, 走字两侧余量)；关「允许出入场动画重叠」时"
+            "实际压缩底线为 max(本值, 保护时间)；关「允许出入场动画重叠」时"
             "动画才参与压缩，开启时动画互相穿越、不压缩。")
         spins = (
             host._line_protect_spin, host._entry_anim_protect_spin, host._exit_anim_protect_spin,

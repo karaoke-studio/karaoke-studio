@@ -253,7 +253,12 @@ def test_timing_limits_are_folded_with_their_values_in_the_header(qapp) -> None:
     host = _Host()
     _sections = _build(host)
     limits = host._protect_limits
+    spins = host._line_protect_spin, host._entry_anim_protect_spin, host._exit_anim_protect_spin
 
+    assert limits.button.accessibleName() == "保护时间"
+    assert [spin.parentWidget().label.text() for spin in spins] == [
+        "保护时间", "入场动画保护时间", "出场动画保护时间",
+    ]
     assert limits.body.isHidden()
     host._line_protect_spin.setValue(80)
     host._entry_anim_protect_spin.setValue(250)
