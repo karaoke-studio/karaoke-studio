@@ -569,10 +569,6 @@ Restart the app afterward. You can keep your current display language and langua
       <translation>token_hi {token_hi} is out of range ({n} tokens)</translation>
     </message>
     <message>
-      <source>txt2ass 文件 (*.txt)</source>
-      <translation>txt2ass files (*.txt)</translation>
-    </message>
-    <message>
       <source>worker 期望首条消息为 align</source>
       <translation>The worker expected an align command as its first message</translation>
     </message>
