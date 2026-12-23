@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QWidg
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.widgets.trackpad import pinch_factor
 
 from ..controls.font_preview import _resolve_font_preview_families
 from ..text import bind, t
@@ -217,10 +218,23 @@ class RoleCanvas(QWidget):
         self.zoomChanged.emit(100)
         self.update()
 
-    def zoom_by(self, factor):
-        self.zoom = max(0.3, min(4.0, self.zoom * factor))
+    def zoom_by(self, factor, at=None):
+        old = self.zoom
+        self.zoom = max(0.3, min(4.0, old * factor))
+        if at is not None:
+            # Both samples share the pan, so the other one moves alike in its half.
+            delta = at - self.area(int(at.x() >= self.width() / 2)).center()
+            self.pan = delta - (delta - self.pan) * (self.zoom / old)
         self.zoomChanged.emit(round(self.zoom * 100))
         self.update()
+
+    def event(self, event):
+        factor = pinch_factor(event)
+        if factor is None:
+            return super().event(event)
+        self.zoom_by(factor, self.mapFromGlobal(event.globalPosition()))
+        event.accept()
+        return True
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:

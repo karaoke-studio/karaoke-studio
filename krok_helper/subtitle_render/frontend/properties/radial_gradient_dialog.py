@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -229,6 +230,8 @@ class RadialGradientDialog(PropertyDialog):
         root.addWidget(self.pad, 1)
 
         self.hint_label = caption(CaptionLabel(
+            "拖动椭圆虚线旋转，双击虚线归零。按住 Shift 旋转时每 15° 吸附，拖动半径时保持等比。捏合或 ⌘ + 滚轮缩放视图，双指滑动或按住右键拖动来平移。"
+            if sys.platform == "darwin" else
             "拖动椭圆虚线旋转，双击虚线归零。按住 Shift 旋转时每 15° 吸附，拖动半径时保持等比。Ctrl+滚轮缩放视图，右键或中键拖动平移。",
             self,
         ))

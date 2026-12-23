@@ -5,6 +5,7 @@ the project: ``edited`` hands every change to the owner.
 """
 from __future__ import annotations
 
+import sys
 from copy import deepcopy
 from dataclasses import replace
 
@@ -185,6 +186,7 @@ class LayoutStage(QWidget):
         self.enlarged = on
         canvas = self.canvas
         canvas.margins = (106, 100) if on else (76, 60)
+        canvas.scroll_pans = on
         canvas.set_zoom(1.)
         self.video.keep = 8 if on else 3
         self.view.setVisible(on)
@@ -334,8 +336,12 @@ class LayoutStage(QWidget):
             text = "标题正在使用这个布局，没有歌词使用它，已显示布局示意。标题不受智能水平影响。"
         elif self.source.track is not None and not self.pages:
             text = "没有歌词使用这个布局，已显示布局示意。把它指定给歌词页后，这里会显示真实歌词和智能水平的效果。"
+        elif self.enlarged and sys.platform == "darwin":
+            text = "点击歌词行或注音显示它的设置，框选或按 ⌘A 可整组拖动，松手生效。双击距离可输入数值。⌥ 暂停吸附，捏合或 ⌘ + 滚轮缩放，双指滑动或按住空格拖动来平移。"
         elif self.enlarged:
             text = "点击歌词行或注音显示它的设置，框选或按 Ctrl + A 可整组拖动，松手生效。双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。"
+        elif sys.platform == "darwin":
+            text = "点击歌词行或注音显示它的设置，拖动后松手生效。双击距离可输入数值，捏合或 ⌘ + 滚轮缩放。"
         else:
             text = "点击歌词行或注音显示它的设置，拖动后松手生效。双击距离可输入数值，Ctrl + 滚轮缩放。"
         bind(self.status.setText, text)

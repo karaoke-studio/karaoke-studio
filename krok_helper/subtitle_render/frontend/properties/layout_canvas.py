@@ -11,6 +11,7 @@ from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_auto
 from .layout_edit import ALIGN, LIMIT, bounded, move_rows, row_boxes
 from .text import bind, t
 from ..widgets.theme import palette
+from ..widgets.trackpad import is_trackpad_scroll, pinch_factor, scroll_offset
 
 CYAN = QColor("#62d8ef")
 WHITE = QColor("#e9edf6")
@@ -34,6 +35,7 @@ class LayoutCanvas(QWidget):
         self.ruby = False  # The readings are selected.
         self.zoom = 1.0
         self.pan = QPointF()
+        self.scroll_pans = False  # Two fingers move the picture instead of the page around it.
         self.guides = self.snap = True
         self.rulers = False
         self.frame = self.rendered = self.background = None
@@ -468,8 +470,19 @@ class LayoutCanvas(QWidget):
         self._space = False
         super().focusOutEvent(event)
 
+    def event(self, event):
+        factor = pinch_factor(event)
+        if factor is None:
+            return super().event(event)
+        self.set_zoom(self.zoom * factor, self.mapFromGlobal(event.globalPosition()))
+        event.accept()
+        return True
+
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.set_zoom(self.zoom * 1.15 ** (event.angleDelta().y() / 120), event.position())
+        elif self.scroll_pans and is_trackpad_scroll(event):
+            self.pan = self.pan + scroll_offset(event, self.viewport()[0], QRectF(self.rect()))
+            self.update()
         else:
             event.ignore()
