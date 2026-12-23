@@ -135,8 +135,9 @@ class SkiaLayoutCache:
         for line in track.lines:
             override = line.animation_override
             if override is not None:
-                override = replace(override, entry_anim='none' if override.entry_anim == 'none' else 'anim',
-                                   exit_anim='none' if override.exit_anim == 'none' else 'anim',
+                override = replace(override,
+                                   entry_anim=override.entry_anim if override.entry_anim in ('none', 'inherit') else 'anim',
+                                   exit_anim=override.exit_anim if override.exit_anim in ('none', 'inherit') else 'anim',
                                    wind_entry_direction=None, wind_exit_direction=None,
                                    burn_entry_direction=None, burn_exit_direction=None,
                                    karaoke_anim='inherit', sing_fx='inherit',

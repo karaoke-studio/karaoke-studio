@@ -38,6 +38,7 @@ class EffectStage(QWidget):
         self._feed.failed.connect(self._on_failed)
         self._style = None
         self._output_height = 1080
+        self._reverse = False
         self._effect = ""
         self._signature = None
         self._shown: Optional[StageFrames] = None
@@ -103,9 +104,9 @@ class EffectStage(QWidget):
     def height_for(width: int) -> int:
         return min(max(round(width * .26), 112), 176)
 
-    def set_source(self, style, output_height: int) -> None:
+    def set_source(self, style, output_height: int, *, reverse: bool = False) -> None:
         """样式变了。拖动滑块时会连续调用，稍等一下再取最后一次的值。"""
-        self._style, self._output_height = style, output_height
+        self._style, self._output_height, self._reverse = style, output_height, reverse
         if self.isVisible() and not self._settle.isActive():
             self._settle.start()
 
@@ -128,12 +129,13 @@ class EffectStage(QWidget):
         # 样句连同左侧的音量柱大约 16 个字宽；上方还要放得下注音和指示灯。
         font_px = min(pixel_width / 16, self.height() * pixel_width / self.width() / 4.2)
         solo = self._effect if self.solo_button.isChecked() else ""
-        signature = value_signature(self._style), pixel_width, round(font_px, 2), self._output_height, solo
+        signature = value_signature(self._style), pixel_width, round(font_px, 2), self._output_height, solo, self._reverse
         if signature == self._signature:
             return
         self._signature = signature
         try:
-            scene = stage_scene(self._style, pixel_width, font_px, output_height=self._output_height, solo=solo)
+            scene = stage_scene(self._style, pixel_width, font_px, output_height=self._output_height,
+                                solo=solo, reverse=self._reverse)
         except Exception:  # noqa: BLE001 - 舞台画不出来不能影响编辑
             _log.warning("特效舞台场景生成失败", exc_info=True)
             self._failed = True

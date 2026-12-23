@@ -356,13 +356,12 @@ from krok_helper.subtitle_render.settings.screen import (
     SOURCE_SCREEN_MODES,
 )
 from krok_helper.subtitle_render.frontend.widgets.workspace_switcher import WorkspaceSwitcher
+from krok_helper.subtitle_render.domain.line_effects import LineEffects
 from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS,
     assign_role_to_track_rows,
     remap_track_role_labels,
     GuideSymbol,
-    LineAnimationOverride,
-    LinePostFilterOverride,
     SourceLineGroup,
     SubtitleLoadingSettings,
     TimingTrack,
@@ -1418,7 +1417,9 @@ class SubtitleRenderWindow(QWidget):
         self._workflow_context = workflow_context
 
         self._project_document = SubtitleProjectDocument()
-        # 字幕轨道编辑的撤销/重做栈：兼容显示窗口四元组与逐行动画批量命令。
+        # 特效页「选中的行」正在编辑的内容：字幕源序号、行号、歌词行对象。
+        self._effect_lines: tuple[int, tuple, tuple] = (0, (), ())
+        # 字幕轨道编辑的撤销/重做栈：兼容显示窗口四元组与逐行特效批量命令。
         self._undo_stack: list[tuple] = []
         self._redo_stack: list[tuple] = []
         # 正在执行撤销/重做恢复：期间触发的样式回流（如为恢复出的角色名
@@ -4237,12 +4238,9 @@ class SubtitleRenderWindow(QWidget):
         self._lyrics_panel.titleEditRequested.connect(
             self._freeze_title_template_for_character_edit
         )
-        self._lyrics_panel.animationOverrideRequested.connect(
-            self._on_line_animation_override_requested
-        )
-        self._lyrics_panel.postFilterOverrideRequested.connect(
-            lambda rows, value: self._on_line_animation_override_requested(rows, value, post_filter=True)
-        )
+        self._lyrics_panel.lineSelectionChanged.connect(self._sync_effect_lines)
+        self._lyrics_panel.lineEffectsRequested.connect(self._show_line_effects)
+        self._lyrics_panel.lineEffectsResetRequested.connect(self._reset_line_effects)
         self._lyrics_panel.wipeReverseRequested.connect(
             self._on_wipe_reverse_requested
         )
@@ -4344,6 +4342,7 @@ class SubtitleRenderWindow(QWidget):
             )
         )
         self._property_panel.set_effect_override_counter(self._effect_override_counts)
+        self._property_panel.lineEffectsEdited.connect(self._on_line_effects_edited)
         self._property_panel.defaultSchemeSaveRequested.connect(
             self._save_builtin_scheme_default
         )
@@ -8486,43 +8485,106 @@ class SubtitleRenderWindow(QWidget):
         self._redo_stack.clear()
         self._refresh_after_display_edit(track_index)
 
-    def _on_line_animation_override_requested(
-        self, rows: list[int], override: LineAnimationOverride | LinePostFilterOverride | None, *, post_filter: bool = False
-    ) -> None:
-        """歌词列表批量修改逐行特效：应用、入撤销栈并立即刷新预览。"""
-        track_index = self._active_source_index
+    # ------------------------------------------------------------------
+    # 逐行特效：特效页切到「选中的行」后，读写歌词列表里选中的那几行。
+    # ------------------------------------------------------------------
+
+    def _sync_effect_lines(self) -> None:
+        """把选中的歌词行交给特效页；选区、字幕源或行上的设置变了都要重送。"""
+        self._property_panel.flush_line_effects()
+        rows = tuple(self._lyrics_panel.selected_lyric_rows())
+        track_index = max(int(self._active_source_index), 0)
+        track = self._track_by_index(track_index)
+        if track is None or any(row >= len(track.lines) for row in rows):
+            rows = ()
+        lines = tuple(track.lines[row] for row in rows) if rows else ()
+        self._effect_lines = track_index, rows, lines
+        text = "".join(char.text for char in lines[0].chars).strip() if len(lines) == 1 else ""
+        self._property_panel.set_effect_lines(
+            rows, tuple(LineEffects.of(line) for line in lines), text)
+
+    def _show_line_effects(self, rows: list) -> None:
+        self._lyrics_panel.select_rows(rows)
+        self._sync_effect_lines()
+        self._property_panel.show_line_effects()
+
+    def _on_line_effects_edited(self, effects: tuple, control: str) -> None:
+        """``effects`` 与上次交给特效页的行一一对应。"""
+        track_index, rows, lines = self._effect_lines
+        track = self._track_by_index(track_index)
+        # 换源或重排行以后，不能把旧行号用到新内容上。
+        if track is None or len(effects) != len(rows) or any(
+            row >= len(track.lines) or track.lines[row] is not line for row, line in zip(rows, lines)
+        ):
+            self._sync_effect_lines()
+            return
+        self._apply_line_effects(track_index, rows, tuple(effects), control)
+
+    def _reset_line_effects(self, rows: list) -> None:
+        """右键「所选行恢复全局特效」。"""
+        track_index = max(int(self._active_source_index), 0)
         track = self._track_by_index(track_index)
         if track is None:
             return
-        valid_rows = sorted({int(row) for row in rows if 0 <= int(row) < len(track.lines)})
-        if not valid_rows:
+        rows = tuple(sorted({int(row) for row in rows if 0 <= int(row) < len(track.lines)}))
+        self._apply_line_effects(
+            track_index, rows, tuple(LineEffects.of(track.lines[row]).following() for row in rows))
+
+    def _apply_line_effects(
+        self, track_index: int, rows: tuple, effects: tuple, control: str = ""
+    ) -> None:
+        """写回、入撤销栈并刷新。连续调同一个控件时合并成一步撤销。"""
+        track = self._track_by_index(track_index)
+        if track is None or not rows:
             return
-        field = "post_filter_override" if post_filter else "animation_override"
-        old_values = tuple(getattr(track.lines[row], field) for row in valid_rows)
-        new_values = tuple(override for _row in valid_rows)
-        if old_values == new_values:
+        old = tuple(LineEffects.of(track.lines[row]) for row in rows)
+        if old == effects:
             return
-        for row in valid_rows:
-            setattr(track.lines[row], field, override)
-        # 各行原值独立入栈，撤销一次批量指定滤镜可恢复整组选中行。
-        self._undo_stack.append(
-            ("post_filter" if post_filter else "animation", track_index, tuple(valid_rows), old_values, new_values)
+        for row, value in zip(rows, effects):
+            value.write_to(track.lines[row])
+        now = time.monotonic()
+        top = self._undo_stack[-1] if self._undo_stack else None
+        merged = bool(
+            control and top is not None and top[0] == "line_effects"
+            and top[1:3] == (track_index, rows) and top[4] == old and top[5] == control
+            and now - top[6] <= self._STYLE_UNDO_MERGE_WINDOW_S
         )
-        del self._undo_stack[:-_UNDO_STACK_LIMIT]
+        if merged:
+            self._undo_stack.pop()
+            old = top[3]
+        if old != effects:
+            self._undo_stack.append(("line_effects", track_index, rows, old, effects, control, now))
+            del self._undo_stack[:-_UNDO_STACK_LIMIT]
         self._redo_stack.clear()
+        self._refresh_line_effects(track_index, rows)
+        # 拖动滑块期间只在第一次改动时跳转。
+        if not merged:
+            self._show_edited_line(track, rows[0])
+
+    def _restore_line_effects(self, track_index: int, rows: tuple, effects: tuple) -> bool:
+        track = self._track_by_index(track_index)
+        if track is None or any(not 0 <= row < len(track.lines) for row in rows):
+            return False
+        for row, value in zip(rows, effects):
+            value.write_to(track.lines[row])
+        self._refresh_line_effects(track_index, rows)
+        return True
+
+    def _refresh_line_effects(self, track_index: int, rows: tuple) -> None:
         self._refresh_after_display_edit(track_index)
-        for row in valid_rows:
-            self._lyrics_panel.refresh_row_effect(row)
-        if hasattr(self, "_style") and hasattr(self, "_transport_bar"):
-            first_window = self._timeline_display(
-                self._skia_editor_measurements("windows"),
-                track,
-                self._style,
-                self._screen_settings.width,
-                self._screen_settings.height,
-            ).windows.get(valid_rows[0])
-            if first_window is not None:
-                self._transport_bar.set_time(max(first_window[0], 0))
+        if track_index == max(int(self._active_source_index), 0):
+            self._lyrics_panel.refresh_row_effects(rows)
+
+    def _show_edited_line(self, track: TimingTrack, row: int) -> None:
+        """预览停在别处时跳到改动的行；已经能看到这一行就不打断播放。"""
+        if not (hasattr(self, "_style") and hasattr(self, "_transport_bar")):
+            return
+        window = self._timeline_display(
+            self._skia_editor_measurements("windows"), track, self._style,
+            self._screen_settings.width, self._screen_settings.height,
+        ).windows.get(row)
+        if window is not None and not window[0] <= self._transport_bar.current_time_ms <= window[1]:
+            self._transport_bar.set_time(max(window[0], 0))
 
     def _on_wipe_reverse_edited(
         self, track_index: int, line_index: int, old_values: object, new_values: object
@@ -8710,6 +8772,7 @@ class SubtitleRenderWindow(QWidget):
             self._preview_panel.set_extra_tracks(self._extra_track_list())
         # 反向走字等行级标记会进轨道块快照，原地重建（保留视口与选中态）
         self._tracks_view.refresh_tracks()
+        self._sync_effect_lines()
         self._schedule_tracks_view_window_refresh()
         self._margin_check_timer.start()
         self._mark_project_dirty()
@@ -8732,23 +8795,6 @@ class SubtitleRenderWindow(QWidget):
         line.display_start_override_ms = start
         line.display_end_override_ms = end
         self._refresh_after_display_edit(track_index)
-        return True
-
-    def _restore_animation_overrides(
-        self, track_index: int, rows: object, values: object, *, post_filter: bool = False
-    ) -> bool:
-        track = self._track_by_index(track_index)
-        if track is None or not isinstance(rows, tuple) or not isinstance(values, tuple):
-            return False
-        if len(rows) != len(values) or any(not 0 <= row < len(track.lines) for row in rows):
-            return False
-        field = "post_filter_override" if post_filter else "animation_override"
-        for row, value in zip(rows, values):
-            setattr(track.lines[row], field, value)
-        self._refresh_after_display_edit(track_index)
-        if track_index == self._active_source_index:
-            for row in rows:
-                self._lyrics_panel.refresh_row_effect(row)
         return True
 
     def _restore_wipe_reverse_rows(
@@ -12653,9 +12699,9 @@ class SubtitleRenderWindow(QWidget):
             for line in getattr(track, "lines", None) or ():
                 override = line.animation_override
                 if override is not None:
-                    # 逐行动画总是同时写明入场与退场，其余几项可以各自沿用全局。
-                    for key in ("animation", "entry", "exit"):
-                        counts[key] += 1
+                    counts["animation"] += 1
+                    counts["entry"] += override.entry_anim != "inherit"
+                    counts["exit"] += override.exit_anim != "inherit"
                     counts["sing"] += override.karaoke_anim != "inherit"
                     counts["sing_fx"] += override.sing_fx != "inherit"
                     counts["flash"] += override.karaoke_stroke_flash is not None

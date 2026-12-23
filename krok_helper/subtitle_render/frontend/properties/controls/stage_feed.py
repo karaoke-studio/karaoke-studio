@@ -84,7 +84,9 @@ class StageScene:
     timeline: StageTimeline
 
 
-def stage_scene(style, pixel_width: int, font_px: float, *, output_height: int, solo: str = "") -> StageScene:
+def stage_scene(
+    style, pixel_width: int, font_px: float, *, output_height: int, solo: str = "", reverse: bool = False,
+) -> StageScene:
     """样句加当前特效。画布高度取成片高度，按成片高度换算的特效才和导出一样大。"""
     overrides = {"lit_enabled": style.lit_enabled, "volume_enabled": style.volume_enabled}
     if solo:
@@ -103,6 +105,7 @@ def stage_scene(style, pixel_width: int, font_px: float, *, output_height: int, 
     # 退场粒子会比文字多留一会儿，再空一小段才回到开头。
     timeline = StageTimeline((shown - 100, ready, sing, done, gone + 500))
     track = sample_lyric_track(sing, display_start_ms=shown, display_end_ms=gone)
+    track.lines[0].wipe_reverse = reverse
 
     dpr = font_px / max(float(look.font_size_px or 0), 1.0)
     logical = max(round(pixel_width / dpr), 1), max(int(output_height), 1)

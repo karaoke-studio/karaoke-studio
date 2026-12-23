@@ -9,14 +9,14 @@ UI 设计：
   - **页**：同一页的行共享页号，只画在首行；单击选中整页。播放位置所在的行带三角标记
   - **角色**：单击弹出菜单换角色，名字前带该方案走字前配色的色点
   - **内容**：只读，文字按该行在画面上的位置靠左、居中或靠右；左缘色带是角色走字后的颜色
-  - **特效**：只显示本行单独改过的部分；双击编辑，右键可批量设置选中行
+  - **特效**：只显示本行单独改过的部分；双击或右键到特效页里单独设置选中的行
   - **布局**：按页设置，只画在页首行；单击弹出菜单更换
   - 有页计划时每段前有一行段标题；无页计划的兼容输入才把空行显示为间奏 ♪
 """
 
 from __future__ import annotations
 
-from krok_helper.subtitle_render.frontend.widgets.text import EditorDialogLanguage, bind, caption, choice, property_text, t
+from krok_helper.subtitle_render.frontend.widgets.text import EditorDialogLanguage, bind, caption, property_text, t
 from krok_helper.localization import LocalizedText, refresh_bound_text
 from krok_helper.qt_ui_font import windows_ui_font
 
@@ -46,7 +46,6 @@ from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDialog,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -56,14 +55,12 @@ from PyQt6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QStylePainter,
-    QStackedWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
     Action,
-    CheckBox,
     ComboBox as FluentComboBox,
     FlowLayout,
     FluentIcon as FIF,
@@ -71,8 +68,6 @@ from qfluentwidgets import (
     PrimaryPushButton as FluentPrimaryPushButton,
     PushButton as FluentPushButton,
     RoundMenu,
-    SpinBox as FluentSpinBox,
-    SubtitleLabel,
     ToggleButton as FluentToggleButton,
     TransparentToolButton,
 )
@@ -132,10 +127,8 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_get_text,
     fluent_question,
 )
-from krok_helper.subtitle_render.domain.effect_catalog import effect_label, effect_options
+from krok_helper.subtitle_render.domain.effect_catalog import effect_label
 from krok_helper.subtitle_render.domain.timing import (
-    WIND_DIRECTION_LABELS,
-    visual_direction_field,
     GuideSymbol,
     LineAnimationOverride,
     LinePostFilterOverride,
@@ -158,18 +151,8 @@ from krok_helper.subtitle_render.domain.models import (
     layout_index_for_id,
     title_line_units,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import make_effect_preview_combo
-from krok_helper.subtitle_render.frontend.properties.controls.effect_variants import make_variant_field
-from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_combo import (
-    ANIMATION_DIRECTION_TITLES,
-    DIRECTION_PREVIEW_PROPERTIES,
-    ENTRY_ANIMATION_GROUPS,
-    EXIT_ANIMATION_GROUPS,
-    GroupedAnimationComboBox,
-)
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.settings.layout_presets import ordered_layout_indices
-from krok_helper.subtitle_render.frontend.editor.line_post_filter import LinePostFilterEditor
 from krok_helper.subtitle_render.frontend.editor.lyrics_row_delegate import (
     BLANK_ROW_HEIGHT,
     COL_CONTENT,
@@ -183,8 +166,6 @@ from krok_helper.subtitle_render.frontend.editor.lyrics_row_delegate import (
     LyricsRowDelegate,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import post_filter_stack_label
-from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
-from krok_helper.subtitle_render.frontend.properties.text import bind as bind_property_text, caption as property_caption
 
 _COLUMN_HEADERS = ["页", "角色", "内容", "特效", "布局"]
 _TITLE_COLUMN_HEADERS = ["行", "角色", "内容", "", "布局"]
@@ -232,22 +213,6 @@ _KARAOKE_EFFECTS = (
     ("zoom_pulse", "整字放大"),
 )
 _KARAOKE_LABELS = dict(_KARAOKE_EFFECTS)
-# 快捷组合只改入场和退场；名称、两侧的旧 ID 同表保存，回填时也使用这张表。
-_LINE_ANIMATION_PRESETS = {
-    "none": ("无特效", "none", "none"),
-    "fade": ("淡入淡出", "fade", "fade"),
-    "slide": ("滑入滑出", "slide_in", "slide_out"),
-    "char_fade": ("逐字淡入淡出", "char_fade", "char_fade"),
-    "char_drip": ("逐字垂落", "char_drip", "char_drip"),
-    "utopia": ("Utopia", "utopia", "utopia"),
-    "sparkle": ("星光闪烁", "sparkle", "sparkle"),
-    "fx_ripple": ("涟漪光环", "ripple", "ripple"),
-    "fx_note": ("音符飘出", "note", "note"),
-    "assemble": ("粒子拼散", "assemble_in", "dissolve_out"),
-    "glow": ("辉光浮现", "glow_in", "glow_out"),
-    "wave": ("波浪上浮", "wave_in", "fade"),
-    "stretch": ("逐字拉伸", "stretch_in", "stretch_out"),
-}
 
 
 def _animation_summary(
@@ -259,14 +224,13 @@ def _animation_summary(
     lit_host: object = None,
     post_filter: Optional[LinePostFilterOverride] = None,
 ) -> str:
-    prefix = t("全局：") if override is None else ""
-    entry = style.entry_anim if override is None else override.entry_anim
-    exit_ = style.exit_anim if override is None else override.exit_anim
-    if override is None and any(edge_flags):
-        # 段首页/段尾页替换与渲染端共用同一套替换逻辑，列表显示的就是实际生效值。
-        effective = apply_section_edge_animation(style, *edge_flags)
-        entry = effective.entry_anim
-        exit_ = effective.exit_anim
+    own_entry = override is not None and override.entry_anim != "inherit"
+    own_exit = override is not None and override.exit_anim != "inherit"
+    prefix = "" if own_entry or own_exit else t("全局：")
+    # 段首页/段尾页替换与渲染端共用同一套替换逻辑，列表显示的就是实际生效值。
+    effective = apply_section_edge_animation(style, *edge_flags) if any(edge_flags) else style
+    entry = override.entry_anim if own_entry else effective.entry_anim
+    exit_ = override.exit_anim if own_exit else effective.exit_anim
     summary = f"{prefix}{property_text(effect_label('entry', entry))} / {property_text(effect_label('exit', exit_))}"
     return summary + _line_effect_extras(override, wipe_reverse, volume_host, lit_host, post_filter)
 
@@ -312,310 +276,13 @@ def _line_effect_extras(
 
 def _line_effect_badge(line: TimingLine, summary: str) -> str:
     """特效列标签：入退场改过时给完整摘要，否则只列本行另外改过的项。"""
-    if line.animation_override is not None:
+    override = line.animation_override
+    if override is not None and (override.entry_anim, override.exit_anim) != ("inherit", "inherit"):
         return summary
     return _line_effect_extras(
-        None, bool(line.wipe_reverse), line.volume_head_override,
+        override, bool(line.wipe_reverse), line.volume_head_override,
         line.lit_head_override, line.post_filter_override,
     ).removeprefix(" · ")
-
-
-# 挂载行开关三档选项（value, label）——与右键菜单同口径；首项即中性档
-# （跟随默认），多行混合态未命中任何值时代为缺省。反向走字是二态布尔，
-# 用复选框承载（勾选 = 反向）。
-_HOST_SWITCH_ITEMS = (
-    (None, "跟随默认（段首）"),
-    (True, "强制开启"),
-    (False, "强制关闭"),
-)
-
-
-class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
-    """歌词列表逐行动画的紧凑编辑弹窗。
-
-    除入场、退场与唱字动画外，还以独立分栏承载三个行级开关——音量柱特效、
-    指示灯特效（挂载行三态覆盖）与反向走字。开关与「继承全局设置」无关，
-    恒按选中值应用；多行混合时由调用方按中性档（跟随默认/正向）传入。
-    """
-
-    def __init__(
-        self,
-        style: Style,
-        override: Optional[LineAnimationOverride],
-        parent: Optional[QWidget] = None,
-        *,
-        wipe_reverse: bool = False,
-        volume_host: object = None,
-        lit_host: object = None,
-        scanline_host: object = None,
-        post_filter: Optional[LinePostFilterOverride] = None,
-        mixed_post_filters: bool = False,
-    ) -> None:
-        super().__init__(parent)
-        bind(self.setWindowTitle, "逐行特效")
-        self.setMinimumWidth(360)
-        root = dialog_layout(self)
-
-        # 后期与动画分别继承全局，分页可保持原弹窗宽度和常用动画控件的位置。
-        self._navigation = PropertyPageNavigation(self, compact=True)
-        for key, source in (("animation", "动画与开关"), ("post_filter", "画面后期")):
-            self._navigation.addItem(key, source)
-            bind(self._navigation.items[key].setText, source)
-        root.addWidget(self._navigation)
-        self._pages = QStackedWidget(self)
-        root.addWidget(self._pages)
-        # 三组样式均展开时允许滚动动画内容，底部的应用按钮始终可见。
-        animation_scroll = vertical_scroll_area(self._pages)
-        animation_page = QWidget()
-        animation_layout = QVBoxLayout(animation_page)
-        animation_layout.setContentsMargins(0, 0, 0, 0)
-        animation_scroll.setWidget(animation_page)
-        self._pages.addWidget(animation_scroll)
-        # 滤镜可全部叠加，长列表与参数区一起滚动，保留底部的应用按钮。
-        filter_scroll = vertical_scroll_area(self._pages)
-        self._post_filter = LinePostFilterEditor(style, post_filter, mixed_post_filters)
-        filter_scroll.setWidget(self._post_filter)
-        self._pages.addWidget(filter_scroll)
-        self._navigation.currentItemChanged.connect(
-            lambda key: self._pages.setCurrentWidget(filter_scroll if key == "post_filter" else animation_scroll)
-        )
-        self._navigation.setCurrentItem("animation")
-        self._inherit_check = caption(CheckBox("继承全局设置", self))
-        self._inherit_check.setChecked(override is None)
-        animation_layout.addWidget(self._inherit_check)
-
-        form = QFormLayout()
-        form.setSpacing(10)
-        self._preset_combo = _StableFluentComboBox(self)
-        choice(self._preset_combo, "自定义", userData="custom")
-        for value, (label, _entry, _exit) in _LINE_ANIMATION_PRESETS.items():
-            choice(self._preset_combo, label, userData=value)
-        self._entry_combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS, self)
-        self._exit_combo = GroupedAnimationComboBox(EXIT_ANIMATION_GROUPS, self)
-        self._animation_direction_combos = {}
-        for label, value in effect_options("entry"):
-            choice(self._entry_combo, label, context="RenderProperties", userData=value)
-        for label, value in effect_options("exit"):
-            choice(self._exit_combo, label, context="RenderProperties", userData=value)
-        self._karaoke_combo = _StableFluentComboBox(self)
-        for value, label in _KARAOKE_EFFECTS:
-            choice(self._karaoke_combo, label, userData=value)
-        self._sing_combo = make_effect_preview_combo(
-            "sing_fx", self, style_provider=lambda: style, inherit_key_provider=lambda: style.sing_fx,
-        )
-        choice(self._sing_combo, "跟随全局", userData="inherit")
-        for label, value in effect_options("sing_fx"):
-            choice(self._sing_combo, label, context="RenderProperties", userData=value)
-        bind(self._sing_combo.setToolTip, "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机位置冒星、音符飘出=自字框升起、涟漪光环=每字两圈细环扩散；粒子尺寸/数量/颜色仍用全局设置（属性面板·动画页）")
-        self._volume_host_combo = _StableFluentComboBox(self)
-        self._lit_host_combo = _StableFluentComboBox(self)
-        self._scanline_host_combo = _StableFluentComboBox(self)
-        self._stroke_flash_combo = _StableFluentComboBox(self)
-        for combo in (self._volume_host_combo, self._lit_host_combo):
-            for value, label in _HOST_SWITCH_ITEMS:
-                choice(combo, label, userData=value)
-            bind(combo.setToolTip, "本行挂载覆盖（总开关未开启时仅记录、不生效）：跟随默认（段首）= 只挂每段第一行；强制开启 = 非段首行也挂；强制关闭 = 段首行也不挂")
-        for value, label in (
-            (None, "跟随全局"),
-            (True, "强制开启"),
-            (False, "强制关闭"),
-        ):
-            choice(self._scanline_host_combo, label, userData=value)
-            choice(self._stroke_flash_combo, label, userData=value)
-        bind(self._scanline_host_combo.setToolTip, "本行扫字线覆盖：跟随全局按总开关与应用范围；强制开启/关闭则只改本行")
-        bind(self._stroke_flash_combo.setToolTip, "本行唱字闪光覆盖：跟随全局，或仅对本行强制开启或关闭")
-        self._select_by_data(self._volume_host_combo, volume_host)
-        self._select_by_data(self._lit_host_combo, lit_host)
-        self._select_by_data(
-            self._scanline_host_combo,
-            scanline_host if scanline_host is not None else (
-                None if override is None else override.scanline_enabled
-            ),
-        )
-        self._select_by_data(
-            self._stroke_flash_combo,
-            None if override is None else override.karaoke_stroke_flash,
-        )
-        self._wipe_check = caption(CheckBox("反向走字", self))
-        self._wipe_check.setChecked(bool(wipe_reverse))
-        bind(self._wipe_check.setToolTip, "勾选 = 反向消费本行时间戳（横排从右往左、竖排从下往上走字）；不勾 = 按正常顺序走字")
-        self._entry_duration = FluentSpinBox(self)
-        self._exit_duration = FluentSpinBox(self)
-        for spin in (self._entry_duration, self._exit_duration):
-            spin.setRange(0, 10_000)
-            spin.setSuffix(" ms")
-            spin.setSingleStep(50)
-
-        entry = style.entry_anim if override is None else override.entry_anim
-        exit_ = style.exit_anim if override is None else override.exit_anim
-        entry_ms = style.entry_lead_ms if override is None else override.entry_duration_ms
-        exit_ms = style.exit_fade_ms if override is None else override.exit_duration_ms
-        karaoke = style.karaoke_anim if override is None else override.karaoke_anim
-        sing_fx = style.sing_fx if override is None else override.sing_fx
-        self._set_combo_value(self._entry_combo, entry)
-        self._set_combo_value(self._exit_combo, exit_)
-        self._set_combo_value(self._karaoke_combo, karaoke)
-        self._set_combo_value(self._sing_combo, sing_fx)
-        self._entry_duration.setValue(max(int(entry_ms), 0))
-        self._exit_duration.setValue(max(int(exit_ms), 0))
-        def add_animation_row(label, combo, scope):
-            """将样式放在所属动画名下，单一效果不占用第二行。"""
-            choices = QVBoxLayout()
-            choices.setContentsMargins(0, 0, 0, 0)
-            choices.setSpacing(4)
-            choices.addWidget(combo)
-            choices.addWidget(make_variant_field(combo, scope))
-            form.addRow(caption(QLabel(label)), choices)
-
-        def add_direction_rows(is_entry: bool) -> None:
-            """本行可以分别覆盖每个效果的入退场方向，未设置时随当前全局值。"""
-            for kind in DIRECTION_PREVIEW_PROPERTIES:
-                name = visual_direction_field(kind, is_entry)
-                picker = _StableFluentComboBox(self)
-                choice(picker, "跟随全局", userData="inherit")
-                for key, label in WIND_DIRECTION_LABELS.items():
-                    choice(picker, label, context="RenderProperties", userData=key)
-                self._set_combo_value(picker, getattr(override, name, None) or "inherit")
-                form.addRow(property_caption(QLabel(ANIMATION_DIRECTION_TITLES[name])), picker)
-                self._animation_direction_combos[name] = picker
-
-        form.addRow(caption(QLabel("快捷组合")), self._preset_combo)
-        add_animation_row("入场", self._entry_combo, "entry")
-        add_direction_rows(True)
-        form.addRow(caption(QLabel("入场时长")), self._entry_duration)
-        add_animation_row("退场", self._exit_combo, "exit")
-        add_direction_rows(False)
-        self._wind_combo = self._animation_direction_combos["wind_exit_direction"]
-        bind_property_text(self._wind_combo.setToolTip, "选择退场时笔画碎屑飘向的方向。")
-
-        def sync_directions(*_):
-            """只显示选中动画的方向，悬停其他效果时也读它自己的逐行或全局设置。"""
-            visible_fields = {
-                visual_direction_field(self._entry_combo.currentData(), True),
-                visual_direction_field(self._exit_combo.currentData(), False),
-            }
-            directions = {}
-            for name, picker in self._animation_direction_combos.items():
-                form.setRowVisible(picker, name in visible_fields)
-                value = picker.currentData()
-                directions[name] = getattr(style, name) if value == "inherit" else value
-            for combo in (self._entry_combo, self._exit_combo):
-                combo.set_preview_directions(directions, style.vertical)
-
-        for combo in (self._entry_combo, self._exit_combo, *self._animation_direction_combos.values()):
-            combo.currentIndexChanged.connect(sync_directions)
-        sync_directions()
-        form.addRow(caption(QLabel("退场时长")), self._exit_duration)
-        form.addRow(caption(QLabel("唱字特效")), self._karaoke_combo)
-        add_animation_row("唱字装饰粒子", self._sing_combo, "sing_fx")
-        form.addRow(caption(QLabel("唱字闪光")), self._stroke_flash_combo)
-        animation_layout.addLayout(form)
-
-        animation_layout.addSpacing(2)
-        switch_title = caption(SubtitleLabel("本行开关", self))
-        animation_layout.addWidget(switch_title)
-        switch_form = QFormLayout()
-        switch_form.setSpacing(10)
-        switch_form.addRow(caption(QLabel("音量柱特效")), self._volume_host_combo)
-        switch_form.addRow(caption(QLabel("指示灯特效")), self._lit_host_combo)
-        switch_form.addRow(caption(QLabel("扫字线")), self._scanline_host_combo)
-        switch_form.addRow(caption(QLabel("反向走字")), self._wipe_check)
-        animation_layout.addLayout(switch_form)
-
-        cancel = caption(FluentPushButton("取消", self))
-        self.apply_button = caption(FluentPrimaryPushButton("应用", self))
-        cancel.clicked.connect(self.reject)
-        root.addLayout(dialog_actions(self.apply_button, cancel))
-
-        self._inherit_check.toggled.connect(self._sync_enabled)
-        self._preset_combo.activated.connect(self._apply_preset)
-        self._entry_combo.currentIndexChanged.connect(self._sync_preset)
-        self._exit_combo.currentIndexChanged.connect(self._sync_preset)
-        self._sync_preset()
-        self._sync_enabled(self._inherit_check.isChecked())
-        # 正常屏幕按内容给出初始高度，较矮屏幕中的附加样式通过滚动访问。
-        chrome_height = self.sizeHint().height() - self._pages.sizeHint().height()
-        target_height = animation_page.sizeHint().height() + chrome_height
-        self.resize(self.sizeHint().width(), min(target_height, self.screen().availableGeometry().height() - 64))
-
-    @staticmethod
-    def _set_combo_value(combo: FluentComboBox, value: str) -> None:
-        index = combo.findData(value)
-        combo.setCurrentIndex(index if index >= 0 else 0)
-
-    @staticmethod
-    def _select_by_data(combo: FluentComboBox, value: object) -> None:
-        for index in range(combo.count()):
-            if combo.itemData(index) is value:
-                combo.setCurrentIndex(index)
-                return
-        combo.setCurrentIndex(0)
-
-    def volume_host_value(self) -> object:
-        """音量柱特效挂载行的目标值（None/True/False）。"""
-        return self._volume_host_combo.currentData()
-
-    def lit_host_value(self) -> object:
-        """指示灯特效挂载行的目标值（None/True/False）。"""
-        return self._lit_host_combo.currentData()
-
-    def scanline_value(self) -> object:
-        """本行扫字线覆盖值（None/True/False）。"""
-        return self._scanline_host_combo.currentData()
-
-    def wipe_reverse_value(self) -> object:
-        """反向走字目标值（True/False）。"""
-        return bool(self._wipe_check.isChecked())
-
-    def _sync_enabled(self, inherit: bool) -> None:
-        for widget in (
-            self._entry_combo,
-            self._preset_combo,
-            self._entry_duration,
-            self._exit_combo,
-            *self._animation_direction_combos.values(),
-            self._exit_duration,
-            self._karaoke_combo,
-            self._sing_combo,
-            self._stroke_flash_combo,
-            self._scanline_host_combo,
-        ):
-            widget.setEnabled(not inherit)
-
-    def retranslate_ui(self):
-        super().retranslate_ui()
-        if hasattr(self, "_navigation"):
-            self._navigation.refresh_caption_widths()
-
-    def _apply_preset(self, _index: int) -> None:
-        preset = str(self._preset_combo.currentData() or "custom")
-        if preset in _LINE_ANIMATION_PRESETS:
-            _label, entry, exit_ = _LINE_ANIMATION_PRESETS[preset]
-            self._set_combo_value(self._entry_combo, entry)
-            self._set_combo_value(self._exit_combo, exit_)
-
-    def _sync_preset(self) -> None:
-        """回显实际入退场组合；单独换了某个方向或图案后，显示匹配项或自定义。"""
-        pair = (self._entry_combo.currentData(), self._exit_combo.currentData())
-        key = next((key for key, (_, entry, exit_) in _LINE_ANIMATION_PRESETS.items()
-                    if (entry, exit_) == pair), "custom")
-        self._set_combo_value(self._preset_combo, key)
-
-    def animation_override(self) -> Optional[LineAnimationOverride]:
-        if self._inherit_check.isChecked():
-            return None
-        return LineAnimationOverride(
-            entry_anim=str(self._entry_combo.currentData() or "none"),
-            entry_duration_ms=self._entry_duration.value(),
-            exit_anim=str(self._exit_combo.currentData() or "none"),
-            exit_duration_ms=self._exit_duration.value(),
-            karaoke_anim=str(self._karaoke_combo.currentData() or "inherit"),
-            sing_fx=str(self._sing_combo.currentData() or "inherit"),
-            karaoke_stroke_flash=self._stroke_flash_combo.currentData(),
-            scanline_enabled=self.scanline_value(),
-            **{name: picker.currentData() for name, picker in self._animation_direction_combos.items()
-               if picker.currentData() != "inherit"},
-        )
 
 
 class _StableComboBoxMenu(ComboBoxMenu):
@@ -1431,10 +1098,12 @@ class LyricsPanel(DropPanel):
     autoChorusRequested = Signal()
     titleEditRequested = Signal()
     """标题模式打开逐字符编辑器前，请宿主把动态模板固定为当前实际文字。"""
-    animationOverrideRequested = Signal(list, object)
-    """逐行动画编辑请求：track.lines 行号列表 + ``LineAnimationOverride | None``。"""
-    postFilterOverrideRequested = Signal(list, object)
-    """单独更新选中行的画面后期；空值恢复继承。"""
+    lineSelectionChanged = Signal()
+    """选中的歌词行或列表内容变了；同一轮事件里的多次变化合并成一次。"""
+    lineEffectsRequested = Signal(list)
+    """打开特效页，单独设置这些 track.lines 行的特效。"""
+    lineEffectsResetRequested = Signal(list)
+    """这些行的特效全部改回跟随全局。"""
     wipeReverseRequested = Signal(list, bool)
     """右键菜单批量设置/取消反向走字：(track.lines 行号列表, 目标值)。"""
     volumeHostRequested = Signal(list, object)
@@ -1662,6 +1331,11 @@ class LyricsPanel(DropPanel):
         # 点击行 → 跳转预览
         self._table.cellClicked.connect(self._on_cell_clicked)
         self._table.cellDoubleClicked.connect(self._on_cell_double_clicked)
+        self._line_selection_timer = QTimer(self)
+        self._line_selection_timer.setSingleShot(True)
+        self._line_selection_timer.setInterval(0)
+        self._line_selection_timer.timeout.connect(self.lineSelectionChanged)
+        self._table.itemSelectionChanged.connect(self._line_selection_timer.start)
 
         # 各列语义下限之和向上传给 splitter，面板不再能被压到布局散架
         self._update_minimum_width()
@@ -2072,7 +1746,7 @@ class LyricsPanel(DropPanel):
         )
         item.setText(summary)
         item.setData(DETAIL_ROLE, _line_effect_badge(line, summary))
-        item.setToolTip(summary + "\n" + t("双击编辑该行特效；右键可批量设置选中行。"))
+        item.setToolTip(summary + "\n" + t("双击可以单独设置这一行的特效；右键可批量设置选中行。"))
 
     def _refresh_effect_column(self) -> None:
         """动画档变化的窄刷新：只重写「特效」列摘要（标题模式下该列隐藏）。"""
@@ -2290,6 +1964,8 @@ class LyricsPanel(DropPanel):
         yield_cb=None,
     ) -> None:
         self._title_mode = False
+        # 重建表格时屏蔽了选区信号，补发一次。
+        self._line_selection_timer.start()
         self._table.setHorizontalHeaderLabels([t(s) for s in _COLUMN_HEADERS])
         self._table.setColumnHidden(COL_EFFECT, False)
         self._track = track
@@ -2505,6 +2181,16 @@ class LyricsPanel(DropPanel):
             self._refresh_presentation(rows=[display_row])
             self._schedule_min_width_refresh()
 
+    def refresh_row_effects(self, rows) -> None:
+        """一次刷新几行的特效摘要。"""
+        display_rows = [
+            display_row for display_row in map(self._display_row_for_track_line, rows)
+            if display_row is not None
+        ]
+        if display_rows:
+            self._refresh_presentation(rows=display_rows)
+            self._schedule_min_width_refresh()
+
     @property
     def table_widget(self) -> FluentTableWidget:
         return self._table
@@ -2526,6 +2212,30 @@ class LyricsPanel(DropPanel):
             QAbstractItemView.ScrollHint.PositionAtCenter,
         )
         return True
+
+    def selected_lyric_rows(self) -> list[int]:
+        """选中的歌词行号，按顺序排列；空行和标题文字不算。"""
+        if self._track is None or self._title_mode:
+            return []
+        lines = self._track.lines
+        return sorted(
+            row for row in self._selected_track_rows()
+            if row < len(lines) and not lines[row].is_blank and lines[row].chars
+        )
+
+    def select_rows(self, rows) -> None:
+        """选中几行歌词；已经选中时不动，免得打乱多选。"""
+        wanted = sorted({int(row) for row in rows})
+        if wanted == self.selected_lyric_rows():
+            return
+        selection = QItemSelection()
+        model = self._table.model()
+        for row in map(self._display_row_for_track_line, wanted):
+            if row is not None:
+                selection.select(model.index(row, 0), model.index(row, model.columnCount() - 1))
+        self._table.selectionModel().select(
+            selection, QItemSelectionModel.SelectionFlag.ClearAndSelect
+        )
 
     def _display_row_for_track_line(self, track_line_index: int) -> Optional[int]:
         return next(
@@ -3351,14 +3061,15 @@ class LyricsPanel(DropPanel):
             menu.addAction(auto_chorus_action)
         menu.addSeparator()
         if not self._title_mode:
-            effect_action = Action(t("设置所选行特效…"), menu)
+            effect_action = Action(t("单独设置所选行的特效"), menu)
+            effect_action.setToolTip(t("在特效页里只改这些行"))
             effect_action.triggered.connect(
                 lambda _checked=False, rs=list(rows): self._edit_animation_rows(rs)
             )
             menu.addAction(effect_action)
             reset_action = Action(t("所选行恢复全局特效"), menu)
             reset_action.triggered.connect(
-                lambda _checked=False, rs=list(rows): self.animationOverrideRequested.emit(rs, None)
+                lambda _checked=False, rs=list(rows): self.lineEffectsResetRequested.emit(rs)
             )
             menu.addAction(reset_action)
             wipe_values = {
@@ -3756,80 +3467,12 @@ class LyricsPanel(DropPanel):
             self._edit_char_roles(track_row)
 
     def _edit_animation_rows(self, rows: list[int]) -> None:
-        if self._track is None or not rows:
+        """到特效页里单独设置这些行。"""
+        if self._track is None:
             return
         valid_rows = [row for row in rows if 0 <= row < len(self._track.lines)]
-        if not valid_rows:
-            return
-        lines = [self._track.lines[row] for row in valid_rows]
-        first = lines[0].animation_override
-
-        def uniform(getter, default):
-            # 多行混合没有「不修改」档可显示：回退中性档（跟随默认/正向）。
-            values = [getter(line) for line in lines]
-            return (
-                values[0]
-                if all(value == values[0] for value in values)
-                else default
-            )
-
-        dialog = _LineAnimationDialog(
-            self._style,
-            first,
-            self,
-            post_filter=lines[0].post_filter_override,
-            mixed_post_filters=any(line.post_filter_override != lines[0].post_filter_override for line in lines),
-            wipe_reverse=uniform(lambda line: line.wipe_reverse, False),
-            volume_host=uniform(lambda line: line.volume_head_override, None),
-            lit_host=uniform(lambda line: line.lit_head_override, None),
-            scanline_host=uniform(
-                lambda line: (
-                    None
-                    if line.animation_override is None
-                    else line.animation_override.scanline_enabled
-                ),
-                None,
-            ),
-        )
-        track = self._track
-        source = self.current_source_index()
-        filters = dialog._post_filter
-
-        def animation_values():
-            return (dialog.animation_override(), dialog.volume_host_value(),
-                    dialog.lit_host_value(), dialog.wipe_reverse_value())
-
-        before = animation_values()
-        filter_before = (filters.mode.currentData(), filters.value())
-
-        def apply_changes():
-            nonlocal before, filter_before
-            # 弹窗允许操作主窗口。换源或重排行后不能把旧行号应用到新内容。
-            if (self._track is not track or self.current_source_index() != source or self._title_mode
-                    or any(row >= len(track.lines) or track.lines[row] is not line
-                           for row, line in zip(valid_rows, lines))):
-                dialog.reject()
-                return
-            values = animation_values()
-            filter_mode, post_filter = filters.mode.currentData(), filters.value()
-            filter_changed = filter_mode != "keep" and (filter_mode, post_filter) != filter_before
-            editing_filter = filter_changed or dialog._navigation.currentRouteKey() == "post_filter"
-            if filter_changed:
-                self.postFilterOverrideRequested.emit(valid_rows, post_filter)
-            # 只调后期时保留每行原有的动画与开关；动画页仍支持统一选中行。
-            signals = (self.animationOverrideRequested, self.volumeHostRequested,
-                       self.litHostRequested, self.wipeReverseRequested)
-            for signal, value, previous in zip(signals, values, before):
-                if not editing_filter or value != previous:
-                    signal.emit(valid_rows, value)
-            before = values
-            filter_before = (filter_mode, post_filter)
-
-        dialog.apply_button.clicked.connect(apply_changes)
-        try:
-            dialog.exec()
-        finally:
-            _release_dialog(dialog)
+        if valid_rows:
+            self.lineEffectsRequested.emit(valid_rows)
 
     def _edit_char_roles(self, row: int) -> None:
         """打开行内逐字符角色编辑器，确定后按整行标签列表发给宿主。"""

@@ -1405,11 +1405,13 @@ def _bind_undo_host(track, extra_sources=()):
         "_undo_edit",
         "_redo_edit",
         "_restore_display_override",
-        "_restore_animation_overrides",
+        "_restore_line_effects",
+        "_refresh_line_effects",
+        "_apply_line_effects",
+        "_show_edited_line",
         "_restore_wipe_reverse_rows",
         "_restore_volume_host_rows",
         "_restore_lit_host_rows",
-        "_on_line_animation_override_requested",
         "_on_wipe_reverse_edited",
         "_on_wipe_reverse_requested",
         "_on_volume_host_edited",
@@ -1425,7 +1427,9 @@ def _bind_undo_host(track, extra_sources=()):
         setattr(host, name, getattr(W, name).__get__(host))
     host._refresh_after_display_edit = host.refreshed.append
     host._active_source_index = 0
-    host._lyrics_panel = SimpleNamespace(refresh_row_effect=lambda row: None)
+    host._lyrics_panel = SimpleNamespace(
+        refresh_row_effect=lambda row: None, refresh_row_effects=lambda rows: None)
+    host._STYLE_UNDO_MERGE_WINDOW_S = W._STYLE_UNDO_MERGE_WINDOW_S
     return host
 
 
@@ -1491,6 +1495,7 @@ def test_undo_skips_stale_entries() -> None:
 
 
 def test_line_animation_batch_edit_supports_undo_redo() -> None:
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
     from krok_helper.subtitle_render.domain.models import LineAnimationOverride, TimingChar, TimingLine, TimingTrack
 
     track = TimingTrack(
@@ -1507,7 +1512,8 @@ def test_line_animation_batch_edit_supports_undo_redo() -> None:
         exit_duration_ms=300,
     )
 
-    host._on_line_animation_override_requested([0, 1], override)
+    effects = tuple(LineEffects.of(line).with_choices(**vars(override)) for line in track.lines)
+    host._apply_line_effects(0, (0, 1), effects)
     assert [line.animation_override for line in track.lines] == [override, override]
 
     host._undo_edit()
@@ -1653,8 +1659,8 @@ def test_wipe_reverse_batch_edit_supports_undo_redo() -> None:
             (1, (2,), "new"),
         ),
         (
-            ("animation", 1, (2,), "old", "new"),
-            "_restore_animation_overrides",
+            ("line_effects", 1, (2,), "old", "new", "entry.anim", 0.0),
+            "_restore_line_effects",
             (1, (2,), "old"),
             (1, (2,), "new"),
         ),

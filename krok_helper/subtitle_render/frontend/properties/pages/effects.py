@@ -970,6 +970,10 @@ class EffectsPropertyPageBuilder:
             "exit": host._exit_section,
             "line_band": host._line_band_section,
         })
+        lines = getattr(host, "_effect_lines", None)
+        if lines is not None:
+            host._effect_board.set_lines(*lines)
+        host._effect_board.set_scope(getattr(host, "_effect_scope", "all"))
         return host._effect_board
 
     def make_post_filter_section(self) -> QFrame:

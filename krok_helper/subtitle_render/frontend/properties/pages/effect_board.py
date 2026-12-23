@@ -1,4 +1,7 @@
-"""特效页主体：舞台播放样句，演出轨选择特效，下面只显示选中特效的设置。"""
+"""特效页主体：舞台播放样句，演出轨选择特效，下面只显示选中特效的设置。
+
+顶部可以切换编辑范围：全部歌词改全局样式，选中的行只改歌词列表里选中的那几行。
+"""
 
 from __future__ import annotations
 
@@ -15,6 +18,7 @@ from ..controls.effect_stage import EffectStage
 from ..controls.effect_track import EffectState, EffectTrack
 from ..controls.skia_thumbnail_service import SkiaThumbnailService
 from ..text import bind, t
+from .effect_lines import EffectScopeBar, LineEffectEditor
 from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
 
 # 入场和退场共用一组粒子设置，唱字粒子和扫字线各有自己的一组。
@@ -36,6 +40,9 @@ class EffectBoard(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
+        self.scope_bar = EffectScopeBar(self)
+        self.scope_bar.scopeChanged.connect(self._on_scope_changed)
+        root.addWidget(self.scope_bar)
         # 设置较长时舞台跟着停在页面顶端，所以不交给布局，只在布局里占位。
         self._stage_slot = QWidget(self)
         self._stage_slot.hide()
@@ -70,12 +77,78 @@ class EffectBoard(QWidget):
             control.valueChanged.connect(self.refresh)
         host._post_filter_stack.filtersChanged.connect(self.refresh)
 
+        self.lines = LineEffectEditor(host, self)
+        self.lines.changed.connect(self._refresh_lines)
+        self.lines.edited.connect(host.lineEffectsEdited)
+        self.scope_bar.pairChosen.connect(self.lines.apply_pair)
+        self.scope_bar.followRequested.connect(self.lines.follow_all)
+
         self._current = ""
         self._follows_scroll = False
         self.track.selected.connect(self.select)
         if SkiaThumbnailService.enabled():
             self._add_stage(EffectStage(self))
         self.track.set_current("entry")
+
+    # ------------------------------------------------------------------ 编辑范围
+
+    def scope(self) -> str:
+        return self.scope_bar.scope()
+
+    def set_scope(self, scope: str) -> None:
+        """``all`` 改全部歌词，``lines`` 只改选中的行。"""
+        self.scope_bar.pill.setCurrentItem(scope)
+
+    def set_lines(self, rows: tuple, effects: tuple, text: str = "") -> None:
+        """歌词列表里选中的行，以及它们现在的逐行设置。"""
+        self.scope_bar.set_lines(rows, text)
+        shown = bool(self.lines.rows)
+        self.lines.set_lines(rows, effects)
+        if shown != bool(rows):
+            self._on_scope_changed()
+
+    def _editing_lines(self) -> bool:
+        return self.scope() == "lines" and bool(self.lines.rows)
+
+    def _on_scope_changed(self, *_args) -> None:
+        lines = self.scope() == "lines"
+        self.scope_bar.sync_scope()
+        band = self.track.tiles["line_band"]
+        band.setEnabled(not lines)
+        if lines and self._current == "line_band":
+            self.track.set_current("entry")
+        empty = lines and not self.lines.rows
+        self.track.setVisible(not empty)
+        if self.stage is not None:
+            self.stage.setVisible(not empty)
+            self._stage_slot.setVisible(not empty)
+        self.refresh()
+        self._show_section()
+
+    def _show_section(self) -> None:
+        """只显示正在编辑的那一块。"""
+        lines = self.scope() == "lines"
+        for name, section in self.sections.items():
+            section.setVisible(not lines and name == self._current)
+        for name, section in self.lines.sections.items():
+            section.setVisible(self._editing_lines() and name == self._current)
+
+    def _refresh_lines(self) -> None:
+        if not self._editing_lines() or not self._current:
+            return
+        states = self._states()
+        self.lines.refresh(self._current, states[self._current])
+        shown = self.lines.states()
+        filters = self.lines.stage_style()[0]
+        shown["post_filter"] = shown["post_filter"]._replace(
+            span=self._post_filter_span(filters.post_filters) if shown["post_filter"].on else None)
+        shown["line_band"] = states["line_band"]._replace(value=t("跟随全局"), own=False)
+        self.track.set_states(shown)
+        bind(self.track.tiles["line_band"].setToolTip, "行背景带只能对全部歌词设置")
+        self.scope_bar.sync(self.lines.pair(), self.lines.follows_all())
+        self._sync_stage()
+
+    # ------------------------------------------------------------------ 舞台
 
     def _add_stage(self, stage: EffectStage) -> None:
         self.stage = stage
@@ -85,8 +158,10 @@ class EffectBoard(QWidget):
         self._host.styleChanged.connect(self._sync_stage)
 
     def _sync_stage(self, *_args) -> None:
-        if self.stage is not None:
-            self.stage.set_source(self._host._style, getattr(self._host, "_output_height", 1080))
+        if self.stage is None:
+            return
+        style, reverse = self.lines.stage_style() if self._editing_lines() else (self._host._style, False)
+        self.stage.set_source(style, getattr(self._host, "_output_height", 1080), reverse=reverse)
 
     def _place_stage(self, *_args) -> None:
         if self.stage is None:
@@ -141,8 +216,7 @@ class EffectBoard(QWidget):
             # 参数控件只有一份，先换成目标特效的值，再搬过去。
             self._host._on_fx_target_changed(target)
         self.refresh()
-        for name, section in self.sections.items():
-            section.setVisible(name == key)
+        self._show_section()
         if self.stage is not None:
             self.stage.set_effect(key)
         self.currentChanged.emit(key)
@@ -160,8 +234,11 @@ class EffectBoard(QWidget):
         self._place_directions()
         self._place_particles(counts)
         self._sync_zoom(counts)
-        self.track.set_states(self._states())
-        self._sync_stage()
+        if self._editing_lines():
+            self._refresh_lines()
+        else:
+            self.track.set_states(self._states())
+            self._sync_stage()
         for key, section in self.sections.items():
             count = counts.get(key, 0)
             # 逐行设置优先于这里的值，先说清楚哪些行不会跟着变。
@@ -289,10 +366,14 @@ class EffectBoard(QWidget):
         if not (filters and host._post_filter_enabled_switch.isChecked()):
             return EffectState(False, "")
         label = post_filter_stack_label(filters)
-        triggers = {entry.trigger for entry in filters}
-        # 格子的长度就是滤镜生效的阶段；几种时机混用时按整句显示。
-        span = {"singing": (2, 3), "transition": (0, 4)}.get(triggers.pop() if len(triggers) == 1 else "")
+        span = self._post_filter_span(filters)
         if span is not None:
             names = {trigger: name for name, trigger in POST_FILTER_TRIGGER_OPTIONS}
             label += " · " + t(names[filters[0].trigger])
         return EffectState(True, label, span)
+
+    @staticmethod
+    def _post_filter_span(filters) -> tuple[float, float] | None:
+        """格子的长度就是滤镜生效的阶段；几种时机混用时按整句显示。"""
+        triggers = {entry.trigger for entry in filters if entry.enabled}
+        return {"singing": (2, 3), "transition": (0, 4)}.get(triggers.pop() if len(triggers) == 1 else "")

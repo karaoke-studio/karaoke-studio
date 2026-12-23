@@ -82,6 +82,12 @@ def test_timeline_follows_the_signal_countdown_and_round_trips():
     assert timeline.span("exit")[0] < done < timeline.span("exit")[1]
 
 
+def test_sample_line_can_wipe_backwards():
+    """选中反向走字的行时，舞台的样句也倒着走。"""
+    assert not _scene().clip.track.lines[0].wipe_reverse
+    assert _scene(reverse=True).clip.track.lines[0].wipe_reverse
+
+
 def test_solo_keeps_only_the_selected_effect():
     style = Style(entry_anim="petal", exit_anim="fade", sing_fx="twinkle", scanline_enabled=True, volume_enabled=True,
                   lit_enabled=True, line_band_enabled=True, karaoke_stroke_flash=True, wipe_feather_px=12)

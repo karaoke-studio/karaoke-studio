@@ -1,0 +1,520 @@
+"""特效页的「选中的行」：读取、单独修改、多行统一，以及写回工程和撤销。"""
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QSignalSpy, QTest
+
+from krok_helper.subtitle_render.domain.line_effects import LineEffects, style_with_line_effects
+from krok_helper.subtitle_render.domain.models import (
+    POST_FILTER_LABELS, Style, style_to_dict, style_with_line_animation,
+)
+from krok_helper.subtitle_render.domain.timing import (
+    LineAnimationOverride, LinePostFilterOverride, TimingChar, TimingLine, TimingTrack,
+)
+from krok_helper.subtitle_render.frontend.editor import lyrics_list
+from krok_helper.subtitle_render.frontend.editor.edit_history import redo_edit, undo_edit
+from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+from krok_helper.subtitle_render.frontend.properties.controls.inputs import CanvasSliderSpinBox
+from krok_helper.subtitle_render.frontend.properties.pages.effect_lines import ANIMATION_PAIRS
+from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+from krok_helper.subtitle_render.serialization.timing import (
+    line_animation_override_from_dict, line_animation_override_to_dict,
+)
+from post_filter_fixture import line_filter
+
+PLAIN = LineEffects()
+
+
+class Host(SimpleNamespace):
+    """能连接 Qt 信号的轻量宿主。"""
+
+
+def choose(combo, key):
+    """用实际下拉值选择选项，同时验证目录或预设中包含该 ID。"""
+    index = combo.findData(key)
+    assert index >= 0
+    combo.setCurrentIndex(index)
+
+
+@pytest.fixture
+def panel(qtbot):
+    widget = PropertyPanel()
+    qtbot.addWidget(widget)
+    widget.resize(960, 760)
+    widget.set_style(Style())
+    widget.show()
+    return widget
+
+
+class Lines:
+    """选中几行后操作特效页，收集交给宿主的修改。"""
+
+    def __init__(self, panel, *effects, text="歌词"):
+        self.panel = panel
+        self.edits = []
+        panel.lineEffectsEdited.connect(lambda values, control: self.edits.append((values, control)))
+        panel.set_effect_lines(tuple(range(len(effects))), effects, text)
+        panel.show_line_effects()
+        self.board = panel._effect_board
+        self.editor = self.board.lines
+
+    def open(self, key):
+        self.panel.select_effect(key)
+        return self.editor.section(key)
+
+    def pick(self, key, mode):
+        self.open(key)
+        QTest.mouseClick(self.editor.modes[key].widget(mode), Qt.MouseButton.LeftButton)
+
+    @property
+    def values(self):
+        self.editor.flush()
+        return self.editor.effects
+
+    @property
+    def animation(self):
+        return self.values[0].animation
+
+
+def test_language_switch_preserves_lyrics_selection_and_typed_source_names(qapp):
+    from PyQt6.QtTest import QSignalSpy
+    from krok_helper import localization
+    from krok_helper.localization import apply_language
+    from krok_helper.subtitle_render.frontend.render_text import render_text
+
+    previous = localization._choice or "zh_CN"
+    apply_language("zh_CN")
+    panel = lyrics_list.LyricsPanel()
+    track = TimingTrack(lines=[TimingLine(chars=[TimingChar("字幕", 0)], end_ms=1000)])
+    try:
+        panel.set_track(track)
+        # A user may name their own part identically to a built-in caption.
+        panel.set_sources([render_text("主字幕"), "主字幕"], 1)
+        panel.select_row(0)
+        table = panel.table_widget
+        selected = table.currentRow()
+        items = [table.item(selected, column) for column in range(table.columnCount())]
+        selected_source = QSignalSpy(panel.sourceSelected)
+        for code, header in (("en_US", "Lyrics"), ("ja_JP", "内容")):
+            apply_language(code)
+            panel.retranslate_ui()
+            assert table.horizontalHeaderItem(lyrics_list.COL_CONTENT).text() == header
+            assert table.currentRow() == selected
+            assert [table.item(selected, col) for col in range(table.columnCount())] == items
+            assert table.item(selected, lyrics_list.COL_CONTENT).text() == "字幕"
+            assert panel._track is track
+            assert panel.current_source_index() == 1
+            assert panel._source_combo.itemText(0) == render_text("主字幕")
+            assert panel._source_combo.currentText() == "主字幕"
+        assert len(selected_source) == 0
+    finally:
+        apply_language(previous)
+        panel.close()
+        panel.deleteLater()
+
+
+# ------------------------------------------------------------------ 数据
+
+
+def test_entry_and_exit_follow_the_global_effect_independently():
+    """只改退场的行，入场照旧跟随全局；存进工程再读出来也一样。"""
+    style = Style(entry_anim="petal", entry_lead_ms=700, exit_anim="fade", exit_fade_ms=250)
+    own = PLAIN.with_choices(exit_anim="glow_out", exit_duration_ms=900)
+    restored = line_animation_override_from_dict(line_animation_override_to_dict(own.animation))
+    assert restored == own.animation
+    line = style_with_line_animation(style, TimingLine(animation_override=restored))
+    assert (line.entry_anim, line.entry_lead_ms) == ("petal", 700)
+    assert (line.exit_anim, line.exit_fade_ms) == ("glow_out", 900)
+    # 全部改回跟随以后不留下空的逐行设置，工程里也就没有这一行的记录。
+    assert own.with_choices(exit_anim="inherit").animation is None
+
+
+def test_following_side_keeps_section_edge_animation():
+    """段首页的行只单独设置退场时，入场仍使用段首动画。"""
+    from krok_helper.subtitle_render.engine.layout.display.section_edges import section_edge_context
+    from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+    from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
+    from krok_helper.subtitle_render.domain.timing import TrackPage, TrackPagePlan, TrackSection
+
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("あ", start)], end_ms=start + 500) for start in (0, 3000)])
+    track.page_plan = TrackPagePlan(sections=[TrackSection(pages=[TrackPage(2, "default")])])
+    track.lines[0].animation_override = PLAIN.with_choices(exit_anim="glow_out", exit_duration_ms=300).animation
+    style = Style(section_edge_anim_enabled=True, section_head_anim="utopia", section_tail_anim="slide_out")
+    with layout_pass():
+        section_edge_context(track, style)
+        resolved = [style_for_line(style, line) for line in track.lines]
+    assert [(line.entry_anim, line.exit_anim) for line in resolved] == [("utopia", "glow_out"), ("utopia", "slide_out")]
+
+
+@pytest.mark.parametrize("effects", [
+    PLAIN,
+    PLAIN.with_choices(entry_anim="rise", karaoke_anim="zoom_pulse", scanline_enabled=True).with_reverse(True),
+    PLAIN.with_choices(scanline_enabled=False, karaoke_stroke_flash=True, sing_fx="note"),
+    PLAIN.with_reverse(True),
+])
+def test_stage_style_matches_what_the_line_renders(effects):
+    """舞台把逐行设置并入样式后，仍与成片里这一行实际用到的样式一致。"""
+    style = Style(karaoke_anim="utopia", reverse_karaoke_anim="no_wipe", scanline_enabled=True,
+                  scanline_forward_enabled=True, scanline_reverse_enabled=False)
+    line = TimingLine()
+    effects.write_to(line)
+    rendered = style_with_line_animation(style, line)
+    staged = style_with_line_effects(style, effects)
+    sample = style_with_line_animation(staged, TimingLine(wipe_reverse=effects.wipe_reverse))
+    for name in ("entry_anim", "exit_anim", "karaoke_anim", "scanline_enabled", "sing_fx", "karaoke_stroke_flash"):
+        assert getattr(sample, name) == getattr(rendered, name), name
+
+
+# ------------------------------------------------------------------ 范围
+
+
+def test_switching_scope_shows_the_selected_line_without_writing(panel):
+    panel.set_style(Style(entry_anim="petal", line_band_enabled=True))
+    snapshot = style_to_dict(panel.subtitle_style)
+    writes = QSignalSpy(panel.styleChanged)
+    own = PLAIN.with_choices(entry_anim="rise", entry_duration_ms=450)
+    lines = Lines(panel, own, text="渇いた心")
+    board = lines.board
+    assert board.scope() == "lines" and board.scope_bar.title.toolTip() == "第 1 行：渇いた心"
+    assert board.current() == "entry" and lines.editor.section("entry").isVisible()
+    assert not board.sections["entry"].isVisible()
+    tiles = board.track.tiles
+    assert tiles["entry"].is_own() and tiles["entry"].value() == "整行移动 · 向上移动"
+    assert not tiles["exit"].is_own() and tiles["exit"].value() == "跟随全局"
+    assert lines.editor.combos["entry"].currentData() == "rise"
+    assert lines.editor.durations["entry"].value() == 450
+    # 行背景带没有逐行设置：格子停用，正在看它时改到入场。
+    board.set_scope("all")
+    assert board.sections["entry"].isVisible() and not lines.editor.section("entry").isVisible()
+    assert tiles["entry"].value() == "飘舞 · 花瓣"
+    panel.select_effect("line_band")
+    board.set_scope("lines")
+    assert board.current() == "entry" and not tiles["line_band"].isEnabled()
+    board.set_scope("all")
+    assert tiles["line_band"].isEnabled()
+    assert style_to_dict(panel.subtitle_style) == snapshot and not len(writes) and not lines.edits
+
+
+def test_without_a_selection_the_page_asks_for_one(panel):
+    lines = Lines(panel)
+    board = lines.board
+    assert board.scope_bar.empty.isVisible() and not board.scope_bar.actions.isVisible()
+    assert not board.track.isVisible() and not board.sections["entry"].isVisible()
+    panel.set_effect_lines((4,), (PLAIN,), "歌词")
+    assert not board.scope_bar.empty.isVisible() and board.track.isVisible()
+    assert lines.editor.section("entry").isVisible()
+    panel.set_effect_lines((), ())
+    assert board.scope_bar.empty.isVisible() and not lines.editor.section("entry").isVisible()
+    board.set_scope("all")
+    assert board.track.isVisible() and board.sections["entry"].isVisible()
+
+
+def test_scope_requested_before_the_page_is_built(qtbot):
+    """启动后页面还在后台分步创建时双击特效列，建好后直接停在选中的行。"""
+    panel = PropertyPanel(defer_pages=True)
+    qtbot.addWidget(panel)
+    panel.set_effect_lines((2,), (PLAIN.with_choices(entry_anim="rise"),), "歌词")
+    panel._effect_scope = "lines"
+    list(panel.prepare_pages())
+    assert panel._effect_board.scope() == "lines"
+    assert panel._effect_board.track.tiles["entry"].is_own()
+
+
+# ------------------------------------------------------------------ 编辑
+
+
+def test_each_effect_switches_between_following_and_its_own_setting(panel):
+    """逐个特效点一遍各种方式：立即写出，且只改这一项。"""
+    base = PLAIN.with_choices(entry_anim="rise", karaoke_anim="none").with_reverse(True)
+    lines = Lines(panel, base)
+    expected = {
+        "volume": ("volume", {"on": True, "off": False}),
+        "lit": ("lit", {"on": True, "off": False}),
+    }
+    for key, (field, modes) in expected.items():
+        for mode, value in modes.items():
+            lines.pick(key, mode)
+            assert lines.edits[-1][0] == (replace(base, **{field: value}),)
+        lines.pick(key, "follow")
+        assert lines.edits[-1][0] == (base,)
+    for key, field in (("scanline", "scanline_enabled"), ("flash", "karaoke_stroke_flash")):
+        for mode, value in (("on", True), ("off", False)):
+            lines.pick(key, mode)
+            assert lines.animation == replace(base.animation, **{field: value})
+            assert lines.board.track.tiles[key].is_own() and lines.board.track.tiles[key].is_on() is value
+        lines.pick(key, "follow")
+        assert lines.values == (base,)
+    lines.pick("sing_fx", "off")
+    assert lines.animation.sing_fx == "none"
+    lines.pick("sing_fx", "own")
+    assert lines.animation.sing_fx == "twinkle"
+    choose(lines.editor.combos["sing_fx"], "paw_stamp")
+    assert lines.animation.sing_fx == "paw_stamp"
+    lines.pick("sing_fx", "follow")
+    lines.pick("sing", "follow")
+    assert lines.values == (PLAIN.with_choices(entry_anim="rise").with_reverse(True),)
+
+
+def test_custom_setting_starts_from_the_global_value_and_remembers_details(panel):
+    panel.set_style(Style(entry_anim="petal", entry_lead_ms=640))
+    lines = Lines(panel, PLAIN)
+    lines.pick("entry", "own")
+    assert (lines.animation.entry_anim, lines.animation.entry_duration_ms) == ("petal", 640)
+    assert lines.animation.exit_anim == "inherit"
+    choose(lines.editor.combos["entry"], "wind_dissolve")
+    choose(lines.editor.directions["wind_entry_direction"], "left")
+    lines.editor.durations["entry"].setValue(910)
+    own = lines.animation
+    # 点到「跟随」或「关」再切回来，刚才选的内容还在。
+    for mode in ("follow", "off"):
+        lines.pick("entry", mode)
+        assert not lines.editor.combos["entry"].isVisible()
+        lines.pick("entry", "own")
+        assert lines.animation == own
+    # 换到另一行后从头开始，不会带入上一行的内容。
+    panel.set_effect_lines((5,), (PLAIN,), "别的行")
+    lines.pick("entry", "own")
+    assert (lines.animation.entry_anim, lines.animation.entry_duration_ms) == ("petal", 640)
+
+
+def test_mixed_lines_change_only_the_chosen_effect(panel):
+    """几行设置不同时不预选任何一种；统一一项后，其余特效各行保持原样。"""
+    first = replace(PLAIN.with_choices(entry_anim="rise", entry_duration_ms=500, sing_fx="note"), lit=False)
+    second = replace(PLAIN.with_choices(exit_anim="glow_out"), volume=True).with_reverse(True)
+    lines = Lines(panel, first, second)
+    board = lines.board
+    assert board.scope_bar.pill.widget("lines").text() == "选中的 2 行"
+    assert board.track.tiles["entry"].value() == board.track.tiles["sing"].value() == "各行不同"
+    lines.open("entry")
+    assert lines.editor.mode("entry") == ""
+    assert not any(item.isSelected for item in lines.editor.modes["entry"].items.values())
+    assert not lines.editor.combos["entry"].isVisible() and not lines.edits
+    lines.pick("entry", "own")
+    assert [line.choices().entry_anim for line in lines.values] == ["rise", "rise"]
+    assert lines.values[0] == first
+    assert lines.values[1] == second.with_choices(entry_anim="rise", entry_duration_ms=500)
+    lines.open("sing")
+    QTest.mouseClick(lines.editor.direction_pill.widget("forward"), Qt.MouseButton.LeftButton)
+    assert [line.wipe_reverse for line in lines.values] == [False, False]
+    assert (lines.values[0].lit, lines.values[1].volume) == (False, True)
+
+
+def test_animation_pairs_and_follow_all(panel):
+    """搭配一次换掉入场和退场，各行时长不变；全部跟随不改走字方向。"""
+    own = PLAIN.with_choices(entry_anim="rise", entry_duration_ms=450, sing_fx="note").with_reverse(True)
+    lines = Lines(panel, own, PLAIN)
+    bar = lines.board.scope_bar
+    menu = bar.pair_menu()
+    actions = {action.text(): action for action in menu.menuActions()}
+    assert len(actions) == len(ANIMATION_PAIRS)
+    actions["粒子拼散"].trigger()
+    menu.close()
+    assert [(line.choices().entry_anim, line.choices().exit_anim) for line in lines.values] == [
+        ("assemble_in", "dissolve_out")] * 2
+    assert lines.values[0].choices().entry_duration_ms == 450 and lines.values[0].choices().sing_fx == "note"
+    assert lines.editor.pair() == "assemble"
+    bar.follow_button.click()
+    assert lines.values == (PLAIN.with_reverse(True), PLAIN) and not bar.follow_button.isEnabled()
+
+
+def test_slider_edits_are_grouped_and_flushed_before_other_edits(panel, qtbot):
+    lines = Lines(panel, PLAIN.with_choices(entry_anim="rise", entry_duration_ms=300))
+    lines.open("entry")
+    spin = lines.editor.durations["entry"]
+    for value in (400, 500, 600):
+        spin.setValue(value)
+    assert not lines.edits and lines.editor.effects[0].animation.entry_duration_ms == 600
+    qtbot.waitUntil(lambda: bool(lines.edits), timeout=1000)
+    assert [(values[0].animation.entry_duration_ms, control) for values, control in lines.edits] == [
+        (600, "entry.duration")]
+    # 还没写出去时改别的控件，两次修改按先后分别写出。
+    spin.setValue(700)
+    choose(lines.editor.combos["entry"], "fade")
+    assert [control for _values, control in lines.edits] == ["entry.duration", "entry.duration", "entry.anim"]
+    spin.setValue(800)
+    panel.flush_line_effects()
+    assert lines.edits[-1][0][0].animation.entry_duration_ms == 800
+
+
+def test_animation_search_cancel_reopen_and_click_result(panel):
+    lines = Lines(panel, PLAIN.with_choices(entry_anim="fade", exit_anim="fade"))
+    lines.open("exit")
+    combo, before = lines.editor.combos["exit"], lines.values
+    QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+    menu = combo.dropMenu
+    menu._search.setText("  vHs ")
+    assert menu.visible_option_texts() == ["VHS 倒带"]
+    QTest.keyClick(menu._search, Qt.Key.Key_Escape)
+    assert combo.dropMenu is None and lines.values == before
+    QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+    menu = combo.dropMenu
+    assert not menu._search.text() and menu.active_category == "all"
+    menu._search.setText("爱心")
+    item = menu.view.currentItem()
+    QTest.mouseClick(menu.view.viewport(), Qt.MouseButton.LeftButton, pos=menu.view.visualItemRect(item).center())
+    assert (lines.animation.entry_anim, lines.animation.exit_anim) == ("fade", "heart")
+
+
+def test_stage_plays_the_selected_line(panel, monkeypatch):
+    lines = Lines(panel, PLAIN)
+    sent = []
+    # 测试环境没有字幕渲染器，舞台不会创建；这里只看交给它的样式。
+    monkeypatch.setattr(lines.board, "stage", SimpleNamespace(
+        set_source=lambda style, _height, reverse=False: sent.append((style.entry_anim, reverse)),
+        set_effect=lambda _key: None, setVisible=lambda _shown: None,
+        height_for=lambda _width: 120, setGeometry=lambda *_rect: None, raise_=lambda: None))
+    panel.set_effect_lines((3,), (PLAIN.with_choices(entry_anim="rise").with_reverse(True),), "歌词")
+    assert sent[-1] == ("rise", True)
+    lines.board.set_scope("all")
+    assert sent[-1] == (panel.subtitle_style.entry_anim, False)
+
+
+# ------------------------------------------------------------------ 画面后期
+
+
+def test_line_post_filter_restores_settings_and_uses_catalog(panel):
+    """选类型时套用推荐触发，重开时沿用保存的选项；行滤镜独立于入退场。"""
+    saved = line_filter(kind="turbulence", turbulence_preset="heat_haze",
+                        strength_pct=36, param_pct=74, trigger="singing")
+    lines = Lines(panel, replace(PLAIN, post_filter=saved))
+    lines.open("post_filter")
+    stack = lines.editor.stack
+    assert stack.filters() == saved.filters and stack.turbulence_combo.currentData() == "heat_haze"
+    assert [stack.kind_combo.itemData(i) for i in range(stack.kind_combo.count())] == list(POST_FILTER_LABELS)
+    choose(stack.kind_combo, "directional_blur")
+    assert lines.values[0].post_filter.filters[0].trigger == "transition"
+    stack.trigger_pill.widget("always").click()
+    chosen = lines.values[0].post_filter
+    assert chosen.filters[0].trigger == "always" and lines.animation is None
+    lines.pick("post_filter", "off")
+    assert lines.values[0].post_filter == LinePostFilterOverride()
+    lines.pick("post_filter", "follow")
+    assert lines.values == (PLAIN,)
+    lines.pick("post_filter", "own")
+    assert lines.values[0].post_filter == chosen
+
+
+def test_line_post_filter_sliders_sync_with_numbers_and_saved_values(panel):
+    """逐行设置使用全局同款滑条，强度和细节在滑轨、数值框及行数据间一致。"""
+    lines = Lines(panel, replace(PLAIN, post_filter=line_filter(kind="glitch", strength_pct=36, param_pct=74)))
+    lines.open("post_filter")
+    stack = lines.editor.stack
+    assert stack.param_label.text() == "闪烁节奏"
+    for control, initial in ((stack.strength_control, 36), (stack.param_control, 74)):
+        assert isinstance(control, CanvasSliderSpinBox)
+        assert control.slider_range() == control.input_range() == (0, 100)
+        assert control._slider.value() == control._spin.value() == initial
+        control._slider.setValue(initial + 1)
+        assert control._spin.value() == initial + 1
+        control._spin.setValue(initial - 1)
+        assert control._slider.value() == initial - 1
+    assert lines.values[0].post_filter == line_filter(kind="glitch", strength_pct=35, param_pct=73)
+    # 同一个参数滑条切到拖尾角度后，标签改为角度，工程仍保存百分比。
+    choose(stack.kind_combo, "directional_blur")
+    stack.param_control._slider.setValue(25)
+    assert stack.param_label.text() == "拖尾角度 45°"
+    assert lines.values[0].post_filter.filters[0].param_pct == 25
+
+
+# ------------------------------------------------------------------ 写回工程
+
+
+@pytest.fixture
+def host(qtbot, panel):
+    """歌词列表、特效页和主窗口的真实读写方法，不构造完整主窗口。"""
+    line_filters = line_filter(kind="film_grain", strength_pct=12)
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("明", 200)], end_ms=800, post_filter_override=line_filters,
+                   animation_override=LineAnimationOverride(entry_anim="fade"), wipe_reverse=True),
+        TimingLine(chars=[TimingChar("月", 300)], end_ms=900, lit_head_override=False),
+        TimingLine(chars=[TimingChar("星", 400)], end_ms=1000),
+    ])
+    lyrics = lyrics_list.LyricsPanel()
+    qtbot.addWidget(lyrics)
+    lyrics.set_track(track)
+    host = Host(
+        track=track, _active_source_index=1, _lyrics_panel=lyrics, _property_panel=panel,
+        _track_by_index=lambda index: host.track if index == 1 else None,
+        _undo_stack=[], _redo_stack=[], _effect_lines=(0, (), ()),
+        _STYLE_UNDO_MERGE_WINDOW_S=SubtitleRenderWindow._STYLE_UNDO_MERGE_WINDOW_S,
+    )
+    for name in ("_sync_effect_lines", "_show_line_effects", "_on_line_effects_edited", "_reset_line_effects",
+                 "_apply_line_effects", "_restore_line_effects", "_refresh_line_effects", "_show_edited_line"):
+        setattr(host, name, getattr(SubtitleRenderWindow, name).__get__(host))
+    host._refresh_after_display_edit = lambda _index: host._sync_effect_lines()
+    lyrics.lineSelectionChanged.connect(host._sync_effect_lines)
+    lyrics.lineEffectsRequested.connect(host._show_line_effects)
+    lyrics.lineEffectsResetRequested.connect(host._reset_line_effects)
+    panel.lineEffectsEdited.connect(host._on_line_effects_edited)
+    return host
+
+
+def test_bulk_edit_preserves_other_effects_and_can_undo(host, panel):
+    """只批改后期时保留每行原动画、反向走字和挂载；撤销恢复各自的滤镜。"""
+    before = [LineEffects.of(line) for line in host.track.lines]
+    host._lyrics_panel._edit_animation_rows([0, 1])
+    board = panel._effect_board
+    assert board.scope() == "lines" and host._lyrics_panel.selected_lyric_rows() == [0, 1]
+    panel.select_effect("post_filter")
+    board.lines.set_mode("post_filter", "own")
+    choose(board.lines.stack.kind_combo, "turbulence")
+    choose(board.lines.stack.turbulence_combo, "heat_haze")
+    panel.flush_line_effects()
+    chosen = [line.post_filter_override for line in host.track.lines[:2]]
+    assert chosen[0] == chosen[1] and chosen[0].filters[0].turbulence_preset == "heat_haze"
+    assert [replace(LineEffects.of(line), post_filter=None) for line in host.track.lines] == [
+        replace(effects, post_filter=None) for effects in before]
+    assert "热浪扰动" in host._lyrics_panel.table_widget.item(0, lyrics_list.COL_EFFECT).text()
+    while host._undo_stack:
+        undo_edit(host._undo_stack, host._redo_stack, host)
+    assert [LineEffects.of(line) for line in host.track.lines] == before
+    assert board.lines.effects == tuple(before[:2])
+    while host._redo_stack:
+        redo_edit(host._undo_stack, host._redo_stack, host)
+    assert [line.post_filter_override for line in host.track.lines[:2]] == chosen
+
+
+def test_continuous_edits_of_one_control_undo_in_one_step(host, panel):
+    host._show_line_effects([2])
+    editor = panel._effect_board.lines
+    editor.set_mode("entry", "own")
+    start = LineEffects.of(host.track.lines[2])
+    for value in (400, 500, 600):
+        editor.durations["entry"].setValue(value)
+        panel.flush_line_effects()
+    assert len(host._undo_stack) == 2
+    undo_edit(host._undo_stack, host._redo_stack, host)
+    assert LineEffects.of(host.track.lines[2]) == start
+    assert editor.durations["entry"].value() == start.animation.entry_duration_ms
+
+
+def test_changing_selection_saves_the_pending_edit_to_the_old_line(host, panel, qtbot):
+    host._show_line_effects([1])
+    editor = panel._effect_board.lines
+    editor.set_mode("entry", "own")
+    editor.durations["entry"].setValue(870)
+    host._lyrics_panel.select_rows([2])
+    qtbot.waitUntil(lambda: editor.rows == (2,))
+    assert host.track.lines[1].animation_override.entry_duration_ms == 870
+    assert host.track.lines[2].animation_override is None and editor.mode("entry") == "follow"
+
+
+def test_edit_after_source_switch_keeps_new_track_untouched(host, panel):
+    host._show_line_effects([0])
+    editor = panel._effect_board.lines
+    host.track = TimingTrack(lines=[TimingLine(chars=[TimingChar("乙", 0)], end_ms=500)])
+    editor.set_mode("volume", "off")
+    assert LineEffects.of(host.track.lines[0]) == PLAIN and not host._undo_stack
+
+
+def test_reset_restores_every_line_effect_but_keeps_wipe_direction(host):
+    host._lyrics_panel.lineEffectsResetRequested.emit([0, 1])
+    first, second, _third = (LineEffects.of(line) for line in host.track.lines)
+    assert first == LineEffects(wipe_reverse=True) and second == PLAIN
+    assert len(host._undo_stack) == 1
+    undo_edit(host._undo_stack, host._redo_stack, host)
+    assert host.track.lines[1].lit_head_override is False
+    assert host.track.lines[0].post_filter_override is not None

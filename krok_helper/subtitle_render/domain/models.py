@@ -1969,12 +1969,12 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
     override = line.animation_override
     changes: dict[str, object] = {}
     if override is not None:
-        changes.update({
-            "entry_anim": override.entry_anim,
-            "entry_lead_ms": max(int(override.entry_duration_ms), 0),
-            "exit_anim": override.exit_anim,
-            "exit_fade_ms": max(int(override.exit_duration_ms), 0),
-        })
+        if override.entry_anim != "inherit":
+            changes["entry_anim"] = override.entry_anim
+            changes["entry_lead_ms"] = max(int(override.entry_duration_ms), 0)
+        if override.exit_anim != "inherit":
+            changes["exit_anim"] = override.exit_anim
+            changes["exit_fade_ms"] = max(int(override.exit_duration_ms), 0)
         for name, default in VISUAL_DIRECTION_DEFAULTS.items():
             direction = getattr(override, name)
             if direction is not None:

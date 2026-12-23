@@ -188,6 +188,12 @@ class PropertyPageNavigation(SegmentedWidget):
         self.setFixedWidth(self.hBoxLayout.sizeHint().width())
         return item
 
+    def clear_current(self):
+        """No item selected, for a selection whose values differ."""
+        self._currentRouteKey = None
+        for item in self.items.values():
+            item.setSelected(False)
+
     def paintEvent(self, event):  # noqa: N802
         # Selection is painted on the buttons themselves, rather than as a
         # second moving underline beneath the selected pill.

@@ -278,8 +278,9 @@ def track_signature_for_windows(track) -> Hashable:
             return None
         return _dc_replace(
             override,
-            entry_anim=("none" if override.entry_anim == "none" else "anim"),
-            exit_anim=("none" if override.exit_anim == "none" else "anim"),
+            # 沿用全局的一侧由样式签名负责，保留 inherit 才不会和具体动画混在一起。
+            entry_anim=(override.entry_anim if override.entry_anim in ("none", "inherit") else "anim"),
+            exit_anim=(override.exit_anim if override.exit_anim in ("none", "inherit") else "anim"),
             wind_entry_direction=None, wind_exit_direction=None,
             burn_entry_direction=None, burn_exit_direction=None,
             karaoke_anim="inherit",

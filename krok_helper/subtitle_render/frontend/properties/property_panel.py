@@ -940,6 +940,8 @@ class PropertyPanel(QWidget):
     _PAGE_SPECS = PROPERTY_PAGE_SPECS
 
     styleChanged = Signal(Style)
+    lineEffectsEdited = Signal(object, str)
+    """特效页改了选中的行：每行的新 ``LineEffects``，以及改动的控件名。"""
     pageChanged = Signal(int)
     rolesChanged = Signal(list)
     roleOrderChanged = Signal(list)  # 拖放完成后，宿主同步角色菜单并标记工程已修改。
@@ -4297,6 +4299,27 @@ class PropertyPanel(QWidget):
     def select_effect(self, key: str) -> None:
         """在特效页选中一个特效（键见 ``effect_track.SLOTS``）。"""
         self._effect_board.select(key)
+
+    def set_effect_lines(self, rows: tuple, effects: tuple, text: str = "") -> None:
+        """歌词列表里选中的行号、各行的 ``LineEffects``，以及单选时的歌词文字。"""
+        self._effect_lines = rows, effects, text
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.set_lines(rows, effects, text)
+
+    def show_line_effects(self) -> None:
+        """翻到特效页，只编辑选中的行。页面还没建好时，建好后再切换。"""
+        self._effect_scope = "lines"
+        self.setCurrentIndex(property_page_index("effects"))
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.set_scope("lines")
+
+    def flush_line_effects(self) -> None:
+        """把还没写出去的逐行改动立刻交给宿主。"""
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.lines.flush()
 
     def _sync_post_filter_controls(self) -> None:
         if not hasattr(self, "_post_filter_enabled_switch"):

@@ -231,37 +231,6 @@ def test_animation_search_combines_category_and_variant_without_writing_until_en
         section.close()
 
 
-def test_line_animation_search_cancel_reopen_and_click_result(qapp) -> None:
-    from PyQt6.QtTest import QTest
-    from krok_helper.subtitle_render.domain.models import Style
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
-
-    dialog = _LineAnimationDialog(Style(), None)
-    dialog._inherit_check.setChecked(False)
-    combo = dialog._exit_combo
-    dialog.show()
-    try:
-        before = dialog.animation_override()
-        QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
-        menu = combo.dropMenu
-        menu._search.setText("  vHs ")
-        assert menu.visible_option_texts() == ["VHS 倒带"]
-        QTest.keyClick(menu._search, Qt.Key.Key_Escape)
-        assert combo.dropMenu is None
-        assert dialog.isVisible() and dialog.animation_override() == before
-        QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
-        menu = combo.dropMenu
-        assert not menu._search.text() and menu.active_category == "all"
-        menu._search.setText("爱心")
-        item = menu.view.currentItem()
-        QTest.mouseClick(menu.view.viewport(), Qt.MouseButton.LeftButton,
-                         pos=menu.view.visualItemRect(item).center())
-        assert dialog.animation_override().exit_anim == "heart"
-        assert dialog.animation_override().entry_anim == before.entry_anim
-    finally:
-        dialog.close()
-
-
 def test_animation_preview_covers_all_entry_and_exit_options_with_sample_lyric(qapp) -> None:
     """全部入退场存档 ID 都能选择对应样片，并产生跨相位可见变化。"""
     from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (

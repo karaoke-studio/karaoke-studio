@@ -5,10 +5,22 @@ import pytest
 
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict, style_with_line_animation
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, TimingLine, VISUAL_EXIT_LABELS
-from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+from krok_helper.subtitle_render.domain.line_effects import LineEffects
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import AnimationPreviewCanvas
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
 from krok_helper.subtitle_render.serialization.timing import line_animation_override_from_dict, line_animation_override_to_dict
+
+
+def line_editor(style, override):
+    """特效页里正在单独编辑一行；返回面板、编辑器和读取当前设置的方法。"""
+    panel = PropertyPanel()
+    panel.set_style(style)
+    panel.set_effect_lines((0,), (LineEffects(animation=override),), "歌词")
+    panel.show_line_effects()
+    editor = panel._effect_board.lines
+    for key in ("exit", "entry"):
+        panel.select_effect(key)
+    return panel, editor, lambda: editor.effects[0].animation
 
 
 def test_removed_spectrum_falls_back_without_losing_other_animation_settings():
@@ -41,6 +53,8 @@ def test_visual_exits_are_independent_and_wind_direction_restores(qapp):
             assert panel._wind_direction_field.isHidden() == (kind != "wind_dissolve")
         panel.set_style(Style(exit_anim="fade", section_edge_anim_enabled=True,
                               section_tail_anim="wind_dissolve", wind_exit_direction="up"))
+        # 只有段尾用到的方向，编辑退场时才显示。
+        panel.select_effect("exit")
         assert not panel._wind_direction_field.isHidden()
         direction = panel._wind_direction_combo
         direction.setCurrentIndex(direction.findData("down"))
@@ -58,20 +72,20 @@ def test_visual_exits_are_independent_and_wind_direction_restores(qapp):
 def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qapp):
     """入场可独立选择；重开工程和单行对话框后，入退场和风向均能恢复。"""
     panel = PropertyPanel()
-    dialog = _LineAnimationDialog(Style(), LineAnimationOverride(exit_anim="glow_out"))
+    line_panel, line, own = line_editor(Style(), LineAnimationOverride(exit_anim="glow_out"))
     try:
         panel.set_style(Style(exit_anim="glow_out", section_edge_anim_enabled=True))
         entry, head = panel._entry_anim_combo, panel._section_head_anim_combo
         for kind, label in VISUAL_EXIT_LABELS.items():
-            for combo in (entry, head, dialog._entry_combo):
+            for combo in (entry, head, line.combos["entry"]):
                 assert combo.findData(kind) >= 0
                 assert combo.itemText(combo.findData(kind)) == label
                 combo.setCurrentIndex(combo.findData(kind))
             saved = style_from_dict(style_to_dict(panel.subtitle_style))
             assert (saved.entry_anim, saved.section_head_anim, saved.exit_anim) == (kind, kind, "glow_out")
-            override = line_animation_override_from_dict(line_animation_override_to_dict(dialog.animation_override()))
+            override = line_animation_override_from_dict(line_animation_override_to_dict(own()))
             assert (override.entry_anim, override.exit_anim) == (kind, "glow_out")
-            assert dialog._wind_combo.isHidden()
+            assert line.directions["wind_exit_direction"].isHidden()
 
         head.setCurrentIndex(head.findData("wind_dissolve"))
         assert panel._wind_direction_field.isHidden()
@@ -88,15 +102,17 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
         panel._wind_direction_combo.setCurrentIndex(panel._wind_direction_combo.findData("writing"))
         panel._update_style(vertical=True)
         assert exit_combo.property("windDirection") == "down"
-        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData("wind_dissolve"))
-        assert dialog._wind_combo.isHidden()
-        dialog._exit_combo.setCurrentIndex(dialog._exit_combo.findData("wind_dissolve"))
-        assert not dialog._wind_combo.isHidden()
-        dialog._wind_combo.setCurrentIndex(dialog._wind_combo.findData("down"))
-        assert dialog._exit_combo.property("windDirection") == "down"
-        assert dialog.animation_override().wind_exit_direction == "down"
+        line_exit, wind = line.combos["exit"], line.directions["wind_exit_direction"]
+        line.combos["entry"].setCurrentIndex(line.combos["entry"].findData("wind_dissolve"))
+        assert wind.isHidden()
+        line_panel.select_effect("exit")
+        line_exit.setCurrentIndex(line_exit.findData("wind_dissolve"))
+        assert not wind.isHidden()
+        wind.setCurrentIndex(wind.findData("down"))
+        assert line_exit.property("windDirection") == "down"
+        assert own().wind_exit_direction == "down"
     finally:
-        for widget in (panel, dialog):
+        for widget in (panel, line_panel):
             widget.close()
             widget.deleteLater()
 
@@ -105,23 +121,26 @@ def test_line_override_preserves_wind_without_changing_other_lines(qapp):
     """行级可选反向风，也可以明确恢复继承全局风向。"""
     style = Style(exit_anim="wind_dissolve", wind_exit_direction="right")
     override = LineAnimationOverride(exit_anim="wind_dissolve", wind_exit_direction="left", exit_duration_ms=800)
-    dialog = _LineAnimationDialog(style, override)
+    panel, editor, own = line_editor(style, override)
+    panel.select_effect("exit")
+    combo, wind = editor.combos["exit"], editor.directions["wind_exit_direction"]
     try:
-        assert dialog._wind_combo.currentData() == "left"
-        assert dialog._exit_combo.property("windDirection") == "left"
-        saved = line_animation_override_to_dict(dialog.animation_override())
-        restored = line_animation_override_from_dict(saved)
+        assert wind.currentData() == "left"
+        assert combo.property("windDirection") == "left"
+        restored = line_animation_override_from_dict(line_animation_override_to_dict(own()))
         line = TimingLine(chars=[], animation_override=restored)
         assert style_with_line_animation(style, line).wind_exit_direction == "left"
         assert style_with_line_animation(style, replace(line, animation_override=None)).wind_exit_direction == "right"
-        dialog._wind_combo.setCurrentIndex(dialog._wind_combo.findData("inherit"))
-        assert "wind_exit_direction" not in line_animation_override_to_dict(dialog.animation_override())
+        wind.setCurrentIndex(wind.findData(None))
+        assert "wind_exit_direction" not in line_animation_override_to_dict(own())
+        assert combo.property("windDirection") == "right"
         for kind in VISUAL_EXIT_LABELS:
-            dialog._exit_combo.setCurrentIndex(dialog._exit_combo.findData(kind))
-            assert dialog.animation_override().exit_anim == kind
+            combo.setCurrentIndex(combo.findData(kind))
+            assert own().exit_anim == kind
+        assert own().exit_duration_ms == 800
     finally:
-        dialog.close()
-        dialog.deleteLater()
+        panel.close()
+        panel.deleteLater()
 
 
 @pytest.mark.parametrize(("effect", "prefix", "property_name"), [
@@ -130,27 +149,29 @@ def test_line_override_preserves_wind_without_changing_other_lines(qapp):
 ])
 def test_line_edits_and_restores_each_animation_phase(qapp, effect, prefix, property_name):
     """单行可反向进出，暂时换动画后保留方向，恢复继承时只清除所选阶段。"""
-    dialog = _LineAnimationDialog(Style(), LineAnimationOverride(entry_anim=effect, exit_anim=effect))
+    panel, editor, own = line_editor(Style(), LineAnimationOverride(entry_anim=effect, exit_anim=effect))
     try:
         entry_field, exit_field = f"{prefix}_entry_direction", f"{prefix}_exit_direction"
-        entry = dialog._animation_direction_combos[entry_field]
-        leave = dialog._animation_direction_combos[exit_field]
+        entry, leave = editor.directions[entry_field], editor.directions[exit_field]
+        kinds = editor.combos["entry"]
         assert not entry.isHidden() and not leave.isHidden()
         entry.setCurrentIndex(entry.findData("left"))
+        assert kinds.property(property_name) == "left"
+        kinds.setCurrentIndex(kinds.findData("fade"))
+        assert entry.isHidden()
+        kinds.setCurrentIndex(kinds.findData(effect))
+        assert not entry.isHidden() and entry.currentData() == "left"
+        panel.select_effect("exit")
         leave.setCurrentIndex(leave.findData("up"))
-        assert dialog._entry_combo.property(property_name) == "left"
-        assert dialog._exit_combo.property(property_name) == "up"
-        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData("fade"))
-        assert entry.isHidden() and not leave.isHidden()
-        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData(effect))
-        restored = line_animation_override_from_dict(line_animation_override_to_dict(dialog.animation_override()))
+        assert editor.combos["exit"].property(property_name) == "up"
+        restored = line_animation_override_from_dict(line_animation_override_to_dict(own()))
         assert getattr(restored, entry_field) == "left" and getattr(restored, exit_field) == "up"
-        leave.setCurrentIndex(leave.findData("inherit"))
-        saved = line_animation_override_to_dict(dialog.animation_override())
+        leave.setCurrentIndex(leave.findData(None))
+        saved = line_animation_override_to_dict(own())
         assert saved[entry_field] == "left" and exit_field not in saved
     finally:
-        dialog.close()
-        dialog.deleteLater()
+        panel.close()
+        panel.deleteLater()
 
 
 @pytest.mark.parametrize("key", tuple(VISUAL_EXIT_LABELS))

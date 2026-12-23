@@ -14,11 +14,15 @@ from ..text import bind, t
 
 
 class EffectState(NamedTuple):
-    """一格要显示的内容。``span`` 只有随触发时机改变长度的画面后期才需要。"""
+    """一格要显示的内容。``span`` 只有随触发时机改变长度的画面后期才需要。
+
+    ``own`` 只在编辑选中的行时给出：这几行是否单独设置了这个特效。
+    """
 
     on: bool
     value: str
     span: Optional[tuple[float, float]] = None
+    own: Optional[bool] = None
 
 
 class _Slot(NamedTuple):
@@ -58,6 +62,7 @@ class EffectTile(QAbstractButton):
         self._title = title
         self._on = False
         self._value = ""
+        self._own: Optional[bool] = None
         self._keyboard_focus = False
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -70,8 +75,11 @@ class EffectTile(QAbstractButton):
     def value(self) -> str:
         return self._value
 
-    def set_state(self, on: bool, value: str) -> None:
-        self._on, self._value = on, value
+    def is_own(self) -> bool:
+        return bool(self._own)
+
+    def set_state(self, on: bool, value: str, own: Optional[bool] = None) -> None:
+        self._on, self._value, self._own = on, value, own
         fields = {"effect": t(self._title), "value": value or t("关")}
         bind(self.setToolTip, "{effect}：{value}", **fields)
         bind(self.setAccessibleName, "{effect}：{value}", **fields)
@@ -105,19 +113,23 @@ class EffectTile(QAbstractButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         accent = QColor(p.accent_primary)
+        # 改全局时突出打开的特效，改选中的行时突出这几行单独设置过的特效。
+        marked = self._on if self._own is None else self._own
+        if not self.isEnabled():
+            painter.setOpacity(.45)
         # 先盖住轨道上的阶段分隔线，贯穿整句的格子里才不会有竖线穿过。
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(p.card_bg))
         painter.drawRoundedRect(box, 6, 6)
         fill = QColor(accent)
-        if self._on:
+        if marked:
             fill.setAlpha(58 if self.isChecked() else 40 if self.underMouse() else 26)
         else:
             fill = QColor(p.text_secondary)
             fill.setAlpha(24 if self.underMouse() or self.isChecked() else 0)
         if self.isChecked():
             pen = QPen(accent, 1.6)
-        elif self._on:
+        elif marked:
             edge = QColor(accent)
             edge.setAlpha(90)
             pen = QPen(edge, 1)
@@ -151,11 +163,11 @@ class EffectTile(QAbstractButton):
 
         flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         title_box = title_box.adjusted(12, 0, 0, 0)
-        painter.setPen(QColor(p.text_primary if self._on or self.isChecked() else p.text_secondary))
+        painter.setPen(QColor(p.text_primary if marked or self.isChecked() else p.text_secondary))
         painter.drawText(title_box, flags, metrics.elidedText(
             t(self._title), Qt.TextElideMode.ElideRight, title_box.width()))
         painter.setFont(value_font)
-        painter.setPen(QColor(p.text_secondary if self._on else p.text_hint))
+        painter.setPen(QColor(p.text_secondary if marked else p.text_hint))
         painter.drawText(value_box, flags, painter.fontMetrics().elidedText(
             self._value or t("关"), Qt.TextElideMode.ElideRight, value_box.width()))
 
@@ -257,7 +269,7 @@ class EffectTrack(QFrame):
     def set_states(self, states: dict[str, EffectState]) -> None:
         moved = False
         for key, state in states.items():
-            self.tiles[key].set_state(state.on, state.value)
+            self.tiles[key].set_state(state.on, state.value, state.own)
             span = state.span or SLOTS[key].span
             moved |= span != self._spans[key]
             self._spans[key] = span

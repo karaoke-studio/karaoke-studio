@@ -49,8 +49,8 @@ class EditRestorePort(Protocol):
         self, track_index: int, rows: object, values: object
     ) -> bool: ...
 
-    def _restore_animation_overrides(
-        self, track_index: int, rows: object, values: object, *, post_filter: bool = False
+    def _restore_line_effects(
+        self, track_index: int, rows: tuple, effects: tuple
     ) -> bool: ...
 
     def _restore_wipe_reverse_rows(
@@ -169,15 +169,10 @@ def _restore_command(
         return restorer._restore_inline_role_rows(
             track_index, rows, new_values if use_new_value else old_values
         )
-    if len(command) == 5 and kind == "animation":
-        _kind, track_index, rows, old_values, new_values = command
-        return restorer._restore_animation_overrides(
-            track_index, rows, new_values if use_new_value else old_values
-        )
-    if len(command) == 5 and kind == "post_filter":
-        _kind, track_index, rows, old_values, new_values = command
-        return restorer._restore_animation_overrides(
-            track_index, rows, new_values if use_new_value else old_values, post_filter=True
+    if kind == "line_effects":
+        _kind, track_index, rows, old_effects, new_effects, _control, _timestamp = command
+        return restorer._restore_line_effects(
+            track_index, rows, new_effects if use_new_value else old_effects
         )
     if len(command) == 5 and kind == "wipe_reverse":
         _kind, track_index, rows, old_values, new_values = command
