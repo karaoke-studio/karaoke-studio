@@ -86,6 +86,7 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     LyricsLayout,
     PaintFill,
     StylePreset,
+    RUBY_DECORATION_OVERRIDE_FIELDS,
     SubtitleStyleScheme,
     Style,
     TITLE_SCHEME_NAME,
@@ -550,7 +551,7 @@ def test_property_style_controller_resolves_role_inheritance_and_legacy_colors()
     assert snapshot.n3_font_inheritance is False
     assert controller.changes_from_scheme(
         SubtitleStyleScheme(font_size_px=48, italic=None)
-    ) == {"font_size_px": 48}
+    ) == {"font_size_px": 48, **dict.fromkeys(RUBY_DECORATION_OVERRIDE_FIELDS)}
 
 
 def test_changes_from_n3_scheme_clears_child_slots_for_follow_main():
@@ -608,7 +609,11 @@ def test_scheme_snapshot_and_apply_never_own_layout_character_typography():
             ruby_gap_px=0,
         )
     )
-    assert changes == {"font_size_px": 48}
+    # 注音装饰的空槽要明确写成 None：按预设自己的主文字换算，不残留全局旧值。
+    assert changes == {
+        "font_size_px": 48,
+        **dict.fromkeys(RUBY_DECORATION_OVERRIDE_FIELDS),
+    }
 
 
 def test_apply_preset_to_global_keeps_layout_character_typography(qapp):
@@ -5287,10 +5292,9 @@ def test_default_latin_controls_keep_zero_until_user_adds_override(qapp):
     assert panel._ruby_font_latin_size_spin.value() == 0
     assert panel._ruby_font_latin_weight_combo.currentData() == 0
     assert panel._ruby_latin_stroke_width_spin.value() == 0
-    assert (
-        panel._ruby_latin_stroke2_enabled_check.checkState()
-        == Qt.CheckState.PartiallyChecked
-    )
+    # 注音配色跟随主文字时，开关显示实际生效的状态且不可点。
+    assert panel._ruby_latin_stroke2_enabled_check.checkState() == Qt.CheckState.Checked
+    assert not panel._ruby_latin_stroke2_enabled_check.isEnabled()
     assert panel._ruby_latin_stroke2_width_spin.value() == 0
 
     panel._font_latin_size_spin.setValue(64)
