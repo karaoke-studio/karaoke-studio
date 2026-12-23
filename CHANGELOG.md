@@ -14,6 +14,58 @@
 
 ---
 
+## [5.0.6] — 2026-12-23
+
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
+
+歌词行可以直接在画布上拖动排版，角色页可以在样字上点选配色、拖动调整字号。打轴支持多种外语按音节打点，macOS 版打轴支持实时变速。
+
+### 新增功能
+
+- **新增布局编辑器，可以直接拖动歌词行**。在布局页点击布局示意图打开，画布上可以显示真实歌词和当前视频画面。[@凛夜](https://github.com/Myosotis11037)
+  - 选择「自由布局」后，每一行都能单独设置上下偏移。框选或全选可以整组拖动，双击距离数值可以直接输入。
+  - 提供辅助线、吸附和标尺，支持撤销和重做。点击「确定」后才会写入工程。
+- **角色页可以直接在样字上编辑**。左右两张样字分别是走字后和走字前的效果，点击正文、描边、阴影或发光即可修改对应配色，引线会标出正在编辑的部位。[@凛夜](https://github.com/Myosotis11037)
+  - 切到「字体编辑」后，拖动样字的角点调整字号，拖动英数两侧调整字宽。
+  - 双击样字可以试用字体，支持搜索、收藏和最近使用。点击「应用」后才会更换。
+- SVG 导唱符现在也能设置缩放、X/Y 偏移和左右下余白，余白可以填负数。[@凛夜](https://github.com/Myosotis11037)
+- **打轴自动打点支持更多外语按音节拆分**，包括法语、西班牙语、意大利语、德语、葡萄牙语、俄语和希腊语，也支持多语言混排的歌词。可以在自动检查设置中指定拉丁字母歌词的语言，或关闭其他外语的音节拆分。StrangeUtaGame 已同步至 `f033c07b`。[@Xuan-cc](https://github.com/Xuan-cc)
+- **macOS 版打轴支持 BASS 实时变速**。开启「高质量倍速」后可以边听边调，不用等整首歌渲染完。[@StarFreedomX](https://github.com/StarFreedomX)
+- **macOS 版打轴支持触控板手势**。双指滑动可以平移时间轴、浏览歌词，捏合可以缩放时间轴。[@StarFreedomX](https://github.com/StarFreedomX)
+
+### 特性改变
+
+- 渐变和拼色改用横向色条编辑，可以一键反转，也可以拖动箭头调整角度。[@凛夜](https://github.com/Myosotis11037)
+- 注音「默认跟随主文字」现在只联动颜色、填充和描边 2 的开关。注音的描边宽度、阴影和发光可以单独设置，未单独设置的按字号比例换算。[@凛夜](https://github.com/Myosotis11037)
+- 投稿页修改稿件时，替换已上传的视频不再弹出二次确认。[@凛夜](https://github.com/Myosotis11037)
+- 对选中歌词做注音分析时，也可以选择「仅分析未注音字符」。补注音会保留已有读音和连词。[@Xuan-cc](https://github.com/Xuan-cc)
+- 打轴页播放和走字时减少了波形与歌词的重绘，页面切换、菜单和按钮的动效也更连贯。[@Xuan-cc](https://github.com/Xuan-cc)
+- 打轴的 txt2ass 导出改为以 `.txt` 保存完整的 ASS 内容，包括脚本信息、样式和字幕事件。[@Xuan-cc](https://github.com/Xuan-cc)
+- macOS 版打轴按系统习惯显示快捷键符号，并区分 Control 与 Command。批量变更、选区注音和首末行跳转改用不与系统冲突的默认键，自定义过的快捷键保持不变。[@StarFreedomX](https://github.com/StarFreedomX)
+
+### 修复项目
+
+- 修复 N3 歌手头像图片超过 64 张时，所有头像都不显示的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复走字经过时文字边缘不稳定，以及阴影和渐变发光出现接缝的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复「む」「す」等注音的小圈中间漏出小点的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复标题使用角色配色时，动态材质不随播放变化的问题。[@凛夜](https://github.com/Myosotis11037)
+- 取消字幕预览和导出最多 16 个标题条目的限制。[@凛夜](https://github.com/Myosotis11037)
+- 修复应用特效预设后面板仍显示旧数值，导致无法直接改回原值的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复重新打开预览浮窗后，画面和控件尺寸与窗口不一致的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复标题首尾的「–」「~」等标点被删掉的问题。字幕源中的空标签现在按空白处理，不再显示成 `{Key}`。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复 macOS 上扫字线使用「滤色」或「叠加」时笔画扭曲的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复 macOS 上切换步骤后旧页面闪回的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复打轴快捷键的组合键误触发，例如按 `Ctrl+Alt+Z` 会撤销、按 `Ctrl+Enter` 会换行。`Ctrl+Shift+Z` 现在可以重做。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复先松开 Ctrl 等修饰键时，短按被当成长按或打轴漏记松开的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复打轴预览的选区和高亮背景遮住相邻字符的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复歌词含组合字符时，划词、查找替换和编辑可能错位或丢失时间戳的问题。[@Xuan-cc](https://github.com/Xuan-cc)
+- 修复 AI 打轴在人声分离完成后长时间等待的问题。[@Xuan-cc](https://github.com/Xuan-cc)
+- 修复拖动波形图频率范围滑块时界面抖动的问题。[@Xuan-cc](https://github.com/Xuan-cc)
+
+本版贡献者：凛夜（@Myosotis11037）、@Xuan-cc、@StarFreedomX
+
+---
+
 ## [5.0.5.1] — 2026-12-19
 
 <span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
