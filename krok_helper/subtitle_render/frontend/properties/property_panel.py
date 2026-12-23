@@ -76,7 +76,7 @@ from qfluentwidgets import (
     ToolButton as FluentToolButton,
     TransparentToolButton as FluentTransparentToolButton,
 )
-from krok_helper.qfluent_compat import dialog_actions, dialog_layout, install_fluent_tooltip
+from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.subtitle_render.frontend.properties.controls.order_menu import OrderableComboBox
 from krok_helper.subtitle_render.frontend.properties.controls.role_target import (
     RoleTargetComboBox, RoleTargetStrip,
@@ -1082,7 +1082,6 @@ class PropertyPanel(QWidget):
         self._timing_page_builder = TimingPropertyPageBuilder(
             self,
             spin_factory=_spin,
-            tooltip_installer=install_fluent_tooltip,
         )
         self._background_page_builder = BackgroundPropertyPageBuilder(
             self,
@@ -1794,34 +1793,10 @@ class PropertyPanel(QWidget):
         self._sync_layout_editor_controls()
 
     def _sync_timing_controls(self) -> None:
-        timing = self._style.timing
-        self._line_lead_spin.setValue(timing.line_lead_in_ms)
-        self._line_tail_spin.setValue(timing.line_tail_ms)
-        self._line_offset_spin.setValue(timing.timing_offset_ms)
-        self._ruby_main_reading_units_check.setChecked(
-            self._style.ruby_main_progress_mode == "reading_units"
-        )
-        self._section_gap_spin.setValue(timing.section_gap_ms)
-        self._lane_gap_spin.setValue(timing.line_lane_gap_ms)
-        self._line_protect_spin.setValue(timing.line_protect_ms)
-        self._entry_anim_protect_spin.setValue(timing.entry_anim_protect_ms)
-        self._exit_anim_protect_spin.setValue(timing.exit_anim_protect_ms)
+        self._section_gap_spin.setValue(self._style.timing.section_gap_ms)
         # 时间卡片显示值按当前轴 scope 刷新（跟随副轴显示主轴值，
         # 非跟随副轴显示叠加 overrides 后的值）。
         self._sync_timing_scope_values()
-        self._section_ending_combo.setCurrentIndex(
-            max(0, self._section_ending_combo.findData(timing.section_ending_mode))
-        )
-        self._sync_entry_check.setChecked(timing.sync_entry)
-        self._sync_ending_check.setChecked(timing.sync_ending)
-        self._allow_animation_overlap_check.setChecked(
-            timing.allow_entry_exit_animation_overlap
-        )
-        self._sync_each_page_check.setChecked(timing.sync_each_page)
-        self._auto_fill_section_time_check.setChecked(
-            timing.auto_fill_section_time
-        )
-        self._sync_sync_each_page_enabled()
         self._apply_timing_scope_controls_state()
 
     def _sync_effects_controls(self) -> None:
@@ -4624,9 +4599,6 @@ class PropertyPanel(QWidget):
         self._update_style(_force_global=True, dual_line_layout=True, line_horizontal_layout="asymmetric",
                            **self._layout_controller.field_changes(self._style, index, changes))
 
-    def _make_overlap_section(self) -> QFrame:
-        return self._timing_page_builder.make_overlap_section()
-
     def _on_line_position_changed(self, _value: str = "") -> None:
         self._update_layout_field(
             line_y_position=self._line_position_seg.value()
@@ -4971,18 +4943,8 @@ class PropertyPanel(QWidget):
         self._layout_stage.switch_to(self._current_layout_index(), self._editable_layout())
         self._sync_layout_inspector()
 
-    def _make_timing_section(self) -> QFrame:
-        return self._timing_page_builder.make_section()
-
-    def _sync_sync_each_page_enabled(self) -> None:
-        """Enable the child option only while either synchronization mode is active."""
-
-        if not hasattr(self, "_sync_each_page_check"):
-            return
-        self._sync_each_page_check.setEnabled(
-            self._sync_entry_check.isChecked()
-            or self._sync_ending_check.isChecked()
-        )
+    def _make_timing_sections(self) -> Generator[QWidget, None, None]:
+        return self._timing_page_builder.make_sections()
 
     # -- 时间卡片按轴（scope）------------------------------------------------
 
@@ -5029,6 +4991,7 @@ class PropertyPanel(QWidget):
                 combo.setCurrentIndex(self._timing_scope_index)
             finally:
                 combo.blockSignals(False)
+            self._timing_scope_card.setVisible(len(self._timing_scope_names) > 1)
         self._syncing = True
         try:
             self._sync_timing_scope_values()
@@ -5093,37 +5056,21 @@ class PropertyPanel(QWidget):
         self._line_lead_spin.setValue(timing.line_lead_in_ms)
         self._line_tail_spin.setValue(timing.line_tail_ms)
         self._line_offset_spin.setValue(timing.timing_offset_ms)
-        self._section_ending_combo.setCurrentIndex(
-            max(
-                0,
-                self._section_ending_combo.findData(timing.section_ending_mode),
-            )
-        )
+        self._section_ending_switch.setCurrentItem(timing.section_ending_mode)
         self._lane_gap_spin.setValue(timing.line_lane_gap_ms)
         self._line_protect_spin.setValue(timing.line_protect_ms)
         self._entry_anim_protect_spin.setValue(timing.entry_anim_protect_ms)
         self._exit_anim_protect_spin.setValue(timing.exit_anim_protect_ms)
-        # 重叠设置随轴回显：胶囊先于开关设值，再统一按开关恢复可用性。
         self._overlap_fallback_switch.setCurrentItem(timing.overlap_fallback_mode)
-        self._allow_inter_page_line_overlap_check.setChecked(
-            timing.allow_inter_page_line_overlap
-        )
-        self._overlap_fallback_switch.setEnabled(
-            not timing.allow_inter_page_line_overlap
-        )
-        self._sync_entry_check.setChecked(timing.sync_entry)
-        self._sync_ending_check.setChecked(timing.sync_ending)
-        self._sync_each_page_check.setChecked(timing.sync_each_page)
-        self._ruby_main_reading_units_check.setChecked(
-            timing.ruby_main_progress_mode == "reading_units"
-        )
-        self._allow_animation_overlap_check.setChecked(
+        self._avoid_overlap_switch.setChecked(not timing.allow_inter_page_line_overlap)
+        self._sync_entry_switch.setChecked(timing.sync_entry)
+        self._sync_ending_switch.setChecked(timing.sync_ending)
+        self._sync_range_switch.setCurrentItem("pages" if timing.sync_each_page else "edges")
+        self._ruby_main_progress_switch.setCurrentItem(timing.ruby_main_progress_mode)
+        self._allow_animation_overlap_switch.setChecked(
             timing.allow_entry_exit_animation_overlap
         )
-        self._auto_fill_section_time_check.setChecked(
-            timing.auto_fill_section_time
-        )
-        self._sync_sync_each_page_enabled()
+        self._auto_fill_section_time_switch.setChecked(timing.auto_fill_section_time)
 
     def _apply_timing_scope_controls_state(self) -> None:
         """跟随主字幕的副轴：卡片整体只读；跟随开关仅副轴可见。"""
@@ -5137,28 +5084,15 @@ class PropertyPanel(QWidget):
         read_only = index > 0 and follow
         for control in getattr(self, "_timing_scope_managed_controls", ()) or ():
             control.setEnabled(not read_only)
-        # 「启用行间重叠」勾选时收尾策略无效：通用恢复循环会重新启用胶囊，
-        # 这里在可编辑态下按开关重新压掉（只读态两者都保持禁用）。
-        fallback_switch = getattr(self, "_overlap_fallback_switch", None)
-        overlap_check = getattr(self, "_allow_inter_page_line_overlap_check", None)
-        if (
-            fallback_switch is not None
-            and overlap_check is not None
-            and not read_only
-            and overlap_check.isChecked()
-        ):
-            fallback_switch.setEnabled(False)
-        follow_check = getattr(self, "_timing_follow_check", None)
-        if follow_check is not None:
-            follow_check.blockSignals(True)
+        follow_switch = getattr(self, "_timing_follow_switch", None)
+        if follow_switch is not None:
+            self._timing_follow_row.setVisible(index > 0)
+            follow_switch.blockSignals(True)
             try:
-                follow_check.setVisible(index > 0)
-                follow_check.setChecked(follow)
+                follow_switch.setChecked(follow)
             finally:
-                follow_check.blockSignals(False)
-        # 只读恢复时，每句同步子开关的可用性要重新按同步开关计算。
-        if not read_only:
-            self._sync_sync_each_page_enabled()
+                follow_switch.blockSignals(False)
+            follow_switch.update()
 
     def _route_timing_scope_changes(self, changes: dict) -> bool:
         """scope>0 时拦截时间字段编辑：非跟随改道发信号，跟随直接忽略。

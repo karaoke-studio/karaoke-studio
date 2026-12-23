@@ -102,8 +102,8 @@ def test_project_card_is_collapsed_and_holds_every_shared_setting(qapp) -> None:
         host._viewport_x_spin, host._viewport_y_spin, host._viewport_scale_spin, host._viewport_rotation_spin,
     ):
         assert section.isAncestorOf(control)
-    # 「重叠设置」已迁至时间卡片（随字幕轴编辑）。
-    assert not hasattr(host, "_allow_inter_page_line_overlap_check")
+    # 「自动避让」在时间页（随字幕轴编辑）。
+    assert not hasattr(host, "_avoid_overlap_switch")
 
 
 def test_layout_viewport_builder_preserves_options_and_ranges(qapp) -> None:

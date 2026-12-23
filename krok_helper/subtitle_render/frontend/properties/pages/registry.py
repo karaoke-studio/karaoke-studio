@@ -54,11 +54,10 @@ def _build_layout_page(host: Any, scroll_page: Callable, _section_pair: Callable
 
 def _build_timing_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
     scroll, layout = scroll_page()
-    layout.addWidget(host._make_timing_section())
-    yield
-    layout.addWidget(host._make_overlap_section())
+    for section in host._make_timing_sections():
+        layout.addWidget(section)
+        yield
     layout.addStretch(1)
-    yield
     return scroll
 
 

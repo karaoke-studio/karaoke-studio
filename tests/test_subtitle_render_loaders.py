@@ -900,7 +900,7 @@ def test_sug_directory_change_preserves_translation_timing(qapp, monkeypatch, tm
     assert _pump_until(qapp, settled)
     panel = win._property_panel
     panel._timing_scope_combo.setCurrentIndex(1)
-    panel._timing_follow_check.setChecked(False)
+    panel._timing_follow_switch.setChecked(False)
     panel._line_lead_spin.setValue(1234)
     panel._line_tail_spin.setValue(2345)
     track = win._extra_sources[0].track
@@ -932,7 +932,7 @@ def test_sug_directory_change_preserves_translation_timing(qapp, monkeypatch, tm
     assert updated.lines[0].chars[0].start_ms == 4400
     assert not updated.display_timing.follow_main
     assert updated.display_timing.overrides == overrides
-    assert not panel._timing_follow_check.isChecked()
+    assert not panel._timing_follow_switch.isChecked()
     assert panel._line_lead_spin.value() == 1234
     assert panel._line_tail_spin.value() == 2345
     assert win._project_dirty

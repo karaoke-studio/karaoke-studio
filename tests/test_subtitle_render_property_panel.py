@@ -718,61 +718,28 @@ def test_property_panel_uses_fluent_checkboxes(qapp):
         panel._lit_shadow_check,
         panel._vertical_check,
         panel._rtl_check,
-        panel._allow_inter_page_line_overlap_check,
-        panel._sync_entry_check,
-        panel._sync_ending_check,
-        panel._allow_animation_overlap_check,
-        panel._auto_fill_section_time_check,
-        panel._sync_each_page_check,
-        panel._ruby_main_reading_units_check,
     )
 
     assert all(isinstance(checkbox, CheckBox) for checkbox in checkboxes)
-    assert not panel._ruby_main_reading_units_check.isChecked()
-    assert not panel._allow_inter_page_line_overlap_check.isChecked()
-    assert not panel._allow_animation_overlap_check.isChecked()
-    assert panel._auto_fill_section_time_check.isChecked()
-    # 出厂默认只开同步入场；每句同步默认关，但父开关开着所以控件可用。
-    assert not panel._sync_each_page_check.isChecked()
-    assert panel._sync_each_page_check.isEnabled()
-    assert panel._n3_style_row.indexOf(panel._ruby_main_reading_units_check) == 0
-    assert panel._n3_style_row.indexOf(panel._allow_animation_overlap_check) == 1
-    assert panel._n3_style_row.indexOf(panel._auto_fill_section_time_check) == 2
-    tooltip_filters = [
-        getattr(button, "_strange_uta_game_fluent_tooltip_filter", None)
-        for button in (
-            panel._sync_entry_check,
-            panel._sync_ending_check,
-            panel._sync_each_page_check,
-            panel._ruby_main_reading_units_check,
-            panel._allow_animation_overlap_check,
-            panel._auto_fill_section_time_check,
-        )
-    ]
-    assert all(item is not None for item in tooltip_filters)
-    assert len({id(item) for item in tooltip_filters}) == len(tooltip_filters)
-    overlap_tip = panel._allow_inter_page_line_overlap_check.toolTip()
-    assert "不会截断任何走字区间" in overlap_tip
-    assert "不会把非零入场动画自动压到时间设置中的" in overlap_tip
-    assert "「入场动画保护时间」以下" in overlap_tip
-    assert "动画时长或上屏时间由用户手工设定" in overlap_tip
-    assert "非零退场动画自动压缩时至少保留" in overlap_tip
-    assert "「出场动画保护时间」" in overlap_tip
-    assert "不含注音、描边、阴影和发光的主文字字形" in overlap_tip
-    assert "允许出入场动画重叠" in overlap_tip
-    assert "不因页面排版变化而扩大碰撞时间" in overlap_tip
-    assert "开启后不执行跨页时间压缩或空间避让" in overlap_tip
-    # 「重叠设置」卡片：残余冲突胶囊（WorkspaceSwitcher）默认吃掉走字时长
-    # 且可用，两档细节在胶囊 tooltip。
+
+
+def test_timing_page_shows_the_default_strategy(qapp):
+    panel = PropertyPanel()
+
+    assert panel._ruby_main_progress_switch.currentRouteKey() == "checkpoint_segments"
+    assert panel._avoid_overlap_switch.isChecked()
+    assert not panel._allow_animation_overlap_switch.isChecked()
+    assert panel._auto_fill_section_time_switch.isChecked()
+    # 出厂默认只开同步入场，范围是段首 / 段尾，所以范围一行可见。
+    assert panel._sync_entry_switch.isChecked()
+    assert not panel._sync_ending_switch.isChecked()
+    assert panel._sync_range_switch.currentRouteKey() == "edges"
+    assert not panel._sync_range_switch.parentWidget().isHidden()
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
-    assert panel._overlap_fallback_switch.isEnabled() is True
-    fallback_tip = panel._overlap_fallback_switch.toolTip()
-    assert "抬升避让" in fallback_tip
-    assert "吃掉走字时长" in fallback_tip
-    assert "采用被重叠页面布局的行间距" in fallback_tip
-    assert "放不下时改向反方向寻找" in fallback_tip
-    assert "两边都放不下则保持原布局位置" in fallback_tip
-    assert "保持位置直到本页播放完毕" in fallback_tip
+    assert not panel._overlap_fallback_switch.parentWidget().isHidden()
+    assert panel._protect_limits.summary.text() == "走字两侧 0 · 入场 250 · 退场 100 ms"
+    # 只有主字幕时不占一行去选字幕轴。
+    assert panel._timing_scope_card.isHidden()
 
 
 def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
@@ -790,10 +757,11 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     assert panel._timing_scope_combo.itemText(1) == "和声"
     panel._timing_scope_combo.setCurrentIndex(1)
     assert not panel._line_lead_spin.isEnabled()
-    assert not panel._sync_entry_check.isEnabled()
-    assert not panel._section_ending_combo.isEnabled()
-    assert not panel._timing_follow_check.isHidden()
-    assert panel._timing_follow_check.isChecked() is True
+    assert not panel._sync_entry_switch.isEnabled()
+    assert not panel._section_ending_switch.isEnabled()
+    assert not panel._timing_scope_card.isHidden()
+    assert not panel._timing_follow_row.isHidden()
+    assert panel._timing_follow_switch.isChecked() is True
     assert panel._line_lead_spin.value() == Style().line_lead_in_ms
     # 跟随态下的漏网编辑被整体忽略：不改道、也不泄漏进全局样式。
     panel._line_lead_spin.setValue(2_000)
@@ -802,7 +770,7 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     assert panel._style.line_lead_in_ms == Style().line_lead_in_ms
 
     # 关闭跟随：发标记信号，控件恢复可编辑。
-    panel._timing_follow_check.setChecked(False)
+    panel._timing_follow_switch.setChecked(False)
     assert emitted == [(1, {"__follow_main__": False})]
     assert panel._line_lead_spin.isEnabled()
     panel._line_tail_spin.setValue(2_400)
@@ -811,7 +779,7 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     assert len(global_emitted) == 0
 
     # 重新开启跟随：清空本地视图、回到只读并显示主轴值。
-    panel._timing_follow_check.setChecked(True)
+    panel._timing_follow_switch.setChecked(True)
     assert emitted[-1] == (1, {"__follow_main__": True})
     assert not panel._line_lead_spin.isEnabled()
     assert panel._line_tail_spin.value() == Style().line_tail_ms
@@ -829,7 +797,7 @@ def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
     panel._timing_scope_combo.setCurrentIndex(1)
 
     panel._line_tail_spin.setValue(2_400)
-    panel._section_ending_combo.setCurrentIndex(1)
+    panel._section_ending_switch._items["clear"].click()
 
     assert emitted == [
         (1, {"line_tail_ms": 2_400}),
@@ -863,41 +831,41 @@ def test_timing_scope_routes_overlap_settings_per_track(qapp):
     global_emitted: list[Style] = []
     panel.styleChanged.connect(global_emitted.append)
 
-    # 跟随副轴（默认）：重叠控件只读、显示主轴值（关 + 吃掉走字时长）。
+    # 跟随副轴（默认）：重叠控件只读、显示主轴值（自动避让开 + 吃掉走字时长）。
     panel.set_timing_context(["主字幕", "和声"], [True, True], [None, None])
     panel._timing_scope_combo.setCurrentIndex(1)
-    assert not panel._allow_inter_page_line_overlap_check.isEnabled()
+    assert not panel._avoid_overlap_switch.isEnabled()
     assert not panel._overlap_fallback_switch.isEnabled()
-    assert panel._allow_inter_page_line_overlap_check.isChecked() is False
+    assert panel._avoid_overlap_switch.isChecked() is True
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
 
-    # 非跟随副轴带覆盖值：开关回显轴值，勾选重叠后胶囊联动禁用。
+    # 非跟随副轴带覆盖值：开关回显轴值，关掉自动避让后收尾策略一行隐藏。
     panel.set_timing_context(
         ["主字幕", "和声"],
         [True, False],
         [None, {"allow_inter_page_line_overlap": True, "overlap_fallback_mode": "displace"}],
     )
-    assert panel._allow_inter_page_line_overlap_check.isEnabled()
-    assert panel._allow_inter_page_line_overlap_check.isChecked() is True
+    assert panel._avoid_overlap_switch.isEnabled()
+    assert panel._avoid_overlap_switch.isChecked() is False
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
-    assert not panel._overlap_fallback_switch.isEnabled()
+    assert panel._overlap_fallback_switch.parentWidget().isHidden()
     # 全局样式保持主轴值：副轴覆盖不泄漏回全局。
     assert panel._style.allow_inter_page_line_overlap is False
     assert panel._style.overlap_fallback_mode == "displace"
 
-    # 副轴编辑改道 trackTimingChanged；取消重叠后胶囊恢复可用。
-    panel._allow_inter_page_line_overlap_check.setChecked(False)
+    # 副轴编辑改道 trackTimingChanged；重新开启自动避让后收尾策略恢复显示。
+    panel._avoid_overlap_switch.setChecked(True)
     assert emitted[-1] == (1, {"allow_inter_page_line_overlap": False})
-    assert panel._overlap_fallback_switch.isEnabled()
+    assert not panel._overlap_fallback_switch.parentWidget().isHidden()
     panel._overlap_fallback_switch._items["lift"].click()
     assert emitted[-1] == (1, {"overlap_fallback_mode": "lift"})
     assert global_emitted == []
 
     # 切回主轴：显示全局值，编辑走全局样式流。
     panel._timing_scope_combo.setCurrentIndex(0)
-    assert panel._allow_inter_page_line_overlap_check.isChecked() is False
+    assert panel._avoid_overlap_switch.isChecked() is True
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
-    panel._allow_inter_page_line_overlap_check.setChecked(True)
+    panel._avoid_overlap_switch.setChecked(False)
     assert panel._style.allow_inter_page_line_overlap is True
     assert len(global_emitted) == 1
 
@@ -920,7 +888,7 @@ def test_timing_context_reset_clamps_stale_scope(qapp):
     panel.set_timing_context(["主字幕", "和声"], [True, False], [None, {}])
     assert panel._timing_scope_combo.count() == 2
     assert panel._timing_scope_combo.currentIndex() == 0
-    assert not panel._timing_follow_check.isVisibleTo(panel)
+    assert not panel._timing_follow_row.isVisibleTo(panel)
     assert panel._line_lead_spin.isEnabled()
 
     panel._line_lead_spin.setValue(3_000)
@@ -928,18 +896,22 @@ def test_timing_context_reset_clamps_stale_scope(qapp):
     assert emitted == []
 
 
-def test_sync_each_page_is_enabled_only_for_active_sync_parent(qapp):
+def test_sync_range_is_shown_only_for_an_active_sync(qapp):
     panel = PropertyPanel()
-    # 本测试验证 enable 只跟随同步父开关，先显式归零。
-    panel.set_style(Style(sync_entry=False, sync_ending=False, sync_each_page=False))
+    row = panel._sync_range_switch.parentWidget()
+    # 出厂默认开着同步入场，先显式归零。
+    panel.set_style(Style(sync_entry=False, sync_ending=False, sync_each_page=True))
 
-    assert not panel._sync_each_page_check.isEnabled()
-    panel._sync_entry_check.setChecked(True)
-    assert panel._sync_each_page_check.isEnabled()
-    panel._sync_entry_check.setChecked(False)
-    assert not panel._sync_each_page_check.isEnabled()
-    panel._sync_ending_check.setChecked(True)
-    assert panel._sync_each_page_check.isEnabled()
+    assert row.isHidden()
+    assert panel._sync_range_switch.currentRouteKey() == "pages"
+    panel._sync_entry_switch.setChecked(True)
+    assert not row.isHidden()
+    panel._sync_entry_switch.setChecked(False)
+    assert row.isHidden()
+    panel._sync_ending_switch.setChecked(True)
+    assert not row.isHidden()
+    # 开关来回切换不动已选的范围。
+    assert panel.subtitle_style.sync_each_page is True
 
 
 def test_property_panel_uses_fluent_form_controls(qapp):
@@ -3014,11 +2986,11 @@ def test_property_panel_set_style_populates_controls(qapp):
     assert panel._line_lead_spin.value() == 900
     assert panel._line_tail_spin.value() == 1100
     assert panel._line_offset_spin.value() == -120
-    assert panel._ruby_main_reading_units_check.isChecked()
+    assert panel._ruby_main_progress_switch.currentRouteKey() == "reading_units"
     assert panel._section_gap_spin.value() == 5000
-    assert panel._sync_entry_check.isChecked()
-    assert panel._sync_ending_check.isChecked()
-    assert panel._section_ending_combo.currentData() == "clear"
+    assert panel._sync_entry_switch.isChecked()
+    assert panel._sync_ending_switch.isChecked()
+    assert panel._section_ending_switch.currentRouteKey() == "clear"
     assert panel._entry_anim_combo.currentData() == "utopia"
     assert panel._entry_lead_spin.value() == 450
     assert panel._exit_anim_combo.currentData() == "char_fade"
@@ -4168,12 +4140,16 @@ def test_property_panel_basic_page_has_no_screen_section(qapp):
     assert project_section.is_expanded() is False
 
     timing_layout = panel.widget(2).widget().layout()
-    timing_titles = [
-        timing_layout.itemAt(index).widget().header.text()
+    timing_cards = [
+        timing_layout.itemAt(index).widget()
         for index in range(timing_layout.count() - 1)
     ]
-    # 「重叠设置」随字幕轴编辑迁入时间卡片（布局页不再持有）。
-    assert timing_titles == ["时间", "重叠设置"]
+    # 首尾两张无标题的卡片是「字幕轴」和「注音词的走字」。
+    assert timing_cards[0] is panel._timing_scope_card
+    assert [card.header.text() for card in timing_cards[1:-1]] == [
+        "一句歌词的显示时段", "前后句衔接", "自动避让",
+    ]
+    assert timing_cards[-1].isAncestorOf(panel._ruby_main_progress_switch)
 
 
 def test_layout_navigation_is_merged_above_row_structure(qapp):
@@ -6632,15 +6608,13 @@ def test_property_panel_timing_controls_emit_style(qapp):
     panel._line_tail_spin.setValue(1200)
     panel._line_offset_spin.setValue(-250)
     panel._section_gap_spin.setValue(6000)
-    panel._section_ending_combo.setCurrentIndex(
-        panel._section_ending_combo.findData("clear")
-    )
-    panel._sync_entry_check.setChecked(True)
-    panel._sync_ending_check.setChecked(True)
-    panel._allow_animation_overlap_check.setChecked(True)
-    panel._auto_fill_section_time_check.setChecked(False)
-    panel._sync_each_page_check.setChecked(True)
-    panel._ruby_main_reading_units_check.setChecked(True)
+    panel._section_ending_switch._items["clear"].click()
+    panel._sync_entry_switch.setChecked(True)
+    panel._sync_ending_switch.setChecked(True)
+    panel._allow_animation_overlap_switch.setChecked(True)
+    panel._auto_fill_section_time_switch.setChecked(False)
+    panel._sync_range_switch._items["pages"].click()
+    panel._ruby_main_progress_switch._items["reading_units"].click()
 
     assert emitted[-1].line_lead_in_ms == 1500
     assert emitted[-1].line_tail_ms == 1200

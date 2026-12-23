@@ -2356,7 +2356,7 @@ def test_subtitle_property_panel_delegates_timing_page_construction() -> None:
     method = next(
         node
         for node in panel_class.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_make_timing_section"
+        if isinstance(node, ast.FunctionDef) and node.name == "_make_timing_sections"
     )
     calls = {
         node.func.attr
@@ -2366,7 +2366,7 @@ def test_subtitle_property_panel_delegates_timing_page_construction() -> None:
         and isinstance(node.func.value, ast.Attribute)
         and node.func.value.attr == "_timing_page_builder"
     }
-    assert calls == {"make_section"}
+    assert calls == {"make_sections"}
 
 
 def test_subtitle_property_panel_delegates_background_screen_construction() -> None:

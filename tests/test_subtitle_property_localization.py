@@ -7,7 +7,6 @@ from PyQt6.QtWidgets import QFormLayout, QLabel
 from krok_helper import localization
 from krok_helper.subtitle_render.domain.models import Style, TitleOverlay
 from krok_helper.subtitle_render.frontend.properties.color_controls import _ColorDialog
-from krok_helper.subtitle_render.frontend.properties.controls.timing_help import TimingHelpButton
 from krok_helper.subtitle_render.frontend.properties.pages.registry import PROPERTY_PAGE_DEFINITIONS
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel, retranslate_properties
 from krok_helper.subtitle_render.frontend.properties.text import t
@@ -582,8 +581,7 @@ def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, 
 def test_property_popover_and_prewarmed_color_dialog_retranslate(qapp, monkeypatch):
     _use_catalog(monkeypatch, "en_US")
     panel = PropertyPanel()
-    button = panel.findChildren(TimingHelpButton)[0]
-    popover = button._ensure_popover()
+    popover = panel._timing_help_hover_filters["line_lead_in_ms"]._ensure_popover()
     english = popover._summary_label.text()
     assert english != popover._spec.summary
     color = _ColorDialog(QColor("#445566"))

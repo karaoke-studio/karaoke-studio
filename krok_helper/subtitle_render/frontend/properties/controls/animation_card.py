@@ -4,18 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QPoint, QRect, Qt
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtCore import QEvent, QPoint, Qt
 from PyQt6.QtWidgets import (
-    QBoxLayout, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QStyle, QStyleOption, QToolButton, QVBoxLayout, QWidget,
+    QBoxLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from krok_helper.subtitle_render.domain.timing import visual_direction_field
-from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
-from ..text import bind, caption, t
+from ..text import t
 from .effect_variants import EffectVariantField
 from .layout import ResponsiveFieldGrid, property_field
-from .widgets import subgroup_label
+from .widgets import Disclosure, subgroup_label
 
 
 def _sing_choice_field(title: str, combo: QWidget) -> QWidget:
@@ -60,78 +58,6 @@ class _ParticleChoices(QWidget):
         super().resizeEvent(event)
 
 
-class _SummaryLabel(QLabel):
-    """窄面板只省略绘制出的文字；辅助功能与悬停提示仍能读到完整摘要。"""
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
-        painter = QPainter(self)
-        painter.setPen(QColor(palette().text_secondary))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
-
-
-class _DisclosureButton(QToolButton):
-    """箭头、标题和摘要共用一个点击区域和键盘焦点。"""
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        super().paintEvent(event)
-        painter = QPainter(self)
-        opt = QStyleOption()
-        opt.initFrom(self)
-        opt.rect = QRect(5, (self.height() - 10) // 2, 10, 10)
-        arrow = (QStyle.PrimitiveElement.PE_IndicatorArrowDown if self.isChecked()
-                 else QStyle.PrimitiveElement.PE_IndicatorArrowRight)
-        self.style().drawPrimitive(arrow, opt, painter, self)
-
-
-class _Disclosure(QWidget):
-    """收展仅影响界面状态，工程里的效果开关位于展开内容中。"""
-
-    def __init__(self, title: str, parent: QWidget) -> None:
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        self.button = _DisclosureButton(self)
-        self.button.setObjectName("AnimationDetailButton")
-        bind(self.button.setAccessibleName, title)
-        self.button.setCheckable(True)
-        self.button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.button.setFixedHeight(29)
-        themed(self.button, lambda: (
-            f"#AnimationDetailButton {{ border: 1px solid transparent; border-radius: 5px; }}"
-            f"#AnimationDetailButton:hover {{ background: {palette().secondary_button_hover_bg}; }}"
-            f"#AnimationDetailButton:focus {{ border-color: {palette().input_border_focus}; }}"
-        ))
-        heading = QHBoxLayout(self.button)
-        heading.setContentsMargins(21, 0, 6, 0)
-        heading.setSpacing(12)
-        name = caption(QLabel(title, self.button))
-        themed(name, lambda: f"color: {palette().text_primary};")
-        heading.addWidget(name)
-        self.summary = _SummaryLabel(self.button)
-        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        heading.addWidget(self.summary, 1)
-        for label in (name, self.summary):
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        layout.addWidget(self.button)
-        self.body = QWidget(self)
-        self.fields = QVBoxLayout(self.body)
-        self.fields.setContentsMargins(14, 0, 0, 4)
-        self.fields.setSpacing(8)
-        layout.addWidget(self.body)
-        self.body.hide()
-        self.button.toggled.connect(self.body.setVisible)
-
-    def set_summary(self, text: str) -> None:
-        if text != self.summary.text():
-            self.summary.setText(text)
-            self.button.setToolTip(text)
-            self.button.setAccessibleDescription(text)
-
-
 class AnimationCardBody(QWidget):
     """把常用选择与条件参数放在同组，并复用全局、反向和逐行共享的设置。"""
 
@@ -155,7 +81,7 @@ class AnimationCardBody(QWidget):
             (False, host._exit_anim_combo, exit_field, host._section_tail_anim_combo, tail_field),
         )
 
-        self.section_edges = _Disclosure("段首段尾", self)
+        self.section_edges = Disclosure("段首段尾", self)
         root.addWidget(self.section_edges)
         self.section_edges.fields.addWidget(host._section_edge_check)
         self._edges_grid = ResponsiveFieldGrid(self.section_edges.body, min_column_width=210, max_columns=2)
@@ -168,7 +94,7 @@ class AnimationCardBody(QWidget):
         root.addWidget(subgroup_label("逐字唱色"))
         self._forward_field = _sing_choice_field("唱字动画", host._karaoke_anim_combo)
         root.addWidget(self._forward_field)
-        self.sing_details = _Disclosure("唱字细节", self)
+        self.sing_details = Disclosure("唱字细节", self)
         self.sing_details.button.setChecked(True)
         root.addWidget(self.sing_details)
         # 同行的两个字段分别负责选动画和选粒子，下一行再调闪光与羽化。
@@ -199,7 +125,7 @@ class AnimationCardBody(QWidget):
         details_grid.add_widget(feather_field)
         for field in (self._reverse_field, particle_field, flash_field, feather_field):
             field.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.shared_zoom = _Disclosure("逐行共用放大参数", self.sing_details.body)
+        self.shared_zoom = Disclosure("逐行共用放大参数", self.sing_details.body)
         self.sing_details.fields.addWidget(self.shared_zoom)
         self._zoom_grid = ResponsiveFieldGrid(self, min_column_width=240, max_columns=2)
         self._zoom_grid.add_field("整字放大速度等级", host._zoom_pulse_curve_combo)

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPoint
+from PyQt6.QtCore import QEvent, QPoint, Qt
 from PyQt6.QtGui import QHelpEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
 from krok_helper.subtitle_render.frontend.properties.controls.timing_help import (
     TIMING_HELP_SPECS,
-    TimingHelpButton,
     TimingHelpCanvas,
     TimingHelpHoverFilter,
 )
@@ -19,69 +20,64 @@ from krok_helper.subtitle_render.frontend.properties.pages.timing import (
 class _Host:
     def __init__(self) -> None:
         self.updates: list[dict[str, object]] = []
-        self.sync_refreshes = 0
 
     def _update_style(self, **changes) -> None:
         self.updates.append(changes)
 
-    def _sync_sync_each_page_enabled(self) -> None:
-        self.sync_refreshes += 1
+
+def _build(host) -> list:
+    return list(TimingPropertyPageBuilder(host).make_sections())
 
 
 def test_timing_property_builder_preserves_section_and_control_contracts(qapp) -> None:
     host = _Host()
-    tooltip_calls: list[tuple[object, int]] = []
-    builder = TimingPropertyPageBuilder(
-        host,
-        tooltip_installer=lambda widget, *, show_delay: tooltip_calls.append(
-            (widget, show_delay)
-        ),
-    )
 
-    section = builder.make_section()
+    sections = _build(host)
 
-    assert section.header.text() == "时间"
+    assert [section.header.text() for section in sections if hasattr(section, "header")] == [
+        "一句歌词的显示时段", "前后句衔接", "自动避让",
+    ]
     assert host._line_lead_spin.minimum() == 0
     assert host._line_lead_spin.maximum() == 10_000
     assert host._line_offset_spin.minimum() == -10_000
     assert host._section_gap_spin.maximum() == 60_000
     assert host._section_gap_spin.isHidden()
-    assert host._section_ending_combo.count() == 2
-    assert host._section_ending_combo.itemData(0) == "hold"
-    assert host._section_ending_combo.itemData(1) == "clear"
+    assert set(host._section_ending_switch._items) == {"hold", "clear"}
     assert host._lane_gap_spin.maximum() == 5_000
     assert host._entry_anim_protect_spin.minimum() == 0
     assert host._entry_anim_protect_spin.maximum() == 10_000
     assert host._exit_anim_protect_spin.minimum() == 0
     assert host._exit_anim_protect_spin.maximum() == 10_000
-    # 轴下拉初始只有「主字幕」；跟随开关默认隐藏交给宿主 scope 状态控制。
+    # 只有主字幕时整张「字幕轴」卡片不显示。
     assert host._timing_scope_combo.count() == 1
     assert host._timing_scope_combo.itemText(0) == "主字幕"
-    assert host._timing_follow_check.text() == "跟随主字幕时间策略"
-    # 受跟随开关只读管控的控件共 14 个（下拉与跟随开关不在此列）。
-    assert len(host._timing_scope_managed_controls) == 14
-    assert not host._sync_each_page_check.isEnabled()
-    assert len(tooltip_calls) == 6
-    assert {delay for _widget, delay in tooltip_calls} == {300}
+    assert host._timing_scope_card.isHidden()
+    # 受跟随开关只读管控的控件（轴下拉与跟随开关不在此列）。
+    assert len(host._timing_scope_managed_controls) == 16
+    assert len(set(map(id, host._timing_scope_managed_controls))) == 16
+    assert host._timing_scope_combo not in host._timing_scope_managed_controls
+    assert host._timing_follow_switch not in host._timing_scope_managed_controls
+    # 构造期间不得回写样式。
+    assert host.updates == []
 
 
 def test_timing_property_builder_routes_controls_to_style_fields(qapp) -> None:
     host = _Host()
-    builder = TimingPropertyPageBuilder(
-        host,
-        tooltip_installer=lambda *_args, **_kwargs: None,
-    )
-    _section = builder.make_section()
+    _sections = _build(host)
 
     host._line_lead_spin.setValue(250)
     host._line_offset_spin.setValue(-120)
     host._entry_anim_protect_spin.setValue(600)
     host._exit_anim_protect_spin.setValue(140)
-    host._section_ending_combo.setCurrentIndex(1)
-    host._sync_entry_check.setChecked(True)
-    host._ruby_main_reading_units_check.setChecked(True)
-    host._allow_animation_overlap_check.setChecked(True)
-    host._auto_fill_section_time_check.setChecked(True)
+    host._section_ending_switch._items["clear"].click()
+    host._sync_entry_switch.click()
+    host._sync_range_switch._items["pages"].click()
+    host._sync_range_switch._items["edges"].click()
+    host._ruby_main_progress_switch._items["reading_units"].click()
+    host._allow_animation_overlap_switch.click()
+    host._auto_fill_section_time_switch.click()
+    host._overlap_fallback_switch._items["lift"].click()
+    host._avoid_overlap_switch.click()
 
     assert host.updates == [
         {"line_lead_in_ms": 250},
@@ -90,99 +86,79 @@ def test_timing_property_builder_routes_controls_to_style_fields(qapp) -> None:
         {"exit_anim_protect_ms": 140},
         {"section_ending_mode": "clear"},
         {"sync_entry": True},
+        {"sync_each_page": True},
+        {"sync_each_page": False},
         {"ruby_main_progress_mode": "reading_units"},
         {"allow_entry_exit_animation_overlap": True},
         {"auto_fill_section_time": True},
-    ]
-    assert host.sync_refreshes == 1
-
-
-def test_timing_overlap_builder_groups_switch_and_fallback_capsule(qapp) -> None:
-    """「重叠设置」随时间卡片落位：控件契约与轴只读管控一并建立。"""
-
-    host = _Host()
-    tooltip_calls: list[tuple[object, int]] = []
-    builder = TimingPropertyPageBuilder(
-        host,
-        tooltip_installer=lambda widget, *, show_delay: tooltip_calls.append(
-            (widget, show_delay)
-        ),
-    )
-    _section = builder.make_section()
-
-    section = builder.make_overlap_section()
-
-    assert section.header.text() == "重叠设置"
-    assert host._allow_inter_page_line_overlap_check.text() == "启用行间重叠"
-    tooltip = host._allow_inter_page_line_overlap_check.toolTip()
-    assert "「入场动画保护时间」" in tooltip
-    assert "「出场动画保护时间」" in tooltip
-    # tooltip 指明编辑对象为当前选中的字幕轴。
-    assert "编辑对象为顶部选中的字幕轴" in tooltip
-    # 胶囊（WorkspaceSwitcher）初始即默认方案（吃掉走字时长），两档与模型
-    # 枚举一致，初始可用。
-    capsule = host._overlap_fallback_switch
-    assert capsule.currentRouteKey() == "displace"
-    assert set(capsule._items) == {"lift", "displace"}
-    assert capsule.isEnabled() is True
-    capsule_tooltip = capsule.toolTip()
-    assert "抬升避让" in capsule_tooltip
-    assert "吃掉走字时长" in capsule_tooltip
-    # 两个控件并入跟随态整体只读清单（14 个时间控件 + 重叠开关 + 胶囊）。
-    assert len(host._timing_scope_managed_controls) == 16
-    assert host._timing_scope_managed_controls[-2:] == (
-        host._allow_inter_page_line_overlap_check,
-        host._overlap_fallback_switch,
-    )
-    # make_section 的 6 个 + 重叠开关 1 个；最后一个必须是重叠开关本体。
-    assert len(tooltip_calls) == 7
-    assert tooltip_calls[-1][0] is host._allow_inter_page_line_overlap_check
-    assert tooltip_calls[-1][1] == 300
-
-
-def test_timing_overlap_builder_routes_switch_and_fallback_mode(qapp) -> None:
-    host = _Host()
-    builder = TimingPropertyPageBuilder(
-        host,
-        tooltip_installer=lambda *_args, **_kwargs: None,
-    )
-    _section = builder.make_section()
-    _overlap_section = builder.make_overlap_section()
-
-    host._overlap_fallback_switch._items["lift"].click()
-    host._allow_inter_page_line_overlap_check.setChecked(True)
-
-    assert host.updates == [
         {"overlap_fallback_mode": "lift"},
+        # 「自动避让」关掉就是允许跨页叠放。
         {"allow_inter_page_line_overlap": True},
     ]
-    # 勾选「启用行间重叠」后不存在跨页避让，收尾策略胶囊随之失效。
-    assert host._overlap_fallback_switch.isEnabled() is False
-    host._allow_inter_page_line_overlap_check.setChecked(False)
-    assert host._overlap_fallback_switch.isEnabled() is True
 
 
-def test_timing_property_builder_attaches_help_badges_to_all_eight_fields(qapp) -> None:
+def test_timing_rows_without_effect_are_hidden(qapp) -> None:
     host = _Host()
-    builder = TimingPropertyPageBuilder(
-        host,
-        tooltip_installer=lambda *_args, **_kwargs: None,
-    )
-    section = builder.make_section()
+    _sections = _build(host)
+    sync_range = host._sync_range_switch.parentWidget()
+    fallback = host._overlap_fallback_switch.parentWidget()
 
-    expected_keys = {
-        "line_lead_in_ms",
-        "line_tail_ms",
-        "timing_offset_ms",
-        "section_ending_mode",
-        "line_lane_gap_ms",
-        "line_protect_ms",
-        "entry_anim_protect_ms",
-        "exit_anim_protect_ms",
-    }
-    assert set(host._timing_help_buttons) == expected_keys
-    assert all(isinstance(btn, TimingHelpButton) for btn in host._timing_help_buttons.values())
-    assert all(btn.isAncestorOf(btn) and section.isAncestorOf(btn) for btn in host._timing_help_buttons.values())
+    # 两个同步都关着时没有范围可选。
+    assert sync_range.isHidden()
+    host._sync_ending_switch.setChecked(True)
+    assert not sync_range.isHidden()
+    host._sync_ending_switch.setChecked(False)
+    assert sync_range.isHidden()
+
+    # 默认方案是吃掉走字时长；关掉自动避让后用不到它，但压缩下限仍影响页内退场顺序。
+    assert host._overlap_fallback_switch.currentRouteKey() == "displace"
+    assert not fallback.isHidden()
+    host._avoid_overlap_switch.setChecked(False)
+    assert fallback.isHidden()
+    assert not host._protect_limits.isHidden()
+    host._avoid_overlap_switch.setChecked(True)
+    assert not fallback.isHidden()
+
+
+def test_timing_limits_are_folded_with_their_values_in_the_header(qapp) -> None:
+    host = _Host()
+    _sections = _build(host)
+    limits = host._protect_limits
+
+    assert limits.body.isHidden()
+    host._line_protect_spin.setValue(80)
+    host._entry_anim_protect_spin.setValue(250)
+    host._exit_anim_protect_spin.setValue(100)
+    assert limits.summary.text() == "走字两侧 80 · 入场 250 · 退场 100 ms"
+    limits.button.click()
+    assert not limits.body.isHidden()
+
+
+def test_timing_switch_rows_toggle_from_label_and_keyboard(qapp) -> None:
+    host = _Host()
+    sections = _build(host)
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    for section in sections:
+        layout.addWidget(section)
+    page.resize(480, 900)
+    page.show()
+    qapp.processEvents()
+
+    switch = host._auto_fill_section_time_switch
+    row = switch.parentWidget()
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=row.label.geometry().center())
+    assert switch.isChecked()
+    switch.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.keyClick(switch, Qt.Key.Key_Space)
+    assert not switch.isChecked()
+    # 只读的行点名称也不生效。
+    switch.setEnabled(False)
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=row.label.geometry().center())
+    assert not switch.isChecked()
+    assert switch.accessibleName() == row.label.text() == "自动填充段内时间"
+    page.close()
+    page.deleteLater()
 
 
 def test_timing_help_canvases_render_and_animate_across_phases(qapp) -> None:
@@ -220,82 +196,37 @@ def test_open_timing_diagrams_render_localized_badges(qapp, monkeypatch):
                     assert {"en_US": "Offset", "ja_JP": "オフセット", "zh_CN": "偏移"}[code] in status
 
 
-def test_timing_help_button_popover_starts_and_stops_animation(qapp) -> None:
+def test_every_timing_name_opens_its_animated_help_card(qapp) -> None:
     host = _Host()
-    builder = TimingPropertyPageBuilder(
-        host,
-        tooltip_installer=lambda *_args, **_kwargs: None,
-    )
-    section = builder.make_section()
-    section.show()
+    sections = _build(host)
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    for section in sections:
+        layout.addWidget(section)
+    page.show()
     qapp.processEvents()
 
-    btn = host._timing_help_buttons["line_lead_in_ms"]
-    idle_img = btn.grab().toImage()
-
-    btn.show_popover()
-    qapp.processEvents()
-    pop = btn.popover()
-    assert pop is not None
-    # Parentless popup avoids host stylesheet cascades that paint a second outer frame.
-    assert pop.parent() is None
-    assert pop.isVisible()
-    assert pop.canvas.is_animating()
-    assert btn._is_highlighted() is True
-    active_img = btn.grab().toImage()
-    assert active_img != idle_img
-
-    btn.hide_popover()
-    qapp.processEvents()
-    assert not pop.isVisible()
-    assert not pop.canvas.is_animating()
-    assert btn._is_highlighted() is False
-    restored_img = btn.grab().toImage()
-    assert restored_img == idle_img
-
-    section.close()
-    section.deleteLater()
-    qapp.processEvents()
-
-
-def test_timing_checkboxes_and_overlap_controls_attach_direct_hover_popovers(qapp) -> None:
-    host = _Host()
-    builder = TimingPropertyPageBuilder(
-        host,
-        tooltip_installer=lambda *_args, **_kwargs: None,
-    )
-    section = builder.make_section()
-    overlap = builder.make_overlap_section()
-    section.show()
-    overlap.show()
-    qapp.processEvents()
-
-    expected_hover_keys = {
-        "sync_entry",
-        "sync_ending",
-        "sync_each_page",
-        "ruby_main_progress_mode",
-        "allow_entry_exit_animation_overlap",
-        "auto_fill_section_time",
-        "allow_inter_page_line_overlap",
-        "overlap_fallback_mode",
+    # 每个时间设置都有说明卡片，其余两张属于布局页。
+    assert set(host._timing_help_hover_filters) == set(TIMING_HELP_SPECS) - {
+        "allow_biting", "force_top_bottom_n3",
     }
-    assert set(host._timing_help_hover_filters) == expected_hover_keys
     assert all(
         isinstance(flt, TimingHelpHoverFilter)
         for flt in host._timing_help_hover_filters.values()
     )
 
     flt = host._timing_help_hover_filters["sync_entry"]
+    label = host._sync_entry_switch.parentWidget().label
     # Native tooltip events are intercepted so only the animated card displays.
     help_ev = QHelpEvent(QEvent.Type.ToolTip, QPoint(4, 4), QPoint(10, 10))
-    assert flt.eventFilter(host._sync_entry_check, help_ev) is True
+    assert flt.eventFilter(label, help_ev) is True
     assert help_ev.isAccepted()
 
     flt.show_popover()
     qapp.processEvents()
     pop = flt.popover()
     assert pop is not None
+    # Parentless popup avoids host stylesheet cascades that paint a second outer frame.
     assert pop.parent() is None
     assert pop.isVisible()
     assert pop.canvas.is_animating()
@@ -305,8 +236,6 @@ def test_timing_checkboxes_and_overlap_controls_attach_direct_hover_popovers(qap
     assert not pop.isVisible()
     assert not pop.canvas.is_animating()
 
-    section.close()
-    overlap.close()
-    section.deleteLater()
-    overlap.deleteLater()
+    page.close()
+    page.deleteLater()
     qapp.processEvents()
