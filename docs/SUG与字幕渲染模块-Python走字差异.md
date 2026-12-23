@@ -12,7 +12,6 @@
 - 预览核心：[`karaoke_preview.py`](../krok_helper/lyrics_timing/src/strange_uta_game/frontend/editor/timing/karaoke_preview.py)
 - 数据模型：[`models.py`](../krok_helper/lyrics_timing/src/strange_uta_game/backend/domain/models.py)
 - Nicokara 导出：[`nicokara_exporter.py`](../krok_helper/lyrics_timing/src/strange_uta_game/backend/infrastructure/exporters/nicokara_exporter.py)
-- 完整梳理见：[歌词打轴子模块 `karaoke_preview` 走字逻辑](歌词打轴子模块-karaoke_preview走字逻辑.md)
 
 ### 1.2 字幕模块
 
