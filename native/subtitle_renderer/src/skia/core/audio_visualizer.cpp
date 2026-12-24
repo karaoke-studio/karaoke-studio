@@ -93,6 +93,9 @@ void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height)
     case VisualizerPreset::StarClock:
         viz::drawStarClock(canvas, *this, frame, tMs, width, height, alpha);
         break;
+    case VisualizerPreset::BeatCookie:
+        viz::drawBeatCookie(canvas, *this, frame, tMs, width, height, alpha);
+        break;
     }
     if (info) viz::drawSongInfo(canvas, *this, tMs, width, height, alpha);
 }

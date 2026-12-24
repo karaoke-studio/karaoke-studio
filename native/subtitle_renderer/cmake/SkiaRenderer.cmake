@@ -48,6 +48,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/visualizer_twin_wave.cpp
             src/skia/core/visualizer_bar_ring.cpp
             src/skia/core/visualizer_star_clock.cpp
+            src/skia/core/visualizer_beat_cookie.cpp
             src/skia/core/visualizer_song_info.cpp
             src/skia/core/prepared_line.cpp
             src/skia/core/noise_transition.cpp src/skia/core/visual_exit.cpp

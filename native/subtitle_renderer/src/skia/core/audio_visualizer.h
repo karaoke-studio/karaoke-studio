@@ -47,7 +47,8 @@ struct VisualizerFeatures {
     LinearSpectrum spectrum, snap;
 };
 
-enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave, BarRing, StarClock };
+enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave, BarRing, StarClock,
+                              BeatCookie };
 enum class VisualizerVariant {
     Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep,
     FineLines, Mountain, ParticleStream, RadialLines, RadialSegments, Swirl, Pulse, OnBeat

@@ -345,6 +345,8 @@ void drawBarRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const Visu
                  float width, float height, float alpha);
 void drawStarClock(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                    float width, float height, float alpha);
+void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
+                    float width, float height, float alpha);
 void drawDotWave(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                  float width, float height, float alpha);
 

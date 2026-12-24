@@ -15,6 +15,7 @@ from krok_helper.errors import ProcessingError
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     DEFAULT_VISUALIZER_PRESET,
     INTENSITY_MAX,
+    HIDDEN_VISUALIZER_PRESETS,
     VISUALIZER_PRESETS,
     VISUALIZER_PRESET_DOT_WAVE,
     PLACEMENT_RESET,
@@ -111,7 +112,7 @@ def test_config_normalizes_out_of_range_values() -> None:
 
 
 def test_config_dict_round_trip_keeps_every_preset() -> None:
-    assert len(VISUALIZER_PRESETS) == 9
+    assert len(VISUALIZER_PRESETS) == 10
     for preset in VISUALIZER_PRESETS:
         variant = variants_for(preset)[-1]
         config = AudioVisualizerConfig(enabled=True, preset=preset, color_scheme="ruby", variant=variant,
@@ -1201,6 +1202,63 @@ def test_editor_offers_the_meter_only_where_it_counts(editor) -> None:
     ed._cards["dot_wave"].chosen.emit("dot_wave")
     ed._cards["star_clock"].chosen.emit("star_clock")
     assert ed._meter_combo.isEnabled()
+
+
+def test_hidden_preset_peeks_out_and_is_picked_apart_from_the_cards(editor) -> None:
+    from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt6.QtGui import QEnterEvent
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+
+    host, ed, emitted = editor
+    host.resize(700, 900)
+    host.show()
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    QTest.qWait(50)
+    pet = ed._pet
+    assert set(ed._cards) == set(VISUALIZER_PRESETS) - HIDDEN_VISUALIZER_PRESETS and len(ed._cards) == 9
+
+    def visible() -> int:
+        return pet.visibleRegion().boundingRect().width()
+
+    assert 15 < visible() < pet.SIZE // 2  # 平时只露一点
+    spot = QPointF(12, pet.SIZE / 2)
+    QApplication.sendEvent(pet, QEnterEvent(spot, spot, QPointF(pet.mapToGlobal(spot))))
+    QTest.qWait(600)
+    assert visible() == pet.SIZE  # 鼠标移上去整只出来
+    QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(pet.SIZE // 2, pet.SIZE // 2))
+    assert emitted[-1].preset == "beat_cookie" and ed._meter_combo.isEnabled()
+    assert not any(card._selected for card in ed._cards.values())
+    QApplication.sendEvent(pet, QEvent(QEvent.Type.Leave))
+    QTest.qWait(500)
+    assert visible() > pet.SIZE * 0.7  # 用着它时不缩回去
+    ed._cards["dot_wave"].chosen.emit("dot_wave")
+    QTest.qWait(500)
+    assert visible() < pet.SIZE // 2
+    ed.set_config(AudioVisualizerConfig(enabled=False))
+    count = len(emitted)
+    QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(20, pet.SIZE // 2))
+    assert not pet.isEnabled() and len(emitted) == count
+
+
+@pytest.mark.real_skia
+def test_beat_cookie_is_pressed_in_on_the_beat_and_depends_only_on_its_time(binary, tmp_path) -> None:
+    """白边圆饼在拍点上缩小，随后弹回；声音不断往下转，同一个时间总是同一幅画。"""
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"cookie")
+    config = AudioVisualizerConfig(enabled=True, preset="beat_cookie", meter="4/4", show_progress=False,
+                                   show_background=False, show_decor=False, intensity=0.1)
+    features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: _song(4, 0.5, bars=5),
+                               cache_dir=tmp_path / "cache")
+    ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+    on, later, again = _render(binary, ir, [2_255, 2_650, 2_255])  # 第二小节首拍在 2.25 秒
+    assert np.array_equal(on, again)
+
+    def rim(frame) -> int:  # 从左边数到白边外沿的距离
+        row = frame[135].astype(int)
+        return int(np.argmax((row[:, 3] > 250) & (row[:, :3].min(axis=1) > 245)))
+
+    assert 150 < rim(later) < rim(on) < 190
 
 
 def _drag(widget, *moves, modifiers=None, release=True) -> None:

@@ -7,11 +7,21 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 import time
 from typing import Any, Optional
 
-from PyQt6.QtCore import QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    pyqtSignal as Signal,
+)
+from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF, QRegion
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget
 from qfluentwidgets import (
     CaptionLabel,
@@ -30,6 +40,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     INFO_OFFSET_MIN,
     INFO_SCALE_MAX,
     INFO_SCALE_MIN,
+    HIDDEN_VISUALIZER_PRESETS,
     INTENSITY_MAX,
     INTENSITY_MIN,
     METER_AUTO,
@@ -46,6 +57,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     VISUALIZER_COLOR_SCHEMES,
     VISUALIZER_METERS,
     VISUALIZER_PRESETS,
+    VISUALIZER_PRESET_BEAT_COOKIE,
     AudioVisualizerConfig,
     edge_placement,
     follows_meter,
@@ -80,6 +92,7 @@ PRESET_LABELS = {
     "twin_wave": "双线声波",
     "bar_ring": "水面光柱",
     "star_clock": "时空钟表",
+    "beat_cookie": "节拍圆饼",
 }
 
 VARIANT_LABELS = {
@@ -113,6 +126,7 @@ VARIANT_LABELS = {
     ("bar_ring", "default"): "单圈光柱",
     ("bar_ring", "pulse"): "律动水环",
     ("star_clock", "default"): "星际怀表",
+    ("beat_cookie", "default"): "弹弹饼",
 }
 
 SCHEME_LABELS = {
@@ -245,6 +259,177 @@ class VisualizerPresetCard(QWidget):
             painter.end()
 
 
+class PeekingCookie(QWidget):
+    """The hidden preset's way in: a cookie behind the edge of the gallery.
+
+    It shows a sliver of itself and one eye, now and then a little more; under the mouse it comes
+    right out. While its preset is in use it stays out and bounces.
+    """
+
+    chosen = Signal(str)
+
+    SIZE = 88
+    RESTING, CURIOUS, IN_USE, OUT = 0.32, 0.46, 0.86, 1.0
+    _GLANCE_MS = 9000
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.preset = VISUALIZER_PRESET_BEAT_COOKIE
+        self._selected = False
+        self._hovered = False
+        self._shown = self.RESTING  # how much of it is out
+        self._home = (0, 0)
+        self._look = QPointF(-1.0, 0.0)
+        self._started = time.monotonic()
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # The disc and the way it takes in and out, so that coming out never slips from under the mouse.
+        half = self.SIZE // 2
+        self.setMask(QRegion(0, 0, self.SIZE, self.SIZE, QRegion.RegionType.Ellipse)
+                     .united(QRegion(half, 0, half, self.SIZE)))
+        bind(self.setAccessibleName, PRESET_LABELS[self.preset])
+        bind(self.setToolTip, "你发现了一个彩蛋：节拍圆饼。点一下就能用。")
+        self._slide = QVariantAnimation(self)
+        self._slide.valueChanged.connect(self._set_shown)
+        self._frames = QTimer(self)
+        self._frames.setInterval(_FRAME_INTERVAL_MS)
+        self._frames.timeout.connect(self.update)
+        self._glance = QTimer(self)
+        self._glance.setInterval(self._GLANCE_MS)
+        self._glance.timeout.connect(self._peek)
+
+    @property
+    def shown(self) -> float:
+        return self._shown
+
+    def set_home(self, right: int, middle: int) -> None:
+        self._home = (right, middle)
+        self._set_shown(self._shown)
+
+    def set_selected(self, selected: bool) -> None:
+        if selected != self._selected:
+            self._selected = selected
+            self._go()
+            self.update()
+
+    def _set_shown(self, value: float) -> None:
+        self._shown = float(value)
+        right, middle = self._home
+        self.move(round(right - self._shown * self.SIZE), middle - self.SIZE // 2)
+        self.update()
+
+    def _go(self, to: Optional[float] = None) -> None:
+        """Slide to where it belongs now, or to `to`."""
+        if to is None:
+            to = self.OUT if self._hovered else self.IN_USE if self._selected else self.RESTING
+        self._slide.stop()
+        if not self.isVisible():
+            self._set_shown(to)
+            return
+        self._slide.setStartValue(self._shown)
+        self._slide.setEndValue(float(to))
+        self._slide.setDuration(380 if to > self._shown else 260)
+        self._slide.setEasingCurve(
+            QEasingCurve.Type.OutBack if to > self._shown else QEasingCurve.Type.InOutQuad)
+        self._slide.start()
+        if self._hovered or self._selected:
+            self._frames.start()
+        else:
+            self._frames.stop()
+
+    def _peek(self) -> None:
+        if self.isEnabled() and not self._hovered and not self._selected:
+            self._go(self.CURIOUS)
+            QTimer.singleShot(1100, self._slide, self._go)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._glance.start()
+        if self._selected:
+            self._frames.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        for timer in (self._glance, self._frames, self._slide):
+            timer.stop()
+        self._hovered = False
+        self._set_shown(self.IN_USE if self._selected else self.RESTING)
+        super().hideEvent(event)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._hovered = True
+        self._go()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._hovered = False
+        self._look = QPointF(-1.0, 0.0)
+        self._go()
+        super().leaveEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        away = event.position() - QPointF(self.SIZE / 2, self.SIZE / 2)
+        self._look = away / max(math.hypot(away.x(), away.y()), self.SIZE / 4)
+        self.update()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.chosen.emit(self.preset)
+        event.accept()  # not for the card underneath
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ARG002 - Qt API
+        elapsed = time.monotonic() - self._started
+        lively = self._hovered or self._selected
+        beat = (elapsed * 2.0) % 1.0  # 120 a minute
+        size = 0.93 - (0.06 * (1.0 - beat) ** 3 if lively else 0.0)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            if not self.isEnabled():
+                painter.setOpacity(0.45)
+            painter.translate(self.SIZE / 2, self.SIZE / 2)
+            painter.scale(size * self.SIZE / 100, size * self.SIZE / 100)  # drawn 100 across
+            painter.rotate(-14.0 * (1.0 - min(self._shown, 1.0)))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(palette().accent_primary) if self._selected else QColor(0, 0, 0, 70))
+            painter.drawEllipse(QPointF(0, 0), 50, 50)
+            painter.setBrush(QColor("#ffffff"))
+            painter.drawEllipse(QPointF(0, 0), 47.5, 47.5)
+            face = QPainterPath()
+            face.addEllipse(QPointF(0, 0), 41, 41)
+            painter.save()
+            painter.setClipPath(face)
+            pink = QLinearGradient(0, -41, 0, 41)
+            pink.setColorAt(0, QColor("#ff66ab"))
+            pink.setColorAt(1, QColor("#cc5289"))
+            painter.fillPath(face, pink)
+            for index, (x, side, pace) in enumerate(((-26, 26, 5.0), (-4, 40, 3.2), (22, 30, 4.1), (8, 18, 6.3))):
+                y = 60 - (elapsed * pace * (2.2 if lively else 1.0) + index * 37) % 130
+                painter.setBrush(QColor(255, 255, 255, 46) if index % 2 else QColor(120, 20, 70, 40))
+                painter.drawPolygon(QPolygonF([QPointF(x, y - side * .87), QPointF(x + side / 2, y), QPointF(x - side / 2, y)]))
+            painter.restore()
+            # The eyes are where it is looking: out past the edge while it hides, at the mouse otherwise.
+            aside = QPointF(self._look.x() * 9, self._look.y() * 7)
+            if not lively:
+                aside = QPointF(-14, 0)
+            blink = 0.12 if elapsed % 4.3 < 0.13 else 1.0
+            painter.setBrush(QColor("#ffffff"))
+            for x in (-13, 13):
+                painter.drawEllipse(QPointF(x, -5) + aside, 5.2, 8.2 * blink)
+            painter.setBrush(QColor(255, 255, 255, 80))
+            for x in (-24, 24):
+                painter.drawEllipse(QPointF(x, 9) + aside * .8, 5, 2.8)
+            smile = QPainterPath()
+            smile.moveTo(QPointF(-7, 9) + aside * .8)
+            smile.quadTo(QPointF(0, 19 if lively else 13) + aside * .8, QPointF(7, 9) + aside * .8)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#ffffff"), 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(smile)
+        finally:
+            painter.end()
+
+
 class _PresetGallery(QWidget):
     """Preset cards in as many columns as the panel width allows.
 
@@ -258,6 +443,7 @@ class _PresetGallery(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._cards: list[QWidget] = []
+        self._pet: Optional[PeekingCookie] = None
         self._columns = 3
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
@@ -265,6 +451,19 @@ class _PresetGallery(QWidget):
         card.setParent(self)
         self._cards.append(card)
         self._arrange(self._columns_for(self.width()) if self.width() > 0 else self._columns)
+
+    def set_pet(self, pet: PeekingCookie) -> None:
+        """Someone who lives behind the right edge of the panel, beside the second row of cards."""
+        self._pet = pet
+        pet.setParent(self.parentWidget())
+        self._place_pet()
+        pet.show()
+
+    def _place_pet(self) -> None:
+        if self._pet is not None:
+            row = self._cards[0].height() + self._V_SPACING if self._cards else 0
+            self._pet.set_home(self._pet.parentWidget().width(), self.y() + min(row * 3 // 2, self.height() // 2))
+            self._pet.raise_()
 
     def _columns_for(self, width: int) -> int:
         if not self._cards:
@@ -283,6 +482,11 @@ class _PresetGallery(QWidget):
         height = rows * card_height + max(rows - 1, 0) * self._V_SPACING
         if self.height() != height or self.minimumHeight() != height:
             self.setFixedHeight(height)
+        self._place_pet()
+
+    def moveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().moveEvent(event)
+        self._place_pet()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
         if not self._cards:
@@ -298,6 +502,7 @@ class _PresetGallery(QWidget):
         columns = self._columns_for(event.size().width())
         if columns != self._columns:
             self._arrange(columns)
+        self._place_pet()
 
 
 def _scrub_field(label: str, spin: ScrubSpinBox) -> QWidget:
@@ -342,12 +547,17 @@ class AudioVisualizerEditor:
         self._gallery = gallery
         self._cards: dict[str, VisualizerPresetCard] = {}
         for preset in VISUALIZER_PRESETS:
+            if preset in HIDDEN_VISUALIZER_PRESETS:
+                continue
             card = VisualizerPresetCard(preset, preset in IMPLEMENTED_PRESETS, gallery)
             card.chosen.connect(self._choose_preset)
             card.settled.connect(self._draw_waiting_thumbnails)
             gallery.add_card(card)
             self._cards[preset] = card
         layout.addWidget(gallery)
+        self._pet = PeekingCookie()
+        self._pet.chosen.connect(self._choose_preset)
+        gallery.set_pet(self._pet)
 
         self._variant_combo = FluentComboBox(section)
         self._variant_combo.currentIndexChanged.connect(
@@ -491,7 +701,7 @@ class AudioVisualizerEditor:
         self._info_box = self._make_song_info_box()
         layout.addWidget(self._info_box)
 
-        self._controls = (gallery, self._variant_combo, self._scheme_combo, self._intensity_spin,
+        self._controls = (gallery, self._pet, self._variant_combo, self._scheme_combo, self._intensity_spin,
                           self._meter_combo, self._custom_colors, self._offset_x_spin, self._offset_y_spin,
                           self._scale_spin, self._rotation_spin, self._mirror_check, self._flip_check, place_box, self._background_check, self._progress_check,
                           self._decor_check, cover_box, self._info_check, self._info_box)
@@ -658,6 +868,7 @@ class AudioVisualizerEditor:
             self._meter_combo.setCurrentIndex(max(self._meter_combo.findData(config.meter), 0))
             for preset, card in self._cards.items():
                 card.set_selected(preset == config.preset)
+            self._pet.set_selected(config.preset == self._pet.preset)
             for control in self._controls:
                 control.setEnabled(config.enabled)
             self._meter_combo.setEnabled(config.enabled and follows_meter(config.preset, config.variant))
@@ -760,4 +971,4 @@ def _preview_clip(config: AudioVisualizerConfig):
     return visualizer_clip(config, preview_features(config))
 
 
-__all__ = ["AudioVisualizerEditor", "CUSTOM_COLOR_LABELS", "METER_LABELS", "PRESET_LABELS", "SCHEME_LABELS", "VARIANT_LABELS", "VisualizerPresetCard"]
+__all__ = ["AudioVisualizerEditor", "CUSTOM_COLOR_LABELS", "METER_LABELS", "PRESET_LABELS", "PeekingCookie", "SCHEME_LABELS", "VARIANT_LABELS", "VisualizerPresetCard"]
