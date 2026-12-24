@@ -1822,7 +1822,7 @@
     "粒子参数": ["Particle settings", "粒子の設定"],
     "入场、退场与唱字": ["Entry, exit and singing", "入場・退場・歌唱"],
     "特效舞台": ["Effect stage", "エフェクトのステージ"],
-    "循环这段": ["Loop this part", "この区間を反復"],
+    "循环特效": ["Loop effect", "エフェクトを反復"],
     "只循环播放所选特效出现的那一段": ["Play only the part where the selected effect appears", "選択中のエフェクトが現れる区間だけを繰り返し再生します"],
     "只看这项": ["This effect only", "この効果だけ"],
     "暂时不显示其他特效，不改动工程": ["Hides the other effects here without changing the project", "ほかのエフェクトを一時的に隠します。プロジェクトは変わりません"],

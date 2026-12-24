@@ -67,7 +67,7 @@ class EffectStage(QWidget):
         self.play_button.setIconSize(QSize(14, 14))
         self.play_button.clicked.connect(self.toggle_playing)
         self.picker = StagePicker(self)
-        self.loop_button = self._option("循环这段", "只循环播放所选特效出现的那一段")
+        self.loop_button = self._option("循环特效", "只循环播放所选特效出现的那一段")
         self.loop_button.setChecked(True)
         self.loop_button.toggled.connect(self._send_position)
         self.solo_button = self._option("只看这项", "暂时不显示其他特效，不改动工程")
