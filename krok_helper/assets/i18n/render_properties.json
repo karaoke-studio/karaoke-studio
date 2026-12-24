@@ -523,6 +523,7 @@
     "重新加载样字填充图像": ["Reload the sample fill image", "サンプルの塗り画像を再読み込み"],
     "拖动箭头调整角度，按住 Shift 每次旋转 15°": ["Drag to set the angle. Hold Shift to snap to 15° increments.", "ドラッグで角度を調整します。Shift を押すと 15° 刻みで回転します。"],
     "反转渐变": ["Reverse gradient", "グラデーションを反転"],
+    "调整色相": ["Adjust hue", "色相を調整"],
     "发光": ["Glow", "発光"],
     "发光强度": ["Glow strength", "発光強度"],
     "发光浓度": ["Glow density", "発光濃度"],

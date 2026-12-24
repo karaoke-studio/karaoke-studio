@@ -341,7 +341,11 @@ class RoleCanvas(QWidget):
     def preview_value(self, field, value):
         if self._fixed_scale is None:
             self._fixed_scale = self._scale() / self.zoom
-        self._preview_style = replace(self.role_style, **{field: value})
+        self.preview_style(**{field: value})
+
+    def preview_style(self, **changes):
+        """Show unsaved changes on the sample until the project catches up or cancel()."""
+        self._preview_style = replace(self.role_style, **changes)
         if not self._timer.isActive():
             self._timer.start()
         self.update()

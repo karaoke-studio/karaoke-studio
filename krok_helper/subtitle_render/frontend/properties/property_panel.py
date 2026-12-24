@@ -5194,6 +5194,18 @@ class PropertyPanel(QWidget):
         layer = self._current_color_layer_key()
         return deepcopy(getattr(state, layer) or state.shadow)
 
+    def _current_fill_slot(self) -> tuple[str, ...]:
+        return (
+            self._current_scheme_key(),
+            self._current_color_subject_key(),
+            self._current_color_state_key(),
+            self._current_color_layer_key(),
+        )
+
+    @staticmethod
+    def _fill_stops(fill: PaintFill, *, split: bool = False) -> list[tuple[float, str]]:
+        return _split_stops(fill) if split else _gradient_stops(fill)
+
     def _sync_color_fill_controls(self) -> None:
         """把当前填充回灌到颜色编辑区的控件。
 
@@ -5210,12 +5222,10 @@ class PropertyPanel(QWidget):
         fill = self._current_paint_fill()
         # 判重必须带上「当前编辑的是哪一格颜色」（方案 / before-after / 图层）：
         # 换格子时新旧填充可能恰好相等，但可见性等仍要按新格子重算。
-        slot = (
-            self._current_scheme_key(),
-            self._current_color_subject_key(),
-            self._current_color_state_key(),
-            self._current_color_layer_key(),
-        )
+        slot = self._current_fill_slot()
+        for name in ("_gradient_hue_row", "_split_hue_row"):
+            if hasattr(self, name):
+                getattr(self, name).sync(slot, fill)
         last = getattr(self, "_last_synced_fill", None)
         previous = last[1] if last is not None and last[0] == slot else None
         if previous is not None and previous == fill:
@@ -5494,8 +5504,27 @@ class PropertyPanel(QWidget):
             self._syncing = was_syncing
 
     def _update_current_fill(self, **changes) -> None:
-        if self._syncing:
-            return
+        if not self._syncing:
+            self._update_style(**self._fill_style_changes(**changes))
+
+    def _preview_current_fill(self, **changes) -> None:
+        """Show a fill in the color bar and the role sample without editing the project."""
+        editor = self._role_editor
+        if "split_stops" in changes:
+            self._split_editor.set_stops(changes["split_stops"])
+        else:
+            self._gradient_editor.set_stops(changes["gradient_stops"])
+            if self._current_paint_fill().mode == "gradient_radial":
+                self._radial_pad.set_stops(changes["gradient_stops"])
+        style_changes = self._fill_style_changes(**changes)
+        if style_changes.get("ruby_colors_follow_main") is False:
+            style_changes = {**linked_outline_switches(editor.canvas.role_style), **style_changes}
+        editor.canvas.preview_style(**style_changes)
+
+    def _end_fill_preview(self) -> None:
+        self._role_editor.canvas.cancel()
+
+    def _fill_style_changes(self, **changes) -> dict[str, object]:
         colors = self._current_editing_karaoke_colors()
         state_key = self._current_color_state_key()
         layer_key = self._current_color_layer_key()
@@ -5530,15 +5559,11 @@ class PropertyPanel(QWidget):
         state = replace(state, **{layer_key: fill})
         colors = replace(colors, **{state_key: state})
         if self._current_color_subject_key() == "ruby":
-            self._update_style(
-                ruby_colors_follow_main=False,
-                ruby_karaoke_colors=colors,
-            )
-        else:
-            style_changes: dict[str, object] = {"karaoke_colors": colors}
-            if bool(self._scheme_value("ruby_colors_follow_main")):
-                style_changes["ruby_karaoke_colors"] = None
-            self._update_style(**style_changes)
+            return {"ruby_colors_follow_main": False, "ruby_karaoke_colors": colors}
+        style_changes: dict[str, object] = {"karaoke_colors": colors}
+        if bool(self._scheme_value("ruby_colors_follow_main")):
+            style_changes["ruby_karaoke_colors"] = None
+        return style_changes
 
     def _swap_karaoke_color_states(self) -> None:
         if self._syncing:
