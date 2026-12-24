@@ -49,7 +49,9 @@ struct ProgressElement {
 };
 
 struct CoverElement {
-    enum class Shape { Circle, Rounded, Square, Sleeve, Vinyl, Cassette, Print };
+    enum class Shape {
+        Circle, Rounded, Square, Sleeve, Vinyl, Cassette, Print, Reel, Radio, Pocket, Arcade, Film, Fan, Disc
+    };
     ElementBox box;
     Shape shape = Shape::Circle;
     bool spin = false;

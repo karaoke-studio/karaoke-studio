@@ -105,6 +105,24 @@ def _tone(hue: float, saturation: float, behind: float, contrast: float) -> str:
         lightness += -.03 if dark else .03
 
 
+def scene_inks(theme, parts: VisualizerElements, pixels):
+    """Pick dark versions of a scene's inks once on a light background, keeping the palette."""
+    if pixels is None:
+        return theme
+
+    def inks(colors, part, contrast):
+        behind = _behind(pixels, part)
+        if behind <= _BRIGHT:
+            return colors
+        return tuple(_tone(max(0, QColor(color).hue()), .56, behind, contrast) for color in colors)
+
+    # The radio dial and the handheld screen are dark, regardless of the background.
+    on_device = parts.cover.enabled and parts.cover.shape in ("radio", "arcade")
+    spectrum = theme.spectrum if on_device else inks(theme.spectrum, parts.spectrum, 2.6)
+    return replace(theme, spectrum=spectrum, progress=inks(theme.progress, parts.progress, 4.5),
+                   text=inks((theme.text,), parts.title, 6.)[0])
+
+
 def follow_background(elements: VisualizerElements, pixels: np.ndarray) -> VisualizerElements:
     """换上从背景推出的颜色，其余设置不变。"""
     colors = {"sleeve": (14., 268.), "vinyl": (184., 261.), "cassette": (165., 35.), "print": (207., 343.)}
@@ -122,4 +140,4 @@ def follow_background(elements: VisualizerElements, pixels: np.ndarray) -> Visua
     ).normalized()
 
 
-__all__ = ["FOLLOWING", "background_hues", "follow_background", "frame_pixels"]
+__all__ = ["FOLLOWING", "background_hues", "follow_background", "frame_pixels", "scene_inks"]

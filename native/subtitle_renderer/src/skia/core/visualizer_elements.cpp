@@ -483,8 +483,7 @@ void drawCoverElement(SkCanvas& canvas, const CoverElement& cover, const AudioVi
                       float width, float height, float alpha) {
     const SkRect box = frameRect(cover.box, width, height);
     using Shape = CoverElement::Shape;
-    if (cover.shape == Shape::Sleeve || cover.shape == Shape::Vinyl ||
-        cover.shape == Shape::Cassette || cover.shape == Shape::Print) {
+    if (cover.shape != Shape::Circle && cover.shape != Shape::Rounded && cover.shape != Shape::Square) {
         drawPlayerCover(canvas, cover, visualizer, tMs, box, alpha);
         return;
     }

@@ -9,11 +9,13 @@ from typing import Any
 from PyQt6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
+from qfluentwidgets import FluentIcon as FIF
 
 from ....domain.visualizer_elements import SPECTRUM_STYLES
 from ...widgets.theme import palette
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..text import bind, t
+from ..titles.settings import tool_button
 from .clips import FRAME_MS, STILL_MS, THUMB_SIZE, PictureLine, loop_time
 
 STYLE_NAMES = {
@@ -21,6 +23,8 @@ STYLE_NAMES = {
     "line": "曲线", "area": "山形", "arch": "拱形", "ring": "圆环",
     "sleeve": "落日唱片", "orbit": "星轨黑胶", "tape": "复古磁带",
     "postcard": "海风相纸", "skyline": "远山", "mini": "迷你播放器",
+    "reel": "开盘录音机", "radio": "午夜电台", "pocket": "随身听", "arcade": "像素掌机",
+    "film": "胶片放映", "fan": "金箔折扇", "disc": "镭射光碟", "echo": "光环回声", "trace": "霓虹声纹",
     "hanami": "花信 · 绯樱", "fireflies": "晚风 · 萤火", "snow": "初雪 · 星轨",
 }
 _CAPTION = 20
@@ -46,7 +50,7 @@ BUILT_IN = tuple(StyleEntry(key, values) for key, values in SPECTRUM_STYLES.item
 class StyleCard(QAbstractButton):
     menuRequested = pyqtSignal(object)
 
-    def __init__(self, entry: StyleEntry, parent: QWidget) -> None:
+    def __init__(self, entry: StyleEntry, parent: QWidget, *, remove=None) -> None:
         super().__init__(parent)
         self.entry = entry
         self.backdrop: QPixmap | None = None
@@ -60,10 +64,29 @@ class StyleCard(QAbstractButton):
         if entry.name:
             self.setAccessibleName(entry.name)
             self.setToolTip(entry.name)
-            self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            self.customContextMenuRequested.connect(lambda at: self.menuRequested.emit(self.mapToGlobal(at)))
         else:
             bind(self.setAccessibleName, STYLE_NAMES[entry.key])
+        if entry.name or remove:
+            self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            self.customContextMenuRequested.connect(lambda at: self.menuRequested.emit(self.mapToGlobal(at)))
+        self.delete_button = None
+        if remove:
+            tip = "删除播放器场景" if entry.name else "移除内置场景"
+            self.delete_button = tool_button(FIF.DELETE, tip, remove, self)
+            self.delete_button.setFixedSize(_CAPTION, _CAPTION)
+            self.delete_button.setIconSize(QSize(14, 14))
+            self.delete_button.setVisible(bool(entry.name))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.delete_button:
+            self.delete_button.move(self.width() - _CAPTION, self.height() - _CAPTION)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Delete and self.delete_button:
+            self.delete_button.click()
+            return
+        super().keyPressEvent(event)
 
     def nextCheckState(self) -> None:  # noqa: N802
         """Which card is chosen follows from the settings, not from the click."""
@@ -71,10 +94,14 @@ class StyleCard(QAbstractButton):
     def enterEvent(self, event) -> None:  # noqa: N802
         self._started = time.monotonic()
         self._frames.start()
+        if self.delete_button:
+            self.delete_button.show()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._frames.stop()
+        if self.delete_button and not self.entry.name:
+            self.delete_button.hide()
         self.update()
         super().leaveEvent(event)
 
@@ -109,7 +136,9 @@ class StyleCard(QAbstractButton):
         painter.setFont(font)
         painter.setPen(QColor(p.text_primary if chosen else p.text_secondary))
         caption = QRectF(0, self.height() - _CAPTION, self.width(), _CAPTION)
-        text = painter.fontMetrics().elidedText(self.entry.label, Qt.TextElideMode.ElideRight, self.width() - 4)
+        if self.delete_button and self.delete_button.isVisible():
+            caption.adjust(0, 0, -_CAPTION, 0)
+        text = painter.fontMetrics().elidedText(self.entry.label, Qt.TextElideMode.ElideRight, int(caption.width()) - 4)
         painter.drawText(caption, Qt.AlignmentFlag.AlignCenter, text)
         painter.end()
 
@@ -120,10 +149,11 @@ class StyleStrip(QWidget):
     picked = pyqtSignal(object)  # The chosen entry.
     menuRequested = pyqtSignal(object, object)  # entry, global position
 
-    def __init__(self, parent: QWidget | None = None, *, entries=BUILT_IN) -> None:
+    def __init__(self, parent: QWidget | None = None, *, entries=BUILT_IN, remove=None) -> None:
         super().__init__(parent)
         self._aspect: float | None = None
         self.cards: list[StyleCard] = []
+        self._remove = remove
         self._backdrop: QPixmap | None = None
         self.line = PictureLine(self)
         self._pictures: Callable[[StyleEntry], tuple] | None = None
@@ -146,7 +176,8 @@ class StyleStrip(QWidget):
         self.refresh()
 
     def _card(self, entry: StyleEntry) -> StyleCard:
-        card = StyleCard(entry, self)
+        remove = (lambda: self._remove(entry)) if self._remove else None
+        card = StyleCard(entry, self, remove=remove)
         card.backdrop = self._backdrop
         card.clicked.connect(lambda: self.picked.emit(entry))
         self.line.serve(card.slot)

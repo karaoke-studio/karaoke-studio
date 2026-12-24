@@ -451,9 +451,9 @@ def test_player_gallery_applies_one_edit_and_matches_the_thumbnail(page):
 
 
 @pytest.mark.parametrize("key,shape,ink", [
-    ("hanami", "sleeve", "#4B203B"),
-    ("fireflies", "cassette", "#FFEBC2"),
-    ("snow", "vinyl", "#F0F4FF"),
+    ("reel", "reel", "#FFF2D8"),
+    ("arcade", "arcade", "#FAE7FF"),
+    ("fan", "fan", "#FFE4CD"),
 ])
 def test_theme_card_uses_current_backdrop_and_keeps_song_details(page, key, shape, ink):
     from krok_helper.subtitle_render.domain.background import BackgroundMotion
@@ -482,7 +482,7 @@ def test_theme_card_uses_current_backdrop_and_keeps_song_details(page, key, shap
     assert (config.song_title, config.song_artist, config.cover_image) == ("Song", "Artist", "cover.png")
     assert config.elements.title.char_role_labels == (("role",),)
     assert config.elements.title.scene_style["paints"]["text"]["color"] == ink
-    assert picture["elements"]["spectrum"]["color_a"] == config.elements.spectrum.color_a
+    assert themed().audio_visualizer["elements"]["spectrum"]["color_a"] == config.elements.spectrum.color_a
     portable = PlayerStyle.capture("Mix", config, 16 / 9, Style())
     assert PlayerStyle.parse(portable.row()) == portable
     assert player_scene_of(portable.placed(9 / 16), 9 / 16) == key
@@ -527,6 +527,7 @@ def test_cover_selector_uses_the_artwork_ratio_and_shows_the_picked_file(page, m
     board._reset_size()
     cover = board.elements.cover
     assert cover.width * 1920 == pytest.approx(cover.height * 1080 * 1.58, abs=.02)
+    board.players.select_group("device")
     board.players.back.click()
     assert board.config.cover_image == "角色.png" and settings.file.text() == "角色.png"
     assert board.config.song_title == "AB" and board.config.song_artist == "CD"
@@ -535,7 +536,8 @@ def test_cover_selector_uses_the_artwork_ratio_and_shows_the_picked_file(page, m
         catalog = None if language == "zh_CN" else localization.load_catalog(language)
         monkeypatch.setattr(localization, "_catalog", catalog)
         localization.refresh_bound_text(page.panel)
-        assert settings.file.text() == "角色.png" and settings.shape.currentData() == "vinyl"
+        assert settings.file.text() == "角色.png" and settings.shape.currentData() == "arcade"
+        assert board.players.groups.current() == "device"
     assert not page.edits
     settings.remove.click()
     assert board.config.cover_image == "" and settings.file.text() == "使用内置图案"
@@ -955,7 +957,8 @@ def test_named_player_is_portable_and_applies_in_one_edit(page, monkeypatch, tmp
     saved.export_button.click()
     assert "private" not in path.read_text("utf8")
     assert PlayerStyle.load_file(path) == saved.saved[0]
-    saved.delete("上移")
+    assert board.players.groups.current() == "user" and card.delete_button.isVisible()
+    QTest.mouseClick(card.delete_button, _LEFT)
     assert not errors and not saved.saved and not page.edits
     board._pick_player("orbit")
     board._edit(song_title="next", song_artist="new", cover_image="new.png", info_font="Verdana")
@@ -970,6 +973,76 @@ def test_named_player_is_portable_and_applies_in_one_edit(page, monkeypatch, tmp
     assert (board.config.song_title, board.config.song_artist, board.config.cover_image) == ("next", "new", "new.png")
     board.library.import_button.click()
     assert len(errors) == 1 and not board.library.saved
+
+
+def test_player_context_menu_finishes_its_click_before_the_delete_dialog(page, monkeypatch, qapp):
+    from krok_helper.subtitle_render.frontend.properties.visualizer import library
+
+    board = page.board
+    board._pick_player("reel")
+    saved = board.player_library
+    saved._put(saved.capture("My reel"))
+    card = board.players.strip.cards[0]
+    page.edits.clear()
+    prompts = []
+    monkeypatch.setattr(library, "fluent_question", lambda *args, **kwargs: prompts.append(args) or True)
+
+    def choose_delete(menu, pos):
+        # RoundMenu closes and schedules its own deletion before the action runs.
+        action = menu.menuActions()[-1]
+        menu.close()
+        action.trigger()
+
+    monkeypatch.setattr(library.RoundMenu, "exec", choose_delete)
+    card.customContextMenuRequested.emit(card.rect().center())
+    assert not prompts and saved.saved
+    qapp.processEvents()
+    assert len(prompts) == 1 and not saved.saved and not page.edits
+
+
+def test_scene_filters_hide_and_restore_without_applying_or_touching_the_song(page, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.visualizer import library
+    from krok_helper.subtitle_render.domain.player_scenes import PLAYER_GROUPS
+
+    board = page.board
+    gallery, saved = board.players, board.player_library
+    assert set(PLAYER_SCENES).isdisjoint(("hanami", "fireflies", "snow"))
+    board._pick_player("radio")
+    gallery.expand()
+    original = board.config
+    page.edits.clear()
+
+    def group(key):
+        gallery.groups._buttons[key].click()
+        return [card.entry.key for card in gallery.strip.cards]
+
+    assert group("device") == list(PLAYER_GROUPS["device"])
+    card = gallery.strip.cards[1]
+    assert card.isChecked() and card.entry.key == "radio"
+    monkeypatch.setattr(library, "fluent_question", lambda *args, **kwargs: False)
+    QTest.keyClick(card, Qt.Key.Key_Delete)
+    assert not saved.store.hidden() and card.isChecked()
+    monkeypatch.setattr(library, "fluent_question", lambda *args, **kwargs: True)
+    QTest.keyClick(card, Qt.Key.Key_Delete)
+    assert saved.store.hidden() == {"radio"}
+    saved.refresh()
+    assert "radio" not in group("all") and gallery.restore.isVisible()
+    assert group("user") == [] and gallery.empty.isVisible()
+    assert not gallery.back.isEnabled() and not gallery.forward.isEnabled()
+    gallery._step(1)
+    assert group("art") == list(PLAYER_GROUPS["art"])
+    assert group("classic") == list(PLAYER_GROUPS["classic"])
+    gallery.restore.click()
+    assert not gallery.restore.isVisible() and gallery.groups.current() == "all"
+    assert [card.entry.key for card in gallery.strip.cards if card.isChecked()] == ["radio"]
+
+    for lang, label in (("en_US", "Midnight FM"), ("ja_JP", "深夜ラジオ"), ("zh_CN", "午夜电台")):
+        monkeypatch.setattr(localization, "_catalog", localization.load_catalog(lang) if lang != "zh_CN" else None)
+        localization.refresh_bound_text(page.panel)
+        assert gallery.note.toolTip() == label  # The header may elide the text on a narrow screen.
+        assert gallery.groups.current() == "all"
+    assert board.config == original and not page.edits
 
 
 def test_imported_look_can_be_replaced_by_a_project_role(page, monkeypatch):
@@ -1013,6 +1086,11 @@ def test_saved_players_validate_data_and_reflow_presets(tmp_path):
     first.update(item.name, item)
     second.update(other.name, other)
     assert first.load() == [item, other]
+    first.hide("arcade")
+    second.hide("radio")
+    assert first.hidden() == second.hidden() == {"arcade", "radio"}
+    first.hide(None)
+    assert not second.hidden() and second.load() == [item, other]
     assert item.placed(9 / 16) == player_elements("sleeve", 9 / 16)
     custom = replace(config.elements, cover=replace(config.elements.cover, x=.24))
     cover = PlayerStyle.capture("Side", replace(config, elements=custom), 16 / 9).placed(9 / 16).cover

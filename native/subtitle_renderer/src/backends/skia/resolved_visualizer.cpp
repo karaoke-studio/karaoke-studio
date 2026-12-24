@@ -373,7 +373,8 @@ std::shared_ptr<const VisualizerElements> visualizerElements(const QJsonObject& 
         CoverElement cover;
         cover.box = elementBox(from);
         cover.shape = choice<CoverElement::Shape>(
-            from, "shape", {"circle", "rounded", "square", "sleeve", "vinyl", "cassette", "print"}, "封面外形");
+            from, "shape", {"circle", "rounded", "square", "sleeve", "vinyl", "cassette", "print",
+                            "reel", "radio", "pocket", "arcade", "film", "fan", "disc"}, "封面外形");
         cover.spin = from.value("spin").toBool(false);
         cover.border = decimal(from, "border", 0.0, 0.0, 1.0);
         cover.borderColor = color(from.value("border_color"));

@@ -38,25 +38,134 @@ class PlayerTheme:
 
 
 PLAYER_THEMES = {
-    "hanami": PlayerTheme(("#B84266", "#69294B"), ("#AB2953", "#582737"),
-                          "#4B203B", "Yu Mincho", "Georgia", minimum=.055),
-    "fireflies": PlayerTheme(("#8AF4BD", "#FFBB6B"), ("#FFBC6E", "#BADAD5"),
-                             "#FFEBC2", "Yu Gothic", "Trebuchet MS", glow=.31, minimum=.07),
-    "snow": PlayerTheme(("#C8CEFF", "#69DFFF"), ("#79D8F4", "#C7D8F3"),
-                        "#F0F4FF", "Yu Mincho", "Georgia", glow=.32),
+    "reel": PlayerTheme(("#F7B05C", "#FC7854"), ("#FFB760", "#F0DBBA"),
+                        "#FFF2D8", "Yu Mincho", "Georgia", glow=.14),
+    "radio": PlayerTheme(("#91FFD1", "#FFE287"), ("#FED893", "#FEEDD7"),
+                         "#FFE9BD", "Yu Mincho", "Georgia", glow=.33, minimum=.08),
+    "pocket": PlayerTheme(("#B9DEFF", "#41B9FF"), ("#59BDFF", "#C8DCFF"),
+                          "#F4F9FF", "Yu Gothic", "Trebuchet MS", minimum=.085),
+    "arcade": PlayerTheme(("#67FFF4", "#FF83C6"), ("#FF83B9", "#A4E9FA"),
+                          "#FAE7FF", "Meiryo", "Consolas", glow=.18, minimum=.10),
+    "film": PlayerTheme(("#F4D6A8", "#EA9572"), ("#FFBC91", "#E0DADE"),
+                        "#FFF1E6", "Yu Mincho", "Georgia", minimum=.075),
+    "fan": PlayerTheme(("#FAACA8", "#FFD18C"), ("#F9918D", "#FCE1B7"),
+                       "#FFE4CD", "Yu Mincho", "Georgia", glow=.12, minimum=.07),
+    "disc": PlayerTheme(("#8EE9FB", "#DFACFF"), ("#9DE6FF", "#E5DCF8"),
+                        "#F4F2FF", "Yu Gothic", "Arial", glow=.26),
+    "echo": PlayerTheme(("#54FFBF", "#77C7FF"), ("#69F5C6", "#A6DCFF"),
+                        "#E0FFF7", "Yu Gothic", "Trebuchet MS", glow=.42, minimum=.10),
+    "trace": PlayerTheme(("#FF73A9", "#A47CFF"), ("#FF72AC", "#D8D1FF"),
+                         "#FFF0FA", "Yu Gothic", "Arial", glow=.48, minimum=.025),
 }
-PLAYER_SCENES = (DEFAULT_PLAYER, "orbit", "tape", "postcard", "skyline", "mini", *PLAYER_THEMES)
+
+PLAYER_GROUPS = {
+    "classic": (DEFAULT_PLAYER, "orbit", "tape", "postcard", "skyline", "mini"),
+    "device": ("reel", "radio", "pocket", "arcade"),
+    "art": ("film", "fan", "disc", "echo", "trace"),
+}
+PLAYER_SCENES = tuple(scene for group in PLAYER_GROUPS.values() for scene in group)
+# 不再展示仅换了配色的三套旧场景，仍识别它们的布局，方便旧工程和已保存场景切换画幅。
+_LEGACY_PLAYERS = {"hanami": "sleeve", "fireflies": "tape", "snow": "orbit"}
 
 
 def _cover(shape, x, y, height, aspect):
     return dict(enabled=True, shape=shape, x=x, y=y, height=height, width=height * cover_aspect(shape) / aspect)
 
 
+def _studio_layout(scene: str, aspect: float):
+    narrow = aspect < 1.3
+
+    def wave(style, x, y, width, height, **options):
+        spectrum = dict(SPECTRUM_STYLES[style], enabled=True, x=x, y=y, width=width,
+                        height=height, rotation=0., paint="along")
+        spectrum.update(options)
+        return spectrum
+
+    def label(x, y, width, height, align="center"):
+        return dict(enabled=True, x=x, y=y, width=width, height=height, align=align)
+
+    def bar(marker, x, y, width, clock="total"):
+        return dict(enabled=True, x=x, y=y, width=width, height=.022 if clock == "none" else min(.041, aspect * .052),
+                    marker=marker, time=clock, thickness=.32, controls=False)
+
+    if scene == "reel":
+        if narrow:
+            cover = _cover(scene, .5, .22, min(.32, .77 * aspect / 1.3), aspect)
+            title = label(.5, .45, .8, .095)
+            spectrum = wave("segment", .5, .557, .78, .08, count=42, bass="center", paint="tall")
+        else:
+            cover = _cover(scene, .285, .326, min(.455, .37 * aspect / 1.3), aspect)
+            title = label(.70, .226, .39, .155, "left")
+            spectrum = wave("segment", .70, .417, .39, .166, count=44, paint="tall")
+        progress = bar("bar", .5, .635 if narrow else .605, .8)
+    elif scene in ("radio", "arcade"):
+        # 机身原画高 400。让可单独编辑的频谱落在调谐窗或掌机屏幕内。
+        h = min(.38 if scene == "radio" else .40, .86 * aspect / cover_aspect(scene))
+        unit = h / 400
+        if scene == "radio":
+            cover = _cover(scene, .5, .375, h, aspect)
+            title = label(.5, .302 - h / 2, .82 if narrow else .56, .115)
+            spectrum = wave("thin", .5 + 166 * unit / aspect, .375 - 74 * unit,
+                            350 * unit / aspect, 98 * unit, count=46, thickness=.68)
+            progress = bar("diamond", .5, .43 + h / 2, cover["width"])
+        else:
+            cover = _cover(scene, .5, .274, h, aspect)
+            spectrum = wave("segment", .5, .274 + 54 * unit, 416 * unit / aspect,
+                            83 * unit, count=38, bass="center")
+            title = label(.5, .355 + h / 2, .8 if narrow else .5, .102)
+            progress = bar("heart", .5, .443 + h / 2, .74 if narrow else .41, "none")
+    elif scene == "pocket":
+        h = min(.47, .32 * aspect / cover_aspect(scene))
+        cover = _cover(scene, .77 if narrow else .74, .335, h, aspect)
+        title = label(.275 if narrow else .3, .303, .40, .105 if narrow else .16, "right")
+        spectrum = wave("thin", .54, .335, min(.5, .435 / aspect), min(.108, .10 * aspect),
+                        rotation=90., count=57, thickness=.67)
+        progress = bar("dot", .275 if narrow else .3, .424, .40, "none" if narrow else "remaining")
+    elif scene == "film":
+        h = min(.335, .84 * aspect / cover_aspect(scene))
+        cover = _cover(scene, .5, .268, h, aspect)
+        spectrum = wave("dot", .5, .326 + h / 2, cover["width"], .074, count=86)
+        if narrow:
+            title = label(.5, .434 + h / 2, .84, .092)
+            progress = bar("diamond", .5, .498 + h / 2, .78, "none")
+        else:
+            title = label(.305, .59, .39, .10, "left")
+            progress = bar("diamond", .706, .59, .37)
+    elif scene == "fan":
+        r = min(.395, .44 * aspect)
+        cover = _cover(scene, .5, .447 - .29 * r, .58 * r, aspect)
+        spectrum = wave("arch", .5, .447 - r / 2, 2 * r / aspect, r, count=81, thickness=.36)
+        title = label(.5, .535, .8 if narrow else .56, .115)
+        progress = bar("flower", .5, .63, .72 if narrow else .425)
+    elif scene == "disc":
+        d = min(.499, .455 * aspect)
+        cover = _cover(scene, .727, .342, .57 * d, aspect)
+        spectrum = wave("ring", .727, .342, d / aspect, d, shape="line", count=88, thickness=.62)
+        title = label(.267, .293, .39, .113 if narrow else .174, "left")
+        progress = bar("star", .267, .427, .39, "none" if narrow else "total")
+    elif scene == "echo":
+        d = min(.605, .899 * aspect)
+        cover = dict(enabled=False)
+        spectrum = wave("ring", .5, .339, d / aspect, d, shape="dot", count=106, thickness=.72)
+        title = label(.5, .339 - .047 * d, .53 * d / aspect, .19 * d)
+        progress = bar("dot", .5, .339 + .106 * d, .39 * d / aspect, "none")
+    elif scene == "trace":
+        cover = dict(enabled=False)
+        spectrum = wave("line", .5, .435, .86, .232, count=112, thickness=.62)
+        title = label(.5 if narrow else .293, .202, .83 if narrow else .445, .166, "center" if narrow else "left")
+        progress = (bar("bar", .5, .591, .78) if narrow else bar("bar", .739, .203, .38, "remaining"))
+    else:
+        raise ValueError(scene)
+    return dict(cover=cover, title=title, spectrum=spectrum, progress=progress)
+
+
 def _layout(scene: str, aspect: float):
     """以画面上方约三分之二为播放器区域，下方留给歌词。"""
     narrow = aspect < 1.3
     if scene in PLAYER_THEMES:
-        base = {"hanami": "sleeve", "fireflies": "tape", "snow": "orbit"}[scene]
+        return _studio_layout(scene, aspect)
+    if scene in _LEGACY_PLAYERS:
+        base = _LEGACY_PLAYERS[scene]
         parts = _layout(base, aspect)
         cover, title = parts["cover"], parts["title"]
         wave, line = parts["spectrum"], parts["progress"]
@@ -158,7 +267,7 @@ def player_elements(scene: str = DEFAULT_PLAYER, aspect: float = 16 / 9,
 def _signatures(aspect):
     # 用保存时相同的精度比对。拖动、撤销和重开工程后不需要另存或同步一个场景编号。
     for_scene = {}
-    for scene in PLAYER_SCENES:
+    for scene in (*PLAYER_SCENES, *_LEGACY_PLAYERS):
         preset = player_elements(scene, aspect)
         for_scene[scene] = tuple((key, field, getattr(getattr(preset, key), field))
                                  for key, values in _layout(scene, aspect).items() for field in values)
@@ -172,4 +281,4 @@ def player_scene_of(elements: VisualizerElements, aspect: float) -> str:
     return ""
 
 
-__all__ = ["DEFAULT_PLAYER", "PLAYER_SCENES", "PLAYER_THEMES", "player_elements", "player_scene_of"]
+__all__ = ["DEFAULT_PLAYER", "PLAYER_GROUPS", "PLAYER_SCENES", "PLAYER_THEMES", "player_elements", "player_scene_of"]

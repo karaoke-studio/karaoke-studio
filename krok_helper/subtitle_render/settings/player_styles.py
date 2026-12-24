@@ -6,12 +6,13 @@ from math import isfinite
 
 from ..domain.audio_visualizer import AudioVisualizerConfig
 from ..domain.models import TITLE_SCHEME_NAME
-from ..domain.player_scenes import player_elements, player_scene_of
+from ..domain.player_scenes import PLAYER_SCENES, player_elements, player_scene_of
 from ..domain.player_title import title_appearance
 from ..domain.visualizer_elements import VisualizerElements, elements_from_dict, elements_to_dict
 from .visualizer_styles import NamedStyle, NamedStyles, style_name
 
 PLAYER_STYLES_SETTINGS_KEY = "player_styles"
+_HIDDEN_SCENES = "hidden_player_scenes"
 
 
 def _appearance(style, role):
@@ -107,3 +108,21 @@ class PlayerStyle(NamedStyle):
 class PlayerStyles(NamedStyles):
     def __init__(self, store=None):
         super().__init__(PlayerStyle, PLAYER_STYLES_SETTINGS_KEY, store)
+        self._hidden = []
+
+    def hidden(self) -> set[str]:
+        rows = self._store.load().get(_HIDDEN_SCENES) if self._store is not None else self._hidden
+        return {key for key in PLAYER_SCENES if key in rows} if isinstance(rows, list) else set()
+
+    def hide(self, key: str | None) -> None:
+        """Hide a built-in in the picker only. None restores the original list."""
+        def apply(rows):
+            if key is None:
+                return []
+            current = rows if isinstance(rows, list) else []
+            return [scene for scene in PLAYER_SCENES if scene == key or scene in current]
+
+        if self._store is None:
+            self._hidden = apply(self._hidden)
+        else:
+            self._store.update_field(_HIDDEN_SCENES, apply)

@@ -12,7 +12,7 @@ from ....domain.models import Style
 from ....domain.timing import TimingTrack
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, VISUALIZER_ELEMENTS, SpectrumElement, VisualizerElements,
-    with_spectrum_style,
+    SPINNING_COVERS, with_spectrum_style,
 )
 from ....engine.value_signature import value_signature
 from ....native.skia_thumbnails import ThumbnailClip, thumbnail_style
@@ -36,7 +36,7 @@ def loop_time(elapsed_ms: float, period: int = LOOP_MS) -> float:
 
 
 def cover_period(part) -> int:
-    if part.spin and part.shape in ("sleeve", "vinyl"):
+    if part.spin and part.shape in ("sleeve", "vinyl", "disc"):
         return 18_000
     return LOOP_MS
 
@@ -75,7 +75,7 @@ def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, p
     look = thumbnail_style(style if texts else Style())
     if name == ELEMENT_SPECTRUM:
         times, end = tuple(range(LOOP_START_MS, LOOP_START_MS + LOOP_MS, FRAME_MS)), LOOP_START_MS + LOOP_MS
-    elif name == ELEMENT_COVER and part.spin and part.shape in ("sleeve", "vinyl", "cassette"):
+    elif name == ELEMENT_COVER and part.spin and part.shape in SPINNING_COVERS and part.shape != "circle":
         # The record takes nine spectrum loops to turn once. Bound the working set
         # even on high-DPI portrait screens. The tape moves one turn per loop.
         period = cover_period(part)

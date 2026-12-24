@@ -2614,7 +2614,7 @@ def test_player_scene_leaves_backdrop_unchanged_through_undo(qapp, monkeypatch, 
     win = _make_window(qapp, monkeypatch)
     board = win._property_panel._visualizer_board
     empty = win._background_source
-    board._pick_player("hanami")
+    board._pick_player("reel")
     assert win._background_source == empty
     win._undo_edit()
     assert win._background_source == empty
@@ -2629,25 +2629,25 @@ def test_player_scene_leaves_backdrop_unchanged_through_undo(qapp, monkeypatch, 
     assert original.motion == BackgroundMotion("rain", speed=75, scenery="cosmos")
     assert original.color == "#812345"
     count = len(win._undo_stack)
-    board._pick_player("fireflies")
+    board._pick_player("arcade")
     assert len(win._undo_stack) == count + 1
-    summer = win._project_document.audio_visualizer
-    assert summer.enabled and summer.elements.cover.shape == "cassette"
+    player = win._project_document.audio_visualizer
+    assert player.enabled and player.elements.cover.shape == "arcade"
     assert win._background_source == original
     win._undo_edit()
     assert win._background_source == original and win._project_document.audio_visualizer is None
     page.scenery.setCurrentIndex(page.scenery.findData("autumn"))
     win._redo_edit()
-    assert win._project_document.audio_visualizer == summer
+    assert win._project_document.audio_visualizer == player
     assert win._background_source.motion == BackgroundMotion("rain", speed=75, scenery="autumn")
     page.motion.setCurrentIndex(page.motion.findData("none"))
     assert not page.density.isVisibleTo(page) and page.scenery.currentData() == "autumn"
-    assert win._project_document.audio_visualizer == summer
+    assert win._project_document.audio_visualizer == player
     gif = tmp_path / "art.gif"
     gif.write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
     assert win.load_background_image(gif)
     image = win._background_source
-    board._pick_player("snow")
+    board._pick_player("fan")
     assert image.is_gif and win._background_source == image
     win._undo_edit()
     assert win._background_source == image and page.scenery.currentData() == "autumn"

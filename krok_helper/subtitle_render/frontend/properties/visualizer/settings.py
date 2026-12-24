@@ -17,7 +17,7 @@ from ....domain.audio_visualizer import SONG_TEXT_LIMIT, AudioVisualizerConfig
 from ....domain.models import TITLE_SCHEME_NAME, normalize_title_char_role_labels, title_line_units
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, FREQUENCY_RANGES, VisualizerElements,
-    PLAYER_COVERS, frequency_range_of, number_range,
+    PLAYER_COVERS, SPINNING_COVERS, frequency_range_of, number_range,
 )
 from ...widgets.theme import palette, themed
 from ..color_controls import ColorButton, _select_color, display_color, editing_color, selected_color_value
@@ -320,6 +320,8 @@ class CoverSettings(ElementSettings):
         self.shape = WheelFocusedComboBox(self)
         compact_property_control(self.shape)
         for key, text in (("sleeve", "唱片封套"), ("vinyl", "黑胶唱片"), ("cassette", "磁带"), ("print", "拍立得"),
+                          ("reel", "开盘录音机"), ("radio", "木壳收音机"), ("pocket", "随身听"), ("arcade", "掌机"),
+                          ("film", "胶片"), ("fan", "折扇"), ("disc", "镭射光碟"),
                           ("circle", "圆形"), ("rounded", "圆角"), ("square", "方形")):
             add_choice(self.shape, text, key)
         self.shape.currentIndexChanged.connect(lambda _: self._report(shape=self.shape.currentData()))
@@ -333,7 +335,7 @@ class CoverSettings(ElementSettings):
 
     def _show_rows(self, part) -> None:
         self.shape.setCurrentIndex(self.shape.findData(part.shape))
-        self._spin.setVisible(part.shape in ("circle", "sleeve", "vinyl", "cassette"))
+        self._spin.setVisible(part.shape in SPINNING_COVERS)
         self._border.setVisible(part.border > 0)
 
     def show_song(self, config) -> None:

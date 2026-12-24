@@ -1,6 +1,6 @@
 // Artwork for the freely placeable player. Each object is drawn in a 400-unit high box.
-// Only the record and the tape transports move. Reflections stay in the light of the room.
-#include "visualizer_kit.h"
+// Only the discs and the tape transports move. Reflections stay in the light of the room.
+#include "visualizer_player_art.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -12,10 +12,10 @@
 #include <cmath>
 
 namespace subtitle::skia::viz {
-namespace {
+namespace player {
 using Shape = CoverElement::Shape;
 
-SkPaint ink(SkColor4f color, float stroke = 0.f) {
+SkPaint ink(SkColor4f color, float stroke) {
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setColor4f(color);
@@ -155,7 +155,7 @@ void coast(SkCanvas& c, bool blue) {
     c.drawPath(cable.detach(), ink(dark, 2.4f));
 }
 
-void artwork(SkCanvas& c, const SkImage* image, SkRect frame, float corner, bool blue = false) {
+void artwork(SkCanvas& c, const SkImage* image, SkRect frame, float corner, bool blue) {
     SkAutoCanvasRestore save(&c, true);
     c.clipRRect(SkRRect::MakeRectXY(frame, corner, corner), true);
     if (image) {
@@ -329,19 +329,19 @@ void tape(SkCanvas& c, const CoverElement& cover, const SkImage* image, float tu
     }
     edge(c, cover, body, 26);
 }
-} // namespace
+} // namespace player
 
 void drawPlayerCover(SkCanvas& canvas, const CoverElement& cover, const AudioVisualizer& visualizer,
                      int tMs, const SkRect& box, float alpha) {
-    const float width = cover.shape == Shape::Sleeve ? 584.f : cover.shape == Shape::Cassette ? 632.f :
-                        cover.shape == Shape::Print ? 360.f : 400.f;
+    using namespace player;
+    const float width = objectWidth(cover.shape);
     const float scale = std::min(box.width() / width, box.height() / 400.f);
     if (scale <= 0.f) return;
     SkAutoCanvasRestore save(&canvas, true);
     if (alpha < 1.f) canvas.saveLayerAlphaf(&box, alpha);
     canvas.translate(box.centerX() - width * scale * .5f, box.centerY() - 200 * scale);
     canvas.scale(scale, scale);
-    const int period = cover.shape == Shape::Cassette ? 2000 : 18000;
+    const int period = (cover.shape == Shape::Cassette || cover.shape == Shape::Reel) ? 2000 : 18000;
     const float turn = cover.spin ? 360.f * ((tMs - visualizer.startMs) % period) / period : 0;
     const SkImage* image = visualizer.cover.get();
     if (cover.shape == Shape::Sleeve) {
@@ -352,8 +352,10 @@ void drawPlayerCover(SkCanvas& canvas, const CoverElement& cover, const AudioVis
         edge(canvas, cover, SkRect::MakeLTRB(-200, -200, 200, 200), 200);
     } else if (cover.shape == Shape::Cassette) {
         tape(canvas, cover, image, turn, progressAt(visualizer, tMs));
-    } else {
+    } else if (cover.shape == Shape::Print) {
         print(canvas, cover, image);
+    } else {
+        drawObject(canvas, cover, image, turn);
     }
 }
 } // namespace subtitle::skia::viz

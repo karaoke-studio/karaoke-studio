@@ -25,6 +25,7 @@ from krok_helper.subtitle_render.domain.models import Style, TimingTrack
 from krok_helper.subtitle_render.domain.player_scenes import PLAYER_SCENES, player_elements, player_scene_of
 from krok_helper.subtitle_render.domain.visualizer_elements import (
     PLAYER_COVERS,
+    SPINNING_COVERS,
     cover_aspect,
     PROGRESS_MARKERS,
     SPECTRUM_DIRECTIONS,
@@ -92,6 +93,16 @@ def test_player_scenes_fit_above_the_lyrics_and_save_as_editable_parts(scene, as
             assert parts.cover.x + parts.cover.width / 2 < parts.title.x - parts.title.width / 2
         else:
             assert parts.cover.y + parts.cover.height / 2 < parts.title.y - parts.title.height / 2
+
+
+@pytest.mark.parametrize("scene", ["hanami", "fireflies", "snow"])
+def test_previous_player_layouts_still_reflow_without_gallery_cards(scene):
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+
+    parts = player_elements(scene, 16 / 9)
+    assert scene not in PLAYER_SCENES and player_scene_of(parts, 16 / 9) == scene
+    item = PlayerStyle.capture("Earlier", AudioVisualizerConfig(elements=parts), 16 / 9)
+    assert PlayerStyle.parse(item.row()).placed(9 / 16) == player_elements(scene, 9 / 16)
 
 
 def test_each_player_preserves_the_roles_colors_and_audio_response():
@@ -499,7 +510,9 @@ def test_cover_keeps_its_shape_and_only_a_circle_turns(render, tmp_path, cover_f
 @pytest.mark.parametrize("shape", PLAYER_COVERS)
 @pytest.mark.parametrize("target", ["raster", "gpu"])
 def test_player_artwork_needs_no_file_and_accepts_a_replacement(render, tmp_path, cover_file, shape, target):
-    cover = CoverElement(enabled=True, shape=shape, x=.5, y=.5, height=.6, width=.6 * cover_aspect(shape) * HEIGHT / WIDTH)
+    height = min(.6, .9 * WIDTH / HEIGHT / cover_aspect(shape))
+    cover = CoverElement(enabled=True, shape=shape, x=.5, y=.5, height=height,
+                         width=height * cover_aspect(shape) * HEIGHT / WIDTH)
     elements = replace(NOTHING, cover=cover)
     ir = _ir(tmp_path, elements)
     assert "cover_image" not in ir
@@ -507,22 +520,29 @@ def test_player_artwork_needs_no_file_and_accepts_a_replacement(render, tmp_path
     left, top, right, bottom = _extent(_alpha(first) > 128)
     assert left == pytest.approx((1 - cover.width) * WIDTH / 2, abs=3)
     assert right == pytest.approx((1 + cover.width) * WIDTH / 2, abs=3)
-    assert top == pytest.approx(.2 * HEIGHT, abs=9) and bottom == pytest.approx(.8 * HEIGHT, abs=2)
-    assert ((first != later).any()) == (shape != "print")
+    assert top == pytest.approx((1 - height) * HEIGHT / 2, abs=9)
+    assert bottom == pytest.approx((1 + height) * HEIGHT / 2, abs=2)
+    assert (first != later).any() == (shape in SPINNING_COVERS)
     if shape == "sleeve":  # The paper stays upright while the record turns behind it.
         assert np.array_equal(first[:, left:left + 155], later[:, left:left + 155])
     replacement = render(dict(ir, cover_image=cover_file), [600], target)[0]
-    assert ((replacement[..., 1] > 245) & (replacement[..., 0] < 5)).sum() > 100
-    assert ((replacement[..., 2] > 245) & (replacement[..., 0] < 5)).sum() > 100
+    # Folds shade the printed photo on the fan. Both halves must remain visible.
+    high, low = (195, 48) if shape == "fan" else (245, 5)
+    for channel in (1, 2):
+        visible = ((replacement[..., channel] > high) & (replacement[..., 0] < low)
+                   & (replacement[..., 3 - channel] < low))
+        assert visible.sum() > 100
 
 
 @pytest.mark.real_skia
-@pytest.mark.parametrize("shape", ["sleeve", "vinyl"])
+@pytest.mark.parametrize("shape", PLAYER_COVERS)
 def test_player_can_stop_the_record_and_fade_every_layer_together(render, tmp_path, shape):
     cover = CoverElement(enabled=True, x=.5, y=.5, width=.6, height=.6, shape=shape,
                          opacity=.5, border=.3, spin=False)
     early, late = render(_ir(tmp_path, replace(NOTHING, cover=cover)), [600, 2400])
-    assert np.array_equal(early, late)
+    # The amount of tape on each cassette spool tracks play position even with rotation off.
+    if shape != "cassette":
+        assert np.array_equal(early, late)
     assert 126 <= _alpha(early).max() <= 129
 
 

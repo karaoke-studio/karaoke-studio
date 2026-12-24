@@ -34,7 +34,7 @@ from ..titles.settings import small_button
 from .backdrop import BackdropControls
 from .canvas import Frame, Picture
 from .clips import THUMB_SIZE, PictureLine, centered, element_clip, picture_width, player_clip, style_clip
-from .colors import FOLLOWING, follow_background, frame_pixels
+from .colors import FOLLOWING, follow_background, frame_pixels, scene_inks
 from .library import PlayerLibrary, SpectrumLibrary
 from .players import PlayerGallery
 from .settings import CoverSettings, ProgressSettings, SpectrumSettings, TitleSettings
@@ -296,7 +296,10 @@ class VisualizerBoard(QWidget):
         if item is not None:
             return self.player_library.applied(item)
         config = replace(self.config, elements=player_elements(key, self._aspect(), self.elements))
-        return PLAYER_THEMES[key].apply(config) if key in PLAYER_THEMES else config
+        theme = PLAYER_THEMES.get(key)
+        if theme is None:
+            return config
+        return scene_inks(theme, config.elements, self._background_pixels()).apply(config)
 
     def _pick_style(self, entry: StyleEntry) -> None:
         """A style says how the spectrum looks, so choosing one also shows it."""

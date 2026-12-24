@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import QIODevice, QSaveFile
+from PyQt6.QtCore import QIODevice, QSaveFile, QTimer
 from PyQt6.QtWidgets import QFileDialog
 from qfluentwidgets import Action, FluentIcon as FIF, RoundMenu
 
@@ -17,6 +17,12 @@ from ..text import t
 from ..titles.settings import tool_button
 from .colors import FOLLOWING
 from .styles import BUILT_IN, StyleEntry
+
+
+def _menu_action(text, callback):
+    # RoundMenu closes before it triggers the action. Let its mouse event finish
+    # before a modal dialog starts a nested event loop and deletes the menu.
+    return Action(t(text), triggered=lambda: QTimer.singleShot(0, callback))
 
 
 class _Library:
@@ -42,11 +48,10 @@ class _Library:
     def _update(self, name, item):
         try:
             saved = self.store.update(name, item)
+            self.last_choice = "user:" + name if item else ""
+            self._show(saved)
         except OSError:
             fluent_error(self.board, self.message("保存{kind}失败"), t("无法写入设置文件。"))
-            return
-        self.last_choice = "user:" + name if item else ""
-        self._show(saved)
 
     def _put(self, item):
         self.refresh()
@@ -78,8 +83,8 @@ class _Library:
         if item is None:
             return
         menu = RoundMenu(parent=self.board)
-        menu.addAction(Action(t("导出…"), triggered=lambda: self.export(item)))
-        menu.addAction(Action(t("删除样式"), triggered=lambda: self.delete(entry.name)))
+        menu.addAction(_menu_action("导出…", lambda: self.export(item)))
+        menu.addAction(_menu_action("删除样式", lambda: self.delete(entry.name)))
         menu.closedSignal.connect(menu.deleteLater)
         menu.exec(pos)
 
@@ -97,8 +102,11 @@ class _Library:
     def export_current(self):
         self.board.flush()
         key = self.chosen()
-        name = next((card.entry.label for card in self.strip.cards if card.entry.key == key), t("自定义"))
+        name = self._export_name(key)
         self.export(self.capture(name))
+
+    def _export_name(self, key):
+        return next((card.entry.label for card in self.strip.cards if card.entry.key == key), t("自定义"))
 
     def export(self, item):
         path, _ = QFileDialog.getSaveFileName(self.board, self.message("导出{kind}"), self.filename, self.message("{kind} (*.json)"))
@@ -155,21 +163,57 @@ class PlayerLibrary(_Library):
         self.saved = []
         self.last_choice = ""
         self.strip = board.players.strip
+        board.players.removeRequested.connect(self.remove)
+        board.players.restoreRequested.connect(lambda: self._hide(None))
         self._tools(board.players, "保存播放器场景", "导入播放器场景", "导出播放器场景", before_toggle=True)
 
     def capture(self, name):
         return PlayerStyle.capture(name, self.board.config, self.board._aspect(), self.board._host._style)
 
+    def _export_name(self, key):
+        return next((entry.label for entry in self.board.players.entries if entry.key == key), t("自定义"))
+
+    def menu(self, entry, pos):
+        if entry.name:
+            return super().menu(entry, pos)
+        menu = RoundMenu(parent=self.board)
+        menu.addAction(_menu_action("移除内置场景", lambda: self.remove(entry)))
+        menu.closedSignal.connect(menu.deleteLater)
+        menu.exec(pos)
+
+    def remove(self, entry):
+        if entry.name:
+            self.delete(entry.name)
+        elif fluent_question(self.board, t("移除内置场景"),
+                             t("从列表移除「{name}」吗？可随时恢复，已使用它的工程不受影响。", name=entry.label),
+                             default_cancel=True):
+            self._hide(entry.key)
+
+    def _hide(self, key):
+        try:
+            self.store.hide(key)
+        except OSError:
+            fluent_error(self.board, self.message("保存{kind}失败"), t("无法写入设置文件。"))
+            return
+        self.refresh()
+        if key is None:
+            self.board.players.select_group("all")
+
     def _show(self, saved):
-        if self.saved != saved:
-            self.saved = saved
-            self.strip.set_entries([*(StyleEntry(key, {}) for key in PLAYER_SCENES),
-                                    *(StyleEntry("user:" + item.name, {}, item.name) for item in saved)])
+        hidden = self.store.hidden()
+        changed = self.saved != saved
+        self.saved = saved
+        entries = [StyleEntry(key, {}) for key in PLAYER_SCENES if key not in hidden]
+        entries.extend(StyleEntry("user:" + item.name, {}, item.name) for item in saved)
+        self.board.players.set_entries(entries, bool(hidden))
+        if changed:
+            self.strip.refresh()  # A saved scene may have been replaced under the same name.
         self.sync()
 
     def _update(self, name, item):
         super()._update(name, item)
         if item and self.last_choice == "user:" + name:
+            self.board.players.select_group("user")
             self.board.players.expand()
 
     def resolve(self, key):

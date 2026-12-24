@@ -30,14 +30,20 @@ SPECTRUM_BASS = ("center", "left", "right")
 SPECTRUM_PAINTS = ("solid", "along", "tall")
 PROGRESS_MARKERS = ("flower", "dot", "diamond", "bar", "heart", "star", "none")
 PROGRESS_TIMES = ("total", "remaining", "none")
-PLAYER_COVERS = ("sleeve", "vinyl", "cassette", "print")
+_PLAYER_ASPECTS = {
+    "sleeve": 1.46, "vinyl": 1., "cassette": 1.58, "print": .9,
+    "reel": 1.3, "radio": 2.12, "pocket": .64, "arcade": 2.15,
+    "film": 3.24, "fan": 2., "disc": 1.,
+}
+PLAYER_COVERS = tuple(_PLAYER_ASPECTS)
+SPINNING_COVERS = ("circle", "sleeve", "vinyl", "cassette", "reel", "disc")
 COVER_SHAPES = ("circle", "rounded", "square", *PLAYER_COVERS)
 TITLE_ALIGNS = ("left", "center", "right")
 
 
 def cover_aspect(shape: str) -> float:
     """原生画面里封面物件的宽高比，包括露出来的唱片和相纸。"""
-    return {"sleeve": 1.46, "cassette": 1.58, "print": .9}.get(shape, 1.0)
+    return _PLAYER_ASPECTS.get(shape, 1.0)
 
 
 # --------------------------------------------------------------------------- 字段
@@ -308,7 +314,7 @@ __all__ = [
     "ELEMENT_SPECTRUM",
     "ELEMENT_TITLE",
     "FREQUENCY_RANGES",
-    "PLAYER_COVERS",
+    "PLAYER_COVERS", "SPINNING_COVERS",
     "PROGRESS_MARKERS",
     "PROGRESS_TIMES",
     "ProgressElement",
