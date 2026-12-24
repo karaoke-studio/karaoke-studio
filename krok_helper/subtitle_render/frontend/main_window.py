@@ -772,6 +772,7 @@ _TITLE_PREFERENCE_FIELDS = (
     "duration_ms",
     "tail_offset_ms",
     "tail_duration_ms",
+    "scale_pct",
 )
 
 #: 上面那几项里，纯粹的时长字段（``enabled`` / ``layout_index`` 另有存取方式）。
@@ -798,21 +799,18 @@ _TITLE_TIMING_FIELDS = (
 def _edited_title_index(previous: Style, current: Style) -> Optional[int]:
     """差分定位「正在编辑的那个标题条目」。
 
-    首个值不同的下标；新增条目取其落位下标（此时基线按出厂默认比较，
-    记忆结果与既有偏好收敛，通常是无操作）。纯删除条目返回 ``None``——
-    那不是在编辑标题属性，被移位条目的值不该意外覆盖已有习惯。
+    首个值不同的下标。增加、复制或删除条目返回 ``None``——那不是在编辑标题
+    属性：新条目的时段和位置来自所选用途，被移位条目的值也不是刚改的。
     """
     previous_overlays = previous.title_overlays
     current_overlays = current.title_overlays
-    if len(current_overlays) < len(previous_overlays):
+    if len(current_overlays) != len(previous_overlays):
         return None
     for index, (before, after) in enumerate(
         zip(previous_overlays, current_overlays)
     ):
         if before != after:
             return index
-    if len(current_overlays) > len(previous_overlays):
-        return len(previous_overlays)
     return None
 
 
@@ -8039,6 +8037,13 @@ class SubtitleRenderWindow(QWidget):
             }
         )
         preferred = self._preferred_title_for_preferences(self._app_default_style)
+        if preferred.own_layout is not None:
+            own_layout = rescale_preset_layout(
+                preferred.own_layout,
+                self._app_default_style.layout_reference_height,
+                self._style.layout_reference_height,
+            )
+            return replace(base, layout_index=None, own_layout=own_layout)
         name = self._new_project_title_layout_name
         if not name and 1 <= int(preferred.layout_index or 0) <= len(
             self._app_default_style.layouts
@@ -9692,9 +9697,9 @@ class SubtitleRenderWindow(QWidget):
             if title is None:
                 return
             index = max(0, min(int(layout_index), len(self._style.layouts)))
-            if int(title.layout_index or 0) == index:
+            if title.own_layout is None and int(title.layout_index or 0) == index:
                 return
-            self._replace_active_title_overlay(replace(title, layout_index=index))
+            self._replace_active_title_overlay(replace(title, layout_index=index, own_layout=None))
             return
         track = self._active_track()
         if track is None:
@@ -12068,6 +12073,8 @@ class SubtitleRenderWindow(QWidget):
             return (
                 bool(title.enabled),
                 int(title.layout_index or 0),
+                title.own_layout,
+                title.scale_pct,
                 title.scheme_name,
                 *(getattr(title, name) for name in _TITLE_FADE_FIELDS),
                 *(getattr(title, name) for name in _TITLE_TIMING_FIELDS),
@@ -12103,25 +12110,33 @@ class SubtitleRenderWindow(QWidget):
             # 预设库的布局（工程内新建、手动入库后），物化新建工程时按名在
             # 预设库里解析；index 只在旧库（升级迁移时冻结的那份）内解析，
             # 解析不到时按既有缺省回落出厂标题布局。
+            source_title = current_title if title_preference_changed else app_title
+            own_layout = source_title.own_layout
+            if title_preference_changed and own_layout is not None:
+                # 单独设置的位置按像素保存，换算到应用默认样式的基准高度。
+                own_layout = rescale_preset_layout(
+                    own_layout, current.layout_reference_height, self._app_default_style.layout_reference_height,
+                )
+            # 位置单独设置时没有布局名可记，原来记住的名字保持不变。
+            names_layout = title_preference_changed and own_layout is None
             layout_name = (
                 self._layout_name_for_index(current, current_title.layout_index)
-                if title_preference_changed
+                if names_layout
                 else remembered_layout_name
             )
             if (
-                title_preference_changed
+                names_layout
                 and layout_name is None
                 and int(current_title.layout_index or 0) < 0
             ):
                 # 稳定悬空引用 = 「出厂标题布局」：记忆名要记成它的名字，
                 # 不能记成 None（None 表示用户显式选了「全局默认布局」）。
                 layout_name = TITLE_LAYOUT_NAME
-            if title_preference_changed:
+            if names_layout:
                 self._new_project_title_layout_name = layout_name or None
             app_layout_index = self._layout_index_for_name(
                 self._app_default_style, layout_name
             )
-            source_title = current_title if title_preference_changed else app_title
             # 淡入淡出只记"这次真的改过的"：无关编辑（改模式、删窗口）不把
             # 习惯冲回条目旧值。四档字段与自定义时间段共用同一份习惯——
             # 后者的编辑经由 _edited_window_fades 写回同名字段。
@@ -12150,7 +12165,9 @@ class SubtitleRenderWindow(QWidget):
                             if title_preference_changed
                             else bool(app_title.enabled)
                         ),
-                        layout_index=app_layout_index,
+                        layout_index=None if own_layout is not None else app_layout_index,
+                        own_layout=own_layout,
+                        scale_pct=source_title.scale_pct,
                         scheme_name=source_title.scheme_name,
                         **fade_fields,
                         **{
@@ -12263,7 +12280,7 @@ class SubtitleRenderWindow(QWidget):
         app_title = (self._app_default_style.title_overlays or [TitleOverlay()])[0]
         title_habits = {
             name: getattr(app_title, name)
-            for name in (*_TITLE_FADE_FIELDS, *_TITLE_TIMING_FIELDS)
+            for name in (*_TITLE_FADE_FIELDS, *_TITLE_TIMING_FIELDS, "own_layout", "scale_pct")
         }
         # 工程布局目录保留后，标题习惯的布局引用（index 基于冻结旧库）
         # 按名重定位到工程目录，与新增标题条目同口径。
@@ -12286,7 +12303,11 @@ class SubtitleRenderWindow(QWidget):
                     overlay,
                     scheme_name=app_title.scheme_name,
                     **title_habits,
-                    **title_layout_changes,
+                    **{
+                        # 单独设置位置的标题没有布局引用，重置后要补上一个。
+                        "layout_index": app_title.layout_index if overlay.layout_index is None else overlay.layout_index,
+                        **title_layout_changes,
+                    },
                 )
                 for overlay in deepcopy(self._style.title_overlays)
             ],

@@ -44,6 +44,7 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
     appearance_role_source,
     style_for_role,
 )
+from krok_helper.subtitle_render.engine.style.title_semantics import scale_title_px
 
 # Schema 3：发射边界去重表（fx_color_table / fx_paint_table / line_layout_table）、
 # 字符缺省字段省发、导唱符轮廓坐标 2 位小数、可选 vector_glyphs_hash 门
@@ -466,7 +467,8 @@ def title_overlay_to_ir(
     payload.pop("inline_guide_symbols", None)
     payload["latin_font_size_px"] = max(
         int(
-            scheme.latin_font_size_px
+            # ``title`` 的字号已经按标题大小缩放过，方案里的英数字号还没有。
+            scale_title_px(scheme.latin_font_size_px, title.scale_pct)
             if scheme is not None and scheme.latin_font_size_px is not None
             else title.font_size_px
         ),

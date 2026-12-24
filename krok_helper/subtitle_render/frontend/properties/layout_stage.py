@@ -12,7 +12,7 @@ from PyQt6.QtCore import QEvent, QSignalBlocker, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
 from qfluentwidgets import CheckBox, FluentIcon as FIF, TransparentToolButton
 
-from ...engine.style.title_semantics import title_layout_source
+from ...engine.style.title_semantics import title_layout, title_layout_source
 from ...engine.value_signature import value_signature
 from ..widgets.theme import palette, themed
 from .controls.inputs import WheelFocusedComboBox
@@ -344,7 +344,7 @@ class LayoutStage(QWidget):
         """Whether a title that is switched on uses the layout being edited."""
         style = self.appearance
         layout = title_layout_source(style, self.source.layout_index)
-        return any(title.enabled and title_layout_source(style, title.layout_index) is layout
+        return any(title.enabled and title_layout(style, title) is layout
                    for title in style.title_overlays)
 
     # ------------------------------------------------------------------ video

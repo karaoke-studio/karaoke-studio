@@ -431,6 +431,16 @@ class TitleOverlay:
     这些字段原样保留不参与渲染；入场/退场效果仍各自选择。来源缺失时按
     独立处理，删除来源前由宿主把解析结果固化回本条目。"""
 
+    own_layout: Optional[LyricsLayout] = None
+    """只属于本标题的位置；有值时不看 ``layout_index``（此时它为 ``None``）。
+    字段含义与布局方案相同，改它不会影响歌词和其他标题。"""
+
+    scale_pct: int = 100
+    """标题大小，相对所用配色方案里的字号；描边、发光和阴影一起缩放。"""
+
+
+TITLE_SCALE_RANGE = (20, 500)
+
 
 TITLE_TIMING_FIELDS: tuple[str, ...] = (
     "show_mode",
@@ -3760,7 +3770,7 @@ def _migrate_title_references(changes: dict) -> None:
     titles_changed = False
     layouts = list(changes.get("layouts") or [])
     for title in titles:
-        if title.layout_index is not None:
+        if title.layout_index is not None or title.own_layout is not None:
             migrated_titles.append(title)
             continue
         layouts.append(
@@ -3828,8 +3838,8 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
     def scaled(value: int) -> int:
         return int(new_height * (int(value) / reference))
 
-    layouts = [
-        replace(
+    def scaled_layout(layout: LyricsLayout) -> LyricsLayout:
+        return replace(
             layout,
             line_y_margin_px=scaled(layout.line_y_margin_px),
             line_gap_px=scaled(layout.line_gap_px),
@@ -3850,7 +3860,13 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
                 None if layout.ruby_gap_px is None else scaled(layout.ruby_gap_px)
             ),
         )
-        for layout in style.layouts
+
+    layouts = [scaled_layout(layout) for layout in style.layouts]
+    titles = [
+        title
+        if title.own_layout is None
+        else replace(title, own_layout=scaled_layout(title.own_layout))
+        for title in style.title_overlays
     ]
     margin = scaled(style.horizontal_margin_px)
     return replace(
@@ -3870,6 +3886,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
         upper_line_left_margin_px=margin,
         lower_line_right_margin_px=margin,
         layouts=layouts,
+        title_overlays=titles,
         layout_reference_height=new_height,
     )
 
@@ -4459,6 +4476,12 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         payload["title_id"] = title.title_id
     if title.time_source_id:
         payload["time_source_id"] = title.time_source_id
+    if title.own_layout is not None:
+        # 旧版本不认识 own_layout，会把这几个字段换算成一个布局。
+        payload.update(title_anchor_fields(title.own_layout), layout_index=None)
+        payload["own_layout"] = lyrics_layout_to_dict(title.own_layout)
+    if title.scale_pct != 100:
+        payload["scale_pct"] = title.scale_pct
     if title.glow is not None:
         payload["glow"] = paint_fill_to_dict(title.glow)
     if title.shadow_blur_px:
@@ -4618,7 +4641,26 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
         ],
         title_id=str(payload.get("title_id") or "").strip(),
         time_source_id=str(payload.get("time_source_id") or "").strip() or None,
+        own_layout=(
+            lyrics_layout_from_dict(payload["own_layout"])
+            if isinstance(payload.get("own_layout"), dict)
+            else None
+        ),
+        scale_pct=min(max(_int_value(payload.get("scale_pct"), 100), TITLE_SCALE_RANGE[0]), TITLE_SCALE_RANGE[1]),
     )
+
+
+def title_anchor_fields(layout) -> dict[str, object]:
+    """布局对应的标题锚点字段。``layout`` 是 ``LyricsLayout`` 或全局 ``Style``。"""
+    horizontal = (list(layout.line_alignments) or ["left"])[0]
+    vertical = layout.line_y_position
+    return {
+        "anchor": "center" if (vertical, horizontal) == ("center", "center") else f"{vertical}_{horizontal}",
+        "align": horizontal,
+        "offset_x": int(layout.horizontal_margin_px),
+        "offset_y": int(layout.line_y_margin_px),
+        "line_gap_px": int(layout.line_gap_px),
+    }
 
 
 def title_line_units(line: str) -> list[str]:

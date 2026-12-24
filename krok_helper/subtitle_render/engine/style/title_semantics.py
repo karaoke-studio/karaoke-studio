@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.domain.models import (
     TITLE_TIMING_FIELDS,
     Style,
     TitleOverlay,
+    title_anchor_fields,
     title_fallback_layout,
     title_line_units,
 )
@@ -39,6 +40,13 @@ def title_layout_source(style: Style, index: Optional[int]):
     return title_fallback_layout(style)
 
 
+def title_layout(style: Style, title: TitleOverlay):
+    """标题实际使用的位置：自己的优先，其次是引用的布局方案。"""
+    if title.own_layout is not None:
+        return title.own_layout
+    return title_layout_source(style, title.layout_index)
+
+
 def title_layout_char_value(style: Style, title: TitleOverlay, field_name: str):
     """Resolve one layout-owned character-typography field for a title.
 
@@ -47,7 +55,7 @@ def title_layout_char_value(style: Style, title: TitleOverlay, field_name: str):
     ``Style``）。``layout_index`` 为 ``None``（旧工程显式锚点字段）时没有
     布局来源，退回全局样式，保持迁移前行为。
     """
-    source = title_layout_source(style, title.layout_index)
+    source = title_layout(style, title)
     if source is not None:
         value = getattr(source, field_name, None)
         if value is not None:
@@ -173,29 +181,38 @@ def resolve_title_overlay(
                 else merged.shadow_offset_y
             ),
         )
-    source = title_layout_source(style, title.layout_index)
+    source = title_layout(style, title)
     if source is not None:
-        alignments = list(source.line_alignments) or ["left"]
-        horizontal = alignments[0]
-        vertical = source.line_y_position
         letter_spacing = getattr(source, "letter_spacing_px", None)
         if letter_spacing is None:
             letter_spacing = style.letter_spacing_px
-        changes.update(
-            anchor=(
-                "center"
-                if (vertical, horizontal) == ("center", "center")
-                else f"{vertical}_{horizontal}"
-            ),
-            align=horizontal,
-            offset_x=int(source.horizontal_margin_px),
-            offset_y=int(source.line_y_margin_px),
-            line_gap_px=int(source.line_gap_px),
-            letter_spacing_px=int(letter_spacing),
-        )
-    if not changes:
+        changes.update(title_anchor_fields(source), letter_spacing_px=int(letter_spacing))
+    if changes:
+        title = replace(title, **changes)
+    return _scale_title(title, title.scale_pct)
+
+
+_SCALED_TITLE_FIELDS = (
+    "font_size_px", "letter_spacing_px", "stroke_width_px", "stroke2_width_px", "glow_radius_px",
+    "shadow_offset_x", "shadow_offset_y", "shadow_blur_px", "shadow_spread_px",
+)
+
+
+def _scale_title(title: TitleOverlay, percent: int, *, keep: tuple[str, ...] = ()) -> TitleOverlay:
+    if percent == 100:
         return title
-    return replace(title, **changes)
+    return replace(title, **{
+        name: scale_title_px(getattr(title, name), percent)
+        for name in _SCALED_TITLE_FIELDS if name not in keep
+    })
+
+
+def scale_title_px(value: int, percent: int) -> int:
+    """缩小时不会把细描边和小字缩没。"""
+    if percent == 100 or not value:
+        return int(value)
+    scaled = round(value * percent / 100)
+    return scaled or (1 if value > 0 else -1)
 
 
 def title_row_alignments(
@@ -210,7 +227,7 @@ def title_row_alignments(
     """
     count = max(int(row_count), 0)
     if style is not None:
-        source = title_layout_source(style, title.layout_index)
+        source = title_layout(style, title)
         if source is not None:
             alignments = list(source.line_alignments) or ["left"]
             last = len(alignments) - 1
@@ -222,7 +239,7 @@ def title_row_offsets(
     style: Optional[Style], title: TitleOverlay, row_count: int, *, vertical: bool = False,
 ) -> list[int]:
     """Titles consume layout slots top-down, just like their row alignments."""
-    source = title_layout_source(style, title.layout_index) if style is not None else None
+    source = title_layout(style, title) if style is not None else None
     if source is None:
         return [0] * row_count
     offsets = source.line_offsets_y if vertical else source.line_offsets_x
@@ -241,8 +258,8 @@ def resolve_title_role_overlay(
         return base
     merged = style_for_role(style, role_label)
     colors = effective_karaoke_colors(merged).before
-    layout_source = title_layout_source(style, base.layout_index)
-    return replace(
+    layout_source = title_layout(style, base)
+    role = replace(
         base,
         font_family=merged.font_family,
         font_family_latin=merged.font_family_latin,
@@ -286,6 +303,8 @@ def resolve_title_role_overlay(
             else merged.shadow_offset_y
         ),
     )
+    # ``base`` 已经按标题大小缩放过，这里只缩放换成角色方案的那些值。
+    return _scale_title(role, base.scale_pct, keep=("letter_spacing_px",) if layout_source is not None else ())
 
 
 _TITLE_SEPARATOR_CHARS = " \t/|・-–—~　"

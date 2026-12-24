@@ -39,11 +39,14 @@ from krok_helper.subtitle_render.domain.models import (
     PRESET_REFERENCE_HEIGHT,
     STYLE_APPEARANCE_FIELDS,
     TITLE_LAYOUT_NAME,
+    TITLE_SCALE_RANGE,
     TITLE_SCHEME_NAME,
     Style,
     StylePreset,
     SubtitleStyleScheme,
     TitleOverlay,
+    lyrics_layout_from_dict,
+    lyrics_layout_to_dict,
     migrate_legacy_app_title_default,
     style_from_dict,
     style_to_dict,
@@ -595,6 +598,9 @@ def load_app_style_preferences(
             elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 title_fades[name] = max(int(value), 0)
     title_timing = _title_timing_from_payload(defaults.get("title_timing"))
+    title_place = _title_place_from_payload(defaults.get("title_place"))
+    if title_place["own_layout"] is not None:
+        title_layout_index = None
     app_default_style = replace(
         normalized_style,
         custom_style_schemes={TITLE_SCHEME_NAME: deepcopy(title_scheme)},
@@ -607,6 +613,7 @@ def load_app_style_preferences(
                 scheme_name=title_scheme_name,
                 **title_fades,
                 **title_timing,
+                **title_place,
             )
         ],
     )
@@ -633,6 +640,17 @@ def load_app_style_preferences(
             else None
         ),
     )
+
+
+def _title_place_from_payload(payload: object) -> dict[str, object]:
+    """标题单独设置的位置与大小；没有保存过时跟随 ``title_layout_name``。"""
+    payload = payload if isinstance(payload, dict) else {}
+    layout, scale = payload.get("own_layout"), payload.get("scale_pct")
+    valid_scale = isinstance(scale, int) and not isinstance(scale, bool)
+    return {
+        "own_layout": lyrics_layout_from_dict(layout) if isinstance(layout, dict) else None,
+        "scale_pct": min(max(scale, TITLE_SCALE_RANGE[0]), TITLE_SCALE_RANGE[1]) if valid_scale else 100,
+    }
 
 
 def _title_timing_from_payload(payload: object) -> dict[str, object]:
@@ -834,6 +852,14 @@ def prepare_app_preferences(
         if isinstance(default_title.scheme_name, str) and default_title.scheme_name
         else None
     )
+    own_layout = default_title.own_layout
+    if own_layout is None and default_title.scale_pct == 100:
+        new_project_defaults.pop("title_place", None)
+    else:
+        new_project_defaults["title_place"] = {
+            "own_layout": None if own_layout is None else lyrics_layout_to_dict(own_layout),
+            "scale_pct": default_title.scale_pct,
+        }
     new_project_defaults["title_fades"] = merge_app_setting_field(
         new_project_defaults.get("title_fades"),
         {name: getattr(default_title, name) for name in TITLE_FADE_FIELDS},

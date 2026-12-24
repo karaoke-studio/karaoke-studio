@@ -341,6 +341,8 @@ def style_for_new_project(
     loaded_names = {layout.name for layout in loaded}
 
     def _resolve_title(title: TitleOverlay) -> TitleOverlay:
+        if title.own_layout is not None:
+            return title
         name: str | None = title_layout_name
         if not name:
             index = title.layout_index

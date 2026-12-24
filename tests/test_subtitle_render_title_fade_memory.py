@@ -289,8 +289,7 @@ def test_the_edited_entry_is_the_one_remembered(make_window) -> None:
 def test_deleting_an_entry_does_not_shift_the_memory(make_window) -> None:
     """删除条目不是编辑属性：已有习惯不被移位条目的值覆盖。"""
     window = make_window()
-    # 分两步播种（与真实 UI 一致：新增条目是独立的追加操作），
-    # 让记忆最终落在第二条的 250 / 全程显示上。
+    # 新增条目本身不算习惯，改第二条之后记忆才落在它的 250 / 全程显示上。
     _set_titles(
         window,
         [TitleOverlay(enabled=True, name="标题 1", fade_in_ms=999, show_mode="head")],
@@ -299,9 +298,14 @@ def test_deleting_an_entry_does_not_shift_the_memory(make_window) -> None:
         window,
         [
             window._style.title_overlays[0],
-            TitleOverlay(
-                enabled=True, name="标题 2", fade_in_ms=250, show_mode="whole"
-            ),
+            TitleOverlay(enabled=True, name="标题 2"),
+        ],
+    )
+    _set_titles(
+        window,
+        [
+            window._style.title_overlays[0],
+            replace(window._style.title_overlays[1], fade_in_ms=250, show_mode="whole"),
         ],
     )
     assert window._app_default_style.title_overlays[0].fade_in_ms == 250
@@ -449,3 +453,38 @@ def test_a_new_time_segment_starts_from_the_remembered_fades(
     windows = second._style.title_overlays[0].custom_windows
     assert len(windows) == 2
     assert (windows[1].fade_in_ms, windows[1].fade_out_ms) == (800, 700)
+
+
+def test_own_position_and_size_carry_over_to_the_next_window(make_window) -> None:
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+
+    place = LyricsLayout(line_y_position="top", line_y_margin_px=33, horizontal_margin_px=44,
+                         line_alignments=["right"])
+    window = make_window()
+    _edit_title(window, layout_index=None, own_layout=place, scale_pct=150)
+    window._save_persisted_state()
+
+    title = make_window()._new_title_entry_defaults()
+    assert (title.own_layout, title.layout_index, title.scale_pct) == (place, None, 150)
+
+
+def test_picking_a_layout_again_forgets_the_own_position(make_window) -> None:
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+
+    window = make_window()
+    _edit_title(window, layout_index=None, own_layout=LyricsLayout())
+    _edit_title(window, layout_index=1, own_layout=None)
+    window._save_persisted_state()
+
+    title = make_window()._new_title_entry_defaults()
+    assert title.own_layout is None and title.layout_index is not None
+
+
+def test_adding_a_title_does_not_change_the_habits(make_window) -> None:
+    window = make_window()
+    _edit_title(window, show_mode="head", duration_ms=4000)
+    first = window._style.title_overlays[0]
+    _set_titles(window, [first, replace(first, name="片尾", show_mode="tail", scale_pct=70)])
+
+    remembered = window._app_default_style.title_overlays[0]
+    assert (remembered.show_mode, remembered.scale_pct) == ("head", 100)
