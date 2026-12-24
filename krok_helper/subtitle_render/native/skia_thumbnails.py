@@ -59,7 +59,7 @@ class ThumbnailLoop:
     pixel_size: tuple[int, int]
     rows: tuple[ThumbnailRow, ...] = ()
     pieces: tuple[RowLayer | None, ...] = ()  # ``None`` where nothing was drawn.
-    title_row_heights: tuple[float, ...] = ()
+    title_row_sizes: tuple[tuple[float, float], ...] = ()
 
     @property
     def nbytes(self) -> int:
@@ -322,7 +322,7 @@ class SkiaThumbnailRenderer:
         """Launch the sidecar ahead of the first clip."""
         self._ensure()
 
-    def open(self, clip: ThumbnailClip, heights: list | None = None) -> tuple[ThumbnailRow, ...]:
+    def open(self, clip: ThumbnailClip, sizes: list | None = None) -> tuple[ThumbnailRow, ...]:
         """Compile ``clip`` and return its measured rows; ``frames_at`` then draws any of its timestamps."""
         width, height = clip.logical_size
         options = {}
@@ -332,7 +332,7 @@ class SkiaThumbnailRenderer:
                 rows[:] = thumbnail_rows(prepared, width, height)
             options["on_layout"] = capture
         if clip.title_row_view is not None:
-            options["title_row_view"] = replace(clip.title_row_view, report=heights.extend)
+            options["title_row_view"] = replace(clip.title_row_view, report=sizes.extend)
         self._ensure().configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
                                  fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
         return tuple(rows)
@@ -344,13 +344,13 @@ class SkiaThumbnailRenderer:
     def render(self, clip: ThumbnailClip) -> ThumbnailLoop:
         """Render one frame per distinct timestamp; raises on any renderer failure."""
         try:
-            heights = []
-            rows = self.open(clip, heights)
+            sizes = []
+            rows = self.open(clip, sizes)
             times = sorted({int(t) for t in clip.times_ms})
             frames: dict[int, QImage] = {}
             for start in range(0, len(times), _CHUNK_FRAMES):
                 frames.update(self.frames_at(times[start:start + _CHUNK_FRAMES]))
-            loop = replace(crop_loop(frames, clip.pixel_size), rows=rows, title_row_heights=tuple(heights))
+            loop = replace(crop_loop(frames, clip.pixel_size), rows=rows, title_row_sizes=tuple(sizes))
             if clip.cut_frames:
                 return cut_frames(loop, clip.dpr)
             return split_page_rows(loop, clip.dpr) if clip.split_rows else loop

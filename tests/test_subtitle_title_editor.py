@@ -50,7 +50,7 @@ def _sprites(view, width=400):
 @pytest.fixture
 def canvas(qapp):
     title = _title()
-    view = TitleRows(Style(title_overlays=[title]), title, TRACK, SIZE, (40,) * 4)
+    view = TitleRows(Style(title_overlays=[title]), title, TRACK, SIZE, ((400, 40),) * 4)
     canvas = TitleRowCanvas(SIZE)
     canvas.resize(960, 540)
     canvas.show_rows(view, {0}, current=0, faint=False)
@@ -167,6 +167,92 @@ def test_keys_move_the_rows_and_escape_takes_a_drag_back(canvas):
     assert canvas.inks() == before and len(edited) == 2
     QTest.keySequence(canvas, "Ctrl+A")
     assert canvas.rows == {0, 1, 2, 3}
+
+
+def _numbers(canvas) -> dict:
+    canvas.grab()
+    return {(measure.kind, min(measure.rows)): round(measure.value) for measure, _ in canvas._labels}
+
+
+def _number(canvas, kind, row) -> QPointF:
+    canvas.grab()
+    return next(box.center() for measure, box in canvas._labels if (measure.kind, min(measure.rows)) == (kind, row))
+
+
+def test_the_distances_of_the_selected_rows_are_written_beside_them(canvas):
+    canvas.picked.emit({0, 1, 2, 3})
+    # One number for the gaps as long as they are the same, and every edge of the picture.
+    assert _numbers(canvas) == {("gap", 0): 10, ("left", 0): 60, ("right", 0): 1460, ("top", 0): 60, ("bottom", 0): 830}
+    assert {measure.kind for measure, _ in canvas._labels if measure.own} == {"gap", "left", "top"}
+    canvas.picked.emit({1})
+    assert _numbers(canvas) == {("gap", 1): 10, ("gap", 2): 10, ("left", 1): 60, ("right", 1): 1460}
+    canvas.view = canvas.view.set_gap({1}, 35)
+    canvas.picked.emit({0, 1, 2, 3})
+    assert [value for (kind, _), value in _numbers(canvas).items() if kind == "gap"] == [35, 10, 10]
+    boxes = [box for _, box in canvas._labels]
+    assert not any(a.intersects(b) for i, a in enumerate(boxes) for b in boxes[:i])
+    canvas.guides = False
+    assert not _numbers(canvas)
+
+
+def test_several_groups_show_the_margins_they_are_placed_by(canvas):
+    canvas.view = canvas.view.corner({2, 3}, "bottom", "right")
+    canvas.picked.emit({0, 1, 2, 3})
+    assert _numbers(canvas) == {("gap", 0): 10, ("left", 0): 60, ("top", 0): 60,
+                                ("gap", 2): 10, ("right", 2): 60, ("bottom", 2): 60}
+    # A row that was moved out of line is as far away as it looks.
+    canvas.view = canvas.view.move({1}, 0, 7)
+    canvas.picked.emit({1})
+    assert _numbers(canvas)["gap", 1] == 17 and not canvas._labels[0][0].own
+
+
+def test_a_number_can_be_dragged(canvas):
+    edited = []
+    canvas.edited.connect(edited.append)
+    canvas.snap = False
+    canvas.picked.emit({0, 1, 2, 3})
+    start = _number(canvas, "gap", 0)
+    _drag(canvas, start, start + _at(canvas, 50, 20) - _at(canvas, 0, 0))
+    assert edited[-1].place(0).line_gap_px == 30 and canvas.rows == {0, 1, 2, 3}
+    start = _number(canvas, "right", 0)
+    _drag(canvas, start, start + _at(canvas, 100, 90) - _at(canvas, 0, 0))
+    place = edited[-1].place(0)
+    assert (place.horizontal_margin_px, place.line_y_margin_px) == (160, 60)  # Only sideways.
+    canvas.view = canvas.view.corner({2, 3}, "bottom", "left")
+    canvas.picked.emit({2, 3})
+    start = _number(canvas, "gap", 2)
+    _drag(canvas, start, start + _at(canvas, 0, -20) - _at(canvas, 0, 0))
+    assert edited[-1].gaps({3}) == [50] and edited[-1].gaps({1}) == [30]
+    # Another group is changed without selecting it alone.
+    canvas.picked.emit({0, 1, 2, 3})
+    start = _number(canvas, "bottom", 2)
+    _drag(canvas, start, start + _at(canvas, 0, -40) - _at(canvas, 0, 0))
+    assert edited[-1].place(2).line_y_margin_px == edited[-2].place(2).line_y_margin_px + 40
+    assert edited[-1].place(0) == edited[-2].place(0) and len(edited) == 4
+
+
+def test_a_number_can_be_typed(canvas):
+    edited = []
+    canvas.edited.connect(edited.append)
+    canvas.picked.emit({0, 1, 2, 3})
+
+    def write(kind, value, key=Qt.Key.Key_Return):
+        point = _number(canvas, kind, 0)
+        QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, PLAIN, point.toPoint())
+        assert not canvas.number.isHidden() and canvas.rect().contains(canvas.number.geometry())
+        canvas.number.setValue(value)
+        QTest.keyClick(canvas.number, key)
+        assert canvas.number.isHidden()
+
+    write("gap", 24)
+    write("left", 200)
+    write("bottom", 500)
+    place = edited[-1].place(0)
+    assert (place.line_gap_px, place.horizontal_margin_px) == (24, 200) and _numbers(canvas)["bottom", 0] == 500
+    write("top", 5, Qt.Key.Key_Escape)
+    assert len(edited) == 3
+    write("top", round(place.line_y_margin_px))
+    assert len(edited) == 3  # Nothing changed.
 
 
 def test_a_click_on_another_title_picks_that_title(canvas):

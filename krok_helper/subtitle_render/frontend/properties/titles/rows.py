@@ -34,16 +34,16 @@ _NOT_MOVED = {"align": None, "offset_x": 0, "offset_y": 0}
 class TitleRows:
     """One title and where its rows are. Every edit returns a new one and leaves this as it was.
 
-    ``heights`` are those of the visible rows in the last picture. Until there is
-    one, the font sizes tell nearly the same.
+    ``sizes`` are those of the visible rows in the last picture. Until there is
+    one, the font sizes tell nearly the same heights.
     """
 
-    def __init__(self, style, title, track, size, heights=()):
+    def __init__(self, style, title, track, size, sizes=()):
         self.style, self.title, self.track, self.size = style, title, track, size
         self.count = title.text_template.count("\n") + 1
         self.shown = title_template_rows(title, track)
         self.texts = dict(zip(self.shown, resolve_title_text(title, track).split("\n")))
-        self._heights = tuple(heights)
+        self._sizes = tuple(sizes)
         self.resolved = resolve_title_overlay(style, title)
         self.groups = title_groups(style, title, self.count)
 
@@ -53,13 +53,18 @@ class TitleRows:
     def follow(self, style, title, track, size) -> TitleRows:
         """The same measured rows for a title that was changed since."""
         after = TitleRows(style, title, track, size)
-        if size == self.size and len(self._heights) == len(self.shown) == len(after.shown):
-            after._heights = tuple(height * after.percent(new) / self.percent(old)
-                                   for height, old, new in zip(self._heights, self.shown, after.shown))
+        if size == self.size and self.sized and len(self.shown) == len(after.shown):
+            factors = [after.percent(new) / self.percent(old) for old, new in zip(self.shown, after.shown)]
+            after._sizes = tuple((width * factor, height * factor)
+                                 for (width, height), factor in zip(self._sizes, factors))
         return after
 
-    def measured(self, heights) -> TitleRows:
-        return TitleRows(self.style, self.title, self.track, self.size, heights)
+    def measured(self, sizes) -> TitleRows:
+        return TitleRows(self.style, self.title, self.track, self.size, sizes)
+
+    @property
+    def sized(self) -> bool:
+        return len(self._sizes) == len(self.shown)
 
     # ------------------------------------------------------------------ reading
 
@@ -128,8 +133,8 @@ class TitleRows:
 
     @cached_property
     def heights(self) -> dict[int, float]:
-        if len(self._heights) == len(self.shown):
-            return dict(zip(self.shown, self._heights))
+        if self.sized:
+            return {row: height for row, (_, height) in zip(self.shown, self._sizes)}
         looks = {row: scaled_title_row(self.title, self.item(row), self.look(row)) for row in self.shown}
         return {row: look.font_size_px + look.stroke_width_px for row, look in looks.items()}
 
@@ -153,6 +158,12 @@ class TitleRows:
         margin = title_group_anchor(self.resolved, self.group(row))["offset_x"]
         x = {"left": margin, "right": self.size[0] - margin}.get(side, self.size[0] / 2)
         return side, x + dx, self.tops[row] + dy
+
+    def frame(self, row) -> QRectF:
+        """The box of a measured row that margins and gaps count from. Glyphs may be smaller."""
+        side, x, y = self._origin(row)
+        width, height = self._sizes[self.shown.index(row)]
+        return QRectF(x - {"left": 0, "right": width}.get(side, width / 2), y, width, height)
 
     def carried(self, before: TitleRows, row: int, ink: QRectF, box: QRectF) -> QRectF:
         """Where a box from a picture of ``before`` is now. ``ink`` is the row in that picture."""

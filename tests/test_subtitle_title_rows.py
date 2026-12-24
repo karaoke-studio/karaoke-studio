@@ -50,7 +50,7 @@ def _style(*titles, **changes):
 
 
 def _rows(title, heights=(40, 40, 40, 40, 40), track=TRACK):
-    return TitleRows(_style(title), title, track, SIZE, heights)
+    return TitleRows(_style(title), title, track, SIZE, [(300, height) for height in heights])
 
 
 def _tops(view):
@@ -145,7 +145,7 @@ def test_a_group_no_longer_follows_the_rows_above():
     assert [group.start for group in view.groups] == [0, 3]
     assert _tops(view)[4] == 1080 - 50 - 40
     longer = TitleOverlaysController().update(_style(view.title), 0, {"text_template": "A\nB\nC\nNew\nD\nE"})
-    after = TitleRows(longer, longer.title_overlays[0], TRACK, SIZE, (40,) * 6)
+    after = TitleRows(longer, longer.title_overlays[0], TRACK, SIZE, ((300, 40),) * 6)
     assert _tops(after)[5] == _tops(view)[4] and _tops(after)[0] == _tops(view)[0]
 
 
@@ -311,6 +311,29 @@ def test_rows_are_placed_alike_with_and_without_an_animation(binary, effect):
     assert _boxes(_picture(binary, moving)[0]) == still
 
 
+def test_margins_and_gaps_count_from_the_boxes_the_renderer_uses(binary):
+    from krok_helper.subtitle_render.frontend.properties.titles.picture import sprites, titles_clip
+    from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
+    from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer
+
+    _, style = sample()
+    title = _drawn(binary, {1: TitleRowStyle(align="right", scale_pct=50), 2: TitleRowStyle(align="center", gap_px=9)})
+    clip = titles_clip(style, [], TRACK, (640, 360), 640, rows=title)
+    list(iter_prepare_skia_fallbacks(clip.track, clip.style, ()))
+    renderer = SkiaThumbnailRenderer(binary)
+    try:
+        loop = renderer.render(clip)
+    finally:
+        renderer.close()
+    view = TitleRows(style, title, TRACK, (640, 360), loop.title_row_sizes)
+    place, frames = view.place(0), [view.frame(row) for row in range(3)]
+    assert (frames[0].left(), frames[0].top()) == (place.horizontal_margin_px, place.line_y_margin_px)
+    assert frames[1].right() == 640 - place.horizontal_margin_px
+    assert frames[2].center().x() == 320 and frames[2].top() - frames[1].bottom() == 9
+    for frame, sprite in zip(frames, sprites(loop, (640, 360)), strict=True):
+        assert frame.adjusted(-2, -2, 2, 2).contains(sprite.ink) and sprite.ink.width() > frame.width() * .8
+
+
 def test_the_editor_gets_a_picture_of_every_row(binary, monkeypatch):
     from krok_helper.subtitle_render.frontend.properties.titles.picture import sprites, titles_clip
     from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
@@ -330,7 +353,7 @@ def test_the_editor_gets_a_picture_of_every_row(binary, monkeypatch):
     finally:
         renderer.close()
     (_, whole), (_, first, second, blank, last) = (sprites(loop, (640, 360)) for loop in loops)
-    assert blank is None and not loops[0].title_row_heights
-    assert loops[1].title_row_heights == pytest.approx((45, 22, 45, 45))  # With the outline
+    assert blank is None and not loops[0].title_row_sizes
+    assert [height for _, height in loops[1].title_row_sizes] == pytest.approx((45, 22, 45, 45))  # With the outline
     assert first.ink.united(second.ink).united(last.ink) == whole.ink
     assert first.ink.bottom() < second.ink.top() < last.ink.top()

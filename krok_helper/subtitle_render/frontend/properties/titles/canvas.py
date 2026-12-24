@@ -25,6 +25,7 @@ class TitlePicture(QWidget):
         self.output = size
         self.sprites = {}
         self.faint = False  # The selected title is switched off.
+        self.room = (0, 0)  # Kept free on each side of the screen.
         self.background: QColor = QColor("black")
         self.image = None
         self.cover = False
@@ -48,7 +49,7 @@ class TitlePicture(QWidget):
 
     def screen(self) -> tuple[QRectF, float]:
         width, height = self.output
-        scale = min(self.width() / width, self.height() / height)
+        scale = max(min((self.width() - 2 * self.room[0]) / width, (self.height() - 2 * self.room[1]) / height), .01)
         rect = QRectF(0, 0, width * scale, height * scale)
         rect.moveCenter(QRectF(self.rect()).center())
         return rect, scale
@@ -108,6 +109,7 @@ class TitlePicture(QWidget):
         self._paint_guides(painter, p, rect, scale)
         self._paint_frame(painter, p)
         painter.restore()
+        self._paint_measures(painter, rect, scale)
         if self.message:
             painter.setFont(self._font(12))
             box = QRectF(painter.fontMetrics().boundingRect(
@@ -125,6 +127,9 @@ class TitlePicture(QWidget):
 
     def _paint_frame(self, painter, p):
         raise NotImplementedError
+
+    def _paint_measures(self, painter, rect, scale):
+        """Numbers may lie outside the screen."""
 
     def _font(self, pixels):
         font = QFont(self.font())

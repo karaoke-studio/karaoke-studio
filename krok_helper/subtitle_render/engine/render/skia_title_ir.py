@@ -267,7 +267,7 @@ class TitleRowView:
     title_id: str
     first_ms: int
     slot_ms: int
-    report: Callable[[list[float]], object] | None = None  # Receives the height of every row.
+    report: Callable[[list[tuple[float, float]]], object] | None = None  # Receives the size of every row.
 
     def lines(self, title, lines):
         for line in lines:

@@ -520,8 +520,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     if vertical_ruby is None:
         if title is not None:
             baselines = title_row_baselines(title, track, measured, kwargs['height'])
-            if on_title_rows is not None:
-                on_title_rows([ascent + descent for ascent, descent in title_row_boxes(title, track, measured)])
+            title_widths = {}
         for index, item in enumerate(plan.lines):
             if item.layout_style.vertical:
                 line = {'cells': vertical_cells(geometry.locals[item.track_index], measured.lines[item.track_index], item,
@@ -536,6 +535,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             if title is not None:
                 local, position = position_title_row(
                     title, local, item, measured.lines[item.track_index], kwargs['width'], baselines)
+                title_widths[item.line.track_line_index] = local.layout_width + item.layout_style.stroke_width_px
             else:
                 position = geometry.position(item, kwargs['width'], kwargs['height'])
             cells = positioned_cells(local, position)
@@ -545,6 +545,9 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             for cell, end in zip(cells, ends, strict=True):
                 cell['wipe_end_position'] = end
             lines.append({'cells': cells})
+        if on_title_rows is not None:
+            on_title_rows([(title_widths.get(row, 0), ascent + descent)
+                           for row, (ascent, descent) in enumerate(title_row_boxes(title, track, measured))])
     else:
         lines = vertical_ruby['lines']
     # Every canonical line carries the GPU's final wipe endpoint, so the

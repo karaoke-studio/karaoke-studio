@@ -289,7 +289,7 @@ class TitleEditor(PropertyDialog):
             loop, (asked, others, places) = self._slot.loop, self._asked
             found = sprites(loop, asked.size)
             if len(found) == len(others) + len(asked.shown):
-                self._drawn = asked.measured(loop.title_row_heights)
+                self._drawn = asked.measured(loop.title_row_sizes)
                 self.canvas.set_picture(
                     self._drawn, dict(zip(asked.shown, found[len(others):])),
                     list(zip(others, found, places)))
