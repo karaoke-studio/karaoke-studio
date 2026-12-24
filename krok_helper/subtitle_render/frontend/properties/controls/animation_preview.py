@@ -2173,6 +2173,8 @@ class PreviewPopoverFrame(PropertyPopover):
         self._canvas.setParent(self)
         if hasattr(self._canvas, "set_status_callback"):
             self._canvas.set_status_callback(self._update_status_badge)
+        else:
+            self._status_label.hide()
         layout.addWidget(self._canvas)
 
         self._summary_label = QLabel("", self)

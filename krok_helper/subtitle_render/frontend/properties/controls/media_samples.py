@@ -23,13 +23,13 @@ class MotionSample(SkiaThumbnailSlot):
     PERIOD = 4000
 
     def set_source(self, source, size):
-        if source is None or not source.motion.active:
+        if source is None or not source.active_motion:
             self.clear()
             return
         aspect = size[0] / max(size[1], 1)
         width = max(1, min(480, round(320 * aspect)))
         pixels = width, max(1, round(width / aspect))
-        key = "background motion", source.motion, source.kind == "solid", pixels
+        key = "background motion", source.motion, pixels
         if self.key == key:
             return
 
@@ -85,7 +85,7 @@ class BackgroundSample(QWidget):
             return
         source = self._frames.source
         self._motion.set_source(source, (self._output.width(), self._output.height()))
-        if source and (source.is_gif or source.motion.kind != "none"):
+        if source and (source.is_gif or (source.active_motion and source.motion.kind != "none")):
             if not self._timer.isActive():
                 self._clock.start()
                 self._timer.start()

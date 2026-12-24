@@ -10,7 +10,6 @@ from PyQt6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
-from ....domain.player_scenes import PLAYER_THEMES
 from ....domain.visualizer_elements import SPECTRUM_STYLES
 from ...widgets.theme import palette
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
@@ -65,8 +64,6 @@ class StyleCard(QAbstractButton):
             self.customContextMenuRequested.connect(lambda at: self.menuRequested.emit(self.mapToGlobal(at)))
         else:
             bind(self.setAccessibleName, STYLE_NAMES[entry.key])
-            if entry.key in PLAYER_THEMES:
-                bind(self.setToolTip, "同时套用背景风格和动效，保留当前图片或视频。")
 
     def nextCheckState(self) -> None:  # noqa: N802
         """Which card is chosen follows from the settings, not from the click."""

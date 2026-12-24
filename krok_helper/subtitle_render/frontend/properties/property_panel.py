@@ -883,7 +883,6 @@ class PropertyPanel(QWidget):
     """图片缩放策略变化；参数为 cover（铺满）/ contain（黑边）。"""
     audioBrowseRequested = Signal()
     audioClearRequested = Signal()
-    playerThemePicked = Signal(object, str)
     audioVisualizerChanged = Signal(object)
     """音频可视化设置变化：参数为完整的 AudioVisualizerConfig。"""
     audioVisualizerRecolored = Signal(object)
@@ -3396,14 +3395,11 @@ class PropertyPanel(QWidget):
         board.style_provider = lambda: self._style
         board.set_output_size(self._layout_output_size or (1920, 1080))
         board.edited.connect(self.audioVisualizerChanged)
-        board.themePicked.connect(self.playerThemePicked)
+        board.backdrop.changed.connect(self.backgroundMotionChanged)
+        board.backdrop.solidRequested.connect(lambda: self.backgroundBrowseRequested.emit("solid"))
         board.recolored.connect(self.audioVisualizerRecolored)
-        board.context_provider = self._title_providers.get("context_provider")
-        board.lyrics_provider = self._layout_source_provider
         board.coverBrowseRequested.connect(self.audioVisualizerCoverBrowseRequested)
         board.audioRequested.connect(self._show_audio_source)
-        board.undoRequested.connect(self.undoRequested)
-        board.redoRequested.connect(self.redoRequested)
         board.stage.expandRequested.connect(self._open_visualizer_editor)
         self.audioVisualizerChanged.connect(board.scene_edited)
         return board
@@ -3428,6 +3424,9 @@ class PropertyPanel(QWidget):
             self._visualizer_editor.reject()
         self._background_views.show_view("media")
         self._background_page_builder.focus_audio()
+
+    def set_visualizer_context_provider(self, provider) -> None:
+        self._visualizer_board.context_provider = provider
 
     def set_player_styles(self, store) -> None:
         self._visualizer_board.player_library.store = store
@@ -3608,6 +3607,7 @@ class PropertyPanel(QWidget):
 
     def set_background_state(self, source: BackgroundSource) -> None:
         self._background_page_builder.set_background(source)
+        self._visualizer_board.set_background_source(source)
 
     def set_audio_state(self, path: Optional[Path]) -> None:
         self._background_page_builder.set_audio(path)
@@ -3674,8 +3674,6 @@ class PropertyPanel(QWidget):
         ``templates`` is where saved titles are kept.
         """
         self._title_providers.update(providers)
-        if self._visualizer_board is not None:
-            self._visualizer_board.context_provider = self._title_providers.get("context_provider")
         if self._title_board is not None:
             for name, provider in providers.items():
                 setattr(self._title_board, name, provider)
@@ -4086,8 +4084,6 @@ class PropertyPanel(QWidget):
     def set_layout_source_provider(self, provider):
         """``provider(layout_index)`` returns the lyrics and video for editing that layout."""
         self._layout_source_provider = provider
-        if self._visualizer_board is not None:
-            self._visualizer_board.lyrics_provider = provider
         if hasattr(self, "_layout_stage"):
             self._layout_stage.set_provider(provider and self._read_layout_source)
 

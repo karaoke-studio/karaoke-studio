@@ -8,7 +8,7 @@ from typing import Any
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from ....domain.audio_visualizer import (
@@ -20,18 +20,18 @@ from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, VISUALIZER_ELEMENTS, VisualizerElements,
     PLAYER_COVERS, cover_aspect, fitted, with_spectrum_style,
 )
-from ....engine.layout.line.style import line_layout_index
 from ....engine.value_signature import value_signature
 from ...widgets.theme import palette, themed
 from ..controls.effect_fields import EffectSection
 from ..controls.layout import SideBySide, plain_property_card
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..controls.widgets import PillSelector, ToggleSwitch, style_pills
-from ..layout_preview import BackgroundStill, page_clip, preview_pages
+from ..layout_preview import BackgroundStill
 from ..pages.background import TWO_COLUMNS
 from ..text import bind
 from ..titles.board import TitleContext
 from ..titles.settings import small_button
+from .backdrop import BackdropControls
 from .canvas import Frame, Picture
 from .clips import THUMB_SIZE, PictureLine, centered, element_clip, picture_width, player_clip, style_clip
 from .colors import FOLLOWING, follow_background, frame_pixels
@@ -50,12 +50,9 @@ _SETTINGS_ROOM = 150
 
 class VisualizerBoard(QWidget):
     edited = pyqtSignal(object)  # The settings after a change by the user.
-    themePicked = pyqtSignal(object, str)  # One edit including the player and its background.
     recolored = pyqtSignal(object)  # The same settings in the colors of a new background.
     coverBrowseRequested = pyqtSignal()
     audioRequested = pyqtSignal()
-    undoRequested = pyqtSignal()
-    redoRequested = pyqtSignal()
     canvasHidden = pyqtSignal()  # Switched off, or changed to a full-screen animation.
 
     def __init__(self, host: Any, parent: QWidget | None = None, *, scene_editor: Callable[[], Any]) -> None:
@@ -70,7 +67,6 @@ class VisualizerBoard(QWidget):
         self.context = TitleContext()
         self.context_provider: Callable[[], TitleContext] | None = None
         self.style_provider: Callable[[], Style] | None = None
-        self.lyrics_provider: Callable[[int], Any] | None = None
         self._size = 1920, 1080
         self._has_audio = False
         self._trial: VisualizerElements | None = None  # While a value is being dragged.
@@ -90,6 +86,8 @@ class VisualizerBoard(QWidget):
         root.addWidget(self._build_no_audio())
         self.elements_view = self._build_elements()
         root.addWidget(self.elements_view)
+        self._scene_design = QVBoxLayout()
+        root.addLayout(self._scene_design)
         self._scene_slot = QVBoxLayout()
         root.addLayout(self._scene_slot)
         self.stage = VisualizerStage(self)
@@ -98,9 +96,8 @@ class VisualizerBoard(QWidget):
         self._behind.ready.connect(self._background_ready)
         canvas = self.stage.canvas
         self._slots = {name: SkiaThumbnailSlot(canvas) for name in VISUALIZER_ELEMENTS}
-        self._lyric_slot = SkiaThumbnailSlot(canvas)
         self.line = PictureLine(self)
-        for slot in (*self._slots.values(), self._lyric_slot):
+        for slot in self._slots.values():
             self.line.serve(slot)
         self._connect()
         self._show()
@@ -141,6 +138,10 @@ class VisualizerBoard(QWidget):
         column.setSpacing(10)
         self._stage_slot = QWidget(picture)
         column.addWidget(self._stage_slot)
+        self._player_design = QVBoxLayout()
+        column.addLayout(self._player_design)
+        self.backdrop = BackdropControls(picture)
+        self._player_design.addWidget(self.backdrop)
         self.players = PlayerGallery(picture)
         self.player_library = PlayerLibrary(self)
         column.addWidget(self.players)
@@ -185,9 +186,6 @@ class VisualizerBoard(QWidget):
         canvas.picked.connect(self.select)
         canvas.changed.connect(self._drag)
         canvas.opened.connect(self._open)
-        self.stage.undoRequested.connect(self.undoRequested)
-        self.stage.redoRequested.connect(self.redoRequested)
-        self.stage.lyricsToggled.connect(lambda _on: self._draw())
 
     # ------------------------------------------------------------------ model
 
@@ -221,6 +219,7 @@ class VisualizerBoard(QWidget):
         if self._fresh:
             self.config = new_visualizer_config(self._aspect())
         self.stage.canvas.set_output(self._size)
+        self.backdrop.output_size = self._size
         self._pixels = None
         self._fit_stage()
         self._show()
@@ -234,17 +233,14 @@ class VisualizerBoard(QWidget):
         else:
             self._edit(mode=mode)
 
-    def _edit(self, *, theme="", **changes) -> None:
+    def _edit(self, **changes) -> None:
         config = with_edited_song(self.config, replace(self.config, **changes).normalized())
-        if config == self.config and not theme:
+        if config == self.config:
             return
         self._fresh = False
         self.config = self._followed(config)
         self._show()
-        if theme:
-            self.themePicked.emit(self.config, theme)
-        else:
-            self.edited.emit(self.config)
+        self.edited.emit(self.config)
 
     def _change(self, name: str, values: dict[str, Any], final: bool) -> None:
         if final:
@@ -291,7 +287,7 @@ class VisualizerBoard(QWidget):
         if not getattr(config.elements, self.current).enabled:
             self.current = next((name for name in VISUALIZER_ELEMENTS if getattr(config.elements, name).enabled),
                                 ELEMENT_SPECTRUM)
-        self._edit(enabled=True, mode=MODE_ELEMENTS, elements=config.elements, theme=scene if scene in PLAYER_THEMES else "",
+        self._edit(enabled=True, mode=MODE_ELEMENTS, elements=config.elements,
                    info_font=config.info_font, info_bold=config.info_bold)
         self.player_library.sync()
 
@@ -391,9 +387,20 @@ class VisualizerBoard(QWidget):
         section.show_part(part, follow=self.elements.follow_background, size=self._size)
         section.show_song(self.config)
 
+    def set_background_source(self, source) -> None:
+        self.backdrop.set_source(source)
+        if self.scene_editor is not None:
+            self.scene_editor.allow_preset_background(self.backdrop.allows_preset_background)
+
     def _show_scene(self, shown: bool) -> None:
+        # One set of background controls, shared by both visualizer modes.
+        slot = self._scene_design if shown else self._player_design
+        if slot.indexOf(self.backdrop) < 0:
+            slot.addWidget(self.backdrop)
+            self.backdrop.show()
         if shown and self.scene_editor is None:
             self.scene_editor = self._make_scene_editor()
+            self.scene_editor.allow_preset_background(self.backdrop.allows_preset_background)
             # Its switch is the one at the top of this page.
             self.scene_editor.section.header.parentWidget().hide()
             self.scene_editor.section.content_layout.setContentsMargins(12, 12, 12, 12)
@@ -416,7 +423,7 @@ class VisualizerBoard(QWidget):
         return self.isVisible() and self.config.enabled and self.config.mode == MODE_ELEMENTS
 
     def refresh_context(self) -> None:
-        """The lyrics, the background or the length changed. A hidden page reads them when it is shown."""
+        """The background or the length changed. A hidden page reads them when it is shown."""
         if self.isVisible():
             self._reload.start()
 
@@ -468,13 +475,6 @@ class VisualizerBoard(QWidget):
                                       picture_width(pixels, moving=name == ELEMENT_SPECTRUM), self.context.duration_ms)
             wanted.append((self._slots[name], key, build, partial(
                 self._picture_ready, name, Frame.of(centered(part, self._size), self._size))))
-        clip = self._lyric_clip(style)
-        if clip is None:
-            self._lyric_slot.clear()
-            canvas.set_lyrics(None)
-        else:
-            wanted.append((self._lyric_slot, ("visualizer lyrics", value_signature(clip)), lambda: clip,
-                           self._lyrics_ready))
         self.line.ask(wanted)
 
     def _player_picture(self, entry: StyleEntry):
@@ -485,40 +485,10 @@ class VisualizerBoard(QWidget):
             if pixels is not None:
                 elements = follow_background(elements, pixels)
         style = self.style_provider() if self.style_provider is not None else Style()
-        source = self._behind.source
-        if theme := PLAYER_THEMES.get(entry.key):
-            source = theme.background(source)
-        return player_clip(replace(config, elements=elements), style, self._size, source)
+        return player_clip(replace(config, elements=elements), style, self._size, self._behind.source)
 
     def _picture_ready(self, name: str, frame: Frame) -> None:
         self.stage.canvas.set_picture(name, Picture(self._slots[name].loop, frame))
-
-    def _lyric_clip(self, style):
-        """The page at the playhead, in the layout its first line uses."""
-        source = self.lyrics_provider(0) if self.stage.lyrics.isChecked() and self.lyrics_provider else None
-        if source is None or source.track is None:
-            return None
-        started = [line for line in source.track.lines if line.chars and not line.is_blank]
-        if not started:
-            return None
-        line = next((line for line in reversed(started) if line.chars[0].start_ms <= source.time_ms), started[0])
-        index = line_layout_index(style, line)
-        layout = style.layouts[index - 1] if index else style.default_layout
-        pages, current = preview_pages(replace(source, layout_index=index), style, len(layout.line_alignments))
-        if not pages:
-            return None
-        canvas = self.stage.canvas
-        return page_clip(source.track, pages[current], style, layout, self._size,
-                         picture_width(canvas.screen()[0].width() * canvas.devicePixelRatioF(), moving=False))
-
-    def _lyrics_ready(self) -> None:
-        loop = self._lyric_slot.loop
-        image = QImage(*loop.pixel_size, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(image)
-        painter.drawImage(*loop.origin, loop.images[-1])
-        painter.end()
-        self.stage.canvas.set_lyrics(image, [QRectF(*row.rect) for row in loop.rows])
 
     # ------------------------------------------------------------------ background and colors
 
@@ -534,10 +504,6 @@ class VisualizerBoard(QWidget):
             self.stage.canvas.set_background(*shown)
         if self.players.strip.isVisible():
             self.players.strip.set_backdrop(self._backdrop(*shown, whole=True))
-            if source is None or source.kind == "solid":
-                for card in self.players.strip.cards:
-                    if theme := PLAYER_THEMES.get(card.entry.key):
-                        card.backdrop = self._backdrop(theme.background(source).color, None, False, whole=True)
         self.styles.set_backdrop(self._backdrop(*shown, whole=False))
 
     def _backdrop(self, color, image, cover, *, whole: bool) -> QPixmap:

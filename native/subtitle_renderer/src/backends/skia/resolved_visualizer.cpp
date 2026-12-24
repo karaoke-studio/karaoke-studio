@@ -491,7 +491,8 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
         }
         if (from.contains("scenery"))
             motion.scenery = choice<Motion::Scenery>(from, "scenery",
-                {"none", "hanami", "wetland", "autumn", "alpine"}, "背景风格");
+                {"none", "hanami", "wetland", "autumn", "alpine", "sunset", "city", "cosmos", "ink",
+                 "synth", "ocean", "washi", "paper"}, "背景风格");
         motion.startMs = integer(from, "start_ms", 0, 86'400'000);
         motion.endMs = integer(from, "end_ms", motion.startMs, 86'400'000);
         motion.density = decimal(from, "density", 1., .1, 3.);

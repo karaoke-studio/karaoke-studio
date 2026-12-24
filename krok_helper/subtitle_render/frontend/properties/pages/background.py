@@ -13,10 +13,7 @@ from qfluentwidgets import (
     RadioButton,
 )
 
-from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
-    NoWheelSpinBox,
-    WheelFocusedComboBox,
-)
+from krok_helper.subtitle_render.frontend.properties.controls.inputs import NoWheelSpinBox
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     SideBySide, compact_property_control, property_field,
 )
@@ -27,7 +24,7 @@ from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import PillSelector
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
 from krok_helper.ui_kit import ElidedLabel
-from ....domain.background import BackgroundMotion, BackgroundSource
+from ....domain.background import BackgroundSource
 from ..controls.effect_fields import EffectSection
 from ..controls.media_samples import AudioSample, BackgroundSample, duration_label, source_details
 from ..controls.widgets import style_pills
@@ -47,7 +44,7 @@ TWO_COLUMNS = dict(enough=700, spacing=10, widest=480)
 """可视化页宽到能左右分栏时的尺寸；顶部一行用同一组数，右边的开关与下面的设置对齐。"""
 
 
-class _MediaNumber(NoWheelSpinBox):
+class MediaNumber(NoWheelSpinBox):
     """Leave space for four digits, even in a narrow three-column property page."""
 
     def resizeEvent(self, event):  # noqa: N802
@@ -109,7 +106,7 @@ class BackgroundPropertyPageBuilder:
         host: Any,
         *,
         fps_options: Iterable[int] = SCREEN_FPS_OPTIONS,
-        size_spin_factory: Callable[..., Any] = _MediaNumber,
+        size_spin_factory: Callable[..., Any] = MediaNumber,
         fps_combo_factory: Callable[..., Any] = FluentComboBox,
         preset_controller_factory: Callable[..., Any] | None = None,
         color_button_factory: Callable[..., Any] | None = None,
@@ -182,44 +179,8 @@ class BackgroundPropertyPageBuilder:
         section.content_layout.addLayout(row)
         section.content_layout.addWidget(host._image_fit_group)
 
-        options = QGridLayout()
-        options.setHorizontalSpacing(10)
-        options.setVerticalSpacing(8)
-        self.scenery, self.motion = WheelFocusedComboBox(section), WheelFocusedComboBox(section)
-        for key, name in (("none", "无"), ("hanami", "花见 · 樱枝"), ("wetland", "夏夜 · 芦岸"),
-                          ("autumn", "秋日 · 丹枫"), ("alpine", "冬夜 · 雪岭")):
-            add_choice(self.scenery, name, userData=key)
-        for key, name in (("none", "无"), ("sakura", "飘樱"), ("snow", "落雪"), ("fireflies", "流萤"),
-                          ("maple", "秋枫"), ("rain", "细雨"), ("meteors", "流星"), ("lanterns", "天灯"),
-                          ("bokeh", "光斑"), ("aurora", "极光")):
-            add_choice(self.motion, name, userData=key)
-        bind(self.scenery.setToolTip, "纯色背景绘制完整风景，图片和视频只叠加边缘装饰。")
-        bind(self.motion.setToolTip, "动效叠在背景和歌词之间，可与任意背景风格搭配。")
-        for column, (label, combo) in enumerate((("背景风格", self.scenery), ("动效", self.motion))):
-            compact_property_control(combo)
-            combo.currentIndexChanged.connect(self._change_motion)
-            options.addWidget(property_field(label, combo), 0, column)
-            options.setColumnStretch(column, 1)
-        self.density, self.speed = _MediaNumber(section), _MediaNumber(section)
-        for column, (label, control) in enumerate((("密度", self.density), ("速度", self.speed))):
-            compact_property_control(control)
-            control.setRange(20, 200)
-            control.setSuffix("%")
-            control.setSingleStep(10)
-            control.setKeyboardTracking(False)
-            control.valueChanged.connect(self._change_motion)
-            options.addWidget(property_field(label, control), 1, column)
-        section.content_layout.addLayout(options)
         self.set_background(self._source)
         return section
-
-    def _change_motion(self, _value):
-        if self._host._syncing:
-            return
-        kind, scenery = self.motion.currentData(), self.scenery.currentData()
-        if kind is not None and scenery is not None:
-            self._host.backgroundMotionChanged.emit(
-                BackgroundMotion(kind, self.density.value(), self.speed.value(), scenery))
 
     def make_audio_section(self) -> QFrame:
         host = self._host
@@ -253,16 +214,7 @@ class BackgroundPropertyPageBuilder:
         host._background_kind_pill.set_current(source.kind)
         solid, image = source.kind == "solid", source.kind in ("image", "image_sequence")
         self.change.setVisible(not solid)
-        motion = source.motion
-        self.clear.setVisible(not solid or source.color.upper() != "#000000" or motion.active)
-        with (QSignalBlocker(self.scenery), QSignalBlocker(self.motion),
-              QSignalBlocker(self.density), QSignalBlocker(self.speed)):
-            self.scenery.setCurrentIndex(self.scenery.findData(motion.scenery))
-            self.motion.setCurrentIndex(self.motion.findData(motion.kind))
-            self.density.setValue(motion.density)
-            self.speed.setValue(motion.speed)
-            self.density.setEnabled(motion.kind != "none")
-            self.speed.setEnabled(motion.kind != "none")
+        self.clear.setVisible(not solid or source.color.upper() != "#000000" or source.motion.active)
         host._solid_color_btn.setVisible(solid)
         if solid:
             bind(self.name.setText, "纯色")

@@ -6,7 +6,7 @@ from math import cos, radians, sin
 from typing import Any
 
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QImage, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import QColor, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QSizePolicy
 
 from ....domain.visualizer_elements import (
@@ -23,7 +23,6 @@ DRAWN = ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE
 """先画的在下面，与成片相同。"""
 _CORNERS = (-1, -1), (1, -1), (1, 1), (-1, 1)
 _GRIP = 11
-_WARNING = "#F0A020"
 
 
 @dataclass(frozen=True)
@@ -90,8 +89,6 @@ class ElementCanvas(TitlePicture):
         self._gif = GifFrames(self, limit=800)
         self._gif.ready.connect(self._refresh_gif)
         self._gif_path = None
-        self.lyrics: QImage | None = None
-        self.lyric_rows: tuple[QRectF, ...] = ()
         self._draft: dict[str, float] | None = None
         self._hover = ""
         self._scaled: tuple[tuple, QPixmap] | None = None
@@ -116,10 +113,6 @@ class ElementCanvas(TitlePicture):
             self.pictures.pop(name, None)
         else:
             self.pictures[name] = picture
-        self.update()
-
-    def set_lyrics(self, image: QImage | None, rows=()) -> None:
-        self.lyrics, self.lyric_rows = image, tuple(rows)
         self.update()
 
     def set_time(self, time_ms: float) -> None:
@@ -152,15 +145,6 @@ class ElementCanvas(TitlePicture):
             frame = Frame(QPointF(draft["x"] * self.output[0], draft["y"] * self.output[1]),
                           draft["width"] * self.output[0], draft["height"] * self.output[1], frame.angle)
         return frame
-
-    def covers_lyrics(self, name: str) -> bool:
-        frame = self.frame(name)
-        if frame is None or not self._on(name):
-            return False
-        box = frame.bounds()
-        # A few pixels of touching boxes are not an overlap one can see.
-        inset = min(box.width(), box.height()) * .1
-        return any(row.intersects(box.adjusted(inset, inset, -inset, -inset)) for row in self.lyric_rows)
 
     # ------------------------------------------------------------------ painting
 
@@ -226,8 +210,6 @@ class ElementCanvas(TitlePicture):
             elif name == ELEMENT_COVER and self.parts[name].shape not in PLAYER_COVERS:
                 self._paint_missing_cover(painter, rect, scale)
         painter.setOpacity(1)
-        if self.lyrics is not None and not self.lyrics.isNull():
-            painter.drawImage(rect, self.lyrics)
 
     def _paint_picture(self, painter, rect, scale, picture, frame, period) -> None:
         loop, drawn = picture.loop, picture.frame
@@ -273,8 +255,7 @@ class ElementCanvas(TitlePicture):
         frame = self.frame(self.current)
         if frame is None or not self._on(self.current):
             return
-        hidden = self.covers_lyrics(self.current)
-        color = QColor(_WARNING if hidden else p.accent_primary)
+        color = QColor(p.accent_primary)
         outline = self._outline(frame)
         for pen in (QPen(QColor(0, 0, 0, 120), 3), QPen(color, 1.4)):
             painter.setPen(pen)
@@ -286,8 +267,6 @@ class ElementCanvas(TitlePicture):
             text = (t("宽 {width} px · 高 {height} px", width=round(frame.width), height=round(frame.height))
                     if self._drag[0] != "move" else
                     t("左右 {x} px · 上下 {y} px", x=round(frame.center.x()), y=round(frame.center.y())))
-        elif hidden:
-            text = t("与歌词重叠")
         else:
             return
         self._paint_label(painter, outline.boundingRect(), text)

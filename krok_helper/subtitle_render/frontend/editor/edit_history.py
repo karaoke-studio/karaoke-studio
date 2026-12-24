@@ -25,8 +25,6 @@ class EditRestorePort(Protocol):
 
     def _restore_visualizer(self, config: object) -> bool: ...
 
-    def _restore_player_theme(self, config: object, source: object, expected: object) -> bool: ...
-
     def _restore_char_roles(
         self, track_index: int, row: int, labels: object
     ) -> bool: ...
@@ -140,11 +138,6 @@ def _restore_command(
     if kind == "roll":
         _, segment, before, after = command
         return restorer._restore_roll(segment, *(after if use_new_value else before))
-    if kind == "player_theme":
-        _, old, new, before, after = command
-        if use_new_value:
-            return restorer._restore_player_theme(new, after, before)
-        return restorer._restore_player_theme(old, before, after)
     if kind == "visualizer":
         return restorer._restore_visualizer(command[2] if use_new_value else command[1])
     if kind == "screen":

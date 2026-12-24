@@ -25,9 +25,6 @@ _SHORTEST = 120
 class VisualizerStage(QWidget):
     """The canvas above its tools. It hides what scrolls below it."""
 
-    undoRequested = pyqtSignal()
-    redoRequested = pyqtSignal()
-    lyricsToggled = pyqtSignal(bool)
     expandRequested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -45,21 +42,11 @@ class VisualizerStage(QWidget):
         row.setSpacing(4)
         self.play = tool_button(FIF.PAUSE, "暂停", self._toggle, tools)
         row.addWidget(self.play)
-        row.addWidget(tool_button(FIF.LEFT_ARROW, "撤销", self.undoRequested.emit, tools))
-        row.addWidget(tool_button(FIF.RIGHT_ARROW, "重做", self.redoRequested.emit, tools))
         sample = caption(QLabel("示例节奏", tools))
         themed(sample, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         bind(sample.setToolTip, "这里用示例节奏预览排版，主预览和导出使用实际音频。")
         row.addWidget(sample)
         row.addStretch(1)
-        label = caption(QLabel("显示歌词", tools))
-        themed(label, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
-        row.addWidget(label)
-        self.lyrics = ToggleSwitch(tools)
-        self.lyrics.setChecked(True)
-        bind(self.lyrics.setAccessibleName, "显示歌词")
-        self.lyrics.toggled.connect(self.lyricsToggled)
-        row.addWidget(self.lyrics)
         self.expand = tool_button(FIF.FULL_SCREEN, "放大编辑", self.expandRequested.emit, tools)
         row.addWidget(self.expand)
         column.addWidget(tools)

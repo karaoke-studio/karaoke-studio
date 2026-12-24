@@ -79,7 +79,9 @@ struct SongInfo {
 // An optional media layer. Its clock is independent of audio and subtitle timing.
 struct BackgroundMotion {
     enum class Kind { Still, Sakura, Snow, Fireflies, Maple, Rain, Meteors, Lanterns, Bokeh, Aurora };
-    enum class Scenery { Plain, Hanami, Wetland, Autumn, Alpine };
+    enum class Scenery {
+        Plain, Hanami, Wetland, Autumn, Alpine, Sunset, City, Cosmos, Ink, Synth, Ocean, Washi, Paper
+    };
     Kind kind = Kind::Still;
     Scenery scenery = Scenery::Plain;
     int startMs = 0, endMs = 0;

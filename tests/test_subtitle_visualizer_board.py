@@ -138,14 +138,6 @@ def test_dragging_snaps_to_the_middle_and_to_other_elements() -> None:
     assert dx == 305 and x == 1205
 
 
-def test_the_canvas_warns_when_an_element_covers_the_lyrics(canvas) -> None:
-    widget, _changes = canvas
-    widget.set_lyrics(None, [QRectF(200, 800, 1500, 120)])
-    assert not widget.covers_lyrics("spectrum")
-    widget.set_lyrics(None, [QRectF(200, 500, 1500, 120)])
-    assert widget.covers_lyrics("spectrum")
-
-
 # ---------------------------------------------------------------------- colors
 
 
@@ -251,7 +243,7 @@ def test_pictures_are_asked_for_one_after_another(qapp) -> None:
 def page(qapp):
     panel = PropertyPanel()
     source = SimpleNamespace(value=BackgroundSource(kind="solid", color="#F4EFE8"))
-    panel.set_title_providers(context_provider=lambda: TitleContext(
+    panel.set_visualizer_context_provider(lambda: TitleContext(
         duration_ms=200_000, playhead_ms=30_000, background=source.value))
     panel.set_audio_state("song.flac")
     panel.resize(520, 900)
@@ -458,13 +450,13 @@ def test_player_gallery_applies_one_edit_and_matches_the_thumbnail(page):
     assert not any(item.isChecked() for item in gallery.strip.cards)
 
 
-@pytest.mark.parametrize("key,shape,effect,scenery,ink", [
-    ("hanami", "sleeve", "sakura", "hanami", "#4B203B"),
-    ("fireflies", "cassette", "fireflies", "wetland", "#FFEBC2"),
-    ("snow", "vinyl", "snow", "alpine", "#F0F4FF"),
+@pytest.mark.parametrize("key,shape,ink", [
+    ("hanami", "sleeve", "#4B203B"),
+    ("fireflies", "cassette", "#FFEBC2"),
+    ("snow", "vinyl", "#F0F4FF"),
 ])
-def test_theme_card_previews_the_same_backdrop_and_keeps_song_details(page, key, shape, effect, scenery, ink):
-    from krok_helper.subtitle_render.domain.background import SCENERY_COLORS
+def test_theme_card_uses_current_backdrop_and_keeps_song_details(page, key, shape, ink):
+    from krok_helper.subtitle_render.domain.background import BackgroundMotion
     from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
     from krok_helper.subtitle_render.domain.models import Style
 
@@ -473,18 +465,20 @@ def test_theme_card_previews_the_same_backdrop_and_keeps_song_details(page, key,
     board._edit_element("title", {"char_role_labels": (("role",),)})
     board._draw()
     card = next(card for card in board.players.strip.cards if card.entry.key == key)
-    assert card.backdrop.toImage().pixelColor(0, 0).name() == SCENERY_COLORS[scenery]
+    assert card.backdrop.toImage().pixelColor(0, 0).name() == page.background.value.color.lower()
     _, build = board._player_picture(card.entry)
     picture = build().audio_visualizer
-    assert picture["background_motion"]["scenery"] == scenery
-    assert picture["background_motion"]["kind"] == effect
+    assert "background_motion" not in picture
     assert picture["elements"]["cover"]["shape"] == shape
-    assert not page.background.value.motion.active
-    clicks = []
-    board.themePicked.connect(lambda config, scene: clicks.append((config, scene)))
+    page.background.value = BackgroundSource(motion=BackgroundMotion("rain", scenery="city"))
+    board.background_changed()
+    _, themed = board._player_picture(card.entry)
+    background = themed().audio_visualizer["background_motion"]
+    assert background["scenery"] == "city" and background["kind"] == "rain"
+    page.edits.clear()
     card.click()
     config = board.config
-    assert clicks == [(config, key)] and card.isChecked()
+    assert page.edits == [config] and card.isChecked()
     assert (config.song_title, config.song_artist, config.cover_image) == ("Song", "Artist", "cover.png")
     assert config.elements.title.char_role_labels == (("role",),)
     assert config.elements.title.scene_style["paints"]["text"]["color"] == ink
@@ -648,36 +642,104 @@ def test_a_project_with_an_animation_opens_in_its_own_editor(page) -> None:
     assert board.elements_view.isVisible() and not editor.section.isVisible()
 
 
-def test_switch_to_free_placement_draws_the_current_lyrics(page, monkeypatch):
-    from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TimingChar, TimingLine, TimingTrack
-    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+def test_full_screen_preset_yields_to_the_background_without_overwriting_preferences(page):
+    from krok_helper.subtitle_render.domain.background import BackgroundMotion
 
     panel, board = page.panel, page.board
-    track = TimingTrack(lines=[
-        TimingLine(chars=[TimingChar(letter, i * 2000)], end_ms=i * 2000 + 1500, layout_index=index)
-        for i, (letter, index) in enumerate((("A", 0), ("B", 1), ("C", 99)))
-    ])
-    source = LayoutSource(track=track, time_ms=500)
-    panel.set_layout_source_provider(lambda _: source)
-    panel.set_style(Style(line_y_position="bottom", line_alignments=["left"],
-                          layouts=[LyricsLayout(line_y_position="top", line_alignments=["center"])]))
-    panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, mode=MODE_SCENE))
-    QTest.mouseClick(board.mode._buttons[MODE_ELEMENTS], _LEFT)
-    assert board.stage.isVisible() and board.stage.lyrics.isChecked()
+    custom = BackgroundSource(motion=BackgroundMotion(scenery="ink"))
+    panel.set_background_state(custom)
+    config = AudioVisualizerConfig(enabled=True, mode=MODE_SCENE, show_background=True)
+    panel.set_audio_visualizer_state(config)
+    editor = board.scene_editor
+    check = editor._background_check
+    assert board.backdrop.isVisible() and not check.isEnabled() and not check.isChecked()
+    for source in [BackgroundSource(), BackgroundSource(kind="image", path="test.png"), custom, BackgroundSource()]:
+        panel.set_background_state(source)
+        assert check.isEnabled() == check.isChecked() == (source == BackgroundSource())
+        assert editor.config.show_background and not page.edits
+    check.click()
+    assert not editor.config.show_background
+    panel.set_background_state(custom)
+    panel.set_background_state(BackgroundSource())
+    assert check.isEnabled() and not check.isChecked()
 
-    # Run the queued paint synchronously so an error fails this test in the caller.
-    requests = []
+
+def test_free_placement_only_requests_player_elements(page, monkeypatch):
+    from PyQt6.QtWidgets import QAbstractButton
+
+    panel, board = page.panel, page.board
+    panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, mode=MODE_SCENE))
+    assert board.backdrop.isVisible()
+    QTest.mouseClick(board.mode._buttons[MODE_ELEMENTS], _LEFT)
+    assert board.stage.isVisible() and board.backdrop.isVisible()
+    assert set(board.stage.findChildren(QAbstractButton)) == {board.stage.play, board.stage.expand}
+    consulted, requests = [], []
+    panel.set_layout_source_provider(lambda index: consulted.append(index))
     monkeypatch.setattr(board.line, "ask", requests.extend)
-    for time_ms, letter, position in ((500, "A", "bottom"), (2500, "B", "top"), (4500, "C", "bottom")):
-        source = replace(source, time_ms=time_ms)
-        requests.clear()
-        board._draw()
-        clip, = [build() for slot, _, build, _ in requests if slot is board._lyric_slot]
-        assert clip.track.lines[0].chars[0].text == letter
-        assert clip.style.line_y_position == position
-    requests.clear()
-    board.stage.lyrics.click()
-    assert requests and all(slot is not board._lyric_slot for slot, *_ in requests)
+    board._draw()
+    assert not consulted and requests
+    assert all(slot in board._slots.values() for slot, *_ in requests)
+    assert all(not build().track.lines for _, _, build, _ in requests)
+
+
+@pytest.mark.parametrize("kind", ["video", "image", "image_sequence"])
+def test_background_design_only_for_solid_color(page, kind):
+    from krok_helper.subtitle_render.domain.background import BackgroundMotion
+
+    panel, board = page.panel, page.board
+    assert not hasattr(panel._background_page_builder, "scenery")
+    panel.set_background_state(BackgroundSource(kind=kind, motion=BackgroundMotion("bokeh", scenery="paper")))
+    card = board.backdrop
+    assert not card.options.isVisible() and card.switch.isVisible()
+    changes, choices = [], []
+    panel.backgroundMotionChanged.connect(changes.append)
+    panel.backgroundBrowseRequested.connect(choices.append)
+    card.motion.setCurrentIndex(card.motion.findData("rain"))
+    card.switch.click()
+    assert choices == ["solid"] and not changes
+    panel.set_background_state(BackgroundSource(motion=BackgroundMotion("bokeh", scenery="paper")))
+    assert card.options.isVisible() and not card.notice.isVisible()
+    assert card.motion.currentData() == "bokeh" and card.scenery.currentData() == "paper"
+    assert not changes and not page.edits
+
+
+def test_grouped_design_filters_and_hover_are_read_only(page, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.domain.background import BackgroundMotion
+
+    panel, card = page.panel, page.board.backdrop
+    changes = []
+    panel.backgroundMotionChanged.connect(changes.append)
+    source = BackgroundSource(color="#101120", motion=BackgroundMotion("rain", 75, 155, "cosmos"))
+    panel.set_background_state(source)
+    for locale, name, tab in [("en_US", "Orbital Sky", "Night"), ("ja_JP", "深宇宙・惑星環", "夜景"),
+                              ("zh_CN", "深空 · 星环", "夜色")]:
+        catalog = None if locale == "zh_CN" else localization.load_catalog(locale)
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        localization.refresh_bound_text(panel)
+        assert card.scenery.currentText() == name and card.motion.currentData() == "rain"
+        assert card.speed.value() == 155 and card.density.value() == 75
+        for combo, group, items, expected in [
+            (card.scenery, "夜色", ["city", "cosmos", "synth"], replace(source.motion, scenery="city")),
+            (card.motion, "微光", ["fireflies", "lanterns", "bokeh"], replace(source.motion, kind="fireflies")),
+        ]:
+            menu = combo.build_preview_menu()
+            try:
+                buttons = menu.tab_strip.buttons()
+                if combo is card.scenery:
+                    assert buttons[group].text() == tab
+                assert menu.row_item_data(0) == "none"
+                buttons[group].click()
+                rows = [r for r in range(menu.view.count()) if not menu.view.item(r).isHidden()]
+                assert [menu.row_item_data(r) for r in rows] == items
+                popover = menu.preview_for_row(rows[0])
+                assert popover.canvas._frames.source == replace(source, motion=expected)
+                buttons["all"].click()
+                assert not popover.isVisible() and not menu.view.item(0).isHidden()
+            finally:
+                menu.close()
+                menu.deleteLater()
+    assert not changes and not page.edits
 
 
 def test_song_text_is_taken_over_after_typing(page, qapp) -> None:

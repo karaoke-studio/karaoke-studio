@@ -39,7 +39,7 @@ ELEMENTS_PRESET = "elements"
 def with_background_motion(scene: dict | None, source: BackgroundSource | None, *,
                            start_ms: int = 0, end_ms: int = 86_400_000) -> dict | None:
     """Attach the media effect to the bottom Skia layer, even without audio or lyrics."""
-    if source is None or not source.motion.active:
+    if source is None or not source.active_motion:
         return scene
     motion = source.motion
     base = scene if scene is not None else {
@@ -47,7 +47,7 @@ def with_background_motion(scene: dict | None, source: BackgroundSource | None, 
     }
     return {**base, "background_motion": {
         "kind": motion.kind, "density": motion.density / 100, "speed": motion.speed / 100,
-        "scenery": motion.scenery, "landscape": motion.scenery != "none" and source.kind == "solid",
+        "scenery": motion.scenery, "landscape": motion.scenery != "none",
         "start_ms": start_ms, "end_ms": end_ms,
     }}
 
@@ -191,7 +191,7 @@ def config_for_background(
     """预设底图只代替没有动效的纯色背景，以免遮住用户选择的素材和动效。"""
     if config is None or not config.show_background or config.mode == MODE_ELEMENTS:
         return config
-    has_motion = background_source is not None and background_source.motion.active
+    has_motion = background_source is not None and background_source.active_motion is not None
     if not has_motion and not has_media_background(background_source, background_video_path):
         return config
     return replace(config, show_background=False)

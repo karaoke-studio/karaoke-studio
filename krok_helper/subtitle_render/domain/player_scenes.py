@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from .background import SCENERY_COLORS, BackgroundMotion, BackgroundSource
 from .visualizer_elements import SPECTRUM_STYLES, VisualizerElements, cover_aspect
 
 DEFAULT_PLAYER = "sleeve"
@@ -12,8 +11,6 @@ DEFAULT_PLAYER = "sleeve"
 
 @dataclass(frozen=True)
 class PlayerTheme:
-    scenery: str
-    effect: str
     spectrum: tuple[str, str]
     progress: tuple[str, str]
     text: str
@@ -21,11 +18,6 @@ class PlayerTheme:
     latin: str
     glow: float = 0.
     minimum: float = .04
-
-    def background(self, source: BackgroundSource | None) -> BackgroundSource:
-        source = source or BackgroundSource()
-        color = SCENERY_COLORS[self.scenery] if source.kind == "solid" else source.color
-        return replace(source, color=color, motion=BackgroundMotion(self.effect, scenery=self.scenery))
 
     def apply(self, config):
         """Apply the colour and type once, never when reflowing a user's edited layout."""
@@ -46,11 +38,11 @@ class PlayerTheme:
 
 
 PLAYER_THEMES = {
-    "hanami": PlayerTheme("hanami", "sakura", ("#B84266", "#69294B"), ("#AB2953", "#582737"),
+    "hanami": PlayerTheme(("#B84266", "#69294B"), ("#AB2953", "#582737"),
                           "#4B203B", "Yu Mincho", "Georgia", minimum=.055),
-    "fireflies": PlayerTheme("wetland", "fireflies", ("#8AF4BD", "#FFBB6B"), ("#FFBC6E", "#BADAD5"),
+    "fireflies": PlayerTheme(("#8AF4BD", "#FFBB6B"), ("#FFBC6E", "#BADAD5"),
                              "#FFEBC2", "Yu Gothic", "Trebuchet MS", glow=.31, minimum=.07),
-    "snow": PlayerTheme("alpine", "snow", ("#C8CEFF", "#69DFFF"), ("#79D8F4", "#C7D8F3"),
+    "snow": PlayerTheme(("#C8CEFF", "#69DFFF"), ("#79D8F4", "#C7D8F3"),
                         "#F0F4FF", "Yu Mincho", "Georgia", glow=.32),
 }
 PLAYER_SCENES = (DEFAULT_PLAYER, "orbit", "tape", "postcard", "skyline", "mini", *PLAYER_THEMES)

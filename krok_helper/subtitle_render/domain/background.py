@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from pathlib import Path
 import re
@@ -34,7 +34,11 @@ IMAGE_SEQUENCE_FPS_PRESETS: tuple[int | float, ...] = (
 )
 
 
-SCENERY_COLORS = {"hanami": "#fff4e5", "wetland": "#10292e", "autumn": "#fff0d3", "alpine": "#14223f"}
+SCENERY_COLORS = {
+    "hanami": "#fff4e5", "wetland": "#10292e", "autumn": "#fff0d3", "alpine": "#14223f",
+    "sunset": "#db7780", "city": "#161337", "cosmos": "#0e1031", "ink": "#f3f0e6",
+    "synth": "#260d43", "ocean": "#063e59", "washi": "#142e4b", "paper": "#fff4de",
+}
 MOTION_KINDS = ("none", "sakura", "snow", "fireflies", "maple", "rain", "meteors", "lanterns", "bokeh", "aurora")
 
 
@@ -87,6 +91,20 @@ class BackgroundSource:
     video_offset_ms: int = 0
     image_fit: Literal["cover", "contain"] = "cover"
     motion: BackgroundMotion = BackgroundMotion()
+
+    @property
+    def active_motion(self) -> BackgroundMotion | None:
+        """Keep the design in the project while another medium replaces the solid background."""
+        return self.motion if self.kind == "solid" and self.motion.active else None
+
+    def with_motion(self, motion: BackgroundMotion) -> BackgroundSource:
+        """Switch the recommended base colour with the scenery, keeping hand-picked tints."""
+        if self.kind != "solid":
+            return self
+        color = self.color
+        if self.motion.scenery != motion.scenery and color.lower() == SCENERY_COLORS.get(self.motion.scenery, "#000000"):
+            color = SCENERY_COLORS.get(motion.scenery, "#000000")
+        return replace(self, color=color, motion=motion)
 
     @property
     def is_gif(self) -> bool:

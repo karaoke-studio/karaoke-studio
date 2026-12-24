@@ -262,8 +262,21 @@ def test_background_motion_is_seekable_and_needs_neither_audio_nor_lyrics(render
     assert _alpha(still).any() and not np.array_equal(still, later)
     assert np.array_equal(render(scene, [250], target)[0], still)
     assert not scene["background_motion"]["landscape"]
-    over_art = with_background_motion(None, replace(source, kind="image", path="art.png"))
-    assert not over_art["background_motion"]["landscape"]
+
+
+@pytest.mark.parametrize("medium", ["image", "image_sequence", "video"])
+@pytest.mark.parametrize("design", [BackgroundMotion("rain"), BackgroundMotion(scenery="cosmos"),
+                                   BackgroundMotion("sakura", scenery="washi")])
+def test_media_keeps_the_design_dormant(medium, design):
+    from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
+
+    source = BackgroundSource(kind=medium, motion=design)
+    original = {"preset": "elements"}
+    assert source.motion == design and source.active_motion is None
+    assert source.with_motion(BackgroundMotion()) is source
+    assert with_background_motion(None, source) is None
+    assert with_background_motion(original, source) is original
+    assert replace(source, kind="solid").active_motion == design
 
 
 @pytest.mark.real_skia
@@ -277,10 +290,6 @@ def test_scenery_can_stand_still_or_mix_with_a_different_effect(render, target, 
     assert still["background_motion"]["landscape"]
     first, second = render(still, [0, 2050], target)
     assert np.array_equal(first, second) and _alpha(first).any()
-    edge = with_background_motion(None, replace(source, kind="image", path="animation.gif"))
-    assert not edge["background_motion"]["landscape"]
-    corner = _alpha(render(edge, [0], target)[0])
-    assert corner.any() and not corner[HEIGHT // 2, WIDTH // 2]
     mixed = with_background_motion(None, replace(source, motion=replace(source.motion, kind="rain")))
     a, b = render(mixed, [0, 2050], target)
     assert not np.array_equal(a, first) and not np.array_equal(a, b)

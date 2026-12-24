@@ -1,8 +1,6 @@
 // Decorative layers under the player and the subtitles. Reconstruct each particle
 // from the presentation time so seeking and out-of-order exports give the same view.
-#include "visualizer_kit.h"
-#include "include/core/SkCanvas.h"
-#include "include/core/SkPaint.h"
+#include "visualizer_scenery.h"
 #include "include/core/SkVertices.h"
 
 #include <algorithm>
@@ -12,28 +10,7 @@ namespace subtitle::skia {
 namespace {
 using namespace viz;
 
-SkPaint ink(SkColor4f color, float width = 0.f) {
-    SkPaint p;
-    p.setAntiAlias(true);
-    p.setColor4f(color);
-    if (width > 0) {
-        p.setStyle(SkPaint::kStroke_Style);
-        p.setStrokeCap(SkPaint::kRound_Cap);
-        p.setStrokeWidth(width);
-    }
-    return p;
-}
-
-SkPaint wash(sk_sp<SkShader> shader) {
-    SkPaint p;
-    p.setAntiAlias(true);
-    p.setShader(std::move(shader));
-    return p;
-}
-
-void glow(SkCanvas& c, float x, float y, float r, SkColor4f color) {
-    c.drawCircle(x, y, r, wash(radial({x, y}, r, {color, withAlpha(color, 0)}, {0, 1})));
-}
+using namespace backdrop;
 
 // Tinted ink over the selected paper colour. The ridges stay near the lower edge
 // even on tall phone canvases, leaving the middle of the sheet quiet.
@@ -411,6 +388,8 @@ void BackgroundMotion::draw(SkCanvas& c, int tMs, float w, float h) const {
         else branch(c, w, unit);
     } else if (scenery == Scenery::Alpine || scenery == Scenery::Wetland) {
         night(c, w, h, unit, scenery == Scenery::Alpine, landscape);
+    } else if (landscape && scenery != Scenery::Plain) {
+        backdrop::drawScenery(c, scenery, w, h);
     }
     const double seconds = (tMs - startMs) * .001 * speed;
     const float amount = density * std::sqrt(w * h) / unit;

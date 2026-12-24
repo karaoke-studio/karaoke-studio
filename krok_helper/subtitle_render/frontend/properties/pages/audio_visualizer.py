@@ -15,6 +15,7 @@ from PyQt6.QtCore import (
     QEasingCurve,
     QPointF,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     QTimer,
@@ -529,6 +530,7 @@ class AudioVisualizerEditor:
 
         self._host = host
         self._config = AudioVisualizerConfig()
+        self._allow_preset_background = True
         self._syncing = False
         self._waiting_thumbnails: list[tuple] = []
         self._number_spins: list[ScrubSpinBox] = []
@@ -663,7 +665,7 @@ class AudioVisualizerEditor:
         layout.addWidget(place_box)
 
         self._background_check = caption(CheckBox("绘制预设背景", section))
-        bind(self._background_check.setToolTip, "用预设的底图代替纯色背景；视频或图片背景始终显示在可视化之下，不会被遮住。")
+        bind(self._background_check.setToolTip, "只有背景素材为纯色，且背景风格与动效都选「无」时，才会绘制预设背景。")
         self._background_check.toggled.connect(lambda checked: self._update(show_background=bool(checked)))
         self._progress_check = caption(CheckBox("显示播放进度", section))
         self._progress_check.toggled.connect(lambda checked: self._update(show_progress=bool(checked)))
@@ -844,6 +846,16 @@ class AudioVisualizerEditor:
     def config(self) -> AudioVisualizerConfig:
         return self._config
 
+    def allow_preset_background(self, allowed: bool) -> None:
+        """Remember the user's preference while an image or a design takes precedence."""
+        changed = self._allow_preset_background != allowed
+        self._allow_preset_background = allowed
+        with QSignalBlocker(self._background_check):
+            self._background_check.setChecked(allowed and self._config.show_background)
+        self._background_check.setEnabled(allowed and self._config.enabled)
+        if changed and self._config.show_background:
+            self._refresh_thumbnails()
+
     def set_config(self, config: Optional[AudioVisualizerConfig]) -> None:
         """Show ``config`` without reporting it back to the host."""
         self._typing.stop()
@@ -865,7 +877,6 @@ class AudioVisualizerEditor:
             for button, color in zip(self._color_buttons, config.custom_colors):
                 button.set_color(color)
             self._custom_colors.setVisible(config.color_scheme == COLOR_SCHEME_CUSTOM)
-            self._background_check.setChecked(config.show_background)
             self._progress_check.setChecked(config.show_progress)
             self._cover_edit.setText(config.cover_image)
             self._info_check.setChecked(config.show_song_info)
@@ -887,6 +898,7 @@ class AudioVisualizerEditor:
             self._pet.set_selected(config.preset == self._pet.preset)
             for control in self._controls:
                 control.setEnabled(config.enabled)
+            self.allow_preset_background(self._allow_preset_background)
             self._meter_combo.setEnabled(config.enabled and follows_meter(config.preset, config.variant))
             self._strip_button.setEnabled(strip_placement(config.preset, config.variant) is not None)
             self._decor_check.setEnabled(config.enabled and has_decor(config.preset, config.variant))
@@ -954,7 +966,7 @@ class AudioVisualizerEditor:
         from krok_helper.subtitle_render.engine.visualizer.cache import ANALYSIS_VERSION
         from krok_helper.subtitle_render.engine.visualizer.preview_sample import SAMPLE_VERSION
 
-        config = self._config
+        config = self._config if self._allow_preset_background else replace(self._config, show_background=False)
         waiting = []
         for preset, card in self._cards.items():
             # The selected card previews the chosen shape; the others show their default one.

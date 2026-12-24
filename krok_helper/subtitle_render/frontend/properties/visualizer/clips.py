@@ -101,7 +101,7 @@ def player_clip(config: AudioVisualizerConfig, style: Style, size, source=None):
     shown = replace(config, enabled=True)
     if not shown.song_title and not shown.song_artist:
         shown = replace(shown, song_title=t("歌名"), song_artist=t("歌手"))
-    motion = (source.motion, source.kind == "solid") if source and source.motion.active else None
+    motion = source.active_motion if source else None
     key = ("visualizer player", value_signature(shown.elements), shown.cover_image, shown.song_title,
            shown.song_artist, shown.info_font, shown.info_bold, value_signature(look), tuple(size), motion)
     pixels = min(360, round(360 * size[0] / size[1]))
