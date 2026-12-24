@@ -88,6 +88,7 @@ class RollTile(QFrame):
         super().__init__(parent)
         self.key = key
         self._selected = False
+        self._keyboard_focus = False
         self._source = None
         self._video = VideoStill(LayoutSource(), self, keep=1)
         self._video.finished.connect(self._video_ready)
@@ -95,13 +96,15 @@ class RollTile(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(64)
         outer = self.outer = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
-        outer.setContentsMargins(2, 1, 8, 2)
+        outer.setContentsMargins(2, 1, 8, 1)
         outer.setSpacing(2)
         if key == "main":
             area = QWidget(self)
         else:
             area = QPushButton(self)
             area.setCheckable(True)
+            area.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            area.installEventFilter(self)
             area.setCursor(Qt.CursorShape.PointingHandCursor)
             area.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
             icon_tip(area, "编辑前黑" if key == "pre" else "编辑后黑")
@@ -120,7 +123,8 @@ class RollTile(QFrame):
         self.thumb.setFixedSize(56, 34)
         row.addWidget(self.thumb)
         labels = QVBoxLayout()
-        labels.setSpacing(1)
+        labels.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        labels.setSpacing(2)
         self.title = caption(QLabel({"pre": "前黑", "main": "正片", "post": "后黑"}[key], area))
         self.duration = QLabel(area)
         for label in (self.title, self.duration):
@@ -136,12 +140,28 @@ class RollTile(QFrame):
     def _style(self):
         p = palette()
         color = p.accent_primary if self._selected else p.card_border
+        if self._keyboard_focus:
+            color = p.text_primary
         bg = p.accent_subtle_bg if self._selected else p.card_bg
-        return (f"QFrame#RollTile {{background:{bg}; border:1px solid {color};"
-                f"border-bottom-width:{3 if self._selected else 1}px; border-radius:8px;}}"
-                "QFrame#RollTile QPushButton {border:0; background:transparent;}"
-                f"QFrame#RollTile QPushButton:focus {{border:1px dotted {p.text_primary};}}"
-                f"QFrame#RollTile QPushButton:hover {{background:{p.accent_subtle_bg};}}")
+        style = (
+            f"QFrame#RollTile {{background:{bg}; border:1px solid {color}; border-radius:8px;}}"
+            "QFrame#RollTile QPushButton {border:none; outline:none; background:transparent;}"
+        )
+        if self.key != "main" and not self._selected:
+            style += f"QFrame#RollTile:hover {{background:{p.secondary_button_hover_bg};}}"
+        return style
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        # Keep focus on the whole card. A mouse click should only show the selection.
+        if event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut, QEvent.Type.MouseButtonPress):
+            keyboard = event.type() == QEvent.Type.FocusIn and event.reason() in (
+                Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+                Qt.FocusReason.ShortcutFocusReason,
+            )
+            if keyboard != self._keyboard_focus:
+                self._keyboard_focus = keyboard
+                self.setStyleSheet(self._style())
+        return super().eventFilter(watched, event)
 
     def _title_style(self):
         color = palette().result_accent_text if self._selected else palette().title_text
@@ -168,7 +188,7 @@ class RollTile(QFrame):
         if self.key != "main":
             direction = QBoxLayout.Direction
             self.outer.setDirection(direction.TopToBottom if compact else direction.LeftToRight)
-            self.outer.setContentsMargins(2, 1, 2 if compact else 8, 6 if compact else 2)
+            self.outer.setContentsMargins(2, 1, 2 if compact else 8, 6 if compact else 1)
         self.setFixedHeight(80 if compact else 64)
         room = self.width() - need - (32 if self.key == "main" else 73)
         self.thumb.setVisible(room >= 32)
