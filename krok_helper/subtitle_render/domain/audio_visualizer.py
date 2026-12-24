@@ -40,6 +40,7 @@ VISUALIZER_PRESET_TWIN_WAVE = "twin_wave"
 """双线声波：上下镜像的两条白色频谱细线，带拖影与低频缩放（参考 TouchDesigner 工程）。"""
 
 VISUALIZER_PRESET_BAR_RING = "bar_ring"
+VISUALIZER_PRESET_STAR_CLOCK = "star_clock"
 """水面光柱：黑色水面上围成一圈的发光方柱，镜头缓缓绕行（参考独立程序 Music Visualizer V2）。"""
 
 VISUALIZER_PRESETS: tuple[str, ...] = (
@@ -51,6 +52,7 @@ VISUALIZER_PRESETS: tuple[str, ...] = (
     VISUALIZER_PRESET_HUD_RADAR,
     VISUALIZER_PRESET_TWIN_WAVE,
     VISUALIZER_PRESET_BAR_RING,
+    VISUALIZER_PRESET_STAR_CLOCK,
 )
 DEFAULT_VISUALIZER_PRESET = VISUALIZER_PRESET_NEON_RING
 
@@ -123,6 +125,7 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         VARIANT_DEFAULT,  # 单圈蓝色方柱
         "pulse",  # 内外两圈，每拍一道水波扫过，镜头随拍推进
     ),
+    VISUALIZER_PRESET_STAR_CLOCK: (VARIANT_DEFAULT,),  # 指针每小节一圈，把听到的声音写在表盘上
 }
 """各预设可选的形态；未列出的预设只有默认形态。"""
 
@@ -347,7 +350,7 @@ class AudioVisualizerConfig:
             attack_ms=normalized.attack_ms,
             release_ms=normalized.release_ms,
             # 其他形态不画小节：换拍号不必重新分析。
-            meter=normalized.meter if follows_meter(normalized.variant) else METER_AUTO,
+            meter=normalized.meter if follows_meter(normalized.preset, normalized.variant) else METER_AUTO,
         )
 
 
@@ -511,9 +514,9 @@ def strip_placement(preset: str, variant: str) -> Optional[dict[str, Any]]:
     }
 
 
-def follows_meter(variant: str) -> bool:
+def follows_meter(preset: str, variant: str) -> bool:
     """这种形态按小节和拍子作画，拍号对它有意义。"""
-    return variant in {"pulse", "on_beat"}
+    return preset == VISUALIZER_PRESET_STAR_CLOCK or variant in {"pulse", "on_beat"}
 
 
 def has_decor(preset: str, variant: str) -> bool:

@@ -111,7 +111,7 @@ def test_config_normalizes_out_of_range_values() -> None:
 
 
 def test_config_dict_round_trip_keeps_every_preset() -> None:
-    assert len(VISUALIZER_PRESETS) == 8
+    assert len(VISUALIZER_PRESETS) == 9
     for preset in VISUALIZER_PRESETS:
         variant = variants_for(preset)[-1]
         config = AudioVisualizerConfig(enabled=True, preset=preset, color_scheme="ruby", variant=variant,
@@ -812,18 +812,20 @@ def test_pulse_shape_stays_flat_where_nothing_sounds(binary, tmp_path) -> None:
     assert (alpha[silent] > 120).mean() < 0.01
 
 
-PULSE_PRESETS = ["led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave", "hud_radar", "bar_ring"]
+PULSE_SHAPES = [(preset, "pulse") for preset in
+                ("led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave", "hud_radar", "bar_ring")]
+PULSE_SHAPES.append(("star_clock", "default"))
 
 
 @pytest.mark.real_skia
-@pytest.mark.parametrize("preset", PULSE_PRESETS)
-def test_pulse_shapes_show_a_single_note_in_its_own_place(binary, tmp_path, preset) -> None:
+@pytest.mark.parametrize(("preset", "variant"), PULSE_SHAPES)
+def test_pulse_shapes_show_a_single_note_in_its_own_place(binary, tmp_path, preset, variant) -> None:
     """换一个音，亮起的位置跟着换；整幅画面大部分保持安静。"""
     frames = []
     for hz in (120.0, 1_500.0):
         audio = tmp_path / f"{hz:.0f}.wav"
         audio.write_bytes(str(hz).encode())  # 缓存按内容区分
-        config = AudioVisualizerConfig(enabled=True, preset=preset, variant="pulse", show_background=False,
+        config = AudioVisualizerConfig(enabled=True, preset=preset, variant=variant, show_background=False,
                                        show_progress=False)
         features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr, hz=hz: _sine(hz, 4.0),
                                    cache_dir=tmp_path / "cache")
@@ -837,9 +839,9 @@ def test_pulse_shapes_show_a_single_note_in_its_own_place(binary, tmp_path, pres
 
 
 @pytest.mark.real_skia
-@pytest.mark.parametrize("preset", PULSE_PRESETS)
-def test_pulse_shapes_depend_only_on_their_time(binary, tmp_path, preset) -> None:
-    ir = _scene(tmp_path, preset=preset, variant="pulse").to_ir()
+@pytest.mark.parametrize(("preset", "variant"), PULSE_SHAPES)
+def test_pulse_shapes_depend_only_on_their_time(binary, tmp_path, preset, variant) -> None:
+    ir = _scene(tmp_path, preset=preset, variant=variant).to_ir()
     first, later, again = _render(binary, ir, [2_600, 1_200, 2_600])
     assert np.array_equal(first, again)
     assert not np.array_equal(first, later)
@@ -876,27 +878,29 @@ def test_scene_ir_splits_the_beat_only_in_six_eight(tmp_path) -> None:
     assert "beat_division" not in _scene(tmp_path, **radar, meter="3/4").to_ir()
     assert "beat_division" not in _scene(tmp_path, preset="hud_radar", meter="6/8").to_ir()
     assert _scene(tmp_path, preset="audio_tunnel", variant="on_beat", meter="6/8").to_ir()["beat_division"] == 3
+    assert _scene(tmp_path, preset="star_clock", meter="6/8").config.analysis_params().meter == "6/8"
 
 
 @pytest.mark.real_skia
-@pytest.mark.parametrize("variant", ["on_beat", "pulse"])
-def test_tunnel_is_divided_as_the_song_is_counted(binary, tmp_path, variant) -> None:
-    """同样的鼓点按不同拍号数，隧道的画面就不同；默认的圆环隧道不看拍号。"""
+@pytest.mark.parametrize(("preset", "variant"), [("audio_tunnel", "on_beat"), ("audio_tunnel", "pulse"),
+                                                 ("star_clock", "default")])
+def test_picture_is_divided_as_the_song_is_counted(binary, tmp_path, preset, variant) -> None:
+    """同样的鼓点按不同拍号数，隧道与钟表的画面就不同；默认的圆环隧道不看拍号。"""
     audio = tmp_path / "song.wav"
     audio.write_bytes(b"meter")
     samples = _song(4, 0.5, bars=5)
     frames = {}
-    for shape in (variant, "default"):
+    for shape in ((preset, variant), ("audio_tunnel", "default")):
         for meter in ("4/4", "3/4", "2/4"):
-            config = AudioVisualizerConfig(enabled=True, preset="audio_tunnel", variant=shape, meter=meter,
+            config = AudioVisualizerConfig(enabled=True, preset=shape[0], variant=shape[1], meter=meter,
                                            show_progress=False)
             features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: samples,
                                        cache_dir=tmp_path / "cache")
             ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
             frames[shape, meter] = _render(binary, ir, [3_400])[0].astype(int)
     for first, second in (("4/4", "3/4"), ("3/4", "2/4"), ("4/4", "2/4")):
-        assert (np.abs(frames[variant, first] - frames[variant, second]).max(axis=2) > 60).sum() > 150
-        assert np.array_equal(frames["default", first], frames["default", second])
+        assert (np.abs(frames[(preset, variant), first] - frames[(preset, variant), second]).max(axis=2) > 60).sum() > 150
+        assert np.array_equal(frames[("audio_tunnel", "default"), first], frames[("audio_tunnel", "default"), second])
 
 
 @pytest.mark.real_skia
@@ -952,11 +956,11 @@ def test_radar_hand_goes_round_once_a_bar(binary, tmp_path, meter, steps) -> Non
 
 
 @pytest.mark.real_skia
-@pytest.mark.parametrize("preset", PULSE_PRESETS)
-def test_pulse_shape_flares_on_the_beat(binary, tmp_path, preset) -> None:
+@pytest.mark.parametrize(("preset", "variant"), PULSE_SHAPES)
+def test_pulse_shape_flares_on_the_beat(binary, tmp_path, preset, variant) -> None:
     from krok_helper.subtitle_render.engine.visualizer.feature_file import decode_features as decode
 
-    scene = _scene(tmp_path, preset=preset, variant="pulse")
+    scene = _scene(tmp_path, preset=preset, variant=variant)
     ir = scene.to_ir()
     beats = decode(Path(ir["features"]["path"]).read_bytes()).beats
     assert len(beats) >= 2
@@ -1193,6 +1197,9 @@ def test_editor_offers_the_meter_only_where_it_counts(editor) -> None:
     assert emitted[-1].meter == "3/4" and not ed._meter_combo.isEnabled()  # 换预设不丢
     ed._cards["audio_tunnel"].chosen.emit("audio_tunnel")
     ed._variant_combo.setCurrentIndex(ed._variant_combo.findData("on_beat"))
+    assert ed._meter_combo.isEnabled()
+    ed._cards["dot_wave"].chosen.emit("dot_wave")
+    ed._cards["star_clock"].chosen.emit("star_clock")
     assert ed._meter_combo.isEnabled()
 
 

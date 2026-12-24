@@ -209,7 +209,7 @@ sk_sp<SkImage> loadCover(const QString& path) {
 
 VisualizerPreset preset(const QString& value) {
     protocol::requireKnownValue(value, {"led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave",
-                                        "hud_radar", "twin_wave", "bar_ring"}, "音频可视化预设");
+                                        "hud_radar", "twin_wave", "bar_ring", "star_clock"}, "音频可视化预设");
     if (value == "neon_ring") return VisualizerPreset::NeonRing;
     if (value == "dot_wave") return VisualizerPreset::DotWave;
     if (value == "led_equalizer") return VisualizerPreset::LedEqualizer;
@@ -218,6 +218,7 @@ VisualizerPreset preset(const QString& value) {
     if (value == "hud_radar") return VisualizerPreset::HudRadar;
     if (value == "twin_wave") return VisualizerPreset::TwinWave;
     if (value == "bar_ring") return VisualizerPreset::BarRing;
+    if (value == "star_clock") return VisualizerPreset::StarClock;
     // Known keys whose drawing is not built yet: refuse clearly rather than drawing something else.
     throw BackendError("Skia 音频可视化预设尚未实现");
 }

@@ -63,7 +63,7 @@ class VisualizerScene:
                 "rate": self.features.rate,
             },
         }
-        if config.meter == "6/8" and follows_meter(config.variant):
+        if config.meter == "6/8" and follows_meter(config.preset, config.variant):
             ir["beat_division"] = 3  # 一拍是附点四分音符，内含三个八分音符
         if config.color_scheme == COLOR_SCHEME_CUSTOM:
             ir["custom_colors"] = list(config.custom_colors)

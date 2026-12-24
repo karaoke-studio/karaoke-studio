@@ -79,6 +79,7 @@ PRESET_LABELS = {
     "hud_radar": "科幻 HUD 雷达",
     "twin_wave": "双线声波",
     "bar_ring": "水面光柱",
+    "star_clock": "时空钟表",
 }
 
 VARIANT_LABELS = {
@@ -111,6 +112,7 @@ VARIANT_LABELS = {
     ("twin_wave", "default"): "镜像双线",
     ("bar_ring", "default"): "单圈光柱",
     ("bar_ring", "pulse"): "律动水环",
+    ("star_clock", "default"): "星际怀表",
 }
 
 SCHEME_LABELS = {
@@ -370,7 +372,7 @@ class AudioVisualizerEditor:
             lambda _index: self._update(meter=str(self._meter_combo.currentData() or METER_AUTO))
         )
         bind(self._meter_combo.setToolTip,
-             "决定哪一拍是小节的强拍，只对「律动」和「踩拍」形态有效。自动只区分 4/4 和 3/4；2/4、6/8 或判断不对时请手动选择。")
+             "决定哪一拍是小节的强拍，只对「律动」「踩拍」形态和钟表有效。自动只区分 4/4 和 3/4；2/4、6/8 或判断不对时请手动选择。")
 
         fields = QGridLayout()
         fields.setContentsMargins(0, 0, 0, 0)
@@ -658,7 +660,7 @@ class AudioVisualizerEditor:
                 card.set_selected(preset == config.preset)
             for control in self._controls:
                 control.setEnabled(config.enabled)
-            self._meter_combo.setEnabled(config.enabled and follows_meter(config.variant))
+            self._meter_combo.setEnabled(config.enabled and follows_meter(config.preset, config.variant))
             self._strip_button.setEnabled(strip_placement(config.preset, config.variant) is not None)
             self._decor_check.setEnabled(config.enabled and has_decor(config.preset, config.variant))
         finally:
