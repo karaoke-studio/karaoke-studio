@@ -313,6 +313,67 @@ def test_choosing_a_style_switches_the_visualizer_on(page) -> None:
     assert board.stage.isVisible() and board.settings["spectrum"].isVisible()
 
 
+def _settle(qapp) -> None:
+    for _ in range(4):
+        qapp.processEvents()
+
+
+def test_a_wide_page_puts_the_settings_beside_the_canvas(page, qapp) -> None:
+    board, panel, views = page.board, page.panel, page.panel._background_views
+    board.enabled.click()
+    panel.resize(964, 575)
+    _settle(qapp)
+    view, canvas = board._scroll_area().viewport(), board.stage.canvas
+    settings = board.settings["spectrum"]
+
+    def left(widget) -> int:
+        return widget.mapTo(board, widget.rect().topLeft()).x()
+
+    assert left(settings) >= left(board.stage) + board.stage.width()
+    assert left(board.players) == left(board.stage) and board.players.strip.isVisible()
+    assert canvas.height() <= view.height() * .65 and canvas.width() / canvas.height() == pytest.approx(16 / 9, abs=.02)
+    # The switch shares the row of the views and lines up with the settings.
+    assert views._tools.y() == views.pills.y()
+    assert board.enabled.mapTo(views, board.enabled.rect().topLeft()).x() == board.mapTo(
+        views, board.rect().topLeft()).x() + left(settings)
+
+    bar = board._scroll_area().verticalScrollBar()
+    bar.setValue(bar.maximum())
+    assert board.stage.mapTo(view, board.stage.rect().topLeft()).y() == 0
+    assert board.stage.height() == board._stage_slot.height()
+    views.show_view("media")
+    assert not board.enabled.isVisible()
+
+
+def test_a_narrow_page_keeps_the_canvas_low_above_the_settings(page, qapp) -> None:
+    board, panel = page.board, page.panel
+    board.enabled.click()
+    panel.resize(690, 575)
+    _settle(qapp)
+    view, stage = board._scroll_area().viewport(), board.stage
+    assert board.settings["spectrum"].mapTo(board, stage.rect().topLeft()).y() > stage.geometry().bottom()
+    assert not board.players.strip.isVisible()
+    assert stage.canvas.height() <= round(view.height() * .4)
+    bar = board._scroll_area().verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    assert stage.mapTo(view, stage.rect().topLeft()).y() == 0
+    assert view.height() - stage.height() >= 150  # Enough of the settings stays in sight.
+
+
+def test_closing_the_scenes_is_remembered_when_the_width_changes(page, qapp) -> None:
+    board, panel = page.board, page.panel
+    board.enabled.click()
+    panel.resize(964, 700)
+    _settle(qapp)
+    assert board.players.strip.isVisible()
+    board.players.toggle.click()
+    assert not board.players.strip.isVisible()
+    for width in (600, 964):
+        panel.resize(width, 700)
+        _settle(qapp)
+        assert board.elements_view.beside == (width == 964) and not board.players.strip.isVisible()
+
+
 def test_player_gallery_applies_one_edit_and_matches_the_thumbnail(page):
     board, panel = page.board, page.panel
     panel.set_output_size(1080, 1920)

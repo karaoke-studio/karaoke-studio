@@ -729,6 +729,42 @@ class _GlyphSegment(QWidget):
         self.valueChanged.emit(value)
 
 
+class SideBySide(QWidget):
+    """Two widgets next to each other, or one below the other when there is no room.
+
+    ``widest`` limits the second one, so that a wide page leaves the rest to the first.
+    """
+
+    def __init__(self, first: QWidget, second: QWidget, parent: Optional[QWidget] = None, *,
+                 enough: int, spacing: int, widest: int = QWIDGETSIZE_MAX) -> None:
+        super().__init__(parent)
+        self._enough, self._widest = enough, widest
+        self._second = second
+        self._row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self._row.setContentsMargins(0, 0, 0, 0)
+        self._row.setSpacing(spacing)
+        self._row.addWidget(first, 1)
+        self._row.addWidget(second, 1)
+        second.setMaximumWidth(widest)
+        self._narrowest = max(first.minimumSizeHint().width(), second.minimumSizeHint().width())
+
+    @property
+    def beside(self) -> bool:
+        return self._row.direction() == QBoxLayout.Direction.LeftToRight
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        # The wide arrangement must not keep the page from becoming narrow enough to leave it.
+        return QSize(self._narrowest, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802
+        wide = self.width() >= self._enough
+        if self.beside != wide:
+            self._row.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+            self._second.setMaximumWidth(self._widest if wide else QWIDGETSIZE_MAX)
+            self.updateGeometry()
+        super().resizeEvent(event)
+
+
 class LayoutBoard(QWidget):
     """The layout canvas with its settings: beside it on a wide panel, below it on a narrow one."""
 

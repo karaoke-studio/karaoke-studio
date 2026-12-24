@@ -18,7 +18,8 @@ class PlayerGallery(EffectSection):
     def __init__(self, parent):
         super().__init__("播放器场景", parent)
         self._chosen = ""
-        self._expanded = False
+        self._opened: bool | None = None  # As the user left it; ``None`` follows the room on the page.
+        self._roomy = False
         header = self.header.parentWidget()
         self.back = tool_button(FIF.LEFT_ARROW, "上一个场景", lambda: self._step(-1), header)
         self.forward = tool_button(FIF.RIGHT_ARROW, "下一个场景", lambda: self._step(1), header)
@@ -37,20 +38,34 @@ class PlayerGallery(EffectSection):
         origin = keys.index(self._chosen) if self._chosen in keys else (-1 if direction > 0 else 0)
         self.picked.emit(keys[(origin + direction) % len(keys)])
 
+    @property
+    def expanded(self) -> bool:
+        return self._roomy if self._opened is None else self._opened
+
     def expand(self) -> None:
-        if not self._expanded and not self.toggle.isHidden():
+        if not self.expanded and not self.toggle.isHidden():
             self._toggle()
 
+    def set_roomy(self, roomy: bool) -> None:
+        """Beside the settings the scenes push nothing down, so they are open unless the user closes them."""
+        if roomy != self._roomy:
+            self._roomy = roomy
+            if self._opened is None and not self.toggle.isHidden():
+                self._follow_state()
+
     def _toggle(self) -> None:
-        self._expanded = not self._expanded
+        self._opened = not self.expanded
+        self._follow_state()
+
+    def _follow_state(self) -> None:
         self._show_strip(True)
-        if self._expanded:
+        if self.expanded:
             self.opened.emit()
 
     def _show_strip(self, enabled: bool) -> None:
-        self.content_layout.parentWidget().setVisible(not enabled or self._expanded)
-        self.toggle.setIcon(FIF.UP if self._expanded else FIF.CHEVRON_DOWN_MED)
-        icon_tip(self.toggle, "收起场景" if self._expanded else "展开场景")
+        self.content_layout.parentWidget().setVisible(not enabled or self.expanded)
+        self.toggle.setIcon(FIF.UP if self.expanded else FIF.CHEVRON_DOWN_MED)
+        icon_tip(self.toggle, "收起场景" if self.expanded else "展开场景")
 
     def show_choice(self, key: str, aspect: float, enabled: bool) -> None:
         self._chosen = key if enabled else ""
@@ -64,7 +79,7 @@ class PlayerGallery(EffectSection):
         for button in (self.back, self.forward, self.toggle):
             button.setVisible(enabled)
         if not enabled:
-            self._expanded = False
+            self._opened = None
         self._show_strip(enabled)
 
 

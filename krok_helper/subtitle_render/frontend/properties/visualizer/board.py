@@ -1,4 +1,4 @@
-"""音频可视化视图：画面在上，四个元件的设置在下；也可以换成整屏动画。"""
+"""音频可视化视图：画面在左，四个元件的设置在右，窄了就上下排；也可以换成整屏动画。"""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -23,10 +23,11 @@ from ....engine.layout.line.style import line_layout_index
 from ....engine.value_signature import value_signature
 from ...widgets.theme import palette, themed
 from ..controls.effect_fields import EffectSection
-from ..controls.layout import plain_property_card
+from ..controls.layout import SideBySide, plain_property_card
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..controls.widgets import PillSelector, ToggleSwitch, style_pills
 from ..layout_preview import BackgroundStill, page_clip, preview_pages
+from ..pages.background import TWO_COLUMNS
 from ..text import bind
 from ..titles.board import TitleContext
 from ..titles.settings import small_button
@@ -41,7 +42,8 @@ from .styles import StyleEntry, StyleStrip
 
 COLOR_MOMENTS = 30_000, 5_000, 0
 """视频背景从这些时刻里第一个有画面的取颜色；固定下来，同一个视频总是同样的颜色。"""
-_PINNED_SHARE = .42
+_BESIDE_SHARE, _ABOVE_SHARE = .65, .4
+"""画面最多占可见高度的多少：设置在右边时，设置在下面时。"""
 _SETTINGS_ROOM = 150
 
 
@@ -81,12 +83,14 @@ class VisualizerBoard(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
-        root.addWidget(self._build_heading())
+        self.heading = self._build_heading()  # The page shows it above, next to its views.
+        root.addWidget(self._build_no_audio())
         self.elements_view = self._build_elements()
         root.addWidget(self.elements_view)
         self._scene_slot = QVBoxLayout()
         root.addLayout(self._scene_slot)
         self.stage = VisualizerStage(self)
+        self._stage_slot.installEventFilter(self)
         self._behind = BackgroundStill(self)
         self._behind.ready.connect(self._background_ready)
         canvas = self.stage.canvas
@@ -101,19 +105,22 @@ class VisualizerBoard(QWidget):
     # ------------------------------------------------------------------ widgets
 
     def _build_heading(self) -> QWidget:
-        card, layout = plain_property_card(self)
-        layout.setContentsMargins(12, 8, 12, 8)
-        row = QHBoxLayout()
+        heading = QWidget(self)
+        row = QHBoxLayout(heading)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
-        self.enabled = ToggleSwitch(card)
+        self.enabled = ToggleSwitch(heading)
         bind(self.enabled.setAccessibleName, "音频可视化")
         row.addWidget(self.enabled)
-        self.mode = PillSelector(((MODE_ELEMENTS, "自由摆放"), (MODE_SCENE, "整屏动画")), card)
+        self.mode = PillSelector(((MODE_ELEMENTS, "自由摆放"), (MODE_SCENE, "整屏动画")), heading)
         row.addWidget(self.mode, 1)
-        layout.addLayout(row)
-        self.no_audio = QWidget(card)
-        warning = QHBoxLayout(self.no_audio)
-        warning.setContentsMargins(0, 0, 0, 0)
+        return heading
+
+    def _build_no_audio(self) -> QWidget:
+        self.no_audio, layout = plain_property_card(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        warning = QHBoxLayout()
+        layout.addLayout(warning)
         text = self.audio_hint = QLabel(self.no_audio)
         text.setWordWrap(True)
         themed(text, lambda: f"color: {palette().text_secondary}; font-size: 9.5pt;")
@@ -121,20 +128,23 @@ class VisualizerBoard(QWidget):
         self.audio_button = small_button("添加音频…", self.audioRequested.emit, self.no_audio)
         warning.addWidget(self.audio_button)
         self.set_audio(False)
-        style_pills(self.no_audio)
-        layout.addWidget(self.no_audio)
-        return card
+        style_pills(self.audio_button)
+        return self.no_audio
 
-    def _build_elements(self) -> QWidget:
-        view = QWidget(self)
+    def _build_elements(self) -> SideBySide:
+        picture, view = QWidget(self), QWidget(self)
+        column = QVBoxLayout(picture)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(10)
+        self._stage_slot = QWidget(picture)
+        column.addWidget(self._stage_slot)
+        self.players = PlayerGallery(picture)
+        self.player_library = PlayerLibrary(self)
+        column.addWidget(self.players)
+        column.addStretch(1)
         column = QVBoxLayout(view)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
-        self._stage_slot = QWidget(view)
-        column.addWidget(self._stage_slot)
-        self.players = PlayerGallery(view)
-        self.player_library = PlayerLibrary(self)
-        column.addWidget(self.players)
         self.tabs = ElementTabs(view)
         column.addWidget(self.tabs)
         self.settings = {
@@ -151,7 +161,8 @@ class VisualizerBoard(QWidget):
             section.header.parentWidget().hide()  # The tabs above say which element this is.
             section.content_layout.setContentsMargins(14, 4, 14, 6)
             column.addWidget(section)
-        return view
+        column.addStretch(1)
+        return SideBySide(picture, view, self, **TWO_COLUMNS)
 
     def _connect(self) -> None:
         self.enabled.toggled.connect(lambda on: self._edit(enabled=bool(on)))
@@ -606,7 +617,11 @@ class VisualizerBoard(QWidget):
     # ------------------------------------------------------------------ layout
 
     def _fit_stage(self) -> None:
-        self._stage_slot.setFixedHeight(self.stage.height_for(self.width()))
+        area, beside = self._scroll_area(), self.elements_view.beside
+        room = area.viewport().height() if area is not None else 600
+        self._stage_slot.setFixedHeight(self.stage.height_for(
+            self._stage_slot.width(), round(room * (_BESIDE_SHARE if beside else _ABOVE_SHARE))))
+        self.players.set_roomy(beside)
 
     def _scroll_area(self) -> QScrollArea | None:
         parent = self.parentWidget()
@@ -621,11 +636,9 @@ class VisualizerBoard(QWidget):
         top, height = origin.y(), slot.height()
         area = self._scroll_area()
         if area is not None:
-            room = area.viewport().height()
             passed = -self.mapTo(area.viewport(), QPoint(0, 0)).y() - top
-            smallest = min(height, 154)
-            if passed > 0 and room >= smallest + _SETTINGS_ROOM:
-                height = max(height - passed, min(max(smallest, round(room * _PINNED_SHARE)), height))
+            below = area.viewport().height() - height
+            if passed > 0 and below >= (0 if self.elements_view.beside else _SETTINGS_ROOM):
                 top = min(top + passed, max(self.height() - height, top))
         self.stage.setGeometry(origin.x(), top, slot.width(), height)
         self.stage.raise_()
@@ -639,7 +652,6 @@ class VisualizerBoard(QWidget):
             self._follows_scroll = True
             area.verticalScrollBar().valueChanged.connect(self._place_stage)
             area.viewport().installEventFilter(self)
-            self._stage_slot.installEventFilter(self)
         self._read_context()
         self._redraw.start()
 
@@ -658,6 +670,9 @@ class VisualizerBoard(QWidget):
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            if event.type() == QEvent.Type.Resize:
+                self._fit_stage()
+                self._redraw.start()
             self._place_stage()
         return super().eventFilter(watched, event)
 

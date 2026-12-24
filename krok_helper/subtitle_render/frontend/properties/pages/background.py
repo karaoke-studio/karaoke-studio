@@ -17,7 +17,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     NoWheelSpinBox,
     WheelFocusedComboBox,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.layout import compact_property_control, property_field
+from krok_helper.subtitle_render.frontend.properties.controls.layout import (
+    SideBySide, compact_property_control, property_field,
+)
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
     CanvasSizePresetController,
@@ -41,6 +43,10 @@ BACKGROUND_KIND_PAGES = (
 )
 
 
+TWO_COLUMNS = dict(enough=700, spacing=10, widest=480)
+"""可视化页宽到能左右分栏时的尺寸；顶部一行用同一组数，右边的开关与下面的设置对齐。"""
+
+
 class _MediaNumber(NoWheelSpinBox):
     """Leave space for four digits, even in a narrow three-column property page."""
 
@@ -61,7 +67,12 @@ class BackgroundViews(QWidget):
         root.setSpacing(10)
         self.pills = PillSelector((("media", "素材与画面"), ("visualizer", "音频可视化")), self)
         self.pills.changed.connect(self.show_view)
-        root.addWidget(self.pills)
+        self._tools = QWidget(self)
+        tools = QHBoxLayout(self._tools)
+        tools.setContentsMargins(0, 0, 0, 0)
+        self._tools_of = ""
+        self.header = SideBySide(self.pills, self._tools, self, **TWO_COLUMNS)
+        root.addWidget(self.header)
         self._pages: dict[str, QWidget] = {}
         for key in ("media", "visualizer"):
             page = self._pages[key] = QWidget(self)
@@ -74,11 +85,18 @@ class BackgroundViews(QWidget):
     def add(self, key: str, widget: QWidget) -> None:
         self._pages[key].layout().addWidget(widget)
 
+    def set_tools(self, key: str, widget: QWidget) -> None:
+        """Controls of one view, in the row of the pills."""
+        self._tools.layout().addWidget(widget)
+        self._tools_of = key
+        self.show_view(self.current())
+
     def current(self) -> str:
         return self.pills.current()
 
     def show_view(self, key: str) -> None:
         self.pills.set_current(key)
+        self._tools.setVisible(key == self._tools_of)
         for name, page in self._pages.items():
             page.setVisible(name == key)
 

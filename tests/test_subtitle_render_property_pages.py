@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from krok_helper.subtitle_render.frontend.properties.pages import registry
 from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_DEFINITIONS,
     PROPERTY_PAGE_SPECS,
@@ -25,7 +26,7 @@ def test_property_page_registry_preserves_navigation_order_and_labels() -> None:
     )
 
 
-def test_property_page_registry_builds_each_host_page_once_in_order() -> None:
+def test_property_page_registry_builds_each_host_page_once_in_order(monkeypatch) -> None:
     calls: list[str] = []
 
     class Layout:
@@ -35,10 +36,19 @@ def test_property_page_registry_builds_each_host_page_once_in_order() -> None:
         def addStretch(self, stretch: int) -> None:
             calls.append(f"stretch:{stretch}")
 
+    class Views:
+        def __init__(self, parent) -> None:
+            pass
+
+        def add(self, key: str, widget) -> None:
+            calls.append(f"{key}:{widget}")
+
+    monkeypatch.setattr(registry, "BackgroundViews", Views)
+
     class Host:
         def __getattr__(self, name: str):
             if name.startswith("_make_"):
-                return lambda: calls.append(name) or name
+                return lambda *_: calls.append(name) or name
             raise AttributeError(name)
 
     host = Host()

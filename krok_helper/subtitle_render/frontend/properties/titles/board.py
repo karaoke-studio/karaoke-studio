@@ -6,8 +6,8 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QSize, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtCore import QPoint, QTimer, pyqtSignal
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import Action, FlowLayout, FluentIcon as FIF, RoundMenu
 
 from ....domain.background import BackgroundSource
@@ -40,7 +40,7 @@ from ....settings.title_templates import (
 from ...dialogs.fluent_dialogs import fluent_get_text, fluent_question
 from ...widgets.theme import palette, themed
 from ..controls.grouped_animation_combo import ANIMATION_DIRECTION_TITLES
-from ..controls.layout import plain_property_card
+from ..controls.layout import SideBySide, plain_property_card
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..controls.widgets import style_pills
 from ..layout_preview import BackgroundStill
@@ -69,31 +69,6 @@ class TitleContext:
     background: BackgroundSource | None = None
     lead_in_ms: int = 0  # Black before the background starts.
     ffmpeg_dir: Path | None = None
-
-
-class _SideBySide(QWidget):
-    """Two widgets next to each other, or one below the other when there is no room."""
-
-    def __init__(self, first, second, parent=None, *, enough: int, spacing: int):
-        super().__init__(parent)
-        self._enough = enough
-        self._row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
-        self._row.setContentsMargins(0, 0, 0, 0)
-        self._row.setSpacing(spacing)
-        self._row.addWidget(first, 1)
-        self._row.addWidget(second, 1)
-        self._narrowest = max(first.minimumSizeHint().width(), second.minimumSizeHint().width())
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
-        return QSize(self._narrowest, super().minimumSizeHint().height())
-
-    def resizeEvent(self, event):  # noqa: N802
-        wide = self.width() >= self._enough
-        direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
-        if self._row.direction() != direction:
-            self._row.setDirection(direction)
-            self.updateGeometry()
-        super().resizeEvent(event)
 
 
 class TitleBoard(QWidget):
@@ -134,7 +109,7 @@ class TitleBoard(QWidget):
         root.setSpacing(10)
         root.addWidget(self._build_track())
         root.addWidget(self._build_empty())
-        self.editor = _SideBySide(self._build_picture(), self._build_settings(), self, enough=620, spacing=10)
+        self.editor = SideBySide(self._build_picture(), self._build_settings(), self, enough=620, spacing=10)
         root.addWidget(self.editor)
         self._slot = SkiaThumbnailSlot(self.canvas, on_change=self._drawn_ready)
         self._behind = BackgroundStill(self)
@@ -177,7 +152,7 @@ class TitleBoard(QWidget):
             bind(button.setToolTip, tip)
             row.addWidget(button)
         style_pills(views)
-        layout.addWidget(_SideBySide(actions, views, self.track_card, enough=400, spacing=4))
+        layout.addWidget(SideBySide(actions, views, self.track_card, enough=400, spacing=4))
         self.track = TitleTrack(self.track_card)
         layout.addWidget(self.track)
         return self.track_card

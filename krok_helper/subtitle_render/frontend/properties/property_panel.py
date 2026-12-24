@@ -3385,12 +3385,13 @@ class PropertyPanel(QWidget):
     def _make_background_source_section(self) -> QFrame:
         return self._background_page_builder.make_source_section()
 
-    def _make_visualizer_board(self, parent: QWidget) -> QWidget:
+    def _make_visualizer_board(self, views: QWidget) -> QWidget:
         from .pages.audio_visualizer import AudioVisualizerEditor
         from .visualizer.board import VisualizerBoard
 
         board = self._visualizer_board = VisualizerBoard(
-            self, parent, scene_editor=lambda: AudioVisualizerEditor(self))
+            self, views, scene_editor=lambda: AudioVisualizerEditor(self))
+        views.set_tools("visualizer", board.heading)
         board.style_provider = lambda: self._style
         board.set_output_size(self._layout_output_size or (1920, 1080))
         board.edited.connect(self.audioVisualizerChanged)

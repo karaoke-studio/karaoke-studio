@@ -19,7 +19,6 @@ from .clips import FRAME_MS, LOOP_START_MS, STILL_MS
 from .settings import ELEMENT_NAMES
 
 _TOOLS = 34
-_TALLEST = 420
 _SHORTEST = 120
 
 
@@ -67,9 +66,9 @@ class VisualizerStage(QWidget):
         self._frames.timeout.connect(self._advance)
         self.canvas.set_time(STILL_MS)
 
-    def height_for(self, width: int) -> int:
+    def height_for(self, width: int, tallest: int) -> int:
         across, down = self.canvas.output
-        return min(max(round(width * down / across), _SHORTEST), _TALLEST) + _TOOLS
+        return max(min(round(width * down / across), tallest), _SHORTEST) + _TOOLS
 
     @property
     def playing(self) -> bool:
