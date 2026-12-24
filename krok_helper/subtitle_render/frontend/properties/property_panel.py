@@ -928,6 +928,7 @@ class PropertyPanel(QWidget):
         self._layout_source_provider = None
         self._layout_editor = None
         self._title_editor = None
+        self._visualizer_editor = None
         self._lit_bpm_source_provider = None
         self._section_parent = None
         self._style = (
@@ -1449,7 +1450,7 @@ class PropertyPanel(QWidget):
     def set_project_generation(self, generation: int) -> None:
         """记录当前编辑的工程代号（宿主切换工程时推进）。"""
         if self._project_generation != generation:
-            for editor in (self._layout_editor, self._title_editor):
+            for editor in (self._layout_editor, self._title_editor, self._visualizer_editor):
                 if editor is not None:
                     editor.reject()
             self._singer_combo.close_stale_menu()
@@ -3403,10 +3404,28 @@ class PropertyPanel(QWidget):
         board.audioRequested.connect(self._show_audio_source)
         board.undoRequested.connect(self.undoRequested)
         board.redoRequested.connect(self.redoRequested)
+        board.stage.expandRequested.connect(self._open_visualizer_editor)
         self.audioVisualizerChanged.connect(board.scene_edited)
         return board
 
+    def _open_visualizer_editor(self) -> None:
+        """Move the canvas and its settings into a larger window until that closes."""
+        from krok_helper.qfluent_compat import show_modeless_dialog
+        from .visualizer.editor import VisualizerEditor
+
+        editor = self._visualizer_editor = VisualizerEditor(self._visualizer_board, self)
+        editor.undoRequested.connect(self.undoRequested)
+        editor.redoRequested.connect(self.redoRequested)
+
+        def closed(_result: int) -> None:
+            self._visualizer_editor = None
+
+        editor.finished.connect(closed)
+        show_modeless_dialog(editor)
+
     def _show_audio_source(self) -> None:
+        if self._visualizer_editor is not None:
+            self._visualizer_editor.reject()
         self._background_views.show_view("media")
         self._background_page_builder.focus_audio()
 

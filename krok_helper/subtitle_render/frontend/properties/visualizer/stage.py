@@ -28,6 +28,7 @@ class VisualizerStage(QWidget):
     undoRequested = pyqtSignal()
     redoRequested = pyqtSignal()
     lyricsToggled = pyqtSignal(bool)
+    expandRequested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -59,6 +60,8 @@ class VisualizerStage(QWidget):
         bind(self.lyrics.setAccessibleName, "显示歌词")
         self.lyrics.toggled.connect(self.lyricsToggled)
         row.addWidget(self.lyrics)
+        self.expand = tool_button(FIF.FULL_SCREEN, "放大编辑", self.expandRequested.emit, tools)
+        row.addWidget(self.expand)
         column.addWidget(tools)
         self._playing = True
         self._started = time.monotonic()

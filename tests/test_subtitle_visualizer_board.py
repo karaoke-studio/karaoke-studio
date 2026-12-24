@@ -374,6 +374,61 @@ def test_closing_the_scenes_is_remembered_when_the_width_changes(page, qapp) -> 
         assert board.elements_view.beside == (width == 964) and not board.players.strip.isVisible()
 
 
+def test_the_larger_window_borrows_the_board_and_hands_it_back(page, qapp) -> None:
+    board, panel, views = page.board, page.panel, page.panel._background_views
+    board.enabled.click()
+    panel.resize(964, 575)
+    _settle(qapp)
+    canvas, kept, asked = board.stage.canvas, board.config, []
+    panel.undoRequested.connect(lambda: asked.append("undo"))
+    on_page = canvas.size()
+    board.stage.expand.click()
+    editor = panel._visualizer_editor
+    editor.resize(1280, 800)
+    _settle(qapp)
+    assert board.window() is editor and board.isVisible() and not board.stage.expand.isVisible()
+    assert canvas.width() > on_page.width() and board.elements_view.beside
+    assert editor.return_button.window() is panel.window() and editor.return_button.isVisible()
+    editor.undoRequested.emit()
+    assert asked == ["undo"]
+
+    # The canvas follows the scroll bar of the window, and another view of the page leaves it alone.
+    view, bar = board._scroll_area().viewport(), board._scroll_area().verticalScrollBar()
+    editor.resize(900, 420)
+    _settle(qapp)
+    assert bar.maximum() > 0 and view.window() is editor
+    bar.setValue(bar.maximum())
+    assert board.stage.mapTo(view, board.stage.rect().topLeft()).y() == 0
+    views.show_view("media")
+    assert board.isVisible()
+    views.show_view("visualizer")
+
+    editor.return_button.click()
+    _settle(qapp)
+    assert panel._visualizer_editor is None and board.config is kept
+    assert board.window() is panel.window() and board.isVisible() and board.stage.expand.isVisible()
+    assert canvas.size() == on_page and board._watched_area is board._scroll_area()
+
+
+@pytest.mark.parametrize("leave", ["off", "scene", "project", "audio"])
+def test_the_larger_window_closes_when_there_is_nothing_to_place(page, qapp, leave) -> None:
+    board, panel = page.board, page.panel
+    board.enabled.click()
+    board.stage.expand.click()
+    _settle(qapp)
+    assert board.window() is panel._visualizer_editor
+    if leave == "off":
+        board.enabled.click()
+    elif leave == "scene":
+        board.mode.changed.emit(MODE_SCENE)
+    elif leave == "project":
+        panel.set_project_generation(10)
+    else:
+        board.audioRequested.emit()
+    _settle(qapp)
+    assert panel._visualizer_editor is None and board.window() is panel.window()
+
+
 def test_player_gallery_applies_one_edit_and_matches_the_thumbnail(page):
     board, panel = page.board, page.panel
     panel.set_output_size(1080, 1920)

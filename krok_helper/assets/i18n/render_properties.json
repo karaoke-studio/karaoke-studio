@@ -63,6 +63,7 @@
     "点击歌词行或注音显示它的设置，框选或按 Ctrl + A 可整组拖动，松手生效。双击距离可输入数值。Alt 暂停吸附，Ctrl + 滚轮缩放，空格拖动画布。": ["Click a row or its ruby for its settings. Drag a selection or press Ctrl + A to move rows together; release to apply. Double-click a distance to edit. Hold Alt to bypass snapping, Ctrl + wheel to zoom, Space + drag to pan.", "行やルビをクリックすると設定を表示。範囲選択または Ctrl＋A でまとめて移動し、離すと反映。距離はダブルクリックで入力。Alt でスナップ解除、Ctrl＋ホイールで拡大縮小、スペース＋ドラッグで表示位置を移動。"],
     "点击歌词行或注音显示它的设置，框选或按 ⌘A 可整组拖动，松手生效。双击距离可输入数值。⌥ 暂停吸附，捏合或 ⌘ + 滚轮缩放，双指滑动或按住空格拖动来平移。": ["Click a row or its ruby for its settings. Drag a selection or press ⌘A to move rows together; release to apply. Double-click a distance to edit. Hold ⌥ to bypass snapping, pinch or ⌘ + wheel to zoom, scroll with two fingers or Space + drag to pan.", "行やルビをクリックすると設定を表示。範囲選択または ⌘A でまとめて移動し、離すと反映。距離はダブルクリックで入力。⌥ でスナップ解除、ピンチまたは ⌘＋ホイールで拡大縮小、2本指のスクロールかスペース＋ドラッグで表示位置を移動。"],
     "画布和设置已移到「布局编辑器」窗口，改动直接写入工程。": ["The canvas and its settings are in the Layout editor window. Changes still go straight to the project.", "キャンバスと設定は「レイアウトエディター」ウィンドウに移動しています。変更はそのままプロジェクトに反映されます。"],
+    "画布和设置已移到「音频可视化」窗口，改动直接写入工程。": ["The canvas and its settings are in the Audio visualizer window. Changes still go straight to the project.", "キャンバスと設定は「オーディオビジュアライザー」ウィンドウに移動しています。変更はそのままプロジェクトに反映されます。"],
     "移回这里": ["Move back here", "ここに戻す"],
     "规则布局": ["Grid layout", "均等配置"],
     "自由布局": ["Free layout", "自由配置"],

@@ -6,6 +6,7 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
@@ -42,8 +43,8 @@ from .styles import StyleEntry, StyleStrip
 
 COLOR_MOMENTS = 30_000, 5_000, 0
 """视频背景从这些时刻里第一个有画面的取颜色；固定下来，同一个视频总是同样的颜色。"""
-_BESIDE_SHARE, _ABOVE_SHARE = .65, .4
-"""画面最多占可见高度的多少：设置在右边时，设置在下面时。"""
+_BESIDE_SHARE, _ABOVE_SHARE, _ENLARGED_SHARE = .65, .4, .8
+"""画面最多占可见高度的多少：设置在右边时，设置在下面时，在放大的窗口里。"""
 _SETTINGS_ROOM = 150
 
 
@@ -55,6 +56,7 @@ class VisualizerBoard(QWidget):
     audioRequested = pyqtSignal()
     undoRequested = pyqtSignal()
     redoRequested = pyqtSignal()
+    canvasHidden = pyqtSignal()  # Switched off, or changed to a full-screen animation.
 
     def __init__(self, host: Any, parent: QWidget | None = None, *, scene_editor: Callable[[], Any]) -> None:
         super().__init__(parent)
@@ -74,7 +76,8 @@ class VisualizerBoard(QWidget):
         self._trial: VisualizerElements | None = None  # While a value is being dragged.
         self._recolor_later = False
         self._pixels: tuple | None = None
-        self._follows_scroll = False
+        self._enlarged = False
+        self._watched_area: QScrollArea | None = None
         self._redraw = QTimer(self, interval=40, singleShot=True)
         self._redraw.timeout.connect(self._draw)
         self._reload = QTimer(self, interval=0, singleShot=True)
@@ -377,6 +380,8 @@ class VisualizerBoard(QWidget):
         self._show_settings(getattr(config.elements, self.current))
         self._place_stage()
         self._redraw.start()
+        if not shown:
+            self.canvasHidden.emit()
 
     def _chosen_style(self) -> str:
         return self.library.chosen() if self.config.enabled else ""
@@ -619,8 +624,8 @@ class VisualizerBoard(QWidget):
     def _fit_stage(self) -> None:
         area, beside = self._scroll_area(), self.elements_view.beside
         room = area.viewport().height() if area is not None else 600
-        self._stage_slot.setFixedHeight(self.stage.height_for(
-            self._stage_slot.width(), round(room * (_BESIDE_SHARE if beside else _ABOVE_SHARE))))
+        share = _ENLARGED_SHARE if self._enlarged else _BESIDE_SHARE if beside else _ABOVE_SHARE
+        self._stage_slot.setFixedHeight(self.stage.height_for(self._stage_slot.width(), round(room * share)))
         self.players.set_roomy(beside)
 
     def _scroll_area(self) -> QScrollArea | None:
@@ -628,6 +633,25 @@ class VisualizerBoard(QWidget):
         while parent is not None and not isinstance(parent, QScrollArea):
             parent = parent.parentWidget()
         return parent
+
+    def set_enlarged(self, on: bool) -> None:
+        """The larger window borrows this board and hands it back."""
+        self._enlarged = on
+        self.stage.expand.setVisible(not on)
+        self._fit_stage()
+        self._place_stage()
+
+    def _follow_scroll(self) -> None:
+        area, before = self._scroll_area(), self._watched_area
+        if area is before:
+            return
+        if before is not None and not sip.isdeleted(before):
+            before.verticalScrollBar().valueChanged.disconnect(self._place_stage)
+            before.viewport().removeEventFilter(self)
+        self._watched_area = area
+        if area is not None:
+            area.verticalScrollBar().valueChanged.connect(self._place_stage)
+            area.viewport().installEventFilter(self)
 
     def _place_stage(self, *_args) -> None:
         """Scrolling down keeps the picture at the top, so every change can be seen."""
@@ -647,11 +671,7 @@ class VisualizerBoard(QWidget):
         super().showEvent(event)
         self.library.refresh()
         self.player_library.refresh()
-        area = self._scroll_area()
-        if area is not None and not self._follows_scroll:
-            self._follows_scroll = True
-            area.verticalScrollBar().valueChanged.connect(self._place_stage)
-            area.viewport().installEventFilter(self)
+        self._follow_scroll()
         self._read_context()
         self._redraw.start()
 
