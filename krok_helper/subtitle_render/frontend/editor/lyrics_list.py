@@ -3477,6 +3477,9 @@ class LyricsPanel(DropPanel):
         if valid_rows:
             self.lineEffectsRequested.emit(valid_rows)
 
+    def edit_char_roles(self, row: int) -> None:
+        self._edit_char_roles(row)
+
     def _edit_char_roles(self, row: int) -> None:
         """打开行内逐字符角色编辑器，确定后按整行标签列表发给宿主。"""
         if self._title_mode:

@@ -438,6 +438,9 @@ class TitleOverlay:
     scale_pct: int = 100
     """标题大小，相对所用配色方案里的字号；描边、发光和阴影一起缩放。"""
 
+    purpose: str = ""
+    """按用途或模板添加的标题记下来源；它的位置和时间不算新标题的习惯。"""
+
 
 TITLE_SCALE_RANGE = (20, 500)
 
@@ -4482,6 +4485,8 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         payload["own_layout"] = lyrics_layout_to_dict(title.own_layout)
     if title.scale_pct != 100:
         payload["scale_pct"] = title.scale_pct
+    if title.purpose:
+        payload["purpose"] = title.purpose
     if title.glow is not None:
         payload["glow"] = paint_fill_to_dict(title.glow)
     if title.shadow_blur_px:
@@ -4641,6 +4646,7 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
         ],
         title_id=str(payload.get("title_id") or "").strip(),
         time_source_id=str(payload.get("time_source_id") or "").strip() or None,
+        purpose=str(payload.get("purpose") or ""),
         own_layout=(
             lyrics_layout_from_dict(payload["own_layout"])
             if isinstance(payload.get("own_layout"), dict)

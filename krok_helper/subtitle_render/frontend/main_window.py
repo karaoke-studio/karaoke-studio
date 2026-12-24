@@ -87,6 +87,7 @@ from krok_helper.messages import exception_message
 from krok_helper.localization import LocalizedText, bind_text, localized_processing_message, refresh_bound_text
 from .render_text import RenderProgressTip, file_filter, progress_text, project_status_text, render_text, show_status
 from .properties.property_panel import retranslate_properties
+from .properties.titles.board import TitleContext
 from krok_helper.ffmpeg import find_tool, probe_media
 from krok_helper.models import MediaInfo
 from krok_helper.notifications import play_completion_sound
@@ -170,9 +171,8 @@ from krok_helper.subtitle_render.frontend.preview.preview_progress import (
 )
 from krok_helper.subtitle_render.engine.style.title_semantics import (
     drop_hidden_title_rows,
+    freeze_title_text,
     resolve_title_text,
-    title_available_tags,
-    title_show_specs,
     title_template_rows,
 )
 from krok_helper.subtitle_render.engine.layout.page.plan import (
@@ -391,14 +391,11 @@ from krok_helper.subtitle_render.domain.models import (
     TITLE_LAYOUT_NAME,
     TITLE_SCHEME_NAME,
     TitleOverlay,
-    TitleTimeWindow,
     ensure_page_layout_defaults,
     layout_capacity,
     layout_display_name,
     layout_id_for_index,
     migrate_spacing_bindings_to_used_layouts,
-    migrate_title_char_role_labels,
-    migrate_title_guide_symbols,
     normalize_title_char_role_labels,
     remap_appearance_role_references,
     remap_particle_role_reference,
@@ -407,6 +404,7 @@ from krok_helper.subtitle_render.domain.models import (
     rescale_font_sizes,
     rescale_layout_sizes,
     rescale_scheme_font_sizes,
+    style_for_track,
     style_from_dict,
     style_to_dict,
     title_line_units,
@@ -508,6 +506,10 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     SettingsEffectPresetLibrary,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+from krok_helper.subtitle_render.settings.title_templates import (
+    SettingsTitleTemplates,
+    TITLE_TEMPLATES_SETTINGS_KEY,
+)
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 
 apply_qfluent_menu_lifetime_patch()
@@ -4302,17 +4304,14 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.redoRequested.connect(self._redo_edit)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)
         self._property_panel.trackTimingChanged.connect(self._on_track_timing_changed)
-        self._property_panel.set_title_window_provider(self._derive_title_windows)
-        self._property_panel.set_title_window_fade_provider(
-            self._remembered_title_window_fades
+        self._property_panel.set_title_providers(
+            context_provider=self._title_context,
+            blank_provider=self._new_title_entry_defaults,
+            fades_provider=self._remembered_title_window_fades,
+            templates=SettingsTitleTemplates(self._settings_store),
         )
-        self._property_panel.set_title_entry_defaults_provider(
-            self._new_title_entry_defaults
-        )
-        self._property_panel.set_title_tag_provider(self._available_title_tags)
-        self._property_panel.set_title_duration_provider(
-            self._title_total_duration_ms
-        )
+        self._property_panel.titleSelected.connect(self._follow_selected_title)
+        self._property_panel.titleRowRequested.connect(self._on_title_row_requested)
         self._property_panel.set_layout_source_provider(self._layout_editor_source)
         self._property_panel.set_layout_usage_provider(
             self._layout_usage_summary
@@ -7943,35 +7942,22 @@ class SubtitleRenderWindow(QWidget):
             return None
         return overlays[index]
 
-    def _derive_title_windows(self, title: TitleOverlay) -> list:
-        """用当前轨道推导四档模式的实际显示窗口（切入自定义模式的预填）。
-
-        时长锚定与预览/导出同口径：前黑/后黑生效时用时间线的
-        ``content_end_ms``（display 坐标，含前黑、不含后黑尾巴），否则按
-        媒体（视频/音频）时长优先、歌词轨兜底。
-        """
+    def _title_context(self) -> TitleContext:
+        """标题页显示的歌词、时长和背景；时间都换到标题的时间轴上。"""
+        plan = self._current_roll_plan()
         track = self._timing_track
-        if track is None:
-            return []
-        duration_ms = self._title_content_duration_ms()
-        return [
-            TitleTimeWindow(
-                begin_ms=begin,
-                end_ms=end,
-                fade_in_ms=fade_in,
-                fade_out_ms=fade_out,
-            )
-            for begin, end, fade_in, fade_out in title_show_specs(
-                title, track, duration_ms=duration_ms or None
-            )
-        ]
-
-    def _available_title_tags(self) -> list:
-        """当前字幕源可用于 {占位符} 的标签（含自定义 @ 标签，排除 @Emoji）。"""
-        track = self._timing_track
-        if track is None:
-            return []
-        return title_available_tags(track)
+        shift = plan.lyric_shift_ms
+        if track is not None:
+            shift += style_for_track(self._style, track).timing_offset_ms
+        return TitleContext(
+            track=track,
+            duration_ms=self._title_content_duration_ms(),
+            lyric_shift_ms=shift,
+            playhead_ms=self._transport_bar.current_time_ms,
+            background=self._background_source,
+            lead_in_ms=plan.pre_ms,
+            ffmpeg_dir=self._resolve_ffmpeg_dir(),
+        )
 
     def _refresh_preview_style_soon(self) -> None:
         """纯尾沿防抖：每次样式变化只重置计时器，停手后才渲最后一版。"""
@@ -7998,10 +7984,6 @@ class SubtitleRenderWindow(QWidget):
             video_info=self._video_info,
             audio_info=self._audio_info,
         )
-
-    def _title_total_duration_ms(self) -> int:
-        """标题自定义窗口默认结束时间的时长口径（媒体优先，歌词轨兜底）。"""
-        return self._title_content_duration_ms()
 
     def _project_title_layout_reference(self, name: str) -> dict:
         """按名把标题布局引用解析进当前工程目录（与新建工程物化同口径）。
@@ -9446,6 +9428,39 @@ class SubtitleRenderWindow(QWidget):
             self._active_title_index = None
             self._active_source_index = min(index, len(self._extra_sources))
         self._refresh_lyrics_panel_source()
+        if self._active_title_index is not None:
+            self._property_panel.select_title(self._active_title_index)
+
+    def _show_title_source(self, index: int) -> bool:
+        """让歌词列表显示这个标题；没有主字幕时不能显示标题。"""
+        if self._title_source_start() is None or not 0 <= index < len(self._style.title_overlays):
+            return False
+        if index != self._active_title_index:
+            self._active_title_index = index
+            self._refresh_source_ui()
+            self._refresh_lyrics_panel_source()
+        return True
+
+    def _follow_selected_title(self, index: int) -> None:
+        """歌词列表正在显示标题时，跟着标题页换到选中的那个。"""
+        if self._title_source_active:
+            self._show_title_source(index)
+
+    def _on_title_row_requested(self, index: int, row: int, action: str) -> None:
+        """标题页的逐字样式和导唱符，用歌词列表里同一套窗口。"""
+        if not self._show_title_source(index):
+            fluent_info(self, render_text("先加载主字幕"), render_text("请先加载主字幕文件，再设置逐字样式和导唱符。"))
+            return
+        shown = title_template_rows(self._style.title_overlays[index], self._timing_track)
+        if row not in shown:
+            return
+        row = shown.index(row)
+        if action == "chars":
+            self._lyrics_panel.edit_char_roles(row)
+        elif action == "guide":
+            self._import_title_guide_symbols([row])
+        elif action == "unguide":
+            self._on_guide_symbol_remove_requested([row])
 
     def _on_source_add_requested(self) -> None:
         if self._timing_track is None:
@@ -9771,7 +9786,6 @@ class SubtitleRenderWindow(QWidget):
             self._refresh_after_layout_assignment()
 
     def _layout_editor_source(self, layout_index: int):
-        from ..domain.models import style_for_track
         from .properties.layout_preview import LayoutSource, uses_layout
 
         # 当前字幕没有歌词用这个布局时，改看用到它的另一条字幕。
@@ -10727,23 +10741,7 @@ class SubtitleRenderWindow(QWidget):
                 duration=3000,
             )
             return
-        title = drop_hidden_title_rows(title, self._timing_track)
-        row_symbols, inline_symbols = migrate_title_guide_symbols(
-            title.text_template,
-            title.guide_symbols,
-            title.inline_guide_symbols,
-            resolved,
-        )
-        fixed = replace(
-            title,
-            text_template=resolved,
-            char_role_labels=migrate_title_char_role_labels(
-                title.text_template, title.char_role_labels, resolved
-            ),
-            guide_symbols=row_symbols,
-            inline_guide_symbols=inline_symbols,
-        )
-        self._replace_active_title_overlay(fixed)
+        self._replace_active_title_overlay(freeze_title_text(title, self._timing_track))
         InfoBar.info(
             title=render_text("标题文字已固定"),
             content=render_text("已固定为当前显示的文字，可逐字符分配角色。"),
@@ -12093,7 +12091,8 @@ class SubtitleRenderWindow(QWidget):
                 else TitleOverlay()
             )
             current_title = current.title_overlays[edited_index]
-            title_preference_changed = _title_preference_signature(
+            # 按用途或模板添加的标题自带位置和时间，改它们不影响下一个空白标题。
+            title_preference_changed = not current_title.purpose and _title_preference_signature(
                 previous_title
             ) != _title_preference_signature(current_title)
         else:
@@ -12232,6 +12231,7 @@ class SubtitleRenderWindow(QWidget):
             # 预设库是多实例共享的内容库，与最近打开列表一样不随偏好重置走。
             if key in {
                 _RECENT_PROJECTS_SETTINGS_KEY, "style_presets", EFFECT_PRESETS_SETTINGS_KEY,
+                TITLE_TEMPLATES_SETTINGS_KEY,
             }
         }
         preserved["layout_presets"] = factory_layout_presets

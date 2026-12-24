@@ -439,7 +439,7 @@ def test_title_overlay_controller_migrates_roles_and_normalizes_mode():
 def test_new_title_time_segment_uses_remembered_fades(qapp):
     """「＋ 添加时间段」的淡入淡出沿用应用偏好记忆，不再退回 500/500。"""
     panel = PropertyPanel()
-    panel.set_title_window_fade_provider(lambda: (800, 700))
+    panel.set_title_providers(fades_provider=lambda: (800, 700))
     panel.set_style(Style(title_overlays=[TitleOverlay(
         show_mode="custom",
         fade_in_ms=250,
@@ -447,7 +447,7 @@ def test_new_title_time_segment_uses_remembered_fades(qapp):
         custom_windows=[TitleTimeWindow(0, 60_000)],
     )]))
 
-    panel._on_title_card_window_added(0)
+    panel._title_board.time.segmentAdded.emit()
 
     windows = panel._style.title_overlays[0].custom_windows
     assert len(windows) == 2
@@ -464,7 +464,7 @@ def test_new_title_time_segment_falls_back_to_entry_fades(qapp):
         custom_windows=[TitleTimeWindow(0, 60_000)],
     )]))
 
-    panel._on_title_card_window_added(0)
+    panel._title_board.time.segmentAdded.emit()
 
     windows = panel._style.title_overlays[0].custom_windows
     assert len(windows) == 2
@@ -949,13 +949,13 @@ def test_property_panel_uses_fluent_form_controls(qapp):
 
     assert isinstance(panel._font_combo, ComboBox)
     assert isinstance(panel._font_latin_combo, ComboBox)
-    assert isinstance(panel._title_cards[0].layout_combo, ComboBox)
+    assert isinstance(panel._title_board.place.layouts, ComboBox)
     assert isinstance(panel._font_weight_combo, ComboBox)
     assert isinstance(panel._font_latin_weight_combo, ComboBox)
     assert isinstance(panel._font_size_spin, SpinBox)
     assert isinstance(panel._font_latin_size_spin, SpinBox)
     assert isinstance(panel._paint_image_path_edit, LineEdit)
-    assert isinstance(panel._title_cards[0].text_edit, PlainTextEdit)
+    assert isinstance(panel._title_board.content.text, PlainTextEdit)
     assert isinstance(panel._pages[0], ScrollArea)
     # 角色卡片的操作收成单行紧凑图标按钮（下拉框吸收剩余宽度）
     assert isinstance(panel._add_scheme_button, TransparentToolButton)
@@ -1806,9 +1806,9 @@ def test_fresh_install_selects_builtin_title_top_left_layout(qapp):
     assert win._app_default_style.layouts[0].layout_id == "title-default"
     assert win._style.title_overlays
     assert win._style.title_overlays[0].layout_index == 1
-    card = win._property_panel._title_cards[0]
-    assert card.layout_combo.currentData() == 1
-    assert card.layout_combo.currentText() == "タイトル左上"
+    combo = win._property_panel._title_board.place.layouts
+    assert combo.currentData() == 1
+    assert combo.currentText() == "タイトル左上"
 
 
 def test_builtin_scheme_defaults_are_saved_only_for_requested_target(qapp):
@@ -3661,38 +3661,25 @@ def test_effects_page_groups_reflow_without_overflow(qapp):
         assert page.widget().minimumSizeHint().width() <= page.viewport().width()
 
 
-def test_title_page_uses_compact_responsive_appearance_and_timing(qapp):
+def test_title_page_stacks_when_the_panel_is_narrow(qapp):
     panel = PropertyPanel()
-    panel.set_style(
-        Style(title_overlays=[TitleOverlay(show_mode="whole")])
-    )
+    panel.set_style(Style(title_overlays=[TitleOverlay(show_mode="head")]))
     panel.resize(1050, 820)
     panel.show()
     panel.setCurrentIndex(4)
     qapp.processEvents()
 
-    card = panel._title_cards[0]
-    # 开头时间行四列并排；whole 模式没有片尾行
-    head_grid = card.head_row.layout().itemAt(1).widget()
-    assert head_grid._columns == 4
-    assert card.tail_row.isHidden()
-
-    subgroup_titles = [
-        label.text()
-        for label in panel.widget(4).findChildren(QLabel, "SubtitlePropertySubheading")
-    ]
-    assert "时间" not in subgroup_titles
+    board = panel._title_board
+    canvas, text = board.canvas, board.content.text
+    assert text.mapTo(board, text.rect().topLeft()).x() > canvas.mapTo(board, canvas.rect().topRight()).x()
 
     panel.resize(360, 820)
     qapp.processEvents()
-    # 单个 timecode 框在窄面板下也放不进两列（四个字段退成单列），
-    # 不会把 "99:59.990" 截断。
-    assert head_grid._columns == 1
-    title_page = panel.widget(4)
-    assert title_page.horizontalScrollBar().maximum() == 0
+    assert text.mapTo(board, text.rect().topLeft()).y() > canvas.mapTo(board, canvas.rect().bottomLeft()).y()
+    assert panel.widget(4).horizontalScrollBar().maximum() == 0
 
 
-def test_title_head_tail_mode_has_independent_timing_rows(qapp):
+def test_title_head_tail_mode_has_independent_timing(qapp):
     panel = PropertyPanel()
     panel.set_style(
         Style(
@@ -3710,17 +3697,15 @@ def test_title_head_tail_mode_has_independent_timing_rows(qapp):
             )])
     )
 
-    card = panel._title_cards[0]
-    assert not card.head_row.isHidden()
-    assert not card.tail_row.isHidden()
-    assert card.head_row_label.text() == "开头"
-    assert card.tail_edits["tail_duration_ms"].value() == 3_000
-    assert card.tail_edits["tail_fade_in_ms"].value() == 600
-    assert card.tail_edits["tail_fade_out_ms"].value() == 700
+    time = panel._title_board.time
+    assert time.end.value() == 2_000
+    time.segmentPicked.emit("tail")
+    assert (time.begin.value(), time.end.value()) == (500, 3_000)
+    assert (time.entry.ms.value(), time.exit.ms.value()) == (600, 700)
 
-    card.tail_edits["tail_duration_ms"].setValue(4_000)
-    card.tail_edits["tail_fade_in_ms"].setValue(800)
-    card.tail_edits["tail_fade_out_ms"].setValue(900)
+    time.end.setValue(4_000)
+    time.entry.ms.setValue(800)
+    time.exit.ms.setValue(900)
     title = panel._style.title_overlays[0]
     assert title.duration_ms == 2_000
     assert title.fade_in_ms == 300
@@ -3728,27 +3713,6 @@ def test_title_head_tail_mode_has_independent_timing_rows(qapp):
     assert title.tail_duration_ms == 4_000
     assert title.tail_fade_in_ms == 800
     assert title.tail_fade_out_ms == 900
-
-
-def test_title_add_keeps_collapsed_cards_collapsed(qapp):
-    """「添加标题」触发卡片重建：已折叠的卡片保持折叠，只有新卡片展开。"""
-    panel = PropertyPanel()
-    panel.set_style(
-        Style(title_overlays=[
-            TitleOverlay(name="标题 1", enabled=True),
-            TitleOverlay(name="标题 2", enabled=True),
-        ])
-    )
-    # 用户折叠第一张卡片（header 勾选态是折叠逻辑状态）
-    panel._title_cards[0].section.set_expanded(False)
-    assert panel._title_cards[0].section.header.isChecked() is False
-
-    panel._on_title_add_requested()
-
-    assert len(panel._title_cards) == 3
-    assert panel._title_cards[0].section.header.isChecked() is False
-    assert panel._title_cards[1].section.header.isChecked() is True
-    assert panel._title_cards[2].section.header.isChecked() is True
 
 
 def test_timecode_parse_and_format_round_trip():
@@ -3782,39 +3746,36 @@ def test_title_timing_fields_use_single_timecode_edit(qapp):
         Style(
             title_overlays=[TitleOverlay(
                 enabled=True,
+                show_mode="head",
                 # N3 的时间标签是 10ms 粒度，导入值本来就不是整秒。
                 head_offset_ms=1_230,
                 duration_ms=10_000,
-                fade_in_ms=300,
             )])
     )
 
     # 单个输入框显示 M:SS.mmm，对外仍然是整数毫秒。
-    card = panel._title_cards[0]
-    assert card.head_edits["head_offset_ms"].value() == 1_230
-    assert card.head_edits["head_offset_ms"].text() == "0:01.230"
-    assert card.head_edits["duration_ms"].text() == "0:10.000"
-    assert card.head_edits["fade_in_ms"].text() == "0:00.300"
+    time = panel._title_board.time
+    assert time.begin.value() == 1_230
+    assert time.begin.text() == "0:01.230"
+    assert time.end.text() == "0:10.000"
 
     # 常见格式与纯秒数都能输入，写回模型的仍是整数毫秒，且回显规范化。
-    assert card.head_edits["duration_ms"].submit_text("12.045")
-    assert card.head_edits["head_offset_ms"].submit_text("2:03")
-    assert card.head_edits["fade_in_ms"].submit_text("0,45")
+    assert time.end.submit_text("12.045")
+    assert time.begin.submit_text("2:03")
     title = panel._style.title_overlays[0]
     assert title.duration_ms == 12_045
     assert title.head_offset_ms == 123_000
-    assert title.fade_in_ms == 450
-    assert card.head_edits["duration_ms"].text() == "0:12.045"
-    assert card.head_edits["head_offset_ms"].text() == "2:03.000"
+    assert time.end.text() == "0:12.045"
+    assert time.begin.text() == "2:03.000"
 
 
 def test_title_timing_step_adjusts_by_second_and_fine_millis(qapp):
     panel = PropertyPanel()
     panel.set_style(
-        Style(title_overlays=[TitleOverlay(enabled=True, duration_ms=1_999)])
+        Style(title_overlays=[TitleOverlay(enabled=True, show_mode="head", duration_ms=1_999)])
     )
 
-    edit = panel._title_cards[0].head_edits["duration_ms"]
+    edit = panel._title_board.time.end
     edit.stepBy(1)  # 默认 ±1 秒
     assert edit.value() == 2_999
     assert edit.text() == "0:02.999"
@@ -3826,11 +3787,10 @@ def test_title_timing_step_adjusts_by_second_and_fine_millis(qapp):
     assert title.duration_ms == 2_989
 
 
-def test_title_timing_input_clamps_to_field_range(qapp):
-    panel = PropertyPanel()
-    panel.set_style(Style(title_overlays=[TitleOverlay(enabled=True)]))
+def test_timecode_input_clamps_to_its_range(qapp):
+    from krok_helper.subtitle_render.frontend.properties.controls.inputs import TimecodeEdit
 
-    edit = panel._title_cards[0].head_edits["fade_in_ms"]  # 上限 10 000ms
+    edit = TimecodeEdit(0, 10_000)
     # 越界输入在提交时钳到上限。
     assert edit.submit_text("15")
     assert edit.value() == 10_000
@@ -3854,13 +3814,13 @@ def test_title_timing_timecode_typing_survives_panel_round_trip(qapp):
     """timecode 打字提交后，样式回流不能把用户正在敲的文本改写掉。"""
     panel = PropertyPanel()
     panel.set_style(
-        Style(title_overlays=[TitleOverlay(enabled=True, duration_ms=2_500)])
+        Style(title_overlays=[TitleOverlay(enabled=True, show_mode="head", duration_ms=2_500)])
     )
     panel.show()
     panel.setCurrentIndex(4)
     qapp.processEvents()
 
-    editor = panel._title_cards[0].head_edits["duration_ms"]
+    editor = panel._title_board.time.end
     editor.setFocus()
     editor.selectAll()
     QTest.keyClicks(editor, "045")
@@ -3871,7 +3831,7 @@ def test_title_timing_timecode_typing_survives_panel_round_trip(qapp):
     assert editor.value() == 45_000
     title = panel._style.title_overlays[0]
     assert title.duration_ms == 45_000
-    # 提交走的是防抖 → _update_title → _sync_title_controls → setValue 这条
+    # 提交走的是防抖 → 改模型 → 刷新标题页 → setValue 这条
     # 回路，途中不能把 "045" 规范化成 "0:45.000"。
     assert editor.text() == "045"
 
@@ -3886,7 +3846,7 @@ def test_title_timing_timecode_edit_does_not_touch_undo_or_dirty_state(qapp, tmp
     """单个 timecode 框只是显示方式：同一个毫秒值不该产生多余的样式变更。"""
     panel = PropertyPanel()
     panel.set_style(
-        Style(title_overlays=[TitleOverlay(enabled=True, duration_ms=2_500)])
+        Style(title_overlays=[TitleOverlay(enabled=True, show_mode="head", duration_ms=2_500)])
     )
 
     emitted: list[int] = []
@@ -3894,7 +3854,7 @@ def test_title_timing_timecode_edit_does_not_touch_undo_or_dirty_state(qapp, tmp
         style.title_overlays[0].duration_ms if style.title_overlays else -1
     ))
 
-    edit = panel._title_cards[0].head_edits["duration_ms"]
+    edit = panel._title_board.time.end
     edit.setValue(2_500)  # 值没变
     assert emitted == []
 
@@ -3902,18 +3862,19 @@ def test_title_timing_timecode_edit_does_not_touch_undo_or_dirty_state(qapp, tmp
     assert emitted == [3_500]
 
 
-def test_title_card_rebuild_survives_collection_before_deferred_delete(qapp):
-    """旧标题卡片断开引用后、延迟删除前发生 GC，不能让仍在的文本框用到已释放的样式。"""
+def test_title_rows_survive_collection_before_deferred_delete(qapp):
+    """换工程后旧的逐行控件还没删除就发生 GC，不能让仍在的控件用到已释放的样式。"""
     import gc
 
     panel = PropertyPanel()
     panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     panel.show()
-    for name in ("第一版", "第二版"):
+    for name in ("第一版\n两行", "第二版"):
         panel.set_style(Style(title_overlays=[TitleOverlay(name=name, text_template=name)]))
         gc.collect()
     qapp.processEvents()
-    assert panel._title_cards[0].text_edit.toPlainText() == "第二版"
+    assert panel._title_board.content.text.toPlainText() == "第二版"
+    assert len(panel._title_board.look._rows) == 1
     panel.close()
 
 
@@ -8375,8 +8336,8 @@ def test_creating_or_renaming_a_role_updates_the_host_selected_scheme(
     assert win._current_project_data()["selected_scheme_key"] == "custom:角色B"
 
 
-def test_merge_roles_refreshes_title_card_scheme_combo(qapp):
-    """自动物化的角色也要出现在标题卡片的「基础配色方案」下拉里。"""
+def test_merge_roles_refreshes_the_title_schemes(qapp):
+    """自动物化的角色也要出现在标题页的配色方案下拉里。"""
 
     panel = PropertyPanel()
     panel.set_style(
@@ -8386,7 +8347,7 @@ def test_merge_roles_refreshes_title_card_scheme_combo(qapp):
             ]
         )
     )
-    combo = panel._title_cards[0].scheme_combo
+    combo = panel._title_board.look.scheme
     assert combo.findData("自动角色") < 0
 
     panel.merge_roles(["自动角色"])
@@ -9844,7 +9805,7 @@ def test_property_panel_title_scheme_jump_announces_target(qapp, monkeypatch):
     notices: list[dict] = []
     monkeypatch.setattr(pp.InfoBar, "success", lambda **kwargs: notices.append(kwargs))
 
-    panel._open_title_scheme(0)
+    panel._title_board.look.schemeEditRequested.emit()
 
     assert panel.current_scheme_key() == "custom:标题"
     assert [notice["content"] for notice in notices] == ["正在编辑「标题」的样式"]
@@ -12097,7 +12058,7 @@ def test_title_update_marks_partial_relayout_scope(qapp):
     panel = PropertyPanel()
     panel.set_style(Style())
 
-    panel._update_title(0, fade_in_ms=700)
+    panel._title_board._change(0, fade_in_ms=700)
     assert panel.take_style_relayout_scope() == "titles"
     # 取后复位：第二次取为全量
     assert panel.take_style_relayout_scope() is None
@@ -12105,14 +12066,14 @@ def test_title_update_marks_partial_relayout_scope(qapp):
     # 常规样式编辑不清 scope：与先前编辑的 scope 并集合并（真实链路中
     # 宿主 _apply_style 会补 "layout"/"paint" mark），多 scope 并存时
     # 取走回落全量，杜绝「字号后改色被降级成纯配色刷新」。
-    panel._update_title(0, fade_in_ms=900)
+    panel._title_board._change(0, fade_in_ms=900)
     panel._update_style(stroke_width_px=max(Style.stroke_width_px + 1, 1))
     panel.mark_style_relayout_scope("layout")
     assert panel.take_style_relayout_scope() is None
 
     # 全量 set_style（外部灌入 / 撤销重做等）同样不清 scope——正确性由
     # 布局签名闸门把关，scope 只是性能提示。
-    panel._update_title(0, fade_in_ms=800)
+    panel._title_board._change(0, fade_in_ms=800)
     panel.set_style(replace(Style(), font_size_px=Style.font_size_px + 4), emit=True)
     panel.mark_style_relayout_scope("layout")
     assert panel.take_style_relayout_scope() is None
@@ -12123,7 +12084,7 @@ def test_title_edit_then_host_reflow_keeps_scope_for_preview(qapp):
     panel = PropertyPanel()
     panel.set_style(Style())
 
-    panel._update_title(0, text_template="{title}")
+    panel._title_board._change(0, text_template="{title}")
     emitted = panel._style
     # main_window _apply_style 的回流：等值 + emit=False → 走快路径
     panel.set_style(emitted)
@@ -12149,8 +12110,7 @@ def test_title_card_layout_combo_falls_back_to_factory_title_layout(qapp):
         Style(title_overlays=[TitleOverlay(enabled=True, layout_index=99)])
     )
 
-    card = panel._title_cards[0]
-    assert card.layout_combo.currentText() == "タイトル左上"
+    assert panel._title_board.place.layouts.currentText() == "タイトル左上"
 
 
 def test_title_card_layout_materializes_code_default_into_library(qapp):
@@ -12165,8 +12125,7 @@ def test_title_card_layout_materializes_code_default_into_library(qapp):
         )
     )
 
-    card = panel._title_cards[0]
-    assert card.layout_combo.currentText() == "タイトル左上"
+    assert panel._title_board.place.layouts.currentText() == "タイトル左上"
     names = [layout.name for layout in panel.subtitle_style.layouts]
     assert "タイトル左上" in names
 
@@ -13056,7 +13015,7 @@ def test_opening_title_scheme_from_the_card_lands_on_before_state(qapp):
     )
     panel.merge_roles(["角色A"])
 
-    panel._open_title_scheme(0)
+    panel._title_board.look.schemeEditRequested.emit()
 
     assert panel.currentIndex() == 0
     assert panel._current_custom_scheme_name() == "角色A"
@@ -13102,8 +13061,7 @@ def test_assigning_one_role_to_the_whole_title_syncs_the_card_scheme(qapp):
         title = win._style.title_overlays[0]
         assert title.char_role_labels == [["角色A", "角色A", "角色A"]]
         assert title.scheme_name == "角色A"
-        card = win._property_panel._title_cards[0]
-        assert card.scheme_combo.currentData() == "角色A"
+        assert win._property_panel._title_board.look.scheme.currentData() == "角色A"
     finally:
         win.close()
         win.deleteLater()
@@ -13234,7 +13192,7 @@ def test_title_glow_width_edit_reaches_the_rendered_title(qapp):
     )
     panel.merge_roles([role])
 
-    panel._open_title_scheme(0)
+    panel._title_board.look.schemeEditRequested.emit()
     assert panel._current_custom_scheme_name() == role
     assert panel._color_state_combo.currentData() == "before"
 

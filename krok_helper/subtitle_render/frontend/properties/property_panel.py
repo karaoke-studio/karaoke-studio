@@ -16,7 +16,7 @@ from typing import Any, Callable, Generator, Optional, Sequence
 
 from ..render_text import render_text
 from krok_helper.localization import bind_text, refresh_bound_text
-from .text import PropertyDialog, add_choice, bind, caption, icon_tip, t
+from .text import add_choice, bind, caption, icon_tip, t
 
 from PyQt6.QtCore import (
     QEvent,
@@ -65,8 +65,6 @@ from qfluentwidgets import (
     IndeterminateProgressBar,
     InfoBar,
     LineEdit as FluentLineEdit,
-    ListWidget as FluentListWidget,
-    PrimaryPushButton,
     PushButton as FluentPushButton,
     RadioButton,
     RoundMenu,
@@ -75,7 +73,6 @@ from qfluentwidgets import (
     ToolButton as FluentToolButton,
     TransparentToolButton as FluentTransparentToolButton,
 )
-from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.subtitle_render.frontend.properties.controls.order_menu import OrderableComboBox
 from krok_helper.subtitle_render.frontend.properties.controls.role_target import (
     RoleTargetComboBox, RoleTargetStrip,
@@ -122,14 +119,12 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_get_editable_choice,
     fluent_get_multiple,
     fluent_get_text,
-    fluent_info,
     fluent_question,
     fluent_role_delete_dialog,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_SPECS,
     build_property_pages,
-    finish_construction,
     iter_property_pages,
     property_page_index,
 )
@@ -159,7 +154,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     DynamicStackedWidget as _DynamicStackedWidget,
     GrowingPlainTextEdit as _GrowingPlainTextEdit,
     NoWheelSpinBox as _NoWheelSpinBox,
-    TimecodeEdit,
     WheelFocusedDoubleSpinBox,
     WheelFocusedComboBox as _WheelFocusedComboBox,
     WheelFocusedFontComboBox,
@@ -217,10 +211,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     SubGroup as _SubGroup,
     ToggleSwitch,
 )
-from krok_helper.subtitle_render.frontend.properties.pages.title import (
-    TitleCard,
-    TitlePropertyPageBuilder,
-)
+from krok_helper.subtitle_render.frontend.properties.titles.board import TitleBoard
 from krok_helper.subtitle_render.frontend.properties.pages.timing import (
     TimingPropertyPageBuilder,
 )
@@ -252,8 +243,6 @@ from krok_helper.subtitle_render.domain.models import (
     signal_offset_base_px_from_output,
     signal_offset_px_for_output,
     TITLE_SCHEME_NAME,
-    TitleOverlay,
-    TitleTimeWindow,
     TRACK_TIMING_FIELDS,
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
     clamp_zoom_pulse_peak_pct,
@@ -293,7 +282,6 @@ from krok_helper.subtitle_render.settings.property_controllers import (
     RoleSchemeController,
     SCHEME_FIELDS as _SCHEME_FIELDS,
     SCHEME_ONLY_FIELDS as _SCHEME_ONLY_FIELDS,
-    TitleOverlaysController,
     normalize_decoration_kind as _normalize_decoration_kind,
     normalize_entry_animation as _normalize_entry_animation,
     normalize_exit_animation as _normalize_exit_animation,
@@ -319,7 +307,6 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
     auto_appearance_basis,
     style_for_role,
 )
-from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_timing
 from krok_helper.subtitle_render.engine.text.font_weight import (
     canonical_family,
     physical_weight_styles,
@@ -826,30 +813,6 @@ class _WheelFocusedDoubleSpinBox(WheelFocusedDoubleSpinBox):
         super().__init__(parent, commit_delay_ms=EDIT_COMMIT_DEBOUNCE_MS)
 
 
-#: 标题「显示时段」几个时刻字段的上限，取 N3 的时间标签上限
-#: ``Nkm3Constants.TIME_TAG_TIME_MAX``（``[99:59:99]``，约 100 分钟）。
-#:
-#: 原来写死 600000（10 分钟），那个数没有来源；N3 里 ``TitleShowTime`` 的
-#: HeadOffset / HeadEnd / TailOffset 都直接落在这条时间轴上，没有更窄的限制。
-TITLE_TIME_MAX_MS = 5_999_990
-
-class _TimecodeEdit(TimecodeEdit):
-    """Bind the shared timecode editor to this panel's commit debounce."""
-
-    def __init__(
-        self,
-        minimum: int,
-        maximum: int,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(
-            minimum,
-            maximum,
-            parent,
-            commit_delay_ms=EDIT_COMMIT_DEBOUNCE_MS,
-        )
-
-
 class _WheelFocusedFontComboBox(WheelFocusedFontComboBox):
     """Bind the shared font input to this module's patchable catalog providers."""
 
@@ -861,70 +824,14 @@ class _WheelFocusedFontComboBox(WheelFocusedFontComboBox):
         )
 
 
-# 具名字段在标签对话框里的展示名（占位符仍用小写约定）。
-_TITLE_TAG_DISPLAY_NAMES = {
-    "title": "Title",
-    "artist": "Artist",
-    "album": "Album",
-    "tagging_by": "TaggingBy",
-}
-
-
-class _TitleTagDialog(PropertyDialog):
-    """列出当前字幕源的可用标签；点选插入 ``{占位符}``，可连续插入多个。"""
-
-    tagChosen = Signal(str)
-
-    def __init__(
-        self,
-        tags: list[tuple[str, str]],
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        bind(self.setWindowTitle, "可用标签")
-        self.setMinimumSize(420, 300)
-        self._tag_rows = list(tags)
-
-        layout = dialog_layout(self, heading=True)
-        hint = QLabel(self)
-        bind(hint.setText, "以下标签读自当前字幕源文件（已排除 @Emoji 图片标签）。"
-            "双击或选中后点「插入」，把 {{{label}}} 加到标题文字光标处；"
-            "插入后窗口不关闭，可调整光标继续插入。", label=t("占位符"))
-        hint.setWordWrap(True)
-        themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
-        layout.addWidget(hint)
-
-        self._list = FluentListWidget(self)
-        for name, value in tags:
-            display_name = _TITLE_TAG_DISPLAY_NAMES.get(name.lower(), name)
-            item_text = f"@{display_name} = {value}    →  {{{name}}}"
-            self._list.addItem(item_text)
-        if self._list.count():
-            self._list.setCurrentRow(0)
-        self._list.itemDoubleClicked.connect(lambda _item: self._emit_chosen())
-        layout.addWidget(self._list, 1)
-
-        insert_button = caption(PrimaryPushButton("插入", self))
-        insert_button.setMinimumHeight(32)
-        insert_button.setDefault(True)
-        insert_button.clicked.connect(self._emit_chosen)
-        close_button = caption(FluentPushButton("关闭", self))
-        close_button.setMinimumHeight(32)
-        close_button.clicked.connect(self.accept)
-        layout.addLayout(dialog_actions(insert_button, close_button))
-
-    def _emit_chosen(self) -> None:
-        row = self._list.currentRow()
-        if 0 <= row < len(self._tag_rows):
-            self.tagChosen.emit(self._tag_rows[row][0])
-
-
 def retranslate_properties(panel: QWidget) -> None:
     """Update registered captions without calling any editor's style or model setters."""
     refresh_bound_text(panel)
     # Summaries include the newly translated choices. Preserve open disclosures and style values.
     if getattr(panel, "_effect_board", None) is not None:
         panel._effect_board.refresh()
+    if getattr(panel, "_title_board", None) is not None:
+        panel._title_board.refresh()
     for combo in panel.findChildren(WheelFocusedFontComboBox):
         combo.refresh_inheritance_caption()
     if hasattr(panel, "_singer_combo"):
@@ -946,6 +853,9 @@ class PropertyPanel(QWidget):
     pageChanged = Signal(int)
     rolesChanged = Signal(list)
     roleOrderChanged = Signal(list)  # 拖放完成后，宿主同步角色菜单并标记工程已修改。
+    titleSelected = Signal(int)
+    titleRowRequested = Signal(int, int, str)
+    """(标题下标, 模板行号, 动作)；逐字样式和导唱符由主窗口处理。"""
     roleReferencesRemapped = Signal(str, object)
     """(旧角色名, 新角色名 或 None=删除)；在样式改动落地之前发出，让主窗口把内容里的引用一起改写并合成一步撤销。"""
     schemeSelectionChanged = Signal(str)
@@ -1055,29 +965,15 @@ class PropertyPanel(QWidget):
         # 控件是否已按 _style 完整同步过一次；未同步前不能走 set_style 的等值快路径。
         self._style_synced = False
         self._canvas_slider_controls: list[tuple[Any, str]] = []
-        self._title_text_pending: set[int] = set()
-        self._title_text_change_timer = QTimer(self)
-        self._title_text_change_timer.setSingleShot(True)
-        self._title_text_change_timer.setInterval(EDIT_COMMIT_DEBOUNCE_MS)
-        self._title_text_change_timer.timeout.connect(self._commit_title_text_edit)
         self._role_controller = RoleSchemeController()
         #: 当前面板编辑的工程代号（宿主每次切换工程 +1）。非模态确认框打开
         #: 期间用户可以换工程，回到删除流程前必须核对代号与删除目标。
         self._project_generation = 0
         self._layout_controller = LayoutCatalogController()
-        self._title_controller = TitleOverlaysController()
         self._style_controller = PropertyStyleController()
-        self._title_page_builder = TitlePropertyPageBuilder(
-            self,
-            timecode_factory=_TimecodeEdit,
-        )
-        self._title_timecode_factory = _TimecodeEdit
-        self._title_cards: list[TitleCard] = []
-        self._title_window_provider: Optional[Callable[[TitleOverlay], list]] = None
-        self._title_window_fade_provider: Optional[Callable[[], tuple[int, int]]] = None
-        self._title_entry_defaults_provider: Optional[Callable[[], TitleOverlay]] = None
-        self._title_tag_provider: Optional[Callable[[], list]] = None
-        self._title_duration_provider: Optional[Callable[[], int]] = None
+        self._title_board: Optional[TitleBoard] = None
+        self._title_providers: dict[str, Any] = {}
+        self._selected_title = 0  # Chosen in the lyrics list before the title page exists.
         #: 「当前工程各布局在用量」查询（名 → (页面数, 歌词行数)），删除
         # 确认弹窗据此提示在用影响；缺省视为无在用。
         self._layout_usage_provider: Optional[
@@ -1726,6 +1622,8 @@ class PropertyPanel(QWidget):
         self._layout_output_size = (width, height)
         if hasattr(self, "_layout_stage"):
             self._layout_stage.set_output_size((width, height))
+        if self._title_board is not None:
+            self._title_board.set_output_size((width, height))
 
     def set_n3_template_lyrics_directory(self, path: Optional[Path]) -> None:
         """Set the project lyrics directory used for delayed bitmap lookup."""
@@ -1745,8 +1643,6 @@ class PropertyPanel(QWidget):
         # 悬空标题引用的下拉回退才能选中真实条目。幂等，放等值快路径之前
         # 保证两侧同口径比较。
         style = ensure_page_layout_defaults(style)
-        self._title_text_change_timer.stop()
-        self._title_text_pending.clear()
         if self._style_synced and not emit and style == self._style:
             # 宿主把面板自己发出的样式原样回流是常态（`styleChanged` →
             # `_apply_style` → `set_style`）。重新灌一遍全部控件要跑几百次
@@ -1961,8 +1857,6 @@ class PropertyPanel(QWidget):
         Keep the model for every role, but refresh just the shared role editor,
         layout editor, and title controls that can display those values.
         """
-        self._title_text_change_timer.stop()
-        self._title_text_pending.clear()
         # 整体几何缩放是显式全量重排：sticky FULL，同窗口后续局部 mark
         # 不得掩盖。
         self.mark_style_relayout_full()
@@ -3793,52 +3687,40 @@ class PropertyPanel(QWidget):
 
     # ---------------------------------------------------- 标题（多条目卡片列表）
 
-    def _make_title_page(self) -> QWidget | Generator[None, None, QWidget]:
-        page = self._title_page_builder.make_page(self._section_parent)
+    def _make_title_page(self) -> Generator[None, None, QWidget]:
+        board = TitleBoard(self._section_parent, populate_layouts=lambda combo: self._populate_layout_choices(
+            combo, self._style))
+        yield
+        self._title_board = board
+        board.set_output_size(self._layout_output_size or (1920, 1080))
+        board.style_provider = lambda: self._style
+        board.current = self._selected_title
+        for name, provider in self._title_providers.items():
+            setattr(board, name, provider)
+        board.drafted.connect(self._on_titles_drafted)
+        board.edited.connect(self._on_titles_edited)
+        board.schemeRequested.connect(self._open_title_scheme)
+        board.rowRequested.connect(self.titleRowRequested)
+        board.currentChanged.connect(self.titleSelected)
+        return board
 
-        def steps():
-            while True:
-                overlays = self._style.title_overlays
-                yield from self._title_card_steps()
-                if overlays == self._style.title_overlays:
-                    return page
+    def set_title_providers(self, **providers) -> None:
+        """What the title page needs from the project.
 
-        return steps() if self._defer_pages else finish_construction(steps())
+        ``context_provider`` returns a ``TitleContext``, ``blank_provider`` the user's
+        habits for an empty title, ``fades_provider`` the fades of a new segment, and
+        ``templates`` is where saved titles are kept.
+        """
+        self._title_providers.update(providers)
+        if self._title_board is not None:
+            for name, provider in providers.items():
+                setattr(self._title_board, name, provider)
 
-    def _title_card(self, index: int) -> Optional[TitleCard]:
-        if 0 <= index < len(self._title_cards):
-            return self._title_cards[index]
-        return None
-
-    def set_title_window_provider(
-        self, provider: Optional[Callable[[TitleOverlay], list]]
-    ) -> None:
-        """注入「当前四档推导窗口」计算器（首次切入自定义模式时预填）。"""
-        self._title_window_provider = provider
-
-    def set_title_window_fade_provider(
-        self, provider: Optional[Callable[[], tuple[int, int]]]
-    ) -> None:
-        """注入「新建时间段默认淡入淡出」来源（应用偏好记忆的标题淡入淡出）。"""
-        self._title_window_fade_provider = provider
-
-    def set_title_entry_defaults_provider(
-        self, provider: Optional[Callable[[], TitleOverlay]]
-    ) -> None:
-        """注入新标题条目的默认值来源（应用偏好：启用/布局/淡入淡出）。"""
-        self._title_entry_defaults_provider = provider
-
-    def set_title_tag_provider(
-        self, provider: Optional[Callable[[], list]]
-    ) -> None:
-        """注入「当前字幕源可用标签」查询（返回 ``(名称, 值)`` 列表）。"""
-        self._title_tag_provider = provider
-
-    def set_title_duration_provider(
-        self, provider: Optional[Callable[[], int]]
-    ) -> None:
-        """注入「当前工程时长」查询（毫秒），用于自定义窗口的默认结束时间。"""
-        self._title_duration_provider = provider
+    def select_title(self, index: int) -> None:
+        """Follow a title chosen in the lyrics list, without turning to the title page."""
+        self._selected_title = index
+        if self._title_board is not None:
+            self._title_board.select(index)
 
     def set_layout_usage_provider(
         self, provider: Optional[Callable[[], dict[str, tuple[int, int]]]]
@@ -3862,85 +3744,22 @@ class PropertyPanel(QWidget):
             detail = t("{pages} 个页面", pages=pages) if pages else t("{lines} 行歌词", lines=lines)
         return t("当前工程正在使用该布局（{usage}）。", usage=detail)
 
-    def _title_total_duration_ms(self) -> Optional[int]:
-        if self._title_duration_provider is None:
-            return None
-        try:
-            value = int(self._title_duration_provider())
-        except Exception:  # noqa: BLE001 - 时长查询是尽力而为
-            return None
-        return value if value > 0 else None
+    def _on_titles_drafted(self, style: Style) -> None:
+        """Typing only updates the model. The preview and undo follow after a pause."""
+        self._style = replace(self._style, title_overlays=style.title_overlays)
 
-    def _on_title_tags_requested(self, index: int) -> None:
-        """弹出当前字幕源的可用标签；插入不关窗，可连续插入多个占位符。"""
-        card = self._title_card(index)
-        if card is None:
-            return
-        tags: list[tuple[str, str]] = []
-        if self._title_tag_provider is not None:
-            try:
-                tags = [
-                    (str(name), str(value))
-                    for name, value in (self._title_tag_provider() or [])
-                ]
-            except Exception:  # noqa: BLE001 - 标签查询是尽力而为
-                tags = []
-        if not tags:
-            fluent_info(
-                self,
-                t("暂无可用标签"),
-                t("当前字幕源没有读到可用的标签；先在前面步骤加载字幕文件。"),
-            )
-            return
-        from krok_helper.qfluent_compat import show_modeless_dialog
-
-        dialog = _TitleTagDialog(tags, self)
-        dialog.tagChosen.connect(card.insert_tag_placeholder)
-        show_modeless_dialog(dialog)
-
-    def _on_title_enabled_toggled(self, index: int, checked: bool) -> None:
-        self._update_title(index, enabled=checked)
-
-    def _on_title_card_text_changed(self, index: int) -> None:
-        if self._syncing:
-            return
-        card = self._title_card(index)
-        if card is None:
-            return
-        self._style = self._title_controller.update(
-            self._style,
-            index,
-            {"text_template": card.text_edit.toPlainText()},
+    def _on_titles_edited(self, style: Style) -> None:
+        before = self._style
+        self._style = replace(
+            before, title_overlays=style.title_overlays,
+            custom_style_schemes={**style.custom_style_schemes, **before.custom_style_schemes},
         )
-        # 打字期间只更新模型；预览/撤销等昂贵联动 debounce 后统一提交。
-        self._title_text_pending.add(index)
-        self._title_text_change_timer.start()
-
-    def _commit_title_text_edit(self) -> None:
-        if self._syncing or not self._title_text_pending:
-            return
-        self._title_text_change_timer.stop()
-        self._title_text_pending.clear()
-        self.styleChanged.emit(self._style)
-
-    def _update_title(self, index: int, **changes) -> None:
-        if self._syncing:
-            return
-        self._title_text_change_timer.stop()
-        self._title_text_pending.clear()
-        current = self._title_controller.current(self._style, index)
-        if changes.get("show_mode") == "custom" and not current.custom_windows:
-            windows = self._derive_title_custom_windows(current)
-            if windows:
-                changes["custom_windows"] = windows
-        self._style = self._title_controller.update(self._style, index, changes)
-        self._syncing = True
-        try:
-            self._sync_title_controls()
-        finally:
-            self._syncing = False
-        # 仅标题条目变化：预览重排可走局部路径（歌词计划按签名复用）。
-        self._pending_style_relayout_scopes.add("titles")
+        if self._style.custom_style_schemes.keys() != before.custom_style_schemes.keys():
+            # A template brought its own color scheme along.
+            self._sync_role_registry(self._role_controller.names)
+        elif len(style.title_overlays) == len(before.title_overlays):
+            # 仅标题条目变化：预览重排可走局部路径（歌词计划按签名复用）。
+            self._pending_style_relayout_scopes.add("titles")
         self.styleChanged.emit(self._style)
 
     def take_style_relayout_scope(self) -> Optional[str]:
@@ -3974,70 +3793,13 @@ class PropertyPanel(QWidget):
         if scope in {"titles", "paint", "layout"}:
             self._pending_style_relayout_scopes.add(scope)
 
-    def _derive_title_custom_windows(
-        self, title: TitleOverlay
-    ) -> list[TitleTimeWindow]:
-        """首次切入「自定义」时的预填窗口（不反向修改四档字段）。"""
-        windows: list = []
-        if self._title_window_provider is not None:
-            try:
-                windows = list(self._title_window_provider(title) or [])
-            except Exception:  # noqa: BLE001 - 预填是尽力而为
-                windows = []
-        if not windows:
-            # 兜底：按工程时长给一段全程窗口；完全拿不到时长才退回开头窗口
-            # （旧 duration_ms=10s 的静态默认会让标题在 10 秒处凭空消失）。
-            begin = max(int(title.head_offset_ms), 0)
-            total = self._title_total_duration_ms()
-            end = (
-                max(int(total), begin + 1)
-                if total is not None
-                else begin + max(int(title.duration_ms), 0)
-            )
-            windows = [
-                TitleTimeWindow(
-                    begin_ms=begin,
-                    end_ms=end,
-                    fade_in_ms=max(int(title.fade_in_ms), 0),
-                    fade_out_ms=max(int(title.fade_out_ms), 0),
-                )
-            ]
-        return [
-            window
-            for window in (item.normalized() for item in windows)
-            if window.end_ms > window.begin_ms
-        ]
-
-    def _on_title_card_layout_changed(self, index: int) -> None:
-        if self._syncing:
-            return
-        card = self._title_card(index)
-        if card is None:
-            return
-        data = card.layout_combo.currentData()
-        self._update_title(index, layout_index=int(data) if data is not None else 0)
-
-    def _on_title_card_scheme_changed(self, index: int) -> None:
-        if self._syncing:
-            return
-        card = self._title_card(index)
-        if card is None:
-            return
-        self._update_title(index, scheme_name=card.scheme_combo.currentData())
-
-    def _open_title_scheme(self, index: int) -> None:
+    def _open_title_scheme(self, scheme: str) -> None:
         """跳到字体页并选中该标题引用的配色方案。
 
-        标题永远按配色方案的「走字前」渲染（永不走进度），所以从标题卡片
+        标题永远按配色方案的「走字前」渲染（永不走进度），所以从标题页
         进来时直接把颜色页停在走字前——否则用户在走字后页调配色/装饰，
         预览里的标题一动不动，看起来像坏掉了。
         """
-        card = self._title_card(index)
-        scheme = TITLE_SCHEME_NAME
-        if card is not None:
-            data = card.scheme_combo.currentData()
-            if data:
-                scheme = str(data)
         self.setCurrentIndex(0)
         self.set_current_scheme_key(
             f"{_CUSTOM_SCHEME_PREFIX}{scheme}",
@@ -4045,235 +3807,9 @@ class PropertyPanel(QWidget):
             prefer_before_state=True,
         )
 
-    def _on_title_card_renamed(self, index: int, name: str) -> None:
-        if self._syncing:
-            return
-        card = self._title_card(index)
-        current = self._title_controller.current(self._style, index)
-        cleaned = str(name).strip()
-        if card is None:
-            return
-        if not cleaned or cleaned == current.name:
-            card.name_edit.setText(current.name)
-            return
-        self._update_title(index, name=cleaned)
-
-    def _on_title_card_delete_requested(self, index: int) -> None:
-        if self._syncing:
-            return
-        changes = self._title_controller.delete_changes(self._style, index)
-        self._title_text_change_timer.stop()
-        self._title_text_pending.clear()
-        self._style = replace(self._style, **changes)
-        self._syncing = True
-        try:
-            self._sync_title_controls()
-        finally:
-            self._syncing = False
-        self.styleChanged.emit(self._style)
-
-    def _on_title_add_requested(self) -> None:
-        if self._syncing:
-            return
-        defaults: Optional[TitleOverlay] = None
-        if self._title_entry_defaults_provider is not None:
-            try:
-                defaults = self._title_entry_defaults_provider()
-            except Exception:  # noqa: BLE001 - 默认值是尽力而为
-                defaults = None
-        # 新条目默认文字用条目名（立即可见可辨）；布局沿用应用偏好记忆的
-        # 默认标题布局（与第一条一致，用户可在卡片里再改）。
-        name = TitleOverlaysController.next_entry_name(
-            list(self._style.title_overlays)
-        )
-        entry = replace(
-            defaults if defaults is not None else TitleOverlay(),
-            name=name,
-            text_template=name,
-        )
-        if entry.show_mode == "custom":
-            # 自定义模式的默认窗口按工程时长铺满全程（静态 0-10s 会让标题
-            # 在 10 秒处凭空消失）；拿不到时长时保持模型默认值。
-            windows = self._derive_title_custom_windows(
-                replace(entry, show_mode="whole")
-            )
-            if windows:
-                entry = replace(entry, custom_windows=windows)
-        changes, _new_index = self._title_controller.add_changes(
-            self._style, entry
-        )
-        self._title_text_change_timer.stop()
-        self._title_text_pending.clear()
-        self._style = replace(self._style, **changes)
-        self._syncing = True
-        try:
-            self._sync_title_controls()
-        finally:
-            self._syncing = False
-        self.styleChanged.emit(self._style)
-
-    def _on_title_card_windows_changed(self, index: int) -> None:
-        if self._syncing:
-            return
-        card = self._title_card(index)
-        if card is None:
-            return
-        self._update_title(index, custom_windows=card.window_rows_windows())
-
-    def _title_window_fades(self, title: TitleOverlay) -> tuple[int, int]:
-        """新建自定义时间段的默认淡入淡出：习惯记忆优先，回落条目四档值。
-
-        时间（开始/结束）逐曲自适应，淡入淡出是用户习惯——「＋ 添加时间段」
-        不该退回窗口出厂的 500/500。
-        """
-        if self._title_window_fade_provider is not None:
-            try:
-                fade_in, fade_out = self._title_window_fade_provider()
-                return max(int(fade_in), 0), max(int(fade_out), 0)
-            except Exception:  # noqa: BLE001 - 记忆查询是尽力而为
-                pass
-        return max(int(title.fade_in_ms), 0), max(int(title.fade_out_ms), 0)
-
-    def _on_title_card_window_added(self, index: int) -> None:
-        if self._syncing:
-            return
-        card = self._title_card(index)
-        if card is None:
-            return
-        current = self._title_controller.current(self._style, index)
-        windows = card.window_rows_windows()
-        begin = max(int(current.head_offset_ms), 0)
-        # 新时间段默认铺满「开始 → 工程结束」；拿不到时长才退回 duration_ms
-        # （静态 10s 会让标题在中途凭空消失）。
-        total = self._title_total_duration_ms()
-        if total is not None and total > begin:
-            end = int(total)
-        else:
-            end = begin + max(int(current.duration_ms), 0)
-        fade_in, fade_out = self._title_window_fades(current)
-        windows.append(
-            TitleTimeWindow(
-                begin_ms=begin,
-                end_ms=end,
-                fade_in_ms=fade_in,
-                fade_out_ms=fade_out,
-            )
-        )
-        self._update_title(index, custom_windows=windows)
-
-    def _on_title_card_window_removed(self, index: int, row: Any) -> None:
-        if self._syncing:
-            return
-        card = self._title_card(index)
-        if card is None:
-            return
-        self._update_title(index, custom_windows=card.remove_window_row(row))
-
     def _sync_title_controls(self) -> None:
-        builder = self._title_page_builder
-        if "title" in self._pending_pages or builder.cards_layout is None:
-            return
-        overlays = list(self._style.title_overlays)
-        names = [
-            overlay.name or f"标题 {i + 1}" for i, overlay in enumerate(overlays)
-        ]
-        current_names = [card.name_edit.text() for card in self._title_cards]
-        if len(self._title_cards) != len(overlays) or current_names != names:
-            self._rebuild_title_cards()
-            return
-        for card, overlay in zip(self._title_cards, overlays):
-            card.sync(resolve_title_timing(self._style, overlay))
-            card.sync_layout_combo(overlay, self._style)
-            card.sync_scheme_combo(overlay, self._style)
-            self._sync_title_time_source(card)
-
-    def _rebuild_title_cards(self) -> None:
-        finish_construction(self._title_card_steps())
-
-    def _title_card_steps(self):
-        builder = self._title_page_builder
-        if builder.cards_layout is None:
-            return
-        # 重建会把卡片重置为默认展开：先按条目名记住各卡片折叠状态，重建后
-        # 回填，已折叠的卡片保持折叠（新增/删除/改名触发的重建都不再弹开
-        # 全部卡片）；没有记录的新条目保持展开。「添加标题」时旧条目名称
-        # 不变即可命中，重名最坏也只是状态串到同名卡片。
-        expanded_by_name = {
-            card.name_edit.text(): card.section.header.isChecked()
-            for card in self._title_cards
-        }
-        for card in self._title_cards:
-            card.section.setParent(None)
-            card.section.deleteLater()
-        self._title_cards = []
-        # A project may be replaced between two construction steps. Build
-        # against one list and resolve references only after it is complete.
-        style = self._style
-        for index, overlay in enumerate(style.title_overlays):
-            timing = resolve_title_timing(style, overlay)
-            card = TitleCard(
-                self,
-                index,
-                timing,
-                timecode_factory=builder.timecode_factory,
-                parent=builder.cards_layout.parentWidget(),
-                incremental=True,
-            )
-            yield
-            yield from card.prepare_controls(timing)
-            name = overlay.name or f"标题 {index + 1}"
-            if name in expanded_by_name and not expanded_by_name[name]:
-                card.section.set_expanded(False)
-            if "title" not in self._pending_pages:
-                card.sync_layout_combo(overlay, self._style)
-                card.sync_scheme_combo(overlay, self._style)
-                self._sync_title_time_source(card)
-            self._title_cards.append(card)
-            builder.cards_layout.addWidget(card.section)
-            yield
-            if style.title_overlays != self._style.title_overlays:
-                return
-        if builder.empty_label is not None:
-            builder.empty_label.setVisible(not self._style.title_overlays)
-
-    def _sync_title_time_source(self, card: TitleCard) -> None:
-        overlays = self._style.title_overlays
-        options = [
-            (overlays[i].name or f"标题 {i + 1}", i)
-            for i in self._title_controller.time_source_candidates(
-                self._style, card.index
-            )
-        ]
-        card.sync_time_source(
-            options,
-            self._title_controller.time_source_index(self._style, card.index),
-        )
-
-    def _on_title_time_source_changed(
-        self, index: int, source_index: Optional[int]
-    ) -> None:
-        if self._syncing:
-            return
-        self._title_text_change_timer.stop()
-        self._title_text_pending.clear()
-        self._style = self._title_controller.set_time_source(
-            self._style, index, source_index
-        )
-        self._syncing = True
-        try:
-            self._sync_title_controls()
-        finally:
-            self._syncing = False
-        self._pending_style_relayout_scopes.add("titles")
-        self.styleChanged.emit(self._style)
-
-    def _refresh_title_layout_combo(self) -> None:
-        """布局目录变化（改名/增删）后刷新所有标题卡片的布局下拉。"""
-        if "title" in self._pending_pages:
-            return
-        for card in self._title_cards:
-            overlay = self._title_controller.current(self._style, card.index)
-            card.sync_layout_combo(overlay, self._style)
+        if self._title_board is not None:
+            self._title_board.set_style(self._style)
 
     def _layout_display_name(self, style: Style, key: str) -> str:
         if key == "default":
@@ -4601,6 +4137,8 @@ class PropertyPanel(QWidget):
         board = getattr(self, "_effect_board", None)
         if board is not None:
             board.refresh_lyrics()
+        if self._title_board is not None:
+            self._title_board.refresh_context()
 
     def _editable_layout(self):
         source = self._current_layout_source()
@@ -4742,7 +4280,7 @@ class PropertyPanel(QWidget):
             return
         self._layout_order = order
         if "layout" in self._pending_pages:
-            self._refresh_title_layout_combo()
+            self._sync_title_controls()
         else:
             self._refresh_layout_combo()
 
@@ -4777,7 +4315,7 @@ class PropertyPanel(QWidget):
         self._delete_layout_btn.setEnabled(editable)
         self._sync_layout_combo_width()
         # 标题页的布局引用下拉与本列表同源，布局增删改名后一起刷新。
-        self._refresh_title_layout_combo()
+        self._sync_title_controls()
 
     def _sync_layout_combo_width(self) -> None:
         """布局方案下拉框按最长方案名自然展开，不铺满行结构卡片。

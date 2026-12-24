@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from dataclasses import replace
 from typing import Optional
 
@@ -13,10 +14,15 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
 from krok_helper.subtitle_render.engine.timing.timeline import track_duration_ms
 from krok_helper.subtitle_render.domain.timing import TimingTrack
 from krok_helper.subtitle_render.domain.models import (
+    LYRICS_LAYOUT_FIELDS,
+    LYRICS_LAYOUT_GEOMETRY_FIELDS,
     TITLE_SCHEME_NAME,
     TITLE_TIMING_FIELDS,
+    LyricsLayout,
     Style,
     TitleOverlay,
+    migrate_title_char_role_labels,
+    migrate_title_guide_symbols,
     title_anchor_fields,
     title_fallback_layout,
     title_line_units,
@@ -45,6 +51,14 @@ def title_layout(style: Style, title: TitleOverlay):
     if title.own_layout is not None:
         return title.own_layout
     return title_layout_source(style, title.layout_index)
+
+
+def title_place(style: Style, title: TitleOverlay) -> LyricsLayout:
+    """标题当前位置的一份拷贝，可以作为 ``own_layout`` 单独修改。"""
+    source = title_layout(style, title) or title_fallback_layout(style)
+    # 全局默认布局就是 ``Style`` 本身；字符排版不抄，留空继续继承它。
+    names = LYRICS_LAYOUT_FIELDS if isinstance(source, LyricsLayout) else LYRICS_LAYOUT_GEOMETRY_FIELDS
+    return LyricsLayout(**{name: deepcopy(getattr(source, name)) for name in names})
 
 
 def title_layout_char_value(style: Style, title: TitleOverlay, field_name: str):
@@ -393,6 +407,26 @@ def drop_hidden_title_rows(title: TitleOverlay, track: TimingTrack) -> TitleOver
             for (row, index), symbol in title.inline_guide_symbols.items()
             if row in shown
         },
+    )
+
+
+def freeze_title_text(title: TitleOverlay, track: TimingTrack) -> TitleOverlay:
+    """把占位符换成当前显示的文字，逐字角色和导唱符跟着显示文字对位。"""
+    resolved = resolve_title_text(title, track)
+    if resolved == title.text_template:
+        return title
+    title = drop_hidden_title_rows(title, track)
+    row_symbols, inline_symbols = migrate_title_guide_symbols(
+        title.text_template, title.guide_symbols, title.inline_guide_symbols, resolved
+    )
+    return replace(
+        title,
+        text_template=resolved,
+        char_role_labels=migrate_title_char_role_labels(
+            title.text_template, title.char_role_labels, resolved
+        ),
+        guide_symbols=row_symbols,
+        inline_guide_symbols=inline_symbols,
     )
 
 

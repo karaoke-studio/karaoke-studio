@@ -51,29 +51,25 @@ def test_stage_choices_follow_the_language_but_keep_role_names(qapp, monkeypatch
         assert picker.button.accessibleName() == line and "关闭" in picker.menu().menuActions()[0].text()
 
 
-def test_available_title_tags_keep_selection_and_repeat_insertion(qapp, monkeypatch):
-    from qfluentwidgets import ListWidget, PrimaryPushButton
-    from krok_helper.subtitle_render.frontend.properties.property_panel import _TitleTagDialog
+def test_title_tags_are_inserted_at_the_cursor_in_every_language(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.titles.settings import ContentGroup
 
-    dialog = _TitleTagDialog([("title", "上移"), ("artist", "关闭")])
-    chosen = []
-    dialog.tagChosen.connect(chosen.append)
-    dialog.show()
+    group = ContentGroup()
+    group.sync("AB", [("title", "上移"), ("artist", "关闭"), ("mix", "")])
     try:
-        assert isinstance(dialog._list, ListWidget)
-        dialog._list.setCurrentRow(1)
-        insert = dialog.findChild(PrimaryPushButton)
+        title, artist, custom = (group._flow.itemAt(i).widget() for i in range(group._flow.count()))
+        cursor = group.text.textCursor()
+        cursor.setPosition(1)
+        group.text.setTextCursor(cursor)
         for language in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, language)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
-            assert insert.text() == t("插入")
-            assert dialog._list.currentRow() == 1
-            assert "关闭" in dialog._list.currentItem().text()
-            insert.click()
-            assert dialog.isVisible()
-        assert chosen == ["artist"] * 3
+            localization.refresh_bound_text(group)
+            assert (title.text(), artist.text(), custom.text()) == (t("曲名"), t("歌手"), "mix")
+            assert "关闭" in artist.toolTip()  # What the file says is never translated.
+            artist.click()
+        assert group.text.toPlainText() == "A{artist}{artist}{artist}B"
     finally:
-        dialog.close()
+        group.close()
 
 
 def test_deferred_editors_restore_imports_and_prioritize_the_visible_tab(qtbot, monkeypatch):
@@ -156,10 +152,9 @@ def test_deferred_titles_can_change_projects_while_building(qtbot):
     assert "title" in panel._pending_pages
     panel.set_style(Style(title_overlays=[TitleOverlay(name="C", text_template="current")]))
     qtbot.waitUntil(lambda: "title" not in panel._pending_pages, timeout=15000)
-    assert len(panel._title_cards) == 1
-    card = panel._title_cards[0]
-    assert card.name_edit.text() == "C" and card.text_edit.toPlainText() == "current"
-    assert card.scheme_combo.count() > 0 and card.layout_combo.count() > 0
+    board = panel._title_board
+    assert [title.name for title in board.titles] == ["C"] and board.content.text.toPlainText() == "current"
+    assert board.look.scheme.count() > 0 and board.place.layouts.count() > 0
     assert not writes
 
 
@@ -537,7 +532,7 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
     panel.merge_roles(["布局"])
     panel.set_current_scheme_key("custom:布局")
     style = panel.subtitle_style
-    card = panel._title_cards[0]
+    board = panel._title_board
     edits = []
     panel.styleChanged.connect(edits.append)
     for language in ("en_US", "ja_JP", "zh_CN"):
@@ -548,8 +543,8 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
         assert panel.current_scheme_key() == "custom:布局"
         assert panel._singer_combo.currentText() == "布局"
         assert panel._singer_combo.itemText(0) == t("全局默认")
-        assert card.section.header.text() == card.name_edit.text() == "布局"
-        assert card.text_edit.toPlainText() == "标题 {artist}"
+        assert board.track.rows[0].name == "布局"
+        assert board.content.text.toPlainText() == "标题 {artist}"
         for index, page in enumerate(PROPERTY_PAGE_DEFINITIONS):
             tab = panel._navigation.widget(page.route_key)
             assert tab.text() == tab.accessibleName() == t(page.label)

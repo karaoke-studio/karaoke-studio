@@ -3248,7 +3248,9 @@ def test_title_source_is_last_and_title_text_syncs_from_tab(qapp, monkeypatch, t
 
     win._on_source_selected(2)
     win._clear_undo_history()
-    win._property_panel._update_title(0, text_template="AXB")
+    board = win._property_panel._title_board
+    board.content.text.setPlainText("AXB")
+    board.commit_text()
     assert win._style.title_overlays[0].char_role_labels == [["A", None, "B"]]
     assert win._lyrics_panel.table_widget.item(0, lyrics_list.COL_CONTENT).text() == "AXB"
     win._undo_edit()
@@ -3257,7 +3259,8 @@ def test_title_source_is_last_and_title_text_syncs_from_tab(qapp, monkeypatch, t
 
     win._active_source_index = 1
     win._on_source_selected(2)
-    win._property_panel._update_title(0, enabled=False)
+    board.track.toggled.emit(0)
+    assert not win._style.title_overlays[0].enabled
     # 禁用条目不再从下拉移除：仍停在标题条目行，可继续编辑逐字角色
     assert win._lyrics_panel.current_source_index() == 2
 

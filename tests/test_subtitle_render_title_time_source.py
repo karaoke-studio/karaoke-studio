@@ -202,30 +202,30 @@ def panel():
     app.processEvents()
 
 
-def test_card_combo_follows_and_locks_time_controls(panel) -> None:
+def test_following_locks_the_time_settings(panel) -> None:
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
-    card = panel._title_cards[1]
-    combo = card.time_source_combo
-    assert [combo.itemData(i) for i in range(combo.count())] == [None, 0]
-    combo.setCurrentIndex(1)
+    board = panel._title_board
+    time = board.time
+    board.select(1)
+    assert [time.source.itemData(i) for i in range(time.source.count())] == [None, 0]
+    time.source.setCurrentIndex(1)
 
     style = emitted[-1]
     assert style.title_overlays[1].time_source_id == style.title_overlays[0].title_id
-    card = panel._title_cards[1]
-    assert card.time_source_combo.currentData() == 0
-    assert not card.mode_combo.isEnabled()
-    assert not card.windows_container.isEnabled()
-    assert not card.time_source_hint.isHidden()
+    assert time.source.currentData() == 0
+    assert not time.mode.isEnabled() and not time.begin.isEnabled()
+    assert not time.hint.isHidden()
     # 回显来源的时间（自定义模式 + 来源时间段）。
-    assert card.mode_combo.currentData() == "custom"
-    assert card.window_rows_windows() == [TitleTimeWindow(1_000, 5_000, 200, 400)]
-    # 来源卡片不能反过来跟随自己的跟随者。
-    source_combo = panel._title_cards[0].time_source_combo
-    assert [source_combo.itemData(i) for i in range(source_combo.count())] == [None]
+    assert time.mode.currentData() == "custom"
+    assert (time.begin.value(), time.end.value()) == (1_000, 5_000)
+    assert (time.entry.ms.value(), time.exit.ms.value()) == (200, 400)
+    # 来源标题不能反过来跟随自己的跟随者。
+    board.select(0)
+    assert [time.source.itemData(i) for i in range(time.source.count())] == [None]
 
-    card.time_source_combo.setCurrentIndex(0)
-    card = panel._title_cards[1]
+    board.select(1)
+    time.source.setCurrentIndex(0)
     assert emitted[-1].title_overlays[1].time_source_id is None
-    assert card.mode_combo.isEnabled()
-    assert card.time_source_hint.isHidden()
+    assert time.mode.isEnabled()
+    assert time.hint.isHidden()

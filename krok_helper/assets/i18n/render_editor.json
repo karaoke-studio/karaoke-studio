@@ -275,6 +275,7 @@
     "还原窗口": ["Restore", "元に戻す"],
     "关闭窗口": ["Close", "閉じる"],
     " · 后期 {label}": [" · Filters: {label}", " · 後処理：{label}"],
+    "单独设置": ["Its own", "個別に設定"],
     "单独设置所选行的特效": ["Customize selected lines’ effects", "選択行の効果を個別に設定"],
     "在特效页里只改这些行": ["Edit only these lines on the Effects page", "効果ページでこれらの行だけを編集します"],
     "双击可以单独设置这一行的特效；右键可批量设置选中行。": ["Double-click to customize this line’s effects. Right-click to apply effects to selected lines.", "ダブルクリックでこの行の効果を個別に設定。右クリックで選択した行に一括設定できます。"]

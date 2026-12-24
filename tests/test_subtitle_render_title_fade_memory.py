@@ -448,7 +448,7 @@ def test_a_new_time_segment_starts_from_the_remembered_fades(
         show_mode="custom",
         custom_windows=[TitleTimeWindow(0, 60_000, 800, 700)],
     )
-    second._property_panel._on_title_card_window_added(0)
+    second._property_panel._title_board.time.segmentAdded.emit()
 
     windows = second._style.title_overlays[0].custom_windows
     assert len(windows) == 2

@@ -555,7 +555,7 @@ def test_title_layout_combo_labels_factory_fallback(qapp, monkeypatch) -> None:
             ],
         )
     )
-    combo = window._property_panel._title_cards[0].layout_combo
+    combo = window._property_panel._title_board.place.layouts
     texts = [combo.itemText(index) for index in range(combo.count())]
     assert any("出厂回退" in text for text in texts), texts
     window.close()
@@ -1017,7 +1017,7 @@ def test_title_layout_combo_labels_factory_fallback(qapp, monkeypatch) -> None:
             ],
         )
     )
-    combo = window._property_panel._title_cards[0].layout_combo
+    combo = window._property_panel._title_board.place.layouts
     texts = [combo.itemText(index) for index in range(combo.count())]
     assert any("出厂回退" in text for text in texts), texts
     window.close()
