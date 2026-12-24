@@ -2304,7 +2304,8 @@ def test_the_title_page_lives_in_its_own_package() -> None:
     panel_path = ROOT / "frontend" / "properties" / "property_panel.py"
     targets = _import_targets(f"{PACKAGE}.frontend.properties.property_panel", panel_path)
     titles = f"{PACKAGE}.frontend.properties.titles"
-    assert {target for target in targets if target.startswith(titles)} == {f"{titles}.board", f"{titles}.board.TitleBoard"}
+    assert {target for target in targets if target.startswith(titles)} == {
+        f"{titles}.board", f"{titles}.board.TitleBoard", f"{titles}.editor", f"{titles}.editor.TitleEditor"}
 
 
 def test_subtitle_property_panel_delegates_timing_page_construction() -> None:

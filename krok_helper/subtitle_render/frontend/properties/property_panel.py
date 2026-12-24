@@ -822,6 +822,7 @@ class _WheelFocusedFontComboBox(WheelFocusedFontComboBox):
 
 def retranslate_properties(panel: QWidget) -> None:
     """Update registered captions without calling any editor's style or model setters."""
+    _FONT_WEIGHT_ITEMS_CACHE.clear()  # The names are in the previous language.
     refresh_bound_text(panel)
     # Summaries include the newly translated choices. Preserve open disclosures and style values.
     if getattr(panel, "_effect_board", None) is not None:
@@ -924,6 +925,7 @@ class PropertyPanel(QWidget):
         self._layout_output_size = None
         self._layout_source_provider = None
         self._layout_editor = None
+        self._title_editor = None
         self._lit_bpm_source_provider = None
         self._section_parent = None
         self._style = (
@@ -1446,8 +1448,9 @@ class PropertyPanel(QWidget):
     def set_project_generation(self, generation: int) -> None:
         """记录当前编辑的工程代号（宿主切换工程时推进）。"""
         if self._project_generation != generation:
-            if self._layout_editor is not None:
-                self._layout_editor.reject()
+            for editor in (self._layout_editor, self._title_editor):
+                if editor is not None:
+                    editor.reject()
             self._singer_combo.close_stale_menu()
             if hasattr(self, "_layout_combo"):
                 self._layout_combo.close_stale_menu()
@@ -3619,7 +3622,28 @@ class PropertyPanel(QWidget):
         board.schemeRequested.connect(self._open_title_scheme)
         board.rowRequested.connect(self.titleRowRequested)
         board.currentChanged.connect(self.titleSelected)
+        board.enlargeRequested.connect(self._open_title_editor)
         return board
+
+    def _open_title_editor(self) -> None:
+        """Edit the selected title row by row in a larger window."""
+        from krok_helper.qfluent_compat import show_modeless_dialog
+        from .titles.editor import TitleEditor
+
+        if self._title_editor is not None:
+            self._title_editor.raise_()
+            self._title_editor.activateWindow()
+            return
+        self._title_board.commit_text()
+        editor = self._title_editor = TitleEditor(self._title_board, self, weights=_font_weight_combo_items)
+        editor.undoRequested.connect(self.undoRequested)
+        editor.redoRequested.connect(self.redoRequested)
+
+        def closed(_result: int) -> None:
+            self._title_editor = None
+
+        editor.finished.connect(closed)
+        show_modeless_dialog(editor)
 
     def set_title_providers(self, **providers) -> None:
         """What the title page needs from the project.

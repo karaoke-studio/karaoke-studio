@@ -43,6 +43,13 @@ from krok_helper.subtitle_render.domain.paint import (
     PaintFill,
     _paint_fill,
 )
+from krok_helper.subtitle_render.domain.title_rows import (
+    TitleRowStyle,
+    scale_title_rows,
+    tidy_title_rows,
+    title_rows_from_list,
+    title_rows_to_list,
+)
 from krok_helper.subtitle_render.serialization.paint import (
     karaoke_colors_from_dict,
     karaoke_colors_to_dict,
@@ -444,6 +451,9 @@ class TitleOverlay:
 
     purpose: str = ""
     """按用途或模板添加的标题记下来源；它的位置和时间不算新标题的习惯。"""
+
+    row_styles: dict[int, TitleRowStyle] = field(default_factory=dict)
+    """与标题其余部分不同的行（模板行号 → 设置），用 :func:`with_title_rows` 写入。"""
 
 
 TITLE_SCALE_RANGE = (20, 500)
@@ -3872,9 +3882,15 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
 
     layouts = [scaled_layout(layout) for layout in style.layouts]
     titles = [
-        title
-        if title.own_layout is None
-        else replace(title, own_layout=scaled_layout(title.own_layout))
+        replace(
+            title,
+            own_layout=(
+                None if title.own_layout is None else scaled_layout(title.own_layout)
+            ),
+            row_styles=scale_title_rows(
+                title.row_styles, layout=scaled, place=scaled_layout
+            ),
+        )
         for title in style.title_overlays
     ]
     margin = scaled(style.horizontal_margin_px)
@@ -4128,7 +4144,10 @@ def rescale_font_sizes(style: Style, new_height: int) -> Style:
         for singer, scheme in style.singer_style_overrides.items()
     }
     title_overlays = [
-        scale_dataclass(overlay, _TITLE_FONT_VISUAL_SIZE_FIELDS)
+        replace(
+            scale_dataclass(overlay, _TITLE_FONT_VISUAL_SIZE_FIELDS),
+            row_styles=scale_title_rows(overlay.row_styles, visual=scaled),
+        )
         for overlay in style.title_overlays
     ]
     changes = {
@@ -4495,6 +4514,9 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         payload["scale_pct"] = title.scale_pct
     if title.purpose:
         payload["purpose"] = title.purpose
+    rows = title_rows_to_list(title.row_styles, lyrics_layout_to_dict)
+    if rows:
+        payload["row_styles"] = rows
     if title.glow is not None:
         payload["glow"] = paint_fill_to_dict(title.glow)
     if title.shadow_blur_px:
@@ -4564,7 +4586,7 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
     guide_symbols, inline_guide_symbols = _title_guide_symbols_from_dict(
         text_template, payload
     )
-    return TitleOverlay(
+    title = TitleOverlay(
         name=str(payload.get("name", defaults.name)) or defaults.name,
         enabled=bool(payload.get("enabled", defaults.enabled)),
         text_template=text_template,
@@ -4664,6 +4686,22 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
         ),
         scale_pct=min(max(_int_value(payload.get("scale_pct"), 100), TITLE_SCALE_RANGE[0]), TITLE_SCALE_RANGE[1]),
     )
+    return with_title_rows(
+        title,
+        title_rows_from_list(
+            payload.get("row_styles"), text_template.count("\n") + 1, lyrics_layout_from_dict
+        ),
+    )
+
+
+def with_title_rows(title: TitleOverlay, rows: dict[int, TitleRowStyle]) -> TitleOverlay:
+    """写入每行的设置。第一行属于标题自己的那一组，它的位置就是标题的位置。"""
+    rows = dict(rows)
+    first = rows.get(0)
+    if first is not None and first.place is not None:
+        title = replace(title, own_layout=first.place, layout_index=None)
+        rows[0] = replace(first, place=None)
+    return replace(title, row_styles=tidy_title_rows(rows, title.text_template.count("\n") + 1))
 
 
 def title_anchor_fields(layout) -> dict[str, object]:

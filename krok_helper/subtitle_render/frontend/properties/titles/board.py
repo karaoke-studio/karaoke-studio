@@ -22,6 +22,7 @@ from ....domain.models import (
     title_uniform_role_label,
 )
 from ....domain.timing import TimingTrack
+from ....domain.title_rows import title_group_starts
 from ....engine.style.title_semantics import (
     resolve_title_text,
     resolve_title_timing,
@@ -50,6 +51,7 @@ from .add_button import AddButton
 from .canvas import TitleCanvas
 from .picture import sprites, titles_clip
 from .purposes import PURPOSES, opening_title, unique_name
+from .rows import TitleRows
 from .settings import ContentGroup, LookGroup, PlaceGroup, TimeGroup, small_button, tool_button
 from .track import TitleTrack, TrackRow
 
@@ -101,6 +103,9 @@ class TitleBoard(QWidget):
     schemeRequested = pyqtSignal(str)
     rowRequested = pyqtSignal(int, int, str)  # title, template row, "chars", "guide" or "unguide"
     currentChanged = pyqtSignal(int)
+    enlargeRequested = pyqtSignal()
+    refreshed = pyqtSignal()  # The titles, the selected one or the lyrics changed.
+    drawing = pyqtSignal()  # The pictures are out of date.
 
     def __init__(self, parent=None, *, populate_layouts: Callable | None = None):
         super().__init__(parent)
@@ -118,6 +123,7 @@ class TitleBoard(QWidget):
         self._size = (1920, 1080)
         self._drawn: tuple[int, ...] = ()  # Titles in the picture that was asked for last.
         self._images: dict[tuple, QImage] = {}
+        self._larger = None  # The canvas of the title editor while that is open.
         self._typing = QTimer(self, interval=_TYPING_MS, singleShot=True)
         self._typing.timeout.connect(self.commit_text)
         self._redraw = QTimer(self, interval=40, singleShot=True)
@@ -200,6 +206,10 @@ class TitleBoard(QWidget):
         self.canvas = TitleCanvas(self._size, card)
         layout.addWidget(self.canvas)
         self.place = PlaceGroup(card)
+        self.enlarge = small_button("放大编辑", self.enlargeRequested.emit, card)
+        bind(self.enlarge.setToolTip, "在大窗口里逐行调整位置、字体和颜色")
+        style_pills(self.enlarge)
+        self.place.heading.addWidget(self.enlarge)
         layout.addWidget(self.place)
         layout.addStretch(1)
         return card
@@ -226,20 +236,19 @@ class TitleBoard(QWidget):
         self.canvas.moved.connect(self._moved)
         self.canvas.scaled.connect(self._scaled)
         self.canvas.textRequested.connect(self.content.edit)
-        self.content.typed.connect(self._typed)
+        self.content.typed.connect(self.type_text)
         self.content.finished.connect(self.commit_text)
-        self.place.cornerPicked.connect(lambda vertical, side: self._set_place(
-            placement.set_anchor(self._place(), vertical, side, self._size)))
+        self.place.cornerPicked.connect(self._pick_corner)
         self.place.xChanged.connect(lambda v: self._set_place(placement.set_distance_x(self._place(), v)))
         self.place.yChanged.connect(lambda v: self._set_place(placement.set_distance_y(self._place(), v)))
-        self.place.gapChanged.connect(lambda v: self._set_place(replace(self._place(), line_gap_px=v)))
+        self.place.gapChanged.connect(self._set_gap)
         self.place.scaleChanged.connect(lambda v: self._change(self.current, scale_pct=v))
         self.place.layoutPicked.connect(self._pick_layout)
         self.look.schemePicked.connect(self._pick_scheme)
         self.look.schemeEditRequested.connect(
             lambda: self.schemeRequested.emit(self._scheme_name(self.title)))
         self.look.rolePicked.connect(self._pick_role)
-        self.look.rowMenuRequested.connect(self._row_menu)
+        self.look.rowMenuRequested.connect(self.row_menu)
         self.time.modePicked.connect(lambda mode: self._set_time(
             segments.set_mode(self.title, mode, self.total)))
         self.time.sourcePicked.connect(self._pick_source)
@@ -263,6 +272,10 @@ class TitleBoard(QWidget):
     @property
     def title(self) -> TitleOverlay:
         return self.titles[self.current]
+
+    @property
+    def output_size(self) -> tuple[int, int]:
+        return self._size
 
     @property
     def total(self) -> int:
@@ -295,7 +308,7 @@ class TitleBoard(QWidget):
 
     def refresh_context(self) -> None:
         """The lyrics, the background or the length changed. A hidden page reads them when it is shown."""
-        if self.context_provider is not None and self.isVisible():
+        if self.context_provider is not None and self._watched():
             self._reload.start()
 
     def _read_context(self) -> None:
@@ -386,10 +399,13 @@ class TitleBoard(QWidget):
         # Next to the original, so both can be seen and grabbed.
         ink = self.canvas.ink(index)
         distance = round(ink.height() if ink is not None else 40) + layout.line_gap_px
-        layout = placement.move(layout, 0, -distance if layout.line_y_position == "bottom" else distance)
-        self._insert(self.style_, replace(
-            deepcopy(source), name=unique_name(source.name, self.titles), title_id="",
-            layout_index=None, own_layout=layout), index + 1)
+        distance = -distance if layout.line_y_position == "bottom" else distance
+        if source.row_styles:
+            rows = self.rows(index)
+            copy = deepcopy(rows.move(rows.shown, 0, distance).title)
+        else:
+            copy = replace(deepcopy(source), layout_index=None, own_layout=placement.move(layout, 0, distance))
+        self._insert(self.style_, replace(copy, name=unique_name(source.name, self.titles), title_id=""), index + 1)
 
     def _insert(self, style: Style, title: TitleOverlay, position: int) -> None:
         titles = list(style.title_overlays)
@@ -473,7 +489,7 @@ class TitleBoard(QWidget):
             menu.addAction(action)
         return menu
 
-    def _row_menu(self, row: int, button: QWidget) -> None:
+    def row_menu(self, row: int, button: QWidget) -> None:
         menu = RoundMenu(parent=self)
         line = self.title.text_template.split("\n")[row]
         shown = bool(self._text(replace(self.title, text_template=line)).strip())
@@ -490,7 +506,7 @@ class TitleBoard(QWidget):
 
     # ------------------------------------------------------------------ text
 
-    def _typed(self, text: str) -> None:
+    def type_text(self, text: str) -> None:
         if self.current < 0:
             return
         self.style_ = self._controller.update(self.style_, self.current, {"text_template": text})
@@ -505,13 +521,36 @@ class TitleBoard(QWidget):
             self.refresh()
             self.edited.emit(self.style_)
 
-    def _tags(self):
+    def tags(self):
         return title_available_tags(self.context.track) if self.context.track is not None else []
 
     # ------------------------------------------------------------------ place
 
+    def rows(self, index: int | None = None) -> TitleRows:
+        title = self.titles[self.current if index is None else index]
+        return TitleRows(self.style_, title, self.context.track or TimingTrack(), self._size)
+
+    def put_rows(self, rows: TitleRows) -> None:
+        """One finished change of the selected title."""
+        if rows.title != self.title:
+            self._apply(self._replace(self.current, rows.title))
+
     def _set_place(self, layout) -> None:
         self._change(self.current, own_layout=layout, layout_index=None)
+
+    def _pick_corner(self, vertical: str, side: str) -> None:
+        if self.title.row_styles:
+            rows = self.rows()
+            self.put_rows(rows.corner(rows.shown, vertical, side))
+        else:
+            self._set_place(placement.set_anchor(self._place(), vertical, side, self._size))
+
+    def _set_gap(self, value: int) -> None:
+        if self.title.row_styles:
+            rows = self.rows()
+            self.put_rows(rows.set_gap(rows.shown, value))
+        else:
+            self._set_place(replace(self._place(), line_gap_px=value))
 
     def _pick_layout(self, value) -> None:
         if value == "own":
@@ -520,6 +559,11 @@ class TitleBoard(QWidget):
             self._change(self.current, own_layout=None, layout_index=int(value))
 
     def _moved(self, layout, finished: bool) -> None:
+        rows = self.rows()
+        if len(rows.groups) > 1:
+            if finished:
+                self.put_rows(rows.move(rows.shown, *self.canvas.shift))
+            return
         self.place.show_place(layout, self._row_count())
         if finished:
             self._set_place(layout)
@@ -602,14 +646,16 @@ class TitleBoard(QWidget):
         if not count:
             self.key = ""
             self.canvas.set_sprites({})
+            self.refreshed.emit()
             return
         found = self._segments(self.current)
         if self.key not in [s.key for s in found]:
             self.key = found[0].key
         title = self.title
         self._sync_track()
-        self.content.sync(title.text_template, self._tags())
-        self.place.show_place(self._place(), self._row_count())
+        self.content.sync(title.text_template, self.tags())
+        self.place.show_place(self._place(), self._row_count(), len(title_group_starts(
+            title.row_styles, title.text_template.count("\n") + 1)))
         self.place.show_scale(title.scale_pct)
         self.place.sync_layouts(self._populate_layouts, title, title_fallback_layout(self.style_).name)
         self.look.sync(title, [name for name in self.style_.custom_style_schemes if name != TITLE_SCHEME_NAME],
@@ -617,6 +663,7 @@ class TitleBoard(QWidget):
         self._sync_time()
         self._sync_canvas()
         self._redraw.start()
+        self.refreshed.emit()
 
     def _sync_track(self) -> None:
         self.track.set_song(self.total, segments.joined(self.context.lyrics))
@@ -655,21 +702,51 @@ class TitleBoard(QWidget):
         at = playhead if segment.begin <= playhead < segment.end else (segment.begin + segment.end) // 2
         return at // 100 * 100
 
-    def _draw(self) -> None:
-        if not self.isVisible() or not self.titles:
-            return
+    def attach(self, canvas) -> None:
+        """The title editor shows the same titles. ``None`` when it closes."""
+        self._larger = canvas
+        if canvas is not None:
+            self._reload.start()
+        elif not self.isVisible():
+            self._rest()
+
+    def pull_style(self) -> None:
+        """Colors and fonts are edited on other pages."""
+        if self.style_provider is not None and not self._typing.isActive():
+            self.style_ = self.style_provider()
+            self.refresh()
+
+    def _watched(self) -> bool:
+        return self.isVisible() or self._larger is not None
+
+    def shown_titles(self) -> list[int]:
+        """The selected title and those on screen with it."""
         at = self._moment()
-        self._show_background(at)
-        shown = [i for i, title in enumerate(self.titles) if i == self.current or (
+        return [i for i, title in enumerate(self.titles) if i == self.current or (
             title.enabled and any(s.begin <= at < s.end for s in self._segments(i)))]
-        self._drawn = tuple(shown)
-        width = self.canvas.screen()[0].width() * self.devicePixelRatioF()
-        clip = titles_clip(self.style_, [self.titles[i] for i in shown], self.context.track, self._size,
-                           next((w for w in _WIDTHS if w >= width), _WIDTHS[-1]))
+
+    def redraw(self) -> None:
+        self._redraw.start()
+
+    def _draw(self) -> None:
+        if not self.titles or not self._watched():
+            return
+        self._show_background(self._moment())
+        if self.isVisible():
+            shown = self.shown_titles()
+            self._drawn = tuple(shown)
+            self.request(self._slot, self.canvas, [self.titles[i] for i in shown])
+            self._drawn_ready()
+        self.drawing.emit()
+
+    def request(self, slot, canvas, titles, rows=None) -> None:
+        """Ask for pictures of the titles, large enough for ``canvas``."""
+        width = canvas.screen()[0].width() * canvas.devicePixelRatioF()
+        clip = titles_clip(self.style_, titles, self.context.track, self._size,
+                           next((w for w in _WIDTHS if w >= width), _WIDTHS[-1]), rows)
         key = ("titles", value_signature(clip))
-        if key != self._slot.key or not self._slot.active:
-            self._slot.show(key, lambda: clip)
-        self._drawn_ready()
+        if key != slot.key or not slot.active:
+            slot.show(key, lambda: clip)
 
     def _drawn_ready(self) -> None:
         if self._slot.ready:
@@ -678,33 +755,36 @@ class TitleBoard(QWidget):
         self._say()
 
     def _say(self) -> None:
+        self.canvas.set_message(self.message(self._slot, self.canvas.ink(self.current) is not None))
+
+    def message(self, slot, drawn: bool) -> str:
         title = self.title
         if not title.text_template.strip():
-            text = t("先输入标题文字")
-        elif not self._text(title).strip():
-            text = t("用到的标签在字幕文件里是空的，这个标题不会显示")
-        elif self._slot.ready:
-            text = ""
-        elif self._slot.loading:
-            text = "" if self.canvas.ink(self.current) is not None else t("正在排版…")
-        else:
-            text = t("标题画面不可用，可以用数值调整位置")
-        self.canvas.set_message(text)
+            return t("先输入标题文字")
+        if not self._text(title).strip():
+            return t("用到的标签在字幕文件里是空的，这个标题不会显示")
+        if slot.ready or slot.loading and drawn:
+            return ""
+        return t("正在排版…") if slot.loading else t("标题画面不可用，可以用数值调整位置")
+
+    def _set_background(self, *background) -> None:
+        for canvas in filter(None, (self.canvas, self._larger)):
+            canvas.set_background(*background)
 
     def _show_background(self, at: int) -> None:
         source = self.context.background
         at -= self.context.lead_in_ms
         if source is None or at < 0:
-            self.canvas.set_background("black")
+            self._set_background("black")
         elif source.kind == "solid":
-            self.canvas.set_background(source.color)
+            self._set_background(source.color)
         elif source.kind == "video":
             image = self._video.frame(at)
             if image is not None:  # Keep the last frame while the next one is decoded.
-                self.canvas.set_background("black", image)
+                self._set_background("black", image)
         else:
             path = Path(source.path) if source.kind == "image" else background_sequence_frame_path(source, at)
-            self.canvas.set_background("black", self._still(path), source.image_fit == "cover")
+            self._set_background("black", self._still(path), source.image_fit == "cover")
 
     def _still(self, path) -> QImage | None:
         try:
@@ -723,7 +803,7 @@ class TitleBoard(QWidget):
         return self._images[key]
 
     def _video_ready(self, ok: bool) -> None:
-        if ok and self.isVisible() and self.titles:
+        if ok and self._watched() and self.titles:
             self._show_background(self._moment())
 
     # ------------------------------------------------------------------ events
@@ -738,9 +818,13 @@ class TitleBoard(QWidget):
 
     def hideEvent(self, event):  # noqa: N802
         self.commit_text()
+        if self._larger is None:
+            self._rest()
+        super().hideEvent(event)
+
+    def _rest(self) -> None:
         self._redraw.stop()
         self._video.stop()
-        super().hideEvent(event)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)

@@ -1,6 +1,7 @@
 """Adapt resolved project titles to the canonical Skia text input."""
 
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from krok_helper.messages import SourceMessage
 from ...domain.models import GuideSymbol, Style, SubtitleStyleScheme, TimingChar, TimingLine, TimingTrack, title_line_units
@@ -11,47 +12,49 @@ from ...serialization.timing import guide_symbol_from_dict
 from ..guide.semantics import guide_symbol_is_bitmap
 from ..layout.line.skia_geometry import local_line_geometry
 from ..layout.line.skia_placement import LinePosition
+from ..style.title_rows import title_row_tops
 
 
-def _title_row_box(line, runs, title):
+def _title_row_box(line, runs, size, edge):
     """Ascent and descent of the font slots actually drawn in this row."""
     ascent = descent = 0
-    for cell, run, metrics, edge in zip(line.cells, line.run_indices, line.slot_metrics, line.edge_sizes, strict=True):
+    for cell, run, metrics, width in zip(line.cells, line.run_indices, line.slot_metrics, line.edge_sizes, strict=True):
         if cell.get('bitmap_guide'):
             continue
-        size = runs[run]['size']
-        below = size * metrics['descent'] / max(metrics['ascent'] + metrics['descent'], 1)
-        ascent = max(ascent, size - below + edge / 2)
-        descent = max(descent, below + edge / 2)
+        drawn = runs[run]['size']
+        below = drawn * metrics['descent'] / max(metrics['ascent'] + metrics['descent'], 1)
+        ascent = max(ascent, drawn - below + width / 2)
+        descent = max(descent, below + width / 2)
     if ascent + descent == 0:
-        # A bitmap-only row uses the base font box, as in the D2D title layout.
-        size, edge = title['font_size_px'], title['stroke_width_px']
+        # A bitmap-only row uses the font box it would have with text.
         metrics = line.baseline_metrics
         descent = int(size * metrics['descent'] / max(metrics['ascent'] + metrics['descent'], 1)) + edge // 2
         ascent = size + edge - descent
     return ascent, descent
 
 
-def title_row_baselines(title, track, measured, height):
-    """Anchor the whole title, then advance by the height of each preceding row."""
+def _title_groups(title):
+    return title.get('groups') or [{**title, 'start': 0}]
+
+
+def title_row_boxes(title, track, measured):
+    """Ascent and descent of every row, drawn or not."""
+    sizes = title.get('row_boxes') or [(title['font_size_px'], title['stroke_width_px'])] * len(
+        title['resolved_role_labels'])
     # Empty rows have no measured glyphs but still reserve the base title box.
-    blank_height = title['font_size_px'] + title['stroke_width_px']
-    boxes = [(0, blank_height)] * len(title['resolved_role_labels'])
+    boxes = [(0, size + edge) for size, edge in sizes]
     for row, line in zip(track.lines, measured.lines, strict=True):
-        boxes[row.track_line_index] = _title_row_box(line, measured.runs, title)
-    gap = title['line_gap_px']
-    block_height = sum(ascent + descent for ascent, descent in boxes) + gap * (len(boxes) - 1)
-    if title['anchor'].startswith('top'):
-        top = title['offset_y']
-    elif title['anchor'].startswith('bottom'):
-        top = height - title['offset_y'] - block_height
-    else:
-        top = (height - block_height) / 2
-    baselines = []
-    for ascent, descent in boxes:
-        baselines.append(top + ascent)
-        top += ascent + descent + gap
-    return baselines
+        boxes[row.track_line_index] = _title_row_box(line, measured.runs, *sizes[row.track_line_index])
+    return boxes
+
+
+def title_row_baselines(title, track, measured, height):
+    """Anchor every group of rows, then advance by the height of each preceding row."""
+    boxes = title_row_boxes(title, track, measured)
+    tops = title_row_tops(
+        [(group['start'], group['anchor'], group['offset_y'], group['line_gap_px']) for group in _title_groups(title)],
+        [ascent + descent for ascent, descent in boxes], title.get('row_gaps') or [None] * len(boxes), height)
+    return [top + ascent for top, (ascent, _) in zip(tops, boxes, strict=True)]
 
 
 def position_title_row(title, local, item, line, width, baselines):
@@ -66,10 +69,11 @@ def position_title_row(title, local, item, line, width, baselines):
     align = alignments[row] if row < len(alignments) else style.line_alignments[0]
     row_offset = offsets[row] if row < len(offsets) else 0
     half_edge = style.stroke_width_px / 2
+    margin = next(group['offset_x'] for group in reversed(_title_groups(title)) if group['start'] <= row)
     if align == 'left':
-        x = style.horizontal_margin_px + half_edge
+        x = margin + half_edge
     elif align == 'right':
-        x = width - style.horizontal_margin_px - half_edge - local.layout_width
+        x = width - margin - half_edge - local.layout_width
     else:
         x = (width - local.layout_width) / 2
     offsets_y = title.get('row_offsets_y') or ()
@@ -256,7 +260,22 @@ def _moving_style(title, project):
                    **{name: getattr(project, name) for name in _EFFECT_FIELDS})
 
 
-def build_title_sources(titles, project, build_source, **kwargs):
+@dataclass(frozen=True)
+class TitleRowView:
+    """For the title editor: one title shows its rows one after another, each in a slot of its own."""
+
+    title_id: str
+    first_ms: int
+    slot_ms: int
+    report: Callable[[list[float]], object] | None = None  # Receives the height of every row.
+
+    def lines(self, title, lines):
+        for line in lines:
+            begin = self.first_ms + line.track_line_index * self.slot_ms
+            yield from _moving_lines(title, [line], [(begin, begin + self.slot_ms // 2, 0, 0)])
+
+
+def build_title_sources(titles, project, build_source, *, row_view=None, **kwargs):
     sources = []
     for title in titles:
         windows = [window for window in title['windows'] if window[0] < window[1]]
@@ -266,6 +285,11 @@ def build_title_sources(titles, project, build_source, **kwargs):
         if len(rows) > 32:
             raise ValueError(SourceMessage('Skia 单个标题最多支持 32 行'))
         lines = list(_title_lines(title, rows))
+        if row_view is not None and title.get('title_id') == row_view.title_id:
+            sources.append({'source': build_source(
+                TimingTrack(lines=list(row_view.lines(title, lines))), title_style(title),
+                title={**title, 'timed': True}, on_title_rows=row_view.report, **{**kwargs, 'roll_shift_ms': 0})})
+            continue
         if _moves(title, windows):
             track = TimingTrack(lines=list(_moving_lines(title, lines, windows)))
             sources.append({'source': build_source(track, _moving_style(title, project), title={**title, 'timed': True},

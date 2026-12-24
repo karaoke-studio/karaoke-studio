@@ -142,7 +142,7 @@ class SkiaSceneCompiler:
             return full_compile(track, style, **options)
         style = snapshot_lower_romaji_options(style)
         # An editor needs the measured boxes even on a paint-only change.
-        force_full = force_full or options.get('on_layout') is not None
+        force_full = force_full or any(options.get(name) is not None for name in ('on_layout', 'title_row_view'))
         tracks = (track, *(options.get('extra_tracks') or ()))
         # The signature is immutable even when the GUI later edits its models.
         with layout_pass():

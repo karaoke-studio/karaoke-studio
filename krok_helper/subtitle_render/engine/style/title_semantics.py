@@ -26,7 +26,9 @@ from krok_helper.subtitle_render.domain.models import (
     title_anchor_fields,
     title_fallback_layout,
     title_line_units,
+    with_title_rows,
 )
+from krok_helper.subtitle_render.domain.title_rows import pick_title_rows
 
 
 def title_layout_source(style: Style, index: Optional[int]):
@@ -203,7 +205,7 @@ def resolve_title_overlay(
         changes.update(title_anchor_fields(source), letter_spacing_px=int(letter_spacing))
     if changes:
         title = replace(title, **changes)
-    return _scale_title(title, title.scale_pct)
+    return scale_title(title, title.scale_pct)
 
 
 _SCALED_TITLE_FIELDS = (
@@ -212,7 +214,7 @@ _SCALED_TITLE_FIELDS = (
 )
 
 
-def _scale_title(title: TitleOverlay, percent: int, *, keep: tuple[str, ...] = ()) -> TitleOverlay:
+def scale_title(title: TitleOverlay, percent: float, *, keep: tuple[str, ...] = ()) -> TitleOverlay:
     if percent == 100:
         return title
     return replace(title, **{
@@ -221,7 +223,7 @@ def _scale_title(title: TitleOverlay, percent: int, *, keep: tuple[str, ...] = (
     })
 
 
-def scale_title_px(value: int, percent: int) -> int:
+def scale_title_px(value: int, percent: float) -> int:
     """缩小时不会把细描边和小字缩没。"""
     if percent == 100 or not value:
         return int(value)
@@ -318,7 +320,7 @@ def resolve_title_role_overlay(
         ),
     )
     # ``base`` 已经按标题大小缩放过，这里只缩放换成角色方案的那些值。
-    return _scale_title(role, base.scale_pct, keep=("letter_spacing_px",) if layout_source is not None else ())
+    return scale_title(role, base.scale_pct, keep=("letter_spacing_px",) if layout_source is not None else ())
 
 
 _TITLE_SEPARATOR_CHARS = " \t/|・-–—~　"
@@ -393,9 +395,14 @@ def drop_hidden_title_rows(title: TitleOverlay, track: TimingTrack) -> TitleOver
         return title
     labels = title.char_role_labels
     shown = {row: index for index, row in enumerate(rows)}
+    text = "\n".join(template[row] for row in rows)
+    if title.row_styles:
+        title = with_title_rows(
+            replace(title, text_template=text), pick_title_rows(title.row_styles, rows, len(template))
+        )
     return replace(
         title,
-        text_template="\n".join(template[row] for row in rows),
+        text_template=text,
         char_role_labels=[labels[row] if row < len(labels) else [] for row in rows],
         guide_symbols={
             shown[row]: symbol

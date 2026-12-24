@@ -465,6 +465,7 @@ def title_overlay_to_ir(
     # （render_ir._title_guide_to_ir），这里先剥掉原始形态。
     payload.pop("guide_symbols", None)
     payload.pop("inline_guide_symbols", None)
+    payload.pop("row_styles", None)
     payload["latin_font_size_px"] = max(
         int(
             # ``title`` 的字号已经按标题大小缩放过，方案里的英数字号还没有。

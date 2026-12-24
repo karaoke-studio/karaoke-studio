@@ -67,6 +67,7 @@ class GrowingPlainTextEdit(FluentPlainTextEdit):
     """Multiline editor whose height follows its paragraph count."""
 
     editingFinished = Signal()
+    max_rows: Optional[int] = None  # Longer text scrolls.
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -80,6 +81,10 @@ class GrowingPlainTextEdit(FluentPlainTextEdit):
 
     def _adjust_height(self) -> None:
         blocks = max(1, self.document().blockCount())
+        if self.max_rows is not None:
+            self.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded if blocks > self.max_rows else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            blocks = min(blocks, self.max_rows)
         line_height = self.fontMetrics().lineSpacing()
         frame = int(self.frameWidth()) * 2
         margins = self.contentsMargins()

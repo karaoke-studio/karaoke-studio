@@ -39,7 +39,9 @@ from krok_helper.subtitle_render.domain.models import (
     normalize_scanline_image_layers,
     rescale_scheme_font_sizes,
     resolve_lit_bpm_timing,
+    with_title_rows,
 )
+from krok_helper.subtitle_render.domain.title_rows import migrate_title_rows
 from krok_helper.subtitle_render.domain.timing import (
     EntryAnimation,
     ExitAnimation,
@@ -1108,6 +1110,9 @@ class TitleOverlaysController:
                     new_text,
                 )
             )
+            if title.row_styles:
+                rows = migrate_title_rows(title.text_template, title.row_styles, new_text)
+                title = with_title_rows(replace(title, text_template=new_text), rows)
         if (
             "show_mode" in normalized
             and normalized["show_mode"] not in TITLE_SHOW_MODES

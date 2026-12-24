@@ -222,7 +222,7 @@ class CornerPicker(QWidget):
         if step is None:
             super().keyPressEvent(event)
             return
-        row = placement.VERTICAL.index(self.spot[0]) + step[0]
+        row = (placement.VERTICAL.index(self.spot[0]) if self.spot[0] in placement.VERTICAL else 1) + step[0]
         column = (ALIGN.index(self.spot[1]) if self.spot[1] in ALIGN else 1) + step[1]
         if 0 <= row < 3 and 0 <= column < 3:
             self.picked.emit(placement.VERTICAL[row], ALIGN[column])
@@ -277,16 +277,19 @@ class PlaceGroup(Group):
         self.layouts.currentIndexChanged.connect(lambda _: self.layoutPicked.emit(self.layouts.currentData()))
         self.body.addWidget(property_field("布局方案", self.layouts, parent=self))
 
-    def show_place(self, layout, rows: int) -> None:
+    def show_place(self, layout, rows: int, groups: int = 1) -> None:
+        """Several groups have no margins in common. A corner puts them back together."""
         side = placement.horizontal(layout)
-        self.corner.set_spot(layout.line_y_position, side)
+        self.corner.set_spot(layout.line_y_position if groups == 1 else None, side)
         bind(self._x_label.setText, "左右偏移" if side == "center" else "左右边距")
         bind(self._y_label.setText, "上下偏移" if layout.line_y_position == "center" else "上下边距")
         _put(self.x, placement.distance_x(layout))
         _put(self.y, placement.distance_y(layout))
         _put(self.gap, layout.line_gap_px)
-        if self.gap_field.isHidden() != (rows < 2):
-            self.gap_field.setVisible(rows >= 2)
+        wanted = {self.x_field: groups == 1, self.y_field: groups == 1, self.gap_field: rows >= 2}
+        if any(field.isHidden() == shown for field, shown in wanted.items()):
+            for field, shown in wanted.items():
+                field.setVisible(shown)
             self.grid.refresh_layout()
 
     def show_scale(self, percent: int) -> None:

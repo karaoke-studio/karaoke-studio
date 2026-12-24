@@ -500,7 +500,7 @@ class EffectScopeBar(QWidget):
         elif len(rows) == 1 and text:
             bind(self.title.setText, "第 {row} 行：{text}", row=rows[0] + 1, text=text)
         else:
-            bind(self.title.setText, "第 {rows} 行", rows=_row_ranges(rows))
+            bind(self.title.setText, "第 {rows} 行", rows=row_ranges(rows))
         self._has_lines = bool(rows)
         self.sync_scope()
 
@@ -513,7 +513,7 @@ class EffectScopeBar(QWidget):
         self.follow_button.setEnabled(not follows_all)
 
 
-def _row_ranges(rows: tuple[int, ...]) -> str:
+def row_ranges(rows: tuple[int, ...]) -> str:
     """把行号写成「3、5–8」这样的短写。"""
     parts = []
     for _offset, run in groupby(enumerate(rows), key=lambda item: item[1] - item[0]):
@@ -522,4 +522,4 @@ def _row_ranges(rows: tuple[int, ...]) -> str:
     return ", ".join(parts)
 
 
-__all__ = ["EffectScopeBar", "LineEffectEditor"]
+__all__ = ["EffectScopeBar", "LineEffectEditor", "row_ranges"]

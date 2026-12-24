@@ -49,7 +49,7 @@ from .skia_scanline_ir import (
     suppress_inactive_scanline_bands, transformed_cell_band, write_scanline_schema,
 )
 from .skia_outline_ir import declare_outline_layers
-from .skia_title_ir import build_title_sources, position_title_row, title_row_baselines
+from .skia_title_ir import build_title_sources, position_title_row, title_row_baselines, title_row_boxes
 from .skia_particle_ir import (
     ENERGY_TRANSITIONS, FALLING_PARTICLES, PARTICLE_TRANSITIONS,
     RUBY_PARTICLE_ENTRIES, RUBY_PARTICLE_EXITS, RUBY_PAIRED_PARTICLES, RUBY_SYMBOL_ENTRIES,
@@ -246,7 +246,7 @@ def _character_transforms(ir, plan, measured, character_warp_lines, composed_geo
     return version
 
 
-def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, **kwargs):
+def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, title_row_view=None, **kwargs):
     from .linear_paints import linear_paint_style
     style = linear_paint_style(style)
     sources = tuple(extra_tracks or ())
@@ -260,7 +260,8 @@ def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=No
         extras = [_build_source_ir(source, replace(style_for_track(style, source), title_overlays=[]),
                                    measure=measure, resolve_font=resolve_font, **kwargs)
                   for source in sources]
-        title_sources = build_title_sources(titles, style, _build_source_ir, measure=measure, resolve_font=resolve_font, **kwargs)
+        title_sources = build_title_sources(titles, style, _build_source_ir, row_view=title_row_view,
+                                            measure=measure, resolve_font=resolve_font, **kwargs)
     ir['titles'] = []
     if not extras and not title_sources:
         return ir
@@ -293,7 +294,8 @@ def _signal_font_box(item, measured):
             max(float(run['descent']) for run in reference))
 
 
-def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, on_layout=None, **kwargs):
+def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, on_layout=None,
+                     on_title_rows=None, **kwargs):
     if style.vertical:
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
@@ -518,6 +520,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     if vertical_ruby is None:
         if title is not None:
             baselines = title_row_baselines(title, track, measured, kwargs['height'])
+            if on_title_rows is not None:
+                on_title_rows([ascent + descent for ascent, descent in title_row_boxes(title, track, measured)])
         for index, item in enumerate(plan.lines):
             if item.layout_style.vertical:
                 line = {'cells': vertical_cells(geometry.locals[item.track_index], measured.lines[item.track_index], item,

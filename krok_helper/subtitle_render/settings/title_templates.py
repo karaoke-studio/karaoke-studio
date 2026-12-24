@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.domain.models import (
     title_overlay_from_dict,
     title_overlay_to_dict,
 )
+from krok_helper.subtitle_render.domain.title_rows import scale_title_rows
 from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_timing, title_place
 
 from .layout_presets import rescale_preset_layout
@@ -50,9 +51,16 @@ def capture_title(style: Style, title: TitleOverlay, name: str, total_ms: int) -
 def apply_template(style: Style, template: TitleTemplate, total_ms: int) -> tuple[Style, TitleOverlay]:
     """Return the title for this project, and the style with its color scheme if that was missing."""
     height = style.layout_reference_height
+
+    def scaled(value: int) -> int:
+        return int(height * value / template.height)
+
     title = replace(
         deepcopy(template.title),
         own_layout=rescale_preset_layout(template.title.own_layout, template.height, height),
+        row_styles=scale_title_rows(
+            template.title.row_styles, layout=scaled, visual=scaled,
+            place=lambda place: rescale_preset_layout(place, template.height, height)),
     )
     if title.show_mode == "custom":
         title = replace(title, custom_windows=_fit_windows(title.custom_windows, template.total_ms, total_ms))
