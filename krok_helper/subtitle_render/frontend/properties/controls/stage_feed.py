@@ -40,9 +40,8 @@ _EFFECT_OFF = {
     "exit": {"exit_anim": "none", "exit_fx": "none"},
     "volume": {"volume_enabled": False},
     "lit": {"lit_enabled": False},
-    "sing": {"karaoke_anim": "none", "wipe_feather_px": 0, "sing_fx": "none"},
+    "sing": {"karaoke_anim": "none", "wipe_feather_px": 0, "sing_fx": "none", "karaoke_stroke_flash": False},
     "scanline": {"scanline_enabled": False},
-    "flash": {"karaoke_stroke_flash": False},
     "post_filter": {"post_filter_enabled": False},
     "line_band": {"line_band_enabled": False},
 }
@@ -74,7 +73,7 @@ class StageTimeline:
             return start, min(ready + 500, sing)
         if effect in ("volume", "lit"):
             return start, sing + 900
-        if effect in ("sing", "scanline", "flash"):
+        if effect in ("sing", "scanline"):
             return max(sing - 300, start), min(done + 300, end)
         if effect == "exit":
             return done - 400, end

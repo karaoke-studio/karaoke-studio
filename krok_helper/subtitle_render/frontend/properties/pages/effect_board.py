@@ -24,6 +24,10 @@ from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_la
 # 入场和退场共用一组粒子设置，唱字和扫字线各有自己的一组。
 PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing": "sing", "scanline": "scanline"}
 _CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade"}
+_PINNED_SHARE = .36
+"""舞台停在顶端时占可视高度的比例。"""
+_SETTINGS_ROOM = 120
+"""连这点高度都留不出来时不固定，否则看不到设置。"""
 _NONE = (None, "", "none")
 
 
@@ -175,13 +179,17 @@ class EffectBoard(QWidget):
         if self.stage is None:
             return
         slot = self._stage_slot
-        top = slot.y()
+        top, height = slot.y(), slot.height()
         area = self._scroll_area()
-        # 窗口很矮时不固定，免得把设置都挡住。
-        if area is not None and area.viewport().height() >= 3 * slot.height():
-            hidden = -self.mapTo(area.viewport(), QPoint(0, 0)).y()
-            top = max(top, min(hidden, self.height() - slot.height()))
-        self.stage.setGeometry(slot.x(), top, slot.width(), slot.height())
+        if area is not None:
+            room = area.viewport().height()
+            passed = -self.mapTo(area.viewport(), QPoint(0, top)).y()
+            smallest = min(self.stage.COMPACT_HEIGHT, height)
+            # 向下滚动后停在顶端；窗口不高时边滚边裁掉歌词上下的空白，大半高度仍留给设置。
+            if passed > 0 and room >= smallest + _SETTINGS_ROOM:
+                height = max(height - passed, min(max(smallest, round(room * _PINNED_SHARE)), height))
+                top = min(top + passed, self.height() - height)
+        self.stage.setGeometry(slot.x(), top, slot.width(), height)
         self.stage.raise_()
 
     def _scroll_area(self) -> QScrollArea | None:
@@ -196,11 +204,13 @@ class EffectBoard(QWidget):
         if self.stage is not None and area is not None and not self._follows_scroll:
             self._follows_scroll = True
             area.verticalScrollBar().valueChanged.connect(self._place_stage)
+            area.viewport().installEventFilter(self)
             self._stage_slot.installEventFilter(self)
         self._place_stage()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self._stage_slot and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+        # 除了占位的这一格，页面自己的可视区变高变矮也要重新算。
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
             self._place_stage()
         return super().eventFilter(watched, event)
 
@@ -241,7 +251,7 @@ class EffectBoard(QWidget):
         self._place_edges()
         self._place_directions()
         self._place_particles(counts)
-        self._sync_zoom(counts)
+        self._sync_sing(counts)
         if self._editing_lines():
             self._refresh_lines()
         else:
@@ -330,10 +340,13 @@ class EffectBoard(QWidget):
         host._particle_shared_note.setVisible(PARTICLE_TARGETS[self._current] == "anim")
         host._sync_fx_life_fields()
 
-    def _sync_zoom(self, counts: dict[str, int]) -> None:
+    def _sync_sing(self, counts: dict[str, int]) -> None:
+        """放大和闪光没有用到时收起参数；有行单独打开时仍要能改，它们用的也是这里的值。"""
         host = self._host
         used = "zoom_pulse" in (host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData())
         host._zoom_group.setVisible(used or bool(counts.get("karaoke_anim")))
+        for field in host._stroke_flash_fields:
+            field.setVisible(host._stroke_flash_check.isChecked() or bool(counts.get("flash")))
 
     @staticmethod
     def _move(widget: QWidget, slot: QVBoxLayout) -> None:
@@ -354,6 +367,8 @@ class EffectBoard(QWidget):
         sing = [host._karaoke_anim_combo.currentText()]
         if host._reverse_karaoke_anim_combo.currentData() not in (None, "inherit"):
             sing.append(t("反向 {effect}", effect=host._reverse_karaoke_anim_combo.currentText()))
+        if host._stroke_flash_check.isChecked():
+            sing.append(f"{t('唱字闪光')} {host._stroke_flash_strength.value()}%")
         if host._fx_sing_combo.currentData() not in _NONE:
             sing.append(host._fx_sing_combo.currentText())
         if len(sing) > 1 and host._karaoke_anim_combo.currentData() in _NONE:
@@ -372,7 +387,6 @@ class EffectBoard(QWidget):
             "exit": choice(host._exit_anim_combo),
             "sing": EffectState(True, "\n".join(sing)),
             "scanline": switched(host._scanline_enabled_switch, scanline),
-            "flash": switched(host._stroke_flash_check, f"{host._stroke_flash_strength.value()}%"),
             "line_band": switched(host._line_band_enabled_switch, host._line_band_preset_combo.currentText()),
         }
 

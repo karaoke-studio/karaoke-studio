@@ -440,13 +440,12 @@ class EffectsPropertyPageBuilder:
 
     def _make_animation_section_steps(self):
         host = self._host
-        # 五个特效共用这一轮构建：粒子参数和段首段尾只建一份，由特效页主体搬到选中的特效下面。
+        # 四个特效共用这一轮构建：粒子参数和段首段尾只建一份，由特效页主体搬到选中的特效下面。
         section, _layout = self._section_factory("入场", switch=True)
         host._entry_section = section
         host._exit_section, _layout = self._section_factory("退场", switch=True)
         host._sing_section, _layout = self._section_factory("唱字动画")
         host._scanline_section, _layout = self._section_factory("扫字线", switch=True)
-        host._flash_section, _layout = self._section_factory("唱字闪光", switch=True)
         host._scanline_enabled_switch = host._scanline_section.header_switch
         bind(host._scanline_enabled_switch.setToolTip, "在唱到的位置叠加一条高亮，可以和任意唱字动画一起使用。")
         host._scanline_enabled_switch.toggled.connect(
@@ -716,7 +715,8 @@ class EffectsPropertyPageBuilder:
         host._zoom_pulse_curve_combo.set_style_provider(
             lambda: getattr(host, "_style", None)
         )
-        host._stroke_flash_check = host._flash_section.header_switch
+        host._stroke_flash_check = ToggleSwitch(host._sing_section)
+        bind(host._stroke_flash_check.setAccessibleName, "唱字闪光")
         bind(host._stroke_flash_check.setToolTip, "正文和注音会在各自起唱时以所选颜色闪光，约 240 毫秒后淡出")
         host._stroke_flash_color_btn = host._global_color_button("stroke_flash_color", host._style.stroke_flash_color)
         bind(host._stroke_flash_color_btn.setAccessibleName, "闪光颜色")
@@ -727,7 +727,6 @@ class EffectsPropertyPageBuilder:
         host._stroke_flash_strength.valueChanged.connect(
             lambda value: host._update_style(stroke_flash_strength_pct=value)
         )
-        host._stroke_flash_check.toggled.connect(host._stroke_flash_strength.setEnabled)
         host._stroke_flash_hover_filter = install_stroke_flash_hover(
             host._stroke_flash_check,
             style_provider=lambda: getattr(host, "_style", None),
@@ -895,6 +894,10 @@ class EffectsPropertyPageBuilder:
         host._zoom_group = host._sing_section.group("整字放大")
         host._zoom_group.add("放大倍数", host._zoom_pulse_peak_control)
         host._zoom_group.add("速度等级", host._zoom_pulse_curve_combo)
+        flash = host._sing_section.group("唱字闪光")
+        flash.add("启用", host._stroke_flash_check, wide=True)
+        host._stroke_flash_fields = (
+            flash.add("颜色", host._stroke_flash_color_btn), flash.add("强度", host._stroke_flash_strength))
         particles = host._sing_section.group("粒子")
         particles.add("唱字粒子", host._fx_sing_combo)
         particles.add_widget(make_variant_field(host._fx_sing_combo, "sing_fx"))
@@ -920,10 +923,6 @@ class EffectsPropertyPageBuilder:
         particles.add("锋面粒子", host._scanline_effect_combo)
         particles.add_widget(make_variant_field(host._scanline_effect_combo, "scanline_effect"))
         host._particle_slots["scanline"] = scanline.slot()
-
-        flash = host._flash_section.group("颜色")
-        flash.add("闪光颜色", host._stroke_flash_color_btn)
-        flash.add("闪光强度", host._stroke_flash_strength)
 
         # 三类粒子各存各的数值，共用这一份控件。
         group = host._particle_group = EffectGroup("粒子参数", host._sing_section)
@@ -953,7 +952,6 @@ class EffectsPropertyPageBuilder:
             "entry": host._entry_section,
             "sing": host._sing_section,
             "scanline": host._scanline_section,
-            "flash": host._flash_section,
             "exit": host._exit_section,
             "line_band": host._line_band_section,
         })

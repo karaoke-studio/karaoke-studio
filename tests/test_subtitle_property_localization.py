@@ -313,7 +313,7 @@ def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch)
 
     _use_catalog(monkeypatch, "zh_CN")
     own = LineEffects(LineAnimationOverride(karaoke_stroke_flash=False))
-    panel, line = _line_panel(Style(karaoke_stroke_flash=True), own, "flash")
+    panel, line = _line_panel(Style(karaoke_stroke_flash=True), own, "sing")
     writes = []
     panel.lineEffectsEdited.connect(lambda *args: writes.append(args))
     try:
@@ -321,9 +321,9 @@ def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch)
                                  ("zh_CN", ["跟随全局", "关", "开"])):
             _use_catalog(monkeypatch, language)
             retranslate_properties(panel)
-            pill = line.modes["flash"]
-            assert [item.text() for item in pill.items.values()] == labels
-            assert pill.currentRouteKey() == "off" and line.effects == (own,)
+            combo = line.combos["karaoke_stroke_flash"]
+            assert [combo.itemText(index) for index in range(combo.count())] == labels
+            assert combo.currentData() is False and line.effects == (own,)
         assert not writes
     finally:
         panel.close()

@@ -57,9 +57,8 @@ def test_tiles_report_state_and_current_choice(panel):
                           karaoke_anim="utopia", reverse_karaoke_anim="zoom_pulse"))
     assert not tiles["entry"].is_on() and tiles["entry"].toolTip() == "入场：关"
     assert tiles["exit"].value() == "飘舞 · 雪花（实心）"
-    assert tiles["flash"].is_on() and tiles["flash"].value() == "70%"
+    assert tiles["sing"].value() == "utopia · 反向 整字放大 · 唱字闪光 70%"
     assert tiles["volume"].value() == "6 根柱"
-    assert "反向" in tiles["sing"].value()
     # 控件改动后格子立即跟上。
     panel._entry_anim_combo.setCurrentIndex(panel._entry_anim_combo.findData("rise"))
     assert tiles["entry"].is_on() and tiles["entry"].value() == panel._entry_anim_combo.currentText()
@@ -168,6 +167,24 @@ def test_zoom_settings_show_when_either_direction_uses_them(panel):
     panel._effect_board.refresh()
     assert panel._zoom_pulse_peak_control.isVisible()
     assert "2" in panel._effect_board.sections["sing"].note.text()
+
+
+def test_flash_is_part_of_the_singing_effect(panel):
+    """唱字闪光和唱字动画在同一张卡片里；关着时收起颜色和强度。"""
+    section = panel._sing_section
+    click_tile(panel, "sing")
+    color, strength = panel._stroke_flash_color_btn, panel._stroke_flash_strength
+    assert section.isAncestorOf(color) and section.isAncestorOf(strength)
+    assert panel._stroke_flash_check.isVisible() and not (color.isVisible() or strength.isVisible())
+    panel._stroke_flash_check.setChecked(True)
+    assert panel.subtitle_style.karaoke_stroke_flash and color.isVisible() and strength.isVisible()
+    assert "唱字闪光" in panel._effect_board.track.tiles["sing"].value()
+    panel._stroke_flash_check.setChecked(False)
+    assert not strength.isVisible()
+    # 有行单独打开了闪光时，仍能改到它们用的颜色和强度。
+    panel.set_effect_override_counter(lambda: {"sing": 1, "flash": 1})
+    panel._effect_board.refresh()
+    assert color.isVisible() and strength.isVisible() and strength.isEnabled()
 
 
 @pytest.mark.parametrize("width", [920, 480, 320])

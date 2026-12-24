@@ -12693,8 +12693,8 @@ class SubtitleRenderWindow(QWidget):
         """Lines (all tracks) whose per-line settings shadow a global effect block.
 
         ``animation`` counts the preset block; the entries after it name the
-        single effects on the track of the effects page. ``karaoke_anim`` and
-        ``sing_fx`` split the singing effect into its animation and particles.
+        single effects on the track of the effects page. ``karaoke_anim``,
+        ``sing_fx`` and ``flash`` split the singing effect into its parts.
         """
         tracks = [self._timing_track, *(source.track for source in self._extra_sources)]
         counts = dict.fromkeys((
@@ -12708,7 +12708,8 @@ class SubtitleRenderWindow(QWidget):
                     counts["animation"] += 1
                     counts["entry"] += override.entry_anim != "inherit"
                     counts["exit"] += override.exit_anim != "inherit"
-                    counts["sing"] += (override.karaoke_anim, override.sing_fx) != ("inherit", "inherit")
+                    counts["sing"] += (override.karaoke_anim, override.sing_fx, override.karaoke_stroke_flash) != (
+                        "inherit", "inherit", None)
                     counts["karaoke_anim"] += override.karaoke_anim != "inherit"
                     counts["sing_fx"] += override.sing_fx != "inherit"
                     counts["flash"] += override.karaoke_stroke_flash is not None

@@ -97,9 +97,10 @@ def test_solo_keeps_only_the_selected_effect():
     only = _scene(style, solo="sing").clip.style
     assert only.sing_fx == "twinkle" and only.entry_anim == only.exit_anim == "none"
     assert not (only.scanline_enabled or only.volume_enabled or only.lit_enabled or only.line_band_enabled)
-    assert only.wipe_feather_px == 12 and not only.karaoke_stroke_flash
+    assert only.wipe_feather_px == 12 and only.karaoke_stroke_flash
     plain = _scene(style, solo="entry").clip.style
     assert plain.entry_anim == "petal" and plain.karaoke_anim == plain.sing_fx == "none" and plain.wipe_feather_px == 0
+    assert not plain.karaoke_stroke_flash
     assert set(sf._EFFECT_OFF) == set(EffectTrackKeys())
 
 
@@ -341,13 +342,34 @@ def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch)
         def top():
             return board.stage.mapTo(area.viewport(), board.stage.rect().topLeft()).y()
 
+        def pinned():
+            """停在顶端、整块都看得到，并且大半高度留给设置。"""
+            view = area.viewport().height()
+            return top() == 0 and board.stage.COMPACT_HEIGHT <= board.stage.height() <= max(
+                view * .4, board.stage.COMPACT_HEIGHT)
+
         assert top() > 0
-        bar.setValue(bar.maximum())
+        # 常见的窗口高度都要固定住。
+        for height in (700, 560, 420):
+            panel.resize(520, height)
+            qapp.processEvents()
+            for value in (bar.maximum(), bar.maximum() // 2):
+                bar.setValue(value)
+                assert pinned(), (height, value, board.stage.geometry())
+        panel.resize(960, 560)
+        bar.setValue(0)
         qapp.processEvents()
-        assert top() == 0
+        _wait(qapp, lambda: not board.stage._settle.isActive())
+        revision = board.stage._revision
+        bar.setValue(top() + 20)
+        assert top() == 0 and board.stage.height() == board._stage_slot.height() - 20  # 边滚边收，不会突然跳变
+        bar.setValue(bar.maximum())
+        assert pinned()
         bar.setValue(0)
         qapp.processEvents()
         assert board.stage.geometry() == board._stage_slot.geometry()
+        _wait(qapp, lambda: not board.stage._settle.isActive())
+        assert board.stage._revision == revision  # 只裁掉空白，不重新渲染
         # 很矮的窗口里不固定，留出地方看设置。
         panel.resize(520, 260)
         qapp.processEvents()

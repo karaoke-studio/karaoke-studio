@@ -1674,7 +1674,6 @@
     "当前工程的特效已经与“{name}”一致。": ["The project's effects already match “{name}”.", "プロジェクトのエフェクトは既に「{name}」と同じです。"],
     "找不到图片 {names}，应用后需要重新选择。": ["Cannot find image {names}. Choose it again after applying.", "画像 {names} が見つかりません。適用後に選び直してください。"],
     "把当前工程的特效保存为预设": ["Save the project's effects as a preset", "プロジェクトのエフェクトをプリセットとして保存"],
-    "把整套特效存起来，在其他工程一键套用": ["Save a full effect setup and reuse it in other projects", "エフェクト一式を保存し、他のプロジェクトで使い回せます"],
     "拖动排序 · 双击应用": ["Drag to reorder · double-click to apply", "ドラッグで並べ替え · ダブルクリックで適用"],
     "有 {count} 行单独设置了指示灯，保持不变。": ["{count} lines have their own indicator settings and stay as they are.", "{count} 行は個別のインジケーター設定があり、そのまま残ります。"],
     "有 {count} 行单独设置了音量柱，保持不变。": ["{count} lines have their own volume bar settings and stay as they are.", "{count} 行は個別の音量バー設定があり、そのまま残ります。"],

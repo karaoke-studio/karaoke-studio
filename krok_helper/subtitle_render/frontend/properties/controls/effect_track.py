@@ -41,8 +41,7 @@ SLOTS: dict[str, _Slot] = {
     "volume": _Slot("音量柱", 1, 1, (1, 2)),
     "lit": _Slot("指示灯", 2, 1, (1, 2)),
     "sing": _Slot("唱字动画", 1, 2, (2, 2.5)),
-    "scanline": _Slot("扫字线", 1, 1, (2.5, 3)),
-    "flash": _Slot("唱字闪光", 2, 1, (2.5, 3)),
+    "scanline": _Slot("扫字线", 1, 2, (2.5, 3)),
     "exit": _Slot("退场", 1, 2, (3, 4)),
     "line_band": _Slot("行背景带", 3, 1, (0, 4)),
 }

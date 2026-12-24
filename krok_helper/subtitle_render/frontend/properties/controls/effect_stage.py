@@ -120,6 +120,9 @@ class EffectStage(QWidget):
 
     # ------------------------------------------------------------------ 内容
 
+    COMPACT_HEIGHT = 100 + StageProgress.HEIGHT
+    """裁掉上下空白后的最小高度，刚好放下带注音的一行。"""
+
     @staticmethod
     def height_for(width: int) -> int:
         return min(max(round(width * .26), 112), 176) + StageProgress.HEIGHT
@@ -152,7 +155,9 @@ class EffectStage(QWidget):
         ratio = max(self.devicePixelRatioF(), 1.0)
         pixel_width = min(round(self.width() * ratio), _MAX_PIXEL_WIDTH)
         # 样句连同左侧的音量柱大约 16 个字宽；上方还要放得下注音和指示灯。
-        font_px = min(pixel_width / 16, self._picture_height() * pixel_width / self.width() / 4.2)
+        # 字号只看宽度，滚动时舞台变矮不必重画。
+        picture = self.height_for(self.width()) - StageProgress.HEIGHT
+        font_px = min(pixel_width / 16, picture * pixel_width / self.width() / 4.2)
         solo = self._effect if self.solo_button.isChecked() else ""
         signature = value_signature(self._style), pixel_width, round(font_px, 2), self._output_height, solo, self._reverse
         if signature == self._signature:

@@ -96,7 +96,6 @@ from krok_helper.subtitle_render.domain.band_presets import (
     preset_id_for_image,
     resolve_band_render_image,
 )
-from krok_helper.ui_kit import ElidedLabel
 from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
     band_spec,
@@ -1866,7 +1865,6 @@ class PropertyPanel(QWidget):
         )
         self._stroke_flash_strength.setValue(self._style.stroke_flash_strength_pct)
         self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
-        self._stroke_flash_strength.setEnabled(self._style.karaoke_stroke_flash)
         self._fx_sing_combo.setCurrentIndex(
             max(
                 0,
@@ -6593,12 +6591,7 @@ class PropertyPanel(QWidget):
         row = QHBoxLayout(bar)
         row.setContentsMargins(10, 4, 6, 4)
         row.setSpacing(3)
-        label = caption(FluentBodyLabel("特效预设", bar))
-        row.addWidget(label)
-        hint = ElidedLabel(parent=bar)
-        bind(hint.setText, "把整套特效存起来，在其他工程一键套用")
-        themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
-        row.addWidget(hint, 1)
+        row.addWidget(caption(FluentBodyLabel("特效预设", bar)), 1)
         self._effect_preset_library_btn = FluentTransparentToolButton(FIF.PALETTE, bar)
         icon_tip(self._effect_preset_library_btn, "特效预设库：浏览、整理并应用已保存的特效预设")
         self._effect_preset_library_btn.clicked.connect(

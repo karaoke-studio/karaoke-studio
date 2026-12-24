@@ -240,14 +240,14 @@ def test_each_effect_switches_between_following_and_its_own_setting(panel):
             assert lines.edits[-1][0] == (replace(base, **{field: value}),)
         lines.pick(key, "follow")
         assert lines.edits[-1][0] == (base,)
-    for key, field in (("scanline", "scanline_enabled"), ("flash", "karaoke_stroke_flash")):
-        for mode, value in (("on", True), ("off", False)):
-            lines.pick(key, mode)
-            assert lines.animation == replace(base.animation, **{field: value})
-            assert lines.board.track.tiles[key].is_own() and lines.board.track.tiles[key].is_on() is value
-        lines.pick(key, "follow")
-        assert lines.values == (base,)
-    # 唱字动画和唱字粒子在同一格里，可以只改其中一样，另一样继续跟随全局。
+    for mode, value in (("on", True), ("off", False)):
+        lines.pick("scanline", mode)
+        assert lines.animation == replace(base.animation, scanline_enabled=value)
+        tile = lines.board.track.tiles["scanline"]
+        assert tile.is_own() and tile.is_on() is value
+    lines.pick("scanline", "follow")
+    assert lines.values == (base,)
+    # 唱字动画、粒子和闪光在同一格里，可以只改其中一样，其余继续跟随全局。
     sing = lines.board.track.tiles["sing"]
     lines.pick("sing", "own")
     assert (lines.animation.karaoke_anim, lines.animation.sing_fx) == ("none", "inherit")
@@ -257,6 +257,9 @@ def test_each_effect_switches_between_following_and_its_own_setting(panel):
     assert sing.is_own() and sing.value().startswith("无唱字粒子")
     choose(lines.editor.combos["sing_fx"], "paw_stamp")
     assert lines.animation.sing_fx == "paw_stamp" and "猫爪点拍" in sing.value()
+    for value, shown in ((False, "唱字闪光：关"), (True, "唱字闪光")):
+        choose(lines.editor.combos["karaoke_stroke_flash"], value)
+        assert lines.animation.karaoke_stroke_flash is value and shown in sing.value().split(" · ")
     lines.pick("sing", "follow")
     assert lines.values == (PLAIN.with_choices(entry_anim="rise").with_reverse(True),)
 
@@ -368,7 +371,7 @@ def test_stage_plays_the_selected_line(panel, monkeypatch):
     monkeypatch.setattr(lines.board, "stage", SimpleNamespace(
         set_source=lambda style, _height, reverse=False: sent.append((style.entry_anim, reverse)),
         set_effect=lambda _key: None, setVisible=lambda _shown: None,
-        height_for=lambda _width: 120, setGeometry=lambda *_rect: None, raise_=lambda: None))
+        height_for=lambda _width: 120, COMPACT_HEIGHT=100, setGeometry=lambda *_rect: None, raise_=lambda: None))
     panel.set_effect_lines((3,), (PLAIN.with_choices(entry_anim="rise").with_reverse(True),), "歌词")
     assert sent[-1] == ("rise", True)
     lines.board.set_scope("all")

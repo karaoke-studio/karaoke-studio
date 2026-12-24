@@ -603,17 +603,16 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
         ("_sing_section", "唱字动画", (
             host._karaoke_anim_combo, host._reverse_karaoke_anim_combo,
             host._wipe_feather_control, host._zoom_pulse_peak_control,
-            host._fx_sing_combo, host._fx_speed_control)),
+            host._fx_sing_combo, host._fx_speed_control,
+            host._stroke_flash_check, host._stroke_flash_color_btn, host._stroke_flash_strength)),
         ("_scanline_section", "扫字线", (
             host._scanline_shape_combo, host._scanline_mode_combo, host._scanline_width_spin,
             host._scanline_glow_spin, host._scanline_effect_combo)),
-        ("_flash_section", "唱字闪光", (host._stroke_flash_color_btn, host._stroke_flash_strength)),
     ):
         effect = getattr(host, name)
         assert effect.header.text() == title
         for control in controls:
             assert effect.isAncestorOf(control)
-    assert host._stroke_flash_check is host._flash_section.header_switch
     assert host._scanline_enabled_switch.isChecked() is False
     assert host._scanline_scope_pill.currentRouteKey() == "forward"
     # 整字放大速度等级：0（线性）~5 六档下拉，每档带速度说明；默认 1。
@@ -977,7 +976,6 @@ def test_stroke_flash_strength_roundtrip_and_control(qapp):
     host._stroke_flash_strength.setValue(35)
     assert {"stroke_flash_strength_pct": 35} in host.updates
     host._stroke_flash_check.setChecked(False)
-    assert not host._stroke_flash_strength.isEnabled()
 
 
 def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> None:
@@ -990,7 +988,7 @@ def test_stroke_flash_checkbox_hover_preview_and_tooltip_suppression(qapp) -> No
 
     host = _Host()
     _entry = EffectsPropertyPageBuilder(host).make_animation_section()
-    section = host._flash_section
+    section = host._sing_section
     try:
         section.show()
         qapp.processEvents()
