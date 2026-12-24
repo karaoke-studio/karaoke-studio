@@ -262,10 +262,33 @@ def windows_of(folder: Path) -> list[tuple[int, str]]:
     return found
 
 
+def capture_window(window: int):
+    """Picture of one window, even while Windows' own setup screen covers it."""
+    from PIL import Image
+
+    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+    for function in (user32.GetWindowDC, gdi32.CreateCompatibleDC, gdi32.CreateCompatibleBitmap, gdi32.SelectObject):
+        function.restype = ctypes.c_void_p
+    bounds = wintypes.RECT()
+    user32.GetWindowRect(wintypes.HWND(window), ctypes.byref(bounds))
+    width, height = bounds.right - bounds.left, bounds.bottom - bounds.top
+    screen = ctypes.c_void_p(user32.GetWindowDC(wintypes.HWND(window)))
+    memory = ctypes.c_void_p(gdi32.CreateCompatibleDC(screen))
+    bitmap = ctypes.c_void_p(gdi32.CreateCompatibleBitmap(screen, width, height))
+    previous = ctypes.c_void_p(gdi32.SelectObject(memory, bitmap))
+    user32.PrintWindow(wintypes.HWND(window), memory, 2)  # PW_RENDERFULLCONTENT
+    gdi32.SelectObject(memory, previous)
+    header = (ctypes.c_uint32 * 10)(40, width, 2**32 - height, 1 | 32 << 16)  # BITMAPINFOHEADER, top-down BGRX
+    pixels = ctypes.create_string_buffer(width * height * 4)
+    gdi32.GetDIBits(memory, bitmap, 0, height, pixels, header, 0)
+    gdi32.DeleteObject(bitmap)
+    gdi32.DeleteDC(memory)
+    user32.ReleaseDC(wintypes.HWND(window), screen)
+    return Image.frombuffer("RGB", (width, height), pixels.raw, "raw", "BGRX", 0, 1)
+
+
 def check_main_window(install: Path, results: Path) -> list[str]:
     step("更新后启动主程序")
-    from PIL import ImageGrab
-
     deadline = time.monotonic() + 120
     while not (windows := windows_of(install)):
         if time.monotonic() > deadline:
@@ -273,10 +296,14 @@ def check_main_window(install: Path, results: Path) -> list[str]:
         time.sleep(1)
     print(f"  窗口：{[title for _, title in windows]}")
     time.sleep(25)
-    ImageGrab.grab().save(results / "main-window.png")
     windows = windows_of(install)
     if not windows:
         return ["主窗口出现后又消失了"]
+    picture = capture_window(windows[0][0])
+    picture.save(results / "main-window.png")
+    print(f"  主窗口 {picture.width}×{picture.height}，{len(picture.getcolors(1 << 24))} 种颜色")
+    if len(picture.getcolors(1 << 24)) < 50:
+        return ["主窗口是空白的"]
     for window, _ in windows:
         ctypes.windll.user32.PostMessageW(wintypes.HWND(window), 0x0010, 0, 0)  # WM_CLOSE
     deadline = time.monotonic() + 40
