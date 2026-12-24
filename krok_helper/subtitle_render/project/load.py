@@ -21,6 +21,7 @@ from krok_helper.subtitle_render.domain.models import (
 from krok_helper.subtitle_render.domain.timing import (
     GuideSymbol,
     SubtitleLoadingSettings,
+    TimingLine,
     TimingTrack,
     guide_symbol_has_visual,
     guide_symbol_replacement_anchored,
@@ -755,6 +756,7 @@ class ProjectLoadPlan:
     audio_path: Optional[Path]
     background: Optional[dict] = None
     subtitle_sug_axis_singer_ids: Optional[frozenset[str]] = None
+    subtitle_sug_source_id: tuple[str, str, str | None] | None = None
     subtitle_sug_axis_name: Optional[str] = None
     schema_version: int = 0
     line_breaks_before: Any = None
@@ -808,6 +810,8 @@ class ProjectLoadPlan:
             subtitle_sug_axis_singer_ids=_sug_axis_singer_ids(
                 source.get("subtitle_sug_axis_singer_ids")
             ),
+            subtitle_sug_source_id=tuple(source["subtitle_sug_source_id"])
+            if source.get("subtitle_sug_source_id") is not None else None,
             subtitle_sug_axis_name=_sug_axis_name(
                 source.get("subtitle_sug_axis_name")
             ),

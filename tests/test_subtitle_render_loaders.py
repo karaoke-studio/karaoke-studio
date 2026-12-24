@@ -860,7 +860,10 @@ def _save_timing_sug(path: Path, lines: list[tuple[str, int, int]]) -> None:
         )
         for text, start_ms, end_ms in lines
     ]
-    SugProjectParser.save(Project(singers=[singer], sentences=sentences), str(path))
+    project = Project(singers=[singer], sentences=sentences)
+    project.id = path.stem
+    project.active_track_id = project.primary_track_id = project.tracks[0].id = "main"
+    SugProjectParser.save(project, str(path))
 
 
 @pytest.mark.parametrize("emptied", ["primary", "extra"])
@@ -945,7 +948,11 @@ def test_sug_directory_change_preserves_translation_timing(qapp, monkeypatch, tm
     assert not parsed
 
     replacement = tmp_path / "replacement.sug"
-    _save_timing_sug(replacement, [("词", 4400, 5200)])
+    edited = SugProjectParser.load(str(translation))
+    char = edited.sentences[0].characters[0]
+    char.timestamps = [4400]
+    char.sentence_end_ts = 5200
+    SugProjectParser.save(edited, str(replacement))
     replacement.replace(translation)
     win._on_subtitle_source_directory_changed(str(tmp_path))
     assert _pump_until(qapp, settled)
@@ -990,8 +997,11 @@ def _save_grouped_sug(
         for singer_id, text, start_ms, end_ms in lines
     ]
     project = Project(singers=singers, sentences=sentences)
+    # Simulate edits to the same SUG project, retaining persisted output IDs.
+    project.id = path.stem
+    project.active_track_id = project.primary_track_id = project.tracks[0].id = "main"
     project.set_axis_groups(
-        [AxisGroup(name=name, singer_ids=ids, is_primary=primary) for name, ids, primary in groups]
+        [AxisGroup(id=name, name=name, singer_ids=ids, is_primary=primary) for name, ids, primary in groups]
     )
     SugProjectParser.save(project, str(path))
 
@@ -1377,6 +1387,28 @@ def test_hot_reload_updates_plain_extra_on_grouped_sug(qapp, monkeypatch, tmp_pa
     assert timing.overrides == {"timing_offset_ms": 320}
 
 
+def test_replacing_plain_extra_with_sug_installs_all_outputs_at_that_position(qapp, monkeypatch, tmp_path):
+    paths = [tmp_path / f"{name}.sug" for name in ("primary", "extra", "last")]
+    for path in paths:
+        _save_timing_sug(path, [("歌", 500, 900)])
+    win = _make_window(qapp, monkeypatch)
+    primary = win.load_from_sug(paths[0])
+    assert win.add_sug_as_extra_source(paths[1])
+    last = win.add_sug_as_extra_source(paths[2])
+    grouped = tmp_path / "grouped.sug"
+    win._replace_source_file(1, grouped)
+    assert [s.path for s in win._extra_sources] == paths[1:]
+    _save_grouped_sug(grouped, [("a", "君", 1000, 1400), ("b", "酱", 2000, 2400)],
+                      [("主轴", ["a"], True), ("副轴", ["b"], False)])
+    win._active_source_index = 1
+    win._load_dropped_subtitle(grouped)
+    assert win._timing_track is primary
+    assert [s.path for s in win._extra_sources] == [grouped, grouped, paths[2]]
+    assert [s.name for s in win._extra_sources] == ["主轴", "副轴", "last"]
+    assert win._extra_sources[2].track is last
+    assert win._active_source_index == 1
+
+
 def test_axis_extra_source_cannot_replace_file(qapp, monkeypatch, tmp_path):
     """分组副轴绑定主字幕的 .sug：不能单独换文件；普通副源仍可换。"""
     from krok_helper.subtitle_render.project.session import ExtraSubtitleSource
@@ -1447,8 +1479,11 @@ def _save_three_singer_sug(path: Path, groups: list[tuple[str, list[str], bool]]
         ]
     ]
     project = Project(singers=singers, sentences=sentences)
+    # Simulate edits to the same SUG project, retaining persisted output IDs.
+    project.id = path.stem
+    project.active_track_id = project.primary_track_id = project.tracks[0].id = "main"
     project.set_axis_groups(
-        [AxisGroup(name=name, singer_ids=ids, is_primary=primary) for name, ids, primary in groups]
+        [AxisGroup(id=name, name=name, singer_ids=ids, is_primary=primary) for name, ids, primary in groups]
     )
     SugProjectParser.save(project, str(path))
 
@@ -1793,6 +1828,58 @@ def test_has_project_conflicting_sug_requires_other_primary_source(
     assert win.load_from_sug(sug_a) is not None
     assert win.has_project_conflicting_sug(sug_a) is False
     assert win.has_project_conflicting_sug(sug_b) is True
+
+
+def test_invalid_sug_never_replaces_or_hands_off_stale_tracks(qapp, monkeypatch, tmp_path):
+    primary, extra = tmp_path / "main.sug", tmp_path / "extra.sug"
+    _save_timing_sug(primary, [("歌", 1000, 1800)])
+    _save_timing_sug(extra, [("词", 3300, 4100)])
+    win = _make_window(qapp, monkeypatch)
+    assert win.load_from_sug(primary)
+    assert win.add_sug_as_extra_source(extra)
+    current = win._all_tracks()
+    win._project_dirty = True
+    failures = []
+    monkeypatch.setattr(win, "_show_error_info_bar", lambda *a, **kw: failures.append(a))
+    monkeypatch.setattr(win, "_confirm_discard_changes", lambda: pytest.fail("源无效不应清空工程"))
+    for path in (primary, extra):
+        path.write_text('{"tracks": [', encoding="utf-8")
+    assert win.new_project_from_sug(extra) is None
+    assert win.load_or_reload_sug(primary) is None
+    assert win.add_sug_as_extra_source(extra) is None
+    assert len(failures) == 2
+    assert win._project_dirty
+    assert win._subtitle_path == primary
+    assert win._all_tracks() == current
+    _save_timing_sug(primary, [("歌", 2200, 2900)])
+    assert win.load_or_reload_sug(primary).lines[0].chars[0].start_ms == 2200
+
+
+def test_reopen_rejects_broken_or_removed_sug_sources_before_clearing_project(qapp, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.project.store import save_render_project
+
+    path, current = tmp_path / "grouped.sug", tmp_path / "current.sug"
+    saved = tmp_path / "saved.yurika"
+    _save_grouped_sug(path, [("a", "歌", 1000, 1200), ("b", "词", 1500, 2000)],
+                      [("原文", ["a"], True), ("应答", ["b"], False)])
+    win = _make_window(qapp, monkeypatch)
+    assert win.load_from_sug(path)
+    save_render_project(saved, win._current_project_data())
+    _save_timing_sug(current, [("字", 1000, 2000)])
+    previous = win.load_from_sug(current)
+    generation = win._project_generation
+    errors, questions = [], []
+    monkeypatch.setattr(mw, "fluent_error", lambda *args, **kw: errors.append(args[2]))
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kw: questions.append(args[2]) or False)
+    path.write_text('{"tracks":[]}', encoding="utf-8")
+    assert not win._open_project_path(saved, confirm_discard=False)
+    assert errors and not questions
+    _save_grouped_sug(path, [("a", "歌", 1000, 1200)], [("原文", ["a"], True)])
+    assert not win._open_project_path(saved, confirm_discard=False)
+    assert len(questions) == 1 and "应答" in questions[0]
+    assert win._project_generation == generation
+    assert win._subtitle_path == current
+    assert win._timing_track is previous
 
 
 def test_new_project_from_sug_prompts_save_then_loads_fresh(
@@ -4192,8 +4279,11 @@ def test_grouped_sug_whole_track_reload_parses_off_thread(
     gui_thread = threading.get_ident()
     try:
         assert win.load_or_reload_sug(sug) is not None
-        # 同路径再挂一个「整份」副源：走 load_sug 的 plain-extra 合并分支。
-        assert win.add_sug_as_extra_source(sug) is not None
+        # 旧版工程可额外挂同路径的整份副源，新版追加会去重。
+        from krok_helper.subtitle_render.project.session import ExtraSubtitleSource
+        win._extra_sources.append(ExtraSubtitleSource(
+            name="整份", path=sug, track=win._subtitle_source_loader.load_sug(sug)
+        ))
         _save_three_singer_sug(
             sug, [("主唱", ["a", "c"], True), ("和声", ["b"], False)]
         )
@@ -4318,3 +4408,161 @@ def test_shutdown_detaches_running_handoff_probe_thread(qapp, monkeypatch, tmp_p
         mw._DETACHED_THREADS.remove(thread)
     finally:
         win.deleteLater()
+
+def test_whole_sug_tracks_expand_from_legacy_project_and_appended_source(qapp, monkeypatch, tmp_path):
+    from copy import deepcopy
+
+    path, main = tmp_path / "lyrics.sug", tmp_path / "existing.sug"
+    _save_timing_sug(path, [("原", 1000, 1400)])
+    _save_timing_sug(main, [("歌", 500, 900)])
+    project = SugProjectParser.load(str(path))
+    original = project.tracks[0]
+    original.name = "原文"
+    translation = deepcopy(original)
+    translation.id, translation.name = "translation", "译文"
+    translation.sentences[0].characters[0].char = "译"
+    win = _make_window(qapp, monkeypatch)
+    current = win.load_from_sug(main)
+    win.add_sug_as_extra_source(path)
+    win._extra_sources[0].track.lines[0].chars[0].role_label = "custom"
+    project.tracks.append(translation)
+    project.active_track_id = translation.id
+    SugProjectParser.save(project, str(path))
+    assert win.add_sug_as_extra_source(path)
+    assert win._timing_track is current
+    assert [s.name for s in win._extra_sources] == ["原文", "译文"]
+    assert win._extra_sources[0].track.lines[0].chars[0].role_label == "custom"
+    assert all(s.sug_axis_singer_ids is not None for s in win._extra_sources)
+
+    # Old projects may identify a track by its name only. Match it even if the
+    # primary has changed, retaining edits and displaying all new outputs.
+    project.primary_track_id = translation.id
+    SugProjectParser.save(project, str(path))
+    assert win._apply_project_data({
+        "subtitle_path": str(path), "subtitle_sug_axis_name": "原文",
+        "char_role_labels": [["old"]], "char_role_texts": [["原"]],
+    })
+    assert [t.sug_source_id for t in win._all_tracks()] == [
+        (project.id, t.id, None) for t in (translation, original)
+    ]
+    assert win._timing_track.lines[0].chars[0].text == "译"
+    assert win._extra_sources[0].track.lines[0].chars[0].role_label == "old"
+    assert _refresh_single_source(win, 1)
+    assert win._extra_sources[0].track.lines[0].chars[0].text == "原"
+
+
+def test_sug_multitrack_handoff_reload_and_append(qapp, monkeypatch, tmp_path):
+    from strange_uta_game.backend.domain import AxisGroup, LyricTrack
+    from krok_helper.subtitle_render.project.store import save_render_project
+
+    path = tmp_path / "multi.sug"
+    singers = [Singer(id=s, name=s, color="#ff0000", is_default=s == "a") for s in "abc"]
+
+    def make_track(name, start):
+        return LyricTrack(
+            id=name, name=name,
+            sentences=[Sentence(singer_id=s, characters=[
+                Character(char=name, singer_id=s, timestamps=[start], check_count=1,
+                          sentence_end_ts=start + 500, is_sentence_end=True)
+            ]) for s in "abc"],
+            axis_groups=[AxisGroup(id=name+s, name=s, singer_ids=[s]) for s in "abc"],
+        )
+
+    a, b = make_track("A", 1000), make_track("B", 91000)
+    project = Project(id="P", tracks=[a, b], singers=singers, global_offset_ms=-80,
+                      primary_track_id="A", active_track_id="B")
+    a.visible = False
+    SugProjectParser.save(project, str(path))
+    win = _make_window(qapp, monkeypatch)
+    monkeypatch.setattr(mw, "_sug_software_compensation_ms", lambda: 0)
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: True)
+    assert win.load_from_sug_project(project)
+    assert not win._referenced_subtitle_sources()
+    ids = [t.sug_source_id for t in win._all_tracks()]
+    assert ids == [("P", n, n+s) for n in "AB" for s in "abc"]
+    assert [t.lines[0].chars[0].start_ms for t in win._all_tracks()] == [920]*3 + [90920]*3
+    assert win.load_from_sug(path)
+    assert [t.sug_source_id for t in win._all_tracks()] == ids
+    assert [t.lines[0].chars[0].start_ms for t in win._all_tracks()] == [920]*3 + [90920]*3
+    for i in (1, 4):
+        win._all_tracks()[i].lines[0].chars[0].role_label = f"custom{i}"
+    win._all_tracks()[4].display_timing.follow_main = False
+    win._all_tracks()[4].display_timing.overrides = {"line_lead_in_ms": 550}
+    saved = tmp_path / "multi.yurika"
+    save_render_project(saved, win._current_project_data())
+    project.tracks.reverse()
+    b.name = "译文"
+    SugProjectParser.save(project, str(path))
+    win.load_or_reload_sug(path)
+    assert [s.name for s in win._extra_sources] == ["译文_a", "译文_b", "译文_c", "A_b", "A_c"]
+    for i in (1, 4):
+        track = next(t for t in win._all_tracks() if t.sug_source_id == ids[i])
+        assert track.lines[0].chars[0].role_label == f"custom{i}"
+    project.primary_track_id = b.id
+    b.axis_groups[0].is_primary = False
+    b.axis_groups[1].is_primary = True
+    SugProjectParser.save(project, str(path))
+    win.load_or_reload_sug(path)
+    assert win._timing_track.sug_source_id == ids[4]
+    assert win._timing_track.lines[0].chars[0].role_label == "custom4"
+    # Real .yurika restore, including deferred loading, must use one parse across all six slots.
+    reads = []
+    parse = SugProjectParser.load_with_extras
+
+    def record_parse(filename):
+        reads.append(Path(filename))
+        return parse(filename)
+
+    with monkeypatch.context() as capture:
+        capture.setattr(SugProjectParser, "load_with_extras", staticmethod(record_parse))
+        assert win._open_project_path(saved, confirm_discard=False)
+        while win._project_deferred_loads:
+            win._project_deferred_load_timer.stop()
+            win._process_project_deferred_load()
+    assert reads == [path]
+    assert win._timing_track.sug_source_id == ids[4]
+    assert win._project_document.subtitle_axis_name == "译文_b"
+    assert win._timing_track.display_timing.overrides == {"line_lead_in_ms": 550}
+    promoted = win._current_project_data()
+    assert promoted["display_timing"]["follow_main"] is False
+    project.primary_track_id = a.id
+    SugProjectParser.save(project, str(path))
+    assert win._apply_project_data(promoted)
+    assert win._timing_track.sug_source_id == ids[0]
+    assert not win._timing_track.display_timing.overrides
+    moved = next(t for t in win._all_tracks() if t.sug_source_id == ids[4])
+    assert moved.display_timing.overrides == {"line_lead_in_ms": 550}
+    for i in (1, 4):
+        track = next(t for t in win._all_tracks() if t.sug_source_id == ids[i])
+        assert track.lines[0].chars[0].role_label == f"custom{i}"
+    other = tmp_path / "other.sug"
+    _save_timing_sug(other, [("歌", 500, 1200)])
+    assert win.load_from_sug(other)
+    assert win._subtitle_path == other
+    assert not win._extra_sources
+    for _ in range(2):
+        assert win.add_sug_as_extra_source(path)
+        assert len(win._extra_sources) == 6
+    def translation():
+        return next(s.track for s in win._extra_sources if s.track.sug_source_id == ids[4])
+
+    translation().lines[0].chars[0].role_label = "local"
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: False)
+    groups = b.axis_groups
+    b.axis_groups = []
+    SugProjectParser.save(project, str(path))
+    win.add_sug_as_extra_source(path)
+    assert len(win._extra_sources) == 6
+    assert translation().lines[0].chars[0].role_label == "local"
+    b.axis_groups = groups
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: True)
+    for track, count in [(b, 4), (a, 2)]:
+        track.axis_groups.clear()
+        track.name += "!"
+        SugProjectParser.save(project, str(path))
+        assert win.add_sug_as_extra_source(path)
+        assert len(win._extra_sources) == count
+        assert win._subtitle_path == other
+    win._on_source_remove_requested(1)
+    assert not win._extra_sources
+    assert win._subtitle_path == other

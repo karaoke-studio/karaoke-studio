@@ -61,7 +61,6 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
     QDialog,
-    QVBoxLayout,
     QHBoxLayout,
     QLabel,
     QSplitter,
@@ -367,6 +366,7 @@ from krok_helper.subtitle_render.domain.timing import (
     GuideSymbol,
     SourceLineGroup,
     SubtitleLoadingSettings,
+    TimingLine,
     TimingTrack,
     guide_symbol_has_visual,
     guide_symbol_replaces_prefix,
@@ -476,14 +476,13 @@ from krok_helper.subtitle_render.project.store import (
     save_discarded_project_backup,
     save_recovery_project,
 )
-from krok_helper.subtitle_render.sources.loader import SubtitleSourceLoader
+from krok_helper.subtitle_render.sources.loader import SubtitleSourceLoader, SugAxisTrack, SugSnapshot
 from krok_helper.subtitle_render.sources.line_groups import (
     SourceLineGroupChanged,
     detect_source_line_groups,
     select_source_line_group,
     source_line_group_from_dict,
 )
-from krok_helper.subtitle_render.sources.loader import SugAxisTrack
 from krok_helper.subtitle_render.sources.reload import (
     apply_reloaded_tracks,
     merge_reloaded_track,
@@ -496,6 +495,7 @@ from krok_helper.subtitle_render.sources.sug_axes import (
 )
 from krok_helper.subtitle_render.project.session import (
     ExtraSubtitleSource,
+    reconcile_sug_sources,
     SubtitleProjectDocument,
     SubtitleProjectSession,
     SubtitleProjectState,
@@ -614,6 +614,12 @@ _IO_CANCELED = object()
 _SOURCE_RELOAD_TIMEOUT_S = 300.0
 _WATCH_SYNC_TIMEOUT_S = 120.0
 _BACKGROUND_IMAGE_TIMEOUT_S = 120.0
+
+
+@dataclass(frozen=True)
+class _PreparedProject:
+    plan: ProjectLoadPlan
+    sug_snapshots: dict[Path, SugSnapshot]
 
 
 class _ProjectAssemblySuperseded(Exception):
@@ -2543,7 +2549,7 @@ class SubtitleRenderWindow(QWidget):
     @_suspend_source_reload
     def _apply_project_data(
         self,
-        data: dict,
+        data: dict | _PreparedProject,
         *,
         defer_assets: bool = False,
         generation: Optional[int] = None,
@@ -2592,7 +2598,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _apply_project_data_inner(
         self,
-        data: dict,
+        data: dict | _PreparedProject,
         generation: int,
         token: object,
     ) -> bool:
@@ -2614,17 +2620,34 @@ class SubtitleRenderWindow(QWidget):
         if generation != self._project_generation:
             raise _ProjectAssemblySuperseded()
 
-    def _project_data_steps(self, data: dict, generation: int, token: object):
-        plan, preserved_snapshot = self._run_project_io(
-            lambda: (
-                ProjectLoadPlan.from_data(data),
-                deepcopy(data) if isinstance(data, dict) else {},
-            ),
-            label=render_text("解析工程数据"),
+    def _prepare_project_data(self, data: dict, generation: int) -> _PreparedProject:
+        """Validate and confirm source changes before replacing the current project."""
+        def prepare():
+            snapshot = deepcopy(data) if isinstance(data, dict) else {}
+            sug_snapshots, removed = reconcile_sug_sources(snapshot)
+            return _PreparedProject(ProjectLoadPlan.from_data(snapshot), sug_snapshots), removed
+
+        prepared, removed = self._run_project_io(
+            prepare, label=render_text("解析工程数据")
         )
-        # 解析是嵌套 I/O：返回后先校验代际，再写任何会话状态。
         self._assert_project_generation(generation)
-        self._project_document.remember_project_data_snapshot(preserved_snapshot)
+        if removed:
+            if not fluent_question(
+                self, render_text("字幕源结构已变化"),
+                render_text("以下 SUG 字幕源已移除，无法恢复其本地设置。继续打开工程吗？\n{names}",
+                            names="\n".join(removed)),
+                yes_text=render_text("载入新字幕"), no_text=render_text("取消"), default_cancel=True,
+            ):
+                raise _ProjectAssemblySuperseded()
+            self._assert_project_generation(generation)
+        return prepared
+
+    def _project_data_steps(self, data: dict | _PreparedProject, generation: int, token: object):
+        prepared = data if isinstance(data, _PreparedProject) else self._prepare_project_data(data, generation)
+        plan = prepared.plan
+        sug_snapshots = prepared.sug_snapshots
+        self._assert_project_generation(generation)
+        self._project_document.remember_project_data_snapshot(plan.source_data)
         # 项目内容整体替换，旧的样式/轨道撤销记录全部失效
         self._clear_undo_history()
         # 上一个工程的导出预览帧、进度与状态也随之作废（新建/打开/导入/恢复同口径）。
@@ -2664,8 +2687,11 @@ class SubtitleRenderWindow(QWidget):
         yield 40, render_text("加载主字幕")
         # 3) 素材（存在才加载；缺失静默跳过，不阻塞打开）
         self._assert_project_generation(generation)
-        if plan.subtitle_path is not None and self._run_project_io(
-            lambda: plan.subtitle_path.is_file(), label=render_text("检查字幕文件")
+        if plan.subtitle_path is not None and (
+            plan.subtitle_path in sug_snapshots
+            or self._run_project_io(
+                lambda: plan.subtitle_path.is_file(), label=render_text("检查字幕文件")
+            )
         ):
             # 检查/解析都是嵌套 I/O：进入加载和返回后都要校验代际。
             self._assert_project_generation(generation)
@@ -2674,6 +2700,8 @@ class SubtitleRenderWindow(QWidget):
                 plan.subtitle_path,
                 sug_axis_singer_ids=plan.subtitle_sug_axis_singer_ids,
                 sug_axis_name=plan.subtitle_sug_axis_name,
+                sug_source_id=plan.subtitle_sug_source_id,
+                sug_snapshot=sug_snapshots.get(plan.subtitle_path),
                 source_line_group=source_line_group_from_dict(
                     plan.source_data.get("source_line_group")
                 ),
@@ -2746,10 +2774,10 @@ class SubtitleRenderWindow(QWidget):
         self._assert_project_generation(generation)
         self._pump_load_events()
         if self._defer_project_assets:
-            self._queue_project_deferred_loads(plan, generation, token)
+            self._queue_project_deferred_loads(plan, generation, token, sug_snapshots)
         else:
             self._apply_extra_subtitle_sources(
-                plan.extra_subtitle_sources, generation=generation
+                plan.extra_subtitle_sources, generation=generation, sug_snapshots=sug_snapshots
             )
             self._pump_load_events()
             if plan.background is not None:
@@ -2846,6 +2874,7 @@ class SubtitleRenderWindow(QWidget):
         plan: ProjectLoadPlan,
         generation: int,
         token: object,
+        sug_snapshots: dict[Path, SugSnapshot],
     ) -> None:
         # deferred_assets() 会 stat 背景视频（网络盘可达秒级）：一并离线程。
         assets = self._run_project_io(
@@ -2854,7 +2883,11 @@ class SubtitleRenderWindow(QWidget):
         )
         # 这段 I/O 期间可能已被新装配接管：绝不改写新工程的队列/token。
         self._assert_project_generation(generation)
-        self._project_deferred_loads = assets
+        # 只在本次装配队列中保留快照。副轴即便延迟加载，也与主轴来自同一次读盘。
+        self._project_deferred_loads = [
+            (kind, (payload, sug_snapshots) if kind == "extra_subtitle_sources" else payload)
+            for kind, payload in assets
+        ]
         self._project_deferred_load_generation = generation
         self._project_deferred_load_total = len(self._project_deferred_loads)
         self._project_deferred_load_progress_token = (
@@ -2947,9 +2980,10 @@ class SubtitleRenderWindow(QWidget):
                     self._assert_project_generation(queue_generation)
                     if payload != self._video_path:
                         self.load_audio(payload, generation=queue_generation)
-            elif kind == "extra_subtitle_sources" and isinstance(payload, list):
+            elif kind == "extra_subtitle_sources":
+                extras, sug_snapshots = payload
                 self._apply_extra_subtitle_sources(
-                    payload, generation=queue_generation
+                    extras, generation=queue_generation, sug_snapshots=sug_snapshots
                 )
                 refresh_tracks = True
         except ProjectTaskTimeout:
@@ -3658,6 +3692,11 @@ class SubtitleRenderWindow(QWidget):
             loaded = self._run_project_io(
                 lambda: self._project_controller.open(path), label=render_text("读取工程文件")
             )
+            if attempt_generation != self._project_generation:
+                return False
+            prepared = self._prepare_project_data(loaded.data, attempt_generation)
+        except _ProjectAssemblySuperseded:
+            return False
         except (OSError, ValueError) as exc:
             fluent_error(
                 self,
@@ -3679,7 +3718,7 @@ class SubtitleRenderWindow(QWidget):
         self._clear_loaded_media()
         if (
             self._apply_project_data(
-                data,
+                prepared,
                 defer_assets=True,
                 generation=generation,
                 token=token,
@@ -5538,15 +5577,16 @@ class SubtitleRenderWindow(QWidget):
         *,
         sug_axis_singer_ids: Optional[Collection[str]] = None,
         sug_axis_name: Optional[str] = None,
+        sug_source_id: tuple[str, str, str | None] | None = None,
+        sug_snapshot: SugSnapshot | None = None,
         source_line_group: Optional[SourceLineGroup] = None,
         generation: Optional[int] = None,
         refresh_lyrics_panel: bool = True,
     ) -> Optional[TimingTrack]:
         """加载 SUG、Nicokara LRC 或 KRA 字幕源文件。
 
-        ``sug_axis_singer_ids`` / ``sug_axis_name`` 仅供工程打开使用：按工程快照
-        里持久化的主轴过滤解析 ``.sug``（快照语义），而不是按文件当前的分组计
-        划分轴；``sug_axis_name`` 是主分组的展示名快照。``generation`` 由工程
+        工程打开时按 ``sug_source_id`` 从同一份 ``sug_snapshot`` 还原各轴。
+        旧工程没有 ID 时保留原有歌手过滤与名称快照。``generation`` 由工程
         装配传入：解析 I/O 返回后先校验代际，旧解析不得写进新会话。
         ``refresh_lyrics_panel=False`` 供工程装配使用：表格由装配在
         ``apply_track_project_data`` 之后统一重建一次，避免同一轨道建两遍。
@@ -5557,6 +5597,8 @@ class SubtitleRenderWindow(QWidget):
                 path,
                 axis_singer_ids=sug_axis_singer_ids,
                 axis_name=sug_axis_name,
+                source_id=sug_source_id,
+                snapshot=sug_snapshot,
                 generation=generation,
                 refresh_lyrics_panel=refresh_lyrics_panel,
             )
@@ -5728,25 +5770,25 @@ class SubtitleRenderWindow(QWidget):
             self._preview_window.refresh_preview()
         return primary
 
+    @_suspend_source_reload
     def load_from_sug(
         self,
         path: Path,
         *,
         axis_singer_ids: Optional[Collection[str]] = None,
         axis_name: Optional[str] = None,
+        source_id: tuple[str, str, str | None] | None = None,
+        snapshot: SugSnapshot | None = None,
+        new_project: bool = False,
         generation: Optional[int] = None,
         refresh_lyrics_panel: bool = True,
     ) -> Optional[TimingTrack]:
         """加载 SUG 项目文件，直接读取打轴数据而不导出中间 LRC。
 
-        项目含 ``axis_groups``（分色分轴）时拆成「主分组 → 主字幕 + 其余
-        分组 → 副字幕源」，同路径旧轴源整体替换，其他副源保留。
-
-        工程打开（``_loading_project``）走快照语义：只按传入的
-        ``axis_singer_ids`` 过滤主字幕（缺省 = 未分轴），副轴交给
-        ``_apply_extra_subtitle_sources`` 按各自持久化的过滤重建，不在
-        这里按文件现状自动分轴；``axis_name`` 是主分组名的展示快照。
+        直接导入时展开所有编辑轴和各自的分组，工程主输出占主字幕槽位。
+        重开工程时按持久化的来源 ID 恢复槽位，旧工程沿用歌手过滤快照。
         """
+        initial_generation = self._project_generation
         axes: Optional[list[SugAxisTrack]] = None
         persisted_filter: Optional[frozenset[str]] = None
         try:
@@ -5761,6 +5803,8 @@ class SubtitleRenderWindow(QWidget):
                         path,
                         software_compensation_ms=compensation,
                         singer_filter=persisted_filter,
+                        snapshot=snapshot,
+                        source_id=source_id,
                     ),
                     label=render_text("解析 SUG 字幕"),
                 )
@@ -5785,8 +5829,14 @@ class SubtitleRenderWindow(QWidget):
                 self, render_text("加载字幕失败"), render_text("无法解析 SUG 项目：\n{path}\n\n错误：{exc}", path=path, exc=exc)
             )
             return None
-        # 解析是嵌套 I/O：返回后先校验代际，再写会话状态。
+        # 先解析所有输出，失败或取消不能丢掉当前工程。
         self._assert_assembly_generation(generation)
+        if initial_generation != self._project_generation:
+            return None
+        if new_project:
+            if not self._new_project():
+                return None
+            generation = self._project_generation
         self._apply_timing_track(
             track,
             path,
@@ -5801,9 +5851,9 @@ class SubtitleRenderWindow(QWidget):
             if len(axes) > 1:
                 primary_name = axes[0].name
                 InfoBar.success(
-                    title=render_text("已按 SUG 分组分轴"),
+                    title=render_text("已载入 SUG 字幕轴"),
                     content=(
-                        render_text("「{name}」共 {count} 个分组：主分组「{primary_name}」进入主字幕，其余分组已添加为副字幕源。", name=path.name, count=len(axes), primary_name=primary_name)
+                        render_text("「{name}」共 {count} 个字幕源。主字幕使用「{primary_name}」，其余已添加为副字幕源。", name=path.name, count=len(axes), primary_name=primary_name)
                     ),
                     parent=self,
                     position=InfoBarPosition.BOTTOM_RIGHT,
@@ -5826,6 +5876,9 @@ class SubtitleRenderWindow(QWidget):
         path: Path,
         axes: list[SugAxisTrack],
         *,
+        append: bool = False,
+        replace_extra: int | None = None,
+        snapshot: bool = False,
         generation: Optional[int] = None,
     ) -> None:
         """把新解析的 SUG 轴集合装配为「主字幕 + 副字幕源」。
@@ -5834,26 +5887,37 @@ class SubtitleRenderWindow(QWidget):
         组各成一个副字幕源；同路径的旧轴源整体替换，其他路径的副源保留。
         """
         # 副轴轨道此刻尚未发布给任何面板，深拷贝放工作线程不会与 GUI 竞态。
+        secondary = axes if append else axes[1:]
         secondary_baselines = self._run_project_io(
-            lambda: [deepcopy(axis.track) for axis in axes[1:]],
+            lambda: [deepcopy(axis.track) for axis in secondary],
             label=render_text("复制字幕基线"),
         )
         # 深拷贝是嵌套 I/O：返回后先校验代际，再写轴身份/副源列表。
         self._assert_assembly_generation(generation)
         primary_axis = axes[0]
-        self._project_document.subtitle_axis_singer_ids = (
-            primary_axis.singer_ids if primary_axis.is_split else None
-        )
-        self._project_document.subtitle_axis_name = (
-            primary_axis.name if primary_axis.is_split else None
-        )
+        if append:
+            self._set_subtitle_source_baseline(path, primary_axis.track)
+        else:
+            self._project_document.subtitle_axis_singer_ids = (
+                primary_axis.singer_ids if primary_axis.is_split else None
+            )
+            self._project_document.subtitle_axis_name = (
+                primary_axis.name if primary_axis.is_split else None
+            )
         key = self._subtitle_source_key(path)
         kept = [
             source
             for source in self._extra_sources
             if self._subtitle_source_key(source.path) != key
         ]
-        for index, axis in enumerate(axes[1:]):
+        insert_at = len(kept) if replace_extra is None else replace_extra
+        replaced = kept.pop(replace_extra) if replace_extra is not None else None
+        if replaced is not None:
+            self._clear_undo_history()
+        if append:
+            self._active_source_index = insert_at + 1
+            self._active_title_index = None
+        for index, axis in enumerate(secondary):
             track = axis.track
             source_baseline = secondary_baselines[index]
             self._pump_load_events()
@@ -5865,16 +5929,23 @@ class SubtitleRenderWindow(QWidget):
             )
             project_page_plan_to_legacy_fields(track, self._style)
             self._apply_remembered_layout_assignment(track)
-            kept.append(
+            name = axis.name if axis.is_split else path.stem
+            if replaced is not None and not axis.is_split and replaced.name != replaced.path.stem:
+                name = replaced.name
+            kept.insert(
+                insert_at + index,
                 ExtraSubtitleSource(
-                    name=axis.name,
+                    name=name,
                     path=path,
+                    snapshot=snapshot,
                     track=track,
-                    sug_axis_singer_ids=frozenset(axis.singer_ids),
+                    sug_axis_singer_ids=axis.singer_ids if axis.is_split else None,
                     source_baseline=source_baseline,
                 )
             )
         self._extra_sources = kept
+        if append:
+            self._refresh_lyrics_panel_source()
         # _apply_timing_track 里的下拉刷新跑在本方法之前，那时分组副源还没装进
         # _extra_sources；不补刷新的话下拉里只剩「主字幕 + 标题条目」，分组名
         # 永远不出现，看起来就像分组被当成了标题。
@@ -5900,20 +5971,7 @@ class SubtitleRenderWindow(QWidget):
             and self._subtitle_source_key(self._subtitle_path) == key
             and self._source_watch_runtime.state(key) is not None
         ):
-            # 宿主（工作流交接）要的是合并后的轨道：读取仍离线程，结果就地等待。
-            # 等待失败/超时/关窗时返回 None（宿主按“未交接”中止），绝不返回旧轨道。
-            try:
-                self._reload_external_subtitle_source_blocking(key)
-            except ProjectTaskTimeout:
-                self._show_error_info_bar(
-                    render_text("字幕源更新超时"),
-                    render_text("外部字幕源仍在更新，已取消本次交接，请稍后重试。"),
-                    dedup_key="subtitle-source-timeout",
-                )
-                return None
-            except ProjectTaskCanceled:
-                return None
-            return self._timing_track
+            return self._timing_track if self._reload_workflow_sug(key) else None
         return self.load_from_sug(path)
 
     def has_project_conflicting_sug(self, path: Path) -> bool:
@@ -5926,35 +5984,52 @@ class SubtitleRenderWindow(QWidget):
         )
 
     def new_project_from_sug(self, path: Path) -> Optional[TimingTrack]:
-        """工作流交接安置方式之一：先确认未保存改动，再新建工程并载入该 SUG 为主字幕。"""
-        if not self._confirm_discard_changes():
-            return None
-        # _confirm_discard_changes 已经把脏状态处理完，_new_project 内部的
-        # 二次确认只会看到干净状态，直接放行。
-        self._new_project()
-        return self.load_from_sug(path)
+        """确认新 SUG 可用后，再询问是否保存当前工程并新建。"""
+        return self.load_from_sug(path, new_project=True)
 
+    def _reload_workflow_sug(self, key: str) -> bool:
+        """交接只接受成功读取的结果，绝不把读取失败前的旧轨道当成新内容。"""
+        try:
+            return self._reload_external_subtitle_source_blocking(key)
+        except ProjectTaskTimeout:
+            self._show_error_info_bar(
+                render_text("字幕源更新超时"),
+                render_text("外部字幕源仍在更新，已取消本次交接，请稍后重试。"),
+                dedup_key="subtitle-source-timeout",
+            )
+            return False
+        except ProjectTaskCanceled:
+            return False
+
+    @_suspend_source_reload
     def add_sug_as_extra_source(self, path: Path) -> Optional[TimingTrack]:
-        """工作流交接安置方式之一：把该 SUG 作为新的副字幕源加入当前工程。
-
-        与「添加副字幕源」入口同口径：整份内容合并为一个轨道（不按
-        ``axis_groups`` 拆分）；同路径的旧副源整体替换，不产生重复源。
-        """
+        """保留主字幕，把 SUG 的全部输出作为独立副源加入。"""
         if self._timing_track is None:
             fluent_info(
                 self, render_text("无法新建字幕轨道"), render_text("当前项目没有主字幕，请先导入主字幕。")
             )
             return None
+        if path.suffix.lower() != ".sug":
+            return self._add_plain_extra_source(path)
+        return self._load_sug_extras(path)
+
+    def _load_sug_extras(self, path: Path, *, replace_extra: int | None = None) -> Optional[TimingTrack]:
+        key = self._subtitle_source_key(path)
+        if self._subtitle_path and self._subtitle_source_key(self._subtitle_path) == key:
+            return self.load_or_reload_sug(path)
+        if any(self._subtitle_source_key(s.path) == key for s in self._extra_sources):
+            if not self._reload_workflow_sug(key):
+                return None
+            return next(
+                (s.track for s in self._extra_sources if self._subtitle_source_key(s.path) == key),
+                None,
+            )
+        generation = self._project_generation
+        compensation = self._sug_compensation_value()
         try:
-            track = self._run_cancelable_io(
-                lambda: self._parse_track_for_slot(
-                    path,
-                    software_compensation_ms=_resolve_compensation_ms(
-                        self._subtitle_loading_defaults.apply_sug_export_compensation
-                    ),
-                    keep_singer_label_text=(
-                        self._subtitle_loading_defaults.keep_singer_label_text
-                    ),
+            axes = self._run_cancelable_io(
+                lambda: self._subtitle_source_loader.load_sug_axes(
+                    path, software_compensation_ms=compensation
                 ),
                 label=render_text("解析字幕文件"),
                 owner="subtitle-import",
@@ -5966,37 +6041,16 @@ class SubtitleRenderWindow(QWidget):
                 self, render_text("加载字幕失败"), render_text("无法解析字幕文件：\n{path}\n\n错误：{exc}", path=path, exc=exc)
             )
             return None
-        if track is _IO_CANCELED:
+        if axes is _IO_CANCELED:
             return None
-        track.loading_settings_mode = "global"
-        track.loading_settings_snapshot = self._subtitle_loading_defaults
-        track.page_plan = build_page_plan(
-            track, self._subtitle_loading_defaults, self._style
+        if generation != self._project_generation:
+            return None
+        self._install_sug_axis_tracks(
+            path, axes, append=True, replace_extra=replace_extra, generation=generation
         )
-        project_page_plan_to_legacy_fields(track, self._style)
-        self._apply_remembered_layout_assignment(track)
-        self._apply_imported_role_preset_choices(track.role_options)
-        self._set_subtitle_source_baseline(path, track)
-        key = self._subtitle_source_key(path)
-        kept = [
-            source
-            for source in self._extra_sources
-            if self._subtitle_source_key(source.path) != key
-        ]
-        kept.append(ExtraSubtitleSource(name=path.stem, path=path, track=track))
-        self._extra_sources = kept
-        self._active_source_index = len(self._extra_sources)
-        self._refresh_source_ui()
-        self._refresh_lyrics_panel_source()
-        self._property_panel.merge_roles(self._content_role_options())
-        self._lyrics_panel.set_role_options(self._merged_role_options())
-        self._sync_extra_tracks_to_preview()
-        self._refresh_transport_duration()
-        self._margin_check_timer.start()
-        self._sync_subtitle_source_watcher()
-        self._mark_project_dirty()
-        return track
+        return axes[0].track
 
+    @_suspend_source_reload
     def load_from_sug_project(
         self,
         project: object,
@@ -6006,6 +6060,7 @@ class SubtitleRenderWindow(QWidget):
     ) -> Optional[TimingTrack]:
         """加载嵌入式 SUG 当前项目对象，供主工作流第 4 步 → 第 5 步接线使用。"""
         # 纯内存对象转换，但大工程也要秒级：与文件路径同口径离线程执行。
+        generation = self._project_generation
         compensation = self._sug_compensation_value()
         base_dir = source_path.parent if source_path is not None else None
         try:
@@ -6015,6 +6070,7 @@ class SubtitleRenderWindow(QWidget):
                     nicokara_tags=nicokara_tags,
                     software_compensation_ms=compensation,
                     base_dir=base_dir,
+                    expand_axes=True,
                 ),
                 label=render_text("读取打轴项目"),
                 owner="subtitle-import",
@@ -6026,11 +6082,16 @@ class SubtitleRenderWindow(QWidget):
                 self, render_text("加载字幕失败"), render_text("无法读取打轴项目：\n{exc}", exc=exc)
             )
             return None
-        if track is _IO_CANCELED:
+        if track is _IO_CANCELED or generation != self._project_generation:
             return None
         # In-memory workflow handoff is intentionally not coupled to the SUG
         # editor.  Only files explicitly imported from disk are watched.
-        self._apply_timing_track(track, source_path, watch_source=False)
+        axes = track if isinstance(track, list) else None
+        if axes:
+            track = axes[0].track
+        self._apply_timing_track(track, source_path, watch_source=False, generation=generation)
+        if axes:
+            self._install_sug_axis_tracks(source_path or Path(), axes, snapshot=True, generation=generation)
         self._preview_window.refresh_preview()
         return track
 
@@ -6065,12 +6126,13 @@ class SubtitleRenderWindow(QWidget):
             ]
         # 旧主轴的分组副轴随主轴绑定，一并移除（.sug 分轴路径随后会按新分组
         # 计划重建）；普通（整份）副源是用户独立添加的，保留。
-        if any(source.sug_axis_singer_ids is not None for source in self._extra_sources):
-            self._extra_sources = [
-                source
-                for source in self._extra_sources
-                if source.sug_axis_singer_ids is None
-            ]
+        old_key = self._subtitle_source_key(self._subtitle_path) if self._subtitle_path else None
+        self._extra_sources = [
+            source
+            for source in self._extra_sources
+            if source.sug_axis_singer_ids is None
+            or (not source.snapshot and self._subtitle_source_key(source.path) != old_key)
+        ]
         # Deep-copy the pristine baseline *before* the track is published to the
         # panels: doing it off-thread afterwards would race with GUI mutations.
         self._primary_source_baseline = self._run_project_io(
@@ -6150,6 +6212,8 @@ class SubtitleRenderWindow(QWidget):
                 self._timing_track,
             )
         for source in self._extra_sources:
+            if source.snapshot:
+                continue
             path = normalized_source_path(source.path)
             referenced.setdefault(self._subtitle_source_key(path), (path, source.track))
         return referenced
@@ -6275,7 +6339,7 @@ class SubtitleRenderWindow(QWidget):
         """Start an off-thread read of one externally changed source."""
         self._start_external_source_reload(key, blocking=False)
 
-    def _reload_external_subtitle_source_blocking(self, key: str) -> None:
+    def _reload_external_subtitle_source_blocking(self, key: str) -> bool:
         """Reload synchronously for callers that need the merged track back.
 
         The read/parse still runs on a worker thread; only the *result* is
@@ -6284,7 +6348,7 @@ class SubtitleRenderWindow(QWidget):
         # 已有异步重载在途时先等它落定，否则宿主会拿到过期轨道。
         if not self._wait_for_source_reload(key):
             raise ProjectTaskTimeout(render_text("等待字幕源更新超时"))
-        self._start_external_source_reload(key, blocking=True)
+        return bool(self._start_external_source_reload(key, blocking=True))
 
     def _wait_for_source_reload(
         self, key: str, timeout_s: float = _SOURCE_RELOAD_TIMEOUT_S + 5.0
@@ -6327,7 +6391,7 @@ class SubtitleRenderWindow(QWidget):
             and not getattr(self, "_closing_window", False)
         )
 
-    def _start_external_source_reload(self, key: str, *, blocking: bool) -> None:
+    def _start_external_source_reload(self, key: str, *, blocking: bool) -> bool | None:
         if key in self._source_reload_inflight:
             # 上一次读取还没回来：留在 pending，完成后由 _resume_source_reloads 重排。
             self._queue_subtitle_source_reload(key)
@@ -6336,10 +6400,7 @@ class SubtitleRenderWindow(QWidget):
         if state is None:
             return
         if self._source_key_is_sug(key):
-            # .sug 可能带分色分轴计划：主槽位/轴副源各自按歌手集合过滤重解
-            # 析，无法复用「整文件一份候选」的 LRC 合并路径。
-            self._start_sug_source_reload(key, state, blocking=blocking)
-            return
+            return self._start_sug_source_reload(key, state, blocking=blocking)
         primary_track = None
         if (
             self._watch_primary_subtitle_source
@@ -6390,9 +6451,9 @@ class SubtitleRenderWindow(QWidget):
                 or key not in self._source_watch_runtime.states
             )
 
-        def apply(readout) -> None:
+        def apply(readout) -> bool:
             if stale():
-                return
+                return False
             preparation = self._source_watch_runtime.accept_readout(
                 key,
                 readout,
@@ -6405,6 +6466,11 @@ class SubtitleRenderWindow(QWidget):
                 style=self._style,
             )
             self._apply_external_track_reload(preparation, generation=generation)
+            return preparation is not None and preparation.disposition in (
+                SourceReloadDisposition.READY,
+                SourceReloadDisposition.UNCHANGED,
+                SourceReloadDisposition.DUPLICATE,
+            ) and not stale()
 
         if blocking:
             try:
@@ -6418,10 +6484,9 @@ class SubtitleRenderWindow(QWidget):
                 raise
             self._source_reload_inflight.discard(key)
             try:
-                apply(readout)
+                return apply(readout)
             finally:
                 self._resume_source_reloads()
-            return
 
         def finish(readout) -> None:
             self._source_reload_inflight.discard(key)
@@ -6565,7 +6630,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _start_sug_source_reload(
         self, key: str, state: object, *, blocking: bool = False
-    ) -> None:
+    ) -> bool | None:
         """Read an externally changed ``.sug`` (all axes) off the GUI thread."""
         primary_track = None
         if (
@@ -6597,7 +6662,7 @@ class SubtitleRenderWindow(QWidget):
         # 同路径「整份」副源也引用这个 .sug：整份轨道和分轴一起在 worker 里解析，
         # 应用阶段绝不再回 GUI 线程重读一遍文件。
         needs_whole = any(
-            source.sug_axis_singer_ids is None
+            source.sug_axis_singer_ids is None and source.track.sug_source_id is None
             and self._subtitle_source_key(source.path) == key
             for source in self._extra_sources
         )
@@ -6630,18 +6695,26 @@ class SubtitleRenderWindow(QWidget):
                 or key not in self._source_watch_runtime.states
             )
 
-        def apply(readout) -> None:
+        def apply(readout) -> bool:
             if stale():
-                return
+                return False
             preparation = self._source_watch_runtime.accept_readout(
                 key,
                 readout,
                 primary_track=None,
                 extra_tracks=(),
             )
+            if blocking and preparation and preparation.disposition == SourceReloadDisposition.RETRYING:
+                # 文件监视器可继续重试，本次工作流交接需立即报告失败。
+                preparation = replace(preparation, disposition=SourceReloadDisposition.FAILED)
             self._apply_sug_axis_source_readout(
                 preparation, readout, compensation_ms, generation=generation
             )
+            return preparation is not None and preparation.disposition in (
+                SourceReloadDisposition.READY,
+                SourceReloadDisposition.UNCHANGED,
+                SourceReloadDisposition.DUPLICATE,
+            ) and not stale()
 
         if blocking:
             try:
@@ -6654,10 +6727,9 @@ class SubtitleRenderWindow(QWidget):
                 raise
             self._source_reload_inflight.discard(key)
             try:
-                apply(readout)
+                return apply(readout)
             finally:
                 self._resume_source_reloads()
-            return
 
         def finish(readout) -> None:
             self._source_reload_inflight.discard(key)
@@ -6767,12 +6839,12 @@ class SubtitleRenderWindow(QWidget):
                 AxisSlotState(
                     track=source.track,
                     baseline=source.source_baseline,
-                    name=source.name,
+                    name=source.name if source.sug_axis_singer_ids is not None else None,
                     singer_ids=source.sug_axis_singer_ids,
                 ),
             )
             for index, source in enumerate(self._extra_sources)
-            if source.sug_axis_singer_ids is not None
+            if (source.sug_axis_singer_ids is not None or source.track.sug_source_id is not None)
             and self._subtitle_source_key(source.path) == key
         ]
         if generation != self._project_generation:
@@ -6780,72 +6852,17 @@ class SubtitleRenderWindow(QWidget):
         file_split = bool(axes[0].is_split)
         primary_split = self._project_document.subtitle_axis_singer_ids is not None
 
-        if primary_owned and file_split != primary_split:
-            # 分组出现/消失是结构性变化：本地逐行编辑没有可靠的迁移锚点，
-            # 整体重装（其他路径的副源不受影响）。
-            primary_track = axes[0].track
-            primary_track.loading_settings_mode = "global"
-            primary_track.loading_settings = None
-            primary_track.loading_settings_snapshot = self._subtitle_loading_defaults
-            primary_track.page_plan = build_page_plan(
-                primary_track, self._subtitle_loading_defaults, self._style
-            )
-            project_page_plan_to_legacy_fields(primary_track, self._style)
-            self._apply_remembered_layout_assignment(primary_track)
-            self._project_document.replace_track(0, primary_track)
-            self._install_sug_axis_tracks(path, axes, generation=generation)
-            if generation != self._project_generation:
-                return
-            self._clear_undo_history()
-            self._source_watch_runtime.accept_prepared(preparation)
-            self._refresh_source_ui()
-            self._refresh_lyrics_panel_source()
-            self._lyrics_panel.set_track(self._timing_track)
-            self._preview_panel.set_track(self._timing_track)
-            InfoBar.success(
-                title=render_text("SUG 分组已变化"),
-                content=(
-                    render_text("「{name}」已按 {count} 个分组重新分轴。", name=path.name, count=len(axes))
-                    if file_split
-                    else render_text("「{name}」的分组已清除，已恢复单轴。", name=path.name)
-                ),
-                parent=self,
-                position=InfoBarPosition.BOTTOM_RIGHT,
-                duration=4000,
-            )
-            return
-
-        if not primary_owned and axis_extra_slots and not file_split:
-            # 主字幕已换成其他文件，剩下的轴副源随分组清除一并移除。
-            self._extra_sources = [
-                source
-                for source in self._extra_sources
-                if not (
-                    source.sug_axis_singer_ids is not None
-                    and self._subtitle_source_key(source.path) == key
-                )
-            ]
-            self._active_source_index = 0
-            self._clear_undo_history()
-            self._source_watch_runtime.accept_prepared(preparation)
-            self._refresh_source_ui()
-            self._refresh_lyrics_panel_source()
-            self._sync_extra_tracks_to_preview()
-            self._refresh_transport_duration()
-            self._sync_subtitle_source_watcher()
-            return
-
         primary_slot = (
             AxisSlotState(
                 track=self._timing_track,
                 baseline=self._primary_source_baseline,
-                name=None,
+                name=self._project_document.subtitle_axis_name,
                 singer_ids=self._project_document.subtitle_axis_singer_ids,
             )
             if primary_owned and self._timing_track is not None
             else None
         )
-        if file_split:
+        if file_split or axis_extra_slots or primary_split or (primary_slot and primary_slot.source_id):
             plan = plan_split_axis_reload(
                 primary=primary_slot,
                 primary_axis=axes[0],
@@ -6864,12 +6881,14 @@ class SubtitleRenderWindow(QWidget):
                     ),
                 )
                 for index, source in enumerate(self._extra_sources)
-                if source.sug_axis_singer_ids is None
+                if source.sug_axis_singer_ids is None and source.track.sug_source_id is None
                 and self._subtitle_source_key(source.path) == key
             ]
             if plain_extra_slots:
                 # 同路径的整份（普通）.sug 副源：文件带分组时也要热重载，
                 # 否则分轴计划匹配不到它们，改动会被静默忽略。
+                if not file_split:
+                    whole_track = axes[0].track
                 if whole_track is None:
                     # 兜底（直接调用本方法的路径）：仍然离线程，不在 GUI 解析。
                     whole_track = self._run_project_io(
@@ -6914,7 +6933,14 @@ class SubtitleRenderWindow(QWidget):
                 style=self._style,
             )
 
-        if not plan.changed:
+        output_order = {
+            axis.track.sug_source_id: i for i, axis in enumerate(axes)
+            if axis.track.sug_source_id is not None
+        }
+        current_order = [output_order[slot.source_id] for _, slot in axis_extra_slots
+                         if slot.source_id in output_order]
+        reordered = current_order != sorted(current_order)
+        if not plan.changed and not reordered:
             self._source_watch_runtime.accept_prepared(preparation)
             self._sync_subtitle_source_watcher()
             return
@@ -6939,6 +6965,13 @@ class SubtitleRenderWindow(QWidget):
 
         if generation != self._project_generation:
             return
+        active = self._active_track()
+        active_path = self._source_path_for_track_index(self._active_source_index)
+        active_id = (
+            active.sug_source_id
+            if active and active_path and self._subtitle_source_key(active_path) == key
+            else None
+        )
         merged_tracks: list[TimingTrack] = []
         if plan.primary_merge is not None and primary_slot is not None:
             self._project_document.replace_track(0, plan.primary_merge.track)
@@ -6953,47 +6986,63 @@ class SubtitleRenderWindow(QWidget):
         # 用户在 .sug 里调整过分组（主分组换人、副组成员变化或改名）时，持久化
         # 的轴过滤与分组名同步成文件里的最新分组，工程保存/重开不会退回旧分组。
         # （未分轴时保持 None 语义，不能用空集合污染快照。）
-        if primary_owned and file_split:
-            self._project_document.subtitle_axis_singer_ids = axes[0].singer_ids
-            self._project_document.subtitle_axis_name = axes[0].name
+        if primary_owned:
+            self._project_document.subtitle_axis_singer_ids = axes[0].singer_ids if file_split else None
+            self._project_document.subtitle_axis_name = axes[0].name if file_split else None
         for update in plan.extra_updates:
             source = self._extra_sources[update.index]
             source.source_baseline = deepcopy(update.candidate)
-            if update.singer_ids is not None:
-                source.sug_axis_singer_ids = update.singer_ids
+            source.sug_axis_singer_ids = update.singer_ids
             if update.name:
-                source.name = update.name
+                source.name = update.name if file_split else path.stem
         for index in sorted(plan.removed_extra_indices, reverse=True):
             del self._extra_sources[index]
-        if plan.extra_additions:
-            self._apply_imported_role_preset_choices(self._content_role_options())
         for addition in plan.extra_additions:
             track = addition.track
-            source_baseline = deepcopy(track)
-            track.loading_settings_mode = "global"
-            track.loading_settings = None
-            track.loading_settings_snapshot = self._subtitle_loading_defaults
-            track.page_plan = build_page_plan(
-                track, self._subtitle_loading_defaults, self._style
-            )
-            project_page_plan_to_legacy_fields(track, self._style)
-            self._apply_remembered_layout_assignment(track)
+            source_baseline = deepcopy(addition.baseline or track)
+            if addition.baseline is None:
+                track.loading_settings_mode = "global"
+                track.loading_settings = None
+                track.loading_settings_snapshot = self._subtitle_loading_defaults
+                track.page_plan = build_page_plan(
+                    track, self._subtitle_loading_defaults, self._style
+                )
+                project_page_plan_to_legacy_fields(track, self._style)
+                self._apply_remembered_layout_assignment(track)
+            else:
+                merged_tracks.append(track)
             self._extra_sources.append(
                 ExtraSubtitleSource(
-                    name=addition.name,
+                    name=addition.name if file_split else path.stem,
                     path=path,
                     track=track,
-                    sug_axis_singer_ids=frozenset(addition.singer_ids),
+                    sug_axis_singer_ids=addition.singer_ids,
                     source_baseline=source_baseline,
                 )
             )
+        if plan.extra_additions:
+            self._apply_imported_role_preset_choices(self._content_role_options())
         for track in merged_tracks:
             track.page_plan = build_legacy_page_plan(track, self._style)
             project_page_plan_to_legacy_fields(track, self._style)
         self._active_source_index = min(
             self._active_source_index, len(self._extra_sources)
         )
-        if plan.structure_changed:
+        if plan.structure_changed or reordered:
+            indices = [i for i, source in enumerate(self._extra_sources)
+                       if self._subtitle_source_key(source.path) == key
+                       and source.track.sug_source_id in output_order]
+            ordered = sorted((self._extra_sources[i] for i in indices),
+                             key=lambda s: output_order[s.track.sug_source_id])
+            for i, source in zip(indices, ordered):
+                self._extra_sources[i] = source
+            for i, track in enumerate(self._all_tracks()):
+                if track is active or (
+                    active_id and track.sug_source_id == active_id
+                    and self._source_path_for_track_index(i) == active_path
+                ):
+                    self._active_source_index = i
+                    break
             self._clear_undo_history()
         self._source_watch_runtime.accept_prepared(preparation)
         self._refresh_source_ui()
@@ -7009,7 +7058,9 @@ class SubtitleRenderWindow(QWidget):
         InfoBar.success(
             title=render_text("字幕源已更新"),
             content=(
-                render_text("已自动载入 {name} 的最新时间轴。", name=path.name)
+                render_text("「{name}」已重新分轴，共 {count} 个字幕源。", name=path.name, count=len(axes))
+                if primary_owned and file_split and not primary_split
+                else render_text("已自动载入 {name} 的最新时间轴。", name=path.name)
                 if plan.timing_only
                 else render_text("已自动载入 {name} 的最新内容。", name=path.name)
             ),
@@ -7828,7 +7879,11 @@ class SubtitleRenderWindow(QWidget):
     # ------------------------------------------------------- 副字幕源（N3 多歌词文件）
 
     def _apply_extra_subtitle_sources(
-        self, payload: object, *, generation: Optional[int] = None
+        self,
+        payload: object,
+        *,
+        generation: Optional[int] = None,
+        sug_snapshots: dict[Path, SugSnapshot] | None = None,
     ) -> None:
         """从项目快照 / N3 导入恢复副字幕源（含每行布局与逐字角色）。
 
@@ -7837,7 +7892,7 @@ class SubtitleRenderWindow(QWidget):
         specs = self._extra_source_load_specs(payload)
         loaded = (
             self._run_project_io(
-                lambda: self._load_extra_source_tracks(specs),
+                lambda: self._load_extra_source_tracks(specs, sug_snapshots or {}),
                 label=render_text("加载副字幕"),
             )
             if specs
@@ -7936,21 +7991,25 @@ class SubtitleRenderWindow(QWidget):
             )
         return specs
 
-    def _load_extra_source_tracks(self, specs: list[dict]) -> list[tuple]:
+    def _load_extra_source_tracks(
+        self, specs: list[dict], sug_snapshots: dict[Path, SugSnapshot]
+    ) -> list[tuple]:
         """Parse every extra source off the GUI thread; bad sources are skipped."""
         loaded: list[tuple] = []
         for spec in specs:
             path = spec["path"]
             try:
-                if not path.is_file():
+                snapshot = sug_snapshots.get(path)
+                if snapshot is None and not path.is_file():
                     continue
-                if spec["axis_singer_ids"] is not None and path.suffix.lower() == ".sug":
-                    # 分轴副源：按持久化的分组歌手集合过滤解析（快照语义，
-                    # 不随 .sug 当前的分组计划漂移）。
+                source_id = spec["item"].get("sug_source_id")
+                if path.suffix.lower() == ".sug":
                     track = self._subtitle_source_loader.load_sug(
                         path,
                         software_compensation_ms=spec["software_compensation_ms"],
                         singer_filter=spec["axis_singer_ids"],
+                        source_id=tuple(source_id) if source_id is not None else None,
+                        snapshot=snapshot,
                     )
                 else:
                     track = self._subtitle_source_loader.load_file(
@@ -8194,6 +8253,8 @@ class SubtitleRenderWindow(QWidget):
             # 不单独移除（随主轴替换或 .sug 分组变化整体增删）。
             if source.sug_axis_singer_ids is None:
                 replaceable_indices.add(index)
+                removable_indices.add(index)
+            elif self._is_appended_sug(source):
                 removable_indices.add(index)
         self._lyrics_panel.set_sources(
             names,
@@ -9294,6 +9355,7 @@ class SubtitleRenderWindow(QWidget):
                     software_compensation_ms=compensation_ms,
                     keep_singer_label_text=settings.keep_singer_label_text,
                     singer_filter=singer_filter,
+                    source_id=current.sug_source_id,
                 ),
                 label=render_text("解析字幕文件"),
             )
@@ -9548,7 +9610,9 @@ class SubtitleRenderWindow(QWidget):
         )
         if not path_str:
             return
-        path = Path(path_str)
+        self.add_sug_as_extra_source(Path(path_str))
+
+    def _add_plain_extra_source(self, path: Path) -> Optional[TimingTrack]:
         try:
             track = self._run_cancelable_io(
                 lambda: self._parse_track_for_slot(
@@ -9594,6 +9658,7 @@ class SubtitleRenderWindow(QWidget):
         self._margin_check_timer.start()
         self._sync_subtitle_source_watcher()
         self._mark_project_dirty()
+        return track
 
     def _load_timing_track_file(
         self,
@@ -9631,13 +9696,15 @@ class SubtitleRenderWindow(QWidget):
         software_compensation_ms: int,
         keep_singer_label_text: bool,
         singer_filter: Optional[frozenset[str]] = None,
+        source_id: tuple[str, str, str | None] | None = None,
     ) -> TimingTrack:
         """Pure parse used from worker threads (no window state is touched)."""
-        if singer_filter is not None and Path(path).suffix.lower() == ".sug":
+        if (source_id or singer_filter is not None) and Path(path).suffix.lower() == ".sug":
             return self._subtitle_source_loader.load_sug(
                 Path(path),
                 software_compensation_ms=int(software_compensation_ms),
                 singer_filter=singer_filter,
+                source_id=source_id,
             )
         return self._load_timing_track_file(
             Path(path),
@@ -9645,12 +9712,20 @@ class SubtitleRenderWindow(QWidget):
             software_compensation_ms=int(software_compensation_ms),
         )
 
+    def _is_appended_sug(self, source: ExtraSubtitleSource) -> bool:
+        return bool(
+            source.track.sug_source_id and not source.snapshot
+            and self._subtitle_path is not None
+            and self._subtitle_source_key(source.path) != self._subtitle_source_key(self._subtitle_path)
+        )
+
     def _on_source_remove_requested(self, index: int) -> None:
         extra_index = int(index) - 1
         if not 0 <= extra_index < len(self._extra_sources):
             return
         source = self._extra_sources[extra_index]
-        if source.sug_axis_singer_ids is not None:
+        remove_file = source.sug_axis_singer_ids is not None and self._is_appended_sug(source)
+        if source.sug_axis_singer_ids is not None and not remove_file:
             # 分组副轴随主轴绑定，不单独移除（拖入/其他入口统一拦截）。
             fluent_info(
                 self,
@@ -9662,14 +9737,22 @@ class SubtitleRenderWindow(QWidget):
         confirmed = fluent_question(
             self,
             render_text("移除副字幕源"),
-            render_text("确定移除副字幕源「{name}」？\n（不会删除歌词文件本身）", name=source.name),
+            render_text("确定移除「{file}」的全部副字幕源？歌词文件会保留。", file=source.path.name)
+            if remove_file else render_text("确定移除副字幕源「{name}」？\n（不会删除歌词文件本身）", name=source.name),
             yes_text=render_text("移除"),
             no_text=render_text("取消"),
             default_cancel=True,
         )
         if not confirmed:
             return
-        del self._extra_sources[extra_index]
+        if remove_file:
+            key = self._subtitle_source_key(source.path)
+            self._extra_sources = [
+                s for s in self._extra_sources
+                if not s.track.sug_source_id or self._subtitle_source_key(s.path) != key
+            ]
+        else:
+            del self._extra_sources[extra_index]
         self._active_source_index = 0
         # 副字幕源序号整体前移，撤销记录里的轨道序号失效
         self._clear_undo_history()
@@ -9696,10 +9779,14 @@ class SubtitleRenderWindow(QWidget):
             return
         self._replace_source_file(track_index, Path(path_str))
 
+    @_suspend_source_reload
     def _replace_source_file(self, track_index: int, path: Path) -> None:
         """把 ``track_index`` 指向的源换成 ``path``。主字幕走既有的整体加载路径。"""
         if track_index <= 0:
-            self.load_subtitle_source(path)
+            if path.suffix.lower() == ".sug":
+                self.load_or_reload_sug(path)
+            else:
+                self.load_subtitle_source(path)
             return
         extra_index = track_index - 1
         if not 0 <= extra_index < len(self._extra_sources):
@@ -9713,6 +9800,9 @@ class SubtitleRenderWindow(QWidget):
                 render_text("该副字幕源来自主字幕 .sug 的分组拆分，随主轴绑定。"
                 "如需更换，请替换主字幕的歌词文件或先移除该副轴。"),
             )
+            return
+        if path.suffix.lower() == ".sug":
+            self._load_sug_extras(path, replace_extra=extra_index)
             return
         try:
             track = self._run_cancelable_io(
@@ -9752,6 +9842,8 @@ class SubtitleRenderWindow(QWidget):
         renamed = source.name == source.path.stem
         source.path = path
         source.track = track
+        source.source_baseline = None
+        source.snapshot = False
         # 名字是用户可见标识：只在它还是旧文件名（没被改过）时跟着新文件走。
         if renamed:
             source.name = path.stem
@@ -14172,6 +14264,9 @@ class SubtitleRenderWindow(QWidget):
                     lambda: self._project_controller.open_recovery(candidate),
                     label=render_text("读取恢复文件"),
                 )
+                prepared = self._prepare_project_data(loaded.data, attempt_generation)
+            except _ProjectAssemblySuperseded:
+                return False
             except (OSError, ValueError) as exc:
                 fluent_error(
                     self,
@@ -14191,13 +14286,14 @@ class SubtitleRenderWindow(QWidget):
                 )
                 return False
             return self._schedule_recovery_assembly(
-                candidate, loaded, attempt_generation
+                candidate, loaded, attempt_generation, prepared
             )
         finally:
             self._end_io_scope(scope, created)
 
     def _schedule_recovery_assembly(
-        self, candidate: RecoveryCandidate, loaded, recovered_from_generation: int
+        self, candidate: RecoveryCandidate, loaded, recovered_from_generation: int,
+        prepared: _PreparedProject,
     ) -> bool:
         data = loaded.data
         missing_resources = loaded.missing_resources
@@ -14225,7 +14321,7 @@ class SubtitleRenderWindow(QWidget):
                 self._clear_loaded_media()
                 if (
                     self._apply_project_data(
-                        data, generation=attempt_generation, token=token
+                        prepared, generation=attempt_generation, token=token
                     )
                     is False
                 ):

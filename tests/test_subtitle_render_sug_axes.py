@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from pathlib import Path
+
+import pytest
 
 import krok_helper  # noqa: F401 - ensures bundled SUG src is importable
 from strange_uta_game.backend.domain import (
@@ -465,6 +468,63 @@ def test_load_sug_axis_tracks_roundtrip_file(tmp_path: Path) -> None:
     ] == ["", "酱B2", "B", "", "", "", "B"]
 
 
+@pytest.mark.parametrize("grouped", [False, True])
+def test_legacy_sug_sources_have_stable_ids_on_independent_reads(tmp_path, grouped):
+    path = tmp_path / "old.sug"
+    project = _split_project()
+    if not grouped:
+        project.axis_groups.clear()
+    SugProjectParser.save(project, str(path))
+    original = json.loads(path.read_text(encoding="utf-8-sig"))
+    original.pop("track_id")
+    for group in original.get("axis_groups", []):
+        group.pop("id")
+    path.write_text(json.dumps(original), encoding="utf-8")
+
+    first = [axis.track.sug_source_id for axis in load_sug_axis_tracks(path)]
+    second = [axis.track.sug_source_id for axis in load_sug_axis_tracks(path)]
+    assert first == second
+    assert len(set(first)) == (2 if grouped else 1)
+    for project_id, track_id, group_id in first:
+        assert project_id == project.id and track_id
+        assert bool(group_id) == grouped
+
+
+def test_removed_singers_do_not_widen_a_group_to_all_singers():
+    project = _split_project()
+    project.axis_groups[1].singer_ids = ["removed"]
+    axis = sug_axis_tracks_from_project(project)[1]
+    assert not axis.singer_ids
+    assert all(line.is_blank for line in axis.track.lines)
+
+
+@pytest.mark.parametrize("scope", ["project", "track", "group", "ambiguous_legacy"])
+def test_same_name_and_singers_do_not_transfer_an_unmatched_edit(scope):
+    project = _split_project()
+    old = sug_axis_tracks_from_project(project)[1]
+    current = deepcopy(old.track)
+    current.lines[1].chars[0].role_label = "local"
+    if scope == "project":
+        project.id = "different"
+    elif scope == "track":
+        project.tracks[0].id = project.active_track_id = project.primary_track_id = "different"
+    elif scope == "group":
+        project.axis_groups[1].id = "different"
+    else:
+        current.sug_source_id = None
+        project.axis_groups.append(AxisGroup(name="副轴", singer_ids=["b"]))
+    axes = sug_axis_tracks_from_project(project)
+    slot = AxisSlotState(track=current, baseline=old.track, name=old.name, singer_ids=old.singer_ids)
+    plan = plan_split_axis_reload(
+        primary=None, primary_axis=axes[0], axis_extra_slots=[(0, slot)], axes=axes,
+    )
+    assert plan.removed_extra_indices == (0,)
+    assert plan.conflicts and not plan.extra_updates
+    assert plan.extra_additions
+    assert all(ch.role_label != "local" for addition in plan.extra_additions
+               for line in addition.track.lines for ch in line.chars)
+
+
 def test_split_axis_reload_merges_adds_and_removes() -> None:
     project = _split_project()
     old_axes = sug_axis_tracks_from_project(project)
@@ -472,6 +532,7 @@ def test_split_axis_reload_merges_adds_and_removes() -> None:
     # 副轴带上一点本地编辑（角色覆盖）
     current_extra = deepcopy(old_axes[1].track)
     current_extra.lines[1].chars[0].role_label = "自定义角色"
+    current_extra.sug_source_id = None  # 旧工程只能按名称或歌手集合匹配
     slot_track = deepcopy(old_axes[1].track)
 
     # 新解析：副轴改名（按歌手集合回退匹配）、新增「新轴」、源里微调了和声行时间
@@ -518,6 +579,7 @@ def test_split_axis_reload_merges_adds_and_removes() -> None:
 def test_split_axis_reload_drops_removed_group() -> None:
     project = _split_project()
     old_axes = sug_axis_tracks_from_project(project)
+    old_axes[1].track.sug_source_id = None  # 只有副组的旧式绑定
     new_project = _split_project()
     new_project.axis_groups = [AxisGroup(name="主轴", singer_ids=["a"], is_primary=True)]
     new_axes = sug_axis_tracks_from_project(new_project)
@@ -571,6 +633,7 @@ def test_combine_axis_reload_plans_merges_disjoint_slots() -> None:
     project = _split_project()
     axes = sug_axis_tracks_from_project(project)
 
+    axes[1].track.sug_source_id = None  # 旧式分组与整份副源共用同一文件
     # 新解析微调了和声行时间，让分轴计划本身也有变化
     changed_project = _split_project()
     changed_project.sentences[2].characters[0].timestamps = [2100]
@@ -644,6 +707,28 @@ def test_single_axis_reload_updates_primary_and_plain_extra() -> None:
     assert plan.primary_merge is not None
     assert plan.primary_merge.track.lines[0].chars[0].start_ms == 1500
     assert len(plan.extra_updates) == 1
+
+
+def test_project_resave_keeps_extensions_and_clears_overrides_by_source_id(tmp_path):
+    path = tmp_path / "grouped.sug"
+    a, b = sug_axis_tracks_from_project(_split_project())
+    doc = SubtitleProjectDocument(extra_sources=[
+        ExtraSubtitleSource(s.name, path, s.track, s.singer_ids) for s in (a, b)
+    ])
+    data = doc.to_project_data(screen={}, selected_scheme_key="", output={})
+    for i, item in enumerate(data["extra_subtitle_sources"]):
+        item["future_field"] = i
+        item["display_timing"] = {"follow_main": False}
+    doc.remember_project_data(data)
+    doc.extra_sources.reverse()
+    doc.extra_sources[1].sug_axis_singer_ids = None
+    extras = doc.to_project_data(screen={}, selected_scheme_key="", output={})["extra_subtitle_sources"]
+    assert [s["future_field"] for s in extras] == [1, 0]
+    assert all("display_timing" not in s for s in extras)
+    assert "sug_axis_singer_ids" not in extras[1]
+    doc.extra_sources[0].track.sug_source_id = ("new", "track", None)
+    result = doc.to_project_data(screen={}, selected_scheme_key="", output={})
+    assert "future_field" not in result["extra_subtitle_sources"][0]
 
 
 def test_project_document_persists_axis_filters() -> None:

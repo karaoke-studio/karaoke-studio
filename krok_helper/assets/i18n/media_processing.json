@@ -225,6 +225,7 @@
     "{name} 的轮廓解析失败：{exc}": ["Could not parse the outline in {name}: {exc}", "{name} の輪郭を解析できません：{exc}"],
     "工程中的字幕分轨信息无效，请重新导入字幕文件。": ["Invalid subtitle track split in the project. Import the subtitle file again.", "プロジェクト内の字幕トラック分割情報が無効です。字幕ファイルを再度読み込んでください。"],
     "歌词内容或行结构已变化，无法可靠匹配原有分轨。请重新导入原文件并确认分组；当前内容已保留。": ["The lyrics or line structure changed, so the original track split cannot be matched. Import the source file again and confirm the groups. Your current edits were kept.", "歌詞または行構成が変わったため、元のトラック分割を照合できません。元ファイルを再度読み込み、グループを確認してください。現在の内容は保持されています。"],
+    "SUG 工程、歌词轴或分组的 ID 缺失或重复。": ["A SUG project, track or group ID is missing or duplicated.", "SUG プロジェクト、歌詞トラックまたはグループの ID が不足または重複しています。"],
     "字幕文件仍在写入": ["The subtitle file is still being written.", "字幕ファイルは書き込み中です。"],
     "项目文件在检查期间发生了变化，请重试": ["The project file changed while it was being checked. Please try again.", "確認中にプロジェクトファイルが変更されました。再試行してください。"],
     "项目文件内容不是对象": ["The project file must contain a JSON object.", "プロジェクトファイルの内容が JSON オブジェクトではありません。"],

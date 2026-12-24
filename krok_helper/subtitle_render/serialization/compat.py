@@ -33,7 +33,8 @@ def merge_extensible_value(
         if path == ("extra_subtitle_sources", "[]"):
             # A removed source selection is owned state, not a future extension.
             # Replacing a grouped slot with a whole file must not revive it.
-            merged.pop("source_line_group", None)
+            for key in ("source_line_group", "sug_source_id", "sug_axis_singer_ids", "display_timing"):
+                merged.pop(key, None)
         for key, current_value in current.items():
             source_value = source.get(key)
             if isinstance(current_value, (dict, list)) and isinstance(
@@ -105,9 +106,16 @@ def _matching_source_list_index(
                 if str(source_value.get(identity_key) or "").strip() == identity:
                     if path == ("extra_subtitle_sources",) and (
                         source_value.get("source_line_group") != current_value.get("source_line_group")
+                        or source_value.get("sug_source_id") != current_value.get("sug_source_id")
                     ):
                         continue
                     return index
     if 0 <= fallback < len(source) and fallback not in used:
+        if path == ("extra_subtitle_sources",) and any(
+            isinstance(item, dict) and item.get("sug_source_id") is not None
+            for item in (source[fallback], current_value)
+        ):
+            # A different output can occupy the same position after a SUG split or reorder.
+            return None
         return fallback
     return None

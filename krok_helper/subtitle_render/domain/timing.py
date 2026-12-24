@@ -891,6 +891,8 @@ class TimingTrack:
     """Settings that most recently produced the persisted page plan."""
     source_line_group: Optional[SourceLineGroup] = None
     """Opt-in source slice; ordinary sources keep the whole-file contract."""
+    sug_source_id: tuple[str, str, str | None] | None = field(default=None, compare=False)
+    """Stable SUG project, editing track and optional group IDs, independent of content."""
 
     @property
     def char_count(self) -> int:

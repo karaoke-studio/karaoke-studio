@@ -73,7 +73,7 @@ from krok_helper.alignment.page import AlignmentPage
 from krok_helper.global_settings.page import SettingsDialogs, set_update_status
 from krok_helper.bilibili_publish.page import BilibiliPublishPage
 from krok_helper.hires.page import DropZoneCard, HiResPage
-from krok_helper.lyrics_search.page import LyricsSearchPage
+from krok_helper.lyrics_search.page import LyricsSearchPage, TimingLyrics
 from krok_helper.localization import (
     LocalizedText, apply_language, language_options, localized_processing_message, normalize_language, tr,
 )
@@ -1666,6 +1666,20 @@ class KrokHelperQtApp(QMainWindow):
             )
             return
 
+        if getattr(self, "_lyrics_timing_export_waiting_for_save", False):
+            return
+        if getattr(self, "_lyrics_timing_import_waiting_for_save", False):
+            show_fluent_info(self, _shell_text("正在保存当前打轴项目，请等待保存完成后再试。"))
+            return
+        if getattr(self, "_lyrics_tracks_pending", False) or (
+            KrokHelperQtApp._lyrics_timing_is_parsing_lyrics(timing_page)
+        ):
+            show_fluent_info(self, _shell_text("打轴模块正在解析歌词，请稍后再试。"))
+            return
+        if KrokHelperQtApp._lyrics_timing_is_analyzing_rubies(timing_page):
+            show_fluent_info(self, _shell_text("打轴模块正在分析注音，请稍后再试。"))
+            return
+
         try:
             payload = timing_page.export_to_next_payload()
         except Exception as exc:
@@ -1789,11 +1803,11 @@ class KrokHelperQtApp(QMainWindow):
             self,
             _shell_text("第 5 步已有打开的项目"),
             _shell_text(
-                "第 5 步已打开项目「{project_name}」，其主字幕不是「{filename}」。\n"
-                "要如何安置「{filename}」的打轴结果？\n\n"
-                "· 新建视频渲染项目：先保存或放弃当前项目，再为这份打轴新建项目\n"
-                "· 直接导入：替换当前项目的主字幕，样式与背景保留\n"
-                "· 新建字幕轨道：作为副字幕源加入当前项目，与现有主字幕同时显示",
+                "第 5 步已打开其他项目「{project_name}」。\n"
+                "如何导入「{filename}」的全部歌词轴和分组？\n\n"
+                "· 新建视频渲染项目会先询问是否保存当前项目。\n"
+                "· 直接导入会替换主字幕及其分轴，保留当前样式。\n"
+                "· 新建字幕轨道会全部添加为副字幕源，保留主字幕和媒体。",
                 project_name=project_name,
                 filename=source_path.name,
             ),
@@ -2348,6 +2362,9 @@ class KrokHelperQtApp(QMainWindow):
         project = getattr(store, "project", None)
         if project is None:
             project = getattr(editor, "_project", None)
+        tracks = getattr(project, "tracks", None) or ()
+        if len(tracks) > 1 or any(t.axis_groups or t.sentences for t in tracks):
+            return True
         if project is not None and bool(getattr(project, "sentences", None)):
             return True
 
@@ -2376,11 +2393,53 @@ class KrokHelperQtApp(QMainWindow):
         file_loader = getattr(editor, "_file_loader", None)
         return getattr(file_loader, "_lyric_thread", None) is not None
 
-    def _finish_import_lyrics_to_timing(
-        self, timing_page: object, lyrics_text: str
-    ) -> None:
+    @staticmethod
+    def _lyrics_timing_is_analyzing_rubies(timing_page: object) -> bool:
+        """The host import starts SUG's automatic ruby analysis in the background."""
+        editor = getattr(timing_page, "editorInterface", None)
+        checker = getattr(editor, "is_ruby_analysis_in_progress", None)
+        if not callable(checker):
+            return False
         try:
-            imported = bool(timing_page.import_lyrics_from_text(lyrics_text))
+            return bool(checker())
+        except Exception:
+            logging.getLogger(__name__).warning("检查注音分析状态失败", exc_info=True)
+            return False
+
+    def _finish_import_lyrics_to_timing(
+        self, timing_page: object, lyrics: TimingLyrics, *, mode: str = "create"
+    ) -> None:
+        if callable(getattr(timing_page, "import_lyric_tracks", None)):
+            main, translation = lyrics.original, lyrics.translation
+            kwargs = {}
+            if main is None and mode != "append":
+                # SUG requires a main track when creating or replacing a project.
+                main, translation = translation, None
+                kwargs["main_name"] = "中文翻译"
+            signal = timing_page.lyric_tracks_import_finished
+
+            def finished(success, message, _track_ids):
+                signal.disconnect(finished)
+                self._lyrics_tracks_pending = False
+                if success:
+                    self._show_module(WORKFLOW_LYRICS_TIMING)
+                else:
+                    show_fluent_error(self, _shell_text("导入到打轴失败：\n{error}", error=message))
+
+            self._lyrics_tracks_pending = True
+            signal.connect(finished)
+            try:
+                accepted = timing_page.import_lyric_tracks(
+                    main=main, translation=translation, mode=mode, **kwargs
+                )
+            except Exception as exc:
+                finished(False, str(exc), [])
+                return
+            if not accepted:
+                finished(False, timing_page.last_lyric_tracks_import_error, [])
+            return
+        try:
+            imported = bool(timing_page.import_lyrics_from_text(lyrics.original or lyrics.translation))
         except Exception as exc:
             show_fluent_error(self, _shell_text("导入到打轴失败：\n{error}", error=exc))
             return
@@ -2389,7 +2448,7 @@ class KrokHelperQtApp(QMainWindow):
         self._show_module(WORKFLOW_LYRICS_TIMING)
 
     def _create_fresh_lyrics_timing_project_and_import(
-        self, timing_page: object, lyrics_text: str
+        self, timing_page: object, lyrics: TimingLyrics
     ) -> None:
         """新建干净的 SUG 空项目，再导入歌词并切到打轴页。"""
         editor = getattr(timing_page, "editorInterface", None)
@@ -2420,11 +2479,11 @@ class KrokHelperQtApp(QMainWindow):
                 return
 
         KrokHelperQtApp._finish_import_lyrics_to_timing(
-            self, timing_page, lyrics_text
+            self, timing_page, lyrics
         )
 
     def _save_lyrics_timing_then_import_fresh(
-        self, timing_page: object, lyrics_text: str
+        self, timing_page: object, lyrics: TimingLyrics
     ) -> None:
         """先异步保存当前 SUG 项目，保存成功后新建空项目并导入歌词。"""
         if getattr(self, "_lyrics_timing_import_waiting_for_save", False):
@@ -2485,7 +2544,7 @@ class KrokHelperQtApp(QMainWindow):
             QTimer.singleShot(
                 0,
                 lambda: KrokHelperQtApp._create_fresh_lyrics_timing_project_and_import(
-                    self, timing_page, lyrics_text
+                    self, timing_page, lyrics
                 ),
             )
 
@@ -2506,62 +2565,94 @@ class KrokHelperQtApp(QMainWindow):
             # 未命名项目取消了「保存」对话框，或当前已有保存任务在进行中。
             disconnect_callbacks()
 
-    def _import_current_lyrics_to_timing(self, lyrics_text: str | None = None) -> None:
+    def _import_current_lyrics_to_timing(self, lyrics: TimingLyrics | None = None) -> None:
         """把歌词检索页选中的那条交给第 4 步打轴。
 
-        "有没有可导入的歌词"由检索页自己判断（它持有候选与预览）；若打轴
-        模块当前已有数据，先由用户选择「保存后新建项目 / 直接覆盖 / 取消」，
-        避免静默覆写已有打轴进度。
+        在检索页冻结当前筛选结果，分轴导入时保留原文、译文各自的时间。
+        已有打轴工程时可保存后新建、覆盖或追加。
         """
-        if lyrics_text is None:
-            lyrics_text = self.lyrics_page.current_lyrics_for_timing()
-        if lyrics_text is None:
+        from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice
+
+        if getattr(self, "_lyrics_timing_import_waiting_for_save", False) or getattr(
+            self, "_lyrics_timing_export_waiting_for_save", False
+        ):
+            show_fluent_info(self, _shell_text("正在保存当前打轴项目，请等待保存完成后再试。"))
             return
+        if getattr(self, "_lyrics_tracks_pending", False):
+            show_fluent_info(self, _shell_text("打轴模块正在解析歌词，请稍后再试。"))
+            return
+        if lyrics is None:
+            lyrics = self.lyrics_page.tracks_for_timing()
+            if lyrics is None:
+                return
+            if lyrics.original and lyrics.translation:
+                choice = fluent_choice(
+                    self, _shell_text("导入歌词"),
+                    _shell_text("这首歌有中文译文。要将原文和译文分别导入两条歌词轴吗？"),
+                    (_shell_text("原文和译文分轴"), _shell_text("仅当前预览"), _shell_text("取消")),
+                )
+                if choice == 1:
+                    lyrics = lyrics.preview_only()
+                elif choice != 0:
+                    return
         lyrics_timing_page = getattr(self, "lyrics_timing_page", None)
         loader = getattr(self, "_page_loader", None)
         if lyrics_timing_page is None and loader is not None:
             loader.request(
-                WORKFLOW_LYRICS_TIMING, lambda: self._import_current_lyrics_to_timing(lyrics_text)
+                WORKFLOW_LYRICS_TIMING, lambda: self._import_current_lyrics_to_timing(lyrics)
             )
             return
-        if lyrics_timing_page is None or not hasattr(lyrics_timing_page, "import_lyrics_from_text"):
+        batch = callable(getattr(lyrics_timing_page, "import_lyric_tracks", None))
+        if not batch and (
+            (lyrics.original and lyrics.translation)
+            or not hasattr(lyrics_timing_page, "import_lyrics_from_text")
+        ):
             show_fluent_error(self, _shell_text("打轴模块尚未准备好，无法导入歌词。"))
-            return
-        if getattr(self, "_lyrics_timing_import_waiting_for_save", False):
-            show_fluent_info(self, _shell_text("正在保存当前打轴项目，请等待保存完成后再试。"))
             return
         if KrokHelperQtApp._lyrics_timing_is_parsing_lyrics(lyrics_timing_page):
             show_fluent_info(self, _shell_text("打轴模块正在解析歌词，请稍后再试。"))
             return
+        if KrokHelperQtApp._lyrics_timing_is_analyzing_rubies(lyrics_timing_page):
+            show_fluent_info(self, _shell_text("打轴模块正在分析注音，请稍后再试。"))
+            return
 
+        mode = "create"
         if KrokHelperQtApp._lyrics_timing_has_data(lyrics_timing_page):
-            from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
-                fluent_choice,
-            )
+            buttons = [_shell_text("保存后新建项目"), _shell_text("直接覆盖")]
+            if batch:
+                buttons.append(_shell_text("追加为新轴"))
+            buttons.append(_shell_text("取消"))
 
             choice = fluent_choice(
                 self,
                 _shell_text("打轴模块已有数据"),
-                _shell_text(
+                _shell_text("保存后新建项目会先保存当前工程。直接覆盖会替换所有歌词轴和分组。追加为新轴会保留现有内容。")
+                if batch else _shell_text(
                     "歌词打轴模块当前已有项目数据，继续导入将影响现有内容。\n"
                     "请选择处理方式：\n\n"
                     "· 保存后新建项目：先保存当前打轴项目，再新建空项目并导入新歌词\n"
                     "· 直接覆盖：不保存当前项目，直接用新歌词覆盖当前歌词内容\n"
                     "· 取消：中止本次导入，保留现有内容"
                 ),
-                (_shell_text("保存后新建项目"), _shell_text("直接覆盖"), _shell_text("取消")),
+                tuple(buttons),
                 default=0,
             )
             if choice == 0:
                 KrokHelperQtApp._save_lyrics_timing_then_import_fresh(
-                    self, lyrics_timing_page, lyrics_text
+                    self, lyrics_timing_page, lyrics
                 )
                 return
-            if choice != 1:
+            if choice == 1:
+                mode = "replace"
+            elif batch and choice == 2:
+                # Media may already be loaded before SUG has created a project.
+                store = getattr(lyrics_timing_page, "_store", None)
+                mode = "create" if store is not None and store.project is None else "append"
+            else:
                 return
 
         KrokHelperQtApp._finish_import_lyrics_to_timing(
-            self, lyrics_timing_page, lyrics_text
+            self, lyrics_timing_page, lyrics, mode=mode
         )
 
     def _set_panel_enabled(self, panel: QWidget, enabled: bool):
