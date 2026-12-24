@@ -365,9 +365,9 @@ def test_the_button_adds_a_blank_title_and_the_arrow_offers_the_other_one(make_b
     board = make_board(TitleOverlay(name="a"))
     shown = []
     monkeypatch.setattr(board, "_popup", lambda menu, at: shown.append(menu))
-    QTest.mouseClick(board.add_button.button, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(board.add_button, Qt.MouseButton.LeftButton)
     assert shown == [] and len(board.titles) == 2 and board.title.text_template == board.title.name
-    QTest.mouseClick(board.add_button.dropButton, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(board.add_button.arrow, Qt.MouseButton.LeftButton)
     (menu,) = shown
     assert [action.text() for action in menu.actions()] == ["空白标题", "开场曲名"] and len(board.titles) == 2
     menu.actions()[1].trigger()

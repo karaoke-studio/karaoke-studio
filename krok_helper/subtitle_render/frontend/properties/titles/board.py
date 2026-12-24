@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QPoint, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader
 from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import Action, FlowLayout, FluentIcon as FIF, PrimarySplitPushButton, RoundMenu
+from qfluentwidgets import Action, FlowLayout, FluentIcon as FIF, RoundMenu
 
 from ....domain.background import BackgroundSource, background_sequence_frame_path
 from ....domain.models import (
@@ -46,6 +46,7 @@ from ..controls.widgets import style_pills
 from ..layout_preview import LayoutSource, VideoStill
 from ..text import bind, caption, icon_tip, t
 from . import placement, segments
+from .add_button import AddButton
 from .canvas import TitleCanvas
 from .picture import sprites, titles_clip
 from .purposes import PURPOSES, opening_title, unique_name
@@ -147,11 +148,11 @@ class TitleBoard(QWidget):
         tools = QHBoxLayout(actions)
         tools.setContentsMargins(0, 0, 0, 0)
         tools.setSpacing(4)
-        self.add_button = caption(PrimarySplitPushButton(FIF.ADD, "添加标题", self.track_card))
+        self.add_button = caption(AddButton(FIF.ADD, "添加标题", self.track_card))
         self.add_button.setFixedHeight(32)
         self.add_button.clicked.connect(lambda: self.add_purpose("blank"))
-        icon_tip(self.add_button.dropButton, "选择要添加的标题")
-        self.add_button.dropDownClicked.connect(lambda: self._popup(
+        icon_tip(self.add_button.arrow, "选择要添加的标题")
+        self.add_button.arrow.clicked.connect(lambda: self._popup(
             self.add_menu(), self.add_button.mapToGlobal(QPoint(0, self.add_button.height() + 4))))
         self.copy_button = tool_button(FIF.COPY, "复制标题", lambda: self.duplicate(self.current), self.track_card)
         self.delete_button = tool_button(FIF.DELETE, "删除标题", lambda: self.remove(self.current), self.track_card)
