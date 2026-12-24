@@ -317,6 +317,14 @@ jobs:
       arch: arm64
       ref: ${{ inputs.release_tag || github.ref }}
 
+  report-windows-arm64:
+    name: Report missing Windows ARM64 package
+    needs: check-windows-arm64
+    if: needs.check-windows-arm64.outputs.passed != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "::warning title=没有 ARM64 包::Windows ARM64 包没有打成或没有通过检查，发版时不含它，其他平台不受影响。"
+
   build-macos:
     name: Build macOS
     # Keep Apple Silicon while avoiding the macOS 26 runner allocation failures.
@@ -645,10 +653,6 @@ jobs:
         with:
           name: KaraokeStudio-windows-arm64
           path: release-assets/windows-arm64
-
-      - name: Report missing Windows ARM64 package
-        if: needs.check-windows-arm64.outputs.passed != 'true'
-        run: echo "::warning title=没有 ARM64 包::Windows ARM64 包没有打成或没有通过检查，本次发版不含它，其他平台不受影响。"
 
       - name: Download macOS artifact
         uses: actions/download-artifact@v4
