@@ -169,9 +169,11 @@ from krok_helper.subtitle_render.frontend.preview.preview_progress import (
     render_progress_reporter,
 )
 from krok_helper.subtitle_render.engine.style.title_semantics import (
+    drop_hidden_title_rows,
     resolve_title_text,
     title_available_tags,
     title_show_specs,
+    title_template_rows,
 )
 from krok_helper.subtitle_render.engine.layout.page.plan import (
     build_legacy_page_plan,
@@ -8206,6 +8208,7 @@ class SubtitleRenderWindow(QWidget):
         if self._title_source_active:
             title = self._active_title_overlay()
             if title is not None and self._timing_track is not None:
+                title = drop_hidden_title_rows(title, self._timing_track)
                 title = replace(
                     title,
                     text_template=resolve_title_text(title, self._timing_track),
@@ -10719,6 +10722,7 @@ class SubtitleRenderWindow(QWidget):
                 duration=3000,
             )
             return
+        title = drop_hidden_title_rows(title, self._timing_track)
         row_symbols, inline_symbols = migrate_title_guide_symbols(
             title.text_template,
             title.guide_symbols,
@@ -10743,17 +10747,17 @@ class SubtitleRenderWindow(QWidget):
             duration=2500,
         )
 
+    def _title_template_rows(self, title: TitleOverlay, rows: list[int]) -> list[int]:
+        """歌词列表只列显示出来的标题行；写回模板前换成模板行号。"""
+        if self._timing_track is None:
+            return rows
+        shown = title_template_rows(title, self._timing_track)
+        return [shown[int(row)] for row in rows if 0 <= int(row) < len(shown)]
+
     def _on_lyrics_role_changed(self, row: int, role_name: str) -> None:
         """用户修改了某句歌词的角色时，将角色名写入该行所有字素（当前选中源）。"""
         if self._title_source_active:
-            title = self._active_title_overlay()
-            if title is None:
-                return
-            lines = title.text_template.split("\n")
-            if not 0 <= row < len(lines):
-                return
-            label = role_name.strip() if role_name else None
-            self._set_title_role_labels(row, [label] * len(lines[row]))
+            self._on_lyrics_roles_changed([row], role_name)
             return
         track = self._active_track()
         if track is None:
@@ -10772,7 +10776,9 @@ class SubtitleRenderWindow(QWidget):
             title = self._active_title_overlay()
             if title is None:
                 return
-            assignment = assign_role_to_title_rows(title, rows, role_name)
+            assignment = assign_role_to_title_rows(
+                title, self._title_template_rows(title, rows), role_name
+            )
             if assignment is None:
                 return
             if assignment.role_label:
@@ -11357,10 +11363,9 @@ class SubtitleRenderWindow(QWidget):
             valid_rows = tuple(
                 sorted(
                     {
-                        int(row)
-                        for row in rows
-                        if 0 <= int(row) < len(title.text_template.split("\n"))
-                        and title.guide_symbols.get(int(row)) is not None
+                        row
+                        for row in self._title_template_rows(title, rows)
+                        if title.guide_symbols.get(row) is not None
                     }
                 )
             )

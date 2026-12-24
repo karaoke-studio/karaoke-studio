@@ -32,8 +32,10 @@ from krok_helper.subtitle_render.domain.timing import (
 )
 from krok_helper.subtitle_render.engine.render.render_ir import title_to_ir
 from krok_helper.subtitle_render.engine.style.title_semantics import (
+    drop_hidden_title_rows,
     resolve_title_text,
     title_available_tags,
+    title_template_rows,
 )
 from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
     LyricsPanel,
@@ -359,6 +361,40 @@ def test_title_outer_whitespace_keeps_roles_and_guides_aligned():
     assert ir["resolved_role_labels"] == [[], [None, None, "主唱", "副唱"], ["副唱"]]
     assert [row for row, _ in ir["guide_symbols"]] == [1]
     assert [(row, index) for row, index, _ in ir["inline_guide_symbols"]] == [(1, 3)]
+
+
+def test_hidden_empty_tag_rows_do_not_shift_roles_and_guides():
+    """歌手为空时第一行不显示，曲名仍用自己那一行的角色和导唱符。"""
+    track = TimingTrack(meta=TimingTrackMeta(title="曲名"), lines=_title_track().lines)
+    hidden, shown = _bitmap_symbol("a.png", count=2), _bitmap_symbol("a.png", count=3)
+    title = TitleOverlay(
+        enabled=True,
+        text_template="\n{artist}\n\n{title}\nAB\n{album}",
+        char_role_labels=[[], ["红"] * 8, [], ["蓝"] * 7, [None, "绿"], ["红"] * 7],
+        guide_symbols={1: hidden, 3: shown, 5: hidden},
+        inline_guide_symbols={(1, 0): hidden, (4, 1): shown},
+    )
+    assert title_template_rows(title, track) == [0, 3, 4]
+
+    ir = title_to_ir(track, Style(), overlay=title, duration_ms=60000)
+    assert ir["text"] == "\n曲名\nAB"
+    assert ir["resolved_role_labels"] == [[], ["蓝", "蓝"], [None, "绿"]]
+    assert [(row, guide["count"]) for row, guide in ir["guide_symbols"]] == [(1, 3)]
+    assert [
+        (row, index, guide["count"]) for row, index, guide in ir["inline_guide_symbols"]
+    ] == [(2, 1, 3)]
+
+    # 去掉隐藏行后再解析一次，结果不变；没有隐藏行时原样返回。
+    trimmed = drop_hidden_title_rows(title, track)
+    assert resolve_title_text(trimmed, track) == ir["text"]
+    assert drop_hidden_title_rows(trimmed, track) is trimmed
+
+
+def test_drop_hidden_title_rows_accepts_missing_role_rows():
+    track = TimingTrack(meta=TimingTrackMeta(title="曲名"))
+    title = TitleOverlay(text_template="{artist}\n{title}", char_role_labels=[["红"] * 8])
+    trimmed = drop_hidden_title_rows(title, track)
+    assert (trimmed.text_template, trimmed.char_role_labels) == ("{title}", [[]])
 
 
 def test_title_list_rows_match_the_template_after_leading_blank_row(qapp):

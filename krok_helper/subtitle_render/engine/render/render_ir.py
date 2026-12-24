@@ -7,6 +7,7 @@ from typing import Any
 from krok_helper.subtitle_render.engine.layout.layout_context import roll_shift_scope
 from krok_helper.subtitle_render.engine.layout.plan.semantic import layout_pass
 from krok_helper.subtitle_render.engine.style.title_semantics import (
+    drop_hidden_title_rows,
     resolve_title_overlay,
     resolve_title_role_overlay,
     resolve_title_text,
@@ -122,6 +123,7 @@ def title_to_ir(
     title = resolve_title_overlay(style, overlay)
     if title is None or not title.enabled:
         return None
+    title = drop_hidden_title_rows(title, track)
     text = resolve_title_text(title, track)
     if not any(line.strip() for line in text.split("\n")):
         return None

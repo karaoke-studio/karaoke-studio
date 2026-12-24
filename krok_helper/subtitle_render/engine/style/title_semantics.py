@@ -344,6 +344,43 @@ def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
     逐字角色和导唱符也按这些位置对位。只清理占位符之间的模板分隔符，以及空标签
     与文字之间留下的空白。整段没有可见文字时返回空串。
     """
+    return "\n".join(text for _, text in _resolve_title_rows(title, track))
+
+
+def title_template_rows(title: TitleOverlay, track: TimingTrack) -> list[int]:
+    """显示出来的每一行对应模板的第几行；首尾被去掉的空标签行不在其中。"""
+    return [row for row, _ in _resolve_title_rows(title, track)]
+
+
+def drop_hidden_title_rows(title: TitleOverlay, track: TimingTrack) -> TitleOverlay:
+    """去掉不显示的模板行，连同它的角色和导唱符，使行号与显示文字一致。"""
+    rows = title_template_rows(title, track)
+    template = (title.text_template or "").split("\n")
+    if len(rows) == len(template):
+        return title
+    labels = title.char_role_labels
+    shown = {row: index for index, row in enumerate(rows)}
+    return replace(
+        title,
+        text_template="\n".join(template[row] for row in rows),
+        char_role_labels=[labels[row] if row < len(labels) else [] for row in rows],
+        guide_symbols={
+            shown[row]: symbol
+            for row, symbol in title.guide_symbols.items()
+            if row in shown
+        },
+        inline_guide_symbols={
+            (shown[row], index): symbol
+            for (row, index), symbol in title.inline_guide_symbols.items()
+            if row in shown
+        },
+    )
+
+
+def _resolve_title_rows(
+    title: TitleOverlay, track: TimingTrack
+) -> list[tuple[int, str]]:
+    """逐行返回 ``(模板行号, 显示文字)``；没有可见文字时只有一个空行。"""
     lookup = {name.lower(): value for name, value in _title_tags(track)}
     rows = [
         _resolve_title_line(_CONTROL_CHAR_RE.sub(" ", line), lookup)
@@ -351,15 +388,15 @@ def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
     ]
     visible = [index for index, (text, _) in enumerate(rows) if text.strip()]
     if not visible:
-        return ""
+        return [(0, "")]
     first, last = visible[0], visible[-1]
     # 首尾的空标签行连同它与文字之间的空行一起去掉，外侧手写的空行保留。
     head_end = next((i for i in range(first) if rows[i][1]), first)
     tail_start = next(
         (i + 1 for i in range(len(rows) - 1, last, -1) if rows[i][1]), last + 1
     )
-    kept = [*rows[:head_end], *rows[first : last + 1], *rows[tail_start:]]
-    return "\n".join("".join(title_line_units(text)) for text, _ in kept)
+    kept = [*range(head_end), *range(first, last + 1), *range(tail_start, len(rows))]
+    return [(row, "".join(title_line_units(rows[row][0]))) for row in kept]
 
 
 def _resolve_title_line(line: str, lookup: dict[str, str]) -> tuple[str, bool]:
