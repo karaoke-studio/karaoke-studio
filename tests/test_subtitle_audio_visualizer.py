@@ -936,6 +936,31 @@ def test_tunnel_on_the_beat_flares_and_depends_only_on_its_time(binary, tmp_path
 
 
 @pytest.mark.real_skia
+def test_hexagon_tunnel_leaves_no_hole_in_its_corners(binary, tmp_path) -> None:
+    """CPU 渲染按粗描边圈定柔光的范围，转角处曾漏掉支点上的那一个像素。"""
+    from PyQt6.QtWidgets import QApplication
+
+    from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
+    from test_subtitle_skia_protocol import collect
+
+    QApplication.instance() or QApplication([])
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"corner")
+    config = AudioVisualizerConfig(enabled=True, preset="audio_tunnel", variant="hexagon", meter="4/4",
+                                   show_background=False, show_progress=False)
+    features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: _song(4, 0.5, bars=5),
+                               cache_dir=tmp_path / "cache")
+    ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+    with SkiaRendererProcess(binary, selection=SkiaSelection("raster", "none", True)) as process:
+        process.configure(TimingTrack(), Style(), width=1920, height=1080, fps=60, duration_ms=8_000,
+                          audio_visualizer=ir)
+        frame = collect(process, [3_400])[0][0]
+    shown = (frame[..., :3].astype(int) * frame[..., 3:]).sum(axis=2) // 255
+    around = np.stack([shown[:-2, 1:-1], shown[2:, 1:-1], shown[1:-1, :-2], shown[1:-1, 2:]])
+    assert (around.min(axis=0) - shown[1:-1, 1:-1]).max() < 60
+
+
+@pytest.mark.real_skia
 def test_tunnel_on_the_beat_draws_without_any_beats(binary, tmp_path) -> None:
     audio = tmp_path / "quiet.wav"
     audio.write_bytes(b"quiet")

@@ -218,10 +218,12 @@ void strokeArms(SkCanvas& canvas, const SkPath& path, SkPoint center, float radi
     SkPaint paint;
     paint.setBlendMode(SkBlendMode::kPlus);
     paint.setShader(builder.makeShader());
+    // The shader fades to nothing inside `reach`, so this only matters where a stroke turns: without
+    // it the inner side of a corner can leave out the one pixel on its pivot.
+    paint.setAntiAlias(true);
     const float reach = wide * .5f + 1.f;
     if (canvas.recordingContext()) {
         // A band between two ovals needs no path rendering on the GPU.
-        paint.setAntiAlias(true);
         const float inner = std::max((hexagon ? radius * .8660254f : radius) - reach, 0.f), outer = radius + reach;
         const auto oval = [&](float r) {
             return SkRRect::MakeOval(SkRect::MakeLTRB(center.x() - r, center.y() - r, center.x() + r, center.y() + r));
