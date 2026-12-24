@@ -269,6 +269,7 @@ from krok_helper.subtitle_render.domain.models import (
     resolve_lit_bpm_timing,
     resolve_volume_appearance,
 )
+from krok_helper.subtitle_render.domain.timing import TimingTrack
 from krok_helper.subtitle_render.settings.effect_presets import (
     EffectPreset,
     InMemoryEffectPresetLibrary,
@@ -4299,12 +4300,12 @@ class PropertyPanel(QWidget):
         """在特效页选中一个特效（键见 ``effect_track.SLOTS``）。"""
         self._effect_board.select(key)
 
-    def set_effect_lines(self, rows: tuple, effects: tuple, text: str = "") -> None:
-        """歌词列表里选中的行号、各行的 ``LineEffects``，以及单选时的歌词文字。"""
-        self._effect_lines = rows, effects, text
+    def set_effect_lines(self, rows: tuple, effects: tuple, track: Optional[TimingTrack] = None) -> None:
+        """歌词列表里选中的行号、各行的 ``LineEffects``，以及这些行所在的歌词。"""
+        self._effect_lines = rows, effects, track
         board = getattr(self, "_effect_board", None)
         if board is not None:
-            board.set_lines(rows, effects, text)
+            board.set_lines(rows, effects, track)
 
     def show_line_effects(self) -> None:
         """翻到特效页，只编辑选中的行。页面还没建好时，建好后再切换。"""
@@ -4588,6 +4589,9 @@ class PropertyPanel(QWidget):
         """The lyrics or the background video changed."""
         if hasattr(self, "_layout_stage"):
             self._layout_stage.reload()
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.refresh_lyrics()
 
     def _editable_layout(self):
         source = self._current_layout_source()

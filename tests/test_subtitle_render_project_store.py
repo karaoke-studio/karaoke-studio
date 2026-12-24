@@ -4858,7 +4858,7 @@ def test_double_click_effect_column_edits_that_line_on_the_effects_page(qapp, mo
         assert board.scope() == "lines" and board.lines.rows == (1,)
         assert board.scope_bar.title.toolTip() == "第 2 行：えお"
         board.lines.set_mode("volume", "off")
-        board.lines.apply_pair("glow")
+        board.lines._choose("entry.anim", entry_anim="glow_in", exit_anim="glow_out")
         line = track.lines[1]
         assert line.volume_head_override is False
         assert (line.animation_override.entry_anim, line.animation_override.exit_anim) == ("glow_in", "glow_out")

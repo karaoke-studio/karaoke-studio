@@ -1,4 +1,4 @@
-"""特效舞台的取帧：把当前全部特效叠在一句样句上，边播边渲染。
+"""特效舞台的取帧：把当前全部特效叠在一行歌词上，边播边渲染。
 
 和悬停小样不同，舞台要跟着设置连续变化：每次改动只重新编译一次场景，然后从播放
 位置往后一小批一小批地取帧，先到的先画。渲染走与预览、导出相同的 Skia 场景编译和
@@ -8,8 +8,9 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import logging
+import math
 import threading
 import time
 from typing import Callable, Optional
@@ -19,7 +20,7 @@ from PyQt6.QtGui import QImage
 
 from krok_helper.subtitle_render.engine.layout.display.signal import signal_lead_in_ms
 from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailClip, crop_loop, thumbnail_style
-from .preview_samples import ANIMATION_PREVIEW_SING_DURATION_MS, sample_lyric_track
+from .stage_lyrics import StageLyric
 
 _log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ _EFFECT_OFF = {
 
 @dataclass(frozen=True)
 class StageTimeline:
-    """样句的五个分界点（毫秒）：入场、开唱前、演唱、退场依次相接。
+    """歌词的五个分界点（毫秒）：入场、开唱前、演唱、退场依次相接。
 
     ``position`` 用与演出轨相同的阶段坐标：0 是入场开头，2.5 是演唱正中。
     """
@@ -84,13 +85,42 @@ class StageTimeline:
 class StageScene:
     clip: ThumbnailClip
     timeline: StageTimeline
+    lyric: StageLyric
+    width: int
+    """按正常字号显示时的画布宽度；歌词更长时画布要比它宽。"""
+    font_size: float
+
+    def widened_to(self, width: int) -> "StageScene":
+        """换一个画布宽度，在舞台上占的宽度不变，字相应变小或变大。"""
+        clip = self.clip
+        pixels = clip.logical_size[0] * clip.dpr
+        return replace(self, clip=replace(clip, logical_size=(width, clip.logical_size[1]), dpr=pixels / width))
+
+    def fitted_to(self, rows) -> "StageScene":
+        """按量出来的行宽放宽画布，一整行都看得到；宽度合适时原样返回。"""
+        if not rows:
+            return self
+        # 音量柱和指示灯在歌词左边，不算在行宽里。
+        style = self.clip.style
+        side = self.font_size * (2 if style.volume_enabled or style.lit_enabled else 1)
+        width = max(math.ceil(rows[0].rect[2] + side * 2), self.width)
+        now = self.clip.logical_size[0]
+        return self if abs(width - now) <= now * .02 else self.widened_to(width)
 
 
 def stage_scene(
-    style, pixel_width: int, font_px: float, *, output_height: int, solo: str = "", reverse: bool = False,
+    lyric: StageLyric, pixel_width: int, font_px: float, *, output_height: int, solo: str = "", canvas_width: int = 0,
 ) -> StageScene:
-    """样句加当前特效。画布高度取成片高度，按成片高度换算的特效才和导出一样大。"""
-    overrides = {"lit_enabled": style.lit_enabled, "volume_enabled": style.volume_enabled}
+    """一行歌词加当前特效。画布高度取成片高度，按成片高度换算的特效才和导出一样大。
+
+    ``canvas_width`` 是同一行上次放宽后的宽度，已知时不必再量一遍。
+    """
+    style = lyric.style
+    overrides = {
+        "lit_enabled": style.lit_enabled, "volume_enabled": style.volume_enabled,
+        "lower_ruby_enabled": style.lower_ruby_enabled and not style.vertical,
+        "right_to_left": style.right_to_left and not style.vertical,
+    }
     if solo:
         for key, off in _EFFECT_OFF.items():
             if key != solo:
@@ -101,19 +131,20 @@ def stage_scene(
     fade = max(int(look.exit_fade_ms), 0) if look.exit_anim != "none" else 0
     shown = 1000
     ready = shown + max(entry, 300)
-    sing = max(ready + 400, shown + min(signal_lead_in_ms(look), 6000))
-    done = sing + ANIMATION_PREVIEW_SING_DURATION_MS
+    countdown = signal_lead_in_ms(look, volume_duration_override_ms=lyric.line.volume_duration_override_ms)
+    sing = max(ready + 400, shown + min(countdown, 6000))
+    done = sing + lyric.duration_ms
     gone = done + 300 + fade
     # 退场粒子会比文字多留一会儿，再空一小段才回到开头。
     timeline = StageTimeline((shown - 100, ready, sing, done, gone + 500))
-    track = sample_lyric_track(sing, display_start_ms=shown, display_end_ms=gone)
-    track.lines[0].wipe_reverse = reverse
-
-    dpr = font_px / max(float(look.font_size_px or 0), 1.0)
-    logical = max(round(pixel_width / dpr), 1), max(int(output_height), 1)
-    times = tuple(range(timeline.bounds[0], timeline.bounds[-1], FRAME_STEP_MS))
-    return StageScene(ThumbnailClip(track=track, style=look, logical_size=logical, dpr=dpr,
-                                    times_ms=times, duration_ms=gone + 1500), timeline)
+    size = max(lyric.font_size_px(), 1.0)
+    width = max(round(pixel_width * size / font_px), 1)
+    logical = max(width, canvas_width), max(int(output_height), 1)
+    clip = ThumbnailClip(
+        track=lyric.placed(sing, shown_ms=shown, gone_ms=gone), style=look, logical_size=logical,
+        dpr=pixel_width / logical[0], times_ms=tuple(range(timeline.bounds[0], timeline.bounds[-1], FRAME_STEP_MS)),
+        duration_ms=gone + 1500, measure_rows=True)
+    return StageScene(clip, timeline, lyric, width, size)
 
 
 @dataclass
@@ -330,7 +361,10 @@ class StageFeed(QObject):
                     if renderer is None:
                         renderer = self._make_renderer()
                     if opened != frames.revision:
-                        renderer.open(frames.scene.clip)
+                        fitted = frames.scene.fitted_to(renderer.open(frames.scene.clip))
+                        if fitted is not frames.scene:
+                            renderer.open(fitted.clip)
+                            frames.scene = fitted
                         opened = frames.revision
                         with self._condition:  # 编译期间还在播放，从现在的位置开始画
                             times = self._next_times() if self._frames is frames else times

@@ -2328,7 +2328,7 @@ class SubtitleRenderWindow(QWidget):
         self._refresh_project_title()
 
     def _refresh_layout_canvas(self) -> None:
-        """布局页画布显示当前字幕源的歌词和背景视频；画布会合并多次通知，隐藏时不读取。"""
+        """布局页画布和特效舞台显示当前字幕源的歌词；它们会合并多次通知，隐藏时不读取。"""
         if hasattr(self, "_property_panel"):
             self._property_panel.refresh_layout_source()
 
@@ -8502,9 +8502,8 @@ class SubtitleRenderWindow(QWidget):
             rows = ()
         lines = tuple(track.lines[row] for row in rows) if rows else ()
         self._effect_lines = track_index, rows, lines
-        text = "".join(char.text for char in lines[0].chars).strip() if len(lines) == 1 else ""
         self._property_panel.set_effect_lines(
-            rows, tuple(LineEffects.of(line) for line in lines), text)
+            rows, tuple(LineEffects.of(line) for line in lines), track if rows else None)
 
     def _show_line_effects(self, rows: list) -> None:
         self._lyrics_panel.select_rows(rows)

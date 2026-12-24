@@ -1,4 +1,4 @@
-"""特效页主体：舞台播放样句，演出轨选择特效，下面只显示选中特效的设置。
+"""特效页主体：舞台播放一行歌词，演出轨选择特效，下面只显示选中特效的设置。
 
 顶部可以切换编辑范围：全部歌词改全局样式，选中的行只改歌词列表里选中的那几行。
 """
@@ -10,13 +10,15 @@ from typing import Any
 from PyQt6.QtCore import QEvent, QPoint, QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
+from krok_helper.subtitle_render.domain.models import TITLE_SCHEME_NAME
 from krok_helper.subtitle_render.domain.timing import (
-    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, visual_direction_field,
+    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, TimingTrack, visual_direction_field,
 )
 from ..controls.effect_fields import EffectSection
 from ..controls.effect_stage import EffectStage
 from ..controls.effect_track import EffectState, EffectTrack
 from ..controls.skia_thumbnail_service import SkiaThumbnailService
+from ..controls.stage_lyrics import StageLyric, has_lyric, line_lyric, line_text, sample_lyric
 from ..text import bind, t
 from .effect_lines import EffectScopeBar, LineEffectEditor
 from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
@@ -84,8 +86,13 @@ class EffectBoard(QWidget):
         self.lines = LineEffectEditor(host, self)
         self.lines.changed.connect(self._refresh_lines)
         self.lines.edited.connect(host.lineEffectsEdited)
-        self.scope_bar.pairChosen.connect(self.lines.apply_pair)
         self.scope_bar.followRequested.connect(self.lines.follow_all)
+
+        self._track: TimingTrack | None = None
+        # 只影响舞台看什么，不写进工程：样句用哪个角色，选中多行时看哪一行。
+        self._sample_role = ""
+        self._picked_row: int | None = None
+        host.roleReferencesRemapped.connect(self._on_role_remapped)
 
         self._current = ""
         self._follows_scroll = False
@@ -103,13 +110,23 @@ class EffectBoard(QWidget):
         """``all`` 改全部歌词，``lines`` 只改选中的行。"""
         self.scope_bar.pill.setCurrentItem(scope)
 
-    def set_lines(self, rows: tuple, effects: tuple, text: str = "") -> None:
-        """歌词列表里选中的行，以及它们现在的逐行设置。"""
-        self.scope_bar.set_lines(rows, text)
+    def set_lines(self, rows: tuple, effects: tuple, track: TimingTrack | None = None) -> None:
+        """歌词列表里选中的行，它们现在的逐行设置，以及所在的歌词。"""
+        self._track = track
+        if self._picked_row not in rows:
+            self._picked_row = None
         shown = bool(self.lines.rows)
         self.lines.set_lines(rows, effects)
+        self.refresh_lyrics()
         if shown != bool(rows):
             self._on_scope_changed()
+
+    def refresh_lyrics(self) -> None:
+        """歌词可能就地改过：文字、角色、布局或时间。"""
+        rows = self.lines.rows
+        single = len(rows) == 1 and self._track is not None and has_lyric(self._track, rows[0])
+        self.scope_bar.set_lines(rows, line_text(self._track, rows[0]) if single else "")
+        self._sync_stage()
 
     def _editing_lines(self) -> bool:
         return self.scope() == "lines" and bool(self.lines.rows)
@@ -153,13 +170,13 @@ class EffectBoard(QWidget):
         states = self._states()
         self.lines.refresh(self._current, states[self._current])
         shown = self.lines.states()
-        filters = self.lines.stage_style()[0]
+        filters = self.lines.style()
         shown["post_filter"] = shown["post_filter"]._replace(
             span=self._post_filter_span(filters.post_filters) if shown["post_filter"].on else None)
         shown["line_band"] = states["line_band"]._replace(value=t("跟随全局"), own=False)
         self.track.set_states(shown)
         bind(self.track.tiles["line_band"].setToolTip, "行背景带只能对全部歌词设置")
-        self.scope_bar.sync(self.lines.pair(), self.lines.follows_all())
+        self.scope_bar.sync(self.lines.follows_all())
         self._sync_stage()
 
     # ------------------------------------------------------------------ 舞台
@@ -167,13 +184,60 @@ class EffectBoard(QWidget):
     def _add_stage(self, stage: EffectStage) -> None:
         self.stage = stage
         self._stage_slot.show()
+        stage.set_source(self.stage_lyric)
+        stage.picker.picked.connect(self._on_stage_picked)
         self._host.styleChanged.connect(self._sync_stage)
 
     def _sync_stage(self, *_args) -> None:
         if self.stage is None:
             return
-        style, reverse = self.lines.stage_style() if self._editing_lines() else (self._host._style, False)
-        self.stage.set_source(style, getattr(self._host, "_output_height", 1080), reverse=reverse)
+        rows = self.preview_rows()
+        if rows:
+            self.stage.picker.show_lines([(row, line_text(self._track, row)) for row in rows], self.preview_row())
+        elif self._editing_lines():
+            self.stage.picker.hide()
+        else:
+            self.stage.picker.show_styles(self._sample_roles(), self._sample_role)
+        self.stage.refresh()
+
+    def preview_rows(self) -> list[int]:
+        """选中的行里有歌词、能在舞台上播放的那些。"""
+        if not self._editing_lines() or self._track is None:
+            return []
+        return [row for row in self.lines.rows if has_lyric(self._track, row)]
+
+    def preview_row(self) -> int | None:
+        """舞台正在播放的行：默认是选中的第一行。"""
+        rows = self.preview_rows()
+        return self._picked_row if self._picked_row in rows else next(iter(rows), None)
+
+    def _sample_roles(self) -> list[str]:
+        roles = [name for name in self._host._role_controller.names if name != TITLE_SCHEME_NAME]
+        if self._sample_role not in roles:
+            self._sample_role = ""
+        return roles
+
+    def stage_lyric(self) -> tuple[StageLyric, int]:
+        """舞台现在该播放什么，以及成片高度。"""
+        height = getattr(self._host, "_output_height", 1080)
+        row = self.preview_row()
+        if row is not None:
+            effects = self.lines.effects[self.lines.rows.index(row)]
+            return line_lyric(self._host._style, self._track, row, effects), height
+        if self._editing_lines():  # 选中的都是空行
+            return sample_lyric(self.lines.style(), reverse=self.lines.effects[0].wipe_reverse), height
+        return sample_lyric(self._host._style, self._sample_role), height
+
+    def _on_stage_picked(self, choice) -> None:
+        if self._editing_lines():
+            self._picked_row = choice
+        else:
+            self._sample_role = choice
+        self._sync_stage()
+
+    def _on_role_remapped(self, old: str, new: object) -> None:
+        if self._sample_role == old:
+            self._sample_role = str(new or "")
 
     def _place_stage(self, *_args) -> None:
         if self.stage is None:

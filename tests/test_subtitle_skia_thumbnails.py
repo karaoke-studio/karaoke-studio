@@ -80,11 +80,11 @@ def test_animation_clip_puts_the_effect_in_the_preview_window(direction):
 
 def test_thumbnail_style_keeps_the_look_and_centers_one_line():
     style = Style(vertical=True, dual_line_layout=True, line_offsets_x=[30, -30], stroke_width_px=7,
-                  viewport_rotation_deg=12, lit_enabled=True)
+                  viewport_rotation_deg=12, lit_enabled=True, timing_offset_ms=1500)
     neutral = thumbnail_style(style, entry_anim="fade")
     assert (neutral.vertical, neutral.dual_line_layout, neutral.line_offsets_x) == (False, False, [])
     assert (neutral.viewport_rotation_deg, neutral.lit_enabled, neutral.entry_anim) == (0, False, "fade")
-    assert (neutral.title_overlays, neutral.layouts) == ([], [])
+    assert (neutral.title_overlays, neutral.layouts, neutral.timing_offset_ms) == ([], [], 0)
     assert neutral.stroke_width_px == 7 and neutral.font_family == style.font_family
 
 

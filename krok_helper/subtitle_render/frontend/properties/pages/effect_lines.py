@@ -9,9 +9,9 @@ from dataclasses import replace
 from itertools import groupby
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QObject, QPoint, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import Action, PushButton as FluentPushButton, RoundMenu
+from qfluentwidgets import PushButton as FluentPushButton
 
 from krok_helper.subtitle_render.domain.effect_catalog import effect_label, effect_options
 from krok_helper.subtitle_render.domain.line_effects import LineEffects, style_with_line_effects
@@ -35,23 +35,6 @@ from ..controls.page_navigation import PropertyPageNavigation
 from ..text import add_choice, bind, caption, t
 from .post_filter_stack import PostFilterStackEditor, post_filter_stack_label
 from .timing import timing_spin
-
-#: 入场和退场的常用搭配：名称、入场、退场。
-ANIMATION_PAIRS = {
-    "none": ("无特效", "none", "none"),
-    "fade": ("淡入淡出", "fade", "fade"),
-    "slide": ("滑入滑出", "slide_in", "slide_out"),
-    "char_fade": ("逐字淡入淡出", "char_fade", "char_fade"),
-    "char_drip": ("逐字垂落", "char_drip", "char_drip"),
-    "utopia": ("Utopia", "utopia", "utopia"),
-    "sparkle": ("星光闪烁", "sparkle", "sparkle"),
-    "fx_ripple": ("涟漪光环", "ripple", "ripple"),
-    "fx_note": ("音符飘出", "note", "note"),
-    "assemble": ("粒子拼散", "assemble_in", "dissolve_out"),
-    "glow": ("辉光浮现", "glow_in", "glow_out"),
-    "wave": ("波浪上浮", "wave_in", "fade"),
-    "stretch": ("逐字拉伸", "stretch_in", "stretch_out"),
-}
 
 _KARAOKE_OPTIONS = (("无", "none"), ("无 Wipe", "no_wipe"), ("utopia", "utopia"), ("整字放大", "zoom_pulse"))
 _SING_FIELDS = ("karaoke_anim", "sing_fx", "karaoke_stroke_flash")
@@ -219,32 +202,6 @@ class LineEffectEditor(QObject):
         duration = style.entry_lead_ms if key == "entry" else style.exit_fade_ms
         return {_anim(key): kind if kind != "none" else "fade", _duration(key): max(int(duration), 0) or 300}
 
-    def apply_pair(self, pair: str) -> None:
-        """同时换掉入场和退场，各行原来的时长不变。"""
-        if pair not in ANIMATION_PAIRS or self._syncing:
-            return
-        _label, entry, exit_ = ANIMATION_PAIRS[pair]
-        style = self._host._style
-
-        def change(line: LineEffects) -> LineEffects:
-            chosen = line.choices()
-            durations = {}
-            if chosen.entry_anim == "inherit":
-                durations["entry_duration_ms"] = max(int(style.entry_lead_ms), 0) or 300
-            if chosen.exit_anim == "inherit":
-                durations["exit_duration_ms"] = max(int(style.exit_fade_ms), 0) or 300
-            return line.with_choices(entry_anim=entry, exit_anim=exit_, **durations)
-
-        self._edit(change, "pair")
-
-    def pair(self) -> str:
-        """入场和退场正好是哪一种搭配；不是任何一种时为空。"""
-        found = {(line.choices().entry_anim, line.choices().exit_anim) for line in self.effects}
-        if len(found) != 1:
-            return ""
-        current = found.pop()
-        return next((key for key, (_label, *kinds) in ANIMATION_PAIRS.items() if tuple(kinds) == current), "")
-
     def follow_all(self) -> None:
         self._kept.clear()
         self._edit(LineEffects.following, "follow_all")
@@ -252,10 +209,9 @@ class LineEffectEditor(QObject):
     def follows_all(self) -> bool:
         return all(line == line.following() for line in self.effects)
 
-    def stage_style(self) -> tuple[Any, bool]:
-        """舞台演示第一行实际的样子：并入逐行设置后的样式，以及是否反向走字。"""
-        first = self.effects[0]
-        return style_with_line_effects(self._host._style, first), first.wipe_reverse
+    def style(self) -> Any:
+        """第一行实际生效的特效；几行相同的项都以它为准。"""
+        return style_with_line_effects(self._host._style, self.effects[0])
 
     # ------------------------------------------------------------------ 控件
 
@@ -444,7 +400,7 @@ class LineEffectEditor(QObject):
 
     def states(self) -> dict[str, EffectState]:
         """演出轨的格子：单独设置过的显示自己的值，其余显示跟随全局。"""
-        style, _reverse = self.stage_style()
+        style = self.style()
         on = {
             "post_filter": style.post_filter_enabled and any(entry.enabled for entry in style.post_filters),
             "entry": style.entry_anim != "none",
@@ -492,7 +448,6 @@ class EffectScopeBar(QWidget):
     """特效页顶部：改全部歌词，还是只改选中的行。"""
 
     scopeChanged = pyqtSignal(str)
-    pairChosen = pyqtSignal(str)
     followRequested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -509,26 +464,14 @@ class EffectScopeBar(QWidget):
         self.pill.currentItemChanged.connect(self.scopeChanged)
         self.title = ElidedLabel(parent=self)
         themed(self.title, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
-        top.addWidget(self.pill)
-        top.addWidget(self.title, 1)
-        root.addLayout(top)
-
-        self.actions = QWidget(self)
-        row = QHBoxLayout(self.actions)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        self.pair_button = caption(FluentPushButton(self.actions))
-        bind(self.pair_button.setText, "入退场搭配")
-        bind(self.pair_button.setToolTip, "一次换掉入场和退场")
-        self.pair_button.clicked.connect(self._show_pairs)
-        self.follow_button = caption(FluentPushButton(self.actions))
+        self.follow_button = caption(FluentPushButton(self))
         bind(self.follow_button.setText, "全部跟随全局")
         bind(self.follow_button.setToolTip, "清除这些行单独设置的特效")
         self.follow_button.clicked.connect(self.followRequested)
-        for button in (self.pair_button, self.follow_button):
-            row.addWidget(button)
-        row.addStretch(1)
-        root.addWidget(self.actions)
+        top.addWidget(self.pill)
+        top.addWidget(self.title, 1)
+        top.addWidget(self.follow_button)
+        root.addLayout(top)
 
         self.empty = QLabel(self)
         self.empty.setWordWrap(True)
@@ -540,9 +483,8 @@ class EffectScopeBar(QWidget):
             f"border: 1px dashed {palette().input_border}; border-radius: 8px;"
         ))
         root.addWidget(self.empty)
-        self._pair = ""
         self.set_lines((), "")
-        self.sync("", True)
+        self.sync(True)
 
     def scope(self) -> str:
         return self.pill.currentRouteKey()
@@ -564,25 +506,11 @@ class EffectScopeBar(QWidget):
 
     def sync_scope(self) -> None:
         lines = self.scope() == "lines"
-        self.actions.setVisible(lines and self._has_lines)
+        self.follow_button.setVisible(lines and self._has_lines)
         self.empty.setVisible(lines and not self._has_lines)
 
-    def sync(self, pair: str, follows_all: bool) -> None:
-        self._pair = pair
+    def sync(self, follows_all: bool) -> None:
         self.follow_button.setEnabled(not follows_all)
-
-    def pair_menu(self) -> RoundMenu:
-        menu = RoundMenu(parent=self)
-        for key, (label, _entry, _exit) in ANIMATION_PAIRS.items():
-            action = Action(t(label), menu)
-            action.setCheckable(True)
-            action.setChecked(key == self._pair)
-            action.triggered.connect(lambda _checked=False, name=key: self.pairChosen.emit(name))
-            menu.addAction(action)
-        return menu
-
-    def _show_pairs(self) -> None:
-        self.pair_menu().exec(self.pair_button.mapToGlobal(QPoint(0, self.pair_button.height())))
 
 
 def _row_ranges(rows: tuple[int, ...]) -> str:
@@ -594,4 +522,4 @@ def _row_ranges(rows: tuple[int, ...]) -> str:
     return ", ".join(parts)
 
 
-__all__ = ["ANIMATION_PAIRS", "EffectScopeBar", "LineEffectEditor"]
+__all__ = ["EffectScopeBar", "LineEffectEditor"]

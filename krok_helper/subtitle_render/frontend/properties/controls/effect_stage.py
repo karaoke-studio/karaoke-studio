@@ -1,10 +1,10 @@
-"""特效舞台：循环播放一句样句，叠加当前全部特效，改设置后立刻看到结果。"""
+"""特效舞台：循环播放一行歌词，叠加当前全部特效，改设置后立刻看到结果。"""
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from PyQt6.QtCore import QCoreApplication, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
@@ -14,7 +14,9 @@ from qfluentwidgets import FluentIcon, Theme
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..text import bind, caption, icon_tip, t
-from .stage_feed import FRAME_STEP_MS, StageFeed, StageFrames, stage_scene
+from .stage_feed import FRAME_STEP_MS, StageFeed, StageFrames, StageScene, stage_scene
+from .stage_lyrics import StageLyric
+from .stage_picker import StagePicker
 from .stage_progress import StageProgress
 
 _log = logging.getLogger(__name__)
@@ -26,7 +28,7 @@ _WAIT_NOTICE_S = .2
 
 
 class EffectStage(QWidget):
-    """只负责播放和重画；要画的样式由特效页在每次改动后送进来。
+    """只负责播放和重画；要画哪一行、什么样式，在需要重画时向特效页取。
 
     画面来不及画好时先停在当前这一帧，显示「加载中」，攒够能连续播完的画面再继续。
     """
@@ -38,9 +40,8 @@ class EffectStage(QWidget):
         self._feed = feed or StageFeed()
         self._feed.framesReady.connect(self._on_frames)
         self._feed.failed.connect(self._on_failed)
-        self._style = None
-        self._output_height = 1080
-        self._reverse = False
+        self._source: Optional[Callable[[], tuple[StageLyric, int]]] = None
+        self._scene: Optional[StageScene] = None
         self._effect = ""
         self._signature = None
         self._shown: Optional[StageFrames] = None
@@ -64,6 +65,7 @@ class EffectStage(QWidget):
         self.play_button = QToolButton(self)
         self.play_button.setIconSize(QSize(14, 14))
         self.play_button.clicked.connect(self.toggle_playing)
+        self.picker = StagePicker(self)
         self.loop_button = self._option("循环这段", "只循环播放所选特效出现的那一段")
         self.loop_button.setChecked(True)
         self.loop_button.toggled.connect(self._send_position)
@@ -85,6 +87,7 @@ class EffectStage(QWidget):
         row.setContentsMargins(8, 0, 8, 4)
         row.setSpacing(4)
         row.addWidget(self.play_button, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addWidget(self.picker, 0, Qt.AlignmentFlag.AlignBottom)
         row.addStretch(1)
         row.addWidget(self.loop_button, 0, Qt.AlignmentFlag.AlignBottom)
         row.addWidget(self.solo_button, 0, Qt.AlignmentFlag.AlignBottom)
@@ -94,6 +97,7 @@ class EffectStage(QWidget):
                 color: #DCE3F0; background: rgba(255, 255, 255, 22); border: 0; border-radius: 6px;
                 padding: 3px 8px; font-size: 9pt;
             }}
+            QToolButton#StagePickerButton {{ padding-right: 20px; }}
             QToolButton:hover {{ background: rgba(255, 255, 255, 42); }}
             QToolButton:checked {{ color: {palette().on_accent}; background: {palette().accent_primary}; }}
             QLabel#EffectStageNotice {{
@@ -131,9 +135,13 @@ class EffectStage(QWidget):
         """进度条以上的部分，歌词在这里居中。"""
         return max(self.height() - StageProgress.HEIGHT, 1)
 
-    def set_source(self, style, output_height: int, *, reverse: bool = False) -> None:
-        """样式变了。拖动滑块时会连续调用，稍等一下再取最后一次的值。"""
-        self._style, self._output_height, self._reverse = style, output_height, reverse
+    def set_source(self, source: Callable[[], tuple[StageLyric, int]]) -> None:
+        """``source`` 返回要播放的歌词和成片高度，每次重画前现取。"""
+        self._source = source
+        self.refresh()
+
+    def refresh(self) -> None:
+        """歌词或样式可能变了。拖动滑块时会连续调用，稍等一下再取最后一次的值。"""
         if self.isVisible() and not self._settle.isActive():
             self._settle.start()
 
@@ -150,7 +158,7 @@ class EffectStage(QWidget):
             self._refresh_scene()
 
     def _refresh_scene(self, *_args) -> None:
-        if self._style is None or not self.isVisible() or self.width() < 2:
+        if self._source is None or not self.isVisible() or self.width() < 2:
             return
         ratio = max(self.devicePixelRatioF(), 1.0)
         pixel_width = min(round(self.width() * ratio), _MAX_PIXEL_WIDTH)
@@ -159,30 +167,38 @@ class EffectStage(QWidget):
         picture = self.height_for(self.width()) - StageProgress.HEIGHT
         font_px = min(pixel_width / 16, picture * pixel_width / self.width() / 4.2)
         solo = self._effect if self.solo_button.isChecked() else ""
-        signature = value_signature(self._style), pixel_width, round(font_px, 2), self._output_height, solo, self._reverse
-        if signature == self._signature:
-            return
-        self._signature = signature
         try:
-            scene = stage_scene(self._style, pixel_width, font_px, output_height=self._output_height,
-                                solo=solo, reverse=self._reverse)
+            lyric, output_height = self._source()
+            signature = value_signature((lyric.style, lyric.track)), pixel_width, round(font_px, 2), output_height, solo
+            if signature == self._signature:
+                return
+            self._signature = signature
+            before = self._scene
+            same_line = before is not None and before.lyric.key == lyric.key
+            scene = stage_scene(lyric, pixel_width, font_px, output_height=output_height, solo=solo,
+                                canvas_width=before.clip.logical_size[0] if same_line else 0)
         except Exception:  # noqa: BLE001 - 舞台画不出来不能影响编辑
             _log.warning("特效舞台场景生成失败", exc_info=True)
             self._failed = True
             self.update()
             return
         self._failed = False
+        self._scene = scene
         self._revision = self._feed.show(scene)
+        self._send_position()
         self.update()
 
     def _on_frames(self, frames: StageFrames) -> None:
         shown = self._shown
         if shown is None or frames.revision > shown.revision:
             timeline = frames.scene.timeline
-            # 时间长短可能变了，按所在阶段的相同位置接着播放。
-            self._ms = (timeline.span(self._focus())[0] if shown is None
+            # 换了一行就从头播放；只是样式变了，时间长短可能不同，按所在阶段的相同位置接着播放。
+            self._ms = (timeline.span(self._focus())[0]
+                        if shown is None or shown.scene.lyric.key != frames.scene.lyric.key
                         else timeline.time_at(shown.scene.timeline.position(self._ms)))
             self._shown = frames
+            if frames.revision == self._revision:
+                self._scene = frames.scene  # 太长的行已经放宽了画布
             self._failed = False
             self._loading = True
         if frames is self._shown:
@@ -258,9 +274,13 @@ class EffectStage(QWidget):
         return self._effect if self.loop_button.isChecked() else ""
 
     def _send_position(self, *_args) -> None:
-        shown = self._shown
+        shown, scene = self._shown, self._scene
         position = shown.scene.timeline.position(self._ms) if shown is not None else 0.0
-        self._feed.seek(position, self._focus())
+        if scene is not None and (shown is None or shown.scene.lyric.key != scene.lyric.key):
+            # 新的一行还没画出来，先画它开头要播的部分。
+            self._feed.seek(scene.timeline.position(scene.timeline.span(self._focus())[0]), self._focus())
+        else:
+            self._feed.seek(position, self._focus())
         if shown is not None:
             timeline = shown.scene.timeline
             start, end = timeline.span(self._focus())

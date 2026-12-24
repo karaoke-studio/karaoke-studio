@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from PyQt6.QtCore import QPointF, Qt, QEvent
@@ -12,12 +13,15 @@ from PyQt6.QtGui import QImage, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.line_effects import LineEffects
+from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
+from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
 from krok_helper.subtitle_render.frontend.properties import property_panel as pp
 from krok_helper.subtitle_render.frontend.properties.controls import stage_feed as sf
 from krok_helper.subtitle_render.frontend.properties.controls.effect_stage import EffectStage
 from krok_helper.subtitle_render.frontend.properties.controls.effect_track import phase_x
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import SkiaThumbnailService
+from krok_helper.subtitle_render.frontend.properties.controls.stage_lyrics import line_lyric, sample_lyric
 
 
 @pytest.fixture(scope="module")
@@ -36,10 +40,11 @@ def _wait(app, condition, limit=8.0):
 
 
 class _Renderer:
-    """记下打开的场景和取帧顺序，不起 sidecar。"""
+    """记下打开的场景和取帧顺序，不起 sidecar。``row_width`` 是假装量出来的行宽。"""
 
-    def __init__(self, fail=None, gate=None):
+    def __init__(self, fail=None, gate=None, row_width=0):
         self.opened, self.batches, self.closed, self.fail, self.gate = [], [], 0, fail, gate
+        self.row_width = row_width
 
     def open(self, clip):
         self.opened.append(clip)
@@ -47,6 +52,7 @@ class _Renderer:
             assert self.gate.wait(8)
         if self.fail is not None:
             raise self.fail
+        return (SimpleNamespace(rect=(0, 0, self.row_width, 100)),) if self.row_width else ()
 
     def frames_at(self, times):
         self.batches.append(list(times))
@@ -64,8 +70,13 @@ def fonts(monkeypatch):
                         lambda track, style, extras: iter(()))
 
 
-def _scene(style=None, **kwargs):
-    return sf.stage_scene(style or Style(), 640, 40, output_height=1080, **kwargs)
+def _scene(style=None, *, lyric=None, **kwargs):
+    return sf.stage_scene(lyric or sample_lyric(style or Style()), 640, 40, output_height=1080, **kwargs)
+
+
+def _source(style=None):
+    lyric = sample_lyric(style or Style())
+    return lambda: (lyric, 1080)
 
 
 def test_timeline_follows_the_signal_countdown_and_round_trips():
@@ -86,7 +97,45 @@ def test_timeline_follows_the_signal_countdown_and_round_trips():
 def test_sample_line_can_wipe_backwards():
     """选中反向走字的行时，舞台的样句也倒着走。"""
     assert not _scene().clip.track.lines[0].wipe_reverse
-    assert _scene(reverse=True).clip.track.lines[0].wipe_reverse
+    assert _scene(lyric=sample_lyric(Style(), reverse=True)).clip.track.lines[0].wipe_reverse
+
+
+def test_sample_line_uses_the_chosen_role():
+    """样句套用角色的样式；角色字号更大时画布跟着放大，在舞台上仍是一样大。"""
+    style = Style(font_size_px=100, custom_style_schemes={"合唱": SubtitleStyleScheme(font_size_px=200)})
+    plain, role = (_scene(lyric=sample_lyric(style, name)) for name in ("", "合唱"))
+    assert {char.role_label for char in plain.clip.track.lines[0].chars} == {None}
+    assert {char.role_label for char in role.clip.track.lines[0].chars} == {"合唱"}
+    assert (plain.width, role.width) == (1600, 3200) and plain.clip.pixel_size[0] == role.clip.pixel_size[0]
+    assert plain.timeline == role.timeline
+
+
+def test_long_line_is_scaled_down_to_fit(qapp, fonts):
+    """量出来放不下时放宽画布；同一行再改设置直接用上次的宽度，不用量两遍。"""
+    renderer = _Renderer(row_width=3000)
+    widget = EffectStage(feed=sf.StageFeed(lambda: renderer))
+    try:
+        widget.resize(520, widget.height_for(520))
+        widget.set_source(_source(Style(font_size_px=100)))
+        widget.show()
+        _wait(qapp, lambda: widget._shown is not None)
+        first, fitted = renderer.opened
+        assert first.logical_size[0] < 3000 < fitted.logical_size[0] <= 3500
+        assert fitted.pixel_size[0] == first.pixel_size[0]
+        assert widget._shown.scene.clip is fitted and widget._shown.scene.timeline == widget._scene.timeline
+        widget.set_source(_source(Style(font_size_px=100, fx_particle_count=3)))
+        _wait(qapp, lambda: widget._shown.revision == 2)
+        assert len(renderer.opened) == 3 and renderer.opened[2].logical_size == fitted.logical_size
+        # 换成短的一行，恢复正常字号。
+        renderer.row_width = 400
+        widget.set_source(lambda: (line_lyric(Style(font_size_px=100), TimingTrack(lines=[
+            TimingLine(chars=[TimingChar("夢", 5000)], end_ms=5600)]), 0, LineEffects()), 1080))
+        _wait(qapp, lambda: widget._shown.revision == 3)
+        assert widget._shown.scene.clip.logical_size == first.logical_size
+        assert widget._ms == pytest.approx(widget._shown.scene.timeline.bounds[0], abs=120)  # 换了一行就从头放
+    finally:
+        widget.close()
+        widget._feed.close()
 
 
 def test_solo_keeps_only_the_selected_effect():
@@ -112,7 +161,7 @@ def EffectTrackKeys():
 
 def test_canvas_keeps_the_output_height_so_scaled_effects_match_the_export():
     for output_height in (1080, 2160):
-        clip = sf.stage_scene(Style(font_size_px=100), 640, 40, output_height=output_height).clip
+        clip = sf.stage_scene(sample_lyric(Style(font_size_px=100)), 640, 40, output_height=output_height).clip
         assert clip.logical_size == (1600, output_height) and clip.pixel_size[0] == 640
 
 
@@ -198,7 +247,7 @@ def stage(qapp, fonts):
     widget = EffectStage(feed=sf.StageFeed(_Renderer))
     widget.resize(520, widget.height_for(520))
     widget.set_effect("sing")
-    widget.set_source(Style(), 1080)
+    widget.set_source(_source())
     widget.show()
     _wait(qapp, lambda: widget._shown is not None)
     yield widget
@@ -216,7 +265,7 @@ def test_stage_plays_the_selected_part_and_keeps_its_place_when_settings_change(
     held = stage._ms
     revision = stage._shown.revision
     # 倒计时把开唱推后，画面仍停在演唱的同一处。
-    stage.set_source(Style(lit_enabled=True, signals_duration_ms=5000), 1080)
+    stage.set_source(_source(Style(lit_enabled=True, signals_duration_ms=5000)))
     _wait(qapp, lambda: stage._shown.revision > revision)
     assert stage._ms > held and stage.progress.position() == pytest.approx(2.5, abs=.01)
     assert not stage.is_playing()
@@ -230,7 +279,7 @@ def test_stage_plays_the_selected_part_and_keeps_its_place_when_settings_change(
 def test_stage_stops_working_while_hidden(qapp, stage):
     stage.hide()
     revision = stage._revision
-    stage.set_source(Style(fx_particle_count=3), 1080)
+    stage.set_source(_source(Style(fx_particle_count=3)))
     qapp.processEvents()
     assert not stage._timer.isActive() and stage._revision == revision
     stage.show()
@@ -299,7 +348,7 @@ def test_stage_holds_the_picture_and_says_loading_until_ready(qapp, fonts):
     try:
         widget.resize(520, widget.height_for(520))
         widget.set_effect("sing")
-        widget.set_source(Style(), 1080)
+        widget.set_source(_source())
         widget.show()
         assert widget.is_loading() and widget.notice.isHidden()  # 刚开始等，先不闪提示
         _wait(qapp, lambda: not widget.notice.isHidden())
@@ -312,7 +361,7 @@ def test_stage_holds_the_picture_and_says_loading_until_ready(qapp, fonts):
 
         # 播放途中换了设置，新画面没攒够之前不往前走。
         gate.clear()
-        widget.set_source(Style(fx_particle_count=3), 1080)
+        widget.set_source(_source(Style(fx_particle_count=3)))
         _wait(qapp, lambda: widget._shown.revision != widget._revision)
         assert widget.is_loading()
         gate.set()
@@ -410,5 +459,16 @@ def test_real_sidecar_draws_the_line_and_its_effects(qapp):
         plain, (_, plain_top) = drawn(style, solo="sing")
         assert plain.width() > 100 and plain.height() > 20
         assert lamps_top < plain_top or lamps.size() != plain.size() or lamps != plain
+
+        # 很长的一行缩小到放得下，两端都没有被裁掉。
+        text = "君と歩いた長い道のりをいつまでも忘れないでいたいから今日も歌う"
+        track = TimingTrack(lines=[TimingLine(
+            chars=[TimingChar(char, 9000 + 100 * index, role_label="女" if index > 9 else None)
+                   for index, char in enumerate(text)], end_ms=9000 + 100 * len(text))])
+        style = Style(custom_style_schemes={"女": SubtitleStyleScheme(fill_color="#FF66AA")})
+        image, (left, _) = drawn(None, lyric=line_lyric(style, track, 0, LineEffects()))
+        scene = ready[-1].scene
+        assert scene.clip.logical_size[0] > scene.width
+        assert 0 < left and left + image.width() < scene.clip.pixel_size[0] < left * 2 + image.width() + 20
     finally:
         feed.close()

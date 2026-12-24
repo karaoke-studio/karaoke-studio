@@ -118,6 +118,8 @@ def thumbnail_style(style, **overrides):
         lower_ruby_enabled=False,
         lit_enabled=False,
         volume_enabled=False,
+        # Clips place their lyric on their own timeline.
+        timing_offset_ms=0,
     )
     neutral.update(overrides)
     return replace(style, **neutral)
@@ -277,13 +279,18 @@ class SkiaThumbnailRenderer:
             self._process = process
         return self._process
 
-    def open(self, clip: ThumbnailClip, **options) -> SkiaRendererProcess:
-        """Compile ``clip``; ``frames_at`` then draws any of its timestamps."""
-        process = self._ensure()
+    def open(self, clip: ThumbnailClip) -> tuple[ThumbnailRow, ...]:
+        """Compile ``clip`` and return its measured rows; ``frames_at`` then draws any of its timestamps."""
         width, height = clip.logical_size
-        process.configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
-                          fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
-        return process
+        options = {}
+        rows = []
+        if clip.measure_rows:
+            def capture(prepared):
+                rows[:] = thumbnail_rows(prepared, width, height)
+            options["on_layout"] = capture
+        self._ensure().configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
+                                 fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
+        return tuple(rows)
 
     def frames_at(self, times) -> dict[int, QImage]:
         """Frames of the opened clip. Close the renderer after any failure."""
@@ -292,19 +299,12 @@ class SkiaThumbnailRenderer:
     def render(self, clip: ThumbnailClip) -> ThumbnailLoop:
         """Render one frame per distinct timestamp; raises on any renderer failure."""
         try:
-            width, height = clip.logical_size
-            options = {}
-            rows = []
-            if clip.measure_rows:
-                def capture(prepared):
-                    rows[:] = thumbnail_rows(prepared, width, height)
-                options["on_layout"] = capture
-            process = self.open(clip, **options)
+            rows = self.open(clip)
             times = sorted({int(t) for t in clip.times_ms})
             frames: dict[int, QImage] = {}
             for start in range(0, len(times), _CHUNK_FRAMES):
-                frames.update(self._render_range(process, times[start:start + _CHUNK_FRAMES]))
-            loop = replace(crop_loop(frames, clip.pixel_size), rows=tuple(rows))
+                frames.update(self.frames_at(times[start:start + _CHUNK_FRAMES]))
+            loop = replace(crop_loop(frames, clip.pixel_size), rows=rows)
             return split_page_rows(loop, clip.dpr) if clip.split_rows else loop
         except BaseException:
             # A failed configure or range leaves the sidecar in an unknown

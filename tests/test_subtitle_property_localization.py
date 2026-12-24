@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QLabel
 
 from krok_helper import localization
 from krok_helper.subtitle_render.domain.models import Style, TitleOverlay
+from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
 from krok_helper.subtitle_render.frontend.properties.color_controls import _ColorDialog
 from krok_helper.subtitle_render.frontend.properties.pages.registry import PROPERTY_PAGE_DEFINITIONS
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel, retranslate_properties
@@ -25,11 +26,29 @@ def _line_panel(style, effects, *keys):
     """特效页正在单独编辑一行；依次打开 ``keys``，返回面板和逐行编辑器。"""
     panel = PropertyPanel()
     panel.set_style(style)
-    panel.set_effect_lines((0,), (effects,), "关闭")
+    panel.set_effect_lines((0,), (effects,), TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("关闭", 0)], end_ms=500)]))
     panel.show_line_effects()
     for key in keys:
         panel.select_effect(key)
     return panel, panel._effect_board.lines
+
+
+def test_stage_choices_follow_the_language_but_keep_role_names(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.controls.stage_picker import StagePicker
+
+    picker = StagePicker()
+    for locale, plain, role, line in (
+        ("en_US", "Style: Global default", "Style: 关闭", "Line 3 · 2/2"),
+        ("ja_JP", "スタイル：全体の既定", "スタイル：关闭", "3 行目 · 2/2"),
+        ("zh_CN", "样式：全局默认", "样式：关闭", "第 3 行 · 2/2"),
+    ):
+        _use_catalog(monkeypatch, locale)
+        for current, expected in (("", plain), ("关闭", role)):
+            picker.show_styles(["关闭"], current)
+            assert picker.button.accessibleName() == expected
+        picker.show_lines([(0, "关闭"), (2, "上移")], 2)
+        assert picker.button.accessibleName() == line and "关闭" in picker.menu().menuActions()[0].text()
 
 
 def test_available_title_tags_keep_selection_and_repeat_insertion(qapp, monkeypatch):
