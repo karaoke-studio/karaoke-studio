@@ -20,7 +20,7 @@ from krok_helper.updater_app import main as workbench_updater
 
 def test_open_update_dialogs_keep_source_ids_notes_and_progress(qapp, monkeypatch):
     import pickle
-    from PyQt6.QtCore import QEvent, QTranslator
+    from PyQt6.QtCore import QEvent
     from PyQt6.QtWidgets import QTextBrowser
     from krok_helper import localization
     from krok_helper.updater.dialogs import UpdateSourceOrderDialog, WorkbenchUpdateDialog
@@ -39,8 +39,7 @@ def test_open_update_dialogs_keep_source_ids_notes_and_progress(qapp, monkeypatc
         status = UpdateStatus("正在下载增量包：{percent}%", percent=37)
         progress.set_status(pickle.loads(pickle.dumps(status)))
         for code in ("en_US", "ja_JP"):
-            catalog = QTranslator()
-            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            catalog = localization.load_catalog(code)
             monkeypatch.setattr(localization, "_catalog", catalog)
             for window in (prompt, order, progress):
                 qapp.sendEvent(window, QEvent(QEvent.Type.LanguageChange))

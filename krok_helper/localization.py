@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,7 +21,9 @@ from strange_uta_game.frontend.localization import (
 
 
 _CATALOG_DIR = Path(__file__).parent / "assets" / "i18n"
-_catalog: QTranslator | None = None
+# Order of the translations in each JSON entry.
+_TRANSLATED_LANGUAGES = ("en_US", "ja_JP")
+_catalog: dict[str, dict[str, str]] | None = None
 _supplement: QTranslator | None = None
 _choice: str | None = None
 _effective = DEFAULT_UI_LANGUAGE
@@ -38,12 +41,25 @@ def language_options() -> tuple[tuple[str, str], ...]:
     )
 
 
+def load_catalog(language: str) -> dict[str, dict[str, str]]:
+    """Read one language from the JSON catalogs as ``{context: {source: translation}}``."""
+    index = _TRANSLATED_LANGUAGES.index(language)
+    paths = sorted(_CATALOG_DIR.glob("*.json"))
+    if not paths:
+        raise FileNotFoundError(_CATALOG_DIR)
+    catalog = {}
+    for path in paths:
+        for context, entries in json.loads(path.read_text(encoding="utf-8")).items():
+            catalog[context] = {source: targets[index] for source, targets in entries.items()}
+    return catalog
+
+
 def tr(context: str, source: str) -> str:
     """Only a translation from the workbench's own context can replace its source."""
     catalog = _catalog
     if catalog is None:
         return source
-    return catalog.translate(context.encode("utf-8"), source.encode("utf-8")) or source
+    return catalog.get(context, {}).get(source) or source
 
 
 class LocalizedText(str):
@@ -155,10 +171,10 @@ def apply_language(choice: str) -> str:
         return choice
     catalog = None
     if effective != DEFAULT_UI_LANGUAGE:
-        catalog = QTranslator()
-        path = _CATALOG_DIR / f"workbench.{effective}.qm"
-        if not catalog.load(str(path)):
-            logging.getLogger(__name__).error("无法加载语言包 %s，使用简体中文", path)
+        try:
+            catalog = load_catalog(effective)
+        except (OSError, ValueError) as error:
+            logging.getLogger(__name__).error("无法加载语言包 %s，使用简体中文：%s", effective, error)
             return apply_language(DEFAULT_UI_LANGUAGE)
 
     _catalog = catalog

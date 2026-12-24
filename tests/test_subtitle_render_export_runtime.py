@@ -12,7 +12,7 @@ from krok_helper.subtitle_render.frontend.workflow.export_runtime import (
 
 
 def test_export_heartbeat_keeps_language_fields_through_qt_signal(qapp, monkeypatch):
-    from PyQt6.QtCore import QTranslator, Qt
+    from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLabel
 
     from krok_helper import localization
@@ -35,8 +35,7 @@ def test_export_heartbeat_keeps_language_fields_through_qt_signal(qapp, monkeypa
         ("en_US", "Export status: Preparing", "Written 4/12 (33%)"),
         ("ja_JP", "書き出し状況：準備中", "書き込み済み 4/12（33%）"),
     ):
-        qm = QTranslator()
-        assert qm.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
+        qm = localization.load_catalog(language)
         monkeypatch.setattr(localization, "_catalog", qm)
         show_status(label, label._render_status_message)
         assert stage in label.text() and progress in label.text()

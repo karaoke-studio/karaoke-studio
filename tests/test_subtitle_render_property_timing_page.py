@@ -340,15 +340,13 @@ def test_timing_help_canvases_render_and_animate_across_phases(qapp) -> None:
 
 
 def test_open_timing_diagrams_render_localized_badges(qapp, monkeypatch):
-    from PyQt6.QtCore import QTranslator
     from krok_helper import localization
 
     diagrams = [TimingHelpCanvas(key) for key in TIMING_HELP_SPECS]
     for code in ("en_US", "ja_JP", "zh_CN"):
         qm = None
         if code != "zh_CN":
-            qm = QTranslator()
-            assert qm.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            qm = localization.load_catalog(code)
         monkeypatch.setattr(localization, "_catalog", qm)
         for canvas in diagrams:
             for phase in (0.05, 0.6):

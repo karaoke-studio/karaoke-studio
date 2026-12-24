@@ -75,7 +75,7 @@ def test_timecode_field_paste_and_frame_steps(qapp):
 
 
 def test_open_clip_retranslates_without_changing_range_name_or_preview(qapp, tmp_path, monkeypatch):
-    from PyQt6.QtCore import QEvent, QTranslator
+    from PyQt6.QtCore import QEvent
     from krok_helper import localization
 
     dialog = ExportClipDialog(_job(tmp_path), position_ms=500, gpu_preview=False)
@@ -85,8 +85,7 @@ def test_open_clip_retranslates_without_changing_range_name_or_preview(qapp, tmp
         dialog.name_edit.setText("导出片段")
         dialog._audition()
         for code in ("en_US", "ja_JP"):
-            catalog = QTranslator()
-            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            catalog = localization.load_catalog(code)
             monkeypatch.setattr(localization, "_catalog", catalog)
             qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
             assert dialog.windowTitle() == localization.tr("RenderWorkflow", "导出片段") != "导出片段"

@@ -245,7 +245,6 @@ def test_inputs_line_up_within_an_effect(qtbot, panel, width, changes):
 
 
 def test_track_follows_language(panel, monkeypatch, qtbot):
-    from PyQt6.QtCore import QTranslator
     from krok_helper import localization
     from krok_helper.subtitle_render.frontend.properties.text import t
 
@@ -258,8 +257,7 @@ def test_track_follows_language(panel, monkeypatch, qtbot):
     for code in ("en_US", "ja_JP", "zh_CN"):
         translator = None
         if code != "zh_CN":
-            translator = QTranslator()
-            assert translator.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            translator = localization.load_catalog(code)
         monkeypatch.setattr(localization, "_catalog", translator)
         retranslate_properties(panel)
         names[code] = board.sections["entry"].header.text()

@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from string import Formatter
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
 from pytest import MonkeyPatch
@@ -17,14 +18,14 @@ from krok_helper.settings import load_app_settings, save_app_settings
 from scripts.build_workbench_translations import CATALOG_DIR, embedded_english_supplement, load_sources
 
 
-def test_shipped_workbench_translations_match_sources():
+def test_workbench_translations_match_sources():
     catalog = load_sources()
     for index, code in enumerate(("en_US", "ja_JP")):
-        qm = QTranslator()
-        assert qm.load(str(CATALOG_DIR / f"workbench.{code}.qm"))
+        loaded = localization.load_catalog(code)
+        assert loaded.keys() == catalog.keys()
         for context, entries in catalog.items():
             for source, targets in entries.items():
-                translated = qm.translate(context.encode(), source.encode())
+                translated = loaded[context][source]
                 assert translated == targets[index], (context, source, code)
                 assert _fields(translated) == _fields(source), (context, source, code)
 
@@ -32,6 +33,30 @@ def test_shipped_workbench_translations_match_sources():
 def _fields(template):
     return {(key, spec, conversion) for _, key, spec, conversion in Formatter().parse(template)
             if key is not None}
+
+
+def test_unreadable_catalogs_fall_back_to_chinese(qapp, tmp_path, monkeypatch, caplog):
+    from krok_helper import ui_kit
+
+    applied = []
+    monkeypatch.setattr(localization, "sug_languages",
+                        SimpleNamespace(current_code=None, apply_language=applied.append))
+    monkeypatch.setattr(ui_kit, "workbench_ui_fonts", lambda: SimpleNamespace(refresh=lambda: None))
+    for name in ("_catalog", "_choice", "_effective", "_supplement"):
+        monkeypatch.setattr(localization, name, getattr(localization, name))
+    monkeypatch.setattr(localization, "_CATALOG_DIR", tmp_path)
+    try:
+        for content in (None, "{"):
+            if content is not None:
+                (tmp_path / "shell.json").write_text(content, encoding="utf-8")
+            caplog.clear()
+            assert localization.apply_language("en_US") == "zh_CN"
+            assert "无法加载语言包 en_US" in caplog.text
+            assert localization.tr("Shell", "最小化") == "最小化"
+    finally:
+        if localization._supplement is not None:
+            qapp.removeTranslator(localization._supplement)
+    assert applied == ["zh_CN", "zh_CN"]
 
 
 def test_embedded_english_messages_match_the_shipped_catalog():
@@ -56,8 +81,7 @@ def test_processing_errors_localize_at_the_ui_boundary_without_changing_input(tm
     from krok_helper.pipeline import validate_output_name_template
     from krok_helper.subtitle_render.engine.export.render_job_policy import validate_output_target
 
-    catalog = QTranslator()
-    assert catalog.load(str(CATALOG_DIR / "workbench.en_US.qm"))
+    catalog = localization.load_catalog("en_US")
     monkeypatch.setattr(localization, "_catalog", catalog)
     with pytest.raises(ProcessingError) as template_error:
         validate_output_name_template("invalid{", "Track_字幕")
@@ -83,9 +107,7 @@ def test_media_task_logs_translate_owned_messages_only(qtbot, monkeypatch):
     from krok_helper.background import BackgroundTask
     from krok_helper.messages import SourceMessage
 
-    qm = QTranslator()
-    assert qm.load(str(CATALOG_DIR / "workbench.ja_JP.qm"))
-    monkeypatch.setattr(localization, "_catalog", qm)
+    monkeypatch.setattr(localization, "_catalog", localization.load_catalog("ja_JP"))
     def run(log):
         log(SourceMessage("{label} 预处理完成: {name}", label=SourceMessage("原唱"), name="原唱{title}.wav"))
         log("ffmpeg stderr: 原唱{title}.wav")
@@ -114,8 +136,7 @@ def test_open_error_dialog_retranslates_nested_cause(qtbot, monkeypatch):
     qtbot.addWidget(box)
     box.show()
     for code, phrase in (("en_US", "Generation canceled."), ("ja_JP", "生成をキャンセルしました。")):
-        catalog = QTranslator()
-        assert catalog.load(str(CATALOG_DIR / f"workbench.{code}.qm"))
+        catalog = localization.load_catalog(code)
         monkeypatch.setattr(localization, "_catalog", catalog)
         QApplication.sendEvent(box, QEvent(QEvent.Type.LanguageChange))
         assert box.titleLabel.text() == localization.tr("Shell", "保存项目失败")

@@ -18,7 +18,7 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
 
 
 def test_open_message_retranslates_its_template_but_preserves_supplied_text(qapp, monkeypatch):
-    from PyQt6.QtCore import QEvent, QTranslator
+    from PyQt6.QtCore import QEvent
     from krok_helper import localization
     from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog, FluentMultiChoiceDialog
     from krok_helper.subtitle_render.frontend.render_text import render_text
@@ -31,8 +31,7 @@ def test_open_message_retranslates_its_template_but_preserves_supplied_text(qapp
     choices = FluentMultiChoiceDialog(title, name, [name, "Other"], checked=[True, False])
     try:
         for code in ("en_US", "ja_JP"):
-            catalog = QTranslator()
-            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            catalog = localization.load_catalog(code)
             monkeypatch.setattr(localization, "_catalog", catalog)
             for dialog in (message, diagnostic):
                 qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))

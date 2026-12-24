@@ -488,7 +488,7 @@ def test_export_numeric_fields_ignore_mouse_wheel(qapp):
 
 
 def test_export_language_switch_preserves_format_draft_and_monitor(qapp, monkeypatch):
-    from PyQt6.QtCore import QEvent, QTranslator
+    from PyQt6.QtCore import QEvent
     from krok_helper import localization
 
     view = ExportWorkspaceView(
@@ -508,8 +508,7 @@ def test_export_language_switch_preserves_format_draft_and_monitor(qapp, monkeyp
         controls.monitor_view.set_frame(frame)
         controls.progress.setValue(1)
         for code in ("en_US", "ja_JP"):
-            catalog = QTranslator()
-            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            catalog = localization.load_catalog(code)
             monkeypatch.setattr(localization, "_catalog", catalog)
             qapp.sendEvent(view, QEvent(QEvent.Type.LanguageChange))
             qapp.processEvents()
@@ -531,14 +530,12 @@ def test_export_language_switch_preserves_format_draft_and_monitor(qapp, monkeyp
 
 
 def test_elapsed_time_units_retranslate_in_active_export_and_open_completion_dialog(qapp, monkeypatch, tmp_path):
-    from PyQt6.QtCore import QEvent, QTranslator
+    from PyQt6.QtCore import QEvent
     from krok_helper import localization
     from krok_helper.subtitle_render.frontend import main_window
     from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog
 
-    catalogs = [QTranslator(), QTranslator()]
-    for catalog, code in zip(catalogs, ("en_US", "ja_JP")):
-        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+    catalogs = [localization.load_catalog(code) for code in ("en_US", "ja_JP")]
     monkeypatch.setattr(main_window, "play_completion_sound", lambda: None)
     monkeypatch.setattr(localization, "_catalog", None)
     window = SubtitleRenderWindow(embedded=True, settings_provider=_SettingsProvider())
