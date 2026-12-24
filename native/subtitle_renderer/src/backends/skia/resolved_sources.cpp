@@ -1,5 +1,6 @@
 #include "resolved_input.h"
 #include "image_fill_cache.h"
+#include "resolved_visualizer.h"
 #include "../../scene/skia_text_projection.h"
 #include "../../model/backend_caps.h"
 #include <QtCore/QJsonArray>
@@ -105,7 +106,11 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
     SkiaImageFillCache images;
     scene::SkiaFontFileSnapshot localFontFiles;
     auto& fontFiles = sharedFontFiles ? *sharedFontFiles : localFontFiles;
-    if (!ir.contains("skia_titles")) return resolvedLyricsInput(ir, images, resources, fontFiles);
+    if (!ir.contains("skia_titles")) {
+        auto result = resolvedLyricsInput(ir, images, resources, fontFiles);
+        result.visualizer = resolveAudioVisualizer(ir.value("audio_visualizer"), fontFiles);
+        return result;
+    }
     const auto titles = ir.value("skia_titles").toArray();
     if (titles.isEmpty()) throw BackendError("Skia 标题数量无效");
     auto lyrics = ir;
@@ -152,6 +157,7 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
     }
     lines.insert(lines.end(), std::make_move_iterator(result.lines.begin()), std::make_move_iterator(result.lines.end()));
     result.lines = std::move(lines);
+    result.visualizer = resolveAudioVisualizer(ir.value("audio_visualizer"), fontFiles);
     return result;
 }
 }

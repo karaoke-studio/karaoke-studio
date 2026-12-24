@@ -31,7 +31,27 @@ foreach(library skia skshaper skunicode_core skunicode_icu)
 endforeach()
 add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/skia/core/motion_probe.cpp
             src/skia/core/prepared_scene.cpp src/skia/core/solid_outline.cpp src/skia/core/wipe_group.cpp
-            src/skia/core/particle_ring.cpp
+            src/skia/core/particle_ring.cpp src/skia/core/audio_visualizer.cpp
+            src/skia/core/visualizer_kit.cpp
+            src/skia/core/visualizer_neon_ring.cpp
+            src/skia/core/visualizer_neon_pulse.cpp
+            src/skia/core/visualizer_ridge_pulse.cpp
+            src/skia/core/visualizer_tunnel_pulse.cpp
+            src/skia/core/visualizer_dust_pulse.cpp
+            src/skia/core/visualizer_dot_pulse.cpp
+            src/skia/core/visualizer_radar_pulse.cpp
+            src/skia/core/visualizer_dot_wave.cpp
+            src/skia/core/visualizer_led_equalizer.cpp
+            src/skia/core/visualizer_particle_halo.cpp
+            src/skia/core/visualizer_audio_tunnel.cpp
+            src/skia/core/visualizer_hud_radar.cpp
+            src/skia/core/visualizer_twin_wave.cpp
+            src/skia/core/visualizer_bar_ring.cpp
+            src/skia/core/visualizer_star_clock.cpp
+            src/skia/core/visualizer_clock_brass.cpp
+            src/skia/core/visualizer_clock_neon.cpp
+            src/skia/core/visualizer_beat_cookie.cpp
+            src/skia/core/visualizer_song_info.cpp
             src/skia/core/prepared_line.cpp
             src/skia/core/noise_transition.cpp src/skia/core/visual_exit.cpp
             src/skia/core/signal_transition.cpp

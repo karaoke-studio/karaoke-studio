@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
+from itertools import chain
 import logging
 import os
 import time
@@ -332,6 +333,8 @@ class PreviewGraphicsView(QGraphicsView):
         self._video_playing: bool = False
         self._t_ms: int = 0
         self._duration_ms: int = 0
+        self._audio_visualizer: Optional[dict] = None
+        self._visualizer_only_track = TimingTrack()
         self._preview_quality = DEFAULT_PREVIEW_QUALITY
 
         self._resize_render_timer = QTimer(self)
@@ -447,6 +450,19 @@ class PreviewGraphicsView(QGraphicsView):
             return
         self._duration_ms = normalized
         self._subtitle_changed()
+
+    def set_audio_visualizer(self, scene: Optional[dict]) -> None:
+        """音频可视化场景描述（:meth:`VisualizerScene.to_ir`）；None = 不画。"""
+        if scene == self._audio_visualizer:
+            return
+        appears_or_goes = scene is None or self._audio_visualizer is None
+        self._audio_visualizer = scene
+        if appears_or_goes:
+            self._subtitle_changed()
+        elif not self._defer_subtitles():
+            # The shown picture stays until the next one is ready; clearing it for every
+            # step of a dragged number would make the preview flash.
+            self._submit_subtitles()
 
     @property
     def preview_pending(self) -> bool:
@@ -668,7 +684,8 @@ class PreviewGraphicsView(QGraphicsView):
     def _refresh_async_state(self) -> None:
         self._cancel_font_preparation()
         if self.uses_skia_quick_preview:
-            self._quick_preview.set_source(self._track, self._style, self._subtitle_item._extra_tracks, self._duration_ms)
+            self._quick_preview.set_source(self._track, self._style, self._subtitle_item._extra_tracks, self._duration_ms,
+                                           self._audio_visualizer)
             self._note_render_requested()
             self._request_prepared_frame(self._t_ms)
             return
@@ -676,9 +693,12 @@ class PreviewGraphicsView(QGraphicsView):
         if renderer is None:
             return
         from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
-        steps = renderer.font_preparation_cache.prepare(
-            self._track, self._style, self._subtitle_item._extra_tracks,
-            prepare_function=iter_prepare_fonts)
+        from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
+        steps = chain(
+            renderer.font_preparation_cache.prepare(
+                self._track, self._style, self._subtitle_item._extra_tracks,
+                prepare_function=iter_prepare_fonts),
+            iter_prepare_song_info((getattr(self, "_audio_visualizer", None) or {}).get("song_info"), self._style))
         timer = QTimer(self)
         timer.setInterval(1)
         self._font_preparation_timer = timer
@@ -718,6 +738,7 @@ class PreviewGraphicsView(QGraphicsView):
             duration_ms=self._duration_ms,
             relayout_scope=self._style_relayout_scope,
             roll_shift_ms=roll_shift,
+            audio_visualizer=self._audio_visualizer,
         )
         self._note_render_requested()
         self._request_prepared_frame(self._t_ms)
@@ -1235,7 +1256,11 @@ class PreviewGraphicsView(QGraphicsView):
 
     @property
     def _track(self) -> Optional[TimingTrack]:
-        return self._subtitle_item._track  # noqa: SLF001
+        track = self._subtitle_item._track  # noqa: SLF001
+        if track is None and getattr(self, "_audio_visualizer", None) is not None:
+            # 未加载字幕时也预览音频可视化：用一条固定的空轨（同一对象，直画预览不会反复清场）。
+            return self._visualizer_only_track
+        return track
 
     @_track.setter
     def _track(self, track: Optional[TimingTrack]) -> None:

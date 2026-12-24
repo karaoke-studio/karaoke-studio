@@ -9,6 +9,10 @@ from typing import Any, Callable, Optional
 
 from krok_helper.messages import SourceMessage
 from krok_helper.models import MediaInfo
+from krok_helper.subtitle_render.domain.audio_visualizer import (
+    AudioVisualizerConfig,
+    audio_visualizer_to_dict,
+)
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.roll import (
     RollSegmentConfig,
@@ -101,6 +105,7 @@ _PROJECT_OWNED_KEYS = frozenset(
         "project_role_names",
         "pre_roll",
         "post_roll",
+        "audio_visualizer",
     }
 )
 _PROJECT_EXTENSIBLE_FIELDS = frozenset(
@@ -119,6 +124,7 @@ _PROJECT_EXTENSIBLE_FIELDS = frozenset(
         "extra_subtitle_sources",
         "pre_roll",
         "post_roll",
+        "audio_visualizer",
     }
 )
 
@@ -189,6 +195,8 @@ class SubtitleProjectDocument:
     """前黑段配置（片头插入）；``None`` = 从未配置（写盘时省键）。"""
     post_roll: Optional[RollSegmentConfig] = None
     """后黑段配置（片尾追加）；``None`` = 从未配置（写盘时省键）。"""
+    audio_visualizer: Optional[AudioVisualizerConfig] = None
+    """音频可视化图层；``None`` = 从未配置（写盘时省键）。"""
     preserved_project_data: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def tracks(self) -> list[TimingTrack]:
@@ -346,6 +354,11 @@ class SubtitleProjectDocument:
             post_roll=(
                 roll_segment_to_dict(self.post_roll)
                 if self.post_roll is not None
+                else None
+            ),
+            audio_visualizer=(
+                audio_visualizer_to_dict(self.audio_visualizer)
+                if self.audio_visualizer is not None
                 else None
             ),
             output=dict(output),

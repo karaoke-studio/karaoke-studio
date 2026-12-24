@@ -93,6 +93,8 @@ def _build_background_page(
     scroll, layout = scroll_page()
     layout.addWidget(host._make_background_source_section())
     yield
+    layout.addWidget(host._make_audio_visualizer_section())
+    yield
     layout.addWidget(host._make_screen_size_section())
     layout.addStretch(1)
     yield

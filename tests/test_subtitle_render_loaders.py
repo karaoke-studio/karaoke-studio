@@ -4566,3 +4566,49 @@ def test_sug_multitrack_handoff_reload_and_append(qapp, monkeypatch, tmp_path):
     win._on_source_remove_requested(1)
     assert not win._extra_sources
     assert win._subtitle_path == other
+
+def test_shutdown_detaches_running_audio_visualizer_analysis(qapp, monkeypatch, tmp_path):
+    """关窗时歌曲还在做可视化分析：线程被接管，绝不随窗口在运行中析构（会 qFatal）。"""
+    from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
+    from krok_helper.subtitle_render.engine.visualizer import scene as visualizer_scene
+
+    win = _make_window(qapp, monkeypatch)
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_prepare(*_args, **_kwargs):
+        started.set()
+        release.wait(timeout=15)
+        return None
+
+    monkeypatch.setattr(visualizer_scene, "prepare_visualizer_scene", blocking_prepare)
+    song = tmp_path / "song.wav"
+    song.write_bytes(b"placeholder")
+    prepared: list[object] = []
+    thread = None
+    try:
+        win._audio_path = song
+        win._project_document.audio_visualizer = AudioVisualizerConfig(enabled=True)
+        win._refresh_audio_visualizer()
+        assert started.wait(5.0), "analysis worker never started"
+        ((thread, _worker),) = win._audio_visualizer_tasks
+        assert thread.isRunning()
+        monkeypatch.setattr(win._preview_panel, "set_audio_visualizer", prepared.append)
+
+        win.shutdown_for_host_exit()
+        assert win._audio_visualizer_tasks == []
+        assert thread.parent() is not win, "仍挂在窗口下：窗口析构会销毁运行中的线程"
+        assert thread in mw._DETACHED_THREADS
+        win._refresh_audio_visualizer()
+        assert win._audio_visualizer_tasks == [], "关窗后不得再开新的分析线程"
+    finally:
+        # 同上：断言失败也要先放行并等线程收尾，否则会带崩整个测试进程。
+        release.set()
+        if thread is not None:
+            assert thread.wait(10_000), "analysis thread did not finish"
+            qapp.processEvents()  # 送达迟到的结果与 deleteLater
+    assert prepared == [], "迟到的分析结果不得再触碰已关闭的窗口"
+    try:
+        mw._DETACHED_THREADS.remove(thread)
+    finally:
+        win.deleteLater()

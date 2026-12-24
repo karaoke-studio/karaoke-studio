@@ -10,6 +10,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     DEFAULT_VIDEO_BITRATE_MBPS,
 )
 from krok_helper.errors import ProcessingError
+from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.roll import RollSegmentConfig
 from krok_helper.subtitle_render.engine.export.render_job import (
@@ -26,6 +27,7 @@ from krok_helper.subtitle_render.engine.export.render_job_policy import (
     validate_sequence_output_target,
 )
 from krok_helper.subtitle_render.engine.timing.timeline import track_duration_ms
+from krok_helper.subtitle_render.engine.visualizer.scene import require_supported_preset
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import TimingTrack
 from krok_helper.subtitle_render.frontend.workflow.ui_text import t
@@ -68,6 +70,7 @@ class ExportJobInputs:
     main_background_source_fps: float | None = None
     main_background_color_params: str = ""
     main_background_gamut_filter: str = ""
+    audio_visualizer: AudioVisualizerConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -100,8 +103,13 @@ class ExportJobController:
 
     @staticmethod
     def build(inputs: ExportJobInputs) -> ExportJobBuildResult:
-        if inputs.track is None:
+        visualizer = inputs.audio_visualizer
+        visualizer_only = visualizer is not None and visualizer.enabled
+        if inputs.track is None and not visualizer_only:
             raise ProcessingError(t("请先加载字幕文件。"))
+        if visualizer_only:
+            require_supported_preset(visualizer)
+        track = inputs.track if inputs.track is not None else TimingTrack()
         output_format = inputs.output_format
         if format_needs_background(output_format) and inputs.background_source is None:
             raise ProcessingError(t("请先选择背景源。"))
@@ -119,7 +127,7 @@ class ExportJobController:
         else:
             output_path = Path(directory).expanduser() / f"{output_name}.mp4"
         job = RenderJob(
-            track=inputs.track,
+            track=track,
             style=inputs.style,
             background_video_path=inputs.background_video_path,
             background_source=inputs.background_source,
@@ -150,6 +158,7 @@ class ExportJobController:
             gpu_export_enabled=inputs.gpu_export_enabled,
             rgb_composite=inputs.rgb_composite,
             low_priority=inputs.low_priority,
+            audio_visualizer=visualizer if visualizer_only else None,
         )
         # 组装阶段就拦下「导出名压在素材上」与非法/超长输出路径：留到渲染线程
         # 才报错的话，用户要先走一遍保存工程弹窗、看进度条起跑，才等来一句失败。

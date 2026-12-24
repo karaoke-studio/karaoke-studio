@@ -283,6 +283,23 @@ def test_quick_preview_waits_for_current_ack_and_recovers_lost_geometry(applicat
         retry_revision, request = finish()
         assert retry_revision > revision and not request.get('skia_update')
         assert calls[-1].entry_anim == 'slide_in' and len(calls) == 3
+        canvas.scene_prepared.emit(retry_revision, True, '')
+        # Dragging a number of the visualizer: the picture under way is finished before the latest is taken up.
+        owner.set_scene(track, replace(style, entry_anim='slide_in'), audio_visualizer=_visualizer())
+        first, request = finish()
+        for x in (0.1, 0.2, 0.3):
+            assert owner.set_scene(track, replace(style, entry_anim='slide_in'), audio_visualizer=_visualizer(offset_x=x)) == first
+        assert request['audio_visualizer']['offset_x'] == 0.0
+        canvas.scene_prepared.emit(first, True, '')
+        latest, request = finish()
+        assert latest == first + 1 and request['audio_visualizer']['offset_x'] == 0.3
+        owner.set_scene(track, replace(style, entry_anim='slide_in'), audio_visualizer=_visualizer(offset_x=0.5))
+        owner.set_scene(track, style, audio_visualizer=_visualizer(offset_x=0.5))  # Anything else does not wait.
+        newest, request = finish()
+        assert newest == latest + 1 and calls[-1] == style
+        canvas.scene_prepared.emit(latest, True, '')
+        canvas.scene_prepared.emit(newest, True, '')
+        assert owner._held is None and owner._requested is None
     finally:
         owner.clear()
         pool.waitForDone(5000)
@@ -423,3 +440,56 @@ def test_solid_layer_rgb_updates_preserve_alpha_outlines_and_decorations(binary,
             fresh.configure(track, changed, **options)
             expected, _ = collect(fresh, [100, 700, 1500, 2999])
         assert np.array_equal(actual, expected), layer
+
+
+def _visualizer(**changes):
+    return {'schema': 1, 'preset': 'neon_ring', 'offset_x': 0.0, 'song_info': None} | changes
+
+
+def test_visualizer_change_is_sent_alone():
+    track, style = simple()
+    compiler, calls = SkiaSceneCompiler(), []
+    build = fake_compile(calls)
+    first = compiler.prepare(track, style, full_compile=build, audio_visualizer=_visualizer())
+    compiler.accept(first['skia_resource_id'])
+    moved = _visualizer(offset_x=0.25)
+    update = compiler.prepare(track, style, full_compile=build, audio_visualizer=moved)
+    assert len(calls) == 1 and update['skia_update'] and update['skia_resource_id'] == first['skia_resource_id']
+    assert update['audio_visualizer'] == moved
+    assert 'colors' not in update and 'animations' not in update
+    hidden = compiler.prepare(track, style, full_compile=build, audio_visualizer=None)
+    assert len(calls) == 1 and hidden['skia_update'] and hidden['audio_visualizer'] is None
+
+
+@pytest.mark.parametrize('change', [dict(style=dict(entry_anim='rise')),
+    dict(visualizer=_visualizer(song_info={'title': 'New', 'offset_y': 0.0, 'scale': 1.0}))])
+def test_visualizer_change_beside_others_compiles_everything(change):
+    track, style = simple()
+    compiler, calls = SkiaSceneCompiler(), []
+    build = fake_compile(calls)
+    first = compiler.prepare(track, style, full_compile=build, audio_visualizer=_visualizer())
+    compiler.accept(first['skia_resource_id'])
+    result = compiler.prepare(track, replace(style, **change.get('style', {})), full_compile=build,
+                              audio_visualizer=change.get('visualizer', _visualizer(offset_x=0.25)))
+    assert not result.get('skia_update') and len(calls) == 2
+
+
+@pytest.mark.parametrize('target', ['raster', 'gpu'])
+def test_visualizer_updates_match_fresh_scene_pixels(binary, scene, tmp_path, target):
+    from test_subtitle_audio_visualizer import _scene as visualizer_scene
+
+    track, style, *_ = scene
+    options = dict(width=480, height=270, fps=60, duration_ms=4_000)
+    ir = visualizer_scene(tmp_path, show_song_info=True, song_title='A', song_artist='B').to_ir()
+    moved = copy.deepcopy(ir) | {'offset_x': 0.2, 'rotation': 20.0, 'scale': 0.7}
+    moved['song_info'] = moved['song_info'] | {'offset_y': -0.3, 'scale': 1.4}
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, audio_visualizer=ir, **options)
+        base = collect(process, [2_600])[0][0]
+        process.configure(track, style, audio_visualizer=moved, **options)
+        updated = collect(process, [2_600])[0][0]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, audio_visualizer=moved, **options)
+        fresh = collect(process, [2_600])[0][0]
+    assert not np.array_equal(base, updated)
+    assert np.array_equal(updated, fresh)

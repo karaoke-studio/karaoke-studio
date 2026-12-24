@@ -349,6 +349,7 @@ def project_payload(
     project_role_names: Optional[list[str]] = None,
     pre_roll: Optional[dict] = None,
     post_roll: Optional[dict] = None,
+    audio_visualizer: Optional[dict] = None,
 ) -> dict:
     """组装项目快照 dict（纯数据，不碰 UI）。便于单测与复用。
 
@@ -513,6 +514,8 @@ def project_payload(
         payload["pre_roll"] = dict(pre_roll)
     if post_roll is not None:
         payload["post_roll"] = dict(post_roll)
+    if audio_visualizer is not None:
+        payload["audio_visualizer"] = dict(audio_visualizer)
     return payload
 
 

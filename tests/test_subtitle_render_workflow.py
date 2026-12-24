@@ -1430,6 +1430,7 @@ def _bind_undo_host(track, extra_sources=()):
     host._property_panel = SimpleNamespace(refresh_roll_context=lambda: None)
     host._lyrics_panel = SimpleNamespace(
         refresh_row_effect=lambda row: None, refresh_row_effects=lambda rows: None)
+    host._property_panel = SimpleNamespace(refresh_roll_context=lambda: None)
     host._STYLE_UNDO_MERGE_WINDOW_S = W._STYLE_UNDO_MERGE_WINDOW_S
     return host
 

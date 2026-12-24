@@ -87,6 +87,11 @@ class PreviewPanel(DropPanel):
         if setter is not None:
             setter(duration_ms)
 
+    def set_audio_visualizer(self, scene: object) -> None:
+        setter = getattr(self._canvas, "set_audio_visualizer", None)
+        if setter is not None:
+            setter(scene)
+
     def set_roll_plan(self, plan: object) -> None:
         setter = getattr(self._canvas, "set_roll_plan", None)
         if setter is not None:

@@ -228,7 +228,8 @@ def validate_render_job(job: RenderJob) -> None:
 
     if job.output_format not in OUTPUT_FORMATS:
         raise ProcessingError(SourceMessage("不支持的输出格式: {output_format}", output_format=job.output_format))
-    if all(track.char_count <= 0 for track in job_tracks(job)):
+    visualizer_only = job.audio_visualizer is not None and job.audio_visualizer.enabled
+    if not visualizer_only and all(track.char_count <= 0 for track in job_tracks(job)):
         raise ProcessingError(SourceMessage("请先加载有效的字幕文件。"))
     background = resolved_background(job)
     if format_needs_background(job.output_format):
