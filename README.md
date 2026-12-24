@@ -281,18 +281,18 @@
 
 ## 📦 安装与运行 / Installation
 
-> 🪟 **支持系统 / Supported OS：** Windows 10 / 11 · 🍎 macOS（Apple Silicon） · 🐧 Linux（x86_64，Ubuntu 22.04 及之后）
+> 🪟 **支持系统 / Supported OS：** Windows 10 / 11（x64）、Windows 11（ARM64） · 🍎 macOS（Apple Silicon） · 🐧 Linux（x86_64，Ubuntu 22.04 及之后）
 
 > ⚙️ **前置依赖 / Prerequisite：** 本工具**不打包 FFmpeg**，全程通过 `ffmpeg` / `ffprobe` 子进程干活。请先自行安装并加入 `PATH`，或在 **全局设置 → 工具** 里指定 FFmpeg 目录。<br/>
 > FFmpeg is **not bundled**; the app runs `ffmpeg` and `ffprobe` as subprocesses throughout the workflow. Install FFmpeg and put it on `PATH`, or point the app at its folder under **Settings → Tools**.
 
 ### 🚀 方式一 · 直接运行（推荐） / Pre-built release (recommended)
 
-- **Windows**：从 [Releases](https://github.com/karaoke-studio/karaoke-studio/releases) 页面下载 `KaraokeStudio-windows.zip`，解压后双击 `Lin-K Lyrics.exe` 即可。之后的版本可以直接用应用内的自动更新，不必再手动下载整包。
+- **Windows**：从 [Releases](https://github.com/karaoke-studio/karaoke-studio/releases) 页面下载 `KaraokeStudio-windows.zip`，解压后双击 `Lin-K Lyrics.exe` 即可。之后的版本可以直接用应用内的自动更新，不必再手动下载整包。骁龙等 ARM64 电脑请下载单独的 `KaraokeStudio-windows-arm64.zip`。
 - **macOS**：下载 `KaraokeStudio-macos.zip`，解压后运行 `Lin-K Lyrics.app`。
 - **Linux（x86_64）**：推荐下载 `KaraokeStudio-linux.tar.xz`（原生保留符号链接与可执行权限，KDE Dolphin / Ark 等桌面归档管理器可直接右键解压），解压后运行 `./Lin-K Lyrics`。`KaraokeStudio-linux.zip` 保留用于应用内自动更新；如手动解压 `.zip`，请使用 `unzip`、`7z` 或 `bsdtar` 命令行工具，避免部分图形解压器的 `libzip` 插件破坏符号链接。
 
-- **Windows**: Download `KaraokeStudio-windows.zip` from [Releases](https://github.com/karaoke-studio/karaoke-studio/releases), extract, and launch `Lin-K Lyrics.exe`. Later versions arrive through the in-app updater.
+- **Windows**: Download `KaraokeStudio-windows.zip` from [Releases](https://github.com/karaoke-studio/karaoke-studio/releases), extract, and launch `Lin-K Lyrics.exe`. Later versions arrive through the in-app updater. On ARM64 PCs such as Snapdragon, download the separate `KaraokeStudio-windows-arm64.zip`.
 - **macOS**: Download `KaraokeStudio-macos.zip`, extract, and launch `Lin-K Lyrics.app`.
 - **Linux (x86_64)**: Download `KaraokeStudio-linux.tar.xz` (preserves symlinks and executable permissions in desktop archive managers such as KDE Dolphin/Ark), extract, and run `./Lin-K Lyrics`. `KaraokeStudio-linux.zip` is retained for in-app updates; if extracting the `.zip` manually, use `unzip`, `7z`, or `bsdtar`.
 
@@ -358,8 +358,8 @@ python -m krok_helper
 scripts\build_windows.bat
 ```
 
-脚本会依次校验依赖、构建 Skia 渲染侧车、打包独立更新器、拉取 aria2c、跑 PyInstaller、裁剪产物并做打包后自检。成品在 `dist\windows\Lin-K Lyrics\`。
-The script verifies deps, builds the Skia renderer sidecar, builds the standalone updater, fetches aria2c, runs PyInstaller, trims the payload and self-checks the result. Output lands in `dist\windows\Lin-K Lyrics\`.
+脚本会依次校验依赖、构建 Skia 渲染侧车、打包独立更新器、拉取 aria2c、跑 PyInstaller、裁剪产物并做打包后自检。成品在 `dist\windows\Lin-K Lyrics\`。用 ARM64 版 Python 运行时打出独立的 ARM64 包，成品在 `dist\windows-arm64\`。
+The script verifies deps, builds the Skia renderer sidecar, builds the standalone updater, fetches aria2c, runs PyInstaller, trims the payload and self-checks the result. Output lands in `dist\windows\Lin-K Lyrics\`. Run with an ARM64 Python, it builds the separate ARM64 package into `dist\windows-arm64\`.
 
 <sub>📖 打包细节、增量分包与发布流程见 <a href="docs/README_DEV.md"><code>docs/README_DEV.md</code></a> 与 <a href="docs/release-process.md"><code>docs/release-process.md</code></a>。</sub>
 

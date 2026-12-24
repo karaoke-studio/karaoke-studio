@@ -23,6 +23,7 @@ def test_release_asset_names_keep_the_pre_rename_prefix() -> None:
     assert build_parts.ASSET_BASE == "KaraokeStudio-windows"
     assert current_asset_name() in {
         "KaraokeStudio-windows.zip",
+        "KaraokeStudio-windows-arm64.zip",
         "KaraokeStudio-macos.zip",
     }
 

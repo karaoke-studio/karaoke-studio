@@ -18,8 +18,20 @@ permissions:
 
 jobs:
   windows:
-    name: Windows caches
-    runs-on: windows-latest
+    name: Windows ${{ matrix.arch }} caches
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            qt_dir: msvc2022_64
+            msvc_bin: Hostx64/x64
+          - arch: arm64
+            runner: windows-11-arm
+            qt_dir: msvc2022_arm64
+            msvc_bin: Hostarm64/arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout cache key files
         uses: actions/checkout@v4
@@ -27,13 +39,14 @@ jobs:
           sparse-checkout: |
             native/subtitle_renderer/skia.lock.json
             scripts/skia_build/configuration.py
+            scripts/build_pedalboard_arm64.py
           sparse-checkout-cone-mode: false
 
       - name: Look up Skia dependencies
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
-          key: skia-m150-windows-x64-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          key: skia-m150-windows-${{ matrix.arch }}-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
           lookup-only: true
           fail-on-cache-miss: true
 
@@ -41,7 +54,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/AppData/Local/krok-helper/qt
-          key: qt-6.11.0-windows-msvc2022_64-qtbase-qtdeclarative-v1
+          key: qt-6.11.0-windows-${{ matrix.qt_dir }}-qtbase-qtdeclarative-v1
           lookup-only: true
           fail-on-cache-miss: true
 
@@ -50,7 +63,7 @@ jobs:
         shell: powershell
         run: |
           $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
-          $version = $lock.toolchains.'windows-x64'.msvc
+          $version = $lock.toolchains.'windows-${{ matrix.arch }}'.msvc
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $installPath = & $vswhere -latest -property installationPath
           if (-not $installPath) { throw 'No Visual Studio installation found.' }
@@ -62,9 +75,18 @@ jobs:
         with:
           path: |
             ${{ steps.msvc.outputs.dir }}/include
-            ${{ steps.msvc.outputs.dir }}/lib/x64
-            ${{ steps.msvc.outputs.dir }}/bin/Hostx64/x64
-          key: msvc-${{ steps.msvc.outputs.version }}-x64-skia-v1
+            ${{ steps.msvc.outputs.dir }}/lib/${{ matrix.arch }}
+            ${{ steps.msvc.outputs.dir }}/bin/${{ matrix.msvc_bin }}
+          key: msvc-${{ steps.msvc.outputs.version }}-${{ matrix.arch }}-skia-v1
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Look up pedalboard wheel
+        if: matrix.arch == 'arm64'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/krok-helper/pedalboard-arm64/*/*.whl
+          key: pedalboard-windows-arm64-${{ hashFiles('scripts/build_pedalboard_arm64.py') }}
           lookup-only: true
           fail-on-cache-miss: true
 

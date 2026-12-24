@@ -60,6 +60,7 @@ def test_workbench_updater_source_urls_drop_gh_proxy() -> None:
 
 def test_workbench_updater_version_and_asset_selection(monkeypatch) -> None:
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("krok_helper.updater.worker.process_arch", lambda: "x64")
     release = LatestRelease(
         tag="v3.0.1",
         version="3.0.1",

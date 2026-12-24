@@ -203,6 +203,7 @@ def verify_update_files(directory, tag, expected):
 def verify_v2_assets(directory, tag, expected):
     """可选校验 v2 清单与差分包；旧版本没有 v2 资产时跳过。"""
     for asset_base, platform in (("KaraokeStudio-windows", "windows-x64"),
+                                 ("KaraokeStudio-windows-arm64", "windows-arm64"),
                                  ("KaraokeStudio-linux", "linux-x64")):
         manifest_name = f"{asset_base}-v2.json"
         if manifest_name not in expected:

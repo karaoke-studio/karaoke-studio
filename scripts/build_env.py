@@ -23,7 +23,10 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
+
+import build_pedalboard_arm64
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCK_FILE = PROJECT_ROOT / "scripts" / "build-requirements.lock"
@@ -56,6 +59,22 @@ def _uv_command() -> list[str]:
     return [sys.executable, "-m", "uv"]
 
 
+def _without_pedalboard(lock: str) -> str:
+    """Drop the locked pedalboard entry, which has no Windows ARM64 file."""
+    entry = f"pedalboard=={build_pedalboard_arm64.VERSION} "
+    kept, dropping, found = [], False, False
+    for line in lock.splitlines(keepends=True):
+        if not line.startswith((" ", "#")):
+            dropping = line.startswith(entry)
+            found = found or dropping
+        if not dropping:
+            kept.append(line)
+    if not found:
+        raise RuntimeError(f"{LOCK_FILE.name} no longer pins {entry.strip()}; "
+                           "update scripts/build_pedalboard_arm64.py to the locked version")
+    return "".join(kept)
+
+
 def main() -> int:
     if not LOCK_FILE.is_file():
         print(f"Missing lock file: {LOCK_FILE}", file=sys.stderr)
@@ -69,11 +88,25 @@ def main() -> int:
         check=True,
     )
     python = venv_python()
+    lock_file, pedalboard, env = LOCK_FILE, None, None
+    if sysconfig.get_platform() == "win-arm64":
+        lock_file = VENV_DIR.with_name("build-requirements.win-arm64.lock")
+        lock_file.write_text(_without_pedalboard(LOCK_FILE.read_text(encoding="utf-8")), encoding="utf-8")
+        pedalboard = build_pedalboard_arm64.build(uv)
+        # hdiffpatch is compiled from its sdist here. Its LZHAM codec spins on the
+        # x86-only _mm_pause; __yield is the ARM64 counterpart ('#' means '=' in CL).
+        env = {**os.environ, "CL": f"{os.environ.get('CL', '')} /D_mm_pause#__yield".strip()}
     print(f"Syncing {LOCK_FILE.name} into the packaging venv...", flush=True)
     subprocess.run(
-        [*uv, "pip", "sync", "--python", str(python), "--require-hashes", str(LOCK_FILE)],
+        [*uv, "pip", "sync", "--python", str(python), "--require-hashes", str(lock_file)],
         check=True,
+        env=env,
     )
+    if pedalboard is not None:
+        subprocess.run(
+            [*uv, "pip", "install", "--python", str(python), "--no-deps", str(pedalboard)],
+            check=True,
+        )
     # Fails loudly if the venv could still see the base interpreter's packages.
     subprocess.run(
         [

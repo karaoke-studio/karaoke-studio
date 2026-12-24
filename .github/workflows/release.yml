@@ -14,6 +14,7 @@ on:
     paths:
       - native/subtitle_renderer/skia.lock.json
       - scripts/skia_build/configuration.py
+      - scripts/build_pedalboard_arm64.py
       - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
@@ -32,8 +33,28 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Windows
-    runs-on: windows-latest
+    # x64 与 ARM64 各出一个独立的包。打包架构由 Setup Python 装的 Python 决定，
+    # 它跟随 runner（见 scripts/build_windows.bat）。x64 的缓存键与产物名保持原样。
+    name: Build Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            asset: KaraokeStudio-windows
+            dist: dist/windows
+            qt_dir: msvc2022_64
+            msvc_component: x86.x64
+            msvc_bin: Hostx64/x64
+          - arch: arm64
+            runner: windows-11-arm
+            asset: KaraokeStudio-windows-arm64
+            dist: dist/windows-arm64
+            qt_dir: msvc2022_arm64
+            msvc_component: ARM64
+            msvc_bin: Hostarm64/arm64
+    runs-on: ${{ matrix.runner }}
 
     steps:
       - name: Checkout
@@ -61,8 +82,8 @@ jobs:
         if: inputs.reuse_windows_run_id != ''
         uses: actions/download-artifact@v4
         with:
-          name: KaraokeStudio-windows
-          path: dist/windows
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.dist }}
           github-token: ${{ github.token }}
           run-id: ${{ inputs.reuse_windows_run_id }}
 
@@ -90,19 +111,21 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET: ${{ matrix.asset }}
+          PREV_DIR: ${{ matrix.dist }}/prev
         run: |
-          New-Item -ItemType Directory -Force dist\windows\prev | Out-Null
+          New-Item -ItemType Directory -Force $env:PREV_DIR | Out-Null
           $releaseJson = gh release view --repo $env:GITHUB_REPOSITORY --json tagName,assets
           if ($LASTEXITCODE -ne 0) { Write-Host 'No previous release found; first-v2 full release.'; exit 0 }
           $release = $releaseJson | ConvertFrom-Json
           $assets = @($release.assets | ForEach-Object name)
           "KROK_PREV_TAG=$($release.tagName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          if ($assets -contains 'KaraokeStudio-windows.zip') {
-            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows.zip' --dir dist\windows\prev
+          if ($assets -contains "$env:ASSET.zip") {
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern "$env:ASSET.zip" --dir $env:PREV_DIR
             if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous full package.'; exit 1 }
           }
-          if ($assets -contains 'KaraokeStudio-windows-v2.json') {
-            gh release download --repo $env:GITHUB_REPOSITORY --pattern 'KaraokeStudio-windows-v2.json*' --dir dist\windows\prev
+          if ($assets -contains "$env:ASSET-v2.json") {
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern "$env:ASSET-v2.json*" --dir $env:PREV_DIR
             if ($LASTEXITCODE -ne 0) { Write-Error 'Failed to download previous v2 manifest.'; exit 1 }
           }
           Write-Host 'Previous release full package + v2 manifest ready for delta.'
@@ -115,7 +138,7 @@ jobs:
         with:
           path: ~/.cache/krok-helper/skia-deps
           # v2：不含 LLVM 安装包（见下方保存前的清理步骤）。
-          key: skia-m150-windows-x64-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          key: skia-m150-windows-${{ matrix.arch }}-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
       # Skia sidecar 链接的 aqt Qt SDK：命中时 ensure_qt_sdk.ps1 检测到 Qt Quick 已在就跳过下载。
       - name: Restore Qt SDK for the Skia sidecar
@@ -124,7 +147,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/AppData/Local/krok-helper/qt
-          key: qt-6.11.0-windows-msvc2022_64-qtbase-qtdeclarative-v1
+          key: qt-6.11.0-windows-${{ matrix.qt_dir }}-qtbase-qtdeclarative-v1
 
       # MSVC 14.50 只给 Skia 用：取它的 STL 头、x64 库与 x64 工具（ml64 等），编译器是 clang-cl。
       # 镜像没有这个版本，现场安装要近 5 分钟。这里只缓存这三部分（完整工具集 2 GB 以上），
@@ -136,7 +159,7 @@ jobs:
         shell: powershell
         run: |
           $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
-          $version = $lock.toolchains.'windows-x64'.msvc
+          $version = $lock.toolchains.'windows-${{ matrix.arch }}'.msvc
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $installPath = & $vswhere -latest -property installationPath
           if (-not $installPath) { throw 'No Visual Studio installation found.' }
@@ -152,9 +175,9 @@ jobs:
         with:
           path: |
             ${{ steps.msvc.outputs.dir }}/include
-            ${{ steps.msvc.outputs.dir }}/lib/x64
-            ${{ steps.msvc.outputs.dir }}/bin/Hostx64/x64
-          key: msvc-${{ steps.msvc.outputs.version }}-x64-skia-v1
+            ${{ steps.msvc.outputs.dir }}/lib/${{ matrix.arch }}
+            ${{ steps.msvc.outputs.dir }}/bin/${{ matrix.msvc_bin }}
+          key: msvc-${{ steps.msvc.outputs.version }}-${{ matrix.arch }}-skia-v1
 
       # Skia 用锁定的 clang-cl 21 编译，但用 MSVC 的 STL 头：14.52 起 STL 要求 Clang 22，
       # 因此构建机必须用 14.50 LTS 工具集（用户只需随包的 VC++ 运行时）。runner 没有时
@@ -164,7 +187,7 @@ jobs:
         shell: powershell
         run: |
           $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
-          $spec = $lock.toolchains.'windows-x64'
+          $spec = $lock.toolchains.'windows-${{ matrix.arch }}'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $roots = & $vswhere -all -products * -property installationPath
           $versions = @(foreach ($root in $roots) { Get-ChildItem "$root\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue | ForEach-Object Name })
@@ -175,7 +198,7 @@ jobs:
             Write-Host "Installing MSVC v14.50 build tools into $installPath ..."
             $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
               'modify', '--installPath', "`"$installPath`"",
-              '--add', 'Microsoft.VisualStudio.Component.VC.14.50.18.0.x86.x64',
+              '--add', 'Microsoft.VisualStudio.Component.VC.14.50.18.0.${{ matrix.msvc_component }}',
               '--quiet', '--norestart', '--nocache')
             Write-Host "vs_installer exit code: $($process.ExitCode)"
             $versions = @(foreach ($root in $roots) { Get-ChildItem "$root\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue | ForEach-Object Name })
@@ -195,6 +218,15 @@ jobs:
             "KROK_SKIA_WINDOWS_SDK=$sdk" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
             Write-Host "::warning::Pinned Windows SDK $($spec.sdk) missing; building Skia with $sdk"
           }
+
+      # PyPI 没有 pedalboard 的 Windows ARM64 版，由 build_env.py 从固定提交编译；这里缓存编好的 wheel。
+      - name: Restore pedalboard wheel
+        id: pedalboard-cache
+        if: inputs.reuse_windows_run_id == '' && matrix.arch == 'arm64'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/krok-helper/pedalboard-arm64/*/*.whl
+          key: pedalboard-windows-arm64-${{ hashFiles('scripts/build_pedalboard_arm64.py') }}
 
       - name: Build Windows package
         if: inputs.reuse_windows_run_id == ''
@@ -226,14 +258,21 @@ jobs:
           path: ~/AppData/Local/krok-helper/qt
           key: ${{ steps.qt-cache.outputs.cache-primary-key }}
 
+      - name: Save pedalboard wheel
+        if: inputs.reuse_windows_run_id == '' && matrix.arch == 'arm64' && github.ref == 'refs/heads/main' && steps.pedalboard-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/krok-helper/pedalboard-arm64/*/*.whl
+          key: ${{ steps.pedalboard-cache.outputs.cache-primary-key }}
+
       - name: Save MSVC toolset for Skia
         if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.msvc-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             ${{ steps.msvc.outputs.dir }}/include
-            ${{ steps.msvc.outputs.dir }}/lib/x64
-            ${{ steps.msvc.outputs.dir }}/bin/Hostx64/x64
+            ${{ steps.msvc.outputs.dir }}/lib/${{ matrix.arch }}
+            ${{ steps.msvc.outputs.dir }}/bin/${{ matrix.msvc_bin }}
           key: ${{ steps.msvc-cache.outputs.cache-primary-key }}
 
       - name: Build Updater v2 manifest and adjacent delta
@@ -243,7 +282,7 @@ jobs:
           KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
           KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
         run: |
-          $deltaArgs = @('--platform', 'windows-x64', '--dist-root', 'dist/windows', '--prev-dir', 'dist/windows/prev', '--tree-dir', 'dist/windows/release-tree/Lin-K Lyrics', '--files-index', 'dist/windows/release-tree-files.json')
+          $deltaArgs = @('--platform', 'windows-${{ matrix.arch }}', '--dist-root', '${{ matrix.dist }}', '--prev-dir', '${{ matrix.dist }}/prev', '--tree-dir', '${{ matrix.dist }}/release-tree/Lin-K Lyrics', '--files-index', '${{ matrix.dist }}/release-tree-files.json')
           if ($env:KROK_PREV_TAG) { $deltaArgs += @('--prev-tag', $env:KROK_PREV_TAG) }
           build\pkg-venv\Scripts\python.exe scripts/build_delta.py @deltaArgs --require-signature
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -251,15 +290,16 @@ jobs:
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KaraokeStudio-windows
+          name: ${{ matrix.asset }}
+          # .json 与 -updater.zip 是 v1 引导资产，只有 x64 会产出。
           path: |
-            dist/windows/KaraokeStudio-windows.zip
-            dist/windows/KaraokeStudio-windows.zip.sha256
-            dist/windows/KaraokeStudio-windows.json
-            dist/windows/KaraokeStudio-windows-updater.zip
-            dist/windows/KaraokeStudio-windows-v2.json
-            dist/windows/KaraokeStudio-windows-v2.json.sig
-            dist/windows/KaraokeStudio-windows-delta-*.zip
+            ${{ matrix.dist }}/${{ matrix.asset }}.zip
+            ${{ matrix.dist }}/${{ matrix.asset }}.zip.sha256
+            ${{ matrix.dist }}/${{ matrix.asset }}.json
+            ${{ matrix.dist }}/${{ matrix.asset }}-updater.zip
+            ${{ matrix.dist }}/${{ matrix.asset }}-v2.json
+            ${{ matrix.dist }}/${{ matrix.asset }}-v2.json.sig
+            ${{ matrix.dist }}/${{ matrix.asset }}-delta-*.zip
 
   build-macos:
     name: Build macOS
@@ -582,6 +622,12 @@ jobs:
           name: KaraokeStudio-windows
           path: release-assets/windows
 
+      - name: Download Windows ARM64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: KaraokeStudio-windows-arm64
+          path: release-assets/windows-arm64
+
       - name: Download macOS artifact
         uses: actions/download-artifact@v4
         with:
@@ -607,6 +653,11 @@ jobs:
             release-assets/windows/KaraokeStudio-windows-v2.json
             release-assets/windows/KaraokeStudio-windows-v2.json.sig
             release-assets/windows/KaraokeStudio-windows-delta-*.zip
+            release-assets/windows-arm64/KaraokeStudio-windows-arm64.zip
+            release-assets/windows-arm64/KaraokeStudio-windows-arm64.zip.sha256
+            release-assets/windows-arm64/KaraokeStudio-windows-arm64-v2.json
+            release-assets/windows-arm64/KaraokeStudio-windows-arm64-v2.json.sig
+            release-assets/windows-arm64/KaraokeStudio-windows-arm64-delta-*.zip
             release-assets/macos/KaraokeStudio-macos.zip
             release-assets/macos/KaraokeStudio-macos-appcast.xml
             release-assets/macos/KaraokeStudio-macos-deltas.zip

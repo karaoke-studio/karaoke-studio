@@ -83,6 +83,11 @@ ROOT_VC_RUNTIME_NAMES = (
 # 资产名刻意保持改名前的 "KaraokeStudio-" 前缀：存量 Updater 硬编码全量 zip 名，
 # 且从 zip 名派生 manifest 名。改了会甩掉整个存量安装基数。
 ASSET_BASE = "KaraokeStudio-windows"
+#: 平台键 -> (资产名前缀, 默认产物目录)。ARM64 是独立的包，与 x64 互不替换。
+PLATFORMS = {
+    "windows-x64": (ASSET_BASE, DIST_ROOT),
+    "windows-arm64": (f"{ASSET_BASE}-arm64", ROOT / "dist" / "windows-arm64"),
+}
 MANIFEST_SCHEMA = 1
 LOCAL_MANIFEST_FILENAME = ".installed_manifest.json"
 LOCAL_MANIFEST_V2_FILENAME = ".installed_manifest_v2.json"
@@ -414,15 +419,19 @@ def verify_updater_bootstrap(dist_root: Path, version: str) -> None:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--platform", choices=sorted(PLATFORMS), default="windows-x64")
     parser.add_argument(
         "--dist-root",
         type=Path,
-        default=DIST_ROOT,
-        help="构建产物根目录（默认 dist/windows）",
+        default=None,
+        help="构建产物根目录（默认 dist/windows，ARM64 为 dist/windows-arm64）",
     )
     args = parser.parse_args(argv)
 
-    dist_root: Path = args.dist_root
+    asset_base, default_dist_root = PLATFORMS[args.platform]
+    # v1 更新器从未有过 ARM64 版，引导资产只随 x64 包发布。
+    ship_bootstrap = asset_base == ASSET_BASE
+    dist_root: Path = args.dist_root or default_dist_root
     app_dir = dist_root / APP_DIR_NAME
     if not (app_dir / APP_EXE_NAME).exists():
         raise SystemExit(f"找不到 {app_dir / APP_EXE_NAME}，请先运行 build_windows.bat")
@@ -451,11 +460,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         stale.unlink()
 
     runtime_targets = compute_runtime_targets(app_dir)
+    # vcruntime140_1.dll 只有 x64 版，ARM64 程序不会导入它，包里没有。
+    app_targets = [name for name in APP_TARGETS
+                   if args.platform != "windows-arm64" or name != "vcruntime140_1.dll"]
     print("[1/5] 物化 canonical release tree...")
     release_tree = materialize_release_tree(
         app_dir,
         dist_root / RELEASE_TREE_DIRNAME,
-        app_targets=APP_TARGETS,
+        app_targets=app_targets,
         runtime_targets=runtime_targets,
     )
     print(f"  + canonical tree: {release_tree}")
@@ -464,14 +476,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     write_installed_manifest(release_tree, version, {})
 
     print("[3/5] 打包全量 zip（唯一发布包，内容来自 canonical tree）...")
-    full_zip = dist_root / f"{ASSET_BASE}.zip"
+    full_zip = dist_root / f"{asset_base}.zip"
     pack_full_zip(full_zip, release_tree)
     print(f"  + {full_zip.name}  ({full_zip.stat().st_size / 1024 / 1024:.1f} MB)")
     write_sha256_sidecar(full_zip)
 
-    print("[4/5] 生成 v1→v2 Updater 引导资产（updater-only app part）...")
-    write_updater_bootstrap(dist_root, release_tree, version)
-    verify_updater_bootstrap(dist_root, version)
+    if ship_bootstrap:
+        print("[4/5] 生成 v1→v2 Updater 引导资产（updater-only app part）...")
+        write_updater_bootstrap(dist_root, release_tree, version)
+        verify_updater_bootstrap(dist_root, version)
+    else:
+        print("[4/5] 该平台没有 v1 更新器，跳过引导资产。")
 
     print("[5/5] 校验产物并写 canonical 文件索引...")
     verify_release_artifacts(release_tree, full_zip)
@@ -480,14 +495,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     print()
     print("发布资产（全部上传到 GitHub Release；v2 清单/delta 由 build_delta 生成）：")
     for name in (
-        f"{ASSET_BASE}.zip",
-        f"{ASSET_BASE}.zip.sha256",
-        BOOTSTRAP_MANIFEST_NAME,
-        UPDATER_PART_ASSET,
+        f"{asset_base}.zip",
+        f"{asset_base}.zip.sha256",
+        *((BOOTSTRAP_MANIFEST_NAME, UPDATER_PART_ASSET) if ship_bootstrap else ()),
     ):
-        print(f"  - dist/windows/{name}")
-    print(f"  - dist/windows/{RELEASE_TREE_DIRNAME}/（内部 canonical 树，不上传）")
-    print(f"  - dist/windows/{RELEASE_FILES_INDEX}（供 build_delta 复用哈希，不上传）")
+        print(f"  - {dist_root / name}")
+    print(f"  - {dist_root / RELEASE_TREE_DIRNAME}（内部 canonical 树，不上传）")
+    print(f"  - {dist_root / RELEASE_FILES_INDEX}（供 build_delta 复用哈希，不上传）")
     return 0
 
 

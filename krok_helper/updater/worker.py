@@ -11,6 +11,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from krok_helper.config import APP_VERSION
 from krok_helper.network import requests_session_for_proxy
+from krok_helper.process_arch import process_arch
 from krok_helper.updater import http_client
 from krok_helper.updater.progress_text import UpdateStatus, error_detail
 from krok_helper.updater.settings import UpdaterSettings
@@ -24,6 +25,8 @@ from krok_helper.updater.sources import (
 )
 
 log = logging.getLogger(__name__)
+
+WINDOWS_ARM64_ASSET = "KaraokeStudio-windows-arm64.zip"
 
 
 @dataclass(frozen=True)
@@ -57,24 +60,27 @@ class LatestRelease:
             # The signed macOS appcast refers to this exact canonical archive.
             # Never advertise a Windows or unrelated ZIP as a macOS update.
             return next((asset for asset in self.assets if asset.name == "KaraokeStudio-macos.zip"), None)
+        if preferred_name == WINDOWS_ARM64_ASSET:
+            # 只接受 ARM64 包：换成 x64 包会让整个程序改用模拟运行。
+            return None
         platform_key = (
             "windows" if sys.platform == "win32"
             else "macos" if sys.platform == "darwin"
             else "linux" if sys.platform.startswith("linux")
             else ""
         )
+        # x64 不能回落到 ARM64 包，在 x64 电脑上无法启动。
+        zips = [asset for asset in self.assets
+                if asset.name.lower().endswith(".zip") and "arm64" not in asset.name.lower()]
         if platform_key:
-            for asset in self.assets:
-                if platform_key in asset.name.lower() and asset.name.lower().endswith(".zip"):
+            for asset in zips:
+                if platform_key in asset.name.lower():
                     return asset
         if platform_key == "linux":
             # Releases before 4.5.0 have no Linux package; never fall back to
             # another platform's ZIP.
             return None
-        for asset in self.assets:
-            if asset.name.lower().endswith(".zip"):
-                return asset
-        return None
+        return zips[0] if zips else None
 
 
 @dataclass
@@ -130,6 +136,8 @@ def current_asset_name() -> str:
     if sys.platform.startswith("linux"):
         # 4.5.0 起发布；与其余资产同用 ``KaraokeStudio-`` 前缀。
         return "KaraokeStudio-linux.zip"
+    if process_arch() == "arm64":
+        return WINDOWS_ARM64_ASSET
     return "KaraokeStudio-windows.zip"
 
 

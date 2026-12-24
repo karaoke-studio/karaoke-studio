@@ -15,11 +15,8 @@ rem 4.3.x 及更早）时复制一份同内容副本，供存量客户端的 Upd
 rem 更新后重启（见 docs/auto_update.md §8）。停发判定与 APP_TARGETS / SystemExit
 rem 护栏同源（scripts/build_parts.py 的 SHIP_LEGACY_APP_EXE），两端口径不会分叉。
 set "LEGACY_APP_NAME=Karaoke Studio"
-set "DIST_PATH=dist\windows"
 set "WORK_PATH=build\pyinstaller-windows"
 set "SPEC_PATH=build\spec-windows"
-set "APP_DIST=%DIST_PATH%\%APP_NAME%"
-set "BUILD_DIST=%DIST_PATH%\%BUILD_NAME%"
 set "SUG_SRC=%CD%\krok_helper\lyrics_timing\src"
 set "SUG_PACKAGE=%SUG_SRC%\strange_uta_game"
 set "PYQT6_BINDING_VERSION=6.11.0"
@@ -37,6 +34,33 @@ if errorlevel 1 (
     if not defined IS_CI pause
     exit /b 1
 )
+
+rem The package follows this Python: ARM64 Python builds the separate ARM64 package, x64 Python
+rem builds the original one with unchanged paths and names, also on Windows on ARM.
+rem Keep the comments added for ARM64 in ASCII: cmd can lose its place in UTF-8 text.
+set "TARGET_ARCH="
+for /f "delims=" %%A in ('%BASE_PYTHON% -c "import sysconfig; print('arm64' if sysconfig.get_platform() == 'win-arm64' else 'x64')"') do set "TARGET_ARCH=%%A"
+if not defined TARGET_ARCH (
+    echo Failed to detect the Python architecture.
+    if not defined IS_CI pause
+    exit /b 1
+)
+set "DIST_PATH=dist\windows"
+set "ASSET_BASE=KaraokeStudio-windows"
+set "QT_SDK_DIR=msvc2022_64"
+set "BASS_DATA=%SUG_PACKAGE%\bass;strange_uta_game\bass"
+set "VC_RUNTIME='msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll'"
+if "%TARGET_ARCH%"=="arm64" (
+    set "DIST_PATH=dist\windows-arm64"
+    set "ASSET_BASE=KaraokeStudio-windows-arm64"
+    set "QT_SDK_DIR=msvc2022_arm64"
+    set "BASS_DATA=%CD%\native\bass\windows-arm64;strange_uta_game\bass\x64"
+    rem vcruntime140_1.dll only exists for x64; ARM64 programs never import it.
+    set "VC_RUNTIME='msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll'"
+)
+set "APP_DIST=%DIST_PATH%\%APP_NAME%"
+set "BUILD_DIST=%DIST_PATH%\%BUILD_NAME%"
+echo Building the Windows %TARGET_ARCH% package...
 
 rem 打包依赖全部来自 scripts\build-requirements.lock（三平台共用、带哈希）。每次构建都
 rem 重建 build\pkg-venv 并精确同步：机器上的 Python 装过什么（例如 Qt 缓存未命中时
@@ -64,7 +88,7 @@ start "" /b cmd /c ""%~f0" :build_updater_bg"
 
 REM Skia 渲染器使用的 aqt Qt SDK（与 PyQt6 同版本，含 qtdeclarative）。
 echo Preparing Qt SDK for native subtitle renderers...
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -QtVersion %PYQT6_QT_VERSION% -InstallQtIfMissing
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -QtVersion %PYQT6_QT_VERSION% -Arch %TARGET_ARCH% -InstallQtIfMissing
 if errorlevel 1 (
     echo.
     echo Qt SDK installation failed.
@@ -77,9 +101,9 @@ REM 该 SDK 由前面的 ensure_qt_sdk.ps1 安装（含 qtdeclarative）。
 REM 同一构建还产出已退役 Direct2D sidecar 的占位 krok_subtitle_renderer.exe：
 REM 退役前安装的 Updater 要求完整包含有该文件（docs/auto_update.md §8.2）。
 echo Building Skia subtitle renderer...
-set "SKIA_QT_ROOT=%LOCALAPPDATA%\krok-helper\qt\%PYQT6_QT_VERSION%\msvc2022_64"
-set "SKIA_NATIVE_DIR=%USERPROFILE%\.cache\krok-helper\skia-deps\native\windows-x64-vulkan"
-%BASE_PYTHON% scripts\build_skia_renderer.py --platform windows --arch x64 --gpu-api vulkan --qt-root "%SKIA_QT_ROOT%"
+set "SKIA_QT_ROOT=%LOCALAPPDATA%\krok-helper\qt\%PYQT6_QT_VERSION%\%QT_SDK_DIR%"
+set "SKIA_NATIVE_DIR=%USERPROFILE%\.cache\krok-helper\skia-deps\native\windows-%TARGET_ARCH%-vulkan"
+%BASE_PYTHON% scripts\build_skia_renderer.py --platform windows --arch %TARGET_ARCH% --gpu-api vulkan --qt-root "%SKIA_QT_ROOT%"
 if errorlevel 1 (
     echo.
     echo Skia subtitle renderer build failed.
@@ -145,7 +169,7 @@ echo Building Windows package...
     --add-data "%CD%\krok_helper\subtitle_render\frontend\preview\*.qml;krok_helper/subtitle_render/frontend/preview" ^
     --add-data "%SUG_PACKAGE%\config;strange_uta_game\config" ^
     --add-data "%SUG_PACKAGE%\resource;strange_uta_game\resource" ^
-    --add-data "%SUG_PACKAGE%\bass;strange_uta_game\bass" ^
+    --add-data "%BASS_DATA%" ^
     --add-binary "%CD%\build\vendor\aria2\aria2c.exe;tools\aria2" ^
     --add-data "%CD%\build\vendor\aria2\COPYING;tools\aria2" ^
     --add-data "%CD%\build\vendor\aria2\LICENSE.OpenSSL;tools\aria2" ^
@@ -400,7 +424,7 @@ echo Copying VC++ runtime beside the subtitle renderers...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
     "$minVersion = [version]'14.50.0.0';" ^
-    "foreach ($name in @('msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll')) {" ^
+    "foreach ($name in @(%VC_RUNTIME%)) {" ^
     "  $src = Join-Path $env:SystemRoot ('System32\' + $name);" ^
     "  if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Write-Host ('System VC++ runtime missing: ' + $src); exit 1 };" ^
     "  $version = [version][regex]::Match((Get-Item -LiteralPath $src).VersionInfo.FileVersion, '^\d+(\.\d+)+').Value;" ^
@@ -447,6 +471,27 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM SUG only carries x64/x86 BASS and always loads bass\x64 on 64-bit Windows. An ARM64
+REM process cannot load those and would fall back to sounddevice, so the ARM64 package gets
+REM the official ARM64 build under the same folder name; the submodule stays untouched.
+REM sounddevice bundles PortAudio for every CPU; only the ARM64 files are usable here.
+if not "%TARGET_ARCH%"=="arm64" goto after_arm64_bass
+echo Keeping only ARM64 audio libraries...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$ErrorActionPreference = 'Stop';" ^
+    "$bass = Join-Path (Resolve-Path '%APP_DIST%') '_internal\strange_uta_game\bass';" ^
+    "if (Test-Path -LiteralPath $bass) { Remove-Item -LiteralPath $bass -Recurse -Force };" ^
+    "$target = New-Item -ItemType Directory -Path (Join-Path $bass 'x64') -Force;" ^
+    "Copy-Item -Path 'native\bass\windows-arm64\*.dll' -Destination $target.FullName -Force;" ^
+    "Get-ChildItem -Path (Join-Path (Resolve-Path '%APP_DIST%') '_internal\_sounddevice_data\portaudio-binaries') -Filter '*.dll' | Where-Object { $_.Name -notlike '*arm64*' } | Remove-Item -Force"
+if errorlevel 1 (
+    echo.
+    echo Failed to install the ARM64 audio libraries.
+    if not defined IS_CI pause
+    exit /b 1
+)
+:after_arm64_bass
+
 echo Validating Windows package contents...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
@@ -482,14 +527,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "  'krok_subtitle_renderer.exe'," ^
     "  'krok_skia_subtitle_renderer.exe'," ^
     "  'icudtl.dat'," ^
-    "  'msvcp140.dll'," ^
-    "  'msvcp140_1.dll'," ^
-    "  'msvcp140_2.dll'," ^
-    "  'vcruntime140.dll'," ^
-    "  'vcruntime140_1.dll'," ^
+    "  %VC_RUNTIME%," ^
     "  '%APP_NAME%.exe'" ^
     ") + $legacyFiles;" ^
-    "$rootLevel = @('Updater.exe','krok_subtitle_renderer.exe','krok_skia_subtitle_renderer.exe','icudtl.dat','msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll','%APP_NAME%.exe') + $legacyFiles;" ^
+    "$rootLevel = @('Updater.exe','krok_subtitle_renderer.exe','krok_skia_subtitle_renderer.exe','icudtl.dat',%VC_RUNTIME%,'%APP_NAME%.exe') + $legacyFiles;" ^
     "$missing = @();" ^
     "foreach ($rel in $required) { $base = if ($rel -in $rootLevel) { $targetDir } else { $internal }; $path = Join-Path $base $rel; if (-not (Test-Path $path -PathType Leaf)) { $missing += $path } };" ^
     "$multimediaRequired = @('QtMultimedia.pyd','QtMultimediaWidgets.pyd','Qt6Multimedia.dll','Qt6MultimediaWidgets.dll','ffmpegmediaplugin.dll');" ^
@@ -509,6 +550,17 @@ if errorlevel 1 (
     if not defined IS_CI pause
     exit /b 1
 )
+
+if not "%TARGET_ARCH%"=="arm64" goto after_arch_check
+echo Validating package architecture...
+%PYTHON_BIN% scripts\check_package_arch.py "%APP_DIST%"
+if errorlevel 1 (
+    echo.
+    echo Package architecture validation failed.
+    if not defined IS_CI pause
+    exit /b 1
+)
+:after_arch_check
 
 echo Validating packaged multiprocessing spawn...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -537,7 +589,7 @@ if errorlevel 1 (
 )
 
 echo Creating canonical all-in-one package (full zip only)...
-%PYTHON_BIN% scripts\build_parts.py
+%PYTHON_BIN% scripts\build_parts.py --platform windows-%TARGET_ARCH%
 if errorlevel 1 (
     echo.
     echo Failed to create update archives.
@@ -548,7 +600,7 @@ if errorlevel 1 (
 echo.
 echo Build complete:
 echo %CD%\%APP_DIST%
-echo %CD%\%DIST_PATH%\KaraokeStudio-windows.zip
+echo %CD%\%DIST_PATH%\%ASSET_BASE%.zip
 if not defined IS_CI pause
 exit /b 0
 

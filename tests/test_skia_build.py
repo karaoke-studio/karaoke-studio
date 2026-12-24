@@ -12,6 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from skia_build import configuration  # noqa: E402
 from skia_build.configuration import gn_text, validate_selection  # noqa: E402
 from skia_build.sources import checkout, download, sha256  # noqa: E402
 from skia_build.provenance import (  # noqa: E402
@@ -46,7 +47,7 @@ Version needs section '.gnu.version_r':
 
 @pytest.mark.parametrize("system,arch,api,cpu", [
     ("windows", "x64", "vulkan", False), ("linux", "x64", "vulkan", False),
-    ("linux", "arm64", "vulkan", False),
+    ("windows", "arm64", "vulkan", False), ("linux", "arm64", "vulkan", False),
     ("macos", "arm64", "metal", False), ("macos", "x64", "metal", False),
     ("windows", "x64", None, True), ("linux", "x64", None, True),
     ("linux", "arm64", None, True),
@@ -59,11 +60,20 @@ def test_supported_selections(system, arch, api, cpu):
 @pytest.mark.parametrize("system,arch,api,cpu", [
     ("windows", "x64", "metal", False), ("macos", "arm64", "vulkan", False),
     ("linux", "x64", "vulkan", True), ("windows", "x64", None, False),
-    ("linux", "ppc64", "vulkan", False),
+    ("linux", "ppc64", "vulkan", False), ("windows", "x86", "vulkan", False),
 ])
 def test_invalid_selections_fail_closed(system, arch, api, cpu):
     with pytest.raises(ValueError):
         validate_selection(system, arch, api, cpu)
+
+
+@pytest.mark.parametrize("interpreter,arch", [("win-arm64", "arm64"), ("win-amd64", "x64")])
+def test_windows_host_follows_the_interpreter_not_the_cpu(monkeypatch, interpreter, arch):
+    """An x64 Python on Windows on ARM reports the ARM64 CPU but still builds x64."""
+    monkeypatch.setattr(configuration.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(configuration.platform, "machine", lambda: "ARM64")
+    monkeypatch.setattr(configuration.sysconfig, "get_platform", lambda: interpreter)
+    assert configuration.host_platform() == ("windows", arch)
 
 
 def test_lock_uses_immutable_official_source_and_tool_digests():
@@ -76,7 +86,8 @@ def test_lock_uses_immutable_official_source_and_tool_digests():
         for tool in platform.values():
             assert re.fullmatch("[0-9a-f]{64}", tool["sha256"])
             assert re.fullmatch("[0-9a-f]{64}", tool["binary_sha256"])
-    assert lock["toolchains"]["windows-x64"]["crt"] == "MD"
+    for arch in ("x64", "arm64"):
+        assert lock["toolchains"][f"windows-{arch}"]["crt"] == "MD"
     assert lock["common_args"]["skia_use_gl"] is False
     assert lock["common_args"]["skia_use_freetype"] is True
 

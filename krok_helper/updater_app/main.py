@@ -16,6 +16,7 @@ from pathlib import Path
 
 from krok_helper import ensure_sug_root_path
 from krok_helper.messages import SourceMessage, exception_message
+from krok_helper.process_arch import process_arch
 from krok_helper.updater import UI_FONT_FAMILIES_ENV
 from krok_helper.updater.backups import remove_with_retries, stale_backup_paths
 from krok_helper.updater_app import diagnostics, lock_diag
@@ -971,7 +972,8 @@ ROOT_VC_RUNTIME_NAMES = (
     "msvcp140_1.dll",
     "msvcp140_2.dll",
     "vcruntime140.dll",
-    "vcruntime140_1.dll",
+    # 只有 x64 版；ARM64 程序不会导入它，ARM64 包里没有。
+    *(() if process_arch() == "arm64" else ("vcruntime140_1.dll",)),
 )
 #: 全量包根目录里必须存在、由本函数回写的产品文件（主程序由通用逻辑回写）。
 REQUIRED_ROOT_PAYLOAD = (

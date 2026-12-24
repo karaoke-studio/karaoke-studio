@@ -81,7 +81,9 @@ def main(argv=None) -> int:
     source = fetch_sources(root, lock, options.cpu_only)
     system, host_arch = host_platform()
     host = {"windows": "windows", "linux": "linux", "macos": "mac"}[system]
-    binaries = tools(root, lock, host + ("-arm64" if host_arch == "arm64" else "-amd64"))
+    # Windows ARM64 runs the pinned x64 GN/Ninja under emulation; the compiler is native.
+    native_tools = host_arch == "arm64" and system != "windows"
+    binaries = tools(root, lock, host + ("-arm64" if native_tools else "-amd64"))
     if system == "windows":
         # GN's copy tool invokes python3 literally, even with --script-executable.
         (root / "tools/python3.cmd").write_text(f'@"{sys.executable}" %*\n', encoding="utf-8")
