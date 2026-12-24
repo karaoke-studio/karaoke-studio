@@ -76,7 +76,19 @@ struct SongInfo {
     float offsetY = 0.f, scale = 1.f;
 };
 
+// An optional media layer. Its clock is independent of audio and subtitle timing.
+struct BackgroundMotion {
+    enum class Kind { Sakura, Hanami, Snow, Fireflies };
+    Kind kind = Kind::Sakura;
+    int startMs = 0, endMs = 0;
+    float density = 1.f, speed = 1.f;
+    bool landscape = false;
+    bool visibleAt(int tMs) const { return tMs >= startMs && tMs < endMs; }
+    void draw(SkCanvas& canvas, int tMs, float width, float height) const;
+};
+
 struct AudioVisualizer {
+    BackgroundMotion motion;
     VisualizerPreset preset = VisualizerPreset::NeonRing;
     VisualizerVariant variant = VisualizerVariant::Default;
     VisualizerScheme scheme = VisualizerScheme::Default;
@@ -102,7 +114,9 @@ struct AudioVisualizer {
     int endMs = 0;   // exclusive
     std::shared_ptr<const VisualizerFeatures> features;
 
-    bool visibleAt(int tMs) const { return features && tMs >= startMs && tMs < endMs; }
+    bool visibleAt(int tMs) const {
+        return motion.visibleAt(tMs) || (features && tMs >= startMs && tMs < endMs);
+    }
     // Draws over the whole frame in physical pixels; the subtitle viewport does not apply.
     void draw(SkCanvas& canvas, int tMs, float width, float height) const;
 };

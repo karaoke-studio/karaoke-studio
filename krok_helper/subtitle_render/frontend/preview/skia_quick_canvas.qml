@@ -47,12 +47,12 @@ Rectangle {
 
         Image {
             anchors.fill: parent
-            visible: root.backgroundKind === "image" || root.backgroundKind === "image_sequence"
+            visible: root.backgroundKind === "image" || root.backgroundKind === "image_sequence" || root.backgroundKind === "gif"
             source: root.backgroundImage
             fillMode: root.containImage ? Image.PreserveAspectFit : Image.PreserveAspectCrop
             autoTransform: true
-            asynchronous: true
-            cache: root.backgroundKind !== "image_sequence"
+            asynchronous: root.backgroundKind !== "gif"
+            cache: root.backgroundKind === "image"
         }
 
         VideoOutput {

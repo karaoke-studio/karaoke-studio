@@ -20,7 +20,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     new_visualizer_config,
     with_song_details,
 )
-from krok_helper.subtitle_render.domain.background import BackgroundSource
+from krok_helper.subtitle_render.domain.background import BackgroundMotion, BackgroundSource
 from krok_helper.subtitle_render.domain.models import Style, TimingTrack
 from krok_helper.subtitle_render.domain.player_scenes import PLAYER_SCENES, player_elements, player_scene_of
 from krok_helper.subtitle_render.domain.visualizer_elements import (
@@ -111,12 +111,15 @@ def test_each_player_preserves_the_roles_colors_and_audio_response():
 
 
 def test_every_element_setting_survives_saving() -> None:
+    from krok_helper.subtitle_render.domain.player_title import clean_player_title
+
+    look = clean_player_title({"font_family": "Arial", "paints": {"text": {"color": "#EE2266"}}})
     elements = VisualizerElements(
         spectrum=SpectrumElement(False, 0.1, 0.9, 0.3, 0.2, 45.0, "dot", "ring", "in", 33, 0.7, 0.2, 1.5, 0.1,
                                  "left", 100.0, 900.0, 0.8, "tall", "#010203", "#040506", 0.5, 0.4, 0.3, "#070809"),
         progress=ProgressElement(False, 0.2, 0.3, 0.6, 0.1, "star", "remaining", 0.6, "#0A0B0C", "#0D0E0F", 0.7, True),
         cover=CoverElement(True, 0.4, 0.5, 0.2, 0.3, "rounded", False, 0.6, "#101112", 0.8),
-        title=TitleElement(False, 0.6, 0.7, 0.5, 0.2, "right", "合唱", (("合唱", None), ()), 0.9),
+        title=TitleElement(False, 0.6, 0.7, 0.5, 0.2, "right", "合唱", (("合唱", None), ()), 0.9, scene_style=look),
         follow_background=False,
     )
     defaults = VisualizerElements()
@@ -243,6 +246,37 @@ def test_words_are_prepared_for_the_title_and_the_clock() -> None:
     clock = song_info(_config(replace(NOTHING, progress=ProgressElement()), **names))
     assert (clock["title"], clock["artist"]) == ("", "")
     assert song_info(_config(replace(NOTHING, progress=ProgressElement(time="none")), **names)) is None
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+@pytest.mark.parametrize("kind", ["sakura", "hanami", "snow", "fireflies"])
+def test_background_motion_is_seekable_and_needs_neither_audio_nor_lyrics(render, target, kind):
+    from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
+
+    source = BackgroundSource(motion=BackgroundMotion(kind, 85, 125))
+    scene = with_background_motion(None, source, start_ms=250, end_ms=3500)
+    assert "features" not in scene
+    before, still, later, after = render(scene, [249, 250, 1800, 3500], target)
+    assert not _alpha(before).any() and not _alpha(after).any()
+    assert _alpha(still).any() and not np.array_equal(still, later)
+    assert np.array_equal(render(scene, [250], target)[0], still)
+    assert scene["background_motion"]["landscape"] == (kind == "hanami")
+    over_art = with_background_motion(None, replace(source, kind="image", path="art.png"))
+    assert not over_art["background_motion"]["landscape"]
+
+
+@pytest.mark.real_skia
+def test_motion_and_player_clocks_are_independent(render, tmp_path):
+    from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
+
+    original = _ir(tmp_path, replace(NOTHING, spectrum=SpectrumElement()))
+    assert with_background_motion(original, BackgroundSource()) is original
+    scene = with_background_motion(original, BackgroundSource(motion=BackgroundMotion("sakura")), end_ms=1000)
+    first, last = render(original, [500, 2000])
+    early, late = render(scene, [500, 2000])
+    assert not np.array_equal(first, early)
+    assert np.array_equal(last, late) and _alpha(late).any()
 
 
 def test_elements_stay_on_any_background() -> None:
@@ -521,6 +555,31 @@ def test_song_uses_title_roles_and_does_not_draw_a_second_copy(render, tmp_path,
     green = (shown[..., 1] > 200) & (shown[..., 0] < 30) & (shown[..., 3] > 150)
     assert red[:HEIGHT//2, :WIDTH//2].any() and green[:HEIGHT//2, WIDTH//2:].any()
     assert red[HEIGHT//2 + 10:].any() and not green[HEIGHT//2 + 10:].any()
+
+
+@pytest.mark.real_skia
+def test_shared_scene_preserves_the_title_without_replacing_destination_roles(render, tmp_path):
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+    from krok_helper.subtitle_render.domain.audio_visualizer import audio_visualizer_from_dict, audio_visualizer_to_dict
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+
+    old = Style(custom_style_schemes={
+        "lead": SubtitleStyleScheme(font_family="Arial", font_size_px=50, stroke_width_px=0, base_color="#FF0000")
+    })
+    new = Style(custom_style_schemes={
+        "lead": SubtitleStyleScheme(font_family="Arial", font_size_px=40, stroke_width_px=2, base_color="#00FF00")
+    })
+    source = _config(replace(NOTHING, title=TitleElement(scheme_name="lead")), song_title="old")
+    item = PlayerStyle.capture("Layout", source, 16 / 9, old)
+    path = tmp_path / "scene.json"
+    path.write_bytes(item.encode())
+    restored = PlayerStyle.load_file(path).apply(_config(NOTHING, song_title="Hi"), 16 / 9, new)
+    assert not restored.elements.title.scheme_name and restored.elements.title.scene_style
+    assert new.custom_style_schemes["lead"].base_color == "#00FF00"
+    assert restored == audio_visualizer_from_dict(audio_visualizer_to_dict(restored))
+    before = render(_ir(tmp_path, source.elements, song_title="Hi"), [1500], style=old)[0]
+    after = render(_ir(tmp_path, restored.elements, song_title="Hi"), [1500], style=new)[0]
+    assert _alpha(before).any() and np.array_equal(before, after)
 
 
 def test_song_roles_follow_text_rename_delete_and_project_round_trip():

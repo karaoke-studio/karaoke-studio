@@ -1,9 +1,24 @@
 """Shared scene bindings for widget and native-window Skia canvases."""
 from pathlib import Path
+
 from PyQt6.QtCore import QByteArray, Qt, QUrl
-from PyQt6.QtGui import QColor
-from PyQt6.QtQuick import QQuickItem
+from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtQuick import QQuickImageProvider, QQuickItem
+
 from krok_helper.subtitle_render.domain.background import BackgroundSource, background_sequence_frame_path
+
+from .gif_frames import GifFrames
+
+
+class _GifProvider(QQuickImageProvider):
+    """The worker already decoded this frame. QML only needs to upload it."""
+
+    def __init__(self):
+        super().__init__(QQuickImageProvider.ImageType.Image)
+        self.frame = QImage()
+
+    def requestImage(self, _id, _requested_size):
+        return self.frame, self.frame.size()
 
 
 class SkiaQuickSurface:
@@ -14,6 +29,10 @@ class SkiaQuickSurface:
         self._root.graphicsReported.connect(self.graphics_reported.emit)
         self.renderer = self._root.findChild(QQuickItem, 'subtitleRenderer')
         self.video_output = self._root.findChild(QQuickItem, 'videoOutput')
+        self._gif = GifFrames(self)
+        self._gif.ready.connect(self._refresh_image)
+        self._gif_provider = _GifProvider()
+        self.engine().addImageProvider('lin-k-gif', self._gif_provider)
         self._background = BackgroundSource()
         self._time_ms = 0
 
@@ -27,8 +46,10 @@ class SkiaQuickSurface:
         self.renderer.setProperty('fixedColorBufferHeight', max(1, height))
 
     def set_background_source(self, source: BackgroundSource) -> None:
+        self._gif.clear()
+        self._gif_provider.frame = QImage()
         self._background = source
-        self._root.setProperty('backgroundKind', source.kind)
+        self._root.setProperty('backgroundKind', 'gif' if source.is_gif else source.kind)
         color = QColor(source.color)
         self._root.setProperty('backgroundColor', color if color.isValid() else QColor(Qt.GlobalColor.black))
         self._root.setProperty('containImage', source.image_fit == 'contain')
@@ -36,6 +57,14 @@ class SkiaQuickSurface:
 
     def _refresh_image(self) -> None:
         source = self._background
+        if source.is_gif:
+            image = self._gif.at(source.path, self._time_ms)
+            if image is None or image.isNull():
+                self._root.setProperty('backgroundImage', QUrl())
+            elif self._gif_provider.frame.cacheKey() != image.cacheKey():
+                self._gif_provider.frame = image
+                self._root.setProperty('backgroundImage', QUrl(f'image://lin-k-gif/{image.cacheKey()}'))
+            return
         if source.kind == 'image_sequence':
             path = background_sequence_frame_path(source, self._time_ms)
         else:
@@ -46,7 +75,7 @@ class SkiaQuickSurface:
 
     @property
     def has_timed_background(self) -> bool:
-        return self._background.kind == 'image_sequence'
+        return self._background.kind == 'image_sequence' or self._background.is_gif
 
     def set_background_time(self, time_ms: int) -> None:
         if self._time_ms != time_ms:

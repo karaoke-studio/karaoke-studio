@@ -82,8 +82,11 @@ def iter_prepare_song_info(info: Optional[dict[str, Any]], style) -> Iterator[No
     if info.get("role_title"):
         from ...native.skia_font_preparation import iter_prepare_skia_fallbacks
 
+        from ...domain.player_title import player_title_style
+
         track, title = song_title(info)
-        yield from iter_prepare_skia_fallbacks(track, replace(style, title_overlays=[title]))
+        look = player_title_style(style, info["role_title"].get("scene_style"))
+        yield from iter_prepare_skia_fallbacks(track, replace(look, title_overlays=[title]))
         info = clock_only(info)
     style = _text_style(info, style)
     requests = defaultdict(set)

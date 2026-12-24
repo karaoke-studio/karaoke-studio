@@ -12,6 +12,8 @@ from PyQt6.QtWidgets import QSizePolicy
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, PLAYER_COVERS, number_range,
 )
+from ...preview.gif_frames import GifFrames
+from ..controls.media_samples import MotionSample
 from ..text import bind, t
 from ..titles import placement
 from ..titles.canvas import SNAP, TitlePicture
@@ -84,6 +86,10 @@ class ElementCanvas(TitlePicture):
         self.parts: dict[str, Any] = {}
         self.pictures: dict[str, Picture] = {}
         self.time_ms = 0.0
+        self.motion = MotionSample(self)
+        self._gif = GifFrames(self, limit=800)
+        self._gif.ready.connect(self._refresh_gif)
+        self._gif_path = None
         self.lyrics: QImage | None = None
         self.lyric_rows: tuple[QRectF, ...] = ()
         self._draft: dict[str, float] | None = None
@@ -118,6 +124,11 @@ class ElementCanvas(TitlePicture):
 
     def set_time(self, time_ms: float) -> None:
         self.time_ms = time_ms
+        if self._gif_path:
+            self._refresh_gif()
+        if self.motion.ready:
+            self.update()
+            return
         frame = self.frame(ELEMENT_SPECTRUM) if self._on(ELEMENT_SPECTRUM) else None
         if frame is not None:
             area = self._to_screen(frame.bounds())
@@ -153,6 +164,24 @@ class ElementCanvas(TitlePicture):
 
     # ------------------------------------------------------------------ painting
 
+    def set_media(self, source, playhead):
+        self.motion.set_source(source, self.output)
+        path = source.path if source and source.is_gif else None
+        if path != self._gif_path:
+            self._gif.clear()
+            self._gif_path = path
+        if path:
+            self._gif_cover = source.image_fit == "cover"
+            self._gif_start = max(0, playhead) - LOOP_START_MS
+            self._refresh_gif()
+
+    def _refresh_gif(self):
+        if self._gif_path and self.isVisible():
+            image = self._gif.at(self._gif_path, self._gif_start + self.time_ms)
+            if image is not None and (self.image is None or self.image.cacheKey() != image.cacheKey()
+                                      or self.cover != self._gif_cover):
+                self.set_background("black", image, self._gif_cover)
+
     def set_background(self, color, image=None, cover=False) -> None:
         self._scaled = None
         super().set_background(color, image, cover)
@@ -181,6 +210,7 @@ class ElementCanvas(TitlePicture):
             target = QRectF(QPointF(), pixmap.deviceIndependentSize())
             target.moveCenter(rect.center())
             painter.drawPixmap(target.topLeft(), pixmap)
+        self.motion.paint(painter, rect, self.time_ms % self.motion.PERIOD)
 
     def _paint_titles(self, painter):
         rect, scale = self.screen()

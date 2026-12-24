@@ -101,6 +101,7 @@ from krok_helper.settings import (
     read_timing_collection, save_app_settings,
 )
 from krok_helper.subtitle_render.domain.background import (
+    BackgroundMotion,
     BackgroundSource,
     background_sequence_frame_path,
     infer_image_sequence_pattern,
@@ -509,6 +510,7 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     SettingsEffectPresetLibrary,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+from krok_helper.subtitle_render.settings.player_styles import PLAYER_STYLES_SETTINGS_KEY, PlayerStyles
 from krok_helper.subtitle_render.settings.spectrum_styles import SPECTRUM_STYLES_SETTINGS_KEY, SpectrumStyles
 from krok_helper.subtitle_render.settings.title_templates import (
     SettingsTitleTemplates,
@@ -534,12 +536,13 @@ VIDEO_FILTER = "视频文件 (*.mp4 *.mkv *.mov *.webm *.avi *.flv);;所有文�
 
 
 IMAGE_FILTER = "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;所有文件 (*.*)"
+BACKGROUND_IMAGE_FILTER = IMAGE_FILTER.replace("*.tiff)", "*.tiff *.gif)")
 AUDIO_FILTER = "音频文件 (*.wav *.flac *.mp3 *.m4a *.aac *.ogg *.opus);;所有文件 (*.*)"
 BACKGROUND_MEDIA_FILTER = (
-    "背景素材 (*.mp4 *.mkv *.mov *.webm *.avi *.flv *.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;"
-    + VIDEO_FILTER + ";;" + IMAGE_FILTER
+    "背景素材 (*.mp4 *.mkv *.mov *.webm *.avi *.flv *.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.gif);;"
+    + VIDEO_FILTER + ";;" + BACKGROUND_IMAGE_FILTER
 )
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff", ".gif"}
 PROJECT_FILTER = (
     f"字幕渲染项目 (*{PROJECT_FILE_SUFFIX} *{N3_PROJECT_FILE_SUFFIX});;"
     f"Yurika 项目 (*{PROJECT_FILE_SUFFIX});;"
@@ -2123,7 +2126,7 @@ class SubtitleRenderWindow(QWidget):
         self._background_menu_btn.setFixedHeight(30)
         background_menu = RoundMenu(parent=self._background_menu_btn)
         background_menu.addAction(Action("背景视频…", triggered=self._browse_video))
-        background_menu.addAction(Action("静态图片…", triggered=self._browse_background_image))
+        background_menu.addAction(Action("图片或 GIF…", triggered=self._browse_background_image))
         background_menu.addAction(Action("图片序列首帧…", triggered=self._browse_background_sequence))
         background_menu.addAction(Action("纯色背景…", triggered=self._choose_solid_background))
         background_menu.addSeparator()
@@ -4367,6 +4370,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.redoRequested.connect(self._redo_edit)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)
         self._property_panel.set_spectrum_styles(SpectrumStyles(self._settings_store))
+        self._property_panel.set_player_styles(PlayerStyles(self._settings_store))
         self._property_panel.trackTimingChanged.connect(self._on_track_timing_changed)
         self._property_panel.set_title_providers(
             context_provider=self._title_context,
@@ -4435,6 +4439,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.backgroundSolidColorChanged.connect(
             self._on_panel_solid_color
         )
+        self._property_panel.backgroundMotionChanged.connect(self._on_panel_background_motion)
         self._property_panel.imageFitChanged.connect(
             self._on_panel_image_fit_changed
         )
@@ -4844,7 +4849,7 @@ class SubtitleRenderWindow(QWidget):
         )
         start_dir = self._initial_file_dialog_directory(current)
         path_str, _ = QFileDialog.getOpenFileName(
-            self, render_text("选择背景视频或静态图片"), start_dir, file_filter(BACKGROUND_MEDIA_FILTER)
+            self, render_text("选择背景视频、图片或 GIF"), start_dir, file_filter(BACKGROUND_MEDIA_FILTER)
         )
         if path_str:
             self._remember_initial_file_directory(Path(path_str))
@@ -4891,7 +4896,21 @@ class SubtitleRenderWindow(QWidget):
             handler()
 
     def _on_panel_background_clear(self) -> None:
-        self.set_solid_background("#000000")
+        self._set_non_video_background(BackgroundSource(), keep_motion=False)
+
+    def _on_panel_background_motion(self, motion: BackgroundMotion) -> None:
+        source = self._background_source or BackgroundSource()
+        if source.motion == motion:
+            return
+        if (motion.kind == "hanami" and source.motion.kind != "hanami"
+                and source.kind == "solid" and source.color == "#000000"):
+            source = replace(source, color="#fff4e5")
+        updated = replace(source, motion=motion)
+        if self._background_source is None:
+            self._set_non_video_background(updated)
+            return
+        self._apply_background_options(updated)
+        self._refresh_audio_visualizer()
 
     def _on_panel_solid_color(self, color: str) -> None:
         """「背景/音频」纯色 ColorButton 的色值输入 / 取色 / 选色结果。"""
@@ -4906,7 +4925,9 @@ class SubtitleRenderWindow(QWidget):
             return
         if fit not in {"cover", "contain"} or source.image_fit == fit:
             return
-        updated = replace(source, image_fit=fit)
+        self._apply_background_options(replace(source, image_fit=fit))
+
+    def _apply_background_options(self, updated: BackgroundSource) -> None:
         self._background_source = updated
         self._preview_panel.set_background_source(updated)
         self._property_panel.set_background_state(updated)
@@ -5499,7 +5520,9 @@ class SubtitleRenderWindow(QWidget):
     def _browse_background_image(self) -> None:
         current = Path(self._background_source.path) if self._background_source and self._background_source.path else None
         start_dir = self._initial_file_dialog_directory(current)
-        path_str, _ = QFileDialog.getOpenFileName(self, render_text("选择静态背景图片"), start_dir, file_filter(IMAGE_FILTER))
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, render_text("选择背景图片或 GIF"), start_dir, file_filter(BACKGROUND_IMAGE_FILTER)
+        )
         if path_str:
             self._remember_initial_file_directory(Path(path_str))
             self.load_background_image(Path(path_str))
@@ -7227,7 +7250,9 @@ class SubtitleRenderWindow(QWidget):
         self._video_info = info
         if not self._loading_project:
             self._sync_output_size_to_video(info)
-        self._background_source = BackgroundSource(kind="video", path=str(path))
+        previous = self._background_source
+        motion = previous.motion if previous and not self._loading_project else BackgroundMotion()
+        self._background_source = BackgroundSource(kind="video", path=str(path), motion=motion)
         # Export state belongs to the loaded media model, not to the floating
         # preview window.  Keep it in sync before touching preview widgets: a
         # preview show/layout failure must not leave the export page pointing
@@ -7382,7 +7407,9 @@ class SubtitleRenderWindow(QWidget):
     def set_solid_background(self, color: str) -> None:
         self._set_non_video_background(BackgroundSource(kind="solid", color=color))
 
-    def _set_non_video_background(self, source: BackgroundSource) -> None:
+    def _set_non_video_background(self, source: BackgroundSource, *, keep_motion: bool = True) -> None:
+        if keep_motion and not self._loading_project and self._background_source is not None:
+            source = replace(source, motion=self._background_source.motion)
         old_video = self._video_path
         self._video_path = None
         self._video_info = None
@@ -7426,6 +7453,7 @@ class SubtitleRenderWindow(QWidget):
             sequence_start_number=max(int(payload.get("sequence_start_number") or 0), 0),
             video_offset_ms=int(payload.get("video_offset_ms") or 0),
             image_fit=raw_fit if raw_fit in {"cover", "contain"} else "cover",
+            motion=BackgroundMotion.from_dict(payload.get("motion")),
         )
         if kind == "video" and path is not None:
             if self._run_project_io(
@@ -7437,16 +7465,17 @@ class SubtitleRenderWindow(QWidget):
                 self._assert_assembly_generation(generation)
                 self._background_source = source
                 self._preview_panel.set_background_source(source)
+                self._sync_background_panel_state()
         elif kind == "image" and path is not None:
             if self._run_project_io(
                 lambda: path.is_file(), label=render_text("检查背景图片")
             ):
                 self._assert_assembly_generation(generation)
-                self._set_non_video_background(source)
+                self._set_non_video_background(source, keep_motion=False)
         elif kind == "image_sequence" and path is not None:
-            self._set_non_video_background(source)
+            self._set_non_video_background(source, keep_motion=False)
         elif kind == "solid":
-            self._set_non_video_background(source)
+            self._set_non_video_background(source, keep_motion=False)
 
     def load_audio(
         self,
@@ -12611,7 +12640,7 @@ class SubtitleRenderWindow(QWidget):
             # 预设库是多实例共享的内容库，与最近打开列表一样不随偏好重置走。
             if key in {
                 _RECENT_PROJECTS_SETTINGS_KEY, "style_presets", EFFECT_PRESETS_SETTINGS_KEY,
-                TITLE_TEMPLATES_SETTINGS_KEY, SPECTRUM_STYLES_SETTINGS_KEY,
+                TITLE_TEMPLATES_SETTINGS_KEY, SPECTRUM_STYLES_SETTINGS_KEY, PLAYER_STYLES_SETTINGS_KEY,
             }
         }
         preserved["layout_presets"] = factory_layout_presets

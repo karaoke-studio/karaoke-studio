@@ -549,6 +549,8 @@ if case == 'contain':
     source = BackgroundSource(kind='image', path=str(work / 'narrow.png'), image_fit='contain')
 elif case == 'solid':
     source = BackgroundSource(kind='solid', color='#204080')
+elif case == 'gif':
+    source = BackgroundSource(kind='image', path=str(work / 'loop.GIF'))
 elif case == 'sequence':
     for index, color in enumerate(('#203060', '#1C6834')):
         background.fill(QColor(color))
@@ -638,16 +640,16 @@ def report():
         QTimer.singleShot(200, verify_paused_seek)
     else:
         assert receipts == [(2, 3, 1300)], receipts
-        if case == 'sequence':
+        if case in ('sequence', 'gif'):
             scene.clear()
-            transport.set_time(100)
+            transport.set_time(10)
             QTimer.singleShot(450, verify_background_only)
         else:
             app.quit()
 
 def verify_background_only():
     image = host.grab().toImage()
-    assert QColor(image.pixel(3, 3)).name() == '#203060'
+    assert QColor(image.pixel(3, 3)).name() == ('#ff0000' if case == 'gif' else '#203060')
     assert receipts == [(2, 3, 1300)], receipts
     app.quit()
 
@@ -683,8 +685,10 @@ def run_canvas(qml_dir, tmp_path, case):
     return lines
 
 
-@pytest.mark.parametrize("case", ["image", "crop", "contain", "solid", "sequence", "video"])
+@pytest.mark.parametrize("case", ["image", "crop", "contain", "solid", "sequence", "gif", "video"])
 def test_quick_canvas_composites_background_and_subtitles_under_widgets(qml_dir, tmp_path, case):
+    if case == "gif":
+        (tmp_path / "loop.GIF").write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
     lines = run_canvas(qml_dir, tmp_path, case)
     assert lines["accepted"] == "True"
     assert int(lines["orange"]) > 20, lines              # Skia subtitles drawn over the background
@@ -695,6 +699,8 @@ def test_quick_canvas_composites_background_and_subtitles_under_widgets(qml_dir,
         assert lines["corner"] == "#000000", lines        # 4:3 in 16:9: contain + black bars
     if case == "video":
         assert lines["video_playing"] == "True", lines
+    elif case == "gif":
+        assert lines["corner"] == "#00ff00", lines  # 1300 ms, fifth loop
     elif case == "sequence":
         assert lines["corner"] == "#1c6834", lines
     elif case == "solid":

@@ -2608,6 +2608,43 @@ def test_static_sequence_and_solid_backgrounds_populate_preview(qapp, monkeypatc
     assert win._background_source.color == "#654321"
 
 
+def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, monkeypatch, tmp_path):
+    from PyQt6.QtTest import QTest
+    from krok_helper.subtitle_render.domain.background import BackgroundMotion
+    from krok_helper.subtitle_render.project.store import background_payload
+
+    win = _make_window(qapp, monkeypatch)
+    page = win._property_panel._background_page_builder
+    page.motion.setCurrentIndex(page.motion.findData("hanami"))
+    page.speed.setValue(65)
+    page.density.setValue(150)
+    source = win._background_source
+    assert source.motion == BackgroundMotion("hanami", 150, 65) and source.color == "#fff4e5"
+    path = tmp_path / "花.GIF"
+    path.write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
+    assert win.load_background_image(path)
+    assert win._background_source.is_gif and win._background_source.motion == source.motion
+    canvas = win._preview_panel._canvas
+    assert canvas._track is not None
+    assert not canvas._scene_visualizer()["background_motion"]["landscape"]
+    if not canvas.uses_skia_quick_preview:
+        for ms, color in [(299, "#0000ff"), (300, "#ff0000"), (100, "#00ff00")]:
+            canvas.set_time(ms)
+            for _ in range(100):
+                if canvas._gif._index == ms % 300 // 100:
+                    break
+                QTest.qWait(10)
+            assert canvas._image_item.pixmap().toImage().pixelColor(0, 0).name() == color
+    payload = background_payload(kind="image", path=path, motion=source.motion)
+    page.clear.click()
+    assert win._background_source.motion.kind == "none"
+    win._load_background_payload(payload)
+    assert win._background_source.motion == source.motion and page.motion.currentData() == "hanami"
+    assert page.speed.value() == 65 and page.density.value() == 150
+    win._load_background_payload({"kind": "solid"})
+    assert page.motion.currentData() == "none" and not page.speed.isEnabled()
+
+
 def test_load_background_sequence_keeps_fractional_fps(qapp, monkeypatch, tmp_path):
     win = _make_window(qapp, monkeypatch)
     image = tmp_path / "frame_0000.png"
@@ -3964,13 +4001,16 @@ def test_drop_panel_accepts_correct_extensions(qapp, monkeypatch, tmp_path):
 
     assert win._preview_panel.accepts(mp4) is True
     assert win._preview_panel.accepts(png) is True
+    gif = tmp_path / "loop.GIF"
+    gif.write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
+    assert win._preview_panel.accepts(gif) is True
     assert win._preview_panel.accepts(lrc) is False
 
     actions = [
         win._preview_panel._empty_actions.itemAt(i).widget().text()
         for i in range(win._preview_panel._empty_actions.count())
     ]
-    assert actions == ["视频", "静态图", "图片序列", "纯色"]
+    assert actions == ["视频", "图片 / GIF", "图片序列", "纯色"]
 
 
 def test_preview_workspace_background_actions_reach_coordinator(qapp, monkeypatch):

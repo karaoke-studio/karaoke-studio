@@ -63,6 +63,8 @@ def _clean(spec: Any, value: object) -> Any:
     if "color" in spec.metadata:
         valid = isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value)
         return value.upper() if valid else default
+    if spec.name == "scene_style":
+        return value if isinstance(value, dict) else None
     if spec.name == "scheme_name":
         return value.strip() or None if isinstance(value, str) else None
     if spec.name == "char_role_labels":
@@ -177,6 +179,8 @@ class TitleElement:
     char_role_labels: tuple[tuple[str | None, ...], ...] = ()
     """第一行是歌名，第二行是歌手。None 继承整段样式，行号不随另一行清空而变。"""
     opacity: float = _number(1.0, 0.05, 1.0)
+    scene_style: dict | None = field(default=None, hash=False, kw_only=True)
+    """A portable look used only when the scene's role and project role differ."""
 
 
 @dataclass(frozen=True)
@@ -209,7 +213,10 @@ _DEFAULTS: dict[str, Any] = {
 
 
 def elements_to_dict(elements: VisualizerElements) -> dict[str, Any]:
-    return asdict(elements.normalized())
+    data = asdict(elements.normalized())
+    if data["title"]["scene_style"] is None:
+        del data["title"]["scene_style"]
+    return data
 
 
 def elements_from_dict(payload: object) -> VisualizerElements:
@@ -220,6 +227,11 @@ def elements_from_dict(payload: object) -> VisualizerElements:
     for name, default in _DEFAULTS.items():
         part = payload.get(name)
         parts[name] = _read(type(default), part.get if isinstance(part, Mapping) else lambda _key: None)
+    if parts[ELEMENT_TITLE].scene_style is not None:
+        from .player_title import clean_player_title
+
+        title = parts[ELEMENT_TITLE]
+        parts[ELEMENT_TITLE] = replace(title, scene_style=clean_player_title(title.scene_style))
     return VisualizerElements(**parts, follow_background=payload.get("follow_background") is not False).normalized()
 
 

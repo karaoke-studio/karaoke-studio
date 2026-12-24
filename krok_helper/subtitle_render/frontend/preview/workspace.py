@@ -107,7 +107,7 @@ class PreviewWorkspaceView(QWidget):
             extensions=set(background_extensions),
             empty_title="拖入背景素材",
             empty_hint=(
-                "拖入视频、静态图片、Yurika 工程（.yurika）或 N3 项目（.n3proj）；"
+                "拖入视频、图片、GIF、Yurika 工程（.yurika）或 N3 项目（.n3proj）；"
                 "图片序列与纯色请用下方按钮，也可在「背景/音频」卡片中选择"
             ),
             empty_icon=FIF.MOVIE,
@@ -190,7 +190,7 @@ class PreviewWorkspaceView(QWidget):
 
     def _add_background_empty_actions(self, panel: DropPanel) -> None:
         panel.add_empty_action("视频", self.backgroundVideoRequested.emit)
-        panel.add_empty_action("静态图", self.backgroundImageRequested.emit)
+        panel.add_empty_action("图片 / GIF", self.backgroundImageRequested.emit)
         panel.add_empty_action(
             "图片序列",
             self.backgroundSequenceRequested.emit,

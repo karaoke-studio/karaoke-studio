@@ -14,7 +14,7 @@ from ....domain.audio_visualizer import (
     MODE_ELEMENTS, MODE_SCENE, AudioVisualizerConfig, new_visualizer_config, with_edited_song,
 )
 from ....domain.models import Style
-from ....domain.player_scenes import player_elements, player_scene_of
+from ....domain.player_scenes import player_elements
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, VISUALIZER_ELEMENTS, VisualizerElements,
     PLAYER_COVERS, cover_aspect, fitted, with_spectrum_style,
@@ -33,7 +33,7 @@ from ..titles.settings import small_button
 from .canvas import Frame, Picture
 from .clips import THUMB_SIZE, PictureLine, centered, element_clip, picture_width, player_clip, style_clip
 from .colors import FOLLOWING, follow_background, frame_pixels
-from .library import SpectrumLibrary
+from .library import PlayerLibrary, SpectrumLibrary
 from .players import PlayerGallery
 from .settings import CoverSettings, ProgressSettings, SpectrumSettings, TitleSettings
 from .stage import ElementTabs, VisualizerStage
@@ -132,6 +132,7 @@ class VisualizerBoard(QWidget):
         self._stage_slot = QWidget(view)
         column.addWidget(self._stage_slot)
         self.players = PlayerGallery(view)
+        self.player_library = PlayerLibrary(self)
         column.addWidget(self.players)
         self.tabs = ElementTabs(view)
         column.addWidget(self.tabs)
@@ -265,10 +266,22 @@ class VisualizerBoard(QWidget):
 
     def _pick_player(self, scene: str) -> None:
         self.flush()
-        elements = player_elements(scene, self._aspect(), self.elements)
-        if not getattr(elements, self.current).enabled:
-            self.current = ELEMENT_SPECTRUM
-        self._edit(enabled=True, mode=MODE_ELEMENTS, elements=elements)
+        if scene.startswith("user:") and not self.player_library.resolve(scene):
+            return
+        self.player_library.last_choice = scene
+        config = self._player_config(scene)
+        if not getattr(config.elements, self.current).enabled:
+            self.current = next((name for name in VISUALIZER_ELEMENTS if getattr(config.elements, name).enabled),
+                                ELEMENT_SPECTRUM)
+        self._edit(enabled=True, mode=MODE_ELEMENTS, elements=config.elements,
+                   info_font=config.info_font, info_bold=config.info_bold)
+        self.player_library.sync()
+
+    def _player_config(self, key):
+        item = self.player_library.resolve(key)
+        if item is not None:
+            return self.player_library.applied(item)
+        return replace(self.config, elements=player_elements(key, self._aspect(), self.elements))
 
     def _pick_style(self, entry: StyleEntry) -> None:
         """A style says how the spectrum looks, so choosing one also shows it."""
@@ -341,7 +354,7 @@ class VisualizerBoard(QWidget):
         self.library.save_button.setEnabled(shown)
         self.library.export_button.setEnabled(shown)
         self._show_scene(not free)
-        self.players.show_choice(player_scene_of(config.elements, self._aspect()), self._aspect(), config.enabled)
+        self.player_library.sync()
         self.tabs.show_elements(self.current, config.elements)
         self.stage.canvas.show_elements(self.current, config.elements)
         self.styles.set_chosen(self._chosen_style())
@@ -444,13 +457,14 @@ class VisualizerBoard(QWidget):
         self.line.ask(wanted)
 
     def _player_picture(self, entry: StyleEntry):
-        elements = player_elements(entry.key, self._aspect(), self.elements)
+        config = self._player_config(entry.key)
+        elements = config.elements
         if elements.follow_background:
             pixels = self._background_pixels()
             if pixels is not None:
                 elements = follow_background(elements, pixels)
         style = self.style_provider() if self.style_provider is not None else Style()
-        return player_clip(replace(self.config, elements=elements), style, self._size)
+        return player_clip(replace(config, elements=elements), style, self._size, self._behind.source)
 
     def _picture_ready(self, name: str, frame: Frame) -> None:
         self.stage.canvas.set_picture(name, Picture(self._slots[name].loop, frame))
@@ -485,10 +499,15 @@ class VisualizerBoard(QWidget):
     # ------------------------------------------------------------------ background and colors
 
     def _show_background(self) -> None:
-        shown = self._behind.at(self.context.playhead_ms - self.context.lead_in_ms)
+        moment = self.context.playhead_ms - self.context.lead_in_ms
+        source = self._behind.source
+        self.stage.canvas.set_media(source if self.stage.isVisible() else None, moment)
+        # The gallery and automatic palette use a stable still, even while the board plays a GIF.
+        shown = self._behind.at(0 if source and source.is_gif else moment)
         if shown is None:
             return
-        self.stage.canvas.set_background(*shown)
+        if not source or not source.is_gif or not self.stage.isVisible():
+            self.stage.canvas.set_background(*shown)
         if self.players.strip.isVisible():
             self.players.strip.set_backdrop(self._backdrop(*shown, whole=True))
         self.styles.set_backdrop(self._backdrop(*shown, whole=False))
@@ -602,6 +621,7 @@ class VisualizerBoard(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self.library.refresh()
+        self.player_library.refresh()
         area = self._scroll_area()
         if area is not None and not self._follows_scroll:
             self._follows_scroll = True
@@ -613,6 +633,7 @@ class VisualizerBoard(QWidget):
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self._redraw.stop()
+        self.stage.canvas.set_media(None, 0)
         if not self._recolor_later:
             self._behind.stop()
         super().hideEvent(event)

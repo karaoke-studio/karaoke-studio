@@ -9,6 +9,7 @@ from threading import Lock
 
 from PyQt6.QtGui import QImage, QImageReader
 
+from krok_helper.subtitle_render.engine.gif_timing import gif_frame_delays_ms
 from krok_helper.subtitle_render.engine.guide.semantics import guide_symbol_is_bitmap
 from krok_helper.subtitle_render.engine.render.image_resource import image_file_signature
 from krok_helper.subtitle_render.domain.models import Style
@@ -104,76 +105,11 @@ class GuideAnimationFrame:
     identity: tuple = ()
 
 
-def _skip_gif_sub_blocks(data: bytes, offset: int) -> int:
-    length = len(data)
-    while offset < length:
-        size = data[offset]
-        offset += 1
-        if size == 0:
-            return offset
-        offset += size
-    return offset
-
-
-def _gif_frame_delays_ms(path: str) -> list[int]:
-    """Parse per-frame GIF89a Graphic Control Extension delays (ms, unclamped).
-
-    QImageReader 能逐帧读出合成像素但完全不暴露帧延时，QMovie 又需要事件
-    循环才吐帧；延时只能按 GIF 字节流自解析（每个图像描述符前最近的 GCE）。
-    """
-    delays: list[int] = []
-    try:
-        data = Path(path).read_bytes()
-    except OSError:
-        return delays
-    if len(data) < 13 or data[:3] != b"GIF":
-        return delays
-    flags = data[10]
-    offset = 13
-    if flags & 0x80:
-        offset += 3 << ((flags & 0x07) + 1)
-    pending_delay: int | None = None
-    length = len(data)
-    while offset < length:
-        block = data[offset]
-        if block == 0x3B:  # trailer
-            break
-        if block == 0x21:  # extension introducer
-            if offset + 2 > length:
-                break
-            label = data[offset + 1]
-            offset += 2
-            if (
-                label == 0xF9
-                and offset < length
-                and data[offset] >= 4
-                and offset + 5 <= length
-            ):
-                pending_delay = ((data[offset + 3] << 8) | data[offset + 2]) * 10
-            offset = _skip_gif_sub_blocks(data, offset)
-            continue
-        if block == 0x2C:  # image descriptor
-            delays.append(pending_delay or 0)
-            pending_delay = None
-            if offset + 10 > length:
-                break
-            local_flags = data[offset + 9]
-            offset += 10
-            if local_flags & 0x80:
-                offset += 3 << ((local_flags & 0x07) + 1)
-            if offset < length:
-                offset += 1  # LZW minimum code size
-                offset = _skip_gif_sub_blocks(data, offset)
-            continue
-        break
-    return delays
-
-
 def _decode_animated_guide(signature: tuple[str, int, int]) -> AnimatedGuideImage | None:
     reader = QImageReader(signature[0])
     if reader.imageCount() <= 1:
         return None
-    delays_raw = _gif_frame_delays_ms(signature[0])
+    delays_raw = gif_frame_delays_ms(signature[0])
     frames: list[QImage] = []
     delays: list[int] = []
     while len(frames) < GUIDE_ANIM_MAX_FRAMES:

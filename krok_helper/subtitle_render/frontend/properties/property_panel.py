@@ -149,7 +149,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     DynamicStackedWidget as _DynamicStackedWidget,
     GrowingPlainTextEdit as _GrowingPlainTextEdit,
-    NoWheelSpinBox as _NoWheelSpinBox,
     WheelFocusedDoubleSpinBox,
     WheelFocusedComboBox as _WheelFocusedComboBox,
     WheelFocusedFontComboBox,
@@ -880,6 +879,7 @@ class PropertyPanel(QWidget):
     backgroundSolidColorChanged = Signal(str)
     """纯色背景色变化（色值输入 / 取色 / 选色对话框）；参数为 #RRGGBB。"""
     imageFitChanged = Signal(str)
+    backgroundMotionChanged = Signal(object)
     """图片缩放策略变化；参数为 cover（铺满）/ contain（黑边）。"""
     audioBrowseRequested = Signal()
     audioClearRequested = Signal()
@@ -990,7 +990,6 @@ class PropertyPanel(QWidget):
         self._background_page_builder = BackgroundPropertyPageBuilder(
             self,
             fps_options=SCREEN_FPS_OPTIONS,
-            size_spin_factory=_NoWheelSpinBox,
             fps_combo_factory=FluentComboBox,
             color_button_factory=ColorButton,
         )
@@ -3407,6 +3406,9 @@ class PropertyPanel(QWidget):
     def _show_audio_source(self) -> None:
         self._background_views.show_view("media")
         self._background_page_builder.focus_audio()
+
+    def set_player_styles(self, store) -> None:
+        self._visualizer_board.player_library.store = store
 
     def set_spectrum_styles(self, store) -> None:
         self._visualizer_board.library.store = store

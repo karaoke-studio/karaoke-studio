@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, QProcessEnvironment, QRectF, QSizeF, Qt, QTimer
+from PyQt6.QtCore import QElapsedTimer, QProcess, QProcessEnvironment, QRectF, QSizeF, Qt, QTimer
 from PyQt6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
@@ -15,6 +15,35 @@ from ....domain.background import background_sequence_frame_path
 from ...widgets.theme import palette
 from ..layout_preview import BackgroundStill
 from ..text import bind
+from .skia_thumbnail_service import SkiaThumbnailSlot
+
+
+class MotionSample(SkiaThumbnailSlot):
+    """The media card and placement board share one small clip, independent of the song."""
+    PERIOD = 4000
+
+    def set_source(self, source, size):
+        if source is None or source.motion.kind == "none":
+            self.clear()
+            return
+        aspect = size[0] / max(size[1], 1)
+        width = max(1, min(480, round(320 * aspect)))
+        pixels = width, max(1, round(width / aspect))
+        key = "background motion", source.motion, source.kind == "solid", pixels
+        if self.key == key:
+            return
+
+        def build():
+            from ....domain.models import Style
+            from ....domain.timing import TimingTrack
+            from ....engine.visualizer.scene import with_background_motion
+            from ....native.skia_thumbnails import ThumbnailClip
+
+            return ThumbnailClip(track=TimingTrack(), style=Style(), logical_size=pixels, dpr=1,
+                                 times_ms=tuple(range(0, self.PERIOD, 80)), duration_ms=self.PERIOD,
+                                 audio_visualizer=with_background_motion(None, source))
+
+        self.show(key, build)
 
 
 class BackgroundSample(QWidget):
@@ -23,18 +52,26 @@ class BackgroundSample(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.setFixedSize(128, 78)
+        self._motion = MotionSample(self)
         self._frames = BackgroundStill(self)
         self._frames.ready.connect(self._read)
         self._picture = ("black", None, False)
         self._output = QSizeF(1920, 1080)
         self._moment = 0
+        self._clock = QElapsedTimer()
+        self._timer = QTimer(self)
+        self._timer.setInterval(40)
+        self._timer.timeout.connect(self._read)
         bind(self.setAccessibleName, "背景预览")
 
     def set_output(self, width, height):
         self._output = QSizeF(width, height)
+        if self.isVisible():
+            self._read()
         self.update()
 
     def set_source(self, source, ffmpeg_dir=None, duration=0):
+        self._timer.stop()
         self._frames.set_source(source, ffmpeg_dir)
         self._moment = min(3000, round(duration * 100)) if source.kind == "video" else 0
         self._picture = ("black", None, False)
@@ -43,6 +80,19 @@ class BackgroundSample(QWidget):
         self.update()
 
     def _read(self):
+        if not self.isVisible():
+            return
+        source = self._frames.source
+        self._motion.set_source(source, (self._output.width(), self._output.height()))
+        if source and (source.is_gif or source.motion.kind != "none"):
+            if not self._timer.isActive():
+                self._clock.start()
+                self._timer.start()
+            if source.is_gif:
+                self._moment = self._clock.elapsed()
+            elif self._motion.ready and self._picture[1] is not None:
+                self.update()
+                return
         picture = self._frames.at(self._moment)
         if picture is not None:
             self._picture = picture
@@ -53,7 +103,9 @@ class BackgroundSample(QWidget):
         self._read()
 
     def hideEvent(self, event):  # noqa: N802
+        self._timer.stop()
         self._frames.stop()
+        self._motion.clear()
         super().hideEvent(event)
 
     def paintEvent(self, event):  # noqa: N802
@@ -76,13 +128,15 @@ class BackgroundSample(QWidget):
             target.setSize(QSizeF(image.size()).scaled(area.size(), mode))
             target.moveCenter(area.center())
             painter.drawImage(target, image)
+        if self._motion.ready:
+            self._motion.paint(painter, area, self._clock.elapsed() % self._motion.PERIOD)
         painter.end()
 
 
 def source_details(source, info):
     if source.kind == "solid":
         return source.color.upper()
-    parts = []
+    parts = ["GIF"] if source.is_gif else []
     fps = source.source_fps
     if source.kind == "video":
         if info is None:

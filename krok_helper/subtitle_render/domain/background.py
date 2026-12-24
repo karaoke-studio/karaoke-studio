@@ -34,6 +34,27 @@ IMAGE_SEQUENCE_FPS_PRESETS: tuple[int | float, ...] = (
 )
 
 
+MOTION_KINDS = ("none", "sakura", "hanami", "snow", "fireflies")
+
+
+@dataclass(frozen=True)
+class BackgroundMotion:
+    kind: str = "none"
+    density: int = 100
+    speed: int = 100
+
+    @classmethod
+    def from_dict(cls, value):
+        if not isinstance(value, dict) or value.get("kind") not in MOTION_KINDS:
+            return cls()
+
+        def percent(name):
+            v = value.get(name)
+            return min(200, max(20, v)) if type(v) is int else 100
+
+        return cls(value["kind"], percent("density"), percent("speed"))
+
+
 @dataclass
 class BackgroundSource:
     """Video, image, image-sequence, or solid subtitle background.
@@ -52,6 +73,11 @@ class BackgroundSource:
     sequence_start_number: int = 0
     video_offset_ms: int = 0
     image_fit: Literal["cover", "contain"] = "cover"
+    motion: BackgroundMotion = BackgroundMotion()
+
+    @property
+    def is_gif(self) -> bool:
+        return self.kind == "image" and bool(self.path) and Path(self.path).suffix.lower() == ".gif"
 
 
 def normalize_sequence_fps(value: object, fallback: int | float = 60) -> int | float:

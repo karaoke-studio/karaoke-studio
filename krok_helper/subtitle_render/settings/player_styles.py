@@ -1,0 +1,109 @@
+"""A player template stores appearance, never song text, per-letter assignments or file paths."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from math import isfinite
+
+from ..domain.audio_visualizer import AudioVisualizerConfig
+from ..domain.models import TITLE_SCHEME_NAME
+from ..domain.player_scenes import player_elements, player_scene_of
+from ..domain.player_title import title_appearance
+from ..domain.visualizer_elements import VisualizerElements, elements_from_dict, elements_to_dict
+from .visualizer_styles import NamedStyle, NamedStyles, style_name
+
+PLAYER_STYLES_SETTINGS_KEY = "player_styles"
+
+
+def _appearance(style, role):
+    from ..engine.style.style_semantics import effective_karaoke_colors, style_for_role
+
+    merged = style_for_role(style, role or TITLE_SCHEME_NAME)
+    return title_appearance(merged, effective_karaoke_colors(merged).before)
+
+
+def _same_values(saved, clean):
+    """Reject missing, unknown and coerced fields, including bool used as a number."""
+    if isinstance(clean, dict):
+        return (isinstance(saved, dict) and saved.keys() == clean.keys()
+                and all(_same_values(saved[k], v) for k, v in clean.items()))
+    return (type(saved) is type(clean) or type(saved) is int and type(clean) is float) and saved == clean
+
+
+@dataclass(frozen=True)
+class PlayerStyle(NamedStyle):
+    format_id = "lin-k.player"
+    name: str
+    elements: VisualizerElements
+    aspect: float
+    info_font: str
+    info_bold: bool
+
+    @classmethod
+    def capture(cls, name: str, config: AudioVisualizerConfig, aspect: float, style=None):
+        config = config.normalized()
+        parts = config.elements
+        look = parts.title.scene_style
+        if look is None and style is not None:
+            look = _appearance(style, parts.title.scheme_name)
+        parts = replace(parts, title=replace(parts.title, char_role_labels=(), scene_style=look))
+        if type(aspect) not in (float, int) or not isfinite(aspect) or not .01 <= aspect <= 100:
+            raise ValueError("aspect")
+        return cls(style_name(name), parts, float(aspect), config.info_font, config.info_bold)
+
+    def row(self):
+        parts = elements_to_dict(self.elements)
+        del parts["title"]["char_role_labels"]
+        return {"name": self.name, "aspect": self.aspect, "elements": parts,
+                "info_font": self.info_font, "info_bold": self.info_bold}
+
+    @classmethod
+    def parse(cls, row):
+        if not isinstance(row, dict):
+            raise ValueError("style")
+        config = AudioVisualizerConfig(elements=elements_from_dict(row.get("elements")),
+                                       info_font=row.get("info_font"), info_bold=row.get("info_bold"))
+        item = cls.capture(row.get("name"), config, row.get("aspect"))
+        fields = item.row()
+        if not _same_values({k: v for k, v in row.items() if k not in ("format", "version")}, fields):
+            raise ValueError("fields")
+        return item
+
+    def placed(self, aspect: float) -> VisualizerElements:
+        """Reflow intact presets. Keep manually placed centers and avoid stretching round objects."""
+        parts = self.elements
+        if self.aspect == aspect:
+            return parts
+        scene = player_scene_of(parts, self.aspect)
+        if scene:
+            return player_elements(scene, aspect, parts)
+
+        def fit(part):
+            width = part.width * self.aspect / aspect
+            # A side-aligned jacket must not be cut off when a wide layout is
+            # imported on a narrow screen. Respect deliberate overhangs.
+            room = 2 * min(part.x, 1 - part.x)
+            scale = min(1., max(min(.9, room), part.width) / width)
+            return replace(part, width=width * scale, height=part.height * scale)
+
+        spectrum = parts.spectrum if parts.spectrum.layout == "line" else fit(parts.spectrum)
+        return replace(parts, spectrum=spectrum, cover=fit(parts.cover)).normalized()
+
+    def apply(self, current: AudioVisualizerConfig, aspect: float, style) -> AudioVisualizerConfig:
+        parts = self.placed(aspect)
+        song = current.elements.title
+        scheme = parts.title.scheme_name
+        look = parts.title.scene_style
+        if look:
+            if (not scheme or scheme in style.custom_style_schemes) and look == _appearance(style, scheme):
+                look = None  # Keep following an identical project role.
+            else:
+                scheme = None
+        elif scheme and scheme not in style.custom_style_schemes:
+            scheme = song.scheme_name
+        title = replace(parts.title, char_role_labels=song.char_role_labels, scheme_name=scheme, scene_style=look)
+        return replace(current, elements=replace(parts, title=title), info_font=self.info_font, info_bold=self.info_bold)
+
+
+class PlayerStyles(NamedStyles):
+    def __init__(self, store=None):
+        super().__init__(PlayerStyle, PLAYER_STYLES_SETTINGS_KEY, store)

@@ -130,10 +130,10 @@ def background_resample_filter(job: RenderJob, kind: str) -> str:
     小数源帧率（29.97@60）下导出比预览的向下取整早一帧换图；``round=up``
     让源帧 k 首现于 ``ceil(k·r_o/r_s)`` tick，与预览
     ``background_sequence_frame_index`` 的 ``floor(i·r_s/r_o)`` 完全一致，
-    整除边界（0.5@60 的 tick 120）不变。视频/GIF/纯色维持既有口径。
+    整除边界（0.5@60 的 tick 120）不变。主背景 GIF 按同样规则对齐帧的开始时间。
     """
     rate = frame_rate_text(job.fps)
-    return f"fps={rate}:round=up" if kind == "image_sequence" else f"fps={rate}"
+    return f"fps={rate}:round=up" if kind in {"image_sequence", "gif"} else f"fps={rate}"
 
 
 def still_image_input_args(job: RenderJob, path: str) -> list[str]:
@@ -157,7 +157,7 @@ def still_image_hold_filter() -> str:
     return "loop=loop=-1:size=1,setpts=N,"
 
 
-def _is_still_roll_image(source: BackgroundSource) -> bool:
+def _is_still_image(source: BackgroundSource) -> bool:
     # 多帧动图在 renderer 中已展开为 .ffconcat；GIF 保留自身循环语义。
     return source.kind == "image" and Path(str(source.path)).suffix.lower() not in {
         ".ffconcat",
@@ -305,9 +305,9 @@ def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
     # frame. Trim afterwards so longer videos keep the requested duration.
     tail = "tpad=stop_mode=add:stop=-1:color=black," if source.kind == "video" else ""
     cover = source.kind in {"image", "image_sequence"} and source.image_fit == "cover"
-    resample = background_resample_filter(job, source.kind)
+    resample = background_resample_filter(job, "gif" if source.is_gif else source.kind)
     deint = _main_source_prefix(job, source)
-    hold = still_background_hold(job, source.kind) if source.kind in {"image", "solid"} else ""
+    hold = still_background_hold(job, source.kind) if source.kind == "solid" or _is_still_image(source) else ""
     if cover:
         return (
             f"[1:v:0]scale={job.width}:{job.height}"
@@ -495,7 +495,7 @@ def _roll_segment_chain(
         fill_in_label = f"{in_label.replace(':', '_')}d"
         video_prefix = f"[{in_label}]{deint}{SQUARE_PIXEL_SCALE}[{fill_in_label}];"
     graph = video_prefix + _roll_fill_chain(fill_in_label, f"{in_label}f", job, config)
-    still = _is_still_roll_image(source) or source.kind == "solid"
+    still = _is_still_image(source) or source.kind == "solid"
     hold = still_background_hold(job, source.kind) if still else ""
     chain = f"{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
     if prepend_clone_ms > 0:
@@ -552,8 +552,9 @@ def _roll_main_chain(
         else f"{deint}scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
         f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black"
     )
-    hold = still_background_hold(job, source.kind) if source.kind in {"image", "solid"} else ""
-    chain = f"{scale},setsar=1,{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
+    hold = still_background_hold(job, source.kind) if source.kind == "solid" or _is_still_image(source) else ""
+    resample = background_resample_filter(job, "gif" if source.is_gif else source.kind)
+    chain = f"{scale},setsar=1,{hold}{resample},format=yuv420p"
     if prepend_clone_ms > 0:
         chain += f",tpad=start_mode=clone:start_duration={_seconds(prepend_clone_ms)}"
     if source.kind == "video":
@@ -936,6 +937,9 @@ def background_input_args(
         if not color.isValid():
             raise ProcessingError(SourceMessage("背景颜色无效: {color}", color=source.color))
         return ["-f", "lavfi", "-i", _solid_input_graph(job, color, duration_seconds)]
+    if source.is_gif:
+        # Repeat a complete cycle even for GIFs authored to play just once.
+        return ["-stream_loop", "-1", "-ignore_loop", "1", "-trans_color", "0", "-i", str(source.path)]
     if source.kind == "image":
         return still_image_input_args(job, str(source.path))
     if source.kind == "image_sequence":

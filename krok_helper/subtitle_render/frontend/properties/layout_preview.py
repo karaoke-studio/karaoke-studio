@@ -181,11 +181,17 @@ class BackgroundStill(QObject):
     def __init__(self, parent):
         super().__init__(parent)
         self.source = None
+        from ..preview.gif_frames import GifFrames
+
+        self._gif = GifFrames(self, limit=1280)
+        self._gif.ready.connect(self.ready)
         self._video = VideoStill(LayoutSource(), self, keep=5)
         self._video.finished.connect(lambda ok: ok and self.ready.emit())
         self._images = {}
 
     def set_source(self, source, ffmpeg_dir=None):
+        if self.source != source:
+            self._gif.clear()
         self.source = source
         video = Path(source.path) if source is not None and source.kind == "video" and source.path else None
         self._video.set_source(LayoutSource(video=video, ffmpeg_dir=ffmpeg_dir))
@@ -200,6 +206,9 @@ class BackgroundStill(QObject):
         if source.kind == "video":
             image = self._video.frame(ms)
             return None if image is None else ("black", image, False)
+        if source.is_gif:
+            image = self._gif.at(source.path, ms)
+            return None if image is None else ("black", image, source.image_fit == "cover")
         path = Path(source.path) if source.kind == "image" else background_sequence_frame_path(source, ms)
         return "black", self._still(path), source.image_fit == "cover"
 
@@ -220,4 +229,5 @@ class BackgroundStill(QObject):
         return self._images[key]
 
     def stop(self):
+        self._gif.clear()
         self._video.stop()

@@ -373,7 +373,8 @@ class TitleSettings(ElementSettings):
         self.scheme = WheelFocusedComboBox(self)
         compact_property_control(self.scheme)
         bind(self.scheme.setToolTip, "标题的字体、颜色和描边，和角色页是同一份列表。")
-        self.scheme.currentIndexChanged.connect(lambda _: self._report(scheme_name=self.scheme.currentData()))
+        self.scheme.currentIndexChanged.connect(
+            lambda _: self._report(scheme_name=self.scheme.currentData(), scene_style=None))
         text.add("角色样式", self.scheme)
         self._pills(text, "对齐", "align", (("left", "左"), ("center", "中"), ("right", "右")))
         self._slider(text, "不透明度", "opacity")
@@ -416,8 +417,12 @@ class TitleSettings(ElementSettings):
                 if not self._typing.isActive() and " ".join(edit.text().split()) != getattr(config, name):
                     edit.setText(getattr(config, name))
             names = [name for name in self._host._style.custom_style_schemes if name != TITLE_SCHEME_NAME]
-            if names != [self.scheme.itemData(i) for i in range(1, self.scheme.count())] or not self.scheme.count():
+            embedded = bool(self._part.scene_style)
+            if (embedded, names) != getattr(self, "_scheme_choices", None):
+                self._scheme_choices = embedded, names
                 self.scheme.clear()
+                if embedded:
+                    add_choice(self.scheme, "场景自带样式", None)
                 add_choice(self.scheme, "内置「标题」", None)
                 for name in names:
                     self.scheme.addItem(name, name)

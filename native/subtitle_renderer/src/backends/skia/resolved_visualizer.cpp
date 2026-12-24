@@ -477,6 +477,20 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     result->startMs = integer(object, "start_ms", 0, 86'400'000);
     result->endMs = integer(object, "end_ms", 0, 86'400'000);
     if (result->endMs < result->startMs) throw BackendError("Skia 音频可视化时间范围无效");
+    if (object.contains("background_motion")) {
+        const auto from = object.value("background_motion").toObject();
+        auto& motion = result->motion;
+        motion.kind = choice<::subtitle::skia::BackgroundMotion::Kind>(
+            from, "kind", {"sakura", "hanami", "snow", "fireflies"}, "背景动效");
+        motion.startMs = integer(from, "start_ms", 0, 86'400'000);
+        motion.endMs = integer(from, "end_ms", motion.startMs, 86'400'000);
+        motion.density = decimal(from, "density", 1., .1, 3.);
+        motion.speed = decimal(from, "speed", 1., .1, 3.);
+        motion.landscape = from.value("landscape").toBool();
+        if (!object.contains("features") && result->preset == VisualizerPreset::Elements
+            && object.value("elements").isObject() && object.value("elements").toObject().isEmpty())
+            return result;
+    }
     const auto features = object.value("features").toObject();
     const auto path = features.value("path").toString();
     const auto digest = features.value("sha256").toString().toLatin1().toLower();

@@ -339,6 +339,7 @@ class SubtitleProjectDocument:
                     sequence_start_number=background.sequence_start_number,
                     video_offset_ms=background.video_offset_ms,
                     image_fit=background.image_fit,
+                    motion=background.motion,
                 )
                 if background is not None
                 else None

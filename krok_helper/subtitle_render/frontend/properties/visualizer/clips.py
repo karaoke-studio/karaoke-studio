@@ -95,16 +95,24 @@ def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, p
     return key, lambda: _clip(shown, look, size, pixels, times, end)
 
 
-def player_clip(config: AudioVisualizerConfig, style: Style, size):
+def player_clip(config: AudioVisualizerConfig, style: Style, size, source=None):
     """A single frame on the project's canvas. Example text stays out of the project."""
     look = thumbnail_style(style)
     shown = replace(config, enabled=True)
     if not shown.song_title and not shown.song_artist:
         shown = replace(shown, song_title=t("歌名"), song_artist=t("歌手"))
+    motion = (source.motion, source.kind == "solid") if source and source.motion.kind != "none" else None
     key = ("visualizer player", value_signature(shown.elements), shown.cover_image, shown.song_title,
-           shown.song_artist, shown.info_font, shown.info_bold, value_signature(look), tuple(size))
+           shown.song_artist, shown.info_font, shown.info_bold, value_signature(look), tuple(size), motion)
     pixels = min(360, round(360 * size[0] / size[1]))
-    return key, lambda: _clip(shown, look, size, pixels, (STILL_MS,), round(STILL_MS / _PROGRESS_SHARE))
+
+    def build():
+        from ....engine.visualizer.scene import with_background_motion
+
+        clip = _clip(shown, look, size, pixels, (STILL_MS,), round(STILL_MS / _PROGRESS_SHARE))
+        return replace(clip, audio_visualizer=with_background_motion(clip.audio_visualizer, source))
+
+    return key, build
 
 
 def style_clip(spectrum: SpectrumElement, values, *, colors: bool):

@@ -36,6 +36,22 @@ ELEMENTS_PRESET = "elements"
 """场景描述里代替预设名：画 ``elements`` 列出的元件。"""
 
 
+def with_background_motion(scene: dict | None, source: BackgroundSource | None, *,
+                           start_ms: int = 0, end_ms: int = 86_400_000) -> dict | None:
+    """Attach the media effect to the bottom Skia layer, even without audio or lyrics."""
+    if source is None or source.motion.kind == "none":
+        return scene
+    motion = source.motion
+    base = scene if scene is not None else {
+        "schema": IR_SCHEMA, "preset": ELEMENTS_PRESET, "elements": {}, "start_ms": 0, "end_ms": 0,
+    }
+    return {**base, "background_motion": {
+        "kind": motion.kind, "density": motion.density / 100, "speed": motion.speed / 100,
+        "landscape": motion.kind == "hanami" and source.kind == "solid",
+        "start_ms": start_ms, "end_ms": end_ms,
+    }}
+
+
 @dataclass(frozen=True)
 class VisualizerScene:
     """一次预览或导出所用的可视化：设置、特征文件与显示区间（展示时间轴毫秒）。"""
@@ -172,10 +188,11 @@ def config_for_background(
     background_source: Optional[BackgroundSource],
     background_video_path: Optional[Path] = None,
 ) -> Optional[AudioVisualizerConfig]:
-    """预设底图只代替纯色背景：视频或图片背景上不画，免得把背景整个遮住。"""
+    """预设底图只代替没有动效的纯色背景，以免遮住用户选择的素材和动效。"""
     if config is None or not config.show_background or config.mode == MODE_ELEMENTS:
         return config
-    if not has_media_background(background_source, background_video_path):
+    has_motion = background_source is not None and background_source.motion.kind != "none"
+    if not has_motion and not has_media_background(background_source, background_video_path):
         return config
     return replace(config, show_background=False)
 

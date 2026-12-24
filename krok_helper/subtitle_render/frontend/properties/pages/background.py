@@ -15,8 +15,9 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     NoWheelSpinBox,
+    WheelFocusedComboBox,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.layout import property_field
+from krok_helper.subtitle_render.frontend.properties.controls.layout import compact_property_control, property_field
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
     CanvasSizePresetController,
@@ -24,7 +25,7 @@ from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import PillSelector
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
 from krok_helper.ui_kit import ElidedLabel
-from ....domain.background import BackgroundSource
+from ....domain.background import BackgroundMotion, BackgroundSource
 from ..controls.effect_fields import EffectSection
 from ..controls.media_samples import AudioSample, BackgroundSample, duration_label, source_details
 from ..controls.widgets import style_pills
@@ -34,10 +35,20 @@ from ..titles.settings import small_button
 
 BACKGROUND_KIND_PAGES = (
     ("video", "视频"),
-    ("image", "静态图"),
+    ("image", "图片 / GIF"),
     ("image_sequence", "图片序列"),
     ("solid", "纯色"),
 )
+
+
+class _MediaNumber(NoWheelSpinBox):
+    """Leave space for four digits, even in a narrow three-column property page."""
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        arrows = self.width() >= self.fontMetrics().horizontalAdvance("200%") + 96
+        if self.upButton.isHidden() == arrows:
+            self.setSymbolVisible(arrows)
 
 
 class BackgroundViews(QWidget):
@@ -80,7 +91,7 @@ class BackgroundPropertyPageBuilder:
         host: Any,
         *,
         fps_options: Iterable[int] = SCREEN_FPS_OPTIONS,
-        size_spin_factory: Callable[..., Any] = NoWheelSpinBox,
+        size_spin_factory: Callable[..., Any] = _MediaNumber,
         fps_combo_factory: Callable[..., Any] = FluentComboBox,
         preset_controller_factory: Callable[..., Any] | None = None,
         color_button_factory: Callable[..., Any] | None = None,
@@ -107,6 +118,9 @@ class BackgroundPropertyPageBuilder:
         style_pills(section.header.parentWidget())
 
         host._background_kind_pill = PillSelector(BACKGROUND_KIND_PAGES, section)
+        # Leave room for all four media types in a narrow English sidebar.
+        for button in host._background_kind_pill.findChildren(QWidget, "ColorPillCell"):
+            button.setStyleSheet("padding: 0 6px;")
         host._background_kind_pill.changed.connect(host._on_background_kind_pill_changed)
         section.content_layout.addWidget(host._background_kind_pill)
 
@@ -149,8 +163,36 @@ class BackgroundPropertyPageBuilder:
         row.addLayout(detail, 1)
         section.content_layout.addLayout(row)
         section.content_layout.addWidget(host._image_fit_group)
+
+        motion = QHBoxLayout()
+        motion.setSpacing(8)
+        self.motion = WheelFocusedComboBox(section)
+        for key, name in (("none", "无"), ("sakura", "飘樱"), ("hanami", "花见 · 樱枝"),
+                          ("snow", "落雪"), ("fireflies", "流萤")):
+            add_choice(self.motion, name, userData=key)
+        bind(self.motion.setToolTip, "动效叠在背景和歌词之间。花见在纯色上还会绘制远山，默认黑底会换成暖白。")
+        compact_property_control(self.motion)
+        self.motion.currentIndexChanged.connect(self._change_motion)
+        motion.addWidget(property_field("背景动效", self.motion), 3)
+        self.density, self.speed = _MediaNumber(section), _MediaNumber(section)
+        for label, control in (("密度", self.density), ("速度", self.speed)):
+            compact_property_control(control)
+            control.setRange(20, 200)
+            control.setSuffix("%")
+            control.setSingleStep(10)
+            control.setKeyboardTracking(False)
+            control.valueChanged.connect(self._change_motion)
+            motion.addWidget(property_field(label, control), 2)
+        section.content_layout.addLayout(motion)
         self.set_background(self._source)
         return section
+
+    def _change_motion(self, _value):
+        if self._host._syncing:
+            return
+        kind = self.motion.currentData()
+        if kind is not None:
+            self._host.backgroundMotionChanged.emit(BackgroundMotion(kind, self.density.value(), self.speed.value()))
 
     def make_audio_section(self) -> QFrame:
         host = self._host
@@ -184,7 +226,14 @@ class BackgroundPropertyPageBuilder:
         host._background_kind_pill.set_current(source.kind)
         solid, image = source.kind == "solid", source.kind in ("image", "image_sequence")
         self.change.setVisible(not solid)
-        self.clear.setVisible(not solid or source.color.upper() != "#000000")
+        motion = source.motion
+        self.clear.setVisible(not solid or source.color.upper() != "#000000" or motion.kind != "none")
+        with QSignalBlocker(self.motion), QSignalBlocker(self.density), QSignalBlocker(self.speed):
+            self.motion.setCurrentIndex(self.motion.findData(motion.kind))
+            self.density.setValue(motion.density)
+            self.speed.setValue(motion.speed)
+            self.density.setEnabled(motion.kind != "none")
+            self.speed.setEnabled(motion.kind != "none")
         host._solid_color_btn.setVisible(solid)
         if solid:
             bind(self.name.setText, "纯色")
@@ -280,7 +329,12 @@ class BackgroundPropertyPageBuilder:
         )
         host._screen_size_preset_controller = preset_controller
 
+        for control in (host._screen_size_width_spin, host._screen_size_height_spin, host._screen_size_fps_spin,
+                        host._screen_size_preset_combo, host._screen_size_fps_combo):
+            compact_property_control(control)
         grid = QGridLayout()
+        for column in range(3):
+            grid.setColumnStretch(column, 1)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(8)
         grid.addWidget(property_field("分辨率", host._screen_size_preset_combo), 0, 0)

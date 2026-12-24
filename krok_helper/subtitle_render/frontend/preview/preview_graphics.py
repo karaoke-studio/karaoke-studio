@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
+from dataclasses import replace
 from itertools import chain
 import logging
 import os
@@ -324,6 +325,11 @@ class PreviewGraphicsView(QGraphicsView):
         self._roll_plan: Optional[RollTimelinePlan] = None
 
         self._video_path: Optional[Path] = None
+        from .gif_frames import GifFrames
+
+        self._gif_key = None
+        self._gif = GifFrames(self)
+        self._gif.ready.connect(self._refresh_background_image)
         self._background_pixmap_cache: dict[Path, QPixmap] = {}
         # 背景图解码走注入的后台加载器（QImage 可在工作线程解码，QPixmap 只在
         # GUI 线程由 QImage 转换）。未注入时退回同步解码。
@@ -646,7 +652,7 @@ class PreviewGraphicsView(QGraphicsView):
 
     def set_time(self, t_ms: int) -> None:
         self._t_ms = t_ms
-        if self._background_source.kind == "image_sequence" and not self.uses_skia_quick_preview:
+        if (self._background_source.kind == "image_sequence" or self._background_source.is_gif) and not self.uses_skia_quick_preview:
             self._refresh_background_image()
         if self._async_renderer is not None and not self._preview_pending:
             self._note_render_requested()
@@ -681,11 +687,20 @@ class PreviewGraphicsView(QGraphicsView):
                 timer.stop()
                 timer.deleteLater()
 
+    def _scene_visualizer(self):
+        from ...engine.visualizer.scene import with_background_motion
+
+        roll = self._roll_plan
+        if roll is not None and roll.active:
+            return with_background_motion(self._audio_visualizer, self._background_source,
+                                          start_ms=roll.pre_ms, end_ms=roll.main_end_ms)
+        return with_background_motion(self._audio_visualizer, self._background_source)
+
     def _refresh_async_state(self) -> None:
         self._cancel_font_preparation()
         if self.uses_skia_quick_preview:
             self._quick_preview.set_source(self._track, self._style, self._subtitle_item._extra_tracks, self._duration_ms,
-                                           self._audio_visualizer)
+                                           self._scene_visualizer())
             self._note_render_requested()
             self._request_prepared_frame(self._t_ms)
             return
@@ -738,7 +753,7 @@ class PreviewGraphicsView(QGraphicsView):
             duration_ms=self._duration_ms,
             relayout_scope=self._style_relayout_scope,
             roll_shift_ms=roll_shift,
-            audio_visualizer=self._audio_visualizer,
+            audio_visualizer=self._scene_visualizer(),
         )
         self._note_render_requested()
         self._request_prepared_frame(self._t_ms)
@@ -1090,6 +1105,14 @@ class PreviewGraphicsView(QGraphicsView):
             player.play()
 
     def set_background_source(self, source: BackgroundSource) -> None:
+        old = self._background_source
+        if old.motion != source.motion and replace(old, motion=source.motion) == source:
+            # Changing a particle setting must not rewind the video or restart GIF decoding.
+            self._background_source = source
+            self._subtitle_changed()
+            return
+        self._gif.clear()
+        self._gif_key = None
         self._background_source = source
         if self.uses_skia_quick_preview:
             self._quick_preview.set_background(source)
@@ -1104,6 +1127,8 @@ class PreviewGraphicsView(QGraphicsView):
         self.set_video_source(Path(source.path) if source.kind == "video" and source.path else None)
         if not self.uses_skia_quick_preview:
             self._refresh_background_image()
+        if old.motion != source.motion or (source.motion.kind == "hanami" and old.kind != source.kind):
+            self._subtitle_changed()
         #setBackgroundBrush 不会自动调度重绘：切换背景后显式失效背景层。
         self._scene.invalidate(
             self._scene.sceneRect(),
@@ -1183,7 +1208,18 @@ class PreviewGraphicsView(QGraphicsView):
             self._image_item.setPixmap(QPixmap())
             return
         path = self._current_background_path()
-        pixmap = self._request_background_image(path)
+        if source.is_gif:
+            if self.uses_skia_quick_preview:
+                return
+            start = self._roll_plan.pre_ms if self._roll_plan and self._roll_plan.active else 0
+            image = self._gif.at(path, self._t_ms - start)
+            key = (image.cacheKey() if image is not None else None, self._output_w, self._output_h, source.image_fit)
+            if key == self._gif_key:
+                return
+            self._gif_key = key
+            pixmap = QPixmap.fromImage(image) if image is not None else self._background_pixmap_cache.get(path, QPixmap())
+        else:
+            pixmap = self._request_background_image(path)
         if pixmap is None:
             if self._image_loader is not None:
                 # 首帧仍在后台解码：保留当前画面（切换来源时清空）。
@@ -1257,7 +1293,9 @@ class PreviewGraphicsView(QGraphicsView):
     @property
     def _track(self) -> Optional[TimingTrack]:
         track = self._subtitle_item._track  # noqa: SLF001
-        if track is None and getattr(self, "_audio_visualizer", None) is not None:
+        background = getattr(self, "_background_source", None)
+        if track is None and (getattr(self, "_audio_visualizer", None) is not None
+                              or background is not None and background.motion.kind != "none"):
             # 未加载字幕时也预览音频可视化：用一条固定的空轨（同一对象，直画预览不会反复清场）。
             return self._visualizer_only_track
         return track

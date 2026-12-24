@@ -712,6 +712,106 @@ def test_style_library_saves_imports_and_exports_only_spectrum_settings(page, mo
     assert board.elements.spectrum.color_a != "#EE9900" and board.styles.cards[-1].isChecked()
 
 
+def test_named_player_is_portable_and_applies_in_one_edit(page, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.frontend.properties.visualizer import library
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+
+    board = page.board
+    board.players.strip.cards[0].click()
+    board._edit_element("spectrum", {"x": .345, "count": 135, "color_a": "#991133"})
+    board._edit_element("cover", {"spin": False, "y": .312})
+    board._edit_element("title", {"x": .59, "char_role_labels": (("private",),)})
+    board._edit_element("progress", {"marker": "flower", "controls": False})
+    board._edit(song_title="private", song_artist="private", cover_image="private.png", info_font="Arial")
+    settings = board.elements
+    path = tmp_path / "player.json"
+    monkeypatch.setattr(library, "fluent_get_text", lambda *_: ("上移", True))
+    monkeypatch.setattr(library.QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
+    monkeypatch.setattr(library.QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
+    monkeypatch.setattr(library, "fluent_question", lambda *args, **kwargs: True)
+    errors = []
+    monkeypatch.setattr(library, "fluent_error", lambda *args: errors.append(args))
+    page.edits.clear()
+    saved = board.player_library
+    saved.save_button.click()
+    card = board.players.strip.cards[-1]
+    assert card.entry.label == "上移" and card.isChecked() and card.isVisible()
+    saved.export_button.click()
+    assert "private" not in path.read_text("utf8")
+    assert PlayerStyle.load_file(path) == saved.saved[0]
+    saved.delete("上移")
+    assert not errors and not saved.saved and not page.edits
+    board._pick_player("orbit")
+    board._edit(song_title="next", song_artist="new", cover_image="new.png", info_font="Verdana")
+    board._edit_element("title", {"char_role_labels": (("new",),)})
+    page.edits.clear()
+    saved.import_button.click()
+    assert not errors and not page.edits
+    assert board.elements.spectrum.layout == "ring"
+    board.players.strip.cards[-1].click()
+    assert len(page.edits) == 1 and board.config.info_font == "Arial"
+    assert board.elements == replace(settings, title=replace(settings.title, char_role_labels=(("new",),)))
+    assert (board.config.song_title, board.config.song_artist, board.config.cover_image) == ("next", "new", "new.png")
+    board.library.import_button.click()
+    assert len(errors) == 1 and not board.library.saved
+
+
+def test_imported_look_can_be_replaced_by_a_project_role(page, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme, TITLE_SCHEME_NAME
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+
+    board = page.board
+    board.enabled.click()
+    style = Style(custom_style_schemes={TITLE_SCHEME_NAME: SubtitleStyleScheme(font_family="Arial")})
+    board.player_library._put(PlayerStyle.capture("上移", board.config, board._aspect(), style))
+    board.players.strip.cards[-1].click()
+    board.select("title")
+    setting = board.settings["title"]
+    assert setting.scheme.currentText() == "场景自带样式" and board.elements.title.scene_style
+    page.edits.clear()
+    for language in ("en_US", "ja_JP", "zh_CN"):
+        monkeypatch.setattr(localization, "_catalog", localization.load_catalog(language) if language != "zh_CN" else None)
+        localization.refresh_bound_text(page.panel)
+        assert board.players.note.text() == "上移"
+        assert board.elements.title.scene_style and not page.edits
+    setting.scheme.setCurrentIndex(1)
+    assert board.elements.title.scene_style is None and len(page.edits) == 1
+
+
+def test_saved_players_validate_data_and_reflow_presets(tmp_path):
+    import json
+    from krok_helper.subtitle_render.domain.player_scenes import player_elements
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle, PlayerStyles
+
+    data = {}
+    def update_field(key, update):
+        data[key] = update(data.get(key))
+        return data[key]
+
+    settings = SimpleNamespace(load=lambda: data, update_field=update_field)
+    first, second = PlayerStyles(settings), PlayerStyles(settings)
+    config = AudioVisualizerConfig(elements=player_elements("sleeve", 16 / 9))
+    item = PlayerStyle.capture("One", config, 16 / 9)
+    other = PlayerStyle.capture("Two", config, 16 / 9)
+    first.update(item.name, item)
+    second.update(other.name, other)
+    assert first.load() == [item, other]
+    assert item.placed(9 / 16) == player_elements("sleeve", 9 / 16)
+    custom = replace(config.elements, cover=replace(config.elements.cover, x=.24))
+    cover = PlayerStyle.capture("Side", replace(config, elements=custom), 16 / 9).placed(9 / 16).cover
+    assert cover.x == .24 and cover.width / 2 <= cover.x
+    assert cover.width * 9 / 16 == pytest.approx(cover.height * 1.46, abs=.0001)
+    first.update(item.name, None)
+    assert second.load() == [other]
+    path = tmp_path / "broken.json"
+    for field, bad in (("aspect", 0), ("aspect", True), ("name", []), ("info_bold", 1),
+                       ("elements", []), ("cover_image", "x.png"), ("version", 2)):
+        path.write_text(json.dumps({**json.loads(item.encode()), field: bad}), encoding="utf8")
+        with pytest.raises(ValueError):
+            PlayerStyle.load_file(path)
+
+
 def test_saved_spectra_survive_other_windows_and_reject_invalid_files(tmp_path):
     import json
     from krok_helper.subtitle_render.settings.spectrum_styles import (
