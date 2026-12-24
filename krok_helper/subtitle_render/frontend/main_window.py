@@ -1510,6 +1510,9 @@ class SubtitleRenderWindow(QWidget):
         # 前黑/后黑联动重算的代数与在途后台任务（结果过期即丢弃）。
         self._roll_refresh_generation: int = 0
         self._roll_refresh_tasks: list = []
+        # 音频可视化的后台分析：代数与在途任务，规则同上。
+        self._audio_visualizer_generation: int = 0
+        self._audio_visualizer_tasks: list = []
         # 素材探测/图片读取/预览代理预热也在后台线程，避免加载大素材卡 UI。
         self._roll_media_load_generation: int = 0
         self._roll_media_metadata_generation: int = 0
@@ -1801,6 +1804,13 @@ class SubtitleRenderWindow(QWidget):
             if not thread.wait(_SHUTDOWN_THREAD_WAIT_MS):
                 _detach_thread(thread)
         self._roll_media_load_tasks.clear()
+        self._audio_visualizer_generation += 1
+        for thread, worker in self._audio_visualizer_tasks:
+            thread.quit()
+            # 首次分析一首歌要数秒且无法被 quit 打断，超时同样转为接管。
+            if not thread.wait(_SHUTDOWN_THREAD_WAIT_MS):
+                _detach_thread(thread)
+        self._audio_visualizer_tasks.clear()
         self._shutdown_background_import_threads()
         if hasattr(self, "_preview_panel"):
             self._preview_panel.set_roll_plan(None)
@@ -7510,7 +7520,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _refresh_audio_visualizer(self) -> None:
         """按当前设置、音频与前黑时间线准备预览用的音频可视化（后台分析）。"""
-        if not hasattr(self, "_preview_panel"):
+        if not hasattr(self, "_preview_panel") or getattr(self, "_closing_window", False):
             return
         from krok_helper.subtitle_render.engine.visualizer.scene import (
             IMPLEMENTED_PRESETS,
