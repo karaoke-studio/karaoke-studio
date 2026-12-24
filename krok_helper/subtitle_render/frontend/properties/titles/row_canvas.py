@@ -8,9 +8,10 @@ from PyQt6.QtWidgets import QSizePolicy
 from ..distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, paint_label
 from ..text import t
 from . import placement
-from .canvas import _HANDLE, SNAP, TitlePicture
+from .canvas import SNAP, TitlePicture
 from .measures import Measure, changed, measures
 
+_MARK = 12  # From the end of a row to the mark of its gap, clear of the size handle.
 _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 
 
@@ -182,24 +183,26 @@ class TitleRowCanvas(TitlePicture):
             box = self._label_place(measure, label_box(painter, QPointF(), measure.value), start, end, taken, rect)
             taken.append(box)
             self._labels.append((measure, box))
-            for strip in measure.strips:
-                strip = self._to_screen(strip.normalized())
-                strip.setLeft(max(strip.left(), rect.left()))
-                strip.setRight(min(strip.right(), rect.right()))
-                fill = QColor(color)
-                fill.setAlpha(110)
-                painter.fillRect(strip, fill)
+            if measure.kind == "gap":
                 painter.setPen(QPen(color, 1))
-                painter.drawLine(strip.topLeft(), strip.topRight())
-                painter.drawLine(strip.bottomLeft(), strip.bottomRight())
+                self._paint_gap(painter, start, end, box, measure.value * scale / 2)
+                continue
             painter.setPen(QPen(color, 1, Qt.PenStyle.SolidLine if measure.own else Qt.PenStyle.DotLine))
-            if not measure.strips:
-                painter.drawLine(start, end)
-            elif not start.x() <= box.center().x() <= end.x():
-                painter.drawLine(end if box.center().x() > end.x() else start, box.center())
+            painter.drawLine(start, end)
         for measure, box in self._labels:
             paint_label(painter, box, measure.value,
                         AMBER if measure.value < 0 else CYAN if measure.own else WHITE)
+
+    @staticmethod
+    def _paint_gap(painter, start, end, box, half):
+        """A small mark between the ends of two rows, as high as the space between them."""
+        middle = box.center()
+        x = end.x() + _MARK if middle.x() > end.x() else start.x() - _MARK if middle.x() < start.x() else box.left() - 8
+        x, y, top, bottom = (round(value) + .5 for value in (x, start.y(), start.y() - half, start.y() + half))  # Sharp.
+        painter.drawLine(QPointF(x, y), QPointF(middle.x(), y))
+        painter.drawLine(QPointF(x, top), QPointF(x, bottom))
+        for y in (top, bottom):
+            painter.drawLine(QPointF(x - 4, y), QPointF(x + 4, y))
 
     def _label_place(self, measure, box, start, end, taken, rect) -> QRectF:
         """Where the number hides neither text nor another number, if there is such a place."""
@@ -208,7 +211,7 @@ class TitleRowCanvas(TitlePicture):
             y = start.y()
             centers = []
             for step in range(4):
-                away = 2 * _HANDLE + width * (step + .5)  # Clear of the size handle.
+                away = _MARK + 6 + width * (step + .5)
                 sides = [QPointF(end.x() + away, y), QPointF(start.x() - away, y)]
                 centers += reversed(sides) if self.view.spot(min(measure.rows))[0] == "right" else sides
             area = rect

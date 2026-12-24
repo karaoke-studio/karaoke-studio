@@ -20,9 +20,8 @@ class Measure:
     rows: frozenset[int]
     value: float
     own: bool  # The settings hold this number. Others follow from them.
-    start: QPointF  # At the edge of the picture, or the left end of the first strip.
+    start: QPointF  # At the edge of the picture, or in the middle of a gap at the left end of its rows.
     end: QPointF
-    strips: tuple[QRectF, ...] = ()  # The free space of a gap.
 
     @property
     def upright(self) -> bool:
@@ -57,20 +56,19 @@ def _gaps(view, own, run, whole):
         left, right = min(upper.left(), lower.left()), max(upper.right(), lower.right())
         return QRectF(left, upper.bottom(), right - left, lower.top() - upper.bottom())
 
-    def gap(rows, over) -> Measure:
-        strips = tuple(strip(row) for row in rows)
-        height = strips[0].height()
-        middle = strips[0].center().y()
-        return Measure("gap", frozenset(over), height, round(height) == view.gaps({rows[0]})[0],
-                       QPointF(strips[0].left(), middle), QPointF(strips[0].right(), middle), strips)
+    def gap(row, over) -> Measure:
+        free = strip(row)
+        middle = free.center().y()
+        return Measure("gap", frozenset(over), free.height(), round(free.height()) == view.gaps({row})[0],
+                       QPointF(free.left(), middle), QPointF(free.right(), middle))
 
     # One number for all rows as long as they have the same gap.
     if len({(view.gaps({row})[0], round(strip(row).height())) for row in inner}) == 1:
-        found = [gap(inner, own if whole else inner)]
+        found = [gap(inner[0], own if whole else inner)]
     else:
-        found = [gap([row], [row]) for row in inner]
+        found = [gap(row, [row]) for row in inner]
     after = own.index(run[-1]) + 1
-    return found + ([gap([own[after]], [own[after]])] if after < len(own) else [])
+    return found + ([gap(own[after], [own[after]])] if after < len(own) else [])
 
 
 def _anchors(view, first) -> dict[str, bool]:
