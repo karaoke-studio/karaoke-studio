@@ -9,8 +9,11 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkPathMeasure.h"
+#include "include/core/SkRRect.h"
+#include "include/effects/SkRuntimeEffect.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <vector>
 
 namespace subtitle::skia::viz {
@@ -159,6 +162,81 @@ void strokeSoft(SkCanvas& canvas, const SkPath& path, SkColor4f color, float wid
     }
 }
 
+// The two shapes strokes follow here look the same in every quarter, so the distance to them is
+// taken in one quarter: x points at the middle of an arm.
+const sk_sp<SkRuntimeEffect>& softShape(bool hexagon) {
+    static const auto compile = [](const char* distance) {
+        const SkString code = SkStringPrintf(R"(
+            uniform float2 center;
+            uniform float2 axis;
+            uniform float2 end;
+            uniform float radius;
+            uniform float2 ramp;
+            layout(color) uniform half4 color;
+            float away(float2 a, float2 b, float2 p) {
+                float2 side = b - a;
+                return length(p - a - side * saturate(dot(p - a, side) / max(dot(side, side), 1e-4)));
+            }
+            half4 main(float2 at) {
+                float2 d = at - center;
+                float2 p = abs(float2(dot(d, axis), d.y * axis.x - d.x * axis.y));
+                float off = %s;
+                return color * half(saturate((ramp.x - off) * ramp.y));
+            }
+        )", distance);
+        auto result = SkRuntimeEffect::MakeForShader(code);
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    };
+    // `end` is where the arm stops: on the circle, or on the hexagon's sloping or level side.
+    static const sk_sp<SkRuntimeEffect> arc =
+        compile("p.y * end.x <= p.x * end.y ? abs(length(p) - radius) : length(p - end)");
+    static const sk_sp<SkRuntimeEffect> corner = compile(
+        "min(away(float2(radius, 0), float2(max(end.x, radius * .5), min(end.y, radius * .8660254)), p),"
+        "    end.x < radius * .5 ? away(float2(radius * .5, radius * .8660254), end, p) : 1e6)");
+    return hexagon ? corner : arc;
+}
+
+// Two opposite arms of a circle (or a hexagon), out of focus, in one pass: a line's profile behind
+// a round aperture. `path` only bounds the pixels to visit.
+void strokeArms(SkCanvas& canvas, const SkPath& path, SkPoint center, float radius, float middle, SkPoint end,
+                bool hexagon, SkColor4f color, float width, float blur, float alpha) {
+    if (alpha <= .003f) return;
+    if (blur < .5f) {
+        strokeSoft(canvas, path, color, width, blur, alpha);
+        return;
+    }
+    const float wide = width + 2.f * blur, narrow = std::max(std::abs(width - 2.f * blur) * .5f, 1.f);
+    const float peak = std::min(1.f, 1.27f * width / (2.f * blur));
+    SkRuntimeShaderBuilder builder(softShape(hexagon));
+    builder.uniform("center") = center;
+    builder.uniform("axis") = SkPoint{std::cos(middle * kPi / 180.f), std::sin(middle * kPi / 180.f)};
+    builder.uniform("end") = end;
+    builder.uniform("radius") = radius;
+    builder.uniform("ramp") = SkPoint{wide * .5f, 2.f / std::max(wide - narrow, 1.f)};
+    builder.uniform("color") = withAlpha(color, alpha * peak).premul();
+    SkPaint paint;
+    paint.setBlendMode(SkBlendMode::kPlus);
+    paint.setShader(builder.makeShader());
+    const float reach = wide * .5f + 1.f;
+    if (canvas.recordingContext()) {
+        // A band between two ovals needs no path rendering on the GPU.
+        paint.setAntiAlias(true);
+        const float inner = std::max((hexagon ? radius * .8660254f : radius) - reach, 0.f), outer = radius + reach;
+        const auto oval = [&](float r) {
+            return SkRRect::MakeOval(SkRect::MakeLTRB(center.x() - r, center.y() - r, center.x() + r, center.y() + r));
+        };
+        if (inner > 1.f) canvas.drawDRRect(oval(outer), oval(inner), paint);
+        else canvas.drawRRect(oval(outer), paint);
+        return;
+    }
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeCap(SkPaint::kRound_Cap);
+    paint.setStrokeJoin(SkPaint::kRound_Join);
+    paint.setStrokeWidth(2.f * reach);
+    canvas.drawPath(path, paint);
+}
+
 // A bright dot out of focus is the aperture itself: a soft, evenly lit hexagon.
 void drawLens(SkCanvas& canvas, SkPoint at, float radius, float blur, SkColor4f color, float alpha) {
     const float size = radius + .8f * blur;
@@ -228,21 +306,20 @@ void drawLamp(SkCanvas& canvas, const Palette& colors, SkPoint center, float hei
     canvas.drawPaint(paint);
 }
 
-void drawNeonArms(SkCanvas& canvas, const Palette& colors, const SkPath& path, const Ring& ring, float burn,
-                  float unit, float alpha) {
+template <class Stroke>
+void drawNeonArms(const Palette& colors, const Ring& ring, float burn, float unit, float alpha, const Stroke& stroke) {
     const float age = std::clamp((ring.scale / unit - 1.5f) / 10.5f, 0.f, 1.f);
     // The further it has come, the dimmer and the deeper its colour.
     const SkColor4f deep{colors.line.fR * .7f, colors.line.fG * .65f, colors.line.fB * .97f, 1.f};
-    strokeSoft(canvas, path, mix(colors.line, deep, std::min(1.f, age * 2.2f)), 3.f * ring.scale, ring.blur,
+    stroke(mix(colors.line, deep, std::min(1.f, age * 2.2f)), 3.f * ring.scale, ring.blur,
                alpha * (.95f - .42f * age));
     if (burn <= 0.f) return;
     // White-hot while sharp, back to the tunnel's own colour once the light is spread out.
     const float spread = std::clamp(ring.blur / (17.f * unit), 0.f, 1.f);
     const float a = alpha * burn * (1.f - .3f * age) * std::clamp(1.f - 3.2f * (age - .38f), .25f, 1.f);
-    strokeSoft(canvas, path, mix(colors.flash, mix(colors.line, SkColor4f{1, 1, 1, 1}, .22f), spread),
-               3.f * ring.scale, ring.blur * .9f, a);
-    strokeSoft(canvas, path, mix(colors.flash, SkColor4f{1, 1, 1, 1}, .7f), 2.4f * ring.scale, ring.blur * .5f,
-               a * (1.f - spread));
+    stroke(mix(colors.flash, mix(colors.line, SkColor4f{1, 1, 1, 1}, .22f), spread), 3.f * ring.scale,
+           ring.blur * .9f, a);
+    stroke(mix(colors.flash, SkColor4f{1, 1, 1, 1}, .7f), 2.4f * ring.scale, ring.blur * .5f, a * (1.f - spread));
 }
 
 SkPath arcs(SkPoint center, float radius, float middle, float sweep) {
@@ -273,21 +350,24 @@ void drawCircleRing(SkCanvas& canvas, const Palette& colors, const Ring& ring, f
     const float share = std::clamp((1.02f * ring.level - .13f) * intensity, .015f, .97f); // of half the circle
     const float middle = ring.middle, sweep = share * 180.f;
     const std::int64_t phase = ((ring.index % 5) + 5) % 5;
+    const auto stroke = [&](float at, float length, SkColor4f color, float width, float blur, float a) {
+        const float half = length * .5f * kPi / 180.f;
+        strokeArms(canvas, arcs(center, radius, at, length), center, radius, at,
+                   {radius * std::cos(half), radius * std::sin(half)}, false, color, width, blur, a);
+    };
     if (phase == 1) {
         // Thin lines in the arcs' gaps.
         const float gap = 180.f - sweep - 9.4f;
         if (gap > 2.f)
-            strokeSoft(canvas, arcs(center, radius, middle + 90.f, gap), colors.edge, 1.5f * ring.scale, ring.blur,
-                       alpha * .7f);
+            stroke(middle + 90.f, gap, colors.edge, 1.5f * ring.scale, ring.blur, alpha * .7f);
     }
-    const SkPath path = arcs(center, radius, middle, sweep);
     // The rings of the template all count the same; on the beat, `burn` says how hard each one is hit.
     const bool counted = ring.weight != 1.f || ring.burn > 0.f;
-    drawNeonArms(canvas, colors, path, ring, phase == 0 && !counted ? 1.f : ring.burn, unit,
-                 alpha * std::min(ring.weight, 1.f));
+    drawNeonArms(colors, ring, phase == 0 && !counted ? 1.f : ring.burn, unit, alpha * std::min(ring.weight, 1.f),
+                 [&](SkColor4f color, float width, float blur, float a) { stroke(middle, sweep, color, width, blur, a); });
     if (ring.weight > 1.f) // the first beat of a bar closes the circle
-        strokeSoft(canvas, arcs(center, radius, middle + 90.f, 180.f - sweep), mix(colors.line, SkColor4f{1, 1, 1, 1}, .45f),
-                   2.f * ring.scale, ring.blur, alpha * .8f);
+        stroke(middle + 90.f, 180.f - sweep, mix(colors.line, SkColor4f{1, 1, 1, 1}, .45f), 2.f * ring.scale, ring.blur,
+               alpha * .8f);
     for (const float side : {0.f, 180.f})
         for (const float end : {-.5f, .5f})
             drawLens(canvas, polar(center, radius, (middle + side + end * sweep) * kPi / 180.f), 1.35f * ring.scale,
@@ -329,8 +409,15 @@ void drawHexagonRing(SkCanvas& canvas, const Palette& colors, const Ring& ring, 
     }
     const SkPath path = sides.detach();
     const bool frame = phase == 1 && ring.burn <= 0.f;
-    if (frame) strokeSoft(canvas, outline, colors.edge, 1.5f * ring.scale, ring.blur, alpha * .8f);
-    drawNeonArms(canvas, colors, path, ring, frame ? 1.f : ring.burn, unit, alpha);
+    if (frame)
+        strokeArms(canvas, outline, center, radius, 0.f, {0.f, radius * .8660254f}, true, colors.edge, 1.5f * ring.scale,
+                   ring.blur, alpha * .8f);
+    // The arm's end as seen from the centre, in the quarter its corner points into.
+    const SkPoint end{std::abs(ends[1].x() - center.x()), std::abs(ends[1].y() - center.y())};
+    drawNeonArms(colors, ring, frame ? 1.f : ring.burn, unit, alpha,
+                 [&](SkColor4f color, float width, float blur, float a) {
+                     strokeArms(canvas, path, center, radius, 0.f, end, true, color, width, blur, a);
+                 });
     // Rails of small lights along the corners the arms never reach.
     for (const int corner : {1, 2, 4, 5})
         drawLens(canvas, polar(center, radius, float(corner) * kPi / 3.f), 1.2f * ring.scale, ring.blur * .8f, colors.dot,
