@@ -1127,7 +1127,7 @@ class PreviewGraphicsView(QGraphicsView):
         self.set_video_source(Path(source.path) if source.kind == "video" and source.path else None)
         if not self.uses_skia_quick_preview:
             self._refresh_background_image()
-        if old.motion != source.motion or (source.motion.kind == "hanami" and old.kind != source.kind):
+        if old.motion != source.motion or (source.motion.scenery != "none" and old.kind != source.kind):
             self._subtitle_changed()
         #setBackgroundBrush 不会自动调度重绘：切换背景后显式失效背景层。
         self._scene.invalidate(
@@ -1295,7 +1295,7 @@ class PreviewGraphicsView(QGraphicsView):
         track = self._subtitle_item._track  # noqa: SLF001
         background = getattr(self, "_background_source", None)
         if track is None and (getattr(self, "_audio_visualizer", None) is not None
-                              or background is not None and background.motion.kind != "none"):
+                              or background is not None and background.motion.active):
             # 未加载字幕时也预览音频可视化：用一条固定的空轨（同一对象，直画预览不会反复清场）。
             return self._visualizer_only_track
         return track

@@ -23,7 +23,7 @@ class MotionSample(SkiaThumbnailSlot):
     PERIOD = 4000
 
     def set_source(self, source, size):
-        if source is None or source.motion.kind == "none":
+        if source is None or not source.motion.active:
             self.clear()
             return
         aspect = size[0] / max(size[1], 1)
@@ -40,7 +40,8 @@ class MotionSample(SkiaThumbnailSlot):
             from ....native.skia_thumbnails import ThumbnailClip
 
             return ThumbnailClip(track=TimingTrack(), style=Style(), logical_size=pixels, dpr=1,
-                                 times_ms=tuple(range(0, self.PERIOD, 80)), duration_ms=self.PERIOD,
+                                 times_ms=(0,) if source.motion.kind == "none" else tuple(range(0, self.PERIOD, 80)),
+                                 duration_ms=self.PERIOD,
                                  audio_visualizer=with_background_motion(None, source))
 
         self.show(key, build)
@@ -129,7 +130,8 @@ class BackgroundSample(QWidget):
             target.moveCenter(area.center())
             painter.drawImage(target, image)
         if self._motion.ready:
-            self._motion.paint(painter, area, self._clock.elapsed() % self._motion.PERIOD)
+            moment = self._clock.elapsed() % self._motion.PERIOD if self._clock.isValid() else 0
+            self._motion.paint(painter, area, moment)
         painter.end()
 
 

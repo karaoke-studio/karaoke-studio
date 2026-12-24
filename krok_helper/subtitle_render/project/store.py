@@ -550,8 +550,8 @@ def background_payload(
         "sequence_start_number": int(sequence_start_number),
         "video_offset_ms": int(video_offset_ms),
         "image_fit": image_fit if image_fit in {"cover", "contain"} else "cover",
-        **({"motion": {"kind": motion.kind, "density": motion.density, "speed": motion.speed}}
-           if motion.kind != "none" else {}),
+        **({"motion": {"kind": motion.kind, "density": motion.density, "speed": motion.speed,
+                       "scenery": motion.scenery}} if motion.active else {}),
     }
 
 

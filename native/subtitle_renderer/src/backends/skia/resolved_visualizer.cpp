@@ -480,8 +480,18 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     if (object.contains("background_motion")) {
         const auto from = object.value("background_motion").toObject();
         auto& motion = result->motion;
-        motion.kind = choice<::subtitle::skia::BackgroundMotion::Kind>(
-            from, "kind", {"sakura", "hanami", "snow", "fireflies"}, "背景动效");
+        using Motion = ::subtitle::skia::BackgroundMotion;
+        if (from.value("kind").toString() == "hanami") {
+            // The original combined effect included both the branch and petals.
+            motion.kind = Motion::Kind::Sakura;
+            motion.scenery = Motion::Scenery::Hanami;
+        } else {
+            motion.kind = choice<Motion::Kind>(from, "kind", {"none", "sakura", "snow", "fireflies", "maple",
+                "rain", "meteors", "lanterns", "bokeh", "aurora"}, "背景动效");
+        }
+        if (from.contains("scenery"))
+            motion.scenery = choice<Motion::Scenery>(from, "scenery",
+                {"none", "hanami", "wetland", "autumn", "alpine"}, "背景风格");
         motion.startMs = integer(from, "start_ms", 0, 86'400'000);
         motion.endMs = integer(from, "end_ms", motion.startMs, 86'400'000);
         motion.density = decimal(from, "density", 1., .1, 3.);

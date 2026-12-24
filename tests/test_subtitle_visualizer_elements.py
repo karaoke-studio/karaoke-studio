@@ -20,7 +20,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     new_visualizer_config,
     with_song_details,
 )
-from krok_helper.subtitle_render.domain.background import BackgroundMotion, BackgroundSource
+from krok_helper.subtitle_render.domain.background import MOTION_KINDS, SCENERY_COLORS, BackgroundMotion, BackgroundSource
 from krok_helper.subtitle_render.domain.models import Style, TimingTrack
 from krok_helper.subtitle_render.domain.player_scenes import PLAYER_SCENES, player_elements, player_scene_of
 from krok_helper.subtitle_render.domain.visualizer_elements import (
@@ -250,7 +250,7 @@ def test_words_are_prepared_for_the_title_and_the_clock() -> None:
 
 @pytest.mark.real_skia
 @pytest.mark.parametrize("target", ["raster", "gpu"])
-@pytest.mark.parametrize("kind", ["sakura", "hanami", "snow", "fireflies"])
+@pytest.mark.parametrize("kind", [kind for kind in MOTION_KINDS if kind != "none"])
 def test_background_motion_is_seekable_and_needs_neither_audio_nor_lyrics(render, target, kind):
     from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
 
@@ -261,9 +261,43 @@ def test_background_motion_is_seekable_and_needs_neither_audio_nor_lyrics(render
     assert not _alpha(before).any() and not _alpha(after).any()
     assert _alpha(still).any() and not np.array_equal(still, later)
     assert np.array_equal(render(scene, [250], target)[0], still)
-    assert scene["background_motion"]["landscape"] == (kind == "hanami")
+    assert not scene["background_motion"]["landscape"]
     over_art = with_background_motion(None, replace(source, kind="image", path="art.png"))
     assert not over_art["background_motion"]["landscape"]
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+@pytest.mark.parametrize("scenery", SCENERY_COLORS)
+def test_scenery_can_stand_still_or_mix_with_a_different_effect(render, target, scenery):
+    from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
+
+    source = BackgroundSource(motion=BackgroundMotion(scenery=scenery))
+    still = with_background_motion(None, source)
+    assert still["background_motion"]["landscape"]
+    first, second = render(still, [0, 2050], target)
+    assert np.array_equal(first, second) and _alpha(first).any()
+    edge = with_background_motion(None, replace(source, kind="image", path="animation.gif"))
+    assert not edge["background_motion"]["landscape"]
+    corner = _alpha(render(edge, [0], target)[0])
+    assert corner.any() and not corner[HEIGHT // 2, WIDTH // 2]
+    mixed = with_background_motion(None, replace(source, motion=replace(source.motion, kind="rain")))
+    a, b = render(mixed, [0, 2050], target)
+    assert not np.array_equal(a, first) and not np.array_equal(a, b)
+
+
+def test_old_hanami_effect_loads_as_a_pair_and_new_pairs_round_trip():
+    from krok_helper.subtitle_render.project.store import background_payload
+
+    legacy = BackgroundMotion.from_dict({"kind": "hanami", "density": 75, "speed": 145})
+    assert legacy == BackgroundMotion("sakura", 75, 145, "hanami")
+    for scenery in ("none", *SCENERY_COLORS):
+        for kind in MOTION_KINDS:
+            value = BackgroundMotion(kind, scenery=scenery)
+            payload = background_payload(kind="solid", motion=value)
+            assert BackgroundMotion.from_dict(payload.get("motion")) == value
+    assert BackgroundMotion.from_dict({"scenery": [], "kind": "rain"}).kind == "rain"
+    assert BackgroundMotion.from_dict({"scenery": "wetland", "kind": "new"}).scenery == "wetland"
 
 
 @pytest.mark.real_skia

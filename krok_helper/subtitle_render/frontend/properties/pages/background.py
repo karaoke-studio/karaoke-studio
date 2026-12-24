@@ -164,35 +164,44 @@ class BackgroundPropertyPageBuilder:
         section.content_layout.addLayout(row)
         section.content_layout.addWidget(host._image_fit_group)
 
-        motion = QHBoxLayout()
-        motion.setSpacing(8)
-        self.motion = WheelFocusedComboBox(section)
-        for key, name in (("none", "无"), ("sakura", "飘樱"), ("hanami", "花见 · 樱枝"),
-                          ("snow", "落雪"), ("fireflies", "流萤")):
+        options = QGridLayout()
+        options.setHorizontalSpacing(10)
+        options.setVerticalSpacing(8)
+        self.scenery, self.motion = WheelFocusedComboBox(section), WheelFocusedComboBox(section)
+        for key, name in (("none", "无"), ("hanami", "花见 · 樱枝"), ("wetland", "夏夜 · 芦岸"),
+                          ("autumn", "秋日 · 丹枫"), ("alpine", "冬夜 · 雪岭")):
+            add_choice(self.scenery, name, userData=key)
+        for key, name in (("none", "无"), ("sakura", "飘樱"), ("snow", "落雪"), ("fireflies", "流萤"),
+                          ("maple", "秋枫"), ("rain", "细雨"), ("meteors", "流星"), ("lanterns", "天灯"),
+                          ("bokeh", "光斑"), ("aurora", "极光")):
             add_choice(self.motion, name, userData=key)
-        bind(self.motion.setToolTip, "动效叠在背景和歌词之间。花见在纯色上还会绘制远山，默认黑底会换成暖白。")
-        compact_property_control(self.motion)
-        self.motion.currentIndexChanged.connect(self._change_motion)
-        motion.addWidget(property_field("背景动效", self.motion), 3)
+        bind(self.scenery.setToolTip, "纯色背景绘制完整风景，图片和视频只叠加边缘装饰。")
+        bind(self.motion.setToolTip, "动效叠在背景和歌词之间，可与任意背景风格搭配。")
+        for column, (label, combo) in enumerate((("背景风格", self.scenery), ("动效", self.motion))):
+            compact_property_control(combo)
+            combo.currentIndexChanged.connect(self._change_motion)
+            options.addWidget(property_field(label, combo), 0, column)
+            options.setColumnStretch(column, 1)
         self.density, self.speed = _MediaNumber(section), _MediaNumber(section)
-        for label, control in (("密度", self.density), ("速度", self.speed)):
+        for column, (label, control) in enumerate((("密度", self.density), ("速度", self.speed))):
             compact_property_control(control)
             control.setRange(20, 200)
             control.setSuffix("%")
             control.setSingleStep(10)
             control.setKeyboardTracking(False)
             control.valueChanged.connect(self._change_motion)
-            motion.addWidget(property_field(label, control), 2)
-        section.content_layout.addLayout(motion)
+            options.addWidget(property_field(label, control), 1, column)
+        section.content_layout.addLayout(options)
         self.set_background(self._source)
         return section
 
     def _change_motion(self, _value):
         if self._host._syncing:
             return
-        kind = self.motion.currentData()
-        if kind is not None:
-            self._host.backgroundMotionChanged.emit(BackgroundMotion(kind, self.density.value(), self.speed.value()))
+        kind, scenery = self.motion.currentData(), self.scenery.currentData()
+        if kind is not None and scenery is not None:
+            self._host.backgroundMotionChanged.emit(
+                BackgroundMotion(kind, self.density.value(), self.speed.value(), scenery))
 
     def make_audio_section(self) -> QFrame:
         host = self._host
@@ -227,8 +236,10 @@ class BackgroundPropertyPageBuilder:
         solid, image = source.kind == "solid", source.kind in ("image", "image_sequence")
         self.change.setVisible(not solid)
         motion = source.motion
-        self.clear.setVisible(not solid or source.color.upper() != "#000000" or motion.kind != "none")
-        with QSignalBlocker(self.motion), QSignalBlocker(self.density), QSignalBlocker(self.speed):
+        self.clear.setVisible(not solid or source.color.upper() != "#000000" or motion.active)
+        with (QSignalBlocker(self.scenery), QSignalBlocker(self.motion),
+              QSignalBlocker(self.density), QSignalBlocker(self.speed)):
+            self.scenery.setCurrentIndex(self.scenery.findData(motion.scenery))
             self.motion.setCurrentIndex(self.motion.findData(motion.kind))
             self.density.setValue(motion.density)
             self.speed.setValue(motion.speed)

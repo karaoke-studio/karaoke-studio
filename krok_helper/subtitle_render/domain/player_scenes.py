@@ -1,13 +1,59 @@
 """播放器场景是四个元件的一次摆放。工程只存摆好的元件，之后仍能单独编辑。"""
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
+from .background import SCENERY_COLORS, BackgroundMotion, BackgroundSource
 from .visualizer_elements import SPECTRUM_STYLES, VisualizerElements, cover_aspect
 
 DEFAULT_PLAYER = "sleeve"
-PLAYER_SCENES = (DEFAULT_PLAYER, "orbit", "tape", "postcard", "skyline", "mini")
+
+
+@dataclass(frozen=True)
+class PlayerTheme:
+    scenery: str
+    effect: str
+    spectrum: tuple[str, str]
+    progress: tuple[str, str]
+    text: str
+    font: str
+    latin: str
+    glow: float = 0.
+    minimum: float = .04
+
+    def background(self, source: BackgroundSource | None) -> BackgroundSource:
+        source = source or BackgroundSource()
+        color = SCENERY_COLORS[self.scenery] if source.kind == "solid" else source.color
+        return replace(source, color=color, motion=BackgroundMotion(self.effect, scenery=self.scenery))
+
+    def apply(self, config):
+        """Apply the colour and type once, never when reflowing a user's edited layout."""
+        from .models import KaraokeColorState, PaintFill, Style
+        from .player_title import title_appearance
+
+        style = Style(font_family=self.font, font_family_latin=self.latin, font_size_px=58, latin_font_size_px=49,
+                      font_weight=600, latin_font_weight=500, letter_spacing_px=3, stroke_width_px=0,
+                      latin_stroke_width_px=0, stroke2_enabled=False, decoration_kind="none", decoration_kind_before="none")
+        look = title_appearance(style, KaraokeColorState(text=PaintFill(color=self.text)))
+        parts = config.elements
+        parts = replace(parts, follow_background=False,
+                        spectrum=replace(parts.spectrum, color_a=self.spectrum[0], color_b=self.spectrum[1],
+                                         glow=self.glow, minimum=self.minimum),
+                        progress=replace(parts.progress, color_played=self.progress[0], color_rest=self.progress[1]),
+                        title=replace(parts.title, scheme_name=None, scene_style=look))
+        return replace(config, elements=parts, info_font=self.latin, info_bold=False)
+
+
+PLAYER_THEMES = {
+    "hanami": PlayerTheme("hanami", "sakura", ("#B84266", "#69294B"), ("#AB2953", "#582737"),
+                          "#4B203B", "Yu Mincho", "Georgia", minimum=.055),
+    "fireflies": PlayerTheme("wetland", "fireflies", ("#8AF4BD", "#FFBB6B"), ("#FFBC6E", "#BADAD5"),
+                             "#FFEBC2", "Yu Gothic", "Trebuchet MS", glow=.31, minimum=.07),
+    "snow": PlayerTheme("alpine", "snow", ("#C8CEFF", "#69DFFF"), ("#79D8F4", "#C7D8F3"),
+                        "#F0F4FF", "Yu Mincho", "Georgia", glow=.32),
+}
+PLAYER_SCENES = (DEFAULT_PLAYER, "orbit", "tape", "postcard", "skyline", "mini", *PLAYER_THEMES)
 
 
 def _cover(shape, x, y, height, aspect):
@@ -17,6 +63,38 @@ def _cover(shape, x, y, height, aspect):
 def _layout(scene: str, aspect: float):
     """以画面上方约三分之二为播放器区域，下方留给歌词。"""
     narrow = aspect < 1.3
+    if scene in PLAYER_THEMES:
+        base = {"hanami": "sleeve", "fireflies": "tape", "snow": "orbit"}[scene]
+        parts = _layout(base, aspect)
+        cover, title = parts["cover"], parts["title"]
+        wave, line = parts["spectrum"], parts["progress"]
+        if scene == "hanami":
+            wave.update(count=132, thickness=.53)
+            line.update(marker="flower", controls=False, thickness=.31, height=min(.04, aspect * .052))
+            if narrow:
+                cover.update(_cover("sleeve", .5, .214, min(.252, .72 * aspect / cover_aspect("sleeve")), aspect))
+                line.update(y=.61)
+            else:
+                cover.update(_cover("sleeve", .269, .425, min(.46, .405 * aspect / cover_aspect("sleeve")), aspect))
+                wave.update(y=.489, width=.37, height=.118)
+                line.update(y=.584, width=.382)
+                title.update(x=.695, y=.332, width=.362, height=.143, align="center")
+        elif scene == "fireflies":
+            wave.update(shape="pill", count=58, thickness=.73)
+            line.update(thickness=.36)
+            if not narrow:
+                wave.update(y=.435)
+                line.update(y=.54)
+                cover.update(y=.391)
+                title.update(y=.26, height=.157)
+        else:
+            # Reserve the lower third for the two karaoke rows.
+            cover.update(y=.286)
+            wave.update(count=148, y=.286)
+            line.update(y=.658, width=.78 if narrow else .39, thickness=.26)
+            title.update(y=.57, height=.108)
+        return parts
+
     align = "center"
     clock = "total"
     controls = scene == "sleeve"
@@ -102,4 +180,4 @@ def player_scene_of(elements: VisualizerElements, aspect: float) -> str:
     return ""
 
 
-__all__ = ["DEFAULT_PLAYER", "PLAYER_SCENES", "player_elements", "player_scene_of"]
+__all__ = ["DEFAULT_PLAYER", "PLAYER_SCENES", "PLAYER_THEMES", "player_elements", "player_scene_of"]

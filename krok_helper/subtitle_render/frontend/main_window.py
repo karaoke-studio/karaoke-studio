@@ -101,6 +101,7 @@ from krok_helper.settings import (
     read_timing_collection, save_app_settings,
 )
 from krok_helper.subtitle_render.domain.background import (
+    SCENERY_COLORS,
     BackgroundMotion,
     BackgroundSource,
     background_sequence_frame_path,
@@ -4446,6 +4447,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.audioBrowseRequested.connect(self._browse_audio)
         self._property_panel.audioClearRequested.connect(self._clear_audio)
         self._property_panel.audioVisualizerChanged.connect(self._on_panel_audio_visualizer_changed)
+        self._property_panel.playerThemePicked.connect(self._on_panel_audio_visualizer_changed)
         self._property_panel.audioVisualizerRecolored.connect(self._on_audio_visualizer_recolored)
         self._property_panel.audioVisualizerCoverBrowseRequested.connect(self._browse_audio_visualizer_cover)
         self._roll_audition = RollAudition(self._transport_bar, self)
@@ -4902,9 +4904,10 @@ class SubtitleRenderWindow(QWidget):
         source = self._background_source or BackgroundSource()
         if source.motion == motion:
             return
-        if (motion.kind == "hanami" and source.motion.kind != "hanami"
-                and source.kind == "solid" and source.color == "#000000"):
-            source = replace(source, color="#fff4e5")
+        # Switch the paper tint with the scenery, keeping hand-picked colours.
+        if (source.kind == "solid" and source.motion.scenery != motion.scenery
+                and source.color.lower() == SCENERY_COLORS.get(source.motion.scenery, "#000000")):
+            source = replace(source, color=SCENERY_COLORS.get(motion.scenery, "#000000"))
         updated = replace(source, motion=motion)
         if self._background_source is None:
             self._set_non_video_background(updated)
@@ -5556,9 +5559,15 @@ class SubtitleRenderWindow(QWidget):
             # 背景只收不透明色：name() 丢掉调色板滑条上的 alpha 是有意的。
             self.set_solid_background(color.name())
 
-    def _on_panel_audio_visualizer_changed(self, config) -> None:
+    def _on_panel_audio_visualizer_changed(self, config, theme_key: str = "") -> None:
         previous = self._project_document.audio_visualizer
-        if config == previous:
+        before = after = None
+        if theme_key:
+            from krok_helper.subtitle_render.domain.player_scenes import PLAYER_THEMES
+
+            before = self._background_source
+            after = PLAYER_THEMES[theme_key].background(before)
+        if config == previous and before == after:
             return
         if self._timing_track is not None:
             from krok_helper.subtitle_render.domain.audio_visualizer import with_song_details
@@ -5568,8 +5577,35 @@ class SubtitleRenderWindow(QWidget):
             if filled != config:
                 config = filled
                 self._property_panel.set_audio_visualizer_state(config)
-        self._record_visualizer_undo(previous, config)
+        if before != after:
+            self._undo_stack.append(("player_theme", previous, config, before, after))
+            del self._undo_stack[:-_UNDO_STACK_LIMIT]
+            self._redo_stack.clear()
+            self._set_player_background(after)
+        else:
+            self._record_visualizer_undo(previous, config)
         self._apply_audio_visualizer(config)
+
+    def _set_player_background(self, source: BackgroundSource | None) -> None:
+        if source is None:
+            # Undoing the first scene in a project with no media.
+            self._background_source = None
+            self._preview_panel.set_background_source(BackgroundSource())
+            if self._timing_track is None and self._audio_path is None:
+                self._preview_panel.set_populated(False)
+            self._video_settings_panel.set_populated(False)
+            self._sync_background_panel_state()
+        elif self._background_source is None:
+            self._set_non_video_background(source)
+        else:
+            self._apply_background_options(source)
+
+    def _restore_player_theme(self, config, source, expected) -> bool:
+        # Media changes are not in the undo stack. Never bring back an old file
+        # or undo a background choice made after the scene was applied.
+        if self._background_source == expected:
+            self._set_player_background(source)
+        return self._restore_visualizer(config)
 
     def _on_audio_visualizer_recolored(self, config) -> None:
         """颜色跟着背景变了：换背景本身不可撤销，这一步也不单独记。"""
@@ -5583,7 +5619,9 @@ class SubtitleRenderWindow(QWidget):
 
     def _follow_visualizer_background(self) -> None:
         """工程里存的颜色就是当时背景的颜色，打开工程时不用重算。"""
-        if not self._loading_project and self._project_document.audio_visualizer is not None:
+        if not self._loading_project:
+            # On the very first scene click the board is already visible, but its
+            # new visualizer has not yet been written to the document.
             self._property_panel.follow_visualizer_background()
 
     def _record_visualizer_undo(self, previous, current) -> None:

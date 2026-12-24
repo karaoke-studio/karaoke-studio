@@ -34,7 +34,8 @@ IMAGE_SEQUENCE_FPS_PRESETS: tuple[int | float, ...] = (
 )
 
 
-MOTION_KINDS = ("none", "sakura", "hanami", "snow", "fireflies")
+SCENERY_COLORS = {"hanami": "#fff4e5", "wetland": "#10292e", "autumn": "#fff0d3", "alpine": "#14223f"}
+MOTION_KINDS = ("none", "sakura", "snow", "fireflies", "maple", "rain", "meteors", "lanterns", "bokeh", "aurora")
 
 
 @dataclass(frozen=True)
@@ -42,17 +43,29 @@ class BackgroundMotion:
     kind: str = "none"
     density: int = 100
     speed: int = 100
+    scenery: str = "none"
+
+    @property
+    def active(self) -> bool:
+        return self.kind != "none" or self.scenery != "none"
 
     @classmethod
     def from_dict(cls, value):
-        if not isinstance(value, dict) or value.get("kind") not in MOTION_KINDS:
+        if not isinstance(value, dict):
             return cls()
+        kind, scenery = value.get("kind"), value.get("scenery")
+        if kind == "hanami":  # Early projects stored the branch and falling petals as one effect.
+            kind, scenery = "sakura", "hanami"
+        if kind not in MOTION_KINDS:
+            kind = "none"
+        if not isinstance(scenery, str) or scenery not in SCENERY_COLORS:
+            scenery = "none"
 
         def percent(name):
             v = value.get(name)
             return min(200, max(20, v)) if type(v) is int else 100
 
-        return cls(value["kind"], percent("density"), percent("speed"))
+        return cls(kind, percent("density"), percent("speed"), scenery)
 
 
 @dataclass

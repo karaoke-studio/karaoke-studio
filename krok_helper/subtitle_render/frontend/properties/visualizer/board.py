@@ -14,7 +14,7 @@ from ....domain.audio_visualizer import (
     MODE_ELEMENTS, MODE_SCENE, AudioVisualizerConfig, new_visualizer_config, with_edited_song,
 )
 from ....domain.models import Style
-from ....domain.player_scenes import player_elements
+from ....domain.player_scenes import PLAYER_THEMES, player_elements
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, VISUALIZER_ELEMENTS, VisualizerElements,
     PLAYER_COVERS, cover_aspect, fitted, with_spectrum_style,
@@ -47,6 +47,7 @@ _SETTINGS_ROOM = 150
 
 class VisualizerBoard(QWidget):
     edited = pyqtSignal(object)  # The settings after a change by the user.
+    themePicked = pyqtSignal(object, str)  # One edit including the player and its background.
     recolored = pyqtSignal(object)  # The same settings in the colors of a new background.
     coverBrowseRequested = pyqtSignal()
     audioRequested = pyqtSignal()
@@ -219,14 +220,17 @@ class VisualizerBoard(QWidget):
         else:
             self._edit(mode=mode)
 
-    def _edit(self, **changes) -> None:
+    def _edit(self, *, theme="", **changes) -> None:
         config = with_edited_song(self.config, replace(self.config, **changes).normalized())
-        if config == self.config:
+        if config == self.config and not theme:
             return
         self._fresh = False
         self.config = self._followed(config)
         self._show()
-        self.edited.emit(self.config)
+        if theme:
+            self.themePicked.emit(self.config, theme)
+        else:
+            self.edited.emit(self.config)
 
     def _change(self, name: str, values: dict[str, Any], final: bool) -> None:
         if final:
@@ -273,7 +277,7 @@ class VisualizerBoard(QWidget):
         if not getattr(config.elements, self.current).enabled:
             self.current = next((name for name in VISUALIZER_ELEMENTS if getattr(config.elements, name).enabled),
                                 ELEMENT_SPECTRUM)
-        self._edit(enabled=True, mode=MODE_ELEMENTS, elements=config.elements,
+        self._edit(enabled=True, mode=MODE_ELEMENTS, elements=config.elements, theme=scene if scene in PLAYER_THEMES else "",
                    info_font=config.info_font, info_bold=config.info_bold)
         self.player_library.sync()
 
@@ -281,7 +285,8 @@ class VisualizerBoard(QWidget):
         item = self.player_library.resolve(key)
         if item is not None:
             return self.player_library.applied(item)
-        return replace(self.config, elements=player_elements(key, self._aspect(), self.elements))
+        config = replace(self.config, elements=player_elements(key, self._aspect(), self.elements))
+        return PLAYER_THEMES[key].apply(config) if key in PLAYER_THEMES else config
 
     def _pick_style(self, entry: StyleEntry) -> None:
         """A style says how the spectrum looks, so choosing one also shows it."""
@@ -464,7 +469,10 @@ class VisualizerBoard(QWidget):
             if pixels is not None:
                 elements = follow_background(elements, pixels)
         style = self.style_provider() if self.style_provider is not None else Style()
-        return player_clip(replace(config, elements=elements), style, self._size, self._behind.source)
+        source = self._behind.source
+        if theme := PLAYER_THEMES.get(entry.key):
+            source = theme.background(source)
+        return player_clip(replace(config, elements=elements), style, self._size, source)
 
     def _picture_ready(self, name: str, frame: Frame) -> None:
         self.stage.canvas.set_picture(name, Picture(self._slots[name].loop, frame))
@@ -510,6 +518,10 @@ class VisualizerBoard(QWidget):
             self.stage.canvas.set_background(*shown)
         if self.players.strip.isVisible():
             self.players.strip.set_backdrop(self._backdrop(*shown, whole=True))
+            if source is None or source.kind == "solid":
+                for card in self.players.strip.cards:
+                    if theme := PLAYER_THEMES.get(card.entry.key):
+                        card.backdrop = self._backdrop(theme.background(source).color, None, False, whole=True)
         self.styles.set_backdrop(self._backdrop(*shown, whole=False))
 
     def _backdrop(self, color, image, cover, *, whole: bool) -> QPixmap:

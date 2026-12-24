@@ -342,6 +342,44 @@ def test_player_gallery_applies_one_edit_and_matches_the_thumbnail(page):
     assert not any(item.isChecked() for item in gallery.strip.cards)
 
 
+@pytest.mark.parametrize("key,shape,effect,scenery,ink", [
+    ("hanami", "sleeve", "sakura", "hanami", "#4B203B"),
+    ("fireflies", "cassette", "fireflies", "wetland", "#FFEBC2"),
+    ("snow", "vinyl", "snow", "alpine", "#F0F4FF"),
+])
+def test_theme_card_previews_the_same_backdrop_and_keeps_song_details(page, key, shape, effect, scenery, ink):
+    from krok_helper.subtitle_render.domain.background import SCENERY_COLORS
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+    from krok_helper.subtitle_render.domain.models import Style
+
+    board = page.board
+    board._edit(song_title="Song", song_artist="Artist", cover_image="cover.png")
+    board._edit_element("title", {"char_role_labels": (("role",),)})
+    board._draw()
+    card = next(card for card in board.players.strip.cards if card.entry.key == key)
+    assert card.backdrop.toImage().pixelColor(0, 0).name() == SCENERY_COLORS[scenery]
+    _, build = board._player_picture(card.entry)
+    picture = build().audio_visualizer
+    assert picture["background_motion"]["scenery"] == scenery
+    assert picture["background_motion"]["kind"] == effect
+    assert picture["elements"]["cover"]["shape"] == shape
+    assert not page.background.value.motion.active
+    clicks = []
+    board.themePicked.connect(lambda config, scene: clicks.append((config, scene)))
+    card.click()
+    config = board.config
+    assert clicks == [(config, key)] and card.isChecked()
+    assert (config.song_title, config.song_artist, config.cover_image) == ("Song", "Artist", "cover.png")
+    assert config.elements.title.char_role_labels == (("role",),)
+    assert config.elements.title.scene_style["paints"]["text"]["color"] == ink
+    assert picture["elements"]["spectrum"]["color_a"] == config.elements.spectrum.color_a
+    portable = PlayerStyle.capture("Mix", config, 16 / 9, Style())
+    assert PlayerStyle.parse(portable.row()) == portable
+    assert player_scene_of(portable.placed(9 / 16), 9 / 16) == key
+    board._edit_element("progress", {"y": .82})
+    assert not card.isChecked()
+
+
 def test_custom_layout_is_preserved_across_modes_and_loaded_as_saved(page):
     board = page.board
     legacy = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS)

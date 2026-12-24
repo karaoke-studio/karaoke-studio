@@ -883,6 +883,7 @@ class PropertyPanel(QWidget):
     """图片缩放策略变化；参数为 cover（铺满）/ contain（黑边）。"""
     audioBrowseRequested = Signal()
     audioClearRequested = Signal()
+    playerThemePicked = Signal(object, str)
     audioVisualizerChanged = Signal(object)
     """音频可视化设置变化：参数为完整的 AudioVisualizerConfig。"""
     audioVisualizerRecolored = Signal(object)
@@ -3393,6 +3394,7 @@ class PropertyPanel(QWidget):
         board.style_provider = lambda: self._style
         board.set_output_size(self._layout_output_size or (1920, 1080))
         board.edited.connect(self.audioVisualizerChanged)
+        board.themePicked.connect(self.playerThemePicked)
         board.recolored.connect(self.audioVisualizerRecolored)
         board.context_provider = self._title_providers.get("context_provider")
         board.lyrics_provider = self._layout_source_provider

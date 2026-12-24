@@ -2608,6 +2608,53 @@ def test_static_sequence_and_solid_backgrounds_populate_preview(qapp, monkeypatc
     assert win._background_source.color == "#654321"
 
 
+def test_player_theme_updates_background_and_player_in_one_undo(qapp, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.domain.background import MOTION_KINDS, SCENERY_COLORS, BackgroundMotion
+
+    win = _make_window(qapp, monkeypatch)
+    board = win._property_panel._visualizer_board
+    empty = win._background_source
+    was_populated = win._preview_panel.is_populated()
+    board._pick_player("hanami")
+    assert win._background_source.motion == BackgroundMotion("sakura", scenery="hanami")
+    win._undo_edit()
+    assert win._background_source == empty
+    assert win._preview_panel.is_populated() == was_populated
+    win.set_solid_background("#812345")
+    page = win._property_panel._background_page_builder
+    assert [page.motion.itemData(i) for i in range(page.motion.count())] == list(MOTION_KINDS)
+    assert [page.scenery.itemData(i) for i in range(page.scenery.count())] == ["none", *SCENERY_COLORS]
+    original = win._background_source
+    count = len(win._undo_stack)
+    board._pick_player("fireflies")
+    assert len(win._undo_stack) == count + 1
+    summer = win._project_document.audio_visualizer
+    assert summer.enabled and summer.elements.cover.shape == "cassette"
+    assert page.scenery.currentData() == "wetland" and page.motion.currentData() == "fireflies"
+    assert win._background_source.color == SCENERY_COLORS["wetland"]
+    win._undo_edit()
+    assert win._background_source == original and win._project_document.audio_visualizer is None
+    win._redo_edit()
+    assert win._project_document.audio_visualizer == summer and page.scenery.currentData() == "wetland"
+    page.motion.setCurrentIndex(page.motion.findData("rain"))
+    page.speed.setValue(75)
+    page.scenery.setCurrentIndex(page.scenery.findData("autumn"))
+    assert win._background_source.motion == BackgroundMotion("rain", speed=75, scenery="autumn")
+    page.motion.setCurrentIndex(page.motion.findData("none"))
+    assert not page.density.isEnabled() and page.scenery.currentData() == "autumn"
+    assert win._background_source.color == SCENERY_COLORS["autumn"]
+    gif = tmp_path / "art.gif"
+    gif.write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
+    assert win.load_background_image(gif)
+    board._pick_player("snow")
+    assert win._background_source.is_gif and win._background_source.motion == BackgroundMotion("snow", scenery="alpine")
+    win._undo_edit()
+    assert win._background_source.is_gif and page.scenery.currentData() == "autumn"
+    # Undoing a previous scene after replacing the media must not switch back to a solid colour.
+    win._undo_edit()
+    assert win._background_source.is_gif and page.scenery.currentData() == "autumn"
+
+
 def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, monkeypatch, tmp_path):
     from PyQt6.QtTest import QTest
     from krok_helper.subtitle_render.domain.background import BackgroundMotion
@@ -2615,11 +2662,14 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
 
     win = _make_window(qapp, monkeypatch)
     page = win._property_panel._background_page_builder
-    page.motion.setCurrentIndex(page.motion.findData("hanami"))
+    page.scenery.setCurrentIndex(page.scenery.findData("hanami"))
+    assert page.motion.currentData() == "none" and not page.speed.isEnabled()
+    assert win._preview_panel._canvas._scene_visualizer()["background_motion"]["landscape"]
+    page.motion.setCurrentIndex(page.motion.findData("sakura"))
     page.speed.setValue(65)
     page.density.setValue(150)
     source = win._background_source
-    assert source.motion == BackgroundMotion("hanami", 150, 65) and source.color == "#fff4e5"
+    assert source.motion == BackgroundMotion("sakura", 150, 65, "hanami") and source.color == "#fff4e5"
     path = tmp_path / "花.GIF"
     path.write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
     assert win.load_background_image(path)
@@ -2639,7 +2689,8 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
     page.clear.click()
     assert win._background_source.motion.kind == "none"
     win._load_background_payload(payload)
-    assert win._background_source.motion == source.motion and page.motion.currentData() == "hanami"
+    assert win._background_source.motion == source.motion and page.scenery.currentData() == "hanami"
+    assert page.motion.currentData() == "sakura"
     assert page.speed.value() == 65 and page.density.value() == 150
     win._load_background_payload({"kind": "solid"})
     assert page.motion.currentData() == "none" and not page.speed.isEnabled()

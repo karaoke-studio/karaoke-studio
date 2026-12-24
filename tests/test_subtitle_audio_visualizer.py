@@ -1492,7 +1492,7 @@ def test_preset_backdrop_only_replaces_a_solid_background(tmp_path) -> None:
     from krok_helper.subtitle_render.domain.background import BackgroundMotion
 
     assert config_for_background(config, BackgroundSource(kind="solid"), None).show_background
-    animated = BackgroundSource(motion=BackgroundMotion("hanami"))
+    animated = BackgroundSource(motion=BackgroundMotion(scenery="hanami"))
     assert not config_for_background(config, animated, None).show_background
     assert config_for_background(config, None, None).show_background
     for source in (BackgroundSource(kind="video", path=str(video)), BackgroundSource(kind="image", path="a.png"),

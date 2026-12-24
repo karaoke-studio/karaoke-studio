@@ -126,7 +126,7 @@ class ElementCanvas(TitlePicture):
         self.time_ms = time_ms
         if self._gif_path:
             self._refresh_gif()
-        if self.motion.ready:
+        if self.motion.ready and len(self.motion.loop.images) > 1:
             self.update()
             return
         frame = self.frame(ELEMENT_SPECTRUM) if self._on(ELEMENT_SPECTRUM) else None
