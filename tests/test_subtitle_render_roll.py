@@ -1879,6 +1879,9 @@ def test_roll_defaults_app_preference_round_trip(qapp):
 
 
 def test_roll_picker_cancel_failure_and_late_metadata_preserve_the_committed_source(qapp, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
     from krok_helper.subtitle_render.frontend import main_window as mw
     from krok_helper.subtitle_render.frontend.workflow.background_tasks import RollMediaLoadResult
 
@@ -1891,8 +1894,21 @@ def test_roll_picker_cancel_failure_and_late_metadata_preserve_the_committed_sou
         panel = win._property_panel
         panel.set_rolls_state(pre, None)
         combo = panel._roll_kind_combos["pre"]
-        monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", lambda *args: ("", ""))
-        combo.setCurrentIndex(combo.findData("video"))
+        opened = []
+
+        def cancel_picker(parent, title, *args):
+            opened.append(title)
+            return "", ""
+
+        monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", cancel_picker)
+        # A modal picker opened inside mouseReleaseEvent can destroy the menu's list
+        # before Qt has finished dispatching the click. Exercise the actual menu.
+        combo._showComboMenu()
+        view = combo.dropMenu.view
+        item = view.item(combo.findData("video"))
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualItemRect(item).center())
+        assert not opened
+        assert _wait_until(qapp, lambda: opened == ["选择前黑视频"])
         assert (combo.currentData(), combo.currentText()) == ("solid", "纯色")
         assert win._pre_roll == pre and win._style.title_overlays == [title]
         assert not win._project_dirty and not win._undo_stack
@@ -1912,6 +1928,7 @@ def test_roll_picker_cancel_failure_and_late_metadata_preserve_the_committed_sou
         old = win._pre_roll
         assert old.duration_ms == 3000
         combo.setCurrentIndex(combo.findData("image"))
+        assert _wait_until(qapp, lambda: opened[-1] == "选择前黑一图流图片")
         assert win._pre_roll == old and combo.currentData() == "video"
         assert panel._roll_path_edits["pre"]["image"].text() == ""
         pending = RollMediaLoadResult(8, "pre", "image")

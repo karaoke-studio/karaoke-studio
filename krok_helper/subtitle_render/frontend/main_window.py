@@ -4386,7 +4386,11 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.rollPreviewRequested.connect(self._preview_roll_transition)
         self._property_panel.rollDefaultsRequested.connect(self._open_roll_defaults)
         self._property_panel.rollSequenceFpsRequested.connect(self._edit_roll_sequence_fps)
-        self._property_panel.rollBrowseRequested.connect(self._on_roll_browse)
+        # Let the Fluent popup finish mouseReleaseEvent before the native file
+        # dialog's nested event loop can delete its WA_DeleteOnClose list view.
+        self._property_panel.rollBrowseRequested.connect(
+            self._on_roll_browse, Qt.ConnectionType.QueuedConnection
+        )
         self._property_panel.rollAudioBrowseRequested.connect(self._on_roll_audio_browse)
         self._property_panel.rollAudioClearRequested.connect(self._on_roll_audio_clear)
         self._property_panel.rollSolidColorDialogRequested.connect(
@@ -5100,6 +5104,8 @@ class SubtitleRenderWindow(QWidget):
             self._start_roll_media_load(segment, "image_sequence", first, source_fps=fps)
 
     def _on_roll_browse(self, segment: str, kind: str) -> None:
+        if self._closing_window:
+            return
         label = render_text("前黑") if segment == "pre" else render_text("后黑")
         current = self._roll_config_for(segment)
         start_dir = current_project_folder().dialog_start_dir(current.source.path or None)
