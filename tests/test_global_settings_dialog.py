@@ -277,15 +277,13 @@ def ui_font_catalog(monkeypatch):
 
 
 def test_language_switch_preserves_open_settings_drafts_and_scroll(qapp, monkeypatch, ui_font_catalog) -> None:
-    from PyQt6.QtCore import QTranslator
     from krok_helper import localization
 
     host = _SettingsHost()
     dialogs = settings_page.SettingsDialogs(host=host, parent=host)
     catalogs = {"zh_CN": None}
     for code in ("en_US", "ja_JP"):
-        catalog = QTranslator()
-        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        catalog = localization.load_catalog(code)
         catalogs[code] = catalog
     monkeypatch.setattr(localization, "_catalog", None)
     calls = []

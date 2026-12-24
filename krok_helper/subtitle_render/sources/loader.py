@@ -10,7 +10,9 @@ from krok_helper.subtitle_render.sources.kra import load_kra_timing_track
 from krok_helper.subtitle_render.sources.subtitles import load_nicokara_lrc
 from krok_helper.subtitle_render.sources.sug import (
     SugAxisTrack,
+    SugSnapshot,
     load_sug_axis_tracks,
+    sug_axis_tracks_from_project,
     load_sug_timing_track,
     timing_track_from_sug_project,
 )
@@ -46,9 +48,13 @@ class SubtitleSourceLoader:
         *,
         software_compensation_ms: int = 0,
         singer_filter: Collection[str] | None = None,
+        source_id: tuple[str, str, str | None] | None = None,
+        snapshot: SugSnapshot | None = None,
     ) -> TimingTrack:
         return load_sug_timing_track(
             Path(path),
+            source_id=source_id,
+            snapshot=snapshot,
             software_compensation_ms=int(software_compensation_ms),
             singer_filter=singer_filter,
         )
@@ -72,8 +78,10 @@ class SubtitleSourceLoader:
         nicokara_tags: Optional[dict] = None,
         software_compensation_ms: int = 0,
         base_dir: Optional[Path] = None,
-    ) -> TimingTrack:
-        return timing_track_from_sug_project(
+        expand_axes: bool = False,
+    ) -> TimingTrack | list[SugAxisTrack]:
+        convert = sug_axis_tracks_from_project if expand_axes else timing_track_from_sug_project
+        return convert(
             project,
             nicokara_tags=nicokara_tags,
             software_compensation_ms=int(software_compensation_ms),

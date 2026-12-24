@@ -106,10 +106,12 @@ def test_desktop_package_verifies_workbench_and_sug_translations(script):
     text = (SCRIPT.parent / script).read_text(encoding="utf-8").replace("\\", "/")
     checks = text.split(" package contents...", 1)[1].split("Validating packaged", 1)[0]
     for code in ("en_US", "ja_JP"):
-        assert f"krok_helper/assets/i18n/workbench.{code}.qm" in checks
         for suffix in ("qm", "ts"):
             assert f"strange_uta_game/frontend/localization/translations/app.{code}.{suffix}" in checks
     assert "krok_helper/assets/i18n/embedded_sug.en_US.qm" in checks
+    # The JSON catalogs are read at run time; packages take the whole assets folder.
+    assert "krok_helper/assets/i18n/workbench.json" in checks
+    assert re.search(r'--add-data "[^"]*/krok_helper/assets[:;]krok_helper/assets"', text)
 
 
 @pytest.mark.parametrize('script', ['build_windows.bat', 'build_macos.command', 'build_linux.sh'])

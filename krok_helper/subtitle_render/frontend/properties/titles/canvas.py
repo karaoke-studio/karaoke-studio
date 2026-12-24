@@ -98,12 +98,7 @@ class TitlePicture(QWidget):
         painter.save()
         painter.setClipRect(rect)
         painter.fillRect(rect, self.background)
-        if self.image is not None and not self.image.isNull():
-            mode = (Qt.AspectRatioMode.KeepAspectRatioByExpanding if self.cover
-                    else Qt.AspectRatioMode.KeepAspectRatio)
-            fitted = QRectF(QPointF(), QSizeF(self.image.size()).scaled(rect.size(), mode))
-            fitted.moveCenter(rect.center())
-            painter.drawImage(fitted, self.image)
+        self._paint_background(painter, rect)
         self._paint_titles(painter)
         painter.setOpacity(1)
         self._paint_guides(painter, p, rect, scale)
@@ -121,6 +116,14 @@ class TitlePicture(QWidget):
             painter.setPen(QColor("#e9edf6"))
             painter.drawText(box, int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.message)
         painter.end()
+
+    def _paint_background(self, painter, rect):
+        if self.image is not None and not self.image.isNull():
+            mode = (Qt.AspectRatioMode.KeepAspectRatioByExpanding if self.cover
+                    else Qt.AspectRatioMode.KeepAspectRatio)
+            fitted = QRectF(QPointF(), QSizeF(self.image.size()).scaled(rect.size(), mode))
+            fitted.moveCenter(rect.center())
+            painter.drawImage(fitted, self.image)
 
     def _paint_titles(self, painter):
         raise NotImplementedError
@@ -160,10 +163,10 @@ class TitlePicture(QWidget):
             painter.setPen(pen)
             painter.drawRect(box)
 
-    def _paint_handle(self, painter, p, handle: QPointF):
+    def _paint_handle(self, painter, p, handle: QPointF, radius: float = _HANDLE):
         painter.setPen(QPen(QColor(p.accent_primary), 1.4))
         painter.setBrush(QColor("white"))
-        painter.drawEllipse(handle, _HANDLE, _HANDLE)
+        painter.drawEllipse(handle, radius, radius)
 
     def _paint_label(self, painter, box: QRectF, text: str):
         painter.setFont(self._font(11))

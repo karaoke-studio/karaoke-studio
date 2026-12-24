@@ -1,0 +1,857 @@
+"""背景/音频页的音频可视化视图：画布、设置、跟随背景的颜色、撤销。"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent
+from PyQt6.QtTest import QTest
+
+from krok_helper.subtitle_render.domain.audio_visualizer import MODE_ELEMENTS, MODE_SCENE, AudioVisualizerConfig
+from krok_helper.subtitle_render.domain.models import BackgroundSource
+from krok_helper.subtitle_render.domain.player_scenes import PLAYER_SCENES, player_scene_of
+from krok_helper.subtitle_render.domain.visualizer_elements import (
+    SPECTRUM_STYLES, SpectrumElement, VisualizerElements, spectrum_style_of,
+)
+from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+from krok_helper.subtitle_render.frontend.properties.titles.board import TitleContext
+from krok_helper.subtitle_render.frontend.properties.visualizer.canvas import ElementCanvas, snap
+from krok_helper.subtitle_render.frontend.properties.visualizer.clips import PictureLine, element_clip, style_clip
+from krok_helper.subtitle_render.frontend.properties.visualizer.colors import background_hues, follow_background, frame_pixels
+
+_LEFT, _NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+
+def _mouse(widget, kind, point, modifiers=_NONE) -> None:
+    button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else _LEFT
+    buttons = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else _LEFT
+    event = QMouseEvent(kind, QPointF(point), QPointF(widget.mapToGlobal(QPointF(point))), button, buttons, modifiers)
+    getattr(widget, {QEvent.Type.MouseButtonPress: "mousePressEvent", QEvent.Type.MouseMove: "mouseMoveEvent",
+                     QEvent.Type.MouseButtonRelease: "mouseReleaseEvent"}[kind])(event)
+
+
+def _pull(canvas, start, *points, modifiers=_NONE, release=True) -> None:
+    _mouse(canvas, QEvent.Type.MouseButtonPress, start)
+    for point in points:
+        _mouse(canvas, QEvent.Type.MouseMove, point, modifiers)
+    if release:
+        _mouse(canvas, QEvent.Type.MouseButtonRelease, points[-1], modifiers)
+
+
+@pytest.fixture
+def canvas(qapp):
+    widget = ElementCanvas()
+    widget.resize(960, 540)  # Half of the output size.
+    widget.show_elements("spectrum", VisualizerElements())
+    changes = []
+    widget.changed.connect(lambda name, values, final: changes.append((name, values, final)))
+    yield widget, changes
+    widget.deleteLater()
+
+
+def _at(canvas, name, across=0, down=0) -> QPointF:
+    rect, scale = canvas.screen()
+    return rect.topLeft() + canvas.frame(name).corner(across, down) * scale
+
+
+def test_dragging_moves_the_element_and_reports_the_end_once(canvas) -> None:
+    widget, changes = canvas
+    start = _at(widget, "spectrum")
+    _pull(widget, start, start + QPointF(60, 20), start + QPointF(100, -90), modifiers=Qt.KeyboardModifier.AltModifier)
+    assert [final for _name, _values, final in changes] == [False, False, True]
+    values = changes[-1][1]
+    assert values["x"] == pytest.approx(.5 + 200 / 1920) and values["y"] == pytest.approx(.5 - 180 / 1080)
+    before = VisualizerElements().spectrum
+    assert values["width"] == pytest.approx(before.width) and values["height"] == pytest.approx(before.height)
+
+
+def test_a_click_is_not_a_change(canvas) -> None:
+    widget, changes = canvas
+    start = _at(widget, "spectrum")
+    _pull(widget, start, start + QPointF(1, 1))
+    assert changes == []
+
+
+def test_clicking_another_element_picks_it(canvas) -> None:
+    widget, _changes = canvas
+    picked = []
+    widget.picked.connect(picked.append)
+    _pull(widget, _at(widget, "progress"), _at(widget, "progress"))
+    assert picked == ["progress"]
+
+
+@pytest.mark.parametrize("angle", (0, 30))
+def test_a_corner_resizes_against_the_opposite_corner(canvas, angle) -> None:
+    widget, changes = canvas
+    elements = VisualizerElements()
+    widget.show_elements("spectrum", replace(elements, spectrum=replace(elements.spectrum, rotation=float(angle))))
+    fixed = widget.frame("spectrum").corner(-1, -1)
+    corner = _at(widget, "spectrum", 1, 1)
+    _pull(widget, corner, corner + QPointF(40, 30))
+    values = changes[-1][1]
+    widget.show_elements("spectrum", replace(elements, spectrum=replace(
+        elements.spectrum, rotation=float(angle), **values)))
+    after = widget.frame("spectrum")
+    assert (after.corner(-1, -1) - fixed).manhattanLength() < .01
+    assert values["width"] > elements.spectrum.width
+
+
+def test_rings_keep_their_shape(canvas) -> None:
+    widget, changes = canvas
+    elements = VisualizerElements()
+    ring = replace(elements.spectrum, layout="ring", width=.2025, height=.36)
+    widget.show_elements("spectrum", replace(elements, spectrum=ring))
+    corner = _at(widget, "spectrum", 1, 1)
+    _pull(widget, corner, corner + QPointF(90, 10))
+    values = changes[-1][1]
+    assert values["width"] > ring.width
+    assert values["width"] / values["height"] == pytest.approx(ring.width / ring.height)
+
+
+def test_escape_gives_up_a_drag(canvas) -> None:
+    widget, changes = canvas
+    start = _at(widget, "spectrum")
+    _pull(widget, start, start + QPointF(80, 0), release=False)
+    widget.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, _NONE))
+    _mouse(widget, QEvent.Type.MouseButtonRelease, start + QPointF(80, 0))
+    assert changes[-1][2] is False and changes[-1][1]["x"] == .5
+    assert widget.frame("spectrum").center.x() == 960
+
+
+def test_arrow_keys_move_by_pixels(canvas) -> None:
+    widget, changes = canvas
+    widget.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, _NONE))
+    widget.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier))
+    assert changes[0][1]["x"] == pytest.approx(.5 + 1 / 1920) and changes[0][2]
+    assert changes[1][1]["y"] == pytest.approx(.5 - 10 / 1080)
+
+
+def test_dragging_snaps_to_the_middle_and_to_other_elements() -> None:
+    box, size = QRectF(900, 700, 100, 40), (1920, 1080)
+    dx, dy, x, y = snap(box, 6, 3, size, [], 14)
+    assert (dx, x) == (10, 960) and (dy, y) == (3, None)
+    dx, _dy, x, _y = snap(box, 300, 0, size, [QRectF(1205, 100, 50, 50)], 14)
+    assert dx == 305 and x == 1205
+
+
+def test_the_canvas_warns_when_an_element_covers_the_lyrics(canvas) -> None:
+    widget, _changes = canvas
+    widget.set_lyrics(None, [QRectF(200, 800, 1500, 120)])
+    assert not widget.covers_lyrics("spectrum")
+    widget.set_lyrics(None, [QRectF(200, 500, 1500, 120)])
+    assert widget.covers_lyrics("spectrum")
+
+
+# ---------------------------------------------------------------------- colors
+
+
+def _image(color: str) -> QImage:
+    image = QImage(320, 180, QImage.Format.Format_RGB32)
+    image.fill(QColor(color))
+    return image
+
+
+def _luminance(color) -> float:
+    def linear(value):
+        return value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4
+    color = QColor(color)
+    return .2126 * linear(color.redF()) + .7152 * linear(color.greenF()) + .0722 * linear(color.blueF())
+
+
+def _contrast(first, second) -> float:
+    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (high + .05) / (low + .05)
+
+
+@pytest.mark.parametrize("background", ("#F6EFE4", "#101420", "#808080", "#D8475E", "#2B6CB0", "#FFFFFF", "#000000"))
+def test_colors_can_be_told_from_any_background(background) -> None:
+    pixels = frame_pixels((1920, 1080), QColor(background), None)
+    elements = follow_background(VisualizerElements(), pixels)
+    for color in (elements.spectrum.color_a, elements.spectrum.color_b, elements.progress.color_played,
+                  elements.progress.color_rest):
+        assert _contrast(color, background) >= 2.5, color
+    assert elements == follow_background(elements, pixels)  # Following twice changes nothing.
+
+
+def test_colors_take_the_hues_of_the_background() -> None:
+    image = _image("#F4EFE8")
+    for x in range(60):
+        for y in range(180):
+            image.setPixelColor(x, y, QColor("#C43A52"))
+            image.setPixelColor(319 - x, y, QColor("#6A4BC0"))
+    pixels = frame_pixels((1920, 1080), QColor("black"), image, True)
+    hues = sorted(background_hues(pixels))
+    assert any(abs(hue - 254) < 25 for hue in hues) and any(min(hue, 360 - hue) < 25 for hue in hues)
+
+
+# ---------------------------------------------------------------------- pictures
+
+
+def test_moving_an_element_needs_no_new_picture() -> None:
+    from krok_helper.subtitle_render.domain.models import Style
+
+    config = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS)
+    moved = replace(config, elements=replace(config.elements, spectrum=replace(config.elements.spectrum, x=.3)))
+    wider = replace(config, elements=replace(config.elements, spectrum=replace(config.elements.spectrum, width=.6)))
+    first, second, third = (element_clip(value, "spectrum", Style(), (1920, 1080), 640, 200_000)[0]
+                            for value in (config, moved, wider))
+    assert first == second != third
+
+
+def test_style_pictures_do_not_depend_on_what_a_style_sets() -> None:
+    spectrum = SpectrumElement()
+    values = SPECTRUM_STYLES["segment"]
+    first = style_clip(spectrum, values, colors=False)[0]
+    assert first == style_clip(replace(spectrum, count=20, x=.2, width=.9), values, colors=False)[0]
+    assert first != style_clip(replace(spectrum, color_a="#00FF00"), values, colors=False)[0]
+
+
+def test_pictures_are_asked_for_one_after_another(qapp) -> None:
+    from PyQt6.QtCore import QObject, pyqtSignal
+
+    class Slot(QObject):
+        settled = pyqtSignal()
+
+        def __init__(self):
+            super().__init__()
+            self.key, self.loading, self.ready = None, False, False
+
+        active = property(lambda self: self.ready or self.loading)
+
+        def show(self, key, _build):
+            self.key, self.loading, self.ready = key, True, False
+
+        def finish(self, ready=True):
+            self.loading, self.ready = False, ready
+            self.settled.emit()
+
+    owner = QObject()
+    line, slots, shown = PictureLine(owner), [Slot(), Slot(), Slot()], []
+    for slot in slots:
+        line.serve(slot)
+    line.ask((slot, index, None, lambda index=index: shown.append(index)) for index, slot in enumerate(slots))
+    assert [slot.loading for slot in slots] == [True, False, False]
+    slots[0].finish()
+    assert [slot.loading for slot in slots] == [False, True, False] and shown == [0]
+    slots[1].finish(ready=False)  # A failed picture does not hold up the others.
+    slots[2].finish()
+    assert shown == [0, 2] and not line.busy
+    line.ask([(slots[0], 0, None, lambda: shown.append("again"))])
+    assert shown == [0, 2]  # Already there.
+
+
+# ---------------------------------------------------------------------- the page
+
+
+@pytest.fixture
+def page(qapp):
+    panel = PropertyPanel()
+    source = SimpleNamespace(value=BackgroundSource(kind="solid", color="#F4EFE8"))
+    panel.set_title_providers(context_provider=lambda: TitleContext(
+        duration_ms=200_000, playhead_ms=30_000, background=source.value))
+    panel.set_audio_state("song.flac")
+    panel.resize(520, 900)
+    panel.show()
+    panel.setCurrentIndex(property_page_index("background"))
+    panel._background_views.show_view("visualizer")
+    qapp.processEvents()
+    board, edits, recolored = panel._visualizer_board, [], []
+    board.edited.connect(edits.append)
+    board.recolored.connect(recolored.append)
+    yield SimpleNamespace(panel=panel, board=board, edits=edits, recolored=recolored, background=source)
+    panel.close()
+    panel.deleteLater()
+
+
+def test_the_page_starts_with_the_media_and_keeps_the_visualizer_apart(qapp) -> None:
+    panel = PropertyPanel()
+    try:
+        views = panel._background_views
+        assert views.current() == "media"
+        assert views._pages["media"].isVisibleTo(views) and not views._pages["visualizer"].isVisibleTo(views)
+    finally:
+        panel.deleteLater()
+
+
+def test_styling_a_disabled_visualizer_previews_the_current_background(page) -> None:
+    board = page.board
+    board._draw()
+    entry = board.styles.cards[0].entry
+    preview = board.styles._pictures(entry)[0]
+    assert not board.config.enabled and not page.edits and not page.recolored
+    board.styles.cards[0].click()
+    board._draw()
+    assert board.styles._pictures(entry)[0] == preview
+    board.select("cover")
+    board.enabled.click()
+    board.styles.cards[0].click()
+    assert board.current == "spectrum"
+
+
+def test_short_sound_uses_its_own_length_in_the_progress_preview():
+    from krok_helper.subtitle_render.domain.models import Style
+
+    config = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS)
+    _, build = element_clip(config, "progress", Style(), (1920, 1080), 640, 12_000)
+    clip = build()
+    assert clip.duration_ms == 12_000 and clip.times_ms == (4200,)
+
+
+def test_choosing_a_style_switches_the_visualizer_on(page) -> None:
+    board = page.board
+    assert not board.config.enabled and not board.stage.isVisible() and board.styles.isVisible()
+    card = next(card for card in board.styles.cards if card.entry.key == "ring")
+    card.click()
+    assert len(page.edits) == 1 and board.config.enabled and board.config.mode == MODE_ELEMENTS
+    spectrum = board.elements.spectrum
+    assert spectrum_style_of(spectrum) == "ring" and card.isChecked()
+    assert spectrum.width * 1920 == pytest.approx(spectrum.height * 1080)
+    assert board.stage.isVisible() and board.settings["spectrum"].isVisible()
+
+
+def test_player_gallery_applies_one_edit_and_matches_the_thumbnail(page):
+    board, panel = page.board, page.panel
+    panel.set_output_size(1080, 1920)
+    gallery = board.players
+    assert not board.config.enabled and gallery.strip.isVisible()
+    assert [card.entry.key for card in gallery.strip.cards] == list(PLAYER_SCENES)
+    assert player_scene_of(board.elements, 9 / 16) == "sleeve"
+    board._draw()
+    card = gallery.strip.cards[2]
+    _, build = gallery.strip._pictures(card.entry)
+    shown = build().audio_visualizer
+    assert not page.edits and not page.recolored
+    card.click()
+    assert len(page.edits) == 1 and not gallery.strip.isVisible()
+    assert board.config.enabled and board.config.song_title == board.config.song_artist == ""
+    assert player_scene_of(board.elements, 9 / 16) == "tape"
+    assert shown["elements"]["cover"]["shape"] == board.elements.cover.shape == "cassette"
+    assert shown["elements"]["spectrum"]["color_a"] == board.elements.spectrum.color_a
+    gallery.forward.click()
+    assert player_scene_of(board.elements, 9 / 16) == "postcard"
+    gallery.back.click()
+    assert player_scene_of(board.elements, 9 / 16) == "tape"
+    gallery.toggle.click()
+    assert gallery.strip.isVisible() and card.isChecked()
+    assert len(page.edits) == 3
+    board._edit_element("title", {"x": .42})
+    assert not any(item.isChecked() for item in gallery.strip.cards)
+
+
+def test_custom_layout_is_preserved_across_modes_and_loaded_as_saved(page):
+    board = page.board
+    legacy = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS)
+    board.set_config(legacy)
+    board.mode.changed.emit(MODE_SCENE)
+    board.mode.changed.emit(MODE_ELEMENTS)
+    # The old layout stays in place. Its automatic colors still follow the background.
+    pixels = frame_pixels((1920, 1080), page.background.value.color)
+    assert board.config == replace(legacy, elements=follow_background(legacy.elements, pixels))
+    board.set_config(None)
+    board.enabled.click()
+    board._edit_element("progress", {"y": .76, "color_played": "#112233"})
+    board._edit_element("cover", {"shape": "rounded", "enabled": False})
+    custom = board.config
+    board.mode.changed.emit(MODE_SCENE)
+    board.mode.changed.emit(MODE_ELEMENTS)
+    assert board.config == custom
+    page.edits.clear()
+    board.set_config(None)
+    board.set_config(custom)
+    assert board.config == custom and not page.edits
+    assert board.players.note.text() == "自定义布局"
+
+
+def test_cover_selector_uses_the_artwork_ratio_and_shows_the_picked_file(page, monkeypatch):
+    from krok_helper import localization
+
+    board = page.board
+    board._edit(enabled=True, song_title="AB", song_artist="CD", cover_image="角色.png")
+    board.select("cover")
+    settings = board.settings["cover"]
+    settings.shape.setCurrentIndex(settings.shape.findData("cassette"))
+    cover = board.elements.cover
+    assert cover.shape == "cassette" and cover.width * 1920 == pytest.approx(cover.height * 1080 * 1.58, abs=.02)
+    board._reset_size()
+    cover = board.elements.cover
+    assert cover.width * 1920 == pytest.approx(cover.height * 1080 * 1.58, abs=.02)
+    board.players.back.click()
+    assert board.config.cover_image == "角色.png" and settings.file.text() == "角色.png"
+    assert board.config.song_title == "AB" and board.config.song_artist == "CD"
+    page.edits.clear()
+    for language in ("en_US", "ja_JP", "zh_CN"):
+        catalog = None if language == "zh_CN" else localization.load_catalog(language)
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        localization.refresh_bound_text(page.panel)
+        assert settings.file.text() == "角色.png" and settings.shape.currentData() == "vinyl"
+    assert not page.edits
+    settings.remove.click()
+    assert board.config.cover_image == "" and settings.file.text() == "使用内置图案"
+
+
+def test_transport_toggle_keeps_the_track_at_the_same_height_and_position(page):
+    board = page.board
+    board.enabled.click()
+    board.select("progress")
+    original = board.elements.progress
+    assert original.controls
+    board.settings["progress"].changed.emit({"controls": False}, True)
+    plain = board.elements.progress
+    assert plain.y == pytest.approx(original.y - original.height / 3)
+    assert plain.height == pytest.approx(original.height / 3)
+    board.settings["progress"].changed.emit({"controls": True}, True)
+    assert board.elements.progress == original
+
+
+def test_each_element_has_its_own_switch_and_settings(page) -> None:
+    board = page.board
+    board.enabled.click()
+    assert board.elements.cover.enabled and board.elements.cover.shape == "sleeve"
+    board.tabs.tabs["cover"].switch.click()
+    assert not board.elements.cover.enabled
+    board.tabs.tabs["cover"].switch.click()
+    assert board.elements.cover.enabled and board.current == "cover"
+    assert board.settings["cover"].isVisible() and not board.settings["spectrum"].isVisible()
+    assert not board.style_card.isVisible()
+    board.tabs.tabs["spectrum"].clicked.emit()
+    assert board.settings["spectrum"].isVisible() and board.elements.cover.enabled
+
+
+def test_a_drag_on_the_canvas_is_one_edit_and_updates_the_numbers(page, qapp) -> None:
+    board = page.board
+    board.enabled.click()
+    qapp.processEvents()
+    page.edits.clear()
+    canvas = board.stage.canvas
+    before_x = board.elements.spectrum.x
+    start = _at(canvas, "spectrum")
+    _pull(canvas, start, start + QPointF(40, 0), start + QPointF(80, 0), modifiers=Qt.KeyboardModifier.AltModifier,
+          release=False)
+    assert page.edits == []
+    _mouse(canvas, QEvent.Type.MouseButtonRelease, start + QPointF(80, 0))
+    assert len(page.edits) == 1
+    assert page.edits[0].elements.spectrum.x == pytest.approx(before_x + 80 / canvas.screen()[1] / 1920, abs=2 / 1920)
+
+
+def test_dragging_a_slider_shows_the_value_and_edits_once(page) -> None:
+    board = page.board
+    board.enabled.click()
+    page.edits.clear()
+    section = board.settings["spectrum"]
+    section.changed.emit({"count": 40}, False)
+    section.changed.emit({"count": 50}, False)
+    assert page.edits == [] and board.stage.canvas.parts["spectrum"].count == 50
+    section.changed.emit({"count": 60}, True)
+    assert [config.elements.spectrum.count for config in page.edits] == [60]
+    assert board.stage.canvas.parts["spectrum"].count == 60
+
+
+def test_colors_follow_a_new_background_until_the_user_picks_one(page) -> None:
+    board = page.board
+    board.enabled.click()
+    light = board.elements.spectrum.color_a
+    page.edits.clear()
+    page.background.value = BackgroundSource(kind="solid", color="#0B1020")
+    page.panel.follow_visualizer_background()
+    assert page.edits == [] and len(page.recolored) == 1  # Not a step of its own.
+    dark = board.elements.spectrum.color_a
+    assert _contrast(dark, "#0B1020") > 2.5 and _luminance(dark) > _luminance(light)
+    board.settings["spectrum"].changed.emit({"color_a": "#12AB34"}, True)
+    assert board.elements.spectrum.color_a == "#12AB34" and not board.elements.follow_background
+    page.background.value = BackgroundSource(kind="solid", color="#F4EFE8")
+    page.panel.follow_visualizer_background()
+    assert board.elements.spectrum.color_a == "#12AB34" and len(page.recolored) == 1
+
+
+def test_opening_a_project_keeps_its_colors(page) -> None:
+    elements = VisualizerElements()
+    elements = replace(elements, spectrum=replace(elements.spectrum, color_a="#ABCDEF"))
+    config = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS, elements=elements)
+    page.panel.set_audio_visualizer_state(config)
+    assert page.board.elements.spectrum.color_a == "#ABCDEF"
+    assert page.edits == [] and page.recolored == []
+
+
+def test_a_project_with_an_animation_opens_in_its_own_editor(page) -> None:
+    board = page.board
+    assert board.scene_editor is None
+    page.panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, preset="hud_radar", mode=MODE_SCENE))
+    editor = board.scene_editor
+    assert editor.section.isVisible() and not board.elements_view.isVisible()
+    assert editor.config.preset == "hud_radar"
+    changed = []
+    page.panel.audioVisualizerChanged.connect(changed.append)
+    editor._update(intensity=.5)
+    QTest.keyClicks(editor._title_edit, "New")
+    board.mode.changed.emit(MODE_ELEMENTS)
+    assert changed[-1].mode == MODE_ELEMENTS and changed[-1].preset == "hud_radar"
+    assert changed[-1].elements.cover.shape == "sleeve"
+    assert changed[-1].intensity == .5 and changed[-1].song_title == "New"
+    assert board.elements_view.isVisible() and not editor.section.isVisible()
+
+
+def test_switch_to_free_placement_draws_the_current_lyrics(page, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    panel, board = page.panel, page.board
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar(letter, i * 2000)], end_ms=i * 2000 + 1500, layout_index=index)
+        for i, (letter, index) in enumerate((("A", 0), ("B", 1), ("C", 99)))
+    ])
+    source = LayoutSource(track=track, time_ms=500)
+    panel.set_layout_source_provider(lambda _: source)
+    panel.set_style(Style(line_y_position="bottom", line_alignments=["left"],
+                          layouts=[LyricsLayout(line_y_position="top", line_alignments=["center"])]))
+    panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, mode=MODE_SCENE))
+    QTest.mouseClick(board.mode._buttons[MODE_ELEMENTS], _LEFT)
+    assert board.stage.isVisible() and board.stage.lyrics.isChecked()
+
+    # Run the queued paint synchronously so an error fails this test in the caller.
+    requests = []
+    monkeypatch.setattr(board.line, "ask", requests.extend)
+    for time_ms, letter, position in ((500, "A", "bottom"), (2500, "B", "top"), (4500, "C", "bottom")):
+        source = replace(source, time_ms=time_ms)
+        requests.clear()
+        board._draw()
+        clip, = [build() for slot, _, build, _ in requests if slot is board._lyric_slot]
+        assert clip.track.lines[0].chars[0].text == letter
+        assert clip.style.line_y_position == position
+    requests.clear()
+    board.stage.lyrics.click()
+    assert requests and all(slot is not board._lyric_slot for slot, *_ in requests)
+
+
+def test_song_text_is_taken_over_after_typing(page, qapp) -> None:
+    board = page.board
+    board.enabled.click()
+    board.select("title")
+    page.edits.clear()
+    edit = board.settings["title"].edits["song_title"]
+    QTest.keyClicks(edit, "Song ")
+    assert page.edits == []
+    QTest.qWait(board.settings["title"]._typing.interval() + 150)
+    assert page.edits[-1].song_title == "Song"
+    assert edit.text() == "Song "
+    QTest.keyClicks(edit, "Info")
+    board.flush()
+    assert page.edits[-1].song_title == "Song Info"
+    QTest.keyClicks(edit, "Old")
+    page.panel.set_audio_visualizer_state(replace(board.config, song_title="Next project"))
+    board.flush()
+    assert board.config.song_title == edit.text() == "Next project"
+    assert len(page.edits) == 2
+
+
+def test_missing_audio_is_said_and_leads_to_the_audio_setting(page) -> None:
+    board = page.board
+    board.enabled.click()
+    assert not board.no_audio.isVisible()
+    page.panel.set_audio_state(None)
+    assert board.no_audio.isVisible()
+    assert board.audio_button.text() == "添加音频…"
+    page.panel.set_background_state(BackgroundSource(kind="video", path="silent.mp4"))
+    page.panel.set_audio_state(None)
+    assert "没有音轨" in board.audio_hint.text()
+    assert board.audio_button.text() == "查看背景"
+    board.audio_button.click()
+    assert page.panel._background_views.current() == "media"
+
+
+def test_switching_the_language_changes_nothing(page, monkeypatch) -> None:
+    from krok_helper import localization
+    from krok_helper.localization import refresh_bound_text
+
+    board = page.board
+    board.enabled.click()
+    page.edits.clear()
+    before = board.config
+    monkeypatch.setattr(localization, "_catalog", localization.load_catalog("en_US"))
+    refresh_bound_text(page.panel)
+    assert board.tabs.tabs["spectrum"].label.text() == "Spectrum"
+    assert board.styles.cards[0].entry.label == "Thin bars"
+    assert board.players.strip.cards[0].entry.label == "Sunset LP" and board.players.note.text() == "Sunset LP"
+    assert board.config == before and page.edits == []
+
+
+# ---------------------------------------------------------------------- undo
+
+
+def _history_host(config):
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow as Window
+
+    host = SimpleNamespace(
+        _undo_stack=[], _redo_stack=deque(), _project_document=SimpleNamespace(audio_visualizer=config),
+        _timing_track=None, _style_diff_paths=Window._style_diff_paths, _loading_project=False,
+        _STYLE_UNDO_MERGE_WINDOW_S=Window._STYLE_UNDO_MERGE_WINDOW_S, states=[],
+        _mark_project_dirty=lambda: None, _refresh_audio_visualizer=lambda: None)
+    host._property_panel = SimpleNamespace(
+        set_audio_visualizer_state=host.states.append, follow_visualizer_background=lambda: None)
+    for name in ("_on_panel_audio_visualizer_changed", "_record_visualizer_undo", "_apply_audio_visualizer",
+                 "_restore_visualizer", "_follow_visualizer_background"):
+        setattr(host, name, getattr(Window, name).__get__(host))
+    return host
+
+
+def test_visualizer_edits_can_be_undone() -> None:
+    from krok_helper.subtitle_render.frontend.editor.edit_history import redo_edit, undo_edit
+
+    first = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS)
+    host = _history_host(None)
+    host._on_panel_audio_visualizer_changed(first)
+    moved = [replace(first, elements=replace(first.elements, spectrum=replace(first.elements.spectrum, x=x)))
+             for x in (.51, .52, .53)]
+    for config in moved:
+        host._on_panel_audio_visualizer_changed(config)
+    assert len(host._undo_stack) == 2  # Quick changes of the same number are one step.
+    undo_edit(host._undo_stack, host._redo_stack, host)
+    assert host._project_document.audio_visualizer == first and host.states[-1] == first
+    undo_edit(host._undo_stack, host._redo_stack, host)
+    assert host._project_document.audio_visualizer is None
+    redo_edit(host._undo_stack, host._redo_stack, host)
+    redo_edit(host._undo_stack, host._redo_stack, host)
+    assert host._project_document.audio_visualizer == moved[-1]
+
+
+def test_song_name_uses_the_project_roles_even_without_lyrics(page, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
+    from krok_helper.subtitle_render.frontend.editor import lyrics_list
+
+    page.panel.set_style(Style(custom_style_schemes={"上移": SubtitleStyleScheme()}))
+    board = page.board
+    board._edit(enabled=True, song_title="AB", song_artist="CD")
+    board.select("title")
+    section = board.settings["title"]
+    section.scheme.setCurrentIndex(section.scheme.findData("上移"))
+    assert board.elements.title.scheme_name == "上移"
+    assert not hasattr(board.elements.title, "color")
+    assert section._follow is None
+
+    def assign_second_character(dialog):
+        assert dialog._replace_symbol_button.isHidden()
+        assert [btn.property("roleLabel") for btn in dialog._role_buttons] == ["", "上移"]
+        chips = dialog._chips
+        QTest.mouseClick(chips, _LEFT, pos=chips._chip_rect(1).center().toPoint())
+        dialog._role_buttons[1].click()
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(lyrics_list._CharRoleDialog, "exec", assign_second_character)
+    section._pick_chars(1)
+    assert board.elements.title.char_role_labels == ((), (None, "上移"))
+    before = board.elements.title
+    page.background.value = BackgroundSource(kind="solid", color="#223344")
+    page.panel.follow_visualizer_background()
+    assert board.elements.title == before
+
+
+def test_media_page_uses_the_actual_source_and_keeps_names_when_translated(page, monkeypatch):
+    from pathlib import Path
+    from krok_helper import localization
+    from krok_helper.models import MediaInfo
+
+    panel = page.panel
+    media = panel._background_page_builder
+    panel._background_views.show_view("media")
+    movie = Path("sample.mp4")
+    info = MediaInfo(movie, 293.0, 1, 1, 0, video_width=1920, video_height=1080, video_fps=60)
+    panel.set_media_info(info, info, None)
+    panel.set_background_state(BackgroundSource(kind="video", path=str(movie)))
+    panel.set_audio_state(movie)
+    assert media.details.toolTip() == "1920 × 1080   ·   60 fps   ·   4:53"
+    assert media.browse_audio.isHidden() and media.remove_audio.isHidden()
+    assert not page.board.no_audio.isVisible()
+    panel.set_media_info(None, None, None)
+    panel.set_background_state(BackgroundSource(kind="image", path="上移.png"))
+    panel.set_audio_state(Path("添加音频.wav"))
+    assert media.browse_audio.isVisible() and media.remove_audio.isVisible()
+    for language in ("en_US", "ja_JP", "zh_CN"):
+        monkeypatch.setattr(localization, "_catalog", None if language == "zh_CN" else localization.load_catalog(language))
+        localization.refresh_bound_text(panel)
+        assert media.name.toolTip() == "上移.png" and media.audio_name.toolTip() == "添加音频.wav"
+        assert panel._background_kind_pill.current() == "image"
+    assert page.edits == []
+
+
+def test_style_library_saves_imports_and_exports_only_spectrum_settings(page, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.frontend.properties.visualizer import library
+    from krok_helper.subtitle_render.settings.spectrum_styles import SpectrumStyle
+
+    board = page.board
+    board.enabled.click()
+    board._edit_element("spectrum", {"count": 61, "color_a": "#EE9900", "gain": 2.1, "x": .6})
+    board._edit(song_title="private", cover_image="private.png")
+    path = tmp_path / "spectrum.json"
+    monkeypatch.setattr(library, "fluent_get_text", lambda *_args: ("上移", True))
+    monkeypatch.setattr(library.QFileDialog, "getSaveFileName", lambda *_args: (str(path), ""))
+    monkeypatch.setattr(library.QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
+    monkeypatch.setattr(library, "fluent_question", lambda *args, **kwargs: True)
+    page.edits.clear()
+    board._draw()
+    board.library.save_button.click()
+    card = board.styles.cards[-1]
+    assert card.backdrop is not None and card.backdrop is board.styles.cards[0].backdrop
+    assert card.entry.label == "上移" and card.isChecked()
+    board.library.export_button.click()
+    assert "private" not in path.read_text("utf-8")
+    item = SpectrumStyle.load_file(path)
+    assert item.name == "上移" and "x" not in item.values and "enabled" not in item.values
+    board.library.delete("上移")
+    assert not board.library.saved and not page.edits
+    board._edit_element("spectrum", {"count": 102, "x": .15, "color_a": "#224466"})
+    board.library.import_button.click()
+    assert board.elements.spectrum.count == 102
+    board.styles.cards[-1].click()
+    assert board.elements.spectrum.count == 61 and board.elements.spectrum.color_a == "#EE9900"
+    assert board.elements.spectrum.gain == 2.1 and board.elements.spectrum.x == .15
+    assert board.config.song_title == "private"
+    board._set_follow(True)
+    assert board.elements.spectrum.color_a != "#EE9900" and board.styles.cards[-1].isChecked()
+
+
+def test_named_player_is_portable_and_applies_in_one_edit(page, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.frontend.properties.visualizer import library
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+
+    board = page.board
+    board.players.strip.cards[0].click()
+    board._edit_element("spectrum", {"x": .345, "count": 135, "color_a": "#991133"})
+    board._edit_element("cover", {"spin": False, "y": .312})
+    board._edit_element("title", {"x": .59, "char_role_labels": (("private",),)})
+    board._edit_element("progress", {"marker": "flower", "controls": False})
+    board._edit(song_title="private", song_artist="private", cover_image="private.png", info_font="Arial")
+    settings = board.elements
+    path = tmp_path / "player.json"
+    monkeypatch.setattr(library, "fluent_get_text", lambda *_: ("上移", True))
+    monkeypatch.setattr(library.QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
+    monkeypatch.setattr(library.QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
+    monkeypatch.setattr(library, "fluent_question", lambda *args, **kwargs: True)
+    errors = []
+    monkeypatch.setattr(library, "fluent_error", lambda *args: errors.append(args))
+    page.edits.clear()
+    saved = board.player_library
+    saved.save_button.click()
+    card = board.players.strip.cards[-1]
+    assert card.entry.label == "上移" and card.isChecked() and card.isVisible()
+    saved.export_button.click()
+    assert "private" not in path.read_text("utf8")
+    assert PlayerStyle.load_file(path) == saved.saved[0]
+    saved.delete("上移")
+    assert not errors and not saved.saved and not page.edits
+    board._pick_player("orbit")
+    board._edit(song_title="next", song_artist="new", cover_image="new.png", info_font="Verdana")
+    board._edit_element("title", {"char_role_labels": (("new",),)})
+    page.edits.clear()
+    saved.import_button.click()
+    assert not errors and not page.edits
+    assert board.elements.spectrum.layout == "ring"
+    board.players.strip.cards[-1].click()
+    assert len(page.edits) == 1 and board.config.info_font == "Arial"
+    assert board.elements == replace(settings, title=replace(settings.title, char_role_labels=(("new",),)))
+    assert (board.config.song_title, board.config.song_artist, board.config.cover_image) == ("next", "new", "new.png")
+    board.library.import_button.click()
+    assert len(errors) == 1 and not board.library.saved
+
+
+def test_imported_look_can_be_replaced_by_a_project_role(page, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme, TITLE_SCHEME_NAME
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+
+    board = page.board
+    board.enabled.click()
+    style = Style(custom_style_schemes={TITLE_SCHEME_NAME: SubtitleStyleScheme(font_family="Arial")})
+    board.player_library._put(PlayerStyle.capture("上移", board.config, board._aspect(), style))
+    board.players.strip.cards[-1].click()
+    board.select("title")
+    setting = board.settings["title"]
+    assert setting.scheme.currentText() == "场景自带样式" and board.elements.title.scene_style
+    page.edits.clear()
+    for language in ("en_US", "ja_JP", "zh_CN"):
+        monkeypatch.setattr(localization, "_catalog", localization.load_catalog(language) if language != "zh_CN" else None)
+        localization.refresh_bound_text(page.panel)
+        assert board.players.note.text() == "上移"
+        assert board.elements.title.scene_style and not page.edits
+    setting.scheme.setCurrentIndex(1)
+    assert board.elements.title.scene_style is None and len(page.edits) == 1
+
+
+def test_saved_players_validate_data_and_reflow_presets(tmp_path):
+    import json
+    from krok_helper.subtitle_render.domain.player_scenes import player_elements
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle, PlayerStyles
+
+    data = {}
+    def update_field(key, update):
+        data[key] = update(data.get(key))
+        return data[key]
+
+    settings = SimpleNamespace(load=lambda: data, update_field=update_field)
+    first, second = PlayerStyles(settings), PlayerStyles(settings)
+    config = AudioVisualizerConfig(elements=player_elements("sleeve", 16 / 9))
+    item = PlayerStyle.capture("One", config, 16 / 9)
+    other = PlayerStyle.capture("Two", config, 16 / 9)
+    first.update(item.name, item)
+    second.update(other.name, other)
+    assert first.load() == [item, other]
+    assert item.placed(9 / 16) == player_elements("sleeve", 9 / 16)
+    custom = replace(config.elements, cover=replace(config.elements.cover, x=.24))
+    cover = PlayerStyle.capture("Side", replace(config, elements=custom), 16 / 9).placed(9 / 16).cover
+    assert cover.x == .24 and cover.width / 2 <= cover.x
+    assert cover.width * 9 / 16 == pytest.approx(cover.height * 1.46, abs=.0001)
+    first.update(item.name, None)
+    assert second.load() == [other]
+    path = tmp_path / "broken.json"
+    for field, bad in (("aspect", 0), ("aspect", True), ("name", []), ("info_bold", 1),
+                       ("elements", []), ("cover_image", "x.png"), ("version", 2)):
+        path.write_text(json.dumps({**json.loads(item.encode()), field: bad}), encoding="utf8")
+        with pytest.raises(ValueError):
+            PlayerStyle.load_file(path)
+
+
+def test_saved_spectra_survive_other_windows_and_reject_invalid_files(tmp_path):
+    import json
+    from krok_helper.subtitle_render.settings.spectrum_styles import (
+        SPECTRUM_STYLES_SETTINGS_KEY, SpectrumStyle, SpectrumStyles,
+    )
+
+    data = {}
+    def update_field(key, update):
+        data[key] = update(data.get(key))
+        return data[key]
+
+    settings = SimpleNamespace(load=lambda: data, update_field=update_field)
+    first, second = SpectrumStyles(settings), SpectrumStyles(settings)
+    one = SpectrumStyle.capture("One", SpectrumElement())
+    two = SpectrumStyle.capture("Two", SpectrumElement(thickness=.3))
+    first.update(one.name, one)
+    second.update(two.name, two)
+    assert first.load() == [one, two]
+    first.update(one.name, None)
+    assert second.load() == [two] and SPECTRUM_STYLES_SETTINGS_KEY in data
+    broken = tmp_path / "broken.json"
+    for value in ("unknown", 40.2, None, True, -1, {}, []):
+        row = json.loads(one.encode())
+        row["values"]["count"] = value
+        broken.write_text(json.dumps(row), encoding="utf-8")
+        with pytest.raises(ValueError):
+            SpectrumStyle.load_file(broken)
+
+
+def test_style_role_remapping_undo_restores_visualizer_in_the_same_step():
+    from krok_helper.subtitle_render.frontend.editor.edit_history import undo_edit, redo_edit
+    from krok_helper.subtitle_render.domain.audio_visualizer import remap_song_roles
+    from krok_helper.subtitle_render.domain.visualizer_elements import TitleElement
+
+    old = AudioVisualizerConfig(elements=VisualizerElements(title=TitleElement(scheme_name="A")))
+    new = remap_song_roles(old, {"A": "B"})
+    host = _history_host(new)
+    host._restore_style_and_tracks = lambda *_: True
+    host._undo_stack.append(("style_tracks", {}, {}, (), (), (), old, new))
+    undo_edit(host._undo_stack, host._redo_stack, host)
+    assert host.states[-1] == old and not host._undo_stack
+    redo_edit(host._undo_stack, host._redo_stack, host)
+    assert host.states[-1] == new

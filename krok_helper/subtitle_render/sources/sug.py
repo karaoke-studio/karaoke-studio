@@ -13,13 +13,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from strange_uta_game.backend.application.track_output import group_singer_ids, output_sources
 from strange_uta_game.backend.domain.models import (
     RUBY_PAUSE_SENTINEL,
     get_ruby_pause_char,
     pause_char_variants,
 )
-from strange_uta_game.backend.infrastructure.persistence.sug_io import SugProjectParser
+from strange_uta_game.backend.infrastructure.persistence.sug_io import SugParseError, SugProjectParser
 
+from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.timing import (
     RubyAnnotation,
     TimingChar,
@@ -43,7 +45,7 @@ _DEFAULT_PLACEHOLDER_SINGER_NAMES = {"未命名", "Untitled"}
 
 @dataclass(frozen=True)
 class SugAxisSpec:
-    """One normalized SUG axis group (``project.axis_groups`` entry).
+    """A normalized SUG output (whole editing track or singer group).
 
     Semantics mirror SUG's embedded ``_build_axis_plan`` snapshot: an empty
     singer list is materialized to every *enabled* singer, invalid ids are
@@ -63,7 +65,7 @@ class SugAxisTrack:
     spec: SugAxisSpec
     track: TimingTrack
     is_split: bool = False
-    """``False`` = 项目没有 ``axis_groups``（单轴、未过滤）。"""
+    """多编辑轴或显式分组时为 True，单轴未分组时为 False。"""
 
     @property
     def name(self) -> str:
@@ -78,11 +80,63 @@ class SugAxisTrack:
         return self.spec.singer_ids
 
 
+@dataclass(frozen=True)
+class SugSnapshot:
+    """One parse shared by every primary and secondary source of a project load."""
+
+    project: Any
+    tags: Mapping[str, Any] | None
+    outputs: dict[tuple[str, str, str | None], SugAxisSpec]
+
+    @classmethod
+    def read(cls, path: Path) -> SugSnapshot:
+        try:
+            project, extras = SugProjectParser.load_with_extras(str(path))
+        except SugParseError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+        tags = extras.get("nicokara_tags") if isinstance(extras, dict) else None
+        return cls(project, tags, _sug_outputs(project))
+
+    def track(
+        self,
+        source_id: tuple[str, str, str | None],
+        *,
+        software_compensation_ms: int,
+        base_dir: Path | None,
+    ) -> TimingTrack:
+        spec = self.outputs.get(source_id)
+        if spec is None:
+            raise ValueError(SourceMessage("字幕源不存在"))
+        track = timing_track_from_sug_project(
+            self.project.for_track(source_id[1]),
+            nicokara_tags=self.tags,
+            software_compensation_ms=software_compensation_ms,
+            base_dir=base_dir,
+            singer_filter=spec.singer_ids if source_id[2] is not None else None,
+        )
+        track.sug_source_id = source_id
+        return track
+
+    def axes(self, *, software_compensation_ms: int, base_dir: Path | None) -> list[SugAxisTrack]:
+        return [
+            SugAxisTrack(
+                spec=spec,
+                track=self.track(
+                    source_id, software_compensation_ms=software_compensation_ms, base_dir=base_dir
+                ),
+                is_split=len(self.outputs) > 1 or source_id[2] is not None,
+            )
+            for source_id, spec in self.outputs.items()
+        ]
+
+
 def load_sug_timing_track(
     path: str | Path,
     *,
     software_compensation_ms: int = 0,
     singer_filter: Collection[str] | None = None,
+    source_id: tuple[str, str, str | None] | None = None,
+    snapshot: SugSnapshot | None = None,
 ) -> TimingTrack:
     """Load a ``.sug`` file and convert it to :class:`TimingTrack`.
 
@@ -96,11 +150,15 @@ def load_sug_timing_track(
     """
 
     source_path = Path(path)
-    project, extras = SugProjectParser.load_with_extras(str(source_path))
-    tags = extras.get("nicokara_tags") if isinstance(extras, dict) else None
+    snapshot = snapshot or SugSnapshot.read(source_path)
+    if source_id is not None:
+        return snapshot.track(
+            source_id, software_compensation_ms=software_compensation_ms, base_dir=source_path.parent
+        )
+    project = snapshot.project
     return timing_track_from_sug_project(
-        project,
-        nicokara_tags=tags,
+        project.for_track(project.primary_track_id),
+        nicokara_tags=snapshot.tags,
         software_compensation_ms=software_compensation_ms,
         base_dir=source_path.parent,
         singer_filter=singer_filter,
@@ -110,63 +168,17 @@ def load_sug_timing_track(
 def load_sug_axis_tracks(
     path: str | Path, *, software_compensation_ms: int = 0
 ) -> list[SugAxisTrack]:
-    """Load a ``.sug`` and derive one track per axis group.
-
-    A project without ``axis_groups`` yields a single unfiltered axis.
-    """
+    """Load every editing track and its groups, primary output first."""
 
     source_path = Path(path)
-    project, extras = SugProjectParser.load_with_extras(str(source_path))
-    tags = extras.get("nicokara_tags") if isinstance(extras, dict) else None
-    return sug_axis_tracks_from_project(
-        project,
-        nicokara_tags=tags,
-        software_compensation_ms=software_compensation_ms,
-        base_dir=source_path.parent,
+    return SugSnapshot.read(source_path).axes(
+        software_compensation_ms=software_compensation_ms, base_dir=source_path.parent
     )
 
 
 def sug_axis_specs_from_project(project: Any) -> list[SugAxisSpec]:
-    """Normalize ``project.axis_groups`` into host-side axis specs.
-
-    Host-side twin of SUG's ``_build_axis_plan`` normalization; the project
-    may be any object exposing ``singers`` / ``axis_groups`` so tests (and
-    older SUG builds without the attribute) degrade to single-axis.
-    """
-
-    groups_raw = list(getattr(project, "axis_groups", None) or [])
-    singers = list(getattr(project, "singers", []) or [])
-    known_ids: dict[str, bool] = {}
-    for singer in singers:
-        singer_id = getattr(singer, "id", None)
-        if singer_id is not None:
-            known_ids[str(singer_id)] = bool(getattr(singer, "enabled", True))
-
-    specs: list[SugAxisSpec] = []
-    primary_seen = False
-    for index, group in enumerate(groups_raw):
-        raw_ids = [str(sid) for sid in (getattr(group, "singer_ids", None) or [])]
-        if raw_ids:
-            singer_ids = frozenset(sid for sid in raw_ids if sid in known_ids)
-        else:
-            # 空 = 全部演唱者（过滤器「不勾选则导出全部」口径）：物化为
-            # 当前全部启用歌手，随本次解析反映最新名单。
-            singer_ids = frozenset(
-                sid for sid, enabled in known_ids.items() if enabled
-            )
-        name = str(getattr(group, "name", "") or "").strip() or f"轴{index + 1}"
-        is_primary = bool(getattr(group, "is_primary", False)) and not primary_seen
-        primary_seen = primary_seen or is_primary
-        specs.append(
-            SugAxisSpec(name=name, singer_ids=singer_ids, is_primary=is_primary)
-        )
-    if specs and not primary_seen:
-        specs[0] = SugAxisSpec(
-            name=specs[0].name,
-            singer_ids=specs[0].singer_ids,
-            is_primary=True,
-        )
-    return specs
+    """Return the same ordered outputs used by file import and reload."""
+    return list(_sug_outputs(project).values())
 
 
 def sug_axis_tracks_from_project(
@@ -183,36 +195,64 @@ def sug_axis_tracks_from_project(
     remaining groups keep their project order.
     """
 
-    specs = sug_axis_specs_from_project(project)
-    if not specs:
-        return [
-            SugAxisTrack(
-                spec=SugAxisSpec(name="", singer_ids=frozenset(), is_primary=True),
-                track=timing_track_from_sug_project(
-                    project,
-                    nicokara_tags=nicokara_tags,
-                    software_compensation_ms=software_compensation_ms,
-                    base_dir=base_dir,
-                ),
-                is_split=False,
-            )
-        ]
-    axes = [
-        SugAxisTrack(
-            spec=spec,
-            track=timing_track_from_sug_project(
-                project,
-                nicokara_tags=nicokara_tags,
-                software_compensation_ms=software_compensation_ms,
-                base_dir=base_dir,
-                singer_filter=spec.singer_ids,
-            ),
-            is_split=True,
+    return SugSnapshot(project, nicokara_tags, _sug_outputs(project)).axes(
+        software_compensation_ms=software_compensation_ms, base_dir=base_dir
+    )
+
+
+def match_legacy_sug_output(
+    candidates: list[SugAxisSpec], name: str | None, singer_ids: frozenset[str] | None
+) -> int | None:
+    """A legacy binding may only identify an output by a unique name or singer set."""
+    for key, value in (("name", name), ("singer_ids", singer_ids)):
+        if value is None:
+            continue
+        matches = [i for i, spec in enumerate(candidates) if getattr(spec, key) == value]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+def _valid_id(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def saved_sug_source_id(value: object) -> tuple[str, str, str | None]:
+    """Validate a serialized binding. An invalid ID must never trigger legacy matching."""
+    if (
+        not isinstance(value, (tuple, list))
+        or len(value) != 3
+        or not _valid_id(value[0])
+        or not _valid_id(value[1])
+        or (value[2] is not None and not _valid_id(value[2]))
+    ):
+        raise ValueError(SourceMessage("SUG 工程、歌词轴或分组的 ID 缺失或重复。"))
+    return value[0], value[1], value[2]
+
+
+def _sug_outputs(project: Any) -> dict[tuple[str, str, str | None], SugAxisSpec]:
+    """Ordered, validated file and snapshot identities. Never consult the active editor."""
+    tracks = project.tracks
+    if (
+        not tracks
+        or not _valid_id(project.id)
+        or any(not _valid_id(t.id) for t in tracks)
+        or len({t.id for t in tracks}) != len(tracks)
+    ):
+        raise ValueError(SourceMessage("SUG 工程、歌词轴或分组的 ID 缺失或重复。"))
+    specs = {}
+    for index, output in enumerate(output_sources(project), 1):
+        group = output.group
+        source_id = (project.id, output.track.id, group.id if group else None)
+        if (group and not _valid_id(group.id)) or source_id in specs:
+            raise ValueError(SourceMessage("SUG 工程、歌词轴或分组的 ID 缺失或重复。"))
+        name = output.name if len(tracks) > 1 or group is None else group.name
+        specs[source_id] = SugAxisSpec(
+            str(name or "").strip() or f"轴{index}",
+            frozenset(group_singer_ids(project, group) or ()),
+            output.primary,
         )
-        for spec in specs
-    ]
-    axes.sort(key=lambda axis: not axis.is_primary)
-    return axes
+    return specs
 
 
 def timing_track_from_sug_project(

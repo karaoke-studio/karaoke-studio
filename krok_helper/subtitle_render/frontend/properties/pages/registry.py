@@ -6,6 +6,8 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
+from .background import BackgroundViews
+
 
 @dataclass(frozen=True)
 class PropertyPageDefinition:
@@ -91,11 +93,16 @@ def _build_background_page(
     _section_pair: Callable,
 ) -> Any:
     scroll, layout = scroll_page()
-    layout.addWidget(host._make_background_source_section())
+    views = BackgroundViews(scroll)
+    host._background_views = views
+    layout.addWidget(views)
+    views.add("media", host._make_background_source_section())
     yield
-    layout.addWidget(host._make_audio_visualizer_section())
+    views.add("media", host._make_audio_source_section())
     yield
-    layout.addWidget(host._make_screen_size_section())
+    views.add("media", host._make_screen_size_section())
+    yield
+    views.add("visualizer", host._make_visualizer_board(views))
     layout.addStretch(1)
     yield
     return scroll

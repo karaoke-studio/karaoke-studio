@@ -1,4 +1,5 @@
 #pragma once
+#include "visualizer_elements.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPath.h"
@@ -34,6 +35,7 @@ struct VisualizerFeatures {
     int bands = 0;
     int points = 0;
     int durationMs = 0;
+    float lowHz = 20.f, highHz = 20000.f; // what the bands span, evenly spaced in pitch
     std::vector<float> bandValues; // frames * bands, row major
     std::vector<float> level, low, high, beat, pulse;
     std::vector<float> amplitude; // linear loudness of the last moment, 1 at the song's loudest
@@ -48,7 +50,7 @@ struct VisualizerFeatures {
 };
 
 enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo, DotWave, HudRadar, TwinWave, BarRing, StarClock,
-                              BeatCookie };
+                              BeatCookie, Elements };
 enum class VisualizerVariant {
     Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep,
     FineLines, Mountain, ParticleStream, RadialLines, RadialSegments, Swirl, Pulse, OnBeat, Brass
@@ -74,7 +76,19 @@ struct SongInfo {
     float offsetY = 0.f, scale = 1.f;
 };
 
+// An optional media layer. Its clock is independent of audio and subtitle timing.
+struct BackgroundMotion {
+    enum class Kind { Sakura, Hanami, Snow, Fireflies };
+    Kind kind = Kind::Sakura;
+    int startMs = 0, endMs = 0;
+    float density = 1.f, speed = 1.f;
+    bool landscape = false;
+    bool visibleAt(int tMs) const { return tMs >= startMs && tMs < endMs; }
+    void draw(SkCanvas& canvas, int tMs, float width, float height) const;
+};
+
 struct AudioVisualizer {
+    BackgroundMotion motion;
     VisualizerPreset preset = VisualizerPreset::NeonRing;
     VisualizerVariant variant = VisualizerVariant::Default;
     VisualizerScheme scheme = VisualizerScheme::Default;
@@ -92,13 +106,17 @@ struct AudioVisualizer {
     bool progress = true;      // playback progress, drawn in the preset's own style
     sk_sp<SkImage> cover;      // optional centre image, premultiplied
     std::shared_ptr<const SongInfo> info; // takes over the progress, and the cover if it has one
+    // For VisualizerPreset::Elements: what to draw instead of a preset's picture. Their words are in `info`.
+    std::shared_ptr<const VisualizerElements> elements;
     float intensity = 1.f;
     int beatDivision = 1;      // hand steps within one beat: 3 in 6/8, whose beat is three quavers
     int startMs = 0; // display time of audio sample 0
     int endMs = 0;   // exclusive
     std::shared_ptr<const VisualizerFeatures> features;
 
-    bool visibleAt(int tMs) const { return features && tMs >= startMs && tMs < endMs; }
+    bool visibleAt(int tMs) const {
+        return motion.visibleAt(tMs) || (features && tMs >= startMs && tMs < endMs);
+    }
     // Draws over the whole frame in physical pixels; the subtitle viewport does not apply.
     void draw(SkCanvas& canvas, int tMs, float width, float height) const;
 };

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
+from itertools import chain
 import logging
 import threading
 import time
@@ -118,9 +119,11 @@ class SkiaThumbnailService(QObject):
 
         text = tuple(char.text for line in clip.track.lines for char in line.chars)
         readings = tuple(ruby.reading for ruby in clip.track.rubies)
-        return capabilities_generation(), value_signature(clip.style), text, readings
+        song = (clip.audio_visualizer or {}).get("song_info")
+        return capabilities_generation(), value_signature(clip.style), text, readings, value_signature(song)
 
     def _advance_fonts(self) -> None:
+        from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
         from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
 
         deadline = time.monotonic() + _FONT_STEP_BUDGET_S
@@ -135,7 +138,9 @@ class SkiaThumbnailService(QObject):
                     del self._font_queue[key]
                     self._enqueue(key, clip)
                     continue
-                self._font_steps = iter_prepare_skia_fallbacks(clip.track, clip.style, ())
+                self._font_steps = chain(
+                    iter_prepare_skia_fallbacks(clip.track, clip.style, ()),
+                    iter_prepare_song_info((clip.audio_visualizer or {}).get("song_info"), clip.style))
                 self._font_steps_key = font_key
             try:
                 next(self._font_steps)

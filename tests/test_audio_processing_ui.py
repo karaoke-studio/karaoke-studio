@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QTimer, QTranslator, Qt
+from PyQt6.QtCore import QTimer, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import MessageBoxBase
@@ -66,8 +66,7 @@ def _switch_page_language(monkeypatch, page, code):
 
     catalog = None
     if code != "zh_CN":
-        catalog = QTranslator()
-        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        catalog = localization.load_catalog(code)
     monkeypatch.setattr(localization, "_catalog", catalog)
     page.retranslate_ui()
 

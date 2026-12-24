@@ -6,7 +6,7 @@ import pytest
 
 import krok_helper  # noqa: F401 - installs bundled SUG src path
 from krok_helper.gui_qt import KrokHelperQtApp, WORKFLOW_LYRICS_TIMING
-from krok_helper.lyrics_search.page import LyricsSearchPage
+from krok_helper.lyrics_search.page import LyricsSearchPage, TimingLyrics
 from krok_helper.lyrics import (
     LYRICS_LANGUAGE_TRANSLATION,
     LYRICS_PREVIEW_LINE,
@@ -62,14 +62,16 @@ def test_import_current_lyrics_to_timing_uses_filtered_preview() -> None:
     lyrics_page.current_lyrics_for_timing = (
         lambda: LyricsSearchPage.current_lyrics_for_timing(lyrics_page)
     )
+    lyrics_page.tracks_for_timing = lambda: LyricsSearchPage.tracks_for_timing(lyrics_page)
     app = SimpleNamespace(
         lyrics_page=lyrics_page,
         lyrics_timing_page=timing_page,
         _show_module=shown_modules.append,
     )
 
-    KrokHelperQtApp._import_current_lyrics_to_timing(app)
-
+    pair = lyrics_page.tracks_for_timing()
+    assert pair == TimingLyrics("[00:01.00]original", "[00:01.00]translated", True)
+    KrokHelperQtApp._import_current_lyrics_to_timing(app, pair.preview_only())
     assert timing_page.imported_text == "[00:01.00]translated"
     assert shown_modules == [WORKFLOW_LYRICS_TIMING]
 
@@ -112,7 +114,7 @@ class _FakeSignal:
 def _make_import_app(timing_page, lyrics_text: str = "[00:01.00]new lyrics"):
     shown_modules: list[str] = []
     app = SimpleNamespace(
-        lyrics_page=SimpleNamespace(current_lyrics_for_timing=lambda: lyrics_text),
+        lyrics_page=SimpleNamespace(tracks_for_timing=lambda: TimingLyrics(lyrics_text)),
         lyrics_timing_page=timing_page,
         _show_module=shown_modules.append,
     )
@@ -471,3 +473,307 @@ def test_import_lyrics_save_then_new_project_prepares_project_for_audio_only_sta
         ("import", "[00:01.00]after audio"),
     ]
     assert shown_modules == [WORKFLOW_LYRICS_TIMING]
+
+
+@pytest.mark.parametrize("choice, mode", [(1, "replace"), (2, "append")])
+def test_bilingual_import_waits_for_batch_completion(monkeypatch, choice, mode):
+    requests = []
+    signal = _FakeSignal()
+    timing = SimpleNamespace(
+        import_lyric_tracks=lambda **kwargs: requests.append(kwargs) or True,
+        lyric_tracks_import_finished=signal,
+        has_unsaved_changes=lambda: True,
+    )
+    app, shown = _make_import_app(timing)
+    app.lyrics_page.tracks_for_timing = lambda: TimingLyrics("original", "translation")
+    choices = iter([0, choice])
+    monkeypatch.setattr(
+        "krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_choice",
+        lambda *args, **kwargs: next(choices),
+    )
+    KrokHelperQtApp._import_current_lyrics_to_timing(app)
+    assert requests == [dict(main="original", translation="translation", mode=mode)]
+    assert not shown
+    signal.emit(True, "", ["main", "translation"])
+    assert shown == [WORKFLOW_LYRICS_TIMING]
+    assert not signal.callbacks
+
+
+@pytest.mark.parametrize("translation", ["", "   ", "[00:00.00]翻译：乙", "[ti:测试]\n[00:00.00]翻译：乙"])
+def test_no_second_track_when_filtered_translation_is_empty(translation):
+    candidate = LyricsSearchCandidate(
+        "qm", "QQ音乐", "1", "示例", "演唱者", "", None,
+        line_lyrics="[00:01.00]原文", translation_lyrics=translation, lyrics_loaded=True,
+    )
+    page = SimpleNamespace(
+        lyrics_selected_candidate=candidate,
+        current_lyrics_for_timing=lambda: "[00:01.00]原文",
+        _current_lyrics_language=lambda: "original",
+        _current_lyrics_preview_mode=lambda: LYRICS_PREVIEW_LINE,
+        lyrics_strip_intro_checkbox=SimpleNamespace(isChecked=lambda: True),
+    )
+    assert LyricsSearchPage.tracks_for_timing(page) == TimingLyrics("[00:01.00]原文")
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_batch_failure_does_not_change_page_or_leave_a_pending_import(monkeypatch, accepted):
+    signal = _FakeSignal()
+    timing = SimpleNamespace(
+        import_lyric_tracks=lambda **kwargs: accepted, lyric_tracks_import_finished=signal,
+        last_lyric_tracks_import_error="拒绝",
+    )
+    app, shown = _make_import_app(timing)
+    errors = []
+    monkeypatch.setattr("krok_helper.gui_qt.show_fluent_error", lambda _, msg: errors.append(msg))
+    KrokHelperQtApp._import_current_lyrics_to_timing(app)
+    if accepted:
+        assert app._lyrics_tracks_pending
+        signal.emit(False, "解析失败", [])
+    assert not app._lyrics_tracks_pending
+    assert not signal.callbacks and not shown
+    assert len(errors) == 1 and ("解析失败" if accepted else "拒绝") in errors[0]
+
+
+@pytest.mark.parametrize("flag", [
+    "_lyrics_tracks_pending", "_lyrics_timing_import_waiting_for_save", "_lyrics_timing_export_waiting_for_save"
+])
+def test_handoff_does_not_read_project_while_import_or_save_is_pending(monkeypatch, flag):
+    timing = SimpleNamespace(export_to_next_payload=lambda: pytest.fail("不能读取未完成的工程"))
+    app = SimpleNamespace(lyrics_timing_page=timing, subtitle_render_page=object())
+    setattr(app, flag, True)
+    monkeypatch.setattr("krok_helper.gui_qt.show_fluent_info", lambda *args: None)
+    KrokHelperQtApp._export_lyrics_timing_to_next(app)
+
+
+def test_handoff_and_import_wait_for_sug_auto_ruby_analysis(monkeypatch):
+    timing = SimpleNamespace(
+        editorInterface=SimpleNamespace(is_ruby_analysis_in_progress=lambda: True),
+        export_to_next_payload=lambda: pytest.fail("注音未完成时不能读取工程"),
+        import_lyrics_from_text=lambda _text: pytest.fail("注音未完成时不能导入歌词"),
+    )
+    app = SimpleNamespace(lyrics_timing_page=timing, subtitle_render_page=object())
+    infos = []
+    monkeypatch.setattr("krok_helper.gui_qt.show_fluent_info", lambda _parent, text: infos.append(text))
+    KrokHelperQtApp._export_lyrics_timing_to_next(app)
+    assert len(infos) == 1 and "分析注音" in infos[0]
+
+    lyrics_page = SimpleNamespace(tracks_for_timing=lambda: TimingLyrics("[00:01.00]original"))
+    app = SimpleNamespace(
+        lyrics_page=lyrics_page, lyrics_timing_page=timing, _show_module=lambda _module: None
+    )
+    KrokHelperQtApp._import_current_lyrics_to_timing(app)
+    assert len(infos) == 2 and "分析注音" in infos[1]
+
+
+def test_search_timing_render_roundtrip(tmp_path):
+    """Use the production lazy pages, async SUG import and save in a fresh Qt process."""
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(root),
+        "PYTHONIOENCODING": "utf-8",
+        "KARAOKE_STUDIO_SETTINGS_DIR": str(tmp_path),
+        "SUG_BACKUP_DIR": str(tmp_path / "backup"),
+        "SUG_CACHE_DIR": str(tmp_path / "cache"),
+        "SUG_LOGS_DIR": str(tmp_path / "logs"),
+    }
+    if sys.platform == "win32":
+        env["QT_QPA_PLATFORM"] = "windows"
+    result = subprocess.run(
+        [sys.executable, __file__, str(tmp_path)], cwd=root, env=env, capture_output=True,
+        encoding="utf-8", errors="replace", timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _exercise_handoff(folder, monkeypatch):
+    import time
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication, QFileDialog
+    from krok_helper.lyrics import LYRICS_PREVIEW_VERBATIM
+    from krok_helper.settings import load_app_settings, save_app_settings
+    from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
+    from krok_helper.workflow import WORKFLOW_LYRICS_SEARCH, WORKFLOW_SUBTITLE_RENDER
+    from strange_uta_game.backend.domain import Singer
+    from strange_uta_game.backend.infrastructure.persistence.sug_io import SugProjectParser
+
+    select_quick_graphics_api()
+    app = QApplication.instance() or QApplication([])
+    settings = load_app_settings()
+    settings.lyrics_timing_migrated_v1 = True
+    settings.lyrics_timing = {
+        "export": {"offset_ms": -80, "software_compensation_ms": 0},
+    }
+    settings.ui_language = "zh_CN"
+    save_app_settings(settings)
+    for name in ("_check_for_workbench_update_on_startup", "_check_lyrics_timing_crash_recovery"):
+        monkeypatch.setattr(KrokHelperQtApp, name, lambda self: None)
+    errors = []
+    choices = []
+    answers = iter([0, 0, 1, 2, 0])
+
+    def choose(_parent, title, _content, buttons, **kwargs):
+        index = next(answers)
+        choices.append((title, buttons[index]))
+        return index
+
+    monkeypatch.setattr("krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs.fluent_choice", choose)
+    monkeypatch.setattr("krok_helper.gui_qt.show_fluent_error",
+                        lambda _parent, error, **kwargs: errors.append(error))
+    path = folder / "handoff.sug"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    window = KrokHelperQtApp(defer_pages=True, startup_settings=settings)
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+
+    def wait_for(module):
+        deadline = time.monotonic() + 35
+        while window.active_module != module and not errors and time.monotonic() < deadline:
+            QTest.qWait(20)
+        assert not errors, errors
+        assert window.active_module == module, (window.active_module, module, choices)
+
+    try:
+        window.show()
+        window._show_module(WORKFLOW_LYRICS_SEARCH)
+        wait_for(WORKFLOW_LYRICS_SEARCH)
+        search = window.lyrics_page
+        candidate = LyricsSearchCandidate(
+            provider_id="qm", provider_name="QQ音乐", track_id="1", title="样例",
+            artist="甲", album="", duration_seconds=None, lyrics_loaded=True,
+            verbatim_lyrics=(
+                "[00:00.000]作词：甲\n"
+                "[00:01.000]<00:01.000>原<00:01.300>一<00:01.700>\n"
+                "[00:03.000]原二\n[00:05.000]原三"
+            ),
+            translation_lyrics=(
+                "[00:00.000]翻译：乙\n"
+                "[00:01.100]译一\n[00:03.100]译二\n[00:05.100]译三"
+            ),
+        )
+        search.lyrics_selected_candidate = candidate
+        search.lyrics_strip_intro_checkbox.setChecked(True)
+        search.lyrics_preview_mode_combo.setCurrentIndex(1)
+        assert search._current_lyrics_preview_mode() == LYRICS_PREVIEW_VERBATIM
+        search._refresh_lyrics_preview()
+        search.lyrics_language_combo.setCurrentIndex(1)
+        assert search._current_lyrics_language() == LYRICS_LANGUAGE_TRANSLATION
+        assert search.import_lyrics_to_timing_button.isEnabled()
+        search.import_lyrics_to_timing_button.click()
+        # Loading the editor must not re-read a new search selection.
+        search.lyrics_selected_candidate = None
+        wait_for(WORKFLOW_LYRICS_TIMING)
+        timing = window.lyrics_timing_page
+        # SUG starts automatic ruby analysis for the imported main track in the
+        # background. Its embedding contract asks the host to wait before
+        # saving or exporting when the handoff should include ruby results.
+        editor = timing.editorInterface
+        ruby_deadline = time.monotonic() + 35
+        while editor.is_ruby_analysis_in_progress() and not errors and time.monotonic() < ruby_deadline:
+            QTest.qWait(20)
+        assert not errors, errors
+        assert not editor.is_ruby_analysis_in_progress(), "auto ruby analysis did not finish"
+        project = timing._store.project
+        original, translation = project.tracks
+        assert [row.text for row in original.sentences] == ["原一", "原二", "原三"]
+        assert [row.text for row in translation.sentences] == ["译一", "译二", "译三"]
+        assert original.sentences[0].characters[1].timestamps == [1300]
+        assert translation.sentences[0].characters[0].timestamps == [1100]
+        assert project.primary_track_id == original.id
+        # Split both tracks by the same three singers, then show and select only one.
+        singers = [project.get_default_singer()]
+        for name in ("乙", "丙"):
+            singer = Singer(name=name, color="#0088ff")
+            project.add_singer(singer)
+            singers.append(singer)
+        for track in project.tracks:
+            for row, singer in zip(track.sentences, singers):
+                row.singer_id = singer.id
+                for ch in row.characters:
+                    ch.singer_id = singer.id
+        timing.editorInterface.track_bar.toggle(translation.id, solo=True)
+        assert not original.visible and project.active_track_id == translation.id
+        timing.switchTo(timing.exportInterface)
+        panel = timing.exportInterface.track_panel
+        panel.select("all")
+        panel.split()
+        panel.select("active")
+        assert panel.ids == [translation.id]
+        plan = timing.export_to_next_payload()["track_plan"]
+        assert len(plan["outputs"]) == 6
+        timing.exportInterface.btn_export_to_next.click()
+        wait_for(WORKFLOW_SUBTITLE_RENDER)
+        saved = SugProjectParser.load(str(path))
+        assert len(saved.tracks) == 2
+        assert saved.global_offset_ms == -80, saved.global_offset_ms
+        render = window.subtitle_render_page
+        assert render._subtitle_path == path
+        assert [track.sug_source_id for track in render._all_tracks()] == [
+            (plan["project_id"], item["track_id"], item["group_id"]) for item in plan["outputs"]
+        ]
+        assert ["".join(ch.text for ch in t.lines[0].chars) for t in render._all_tracks()] == [
+            "原一", "原二", "原三", "译一", "译二", "译三",
+        ]
+        starts = [t.lines[0].chars[0].start_ms for t in render._all_tracks()]
+        assert starts == [920, 2920, 4920, 1020, 3020, 5020], starts
+
+        # Select only the translated preview and append it to the existing project.
+        # The second handoff must merge the new disk revision, keeping all six IDs.
+        initial_ids = [t.sug_source_id for t in render._all_tracks()]
+        window._show_module(WORKFLOW_LYRICS_SEARCH)
+        candidate.translation_lyrics = "[00:08.000]新译文"
+        search.lyrics_selected_candidate = candidate
+        search._refresh_lyrics_preview()
+        previews = search.tracks_for_timing()
+        for code, label in (("en_US", "Separate tracks"), ("ja_JP", "原文と訳文を分ける"),
+                            ("zh_CN", "原文和译文分轴")):
+            window.set_ui_language(code)
+            for _ in range(4):
+                app.processEvents()
+            assert choices[0][1].render() == label
+            assert search.tracks_for_timing() == previews
+            assert not timing.has_unsaved_changes()
+        search.import_lyrics_to_timing_button.click()
+        wait_for(WORKFLOW_LYRICS_TIMING)
+        assert timing._store.project is project
+        assert len(project.tracks) == 3
+        assert project.tracks[-1].name.startswith("中文翻译")
+        assert project.tracks[-1].sentences[0].text == "新译文"
+        assert project.primary_track_id == original.id
+        timing.switchTo(timing.exportInterface)
+        timing.exportInterface.btn_export_to_next.click()
+        wait_for(WORKFLOW_SUBTITLE_RENDER)
+        assert len(SugProjectParser.load(str(path)).tracks) == 3
+        assert [t.sug_source_id for t in render._all_tracks()] == [
+            *initial_ids, (project.id, project.tracks[-1].id, None)
+        ]
+        assert render._all_tracks()[-1].lines[0].chars[0].start_ms == 7920
+        assert [answer for _, answer in choices] == [
+            "原文和译文分轴", "保存并进入下一步", "仅当前预览", "追加为新轴", "保存并进入下一步"
+        ]
+    finally:
+        if hasattr(window, "lyrics_timing_page"):
+            window.lyrics_timing_page._store.close_project()
+        if hasattr(window, "subtitle_render_page"):
+            window.subtitle_render_page._set_project_dirty(False)
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+    import traceback
+
+    with pytest.MonkeyPatch.context() as patches:
+        try:
+            _exercise_handoff(Path(sys.argv[1]), patches)
+        except Exception:
+            traceback.print_exc(file=sys.__stderr__)
+            sys.exit(1)

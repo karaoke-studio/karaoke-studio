@@ -5,6 +5,7 @@ from krok_helper.localization import localized_processing_message
 from krok_helper.messages import exception_message
 from krok_helper.subtitle_render.frontend.widgets.text import t
 
+from functools import partial
 from itertools import chain
 from time import monotonic
 
@@ -36,7 +37,7 @@ class _CloseMetrics(QRunnable):
         self.layout_cache.clear()
 
 
-def _release_metrics(holder):
+def _release_metrics(holder, *_destroyed):
     worker = holder.pop('worker', None)
     if worker is not None:
         worker.close()
@@ -141,7 +142,7 @@ class SkiaQuickScene(QObject):
         self._omission: OmissionState | None = None
         self._carried_omission: OmissionState | None = None
         # Do not capture this QObject in its own destruction callback.
-        self.destroyed.connect(lambda _=None, holder=self._metrics_holder: _release_metrics(holder))
+        self.destroyed.connect(partial(_release_metrics, self._metrics_holder))
         self._timer = QTimer(self)
         self._timer.setInterval(1)
         self._timer.timeout.connect(self._prepare_fonts)

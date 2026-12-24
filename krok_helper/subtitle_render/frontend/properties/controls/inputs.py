@@ -1306,8 +1306,25 @@ class _CommitOnReleaseSlider(Slider):
     在把手上按起才发。这里接管按压状态，恢复标准滑块语义：
     - 按下即进入 ``sliderDown`` 态，期间值变化只刷新显示，不提交；
     - 释放（含槽点击跳变）统一补发 ``sliderReleased``，由宿主提交一次；
+    - 抓着把手拖同样如此：把手是子控件，按下和松开只有它自己收到，滑条
+      要靠它的信号才知道自己被按住；
     - 滚轮/触摸板滚动不调值——面板内极易误触，事件交回外层滚动区。
     """
+
+    def __init__(self, orientation: Qt.Orientation, parent: Optional[QWidget] = None) -> None:
+        super().__init__(orientation, parent)
+        # setSliderDown 自己会发 sliderPressed / sliderReleased，替换掉 Fluent
+        # 原来的直连，避免松手时在仍算按住的状态下先提交一次。
+        self.handle.pressed.disconnect(self.sliderPressed)
+        self.handle.released.disconnect(self.sliderReleased)
+        self.handle.pressed.connect(self._hold)
+        self.handle.released.connect(self._release)
+
+    def _hold(self) -> None:
+        self.setSliderDown(True)
+
+    def _release(self) -> None:
+        self.setSliderDown(False)
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API
         event.ignore()
@@ -1338,6 +1355,8 @@ class CanvasSliderSpinBox(QWidget):
     """
 
     valueChanged = Signal(int)
+    dragged = Signal(int)
+    """拖动过程中的数值，只用来预览；松手后才发 ``valueChanged``。"""
 
     def __init__(
         self,
@@ -1378,9 +1397,9 @@ class CanvasSliderSpinBox(QWidget):
         # 拖拽期间只刷新数值显示，松手才提交一次（见 _CommitOnReleaseSlider）；
         # 逐帧提交会在拖动时反复重配 native 渲染器，曾导致 GPU 回退与崩溃。
         self._committed_value = int(self._spin.value())
+        self._dragged = False
         self._slider.valueChanged.connect(self._on_slider_value_changed)
-        self._slider.sliderMoved.connect(self._on_slider_moved)
-        self._slider.sliderReleased.connect(self._commit_slider_value)
+        self._slider.sliderReleased.connect(self._on_slider_released)
         self._spin.valueChanged.connect(self._on_spin_value_changed)
 
     def value_width(self) -> int:
@@ -1443,17 +1462,26 @@ class CanvasSliderSpinBox(QWidget):
         self._slider.setToolTip(text)
         self._spin.setToolTip(text)
 
-    def _on_slider_value_changed(self, _value: int) -> None:
+    def _on_slider_value_changed(self, value: int) -> None:
         # 拖拽/按压期间（sliderDown）只刷新显示不提交；键盘等非按压值变化
         # 没有释放信号，立即提交。
         if not self._slider.isSliderDown():
             self._commit_slider_value()
-    def _on_slider_moved(self, value: int) -> None:
+            return
+        self._dragged = True
         blocked = self._spin.blockSignals(True)
         try:
             self._spin.setValue(int(value))
         finally:
             self._spin.blockSignals(blocked)
+        self.dragged.emit(int(value))
+
+    def _on_slider_released(self) -> None:
+        # 输入框可以超出滑条范围，此时把手停在端点；只点一下没有拖动，
+        # 不能把输入的数值改成端点的值。
+        if self._dragged:
+            self._dragged = False
+            self._commit_slider_value()
 
     def _commit_slider_value(self) -> None:
         value = int(self._slider.value())

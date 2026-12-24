@@ -14,6 +14,7 @@ from qfluentwidgets import TransparentToolButton
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 from ..text import bind, caption, icon_tip
+from .hue_shift import HueShiftRow
 
 
 def tool(parent, icon, label, callback):
@@ -182,6 +183,11 @@ def compact_stops(host, page, *, split=False):
     reverse = tool(actions, FIF.SYNC, "反转拼色" if split else "反转渐变", editor.reverse_stops)
     actions.layout().insertWidget(0 if split else 1, reverse)
     setattr(host, prefix + "_reverse_btn", reverse)
+    hue = HueShiftRow(host, split=split, parent=page)
+    setattr(host, prefix + "_hue_row", hue)
+    hue_button = hue.make_button(actions)
+    setattr(host, prefix + "_hue_btn", hue_button)
+    actions.layout().insertWidget(actions.layout().indexOf(reverse) + 1, hue_button)
     host._role_fill_toolbar.register("split_vertical" if split else "gradient", actions)
 
     color = control("_stop_color_btn")
@@ -193,7 +199,8 @@ def compact_stops(host, page, *, split=False):
     color.setMinimumWidth(162)
     fields = group(caption(QLabel("位置")), position, control("_stop_delete_btn"))
     page.layout().addWidget(editor, 0, 0)
-    page.layout().addWidget(CompactPair(color, fields), 1, 0)
+    page.layout().addWidget(hue, 1, 0)
+    page.layout().addWidget(CompactPair(color, fields), 2, 0)
 
     angle = control("_angle_spin")
     angle.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -209,4 +216,4 @@ def compact_stops(host, page, *, split=False):
     options = CompactPair(directions, group(caption(QLabel("范围")), scope))
     row = host._split_options_row if split else host._gradient_linear_options_row
     row.layout().addWidget(options)
-    page.layout().addWidget(row if split else host._gradient_footer, 2, 0)
+    page.layout().addWidget(row if split else host._gradient_footer, 3, 0)

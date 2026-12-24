@@ -107,6 +107,8 @@ class _FakeRenderer:
 
 
 class _Clip:
+    audio_visualizer = None
+
     def __init__(self, times=(0, 10, 20)):
         track = sample_lyric_track(0)
         self.track, self.style, self.times_ms = track, Style(), times

@@ -1,8 +1,8 @@
 """音频可视化图层的领域模型。
 
-可视化图层画在字幕下方、背景上方，由预先分析好的音频特征逐帧驱动。六个预设
-各自对应一种原生画面（与入退场动画一样由 Skia sidecar 按枚举绘制），Python
-只负责参数与音频分析。
+可视化图层画在字幕下方、背景上方，由预先分析好的音频特征逐帧驱动。有两种用法：
+整屏动画（各预设对应一种原生画面，由 Skia sidecar 按枚举绘制），以及可以自由摆放
+的元件（见 ``visualizer_elements``）。Python 只负责参数与音频分析。
 
 本模块只描述「用户选了什么」；音频特征的计算与缓存在
 ``engine/visualizer``，不在这里读文件或调用 ffmpeg。
@@ -15,6 +15,20 @@ from dataclasses import dataclass, replace
 from math import ceil, isfinite
 from typing import Any, Optional
 
+from krok_helper.subtitle_render.domain.player_scenes import player_elements
+from krok_helper.subtitle_render.domain.visualizer_elements import (
+    VisualizerElements,
+    elements_from_dict,
+    elements_to_dict,
+)
+
+# --------------------------------------------------------------------------- 用法
+
+MODE_SCENE = "scene"
+"""整屏动画：由 ``preset`` 决定的一整幅画面。"""
+MODE_ELEMENTS = "elements"
+"""可以自由摆放的频谱、进度条、封面和歌名歌手。"""
+VISUALIZER_MODES = (MODE_ELEMENTS, MODE_SCENE)
 
 # --------------------------------------------------------------------------- 预设
 
@@ -255,6 +269,12 @@ class VisualizerAnalysisParams:
         }
 
 
+ELEMENT_ANALYSIS = VisualizerAnalysisParams(
+    band_count=128, min_freq_hz=20.0, max_freq_hz=16_000.0, attack_ms=0, release_ms=0)
+"""摆放元件共用的分析：频段取满、不做平滑，取哪一段、回落多慢由绘制时决定，
+所以拖动这些设置不必重新分析整首歌。"""
+
+
 @dataclass(frozen=True)
 class AudioVisualizerConfig:
     """工程级音频可视化设置（写入 ``.yurika`` 的 ``audio_visualizer`` 键）。
@@ -308,6 +328,9 @@ class AudioVisualizerConfig:
     max_freq_hz: float = DEFAULT_MAX_FREQ_HZ
     attack_ms: int = DEFAULT_ATTACK_MS
     release_ms: int = DEFAULT_RELEASE_MS
+    mode: str = MODE_SCENE
+    """没有这个字段的旧工程是整屏动画；新开启的可视化从 :func:`new_visualizer_config` 开始。"""
+    elements: VisualizerElements = VisualizerElements()
 
     def normalized(self) -> "AudioVisualizerConfig":
         preset = self.preset if self.preset in VISUALIZER_PRESETS else DEFAULT_VISUALIZER_PRESET
@@ -351,10 +374,15 @@ class AudioVisualizerConfig:
             max_freq_hz=max_freq,
             attack_ms=_clamp_int(self.attack_ms, 0, SMOOTHING_MS_MAX, DEFAULT_ATTACK_MS),
             release_ms=_clamp_int(self.release_ms, 0, SMOOTHING_MS_MAX, DEFAULT_RELEASE_MS),
+            mode=self.mode if self.mode in VISUALIZER_MODES else MODE_SCENE,
+            elements=(self.elements if isinstance(self.elements, VisualizerElements) else VisualizerElements())
+            .normalized(),
         )
 
     def analysis_params(self) -> VisualizerAnalysisParams:
         normalized = self.normalized()
+        if normalized.mode == MODE_ELEMENTS:
+            return ELEMENT_ANALYSIS
         return VisualizerAnalysisParams(
             band_count=normalized.band_count,
             min_freq_hz=normalized.min_freq_hz,
@@ -366,10 +394,17 @@ class AudioVisualizerConfig:
         )
 
 
+def new_visualizer_config(aspect: float = 16 / 9) -> AudioVisualizerConfig:
+    """工程里还没有可视化设置时的起点。"""
+    return AudioVisualizerConfig(mode=MODE_ELEMENTS, elements=player_elements(aspect=aspect))
+
+
 def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:
     normalized = config.normalized()
     return {
         "enabled": normalized.enabled,
+        "mode": normalized.mode,
+        "elements": elements_to_dict(normalized.elements),
         "preset": normalized.preset,
         "color_scheme": normalized.color_scheme,
         "variant": normalized.variant,
@@ -438,6 +473,8 @@ def audio_visualizer_from_dict(payload: object) -> AudioVisualizerConfig:
         max_freq_hz=payload.get("max_freq_hz", defaults.max_freq_hz),  # type: ignore[arg-type]
         attack_ms=payload.get("attack_ms", defaults.attack_ms),  # type: ignore[arg-type]
         release_ms=payload.get("release_ms", defaults.release_ms),  # type: ignore[arg-type]
+        mode=str(payload.get("mode") or defaults.mode),
+        elements=elements_from_dict(payload.get("elements")),
     ).normalized()
 
 
@@ -536,12 +573,42 @@ def has_decor(preset: str, variant: str) -> bool:
     return variant == "pulse" or preset not in {VISUALIZER_PRESET_AUDIO_TUNNEL, VISUALIZER_PRESET_PARTICLE_HALO}
 
 
+def shows_song_text(config: Optional[AudioVisualizerConfig]) -> bool:
+    """画面上有没有歌名和歌手的位置。"""
+    if config is None:
+        return False
+    if config.mode == MODE_ELEMENTS:
+        return config.enabled and config.elements.title.enabled
+    return config.show_song_info
+
+
+def with_edited_song(previous: AudioVisualizerConfig, updated: AudioVisualizerConfig) -> AudioVisualizerConfig:
+    """歌名和歌手分别对位，改写一行不会把逐字角色带到另一行。"""
+    part = updated.elements.title
+    if not part.char_role_labels or (previous.song_title, previous.song_artist) == (updated.song_title, updated.song_artist):
+        return updated
+    from .models import migrate_title_char_role_labels
+
+    labels = list(part.char_role_labels)
+    rows = tuple(
+        tuple(migrate_title_char_role_labels(getattr(previous, field), labels[row:row + 1], getattr(updated, field))[0])
+        for row, field in enumerate(("song_title", "song_artist")))
+    return replace(updated, elements=replace(updated.elements, title=replace(part, char_role_labels=rows)))
+
+
+def remap_song_roles(config: AudioVisualizerConfig, mapping: dict[str, str | None]) -> AudioVisualizerConfig:
+    """角色改名或删除时，整段与逐字引用和歌词、标题一同更新。"""
+    part = config.elements.title
+    labels = tuple(tuple(mapping.get(name, name) for name in row) for row in part.char_role_labels)
+    title = replace(part, scheme_name=mapping.get(part.scheme_name, part.scheme_name), char_role_labels=labels)
+    return replace(config, elements=replace(config.elements, title=title)) if title != part else config
+
+
 def with_song_details(
     previous: Optional[AudioVisualizerConfig], config: AudioVisualizerConfig, title: object, artist: object
 ) -> AudioVisualizerConfig:
-    """刚打开歌曲信息栏、歌名和歌手都还空着时，填入字幕文件里记的歌名和歌手。"""
-    was_shown = previous is not None and previous.show_song_info
-    if was_shown or not config.show_song_info or config.song_title or config.song_artist:
+    """歌名歌手刚显示出来、两项都还空着时，填入字幕文件里记的歌名和歌手。"""
+    if shows_song_text(previous) or not shows_song_text(config) or config.song_title or config.song_artist:
         return config
     return replace(config, song_title=title or "", song_artist=artist or "").normalized()
 
@@ -579,8 +646,16 @@ __all__ = [
     "has_decor",
     "with_shape",
     "with_song_details",
+    "with_edited_song",
+    "remap_song_roles",
     "AudioVisualizerConfig",
+    "ELEMENT_ANALYSIS",
+    "MODE_ELEMENTS",
+    "MODE_SCENE",
+    "VISUALIZER_MODES",
     "VisualizerAnalysisParams",
+    "new_visualizer_config",
+    "shows_song_text",
     "VISUALIZER_PRESETS",
     "HIDDEN_VISUALIZER_PRESETS",
     "VISUALIZER_PRESET_LED_EQUALIZER",

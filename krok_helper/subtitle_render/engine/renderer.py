@@ -543,23 +543,26 @@ def _paint_duration_ms(job: RenderJob) -> int:
 
 def _prepare_visualizer_ir(job: RenderJob, ffmpeg_path, duration_ms: int, roll_plan, logger) -> dict | None:
     """分析可视化所用音频（命中缓存时很快），返回随场景发送的描述。"""
-    config = job.audio_visualizer
-    if config is None or not config.enabled:
-        return None
     from krok_helper.subtitle_render.engine.visualizer.scene import (
+        with_background_motion,
         config_for_background,
         prepare_visualizer_scene,
         visualizer_audio_path,
     )
 
-    config = config_for_background(config, job.background_source, job.background_video_path)
     active_roll = roll_plan is not None and roll_plan.active
     start_ms = roll_plan.pre_ms if active_roll else 0
     end_ms = roll_plan.main_end_ms if active_roll else duration_ms
+    background = job.background_source if format_needs_background(job.output_format) else None
+    config = job.audio_visualizer
+    if config is None or not config.enabled:
+        return with_background_motion(None, background, start_ms=start_ms, end_ms=end_ms)
+    config = config_for_background(config, job.background_source, job.background_video_path)
     audio = visualizer_audio_path(job.background_source, job.background_video_path, job.audio_path)
     logger(SourceMessage("分析音频可视化特征……"))
     scene = prepare_visualizer_scene(config, audio, start_ms=start_ms, end_ms=end_ms, ffmpeg_path=Path(ffmpeg_path))
-    return scene.to_ir() if scene is not None else None
+    return with_background_motion(scene.to_ir() if scene is not None else None, background,
+                                  start_ms=start_ms, end_ms=end_ms)
 
 
 def _job_roll_shift_ms(job: RenderJob) -> int:

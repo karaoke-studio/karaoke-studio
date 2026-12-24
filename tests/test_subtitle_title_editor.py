@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
+from itertools import combinations
 
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
@@ -23,6 +25,7 @@ from krok_helper.subtitle_render.frontend.properties.property_panel import Prope
 from krok_helper.subtitle_render.frontend.properties.titles import row_settings
 from krok_helper.subtitle_render.frontend.properties.titles.board import TitleBoard, TitleContext
 from krok_helper.subtitle_render.frontend.properties.titles.editor import TitleEditor
+from krok_helper.subtitle_render.frontend.properties.titles.label_places import apart, arrange
 from krok_helper.subtitle_render.frontend.properties.titles.picture import Sprite
 from krok_helper.subtitle_render.frontend.properties.titles.row_canvas import TitleRowCanvas
 from krok_helper.subtitle_render.frontend.properties.titles.rows import TitleRows
@@ -152,6 +155,64 @@ def test_the_corner_changes_the_size_of_the_picked_rows(canvas):
     assert edited[0].title.scale_pct == 100
 
 
+def _corner(box, x, y) -> QPointF:
+    return QPointF(box.right() if x > 0 else box.left(), box.bottom() if y > 0 else box.top())
+
+
+@pytest.mark.parametrize("corner", [(-1, -1), (1, -1), (-1, 1), (1, 1)])
+@pytest.mark.parametrize("vertical, side", [("top", "left"), ("bottom", "right"), ("center", "center"), ("top", "center")])
+def test_every_corner_changes_the_size_and_the_opposite_one_stays(canvas, corner, vertical, side):
+    edited = []
+    canvas.edited.connect(edited.append)
+    title = _title()
+    title = replace(title, own_layout=replace(title.own_layout, line_y_position=vertical, line_alignments=[side],
+                                              horizontal_margin_px=400, line_y_margin_px=300))
+    view = TitleRows(Style(title_overlays=[title]), title, TRACK, SIZE, ((400, 40),) * 4)
+    canvas.show_rows(view, {0, 1, 2, 3}, current=0, faint=False)
+    canvas.set_picture(view, {row: Sprite(QImage(8, 8, QImage.Format.Format_ARGB32), view.frame(row), view.frame(row))
+                              for row in range(4)}, [])
+
+    def box():
+        found = QRectF()
+        for ink in canvas.inks().values():
+            found = found.united(ink)
+        return found
+
+    before, x, y = box(), *corner
+    assert set(canvas._corners()) == {(-1, -1), (1, -1), (-1, 1), (1, 1)}
+    start = canvas._corners()[corner]
+    assert canvas._hit(start) == corner
+    _drag(canvas, start, start + _at(canvas, x * 100, y * 40) - _at(canvas, 0, 0))
+    after = box()
+    percent = edited[0].title.scale_pct
+    assert len(edited) == 1 and percent > 115 and after.width() == pytest.approx(400 * percent / 100)
+    # Line gaps keep their size, so only the text above them grows.
+    assert abs((_corner(after, x, y) - _corner(before, x, y)).x()) > 25
+    for axis, centered in (("x", side == "center"), ("y", vertical == "center")):
+        kept = (lambda b: b.center()) if centered else (lambda b: _corner(b, -x, -y))
+        assert getattr(kept(after), axis)() == pytest.approx(getattr(kept(before), axis)(), abs=.6)
+
+
+def test_a_row_inside_a_group_stays_in_line_at_every_corner(canvas):
+    edited = []
+    canvas.edited.connect(edited.append)
+    for corner in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        canvas.picked.emit({1})
+        start = canvas._corners()[corner]
+        _drag(canvas, start, start + _at(canvas, corner[0] * 60, corner[1] * 6) - _at(canvas, 0, 0))
+        view = edited[-1]
+        assert view.item(1).scale_pct > 105 and view.spot(1) == ("left", 0, 0) and len(view.groups) == 1
+    # The middle of a row still moves it.
+    assert canvas._hit(_middle(canvas, 1)) == 1
+
+
+def test_handles_of_rows_that_go_on_outside_the_picture_stay_in_reach(canvas):
+    view = TitleRows(canvas.view.style, canvas.view.title, TRACK, SIZE, ((2400, 40),) * 4)
+    canvas.set_picture(view, _sprites(view, 2400), [])
+    canvas.picked.emit({0, 1, 2, 3})
+    assert all(canvas.rect().toRectF().contains(at) for at in canvas._corners().values())
+
+
 def test_keys_move_the_rows_and_escape_takes_a_drag_back(canvas):
     edited = []
     canvas.edited.connect(edited.append)
@@ -182,10 +243,11 @@ def _number(canvas, kind, row) -> QPointF:
 def test_the_distances_of_the_selected_rows_are_written_beside_them(canvas):
     canvas.picked.emit({0, 1, 2, 3})
     # One number for the gaps as long as they are the same, and every edge of the picture.
-    assert _numbers(canvas) == {("gap", 0): 10, ("left", 0): 60, ("right", 0): 1460, ("top", 0): 60, ("bottom", 0): 830}
-    assert {measure.kind for measure, _ in canvas._labels if measure.own} == {"gap", "left", "top"}
+    assert _numbers(canvas) == {("gap", 0): 10, ("size", 0): 100, ("left", 0): 60, ("right", 0): 1460,
+                                ("top", 0): 60, ("bottom", 0): 830}
+    assert {measure.kind for measure, _ in canvas._labels if measure.own} == {"gap", "size", "left", "top"}
     canvas.picked.emit({1})
-    assert _numbers(canvas) == {("gap", 1): 10, ("gap", 2): 10, ("left", 1): 60, ("right", 1): 1460}
+    assert _numbers(canvas) == {("gap", 1): 10, ("gap", 2): 10, ("size", 1): 100, ("left", 1): 60, ("right", 1): 1460}
     canvas.view = canvas.view.set_gap({1}, 35)
     canvas.picked.emit({0, 1, 2, 3})
     assert [value for (kind, _), value in _numbers(canvas).items() if kind == "gap"] == [35, 10, 10]
@@ -199,11 +261,49 @@ def test_several_groups_show_the_margins_they_are_placed_by(canvas):
     canvas.view = canvas.view.corner({2, 3}, "bottom", "right")
     canvas.picked.emit({0, 1, 2, 3})
     assert _numbers(canvas) == {("gap", 0): 10, ("left", 0): 60, ("top", 0): 60,
-                                ("gap", 2): 10, ("right", 2): 60, ("bottom", 2): 60}
+                                ("gap", 2): 10, ("right", 2): 60, ("bottom", 2): 60, ("size", 0): 100}
     # A row that was moved out of line is as far away as it looks.
     canvas.view = canvas.view.move({1}, 0, 7)
     canvas.picked.emit({1})
     assert _numbers(canvas)["gap", 1] == 17 and not canvas._labels[0][0].own
+
+
+@pytest.mark.parametrize("width", [1500, 1740, 1800, 2400])
+@pytest.mark.parametrize("side", ["left", "center", "right"])
+def test_numbers_make_way_for_each_other_and_for_wide_rows(canvas, width, side):
+    title = _title()
+    title = replace(title, own_layout=replace(title.own_layout, line_alignments=[side]))
+    view = TitleRows(Style(title_overlays=[title]), title, TRACK, SIZE, ((width, 40),) * 4)
+    boxes = [view.frame(row) for row in range(4)]
+    canvas.show_rows(view, {0}, current=0, faint=False)
+    canvas.set_picture(view, {row: Sprite(QImage(8, 8, QImage.Format.Format_ARGB32), box, box)
+                              for row, box in enumerate(boxes)}, [])
+    screen = canvas.screen()[0]
+    for rows in ({0}, {1}, {3}, {1, 2}, {0, 1, 2, 3}):
+        canvas.picked.emit(rows)
+        canvas.grab()
+        labels = [box for _, box in canvas._labels]
+        assert len(labels) >= 5 and all(QRectF(canvas.rect()).contains(box) for box in labels)
+        assert not any(a.intersects(b) for a, b in combinations(labels, 2))
+        texts = [canvas._to_screen(box).intersected(screen).adjusted(3, 3, -3, -3) for box in boxes]
+        assert not any(label.intersects(text) for label in labels for text in texts)
+
+
+def test_crowded_numbers_move_apart_as_little_as_possible():
+    area = QRectF(0, 0, 400, 300)
+    boxes = [QRectF(10, 100, 50, 22), QRectF(20, 104, 50, 22), QRectF(200, 100, 50, 22)]
+    first, second, other = apart(boxes, area)
+    assert (first.top(), second.top(), other) == (90, 114, boxes[2])
+    # At the edge there is only one way to go.
+    assert [box.top() for box in apart([QRectF(0, 0, 50, 22), QRectF(0, 1, 50, 22)], area)] == [2, 26]
+    chance = random.Random(3)
+    for _ in range(200):
+        boxes = [QRectF(chance.uniform(0, 350), chance.uniform(0, 278), 50, 22) for _ in range(8)]
+        assert not any(a.intersects(b) for a, b in combinations(apart(boxes, area), 2))
+    # A later choice is taken before text or another number is covered.
+    size, text = QRectF(0, 0, 50, 22), QRectF(0, 0, 200, 60)
+    places = arrange([(size, [QPointF(100, 30), QPointF(300, 30)]), (size, [QPointF(300, 30), QPointF(300, 90)])], [text], area)
+    assert [box.center() for box in places.boxes] == [QPointF(300, 30), QPointF(300, 90)]
 
 
 def test_a_number_can_be_dragged(canvas):
@@ -253,6 +353,45 @@ def test_a_number_can_be_typed(canvas):
     assert len(edited) == 3
     write("top", round(place.line_y_margin_px))
     assert len(edited) == 3  # Nothing changed.
+
+
+def test_the_size_is_written_at_the_handle(canvas):
+    edited = []
+    canvas.edited.connect(edited.append)
+
+    def size():
+        canvas.grab()
+        return next((measure, box) for measure, box in canvas._labels if measure.kind == "size")
+
+    def write(*keys):
+        QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, PLAIN, size()[1].center().toPoint())
+        assert not canvas.number.isHidden()
+        for key in (*keys, Qt.Key.Key_Return):
+            QTest.keyClick(canvas.number, key)
+
+    canvas.picked.emit({1})
+    measure, box = size()
+    assert measure.text == "100 %" and (box.center() - canvas._handle()).manhattanLength() < 110
+    assert not any(box.intersects(canvas._to_screen(ink)) for ink in canvas.inks().values())
+    write(Qt.Key.Key_5, Qt.Key.Key_0)
+    assert edited[-1].scales({0, 1}) == [100, 50] and size()[0].text == "50 %"
+    # It can be dragged like the handle, and shows the size while either moves.
+    start = size()[1].center()
+    _mouse(canvas, "press", start)
+    _mouse(canvas, "move", start + QPointF(60, 20))
+    assert int(size()[0].text.split()[0]) > 50 and not canvas._drag["label"]
+    _mouse(canvas, "release", start + QPointF(60, 20))
+    assert edited[-1].scales({1})[0] > 50 and len(edited) == 2
+    # Rows of different sizes stay that way until a number is typed.
+    canvas.picked.emit({0, 1})
+    assert size()[0].text == "—"
+    write()
+    assert len(edited) == 2 and canvas.number.isHidden()
+    write(Qt.Key.Key_8, Qt.Key.Key_0)
+    assert edited[-1].scales({0, 1, 2}) == [80, 80, 100] and size()[0].text == "80 %"
+    canvas.picked.emit({0, 1, 2, 3})
+    write(Qt.Key.Key_3, Qt.Key.Key_0)
+    assert edited[-1].title.scale_pct == 30 and edited[-1].item(0).scale_pct == 80
 
 
 def test_a_click_on_another_title_picks_that_title(canvas):

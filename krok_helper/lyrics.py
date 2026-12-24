@@ -1290,43 +1290,26 @@ def build_lyrics_preview(
     strip_intro_lines: bool = True,
     language: str = LYRICS_LANGUAGE_ORIGINAL,
 ) -> LyricsPreview:
-    if strip_intro_lines:
-        line_lyrics = _strip_leading_intro_lines(
-            candidate.line_lyrics,
-            title=candidate.title,
-            artist=candidate.artist,
-            album=candidate.album,
+    def filtered(text: str) -> str:
+        if not strip_intro_lines:
+            return text.strip()
+        return _strip_leading_intro_lines(
+            text, title=candidate.title, artist=candidate.artist, album=candidate.album
         )
-        verbatim_lyrics = _strip_leading_intro_lines(
-            candidate.verbatim_lyrics,
-            title=candidate.title,
-            artist=candidate.artist,
-            album=candidate.album,
-        )
-        plain_lyrics = _strip_leading_intro_lines(
-            candidate.plain_lyrics,
-            title=candidate.title,
-            artist=candidate.artist,
-            album=candidate.album,
-        )
-        translation_lyrics = _strip_leading_intro_lines(
-            candidate.translation_lyrics,
-            title=candidate.title,
-            artist=candidate.artist,
-            album=candidate.album,
-        )
-    else:
-        line_lyrics = candidate.line_lyrics
-        verbatim_lyrics = candidate.verbatim_lyrics
-        plain_lyrics = candidate.plain_lyrics
-        translation_lyrics = candidate.translation_lyrics
 
-    if language == LYRICS_LANGUAGE_TRANSLATION and translation_lyrics.strip():
+    if language == LYRICS_LANGUAGE_TRANSLATION and candidate.has_translation:
+        # A translation consisting only of credits can become empty after filtering.
+        # Never pass a second copy of the original to the editor in its place.
+        translation = filtered(candidate.translation_lyrics)
         return LyricsPreview(
-            text=translation_lyrics.strip(),
+            text=translation if _strip_lrc_timestamps(translation) else "",
             used_synced_lyrics=True,
             used_estimated_char_timing=False,
         )
+
+    line_lyrics = filtered(candidate.line_lyrics)
+    verbatim_lyrics = filtered(candidate.verbatim_lyrics)
+    plain_lyrics = filtered(candidate.plain_lyrics)
 
     if preview_mode == LYRICS_PREVIEW_VERBATIM:
         if verbatim_lyrics.strip():

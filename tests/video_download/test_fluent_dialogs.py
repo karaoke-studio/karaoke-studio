@@ -121,7 +121,6 @@ def test_settings_dialog_cancel_keeps_settings(page, monkeypatch) -> None:
 
 
 def test_open_download_settings_retranslates_with_an_unsaved_selection(page, monkeypatch) -> None:
-    from PyQt6.QtCore import QTranslator
     from PyQt6.QtWidgets import QLabel
     from krok_helper import localization
     from krok_helper.ui_kit import StyledComboBox
@@ -135,8 +134,7 @@ def test_open_download_settings_retranslates_with_an_unsaved_selection(page, mon
         selected = concurrency.currentText()
         hint = next(label for label in dialog.findChildren(QLabel) if "D:/工具/" in label.text())
         for code in ("en_US", "ja_JP"):
-            catalog = QTranslator()
-            assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+            catalog = localization.load_catalog(code)
             monkeypatch.setattr(localization, "_catalog", catalog)
             page.retranslate_ui()
             assert dialog.windowTitle() == localization.tr("Download", "下载设置")

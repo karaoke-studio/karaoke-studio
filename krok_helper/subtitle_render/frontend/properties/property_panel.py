@@ -149,7 +149,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     DynamicStackedWidget as _DynamicStackedWidget,
     GrowingPlainTextEdit as _GrowingPlainTextEdit,
-    NoWheelSpinBox as _NoWheelSpinBox,
     WheelFocusedDoubleSpinBox,
     WheelFocusedComboBox as _WheelFocusedComboBox,
     WheelFocusedFontComboBox,
@@ -160,7 +159,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.font_preview impor
     _FontSampleCanvas,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.background import (
-    BACKGROUND_KIND_PAGES,
     BackgroundPropertyPageBuilder,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.effects import (
@@ -792,9 +790,6 @@ class _AnchoredTabActionButton(QToolButton):
         self.raise_()
 
 
-_BACKGROUND_KIND_PAGES = BACKGROUND_KIND_PAGES
-
-
 class _WheelFocusedSpinBox(WheelFocusedSpinBox):
     """Bind the shared integer input to this panel's commit debounce."""
 
@@ -884,11 +879,14 @@ class PropertyPanel(QWidget):
     backgroundSolidColorChanged = Signal(str)
     """纯色背景色变化（色值输入 / 取色 / 选色对话框）；参数为 #RRGGBB。"""
     imageFitChanged = Signal(str)
+    backgroundMotionChanged = Signal(object)
     """图片缩放策略变化；参数为 cover（铺满）/ contain（黑边）。"""
     audioBrowseRequested = Signal()
     audioClearRequested = Signal()
     audioVisualizerChanged = Signal(object)
     """音频可视化设置变化：参数为完整的 AudioVisualizerConfig。"""
+    audioVisualizerRecolored = Signal(object)
+    """背景换了，可视化颜色跟着变：不是用户的一步操作，不进撤销栈。"""
     audioVisualizerCoverBrowseRequested = Signal()
     rollBrowseRequested = Signal(str, str)
     """前黑/后黑素材浏览：参数为段 key（pre/post）与素材 kind。"""
@@ -978,6 +976,7 @@ class PropertyPanel(QWidget):
         self._style_controller = PropertyStyleController()
         self._title_board: Optional[TitleBoard] = None
         self._title_providers: dict[str, Any] = {}
+        self._visualizer_board = None  # On the background page, which is built with the panel.
         self._selected_title = 0  # Chosen in the lyrics list before the title page exists.
         #: 「当前工程各布局在用量」查询（名 → (页面数, 歌词行数)），删除
         # 确认弹窗据此提示在用影响；缺省视为无在用。
@@ -991,10 +990,8 @@ class PropertyPanel(QWidget):
         self._background_page_builder = BackgroundPropertyPageBuilder(
             self,
             fps_options=SCREEN_FPS_OPTIONS,
-            size_spin_factory=_NoWheelSpinBox,
             fps_combo_factory=FluentComboBox,
             color_button_factory=ColorButton,
-            kind_pages=_BACKGROUND_KIND_PAGES,
         )
         self._rolls_page_builder = RollsPropertyPageBuilder(
             self,
@@ -1629,6 +1626,9 @@ class PropertyPanel(QWidget):
             self._layout_stage.set_output_size((width, height))
         if self._title_board is not None:
             self._title_board.set_output_size((width, height))
+        if self._visualizer_board is not None:
+            self._visualizer_board.set_output_size((width, height))
+            self._background_page_builder.sample.set_output(width, height)
 
     def set_n3_template_lyrics_directory(self, path: Optional[Path]) -> None:
         """Set the project lyrics directory used for delayed bitmap lookup."""
@@ -1678,6 +1678,8 @@ class PropertyPanel(QWidget):
             self._syncing = False
         self._style_synced = True
         self._sync_font_preview()
+        if self._visualizer_board is not None:
+            self._visualizer_board.refresh_context()
         if emit:
             self.styleChanged.emit(self._style)
 
@@ -3382,19 +3384,42 @@ class PropertyPanel(QWidget):
     def _make_background_source_section(self) -> QFrame:
         return self._background_page_builder.make_source_section()
 
-    def _make_audio_visualizer_section(self) -> QFrame:
+    def _make_visualizer_board(self, parent: QWidget) -> QWidget:
         from .pages.audio_visualizer import AudioVisualizerEditor
+        from .visualizer.board import VisualizerBoard
 
-        self._audio_visualizer_editor = AudioVisualizerEditor(self)
-        self._audio_visualizer_editor.set_config(getattr(self, "_audio_visualizer_config", None))
-        return self._audio_visualizer_editor.section
+        board = self._visualizer_board = VisualizerBoard(
+            self, parent, scene_editor=lambda: AudioVisualizerEditor(self))
+        board.style_provider = lambda: self._style
+        board.set_output_size(self._layout_output_size or (1920, 1080))
+        board.edited.connect(self.audioVisualizerChanged)
+        board.recolored.connect(self.audioVisualizerRecolored)
+        board.context_provider = self._title_providers.get("context_provider")
+        board.lyrics_provider = self._layout_source_provider
+        board.coverBrowseRequested.connect(self.audioVisualizerCoverBrowseRequested)
+        board.audioRequested.connect(self._show_audio_source)
+        board.undoRequested.connect(self.undoRequested)
+        board.redoRequested.connect(self.redoRequested)
+        self.audioVisualizerChanged.connect(board.scene_edited)
+        return board
+
+    def _show_audio_source(self) -> None:
+        self._background_views.show_view("media")
+        self._background_page_builder.focus_audio()
+
+    def set_player_styles(self, store) -> None:
+        self._visualizer_board.player_library.store = store
+
+    def set_spectrum_styles(self, store) -> None:
+        self._visualizer_board.library.store = store
 
     def set_audio_visualizer_state(self, config) -> None:
         """回填工程的音频可视化设置（程序侧同步，不发信号）。"""
-        self._audio_visualizer_config = config
-        editor = getattr(self, "_audio_visualizer_editor", None)
-        if editor is not None:
-            editor.set_config(config)
+        self._visualizer_board.set_config(config)
+
+    def follow_visualizer_background(self) -> None:
+        """用户换了背景：跟随背景的可视化颜色跟着换。"""
+        self._visualizer_board.background_changed()
 
     # ------------------------------------------------------------------ rolls page
 
@@ -3436,15 +3461,11 @@ class PropertyPanel(QWidget):
         if index >= 0:
             combo.setCurrentIndex(index)
 
-    def _make_background_detail_page(
-        self, kind: str, label: str, placeholder: str, section: QWidget
-    ) -> QWidget:
-        return self._background_page_builder.make_detail_page(
-            kind,
-            label,
-            placeholder,
-            section,
-        )
+    def _make_audio_source_section(self) -> QFrame:
+        return self._background_page_builder.make_audio_section()
+
+    def set_media_info(self, video, audio, ffmpeg_dir) -> None:
+        self._background_page_builder.set_media_info(video, audio, ffmpeg_dir)
 
     def _choose_solid_color_dialog(self) -> None:
         color = _select_color(
@@ -3463,12 +3484,7 @@ class PropertyPanel(QWidget):
         self.backgroundSolidColorChanged.emit(text)
 
     def _on_background_kind_pill_changed(self, kind: str) -> None:
-        """胶囊只切换查看的类型页，不改动当前背景数据。"""
-        index = {
-            item[0]: position for position, item in enumerate(_BACKGROUND_KIND_PAGES)
-        }.get(kind, 0)
-        self._background_detail_stack.setCurrentIndex(index)
-        self._image_fit_group.setVisible(kind in {"image", "image_sequence"})
+        self._background_page_builder.choose_kind(kind)
 
     def _register_canvas_slider(self, control: Any, range_kind: str) -> None:
         self._canvas_slider_controls.append((control, str(range_kind)))
@@ -3536,6 +3552,7 @@ class PropertyPanel(QWidget):
         """保存或导出前提交尚未失焦的画布输入。"""
         for spin in (self._screen_size_width_spin, self._screen_size_height_spin, self._screen_size_fps_spin):
             spin.interpretText()
+        self._visualizer_board.flush()
 
     def set_screen_size(
         self, width: int, height: int, fps: int | float, *,
@@ -3568,46 +3585,11 @@ class PropertyPanel(QWidget):
         self._refresh_canvas_slider_ranges()
 
     def set_background_state(self, source: BackgroundSource) -> None:
-        """宿主在背景源变化后回填：类型胶囊、详情页、图片策略与音频可用态。"""
-        self._background_state_kind = source.kind
-        self._background_kind_pill.set_current(source.kind)
-        index = {
-            item[0]: position for position, item in enumerate(_BACKGROUND_KIND_PAGES)
-        }.get(source.kind, 0)
-        self._background_detail_stack.setCurrentIndex(index)
-        self._image_fit_group.setVisible(
-            source.kind in {"image", "image_sequence"}
-        )
-        if source.path:
-            path_edit = self._background_path_edits.get(source.kind)
-            if path_edit is not None:
-                path_edit.setText(source.path)
-        else:
-            for path_edit in self._background_path_edits.values():
-                path_edit.clear()
-        if source.kind == "solid":
-            color = QColor(source.color)
-            if color.isValid():
-                current = QColor(self._solid_color_btn.color)
-                if current.name() != color.name():
-                    self._solid_color_btn.set_color(color.name())
-
-        image_like = source.kind in {"image", "image_sequence"}
-        self._image_fit_cover_radio.setEnabled(image_like)
-        self._image_fit_contain_radio.setEnabled(image_like)
-        self._syncing = True
-        try:
-            if source.image_fit == "contain":
-                self._image_fit_contain_radio.setChecked(True)
-            else:
-                self._image_fit_cover_radio.setChecked(True)
-        finally:
-            self._syncing = False
+        self._background_page_builder.set_background(source)
 
     def set_audio_state(self, path: Optional[Path]) -> None:
-        text = str(path) if path is not None else ""
-        for audio_edit in self._audio_path_edits:
-            audio_edit.setText(text)
+        self._background_page_builder.set_audio(path)
+        self._visualizer_board.set_audio(path is not None, video=self._background_kind_pill.current() == "video")
 
     def set_lit_bpm_source_provider(self, provider) -> None:
         self._lit_bpm_source_provider = provider
@@ -3670,6 +3652,8 @@ class PropertyPanel(QWidget):
         ``templates`` is where saved titles are kept.
         """
         self._title_providers.update(providers)
+        if self._visualizer_board is not None:
+            self._visualizer_board.context_provider = self._title_providers.get("context_provider")
         if self._title_board is not None:
             for name, provider in providers.items():
                 setattr(self._title_board, name, provider)
@@ -4080,6 +4064,8 @@ class PropertyPanel(QWidget):
     def set_layout_source_provider(self, provider):
         """``provider(layout_index)`` returns the lyrics and video for editing that layout."""
         self._layout_source_provider = provider
+        if self._visualizer_board is not None:
+            self._visualizer_board.lyrics_provider = provider
         if hasattr(self, "_layout_stage"):
             self._layout_stage.set_provider(provider and self._read_layout_source)
 
@@ -4098,7 +4084,9 @@ class PropertyPanel(QWidget):
         self.refresh_title_context()
 
     def refresh_title_context(self) -> None:
-        """标题页时间条背后的歌词时段变了。"""
+        """歌词时段、背景或时长变了：标题页的时间条和可视化的画面重新读取。"""
+        if self._visualizer_board is not None:
+            self._visualizer_board.refresh_context()
         if self._title_board is not None:
             self._title_board.refresh_context()
 
@@ -5211,6 +5199,18 @@ class PropertyPanel(QWidget):
         layer = self._current_color_layer_key()
         return deepcopy(getattr(state, layer) or state.shadow)
 
+    def _current_fill_slot(self) -> tuple[str, ...]:
+        return (
+            self._current_scheme_key(),
+            self._current_color_subject_key(),
+            self._current_color_state_key(),
+            self._current_color_layer_key(),
+        )
+
+    @staticmethod
+    def _fill_stops(fill: PaintFill, *, split: bool = False) -> list[tuple[float, str]]:
+        return _split_stops(fill) if split else _gradient_stops(fill)
+
     def _sync_color_fill_controls(self) -> None:
         """把当前填充回灌到颜色编辑区的控件。
 
@@ -5227,12 +5227,10 @@ class PropertyPanel(QWidget):
         fill = self._current_paint_fill()
         # 判重必须带上「当前编辑的是哪一格颜色」（方案 / before-after / 图层）：
         # 换格子时新旧填充可能恰好相等，但可见性等仍要按新格子重算。
-        slot = (
-            self._current_scheme_key(),
-            self._current_color_subject_key(),
-            self._current_color_state_key(),
-            self._current_color_layer_key(),
-        )
+        slot = self._current_fill_slot()
+        for name in ("_gradient_hue_row", "_split_hue_row"):
+            if hasattr(self, name):
+                getattr(self, name).sync(slot, fill)
         last = getattr(self, "_last_synced_fill", None)
         previous = last[1] if last is not None and last[0] == slot else None
         if previous is not None and previous == fill:
@@ -5511,8 +5509,27 @@ class PropertyPanel(QWidget):
             self._syncing = was_syncing
 
     def _update_current_fill(self, **changes) -> None:
-        if self._syncing:
-            return
+        if not self._syncing:
+            self._update_style(**self._fill_style_changes(**changes))
+
+    def _preview_current_fill(self, **changes) -> None:
+        """Show a fill in the color bar and the role sample without editing the project."""
+        editor = self._role_editor
+        if "split_stops" in changes:
+            self._split_editor.set_stops(changes["split_stops"])
+        else:
+            self._gradient_editor.set_stops(changes["gradient_stops"])
+            if self._current_paint_fill().mode == "gradient_radial":
+                self._radial_pad.set_stops(changes["gradient_stops"])
+        style_changes = self._fill_style_changes(**changes)
+        if style_changes.get("ruby_colors_follow_main") is False:
+            style_changes = {**linked_outline_switches(editor.canvas.role_style), **style_changes}
+        editor.canvas.preview_style(**style_changes)
+
+    def _end_fill_preview(self) -> None:
+        self._role_editor.canvas.cancel()
+
+    def _fill_style_changes(self, **changes) -> dict[str, object]:
         colors = self._current_editing_karaoke_colors()
         state_key = self._current_color_state_key()
         layer_key = self._current_color_layer_key()
@@ -5547,15 +5564,11 @@ class PropertyPanel(QWidget):
         state = replace(state, **{layer_key: fill})
         colors = replace(colors, **{state_key: state})
         if self._current_color_subject_key() == "ruby":
-            self._update_style(
-                ruby_colors_follow_main=False,
-                ruby_karaoke_colors=colors,
-            )
-        else:
-            style_changes: dict[str, object] = {"karaoke_colors": colors}
-            if bool(self._scheme_value("ruby_colors_follow_main")):
-                style_changes["ruby_karaoke_colors"] = None
-            self._update_style(**style_changes)
+            return {"ruby_colors_follow_main": False, "ruby_karaoke_colors": colors}
+        style_changes: dict[str, object] = {"karaoke_colors": colors}
+        if bool(self._scheme_value("ruby_colors_follow_main")):
+            style_changes["ruby_karaoke_colors"] = None
+        return style_changes
 
     def _swap_karaoke_color_states(self) -> None:
         if self._syncing:

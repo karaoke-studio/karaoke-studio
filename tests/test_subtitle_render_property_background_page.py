@@ -134,15 +134,16 @@ def test_background_source_builder_preserves_material_and_audio_contracts(qapp) 
     section = builder.make_source_section()
 
     assert section.header.text() == "背景素材"
-    assert host._background_kind_pill.current() == "video"
-    assert host._background_detail_stack.count() == 4
-    assert set(host._background_path_edits) == {"video", "image", "image_sequence"}
-    assert len(host._audio_path_edits) == 3
+    assert host._background_kind_pill.current() == "solid"
+    assert builder.change.isHidden() and not host._solid_color_btn.isHidden()
     assert host._image_fit_cover_radio.isChecked()
     assert host._image_fit_group.isHidden()
-    assert host._background_path_edits["image"].placeholderText() == (
-        "选择静态背景图片..."
-    )
+    audio = builder.make_audio_section()
+    assert audio.header.text() == "声音"
+    assert not builder.browse_audio.isHidden() and builder.remove_audio.isHidden()
+    builder.set_audio("my song.flac")
+    assert not builder.remove_audio.isHidden()
+    assert builder.audio_name.toolTip() == "my song.flac"
 
 
 def test_background_source_builder_routes_fit_and_solid_color_signals(qapp) -> None:

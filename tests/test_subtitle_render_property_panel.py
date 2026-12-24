@@ -3084,13 +3084,11 @@ def test_effect_spatial_sliders_follow_canvas_without_clamping_input(qapp):
 
     committed: list[int] = []
     panel._lit_x_spin.valueChanged.connect(committed.append)
-    blocked = panel._lit_x_spin._slider.blockSignals(True)
+    panel._lit_x_spin._slider.setSliderDown(True)
     panel._lit_x_spin._slider.setValue(30)
-    panel._lit_x_spin._slider.blockSignals(blocked)
-    panel._lit_x_spin._on_slider_moved(30)
     assert panel._lit_x_spin.value() == 30
     assert committed == []
-    panel._lit_x_spin._commit_slider_value()
+    panel._lit_x_spin._slider.setSliderDown(False)
     assert committed == [30]
 
     # 滑条范围内取值：滑块跟随到同值；size 滑块仍钳制到画布范围。
@@ -11892,18 +11890,13 @@ def test_property_panel_background_page_pill_and_signals(qapp):
     panel = PropertyPanel()
 
     assert len(panel._pages) == 7
-    # 竖排类型胶囊四状态（与颜色区图层列同一 _PillSelector 模式）
-    assert set(panel._background_path_edits) == {
-        "video", "image", "image_sequence",
-    }
-    # 独立音频行内嵌在三个非视频详情页里（每页一份，共享同一状态）
-    assert len(panel._audio_path_edits) == 3
-
+    # 选类型即发出选文件请求；取消时仍显示原来的背景和声音。
     requested = []
     panel.backgroundBrowseRequested.connect(requested.append)
-    panel._on_background_kind_pill_changed("image_sequence")
-    # 胶囊只切换查看，不发选择请求；选择由详情页「浏览...」按钮发出
-    assert requested == []
+    panel._background_kind_pill._buttons["image_sequence"].click()
+    assert requested == ["image_sequence"]
+    assert panel._background_kind_pill.current() == "solid"
+    assert not panel._background_page_builder.browse_audio.isHidden()
 
 
 def test_property_panel_background_state_updates_pill_and_radios(qapp):
@@ -11924,7 +11917,7 @@ def test_property_panel_background_state_updates_pill_and_radios(qapp):
     assert panel._background_kind_pill.current() == "image"
     assert panel._image_fit_contain_radio.isChecked()
     assert panel._image_fit_cover_radio.isEnabled()
-    assert panel._background_path_edits["image"].text() == r"C:\fake dir\bg_pic.png"
+    assert panel._background_page_builder.name.toolTip() == r"C:\fake dir\bg_pic.png"
     # 面板未 show 时 isVisible() 恒 False，断言显式可见性标志
     assert not panel._image_fit_group.isHidden()
 
@@ -11932,7 +11925,7 @@ def test_property_panel_background_state_updates_pill_and_radios(qapp):
         BackgroundSource(kind="video", path=r"C:\fake dir\bg.mp4")
     )
     assert panel._background_kind_pill.current() == "video"
-    assert panel._background_path_edits["video"].text() == r"C:\fake dir\bg.mp4"
+    assert panel._background_page_builder.name.toolTip() == r"C:\fake dir\bg.mp4"
     assert panel._image_fit_group.isHidden()
 
 
@@ -12019,6 +12012,30 @@ def test_main_window_screen_size_undo_restores_size_and_style(qapp, monkeypatch)
     assert win._screen_settings.width == 3840
     assert win._export_height_spin.value() == 2160
     assert win._style.font_reference_height == 2160
+
+
+def test_main_window_player_reflows_with_screen_undo_until_placed_by_hand(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.player_scenes import player_scene_of
+
+    win = _export_screen_window(monkeypatch)
+    board = win._property_panel._visualizer_board
+    board.enabled.click()
+    landscape = board.elements
+    assert player_scene_of(landscape, 16 / 9) == "sleeve"
+    win._property_panel._screen_size_width_spin.setValue(608)
+    portrait = board.elements
+    assert player_scene_of(portrait, 608 / 1080) == "sleeve"
+    assert portrait.title.align == "center" and portrait.cover.y < portrait.title.y
+    assert win._project_document.audio_visualizer == board.config
+    assert win._undo_stack[-1][0] == "screen"
+    win._undo_edit()
+    assert board.elements == landscape
+    win._redo_edit()
+    assert board.elements == portrait
+    board._edit_element("spectrum", {"x": .63})
+    placed = board.elements
+    win._export_width_spin.setValue(1920)
+    assert win._screen_settings.width == 1920 and board.elements == placed
 
 
 def test_main_window_screen_size_undo_merges_rapid_edits(qapp, monkeypatch):

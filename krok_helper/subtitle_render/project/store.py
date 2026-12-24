@@ -30,7 +30,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODING_DEFAULT_VERSION,
     stored_quality,
 )
-from krok_helper.subtitle_render.domain.background import normalize_sequence_fps
+from krok_helper.subtitle_render.domain.background import BackgroundMotion, normalize_sequence_fps
 from krok_helper.subtitle_render.domain.models import PROJECT_FILE_SUFFIX
 from krok_helper.subtitle_render.project.resource_paths import (
     resolve_resource_paths,
@@ -326,6 +326,7 @@ def project_payload(
     subtitle_sug_axis_singer_ids: Optional[list[str]] = None,
     subtitle_sug_axis_name: Optional[str] = None,
     source_line_group: Optional[dict] = None,
+    display_timing: Optional[dict] = None,
     line_layout_indices: Optional[list[int]] = None,
     line_breaks_before: Optional[list[str]] = None,
     char_role_labels: Optional[list] = None,
@@ -411,6 +412,8 @@ def project_payload(
         payload["background"] = dict(background)
     if source_line_group is not None:
         payload["source_line_group"] = dict(source_line_group)
+    if display_timing is not None:
+        payload["display_timing"] = dict(display_timing)
     if subtitle_sug_axis_singer_ids is not None:
         payload["subtitle_sug_axis_singer_ids"] = [
             str(value).strip()
@@ -534,6 +537,7 @@ def background_payload(
     sequence_start_number: int = 0,
     video_offset_ms: int = 0,
     image_fit: str = "cover",
+    motion: BackgroundMotion = BackgroundMotion(),
 ) -> dict[str, object]:
     """组装可写入 ``.yurika`` 的背景源快照。"""
     return {
@@ -546,6 +550,8 @@ def background_payload(
         "sequence_start_number": int(sequence_start_number),
         "video_offset_ms": int(video_offset_ms),
         "image_fit": image_fit if image_fit in {"cover", "contain"} else "cover",
+        **({"motion": {"kind": motion.kind, "density": motion.density, "speed": motion.speed}}
+           if motion.kind != "none" else {}),
     }
 
 

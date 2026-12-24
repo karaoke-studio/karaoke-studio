@@ -147,6 +147,10 @@
       "The timing editor is parsing lyrics. Please try again shortly.",
       "歌詞を解析中です。しばらくしてからお試しください。"
     ],
+    "打轴模块正在分析注音，请稍后再试。": [
+      "The timing editor is analyzing ruby annotations. Please try again shortly.",
+      "ルビ注音を解析中です。しばらくしてからお試しください。"
+    ],
     "新建字幕轨道": [
       "Add track",
       "字幕トラックを追加"
@@ -226,6 +230,30 @@
     "直接导入": [
       "Replace main track",
       "主字幕を置換"
+    ],
+    "导入歌词": [
+      "Import lyrics",
+      "歌詞をインポート"
+    ],
+    "这首歌有中文译文。要将原文和译文分别导入两条歌词轴吗？": [
+      "This song has a Chinese translation. Import the original and translation as separate tracks?",
+      "中国語訳があります。原文と訳文を別々の歌詞トラックに読み込みますか？"
+    ],
+    "原文和译文分轴": [
+      "Separate tracks",
+      "原文と訳文を分ける"
+    ],
+    "仅当前预览": [
+      "Import preview only",
+      "プレビューだけを読み込む"
+    ],
+    "保存后新建项目会先保存当前工程。直接覆盖会替换所有歌词轴和分组。追加为新轴会保留现有内容。": [
+      "Save and create a new project to keep the current project on disk. Overwrite replaces all lyric tracks and groups. Append keeps the existing tracks.",
+      "保存後に新規作成すると、現在のプロジェクトを先に保存します。上書きするとすべての歌詞トラックとグループを置き換えます。追加すると既存の内容を保持します。"
+    ],
+    "追加为新轴": [
+      "Append tracks",
+      "トラックを追加"
     ],
     "直接覆盖": [
       "Overwrite",
@@ -343,9 +371,9 @@
       "The timing editor already has project data. How would you like to import these lyrics?\n\n• Save and create saves your current project and imports the lyrics into a new one.\n• Overwrite replaces the current lyrics without saving them.\n• Cancel keeps your current project as it is.",
       "タイミングエディターにデータがあります。取り込み方法を選んでください。\n\n・保存して新規作成：現在のプロジェクトを保存し、新しいプロジェクトに歌詞を取り込みます。\n・上書き：現在の歌詞を保存せず、新しい歌詞で置き換えます。\n・キャンセル：取り込みを中止し、現在の内容を保持します。"
     ],
-    "第 5 步已打开项目「{project_name}」，其主字幕不是「{filename}」。\n要如何安置「{filename}」的打轴结果？\n\n· 新建视频渲染项目：先保存或放弃当前项目，再为这份打轴新建项目\n· 直接导入：替换当前项目的主字幕，样式与背景保留\n· 新建字幕轨道：作为副字幕源加入当前项目，与现有主字幕同时显示": [
-      "The open subtitle project “{project_name}” uses a different main track. How should “{filename}” be imported?\n\n• New project lets you save or discard the current project and create a project for these lyrics.\n• Replace main track keeps the current styling and background.\n• Add track displays these lyrics alongside the existing main track.",
-      "ステップ 5 で開いている「{project_name}」には別の主字幕があります。「{filename}」の取り込み方法を選んでください。\n\n・新規プロジェクト：現在のプロジェクトを保存または破棄して、新規作成します。\n・主字幕を置換：スタイルと背景を保持したまま、主字幕を置き換えます。\n・字幕トラックを追加：既存の主字幕と一緒に表示します。"
+    "第 5 步已打开其他项目「{project_name}」。\n如何导入「{filename}」的全部歌词轴和分组？\n\n· 新建视频渲染项目会先询问是否保存当前项目。\n· 直接导入会替换主字幕及其分轴，保留当前样式。\n· 新建字幕轨道会全部添加为副字幕源，保留主字幕和媒体。": [
+      "Another project, “{project_name}”, is open in step 5. How should all tracks and groups in “{filename}” be imported?\n\n• New project lets you save or discard the current project and create a project for these lyrics.\n• Replace main track replaces the main subtitles and their groups, keeping the style.\n• Add track adds all sources as secondary tracks, keeping the current main track and media.",
+      "ステップ 5 では別のプロジェクト「{project_name}」が開いています。「{filename}」の全トラックとグループの取り込み方法を選んでください。\n\n・新規プロジェクト：現在のプロジェクトを保存または破棄して、新規作成します。\n・主字幕を置換すると、現在のスタイルを保持して、主字幕とその分割トラックを置き換えます。\n・字幕トラックを追加すると、主字幕とメディアを保持して、すべてを副字幕として追加します。"
     ],
     "{label}（{status}）": [
       "{label} ({status})",

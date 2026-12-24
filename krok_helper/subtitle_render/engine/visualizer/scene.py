@@ -15,10 +15,12 @@ from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     COLOR_SCHEME_CUSTOM,
     COVER_CORNER,
+    MODE_ELEMENTS,
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
     follows_meter,
 )
+from krok_helper.subtitle_render.domain.visualizer_elements import VISUALIZER_ELEMENTS, elements_to_dict
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.engine.visualizer.cache import (
     VisualizerFeatureFile,
@@ -30,6 +32,24 @@ IMPLEMENTED_PRESETS = frozenset(VISUALIZER_PRESETS)
 """sidecar 已能绘制的预设；新增预设在 native 绘制完成前不放进这里。"""
 
 IR_SCHEMA = 1
+ELEMENTS_PRESET = "elements"
+"""场景描述里代替预设名：画 ``elements`` 列出的元件。"""
+
+
+def with_background_motion(scene: dict | None, source: BackgroundSource | None, *,
+                           start_ms: int = 0, end_ms: int = 86_400_000) -> dict | None:
+    """Attach the media effect to the bottom Skia layer, even without audio or lyrics."""
+    if source is None or source.motion.kind == "none":
+        return scene
+    motion = source.motion
+    base = scene if scene is not None else {
+        "schema": IR_SCHEMA, "preset": ELEMENTS_PRESET, "elements": {}, "start_ms": 0, "end_ms": 0,
+    }
+    return {**base, "background_motion": {
+        "kind": motion.kind, "density": motion.density / 100, "speed": motion.speed / 100,
+        "landscape": motion.kind == "hanami" and source.kind == "solid",
+        "start_ms": start_ms, "end_ms": end_ms,
+    }}
 
 
 @dataclass(frozen=True)
@@ -45,14 +65,8 @@ class VisualizerScene:
 
     def to_ir(self) -> dict[str, Any]:
         config = self.config.normalized()
-        ir: dict[str, Any] = {
+        window: dict[str, Any] = {
             "schema": IR_SCHEMA,
-            "preset": config.preset,
-            "variant": config.variant,
-            "color_scheme": config.color_scheme,
-            "show_background": config.show_background,
-            "intensity": round(float(config.intensity), 4),
-            "show_progress": config.show_progress,
             "start_ms": int(self.start_ms),
             "end_ms": int(self.end_ms),
             "features": {
@@ -62,6 +76,17 @@ class VisualizerScene:
                 "bands": self.features.band_count,
                 "rate": self.features.rate,
             },
+        }
+        if config.mode == MODE_ELEMENTS:
+            return {**window, **_elements_ir(config)}
+        ir = {
+            **window,
+            "preset": config.preset,
+            "variant": config.variant,
+            "color_scheme": config.color_scheme,
+            "show_background": config.show_background,
+            "intensity": round(float(config.intensity), 4),
+            "show_progress": config.show_progress,
         }
         if config.meter == "6/8" and follows_meter(config.preset, config.variant):
             ir["beat_division"] = 3  # 一拍是附点四分音符，内含三个八分音符
@@ -83,11 +108,45 @@ class VisualizerScene:
         return ir
 
 
+def _elements_ir(config: AudioVisualizerConfig) -> dict[str, Any]:
+    """只列出打开的元件；关闭的不占用绘制，也不会因为缺封面而报错。"""
+    saved = elements_to_dict(config.elements)
+    shown = {name: {key: value for key, value in saved[name].items() if key != "enabled"}
+             for name in VISUALIZER_ELEMENTS if name != "title" and saved[name]["enabled"]}
+    ir: dict[str, Any] = {"preset": ELEMENTS_PRESET, "elements": shown}
+    if config.cover_image and "cover" in shown:
+        ir["cover_image"] = config.cover_image
+    if info := song_info(config):
+        ir["song_info"] = info
+    return ir
+
+
+def uses_cover(config: AudioVisualizerConfig) -> bool:
+    return bool(config.cover_image) and (config.mode != MODE_ELEMENTS or config.elements.cover.enabled)
+
+
 def song_info(config: Optional[AudioVisualizerConfig]) -> Optional[dict[str, Any]]:
-    """歌曲信息栏的描述；字体在编译场景时才换成字体文件（见 ``song_info.py``）。"""
+    """歌曲信息栏的描述；字体在编译场景时才换成字体文件（见 ``song_info.py``）。
+
+    摆放元件时，歌名和歌手走标题管线，时间数字仍由进度条绘制。
+    """
     if config is None or not config.enabled:
         return None
     config = config.normalized()
+    if config.mode == MODE_ELEMENTS:
+        title, progress = config.elements.title, config.elements.progress
+        clock = progress.enabled and progress.time != "none"
+        words = title.enabled and (config.song_title or config.song_artist)
+        if not words and not clock:
+            return None
+        return {
+            **({"role_title": elements_to_dict(config.elements)["title"]} if words else {}),
+            "title": config.song_title if words else "",
+            "artist": config.song_artist if words else "",
+            "font_family": config.info_font,
+            "bold": config.info_bold,
+            "cover": False,
+        }
     if not config.show_song_info:
         return None
     return {
@@ -129,16 +188,18 @@ def config_for_background(
     background_source: Optional[BackgroundSource],
     background_video_path: Optional[Path] = None,
 ) -> Optional[AudioVisualizerConfig]:
-    """预设底图只代替纯色背景：视频或图片背景上不画，免得把背景整个遮住。"""
-    if config is None or not config.show_background:
+    """预设底图只代替没有动效的纯色背景，以免遮住用户选择的素材和动效。"""
+    if config is None or not config.show_background or config.mode == MODE_ELEMENTS:
         return config
-    if not has_media_background(background_source, background_video_path):
+    has_motion = background_source is not None and background_source.motion.kind != "none"
+    if not has_motion and not has_media_background(background_source, background_video_path):
         return config
     return replace(config, show_background=False)
 
 
 def require_supported_preset(config: AudioVisualizerConfig) -> None:
-    if config.normalized().preset not in IMPLEMENTED_PRESETS:
+    config = config.normalized()
+    if config.mode != MODE_ELEMENTS and config.preset not in IMPLEMENTED_PRESETS:
         raise ProcessingError(SourceMessage("这个音频可视化预设还没有实现，请先选择其他预设。"))
 
 
@@ -162,7 +223,7 @@ def prepare_visualizer_scene(
     require_supported_preset(config)
     if audio_path is None:
         raise ProcessingError(SourceMessage("音频可视化需要音频：请使用带音轨的视频背景，或加载独立音频。"))
-    if config.cover_image and not Path(config.cover_image).is_file():
+    if uses_cover(config) and not Path(config.cover_image).is_file():
         raise ProcessingError(SourceMessage("音频可视化的封面图片不存在：{path}", path=config.cover_image))
     if decoder is None:
         if ffmpeg_path is None:
@@ -180,6 +241,7 @@ def prepare_visualizer_scene(
 
 
 __all__ = [
+    "ELEMENTS_PRESET",
     "IMPLEMENTED_PRESETS",
     "VisualizerScene",
     "config_for_background",

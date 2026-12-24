@@ -1,0 +1,71 @@
+"""播放器场景选择器。小图直接用当前工程的背景、封面和歌名预览。"""
+from __future__ import annotations
+
+from PyQt6.QtCore import pyqtSignal
+from qfluentwidgets import FluentIcon as FIF
+
+from ....domain.player_scenes import PLAYER_SCENES
+from ..controls.effect_fields import EffectSection
+from ..text import bind, icon_tip
+from ..titles.settings import tool_button
+from .styles import STYLE_NAMES, StyleEntry, StyleStrip
+
+
+class PlayerGallery(EffectSection):
+    picked = pyqtSignal(str)
+    opened = pyqtSignal()
+
+    def __init__(self, parent):
+        super().__init__("播放器场景", parent)
+        self._chosen = ""
+        self._expanded = False
+        header = self.header.parentWidget()
+        self.back = tool_button(FIF.LEFT_ARROW, "上一个场景", lambda: self._step(-1), header)
+        self.forward = tool_button(FIF.RIGHT_ARROW, "下一个场景", lambda: self._step(1), header)
+        self.toggle = tool_button(FIF.CHEVRON_DOWN_MED, "展开场景", self._toggle, header)
+        self.header_layout.setSpacing(4)
+        for button in (self.back, self.forward, self.toggle):
+            self.header_layout.addWidget(button)
+        self.strip = StyleStrip(self, entries=tuple(StyleEntry(key, {}) for key in PLAYER_SCENES))
+        self.content_layout.setContentsMargins(12, 4, 12, 10)
+        self.content_layout.addWidget(self.strip)
+        self.strip.picked.connect(lambda entry: self.picked.emit(entry.key))
+        bind(self.strip.setToolTip, "保留当前歌曲和封面。右键点击自定义场景可导出或删除。")
+
+    def _step(self, direction: int) -> None:
+        keys = [card.entry.key for card in self.strip.cards]
+        origin = keys.index(self._chosen) if self._chosen in keys else (-1 if direction > 0 else 0)
+        self.picked.emit(keys[(origin + direction) % len(keys)])
+
+    def expand(self) -> None:
+        if not self._expanded and not self.toggle.isHidden():
+            self._toggle()
+
+    def _toggle(self) -> None:
+        self._expanded = not self._expanded
+        self._show_strip(True)
+        if self._expanded:
+            self.opened.emit()
+
+    def _show_strip(self, enabled: bool) -> None:
+        self.content_layout.parentWidget().setVisible(not enabled or self._expanded)
+        self.toggle.setIcon(FIF.UP if self._expanded else FIF.CHEVRON_DOWN_MED)
+        icon_tip(self.toggle, "收起场景" if self._expanded else "展开场景")
+
+    def show_choice(self, key: str, aspect: float, enabled: bool) -> None:
+        self._chosen = key if enabled else ""
+        self.strip.set_aspect(aspect)
+        self.strip.set_chosen(self._chosen)
+        if key.startswith("user:"):
+            bind(self.note.setText, "{name}", name=key[5:])
+        else:
+            bind(self.note.setText, STYLE_NAMES.get(key, "自定义布局"))
+        self.note.setVisible(enabled)
+        for button in (self.back, self.forward, self.toggle):
+            button.setVisible(enabled)
+        if not enabled:
+            self._expanded = False
+        self._show_strip(enabled)
+
+
+__all__ = ["PlayerGallery"]

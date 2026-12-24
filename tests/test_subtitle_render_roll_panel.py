@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
 
-from PyQt6.QtCore import QPoint, Qt, QTranslator
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtWidgets import QApplication
 
 from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -111,8 +111,7 @@ def test_roll_overview_reflows_and_retranslates_without_writing(qapp, monkeypatc
                                            ("zh_CN", "前黑", 760)):
             translator = None
             if language != "zh_CN":
-                translator = QTranslator()
-                assert translator.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
+                translator = localization.load_catalog(language)
             monkeypatch.setattr(localization, "_catalog", translator)
             retranslate_properties(panel)
             panel.resize(width, 600)

@@ -221,7 +221,7 @@ class RowSettings(QWidget):
         for axis, spin in (("x", self.x), ("y", self.y)):
             spin.show_values([view.distance(self.rows, axis)] if group is not None
                              else [getattr(view.item(row), f"offset_{axis}") for row in order])
-        self.size.show_values([view.title.scale_pct] if view.all(self.rows) else [view.item(row).scale_pct for row in order])
+        self.size.show_values(view.scales(self.rows))
         self.spacing.show_values(view.spacings(self.rows))
         whole = bool(view.whole(self.rows)) and all(done for _, _, done in view.runs(self.rows))
         bind(self._gap_label.setText, "行距" if whole else "与上一行间距")

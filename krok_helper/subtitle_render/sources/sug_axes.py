@@ -1,16 +1,7 @@
-"""SUG 分色分轴：把新解析的轴集合对齐到渲染器当前槽位（纯逻辑）。
+"""SUG 输出重载。按工程、编辑轴和分组 ID 迁移本地编辑。
 
-宿主的「主字幕 + 副字幕源」模型里，一个 ``.sug`` 按分组拆出多个轴：主分
-组占主字幕槽位，其余组各占一个副字幕源。本模块只做无 UI 的重载规划——
-
-- 单轴（项目无 ``axis_groups``）：所有槽位共用同一份完整解析，等价于既有
-  LRC 多源共文件的重载语义（``plan_single_axis_reload``）；
-- 分轴：副源按「分组名 → 歌手集合」两级匹配回新解析，匹配到的做本地编
-  辑迁移（``merge_reloaded_track``），消失的组移除、新增的组追加
-  （``plan_split_axis_reload``）。
-
-时间口径：过滤只删行删字，所有保留元素与未拆分轨道逐毫秒一致；因此重载
-合并可以直接复用单轴轨道的 ``merge_reloaded_track``。
+仅旧工程记录缺少 ID 时，才按唯一名称或唯一歌手集合匹配。独立追加的
+SUG 包含全部输出，作为主字幕加载时则由主槽位承接工程级主输出。
 """
 
 from __future__ import annotations
@@ -23,7 +14,7 @@ from krok_helper.subtitle_render.sources.reload import (
     TrackReloadMerge,
     merge_reloaded_track,
 )
-from krok_helper.subtitle_render.sources.sug import SugAxisTrack
+from krok_helper.subtitle_render.sources.sug import SugAxisTrack, match_legacy_sug_output
 
 
 @dataclass
@@ -33,7 +24,7 @@ class AxisSlotState:
     track: TimingTrack
     """当前轨道，可能叠加了渲染器本地编辑。"""
 
-    baseline: TimingTrack
+    baseline: TimingTrack | None
     """上一次接受的源解析（无本地编辑）；缺省时退化为 ``track``。"""
 
     name: str | None = None
@@ -42,14 +33,19 @@ class AxisSlotState:
     singer_ids: frozenset[str] | None = None
     """轴的歌手集合；``None`` = 未过滤（整份内容）。"""
 
+    @property
+    def source_id(self) -> tuple[str, str, str | None] | None:
+        return self.track.sug_source_id
+
 
 @dataclass(frozen=True)
 class AxisExtraAddition:
     """重载后新出现、需要追加为副字幕源的轴。"""
 
     name: str
-    singer_ids: frozenset[str]
+    singer_ids: frozenset[str] | None
     track: TimingTrack
+    baseline: TimingTrack | None = None
 
 
 @dataclass(frozen=True)
@@ -157,54 +153,72 @@ def plan_split_axis_reload(
     axes: list[SugAxisTrack],
     style: Style | None = None,
 ) -> AxisReloadPlan:
-    """分轴重载：副源按名称/歌手集合匹配新分组，消失移除、新增追加。"""
+    """Match by persistent identity, including promotion or demotion of the primary."""
+    # Older partial bindings only held secondary groups. A newly appended
+    # SUG always owns the complete output set, including its primary.
+    if primary is None and not any(slot.source_id for _, slot in axis_extra_slots):
+        axes = [axis for axis in axes if not axis.is_primary]
+    slots = list(axis_extra_slots)
+    if primary is not None:
+        slots.insert(0, (-1, primary))
+    matched = {}
+    # Reserve known IDs before handling older snapshots without source identity.
+    for index, slot in sorted(slots, key=lambda pair: pair[1].source_id is None):
+        if (index == -1 and slot.source_id is None and not slot.name
+                and slot.singer_ids is None and len(axes) == 1):
+            position = 0
+        else:
+            position = _match_axis_candidate(axes, set(matched), slot)
+        if position is not None and position not in matched:
+            matched[position] = (index, slot)
 
-    primary_merge = (
-        _merge_if_changed(primary, primary_axis.track, style)
-        if primary is not None
-        else None
-    )
-
-    candidates = [axis for axis in axes if not axis.is_primary]
-    matched_positions: set[int] = set()
-    extra_updates: list[AxisExtraUpdate] = []
-    removed_extra_indices: list[int] = []
-
-    for extra_index, slot in axis_extra_slots:
-        position = _match_axis_candidate(candidates, matched_positions, slot)
-        if position is None:
-            removed_extra_indices.append(extra_index)
+    primary_merge = None
+    extra_updates = []
+    additions = []
+    retained = set()
+    conflicts = []
+    for pos, axis in enumerate(axes):
+        is_main = primary is not None and axis is primary_axis
+        old_index, slot = matched.get(pos, (None, None))
+        ids = axis.singer_ids if axis.is_split else None
+        if slot is None:
+            if is_main:
+                primary_merge = TrackReloadMerge(axis.track, structure_changed=True)
+            else:
+                additions.append(AxisExtraAddition(axis.name, ids, axis.track))
             continue
-        matched_positions.add(position)
-        merge = _merge_if_changed(slot, candidates[position].track, style)
-        if merge is not None:
-            extra_updates.append(
-                AxisExtraUpdate(
-                    index=extra_index,
-                    merge=merge,
-                    candidate=candidates[position].track,
-                    singer_ids=candidates[position].singer_ids,
-                    name=candidates[position].name,
-                )
-            )
-
-    additions = tuple(
-        AxisExtraAddition(
-            name=axis.name,
-            singer_ids=axis.singer_ids,
-            track=axis.track,
+        merge = _merge_slot(slot, axis.track, style)
+        changed = (
+            merge.track != slot.track
+            or slot.source_id != axis.track.sug_source_id
+            or (slot.name is not None and slot.name != axis.name)
+            or ((slot.singer_ids is not None or old_index != -1) and slot.singer_ids != ids)
         )
-        for position, axis in enumerate(candidates)
-        if position not in matched_positions
-    )
+        if is_main:
+            if changed or old_index != -1:
+                primary_merge = merge
+        elif old_index == -1:
+            conflicts.extend(merge.conflicts)
+            additions.append(AxisExtraAddition(axis.name, ids, merge.track, axis.track))
+        else:
+            retained.add(old_index)
+            if changed:
+                extra_updates.append(AxisExtraUpdate(old_index, merge, axis.track, ids, axis.name))
 
+    removed_extra_indices = [i for i, _ in axis_extra_slots if i not in retained]
+    consumed = {index for index, _ in matched.values()}
+    for index, slot in slots:
+        if index not in consumed:
+            conflicts.extend(_merge_slot(slot, TimingTrack(), style).conflicts)
+            if slot.baseline and slot.track.display_timing != slot.baseline.display_timing:
+                conflicts.append(slot.name or "SUG")
     merges = _plan_merges(primary_merge, extra_updates)
     return AxisReloadPlan(
         primary_merge=primary_merge,
         extra_updates=tuple(extra_updates),
-        extra_additions=additions,
+        extra_additions=tuple(additions),
         removed_extra_indices=tuple(removed_extra_indices),
-        conflicts=tuple(
+        conflicts=tuple(conflicts) + tuple(
             dict.fromkeys(conflict for merge in merges for conflict in merge.conflicts)
         ),
         structure_changed=bool(
@@ -252,18 +266,12 @@ def _match_axis_candidate(
     matched_positions: set[int],
     slot: AxisSlotState,
 ) -> int | None:
-    """同名分组优先；改名后按歌手集合回退，尽量把本地编辑迁移过去。"""
-
-    if slot.name:
-        for position, axis in enumerate(candidates):
-            if position in matched_positions:
-                continue
-            if axis.name == slot.name:
-                return position
-    if slot.singer_ids:
-        for position, axis in enumerate(candidates):
-            if position in matched_positions:
-                continue
-            if axis.singer_ids == slot.singer_ids:
-                return position
-    return None
+    """Never fall back to a display name when a persistent ID is known."""
+    if slot.source_id is not None:
+        return next(
+            (i for i, axis in enumerate(candidates)
+             if axis.track.sug_source_id == slot.source_id and i not in matched_positions),
+            None,
+        )
+    position = match_legacy_sug_output([axis.spec for axis in candidates], slot.name, slot.singer_ids)
+    return position if position not in matched_positions else None

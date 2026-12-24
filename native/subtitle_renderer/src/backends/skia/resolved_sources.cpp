@@ -139,8 +139,22 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
         if (prepared.lines.empty() || (!timed && prepared.lines.size() > 32)
             || !prepared.viewport.isIdentity() || prepared.lineBand.image)
             throw BackendError("Skia 标题布局无效");
+        ::subtitle::skia::ResolvedLine::TitlePlacement placement;
+        if (title.contains("placement")) {
+            const auto values = title.value("placement").toArray();
+            if (values.size() != 4) throw BackendError("Skia 标题摆放参数无效");
+            const auto number = [&](int slot) {
+                return float(values.at(slot).toDouble(std::numeric_limits<double>::quiet_NaN()));
+            };
+            placement = {number(0), number(1), number(2), number(3)};
+            if (!(placement.scale > 0 && placement.scale <= 8192)
+                || !(std::abs(placement.x) <= 1.e8f && std::abs(placement.y) <= 1.e8f)
+                || !(placement.opacity >= 0 && placement.opacity <= 1))
+                throw BackendError("Skia 标题摆放参数无效");
+        }
         for (auto& line : prepared.lines) {
             line.title = true;
+            line.titlePlacement = placement;
             if (timed) {
                 lines.push_back(std::move(line));
                 continue;

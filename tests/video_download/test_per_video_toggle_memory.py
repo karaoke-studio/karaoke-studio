@@ -65,7 +65,6 @@ def test_toggling_the_boxes_is_remembered_in_settings(page) -> None:
 
 
 def test_language_switch_keeps_task_data_templates_and_input_selection(page, monkeypatch) -> None:
-    from PyQt6.QtCore import QTranslator
     from krok_helper import localization
     from krok_helper.video_download.download_task import NAMING_RULE_CUSTOM, TASK_STATUS_DOWNLOADING
     from krok_helper.video_download.video_download_page import BilibiliAccountProfile
@@ -86,8 +85,7 @@ def test_language_switch_keeps_task_data_templates_and_input_selection(page, mon
     widget.link_input.setPlainText("BV1 / 尚未解析")
     widget._set_parse_status("下载完成：{title}", title=task.title)
     for code in ("en_US", "ja_JP"):
-        catalog = QTranslator()
-        assert catalog.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        catalog = localization.load_catalog(code)
         monkeypatch.setattr(localization, "_catalog", catalog)
         widget.retranslate_ui()
         assert widget._running_workers[task.task_id] is worker

@@ -23,6 +23,8 @@ class EditRestorePort(Protocol):
 
     def _restore_roll(self, segment: str, config: object, titles: object) -> bool: ...
 
+    def _restore_visualizer(self, config: object) -> bool: ...
+
     def _restore_char_roles(
         self, track_index: int, row: int, labels: object
     ) -> bool: ...
@@ -122,17 +124,22 @@ def _restore_command(
             indices, new_tracks if use_new_value else old_tracks
         )
     if kind == "style_tracks":
-        _kind, old_style, new_style, indices, old_tracks, new_tracks = command
-        return restorer._restore_style_and_tracks(
+        _kind, old_style, new_style, indices, old_tracks, new_tracks, *song = command
+        restored = restorer._restore_style_and_tracks(
             new_style if use_new_value else old_style,
             indices,
             new_tracks if use_new_value else old_tracks,
         )
+        if restored and song:
+            return restorer._restore_visualizer(song[1 if use_new_value else 0])
+        return restored
     if kind == "style":
         return restorer._restore_style(command[2] if use_new_value else command[1])
     if kind == "roll":
         _, segment, before, after = command
         return restorer._restore_roll(segment, *(after if use_new_value else before))
+    if kind == "visualizer":
+        return restorer._restore_visualizer(command[2] if use_new_value else command[1])
     if kind == "screen":
         _kind, old_screen, old_style, new_screen, new_style, _timestamp = command
         return restorer._restore_screen(

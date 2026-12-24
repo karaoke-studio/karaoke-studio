@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
@@ -76,9 +77,24 @@ __all__ = [
     "LyricsResultsDelegate",
     "LyricsSearchHost",
     "LyricsSearchPage",
+    "TimingLyrics",
 ]
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class TimingLyrics:
+    """The selected preview and, if available, the other language from the same result."""
+
+    original: str | None
+    translation: str | None = None
+    preview_translation: bool = False
+
+    def preview_only(self) -> TimingLyrics:
+        if self.preview_translation:
+            return TimingLyrics(None, self.translation, True)
+        return TimingLyrics(self.original)
 
 
 @runtime_checkable
@@ -367,6 +383,25 @@ class LyricsSearchPage(QWidget):
         self._refresh_lyrics_source_guide()
         self.lyrics_results_table.viewport().update()
         self._timestamps.refresh_color()
+
+    def tracks_for_timing(self) -> TimingLyrics | None:
+        """Freeze both previews before the host starts a lazy page load or an async save."""
+        selected = self.current_lyrics_for_timing()
+        if not selected:
+            return None
+        candidate = self.lyrics_selected_candidate
+        if not candidate.has_translation:
+            return TimingLyrics(selected)
+        translated = self._current_lyrics_language() == LYRICS_LANGUAGE_TRANSLATION
+        other = build_lyrics_preview(
+            candidate,
+            self._current_lyrics_preview_mode(),
+            strip_intro_lines=self.lyrics_strip_intro_checkbox.isChecked(),
+            language=LYRICS_LANGUAGE_ORIGINAL if translated else LYRICS_LANGUAGE_TRANSLATION,
+        ).text.strip() or None
+        if translated:
+            return TimingLyrics(other, selected, True)
+        return TimingLyrics(selected, other)
 
     def current_lyrics_for_timing(self) -> str | None:
         """当前选中歌词的正文，供外壳交给第 4 步打轴。

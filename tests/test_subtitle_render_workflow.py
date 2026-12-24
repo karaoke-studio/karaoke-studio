@@ -1427,6 +1427,7 @@ def _bind_undo_host(track, extra_sources=()):
         setattr(host, name, getattr(W, name).__get__(host))
     host._refresh_after_display_edit = host.refreshed.append
     host._active_source_index = 0
+    host._property_panel = SimpleNamespace(refresh_roll_context=lambda: None)
     host._lyrics_panel = SimpleNamespace(
         refresh_row_effect=lambda row: None, refresh_row_effects=lambda rows: None)
     host._STYLE_UNDO_MERGE_WINDOW_S = W._STYLE_UNDO_MERGE_WINDOW_S

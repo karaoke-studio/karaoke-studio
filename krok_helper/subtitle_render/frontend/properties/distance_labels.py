@@ -12,12 +12,15 @@ WHITE = QColor("#e9edf6")  # Follows from the settings.
 AMBER = QColor("#ffae58")  # Out of the picture, or overlapping.
 
 
-def label_text(value: float) -> str:
-    return f"{round(value)} px"
+MIXED = "—"  # Several rows have different numbers.
 
 
-def label_box(painter: QPainter, center: QPointF, value: float) -> QRectF:
-    box = QRectF(0, 0, max(48, painter.fontMetrics().horizontalAdvance(label_text(value)) + 14), 22)
+def label_text(value: float | None, unit: str = " px") -> str:
+    return MIXED if value is None else f"{round(value)}{unit}"
+
+
+def label_box(painter: QPainter, center: QPointF, text: str) -> QRectF:
+    box = QRectF(0, 0, max(48, painter.fontMetrics().horizontalAdvance(text) + 14), 22)
     box.moveCenter(center)
     return box
 
@@ -29,12 +32,12 @@ def kept_inside(box: QRectF, area: QRectF) -> QRectF:
     return box
 
 
-def paint_label(painter: QPainter, box: QRectF, value: float, color: QColor) -> None:
+def paint_label(painter: QPainter, box: QRectF, text: str, color: QColor) -> None:
     painter.setPen(QPen(color, .8))
     painter.setBrush(QColor("#192232"))
     painter.drawRoundedRect(box, 5, 5)
     painter.setPen(color)
-    painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label_text(value))
+    painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
 
 class DistanceEditor(QSpinBox):
@@ -42,14 +45,23 @@ class DistanceEditor(QSpinBox):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self._before = 0
         self.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.setRange(-LIMIT, LIMIT)
-        self.setSuffix(" px")
         self.setFixedSize(108, 32)
         self.hide()
 
-    def open_at(self, box: QRectF, value: float) -> None:
-        self.setValue(round(value))
+    @property
+    def changed(self) -> bool:
+        return self.value() != self._before
+
+    def open_at(self, box: QRectF, value: float | None, unit: str = " px", limits=(-LIMIT, LIMIT)) -> None:
+        low, high = limits
+        # Below the lowest number, so leaving it as it is does not make the rows alike.
+        self._before = low - 1 if value is None else round(value)
+        self.setSpecialValueText(MIXED if value is None else "")
+        self.setRange(min(low, self._before), high)
+        self.setSuffix(unit)
+        self.setValue(self._before)
         around = self.parentWidget().size() - self.size()
         self.move(max(0, min(int(box.left()), around.width())), max(0, min(int(box.top()), around.height())))
         self.show()

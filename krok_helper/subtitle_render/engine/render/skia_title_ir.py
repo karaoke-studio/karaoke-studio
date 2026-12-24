@@ -275,6 +275,19 @@ class TitleRowView:
             yield from _moving_lines(title, [line], [(begin, begin + self.slot_ms // 2, 0, 0)])
 
 
+def _fit_title(title, rows, width, height, dpr):
+    """Fit the measured block into a fraction of the canvas without stretching glyphs."""
+    box = title['fit_box']
+    block = sum(h for _, h in rows) + (len(rows) - 1) * title['line_gap_px']
+    scale = min(width * box['width'] / max(1, max(w for w, _ in rows)),
+                height * box['height'] / max(1, block))
+    anchor = {'left': 0., 'center': .5, 'right': 1.}[box['align']]
+    x = width * (box['x'] + (anchor - .5) * box['width'] - anchor * scale)
+    y = height * (box['y'] - .5 * scale)
+    # Resolved glyphs are in device pixels, including on small thumbnail canvases.
+    return [scale, x * dpr, y * dpr, box['opacity']]
+
+
 def build_title_sources(titles, project, build_source, *, row_view=None, **kwargs):
     sources = []
     for title in titles:
@@ -296,9 +309,13 @@ def build_title_sources(titles, project, build_source, *, row_view=None, **kwarg
                                                    **{**kwargs, 'roll_shift_ms': 0})})
             continue
         style = title_style(title)
+        sizes = []
         source = build_source(TimingTrack(lines=lines), style, title=title,
+                              on_title_rows=sizes.extend if 'fit_box' in title else None,
                               **{**kwargs, 'roll_shift_ms': 0})
         item = {'windows': windows, 'source': source}
+        if sizes:
+            item['placement'] = _fit_title(title, sizes, kwargs['width'], kwargs['height'], kwargs.get('dpr', 1))
         # 两端共享标题显示窗口；未启用冰晶的方向仍使用普通淡变。
         for field in ('entry_effect', 'exit_effect'):
             if title.get(field) == 'crystal_shatter':

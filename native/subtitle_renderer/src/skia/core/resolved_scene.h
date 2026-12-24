@@ -89,6 +89,9 @@ struct ResolvedLine {
     // A title stays below the lyrics and outside their viewport. Without titleWindows it is
     // timed and animated like a lyric line.
     bool title = false;
+    // Optional placement of a whole title block, computed from its measured rows.
+    struct TitlePlacement { float scale = 1.f, x = 0.f, y = 0.f, opacity = 1.f; };
+    TitlePlacement titlePlacement;
     // One continuous wipe front clips every path in the group. Unit clocks
     // are final values; neither grouping nor timing is resolved while drawing.
     std::vector<ResolvedRubyGroup> rubyGroups;

@@ -1,5 +1,5 @@
 import pytest
-from PyQt6.QtCore import QEvent, QPoint, QTranslator, Qt
+from PyQt6.QtCore import QEvent, QPoint, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QLabel
@@ -17,8 +17,7 @@ from post_filter_fixture import filter_style, first_filter, line_filter
 def _use_catalog(monkeypatch, language):
     translator = None
     if language != "zh_CN":
-        translator = QTranslator()
-        assert translator.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
+        translator = localization.load_catalog(language)
     monkeypatch.setattr(localization, "_catalog", translator)
 
 

@@ -96,6 +96,33 @@ def _job(fps: int | float) -> RenderJob:
     )
 
 
+def test_gif_export_and_preview_share_variable_delays_and_repeat(tmp_path, qapp):
+    from krok_helper.subtitle_render.frontend.preview.gif_frames import _Decoder
+    from krok_helper.subtitle_render.engine.export.export_command import background_scale_chain
+    from dataclasses import replace
+
+    # Change only the test fixture's delay fields to 60, 130, and 210 ms.
+    path = tmp_path / "loop.GIF"
+    data = bytearray((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
+    offset = 0
+    for delay in (6, 13, 21):
+        offset = data.index(b"\x21\xf9\x04", offset) + 4
+        data[offset] = delay
+    path.write_bytes(data)
+    source = BackgroundSource(kind="image", path=str(path))
+    job = replace(_job(60), background_source=source)
+    chain = background_scale_chain(job, 3)
+    assert "size=1,setpts=N" not in chain and "fps=60:round=up" in chain
+    ticks = list(range(121))
+    actual = _decode_ticks(background_input_args(source, job, 3), "scale=8:8,fps=60:round=up", ticks)
+    decoder = _Decoder(str(path), 0)
+    for tick in reversed(ticks):
+        ms = tick * 1000 // 60
+        index, image = decoder.read(ms)
+        assert actual[tick] == index == (0 if ms % 400 < 60 else 1 if ms % 400 < 190 else 2)
+        assert image.pixelColor(1, 1).name() == ("#ff0000", "#00ff00", "#0000ff")[index]
+
+
 def test_fractional_sequence_switch_boundary_matches_preview(tmp_path: Path) -> None:
     """29.97@60：near 的「提前一帧换图」缺陷必须被 round=up 修正。"""
     pattern = _write_color_sequence(tmp_path)

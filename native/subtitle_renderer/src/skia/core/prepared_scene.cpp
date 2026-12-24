@@ -64,6 +64,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         Line line{{}, source.startMs, source.endMs};
         line.titleWindows = source.titleWindows;
         line.title = source.title;
+        line.titlePlacement = source.titlePlacement;
         line.roleBodyPaints = source.roleBodyPaints;
         line.noWipe = source.noWipe;
         line.wipeRightToLeft = source.wipeRightToLeft;
@@ -624,7 +625,14 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
             continue;
         }
         float crystalProgress = 0.f;
-        const float opacity = titleOpacity(line, tMs, &crystalProgress);
+        const auto& place = line.titlePlacement;
+        const float opacity = titleOpacity(line, tMs, &crystalProgress) * place.opacity;
+        const bool positioned = place.scale != 1.f || place.x != 0.f || place.y != 0.f;
+        SkAutoCanvasRestore restoreTitle(&canvas, positioned);
+        if (positioned) {
+            canvas.translate(place.x, place.y);
+            canvas.scale(place.scale, place.scale);
+        }
         if (opacity <= 0.f) releaseGlowCaches(line);
         else if (crystalProgress > 0.f) {
             const auto& crystal = line.visualEntry.kind == VisualExitKind::Crystal ? line.visualEntry : line.visualExit;

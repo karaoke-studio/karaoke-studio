@@ -66,6 +66,7 @@ private:
         std::vector<ResolvedLine::Translation> translations;
         std::vector<ResolvedLine::TitleWindow> titleWindows;
         bool title = false;
+        ResolvedLine::TitlePlacement titlePlacement;
         SkPoint translationAt(int timeMs) const;
         SkRect lineBand = SkRect::MakeEmpty();
         LineBandTransition lineBandTransition;

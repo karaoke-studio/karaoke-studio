@@ -1,4 +1,8 @@
-"""Compile the workbench's bilingual source catalogs with Qt Linguist's lrelease."""
+"""Compile the catalogs that Qt loads itself with Qt Linguist's lrelease.
+
+These are the standalone updater's and the English supplement for SUG. The workbench
+reads its own JSON catalogs directly (``krok_helper.localization.load_catalog``).
+"""
 
 from __future__ import annotations
 
@@ -84,7 +88,6 @@ def main() -> None:
     args = parser.parse_args()
     if not args.lrelease:
         parser.error("Pass the path to the Qt Linguist lrelease executable with --lrelease")
-    compile_catalogs(CATALOG_DIR, "workbench", args.lrelease)
     compile_catalogs(UPDATER_CATALOG_DIR, "updater", args.lrelease)
     with tempfile.TemporaryDirectory() as directory:
         source_path = Path(directory) / "embedded_sug.en_US.ts"

@@ -8,10 +8,11 @@ from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
-from .distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, paint_label
+from .distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, label_text, paint_label
 from .layout_edit import ALIGN, bounded, move_rows, row_boxes
 from .text import bind, t
 from ..widgets.theme import palette
+from ..widgets.trackpad import is_trackpad_scroll, pinch_factor, scroll_offset
 
 GUIDE = QColor("#8494ad")
 
@@ -32,6 +33,7 @@ class LayoutCanvas(QWidget):
         self.ruby = False  # The readings are selected.
         self.zoom = 1.0
         self.pan = QPointF()
+        self.scroll_pans = False  # Two fingers move the picture instead of the page around it.
         self.guides = self.snap = True
         self.rulers = False
         self.frame = self.rendered = self.background = None
@@ -139,9 +141,9 @@ class LayoutCanvas(QWidget):
                 draw(row.layer.image, row.layer.origin, (boxes[row.slot].topLeft() - QPointF(*row.rect[:2])) * scale)
 
     def _label(self, p, key, center, value, color):
-        rect = kept_inside(label_box(p, center, value), QRectF(self.rect()))
+        rect = kept_inside(label_box(p, center, label_text(value)), QRectF(self.rect()))
         self._labels[key] = (rect, value)
-        paint_label(p, rect, value, color)
+        paint_label(p, rect, label_text(value), color)
 
     def _draw_guides(self, p, r, scale):
         layout = self.draft
@@ -449,8 +451,19 @@ class LayoutCanvas(QWidget):
         self._space = False
         super().focusOutEvent(event)
 
+    def event(self, event):
+        factor = pinch_factor(event)
+        if factor is None:
+            return super().event(event)
+        self.set_zoom(self.zoom * factor, self.mapFromGlobal(event.globalPosition()))
+        event.accept()
+        return True
+
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.set_zoom(self.zoom * 1.15 ** (event.angleDelta().y() / 120), event.position())
+        elif self.scroll_pans and is_trackpad_scroll(event):
+            self.pan = self.pan + scroll_offset(event, self.viewport()[0], QRectF(self.rect()))
+            self.update()
         else:
             event.ignore()

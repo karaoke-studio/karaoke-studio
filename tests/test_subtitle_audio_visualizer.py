@@ -1448,9 +1448,10 @@ def test_editor_gallery_stays_apart_in_a_real_panel(qapp) -> None:
         panel.show()
         panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, preset="hud_radar"))
         panel.setCurrentIndex(property_page_index("background"))
+        panel._background_views.show_view("visualizer")
         for _ in range(5):
             QApplication.processEvents()
-        ed = panel._audio_visualizer_editor
+        ed = panel._visualizer_board.scene_editor
         assert ed._gallery.isVisible() and ed._gallery._columns >= 2
         _assert_cards_do_not_overlap(ed)
     finally:
@@ -1459,16 +1460,12 @@ def test_editor_gallery_stays_apart_in_a_real_panel(qapp) -> None:
 
 
 def test_editor_follows_the_interface_language(editor, monkeypatch) -> None:
-    from PyQt6.QtCore import QTranslator
-
     from krok_helper import localization
     from krok_helper.localization import refresh_bound_text
 
     host, ed, _emitted = editor
     ed.set_config(AudioVisualizerConfig(enabled=True))
-    translator = QTranslator()
-    assert translator.load(str(localization._CATALOG_DIR / "workbench.en_US.qm"))
-    monkeypatch.setattr(localization, "_catalog", translator)
+    monkeypatch.setattr(localization, "_catalog", localization.load_catalog("en_US"))
     refresh_bound_text(host)
     assert ed._variant_combo.currentText() == "Ring spikes"
     assert ed._progress_check.text() == "Show playback progress"
@@ -1492,7 +1489,11 @@ def test_preset_backdrop_only_replaces_a_solid_background(tmp_path) -> None:
 
     config = AudioVisualizerConfig(enabled=True, show_background=True)
     video = tmp_path / "v.mp4"
+    from krok_helper.subtitle_render.domain.background import BackgroundMotion
+
     assert config_for_background(config, BackgroundSource(kind="solid"), None).show_background
+    animated = BackgroundSource(motion=BackgroundMotion("hanami"))
+    assert not config_for_background(config, animated, None).show_background
     assert config_for_background(config, None, None).show_background
     for source in (BackgroundSource(kind="video", path=str(video)), BackgroundSource(kind="image", path="a.png"),
                    BackgroundSource(kind="image_sequence", path="f_%04d.png")):

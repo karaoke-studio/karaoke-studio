@@ -450,6 +450,111 @@ def test_toolbar_reversal_keeps_drawn_gradient_editable(panel):
     assert panel._current_paint_fill().gradient_stops == stops
 
 
+def _drag_hue(row, value, *, release=True):
+    """Drag by the round handle, which keeps mouse presses to itself."""
+    slider = row.control._slider
+    handle = slider.handle
+    start = handle.rect().center()
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
+    travel = slider.grooveLength / (slider.maximum() - slider.minimum())
+    middle = slider.handle.width() / 2
+    for target in (value // 2, value):
+        x = round((target - slider.minimum()) * travel + middle)
+        QTest.mouseMove(slider, QPoint(x, 11))
+    if release:
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=start)
+
+
+def test_hue_drag_previews_then_writes_once(panel):
+    from krok_helper.subtitle_render.domain.hue_shift import shift_hue
+
+    stops = [(0, "#C2003A"), (40, "#FFFFFF"), (100, "#80FF8A3D")]
+    panel._update_current_fill(mode="gradient_horizontal", gradient_stops=stops)
+    row, canvas = panel._gradient_hue_row, panel._role_editor.canvas
+    assert row.isHidden()
+    panel._gradient_hue_btn.click()
+    assert row.isVisible() and row.control.value() == 0
+    events = []
+    panel.styleChanged.connect(lambda _style: events.append("write"))
+    panel.styleEditBoundary.connect(lambda: events.append("boundary"))
+
+    _drag_hue(row, 60, release=False)
+    degrees = row.control.value()
+    assert abs(degrees - 60) <= 2 and not events
+    expected = [(p, shift_hue(c, degrees)) for p, c in stops]
+    assert panel._current_paint_fill().gradient_stops == stops
+    assert panel._gradient_editor.stops == expected
+    assert canvas._preview_style.karaoke_colors.after.text.gradient_stops == expected
+    QTest.mouseRelease(row.control._slider.handle, Qt.MouseButton.LeftButton)
+    assert events == ["boundary", "write", "boundary"]
+    fill = panel._current_paint_fill()
+    assert fill.gradient_stops == expected and fill.gradient_stops[1] == (40, "#FFFFFF")
+    assert (fill.start_color, fill.end_color) == (expected[0][1], expected[-1][1])
+    assert canvas._preview_style is None
+
+    # Later angles still count from the first colors, so nothing drifts.
+    for value in (-170, 33, 91):
+        row.control._spin.setValue(value)
+    assert panel._current_paint_fill().gradient_stops == [(p, shift_hue(c, 91)) for p, c in stops]
+    row.control._spin.setValue(0)
+    assert panel._current_paint_fill().gradient_stops == stops
+
+
+def test_hue_starts_over_after_other_edits_slots_and_reopening(panel):
+    stops = [(0, "#C2003A"), (100, "#FF8A3D")]
+    panel._update_current_fill(mode="gradient_radial", gradient_stops=stops)
+    row, button = panel._gradient_hue_row, panel._gradient_hue_btn
+    button.click()
+    undo = deepcopy(panel.subtitle_style)
+    row.control._spin.setValue(50)
+    shifted = panel._current_paint_fill().gradient_stops
+    assert shifted != stops
+    panel.set_style(undo)
+    assert row.control.value() == 0 and panel._current_paint_fill().gradient_stops == stops
+
+    row.control._spin.setValue(50)
+    panel._gradient_editor.select_stop(0)
+    assert row.control.value() == 50  # Selecting a stop edits nothing.
+    panel._gradient_editor.set_selected_color("#00FF00")
+    assert row.control.value() == 0
+    edited = panel._current_paint_fill().gradient_stops
+    assert edited[0] == (0, "#00FF00")
+
+    row.control._spin.setValue(50)
+    panel._role_editor._pick(1, "main", "text")
+    assert row.control.value() == 0
+    panel._role_editor._pick(0, "main", "text")
+    after = panel._current_paint_fill().gradient_stops
+    button.click()
+    button.click()
+    assert row.isVisible() and row.control.value() == 0
+    assert panel._current_paint_fill().gradient_stops == after
+
+
+def test_hue_keeps_drawn_route_and_turns_split_bands(panel):
+    from krok_helper.subtitle_render.domain.gradient_path import anchor_route, bake_path
+    from krok_helper.subtitle_render.domain.hue_shift import shift_hue
+
+    route = anchor_route(["#C2003A", "#FF8A3D"])
+    panel._update_current_fill(mode="gradient_horizontal", gradient_path=route,
+                               gradient_stops=bake_path(route, "#C2003A", "#FF8A3D"))
+    panel._gradient_hue_btn.click()
+    panel._gradient_hue_row.control._spin.setValue(45)
+    path = panel._current_paint_fill().gradient_path
+    assert [c for _, c in path.anchors] == [shift_hue(c, 45) for _, c in route.anchors]
+
+    bands = [(0, "#E60026"), (30, "#888888"), (60, "#7A0010"), (100, "#7A0010")]
+    panel._update_current_fill(mode="split_vertical", split_stops=bands)
+    panel._split_hue_btn.click()
+    _drag_hue(panel._split_hue_row, -90)
+    degrees = panel._split_hue_row.control.value()
+    fill = panel._current_paint_fill()
+    assert fill.split_stops == [(p, shift_hue(c, degrees)) for p, c in bands]
+    assert (fill.split_top_color, fill.split_bottom_color) == (fill.split_stops[0][1], fill.split_stops[2][1])
+    assert fill.split_position_pct == 30
+    assert fill.gradient_path == path
+
+
 def test_toolbar_preserves_split_bands_and_solid_clipboard(panel, qapp):
     color = "#80ABCDEF"
     panel._update_current_fill(mode="solid", color=color)

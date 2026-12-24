@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from krok_helper.messages import SourceMessage
 from krok_helper.models import MediaInfo
 from krok_helper.subtitle_render.domain.audio_visualizer import (
     AudioVisualizerConfig,
@@ -42,6 +43,11 @@ from krok_helper.subtitle_render.serialization.timing import (
     track_page_plan_to_dict,
 )
 from krok_helper.subtitle_render.sources.line_groups import source_line_group_to_dict
+from krok_helper.subtitle_render.sources.sug import (
+    SugSnapshot,
+    match_legacy_sug_output,
+    saved_sug_source_id,
+)
 
 
 def _sync_scanline_image_search_roots(project_path: Optional[Path]) -> None:
@@ -67,7 +73,9 @@ _PROJECT_OWNED_KEYS = frozenset(
         "subtitle_path",
         "subtitle_sug_axis_singer_ids",
         "subtitle_sug_axis_name",
+        "subtitle_sug_source_id",
         "source_line_group",
+        "display_timing",
         "video_path",
         "audio_path",
         "style",
@@ -133,6 +141,8 @@ class ExtraSubtitleSource:
 
     source_baseline: Optional[TimingTrack] = None
     """该源上一次接受的解析基线（供分轴重载合并本地编辑；不持久化）。"""
+    snapshot: bool = False
+    """内存交接的轴不监视磁盘文件。"""
 
 
 @dataclass(frozen=True)
@@ -303,6 +313,8 @@ class SubtitleProjectDocument:
                     if source.sug_axis_singer_ids is not None
                     else {}
                 ),
+                **({"sug_source_id": list(source.track.sug_source_id)}
+                   if source.track.sug_source_id else {}),
                 **_track_project_data(source.track),
             }
             for source in self.extra_sources
@@ -327,6 +339,7 @@ class SubtitleProjectDocument:
                     sequence_start_number=background.sequence_start_number,
                     video_offset_ms=background.video_offset_ms,
                     image_fit=background.image_fit,
+                    motion=background.motion,
                 )
                 if background is not None
                 else None
@@ -352,7 +365,110 @@ class SubtitleProjectDocument:
             output=dict(output),
             **track_data,
         )
+        if self.timing_track and self.timing_track.sug_source_id:
+            payload["subtitle_sug_source_id"] = list(self.timing_track.sug_source_id)
         return _merge_preserved_project_data(self.preserved_project_data, payload)
+
+
+def reconcile_sug_sources(data: dict) -> tuple[dict[Path, SugSnapshot], list[str]]:
+    """Rebind saved track settings before applying them, even if the primary moved."""
+    extras = data.get("extra_subtitle_sources")
+    extras = extras if isinstance(extras, list) else []
+    by_path: dict[Path, list[int]] = {}
+    for index, item in enumerate([data, *extras], -1):
+        if not isinstance(item, dict):
+            continue
+        raw_path = item.get("subtitle_path" if index == -1 else "path")
+        if isinstance(raw_path, str) and Path(raw_path).suffix.lower() == ".sug":
+            by_path.setdefault(Path(raw_path), []).append(index)
+
+    snapshots = {}
+    removed = []
+    keys = set(_track_project_data(None)) | {"display_timing", "guide_symbol_table", "source_line_group"}
+    # Keep unrelated files in place, including interleaved sources from other projects.
+    replacements = {}
+    for path, indices in by_path.items():
+        if not path.is_file():
+            continue
+        snapshot = SugSnapshot.read(path)
+        snapshots[path] = snapshot
+        specs = snapshot.outputs
+        owns_primary = -1 in indices
+        records = {}
+        for index in indices:
+            if index == -1:
+                records[index] = {
+                    **{k: data[k] for k in keys if k in data},
+                    "name": data.get("subtitle_sug_axis_name"),
+                    "sug_source_id": data.get("subtitle_sug_source_id"),
+                    "sug_axis_singer_ids": data.get("subtitle_sug_axis_singer_ids"),
+                }
+            else:
+                records[index] = extras[index]
+        # A legacy single-track .yurika intentionally saved a filter snapshot.
+        # Only expand it when the linked file now contains multiple editing tracks.
+        if len(snapshot.project.tracks) == 1 and all(
+            item.get("sug_source_id") is None for item in records.values()
+        ):
+            continue
+        saved = {}
+        # Reserve persistent identities before trying any legacy name or singer match.
+        for index, item in sorted(records.items(), key=lambda pair: pair[1].get("sug_source_id") is None):
+            raw_id = item.get("sug_source_id")
+            if raw_id is not None:
+                source_id = saved_sug_source_id(raw_id)
+                if source_id in saved:
+                    raise ValueError(SourceMessage("SUG 工程、歌词轴或分组的 ID 缺失或重复。"))
+            else:
+                raw_filter = item.get("sug_axis_singer_ids")
+                if index != -1 and owns_primary and raw_filter is None:
+                    # A separate whole-file copy was explicitly added to an older project.
+                    continue
+                position = match_legacy_sug_output(
+                    list(specs.values()), item.get("name"),
+                    frozenset(raw_filter) if isinstance(raw_filter, list) else None,
+                )
+                source_id = list(specs)[position] if position is not None else None
+                if source_id is None or source_id in saved:
+                    if any(item.get(k) is not None for k in keys):
+                        removed.append(str(item.get("name") or path.stem))
+                    continue
+            saved[source_id] = item
+            if source_id not in specs:
+                removed.append(str(item.get("name") or path.stem))
+
+        if owns_primary:
+            for key in keys:
+                data.pop(key, None)
+        new_extras = []
+        for source_id, spec in specs.items():
+            split = len(specs) > 1 or source_id[2] is not None
+            item = saved.get(source_id, {})
+            if owns_primary and spec.is_primary:
+                data.update({k: item[k] for k in keys if k in item})
+                data["subtitle_sug_source_id"] = list(source_id)
+                data["subtitle_sug_axis_name"] = spec.name if split else None
+                data["subtitle_sug_axis_singer_ids"] = sorted(spec.singer_ids) if split else None
+            else:
+                new_extras.append(dict(
+                    item, name=spec.name if split else path.stem, path=str(path),
+                    sug_source_id=list(source_id),
+                    sug_axis_singer_ids=sorted(spec.singer_ids) if split else None,
+                ))
+        slots = [
+            i for i in indices if i >= 0 and (
+                not owns_primary or extras[i].get("sug_source_id") is not None
+                or extras[i].get("sug_axis_singer_ids") is not None
+            )
+        ]
+        for i in slots:
+            replacements[i] = []
+        replacements[slots[0] if slots else len(extras)] = new_extras
+    if replacements:
+        data["extra_subtitle_sources"] = [
+            source for i, item in enumerate(extras) for source in replacements.get(i, [item])
+        ] + replacements.get(len(extras), [])
+    return snapshots, removed
 
 
 def _merge_preserved_project_data(source: dict, current: dict) -> dict:
