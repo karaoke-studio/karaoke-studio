@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from dataclasses import replace
 from typing import Optional
 
@@ -13,13 +14,21 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
 from krok_helper.subtitle_render.engine.timing.timeline import track_duration_ms
 from krok_helper.subtitle_render.domain.timing import TimingTrack
 from krok_helper.subtitle_render.domain.models import (
+    LYRICS_LAYOUT_FIELDS,
+    LYRICS_LAYOUT_GEOMETRY_FIELDS,
     TITLE_SCHEME_NAME,
     TITLE_TIMING_FIELDS,
+    LyricsLayout,
     Style,
     TitleOverlay,
+    migrate_title_char_role_labels,
+    migrate_title_guide_symbols,
+    title_anchor_fields,
     title_fallback_layout,
     title_line_units,
+    with_title_rows,
 )
+from krok_helper.subtitle_render.domain.title_rows import pick_title_rows
 
 
 def title_layout_source(style: Style, index: Optional[int]):
@@ -39,6 +48,21 @@ def title_layout_source(style: Style, index: Optional[int]):
     return title_fallback_layout(style)
 
 
+def title_layout(style: Style, title: TitleOverlay):
+    """标题实际使用的位置：自己的优先，其次是引用的布局方案。"""
+    if title.own_layout is not None:
+        return title.own_layout
+    return title_layout_source(style, title.layout_index)
+
+
+def title_place(style: Style, title: TitleOverlay) -> LyricsLayout:
+    """标题当前位置的一份拷贝，可以作为 ``own_layout`` 单独修改。"""
+    source = title_layout(style, title) or title_fallback_layout(style)
+    # 全局默认布局就是 ``Style`` 本身；字符排版不抄，留空继续继承它。
+    names = LYRICS_LAYOUT_FIELDS if isinstance(source, LyricsLayout) else LYRICS_LAYOUT_GEOMETRY_FIELDS
+    return LyricsLayout(**{name: deepcopy(getattr(source, name)) for name in names})
+
+
 def title_layout_char_value(style: Style, title: TitleOverlay, field_name: str):
     """Resolve one layout-owned character-typography field for a title.
 
@@ -47,7 +71,7 @@ def title_layout_char_value(style: Style, title: TitleOverlay, field_name: str):
     ``Style``）。``layout_index`` 为 ``None``（旧工程显式锚点字段）时没有
     布局来源，退回全局样式，保持迁移前行为。
     """
-    source = title_layout_source(style, title.layout_index)
+    source = title_layout(style, title)
     if source is not None:
         value = getattr(source, field_name, None)
         if value is not None:
@@ -173,29 +197,38 @@ def resolve_title_overlay(
                 else merged.shadow_offset_y
             ),
         )
-    source = title_layout_source(style, title.layout_index)
+    source = title_layout(style, title)
     if source is not None:
-        alignments = list(source.line_alignments) or ["left"]
-        horizontal = alignments[0]
-        vertical = source.line_y_position
         letter_spacing = getattr(source, "letter_spacing_px", None)
         if letter_spacing is None:
             letter_spacing = style.letter_spacing_px
-        changes.update(
-            anchor=(
-                "center"
-                if (vertical, horizontal) == ("center", "center")
-                else f"{vertical}_{horizontal}"
-            ),
-            align=horizontal,
-            offset_x=int(source.horizontal_margin_px),
-            offset_y=int(source.line_y_margin_px),
-            line_gap_px=int(source.line_gap_px),
-            letter_spacing_px=int(letter_spacing),
-        )
-    if not changes:
+        changes.update(title_anchor_fields(source), letter_spacing_px=int(letter_spacing))
+    if changes:
+        title = replace(title, **changes)
+    return scale_title(title, title.scale_pct)
+
+
+_SCALED_TITLE_FIELDS = (
+    "font_size_px", "letter_spacing_px", "stroke_width_px", "stroke2_width_px", "glow_radius_px",
+    "shadow_offset_x", "shadow_offset_y", "shadow_blur_px", "shadow_spread_px",
+)
+
+
+def scale_title(title: TitleOverlay, percent: float, *, keep: tuple[str, ...] = ()) -> TitleOverlay:
+    if percent == 100:
         return title
-    return replace(title, **changes)
+    return replace(title, **{
+        name: scale_title_px(getattr(title, name), percent)
+        for name in _SCALED_TITLE_FIELDS if name not in keep
+    })
+
+
+def scale_title_px(value: int, percent: float) -> int:
+    """缩小时不会把细描边和小字缩没。"""
+    if percent == 100 or not value:
+        return int(value)
+    scaled = round(value * percent / 100)
+    return scaled or (1 if value > 0 else -1)
 
 
 def title_row_alignments(
@@ -210,7 +243,7 @@ def title_row_alignments(
     """
     count = max(int(row_count), 0)
     if style is not None:
-        source = title_layout_source(style, title.layout_index)
+        source = title_layout(style, title)
         if source is not None:
             alignments = list(source.line_alignments) or ["left"]
             last = len(alignments) - 1
@@ -222,7 +255,7 @@ def title_row_offsets(
     style: Optional[Style], title: TitleOverlay, row_count: int, *, vertical: bool = False,
 ) -> list[int]:
     """Titles consume layout slots top-down, just like their row alignments."""
-    source = title_layout_source(style, title.layout_index) if style is not None else None
+    source = title_layout(style, title) if style is not None else None
     if source is None:
         return [0] * row_count
     offsets = source.line_offsets_y if vertical else source.line_offsets_x
@@ -241,8 +274,8 @@ def resolve_title_role_overlay(
         return base
     merged = style_for_role(style, role_label)
     colors = effective_karaoke_colors(merged).before
-    layout_source = title_layout_source(style, base.layout_index)
-    return replace(
+    layout_source = title_layout(style, base)
+    role = replace(
         base,
         font_family=merged.font_family,
         font_family_latin=merged.font_family_latin,
@@ -286,6 +319,8 @@ def resolve_title_role_overlay(
             else merged.shadow_offset_y
         ),
     )
+    # ``base`` 已经按标题大小缩放过，这里只缩放换成角色方案的那些值。
+    return scale_title(role, base.scale_pct, keep=("letter_spacing_px",) if layout_source is not None else ())
 
 
 _TITLE_SEPARATOR_CHARS = " \t/|・-–—~　"
@@ -344,6 +379,68 @@ def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
     逐字角色和导唱符也按这些位置对位。只清理占位符之间的模板分隔符，以及空标签
     与文字之间留下的空白。整段没有可见文字时返回空串。
     """
+    return "\n".join(text for _, text in _resolve_title_rows(title, track))
+
+
+def title_template_rows(title: TitleOverlay, track: TimingTrack) -> list[int]:
+    """显示出来的每一行对应模板的第几行；首尾被去掉的空标签行不在其中。"""
+    return [row for row, _ in _resolve_title_rows(title, track)]
+
+
+def drop_hidden_title_rows(title: TitleOverlay, track: TimingTrack) -> TitleOverlay:
+    """去掉不显示的模板行，连同它的角色和导唱符，使行号与显示文字一致。"""
+    rows = title_template_rows(title, track)
+    template = (title.text_template or "").split("\n")
+    if len(rows) == len(template):
+        return title
+    labels = title.char_role_labels
+    shown = {row: index for index, row in enumerate(rows)}
+    text = "\n".join(template[row] for row in rows)
+    if title.row_styles:
+        title = with_title_rows(
+            replace(title, text_template=text), pick_title_rows(title.row_styles, rows, len(template))
+        )
+    return replace(
+        title,
+        text_template=text,
+        char_role_labels=[labels[row] if row < len(labels) else [] for row in rows],
+        guide_symbols={
+            shown[row]: symbol
+            for row, symbol in title.guide_symbols.items()
+            if row in shown
+        },
+        inline_guide_symbols={
+            (shown[row], index): symbol
+            for (row, index), symbol in title.inline_guide_symbols.items()
+            if row in shown
+        },
+    )
+
+
+def freeze_title_text(title: TitleOverlay, track: TimingTrack) -> TitleOverlay:
+    """把占位符换成当前显示的文字，逐字角色和导唱符跟着显示文字对位。"""
+    resolved = resolve_title_text(title, track)
+    if resolved == title.text_template:
+        return title
+    title = drop_hidden_title_rows(title, track)
+    row_symbols, inline_symbols = migrate_title_guide_symbols(
+        title.text_template, title.guide_symbols, title.inline_guide_symbols, resolved
+    )
+    return replace(
+        title,
+        text_template=resolved,
+        char_role_labels=migrate_title_char_role_labels(
+            title.text_template, title.char_role_labels, resolved
+        ),
+        guide_symbols=row_symbols,
+        inline_guide_symbols=inline_symbols,
+    )
+
+
+def _resolve_title_rows(
+    title: TitleOverlay, track: TimingTrack
+) -> list[tuple[int, str]]:
+    """逐行返回 ``(模板行号, 显示文字)``；没有可见文字时只有一个空行。"""
     lookup = {name.lower(): value for name, value in _title_tags(track)}
     rows = [
         _resolve_title_line(_CONTROL_CHAR_RE.sub(" ", line), lookup)
@@ -351,15 +448,15 @@ def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
     ]
     visible = [index for index, (text, _) in enumerate(rows) if text.strip()]
     if not visible:
-        return ""
+        return [(0, "")]
     first, last = visible[0], visible[-1]
     # 首尾的空标签行连同它与文字之间的空行一起去掉，外侧手写的空行保留。
     head_end = next((i for i in range(first) if rows[i][1]), first)
     tail_start = next(
         (i + 1 for i in range(len(rows) - 1, last, -1) if rows[i][1]), last + 1
     )
-    kept = [*rows[:head_end], *rows[first : last + 1], *rows[tail_start:]]
-    return "\n".join("".join(title_line_units(text)) for text, _ in kept)
+    kept = [*range(head_end), *range(first, last + 1), *range(tail_start, len(rows))]
+    return [(row, "".join(title_line_units(rows[row][0]))) for row in kept]
 
 
 def _resolve_title_line(line: str, lookup: dict[str, str]) -> tuple[str, bool]:
@@ -479,9 +576,9 @@ def title_show_specs(
         ]
         if rows:
             return rows
-        # 无自定义窗口时，仅为主动选择冰晶的那一端启用时长。
-        empty_entry = head_fade_in if title.entry_effect == "crystal_shatter" else 0
-        empty_exit = head_fade_out if title.exit_effect == "crystal_shatter" else 0
+        # 无自定义窗口时，仅为主动选了动画的那一端启用时长。
+        empty_entry = head_fade_in if title.entry_effect != "fade" else 0
+        empty_exit = head_fade_out if title.exit_effect != "fade" else 0
         return [
             (begin, end, empty_entry, empty_exit)
             for begin, end in title_show_window(title, track, duration_ms=duration_ms)

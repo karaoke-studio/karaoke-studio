@@ -186,7 +186,8 @@ def style_for_line(style: Style, line: TimingLine) -> Style:
     return resolved
 
 
-def _style_for_line_uncached(style: Style, line: TimingLine) -> Style:
+def look_style_for_line(style: Style, line: TimingLine) -> Style:
+    """Layout and singer look of one line, before any animation is replaced."""
     layout_style = layout_style_for_line(style, line)
     if line.singer_id is not None:
         scheme = style.singer_style_overrides.get(line.singer_id)
@@ -194,10 +195,14 @@ def _style_for_line_uncached(style: Style, line: TimingLine) -> Style:
             changes = style_scheme_changes(scheme)
             if changes:
                 style = replace(style, **changes)
-    style = replace(
+    return replace(
         style,
         **{name: getattr(layout_style, name) for name in LYRICS_LAYOUT_FIELDS},
     )
+
+
+def _style_for_line_uncached(style: Style, line: TimingLine) -> Style:
+    style = look_style_for_line(style, line)
     # 段边缘页替换先套（按各页一侧/两侧规则），手动逐行覆盖最后套——
     # 用户显式改过的行优先。
     style = apply_section_edge_animation(style, *line_section_edge_flags(line))

@@ -35,16 +35,20 @@ def test_title_crystal_control_and_overlapping_windows(qapp):
     panel = PropertyPanel()
     try:
         panel.set_style(replace(style, title_overlays=[title, base]))
-        combo = panel._title_cards[0].exit_effect_combo
+        board = panel._title_board
+        combo = board.time.exit.effect
         assert combo.currentData() == "crystal_shatter"
-        assert panel._title_cards[1].exit_effect_combo.currentData() == "fade"
+        board.select(1)
+        assert panel.subtitle_style.title_overlays[1].exit_effect == "fade"
+        board.select(0)
         combo.setCurrentIndex(combo.findData("fade"))
         assert panel.subtitle_style.title_overlays[0].exit_effect == "fade"
         combo.setCurrentIndex(combo.findData("crystal_shatter"))
         saved = style_from_dict(style_to_dict(panel.subtitle_style))
         assert [t.exit_effect for t in saved.title_overlays] == ["crystal_shatter", "fade"]
-        # 只在第二张标题卡启用倒放，读回后两张卡片仍各自保留出入场。
-        entry = panel._title_cards[1].entry_effect_combo
+        # 只给第二个标题启用倒放，读回后两个标题仍各自保留出入场。
+        board.select(1)
+        entry = board.time.entry.effect
         entry.setCurrentIndex(entry.findData("crystal_shatter"))
         saved = style_from_dict(style_to_dict(panel.subtitle_style))
         assert [(t.entry_effect, t.exit_effect) for t in saved.title_overlays] == [

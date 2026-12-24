@@ -542,7 +542,7 @@ def test_main_window_counts_line_overrides_across_tracks():
     host._extra_sources = [Extra()]
     # 逐行动画总会写明入场与退场；唱字几项沿用全局时不计入。
     assert host._effect_override_counts() == {
-        "animation": 2, "entry": 2, "exit": 2, "sing": 0, "sing_fx": 1, "flash": 0, "scanline": 1,
+        "animation": 2, "entry": 2, "exit": 2, "sing": 1, "karaoke_anim": 0, "sing_fx": 1, "flash": 0, "scanline": 1,
         "post_filter": 0, "volume": 1, "lit": 1,
     }
 

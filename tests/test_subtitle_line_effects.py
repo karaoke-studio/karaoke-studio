@@ -8,16 +8,18 @@ from PyQt6.QtTest import QSignalSpy, QTest
 
 from krok_helper.subtitle_render.domain.line_effects import LineEffects, style_with_line_effects
 from krok_helper.subtitle_render.domain.models import (
-    POST_FILTER_LABELS, Style, style_to_dict, style_with_line_animation,
+    POST_FILTER_LABELS, LyricsLayout, Style, SubtitleStyleScheme, style_to_dict, style_with_line_animation,
 )
 from krok_helper.subtitle_render.domain.timing import (
-    LineAnimationOverride, LinePostFilterOverride, TimingChar, TimingLine, TimingTrack,
+    LineAnimationOverride, LinePostFilterOverride, RubyAnnotation, TimingChar, TimingLine, TimingTrack,
 )
 from krok_helper.subtitle_render.frontend.editor import lyrics_list
 from krok_helper.subtitle_render.frontend.editor.edit_history import redo_edit, undo_edit
 from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+from krok_helper.subtitle_render.frontend.properties import property_panel
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import CanvasSliderSpinBox
-from krok_helper.subtitle_render.frontend.properties.pages.effect_lines import ANIMATION_PAIRS
+from krok_helper.subtitle_render.frontend.properties.controls.stage_lyrics import line_lyric
+from krok_helper.subtitle_render.frontend.properties.controls.stage_picker import StagePicker
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
 from krok_helper.subtitle_render.serialization.timing import (
     line_animation_override_from_dict, line_animation_override_to_dict,
@@ -25,6 +27,14 @@ from krok_helper.subtitle_render.serialization.timing import (
 from post_filter_fixture import line_filter
 
 PLAIN = LineEffects()
+
+
+def lyrics(count, text="歌词"):
+    """``count`` 行相同的歌词。"""
+    return TimingTrack(lines=[
+        TimingLine(chars=[TimingChar(char, 1000 * row + 100 * index) for index, char in enumerate(text)],
+                   end_ms=1000 * row + 800, track_line_index=row)
+        for row in range(count)])
 
 
 class Host(SimpleNamespace):
@@ -55,7 +65,7 @@ class Lines:
         self.panel = panel
         self.edits = []
         panel.lineEffectsEdited.connect(lambda values, control: self.edits.append((values, control)))
-        panel.set_effect_lines(tuple(range(len(effects))), effects, text)
+        panel.set_effect_lines(tuple(range(len(effects))), effects, lyrics(len(effects), text))
         panel.show_line_effects()
         self.board = panel._effect_board
         self.editor = self.board.lines
@@ -201,9 +211,9 @@ def test_switching_scope_shows_the_selected_line_without_writing(panel):
 def test_without_a_selection_the_page_asks_for_one(panel):
     lines = Lines(panel)
     board = lines.board
-    assert board.scope_bar.empty.isVisible() and not board.scope_bar.actions.isVisible()
+    assert board.scope_bar.empty.isVisible() and not board.scope_bar.follow_button.isVisible()
     assert not board.track.isVisible() and not board.sections["entry"].isVisible()
-    panel.set_effect_lines((4,), (PLAIN,), "歌词")
+    panel.set_effect_lines((4,), (PLAIN,), lyrics(5))
     assert not board.scope_bar.empty.isVisible() and board.track.isVisible()
     assert lines.editor.section("entry").isVisible()
     panel.set_effect_lines((), ())
@@ -216,7 +226,7 @@ def test_scope_requested_before_the_page_is_built(qtbot):
     """启动后页面还在后台分步创建时双击特效列，建好后直接停在选中的行。"""
     panel = PropertyPanel(defer_pages=True)
     qtbot.addWidget(panel)
-    panel.set_effect_lines((2,), (PLAIN.with_choices(entry_anim="rise"),), "歌词")
+    panel.set_effect_lines((2,), (PLAIN.with_choices(entry_anim="rise"),), lyrics(3))
     panel._effect_scope = "lines"
     list(panel.prepare_pages())
     assert panel._effect_board.scope() == "lines"
@@ -240,20 +250,26 @@ def test_each_effect_switches_between_following_and_its_own_setting(panel):
             assert lines.edits[-1][0] == (replace(base, **{field: value}),)
         lines.pick(key, "follow")
         assert lines.edits[-1][0] == (base,)
-    for key, field in (("scanline", "scanline_enabled"), ("flash", "karaoke_stroke_flash")):
-        for mode, value in (("on", True), ("off", False)):
-            lines.pick(key, mode)
-            assert lines.animation == replace(base.animation, **{field: value})
-            assert lines.board.track.tiles[key].is_own() and lines.board.track.tiles[key].is_on() is value
-        lines.pick(key, "follow")
-        assert lines.values == (base,)
-    lines.pick("sing_fx", "off")
-    assert lines.animation.sing_fx == "none"
-    lines.pick("sing_fx", "own")
-    assert lines.animation.sing_fx == "twinkle"
+    for mode, value in (("on", True), ("off", False)):
+        lines.pick("scanline", mode)
+        assert lines.animation == replace(base.animation, scanline_enabled=value)
+        tile = lines.board.track.tiles["scanline"]
+        assert tile.is_own() and tile.is_on() is value
+    lines.pick("scanline", "follow")
+    assert lines.values == (base,)
+    # 唱字动画、粒子和闪光在同一格里，可以只改其中一样，其余继续跟随全局。
+    sing = lines.board.track.tiles["sing"]
+    lines.pick("sing", "own")
+    assert (lines.animation.karaoke_anim, lines.animation.sing_fx) == ("none", "inherit")
+    choose(lines.editor.combos["karaoke_anim"], "inherit")
+    choose(lines.editor.combos["sing_fx"], "none")
+    assert (lines.animation.karaoke_anim, lines.animation.sing_fx) == ("inherit", "none")
+    assert sing.is_own() and sing.value().startswith("无唱字粒子")
     choose(lines.editor.combos["sing_fx"], "paw_stamp")
-    assert lines.animation.sing_fx == "paw_stamp"
-    lines.pick("sing_fx", "follow")
+    assert lines.animation.sing_fx == "paw_stamp" and "猫爪点拍" in sing.value()
+    for value, shown in ((False, "唱字闪光：关"), (True, "唱字闪光")):
+        choose(lines.editor.combos["karaoke_stroke_flash"], value)
+        assert lines.animation.karaoke_stroke_flash is value and shown in sing.value().split(" · ")
     lines.pick("sing", "follow")
     assert lines.values == (PLAIN.with_choices(entry_anim="rise").with_reverse(True),)
 
@@ -275,7 +291,7 @@ def test_custom_setting_starts_from_the_global_value_and_remembers_details(panel
         lines.pick("entry", "own")
         assert lines.animation == own
     # 换到另一行后从头开始，不会带入上一行的内容。
-    panel.set_effect_lines((5,), (PLAIN,), "别的行")
+    panel.set_effect_lines((5,), (PLAIN,), lyrics(6, "别的行"))
     lines.pick("entry", "own")
     assert (lines.animation.entry_anim, lines.animation.entry_duration_ms) == ("petal", 640)
 
@@ -302,22 +318,12 @@ def test_mixed_lines_change_only_the_chosen_effect(panel):
     assert (lines.values[0].lit, lines.values[1].volume) == (False, True)
 
 
-def test_animation_pairs_and_follow_all(panel):
-    """搭配一次换掉入场和退场，各行时长不变；全部跟随不改走字方向。"""
-    own = PLAIN.with_choices(entry_anim="rise", entry_duration_ms=450, sing_fx="note").with_reverse(True)
-    lines = Lines(panel, own, PLAIN)
-    bar = lines.board.scope_bar
-    menu = bar.pair_menu()
-    actions = {action.text(): action for action in menu.menuActions()}
-    assert len(actions) == len(ANIMATION_PAIRS)
-    actions["粒子拼散"].trigger()
-    menu.close()
-    assert [(line.choices().entry_anim, line.choices().exit_anim) for line in lines.values] == [
-        ("assemble_in", "dissolve_out")] * 2
-    assert lines.values[0].choices().entry_duration_ms == 450 and lines.values[0].choices().sing_fx == "note"
-    assert lines.editor.pair() == "assemble"
-    bar.follow_button.click()
-    assert lines.values == (PLAIN.with_reverse(True), PLAIN) and not bar.follow_button.isEnabled()
+def test_follow_all_clears_the_effects_but_keeps_the_wipe_direction(panel):
+    lines = Lines(panel, PLAIN.with_choices(entry_anim="rise", sing_fx="note").with_reverse(True), PLAIN)
+    button = lines.board.scope_bar.follow_button
+    assert button.isVisible() and button.isEnabled()
+    button.click()
+    assert lines.values == (PLAIN.with_reverse(True), PLAIN) and not button.isEnabled()
 
 
 def test_slider_edits_are_grouped_and_flushed_before_other_edits(panel, qtbot):
@@ -358,18 +364,139 @@ def test_animation_search_cancel_reopen_and_click_result(panel):
     assert (lines.animation.entry_anim, lines.animation.exit_anim) == ("fade", "heart")
 
 
-def test_stage_plays_the_selected_line(panel, monkeypatch):
-    lines = Lines(panel, PLAIN)
-    sent = []
-    # 测试环境没有字幕渲染器，舞台不会创建；这里只看交给它的样式。
-    monkeypatch.setattr(lines.board, "stage", SimpleNamespace(
-        set_source=lambda style, _height, reverse=False: sent.append((style.entry_anim, reverse)),
-        set_effect=lambda _key: None, setVisible=lambda _shown: None,
-        height_for=lambda _width: 120, setGeometry=lambda *_rect: None, raise_=lambda: None))
-    panel.set_effect_lines((3,), (PLAIN.with_choices(entry_anim="rise").with_reverse(True),), "歌词")
-    assert sent[-1] == ("rise", True)
-    lines.board.set_scope("all")
-    assert sent[-1] == (panel.subtitle_style.entry_anim, False)
+# ------------------------------------------------------------------ 舞台上的歌词
+
+
+@pytest.fixture
+def song():
+    """两种角色、注音、布局和段首都不同的几行。"""
+    def line(text, start, row, **kwargs):
+        return TimingLine(chars=[TimingChar(char, start + 200 * index) for index, char in enumerate(text)],
+                          end_ms=start + 200 * len(text), track_line_index=row, **kwargs)
+
+    track = TimingTrack(lines=[
+        line("夢を見た", 10_000, 0), line("君と歩く", 11_500, 1, layout_index=1, wipe_reverse=True),
+        TimingLine(is_blank=True, track_line_index=2), line("星", 40_000, 3),
+    ], rubies=[
+        RubyAnnotation("夢", "ゆめ", [100], 10_000, 10_200, ["ゆ", "め"], 0, 0, 1),
+        RubyAnnotation("歩", "ある", [100], 11_900, 12_100, ["あ", "る"], 1, 2, 3),
+    ])
+    for char, role in zip(track.lines[0].chars, ("男", "男", "女", "女")):
+        char.role_label = role
+    return track
+
+
+def test_stage_line_keeps_the_text_timing_and_look(song):
+    """真实的一行搬到舞台上：角色、注音、停顿和布局都不丢，整体平移。"""
+    song.lines[1].chars[1].pause_release_ms = 11_800
+    song.lines[1].chars[2].checkpoint_ms = [11_900, 12_000]
+    style = Style(letter_spacing_px=2, layouts=[LyricsLayout(name="副歌", letter_spacing_px=18)])
+    first = line_lyric(style, song, 0, PLAIN)
+    assert [char.role_label for char in first.line.chars] == ["男", "男", "女", "女"]
+    assert (first.start_ms, first.duration_ms, first.style.letter_spacing_px) == (10_000, 800, 2)
+
+    second = line_lyric(style, song, 1, LineEffects.of(song.lines[1]))
+    assert second.style.letter_spacing_px == 18 and second.line.wipe_reverse and second.key != first.key
+    placed = second.placed(2_000, shown_ms=1_000, gone_ms=4_000)
+    line, (ruby,) = placed.lines[0], placed.rubies
+    assert [char.start_ms for char in line.chars] == [2_000, 2_200, 2_400, 2_600] and line.end_ms == 2_800
+    assert (line.chars[1].pause_release_ms, line.chars[2].checkpoint_ms) == (2_300, [2_400, 2_500])
+    assert (ruby.reading, ruby.target_line_index, ruby.pos_start_ms, ruby.pos_end_ms) == ("ある", 0, 2_400, 2_600)
+    assert (line.display_start_override_ms, line.display_end_override_ms) == (1_000, 4_000)
+    # 工程里的歌词没有被改动。
+    assert song.lines[1].layout_index == 1 and song.lines[1].chars[0].start_ms == 11_500
+
+
+def test_stage_line_shows_signals_and_section_animations_where_the_video_does(song):
+    """音量柱只在段首出现；段首段尾的独立动画也按这一行所在的页取。"""
+    style = Style(volume_enabled=True, lit_enabled=True, entry_anim="fade", exit_anim="fade",
+                  section_edge_anim_enabled=True, section_head_anim="rise", section_tail_anim="glow_out")
+    def shown(row, effects=PLAIN):
+        look = line_lyric(style, song, row, effects).style
+        return look.volume_enabled, look.lit_enabled
+    assert [shown(row) for row in (0, 1, 3)] == [(True, True), (False, False), (True, True)]
+    assert shown(1, replace(PLAIN, volume=True)) == (True, False)
+    assert shown(0, replace(PLAIN, lit=False)) == (True, False)
+    alone = line_lyric(style, song, 3, PLAIN).style
+    assert (alone.entry_anim, alone.exit_anim) == ("rise", "glow_out")
+    assert line_lyric(style, song, 3, PLAIN.with_choices(entry_anim="petal")).style.entry_anim == "petal"
+
+
+def add_stage(board):
+    """测试环境没有字幕渲染器，不会创建舞台；放一个不画画面的，返回它的选择器。"""
+    nothing = lambda *_args: None  # noqa: E731
+    stage = Host(picker=StagePicker(board), height_for=lambda _width: 120, COMPACT_HEIGHT=100, **dict.fromkeys(
+        ("set_source", "refresh", "set_effect", "setVisible", "setGeometry", "raise_", "isHidden"), nothing))
+    board._add_stage(stage)
+    return stage.picker
+
+
+def test_stage_previews_one_of_the_selected_lines(panel, song):
+    """默认看选中的第一行，可以换；空行跳过，改设置不会跳回第一行。"""
+    board = panel._effect_board
+    picker = add_stage(board)
+    shown = lambda: "".join(char.text for char in board.stage_lyric()[0].line.chars)  # noqa: E731
+    panel.show_line_effects()
+
+    def select(*rows, **changes):
+        panel.set_effect_lines(rows, tuple(replace(LineEffects.of(song.lines[row]), **changes) for row in rows), song)
+
+    select(1)
+    assert shown() == "君と歩く" and picker.isHidden()
+    select(0, 1, 2, 3)
+    assert shown() == "夢を見た" and picker.button.text() == "第 1 行 · 1/3"
+    picker.next.click()
+    assert shown() == "君と歩く" and board.stage_lyric()[0].line.wipe_reverse
+    assert not picker.previous.isHidden() and picker.button.text() == "第 2 行 · 2/3"
+    select(0, 1, 2, 3, volume=False)
+    assert shown() == "君と歩く"
+    menu = picker.menu()
+    assert [action.text() for action in menu.menuActions()] == ["第 1 行：夢を見た", "第 2 行：君と歩く", "第 4 行：星"]
+    assert [action.isChecked() for action in menu.menuActions()] == [False, True, False]
+    menu.menuActions()[2].trigger()
+    menu.close()
+    assert shown() == "星"
+    picker.next.click()
+    assert shown() == "夢を見た"  # 到头以后从第一行接上
+    # 选区变了：看过的行还在就继续看它，不在就回到第一行。
+    picker.previous.click()
+    select(0, 3)
+    assert shown() == "星"
+    select(0, 1)
+    assert shown() == "夢を見た"
+    # 就地改歌词的角色后，舞台取到的是新的。
+    song.lines[0].chars[0].role_label = "女"
+    assert board.stage_lyric()[0].line.chars[0].role_label == "女"
+    # 只选中空行时改用样句。
+    select(2)
+    assert board.stage_lyric()[0].key == "sample" and picker.isHidden()
+
+
+def test_stage_sample_can_use_any_role(panel, monkeypatch):
+    """改全部歌词时样句不变，可以换成任一角色的样式；不写进工程。"""
+    style = Style(custom_style_schemes={"男": SubtitleStyleScheme(), "女 & 合": SubtitleStyleScheme()})
+    panel.set_style(style)
+    panel.set_roles(["男", "女 & 合"])
+    board = panel._effect_board
+    picker = add_stage(board)
+    writes = QSignalSpy(panel.styleChanged)
+    role = lambda: board.stage_lyric()[0].line.chars[0].role_label  # noqa: E731
+    board.refresh()
+    assert role() is None and picker.button.text() == "样式：全局默认" and picker.next.isHidden()
+    menu = picker.menu()
+    assert [action.text() for action in menu.menuActions()] == ["全局默认", "男", "女 & 合"]
+    menu.menuActions()[2].trigger()
+    menu.close()
+    assert role() == "女 & 合" and picker.button.accessibleName() == "样式：女 & 合"
+    assert not len(writes)
+    # 角色改名后继续用它，删除后回到全局默认。
+    panel.set_current_scheme_key("custom:女 & 合")
+    monkeypatch.setattr(property_panel, "fluent_get_text", lambda *_args, **_kwargs: ("合唱", True))
+    panel._rename_current_role()
+    assert role() == "合唱" and picker.button.accessibleName() == "样式：合唱"
+    monkeypatch.setattr(panel, "_confirm_role_deletion", lambda _name: "")
+    panel._delete_current_role()
+    assert role() is None and picker.button.text() == "样式：全局默认"
 
 
 # ------------------------------------------------------------------ 画面后期

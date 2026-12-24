@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QLabel
 
 from krok_helper import localization
 from krok_helper.subtitle_render.domain.models import Style, TitleOverlay
+from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
 from krok_helper.subtitle_render.frontend.properties.color_controls import _ColorDialog
 from krok_helper.subtitle_render.frontend.properties.pages.registry import PROPERTY_PAGE_DEFINITIONS
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel, retranslate_properties
@@ -25,36 +26,50 @@ def _line_panel(style, effects, *keys):
     """特效页正在单独编辑一行；依次打开 ``keys``，返回面板和逐行编辑器。"""
     panel = PropertyPanel()
     panel.set_style(style)
-    panel.set_effect_lines((0,), (effects,), "关闭")
+    panel.set_effect_lines((0,), (effects,), TimingTrack(lines=[
+        TimingLine(chars=[TimingChar("关闭", 0)], end_ms=500)]))
     panel.show_line_effects()
     for key in keys:
         panel.select_effect(key)
     return panel, panel._effect_board.lines
 
 
-def test_available_title_tags_keep_selection_and_repeat_insertion(qapp, monkeypatch):
-    from qfluentwidgets import ListWidget, PrimaryPushButton
-    from krok_helper.subtitle_render.frontend.properties.property_panel import _TitleTagDialog
+def test_stage_choices_follow_the_language_but_keep_role_names(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.controls.stage_picker import StagePicker
 
-    dialog = _TitleTagDialog([("title", "上移"), ("artist", "关闭")])
-    chosen = []
-    dialog.tagChosen.connect(chosen.append)
-    dialog.show()
+    picker = StagePicker()
+    for locale, plain, role, line in (
+        ("en_US", "Style: Global default", "Style: 关闭", "Line 3 · 2/2"),
+        ("ja_JP", "スタイル：全体の既定", "スタイル：关闭", "3 行目 · 2/2"),
+        ("zh_CN", "样式：全局默认", "样式：关闭", "第 3 行 · 2/2"),
+    ):
+        _use_catalog(monkeypatch, locale)
+        for current, expected in (("", plain), ("关闭", role)):
+            picker.show_styles(["关闭"], current)
+            assert picker.button.accessibleName() == expected
+        picker.show_lines([(0, "关闭"), (2, "上移")], 2)
+        assert picker.button.accessibleName() == line and "关闭" in picker.menu().menuActions()[0].text()
+
+
+def test_title_tags_are_inserted_at_the_cursor_in_every_language(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.titles.settings import ContentGroup
+
+    group = ContentGroup()
+    group.sync("AB", [("title", "上移"), ("artist", "关闭"), ("mix", "")])
     try:
-        assert isinstance(dialog._list, ListWidget)
-        dialog._list.setCurrentRow(1)
-        insert = dialog.findChild(PrimaryPushButton)
+        title, artist, custom = (group._flow.itemAt(i).widget() for i in range(group._flow.count()))
+        cursor = group.text.textCursor()
+        cursor.setPosition(1)
+        group.text.setTextCursor(cursor)
         for language in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, language)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
-            assert insert.text() == t("插入")
-            assert dialog._list.currentRow() == 1
-            assert "关闭" in dialog._list.currentItem().text()
-            insert.click()
-            assert dialog.isVisible()
-        assert chosen == ["artist"] * 3
+            localization.refresh_bound_text(group)
+            assert (title.text(), artist.text(), custom.text()) == (t("曲名"), t("歌手"), "mix")
+            assert "关闭" in artist.toolTip()  # What the file says is never translated.
+            artist.click()
+        assert group.text.toPlainText() == "A{artist}{artist}{artist}B"
     finally:
-        dialog.close()
+        group.close()
 
 
 def test_deferred_editors_restore_imports_and_prioritize_the_visible_tab(qtbot, monkeypatch):
@@ -137,10 +152,9 @@ def test_deferred_titles_can_change_projects_while_building(qtbot):
     assert "title" in panel._pending_pages
     panel.set_style(Style(title_overlays=[TitleOverlay(name="C", text_template="current")]))
     qtbot.waitUntil(lambda: "title" not in panel._pending_pages, timeout=15000)
-    assert len(panel._title_cards) == 1
-    card = panel._title_cards[0]
-    assert card.name_edit.text() == "C" and card.text_edit.toPlainText() == "current"
-    assert card.scheme_combo.count() > 0 and card.layout_combo.count() > 0
+    board = panel._title_board
+    assert [title.name for title in board.titles] == ["C"] and board.content.text.toPlainText() == "current"
+    assert board.look.scheme.count() > 0 and board.place.layouts.count() > 0
     assert not writes
 
 
@@ -210,7 +224,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     panel = PropertyPanel()
     panel.set_style(Style(sing_fx="note", fx_particle_life_mode="range",
                           fx_particle_life_min_ms=350, fx_particle_life_max_ms=950))
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     writes = []
     panel.styleChanged.connect(writes.append)
     try:
@@ -264,7 +278,7 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
     panel.set_style(style)
     override = LineAnimationOverride(entry_anim=other, exit_anim="pudding_bounce", sing_fx="paw_stamp")
     line_panel, line = _line_panel(
-        style, LineEffects(override, line_filter(kind="line_boil")), "entry", "exit", "sing_fx", "post_filter")
+        style, LineEffects(override, line_filter(kind="line_boil")), "entry", "exit", "sing", "post_filter")
     picks = [
         (panel._entry_anim_combo, "pudding_bounce", "布丁回弹"),
         (panel._exit_anim_combo, other, exit_label),
@@ -313,7 +327,7 @@ def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch)
 
     _use_catalog(monkeypatch, "zh_CN")
     own = LineEffects(LineAnimationOverride(karaoke_stroke_flash=False))
-    panel, line = _line_panel(Style(karaoke_stroke_flash=True), own, "flash")
+    panel, line = _line_panel(Style(karaoke_stroke_flash=True), own, "sing")
     writes = []
     panel.lineEffectsEdited.connect(lambda *args: writes.append(args))
     try:
@@ -321,9 +335,9 @@ def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch)
                                  ("zh_CN", ["跟随全局", "关", "开"])):
             _use_catalog(monkeypatch, language)
             retranslate_properties(panel)
-            pill = line.modes["flash"]
-            assert [item.text() for item in pill.items.values()] == labels
-            assert pill.currentRouteKey() == "off" and line.effects == (own,)
+            combo = line.combos["karaoke_stroke_flash"]
+            assert [combo.itemText(index) for index in range(combo.count())] == labels
+            assert combo.currentData() is False and line.effects == (own,)
         assert not writes
     finally:
         panel.close()
@@ -518,7 +532,7 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
     panel.merge_roles(["布局"])
     panel.set_current_scheme_key("custom:布局")
     style = panel.subtitle_style
-    card = panel._title_cards[0]
+    board = panel._title_board
     edits = []
     panel.styleChanged.connect(edits.append)
     for language in ("en_US", "ja_JP", "zh_CN"):
@@ -529,8 +543,8 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
         assert panel.current_scheme_key() == "custom:布局"
         assert panel._singer_combo.currentText() == "布局"
         assert panel._singer_combo.itemText(0) == t("全局默认")
-        assert card.section.header.text() == card.name_edit.text() == "布局"
-        assert card.text_edit.toPlainText() == "标题 {artist}"
+        assert board.track.rows[0].name == "布局"
+        assert board.content.text.toPlainText() == "标题 {artist}"
         for index, page in enumerate(PROPERTY_PAGE_DEFINITIONS):
             tab = panel._navigation.widget(page.route_key)
             assert tab.text() == tab.accessibleName() == t(page.label)
@@ -652,6 +666,14 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     dialog = panel._radial_gradient_dialog
     dialog.rotation_spin.setValue(32.5)
     dialog.flush_edits()
+    dialog.mode_pill._buttons["color"].click()
+    dialog.guides_combo.setCurrentIndex(dialog.guides_combo.findData("all"))
+    dialog.pad.zoom_view(1.25)
+    edits = []
+    dialog.fillEdited.connect(edits.append)
+    assert dialog.mode_pill._buttons["color"].text() == "Color"
+    assert dialog.shortcuts.text().startswith("C toggles")
+    assert dialog.guides_combo.accessibleName() == "Contours"
     assert dialog.rotation_spin.accessibleName() == "Radial gradient rotation"
     assert dialog.windowTitle() == "Radial gradient"
     assert dialog.target_label.text().startswith("Editing: ")
@@ -661,6 +683,27 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     assert dialog.target_label.text().startswith("編集中：")
     assert dialog.rotation_spin.accessibleName() == "放射状グラデーションの回転角度"
     assert dialog.rotation_spin.value() == panel._current_paint_fill().radial_rotation_deg == 32.5
+    assert dialog.mode_pill._buttons["color"].text() == "色"
+    assert dialog.shortcuts.text().startswith("C で形状")
+    assert dialog.guides_combo.currentText() == "すべて"
+    assert "ひし形" in dialog.hints.currentWidget().text()
+    assert dialog.pad.view_zoom == 1.25
+    dialog.resize(580, 625)
+    qapp.processEvents()
+    canvas_size = dialog.pad.size()
+    for mode in ("shape", "color"):
+        dialog.mode_pill._buttons[mode].click()
+        qapp.processEvents()
+        hint = dialog.hints.currentWidget()
+        assert hint.height() >= hint.heightForWidth(hint.width())
+        assert dialog.pad.size() == canvas_size
+    _use_catalog(monkeypatch, "zh_CN")
+    qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+    assert dialog.guides_combo.currentText() == "全部"
+    assert dialog.shortcuts.text().startswith("C 切换形状和颜色")
+    assert dialog.guides_combo.currentData() == "all"
+    assert dialog.pad.view_zoom == 1.25 and dialog.pad.color_mode
+    assert not edits
     dialog.close()
     panel.close()
 

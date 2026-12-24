@@ -42,6 +42,9 @@ class ThumbnailClip:
     measure_rows: bool = False
     # Each timestamp adds one more row, last row first. Needs measure_rows.
     split_rows: bool = False
+    # Every timestamp is a picture of its own. They come back as ``pieces``.
+    cut_frames: bool = False
+    title_row_view: Any = None  # A ``TitleRowView``: one title shows a row per slot.
 
     @property
     def pixel_size(self) -> tuple[int, int]:
@@ -57,10 +60,12 @@ class ThumbnailLoop:
     origin: tuple[int, int]
     pixel_size: tuple[int, int]
     rows: tuple[ThumbnailRow, ...] = ()
+    pieces: tuple[RowLayer | None, ...] = ()  # ``None`` where nothing was drawn.
+    title_row_sizes: tuple[tuple[float, float], ...] = ()
 
     @property
     def nbytes(self) -> int:
-        layers = (row.layer.image for row in self.rows if row.layer is not None)
+        layers = (layer.image for layer in (*(row.layer for row in self.rows), *self.pieces) if layer is not None)
         return sum(image.sizeInBytes() for image in (*self.images, *layers))
 
     def frame_at(self, t_ms: float) -> QImage:
@@ -120,6 +125,8 @@ def thumbnail_style(style, **overrides):
         lower_ruby_enabled=False,
         lit_enabled=False,
         volume_enabled=False,
+        # Clips place their lyric on their own timeline.
+        timing_offset_ms=0,
     )
     neutral.update(overrides)
     return replace(style, **neutral)
@@ -139,7 +146,7 @@ def thumbnail_logical_size(style, pixel_size: tuple[int, int], *, font_px: float
 
 @dataclass(frozen=True)
 class RowLayer:
-    """One lyric row with its readings and decorations, cut out of a page."""
+    """One title, title row or lyric row with everything drawn around it, cut out of the frame."""
 
     image: QImage
     origin: tuple[int, int]
@@ -158,6 +165,36 @@ class ThumbnailRow:
 
 
 _INK_ALPHA = 64
+
+
+def _bounds(mask):
+    import numpy as np
+
+    rows, columns = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
+    if not len(rows):
+        return None
+    return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
+
+
+def cut_frames(loop: ThumbnailLoop, dpr: float) -> ThumbnailLoop:
+    """Cut every frame down to what is drawn in it."""
+    import numpy as np
+
+    pieces = []
+    for image in loop.images:
+        data = np.frombuffer(image.constBits().asstring(image.sizeInBytes()), np.uint8)
+        alpha = data.reshape(image.height(), image.bytesPerLine())[:, 3:image.width() * 4:4]
+        area = _bounds(alpha > 0)
+        if area is None:
+            pieces.append(None)
+            continue
+        left, top, right, bottom = area
+        ink = _bounds(alpha > _INK_ALPHA) or area
+        pieces.append(RowLayer(
+            image.copy(left, top, right - left, bottom - top), (loop.origin[0] + left, loop.origin[1] + top),
+            ((loop.origin[0] + ink[0]) / dpr, (loop.origin[1] + ink[1]) / dpr,
+             (ink[2] - ink[0]) / dpr, (ink[3] - ink[1]) / dpr)))
+    return replace(loop, images=(), pieces=tuple(pieces))
 
 
 def split_page_rows(loop: ThumbnailLoop, dpr: float) -> ThumbnailLoop:
@@ -262,32 +299,47 @@ def thumbnail_rows(prepared, width, height):
                                readings=tuple(_reading_rects(geometry, i, position)))
 
 
-class SkiaThumbnailRenderer:
-    """A raster Skia sidecar owned by one worker thread."""
+# Raster frames are independent, so a few native threads share a range.
+_RASTER_THREADS = min(4, max((os.cpu_count() or 2) // 2, 1))
 
-    def __init__(self, executable=None) -> None:
+
+class SkiaThumbnailRenderer:
+    """A Skia sidecar owned by one worker thread, raster unless ``selection`` says otherwise."""
+
+    def __init__(self, executable=None, *, selection: SkiaSelection | None = None) -> None:
         self._executable = executable
+        self._selection = selection or SkiaSelection("raster", "none", False)
         self._process: SkiaRendererProcess | None = None
         self._generation = 0
 
     def _ensure(self) -> SkiaRendererProcess:
         if self._process is None or not self._process.is_running:
             self.close()
-            process = SkiaRendererProcess(self._executable, selection=SkiaSelection("raster", "none", False),
-                                          response_timeout_s=10.0)
+            process = SkiaRendererProcess(self._executable, selection=self._selection, response_timeout_s=10.0)
             process.start()
             self._process = process
         return self._process
 
-    def open(self, clip: ThumbnailClip, **options) -> SkiaRendererProcess:
-        """Compile ``clip``; ``frames_at`` then draws any of its timestamps."""
-        process = self._ensure()
+    def start(self) -> None:
+        """Launch the sidecar ahead of the first clip."""
+        self._ensure()
+
+    def open(self, clip: ThumbnailClip, sizes: list | None = None) -> tuple[ThumbnailRow, ...]:
+        """Compile ``clip`` and return its measured rows; ``frames_at`` then draws any of its timestamps."""
         width, height = clip.logical_size
+        options = {}
+        rows = []
+        if clip.measure_rows:
+            def capture(prepared):
+                rows[:] = thumbnail_rows(prepared, width, height)
+            options["on_layout"] = capture
+        if clip.title_row_view is not None:
+            options["title_row_view"] = replace(clip.title_row_view, report=sizes.extend)
         if clip.audio_visualizer is not None:
             options["audio_visualizer"] = clip.audio_visualizer
-        process.configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
-                          fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
-        return process
+        self._ensure().configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
+                                 fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
+        return tuple(rows)
 
     def frames_at(self, times) -> dict[int, QImage]:
         """Frames of the opened clip. Close the renderer after any failure."""
@@ -296,19 +348,15 @@ class SkiaThumbnailRenderer:
     def render(self, clip: ThumbnailClip) -> ThumbnailLoop:
         """Render one frame per distinct timestamp; raises on any renderer failure."""
         try:
-            width, height = clip.logical_size
-            options = {}
-            rows = []
-            if clip.measure_rows:
-                def capture(prepared):
-                    rows[:] = thumbnail_rows(prepared, width, height)
-                options["on_layout"] = capture
-            process = self.open(clip, **options)
+            sizes = []
+            rows = self.open(clip, sizes)
             times = sorted({int(t) for t in clip.times_ms})
             frames: dict[int, QImage] = {}
             for start in range(0, len(times), _CHUNK_FRAMES):
-                frames.update(self._render_range(process, times[start:start + _CHUNK_FRAMES]))
-            loop = replace(crop_loop(frames, clip.pixel_size), rows=tuple(rows))
+                frames.update(self.frames_at(times[start:start + _CHUNK_FRAMES]))
+            loop = replace(crop_loop(frames, clip.pixel_size), rows=rows, title_row_sizes=tuple(sizes))
+            if clip.cut_frames:
+                return cut_frames(loop, clip.dpr)
             return split_page_rows(loop, clip.dpr) if clip.split_rows else loop
         except BaseException:
             # A failed configure or range leaves the sidecar in an unknown
@@ -319,7 +367,8 @@ class SkiaThumbnailRenderer:
     def _render_range(self, process, times) -> dict[int, QImage]:
         self._generation += 1
         generation = self._generation
-        process.start_render_range(times, generation=generation, threads=1,
+        gpu = process.skia_info.get("execution_target") == "gpu"
+        process.start_render_range(times, generation=generation, threads=1 if gpu else min(_RASTER_THREADS, len(times)),
                                    shm_key=f"krok-thumb-{os.getpid()}-{uuid.uuid4().hex}", ring_slots=len(times))
         frames: dict[int, QImage] = {}
         while True:

@@ -3,9 +3,10 @@ from collections.abc import Callable, Iterable
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
+from PyQt6.QtWidgets import QWidget
 
 from krok_helper.subtitle_render.domain.effect_catalog import EffectFamily, effect_family
+from .effect_fields import EffectField
 from .inputs import WheelFocusedComboBox
 from .layout import compact_property_control
 from .skia_thumbnail_service import SkiaThumbnailSlot
@@ -135,28 +136,29 @@ class EffectChoiceComboBox(WheelFocusedComboBox):
         super().keyPressEvent(event)
 
 
-class EffectVariantField(QWidget):
+class EffectVariantField(EffectField):
     """放在主动画旁边的参数选择器，仅对含多个旧效果的动画可见。"""
 
     def __init__(self, main: EffectChoiceComboBox, scope: str) -> None:
-        super().__init__(main.parentWidget())
+        self.combo = main.make_variant_combo(main.parentWidget())
+        self.combo._is_variant_picker = True
+        compact_property_control(self.combo)
         self.main = main
         self.scope = scope
         self._family: EffectFamily | None = None
-        self.label = QLabel(self)
-        self.combo = main.make_variant_combo(self)
-        self.combo._is_variant_picker = True
-        compact_property_control(self.combo)
+        super().__init__("", self.combo, parent=main.parentWidget())
         self.label.setBuddy(self.combo)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        layout.addWidget(self.label)
-        layout.addWidget(self.combo, 1)
         self.combo.currentIndexChanged.connect(self._choose_variant)
         main.variant_field = self
         main.installEventFilter(self)
         self.sync()
+
+    def _follow_controls(self) -> None:
+        """显示与否只看当前动画有没有具体样式，见 ``sync``。"""
+
+    def has_choices(self) -> bool:
+        """当前动画是否有好几种具体样式可选。"""
+        return self._family is not None
 
     def sync(self) -> None:
         """读取父项而不发出写回信号，防止加载旧项目时被首个样式覆盖。"""

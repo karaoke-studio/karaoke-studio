@@ -25,7 +25,7 @@ import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from difflib import SequenceMatcher
-from typing import Iterable, Literal, Optional
+from typing import Iterable, Literal, Optional, get_args
 from uuid import uuid4
 
 from krok_helper.subtitle_render.domain.background import (
@@ -42,6 +42,13 @@ from krok_helper.subtitle_render.domain.paint import (
     KaraokeColorState,
     PaintFill,
     _paint_fill,
+)
+from krok_helper.subtitle_render.domain.title_rows import (
+    TitleRowStyle,
+    scale_title_rows,
+    tidy_title_rows,
+    title_rows_from_list,
+    title_rows_to_list,
 )
 from krok_helper.subtitle_render.serialization.paint import (
     karaoke_colors_from_dict,
@@ -65,6 +72,7 @@ from krok_helper.subtitle_render.domain.timing import (
     post_filters_to_payload,
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
+    WIND_DIRECTION_LABELS,
     normalized_wind_direction,
     ENTRY_FX_KINDS,
     EXIT_FX_KINDS,
@@ -412,10 +420,13 @@ class TitleOverlay:
     # 「自定义」模式的显示时间段；空列表 = 全程显示（见 ``title_show_window``）。
     # ``show_mode != "custom"`` 时忽略不删，切回自定义模式后原样恢复。
     custom_windows: list[TitleTimeWindow] = field(default_factory=list)
-    # 每个标题独立选退场效果，仍使用各显示时段原有的淡出时长。
-    exit_effect: Literal["fade", "crystal_shatter"] = "fade"
-    # 独立保存入场选择，旧工程缺省时仍使用原来的淡入。
-    entry_effect: Literal["fade", "crystal_shatter"] = "fade"
+    # 入场和退场各选各的动画，与歌词同一份清单；时长取各显示时段自己的淡入、淡出，
+    # 为 0 就是没有动画，所以这里不存 ``"none"``。
+    exit_effect: ExitAnimation = "fade"
+    entry_effect: EntryAnimation = "fade"
+    # 风化、燃烧这类有朝向的动画往哪边走；``None`` 跟随全局特效里的方向。
+    entry_direction: Optional[str] = None
+    exit_direction: Optional[str] = None
 
     title_id: str = ""
     """工程内稳定标识，仅供 :attr:`time_source_id` 引用；空串 = 尚未被引用。
@@ -430,6 +441,24 @@ class TitleOverlay:
     来源（见 ``engine.style.title_semantics.title_timing_source``），自身的
     这些字段原样保留不参与渲染；入场/退场效果仍各自选择。来源缺失时按
     独立处理，删除来源前由宿主把解析结果固化回本条目。"""
+
+    own_layout: Optional[LyricsLayout] = None
+    """只属于本标题的位置；有值时不看 ``layout_index``（此时它为 ``None``）。
+    字段含义与布局方案相同，改它不会影响歌词和其他标题。"""
+
+    scale_pct: int = 100
+    """标题大小，相对所用配色方案里的字号；描边、发光和阴影一起缩放。"""
+
+    purpose: str = ""
+    """按用途或模板添加的标题记下来源；它的位置和时间不算新标题的习惯。"""
+
+    row_styles: dict[int, TitleRowStyle] = field(default_factory=dict)
+    """与标题其余部分不同的行（模板行号 → 设置），用 :func:`with_title_rows` 写入。"""
+
+
+TITLE_SCALE_RANGE = (20, 500)
+_TITLE_ENTRY_EFFECTS = frozenset(get_args(EntryAnimation)) - {"none"}
+_TITLE_EXIT_EFFECTS = frozenset(get_args(ExitAnimation)) - {"none"}
 
 
 TITLE_TIMING_FIELDS: tuple[str, ...] = (
@@ -3760,7 +3789,7 @@ def _migrate_title_references(changes: dict) -> None:
     titles_changed = False
     layouts = list(changes.get("layouts") or [])
     for title in titles:
-        if title.layout_index is not None:
+        if title.layout_index is not None or title.own_layout is not None:
             migrated_titles.append(title)
             continue
         layouts.append(
@@ -3828,8 +3857,8 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
     def scaled(value: int) -> int:
         return int(new_height * (int(value) / reference))
 
-    layouts = [
-        replace(
+    def scaled_layout(layout: LyricsLayout) -> LyricsLayout:
+        return replace(
             layout,
             line_y_margin_px=scaled(layout.line_y_margin_px),
             line_gap_px=scaled(layout.line_gap_px),
@@ -3850,7 +3879,19 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
                 None if layout.ruby_gap_px is None else scaled(layout.ruby_gap_px)
             ),
         )
-        for layout in style.layouts
+
+    layouts = [scaled_layout(layout) for layout in style.layouts]
+    titles = [
+        replace(
+            title,
+            own_layout=(
+                None if title.own_layout is None else scaled_layout(title.own_layout)
+            ),
+            row_styles=scale_title_rows(
+                title.row_styles, scaled, scaled_layout
+            ),
+        )
+        for title in style.title_overlays
     ]
     margin = scaled(style.horizontal_margin_px)
     return replace(
@@ -3870,6 +3911,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
         upper_line_left_margin_px=margin,
         lower_line_right_margin_px=margin,
         layouts=layouts,
+        title_overlays=titles,
         layout_reference_height=new_height,
     )
 
@@ -4451,6 +4493,8 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         "tail_fade_out_ms": title.tail_fade_out_ms,
         "exit_effect": title.exit_effect,
         "entry_effect": title.entry_effect,
+        "entry_direction": title.entry_direction,
+        "exit_direction": title.exit_direction,
         "custom_windows": [
             title_time_window_to_dict(window) for window in title.custom_windows
         ],
@@ -4459,6 +4503,17 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         payload["title_id"] = title.title_id
     if title.time_source_id:
         payload["time_source_id"] = title.time_source_id
+    if title.own_layout is not None:
+        # 旧版本不认识 own_layout，会把这几个字段换算成一个布局。
+        payload.update(title_anchor_fields(title.own_layout), layout_index=None)
+        payload["own_layout"] = lyrics_layout_to_dict(title.own_layout)
+    if title.scale_pct != 100:
+        payload["scale_pct"] = title.scale_pct
+    if title.purpose:
+        payload["purpose"] = title.purpose
+    rows = title_rows_to_list(title.row_styles, lyrics_layout_to_dict)
+    if rows:
+        payload["row_styles"] = rows
     if title.glow is not None:
         payload["glow"] = paint_fill_to_dict(title.glow)
     if title.shadow_blur_px:
@@ -4528,7 +4583,7 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
     guide_symbols, inline_guide_symbols = _title_guide_symbols_from_dict(
         text_template, payload
     )
-    return TitleOverlay(
+    title = TitleOverlay(
         name=str(payload.get("name", defaults.name)) or defaults.name,
         enabled=bool(payload.get("enabled", defaults.enabled)),
         text_template=text_template,
@@ -4582,8 +4637,10 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
             else None
         ),
         show_mode=show_mode,  # type: ignore[arg-type]
-        exit_effect="crystal_shatter" if payload.get("exit_effect") == "crystal_shatter" else "fade",
-        entry_effect="crystal_shatter" if payload.get("entry_effect") == "crystal_shatter" else "fade",
+        exit_effect=_known(payload.get("exit_effect"), _TITLE_EXIT_EFFECTS, "fade"),
+        entry_effect=_known(payload.get("entry_effect"), _TITLE_ENTRY_EFFECTS, "fade"),
+        entry_direction=_known(payload.get("entry_direction"), WIND_DIRECTION_LABELS, None),
+        exit_direction=_known(payload.get("exit_direction"), WIND_DIRECTION_LABELS, None),
         head_offset_ms=_int_value(payload.get("head_offset_ms"), defaults.head_offset_ms),
         duration_ms=_int_value(payload.get("duration_ms"), defaults.duration_ms),
         tail_offset_ms=_int_value(payload.get("tail_offset_ms"), defaults.tail_offset_ms),
@@ -4618,7 +4675,43 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
         ],
         title_id=str(payload.get("title_id") or "").strip(),
         time_source_id=str(payload.get("time_source_id") or "").strip() or None,
+        purpose=str(payload.get("purpose") or ""),
+        own_layout=(
+            lyrics_layout_from_dict(payload["own_layout"])
+            if isinstance(payload.get("own_layout"), dict)
+            else None
+        ),
+        scale_pct=min(max(_int_value(payload.get("scale_pct"), 100), TITLE_SCALE_RANGE[0]), TITLE_SCALE_RANGE[1]),
     )
+    return with_title_rows(
+        title,
+        title_rows_from_list(
+            payload.get("row_styles"), text_template.count("\n") + 1, lyrics_layout_from_dict
+        ),
+    )
+
+
+def with_title_rows(title: TitleOverlay, rows: dict[int, TitleRowStyle]) -> TitleOverlay:
+    """写入每行的设置。第一行属于标题自己的那一组，它的位置就是标题的位置。"""
+    rows = dict(rows)
+    first = rows.get(0)
+    if first is not None and first.place is not None:
+        title = replace(title, own_layout=first.place, layout_index=None)
+        rows[0] = replace(first, place=None)
+    return replace(title, row_styles=tidy_title_rows(rows, title.text_template.count("\n") + 1))
+
+
+def title_anchor_fields(layout) -> dict[str, object]:
+    """布局对应的标题锚点字段。``layout`` 是 ``LyricsLayout`` 或全局 ``Style``。"""
+    horizontal = (list(layout.line_alignments) or ["left"])[0]
+    vertical = layout.line_y_position
+    return {
+        "anchor": "center" if (vertical, horizontal) == ("center", "center") else f"{vertical}_{horizontal}",
+        "align": horizontal,
+        "offset_x": int(layout.horizontal_margin_px),
+        "offset_y": int(layout.line_y_margin_px),
+        "line_gap_px": int(layout.line_gap_px),
+    }
 
 
 def title_line_units(line: str) -> list[str]:
@@ -5164,6 +5257,10 @@ def _bool_value(value: object) -> bool:
             "", "0", "false", "no", "off", "none", "null",
         }
     return bool(value)
+
+
+def _known(value: object, choices, fallback):
+    return value if isinstance(value, str) and value in choices else fallback
 
 
 def _int_value(value: object, fallback: int) -> int:

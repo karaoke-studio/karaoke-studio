@@ -124,7 +124,10 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
     for (qsizetype index = titles.size(); index > 0; --index) {
         const auto title = titles.at(index - 1).toObject();
         const auto source = title.value("source").toObject();
-        auto windows = titleWindows(title.value("windows"));
+        // A title with other entry or exit animations carries timed lines, one set per window.
+        const bool timed = !title.contains("windows");
+        auto windows = timed ? std::vector<::subtitle::skia::ResolvedLine::TitleWindow>{}
+                             : titleWindows(title.value("windows"));
         const auto entry = title.value("entry_effect").toString(QStringLiteral("fade"));
         const auto exit = title.value("exit_effect").toString(QStringLiteral("fade"));
         if (entry != "fade" && entry != "crystal_shatter")
@@ -132,11 +135,16 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
         if (exit != "fade" && exit != "crystal_shatter")
             throw BackendError("Skia 标题退场效果无效");
         countSource(source, ir.value("screen"), size);
-        auto prepared = resolvedSkiaSource(source, images, nullptr, /*staticTitle=*/true, resources, &fontFiles);
-        if (prepared.lines.empty() || prepared.lines.size() > 32
+        auto prepared = resolvedSkiaSource(source, images, nullptr, /*staticTitle=*/!timed, resources, &fontFiles);
+        if (prepared.lines.empty() || (!timed && prepared.lines.size() > 32)
             || !prepared.viewport.isIdentity() || prepared.lineBand.image)
             throw BackendError("Skia 标题布局无效");
         for (auto& line : prepared.lines) {
+            line.title = true;
+            if (timed) {
+                lines.push_back(std::move(line));
+                continue;
+            }
             if (line.cells.empty() || line.animation.active() || !line.rubyGroups.empty() || !line.particles.empty())
                 throw BackendError("Skia 标题必须使用静态文字布局");
             line.titleWindows = windows;

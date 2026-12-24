@@ -1,4 +1,4 @@
-"""特效页主体：舞台播放样句，演出轨选择特效，下面只显示选中特效的设置。
+"""特效页主体：舞台播放一行歌词，演出轨选择特效，下面只显示选中特效的设置。
 
 顶部可以切换编辑范围：全部歌词改全局样式，选中的行只改歌词列表里选中的那几行。
 """
@@ -7,23 +7,31 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QPoint, QSignalBlocker, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSignalBlocker, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
+from krok_helper.subtitle_render.domain.models import TITLE_SCHEME_NAME
 from krok_helper.subtitle_render.domain.timing import (
-    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, visual_direction_field,
+    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, TimingTrack, visual_direction_field,
 )
 from ..controls.effect_fields import EffectSection
+from ..controls.effect_jump import EffectJumpBar
 from ..controls.effect_stage import EffectStage
 from ..controls.effect_track import EffectState, EffectTrack
 from ..controls.skia_thumbnail_service import SkiaThumbnailService
+from ..controls.stage_lyrics import StageLyric, has_lyric, line_lyric, line_text, sample_lyric
 from ..text import bind, t
 from .effect_lines import EffectScopeBar, LineEffectEditor
 from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
 
-# 入场和退场共用一组粒子设置，唱字粒子和扫字线各有自己的一组。
-PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing_fx": "sing", "scanline": "scanline"}
-_CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade", "sing_fx": "twinkle"}
+# 入场和退场共用一组粒子设置，唱字和扫字线各有自己的一组。
+PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing": "sing", "scanline": "scanline"}
+_CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade"}
+_PINNED_SHARE = .36
+"""舞台停在顶端时占可视高度的比例。"""
+_SETTINGS_ROOM = 120
+"""连这点高度都留不出来时不固定，否则看不到设置。"""
+_PIN_GAP = 6
 _NONE = (None, "", "none")
 
 
@@ -50,18 +58,22 @@ class EffectBoard(QWidget):
         self.stage: EffectStage | None = None
         self.track = EffectTrack(self)
         root.addWidget(self.track)
+        self.jump = EffectJumpBar(self.track, self)
+        self.jump.jumped.connect(self._reveal_later)
+        self.jump.topRequested.connect(lambda: self._scroll_to(0))
+        self._scroll_motion: QPropertyAnimation | None = None
         for section in sections.values():
             section.hide()
             root.addWidget(section)
 
-        # 入场、退场和唱字粒子没有单独的开关字段，关闭就是选「无」；再打开时恢复刚才的选择。
-        self._choices = {"entry": host._entry_anim_combo, "exit": host._exit_anim_combo, "sing_fx": host._fx_sing_combo}
+        # 入场和退场没有单独的开关字段，关闭就是选「无」；再打开时恢复刚才的选择。
+        self._choices = {"entry": host._entry_anim_combo, "exit": host._exit_anim_combo}
         self._last_choice: dict[str, str] = {}
         for key, combo in self._choices.items():
             sections[key].header_switch.toggled.connect(lambda on, name=key: self._switch_choice(name, on))
             combo.currentIndexChanged.connect(self.refresh)
         for combo in (
-            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo,
+            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo, host._fx_sing_combo,
             host._section_head_anim_combo, host._section_tail_anim_combo,
             host._scanline_shape_combo, host._scanline_effect_combo,
             host._lit_style_combo, host._line_band_preset_combo,
@@ -80,8 +92,13 @@ class EffectBoard(QWidget):
         self.lines = LineEffectEditor(host, self)
         self.lines.changed.connect(self._refresh_lines)
         self.lines.edited.connect(host.lineEffectsEdited)
-        self.scope_bar.pairChosen.connect(self.lines.apply_pair)
         self.scope_bar.followRequested.connect(self.lines.follow_all)
+
+        self._track: TimingTrack | None = None
+        # 只影响舞台看什么，不写进工程：样句用哪个角色，选中多行时看哪一行。
+        self._sample_role = ""
+        self._picked_row: int | None = None
+        host.roleReferencesRemapped.connect(self._on_role_remapped)
 
         self._current = ""
         self._follows_scroll = False
@@ -99,13 +116,23 @@ class EffectBoard(QWidget):
         """``all`` 改全部歌词，``lines`` 只改选中的行。"""
         self.scope_bar.pill.setCurrentItem(scope)
 
-    def set_lines(self, rows: tuple, effects: tuple, text: str = "") -> None:
-        """歌词列表里选中的行，以及它们现在的逐行设置。"""
-        self.scope_bar.set_lines(rows, text)
+    def set_lines(self, rows: tuple, effects: tuple, track: TimingTrack | None = None) -> None:
+        """歌词列表里选中的行，它们现在的逐行设置，以及所在的歌词。"""
+        self._track = track
+        if self._picked_row not in rows:
+            self._picked_row = None
         shown = bool(self.lines.rows)
         self.lines.set_lines(rows, effects)
+        self.refresh_lyrics()
         if shown != bool(rows):
             self._on_scope_changed()
+
+    def refresh_lyrics(self) -> None:
+        """歌词可能就地改过：文字、角色、布局或时间。"""
+        rows = self.lines.rows
+        single = len(rows) == 1 and self._track is not None and has_lyric(self._track, rows[0])
+        self.scope_bar.set_lines(rows, line_text(self._track, rows[0]) if single else "")
+        self._sync_stage()
 
     def _editing_lines(self) -> bool:
         return self.scope() == "lines" and bool(self.lines.rows)
@@ -128,10 +155,20 @@ class EffectBoard(QWidget):
     def _show_section(self) -> None:
         """只显示正在编辑的那一块。"""
         lines = self.scope() == "lines"
-        for name, section in self.sections.items():
-            section.setVisible(not lines and name == self._current)
-        for name, section in self.lines.sections.items():
-            section.setVisible(self._editing_lines() and name == self._current)
+        shown = None
+        if not lines:
+            shown = self.sections.get(self._current)
+        elif self._editing_lines():
+            shown = self.lines.sections.get(self._current)
+        for section in (*self.sections.values(), *self.lines.sections.values()):
+            if section is not shown:
+                section.hide()
+        if shown is not None:
+            if shown.isHidden():
+                # 先按现在的宽度排好再显示，切换时不会闪一下旧的高度。
+                shown.resize(self.width(), shown.height())
+                shown.arrange()
+            shown.show()
 
     def _refresh_lines(self) -> None:
         if not self._editing_lines() or not self._current:
@@ -139,13 +176,13 @@ class EffectBoard(QWidget):
         states = self._states()
         self.lines.refresh(self._current, states[self._current])
         shown = self.lines.states()
-        filters = self.lines.stage_style()[0]
+        filters = self.lines.style()
         shown["post_filter"] = shown["post_filter"]._replace(
             span=self._post_filter_span(filters.post_filters) if shown["post_filter"].on else None)
         shown["line_band"] = states["line_band"]._replace(value=t("跟随全局"), own=False)
         self.track.set_states(shown)
         bind(self.track.tiles["line_band"].setToolTip, "行背景带只能对全部歌词设置")
-        self.scope_bar.sync(self.lines.pair(), self.lines.follows_all())
+        self.scope_bar.sync(self.lines.follows_all())
         self._sync_stage()
 
     # ------------------------------------------------------------------ 舞台
@@ -153,28 +190,121 @@ class EffectBoard(QWidget):
     def _add_stage(self, stage: EffectStage) -> None:
         self.stage = stage
         self._stage_slot.show()
-        stage.moved.connect(self.track.set_position)
-        self.track.seeked.connect(stage.seek)
+        stage.set_source(self.stage_lyric)
+        stage.picker.picked.connect(self._on_stage_picked)
         self._host.styleChanged.connect(self._sync_stage)
 
     def _sync_stage(self, *_args) -> None:
         if self.stage is None:
             return
-        style, reverse = self.lines.stage_style() if self._editing_lines() else (self._host._style, False)
-        self.stage.set_source(style, getattr(self._host, "_output_height", 1080), reverse=reverse)
+        rows = self.preview_rows()
+        if rows:
+            self.stage.picker.show_lines([(row, line_text(self._track, row)) for row in rows], self.preview_row())
+        elif self._editing_lines():
+            self.stage.picker.hide()
+        else:
+            self.stage.picker.show_styles(self._sample_roles(), self._sample_role)
+        self.stage.refresh()
 
-    def _place_stage(self, *_args) -> None:
-        if self.stage is None:
-            return
-        slot = self._stage_slot
-        top = slot.y()
+    def preview_rows(self) -> list[int]:
+        """选中的行里有歌词、能在舞台上播放的那些。"""
+        if not self._editing_lines() or self._track is None:
+            return []
+        return [row for row in self.lines.rows if has_lyric(self._track, row)]
+
+    def preview_row(self) -> int | None:
+        """舞台正在播放的行：默认是选中的第一行。"""
+        rows = self.preview_rows()
+        return self._picked_row if self._picked_row in rows else next(iter(rows), None)
+
+    def _sample_roles(self) -> list[str]:
+        roles = [name for name in self._host._role_controller.names if name != TITLE_SCHEME_NAME]
+        if self._sample_role not in roles:
+            self._sample_role = ""
+        return roles
+
+    def stage_lyric(self) -> tuple[StageLyric, int]:
+        """舞台现在该播放什么，以及成片高度。"""
+        height = getattr(self._host, "_output_height", 1080)
+        row = self.preview_row()
+        if row is not None:
+            effects = self.lines.effects[self.lines.rows.index(row)]
+            return line_lyric(self._host._style, self._track, row, effects), height
+        if self._editing_lines():  # 选中的都是空行
+            return sample_lyric(self.lines.style(), reverse=self.lines.effects[0].wipe_reverse), height
+        return sample_lyric(self._host._style, self._sample_role), height
+
+    def _on_stage_picked(self, choice) -> None:
+        if self._editing_lines():
+            self._picked_row = choice
+        else:
+            self._sample_role = choice
+        self._sync_stage()
+
+    def _on_role_remapped(self, old: str, new: object) -> None:
+        if self._sample_role == old:
+            self._sample_role = str(new or "")
+
+    def _place_pinned(self, *_args) -> None:
+        """向下滚动后，舞台停在顶端；演出轨也滚出去时，舞台下面换成一排特效名。"""
         area = self._scroll_area()
-        # 窗口很矮时不固定，免得把设置都挡住。
-        if area is not None and area.viewport().height() >= 3 * slot.height():
-            hidden = -self.mapTo(area.viewport(), QPoint(0, 0)).y()
-            top = max(top, min(hidden, self.height() - slot.height()))
-        self.stage.setGeometry(slot.x(), top, slot.width(), slot.height())
-        self.stage.raise_()
+        room = area.viewport().height() if area is not None else 0
+        view_top = -self.mapTo(area.viewport(), QPoint(0, 0)).y() if area is not None else 0
+        bottom = view_top
+        if self.stage is not None:
+            slot = self._stage_slot
+            top, height = slot.y(), slot.height()
+            passed = view_top - top
+            smallest = min(self.stage.COMPACT_HEIGHT, height)
+            # 窗口不高时边滚边裁掉歌词上下的空白，大半高度仍留给设置。
+            if passed > 0 and room >= smallest + _SETTINGS_ROOM:
+                height = max(height - passed, min(max(smallest, round(room * _PINNED_SHARE)), height))
+                top = min(top + passed, self.height() - height)
+            self.stage.setGeometry(slot.x(), top, slot.width(), height)
+            self.stage.raise_()
+            if not self.stage.isHidden():
+                bottom = max(bottom, top + height)
+        gap = _PIN_GAP if bottom > view_top else 0
+        height = gap + self.jump.height_for(self.width())
+        # 入场到退场那两排滚到这一排要占的位置时就换过来，不等整个演出轨都滚走。
+        shown = (area is not None and not self.track.isHidden()
+                 and self.track.y() + self.track.tiles["line_band"].y() <= bottom + height
+                 and room >= bottom - view_top + height + _SETTINGS_ROOM / 2)
+        if shown:
+            self.jump.pin(min(bottom, self.height() - height), self.width(), gap)
+        self.jump.setVisible(shown)
+
+    def _reveal_later(self) -> None:
+        """换特效后设置区长短变了，等排好再滚到它的开头。"""
+        QTimer.singleShot(0, self._reveal_section)
+
+    def _reveal_section(self) -> None:
+        area = self._scroll_area()
+        section = next((section for section in (*self.sections.values(), *self.lines.sections.values())
+                        if not section.isHidden()), None)
+        if area is None or section is None:
+            return
+        self.layout().activate()
+        area.widget().layout().activate()
+        page_y = section.mapTo(area.widget(), QPoint(0, 0)).y()
+        for _ in range(3):  # 滚动后舞台会变矮、特效名会出现，顶端占的高度要重新算
+            view_top = -self.mapTo(area.viewport(), QPoint(0, 0)).y()
+            pinned = [widget.geometry().bottom() + 1 - view_top
+                      for widget in (self.stage, self.jump) if widget is not None and not widget.isHidden()]
+            area.verticalScrollBar().setValue(page_y - max(pinned, default=0) - self.layout().spacing())
+
+    def _scroll_to(self, value: int) -> None:
+        area = self._scroll_area()
+        if area is None:
+            return
+        if self._scroll_motion is None:
+            self._scroll_motion = QPropertyAnimation(area.verticalScrollBar(), b"value", self)
+            self._scroll_motion.setDuration(180)
+            self._scroll_motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._scroll_motion.stop()
+        self._scroll_motion.setStartValue(area.verticalScrollBar().value())
+        self._scroll_motion.setEndValue(value)
+        self._scroll_motion.start()
 
     def _scroll_area(self) -> QScrollArea | None:
         parent = self.parentWidget()
@@ -185,22 +315,25 @@ class EffectBoard(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         area = self._scroll_area()
-        if self.stage is not None and area is not None and not self._follows_scroll:
+        if area is not None and not self._follows_scroll:
             self._follows_scroll = True
-            area.verticalScrollBar().valueChanged.connect(self._place_stage)
+            area.verticalScrollBar().valueChanged.connect(self._place_pinned)
+            area.viewport().installEventFilter(self)
             self._stage_slot.installEventFilter(self)
-        self._place_stage()
+            self.track.installEventFilter(self)
+        self._place_pinned()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self._stage_slot and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
-            self._place_stage()
+        # 除了占位的这一格，页面自己的可视区变高变矮也要重新算。
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self._place_pinned()
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if self.stage is not None:
             self._stage_slot.setFixedHeight(self.stage.height_for(self.width()))
-            self._place_stage()
+        self._place_pinned()
 
     def current(self) -> str:
         return self._current
@@ -233,12 +366,14 @@ class EffectBoard(QWidget):
         self._place_edges()
         self._place_directions()
         self._place_particles(counts)
-        self._sync_zoom(counts)
+        self._sync_sing(counts)
         if self._editing_lines():
             self._refresh_lines()
         else:
             self.track.set_states(self._states())
             self._sync_stage()
+        self.jump.sync()
+        self._place_pinned()
         for key, section in self.sections.items():
             count = counts.get(key, 0)
             # 逐行设置优先于这里的值，先说清楚哪些行不会跟着变。
@@ -260,13 +395,18 @@ class EffectBoard(QWidget):
             switch.update()
 
     def _place_edges(self) -> None:
-        """段首段尾的开关由入场和退场共用，选择框各归各的特效。"""
+        """段首段尾的开关由入场和退场共用，收在「更多」里；用上时在收起的标题旁写明选了什么。"""
         host = self._host
         if self._current in ("entry", "exit"):
             self._move(host._section_edge_group, host._edge_slots[self._current])
         separate = host._section_edge_check.isChecked()
-        for key, field in (("entry", host._section_head_field), ("exit", host._section_tail_field)):
-            field.setVisible(separate and self._current == key)
+        for key, field, combo in (("entry", host._section_head_field, host._section_head_anim_combo),
+                                  ("exit", host._section_tail_field, host._section_tail_anim_combo)):
+            shown = separate and self._current == key
+            field.setVisible(shown)
+            combo.variant_field.setVisible(shown and combo.variant_field.has_choices())
+            self.sections[key].more.set_summary(
+                f"{field.label.text()} · {combo.currentText()}" if separate else "")
         host._section_edge_both_check.setVisible(separate)
 
     def _place_directions(self) -> None:
@@ -306,7 +446,7 @@ class EffectBoard(QWidget):
         needed = {
             "entry": entry or bool(counts.get("entry")),
             "exit": exit_ or bool(counts.get("exit")),
-            "sing_fx": host._fx_sing_combo.currentData() not in _NONE or bool(counts.get("sing_fx")),
+            "sing": host._fx_sing_combo.currentData() not in _NONE or bool(counts.get("sing_fx")),
             "scanline": host._scanline_effect_combo.currentData() not in _NONE,
         }
         if self._current not in needed:
@@ -317,10 +457,13 @@ class EffectBoard(QWidget):
         host._particle_shared_note.setVisible(PARTICLE_TARGETS[self._current] == "anim")
         host._sync_fx_life_fields()
 
-    def _sync_zoom(self, counts: dict[str, int]) -> None:
+    def _sync_sing(self, counts: dict[str, int]) -> None:
+        """放大和闪光没有用到时收起参数；有行单独打开时仍要能改，它们用的也是这里的值。"""
         host = self._host
         used = "zoom_pulse" in (host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData())
-        host._zoom_group.setVisible(used or bool(counts.get("sing")))
+        host._zoom_group.setVisible(used or bool(counts.get("karaoke_anim")))
+        for field in host._stroke_flash_fields:
+            field.setVisible(host._stroke_flash_check.isChecked() or bool(counts.get("flash")))
 
     @staticmethod
     def _move(widget: QWidget, slot: QVBoxLayout) -> None:
@@ -338,9 +481,15 @@ class EffectBoard(QWidget):
         def switched(switch, value: str) -> EffectState:
             return EffectState(switch.isChecked(), value if switch.isChecked() else "")
 
-        sing = host._karaoke_anim_combo.currentText()
+        sing = [host._karaoke_anim_combo.currentText()]
         if host._reverse_karaoke_anim_combo.currentData() not in (None, "inherit"):
-            sing += " · " + t("反向 {effect}", effect=host._reverse_karaoke_anim_combo.currentText())
+            sing.append(t("反向 {effect}", effect=host._reverse_karaoke_anim_combo.currentText()))
+        if host._stroke_flash_check.isChecked():
+            sing.append(f"{t('唱字闪光')} {host._stroke_flash_strength.value()}%")
+        if host._fx_sing_combo.currentData() not in _NONE:
+            sing.append(host._fx_sing_combo.currentText())
+        if len(sing) > 1 and host._karaoke_anim_combo.currentData() in _NONE:
+            sing.pop(0)  # 有别的内容时不必再写「无」
         scanline = host._scanline_shape_combo.currentText()
         if host._scanline_effect_combo.currentData() not in _NONE:
             scanline += " · " + host._scanline_effect_combo.currentText()
@@ -353,10 +502,8 @@ class EffectBoard(QWidget):
                 shape=host._lit_style_combo.currentText())),
             "entry": choice(host._entry_anim_combo),
             "exit": choice(host._exit_anim_combo),
-            "sing": EffectState(True, sing),
+            "sing": EffectState(True, "\n".join(sing)),
             "scanline": switched(host._scanline_enabled_switch, scanline),
-            "sing_fx": choice(host._fx_sing_combo),
-            "flash": switched(host._stroke_flash_check, f"{host._stroke_flash_strength.value()}%"),
             "line_band": switched(host._line_band_enabled_switch, host._line_band_preset_combo.currentText()),
         }
 

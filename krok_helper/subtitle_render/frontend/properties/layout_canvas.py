@@ -5,17 +5,15 @@ from dataclasses import replace
 
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPen
-from PyQt6.QtWidgets import QSpinBox, QWidget
+from PyQt6.QtWidgets import QWidget
 from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
-from .layout_edit import ALIGN, LIMIT, bounded, move_rows, row_boxes
+from .distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, paint_label
+from .layout_edit import ALIGN, bounded, move_rows, row_boxes
 from .text import bind, t
 from ..widgets.theme import palette
 
-CYAN = QColor("#62d8ef")
-WHITE = QColor("#e9edf6")
 GUIDE = QColor("#8494ad")
-AMBER = QColor("#ffae58")
 
 
 class LayoutCanvas(QWidget):
@@ -46,12 +44,7 @@ class LayoutCanvas(QWidget):
         exclude_from_middle_autoscroll(self)  # The middle button moves the picture.
         self.setMinimumSize(260, 180)
         bind(self.setAccessibleName, "布局画布")
-        self.editor = QSpinBox(self)
-        self.editor.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.editor.setRange(-LIMIT, LIMIT)
-        self.editor.setSuffix(" px")
-        self.editor.setFixedSize(108, 32)
-        self.editor.hide()
+        self.editor = DistanceEditor(self)
         self.editor.editingFinished.connect(self._finish_number)
 
     def set_selection(self, rows, ruby=False):
@@ -146,17 +139,9 @@ class LayoutCanvas(QWidget):
                 draw(row.layer.image, row.layer.origin, (boxes[row.slot].topLeft() - QPointF(*row.rect[:2])) * scale)
 
     def _label(self, p, key, center, value, color):
-        text = f"{round(value)} px"
-        rect = QRectF(0, 0, max(48, p.fontMetrics().horizontalAdvance(text) + 14), 22)
-        rect.moveCenter(center)
-        rect.moveLeft(max(2, min(rect.left(), self.width() - rect.width() - 2)))
-        rect.moveTop(max(2, min(rect.top(), self.height() - rect.height() - 2)))
+        rect = kept_inside(label_box(p, center, value), QRectF(self.rect()))
         self._labels[key] = (rect, value)
-        p.setPen(QPen(color, .8))
-        p.setBrush(QColor("#192232"))
-        p.drawRoundedRect(rect, 5, 5)
-        p.setPen(color)
-        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+        paint_label(p, rect, value, color)
 
     def _draw_guides(self, p, r, scale):
         layout = self.draft
@@ -329,11 +314,7 @@ class LayoutCanvas(QWidget):
             self._drag = None
             self._number_key = key
             self._number_start = round(value)
-            self.editor.setValue(round(value))
-            self.editor.move(int(min(rect.left(), self.width() - self.editor.width())), int(rect.top()))
-            self.editor.show()
-            self.editor.setFocus()
-            self.editor.selectAll()
+            self.editor.open_at(rect, value)
             self.update()
 
     def _finish_number(self):

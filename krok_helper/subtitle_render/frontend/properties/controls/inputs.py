@@ -24,7 +24,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication,
-    QHBoxLayout,
+    QGridLayout,
     QSizePolicy,
     QStackedWidget,
     QStyle,
@@ -67,6 +67,7 @@ class GrowingPlainTextEdit(FluentPlainTextEdit):
     """Multiline editor whose height follows its paragraph count."""
 
     editingFinished = Signal()
+    max_rows: Optional[int] = None  # Longer text scrolls.
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -80,6 +81,10 @@ class GrowingPlainTextEdit(FluentPlainTextEdit):
 
     def _adjust_height(self) -> None:
         blocks = max(1, self.document().blockCount())
+        if self.max_rows is not None:
+            self.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded if blocks > self.max_rows else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            blocks = min(blocks, self.max_rows)
         line_height = self.fontMetrics().lineSpacing()
         frame = int(self.frameWidth()) * 2
         margins = self.contentsMargins()
@@ -1357,11 +1362,12 @@ class CanvasSliderSpinBox(QWidget):
         # setFixedWidth 会和 _sync_text_minimum 的 setMinimumWidth 互相覆盖。
         self._spin.setMaximumWidth(92)
 
-        layout = QHBoxLayout(self)
+        layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        layout.addWidget(self._slider, 1)
-        layout.addWidget(self._spin, 0)
+        layout.addWidget(self._slider, 0, 0)
+        layout.addWidget(self._spin, 0, 1)
+        layout.setColumnStretch(0, 1)
         # setParent() 隐藏了 spin；不重新 show 的话父控件显示时数值框
         # 会一直保持显式隐藏，只剩滑块可见。
         self._spin.show()
@@ -1376,6 +1382,15 @@ class CanvasSliderSpinBox(QWidget):
         self._slider.sliderMoved.connect(self._on_slider_moved)
         self._slider.sliderReleased.connect(self._commit_slider_value)
         self._spin.valueChanged.connect(self._on_spin_value_changed)
+
+    def value_width(self) -> int:
+        """数值框按取值范围需要的宽度。"""
+        return min(self._spin.sizeHint().width(), self._spin.maximumWidth())
+
+    def set_value_width(self, width: int) -> None:
+        """上下几行的数值框用同一个宽度，左边缘才对得齐。"""
+        if self.layout().columnMinimumWidth(1) != width:
+            self.layout().setColumnMinimumWidth(1, width)
 
     def value(self) -> int:
         return int(self._spin.value())

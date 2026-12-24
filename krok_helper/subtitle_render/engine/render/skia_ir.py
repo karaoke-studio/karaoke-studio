@@ -49,7 +49,7 @@ from .skia_scanline_ir import (
     suppress_inactive_scanline_bands, transformed_cell_band, write_scanline_schema,
 )
 from .skia_outline_ir import declare_outline_layers
-from .skia_title_ir import build_title_sources, position_title_row, title_row_baselines
+from .skia_title_ir import build_title_sources, position_title_row, title_row_baselines, title_row_boxes
 from .skia_particle_ir import (
     ENERGY_TRANSITIONS, FALLING_PARTICLES, PARTICLE_TRANSITIONS,
     RUBY_PARTICLE_ENTRIES, RUBY_PARTICLE_EXITS, RUBY_PAIRED_PARTICLES, RUBY_SYMBOL_ENTRIES,
@@ -262,7 +262,7 @@ def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=No
     return ir
 
 
-def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, **kwargs):
+def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, title_row_view=None, **kwargs):
     from .linear_paints import linear_paint_style
     style = linear_paint_style(style)
     sources = tuple(extra_tracks or ())
@@ -276,7 +276,8 @@ def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=N
         extras = [_build_source_ir(source, replace(style_for_track(style, source), title_overlays=[]),
                                    measure=measure, resolve_font=resolve_font, **kwargs)
                   for source in sources]
-        title_sources = build_title_sources(titles, _build_source_ir, measure=measure, resolve_font=resolve_font, **kwargs)
+        title_sources = build_title_sources(titles, style, _build_source_ir, row_view=title_row_view,
+                                            measure=measure, resolve_font=resolve_font, **kwargs)
     ir['titles'] = []
     if not extras and not title_sources:
         return ir
@@ -309,12 +310,15 @@ def _signal_font_box(item, measured):
             max(float(run['descent']) for run in reference))
 
 
-def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, on_layout=None, **kwargs):
+def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, on_layout=None,
+                     on_title_rows=None, **kwargs):
     if style.vertical:
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
             style = replace(style, lower_ruby_enabled=False, right_to_left=False)
     prepared = []
+    # An animated title is placed like a title and drawn like a lyric line.
+    static_title = title is not None and not title.get('timed')
     animated_bitmap_guides = False
     role_vector_guides = False
 
@@ -328,7 +332,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             validate_vertical_source(source)
         nonlocal animated_bitmap_guides, role_vector_guides
         role_vector_guides = validate_vector_guides(source, source_style)
-        animated_bitmap_guides = validate_bitmap_guides(source, static_title=title is not None)
+        animated_bitmap_guides = validate_bitmap_guides(source, static_title=static_title)
         with layout_pass():
             section_edge_context(source, source_style)
             for line in source.lines:
@@ -532,6 +536,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     if vertical_ruby is None:
         if title is not None:
             baselines = title_row_baselines(title, track, measured, kwargs['height'])
+            title_widths = {}
         for index, item in enumerate(plan.lines):
             if item.layout_style.vertical:
                 line = {'cells': vertical_cells(geometry.locals[item.track_index], measured.lines[item.track_index], item,
@@ -546,6 +551,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             if title is not None:
                 local, position = position_title_row(
                     title, local, item, measured.lines[item.track_index], kwargs['width'], baselines)
+                title_widths[item.line.track_line_index] = local.layout_width + item.layout_style.stroke_width_px
             else:
                 position = geometry.position(item, kwargs['width'], kwargs['height'])
             cells = positioned_cells(local, position)
@@ -555,6 +561,9 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             for cell, end in zip(cells, ends, strict=True):
                 cell['wipe_end_position'] = end
             lines.append({'cells': cells})
+        if on_title_rows is not None:
+            on_title_rows([(title_widths.get(row, 0), ascent + descent)
+                           for row, (ascent, descent) in enumerate(title_row_boxes(title, track, measured))])
     else:
         lines = vertical_ruby['lines']
     # Every canonical line carries the GPU's final wipe endpoint, so the
@@ -595,7 +604,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             ir['required_features'].append('p06_ruby_horizontal_outline')
         ir['required_features'].extend(f'p06_ruby_{kind}' for kind in ('shadow', 'glow')
                                        if vertical_ruby.get(f'ruby_{kind}_schema'))
-    secondary_outline = declare_outline_layers(ir, plan, title=title is not None)
+    secondary_outline = declare_outline_layers(ir, plan, title=static_title)
     vector_guide_lines = [item for item in plan.lines if any(
         char.vector_glyph is not None and not guide_symbol_is_bitmap(char.vector_glyph)
         for char in item.render_line.chars)]
@@ -968,7 +977,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         ir['required_features'].append('p07_character_transform')
         if singing_transform_lines:
             ir['required_features'].append('p07_singing_character_transform')
-    if title is None and uses_inline_bitmap_guides(plan.lines):
+    if not static_title and uses_inline_bitmap_guides(plan.lines):
         ir['required_features'].append('p08_inline_bitmap_guides')
     write_body_gradient_bounds(ir, plan)
     write_scanline_schema(ir, track, style)
@@ -1123,7 +1132,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             declare_vertical_scanline_viewport(ir)
     write_line_band(ir, style, prepared[0], width=kwargs['width'], height=kwargs['height'])
     compose_vector_guides(plan.lines, ir)
-    declare_bitmap_guides(plan.lines, ir, static_title=title is not None)
+    declare_bitmap_guides(plan.lines, ir, static_title=static_title)
     for (index, field), effect in visual_transitions.items():
         ir['skia_layout']['lines'][index][field] = effect
     for item in plan.lines:

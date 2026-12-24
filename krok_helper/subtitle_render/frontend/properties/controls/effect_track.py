@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import NamedTuple, Optional
 
 from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QFrame, QSizePolicy, QWidget
 
 from krok_helper.qt_ui_font import windows_ui_font
@@ -40,18 +40,23 @@ SLOTS: dict[str, _Slot] = {
     "entry": _Slot("入场", 1, 2, (0, 1)),
     "volume": _Slot("音量柱", 1, 1, (1, 2)),
     "lit": _Slot("指示灯", 2, 1, (1, 2)),
-    "sing": _Slot("唱字动画", 1, 1, (2, 2.5)),
-    "scanline": _Slot("扫字线", 1, 1, (2.5, 3)),
-    "sing_fx": _Slot("唱字粒子", 2, 1, (2, 2.5)),
-    "flash": _Slot("唱字闪光", 2, 1, (2.5, 3)),
+    "sing": _Slot("唱字动画", 1, 2, (2, 2.5)),
+    "scanline": _Slot("扫字线", 1, 2, (2.5, 3)),
     "exit": _Slot("退场", 1, 2, (3, 4)),
     "line_band": _Slot("行背景带", 3, 1, (0, 4)),
 }
 
 _MARGIN = 10
 _GAP = 4
-_HEADER = 20
 _ROWS = (28, 42, 42, 28)
+
+
+def phase_x(width: float, position: float) -> float:
+    """把阶段坐标换成像素，阶段内部按比例取。"""
+    total = sum(weight for _title, weight in PHASES)
+    index = min(int(position), len(PHASES) - 1)
+    units = sum(weight for _title, weight in PHASES[:index]) + (position - index) * PHASES[index][1]
+    return _MARGIN + (width - 2 * _MARGIN) * units / total
 
 
 class EffectTile(QAbstractButton):
@@ -69,18 +74,22 @@ class EffectTile(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
 
+    def title(self) -> str:
+        return t(self._title)
+
     def is_on(self) -> bool:
         return self._on
 
     def value(self) -> str:
-        return self._value
+        return self._value.replace("\n", " · ")
 
     def is_own(self) -> bool:
         return bool(self._own)
 
     def set_state(self, on: bool, value: str, own: Optional[bool] = None) -> None:
+        """``value`` 里的换行分开几项内容，高的格子各占一行，其余地方连成一句。"""
         self._on, self._value, self._own = on, value, own
-        fields = {"effect": t(self._title), "value": value or t("关")}
+        fields = {"effect": t(self._title), "value": self.value() or t("关")}
         bind(self.setToolTip, "{effect}：{value}", **fields)
         bind(self.setAccessibleName, "{effect}：{value}", **fields)
         self.update()
@@ -117,10 +126,6 @@ class EffectTile(QAbstractButton):
         marked = self._on if self._own is None else self._own
         if not self.isEnabled():
             painter.setOpacity(.45)
-        # 先盖住轨道上的阶段分隔线，贯穿整句的格子里才不会有竖线穿过。
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(p.card_bg))
-        painter.drawRoundedRect(box, 6, 6)
         fill = QColor(accent)
         if marked:
             fill.setAlpha(58 if self.isChecked() else 40 if self.underMouse() else 26)
@@ -145,12 +150,19 @@ class EffectTile(QAbstractButton):
         value_font = self._font(11)
         painter.setFont(title_font)
         metrics = painter.fontMetrics()
+        values = [self.value() or t("关")]
         if two_lines:
-            # 占两行高的格子里，名称和选项仍然挨在一起居中。
-            block = min(inner.height(), 34)
+            # 占两行高的格子里几项内容各占一行，写不下的再从中间断开；名称和选项挨在一起居中。
+            if inner.height() >= 60 and self._value:
+                values = self._value.split("\n")
+                width = QFontMetrics(value_font).horizontalAdvance
+                for index in reversed(range(len(values))):
+                    if len(values) < 3 and width(values[index]) > inner.width():
+                        values[index:index + 1] = values[index].split(" · ", 1)
+            block = min(inner.height(), 17 * (len(values) + 1))
             top = inner.y() + (inner.height() - block) // 2
-            title_box = QRect(inner.x(), top, inner.width(), block // 2)
-            value_box = QRect(inner.x(), top + block // 2, inner.width(), block - block // 2)
+            title_box = QRect(inner.x(), top, inner.width(), 17)
+            value_box = QRect(inner.x(), top + 17, inner.width(), block - 17)
         else:
             width = min(metrics.horizontalAdvance(t(self._title)) + 24, inner.width())
             title_box = QRect(inner.x(), inner.y(), width, inner.height())
@@ -168,8 +180,11 @@ class EffectTile(QAbstractButton):
             t(self._title), Qt.TextElideMode.ElideRight, title_box.width()))
         painter.setFont(value_font)
         painter.setPen(QColor(p.text_secondary if marked else p.text_hint))
-        painter.drawText(value_box, flags, painter.fontMetrics().elidedText(
-            self._value or t("关"), Qt.TextElideMode.ElideRight, value_box.width()))
+        line_height = value_box.height() / len(values)
+        for index, text in enumerate(values):
+            painter.drawText(
+                QRectF(value_box.x(), value_box.y() + index * line_height, value_box.width(), line_height), flags,
+                painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, value_box.width()))
 
         if self.hasFocus() and self._keyboard_focus:
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -178,38 +193,17 @@ class EffectTile(QAbstractButton):
         painter.end()
 
 
-class _Playhead(QWidget):
-    """舞台播放到的位置：一条细线盖在所有格子上面，不挡点击。"""
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.hide()
-
-    def paintEvent(self, event) -> None:  # noqa: N802, ARG002
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor(palette().text_primary)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        middle = self.width() / 2
-        painter.drawPolygon(QPolygonF([QPointF(middle - 4, 0), QPointF(middle + 4, 0), QPointF(middle, 6)]))
-        color.setAlpha(150)
-        painter.fillRect(QRectF(middle - .5, 4, 1, self.height() - 4), color)
-
-
 class EffectTrack(QFrame):
-    """点一格只切换正在编辑的特效，不改动工程；拖动上方的阶段名称条可以移动播放位置。"""
+    """点一格只切换正在编辑的特效，不改动工程。"""
 
     selected = pyqtSignal(str)
-    seeked = pyqtSignal(float)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("EffectTrack")
         bind(self.setAccessibleName, "特效演出轨")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(_HEADER + sum(_ROWS) + _GAP * (len(_ROWS) - 1) + _MARGIN + 6)
+        self.setFixedHeight(sum(_ROWS) + _GAP * (len(_ROWS) - 1) + 2 * _MARGIN)
         themed(self, lambda: (
             f"QFrame#EffectTrack {{ background: {palette().card_bg}; "
             f"border: 1px solid {palette().card_border}; border-radius: 8px; }}"
@@ -223,39 +217,6 @@ class EffectTrack(QFrame):
             self._group.addButton(tile)
             tile.toggled.connect(lambda checked, name=key: checked and self.selected.emit(name))
             self.tiles[key] = tile
-        self._position: Optional[float] = None
-        self._playhead = _Playhead(self)
-
-    def set_position(self, position: float) -> None:
-        """播放位置，坐标与阶段相同。"""
-        self._position = position
-        self._place_playhead()
-
-    def _place_playhead(self) -> None:
-        if self._position is None:
-            return
-        x = round(self._x(self._position))
-        self._playhead.setGeometry(x - 4, 1, 9, self.height() - 7)
-        if self._playhead.isHidden():
-            self._playhead.show()
-            self._playhead.raise_()
-
-    def _seek_to(self, event) -> bool:
-        if self._position is None or not event.buttons() & Qt.MouseButton.LeftButton:
-            return False
-        x = min(max(event.position().x(), _MARGIN), self.width() - _MARGIN)
-        index = next((i for i in range(len(PHASES)) if x <= self._x(i + 1)), len(PHASES) - 1)
-        left, right = self._x(index), self._x(index + 1)
-        self.seeked.emit(index + (x - left) / max(right - left, 1))
-        return True
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.position().y() > _HEADER + 4 or not self._seek_to(event):
-            super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        if not self._seek_to(event):
-            super().mouseMoveEvent(event)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         return QSize(260, self.height())
@@ -276,46 +237,21 @@ class EffectTrack(QFrame):
         if moved:
             self._place()
 
-    def _x(self, position: float) -> float:
-        """把阶段坐标换成像素；阶段内部按比例取。"""
-        total = sum(weight for _title, weight in PHASES)
-        index = min(int(position), len(PHASES) - 1)
-        units = sum(weight for _title, weight in PHASES[:index]) + (position - index) * PHASES[index][1]
-        return _MARGIN + (self.width() - 2 * _MARGIN) * units / total
-
     def _place(self) -> None:
         for key, slot in SLOTS.items():
             start, end = self._spans[key]
-            left = round(self._x(start)) + (_GAP // 2 if start else 0)
-            right = round(self._x(end)) - (_GAP // 2 if end < len(PHASES) else 0)
-            top = _HEADER + 4 + sum(_ROWS[:slot.row]) + _GAP * slot.row
+            left = round(phase_x(self.width(), start)) + (_GAP // 2 if start else 0)
+            right = round(phase_x(self.width(), end)) - (_GAP // 2 if end < len(PHASES) else 0)
+            top = _MARGIN + sum(_ROWS[:slot.row]) + _GAP * slot.row
             height = sum(_ROWS[slot.row:slot.row + slot.rows]) + _GAP * (slot.rows - 1)
             self.tiles[key].setGeometry(left, top, max(1, right - left), height)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._place()
-        self._place_playhead()
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
         if event.type() == QEvent.Type.LanguageChange:
-            self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        super().paintEvent(event)
-        p = palette()
-        painter = QPainter(self)
-        font = QFont(self.font())
-        font.setPixelSize(11)
-        painter.setFont(windows_ui_font(font, device=self))
-        for index, (title, _weight) in enumerate(PHASES):
-            left, right = self._x(index), self._x(index + 1)
-            if index:
-                painter.setPen(QPen(QColor(p.card_border), 1))
-                painter.drawLine(QPointF(left, 5), QPointF(left, self.height() - 5))
-            painter.setPen(QColor(p.text_secondary))
-            box = QRectF(left, 3, right - left, _HEADER)
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, painter.fontMetrics().elidedText(
-                t(title), Qt.TextElideMode.ElideRight, int(box.width()) - 4))
-        painter.end()
+            for tile in self.tiles.values():
+                tile.update()

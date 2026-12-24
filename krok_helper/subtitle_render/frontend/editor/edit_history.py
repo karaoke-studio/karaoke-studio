@@ -21,6 +21,8 @@ class EditRestorePort(Protocol):
 
     def _restore_screen(self, screen: object, style: object) -> bool: ...
 
+    def _restore_roll(self, segment: str, config: object, titles: object) -> bool: ...
+
     def _restore_char_roles(
         self, track_index: int, row: int, labels: object
     ) -> bool: ...
@@ -128,6 +130,9 @@ def _restore_command(
         )
     if kind == "style":
         return restorer._restore_style(command[2] if use_new_value else command[1])
+    if kind == "roll":
+        _, segment, before, after = command
+        return restorer._restore_roll(segment, *(after if use_new_value else before))
     if kind == "screen":
         _kind, old_screen, old_style, new_screen, new_style, _timestamp = command
         return restorer._restore_screen(

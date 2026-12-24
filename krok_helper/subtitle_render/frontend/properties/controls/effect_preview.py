@@ -1127,8 +1127,8 @@ def make_effect_preview_combo(
         display_label: str,
     ) -> None:
         key = str(item_data if item_data is not None else "none")
-        # 逐行“跟随全局”的样片应实际演示全局唱字装饰；工程仍保留继承语义。
-        if category == "sing_fx" and key == "inherit" and inherit_key_provider is not None:
+        # 逐行“跟随全局”的样片应实际演示全局的唱字动画或粒子；工程仍保留继承语义。
+        if category in ("sing_fx", "karaoke_anim") and key == "inherit" and inherit_key_provider is not None:
             key = str(inherit_key_provider() or "none")
         style = None
         if style_provider is not None:

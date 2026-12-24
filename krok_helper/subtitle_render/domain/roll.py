@@ -513,49 +513,9 @@ def roll_dip_half_ms(
     return total / 2.0
 
 
-def roll_layer_alphas(plan: RollTimelinePlan, display_ms: int) -> RollLayerAlphas:
-    """Compose segment fades and symmetric transitions before resolving layer opacity.
-
-    Black/white main transitions use Premiere's centered dip: the outgoing
-    segment fades to the transition color over the half-window before the cut,
-    the incoming segment starts at the cut and fades in from that color over
-    the half-window after it. Both segments keep playing; nothing is frozen.
-    Crossfade keeps the historical overlapping window.
-
-    The resulting premultiplied weights match the export filter order. Layers
-    are pre, main, post, white.
-    """
-    if not plan.active:
-        return RollLayerAlphas(main_alpha=1.0)
-    t = int(display_ms)
-    weights = [0.0, 0.0, 0.0]
-    white = 0.0
+def _transition_lengths(plan: RollTimelinePlan) -> tuple[float, float, float, float]:
+    """Half-dip and overlap durations shared by playback and the edit-point preview."""
     main_ms = max(plan.main_end_ms - plan.pre_ms, 0)
-
-    def add_segment(index: int, weight: float, local_ms: int) -> None:
-        nonlocal white
-        fade = 1.0
-        config = plan.pre if index == 0 else plan.post
-        duration = plan.pre_ms if index == 0 else plan.post_ms
-        if index != 1:
-            self_ms = min(config.self_transition_ms, duration)
-            if self_ms > 0 and config.self_transition_style != ROLL_SELF_TRANSITION_NONE:
-                fade = _ramp(local_ms / self_ms) if index == 0 else _ramp((duration-local_ms) / self_ms)
-            if config.self_transition_style == ROLL_SELF_TRANSITION_WHITE:
-                white += weight * (1.0-fade)
-        weights[index] += weight * fade
-
-    def transition(outgoing: int, incoming: int, x: float, style: str, local_ms: int) -> None:
-        nonlocal white
-        if style == ROLL_MAIN_TRANSITION_CROSSFADE:
-            left, right = 1.0-x, x
-        else:
-            left, right = max(1.0-2*x, 0.0), max(2*x-1.0, 0.0)
-            if style == ROLL_MAIN_TRANSITION_WHITE:
-                white += 1.0-left-right
-        add_segment(outgoing, left, local_ms)
-        add_segment(incoming, right, 0)
-
     pre_half = (
         roll_dip_half_ms(
             plan.pre.main_transition_style,
@@ -595,6 +555,72 @@ def roll_layer_alphas(plan: RollTimelinePlan, display_ms: int) -> RollLayerAlpha
         # 把 crossfade 总长钳到剩余主段，保证两窗口不重叠。
         post_v = min(post_v, max(main_ms - pre_half, 0.0))
 
+    return pre_half, post_half, pre_v, post_v
+
+
+def roll_transition_interval(
+    plan: RollTimelinePlan, segment: str, edge: str,
+) -> tuple[float, float]:
+    """Effective transition on the display clock. A cut has equal endpoints."""
+    pre = segment == "pre"
+    config = plan.pre if pre else plan.post
+    duration = plan.pre_ms if pre else plan.post_ms
+    if edge == "self":
+        length = (0 if config.self_transition_style == ROLL_SELF_TRANSITION_NONE
+                  else min(config.self_transition_ms, duration))
+        end = plan.main_end_ms + duration
+        return (0, length) if pre else (end - length, end)
+    cut = plan.main_start_ms if pre else plan.main_end_ms
+    left, right, before, after = _transition_lengths(plan)
+    if config.main_transition_style == ROLL_MAIN_TRANSITION_CROSSFADE:
+        return cut - (before if pre else after), cut
+    half = left if pre else right
+    return cut - half, cut + half
+
+
+def roll_layer_alphas(plan: RollTimelinePlan, display_ms: int) -> RollLayerAlphas:
+    """Compose segment fades and symmetric transitions before resolving layer opacity.
+
+    Black/white main transitions use Premiere's centered dip: the outgoing
+    segment fades to the transition color over the half-window before the cut,
+    the incoming segment starts at the cut and fades in from that color over
+    the half-window after it. Both segments keep playing; nothing is frozen.
+    Crossfade keeps the historical overlapping window.
+
+    The resulting premultiplied weights match the export filter order. Layers
+    are pre, main, post, white.
+    """
+    if not plan.active:
+        return RollLayerAlphas(main_alpha=1.0)
+    t = int(display_ms)
+    weights = [0.0, 0.0, 0.0]
+    white = 0.0
+
+    def add_segment(index: int, weight: float, local_ms: int) -> None:
+        nonlocal white
+        fade = 1.0
+        config = plan.pre if index == 0 else plan.post
+        duration = plan.pre_ms if index == 0 else plan.post_ms
+        if index != 1:
+            self_ms = min(config.self_transition_ms, duration)
+            if self_ms > 0 and config.self_transition_style != ROLL_SELF_TRANSITION_NONE:
+                fade = _ramp(local_ms / self_ms) if index == 0 else _ramp((duration-local_ms) / self_ms)
+            if config.self_transition_style == ROLL_SELF_TRANSITION_WHITE:
+                white += weight * (1.0-fade)
+        weights[index] += weight * fade
+
+    def transition(outgoing: int, incoming: int, x: float, style: str, local_ms: int) -> None:
+        nonlocal white
+        if style == ROLL_MAIN_TRANSITION_CROSSFADE:
+            left, right = 1.0-x, x
+        else:
+            left, right = max(1.0-2*x, 0.0), max(2*x-1.0, 0.0)
+            if style == ROLL_MAIN_TRANSITION_WHITE:
+                white += 1.0-left-right
+        add_segment(outgoing, left, local_ms)
+        add_segment(incoming, right, 0)
+
+    pre_half, post_half, pre_v, post_v = _transition_lengths(plan)
     pre_dip = plan.has_pre and pre_half > 0 and plan.pre.main_transition_style != ROLL_MAIN_TRANSITION_CROSSFADE
     post_dip = plan.has_post and post_half > 0 and plan.post.main_transition_style != ROLL_MAIN_TRANSITION_CROSSFADE
 

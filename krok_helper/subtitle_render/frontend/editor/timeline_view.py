@@ -537,6 +537,14 @@ class TrackTimelineView(QWidget):
             self._style,
         )
 
+    def source_display_windows(self) -> list[dict[int, tuple[int, int]]]:
+        """各轨每行从入场开始到退场结束的时间（轨道源坐标），顺序与轨道一致。"""
+        offset = self._timing_display_offset_ms
+        return [
+            {index: (show - offset, hide - offset) for index, (show, hide) in item.items()}
+            for item in self._windows
+        ]
+
     def set_timing_display_offset(self, offset_ms: int, *, lanes=None) -> None:
         """前黑展示层偏移：块/窗口/输入一律按成片 display 坐标呈现。
 

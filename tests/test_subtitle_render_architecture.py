@@ -2090,7 +2090,6 @@ def test_property_frontend_modules_are_grouped_in_one_domain_package() -> None:
         "layout.py",
         "registry.py",
         "timing.py",
-        "title.py",
     } <= {path.name for path in pages_root.glob("*.py")}
     assert not any(
         (properties_root / name).exists()
@@ -2286,14 +2285,6 @@ def test_subtitle_property_panel_delegates_shared_input_primitives() -> None:
     assert [base.id for base in font_adapter.bases if isinstance(base, ast.Name)] == [
         "WheelFocusedFontComboBox"
     ]
-    timecode_adapter = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "_TimecodeEdit"
-    )
-    assert [
-        base.id for base in timecode_adapter.bases if isinstance(base, ast.Name)
-    ] == ["TimecodeEdit"]
     spin_adapters = {
         node.name: [
             base.id for base in node.bases if isinstance(base, ast.Name)
@@ -2309,36 +2300,12 @@ def test_subtitle_property_panel_delegates_shared_input_primitives() -> None:
     assert "_UnitProtectedSpinBoxMixin" not in inline_names
 
 
-def test_subtitle_property_panel_delegates_title_page_construction() -> None:
+def test_the_title_page_lives_in_its_own_package() -> None:
     panel_path = ROOT / "frontend" / "properties" / "property_panel.py"
-    panel_module = f"{PACKAGE}.frontend.properties.property_panel"
-    targets = _import_targets(panel_module, panel_path)
-
-    assert f"{PACKAGE}.frontend.properties.pages.title" in targets
-    tree = ast.parse(panel_path.read_text(encoding="utf-8-sig"))
-    panel_class = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "PropertyPanel"
-    )
-    delegated = {
-        "_make_title_page": "make_page",
-    }
-    for method_name, builder_method in delegated.items():
-        method = next(
-            node
-            for node in panel_class.body
-            if isinstance(node, ast.FunctionDef) and node.name == method_name
-        )
-        calls = {
-            node.func.attr
-            for node in ast.walk(method)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and isinstance(node.func.value, ast.Attribute)
-            and node.func.value.attr == "_title_page_builder"
-        }
-        assert calls == {builder_method}
+    targets = _import_targets(f"{PACKAGE}.frontend.properties.property_panel", panel_path)
+    titles = f"{PACKAGE}.frontend.properties.titles"
+    assert {target for target in targets if target.startswith(titles)} == {
+        f"{titles}.board", f"{titles}.board.TitleBoard", f"{titles}.editor", f"{titles}.editor.TitleEditor"}
 
 
 def test_subtitle_property_panel_delegates_timing_page_construction() -> None:

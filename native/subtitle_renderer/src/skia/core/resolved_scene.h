@@ -86,6 +86,9 @@ struct ResolvedLine {
     std::vector<Translation> translations;
     struct TitleWindow { int startMs, endMs, fadeInMs, fadeOutMs; };
     std::vector<TitleWindow> titleWindows;
+    // A title stays below the lyrics and outside their viewport. Without titleWindows it is
+    // timed and animated like a lyric line.
+    bool title = false;
     // One continuous wipe front clips every path in the group. Unit clocks
     // are final values; neither grouping nor timing is resolved while drawing.
     std::vector<ResolvedRubyGroup> rubyGroups;

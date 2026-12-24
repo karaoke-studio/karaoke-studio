@@ -19,6 +19,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_cli
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
     SkiaThumbnailService, SkiaThumbnailSlot,
 )
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from krok_helper.subtitle_render.native.skia_backend import SkiaSelection
 from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer, crop_loop, thumbnail_style
 
 # Thumbnail/export tests drive the real Skia sidecar (default tests swap in a null renderer).
@@ -80,11 +82,11 @@ def test_animation_clip_puts_the_effect_in_the_preview_window(direction):
 
 def test_thumbnail_style_keeps_the_look_and_centers_one_line():
     style = Style(vertical=True, dual_line_layout=True, line_offsets_x=[30, -30], stroke_width_px=7,
-                  viewport_rotation_deg=12, lit_enabled=True)
+                  viewport_rotation_deg=12, lit_enabled=True, timing_offset_ms=1500)
     neutral = thumbnail_style(style, entry_anim="fade")
     assert (neutral.vertical, neutral.dual_line_layout, neutral.line_offsets_x) == (False, False, [])
     assert (neutral.viewport_rotation_deg, neutral.lit_enabled, neutral.entry_anim) == (0, False, "fade")
-    assert (neutral.title_overlays, neutral.layouts) == ([], [])
+    assert (neutral.title_overlays, neutral.layouts, neutral.timing_offset_ms) == ([], [], 0)
     assert neutral.stroke_width_px == 7 and neutral.font_family == style.font_family
 
 
@@ -265,6 +267,31 @@ def test_animation_clip_draws_the_line_appearing_and_leaving(binary, application
         assert ink(0.62) == ink(0.85)
     else:
         assert ink(0.1) == ink(0.24) > ink(0.6) > ink(0.78)
+
+
+@pytest.mark.parametrize("gpu", [False, True])
+def test_a_batch_of_frames_matches_frames_drawn_one_by_one(binary, application, gpu):
+    """一批多帧分给几个线程或显卡画，每一帧都和单独画的一样。"""
+    from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
+
+    clip = animation_clip(Style(), animation_loop("entry", 1800), "fade", SIZE)
+    for _step in iter_prepare_skia_fallbacks(clip.track, clip.style, ()):
+        pass
+    renderer = SkiaThumbnailRenderer(selection=SkiaSelection("gpu" if gpu else "raster", "none", gpu))
+    try:
+        try:
+            renderer.start()
+        except (OSError, NativeRendererError) as error:
+            if not gpu:
+                raise
+            pytest.skip(f"没有可用的显卡：{error}")
+        renderer.open(clip)
+        times = sorted(set(clip.times_ms))[:6]
+        batch = renderer.frames_at(times)
+        assert list(sorted(batch)) == times and len({_ink(image) for image in batch.values()}) > 1
+        assert all(renderer.frames_at([t])[t] == image for t, image in batch.items())
+    finally:
+        renderer.close()
 
 
 def test_animation_canvas_shows_skia_frames_with_the_project_style(skia_service, application):

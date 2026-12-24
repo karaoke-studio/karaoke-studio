@@ -15,7 +15,7 @@ def line_editor(style, override):
     """特效页里正在单独编辑一行；返回面板、编辑器和读取当前设置的方法。"""
     panel = PropertyPanel()
     panel.set_style(style)
-    panel.set_effect_lines((0,), (LineEffects(animation=override),), "歌词")
+    panel.set_effect_lines((0,), (LineEffects(animation=override),))
     panel.show_line_effects()
     editor = panel._effect_board.lines
     for key in ("exit", "entry"):

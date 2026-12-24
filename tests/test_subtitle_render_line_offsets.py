@@ -449,7 +449,7 @@ def test_layout_page_says_that_a_title_uses_the_layout(qtbot):
     panel.set_style(style(False, 2))  # A title that is switched off is not drawn.
     qtbot.waitUntil(lambda: status.text().startswith(none))
     panel.setCurrentIndex(4)
-    panel._on_title_enabled_toggled(0, True)
+    panel._title_board.track.toggled.emit(0)
     assert panel.subtitle_style.title_overlays[0].enabled
     panel.setCurrentIndex(1)
     qtbot.waitUntil(lambda: status.text().startswith(title))

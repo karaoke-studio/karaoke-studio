@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal as Signal
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QSignalBlocker, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QFont, QKeySequence, QPainterPath, QShortcut, QTransform
-from PyQt6.QtWidgets import QFileDialog, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFileDialog, QGridLayout, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
@@ -33,8 +34,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import property_field
 from krok_helper.subtitle_render.frontend.properties.roles.fills import (
-    GradientStopsEditor,
-    RadialGradientPad,
     _gradient_stops,
     _normalize_gradient_stops,
     make_gradient_space_combo,
@@ -47,12 +46,13 @@ from krok_helper.subtitle_render.sources.guide_symbols import (
     import_svg_guide_symbol,
 )
 
+from .controls.widgets import PillSelector
+from .radial_canvas import RadialCanvas, RadialStopsEditor
 from .text import PropertyDialog, add_choice, bind, caption, icon_tip, t
 
 #: Sample outlines are built at this pixel size; only their proportions matter.
 _SAMPLE_PX = 200.0
-#: Edits reach the panel (and the whole preview pipeline, ~40 ms a pass) at most
-#: this often while dragging; the canvas itself follows the pointer every move.
+#: Throttle continuous numeric edits. Pointer gestures preview locally until release.
 _EDIT_INTERVAL_MS = 100
 
 
@@ -153,10 +153,11 @@ class RadialGradientDialog(PropertyDialog):
     """Live, larger view of the property panel's radial controls.
 
     Every edit is emitted as ``fillEdited`` changes for the panel's current color
-    slot; the panel pushes the slot's fill back with :meth:`set_fill`.
+    slot; the panel pushes the slot's fill back with :meth:`set_target`.
     """
 
     fillEdited = Signal(dict)
+    editBoundary = Signal()
     undoRequested = Signal()
     redoRequested = Signal()
 
@@ -172,14 +173,16 @@ class RadialGradientDialog(PropertyDialog):
         bind(self.setWindowTitle, "径向渐变")
         available = self.screen().availableGeometry() if self.screen() else None
         self.resize(
-            min(640, available.width() - 40) if available else 640,
-            min(720, available.height() - 60) if available else 720,
+            min(760, available.width() - 40) if available else 760,
+            min(850, available.height() - 60) if available else 850,
         )
         self._screen_pick = screen_pick
         self._fill: Optional[PaintFill] = None
         self._sample = RadialPreviewSample()
         self._syncing = False
         self._pending: dict = {}
+        self._gesture = None
+        self._target_key = None
         self._edit_timer = QTimer(self)
         self._edit_timer.setSingleShot(True)
         self._edit_timer.setInterval(_EDIT_INTERVAL_MS)
@@ -190,7 +193,7 @@ class RadialGradientDialog(PropertyDialog):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 14)
-        root.setSpacing(10)
+        root.setSpacing(6)
 
         self.target_label = caption(CaptionLabel("", self))
         self.target_label.setWordWrap(True)
@@ -221,19 +224,51 @@ class RadialGradientDialog(PropertyDialog):
         sample_row.addWidget(make_gradient_space_field(self.space_combo), 0)
         root.addLayout(sample_row)
 
-        self.pad = RadialGradientPad(self, expanded=True)
+        tools = QHBoxLayout()
+        self.mode_pill = PillSelector((("shape", "形状"), ("color", "颜色")), self)
+        tools.addWidget(self.mode_pill)
+        self.shortcuts = CaptionLabel(self)
+        self.shortcuts.setWordWrap(True)
+        bind(self.shortcuts.setText, "C 切换形状和颜色　Alt 临时切换　空格隐藏辅助线")
+        tools.addWidget(self.shortcuts, 1)
+        tools.addWidget(caption(CaptionLabel("等色线", self)))
+        self.guides_combo = WheelFocusedComboBox(self)
+        bind(self.guides_combo.setAccessibleName, "等色线")
+        for label, key in (("自动", "auto"), ("全部", "all"), ("隐藏", "off")):
+            add_choice(self.guides_combo, label, key)
+        tools.addWidget(self.guides_combo)
+        root.addLayout(tools)
+
+        self.stops_editor = RadialStopsEditor(self)
+        self.stops_editor.use_horizontal_strip()
+        self.pad = RadialCanvas(self.stops_editor, self)
+        self.pad.setMinimumHeight(150)
+        self.pad.setFocus()
+        self.mode_pill.changed.connect(self._select_mode)
+        self.guides_combo.currentIndexChanged.connect(
+            lambda: self.pad.set_guides(self.guides_combo.currentData())
+        )
+        self.pad.modeChanged.connect(self._show_mode)
+        self.pad.editStarted.connect(self._begin_gesture)
+        self.pad.editCancelled.connect(self._cancel_gesture)
+        self.pad.chooseColor.connect(self._choose_stop_color)
         self.pad.geometryChanged.connect(self._on_pad_geometry)
         self.pad.rotationChanged.connect(self._on_rotation)
-        self.pad.editFinished.connect(self.flush_edits)
+        self.pad.editFinished.connect(self._finish_gesture)
         self.pad.viewChanged.connect(self._show_zoom)
         root.addWidget(self.pad, 1)
 
-        self.hint_label = caption(CaptionLabel(
+        # Reserve the taller hint's height so a temporary Alt switch cannot
+        # move the canvas under the pointer, including in translated layouts.
+        self.hints = QStackedWidget(self)
+        for message in (
             "拖动椭圆虚线旋转，双击虚线归零。按住 Shift 旋转时每 15° 吸附，拖动半径时保持等比。Ctrl+滚轮缩放视图，右键或中键拖动平移。",
-            self,
-        ))
-        self.hint_label.setWordWrap(True)
-        root.addWidget(self.hint_label)
+            "单击添加色阶，双击改色。拖动菱形或等色线调整位置，拖动末端圆环只改变控制线方向。",
+        ):
+            hint = caption(CaptionLabel(message, self))
+            hint.setWordWrap(True)
+            self.hints.addWidget(hint)
+        root.addWidget(self.hints)
 
         geometry = QGridLayout()
         geometry.setHorizontalSpacing(10)
@@ -267,12 +302,13 @@ class RadialGradientDialog(PropertyDialog):
         self.rotation_spin.setSuffix("°")
         self.rotation_spin.setFixedWidth(92)
         bind(self.rotation_spin.setAccessibleName, "径向渐变旋转角度")
-        self.rotation_spin.valueChanged.connect(self._on_rotation)
+        self.rotation_spin.valueChanged.connect(self._on_rotation_spin)
         self.rotation_spin.editingFinished.connect(self.flush_edits)
         self.rotation_handle = _RotationHandle(self.rotation_spin, self)
+        self.rotation_handle.dragStarted.connect(self._begin_gesture)
         self.rotation_handle.dragStarted.connect(self.pad.freeze_view)
         self.rotation_handle.dragFinished.connect(self.pad.release_view)
-        self.rotation_handle.dragFinished.connect(self.flush_edits)
+        self.rotation_handle.dragFinished.connect(self._finish_gesture)
         options.addWidget(self.rotation_handle)
         options.addWidget(self.rotation_spin)
         options.addStretch(1)
@@ -285,11 +321,14 @@ class RadialGradientDialog(PropertyDialog):
         options.addWidget(self.fit_view_button)
         self.reset_button = caption(PushButton("重置", self))
         bind(self.reset_button.setToolTip, "恢复默认中心和半径，旋转角度归零")
-        self.reset_button.clicked.connect(self.pad.reset_geometry)
+        self.reset_button.clicked.connect(self._reset_geometry)
         options.addWidget(self.reset_button)
         root.addLayout(options)
 
-        self.stops_editor = GradientStopsEditor(self)
+        self.stops_editor.started.connect(self._begin_strip_edit)
+        self.stops_editor.finished.connect(self._finish_gesture)
+        self.stops_editor.cancelled.connect(self._cancel_gesture)
+        self.stops_editor.colorRequested.connect(self._choose_stop_color)
         self.stops_editor.stopsChanged.connect(self._on_stops)
         self.stops_editor.selectedChanged.connect(lambda _index: self._sync_stop_controls())
         root.addWidget(property_field("色阶", self.stops_editor))
@@ -337,16 +376,26 @@ class RadialGradientDialog(PropertyDialog):
         fit = QShortcut(QKeySequence("Ctrl+0"), self)
         fit.setContext(Qt.ShortcutContext.WindowShortcut)
         fit.activated.connect(self.pad.reset_view)
+        self.finished.connect(lambda _result: self.pad.finish_click())
         self.finished.connect(lambda _result: self.flush_edits())
         self._rebuild_sources()
 
         self._editors = (
-            self.pad, self.space_combo, self.center_x_spin, self.center_y_spin,
+            self.pad, self.mode_pill, self.guides_combo, self.space_combo, self.center_x_spin, self.center_y_spin,
             self.radius_x_spin, self.radius_y_spin, self.lock_check, self.reset_button,
             self.rotation_spin, self.rotation_handle,
             self.stops_editor, self.stop_color_button, self.stop_position_spin,
             self.stop_delete_button,
         )
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange and hasattr(self, "hints"):
+            # The hidden page may wrap differently after retranslation. Invalidate
+            # the stack's cached height now, before the next mode switch.
+            self.hints.updateGeometry()
+            self.layout().invalidate()
+            self.layout().activate()
 
     def _percent_spin(self, minimum: float, maximum: float) -> WheelFocusedDoubleSpinBox:
         spin = WheelFocusedDoubleSpinBox(self)
@@ -452,9 +501,16 @@ class RadialGradientDialog(PropertyDialog):
             return
         self.select_preview_symbol(symbol)
 
-    def set_target(self, state: KaraokeColorState, layer: ColorLayerKey) -> None:
+    def set_target(self, state: KaraokeColorState, layer: ColorLayerKey, *, target_key=None) -> None:
         """Show the panel's current fill; anything but a radial gradient is read-only."""
         fill = getattr(state, layer) or state.shadow
+        key = (target_key, layer)
+        if key != self._target_key or fill != self._fill:
+            # A modeless editor may outlive a role change or external undo.
+            if self._gesture is not None:
+                self.pad.cancel_drag()
+            self._target_key = key
+            self._pending.clear()
         self.pad.set_sample_colors(state, layer)
         radial = fill.mode == "gradient_radial"
         for editor in self._editors:
@@ -498,12 +554,66 @@ class RadialGradientDialog(PropertyDialog):
 
     # -- dialog → host -------------------------------------------------
 
+    def _select_mode(self, mode):
+        self.pad.finish_click()
+        self.pad.set_mode(mode)
+        self.pad.setFocus()
+
+    def _show_mode(self, mode):
+        self.mode_pill.set_current(mode)
+        self.hints.setCurrentIndex(1 if mode == "color" else 0)
+
+    def _reset_geometry(self):
+        self.pad.set_mode("shape")
+        self.pad.reset_geometry()
+
+    def _begin_strip_edit(self):
+        self.pad.set_mode("color")
+        self._begin_gesture()
+
+    def _begin_gesture(self):
+        if self._gesture is None:
+            self.flush_edits()
+            self._edit_timer.stop()
+            self._gesture = (self.stops_editor.stops, self.stops_editor.selected_index,
+                             self.pad.geometry_values(), self.pad.rotation_deg)
+
+    def _cancel_gesture(self):
+        if self._gesture is None:
+            return
+        stops, index, geometry, rotation = self._gesture
+        self._gesture = None
+        self._pending.clear()
+        self.stops_editor.set_stops(stops)
+        self.stops_editor.select_stop(index)
+        self.pad.set_stops(stops)
+        self.pad.set_geometry_values(*geometry)
+        self.pad.set_rotation(rotation)
+        self._show_geometry(*geometry)
+
+    def _finish_gesture(self):
+        if self._gesture is not None:
+            stops, _, geometry, rotation = self._gesture
+            self._gesture = None
+            if (stops == self.stops_editor.stops and geometry == self.pad.geometry_values()
+                    and rotation == self.pad.rotation_deg):
+                self._pending.clear()
+                return
+            # Preview locally at pointer speed and publish a single undoable edit.
+            self.editBoundary.emit()
+            self.flush_edits()
+            self.editBoundary.emit()
+        else:
+            self.flush_edits()
+
     def _emit(self, **changes) -> None:
         """Merge an edit; the first after a pause goes out at once, the rest at most
         every ``_EDIT_INTERVAL_MS`` with the latest values, and on release."""
         if self._syncing or self._fill is None or self._fill.mode != "gradient_radial":
             return
         self._pending.update(changes)
+        if self._gesture is not None:
+            return
         if not self._edit_timer.isActive():
             self.flush_edits()
             self._edit_timer.start()
@@ -514,16 +624,25 @@ class RadialGradientDialog(PropertyDialog):
             self._edit_timer.start()
 
     def flush_edits(self) -> None:
-        if self._pending:
+        if self._pending and self._gesture is None:
             changes, self._pending = self._pending, {}
             self.fillEdited.emit(changes)
 
     def _request_history(self, signal) -> None:
+        self.pad.finish_click()
+        if self._gesture is not None:
+            self.pad.cancel_drag()
+            return
         self.flush_edits()
         signal.emit()
 
     def _show_zoom(self, zoom: float) -> None:
         self.zoom_label.setText(f"{zoom * 100:.0f}%")
+
+    def _on_rotation_spin(self, angle):
+        if not self._syncing:
+            self.pad.set_mode("shape")
+            self._on_rotation(angle)
 
     def _on_rotation(self, angle: float) -> None:
         if self._syncing:
@@ -545,6 +664,7 @@ class RadialGradientDialog(PropertyDialog):
     def _on_spin(self, name: str) -> None:
         if self._syncing:
             return
+        self.pad.set_mode("shape")
         cx, cy = self.center_x_spin.value(), self.center_y_spin.value()
         rx, ry = self.radius_x_spin.value(), self.radius_y_spin.value()
         if self.lock_check.isChecked():
@@ -590,22 +710,46 @@ class RadialGradientDialog(PropertyDialog):
 
     def _sync_stop_controls(self) -> None:
         position, color = self.stops_editor.selected_stop
+        self.pad.update()
         self.stop_color_button.set_color(color)
         with QSignalBlocker(self.stop_position_spin):
             self.stop_position_spin.setValue(position)
-        self.stop_delete_button.setEnabled(
-            self.stops_editor.isEnabled() and len(self.stops_editor.stops) > 2
-        )
+        movable = self._fill is not None and self._fill.mode == "gradient_radial" and 0 < position < 100
+        self.stop_position_spin.setEnabled(movable)
+        self.stop_delete_button.setEnabled(movable)
 
     def _on_stop_position(self, value: float) -> None:
         if not self._syncing:
-            self.stops_editor.set_selected_position(value)
+            self.pad.set_mode("color")
+            editor = self.stops_editor
+            editor.move_marker(editor.stops, editor.selected_index, value)
 
     def _choose_stop_color(self) -> None:
+        if self._gesture is None:
+            self.pad.set_mode("color")
+        self._begin_gesture()
+        gesture = self._gesture
         current = editing_color(self.stops_editor.selected_stop[1])
-        color = _select_color(current, self, t("选择颜色"))
+
+        def preview(value):
+            if not sip.isdeleted(self) and self._gesture is gesture:
+                self.stops_editor.set_selected_color(value)
+
+        # The shared picker is modeless. Keep this selection stable while the
+        # workbench remains available (external changes invalidate the gesture).
+        self.setEnabled(False)
+        try:
+            color = _select_color(current, self, t("选择颜色"), preview=preview)
+        finally:
+            if not sip.isdeleted(self):
+                self.setEnabled(True)
+        if sip.isdeleted(self) or self._gesture is not gesture:
+            return
         if color.isValid():
             self.stops_editor.set_selected_color(_normalize_hex(selected_color_value(color)))
+            self._finish_gesture()
+        else:
+            self._cancel_gesture()
 
     def _pick_stop_color_on_screen(self) -> None:
         if self._screen_pick is None:

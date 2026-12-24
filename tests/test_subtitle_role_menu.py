@@ -333,7 +333,7 @@ def test_layout_drag_keeps_selection_references_and_original_edit_target(panel, 
     panel.select_layout_index(2)
     panel.set_layout_order(("a", "hidden", "b", "c"))
     combo = panel._layout_combo
-    title = panel._title_cards[0].layout_combo
+    title = panel._title_board.place.layouts
     edits, orders = [], []
     panel.styleChanged.connect(edits.append)
     panel.layoutOrderChanged.connect(orders.append)

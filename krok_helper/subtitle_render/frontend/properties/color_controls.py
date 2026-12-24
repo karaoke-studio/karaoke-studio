@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import colorsys
-from typing import Optional
+from typing import Callable, Optional
 
 from ...domain.color import (MAX_LINEAR_CHANNEL, display_hex, hsv_linear, linear_color,
                             linear_hsv, linear_rgba, rgba_float, srgb_to_linear, linear_to_srgb)
@@ -1956,7 +1956,10 @@ def _release_color_dialog_owner(dialog: _ColorDialog) -> None:
         pass
 
 
-def _select_color(current: QColor, parent: QWidget, title: str, *, rgb_only: bool = False) -> QColor:
+def _select_color(
+    current: QColor, parent: QWidget, title: str, *, rgb_only: bool = False,
+    preview: Optional[Callable[[str], None]] = None,
+) -> QColor:
     """Open the regular color dialog used by the palette action.
 
     The shared instance is re-owned and reset on every open, retaining
@@ -1981,6 +1984,8 @@ def _select_color(current: QColor, parent: QWidget, title: str, *, rgb_only: boo
     # can finish and delete its controls while the picker is still open.
     if isinstance(owner, QDialog):
         owner.finished.connect(dialog.reject)
+    if preview is not None:
+        dialog.colorValueChanged.connect(preview)
     try:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return QColor()
@@ -1988,6 +1993,8 @@ def _select_color(current: QColor, parent: QWidget, title: str, *, rgb_only: boo
         dialog.remember_selected_color(selected)
         return selected
     finally:
+        if preview is not None and not sip.isdeleted(dialog):
+            dialog.colorValueChanged.disconnect(preview)
         if isinstance(owner, QDialog) and not sip.isdeleted(owner) and not sip.isdeleted(dialog):
             owner.finished.disconnect(dialog.reject)
         _release_color_dialog_owner(dialog)

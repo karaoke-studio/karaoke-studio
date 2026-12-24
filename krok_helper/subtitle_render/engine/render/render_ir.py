@@ -6,12 +6,21 @@ from typing import Any
 
 from krok_helper.subtitle_render.engine.layout.layout_context import roll_shift_scope
 from krok_helper.subtitle_render.engine.layout.plan.semantic import layout_pass
+from krok_helper.subtitle_render.engine.style.title_rows import (
+    scaled_title_row,
+    title_group_anchor,
+    title_groups,
+    title_row_overlay,
+    title_row_place,
+    unscaled_title,
+)
 from krok_helper.subtitle_render.engine.style.title_semantics import (
+    drop_hidden_title_rows,
     resolve_title_overlay,
     resolve_title_role_overlay,
     resolve_title_text,
     title_allow_biting,
-    title_layout_source,
+    title_layout,
     title_row_alignments,
     title_row_offsets,
     title_show_specs,
@@ -42,6 +51,7 @@ from krok_helper.subtitle_render.domain.models import (
     TitleOverlay,
     normalize_title_char_role_labels,
     normalize_title_guide_symbols,
+    title_row_role,
     resolve_lit_appearance,
     resolve_volume_appearance,
     style_for_track,
@@ -49,6 +59,7 @@ from krok_helper.subtitle_render.domain.models import (
     style_with_output_scanline,
     style_with_output_signal_offsets,
 )
+from krok_helper.subtitle_render.domain.title_rows import PLAIN_ROW, title_row_has_look
 from krok_helper.subtitle_render.serialization.timing import guide_symbol_to_dict
 from krok_helper.subtitle_render.engine.guide.semantics import guide_symbol_is_bitmap
 from krok_helper.subtitle_render.native.protocol import (
@@ -119,18 +130,18 @@ def title_to_ir(
     引用的方案缺失时回落内置「标题」方案，与 Painter 侧解析一致。
     """
 
-    title = resolve_title_overlay(style, overlay)
-    if title is None or not title.enabled:
+    if overlay is None:
+        overlay = next(iter(style.title_overlays), None)
+    if overlay is None or not overlay.enabled:
         return None
+    overlay = drop_hidden_title_rows(overlay, track)
+    title = resolve_title_overlay(style, overlay)
     text = resolve_title_text(title, track)
     if not any(line.strip() for line in text.split("\n")):
         return None
-    scheme_name = title.scheme_name
-    if not scheme_name or scheme_name not in style.custom_style_schemes:
-        scheme_name = TITLE_SCHEME_NAME
     payload = title_overlay_to_ir(
         title,
-        style.custom_style_schemes.get(scheme_name),
+        style.custom_style_schemes.get(_title_scheme_name(style, title)),
     )
     payload["text"] = text
     # 空格宽度 / 允许咬合与字间距同属布局域（v3）：标题引用布局时以布局
@@ -144,7 +155,7 @@ def title_to_ir(
     # C++ 侧按行覆盖锚点缺省对齐，与 Painter 的逐行屏幕定位同口径。旧工程
     # （布局引用缺失）不下发：C++ 维持锚点水平位的既有回落，Painter 维持
     # 整块锚点 + 块内统一对齐的原语义。
-    if title_layout_source(style, title.layout_index) is not None:
+    if title_layout(style, title) is not None:
         payload["row_offsets_x"] = title_row_offsets(style, title, len(text.split("\n")))
         payload["row_offsets_y"] = title_row_offsets(style, title, len(text.split("\n")), vertical=True)
         payload["row_alignments"] = title_row_alignments(
@@ -186,7 +197,54 @@ def title_to_ir(
         }
         for label in sorted(role_labels)
     }
+    if title.row_styles:
+        _add_title_rows(payload, style, overlay, title)
     return payload
+
+
+def _add_title_rows(payload: dict, style: Style, overlay: TitleOverlay, title: TitleOverlay) -> None:
+    """Place groups of rows apart and give changed rows roles of their own.
+
+    ``overlay`` is the title as it was written, ``title`` the resolved one.
+    """
+    count = len(payload["resolved_role_labels"])
+    groups = title_groups(style, overlay, count)
+    payload["groups"] = [{"start": group.start, **title_group_anchor(title, group)} for group in groups]
+    places = [title_row_place(title, group, row) for group in groups for row in range(group.start, group.stop)]
+    payload["row_alignments"], payload["row_offsets_x"], payload["row_offsets_y"] = map(list, zip(*places))
+    payload["row_gaps"] = [title.row_styles.get(row, PLAIN_ROW).gap_px for row in range(count)]
+    payload["row_boxes"] = [[title.font_size_px, title.stroke_width_px] for _ in range(count)]
+    base = unscaled_title(style, overlay)
+    guides = {entry[0]: entry[1] for entry in payload["guide_symbols"]}
+    spacing = {name: payload[name] for name in ("space_width_percent", "allow_biting")}
+    for row, item in title.row_styles.items():
+        if not title_row_has_look(item):
+            continue
+        labels = payload["resolved_role_labels"][row]
+        own = title_row_role(labels)
+        guide = guides.get(row)
+        guide_labels = guide["role_labels"] if guide is not None else []
+        if guide is not None:
+            guide_labels += [None] * (guide["count"] - len(guide_labels))
+        for label in {own, *labels, *guide_labels}:
+            look = scaled_title_row(title, item, title_row_overlay(style, base, item, label))
+            ir = title_overlay_to_ir(look, style.custom_style_schemes.get(label or _title_scheme_name(style, title)))
+            payload["role_styles"][_row_label(row, label)] = {**ir, **spacing}
+            if label == own:
+                payload["row_boxes"][row] = [look.font_size_px, look.stroke_width_px]
+        labels[:] = [_row_label(row, label) for label in labels]
+        if guide is not None:
+            guide["role_labels"] = [_row_label(row, label) for label in guide_labels]
+
+
+def _row_label(row: int, label: str | None) -> str:
+    # A role name never contains a line break, so this cannot be one the user made.
+    return f"{row}\n{label or ''}"
+
+
+def _title_scheme_name(style: Style, title: TitleOverlay) -> str:
+    name = title.scheme_name
+    return name if name and name in style.custom_style_schemes else TITLE_SCHEME_NAME
 
 
 # 标题动图以轨道时间零点为锚点，与 Python 标题层保持同步。

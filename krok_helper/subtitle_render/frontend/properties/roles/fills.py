@@ -190,6 +190,11 @@ class GradientStopsEditor(QWidget):
         self.selectedChanged.emit(self._selected)
         self.stopsReversed.emit(self.stops)
 
+    def select_stop(self, index: int) -> None:
+        self._selected = index
+        self.selectedChanged.emit(index)
+        self.update()
+
     def set_stops(self, stops: list[tuple[float, str]]) -> None:
         selected_position = self._stops[self._selected][0] if self._stops else 0
         self._stops = _normalize_gradient_stops(stops)
@@ -318,9 +323,7 @@ class GradientStopsEditor(QWidget):
             self._pointer_lane_rect().adjusted(-10, -10, 10, 10)
         )
         if nearest is not None:
-            self._selected = nearest
-            self.selectedChanged.emit(self._selected)
-            self.update()
+            self.select_stop(nearest)
             self._begin_drag()
         elif hit_rect.contains(event.position()):
             self.add_stop(pos)
@@ -1185,6 +1188,10 @@ class RadialGradientPad(QWidget):
             ink.fillPath(glyph, brush("text"))
         painter.drawImage(0, 0, image)
 
+    def _paint_controls(self, painter: QPainter) -> bool:
+        """Return true when a specialized editor replaces the geometry overlay."""
+        return False
+
     def paintEvent(self, event) -> None:  # noqa: N802, ARG002
         painter = QPainter(self)
         try:
@@ -1245,6 +1252,10 @@ class RadialGradientPad(QWidget):
                 inner_text = QPainterPath()
                 inner_text.addRect(box)
                 painter.fillPath(outside.subtracted(inner_text), QColor(17, 24, 39, 34))
+
+            if self._paint_controls(painter):
+                painter.restore()
+                return
 
             # Inner text-box reference frame (0%..100%).
             frame_pen = QPen(QColor(0, 0, 0, 95), 1.0, Qt.PenStyle.DotLine)
@@ -1388,9 +1399,19 @@ class RadialGradientPad(QWidget):
         event.accept()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
-        # A frozen fit belongs to the old size; refit rather than drift.
+        # Refit a zoomed view without losing its focal point when captions
+        # reflow, e.g. during a live language change.
         if self._view_base is not None:
-            self.reset_view()
+            old = self._view_base
+            new = self._fit_box_rect()
+            if event.oldSize().isValid() and not old.isEmpty():
+                center = QPointF(event.oldSize().width() / 2, event.oldSize().height() / 2)
+                offset = center - old.topLeft() - self._view_pan / self._view_zoom
+                mapped = new.topLeft() + QPointF(
+                    offset.x() * new.width() / old.width(), offset.y() * new.height() / old.height()
+                )
+                self._view_pan = (self._pad_rect().center() - mapped) * self._view_zoom
+            self._view_base = new
         super().resizeEvent(event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802

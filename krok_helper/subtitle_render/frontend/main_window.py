@@ -88,6 +88,7 @@ from krok_helper.messages import exception_message
 from krok_helper.localization import LocalizedText, bind_text, localized_processing_message, refresh_bound_text
 from .render_text import RenderProgressTip, file_filter, progress_text, project_status_text, render_text, show_status
 from .properties.property_panel import retranslate_properties
+from .properties.titles.board import TitleContext
 from krok_helper.ffmpeg import find_tool, probe_media
 from krok_helper.models import MediaInfo
 from krok_helper.notifications import play_completion_sound
@@ -112,7 +113,6 @@ from krok_helper.subtitle_render.domain.roll import (
     effective_roll_ms,
     roll_config_with_defaults,
     roll_defaults_from_dict,
-    format_roll_source_duration,
     roll_audio_source_path,
     roll_segment_has_audio,
     shift_style_title_overlays,
@@ -152,6 +152,7 @@ from krok_helper.subtitle_render.engine.layout.display.diagnostics import (
     layout_pass,
 )
 from krok_helper.subtitle_render.engine.layout.line_locator import line_locators
+from krok_helper.subtitle_render.engine.layout.display.schedule import single_line_display_windows
 from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     TimelineDisplay,
     timeline_display_for_style as project_timeline_display,
@@ -170,9 +171,10 @@ from krok_helper.subtitle_render.frontend.preview.preview_progress import (
     render_progress_reporter,
 )
 from krok_helper.subtitle_render.engine.style.title_semantics import (
+    drop_hidden_title_rows,
+    freeze_title_text,
     resolve_title_text,
-    title_available_tags,
-    title_show_specs,
+    title_template_rows,
 )
 from krok_helper.subtitle_render.engine.layout.page.plan import (
     build_legacy_page_plan,
@@ -287,6 +289,7 @@ from krok_helper.subtitle_render.frontend.preview.workspace import (
 from krok_helper.subtitle_render.frontend.preview.preview_media import decode_background_image
 from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
+from krok_helper.subtitle_render.frontend.preview.roll_audition import RollAudition
 from krok_helper.subtitle_render.frontend.preview.roll_preview import (
     remember_roll_preview_frame,
 )
@@ -391,14 +394,11 @@ from krok_helper.subtitle_render.domain.models import (
     TITLE_LAYOUT_NAME,
     TITLE_SCHEME_NAME,
     TitleOverlay,
-    TitleTimeWindow,
     ensure_page_layout_defaults,
     layout_capacity,
     layout_display_name,
     layout_id_for_index,
     migrate_spacing_bindings_to_used_layouts,
-    migrate_title_char_role_labels,
-    migrate_title_guide_symbols,
     normalize_title_char_role_labels,
     remap_appearance_role_references,
     remap_particle_role_reference,
@@ -407,6 +407,7 @@ from krok_helper.subtitle_render.domain.models import (
     rescale_font_sizes,
     rescale_layout_sizes,
     rescale_scheme_font_sizes,
+    style_for_track,
     style_from_dict,
     style_to_dict,
     title_line_units,
@@ -508,6 +509,10 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     SettingsEffectPresetLibrary,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+from krok_helper.subtitle_render.settings.title_templates import (
+    SettingsTitleTemplates,
+    TITLE_TEMPLATES_SETTINGS_KEY,
+)
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 
 apply_qfluent_menu_lifetime_patch()
@@ -772,6 +777,7 @@ _TITLE_PREFERENCE_FIELDS = (
     "duration_ms",
     "tail_offset_ms",
     "tail_duration_ms",
+    "scale_pct",
 )
 
 #: 上面那几项里，纯粹的时长字段（``enabled`` / ``layout_index`` 另有存取方式）。
@@ -798,21 +804,18 @@ _TITLE_TIMING_FIELDS = (
 def _edited_title_index(previous: Style, current: Style) -> Optional[int]:
     """差分定位「正在编辑的那个标题条目」。
 
-    首个值不同的下标；新增条目取其落位下标（此时基线按出厂默认比较，
-    记忆结果与既有偏好收敛，通常是无操作）。纯删除条目返回 ``None``——
-    那不是在编辑标题属性，被移位条目的值不该意外覆盖已有习惯。
+    首个值不同的下标。增加、复制或删除条目返回 ``None``——那不是在编辑标题
+    属性：新条目的时段和位置来自所选用途，被移位条目的值也不是刚改的。
     """
     previous_overlays = previous.title_overlays
     current_overlays = current.title_overlays
-    if len(current_overlays) < len(previous_overlays):
+    if len(current_overlays) != len(previous_overlays):
         return None
     for index, (before, after) in enumerate(
         zip(previous_overlays, current_overlays)
     ):
         if before != after:
             return index
-    if len(current_overlays) > len(previous_overlays):
-        return len(previous_overlays)
     return None
 
 
@@ -1924,6 +1927,7 @@ class SubtitleRenderWindow(QWidget):
         self._transport_bar.previewQualityChanged.connect(self._on_preview_quality_changed)
         self._preview_window.livePreviewChanged.connect(self._save_persisted_state)
         self._preview_window.previewRefreshRequested.connect(self._flush_preview_style)
+        self._preview_panel.gpuPreviewChanged.connect(self._property_panel.set_gpu_preview_enabled)
         self._preview_panel.gpuFallback.connect(self._on_gpu_preview_fallback)
         self._preview_panel.skiaFallback.connect(self._on_skia_preview_fallback)
         self._preview_panel.skiaOmitted.connect(self._on_skia_preview_omitted)
@@ -2026,6 +2030,7 @@ class SubtitleRenderWindow(QWidget):
     def _on_preview_window_user_closed(self) -> None:
         if self._closing_window:
             return
+        self._roll_audition.stop()
         # Closing the floating window must not lose the playhead: remember the
         # paused position so the next "预览窗口" open resumes there.
         self._preview_window_controller.remember_position(self._transport_bar)
@@ -2328,7 +2333,7 @@ class SubtitleRenderWindow(QWidget):
         self._refresh_project_title()
 
     def _refresh_layout_canvas(self) -> None:
-        """布局页画布显示当前字幕源的歌词和背景视频；画布会合并多次通知，隐藏时不读取。"""
+        """布局页画布和特效舞台显示当前字幕源的歌词；它们会合并多次通知，隐藏时不读取。"""
         if hasattr(self, "_property_panel"):
             self._property_panel.refresh_layout_source()
 
@@ -2343,6 +2348,8 @@ class SubtitleRenderWindow(QWidget):
 
     def _begin_project_generation(self) -> None:
         """Invalidate recovery jobs belonging to the previously loaded project."""
+        if hasattr(self, "_roll_audition"):
+            self._roll_audition.stop()
         self._project_session.begin_generation()
         if hasattr(self, "_property_panel"):
             self._property_panel.set_project_generation(self._project_generation)
@@ -4305,21 +4312,19 @@ class SubtitleRenderWindow(QWidget):
         # Preserve the existing optional unified-player runtime ownership.
 
         self._property_panel.styleChanged.connect(self._apply_style)
+        self._property_panel.styleEditBoundary.connect(self._finish_style_edit)
         self._property_panel.undoRequested.connect(self._undo_edit)
         self._property_panel.redoRequested.connect(self._redo_edit)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)
         self._property_panel.trackTimingChanged.connect(self._on_track_timing_changed)
-        self._property_panel.set_title_window_provider(self._derive_title_windows)
-        self._property_panel.set_title_window_fade_provider(
-            self._remembered_title_window_fades
+        self._property_panel.set_title_providers(
+            context_provider=self._title_context,
+            blank_provider=self._new_title_entry_defaults,
+            fades_provider=self._remembered_title_window_fades,
+            templates=SettingsTitleTemplates(self._settings_store),
         )
-        self._property_panel.set_title_entry_defaults_provider(
-            self._new_title_entry_defaults
-        )
-        self._property_panel.set_title_tag_provider(self._available_title_tags)
-        self._property_panel.set_title_duration_provider(
-            self._title_total_duration_ms
-        )
+        self._property_panel.titleSelected.connect(self._follow_selected_title)
+        self._property_panel.titleRowRequested.connect(self._on_title_row_requested)
         self._property_panel.set_layout_source_provider(self._layout_editor_source)
         self._property_panel.set_layout_usage_provider(
             self._layout_usage_summary
@@ -4386,7 +4391,16 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.audioClearRequested.connect(self._clear_audio)
         self._property_panel.audioVisualizerChanged.connect(self._on_panel_audio_visualizer_changed)
         self._property_panel.audioVisualizerCoverBrowseRequested.connect(self._browse_audio_visualizer_cover)
-        self._property_panel.rollBrowseRequested.connect(self._on_roll_browse)
+        self._roll_audition = RollAudition(self._transport_bar, self)
+        self._property_panel.set_roll_context(self._roll_editor_context, self._roll_audition)
+        self._property_panel.rollPreviewRequested.connect(self._preview_roll_transition)
+        self._property_panel.rollDefaultsRequested.connect(self._open_roll_defaults)
+        self._property_panel.rollSequenceFpsRequested.connect(self._edit_roll_sequence_fps)
+        # Let the Fluent popup finish mouseReleaseEvent before the native file
+        # dialog's nested event loop can delete its WA_DeleteOnClose list view.
+        self._property_panel.rollBrowseRequested.connect(
+            self._on_roll_browse, Qt.ConnectionType.QueuedConnection
+        )
         self._property_panel.rollAudioBrowseRequested.connect(self._on_roll_audio_browse)
         self._property_panel.rollAudioClearRequested.connect(self._on_roll_audio_clear)
         self._property_panel.rollSolidColorDialogRequested.connect(
@@ -4848,6 +4862,41 @@ class SubtitleRenderWindow(QWidget):
 
     # ------------------------------------------------------------------ 前黑/后黑
 
+    def _roll_editor_context(self):
+        from .properties.pages.rolls import RollContext
+
+        starts = []
+        for track in self._all_tracks():
+            first = min((line.chars[0].start_ms for line in track.lines
+                         if line.chars and not line.is_blank), default=None)
+            if first is not None:
+                starts.append(first + style_for_track(self._style, track).timing_offset_ms)
+        first = min(starts, default=None)
+        plan = self._current_roll_plan()
+        at_risk = sum(
+            (title.show_mode in ("head", "head_tail") and title.head_offset_ms < plan.pre_ms)
+            or (title.show_mode == "custom" and any(
+                window.begin_ms < plan.pre_ms for window in title.custom_windows
+            ))
+            for title in self._style.title_overlays
+        ) if plan.has_pre else 0
+        return RollContext(
+            plan, self._background_source or BackgroundSource(),
+            self._resolve_ffmpeg_dir(), first, bool(self._undo_stack), bool(self._redo_stack),
+            at_risk,
+        )
+
+    def _preview_roll_transition(self, segment: str, edge: str) -> None:
+        if self._roll_audition.key == (segment, edge):
+            self._roll_audition.stop()
+            return
+        if not self._preview_window_context_allowed():
+            return
+        self._flush_preview_style()
+        self._refresh_transport_duration()
+        self._show_preview_window()
+        self._roll_audition.start(self._current_roll_plan(), segment, edge)
+
     def _current_roll_plan(self):
         """按当前工程状态推导前黑/后黑展示时间线（预览/导出/时长共用）。"""
 
@@ -4947,7 +4996,7 @@ class SubtitleRenderWindow(QWidget):
         # 轨道视图按成片 display 坐标显示：直接安装后台算好的块。
         self._tracks_view.set_timing_display_offset(plan.lyric_shift_ms, lanes=lanes)
         self._refresh_transport_duration()
-        self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
+        self._roll_audition.refresh(plan)
 
     def _apply_roll_state_now(self) -> None:
         """同步应用联动状态（worker 失败的回退路径；语义与异步应用一致）。"""
@@ -4959,11 +5008,16 @@ class SubtitleRenderWindow(QWidget):
         self._tracks_view.set_timing_display_offset(plan.lyric_shift_ms)
         self._refresh_transport_duration()
         self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
+        self._roll_audition.refresh(plan)
 
     def _commit_roll_config(self, segment: str, updated: RollSegmentConfig) -> None:
         """整份段配置落地：与逐字段编辑同一语义（含前黑标题平移与时长联动）。"""
 
-        config = (self._pre_roll if segment == "pre" else self._post_roll) or RollSegmentConfig()
+        previous = self._pre_roll if segment == "pre" else self._post_roll
+        config = self._roll_config_for(segment)
+        if updated == config:
+            return
+        before = after = None
         if segment == "pre":
             old_ms = effective_roll_ms(config)
             new_ms = effective_roll_ms(updated)
@@ -4971,7 +5025,8 @@ class SubtitleRenderWindow(QWidget):
             if delta != 0:
                 shifted, clamped = shift_style_title_overlays(self._style, delta)
                 if shifted is not self._style:
-                    self._apply_style(shifted)
+                    before = deepcopy(self._style.title_overlays)
+                    after = deepcopy(shifted.title_overlays)
                 if clamped > 0:
                     InfoBar.warning(
                         title=render_text("前黑时长已变化"),
@@ -4982,17 +5037,46 @@ class SubtitleRenderWindow(QWidget):
                         position=InfoBarPosition.BOTTOM_RIGHT,
                         duration=5000,
                     )
+        self._undo_stack.append(("roll", segment, (previous, before), (updated, after)))
+        del self._undo_stack[:-_UNDO_STACK_LIMIT]
+        self._redo_stack.clear()
+        self._install_roll(segment, updated, after)
+
+    def _install_roll(self, segment, config, titles) -> None:
         if segment == "pre":
-            self._pre_roll = updated
+            self._pre_roll = config
         else:
-            self._post_roll = updated
+            self._post_roll = config
+        if titles is not None:
+            # The shift may clamp a window at zero. Restore the exact snapshot,
+            # never a reverse delta or a second, independent style undo step.
+            restoring = self._in_history_restore
+            self._in_history_restore = True
+            try:
+                self._apply_style(replace(self._style, title_overlays=deepcopy(titles)))
+            finally:
+                self._in_history_restore = restoring
+        self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         self._refresh_roll_state()
         self._mark_project_dirty()
+
+    def _cancel_roll_load(self, segment: str) -> None:
+        self._roll_media_generations.pop(segment, None)
+        self._roll_media_metadata_generations.pop(segment, None)
+        tooltip = self._roll_media_tooltips.pop(segment, None)
+        if tooltip is not None:
+            tooltip.close()
+            tooltip.deleteLater()
+
+    def _restore_roll(self, segment, config, titles) -> bool:
+        self._cancel_roll_load(segment)
+        self._install_roll(segment, config, titles)
+        return True
 
     def _on_roll_config_changed(self, segment: str, changes: dict) -> None:
         """前黑/后黑参数变化（属性页逐字段信号）。"""
 
-        config = (self._pre_roll if segment == "pre" else self._post_roll) or RollSegmentConfig()
+        config = self._roll_config_for(segment)
         source = config.source
         fields = {
             key: value
@@ -5001,8 +5085,12 @@ class SubtitleRenderWindow(QWidget):
         }
         if "source_kind" in changes:
             kind = str(changes["source_kind"])
-            if kind in {"video", "image", "image_sequence", "solid"}:
-                source = replace(source, kind=kind)
+            # File-backed kinds are committed only after a successful probe.
+            if kind == "solid":
+                self._cancel_roll_load(segment)
+                source = BackgroundSource(kind="solid", color=source.color)
+                fields.update(source_duration_ms=0, source_width=0, source_height=0,
+                              source_has_audio=False, source_interlaced=False)
         if "solid_color" in changes:
             source = replace(source, color=str(changes["solid_color"]))
         self._commit_roll_config(segment, replace(config, source=source, **fields).normalized())
@@ -5011,7 +5099,23 @@ class SubtitleRenderWindow(QWidget):
         existing = self._pre_roll if segment == "pre" else self._post_roll
         return existing or roll_config_with_defaults(self._roll_defaults)
 
+    def _edit_roll_sequence_fps(self, segment: str) -> None:
+        source = self._roll_config_for(segment).source
+        first = background_sequence_frame_path(source, 0)
+        if first is None:
+            return
+        fps, ok = fluent_get_fps(
+            self,
+            render_text("{label}图片序列帧率", label=render_text("前黑" if segment == "pre" else "后黑")),
+            render_text("源帧率（每秒图片数），可输小数或分数：0.5 = 每张 2 秒，1/30 = 每张 30 秒"),
+            value=normalize_sequence_fps(source.source_fps),
+        )
+        if ok and fps != source.source_fps:
+            self._start_roll_media_load(segment, "image_sequence", first, source_fps=fps)
+
     def _on_roll_browse(self, segment: str, kind: str) -> None:
+        if self._closing_window:
+            return
         label = render_text("前黑") if segment == "pre" else render_text("后黑")
         current = self._roll_config_for(segment)
         start_dir = current_project_folder().dialog_start_dir(current.source.path or None)
@@ -5098,7 +5202,6 @@ class SubtitleRenderWindow(QWidget):
         tooltip.busyBar.setCustomBarColor(foreground, foreground)
         tooltip.raise_()
         self._roll_media_tooltips[segment] = tooltip
-        self._on_roll_media_stage(generation, segment, kind, "读取素材信息…")
 
         thread = QThread(self)
         worker = _RollMediaLoadWorker(
@@ -5114,9 +5217,7 @@ class SubtitleRenderWindow(QWidget):
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.stageChanged.connect(
-            lambda text, seg=segment, source_kind=kind, gen=generation: (
-                self._on_roll_media_stage(gen, seg, source_kind, text)
-            )
+            lambda text, seg=segment, gen=generation: self._on_roll_media_stage(gen, seg, text)
         )
         worker.progressChanged.connect(self._on_roll_media_progress)
         worker.metadataReady.connect(self._on_roll_media_metadata)
@@ -5127,24 +5228,12 @@ class SubtitleRenderWindow(QWidget):
         thread.start()
         self._roll_media_load_tasks.append((thread, worker))
 
-    def _on_roll_media_stage(
-        self, generation: int, segment: str, kind: str, text: str
-    ) -> None:
+    def _on_roll_media_stage(self, generation: int, segment: str, text: str) -> None:
         if generation != self._roll_media_generations.get(segment):
             return
         tooltip = self._roll_media_tooltips.get(segment)
-        message = LocalizedText("RenderWorkflow", text)
         if tooltip is not None:
-            tooltip.setContent(message)
-        hint = self._property_panel._roll_duration_hints.get(segment, {}).get(kind)
-        if hint is not None:
-            bind_text(hint.setText, "RenderWorkflow", message)
-            hint.setVisible(True)
-            bind_text(hint.setToolTip, "RenderWorkflow", message)
-            path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
-            if path_edit is not None:
-                bind_text(path_edit.setToolTip, "RenderWorkflow", message)
-
+            tooltip.setContent(LocalizedText("RenderWorkflow", text))
 
     def _on_roll_media_progress(self, generation: int, segment: str, percent: int) -> None:
         if generation != self._roll_media_generations.get(segment):
@@ -5179,7 +5268,6 @@ class SubtitleRenderWindow(QWidget):
         preview_frame_path = getattr(result, "preview_frame_path", None)
         if preview_frame is not None and preview_frame_path is not None:
             remember_roll_preview_frame(preview_frame_path, preview_frame)
-        segment = str(getattr(result, "segment", ""))
         self._apply_roll_source(
             segment,
             source,
@@ -5198,9 +5286,6 @@ class SubtitleRenderWindow(QWidget):
         segment = str(getattr(result, "segment", ""))
         if getattr(result, "generation", -1) != self._roll_media_generations.get(segment):
             return  # 已有更新的素材选择，丢弃过期结果
-        segment = str(getattr(result, "segment", ""))
-        kind = str(getattr(result, "kind", ""))
-        hint = self._property_panel._roll_duration_hints.get(segment, {}).get(kind)
         error = str(getattr(result, "error", "") or "")
         tooltip = self._roll_media_tooltips.pop(segment, None)
         if tooltip is not None:
@@ -5212,14 +5297,6 @@ class SubtitleRenderWindow(QWidget):
             tooltip.setContent(render_text("加载失败") if error else render_text("预览素材已就绪"))
             tooltip.setState(True)
         if error:
-            if hint is not None:
-                bind_text(hint.setText, "RenderWindow", "")
-                hint.setVisible(False)
-                bind_text(hint.setToolTip, "RenderWindow", "")
-            path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
-            if path_edit is not None:
-                bind_text(path_edit.setToolTip, "RenderWindow", "")
-            QToolTip.hideText()
             label = render_text("前黑") if segment == "pre" else render_text("后黑")
             fluent_warning(self, render_text("加载{label}素材失败", label=label), error)
             return
@@ -5239,26 +5316,6 @@ class SubtitleRenderWindow(QWidget):
             )
             self._roll_media_metadata_generation = generation
         self._roll_media_metadata_generations[segment] = generation
-        config = self._roll_config_for(segment).normalized()
-        text = ""
-        if hint is not None:
-            timed = (
-                config.source.kind == kind
-                and bool(config.source.path)
-                and config.source_duration_ms > 0
-            )
-            text = (
-                format_roll_source_duration(config.source_duration_ms, format_message=render_text)
-                if timed
-                else ""
-            )
-            bind_text(hint.setText, "RenderWindow", text)
-            hint.setVisible(bool(text))
-            bind_text(hint.setToolTip, "RenderWindow", text)
-        path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
-        if path_edit is not None:
-            bind_text(path_edit.setToolTip, "RenderWindow", text)
-        QToolTip.hideText()
 
     def _apply_roll_source(
         self,
@@ -7449,6 +7506,7 @@ class SubtitleRenderWindow(QWidget):
             roll_plan=roll_plan if roll_plan.active else None,
         )
         self._refresh_audio_visualizer()
+        self._property_panel.refresh_roll_context()
 
     def _refresh_audio_visualizer(self) -> None:
         """按当前设置、音频与前黑时间线准备预览用的音频可视化（后台分析）。"""
@@ -7751,6 +7809,11 @@ class SubtitleRenderWindow(QWidget):
                 old.get(key), new.get(key), child_prefix, depth - 1
             )
         return paths
+
+    def _finish_style_edit(self) -> None:
+        """A completed gesture must not merge with the next adjustment."""
+        if self._undo_stack and self._undo_stack[-1][0] == "style":
+            self._undo_stack[-1] = (*self._undo_stack[-1][:4], float("-inf"))
 
     def _record_style_undo(self, previous: Style, current: Style) -> None:
         """字体/布局等属性面板编辑入撤销栈（Ctrl+Z / Ctrl+Y）。"""
@@ -8073,35 +8136,31 @@ class SubtitleRenderWindow(QWidget):
             return None
         return overlays[index]
 
-    def _derive_title_windows(self, title: TitleOverlay) -> list:
-        """用当前轨道推导四档模式的实际显示窗口（切入自定义模式的预填）。
+    def _title_context(self) -> TitleContext:
+        """标题页显示的歌词、时长和背景；时间都换到标题的时间轴上。"""
+        plan = self._current_roll_plan()
+        return TitleContext(
+            track=self._timing_track,
+            duration_ms=self._title_content_duration_ms(),
+            lyrics=self._lyric_spans(plan.lyric_shift_ms),
+            playhead_ms=self._transport_bar.current_time_ms,
+            background=self._background_source,
+            lead_in_ms=plan.pre_ms,
+            ffmpeg_dir=self._resolve_ffmpeg_dir(),
+        )
 
-        时长锚定与预览/导出同口径：前黑/后黑生效时用时间线的
-        ``content_end_ms``（display 坐标，含前黑、不含后黑尾巴），否则按
-        媒体（视频/音频）时长优先、歌词轨兜底。
-        """
-        track = self._timing_track
-        if track is None:
-            return []
-        duration_ms = self._title_content_duration_ms()
-        return [
-            TitleTimeWindow(
-                begin_ms=begin,
-                end_ms=end,
-                fade_in_ms=fade_in,
-                fade_out_ms=fade_out,
-            )
-            for begin, end, fade_in, fade_out in title_show_specs(
-                title, track, duration_ms=duration_ms or None
-            )
-        ]
-
-    def _available_title_tags(self) -> list:
-        """当前字幕源可用于 {占位符} 的标签（含自定义 @ 标签，排除 @Emoji）。"""
-        track = self._timing_track
-        if track is None:
-            return []
-        return title_available_tags(track)
+    def _lyric_spans(self, shift_ms: int) -> tuple[tuple[int, int], ...]:
+        """各字幕轨每行从入场动画开始到退场动画结束的时间，与字幕轨道的把手同源。"""
+        measured = self._tracks_view.source_display_windows()
+        spans = []
+        for index, track in enumerate(self._all_tracks()):
+            style = style_for_track(self._style, track)
+            windows = measured[index] if index < len(measured) else {}
+            # 刚打开工程时排版还没算完，先用不避让的显示时段，算完会再刷新一次。
+            windows = windows or single_line_display_windows(track, style)
+            shift = shift_ms + style.timing_offset_ms
+            spans.extend((max(begin + shift, 0), end + shift) for begin, end in windows.values())
+        return tuple(spans)
 
     def _refresh_preview_style_soon(self) -> None:
         """纯尾沿防抖：每次样式变化只重置计时器，停手后才渲最后一版。"""
@@ -8128,10 +8187,6 @@ class SubtitleRenderWindow(QWidget):
             video_info=self._video_info,
             audio_info=self._audio_info,
         )
-
-    def _title_total_duration_ms(self) -> int:
-        """标题自定义窗口默认结束时间的时长口径（媒体优先，歌词轨兜底）。"""
-        return self._title_content_duration_ms()
 
     def _project_title_layout_reference(self, name: str) -> dict:
         """按名把标题布局引用解析进当前工程目录（与新建工程物化同口径）。
@@ -8167,6 +8222,13 @@ class SubtitleRenderWindow(QWidget):
             }
         )
         preferred = self._preferred_title_for_preferences(self._app_default_style)
+        if preferred.own_layout is not None:
+            own_layout = rescale_preset_layout(
+                preferred.own_layout,
+                self._app_default_style.layout_reference_height,
+                self._style.layout_reference_height,
+            )
+            return replace(base, layout_index=None, own_layout=own_layout)
         name = self._new_project_title_layout_name
         if not name and 1 <= int(preferred.layout_index or 0) <= len(
             self._app_default_style.layouts
@@ -8337,6 +8399,7 @@ class SubtitleRenderWindow(QWidget):
         if self._title_source_active:
             title = self._active_title_overlay()
             if title is not None and self._timing_track is not None:
+                title = drop_hidden_title_rows(title, self._timing_track)
                 title = replace(
                     title,
                     text_template=resolve_title_text(title, self._timing_track),
@@ -8517,6 +8580,7 @@ class SubtitleRenderWindow(QWidget):
                 for track in self._all_tracks()
             ]
         self._tracks_view.set_display_windows(windows)
+        self._property_panel.refresh_title_context()
 
     def _refresh_tracks_view_windows_async(self) -> None:
         """与 ``_refresh_tracks_view_windows`` 同样的结果，只是不在 GUI 线程上算。
@@ -8601,6 +8665,7 @@ class SubtitleRenderWindow(QWidget):
         # 加载期间的 stale 窗口已由 generation 过滤；当前代际的结果直接应用，
         # 不能因 _loading_project 丢弃（deferred 的 ffprobe 嵌套等待就会撞上）。
         self._tracks_view.set_display_windows(windows)
+        self._property_panel.refresh_title_context()
 
     def _schedule_tracks_view_window_refresh(self) -> None:
         if self._timing_track is None or self._loading_project:
@@ -8630,9 +8695,8 @@ class SubtitleRenderWindow(QWidget):
             rows = ()
         lines = tuple(track.lines[row] for row in rows) if rows else ()
         self._effect_lines = track_index, rows, lines
-        text = "".join(char.text for char in lines[0].chars).strip() if len(lines) == 1 else ""
         self._property_panel.set_effect_lines(
-            rows, tuple(LineEffects.of(line) for line in lines), text)
+            rows, tuple(LineEffects.of(line) for line in lines), track if rows else None)
 
     def _show_line_effects(self, rows: list) -> None:
         self._lyrics_panel.select_rows(rows)
@@ -9135,6 +9199,7 @@ class SubtitleRenderWindow(QWidget):
             undo_edit(self._undo_stack, self._redo_stack, self)
         finally:
             self._in_history_restore = False
+        self._property_panel.refresh_roll_context()
 
     def _redo_edit(self) -> None:
         """Ctrl+Y / Ctrl+Shift+Z：重做被撤销的样式或字幕轨道编辑。"""
@@ -9143,6 +9208,7 @@ class SubtitleRenderWindow(QWidget):
             redo_edit(self._undo_stack, self._redo_stack, self)
         finally:
             self._in_history_restore = False
+        self._property_panel.refresh_roll_context()
 
     def _clear_undo_history(self) -> None:
         self._undo_stack.clear()
@@ -9569,6 +9635,39 @@ class SubtitleRenderWindow(QWidget):
             self._active_title_index = None
             self._active_source_index = min(index, len(self._extra_sources))
         self._refresh_lyrics_panel_source()
+        if self._active_title_index is not None:
+            self._property_panel.select_title(self._active_title_index)
+
+    def _show_title_source(self, index: int) -> bool:
+        """让歌词列表显示这个标题；没有主字幕时不能显示标题。"""
+        if self._title_source_start() is None or not 0 <= index < len(self._style.title_overlays):
+            return False
+        if index != self._active_title_index:
+            self._active_title_index = index
+            self._refresh_source_ui()
+            self._refresh_lyrics_panel_source()
+        return True
+
+    def _follow_selected_title(self, index: int) -> None:
+        """歌词列表正在显示标题时，跟着标题页换到选中的那个。"""
+        if self._title_source_active:
+            self._show_title_source(index)
+
+    def _on_title_row_requested(self, index: int, row: int, action: str) -> None:
+        """标题页的逐字样式和导唱符，用歌词列表里同一套窗口。"""
+        if not self._show_title_source(index):
+            fluent_info(self, render_text("先加载主字幕"), render_text("请先加载主字幕文件，再设置逐字样式和导唱符。"))
+            return
+        shown = title_template_rows(self._style.title_overlays[index], self._timing_track)
+        if row not in shown:
+            return
+        row = shown.index(row)
+        if action == "chars":
+            self._lyrics_panel.edit_char_roles(row)
+        elif action == "guide":
+            self._import_title_guide_symbols([row])
+        elif action == "unguide":
+            self._on_guide_symbol_remove_requested([row])
 
     def _on_source_add_requested(self) -> None:
         if self._timing_track is None:
@@ -9820,9 +9919,9 @@ class SubtitleRenderWindow(QWidget):
             if title is None:
                 return
             index = max(0, min(int(layout_index), len(self._style.layouts)))
-            if int(title.layout_index or 0) == index:
+            if title.own_layout is None and int(title.layout_index or 0) == index:
                 return
-            self._replace_active_title_overlay(replace(title, layout_index=index))
+            self._replace_active_title_overlay(replace(title, layout_index=index, own_layout=None))
             return
         track = self._active_track()
         if track is None:
@@ -9894,7 +9993,6 @@ class SubtitleRenderWindow(QWidget):
             self._refresh_after_layout_assignment()
 
     def _layout_editor_source(self, layout_index: int):
-        from ..domain.models import style_for_track
         from .properties.layout_preview import LayoutSource, uses_layout
 
         # 当前字幕没有歌词用这个布局时，改看用到它的另一条字幕。
@@ -10850,22 +10948,7 @@ class SubtitleRenderWindow(QWidget):
                 duration=3000,
             )
             return
-        row_symbols, inline_symbols = migrate_title_guide_symbols(
-            title.text_template,
-            title.guide_symbols,
-            title.inline_guide_symbols,
-            resolved,
-        )
-        fixed = replace(
-            title,
-            text_template=resolved,
-            char_role_labels=migrate_title_char_role_labels(
-                title.text_template, title.char_role_labels, resolved
-            ),
-            guide_symbols=row_symbols,
-            inline_guide_symbols=inline_symbols,
-        )
-        self._replace_active_title_overlay(fixed)
+        self._replace_active_title_overlay(freeze_title_text(title, self._timing_track))
         InfoBar.info(
             title=render_text("标题文字已固定"),
             content=render_text("已固定为当前显示的文字，可逐字符分配角色。"),
@@ -10874,17 +10957,17 @@ class SubtitleRenderWindow(QWidget):
             duration=2500,
         )
 
+    def _title_template_rows(self, title: TitleOverlay, rows: list[int]) -> list[int]:
+        """歌词列表只列显示出来的标题行；写回模板前换成模板行号。"""
+        if self._timing_track is None:
+            return rows
+        shown = title_template_rows(title, self._timing_track)
+        return [shown[int(row)] for row in rows if 0 <= int(row) < len(shown)]
+
     def _on_lyrics_role_changed(self, row: int, role_name: str) -> None:
         """用户修改了某句歌词的角色时，将角色名写入该行所有字素（当前选中源）。"""
         if self._title_source_active:
-            title = self._active_title_overlay()
-            if title is None:
-                return
-            lines = title.text_template.split("\n")
-            if not 0 <= row < len(lines):
-                return
-            label = role_name.strip() if role_name else None
-            self._set_title_role_labels(row, [label] * len(lines[row]))
+            self._on_lyrics_roles_changed([row], role_name)
             return
         track = self._active_track()
         if track is None:
@@ -10903,7 +10986,9 @@ class SubtitleRenderWindow(QWidget):
             title = self._active_title_overlay()
             if title is None:
                 return
-            assignment = assign_role_to_title_rows(title, rows, role_name)
+            assignment = assign_role_to_title_rows(
+                title, self._title_template_rows(title, rows), role_name
+            )
             if assignment is None:
                 return
             if assignment.role_label:
@@ -11488,10 +11573,9 @@ class SubtitleRenderWindow(QWidget):
             valid_rows = tuple(
                 sorted(
                     {
-                        int(row)
-                        for row in rows
-                        if 0 <= int(row) < len(title.text_template.split("\n"))
-                        and title.guide_symbols.get(int(row)) is not None
+                        row
+                        for row in self._title_template_rows(title, rows)
+                        if title.guide_symbols.get(row) is not None
                     }
                 )
             )
@@ -12194,6 +12278,8 @@ class SubtitleRenderWindow(QWidget):
             return (
                 bool(title.enabled),
                 int(title.layout_index or 0),
+                title.own_layout,
+                title.scale_pct,
                 title.scheme_name,
                 *(getattr(title, name) for name in _TITLE_FADE_FIELDS),
                 *(getattr(title, name) for name in _TITLE_TIMING_FIELDS),
@@ -12212,7 +12298,8 @@ class SubtitleRenderWindow(QWidget):
                 else TitleOverlay()
             )
             current_title = current.title_overlays[edited_index]
-            title_preference_changed = _title_preference_signature(
+            # 按用途或模板添加的标题自带位置和时间，改它们不影响下一个空白标题。
+            title_preference_changed = not current_title.purpose and _title_preference_signature(
                 previous_title
             ) != _title_preference_signature(current_title)
         else:
@@ -12229,25 +12316,33 @@ class SubtitleRenderWindow(QWidget):
             # 预设库的布局（工程内新建、手动入库后），物化新建工程时按名在
             # 预设库里解析；index 只在旧库（升级迁移时冻结的那份）内解析，
             # 解析不到时按既有缺省回落出厂标题布局。
+            source_title = current_title if title_preference_changed else app_title
+            own_layout = source_title.own_layout
+            if title_preference_changed and own_layout is not None:
+                # 单独设置的位置按像素保存，换算到应用默认样式的基准高度。
+                own_layout = rescale_preset_layout(
+                    own_layout, current.layout_reference_height, self._app_default_style.layout_reference_height,
+                )
+            # 位置单独设置时没有布局名可记，原来记住的名字保持不变。
+            names_layout = title_preference_changed and own_layout is None
             layout_name = (
                 self._layout_name_for_index(current, current_title.layout_index)
-                if title_preference_changed
+                if names_layout
                 else remembered_layout_name
             )
             if (
-                title_preference_changed
+                names_layout
                 and layout_name is None
                 and int(current_title.layout_index or 0) < 0
             ):
                 # 稳定悬空引用 = 「出厂标题布局」：记忆名要记成它的名字，
                 # 不能记成 None（None 表示用户显式选了「全局默认布局」）。
                 layout_name = TITLE_LAYOUT_NAME
-            if title_preference_changed:
+            if names_layout:
                 self._new_project_title_layout_name = layout_name or None
             app_layout_index = self._layout_index_for_name(
                 self._app_default_style, layout_name
             )
-            source_title = current_title if title_preference_changed else app_title
             # 淡入淡出只记"这次真的改过的"：无关编辑（改模式、删窗口）不把
             # 习惯冲回条目旧值。四档字段与自定义时间段共用同一份习惯——
             # 后者的编辑经由 _edited_window_fades 写回同名字段。
@@ -12276,7 +12371,9 @@ class SubtitleRenderWindow(QWidget):
                             if title_preference_changed
                             else bool(app_title.enabled)
                         ),
-                        layout_index=app_layout_index,
+                        layout_index=None if own_layout is not None else app_layout_index,
+                        own_layout=own_layout,
+                        scale_pct=source_title.scale_pct,
                         scheme_name=source_title.scheme_name,
                         **fade_fields,
                         **{
@@ -12341,6 +12438,7 @@ class SubtitleRenderWindow(QWidget):
             # 预设库是多实例共享的内容库，与最近打开列表一样不随偏好重置走。
             if key in {
                 _RECENT_PROJECTS_SETTINGS_KEY, "style_presets", EFFECT_PRESETS_SETTINGS_KEY,
+                TITLE_TEMPLATES_SETTINGS_KEY,
             }
         }
         preserved["layout_presets"] = factory_layout_presets
@@ -12389,7 +12487,7 @@ class SubtitleRenderWindow(QWidget):
         app_title = (self._app_default_style.title_overlays or [TitleOverlay()])[0]
         title_habits = {
             name: getattr(app_title, name)
-            for name in (*_TITLE_FADE_FIELDS, *_TITLE_TIMING_FIELDS)
+            for name in (*_TITLE_FADE_FIELDS, *_TITLE_TIMING_FIELDS, "own_layout", "scale_pct")
         }
         # 工程布局目录保留后，标题习惯的布局引用（index 基于冻结旧库）
         # 按名重定位到工程目录，与新增标题条目同口径。
@@ -12412,7 +12510,11 @@ class SubtitleRenderWindow(QWidget):
                     overlay,
                     scheme_name=app_title.scheme_name,
                     **title_habits,
-                    **title_layout_changes,
+                    **{
+                        # 单独设置位置的标题没有布局引用，重置后要补上一个。
+                        "layout_index": app_title.layout_index if overlay.layout_index is None else overlay.layout_index,
+                        **title_layout_changes,
+                    },
                 )
                 for overlay in deepcopy(self._style.title_overlays)
             ],
@@ -12819,11 +12921,12 @@ class SubtitleRenderWindow(QWidget):
         """Lines (all tracks) whose per-line settings shadow a global effect block.
 
         ``animation`` counts the preset block; the entries after it name the
-        single effects on the track of the effects page.
+        single effects on the track of the effects page. ``karaoke_anim``,
+        ``sing_fx`` and ``flash`` split the singing effect into its parts.
         """
         tracks = [self._timing_track, *(source.track for source in self._extra_sources)]
         counts = dict.fromkeys((
-            "animation", "entry", "exit", "sing", "sing_fx", "flash", "scanline",
+            "animation", "entry", "exit", "sing", "karaoke_anim", "sing_fx", "flash", "scanline",
             "post_filter", "volume", "lit",
         ), 0)
         for track in tracks:
@@ -12833,7 +12936,9 @@ class SubtitleRenderWindow(QWidget):
                     counts["animation"] += 1
                     counts["entry"] += override.entry_anim != "inherit"
                     counts["exit"] += override.exit_anim != "inherit"
-                    counts["sing"] += override.karaoke_anim != "inherit"
+                    counts["sing"] += (override.karaoke_anim, override.sing_fx, override.karaoke_stroke_flash) != (
+                        "inherit", "inherit", None)
+                    counts["karaoke_anim"] += override.karaoke_anim != "inherit"
                     counts["sing_fx"] += override.sing_fx != "inherit"
                     counts["flash"] += override.karaoke_stroke_flash is not None
                     counts["scanline"] += override.scanline_enabled is not None

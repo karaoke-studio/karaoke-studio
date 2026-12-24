@@ -29,6 +29,7 @@ from krok_helper.subtitle_render.project import controller as project_controller
 from krok_helper.subtitle_render.project import store as project_store_module  # noqa: E402
 from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     BackgroundSource,
+    GuideSymbol,
     LineAnimationOverride,
     Style,
     STYLE_APPEARANCE_FIELDS,
@@ -3247,7 +3248,9 @@ def test_title_source_is_last_and_title_text_syncs_from_tab(qapp, monkeypatch, t
 
     win._on_source_selected(2)
     win._clear_undo_history()
-    win._property_panel._update_title(0, text_template="AXB")
+    board = win._property_panel._title_board
+    board.content.text.setPlainText("AXB")
+    board.commit_text()
     assert win._style.title_overlays[0].char_role_labels == [["A", None, "B"]]
     assert win._lyrics_panel.table_widget.item(0, lyrics_list.COL_CONTENT).text() == "AXB"
     win._undo_edit()
@@ -3256,7 +3259,8 @@ def test_title_source_is_last_and_title_text_syncs_from_tab(qapp, monkeypatch, t
 
     win._active_source_index = 1
     win._on_source_selected(2)
-    win._property_panel._update_title(0, enabled=False)
+    board.track.toggled.emit(0)
+    assert not win._style.title_overlays[0].enabled
     # 禁用条目不再从下拉移除：仍停在标题条目行，可继续编辑逐字角色
     assert win._lyrics_panel.current_source_index() == 2
 
@@ -3336,6 +3340,62 @@ def test_title_role_keeps_metadata_template_dynamic(qapp, monkeypatch, tmp_path)
     assert subtitle_models.normalize_title_char_role_labels(
         "另一首 / 另一个歌手", title.char_role_labels
     ) == [["A"] * len("另一首 / 另一个歌手")]
+
+
+def test_title_list_edits_reach_the_shown_row_when_an_empty_tag_row_is_hidden(
+    qapp, monkeypatch, tmp_path
+):
+    """歌手为空、第一行不显示时，列表里的曲名对应模板第二行。"""
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    win = _make_window(qapp, monkeypatch)
+    win._timing_track = TimingTrack(
+        meta=TimingTrackMeta(title="曲名"), lines=_mixed_track().lines
+    )
+    win._property_panel.set_roles(["A", "B"])
+    symbol = GuideSymbol(kind="bitmap", bitmap_before_path="a.png")
+    win._style = Style(
+        title_overlays=[TitleOverlay(
+            enabled=True,
+            text_template="{artist}\n曲：{title}",
+            char_role_labels=[["A"] * 8, ["B"] * 9],
+            guide_symbols={0: symbol, 1: symbol},
+        )])
+    win._property_panel.set_style(win._style)
+    win._active_title_index = 0
+    win._refresh_source_ui()
+    win._refresh_lyrics_panel_source()
+
+    def shown_rows():
+        return [
+            ("".join(char.text for char in line.chars), line.guide_symbol,
+             {char.role_label for char in line.chars})
+            for line in win._lyrics_panel._track.lines
+        ]
+
+    assert shown_rows() == [("曲：曲名", symbol, {"B"})]
+
+    # 整行角色与移除导唱符都写到显示出来的那一行，隐藏的歌手行不变。
+    for assign, role in (
+        (lambda: win._on_lyrics_roles_changed([0], "A"), "A"),
+        (lambda: win._on_lyrics_role_changed(0, "B"), "B"),
+    ):
+        assign()
+        title = win._style.title_overlays[0]
+        assert title.text_template == "{artist}\n曲：{title}"
+        assert title.char_role_labels == [["A"] * 8, [role] * 9]
+        assert shown_rows() == [("曲：曲名", symbol, {role})]
+    before_removal = win._style
+    win._on_guide_symbol_remove_requested([0])
+    assert win._style.title_overlays[0].guide_symbols == {0: symbol}
+    assert shown_rows() == [("曲：曲名", None, {"B"})]
+
+    # 逐字编辑前固定文字：角色和行前导唱符跟着曲名行走。
+    win._style = before_removal
+    win._freeze_title_template_for_character_edit()
+    title = win._style.title_overlays[0]
+    assert title.text_template == "曲：曲名"
+    assert title.char_role_labels == [["B"] * 4]
+    assert title.guide_symbols == {0: symbol}
 
 
 def test_title_row_role_change_does_not_request_template_freeze(qapp):
@@ -4801,7 +4861,7 @@ def test_double_click_effect_column_edits_that_line_on_the_effects_page(qapp, mo
         assert board.scope() == "lines" and board.lines.rows == (1,)
         assert board.scope_bar.title.toolTip() == "第 2 行：えお"
         board.lines.set_mode("volume", "off")
-        board.lines.apply_pair("glow")
+        board.lines._choose("entry.anim", entry_anim="glow_in", exit_anim="glow_out")
         line = track.lines[1]
         assert line.volume_head_override is False
         assert (line.animation_override.entry_anim, line.animation_override.exit_anim) == ("glow_in", "glow_out")

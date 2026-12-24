@@ -1582,6 +1582,8 @@ class LyricsPanel(DropPanel):
             if 1 <= layout_ref <= len(self._style.layouts)
             else layout_display_name(self._style, "default")
         )
+        if self._title_mode and self._title is not None and self._title.own_layout is not None:
+            layout_name = t("单独设置")
         layout_item.setText(layout_name)
         layout_item.setToolTip(
             t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_name)
@@ -2134,7 +2136,8 @@ class LyricsPanel(DropPanel):
                     for index, unit in enumerate(title_line_units(text))
                 ],
                 end_ms=0,
-                layout_index=int(title.layout_index or 0),
+                # 位置单独设置的标题不属于任何布局方案，菜单里就不勾选。
+                layout_index=-1 if title.own_layout is not None else int(title.layout_index or 0),
                 guide_symbol=row_symbols.get(row),
                 inline_guide_symbols={
                     index: symbol
@@ -3473,6 +3476,9 @@ class LyricsPanel(DropPanel):
         valid_rows = [row for row in rows if 0 <= row < len(self._track.lines)]
         if valid_rows:
             self.lineEffectsRequested.emit(valid_rows)
+
+    def edit_char_roles(self, row: int) -> None:
+        self._edit_char_roles(row)
 
     def _edit_char_roles(self, row: int) -> None:
         """打开行内逐字符角色编辑器，确定后按整行标签列表发给宿主。"""

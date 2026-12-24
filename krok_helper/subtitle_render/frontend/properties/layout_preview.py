@@ -79,7 +79,7 @@ def page_clip(track, page, style, layout, size, max_px=1920):
     look = thumbnail_style(
         style, vertical=style.vertical, right_to_left=style.right_to_left,
         line_horizontal_layout="asymmetric", dual_line_layout=True,
-        lower_ruby_enabled=style.lower_ruby_enabled, timing_offset_ms=0,
+        lower_ruby_enabled=style.lower_ruby_enabled,
         entry_anim="none", exit_anim="none", karaoke_anim="none",
         allow_inter_page_line_overlap=True, auto_fill_section_time=False,
     ).with_default_layout(layout)
