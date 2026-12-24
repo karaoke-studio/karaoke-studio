@@ -5,10 +5,11 @@ from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPen
 from PyQt6.QtWidgets import QSizePolicy
 
-from ..distance_labels import DistanceEditor, kept_inside, label_box, paint_label
+from ..distance_labels import DistanceEditor, label_box, paint_label
 from ..text import t
 from . import placement
 from .canvas import SNAP, TitlePicture
+from .label_places import arrange
 from .measures import Measure, changed, measures
 
 _MARK = 12  # From the end of a row to the mark of its gap, clear of the size handle.
@@ -20,6 +21,12 @@ def _union(boxes) -> QRectF:
     for box in boxes:
         found = found.united(box)
     return found
+
+
+def _nearest(start: QPointF, end: QPointF, point: QPointF) -> QPointF:
+    """The point of a level or upright line that is next to ``point``."""
+    return QPointF(min(max(point.x(), min(start.x(), end.x())), max(start.x(), end.x())),
+                   min(max(point.y(), min(start.y(), end.y())), max(start.y(), end.y())))
 
 
 class TitleRowCanvas(TitlePicture):
@@ -39,8 +46,9 @@ class TitleRowCanvas(TitlePicture):
         self._draft = None
         self._band = None
         self._hover = None
-        self.room = (56, 26)  # A number that does not fit between a row and the edge goes outside.
+        self.room = (62, 26)  # A number that does not fit between a row and the edge goes outside.
         self._labels: list[tuple[Measure, QRectF]] = []  # As they were painted.
+        self._way = None  # The groups with gaps at the other end, and whether the size gives way to the distances.
         self._typed: Measure | None = None
         self.number = DistanceEditor(self)
         self.number.editingFinished.connect(self._finish_number)
@@ -175,81 +183,90 @@ class TitleRowCanvas(TitlePicture):
         if not self.guides or view is None or not self.sprites or self._band is not None:
             return
         painter.setFont(self._font(12))
-        taken = [self._to_screen(ink).adjusted(2, 2, -2, -2) for ink in (
-            *self.inks().values(), *(sprite.ink for _, sprite, _ in self.others if sprite is not None))]
-        for measure in measures(view, self.rows):
-            box = label_box(painter, QPointF(), measure.text)
-            if measure.kind == "size":
-                if (handle := self._handle()) is None:
-                    continue
-                box = self._size_place(box, handle, taken, rect)
-            else:
-                start, end = (self._to_screen(QRectF(at, QSizeF())).topLeft() for at in (measure.start, measure.end))
-                box = self._label_place(measure, box, start, end, taken, rect)
-            taken.append(box)
+        handle = self._handle()
+        found = [measure for measure in measures(view, self.rows) if measure.kind != "size" or handle is not None]
+        ends = [None if measure.start is None else tuple(
+            self._to_screen(QRectF(at, QSizeF())).topLeft() for at in (measure.start, measure.end)) for measure in found]
+        boxes = self._places(view, found, [label_box(painter, QPointF(), measure.text) for measure in found],
+                             ends, handle, rect)
+        for measure, points, box in zip(found, ends, boxes, strict=True):
             self._labels.append((measure, box))
-            if measure.kind == "size":
-                continue
             if measure.kind == "gap":
                 painter.setPen(QPen(measure.color, 1))
-                self._paint_gap(painter, start, end, box, measure.value * scale / 2)
-                continue
-            painter.setPen(QPen(measure.color, 1, Qt.PenStyle.SolidLine if measure.own else Qt.PenStyle.DotLine))
-            painter.drawLine(start, end)
+                self._paint_gap(painter, *points, box, measure.value * scale / 2)
+            elif measure.kind != "size":
+                painter.setPen(QPen(measure.color, 1, Qt.PenStyle.SolidLine if measure.own else Qt.PenStyle.DotLine))
+                painter.drawLine(*points)
+                near = _nearest(*points, box.center())
+                if not box.contains(near):
+                    painter.drawLine(near, box.center())
         for measure, box in self._labels:
             paint_label(painter, box, measure.text, measure.color)
 
     @staticmethod
     def _paint_gap(painter, start, end, box, half):
-        """A small mark between the ends of two rows, as high as the space between them."""
-        middle = box.center()
-        x = end.x() + _MARK if middle.x() > end.x() else start.x() - _MARK if middle.x() < start.x() else box.left() - 8
+        """A small mark at the ends of two rows, as high as the space between them."""
+        right = box.center().x() > (start.x() + end.x()) / 2
+        # The text may go on outside the picture. The mark stays beside the number.
+        x = min(end.x() + _MARK, box.left() - 8) if right else max(start.x() - _MARK, box.right() + 8)
         x, y, top, bottom = (round(value) + .5 for value in (x, start.y(), start.y() - half, start.y() + half))  # Sharp.
-        painter.drawLine(QPointF(x, y), QPointF(middle.x(), y))
+        level = y if abs(box.center().y() - y) < 2 else box.center().y()
+        painter.drawLine(QPointF(x, y), QPointF(box.left() if right else box.right(), level))
         painter.drawLine(QPointF(x, top), QPointF(x, bottom))
         for y in (top, bottom):
             painter.drawLine(QPointF(x - 4, y), QPointF(x + 4, y))
 
-    def _label_place(self, measure, box, start, end, taken, rect) -> QRectF:
-        """Where the number hides neither text nor another number, if there is such a place."""
-        width, height = box.width() + 8, box.height() + 4
+    def _places(self, view, found, sizes, ends, handle, rect) -> list[QRectF]:
+        """Boxes for all numbers. Where it is crowded, gaps go to the other end of their rows."""
+        inks = (*self.inks().values(), *(sprite.ink for _, sprite, _ in self.others if sprite is not None))
+        texts = [self._to_screen(ink).intersected(rect).adjusted(2, 2, -2, -2) for ink in inks]
+        area = QRectF(self.rect())
+        groups = [view.group(min(measure.rows)).start if measure.kind == "gap" else None for measure in found]
+
+        def arranged(turned, size_last):
+            order = sorted(range(len(found)), key=lambda i: size_last and found[i].kind == "size")
+            places = arrange([(sizes[i], self._centers(
+                view, found[i], sizes[i], ends[i], handle, rect, groups[i] in turned)) for i in order], texts, area)
+            boxes = dict(zip(order, places.boxes))
+            return places.cost, [boxes[i] for i in range(len(found))]
+
+        def better(ways):
+            # A small gain is not worth numbers that change places.
+            return min(ways, key=lambda way: arranged(*way)[0] + 8 * (len(way[0]) + way[1]))
+
+        if self._drag is None or self._way is None:  # They keep their side while the mouse moves.
+            way = (frozenset(), False)
+            if arranged(*way)[0] > 8:
+                for group in dict.fromkeys(group for group in groups if group is not None):
+                    way = better([way, (way[0], True), (way[0] | {group}, False), (way[0] | {group}, True)])
+                way = better([way, (way[0], not way[1])])
+            self._way = way
+        return arranged(*self._way)[1]
+
+    def _centers(self, view, measure, size, ends, handle, rect, turned) -> list[QPointF]:
+        """Where a number may go, best place first."""
+        width, height = size.width(), size.height()
+        if measure.kind == "size":
+            middle = self._to_screen(_union(self.inks(self.rows).values())).center()
+            x, y = (1 if handle.x() > middle.x() else -1), (1 if handle.y() > middle.y() else -1)
+            # A handle outside the picture counts as at its edge.
+            handle = QPointF(min(max(handle.x(), rect.left()), rect.right()), min(max(handle.y(), rect.top()), rect.bottom()))
+            aside, half = _MARK + 2 + width / 2, height / 2
+            return [handle + QPointF(x * dx, y * dy) for dx, dy in (
+                (aside, -half - 8), (aside, 0), (aside, half + 4), (aside, half + 12),
+                (0, half + _MARK), (-aside, half + _MARK))]
+        start, end = ends
         if measure.kind == "gap":
-            y = start.y()
-            centers = []
-            for step in range(4):
-                away = _MARK + 6 + width * (step + .5)
-                sides = [QPointF(end.x() + away, y), QPointF(start.x() - away, y)]
-                centers += reversed(sides) if self.view.spot(min(measure.rows))[0] == "right" else sides
-            area = rect
-        else:
-            along = QPointF(0, height) if measure.upright else QPointF(width, 0)
-            if measure.kind in ("right", "bottom"):
-                along = -along
-            centers = [start - along / 2]
-            if measure.value * self.screen()[1] >= (height if measure.upright else width):
-                centers = [(start + end) / 2, start + along / 2, end - along * .75, *centers]
-            area = QRectF(self.rect())
-        instead = (start + end) / 2 if measure.kind == "gap" else centers[0]
-        return self._free_place(box, centers, area, taken, instead)
-
-    def _size_place(self, box, handle, taken, rect) -> QRectF:
-        """Next to the handle, away from the rows. A handle outside the picture counts as at its edge."""
-        middle = self._to_screen(_union(self.inks(self.rows).values())).center()
-        x, y = (1 if handle.x() > middle.x() else -1), (1 if handle.y() > middle.y() else -1)
-        handle = QPointF(min(max(handle.x(), rect.left()), rect.right()), min(max(handle.y(), rect.top()), rect.bottom()))
-        aside, half = _MARK + 2 + box.width() / 2, box.height() / 2
-        centers = [handle + QPointF(x * dx, y * dy) for dx, dy in (
-            (aside, -half - 8), (aside, 0), (aside, half + 4), (aside, half + 12), (0, half + _MARK), (-aside, half + _MARK),
-            (aside + box.width() + 8, 0))]
-        return self._free_place(box, centers, QRectF(self.rect()), taken, centers[0])
-
-    def _free_place(self, box, centers, area, taken, instead) -> QRectF:
-        for center in centers:
-            box.moveCenter(center)
-            if area.contains(box) and not any(box.intersects(other) for other in taken):
-                return box
-        box.moveCenter(instead)
-        return kept_inside(box, QRectF(self.rect()))
+            away = _MARK + 6 + width / 2
+            if (view.spot(min(measure.rows))[0] == "right") != turned:
+                return [QPointF(max(start.x(), rect.left()) - away, start.y())]
+            return [QPointF(min(end.x(), rect.right()) + away, start.y())]
+        along = QPointF(0, height + 4) if measure.upright else QPointF(width + 8, 0)
+        if measure.kind in ("right", "bottom"):
+            along = -along
+        if measure.value * self.screen()[1] < along.manhattanLength():
+            return [start - along / 2]
+        return [(start + end) / 2, start + along / 2, end - along * .75, start - along / 2]
 
     # ------------------------------------------------------------------ numbers
 

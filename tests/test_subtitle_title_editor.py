@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
+from itertools import combinations
 
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
@@ -23,6 +25,7 @@ from krok_helper.subtitle_render.frontend.properties.property_panel import Prope
 from krok_helper.subtitle_render.frontend.properties.titles import row_settings
 from krok_helper.subtitle_render.frontend.properties.titles.board import TitleBoard, TitleContext
 from krok_helper.subtitle_render.frontend.properties.titles.editor import TitleEditor
+from krok_helper.subtitle_render.frontend.properties.titles.label_places import apart, arrange
 from krok_helper.subtitle_render.frontend.properties.titles.picture import Sprite
 from krok_helper.subtitle_render.frontend.properties.titles.row_canvas import TitleRowCanvas
 from krok_helper.subtitle_render.frontend.properties.titles.rows import TitleRows
@@ -205,6 +208,44 @@ def test_several_groups_show_the_margins_they_are_placed_by(canvas):
     canvas.view = canvas.view.move({1}, 0, 7)
     canvas.picked.emit({1})
     assert _numbers(canvas)["gap", 1] == 17 and not canvas._labels[0][0].own
+
+
+@pytest.mark.parametrize("width", [1500, 1740, 1800, 2400])
+@pytest.mark.parametrize("side", ["left", "center", "right"])
+def test_numbers_make_way_for_each_other_and_for_wide_rows(canvas, width, side):
+    title = _title()
+    title = replace(title, own_layout=replace(title.own_layout, line_alignments=[side]))
+    view = TitleRows(Style(title_overlays=[title]), title, TRACK, SIZE, ((width, 40),) * 4)
+    boxes = [view.frame(row) for row in range(4)]
+    canvas.show_rows(view, {0}, current=0, faint=False)
+    canvas.set_picture(view, {row: Sprite(QImage(8, 8, QImage.Format.Format_ARGB32), box, box)
+                              for row, box in enumerate(boxes)}, [])
+    screen = canvas.screen()[0]
+    for rows in ({0}, {1}, {3}, {1, 2}, {0, 1, 2, 3}):
+        canvas.picked.emit(rows)
+        canvas.grab()
+        labels = [box for _, box in canvas._labels]
+        assert len(labels) >= 5 and all(QRectF(canvas.rect()).contains(box) for box in labels)
+        assert not any(a.intersects(b) for a, b in combinations(labels, 2))
+        texts = [canvas._to_screen(box).intersected(screen).adjusted(3, 3, -3, -3) for box in boxes]
+        assert not any(label.intersects(text) for label in labels for text in texts)
+
+
+def test_crowded_numbers_move_apart_as_little_as_possible():
+    area = QRectF(0, 0, 400, 300)
+    boxes = [QRectF(10, 100, 50, 22), QRectF(20, 104, 50, 22), QRectF(200, 100, 50, 22)]
+    first, second, other = apart(boxes, area)
+    assert (first.top(), second.top(), other) == (90, 114, boxes[2])
+    # At the edge there is only one way to go.
+    assert [box.top() for box in apart([QRectF(0, 0, 50, 22), QRectF(0, 1, 50, 22)], area)] == [2, 26]
+    chance = random.Random(3)
+    for _ in range(200):
+        boxes = [QRectF(chance.uniform(0, 350), chance.uniform(0, 278), 50, 22) for _ in range(8)]
+        assert not any(a.intersects(b) for a, b in combinations(apart(boxes, area), 2))
+    # A later choice is taken before text or another number is covered.
+    size, text = QRectF(0, 0, 50, 22), QRectF(0, 0, 200, 60)
+    places = arrange([(size, [QPointF(100, 30), QPointF(300, 30)]), (size, [QPointF(300, 30), QPointF(300, 90)])], [text], area)
+    assert [box.center() for box in places.boxes] == [QPointF(300, 30), QPointF(300, 90)]
 
 
 def test_a_number_can_be_dragged(canvas):
