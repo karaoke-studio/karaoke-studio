@@ -59,8 +59,7 @@ def apply_template(style: Style, template: TitleTemplate, total_ms: int) -> tupl
         deepcopy(template.title),
         own_layout=rescale_preset_layout(template.title.own_layout, template.height, height),
         row_styles=scale_title_rows(
-            template.title.row_styles, layout=scaled, visual=scaled,
-            place=lambda place: rescale_preset_layout(place, template.height, height)),
+            template.title.row_styles, scaled, lambda place: rescale_preset_layout(place, template.height, height)),
     )
     if title.show_mode == "custom":
         title = replace(title, custom_windows=_fit_windows(title.custom_windows, template.total_ms, total_ms))

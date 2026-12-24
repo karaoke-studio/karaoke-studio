@@ -1937,21 +1937,13 @@
     "标题编辑器": ["Title editor", "タイトルエディター"],
     "选中整组": ["Select group", "グループを選択"],
     "整个标题": ["Whole title", "タイトル全体"],
-    "恢复跟随标题": ["Follow the title again", "タイトルの設定に戻す"],
     "选中的行不相邻，不能一起放到九宫格。": ["The selected lines are not adjacent, so they cannot share one of the nine places.", "選択した行が隣り合っていないため、まとめて 9 つの位置に置けません。"],
     "单独成组": ["Separate group", "別グループにする"],
     "位置不再受上面几行影响": ["The lines above no longer affect the position.", "上の行の影響を受けない位置になります。"],
     "并回上一组": ["Join group above", "上のグループに戻す"],
     "重新接在上一组的下面": ["Continue below the group above again.", "上のグループの続きに戻します。"],
-    "全部跟随标题": ["Follow title", "すべてタイトルに合わせる"],
-    "日文字体": ["Japanese font", "日本語フォント"],
-    "英数字体": ["Latin font", "英数字フォント"],
-    "发光颜色": ["Glow color", "発光の色"],
-    "发光宽度": ["Glow width", "発光幅"],
-    "阴影颜色": ["Shadow color", "影の色"],
-    "阴影位置": ["Shadow position", "影の位置"],
     "与上一行间距": ["Space above", "上の行との間隔"],
     "左右 {x} px · 上下 {y} px · 单独成组": ["X {x} px · Y {y} px · separate group", "左右 {x} px · 上下 {y} px · 別グループ"],
-    "在大窗口里逐行调整位置、字体和颜色": ["Set the position, font and colors of each line in a larger window", "大きなウィンドウで行ごとに位置・フォント・色を調整"]
+    "在大窗口里逐行调整位置、大小和配色方案": ["Set the position, size and color scheme of each line in a larger window", "大きなウィンドウで行ごとに位置・サイズ・配色を調整"]
   }
 }

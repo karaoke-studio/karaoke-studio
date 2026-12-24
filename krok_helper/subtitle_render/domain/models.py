@@ -3888,7 +3888,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
                 None if title.own_layout is None else scaled_layout(title.own_layout)
             ),
             row_styles=scale_title_rows(
-                title.row_styles, layout=scaled, place=scaled_layout
+                title.row_styles, scaled, scaled_layout
             ),
         )
         for title in style.title_overlays
@@ -4144,10 +4144,7 @@ def rescale_font_sizes(style: Style, new_height: int) -> Style:
         for singer, scheme in style.singer_style_overrides.items()
     }
     title_overlays = [
-        replace(
-            scale_dataclass(overlay, _TITLE_FONT_VISUAL_SIZE_FIELDS),
-            row_styles=scale_title_rows(overlay.row_styles, visual=scaled),
-        )
+        scale_dataclass(overlay, _TITLE_FONT_VISUAL_SIZE_FIELDS)
         for overlay in style.title_overlays
     ]
     changes = {

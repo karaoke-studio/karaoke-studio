@@ -5,12 +5,10 @@ goes straight there and there is no draft to lose.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
-
 from PyQt6.QtCore import QEvent, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QShortcut, QTextCursor, QTextFormat
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QTextEdit, QVBoxLayout, QWidget
-from qfluentwidgets import FluentIcon as FIF, ScrollArea
+from qfluentwidgets import ScrollArea
 
 from ....domain.timing import TimingTrack
 from ....engine.style.title_semantics import title_place
@@ -27,7 +25,7 @@ from .picture import sprites
 from .row_canvas import TitleRowCanvas
 from .row_settings import RowSettings
 from .rows import TitleRows
-from .settings import ContentGroup, small_button, tool_button
+from .settings import ContentGroup, small_button
 
 _SETTINGS_WIDTH = 416
 
@@ -44,10 +42,8 @@ class TitleEditor(PropertyDialog):
     undoRequested = pyqtSignal()
     redoRequested = pyqtSignal()
 
-    def __init__(self, board: TitleBoard, parent: QWidget, *,
-                 weights: Callable[[str], tuple[tuple[int, str], ...]]) -> None:
+    def __init__(self, board: TitleBoard, parent: QWidget) -> None:
         super().__init__(parent)
-        self._weights_of = weights
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.setObjectName("TitleEditor")
         bind(self.setWindowTitle, "标题编辑器")
@@ -160,9 +156,7 @@ class TitleEditor(PropertyDialog):
         head.addStretch(1)
         self.group_button = small_button("选中整组", self._pick_group, host)
         self.every_button = small_button("全选", lambda: self.pick(self.view.shown), host)
-        self.more_button = tool_button(
-            FIF.MORE, "逐字样式和导唱符", lambda: self.board.row_menu(min(self.rows), self.more_button), host)
-        for widget in (self.group_button, self.every_button, self.more_button):
+        for widget in (self.group_button, self.every_button):
             head.addWidget(widget)
         style_pills(host)
         column.addWidget(heading)
@@ -170,8 +164,9 @@ class TitleEditor(PropertyDialog):
         area.setWidgetResizable(True)
         area.setFrameShape(ScrollArea.Shape.NoFrame)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.settings = RowSettings(area, weights=self._weights_of)
+        self.settings = RowSettings(area)
         self.settings.edited.connect(self._edit)
+        self.settings.charactersRequested.connect(lambda row: self.board.ask_row(row, "chars"))
         area.setWidget(self.settings)
         area.enableTransparentBackground()
         column.addWidget(area, 1)
@@ -241,7 +236,6 @@ class TitleEditor(PropertyDialog):
         inside = {view.group(row).start for row in rows}
         self.group_button.setVisible(len(view.groups) > 1 and {group.start for group in whole} != inside)
         self.every_button.setVisible(not self._every)
-        self.more_button.setVisible(len(rows) == 1)
         self.settings.show_rows(view, self.rows)
 
     def _follow_cursor(self) -> None:

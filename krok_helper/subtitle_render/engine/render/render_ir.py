@@ -227,10 +227,8 @@ def _add_title_rows(payload: dict, style: Style, overlay: TitleOverlay, title: T
         if guide is not None:
             guide_labels += [None] * (guide["count"] - len(guide_labels))
         for label in {own, *labels, *guide_labels}:
-            look = scaled_title_row(title, item, title_row_overlay(style, base, item, label, own=label in (None, own)))
+            look = scaled_title_row(title, item, title_row_overlay(style, base, item, label))
             ir = title_overlay_to_ir(look, style.custom_style_schemes.get(label or _title_scheme_name(style, title)))
-            if item.font_weight is not None and label in (None, own):
-                ir["latin_font_weight"] = item.font_weight
             payload["role_styles"][_row_label(row, label)] = {**ir, **spacing}
             if label == own:
                 payload["row_boxes"][row] = [look.font_size_px, look.stroke_width_px]

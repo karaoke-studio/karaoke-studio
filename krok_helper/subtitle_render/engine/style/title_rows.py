@@ -1,4 +1,4 @@
-"""Groups, places and appearances of title rows, shared by the renderer and the title editor."""
+"""Groups, places and sizes of title rows, shared by the renderer and the title editor."""
 
 from __future__ import annotations
 
@@ -11,12 +11,7 @@ from krok_helper.subtitle_render.domain.models import (
     TitleOverlay,
     title_anchor_fields,
 )
-from krok_helper.subtitle_render.domain.title_rows import (
-    PLAIN_ROW,
-    TITLE_ROW_LOOK_FIELDS,
-    TitleRowStyle,
-    title_group_starts,
-)
+from krok_helper.subtitle_render.domain.title_rows import PLAIN_ROW, TitleRowStyle, title_group_starts
 
 from .title_semantics import (
     resolve_title_overlay,
@@ -94,21 +89,14 @@ def unscaled_title(style: Style, title: TitleOverlay) -> TitleOverlay:
 
 
 def title_row_overlay(
-    style: Style, base: TitleOverlay, row: TitleRowStyle, label: str | None = None, *, own: bool = True,
+    style: Style, base: TitleOverlay, row: TitleRowStyle, label: str | None = None,
 ) -> TitleOverlay:
     """Appearance of the characters with ``label`` in one row, before scaling.
 
-    ``base`` comes from :func:`unscaled_title`. A character set to a role of its
-    own keeps that role (``own=False``) and only follows size and letter spacing.
+    ``base`` comes from :func:`unscaled_title`.
     """
     look = resolve_title_role_overlay(style, base, label)
-    changes = {}
-    if own:
-        changes.update({name: value for name in TITLE_ROW_LOOK_FIELDS
-                        if (value := getattr(row, name)) is not None})
-    if row.letter_spacing_px is not None:
-        changes["letter_spacing_px"] = row.letter_spacing_px
-    return replace(look, **changes)
+    return look if row.letter_spacing_px is None else replace(look, letter_spacing_px=row.letter_spacing_px)
 
 
 def scaled_title_row(title: TitleOverlay, row: TitleRowStyle, look: TitleOverlay) -> TitleOverlay:

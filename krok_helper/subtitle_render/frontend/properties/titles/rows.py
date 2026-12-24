@@ -367,8 +367,14 @@ class TitleRows:
         return self._put(rows={row: {"scale_pct": _within(self.item(row).scale_pct * factor, ROW_SCALE_RANGE)}
                                for row in rows})
 
-    def change(self, rows, **fields) -> TitleRows:
-        return self._put(rows=dict.fromkeys(rows, fields))
+    def spacings(self, rows) -> list[int]:
+        return [self.look(row).letter_spacing_px for row in self.shown if row in rows]
+
+    def set_spacing(self, rows, value) -> TitleRows:
+        """Rows set to what the title has follow the title again."""
+        plain = self._put(rows=dict.fromkeys(rows, {"letter_spacing_px": None}))
+        return self._put(rows={row: {"letter_spacing_px": value if plain.look(row).letter_spacing_px != value else None}
+                               for row in rows})
 
     def virtual(self, rows) -> LyricsLayout:
         """The margins the rows have in common, for snapping them to other margins."""

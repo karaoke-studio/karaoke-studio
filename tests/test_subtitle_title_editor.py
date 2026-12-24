@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
-from PyQt6.QtGui import QFont, QImage, QMouseEvent
+from PyQt6.QtGui import QImage, QMouseEvent
 from PyQt6.QtTest import QSignalSpy, QTest
 
 from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -19,7 +19,8 @@ from krok_helper.subtitle_render.domain.models import (
 )
 from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingTrackMeta
 from krok_helper.subtitle_render.domain.title_rows import TitleRowStyle
-from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel, _font_weight_combo_items
+from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel
+from krok_helper.subtitle_render.frontend.properties.titles import row_settings
 from krok_helper.subtitle_render.frontend.properties.titles.board import TitleBoard, TitleContext
 from krok_helper.subtitle_render.frontend.properties.titles.editor import TitleEditor
 from krok_helper.subtitle_render.frontend.properties.titles.picture import Sprite
@@ -190,7 +191,7 @@ def open_editor(qapp):
             track=TRACK, duration_ms=200_000, background=BackgroundSource(kind="solid", color="#000000"))
         board.set_style(Style(title_overlays=list(titles or [_title()]), **fields))
         board._read_context()
-        editor = TitleEditor(board, board, weights=_font_weight_combo_items)
+        editor = TitleEditor(board, board)
         editor.show()
         made.append((board, editor))
         return board, editor
@@ -244,37 +245,17 @@ def test_the_credits_of_a_song_go_to_another_corner(open_editor):
     assert len(board.rows().groups) == 1
 
 
-def test_a_look_belongs_to_the_selected_rows_until_it_is_reset(open_editor):
+def test_letter_spacing_belongs_to_the_selected_rows(open_editor):
     board, editor = open_editor()
-    settings = editor.settings
+    spin = editor.settings.spacing
+    before = spin.value()
     editor.pick({1})
-    settings.colors["fill"].colorEntered.emit("#FFE066")
-    settings.fonts["font_family"].setCurrentFont(QFont("Arial"))
-    settings.numbers["stroke_width_px"].setValue(9)
-    look = board.title.row_styles[1]
-    assert (look.fill.color, look.font_family, look.stroke_width_px) == ("#FFE066", "Arial", 9)
+    spin.setValue(before + 9)
     assert set(board.title.row_styles) == {1}
     editor.pick({0, 1})
-    assert settings.numbers["stroke_width_px"].text() == "—"  # The rows differ.
-    settings.numbers["stroke_width_px"].setValue(3)
-    assert [board.title.row_styles[row].stroke_width_px for row in (0, 1)] == [3, 3]
-    settings.reset_colors.click()
-    assert board.title.row_styles == {1: TitleRowStyle(font_family="Arial")}
-    settings.reset_font.click()
+    assert spin.text() == "—"  # The rows differ.
+    spin.setValue(before)
     assert not board.title.row_styles
-
-
-def test_glow_and_shadow_are_switched_apart(open_editor):
-    board, editor = open_editor()
-    settings = editor.settings
-    editor.pick({0})
-    glow, shadow = settings.glow.isChecked(), settings.shadow.isChecked()
-    settings.glow.click()
-    assert (settings.glow.isChecked(), settings.shadow.isChecked()) == (not glow, shadow)
-    settings.shadow.click()
-    assert (settings.glow.isChecked(), settings.shadow.isChecked()) == (not glow, not shadow)
-    assert all(line.isHidden() == shadow for line in settings.shadow_lines)
-    assert set(board.title.row_styles) == {0}
 
 
 def test_a_row_takes_the_colors_of_a_scheme(open_editor):
@@ -287,6 +268,32 @@ def test_a_row_takes_the_colors_of_a_scheme(open_editor):
     editor.pick({0, 1, 2, 3})
     combo.setCurrentIndex(combo.findData("主唱"))
     assert board.title.scheme_name == "主唱" and not board.rows().role(2)
+
+
+def test_the_whole_title_says_when_its_rows_have_other_schemes(open_editor):
+    board, editor = open_editor(custom_style_schemes={"主唱": SubtitleStyleScheme()})
+    combo = editor.settings.scheme
+    editor.pick({2})
+    combo.setCurrentIndex(combo.findData("主唱"))
+    editor.pick({0, 1, 2, 3})
+    assert combo.currentText() == "各行不同"
+    combo.setCurrentIndex(0)
+    assert board.title.scheme_name is None and not board.rows().role(2) and combo.currentText() == "内置「标题」"
+
+
+def test_the_characters_of_one_row_are_styled_in_the_window_of_the_lyrics_list(open_editor, monkeypatch):
+    board, editor = open_editor(_title("A\n\nC"))
+    asked, menus = QSignalSpy(board.rowRequested), []
+    monkeypatch.setattr(row_settings.RoundMenu, "exec", lambda menu, _at: menus.append(menu))
+    editor.pick({2})
+    editor.settings.characters.click()
+    assert list(asked) == [[0, 2, "chars"]] and not menus
+    editor.pick({0, 1, 2})
+    editor.settings.characters.click()
+    actions = menus[0].actions()
+    assert [action.text() for action in actions] == ["第 1 行：A", "第 3 行：C"]
+    actions[0].trigger()
+    assert list(asked)[1:] == [[0, 0, "chars"]]
 
 
 def test_undo_and_other_pages_are_followed(open_editor):

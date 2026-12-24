@@ -968,7 +968,7 @@ def normalize_style_font_families(
     title_overlays: list[TitleOverlay] = []
     titles_changed = False
     for title in style.title_overlays:
-        title_changes: dict[str, object] = {}
+        title_changes: dict[str, str | None] = {}
         title_root = _canonicalize_family_with_weight(
             catalog, title.font_family, title.font_weight
         ) or _n3_default_family(
@@ -982,18 +982,6 @@ def normalize_style_font_families(
             )
             if title_latin != title.font_family_latin:
                 title_changes["font_family_latin"] = title_latin
-        rows = {
-            index: replace(row, **{
-                name: _canonicalize_family_with_weight(
-                    catalog, getattr(row, name), row.font_weight or title.font_weight
-                ) or getattr(row, name)
-                for name in ("font_family", "font_family_latin")
-                if getattr(row, name)
-            })
-            for index, row in title.row_styles.items()
-        }
-        if rows != title.row_styles:
-            title_changes["row_styles"] = rows
         if title_changes:
             title_overlays.append(replace(title, **title_changes))
             titles_changed = True

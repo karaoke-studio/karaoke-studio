@@ -207,7 +207,7 @@ class TitleBoard(QWidget):
         layout.addWidget(self.canvas)
         self.place = PlaceGroup(card)
         self.enlarge = small_button("放大编辑", self.enlargeRequested.emit, card)
-        bind(self.enlarge.setToolTip, "在大窗口里逐行调整位置、字体和颜色")
+        bind(self.enlarge.setToolTip, "在大窗口里逐行调整位置、大小和配色方案")
         style_pills(self.enlarge)
         self.place.heading.addWidget(self.enlarge)
         layout.addWidget(self.place)
@@ -248,7 +248,7 @@ class TitleBoard(QWidget):
         self.look.schemeEditRequested.connect(
             lambda: self.schemeRequested.emit(self._scheme_name(self.title)))
         self.look.rolePicked.connect(self._pick_role)
-        self.look.rowMenuRequested.connect(self.row_menu)
+        self.look.rowMenuRequested.connect(self._row_menu)
         self.time.modePicked.connect(lambda mode: self._set_time(
             segments.set_mode(self.title, mode, self.total)))
         self.time.sourcePicked.connect(self._pick_source)
@@ -489,18 +489,19 @@ class TitleBoard(QWidget):
             menu.addAction(action)
         return menu
 
-    def row_menu(self, row: int, button: QWidget) -> None:
+    def _row_menu(self, row: int, button: QWidget) -> None:
         menu = RoundMenu(parent=self)
         line = self.title.text_template.split("\n")[row]
         shown = bool(self._text(replace(self.title, text_template=line)).strip())
         for text, name, enabled in (("逐字样式…", "chars", shown), ("导入图片导唱符…", "guide", shown),
                                     ("移除导唱符", "unguide", shown and row in self.title.guide_symbols)):
-            action = Action(t(text), triggered=lambda _=False, what=name: self._ask_row(row, what))
+            action = Action(t(text), triggered=lambda _=False, what=name: self.ask_row(row, what))
             action.setEnabled(enabled)
             menu.addAction(action)
         self._popup(menu, button.mapToGlobal(QPoint(0, button.height())))
 
-    def _ask_row(self, row: int, what: str) -> None:
+    def ask_row(self, row: int, what: str) -> None:
+        """Open the window for the characters or the symbol of one row."""
         self.commit_text()
         self.rowRequested.emit(self.current, row, what)
 

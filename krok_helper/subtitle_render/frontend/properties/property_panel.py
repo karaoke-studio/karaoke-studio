@@ -3635,7 +3635,7 @@ class PropertyPanel(QWidget):
             self._title_editor.activateWindow()
             return
         self._title_board.commit_text()
-        editor = self._title_editor = TitleEditor(self._title_board, self, weights=_font_weight_combo_items)
+        editor = self._title_editor = TitleEditor(self._title_board, self)
         editor.undoRequested.connect(self.undoRequested)
         editor.redoRequested.connect(self.redoRequested)
 

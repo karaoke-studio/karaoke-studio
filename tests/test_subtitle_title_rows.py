@@ -33,7 +33,6 @@ from test_subtitle_skia_protocol import application, binary, collect, sample, se
 
 SIZE = (1920, 1080)
 TRACK = TimingTrack()
-RED = PaintFill(color="#FF0000")
 
 
 def _place(vertical="top", side="left", margin=50, gap=10):
@@ -63,19 +62,16 @@ def _tops(view):
 
 
 def test_row_settings_survive_a_saved_project():
-    rows = {1: TitleRowStyle(align="right", offset_x=5, gap_px=0, scale_pct=60, fill=RED, italic=False),
-            3: TitleRowStyle(place=_place("bottom"), font_family="Arial", font_weight=300, stroke_width_px=0)}
-    saved = style_from_dict(style_to_dict(_style(_title(rows=rows)))).title_overlays[0]
-    assert set(saved.row_styles) == {1, 3}
-    assert replace(saved.row_styles[1], fill=RED) == rows[1] and saved.row_styles[1].fill.color == "#FF0000"
-    assert saved.row_styles[3] == rows[3]
+    rows = {1: TitleRowStyle(align="right", offset_x=5, gap_px=0, scale_pct=60),
+            3: TitleRowStyle(place=_place("bottom"), letter_spacing_px=0)}
+    assert style_from_dict(style_to_dict(_style(_title(rows=rows)))).title_overlays[0].row_styles == rows
     assert "row_styles" not in style_to_dict(_style(_title()))["title_overlays"][0]
 
 
 def test_unusable_row_settings_are_ignored():
     payload = style_to_dict(_style(_title("A\nB")))
     payload["title_overlays"][0]["row_styles"] = [
-        [1, {"scale_pct": 99999, "align": "up", "fill": "red", "font_family": " ", "gap_px": True, "later": 1}],
+        [1, {"scale_pct": 99999, "align": "up", "font_family": "Arial", "gap_px": True, "later": 1}],
         [7, {"scale_pct": 50}], ["x", {}], 3, [0, None]]
     assert style_from_dict(payload).title_overlays[0].row_styles == {1: TitleRowStyle(scale_pct=1000)}
 
@@ -110,18 +106,18 @@ def test_rows_without_text_hand_their_group_on():
 
 
 def test_another_output_height_scales_the_rows():
-    title = _title(rows={1: TitleRowStyle(place=_place(margin=90), offset_y=30, gap_px=9, stroke_width_px=6)})
+    title = _title(rows={1: TitleRowStyle(place=_place(margin=90), offset_y=30, gap_px=9, letter_spacing_px=6)})
     style = rescale_font_sizes(rescale_layout_sizes(_style(title), 720), 720)
     row = style.title_overlays[0].row_styles[1]
-    assert (row.place.line_y_margin_px, row.offset_y, row.gap_px, row.stroke_width_px) == (60, 20, 6, 4)
+    assert (row.place.line_y_margin_px, row.offset_y, row.gap_px, row.letter_spacing_px) == (60, 20, 6, 4)
 
 
 def test_a_template_keeps_the_rows():
-    title = _title(rows={3: TitleRowStyle(place=_place("bottom", margin=90), scale_pct=50, stroke_width_px=6)})
+    title = _title(rows={3: TitleRowStyle(place=_place("bottom", margin=90), scale_pct=50, letter_spacing_px=6)})
     template = capture_title(_style(title), title, "T", 0)
     _, applied = apply_template(_style(layout_reference_height=720), template, 0)
     assert applied.row_styles == {3: TitleRowStyle(place=_place("bottom", margin=60, gap=6), scale_pct=50,
-                                                   stroke_width_px=4)}
+                                                   letter_spacing_px=4)}
 
 
 # ---------------------------------------------------------------------- place
@@ -213,6 +209,9 @@ def test_numbers_belong_to_the_group_or_to_the_rows():
     assert view.set_scale(every, 80).title.scale_pct == 80
     assert view.set_scale({1}, 80).resize({1, 2}, .5).title.row_styles == {
         1: TitleRowStyle(scale_pct=40), 2: TitleRowStyle(scale_pct=50)}
+    spaced = view.set_spacing({1}, 7)
+    assert spaced.title.row_styles == {1: TitleRowStyle(letter_spacing_px=7)} and spaced.spacings({0, 1})[1] == 7
+    assert spaced.set_spacing({1}, view.spacings({1})[0]).title == view.title  # Follows the title again.
 
 
 def test_font_sizes_stand_in_for_a_missing_picture():
@@ -236,19 +235,18 @@ def test_a_plain_title_is_described_as_before():
     assert not {"groups", "row_gaps", "row_boxes", "row_styles"} & set(ir) and not ir["role_styles"]
 
 
-def test_a_row_look_covers_the_row_but_not_single_characters_with_a_role():
+def test_a_row_keeps_its_roles_in_another_size():
     title = _title("AB\nCD\nEF", scheme_name="base", scale_pct=50, char_role_labels=[[], ["other", None], ["other", "other"]],
-                   rows={1: TitleRowStyle(fill=RED, scale_pct=50, font_weight=900), 2: TitleRowStyle(fill=RED)})
+                   rows={1: TitleRowStyle(scale_pct=50, letter_spacing_px=8)})
     style = _style(title, custom_style_schemes={"base": _scheme(), "other": _scheme("#00FF00", latin_font_size_px=40)})
     ir = title_to_ir(TRACK, style, overlay=title)
     looks = [[ir["role_styles"].get(label) for label in row] for row in ir["resolved_role_labels"]]
     assert looks[0] == [None, None]
     character, rest = looks[1]
-    assert (character["fill"]["color"], character["font_size_px"], character["font_weight"]) == ("#00FF00", 20, 400)
-    assert character["latin_font_size_px"] == 10
-    assert (rest["fill"]["color"], rest["font_size_px"], rest["stroke_width_px"]) == ("#FF0000", 20, 1)
-    assert (rest["font_weight"], rest["latin_font_weight"]) == (900, 900)
-    assert looks[2][0]["fill"]["color"] == "#FF0000" and looks[2][0]["font_size_px"] == 40
+    assert (character["fill"]["color"], character["font_size_px"], character["latin_font_size_px"]) == ("#00FF00", 20, 10)
+    assert (rest["fill"]["color"], rest["font_size_px"], rest["stroke_width_px"]) == ("#FFFFFF", 20, 1)
+    assert character["letter_spacing_px"] == rest["letter_spacing_px"] != ir["letter_spacing_px"]
+    assert looks[2][0]["fill"]["color"] == "#00FF00" and looks[2][0]["font_size_px"] == 40
     assert ir["row_boxes"] == [[40, 2], [20, 1], [40, 2]]
 
 
@@ -270,7 +268,8 @@ def _picture(binary, title, target="raster"):
     from test_subtitle_skia_ruby_groups import configure
 
     track, style = sample()
-    ir = ir_for(binary, (track, replace(style, title_overlays=[title])))
+    schemes = {**style.custom_style_schemes, "red": replace(_scheme("#FF0000"), font_size_px=40)}
+    ir = ir_for(binary, (track, replace(style, title_overlays=[title], custom_style_schemes=schemes)))
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         configure(process, ir)
         frames, _ = collect(process, [1700])
@@ -291,8 +290,9 @@ def _boxes(ir):
 
 def test_rows_are_drawn_where_their_group_is(binary):
     plain, _ = _picture(binary, _drawn(binary, {}))
-    ir, frame = _picture(binary, _drawn(binary, {
-        1: TitleRowStyle(gap_px=30, offset_x=12), 2: TitleRowStyle(place=_place("bottom", "right", 20), scale_pct=50, fill=RED)}))
+    title = _drawn(binary, {
+        1: TitleRowStyle(gap_px=30, offset_x=12), 2: TitleRowStyle(place=_place("bottom", "right", 20), scale_pct=50)})
+    ir, frame = _picture(binary, replace(title, char_role_labels=[[], [], ["red"] * 3]))
     before, after = _boxes(plain), _boxes(ir)
     assert after[0] == before[0]
     assert after[1][0] == pytest.approx(before[1][0] + 20) and after[1][1] == pytest.approx(before[1][1] + 12)
