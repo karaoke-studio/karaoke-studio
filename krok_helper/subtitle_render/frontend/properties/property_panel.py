@@ -14,7 +14,6 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Generator, Optional, Sequence
 
-from ..render_text import render_text
 from krok_helper.localization import bind_text, refresh_bound_text
 from .text import add_choice, bind, caption, icon_tip, t
 
@@ -132,10 +131,7 @@ from krok_helper.subtitle_render.frontend.properties.pages.rolls import (
     RollsPropertyPageBuilder,
 )
 from krok_helper.subtitle_render.domain.roll import (
-    ROLL_MAIN_TRANSITION_NONE,
-    ROLL_SELF_TRANSITION_NONE,
     RollSegmentConfig,
-    format_roll_source_duration,
     roll_config_with_defaults,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
@@ -892,6 +888,9 @@ class PropertyPanel(QWidget):
     audioClearRequested = Signal()
     rollBrowseRequested = Signal(str, str)
     """前黑/后黑素材浏览：参数为段 key（pre/post）与素材 kind。"""
+    rollPreviewRequested = Signal(str, str)
+    rollSequenceFpsRequested = Signal(str)
+    rollDefaultsRequested = Signal()
     rollAudioBrowseRequested = Signal(str)
     rollAudioClearRequested = Signal(str)
     rollSolidColorDialogRequested = Signal(str)
@@ -994,12 +993,11 @@ class PropertyPanel(QWidget):
         )
         self._rolls_page_builder = RollsPropertyPageBuilder(
             self,
-            section_factory=self._new_section,
             color_button_factory=ColorButton,
         )
         # 前黑/后黑控件容器（builder 填充；set_rolls_state 回填）。
         self._roll_enabled_switches: dict[str, object] = {}
-        self._roll_kind_pills: dict[str, object] = {}
+        self._roll_kind_combos: dict[str, object] = {}
         self._roll_kind_stacks: dict[str, object] = {}
         self._roll_path_edits: dict[str, dict[str, object]] = {}
         self._roll_duration_hints: dict[str, dict[str, object]] = {
@@ -3384,22 +3382,16 @@ class PropertyPanel(QWidget):
         return self._rolls_page_builder.make_rolls_section(incremental=self._defer_pages)
 
     def _on_roll_segment_pill_changed(self, segment: str) -> None:
-        seg_stack = getattr(self, "_roll_segment_stack", None)
-        if seg_stack is None:
-            return
-        # 页面按 _SEGMENT_KEYS（pre, post）顺序加入。
-        index = ("pre", "post").index(segment) if segment in ("pre", "post") else 0
-        seg_stack.setCurrentIndex(index)
+        self._rolls_page_builder.select(segment)
 
     def _on_roll_kind_pill_changed(self, segment: str, kind: str) -> None:
-        stack = self._roll_kind_stacks.get(segment)
-        if stack is not None:
-            # 详情页按 _ROLL_KIND_PAGES 顺序加入。
-            order = ("video", "image_sequence", "image", "solid")
-            if kind in order:
-                stack.setCurrentIndex(order.index(kind))
-        if not self._syncing:
-            self.rollConfigChanged.emit(segment, {"source_kind": kind})
+        self._rolls_page_builder.choose_kind(segment, kind)
+
+    def set_roll_context(self, provider, audition) -> None:
+        self._rolls_page_builder.set_context(provider, audition)
+
+    def refresh_roll_context(self) -> None:
+        self._rolls_page_builder.refresh()
 
     def set_roll_defaults(self, defaults: dict) -> None:
         """应用 app 级「新建前黑/后黑默认值」（不影响已配置的当前工程段）。"""
@@ -3415,83 +3407,7 @@ class PropertyPanel(QWidget):
         if "rolls" in self._pending_pages:
             self._pending_rolls = (pre, post)
             return
-        self._syncing = True
-        try:
-            for segment, config in (("pre", pre), ("post", post)):
-                normalized = (
-                    config.normalized()
-                    if config is not None
-                    else self._roll_default_config
-                )
-                switch = self._roll_enabled_switches.get(segment)
-                if switch is not None:
-                    switch.setChecked(normalized.enabled)
-                pill = self._roll_kind_pills.get(segment)
-                if pill is not None and hasattr(pill, "set_current"):
-                    pill.set_current(normalized.source.kind)
-                stack = self._roll_kind_stacks.get(segment)
-                if stack is not None:
-                    order = ("video", "image_sequence", "image", "solid")
-                    if normalized.source.kind in order:
-                        stack.setCurrentIndex(order.index(normalized.source.kind))
-                path_edit = self._roll_path_edits.get(segment, {}).get(
-                    normalized.source.kind
-                )
-                if path_edit is not None:
-                    path_edit.setText(normalized.source.path or "")
-                for kind, hint in self._roll_duration_hints.get(segment, {}).items():
-                    timed = (
-                        kind == normalized.source.kind
-                        and bool(normalized.source.path)
-                        and normalized.source_duration_ms > 0
-                    )
-                    bind(
-                        hint.setText,
-                        format_roll_source_duration(normalized.source_duration_ms, format_message=render_text)
-                        if timed
-                        else ""
-                    )
-                    hint.setVisible(bool(timed))
-                audio_edit = self._roll_audio_edits.get(segment)
-                if audio_edit is not None:
-                    audio_edit.setText(normalized.audio_path or "")
-                solid = self._roll_solid_buttons.get(segment)
-                if solid is not None and hasattr(solid, "set_color"):
-                    solid.set_color(normalized.source.color)
-                self._set_combo_data(self._roll_fill_combos.get(segment), normalized.fill)
-                duration = self._roll_duration_spins.get(segment)
-                if duration is not None:
-                    duration.setValue(normalized.duration_ms / 1000.0)
-                main_ms = self._roll_main_transition_spins.get(segment)
-                if main_ms is not None:
-                    main_ms.setValue(normalized.main_transition_ms)
-                self_ms = self._roll_self_transition_spins.get(segment)
-                if self_ms is not None:
-                    self_ms.setValue(normalized.self_transition_ms)
-                self._set_combo_data(
-                    self._roll_main_transition_combos.get(segment),
-                    normalized.main_transition_style,
-                )
-                self._set_combo_data(
-                    self._roll_self_transition_combos.get(segment),
-                    normalized.self_transition_style,
-                )
-                main_combo = self._roll_main_transition_combos.get(segment)
-                if main_ms is not None and main_combo is not None:
-                    main_ms.setEnabled(
-                        main_combo.currentData() != ROLL_MAIN_TRANSITION_NONE
-                    )
-                self_combo = self._roll_self_transition_combos.get(segment)
-                if self_ms is not None and self_combo is not None:
-                    self_ms.setEnabled(
-                        self_combo.currentData() != ROLL_SELF_TRANSITION_NONE
-                    )
-                if segment == "pre":
-                    auto = getattr(self, "_roll_auto_offset_switch", None)
-                    if auto is not None:
-                        auto.setChecked(normalized.auto_offset_subtitles)
-        finally:
-            self._syncing = False
+        self._rolls_page_builder.sync(pre, post)
 
     def _set_combo_data(self, combo: object, data: object) -> None:
         if combo is None:

@@ -28,6 +28,7 @@ from krok_helper.subtitle_render.domain.roll import (
     roll_segment_from_dict,
     roll_segment_to_dict,
     roll_tile_geometry,
+    roll_transition_interval,
     shift_style_title_overlays,
 )
 
@@ -50,6 +51,27 @@ def test_segment_defaults_are_three_seconds_and_300ms_transitions():
     assert config.self_transition_ms == 300
     assert config.main_transition_style == ROLL_MAIN_TRANSITION_CROSSFADE
     assert config.fill == ROLL_FILL_FIT
+
+
+def test_preview_transition_ranges_use_the_actual_cut_and_overlap_limits():
+    from krok_helper.subtitle_render.frontend.preview.roll_audition import audition_range
+
+    pre = RollSegmentConfig(enabled=True)
+    post = replace(pre, duration_ms=2000, main_transition_style="white")
+    plan = build_roll_timeline(pre, post, track_end_ms=222_000)
+    assert roll_transition_interval(plan, "pre", "self") == (0, 300)
+    assert roll_transition_interval(plan, "pre", "main") == (2700, 3000)
+    assert roll_transition_interval(plan, "post", "main") == (224_850, 225_150)
+    assert roll_transition_interval(plan, "post", "self") == (226_700, 227_000)
+    assert audition_range(plan, "pre", "main") == (1850, 3850)
+    assert audition_range(plan, "post", "self") == (225_850, 227_000)
+    # 片头黑场淡入和片尾交叉溶解共同占用只有 200 ms 的正片。
+    dip = replace(pre, main_transition_style="black")
+    short = build_roll_timeline(dip, pre, track_end_ms=200)
+    assert roll_transition_interval(short, "pre", "main") == (2900, 3100)
+    assert roll_transition_interval(short, "post", "main") == (3100, 3200)
+    cut = build_roll_timeline(replace(pre, main_transition_style="none"), None, track_end_ms=3000)
+    assert roll_transition_interval(cut, "pre", "main") == (3000, 3000)
 
 
 def test_roll_source_duration_hint_format():
@@ -1699,6 +1721,14 @@ def test_roll_browse_sequence_uses_fluent_fps_input(qapp, tmp_path, monkeypatch)
             ].text()
             == "【素材时长： 00:00:06.000（6.000秒）】",
         )
+        monkeypatch.setattr(mw, "fluent_get_fps", lambda *args, **kwargs: (2, True))
+        win._property_panel._rolls_page_builder.fps["pre"].click()
+        assert _wait_until(qapp, lambda: win._pre_roll.source_duration_ms == 1500)
+        assert win._pre_roll.source.source_fps == 2
+        assert win._pre_roll.duration_ms == 3000
+        win._property_panel._rolls_page_builder.full_length["pre"].click()
+        assert win._pre_roll.duration_ms == 1500
+        assert _wait_until(qapp, lambda: not win._roll_media_load_tasks and not win._roll_refresh_tasks)
     finally:
         win.deleteLater()
         qapp.processEvents()
@@ -1824,12 +1854,112 @@ def test_roll_defaults_app_preference_round_trip(qapp):
         assert config.duration_ms == 4500
         assert config.main_transition_style == "crossfade"
         assert config.auto_offset_subtitles is False
+        # 首次启用和未启用时预设单个字段都应保留其他默认值。
+        win._property_panel._roll_enabled_switches["pre"].click()
+        assert win._pre_roll == replace(config, enabled=True)
+        win._property_panel._roll_duration_spins["post"].setValue(1.234)
+        assert win._post_roll == replace(config, duration_ms=1234)
+        win._undo_edit()
+        assert win._post_roll is None
+        win._undo_edit()
+        assert win._pre_roll is None
+        win._roll_defaults = roll_defaults_from_dict({**custom, "duration_ms": 9000})
+        win._redo_edit()
+        assert win._pre_roll == replace(config, enabled=True)
+        assert _wait_until(qapp, lambda: not win._roll_refresh_tasks)
         # 保存后写回 app 设置。
         win._roll_defaults = roll_defaults_from_dict(
             {**custom, "duration_ms": 8000}
         )
         win._save_persisted_state()
         assert provider.data["roll_defaults"]["duration_ms"] == 8000
+    finally:
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_roll_picker_cancel_failure_and_late_metadata_preserve_the_committed_source(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend import main_window as mw
+    from krok_helper.subtitle_render.frontend.workflow.background_tasks import RollMediaLoadResult
+
+    win = mw.SubtitleRenderWindow(embedded=True, settings_provider=_DictSettingsProvider())
+    try:
+        pre = RollSegmentConfig(enabled=True)
+        title = TitleOverlay(show_mode="custom", custom_windows=[TitleTimeWindow(1000, 2500)])
+        win._style = replace(win._style, title_overlays=[title])
+        win._pre_roll = pre
+        panel = win._property_panel
+        panel.set_rolls_state(pre, None)
+        combo = panel._roll_kind_combos["pre"]
+        monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", lambda *args: ("", ""))
+        combo.setCurrentIndex(combo.findData("video"))
+        assert (combo.currentData(), combo.currentText()) == ("solid", "纯色")
+        assert win._pre_roll == pre and win._style.title_overlays == [title]
+        assert not win._project_dirty and not win._undo_stack
+
+        errors = []
+        monkeypatch.setattr(mw, "fluent_warning", lambda *args: errors.append(args[-1]))
+        win._roll_media_generations["pre"] = 7
+        failed = RollMediaLoadResult(7, "pre", "image")
+        failed.error = "cannot read image"
+        win._on_roll_media_loaded(failed)
+        assert errors == [failed.error]
+        assert win._pre_roll == pre and not win._project_dirty and not win._undo_stack
+
+        source = BackgroundSource(kind="video", path="D:/a.mp4")
+        win._apply_roll_source("pre", source, source_duration_ms=6522, source_has_audio=True,
+                               source_interlaced=True, source_width=1280, source_height=720)
+        old = win._pre_roll
+        assert old.duration_ms == 3000
+        combo.setCurrentIndex(combo.findData("image"))
+        assert win._pre_roll == old and combo.currentData() == "video"
+        assert panel._roll_path_edits["pre"]["image"].text() == ""
+        pending = RollMediaLoadResult(8, "pre", "image")
+        pending.source = BackgroundSource(kind="image", path="D:/next.png")
+        win._roll_media_generations["pre"] = 8
+        combo.setCurrentIndex(combo.findData("solid"))
+        win._on_roll_media_metadata(pending)
+        win._on_roll_media_loaded(pending)
+        assert win._pre_roll == pre
+        assert win._style.title_overlays == [title]
+        win._undo_edit()
+        assert win._pre_roll == old
+        assert _wait_until(qapp, lambda: not win._roll_refresh_tasks)
+    finally:
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_roll_and_clamped_title_times_undo_as_one_command(qapp, monkeypatch):
+    from krok_helper.subtitle_render.frontend import main_window as mw
+
+    win = mw.SubtitleRenderWindow(embedded=True, settings_provider=_DictSettingsProvider())
+    monkeypatch.setattr(mw.InfoBar, "warning", lambda **kwargs: None)
+    try:
+        pre = RollSegmentConfig(enabled=True)
+        win._pre_roll = pre
+        win._post_roll = replace(pre, duration_ms=1800)
+        title = TitleOverlay(show_mode="custom", custom_windows=[TitleTimeWindow(1000, 2500)])
+        win._style = replace(win._style, title_overlays=[title])
+        win._property_panel.set_rolls_state(pre, win._post_roll)
+        assert win._roll_editor_context().titles_at_risk == 1
+        win._property_panel._roll_enabled_switches["pre"].click()
+        assert len(win._undo_stack) == 1
+        assert win._current_roll_plan().pre_ms == 0
+        clamped = win._style.title_overlays[0].custom_windows[0]
+        assert (clamped.begin_ms, clamped.end_ms) == (0, 1500)
+        win._undo_edit()
+        assert win._pre_roll == pre and win._style.title_overlays == [title]
+        assert win._property_panel._roll_enabled_switches["pre"].isChecked()
+        win._redo_edit()
+        assert not win._pre_roll.enabled
+        assert win._style.title_overlays[0].custom_windows == [clamped]
+        assert win._current_roll_plan().post_ms == 1800
+        win._undo_edit()
+        win._property_panel._roll_duration_spins["pre"].setValue(4.255)
+        assert not win._redo_stack
+        assert win._style.title_overlays[0].custom_windows[0].begin_ms == 2255
+        assert _wait_until(qapp, lambda: not win._roll_refresh_tasks)
     finally:
         win.deleteLater()
         qapp.processEvents()

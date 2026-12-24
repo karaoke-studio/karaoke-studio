@@ -112,7 +112,6 @@ from krok_helper.subtitle_render.domain.roll import (
     effective_roll_ms,
     roll_config_with_defaults,
     roll_defaults_from_dict,
-    format_roll_source_duration,
     roll_audio_source_path,
     roll_segment_has_audio,
     shift_style_title_overlays,
@@ -288,6 +287,7 @@ from krok_helper.subtitle_render.frontend.preview.workspace import (
 from krok_helper.subtitle_render.frontend.preview.preview_media import decode_background_image
 from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
 from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
+from krok_helper.subtitle_render.frontend.preview.roll_audition import RollAudition
 from krok_helper.subtitle_render.frontend.preview.roll_preview import (
     remember_roll_preview_frame,
 )
@@ -2028,6 +2028,7 @@ class SubtitleRenderWindow(QWidget):
     def _on_preview_window_user_closed(self) -> None:
         if self._closing_window:
             return
+        self._roll_audition.stop()
         # Closing the floating window must not lose the playhead: remember the
         # paused position so the next "预览窗口" open resumes there.
         self._preview_window_controller.remember_position(self._transport_bar)
@@ -2345,6 +2346,8 @@ class SubtitleRenderWindow(QWidget):
 
     def _begin_project_generation(self) -> None:
         """Invalidate recovery jobs belonging to the previously loaded project."""
+        if hasattr(self, "_roll_audition"):
+            self._roll_audition.stop()
         self._project_session.begin_generation()
         if hasattr(self, "_property_panel"):
             self._property_panel.set_project_generation(self._project_generation)
@@ -4378,6 +4381,11 @@ class SubtitleRenderWindow(QWidget):
         )
         self._property_panel.audioBrowseRequested.connect(self._browse_audio)
         self._property_panel.audioClearRequested.connect(self._clear_audio)
+        self._roll_audition = RollAudition(self._transport_bar, self)
+        self._property_panel.set_roll_context(self._roll_editor_context, self._roll_audition)
+        self._property_panel.rollPreviewRequested.connect(self._preview_roll_transition)
+        self._property_panel.rollDefaultsRequested.connect(self._open_roll_defaults)
+        self._property_panel.rollSequenceFpsRequested.connect(self._edit_roll_sequence_fps)
         self._property_panel.rollBrowseRequested.connect(self._on_roll_browse)
         self._property_panel.rollAudioBrowseRequested.connect(self._on_roll_audio_browse)
         self._property_panel.rollAudioClearRequested.connect(self._on_roll_audio_clear)
@@ -4840,6 +4848,41 @@ class SubtitleRenderWindow(QWidget):
 
     # ------------------------------------------------------------------ 前黑/后黑
 
+    def _roll_editor_context(self):
+        from .properties.pages.rolls import RollContext
+
+        starts = []
+        for track in self._all_tracks():
+            first = min((line.chars[0].start_ms for line in track.lines
+                         if line.chars and not line.is_blank), default=None)
+            if first is not None:
+                starts.append(first + style_for_track(self._style, track).timing_offset_ms)
+        first = min(starts, default=None)
+        plan = self._current_roll_plan()
+        at_risk = sum(
+            (title.show_mode in ("head", "head_tail") and title.head_offset_ms < plan.pre_ms)
+            or (title.show_mode == "custom" and any(
+                window.begin_ms < plan.pre_ms for window in title.custom_windows
+            ))
+            for title in self._style.title_overlays
+        ) if plan.has_pre else 0
+        return RollContext(
+            plan, self._background_source or BackgroundSource(),
+            self._resolve_ffmpeg_dir(), first, bool(self._undo_stack), bool(self._redo_stack),
+            at_risk,
+        )
+
+    def _preview_roll_transition(self, segment: str, edge: str) -> None:
+        if self._roll_audition.key == (segment, edge):
+            self._roll_audition.stop()
+            return
+        if not self._preview_window_context_allowed():
+            return
+        self._flush_preview_style()
+        self._refresh_transport_duration()
+        self._show_preview_window()
+        self._roll_audition.start(self._current_roll_plan(), segment, edge)
+
     def _current_roll_plan(self):
         """按当前工程状态推导前黑/后黑展示时间线（预览/导出/时长共用）。"""
 
@@ -4939,7 +4982,7 @@ class SubtitleRenderWindow(QWidget):
         # 轨道视图按成片 display 坐标显示：直接安装后台算好的块。
         self._tracks_view.set_timing_display_offset(plan.lyric_shift_ms, lanes=lanes)
         self._refresh_transport_duration()
-        self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
+        self._roll_audition.refresh(plan)
 
     def _apply_roll_state_now(self) -> None:
         """同步应用联动状态（worker 失败的回退路径；语义与异步应用一致）。"""
@@ -4951,11 +4994,16 @@ class SubtitleRenderWindow(QWidget):
         self._tracks_view.set_timing_display_offset(plan.lyric_shift_ms)
         self._refresh_transport_duration()
         self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
+        self._roll_audition.refresh(plan)
 
     def _commit_roll_config(self, segment: str, updated: RollSegmentConfig) -> None:
         """整份段配置落地：与逐字段编辑同一语义（含前黑标题平移与时长联动）。"""
 
-        config = (self._pre_roll if segment == "pre" else self._post_roll) or RollSegmentConfig()
+        previous = self._pre_roll if segment == "pre" else self._post_roll
+        config = self._roll_config_for(segment)
+        if updated == config:
+            return
+        before = after = None
         if segment == "pre":
             old_ms = effective_roll_ms(config)
             new_ms = effective_roll_ms(updated)
@@ -4963,7 +5011,8 @@ class SubtitleRenderWindow(QWidget):
             if delta != 0:
                 shifted, clamped = shift_style_title_overlays(self._style, delta)
                 if shifted is not self._style:
-                    self._apply_style(shifted)
+                    before = deepcopy(self._style.title_overlays)
+                    after = deepcopy(shifted.title_overlays)
                 if clamped > 0:
                     InfoBar.warning(
                         title=render_text("前黑时长已变化"),
@@ -4974,17 +5023,46 @@ class SubtitleRenderWindow(QWidget):
                         position=InfoBarPosition.BOTTOM_RIGHT,
                         duration=5000,
                     )
+        self._undo_stack.append(("roll", segment, (previous, before), (updated, after)))
+        del self._undo_stack[:-_UNDO_STACK_LIMIT]
+        self._redo_stack.clear()
+        self._install_roll(segment, updated, after)
+
+    def _install_roll(self, segment, config, titles) -> None:
         if segment == "pre":
-            self._pre_roll = updated
+            self._pre_roll = config
         else:
-            self._post_roll = updated
+            self._post_roll = config
+        if titles is not None:
+            # The shift may clamp a window at zero. Restore the exact snapshot,
+            # never a reverse delta or a second, independent style undo step.
+            restoring = self._in_history_restore
+            self._in_history_restore = True
+            try:
+                self._apply_style(replace(self._style, title_overlays=deepcopy(titles)))
+            finally:
+                self._in_history_restore = restoring
+        self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         self._refresh_roll_state()
         self._mark_project_dirty()
+
+    def _cancel_roll_load(self, segment: str) -> None:
+        self._roll_media_generations.pop(segment, None)
+        self._roll_media_metadata_generations.pop(segment, None)
+        tooltip = self._roll_media_tooltips.pop(segment, None)
+        if tooltip is not None:
+            tooltip.close()
+            tooltip.deleteLater()
+
+    def _restore_roll(self, segment, config, titles) -> bool:
+        self._cancel_roll_load(segment)
+        self._install_roll(segment, config, titles)
+        return True
 
     def _on_roll_config_changed(self, segment: str, changes: dict) -> None:
         """前黑/后黑参数变化（属性页逐字段信号）。"""
 
-        config = (self._pre_roll if segment == "pre" else self._post_roll) or RollSegmentConfig()
+        config = self._roll_config_for(segment)
         source = config.source
         fields = {
             key: value
@@ -4993,8 +5071,12 @@ class SubtitleRenderWindow(QWidget):
         }
         if "source_kind" in changes:
             kind = str(changes["source_kind"])
-            if kind in {"video", "image", "image_sequence", "solid"}:
-                source = replace(source, kind=kind)
+            # File-backed kinds are committed only after a successful probe.
+            if kind == "solid":
+                self._cancel_roll_load(segment)
+                source = BackgroundSource(kind="solid", color=source.color)
+                fields.update(source_duration_ms=0, source_width=0, source_height=0,
+                              source_has_audio=False, source_interlaced=False)
         if "solid_color" in changes:
             source = replace(source, color=str(changes["solid_color"]))
         self._commit_roll_config(segment, replace(config, source=source, **fields).normalized())
@@ -5002,6 +5084,20 @@ class SubtitleRenderWindow(QWidget):
     def _roll_config_for(self, segment: str) -> RollSegmentConfig:
         existing = self._pre_roll if segment == "pre" else self._post_roll
         return existing or roll_config_with_defaults(self._roll_defaults)
+
+    def _edit_roll_sequence_fps(self, segment: str) -> None:
+        source = self._roll_config_for(segment).source
+        first = background_sequence_frame_path(source, 0)
+        if first is None:
+            return
+        fps, ok = fluent_get_fps(
+            self,
+            render_text("{label}图片序列帧率", label=render_text("前黑" if segment == "pre" else "后黑")),
+            render_text("源帧率（每秒图片数），可输小数或分数：0.5 = 每张 2 秒，1/30 = 每张 30 秒"),
+            value=normalize_sequence_fps(source.source_fps),
+        )
+        if ok and fps != source.source_fps:
+            self._start_roll_media_load(segment, "image_sequence", first, source_fps=fps)
 
     def _on_roll_browse(self, segment: str, kind: str) -> None:
         label = render_text("前黑") if segment == "pre" else render_text("后黑")
@@ -5090,7 +5186,6 @@ class SubtitleRenderWindow(QWidget):
         tooltip.busyBar.setCustomBarColor(foreground, foreground)
         tooltip.raise_()
         self._roll_media_tooltips[segment] = tooltip
-        self._on_roll_media_stage(generation, segment, kind, "读取素材信息…")
 
         thread = QThread(self)
         worker = _RollMediaLoadWorker(
@@ -5106,9 +5201,7 @@ class SubtitleRenderWindow(QWidget):
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.stageChanged.connect(
-            lambda text, seg=segment, source_kind=kind, gen=generation: (
-                self._on_roll_media_stage(gen, seg, source_kind, text)
-            )
+            lambda text, seg=segment, gen=generation: self._on_roll_media_stage(gen, seg, text)
         )
         worker.progressChanged.connect(self._on_roll_media_progress)
         worker.metadataReady.connect(self._on_roll_media_metadata)
@@ -5119,24 +5212,12 @@ class SubtitleRenderWindow(QWidget):
         thread.start()
         self._roll_media_load_tasks.append((thread, worker))
 
-    def _on_roll_media_stage(
-        self, generation: int, segment: str, kind: str, text: str
-    ) -> None:
+    def _on_roll_media_stage(self, generation: int, segment: str, text: str) -> None:
         if generation != self._roll_media_generations.get(segment):
             return
         tooltip = self._roll_media_tooltips.get(segment)
-        message = LocalizedText("RenderWorkflow", text)
         if tooltip is not None:
-            tooltip.setContent(message)
-        hint = self._property_panel._roll_duration_hints.get(segment, {}).get(kind)
-        if hint is not None:
-            bind_text(hint.setText, "RenderWorkflow", message)
-            hint.setVisible(True)
-            bind_text(hint.setToolTip, "RenderWorkflow", message)
-            path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
-            if path_edit is not None:
-                bind_text(path_edit.setToolTip, "RenderWorkflow", message)
-
+            tooltip.setContent(LocalizedText("RenderWorkflow", text))
 
     def _on_roll_media_progress(self, generation: int, segment: str, percent: int) -> None:
         if generation != self._roll_media_generations.get(segment):
@@ -5171,7 +5252,6 @@ class SubtitleRenderWindow(QWidget):
         preview_frame_path = getattr(result, "preview_frame_path", None)
         if preview_frame is not None and preview_frame_path is not None:
             remember_roll_preview_frame(preview_frame_path, preview_frame)
-        segment = str(getattr(result, "segment", ""))
         self._apply_roll_source(
             segment,
             source,
@@ -5190,9 +5270,6 @@ class SubtitleRenderWindow(QWidget):
         segment = str(getattr(result, "segment", ""))
         if getattr(result, "generation", -1) != self._roll_media_generations.get(segment):
             return  # 已有更新的素材选择，丢弃过期结果
-        segment = str(getattr(result, "segment", ""))
-        kind = str(getattr(result, "kind", ""))
-        hint = self._property_panel._roll_duration_hints.get(segment, {}).get(kind)
         error = str(getattr(result, "error", "") or "")
         tooltip = self._roll_media_tooltips.pop(segment, None)
         if tooltip is not None:
@@ -5204,14 +5281,6 @@ class SubtitleRenderWindow(QWidget):
             tooltip.setContent(render_text("加载失败") if error else render_text("预览素材已就绪"))
             tooltip.setState(True)
         if error:
-            if hint is not None:
-                bind_text(hint.setText, "RenderWindow", "")
-                hint.setVisible(False)
-                bind_text(hint.setToolTip, "RenderWindow", "")
-            path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
-            if path_edit is not None:
-                bind_text(path_edit.setToolTip, "RenderWindow", "")
-            QToolTip.hideText()
             label = render_text("前黑") if segment == "pre" else render_text("后黑")
             fluent_warning(self, render_text("加载{label}素材失败", label=label), error)
             return
@@ -5231,26 +5300,6 @@ class SubtitleRenderWindow(QWidget):
             )
             self._roll_media_metadata_generation = generation
         self._roll_media_metadata_generations[segment] = generation
-        config = self._roll_config_for(segment).normalized()
-        text = ""
-        if hint is not None:
-            timed = (
-                config.source.kind == kind
-                and bool(config.source.path)
-                and config.source_duration_ms > 0
-            )
-            text = (
-                format_roll_source_duration(config.source_duration_ms, format_message=render_text)
-                if timed
-                else ""
-            )
-            bind_text(hint.setText, "RenderWindow", text)
-            hint.setVisible(bool(text))
-            bind_text(hint.setToolTip, "RenderWindow", text)
-        path_edit = self._property_panel._roll_path_edits.get(segment, {}).get(kind)
-        if path_edit is not None:
-            bind_text(path_edit.setToolTip, "RenderWindow", text)
-        QToolTip.hideText()
 
     def _apply_roll_source(
         self,
@@ -7409,6 +7458,7 @@ class SubtitleRenderWindow(QWidget):
             transport_bar=self._transport_bar,
             roll_plan=roll_plan if roll_plan.active else None,
         )
+        self._property_panel.refresh_roll_context()
 
     def _apply_style(self, style: Style) -> None:
         previous = self._style
@@ -9012,6 +9062,7 @@ class SubtitleRenderWindow(QWidget):
             undo_edit(self._undo_stack, self._redo_stack, self)
         finally:
             self._in_history_restore = False
+        self._property_panel.refresh_roll_context()
 
     def _redo_edit(self) -> None:
         """Ctrl+Y / Ctrl+Shift+Z：重做被撤销的样式或字幕轨道编辑。"""
@@ -9020,6 +9071,7 @@ class SubtitleRenderWindow(QWidget):
             redo_edit(self._undo_stack, self._redo_stack, self)
         finally:
             self._in_history_restore = False
+        self._property_panel.refresh_roll_context()
 
     def _clear_undo_history(self) -> None:
         self._undo_stack.clear()

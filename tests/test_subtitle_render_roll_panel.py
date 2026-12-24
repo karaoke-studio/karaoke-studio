@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
 
+from PyQt6.QtCore import QPoint, Qt, QTranslator
 from PyQt6.QtWidgets import QApplication
 
 from krok_helper.subtitle_render.domain.background import BackgroundSource
@@ -13,6 +14,7 @@ from krok_helper.subtitle_render.domain.roll import (
     ROLL_FILL_TILE,
     ROLL_MAIN_TRANSITION_CROSSFADE,
     RollSegmentConfig,
+    build_roll_timeline,
 )
 
 
@@ -57,6 +59,137 @@ def test_rolls_source_duration_hint_without_touching_duration(qapp):
     assert panel._roll_duration_hints["pre"]["image"].text() == ""
 
 
+def test_roll_editor_separates_selection_and_activation_and_uses_exact_source_length(qapp):
+    panel = _panel(qapp)
+    post = RollSegmentConfig(
+        source=BackgroundSource(kind="image_sequence", path="D:/frame_%03d.png", source_fps=23.976),
+        source_duration_ms=6522,
+        audio_path="D:/片尾.wav",
+    )
+    panel.set_rolls_state(None, post)
+    board = panel._rolls_page_builder
+    changes = []
+    panel.rollConfigChanged.connect(lambda *args: changes.append(args))
+    board.tiles["post"].area.click()
+    assert not changes
+    assert not board.tiles["post"].toggle.isChecked()
+    assert panel._roll_fill_combos["pre"].isHidden()
+    assert not panel._roll_fill_combos["post"].isHidden()
+    assert not board.remove_audio["post"].isHidden()
+    assert "23.976" in board.fps["post"].text()
+    board.tiles["pre"].toggle.click()
+    assert board.selected == "post"
+    assert changes == [("pre", {"enabled": True})]
+    assert panel._roll_duration_spins["post"].value() == 3
+    board.full_length["post"].click()
+    assert changes[-1] == ("post", {"duration_ms": 6522})
+    panel.set_rolls_state(None, RollSegmentConfig(duration_ms=6522))
+    assert panel._roll_duration_spins["post"].value() == 6.522
+    assert board.remove_audio["post"].isHidden()
+    assert board.full_length["post"].isHidden()
+
+
+def test_roll_overview_reflows_and_retranslates_without_writing(qapp, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+    from krok_helper.subtitle_render.frontend.properties.property_panel import retranslate_properties
+
+    panel = _panel(qapp)
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    index = property_page_index("rolls")
+    panel.setCurrentIndex(index)
+    panel.show()
+    board = panel._rolls_page_builder
+    changes = []
+    panel.rollConfigChanged.connect(lambda *args: changes.append(args))
+    pre = RollSegmentConfig(enabled=True, source=BackgroundSource(kind="image", path="D:/纯色.png"))
+    panel.set_rolls_state(pre, None)
+    duration = panel._roll_duration_spins["pre"]
+    duration.lineEdit().setText("4.567 s")
+    try:
+        for language, expected, width in (("en_US", "Pre-roll", 480), ("ja_JP", "前黒", 320),
+                                           ("zh_CN", "前黑", 760)):
+            translator = None
+            if language != "zh_CN":
+                translator = QTranslator()
+                assert translator.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
+            monkeypatch.setattr(localization, "_catalog", translator)
+            retranslate_properties(panel)
+            panel.resize(width, 600)
+            for _ in range(5):
+                qapp.processEvents()
+            assert board.tiles["pre"].title.text() == expected
+            path = panel._roll_path_edits["pre"]["image"]
+            assert path.text() == "纯色.png" and path.toolTip() == "D:/纯色.png"
+            assert panel._roll_kind_combos["pre"].currentData() == "image"
+            assert duration.lineEdit().text() == "4.567 s" and duration.value() == 3
+            assert panel.widget(index).horizontalScrollBar().maximum() == 0
+            spin = panel._roll_main_transition_spins["pre"]
+            play = board.preview["pre", "main"]
+            assert spin.mapTo(panel, QPoint()).x() + spin.width() <= play.mapTo(panel, QPoint()).x()
+            assert play.mapTo(panel, QPoint()).x() + play.width() <= panel.width()
+        assert not changes
+        panel.set_rolls_state(RollSegmentConfig(enabled=True, duration_ms=0), None)
+        assert board.tiles["pre"].duration.text() == "未生效"
+        assert not board.preview["pre", "main"].isEnabled()
+    finally:
+        panel.close()
+
+
+def test_roll_preview_loops_scrubs_and_releases_the_shared_transport(qapp):
+    from krok_helper.subtitle_render.frontend.preview.roll_audition import RollAudition
+    from krok_helper.subtitle_render.frontend.preview.transport_bar import TransportBar
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+    from krok_helper.subtitle_render.frontend.properties.pages.rolls import RollContext
+
+    panel = _panel(qapp)
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    transport = TransportBar(panel)
+    transport.hide()
+    player = RollAudition(transport, panel)
+    pre = RollSegmentConfig(enabled=True)
+    post = RollSegmentConfig(enabled=True, duration_ms=2000)
+    plan = build_roll_timeline(pre, post, track_end_ms=222000)
+    transport.set_roll_plan(plan)
+    transport.set_duration(plan.total_ms)
+    transport.set_time(9500)
+    panel.set_roll_context(lambda: RollContext(plan, BackgroundSource(), first_lyric_ms=12000), player)
+    panel.rollPreviewRequested.connect(lambda *key: player.start(plan, *key))
+    panel.set_rolls_state(pre, post)
+    panel.setCurrentIndex(property_page_index("rolls"))
+    panel.show()
+    qapp.processEvents()
+    board = panel._rolls_page_builder
+    try:
+        assert "03:47.000" in board.summary.text()
+        assert "00:12.000 → 00:15.000" in board.status["pre"].text()
+        board.preview["pre", "main"].click()
+        assert player.key == ("pre", "main") and transport.is_playing()
+        bar = board.bars["pre"]
+        assert "00:02.700 – 00:03.000" in bar.interval.text()
+        transport._set_slider_silently(player.end_ms)
+        qapp.processEvents()
+        assert player.start_ms <= transport.current_time_ms < player.end_ms
+        bar.play.click()
+        bar.scrub.setValue(2888)
+        assert not transport.is_playing() and transport.current_time_ms == 2888
+        player.refresh(plan)
+        assert not transport.is_playing() and transport.current_time_ms == 2888
+        board.tiles["post"].area.click()
+        assert player.key is None and transport.current_time_ms == 9500
+        board.preview["post", "self"].click()
+        board.bars["post"].loop.setChecked(False)
+        transport._set_slider_silently(plan.total_ms)
+        transport.pause()
+        qapp.processEvents()
+        assert transport.current_time_ms == plan.total_ms - 1
+        assert not transport.is_playing()
+        panel.setCurrentIndex(property_page_index("background"))
+        assert player.key is None and transport.current_time_ms == 9500
+    finally:
+        panel.close()
+
+
 def test_roll_defaults_dialog_round_trips_values(qapp):
     from krok_helper.subtitle_render.frontend.dialogs.roll_defaults import (
         RollDefaultsDialog,
@@ -64,7 +197,7 @@ def test_roll_defaults_dialog_round_trips_values(qapp):
 
     dialog = RollDefaultsDialog(
         {
-            "duration_ms": 4200,
+            "duration_ms": 4201,
             "fill": "tile",
             "main_transition_style": "crossfade",
             "main_transition_ms": 500,
@@ -75,7 +208,7 @@ def test_roll_defaults_dialog_round_trips_values(qapp):
     )
     try:
         values = dialog.selection()
-        assert values["duration_ms"] == 4200
+        assert values["duration_ms"] == 4201
         assert values["fill"] == "tile"
         assert values["main_transition_style"] == "crossfade"
         assert values["main_transition_ms"] == 500
