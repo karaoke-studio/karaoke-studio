@@ -316,6 +316,9 @@ void drawShard(SkCanvas& canvas, const Shard& shard, SkColor4f edge, SkColor4f f
 void drawCube(SkCanvas& canvas, SkPoint center, float side, float yaw, float pitch, float roll, SkColor4f color,
               float blur, bool flat = false);
 
+// The spectrum, progress bar, cover and song name the user has placed on the picture.
+void drawElements(SkCanvas& canvas, const AudioVisualizer& visualizer, int tMs, float width, float height, float alpha);
+
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);
 // Every preset's "pulse" shape: pictures of their own, on the song's beat grid.

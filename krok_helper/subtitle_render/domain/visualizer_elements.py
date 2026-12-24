@@ -1,0 +1,304 @@
+"""可以自由摆放的可视化元件：频谱、进度条、封面、歌名歌手。
+
+整屏动画（``audio_visualizer`` 里的预设）自带构图；这里的元件各有自己的位置和大小，
+画在工程背景上，不带底图。位置与大小都是占画面宽、高的比例，换分辨率不必重排。
+
+封面图片、歌名、歌手和字体存在 ``AudioVisualizerConfig`` 上，两种方式共用。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, field, fields, replace
+from math import isfinite
+from typing import Any, Callable, Mapping, TypeVar
+
+_WIDESCREEN = 16 / 9
+MIN_FREQ_RATIO = 2.0
+
+ELEMENT_SPECTRUM = "spectrum"
+ELEMENT_PROGRESS = "progress"
+ELEMENT_COVER = "cover"
+ELEMENT_TITLE = "title"
+VISUALIZER_ELEMENTS = (ELEMENT_SPECTRUM, ELEMENT_PROGRESS, ELEMENT_COVER, ELEMENT_TITLE)
+
+SPECTRUM_SHAPES = ("pill", "bar", "segment", "dot", "line", "area")
+SPECTRUM_LAYOUTS = ("line", "arch", "ring")
+SPECTRUM_DIRECTIONS = ("both", "out", "in")
+"""直线时 ``out`` 向上、``in`` 向下；拱形和圆环时向外、向内。"""
+SPECTRUM_BASS = ("center", "left", "right")
+SPECTRUM_PAINTS = ("solid", "along", "tall")
+PROGRESS_MARKERS = ("flower", "dot", "diamond", "bar", "heart", "star", "none")
+PROGRESS_TIMES = ("total", "remaining", "none")
+COVER_SHAPES = ("circle", "rounded", "square")
+TITLE_ALIGNS = ("left", "center", "right")
+
+
+# --------------------------------------------------------------------------- 字段
+
+def _number(default: float, low: float, high: float) -> Any:
+    return field(default=default, metadata={"range": (low, high)})
+
+
+def _choice(default: str, options: tuple[str, ...]) -> Any:
+    return field(default=default, metadata={"options": options})
+
+
+def _color(default: str) -> Any:
+    return field(default=default, metadata={"color": True})
+
+
+def _clean(spec: Any, value: object) -> Any:
+    default = spec.default
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else default
+    if "options" in spec.metadata:
+        return value if value in spec.metadata["options"] else default
+    if "color" in spec.metadata:
+        valid = isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value)
+        return value.upper() if valid else default
+    low, high = spec.metadata["range"]
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not isfinite(number):
+        return default
+    number = min(max(number, low), high)
+    return int(round(number)) if isinstance(default, int) else round(number, 5)
+
+
+_T = TypeVar("_T")
+
+
+def _read(kind: type[_T], get: Callable[[str], object]) -> _T:
+    return kind(**{spec.name: _clean(spec, get(spec.name)) for spec in fields(kind)})  # type: ignore[arg-type]
+
+
+def number_range(kind: type, name: str) -> tuple[float, float]:
+    """界面控件的取值范围，与保存时的限制是同一份。"""
+    return next(spec.metadata["range"] for spec in fields(kind) if spec.name == name)
+
+
+# --------------------------------------------------------------------------- 元件
+
+@dataclass(frozen=True)
+class SpectrumElement:
+    enabled: bool = True
+    x: float = _number(0.5, 0.0, 1.0)
+    """中心在画面宽的哪里。"""
+    y: float = _number(0.5, 0.0, 1.0)
+    width: float = _number(0.4, 0.02, 1.5)
+    height: float = _number(0.12, 0.01, 1.5)
+    rotation: float = _number(0.0, -180.0, 180.0)
+    """顺时针转多少度，绕自身中心。"""
+    shape: str = _choice("pill", SPECTRUM_SHAPES)
+    layout: str = _choice("line", SPECTRUM_LAYOUTS)
+    direction: str = _choice("both", SPECTRUM_DIRECTIONS)
+    count: int = _number(96, 8, 240)
+    thickness: float = _number(0.5, 0.05, 1.0)
+    """柱子占一格的多少；曲线则是线的粗细。"""
+    taper: float = _number(0.6, 0.0, 1.0)
+    """越靠两端压得越低；圆环没有两端，不起作用。"""
+    gain: float = _number(1.0, 0.2, 3.0)
+    minimum: float = _number(0.04, 0.0, 0.5)
+    """没有声音时留下的高度。"""
+    bass: str = _choice("center", SPECTRUM_BASS)
+    low_hz: float = _number(40.0, 20.0, 8000.0)
+    high_hz: float = _number(12000.0, 40.0, 16000.0)
+    smoothing: float = _number(0.5, 0.0, 1.0)
+    """回落得多慢。"""
+    paint: str = _choice("along", SPECTRUM_PAINTS)
+    color_a: str = _color("#B8324F")
+    color_b: str = _color("#5A4A86")
+    opacity: float = _number(1.0, 0.05, 1.0)
+    glow: float = _number(0.0, 0.0, 1.0)
+    outline: float = _number(0.0, 0.0, 1.0)
+    outline_color: str = _color("#FFFFFF")
+
+
+@dataclass(frozen=True)
+class ProgressElement:
+    enabled: bool = True
+    x: float = _number(0.5, 0.0, 1.0)
+    y: float = _number(0.62, 0.0, 1.0)
+    width: float = _number(0.4, 0.05, 1.5)
+    height: float = _number(0.05, 0.01, 0.5)
+    marker: str = _choice("flower", PROGRESS_MARKERS)
+    time: str = _choice("total", PROGRESS_TIMES)
+    thickness: float = _number(0.3, 0.05, 1.0)
+    color_played: str = _color("#B8324F")
+    color_rest: str = _color("#5B4A66")
+    """时间文字与未播放部分的颜色。"""
+    opacity: float = _number(1.0, 0.05, 1.0)
+
+
+@dataclass(frozen=True)
+class CoverElement:
+    enabled: bool = False
+    x: float = _number(0.2, 0.0, 1.0)
+    y: float = _number(0.42, 0.0, 1.0)
+    width: float = _number(0.225, 0.02, 1.5)
+    height: float = _number(0.4, 0.02, 1.5)
+    shape: str = _choice("circle", COVER_SHAPES)
+    spin: bool = True
+    """圆形封面像唱片一样转动；其他外形不转。"""
+    border: float = _number(0.0, 0.0, 1.0)
+    border_color: str = _color("#FFFFFF")
+    opacity: float = _number(1.0, 0.05, 1.0)
+
+
+@dataclass(frozen=True)
+class TitleElement:
+    enabled: bool = True
+    x: float = _number(0.5, 0.0, 1.0)
+    y: float = _number(0.35, 0.0, 1.0)
+    width: float = _number(0.4, 0.05, 1.5)
+    height: float = _number(0.14, 0.02, 0.8)
+    align: str = _choice("center", TITLE_ALIGNS)
+    color: str = _color("#3B2A45")
+    opacity: float = _number(1.0, 0.05, 1.0)
+
+
+@dataclass(frozen=True)
+class VisualizerElements:
+    spectrum: SpectrumElement = SpectrumElement()
+    progress: ProgressElement = ProgressElement()
+    cover: CoverElement = CoverElement()
+    title: TitleElement = TitleElement()
+    follow_background: bool = True
+    """颜色由背景推出；用户自己选过颜色后关闭。"""
+
+    def normalized(self) -> "VisualizerElements":
+        parts = {}
+        for name in VISUALIZER_ELEMENTS:
+            part = getattr(self, name)
+            kind = type(_DEFAULTS[name])
+            parts[name] = _read(kind, lambda key, part=part: getattr(part, key, None))
+        spectrum = parts[ELEMENT_SPECTRUM]
+        parts[ELEMENT_SPECTRUM] = replace(
+            spectrum, high_hz=max(spectrum.high_hz, spectrum.low_hz * MIN_FREQ_RATIO))
+        return VisualizerElements(**parts, follow_background=self.follow_background is not False)
+
+
+_DEFAULTS: dict[str, Any] = {
+    ELEMENT_SPECTRUM: SpectrumElement(),
+    ELEMENT_PROGRESS: ProgressElement(),
+    ELEMENT_COVER: CoverElement(),
+    ELEMENT_TITLE: TitleElement(),
+}
+
+
+def elements_to_dict(elements: VisualizerElements) -> dict[str, Any]:
+    return asdict(elements.normalized())
+
+
+def elements_from_dict(payload: object) -> VisualizerElements:
+    """容错解析；缺失或非法字段回落默认值。"""
+    if not isinstance(payload, Mapping):
+        return VisualizerElements()
+    parts = {}
+    for name, default in _DEFAULTS.items():
+        part = payload.get(name)
+        parts[name] = _read(type(default), part.get if isinstance(part, Mapping) else lambda _key: None)
+    return VisualizerElements(**parts, follow_background=payload.get("follow_background") is not False).normalized()
+
+
+# --------------------------------------------------------------------------- 样式
+
+PLACEMENT_FIELDS = ("x", "y", "width", "height", "rotation")
+COLOR_FIELDS = ("color_a", "color_b", "outline_color")
+STYLE_FIELDS = tuple(spec.name for spec in fields(SpectrumElement)
+                     if spec.name not in (*PLACEMENT_FIELDS, "enabled"))
+"""一个样式包含的内容：除了放在哪里、开没开，其余都算。"""
+
+SPECTRUM_STYLES: dict[str, dict[str, Any]] = {
+    "thin": dict(shape="pill", layout="line", count=96, thickness=0.5, direction="both", bass="center", taper=0.6),
+    "thick": dict(shape="pill", layout="line", count=28, thickness=0.62, direction="out", bass="left", taper=0.0),
+    "segment": dict(shape="segment", layout="line", count=32, thickness=0.78, direction="out", bass="left", taper=0.0),
+    "dot": dict(shape="dot", layout="line", count=52, thickness=0.58, direction="both", bass="center", taper=0.5),
+    "line": dict(shape="line", layout="line", count=56, thickness=0.4, direction="both", bass="center", taper=0.8),
+    "area": dict(shape="area", layout="line", count=56, thickness=0.4, direction="out", bass="center", taper=0.8),
+    "arch": dict(shape="pill", layout="arch", count=72, thickness=0.5, direction="out", bass="center", taper=0.4),
+    "ring": dict(shape="pill", layout="ring", count=120, thickness=0.5, direction="out", bass="center", taper=0.0),
+}
+"""内置样式只规定形状，颜色、声音反应等保持用户现在的设置。"""
+
+
+def spectrum_style_of(spectrum: SpectrumElement) -> str:
+    """当前频谱正好是哪个内置样式；都不是时为空串。"""
+    for key, values in SPECTRUM_STYLES.items():
+        if all(getattr(spectrum, name) == value for name, value in values.items()):
+            return key
+    return ""
+
+
+def with_spectrum_style(
+    spectrum: SpectrumElement, values: Mapping[str, Any], *, colors: bool = True, aspect: float = _WIDESCREEN
+) -> SpectrumElement:
+    """套用样式；位置不动，排法变了才换成适合新排法的大小。"""
+    wanted = {name: values[name] for name in STYLE_FIELDS
+              if name in values and (colors or name not in COLOR_FIELDS)}
+    changed = replace(spectrum, **wanted)
+    changed = _read(SpectrumElement, lambda key: getattr(changed, key))
+    return changed if changed.layout == spectrum.layout else fitted(changed, aspect)
+
+
+def fitted(spectrum: SpectrumElement, aspect: float = _WIDESCREEN) -> SpectrumElement:
+    """这种排法的合适大小，中心不动；圆环与拱形在任何画面比例下都不会被压扁。"""
+    if spectrum.layout == "line":
+        return replace(spectrum, width=0.4, height=0.12)
+    height = 0.36 if spectrum.layout == "ring" else 0.27
+    width = height / aspect * (1.0 if spectrum.layout == "ring" else 2.0)
+    if width > 0.9:
+        width, height = 0.9, height * 0.9 / width
+    return _read(SpectrumElement, lambda key: {"width": width, "height": height}.get(key, getattr(spectrum, key)))
+
+
+FREQUENCY_RANGES: dict[str, tuple[float, float]] = {
+    "all": (40.0, 12000.0),
+    "bass": (30.0, 250.0),
+    "voice": (200.0, 4000.0),
+}
+
+
+def frequency_range_of(spectrum: SpectrumElement) -> str:
+    """常用频段的键；自己填的频率为 ``custom``。"""
+    return next((key for key, value in FREQUENCY_RANGES.items()
+                 if value == (spectrum.low_hz, spectrum.high_hz)), "custom")
+
+
+__all__ = [
+    "COLOR_FIELDS",
+    "COVER_SHAPES",
+    "CoverElement",
+    "ELEMENT_COVER",
+    "ELEMENT_PROGRESS",
+    "ELEMENT_SPECTRUM",
+    "ELEMENT_TITLE",
+    "FREQUENCY_RANGES",
+    "PROGRESS_MARKERS",
+    "PROGRESS_TIMES",
+    "ProgressElement",
+    "SPECTRUM_BASS",
+    "SPECTRUM_DIRECTIONS",
+    "SPECTRUM_LAYOUTS",
+    "SPECTRUM_PAINTS",
+    "SPECTRUM_SHAPES",
+    "SPECTRUM_STYLES",
+    "STYLE_FIELDS",
+    "SpectrumElement",
+    "TITLE_ALIGNS",
+    "TitleElement",
+    "VISUALIZER_ELEMENTS",
+    "VisualizerElements",
+    "elements_from_dict",
+    "elements_to_dict",
+    "fitted",
+    "frequency_range_of",
+    "number_range",
+    "spectrum_style_of",
+    "with_spectrum_style",
+]

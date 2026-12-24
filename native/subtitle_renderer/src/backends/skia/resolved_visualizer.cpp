@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <string>
@@ -30,6 +31,7 @@ namespace krok::subtitle::native {
 namespace {
 using ::subtitle::skia::AudioVisualizer;
 using ::subtitle::skia::SongInfo;
+using ::subtitle::skia::VisualizerElements;
 using ::subtitle::skia::VisualizerFeatures;
 using ::subtitle::skia::VisualizerPreset;
 using ::subtitle::skia::VisualizerScheme;
@@ -88,7 +90,17 @@ std::shared_ptr<const VisualizerFeatures> decodeFeatures(const QByteArray& bytes
     if (bytes.size() < beatsAt + 4) throw BackendError("Skia 音频可视化特征文件长度不符");
     const qint64 beats = readLe<std::uint32_t>(data + beatsAt);
     if (bytes.size() != beatsAt + 4 + beats * 12) throw BackendError("Skia 音频可视化特征文件长度不符");
-    const char* cursor = data + kHeaderSize + (bands + 1) * 4; // band edges are only informative here
+    const auto edge = [data](qint64 index) {
+        const auto bits = readLe<std::uint32_t>(data + kHeaderSize + index * 4);
+        float value;
+        std::memcpy(&value, &bits, sizeof(value));
+        return value;
+    };
+    features->lowHz = edge(0);
+    features->highHz = edge(bands);
+    if (!(features->lowHz > 0.f && features->highHz > features->lowHz && features->highHz < 1e6f))
+        throw BackendError("Skia 音频可视化特征文件包含无效数值");
+    const char* cursor = data + kHeaderSize + (bands + 1) * 4;
     const auto unit = [&cursor](std::vector<float>& out, qint64 count) {
         out.resize(std::size_t(count));
         for (qint64 index = 0; index < count; ++index, cursor += 2)
@@ -209,7 +221,8 @@ sk_sp<SkImage> loadCover(const QString& path) {
 
 VisualizerPreset preset(const QString& value) {
     protocol::requireKnownValue(value, {"led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave",
-                                        "hud_radar", "twin_wave", "bar_ring", "star_clock", "beat_cookie"}, "音频可视化预设");
+                                        "hud_radar", "twin_wave", "bar_ring", "star_clock", "beat_cookie", "elements"}, "音频可视化预设");
+    if (value == "elements") return VisualizerPreset::Elements;
     if (value == "neon_ring") return VisualizerPreset::NeonRing;
     if (value == "dot_wave") return VisualizerPreset::DotWave;
     if (value == "led_equalizer") return VisualizerPreset::LedEqualizer;
@@ -293,6 +306,90 @@ SkColor4f color(const QJsonValue& value) {
     return SkColor4f::FromColor(SkColorSetRGB((rgb >> 16) & 255u, (rgb >> 8) & 255u, rgb & 255u));
 }
 
+// The value's place in `known`, whose order is the order of the enum.
+template <typename Enum>
+Enum choice(const QJsonObject& object, const char* key, std::initializer_list<const char*> known, const char* what) {
+    const auto value = object.value(QLatin1String(key)).toString();
+    int index = 0;
+    for (const char* name : known) {
+        if (value == QLatin1String(name)) return Enum(index);
+        ++index;
+    }
+    protocol::rejectUnknownValue(value, what);
+}
+
+::subtitle::skia::ElementBox elementBox(const QJsonObject& object) {
+    return {decimal(object, "x", .5, -4.0, 4.0), decimal(object, "y", .5, -4.0, 4.0),
+            decimal(object, "width", .4, .001, 4.0), decimal(object, "height", .1, .001, 4.0)};
+}
+
+std::shared_ptr<const VisualizerElements> visualizerElements(const QJsonObject& object) {
+    using namespace ::subtitle::skia;
+    auto result = std::make_shared<VisualizerElements>();
+    if (object.contains("spectrum")) {
+        const auto from = object.value("spectrum").toObject();
+        SpectrumElement spectrum;
+        spectrum.box = elementBox(from);
+        spectrum.rotation = decimal(from, "rotation", 0.0, -360.0, 360.0);
+        spectrum.shape = choice<SpectrumElement::Shape>(from, "shape", {"pill", "bar", "segment", "dot", "line", "area"},
+                                                        "频谱图形");
+        spectrum.layout = choice<SpectrumElement::Layout>(from, "layout", {"line", "arch", "ring"}, "频谱排法");
+        spectrum.direction = choice<SpectrumElement::Direction>(from, "direction", {"both", "out", "in"}, "频谱朝向");
+        spectrum.count = integer(from, "count", 2, 1000);
+        spectrum.thickness = decimal(from, "thickness", .5, .001, 1.0);
+        spectrum.taper = decimal(from, "taper", 0.0, 0.0, 1.0);
+        spectrum.gain = decimal(from, "gain", 1.0, 0.0, 100.0);
+        spectrum.minimum = decimal(from, "minimum", 0.0, 0.0, 1.0);
+        spectrum.bass = choice<SpectrumElement::Bass>(from, "bass", {"center", "left", "right"}, "频谱低音位置");
+        spectrum.lowHz = decimal(from, "low_hz", 40.0, 1.0, 96000.0);
+        spectrum.highHz = decimal(from, "high_hz", 12000.0, 1.0, 96000.0);
+        if (spectrum.highHz <= spectrum.lowHz) throw BackendError("Skia 音频可视化描述包含无效数值");
+        spectrum.smoothing = decimal(from, "smoothing", .5, 0.0, 1.0);
+        spectrum.paint = choice<SpectrumElement::Paint>(from, "paint", {"solid", "along", "tall"}, "频谱上色方式");
+        spectrum.a = color(from.value("color_a"));
+        spectrum.b = color(from.value("color_b"));
+        spectrum.opacity = decimal(from, "opacity", 1.0, 0.0, 1.0);
+        spectrum.glow = decimal(from, "glow", 0.0, 0.0, 1.0);
+        spectrum.outline = decimal(from, "outline", 0.0, 0.0, 1.0);
+        spectrum.outlineColor = color(from.value("outline_color"));
+        result->spectrum = spectrum;
+    }
+    if (object.contains("progress")) {
+        const auto from = object.value("progress").toObject();
+        ProgressElement progress;
+        progress.box = elementBox(from);
+        progress.marker = choice<ProgressElement::Marker>(
+            from, "marker", {"flower", "dot", "diamond", "bar", "heart", "star", "none"}, "进度条标记");
+        progress.time = choice<ProgressElement::Time>(from, "time", {"total", "remaining", "none"}, "进度条时间");
+        progress.thickness = decimal(from, "thickness", .3, 0.0, 1.0);
+        progress.played = color(from.value("color_played"));
+        progress.rest = color(from.value("color_rest"));
+        progress.opacity = decimal(from, "opacity", 1.0, 0.0, 1.0);
+        result->progress = progress;
+    }
+    if (object.contains("cover")) {
+        const auto from = object.value("cover").toObject();
+        CoverElement cover;
+        cover.box = elementBox(from);
+        cover.shape = choice<CoverElement::Shape>(from, "shape", {"circle", "rounded", "square"}, "封面外形");
+        cover.spin = from.value("spin").toBool(false);
+        cover.border = decimal(from, "border", 0.0, 0.0, 1.0);
+        cover.borderColor = color(from.value("border_color"));
+        cover.opacity = decimal(from, "opacity", 1.0, 0.0, 1.0);
+        result->cover = cover;
+    }
+    if (object.contains("title")) {
+        const auto from = object.value("title").toObject();
+        TitleElement title;
+        title.box = elementBox(from);
+        title.align = choice<TitleElement::Align>(from, "align", {"left", "center", "right"}, "歌名对齐方式");
+        title.color = color(from.value("color"));
+        title.opacity = decimal(from, "opacity", 1.0, 0.0, 1.0);
+        result->title = title;
+    }
+    return result;
+}
+
 // Python names the fonts and splits the words into cells; the outlines are kept at one size.
 std::shared_ptr<const SongInfo> songInfo(const QJsonObject& object, scene::SkiaFontFileSnapshot& fontFiles) {
     auto result = std::make_shared<SongInfo>();
@@ -343,7 +440,10 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
         throw BackendError("Skia 音频可视化描述版本不符，请重新构建 sidecar");
     auto result = std::make_shared<AudioVisualizer>();
     result->preset = preset(object.value("preset").toString());
-    result->variant = variant(result->preset, object.value("variant").toString("default"));
+    if (result->preset == VisualizerPreset::Elements)
+        result->elements = visualizerElements(object.value("elements").toObject());
+    else
+        result->variant = variant(result->preset, object.value("variant").toString("default"));
     result->scheme = scheme(object.value("color_scheme").toString("default"));
     if (result->scheme == VisualizerScheme::Custom) {
         const auto colors = object.value("custom_colors").toArray();

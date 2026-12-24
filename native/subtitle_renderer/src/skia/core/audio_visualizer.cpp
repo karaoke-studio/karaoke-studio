@@ -64,6 +64,10 @@ void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height)
     if (!visibleAt(tMs) || width < 1.f || height < 1.f) return;
     const float alpha = std::clamp(std::min(float(tMs - startMs), float(endMs - tMs)) / float(kFadeMs), 0.f, 1.f);
     if (alpha <= 0.f) return;
+    if (preset == VisualizerPreset::Elements) {
+        if (elements) viz::drawElements(canvas, *this, tMs, width, height, alpha);
+        return;
+    }
     const auto frame = sampleVisualizerFrame(*features, double(tMs - startMs));
     switch (preset) {
     case VisualizerPreset::NeonRing:
@@ -95,6 +99,8 @@ void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height)
         break;
     case VisualizerPreset::BeatCookie:
         viz::drawBeatCookie(canvas, *this, frame, tMs, width, height, alpha);
+        break;
+    case VisualizerPreset::Elements:
         break;
     }
     if (info) viz::drawSongInfo(canvas, *this, tMs, width, height, alpha);

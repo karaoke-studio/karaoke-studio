@@ -117,7 +117,7 @@ def _visualizer_update(base, wanted):
     known = (base.visualizer or {}).get('song_info')
     if not known or any(known.get(key) != info.get(key) for key in {*known, *info} - {*_SONG_INFO_PLACE}):
         return False, None
-    return True, {**wanted, 'song_info': {**base.compiled_song_info, **{key: info[key] for key in _SONG_INFO_PLACE}}}
+    return True, {**wanted, 'song_info': {**base.compiled_song_info, **{key: info[key] for key in _SONG_INFO_PLACE if key in info}}}
 
 
 @dataclass(frozen=True)

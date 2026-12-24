@@ -1,0 +1,410 @@
+"""可以自由摆放的可视化元件：保存、场景描述与 Skia 绘制。"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import fields, replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from krok_helper.errors import ProcessingError
+from krok_helper.subtitle_render.domain.audio_visualizer import (
+    ELEMENT_ANALYSIS,
+    MODE_ELEMENTS,
+    MODE_SCENE,
+    AudioVisualizerConfig,
+    audio_visualizer_from_dict,
+    audio_visualizer_to_dict,
+    new_visualizer_config,
+    with_song_details,
+)
+from krok_helper.subtitle_render.domain.background import BackgroundSource
+from krok_helper.subtitle_render.domain.models import Style, TimingTrack
+from krok_helper.subtitle_render.domain.visualizer_elements import (
+    PROGRESS_MARKERS,
+    SPECTRUM_DIRECTIONS,
+    SPECTRUM_LAYOUTS,
+    SPECTRUM_SHAPES,
+    SPECTRUM_STYLES,
+    VISUALIZER_ELEMENTS,
+    CoverElement,
+    ProgressElement,
+    SpectrumElement,
+    TitleElement,
+    VisualizerElements,
+    elements_from_dict,
+    fitted,
+    frequency_range_of,
+    spectrum_style_of,
+    with_spectrum_style,
+)
+from krok_helper.subtitle_render.engine.visualizer.cache import load_or_analyze
+from krok_helper.subtitle_render.engine.visualizer.scene import (
+    VisualizerScene,
+    config_for_background,
+    prepare_visualizer_scene,
+    song_info,
+)
+
+WIDTH, HEIGHT = 480, 270
+NOTHING = VisualizerElements(
+    spectrum=SpectrumElement(enabled=False), progress=ProgressElement(enabled=False),
+    cover=CoverElement(enabled=False), title=TitleElement(enabled=False), follow_background=False)
+
+
+# --------------------------------------------------------------------------- 保存
+
+
+def test_old_projects_keep_their_full_picture_and_new_ones_start_with_elements() -> None:
+    saved = audio_visualizer_to_dict(AudioVisualizerConfig(enabled=True, preset="dot_wave"))
+    del saved["mode"], saved["elements"]
+    assert audio_visualizer_from_dict(saved).mode == MODE_SCENE
+    assert new_visualizer_config().mode == MODE_ELEMENTS and not new_visualizer_config().enabled
+
+
+def test_every_element_setting_survives_saving() -> None:
+    elements = VisualizerElements(
+        spectrum=SpectrumElement(False, 0.1, 0.9, 0.3, 0.2, 45.0, "dot", "ring", "in", 33, 0.7, 0.2, 1.5, 0.1,
+                                 "left", 100.0, 900.0, 0.8, "tall", "#010203", "#040506", 0.5, 0.4, 0.3, "#070809"),
+        progress=ProgressElement(False, 0.2, 0.3, 0.6, 0.1, "star", "remaining", 0.6, "#0A0B0C", "#0D0E0F", 0.7),
+        cover=CoverElement(True, 0.4, 0.5, 0.2, 0.3, "rounded", False, 0.6, "#101112", 0.8),
+        title=TitleElement(False, 0.6, 0.7, 0.5, 0.2, "right", "#131415", 0.9),
+        follow_background=False,
+    )
+    defaults = VisualizerElements()
+    for name in VISUALIZER_ELEMENTS:  # the sample above has to cover every field
+        part, plain = getattr(elements, name), getattr(defaults, name)
+        assert all(getattr(part, spec.name) != getattr(plain, spec.name) for spec in fields(part)), name
+    config = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS, elements=elements)
+    assert audio_visualizer_from_dict(audio_visualizer_to_dict(config)) == config.normalized()
+    assert config.normalized().elements == elements
+
+
+def test_damaged_element_settings_fall_back_one_by_one() -> None:
+    elements = elements_from_dict({
+        "spectrum": {"x": "a", "width": 99, "count": float("nan"), "shape": "cube", "color_a": "red",
+                     "low_hz": 5000, "high_hz": 100, "enabled": "yes", "taper": True, "thickness": 0.8},
+        "progress": 7, "title": {"align": "middle", "y": -3}, "follow_background": "no",
+    })
+    plain = VisualizerElements()
+    assert elements.progress == plain.progress and elements.cover == plain.cover
+    spectrum = elements.spectrum
+    assert (spectrum.x, spectrum.count, spectrum.shape, spectrum.color_a) == (0.5, 96, "pill", plain.spectrum.color_a)
+    assert spectrum.width == 1.5 and spectrum.enabled and spectrum.taper == plain.spectrum.taper
+    assert spectrum.thickness == 0.8 and spectrum.high_hz == 2 * spectrum.low_hz == 10_000
+    assert elements.title.align == "center" and elements.title.y == 0.0
+    assert elements_from_dict(None) == plain and elements_from_dict([1]) == plain
+
+
+def test_song_name_is_filled_in_when_the_elements_first_show_it() -> None:
+    off = new_visualizer_config()
+    on = replace(off, enabled=True)
+    assert with_song_details(None, on, "歌名", "歌手").song_title == "歌名"
+    assert with_song_details(on, on, "歌名", "歌手") == on  # cleared by hand: stays empty
+    hidden = replace(on, elements=replace(on.elements, title=TitleElement(enabled=False)))
+    assert with_song_details(off, hidden, "歌名", "歌手") == hidden
+
+
+# --------------------------------------------------------------------------- 样式
+
+
+@pytest.mark.parametrize("key", SPECTRUM_STYLES)
+def test_styles_change_the_shape_but_not_the_place(key) -> None:
+    before = SpectrumElement(x=0.7, y=0.2, color_a="#123456", gain=1.7, shape="bar", count=9, layout="line")
+    after = with_spectrum_style(before, SPECTRUM_STYLES[key])
+    assert spectrum_style_of(after) == key and spectrum_style_of(before) == ""
+    assert (after.x, after.y, after.color_a, after.gain) == (0.7, 0.2, "#123456", 1.7)
+    if after.layout == "line":
+        assert (after.width, after.height) == (before.width, before.height)
+
+
+def test_style_colors_are_left_out_while_the_background_decides_them() -> None:
+    mine = dict(SPECTRUM_STYLES["thin"], color_a="#111111", x=0.1, enabled=False)
+    before = SpectrumElement(color_a="#999999")
+    assert with_spectrum_style(before, mine, colors=False).color_a == "#999999"
+    changed = with_spectrum_style(before, mine)
+    assert changed.color_a == "#111111" and changed.x == before.x and changed.enabled
+
+
+@pytest.mark.parametrize("aspect", [16 / 9, 1.0, 9 / 16])
+def test_rings_stay_round_in_every_picture(aspect) -> None:
+    ring = fitted(SpectrumElement(layout="ring"), aspect)
+    assert ring.width * aspect == pytest.approx(ring.height, rel=1e-3) and ring.width <= 0.9
+
+
+def test_frequency_choices_are_recognised() -> None:
+    assert frequency_range_of(SpectrumElement()) == "all"
+    assert frequency_range_of(SpectrumElement(low_hz=30.0, high_hz=250.0)) == "bass"
+    assert frequency_range_of(SpectrumElement(low_hz=31.0)) == "custom"
+
+
+# --------------------------------------------------------------------------- 场景描述
+
+
+def _features(tmp_path: Path, frequency: float = 220.0, seconds: float = 4.0):
+    """前一秒无声，然后是一个音，最后一秒又无声。"""
+    rate = 48_000
+    t = np.arange(int(seconds * rate)) / rate
+    samples = np.where((t >= 1.0) & (t < seconds - 1.0), 0.6 * np.sin(2 * np.pi * frequency * t), 0.0)
+    audio = tmp_path / f"tone-{frequency}.wav"
+    audio.write_bytes(repr(frequency).encode())
+    return load_or_analyze(audio, ELEMENT_ANALYSIS, decoder=lambda _path, _rate: samples.astype(np.float32),
+                           cache_dir=tmp_path / "cache")
+
+
+def _config(elements: VisualizerElements, **changes) -> AudioVisualizerConfig:
+    return AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS, elements=elements, **changes).normalized()
+
+
+def _ir(tmp_path: Path, elements: VisualizerElements, *, frequency: float = 220.0, end_ms: int | None = None,
+        **changes) -> dict:
+    features = _features(tmp_path, frequency)
+    return VisualizerScene(_config(elements, **changes), features, 0, end_ms or features.duration_ms).to_ir()
+
+
+def test_no_spectrum_setting_needs_a_new_analysis() -> None:
+    plain = _config(VisualizerElements()).analysis_params()
+    changed = _config(replace(NOTHING, spectrum=SpectrumElement(
+        count=200, low_hz=900.0, high_hz=2000.0, smoothing=1.0, shape="area")), attack_ms=500).analysis_params()
+    assert plain == changed == ELEMENT_ANALYSIS
+
+
+def test_scene_lists_only_what_is_switched_on(tmp_path) -> None:
+    ir = _ir(tmp_path, replace(NOTHING, spectrum=SpectrumElement()), cover_image="gone.png")
+    assert ir["preset"] == "elements" and list(ir["elements"]) == ["spectrum"]
+    assert "enabled" not in ir["elements"]["spectrum"]
+    assert "cover_image" not in ir and "song_info" not in ir and "variant" not in ir
+    with_cover = _ir(tmp_path, replace(NOTHING, cover=CoverElement(enabled=True)), cover_image="c.png")
+    assert with_cover["cover_image"] == "c.png"
+
+
+def test_a_missing_cover_matters_only_while_it_is_shown(tmp_path) -> None:
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"x")
+    options = dict(start_ms=0, decoder=lambda _path, rate: np.zeros(rate, np.float32), cache_dir=tmp_path / "cache")
+    assert prepare_visualizer_scene(_config(NOTHING, cover_image="gone.png"), audio, **options) is not None
+    with pytest.raises(ProcessingError):
+        prepare_visualizer_scene(
+            _config(replace(NOTHING, cover=CoverElement(enabled=True)), cover_image="gone.png"), audio, **options)
+
+
+def test_words_are_prepared_for_the_title_and_the_clock() -> None:
+    names = dict(song_title="歌名", song_artist="歌手")
+    assert song_info(_config(NOTHING, **names)) is None
+    assert song_info(_config(replace(NOTHING, title=TitleElement()), **names))["title"] == "歌名"
+    clock = song_info(_config(replace(NOTHING, progress=ProgressElement()), **names))
+    assert (clock["title"], clock["artist"]) == ("", "")
+    assert song_info(_config(replace(NOTHING, progress=ProgressElement(time="none")), **names)) is None
+
+
+def test_elements_stay_on_any_background() -> None:
+    config = _config(VisualizerElements())
+    assert config_for_background(config, BackgroundSource(kind="image", path="a.png")) is config
+
+
+# --------------------------------------------------------------------------- 绘制
+
+
+@pytest.fixture(scope="module")
+def render():
+    """画出给定的时刻。启动和关闭渲染器都不快，整份测试共用。"""
+    path = os.environ.get("KROK_TEST_SKIA_SIDECAR")
+    if not path:
+        pytest.skip("Set KROK_TEST_SKIA_SIDECAR to the Skia sidecar executable")
+    from PyQt6.QtWidgets import QApplication
+
+    from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
+    from test_subtitle_skia_protocol import collect
+
+    assert Path(path).is_file()
+    app = QApplication.instance() or QApplication([])
+    hardware = os.environ.get("KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE", "1") != "0"
+    processes: dict[str, SkiaRendererProcess] = {}
+
+    def draw(ir, times, target="raster"):
+        if target not in processes:
+            processes[target] = SkiaRendererProcess(path, selection=SkiaSelection(target, "none", hardware)).__enter__()
+        processes[target].configure(TimingTrack(), Style(), width=WIDTH, height=HEIGHT, fps=60, duration_ms=4_000,
+                                    audio_visualizer=ir)
+        return collect(processes[target], list(times))[0]
+
+    yield draw
+    for process in processes.values():
+        process.__exit__(None, None, None)
+    del app
+
+
+def _alpha(frame) -> np.ndarray:
+    return frame[..., 3]
+
+
+def _extent(mask) -> tuple[int, int, int, int]:
+    rows, columns = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
+    return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+@pytest.mark.parametrize("layout", SPECTRUM_LAYOUTS)
+@pytest.mark.parametrize("shape", SPECTRUM_SHAPES)
+def test_every_spectrum_moves_with_the_music_inside_its_box(render, tmp_path, shape, layout, target) -> None:
+    scenes = [fitted(SpectrumElement(shape=shape, layout=layout, direction=direction, count=48, x=0.6, y=0.4,
+                                     color_a="#FF0000", color_b="#FF0000", smoothing=0.2, minimum=0.0))
+              for direction in SPECTRUM_DIRECTIONS]
+    for spectrum in scenes:
+        quiet, loud = (_alpha(frame) for frame in render(
+            _ir(tmp_path, replace(NOTHING, spectrum=spectrum)), [500, 2_000], target))
+        assert loud.astype(int).sum() > quiet.astype(int).sum() * 1.05
+        left, top, right, bottom = _extent(loud > 32)
+        slack = 4  # line widths and round ends
+        assert left >= (spectrum.x - spectrum.width / 2) * WIDTH - slack
+        assert right <= (spectrum.x + spectrum.width / 2) * WIDTH + slack
+        assert top >= (spectrum.y - spectrum.height / 2) * HEIGHT - slack
+        assert bottom <= (spectrum.y + spectrum.height / 2) * HEIGHT + slack
+
+
+@pytest.mark.real_skia
+def test_spectrum_paints_its_own_colors_without_lighting_up(render, tmp_path) -> None:
+    spectrum = SpectrumElement(shape="bar", width=0.8, height=0.5, count=8, thickness=1.0, taper=0.0,
+                               color_a="#800000", color_b="#000080", minimum=0.5)
+    frame = render(_ir(tmp_path, replace(NOTHING, spectrum=spectrum)), [2_000])[0]
+    solid = _alpha(frame) == 255
+    assert solid.any() and frame[..., :3][solid].max() <= 129  # bars side by side never add up
+    left, _top, right, _bottom = _extent(solid)
+    row = frame[HEIGHT // 2]
+    assert row[left + 3, 0] > 100 > row[left + 3, 2] and row[right - 4, 2] > 100 > row[right - 4, 0]
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize(("bass", "side"), [("left", 0), ("right", 1)])
+def test_a_low_note_stands_where_the_bass_is(render, tmp_path, bass, side) -> None:
+    spectrum = SpectrumElement(bass=bass, width=1.0, height=0.6, taper=0.0, minimum=0.0, smoothing=0.0)
+    alpha = _alpha(render(_ir(tmp_path, replace(NOTHING, spectrum=spectrum), frequency=80.0), [2_000])[0])
+    tall = (alpha > 64).sum(axis=0)
+    halves = tall[:WIDTH // 2].max(), tall[WIDTH // 2:].max()
+    assert halves[side] > halves[1 - side] * 3
+
+
+@pytest.mark.real_skia
+def test_only_the_chosen_frequencies_are_shown(render, tmp_path) -> None:
+    def height(**choice):
+        spectrum = SpectrumElement(minimum=0.0, height=0.6, smoothing=0.0, **choice)
+        alpha = _alpha(render(_ir(tmp_path, replace(NOTHING, spectrum=spectrum), frequency=2_000.0),
+                               [2_000])[0])
+        return int((alpha > 64).sum(axis=0).max())
+    assert height() > 40 and height(low_hz=30.0, high_hz=250.0) < 12
+
+
+@pytest.mark.real_skia
+def test_smoothing_lets_the_level_fall_slowly_and_needs_no_history(render, tmp_path) -> None:
+    def after_the_note(smoothing):
+        spectrum = SpectrumElement(smoothing=smoothing, height=0.6, minimum=0.0)
+        ir = _ir(tmp_path, replace(NOTHING, spectrum=spectrum))
+        played = render(ir, [2_900, 3_000, 3_150, 3_300])
+        alone = render(ir, [3_300])
+        np.testing.assert_array_equal(played[-1], alone[0])
+        return int((_alpha(alone[0]) > 64).sum())
+    assert after_the_note(1.0) > after_the_note(0.0) * 2
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("marker", PROGRESS_MARKERS)
+def test_progress_fills_up_with_the_song(render, tmp_path, marker) -> None:
+    progress = ProgressElement(y=0.5, width=0.9, height=0.2, marker=marker, color_played="#FF0000",
+                               color_rest="#0000FF")
+    ir = _ir(tmp_path, replace(NOTHING, progress=progress))
+    early, late = render(ir, [1_000, 3_000])
+    red = [(frame[..., 0] > 200) & (frame[..., 2] < 60) & (frame[..., 3] > 200) for frame in (early, late)]
+    assert _extent(red[1])[2] > _extent(red[0])[2] + 100
+    clock = [(frame[..., 2] > 200) & (frame[..., 0] < 60) & (frame[..., 3] > 200) for frame in (early, late)]
+    for side in (np.s_[:, :75], np.s_[:, -75:]):
+        assert clock[0][side].sum() > 40
+    assert (clock[0][:, :75] != clock[1][:, :75]).any()  # the time runs
+    assert (clock[0][:, -75:] == clock[1][:, -75:]).all()  # the length does not
+
+
+@pytest.mark.real_skia
+def test_progress_without_times_spans_the_whole_box(render, tmp_path) -> None:
+    progress = ProgressElement(y=0.5, width=0.5, height=0.1, time="none", marker="none")
+    alpha = _alpha(render(_ir(tmp_path, replace(NOTHING, progress=progress)), [2_000])[0])
+    left, _top, right, _bottom = _extent(alpha > 32)
+    assert left == pytest.approx(WIDTH * 0.25, abs=2) and right == pytest.approx(WIDTH * 0.75, abs=2)
+
+
+@pytest.fixture
+def cover_file(qapp, tmp_path) -> str:
+    from PyQt6.QtGui import QColor, QImage
+
+    image = QImage(80, 40, QImage.Format.Format_RGB32)
+    image.fill(QColor("#00FF00"))
+    for x in range(40):  # left half blue
+        for y in range(40):
+            image.setPixelColor(x, y, QColor("#0000FF"))
+    assert image.save(str(tmp_path / "cover.png"))
+    return str(tmp_path / "cover.png")
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("shape", ["circle", "rounded", "square"])
+def test_cover_keeps_its_shape_and_only_a_circle_turns(render, tmp_path, cover_file, shape) -> None:
+    cover = CoverElement(enabled=True, x=0.25, y=0.5, width=0.3, height=0.5, shape=shape, border=0.0)
+    ir = _ir(tmp_path, replace(NOTHING, cover=cover), cover_image=cover_file)
+    first, later = render(ir, [500, 3_500])
+    left, top, right, bottom = _extent(_alpha(first) > 128)
+    assert right - left == pytest.approx(HEIGHT * 0.5, abs=2) and bottom - top == pytest.approx(HEIGHT * 0.5, abs=2)
+    corner = _alpha(first)[top + 2, left + 2] > 128
+    assert corner == (shape == "square")
+    assert (first != later).any() == (shape == "circle")
+
+
+@pytest.mark.real_skia
+def test_cover_border_hides_the_edge_of_the_picture(render, tmp_path, cover_file) -> None:
+    cover = CoverElement(enabled=True, x=0.5, y=0.5, width=0.4, height=0.6, spin=False, border=1.0,
+                         border_color="#FF0000")
+    frame = render(_ir(tmp_path, replace(NOTHING, cover=cover), cover_image=cover_file), [2_000])[0]
+    row = frame[HEIGHT // 2]
+    left = int(np.flatnonzero(row[:, 3])[0])
+    assert row[left:left + 8, 0].min() > 200 and row[left:left + 8, 1:3].max() < 60
+
+
+@pytest.mark.real_skia
+def test_song_name_is_aligned_and_never_wider_than_its_box(render, tmp_path) -> None:
+    def extent(align, title):
+        element = TitleElement(x=0.5, y=0.5, width=0.5, height=0.3, align=align, color="#FF0000")
+        frame = render(_ir(tmp_path, replace(NOTHING, title=element), song_title=title), [2_000])[0]
+        return _extent(_alpha(frame) > 64)
+    left, right = extent("left", "Song"), extent("right", "Song")
+    assert left[0] == pytest.approx(WIDTH * 0.25, abs=6) and right[2] == pytest.approx(WIDTH * 0.75, abs=6)
+    long = extent("center", "A very long song title that cannot fit " * 3)
+    assert long[0] >= WIDTH * 0.25 - 2 and long[2] <= WIDTH * 0.75 + 2
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize(("element", "key", "value"), [
+    ("spectrum", "shape", "cube"), ("spectrum", "paint", "rainbow"), ("progress", "marker", "cat"),
+    ("cover", "shape", "oval"), ("title", "align", "top"),
+])
+def test_sidecar_reports_values_it_does_not_know(render, tmp_path, element, key, value) -> None:
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSidecarOutdatedError
+
+    ir = _ir(tmp_path, VisualizerElements(cover=CoverElement(enabled=True)))
+    ir["elements"][element][key] = value
+    with pytest.raises(SkiaSidecarOutdatedError):
+        render(ir, [2_000])
+
+
+@pytest.mark.real_skia
+def test_preview_moves_an_element_without_compiling_the_words_again(render, tmp_path) -> None:
+    from krok_helper.subtitle_render.native.skia_incremental import _visualizer_update
+
+    class Base:
+        visualizer = _ir(tmp_path, VisualizerElements(), song_title="Song")
+        compiled_song_info = {"compiled": True}
+
+    moved = _ir(tmp_path, VisualizerElements(spectrum=SpectrumElement(x=0.2)), song_title="Song")
+    reusable, description = _visualizer_update(Base, moved)
+    assert reusable and description["song_info"]["compiled"] and description["elements"]["spectrum"]["x"] == 0.2
+    renamed = _ir(tmp_path, VisualizerElements(), song_title="Other")
+    assert _visualizer_update(Base, renamed) == (False, None)
