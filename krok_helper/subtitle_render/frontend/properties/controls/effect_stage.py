@@ -6,7 +6,7 @@ import logging
 import time
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QCoreApplication, QRectF, QSize, Qt, QTimer
+from PyQt6.QtCore import QCoreApplication, QRect, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon, Theme
@@ -228,6 +228,18 @@ class EffectStage(QWidget):
         self._sync_play_button()
         self._loading = True
         self._last_tick = time.monotonic()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        """和预览窗口一样，点画面就播放或暂停；按下后移出画面再松开不算。"""
+        picture = QRect(0, 0, self.width(), self._picture_height())
+        if event.button() == Qt.MouseButton.LeftButton and picture.contains(event.position().toPoint()):
+            self.toggle_playing()
+        else:
+            super().mouseReleaseEvent(event)
 
     def is_loading(self) -> bool:
         """正在等画面：还没开始画、当前位置还没画到，或者攒的画面不够连续播放。"""

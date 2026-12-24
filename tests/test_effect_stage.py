@@ -8,7 +8,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt, QEvent
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QImage, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
@@ -395,6 +395,30 @@ def test_stage_stops_working_while_hidden(qapp, stage):
     assert not stage._timer.isActive() and stage._revision == revision
     stage.show()
     _wait(qapp, lambda: stage._revision > revision)
+
+
+def test_clicking_the_picture_plays_and_pauses(qapp, stage):
+    """和预览窗口一样，画面上任意空白处都能点；按钮和进度条照旧做自己的事。"""
+    window, left, right = stage.windowHandle(), Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+    bottom = stage.progress.y() - 1
+    blank = QPoint((stage.picker.geometry().right() + stage.loop_button.x()) // 2, stage.play_button.geometry().center().y())
+    playing = True
+    for point in (stage.rect().center() / 2, QPoint(1, 1), QPoint(stage.width() - 2, 1), blank, QPoint(260, bottom)):
+        QTest.mouseClick(window, left, pos=point)
+        playing = not playing
+        assert stage.is_playing() is playing, point
+    QTest.mouseDClick(window, left, pos=QPoint(200, 20))
+    assert stage.is_playing() is playing
+
+    QTest.mouseClick(window, right, pos=QPoint(200, 20))
+    for released in (QPoint(200, -30), QPoint(200, stage.progress.geometry().center().y())):
+        QTest.mousePress(window, left, pos=QPoint(200, 20))
+        QTest.mouseRelease(window, left, pos=released)
+    QTest.mouseClick(window, left, pos=stage.solo_button.geometry().center())
+    QTest.mouseClick(window, left, pos=stage.progress.geometry().center())
+    assert stage.is_playing() is playing and stage.solo_button.isChecked()
+    QTest.mouseClick(window, left, pos=stage.play_button.geometry().center())
+    assert stage.is_playing() is not playing
 
 
 def _drag(widget, x, kind=QEvent.Type.MouseButtonPress):

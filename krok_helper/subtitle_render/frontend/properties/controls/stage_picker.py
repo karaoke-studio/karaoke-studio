@@ -96,6 +96,7 @@ class StagePicker(QWidget):
 
     def menu(self) -> CheckableMenu:
         menu = CheckableMenu(parent=self, indicatorType=MenuIndicatorType.RADIO)
+        menu.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)  # 点画面关掉菜单时，不会同时播放或暂停
         for key, label in self._choices:
             action = Action(label, menu)
             action.setCheckable(True)
