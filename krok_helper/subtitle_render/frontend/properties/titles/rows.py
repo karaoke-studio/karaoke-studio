@@ -366,6 +366,14 @@ class TitleRows:
     def scale(self, rows) -> int:
         return self.title.scale_pct if self.all(rows) else self.item(min(rows)).scale_pct
 
+    def scales(self, rows) -> list[int]:
+        """The size of the title, or of each of its rows in relation to it."""
+        return [self.title.scale_pct] if self.all(rows) else [
+            self.item(row).scale_pct for row in self.shown if row in rows]
+
+    def scale_range(self, rows) -> tuple[int, int]:
+        return TITLE_SCALE_RANGE if self.all(rows) else ROW_SCALE_RANGE
+
     def set_scale(self, rows, percent) -> TitleRows:
         if self.all(rows):
             return self._with(replace(self.title, scale_pct=percent))

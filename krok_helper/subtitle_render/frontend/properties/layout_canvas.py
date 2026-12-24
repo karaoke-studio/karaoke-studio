@@ -8,7 +8,7 @@ from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
-from .distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, paint_label
+from .distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, label_text, paint_label
 from .layout_edit import ALIGN, bounded, move_rows, row_boxes
 from .text import bind, t
 from ..widgets.theme import palette
@@ -139,9 +139,9 @@ class LayoutCanvas(QWidget):
                 draw(row.layer.image, row.layer.origin, (boxes[row.slot].topLeft() - QPointF(*row.rect[:2])) * scale)
 
     def _label(self, p, key, center, value, color):
-        rect = kept_inside(label_box(p, center, value), QRectF(self.rect()))
+        rect = kept_inside(label_box(p, center, label_text(value)), QRectF(self.rect()))
         self._labels[key] = (rect, value)
-        paint_label(p, rect, value, color)
+        paint_label(p, rect, label_text(value), color)
 
     def _draw_guides(self, p, r, scale):
         layout = self.draft

@@ -182,10 +182,11 @@ def _number(canvas, kind, row) -> QPointF:
 def test_the_distances_of_the_selected_rows_are_written_beside_them(canvas):
     canvas.picked.emit({0, 1, 2, 3})
     # One number for the gaps as long as they are the same, and every edge of the picture.
-    assert _numbers(canvas) == {("gap", 0): 10, ("left", 0): 60, ("right", 0): 1460, ("top", 0): 60, ("bottom", 0): 830}
-    assert {measure.kind for measure, _ in canvas._labels if measure.own} == {"gap", "left", "top"}
+    assert _numbers(canvas) == {("gap", 0): 10, ("size", 0): 100, ("left", 0): 60, ("right", 0): 1460,
+                                ("top", 0): 60, ("bottom", 0): 830}
+    assert {measure.kind for measure, _ in canvas._labels if measure.own} == {"gap", "size", "left", "top"}
     canvas.picked.emit({1})
-    assert _numbers(canvas) == {("gap", 1): 10, ("gap", 2): 10, ("left", 1): 60, ("right", 1): 1460}
+    assert _numbers(canvas) == {("gap", 1): 10, ("gap", 2): 10, ("size", 1): 100, ("left", 1): 60, ("right", 1): 1460}
     canvas.view = canvas.view.set_gap({1}, 35)
     canvas.picked.emit({0, 1, 2, 3})
     assert [value for (kind, _), value in _numbers(canvas).items() if kind == "gap"] == [35, 10, 10]
@@ -199,7 +200,7 @@ def test_several_groups_show_the_margins_they_are_placed_by(canvas):
     canvas.view = canvas.view.corner({2, 3}, "bottom", "right")
     canvas.picked.emit({0, 1, 2, 3})
     assert _numbers(canvas) == {("gap", 0): 10, ("left", 0): 60, ("top", 0): 60,
-                                ("gap", 2): 10, ("right", 2): 60, ("bottom", 2): 60}
+                                ("gap", 2): 10, ("right", 2): 60, ("bottom", 2): 60, ("size", 0): 100}
     # A row that was moved out of line is as far away as it looks.
     canvas.view = canvas.view.move({1}, 0, 7)
     canvas.picked.emit({1})
@@ -253,6 +254,45 @@ def test_a_number_can_be_typed(canvas):
     assert len(edited) == 3
     write("top", round(place.line_y_margin_px))
     assert len(edited) == 3  # Nothing changed.
+
+
+def test_the_size_is_written_at_the_handle(canvas):
+    edited = []
+    canvas.edited.connect(edited.append)
+
+    def size():
+        canvas.grab()
+        return next((measure, box) for measure, box in canvas._labels if measure.kind == "size")
+
+    def write(*keys):
+        QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, PLAIN, size()[1].center().toPoint())
+        assert not canvas.number.isHidden()
+        for key in (*keys, Qt.Key.Key_Return):
+            QTest.keyClick(canvas.number, key)
+
+    canvas.picked.emit({1})
+    measure, box = size()
+    assert measure.text == "100 %" and (box.center() - canvas._handle()).manhattanLength() < 110
+    assert not any(box.intersects(canvas._to_screen(ink)) for ink in canvas.inks().values())
+    write(Qt.Key.Key_5, Qt.Key.Key_0)
+    assert edited[-1].scales({0, 1}) == [100, 50] and size()[0].text == "50 %"
+    # It can be dragged like the handle, and shows the size while either moves.
+    start = size()[1].center()
+    _mouse(canvas, "press", start)
+    _mouse(canvas, "move", start + QPointF(60, 20))
+    assert int(size()[0].text.split()[0]) > 50 and not canvas._drag["label"]
+    _mouse(canvas, "release", start + QPointF(60, 20))
+    assert edited[-1].scales({1})[0] > 50 and len(edited) == 2
+    # Rows of different sizes stay that way until a number is typed.
+    canvas.picked.emit({0, 1})
+    assert size()[0].text == "—"
+    write()
+    assert len(edited) == 2 and canvas.number.isHidden()
+    write(Qt.Key.Key_8, Qt.Key.Key_0)
+    assert edited[-1].scales({0, 1, 2}) == [80, 80, 100] and size()[0].text == "80 %"
+    canvas.picked.emit({0, 1, 2, 3})
+    write(Qt.Key.Key_3, Qt.Key.Key_0)
+    assert edited[-1].title.scale_pct == 30 and edited[-1].item(0).scale_pct == 80
 
 
 def test_a_click_on_another_title_picks_that_title(canvas):

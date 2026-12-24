@@ -5,7 +5,7 @@ from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPen
 from PyQt6.QtWidgets import QSizePolicy
 
-from ..distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, paint_label
+from ..distance_labels import DistanceEditor, kept_inside, label_box, paint_label
 from ..text import t
 from . import placement
 from .canvas import SNAP, TitlePicture
@@ -178,20 +178,26 @@ class TitleRowCanvas(TitlePicture):
         taken = [self._to_screen(ink).adjusted(2, 2, -2, -2) for ink in (
             *self.inks().values(), *(sprite.ink for _, sprite, _ in self.others if sprite is not None))]
         for measure in measures(view, self.rows):
-            color = AMBER if measure.value < 0 else CYAN if measure.own else WHITE
-            start, end = (self._to_screen(QRectF(at, QSizeF())).topLeft() for at in (measure.start, measure.end))
-            box = self._label_place(measure, label_box(painter, QPointF(), measure.value), start, end, taken, rect)
+            box = label_box(painter, QPointF(), measure.text)
+            if measure.kind == "size":
+                if (handle := self._handle()) is None:
+                    continue
+                box = self._size_place(box, handle, taken, rect)
+            else:
+                start, end = (self._to_screen(QRectF(at, QSizeF())).topLeft() for at in (measure.start, measure.end))
+                box = self._label_place(measure, box, start, end, taken, rect)
             taken.append(box)
             self._labels.append((measure, box))
+            if measure.kind == "size":
+                continue
             if measure.kind == "gap":
-                painter.setPen(QPen(color, 1))
+                painter.setPen(QPen(measure.color, 1))
                 self._paint_gap(painter, start, end, box, measure.value * scale / 2)
                 continue
-            painter.setPen(QPen(color, 1, Qt.PenStyle.SolidLine if measure.own else Qt.PenStyle.DotLine))
+            painter.setPen(QPen(measure.color, 1, Qt.PenStyle.SolidLine if measure.own else Qt.PenStyle.DotLine))
             painter.drawLine(start, end)
         for measure, box in self._labels:
-            paint_label(painter, box, measure.value,
-                        AMBER if measure.value < 0 else CYAN if measure.own else WHITE)
+            paint_label(painter, box, measure.text, measure.color)
 
     @staticmethod
     def _paint_gap(painter, start, end, box, half):
@@ -223,16 +229,27 @@ class TitleRowCanvas(TitlePicture):
             if measure.value * self.screen()[1] >= (height if measure.upright else width):
                 centers = [(start + end) / 2, start + along / 2, end - along * .75, *centers]
             area = QRectF(self.rect())
-        places = []
+        instead = (start + end) / 2 if measure.kind == "gap" else centers[0]
+        return self._free_place(box, centers, area, taken, instead)
+
+    def _size_place(self, box, handle, taken, rect) -> QRectF:
+        """Next to the handle, away from the rows. A handle outside the picture counts as at its edge."""
+        middle = self._to_screen(_union(self.inks(self.rows).values())).center()
+        x, y = (1 if handle.x() > middle.x() else -1), (1 if handle.y() > middle.y() else -1)
+        handle = QPointF(min(max(handle.x(), rect.left()), rect.right()), min(max(handle.y(), rect.top()), rect.bottom()))
+        aside, half = _MARK + 2 + box.width() / 2, box.height() / 2
+        centers = [handle + QPointF(x * dx, y * dy) for dx, dy in (
+            (aside, -half - 8), (aside, 0), (aside, half + 4), (aside, half + 12), (0, half + _MARK), (-aside, half + _MARK),
+            (aside + box.width() + 8, 0))]
+        return self._free_place(box, centers, QRectF(self.rect()), taken, centers[0])
+
+    def _free_place(self, box, centers, area, taken, instead) -> QRectF:
         for center in centers:
             box.moveCenter(center)
-            places.append(QRectF(box))
-        free = (place for place in places if area.contains(place) and not any(place.intersects(other) for other in taken))
-        found = next(free, None)
-        if found is None and measure.kind == "gap":
-            box.moveCenter((start + end) / 2)
-            found = QRectF(box)
-        return kept_inside(found or places[0], QRectF(self.rect()))
+            if area.contains(box) and not any(box.intersects(other) for other in taken):
+                return box
+        box.moveCenter(instead)
+        return kept_inside(box, QRectF(self.rect()))
 
     # ------------------------------------------------------------------ numbers
 
@@ -241,9 +258,8 @@ class TitleRowCanvas(TitlePicture):
             return
         self.number.hide()
         self.setFocus()
-        delta = self.number.value() - round(self._typed.value)
-        if delta:
-            self.view = changed(self.view, self._typed, delta)
+        if self.number.changed:
+            self.view = changed(self.view, self._typed, self.number.value())
             self.edited.emit(self.view)
         self.update()
 
@@ -254,6 +270,8 @@ class TitleRowCanvas(TitlePicture):
             return
         point, modifiers = event.position(), event.modifiers()
         hit = self._hit(point)
+        if isinstance(hit, Measure) and hit.kind == "size":
+            hit = "size"  # Its number is dragged like the handle.
         toggle = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         extend = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         if hit is None:
@@ -292,7 +310,7 @@ class TitleRowCanvas(TitlePicture):
         point = event.position()
         if self._drag is None:
             hit = self._hit(point) if self.view is not None else None
-            if hit == "size":
+            if hit == "size" or isinstance(hit, Measure) and hit.kind == "size":
                 self.setCursor(self._size_cursor(self._handle(), _union(self.inks(self.rows).values())))
             elif isinstance(hit, Measure):
                 self.setCursor(Qt.CursorShape.SizeVerCursor if hit.upright else Qt.CursorShape.SizeHorCursor)
@@ -320,8 +338,11 @@ class TitleRowCanvas(TitlePicture):
         view = drag["view"]
         factor = max(self._size_factor(point, drag["start"], self._fixed_point(view, drag["ink"])), 0)
         self._draft = view.resize(self.rows, factor)
-        sizes = {self._draft.scale({row}) for row in self.rows} if not view.all(self.rows) else {self._draft.title.scale_pct}
-        drag["label"] = f"{sizes.pop()}%" if len(sizes) == 1 else f"× {factor:.2f}"
+        sizes = set(self._draft.scales(self.rows))
+        if len(sizes) > 1:
+            drag["label"] = f"× {factor:.2f}"
+        else:  # The number at the handle follows the mouse.
+            drag["label"] = "" if self.guides else f"{sizes.pop()} %"
 
     def _spread(self, point, _modifiers):
         drag = self._drag
@@ -329,7 +350,7 @@ class TitleRowCanvas(TitlePicture):
         delta = round((point.y() - drag["start"].y()) / self.screen()[1])
         if view.place(min(measure.rows)).line_y_position == "bottom":
             delta = -delta  # The rows above move.
-        self._draft = changed(view, measure, delta)
+        self._draft = changed(view, measure, round(measure.value) + delta)
 
     def _move(self, point, modifiers):
         drag = self._drag
@@ -397,7 +418,9 @@ class TitleRowCanvas(TitlePicture):
         if isinstance(hit, Measure):
             self.cancel_drag()
             self._typed = hit
-            self.number.open_at(next(box for measure, box in self._labels if measure is hit), hit.value)
+            box = next(box for measure, box in self._labels if measure is hit)
+            limits = {"limits": self.view.scale_range(hit.rows)} if hit.kind == "size" else {}
+            self.number.open_at(box, hit.value, hit.unit, **limits)
         elif isinstance(hit, int):
             self.cancel_drag()
             self.textRequested.emit(hit)
