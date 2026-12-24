@@ -74,6 +74,11 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     property_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.frontend.widgets.trackpad import (
+    is_trackpad_scroll,
+    pinch_factor,
+    scroll_offset,
+)
 from ..text import PropertyDialog, add_choice, bind, caption, icon_tip, t
 from .fill_tools import compact_stops, group, tool
 
@@ -1389,8 +1394,26 @@ class RadialGradientPad(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def event(self, event) -> bool:
+        factor = pinch_factor(event) if self._expanded else None
+        if factor is None:
+            return super().event(event)
+        self.zoom_view(factor, self.mapFromGlobal(event.globalPosition()))
+        event.accept()
+        return True
+
     def wheelEvent(self, event) -> None:  # noqa: N802
-        if not (self._expanded and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+        zooms = event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        if self._expanded and not zooms and is_trackpad_scroll(event):
+            offset = scroll_offset(event, self._box_rect(), self._pad_rect())
+            if not offset.isNull():
+                if self._view_base is None:
+                    self._view_base = self._fit_box_rect()
+                self._view_pan += offset
+                self.update()
+            event.accept()
+            return
+        if not (self._expanded and zooms):
             super().wheelEvent(event)
             return
         steps = event.angleDelta().y() / 120.0
