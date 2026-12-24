@@ -218,7 +218,7 @@ DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` �
 - 需要 VS 的 ARM64 C++ 工具集、Rust 和 7-Zip：`hdiffpatch`、`sudachipy` 没有 ARM64 wheel，按锁文件从源码编译。
 - `pedalboard` 在 PyPI 上没有 ARM64 版，`scripts/build_pedalboard_arm64.py` 从上游未合并的 PR 固定提交编译，核对版本与架构后装进打包环境，再实际变速、编解码一次；上游发布后删掉该脚本。
 - Skia 工具链单独锁在 `native/subtitle_renderer/skia-windows-arm64.lock.json`：改动共用的 `skia.lock.json` 会让所有平台全量重编 Skia。
-- BASS 用 SUG 自带的官方 ARM64 版（`bass/windows_arm64`），包里只留这一份。它不能直接读 OGG，SUG 会自动转成 WAV 播放。官方没有 ARM64 版的 AAC / ALAC / WMA / AC3 插件：前三种由系统解码，AC3 目前打不开。
+- BASS 用 SUG 自带的官方 ARM64 版（`bass/windows_arm64`），包里只留这一份。它不能直接读 OGG，SUG 会自动转成 WAV 播放。官方没有 ARM64 版的 AAC / ALAC / WMA / AC3 插件：这些格式由系统解码，系统没有 AC3 解码器时 SUG 用 FFmpeg 转换。
 - `aria2c.exe` 与 `deno.exe` 仍是 x64，由系统模拟运行；`scripts/check_package_arch.py` 会拦下其他混入的 x64 文件。
 - 人声分离的托管运行时是独立的 x64 Python，同样由系统模拟运行。
 
