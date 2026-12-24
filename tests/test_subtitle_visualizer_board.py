@@ -394,6 +394,38 @@ def test_a_project_with_an_animation_opens_in_its_own_editor(page) -> None:
     assert board.elements_view.isVisible() and not editor.section.isVisible()
 
 
+def test_switch_to_free_placement_draws_the_current_lyrics(page, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import LayoutSource
+
+    panel, board = page.panel, page.board
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar(letter, i * 2000)], end_ms=i * 2000 + 1500, layout_index=index)
+        for i, (letter, index) in enumerate((("A", 0), ("B", 1), ("C", 99)))
+    ])
+    source = LayoutSource(track=track, time_ms=500)
+    panel.set_layout_source_provider(lambda _: source)
+    panel.set_style(Style(line_y_position="bottom", line_alignments=["left"],
+                          layouts=[LyricsLayout(line_y_position="top", line_alignments=["center"])]))
+    panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, mode=MODE_SCENE))
+    QTest.mouseClick(board.mode._buttons[MODE_ELEMENTS], _LEFT)
+    assert board.stage.isVisible() and board.stage.lyrics.isChecked()
+
+    # Run the queued paint synchronously so an error fails this test in the caller.
+    requests = []
+    monkeypatch.setattr(board.line, "ask", requests.extend)
+    for time_ms, letter, position in ((500, "A", "bottom"), (2500, "B", "top"), (4500, "C", "bottom")):
+        source = replace(source, time_ms=time_ms)
+        requests.clear()
+        board._draw()
+        clip, = [build() for slot, _, build, _ in requests if slot is board._lyric_slot]
+        assert clip.track.lines[0].chars[0].text == letter
+        assert clip.style.line_y_position == position
+    requests.clear()
+    board.stage.lyrics.click()
+    assert requests and all(slot is not board._lyric_slot for slot, *_ in requests)
+
+
 def test_song_text_is_taken_over_after_typing(page, qapp) -> None:
     board = page.board
     board.enabled.click()

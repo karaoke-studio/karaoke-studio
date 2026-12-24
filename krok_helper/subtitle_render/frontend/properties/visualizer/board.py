@@ -414,7 +414,7 @@ class VisualizerBoard(QWidget):
             return None
         line = next((line for line in reversed(started) if line.chars[0].start_ms <= source.time_ms), started[0])
         index = line_layout_index(style, line)
-        layout = style.layouts[index - 1] if index else style.default_layout()
+        layout = style.layouts[index - 1] if index else style.default_layout
         pages, current = preview_pages(replace(source, layout_index=index), style, len(layout.line_alignments))
         if not pages:
             return None
