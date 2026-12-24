@@ -1,7 +1,8 @@
 // Preset "star_clock": not modelled on a template. A watch that measures the song. It has no marks
 // and no figures, faces the viewer and stays put; what moves is inside it. The movement lies in the
-// dark behind the hands: a train of wheels that really mesh, a balance swinging once a beat. Every
-// beat throws light on the part of it whose turn it is, clockwise round the bar and the whole of it
+// dark behind the hands, all of it dark glass edged with neon tubes: a train of wheels that really
+// mesh, a balance swinging once a beat, a crystal in the middle. Every beat throws light
+// on the part of it whose turn it is, clockwise round the bar and the whole of it
 // on the first beat, and a wheel also shows while the notes it stands for sound, the largest for
 // the lowest. The train goes on by a notch a beat, and faster the louder the music is. The sweeping
 // hand goes round once a bar, a second one in eight bars, the short one in the whole song. What
@@ -71,187 +72,214 @@ SkPath arc(SkPoint center, float radius, float from, float sweep) {
 
 SkColor4f shade(SkColor4f color, float by) { return {color.fR * by, color.fG * by, color.fB * by, color.fA}; }
 
-// Turned metal: the light stays where it is while the wheel goes round under it.
-sk_sp<SkShader> turned(SkPoint center, SkColor4f metal, float alpha) {
-    const SkColor4f low = withAlpha(shade(metal, .13f), alpha), middle = withAlpha(shade(metal, .34f), alpha),
-                    high = withAlpha(mix(shade(metal, .88f), kWhite, .16f), alpha);
-    const std::vector<SkColor4f> colors{middle, low, middle, high, middle, low, middle, low, high, low, middle};
-    const std::vector<float> stops{0.f, .10f, .20f, .27f, .35f, .45f, .52f, .60f, .70f, .80f, 1.f};
-    return SkShaders::SweepGradient(center, SkGradient({colors, stops, SkTileMode::kClamp}, {}), nullptr);
-}
-
 struct Wheel {
     SkPoint at{0, 0}; // from the middle of the dial, which is 1 wide
     int teeth = 0;
     float turn = 0;
-    int spokes = 5;
-    bool gold = true;
-    float radius() const { return float(teeth) * .0087f; }
+    int sides = 5; // of the stump set on it, 0 for none
+    float radius() const { return float(teeth) * .0174f; }
 };
 // The wheel that `driver` turns, standing in the direction `toward` from it.
-Wheel driven(const Wheel& driver, int teeth, float toward, int spokes, bool gold) {
-    Wheel wheel{{0, 0}, teeth, 0.f, spokes, gold};
+Wheel driven(const Wheel& driver, int teeth, float toward, int sides) {
+    Wheel wheel{{0, 0}, teeth, 0.f, sides};
     wheel.at = polar(driver.at, driver.radius() + wheel.radius(), toward);
     // A tooth of one stands in a gap of the other where they meet.
     wheel.turn = toward + kPi + kPi / float(teeth) - (driver.turn - toward) * float(driver.teeth) / float(teeth);
     return wheel;
 }
 // A smaller or larger one on the same arbor.
-Wheel onArborOf(const Wheel& below, int teeth, int spokes, bool gold) { return {below.at, teeth, below.turn, spokes, gold}; }
+Wheel onArborOf(const Wheel& below, int teeth, int sides) { return {below.at, teeth, below.turn, sides}; }
 
-SkPath wheelPath(SkPoint center, float radius, const Wheel& wheel, float depth) {
+SkPath polygon(SkPoint center, float radius, int sides, float turn) {
     SkPathBuilder path;
-    const float pitch = 2.f * kPi / float(wheel.teeth);
-    for (int tooth = 0; tooth < wheel.teeth; ++tooth) {
-        const float at = wheel.turn + float(tooth) * pitch;
-        const SkPoint foot = polar(center, radius - depth, at - pitch * .29f);
-        tooth == 0 ? path.moveTo(foot) : path.lineTo(foot);
-        path.lineTo(polar(center, radius + depth * .3f, at - pitch * .20f)).lineTo(polar(center, radius + depth, at - pitch * .09f))
-            .lineTo(polar(center, radius + depth, at + pitch * .09f)).lineTo(polar(center, radius + depth * .3f, at + pitch * .20f))
-            .lineTo(polar(center, radius - depth, at + pitch * .29f));
+    for (int corner = 0; corner < sides; ++corner) {
+        const SkPoint at = polar(center, radius, turn + float(corner) * 2.f * kPi / float(sides));
+        corner == 0 ? path.moveTo(at) : path.lineTo(at);
     }
     path.close();
-    if (wheel.spokes > 0) {
-        const float outer = radius * .80f, inner = radius * .30f, part = 2.f * kPi / float(wheel.spokes), arm = radius * .055f;
-        for (int window = 0; window < wheel.spokes; ++window) {
-            const float from = wheel.turn + float(window) * part;
-            constexpr int kPoints = 10;
-            const float wide = arm / outer, narrow = arm * 1.5f / inner;
-            for (int i = 0; i <= kPoints; ++i) {
-                const SkPoint at = polar(center, outer, from + wide + (part - 2.f * wide) * float(i) / float(kPoints));
-                i == 0 ? path.moveTo(at) : path.lineTo(at);
-            }
-            for (int i = kPoints; i >= 0; --i)
-                path.lineTo(polar(center, inner, from + narrow + (part - 2.f * narrow) * float(i) / float(kPoints)));
-            path.close();
-        }
-    }
-    path.setFillType(SkPathFillType::kEvenOdd);
     return path.detach();
 }
 
-// The inside of the watch, drawn as if fully lit.
+// The inside of the watch, drawn as if fully lit: solids of dark glass whose edges are neon tubes.
+// They stand on a floor some way below their faces, and as one looks straight down the middle, every
+// lower edge lies a little nearer to it.
 class Movement {
 public:
     Movement(SkCanvas& canvas, SkPoint center, float dial, float unit, const PulsePalette& colors)
-        : canvas_(canvas), center_(center), dial_(dial), unit_(unit), jewel_(mix(colors.b, colors.a, .15f)),
-          gold_(mix(colors.a, kWhite, .18f)), steel_(mix(mix(colors.b, kWhite, .35f), SkColor4f{.62f, .66f, .72f, 1.f}, .45f)),
-          dark_(colors.bgOuter) {}
+        : canvas_(canvas), center_(center), dial_(dial), unit_(unit),
+          tint_(colors.b), dark_(shade(colors.bgOuter, .8f)) {}
 
     SkPoint place(SkPoint at) const { return {center_.x() + at.x() * dial_, center_.y() + at.y() * dial_}; }
 
-    // Metal of any outline: its shadow, its face, and an edge that catches the light from above.
-    void metal(const SkPath& path, SkPoint middle, float reach, SkColor4f tint, float lift = 5.f) {
+    // A tube: its glow close about it, its colour, and an almost white core.
+    void tube(const SkPath& path, SkColor4f color, float width, float strength = 1.f) {
         SkPaint paint;
         paint.setAntiAlias(true);
-        paint.setColor4f(withAlpha(shade(dark_, .4f), .55f));
-        {
-            SkAutoCanvasRestore shadow(&canvas_, true);
-            canvas_.translate(lift * .7f * unit_, lift * unit_);
+        paint.setStyle(SkPaint::kStroke_Style);
+        paint.setStrokeJoin(SkPaint::kRound_Join);
+        paint.setStrokeCap(SkPaint::kRound_Cap);
+        paint.setBlendMode(SkBlendMode::kPlus);
+        const auto pass = [&](float wide, SkColor4f tone, float alpha) {
+            paint.setStrokeWidth(width * wide * unit_);
+            paint.setColor4f(withAlpha(tone, alpha * strength));
             canvas_.drawPath(path, paint);
+        };
+        if (strength > .5f) {
+            pass(4.6f, color, .10f);
+            pass(2.7f, color, .22f);
         }
-        paint.setColor4f(kWhite);
-        paint.setShader(turned(middle, tint, 1.f));
-        canvas_.drawPath(path, paint);
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(1.5f * unit_);
-        paint.setShader(linear({middle.x() - reach * .7f, middle.y() - reach * .7f}, {middle.x() + reach * .7f, middle.y() + reach * .7f},
-                               {mix(tint, kWhite, .55f), shade(tint, .55f), shade(tint, .25f)}, {0.f, .5f, 1.f}));
+        pass(1.35f, color, .85f);
+        pass(.62f, mix(color, kWhite, .82f), .95f);
+    }
+
+    void glass(const SkPath& path, SkColor4f color) {
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setColor4f(mix(dark_, color, .03f));
         canvas_.drawPath(path, paint);
     }
 
-    void jewel(SkPoint at, float radius, SkColor4f setting) {
+    // A flat face of a solid, lit from the upper left by how far it leans that way.
+    void facet(std::initializer_list<SkPoint> corners, SkVector leaning, SkColor4f color, float bright) {
+        const float lit = std::max((-.6f * leaning.x() - .8f * leaning.y()), 0.f);
+        SkPathBuilder path;
+        for (const SkPoint& corner : corners) path.isEmpty() ? path.moveTo(corner) : path.lineTo(corner);
         SkPaint paint;
         paint.setAntiAlias(true);
-        paint.setShader(turned(at, setting, 1.f));
-        canvas_.drawCircle(at, radius * 1.7f, paint);
-        paint.setShader(radial({at.x() - radius * .3f, at.y() - radius * .35f}, radius * 1.3f,
-                               {mix(jewel_, kWhite, .75f), jewel_, shade(jewel_, .25f)}, {0.f, .45f, 1.f}));
-        canvas_.drawCircle(at, radius, paint);
+        paint.setColor4f(mix(dark_, mix(color, kWhite, .25f * lit), bright * (.10f + .90f * lit * lit)));
+        canvas_.drawPath(path.close().detach(), paint);
     }
 
-    void screw(SkPoint at, float radius, float slot) {
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setShader(turned(at, mix(steel_, kWhite, .3f), 1.f));
-        canvas_.drawCircle(at, radius, paint);
-        paint.setShader(nullptr);
-        paint.setColor4f(shade(dark_, .5f));
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(radius * .32f);
-        canvas_.drawLine(polar(at, radius * .85f, slot), polar(at, radius * .85f, slot + kPi), paint);
+    // A prism on `corners`: the walls one sees past its face down to its foot, then the face.
+    void prism(const std::vector<SkPoint>& corners, SkColor4f color, float width, float deep) {
+        const auto below = [&](SkPoint at) { return center_ + (at - center_) * (1.f - deep); };
+        SkPathBuilder face, walls, foot;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const SkPoint a = corners[i], b = corners[(i + 1) % corners.size()];
+            i == 0 ? face.moveTo(a) : face.lineTo(a);
+            walls.moveTo(a).lineTo(b).lineTo(below(b)).lineTo(below(a)).close();
+            foot.moveTo(below(a)).lineTo(below(b));
+        }
+        const SkPath sides = walls.detach(), top = face.close().detach();
+        SkPaint wall;
+        wall.setAntiAlias(true);
+        // What lies underneath ends a little way off, which keeps the outlines apart.
+        wall.setColor4f(withAlpha(dark_, .88f));
+        wall.setStyle(SkPaint::kStroke_Style);
+        wall.setStrokeJoin(SkPaint::kRound_Join);
+        wall.setStrokeWidth(11.f * unit_);
+        canvas_.drawPath(top, wall);
+        canvas_.drawPath(sides, wall);
+        wall.setStyle(SkPaint::kFill_Style);
+        wall.setColor4f(mix(dark_, color, .24f));
+        canvas_.drawPath(sides, wall);
+        tube(foot.detach(), color, width * .5f, .45f);
+        glass(top, color);
+        tube(top, color, width);
+    }
+
+    // Set on a face: a many-sided stump, whose facets catch the light in turn as it goes round.
+    void stump(SkPoint at, float radius, float top, int sides, float turn, SkColor4f color, float bright) {
+        const float part = 2.f * kPi / float(sides);
+        SkPathBuilder ribs;
+        for (int side = 0; side < sides; ++side) {
+            const float from = turn + float(side) * part, middle = from + part * .5f;
+            facet({polar(at, radius, from), polar(at, radius, from + part), polar(at, top, from + part), polar(at, top, from)},
+                  {std::cos(middle), std::sin(middle)}, color, bright);
+            ribs.moveTo(polar(at, radius, from)).lineTo(polar(at, top, from));
+        }
+        glass(polygon(at, top, sides, turn), color);
+        tube(ribs.detach(), color, 1.2f, .5f);
+        tube(polygon(at, top, sides, turn), color, 1.5f, .8f);
+        tube(polygon(at, radius, sides, turn), color, 1.9f, .95f);
+    }
+
+    void bearing(SkPoint at, float radius, SkColor4f color) {
+        const SkPath rim = circle(at, radius);
+        glass(rim, color);
+        tube(rim, color, 1.8f);
+        SkPaint dot;
+        dot.setAntiAlias(true);
+        dot.setColor4f(mix(color, kWhite, .8f));
+        canvas_.drawCircle(at, radius * .34f, dot);
     }
 
     void wheel(const Wheel& wheel) {
         const SkPoint at = place(wheel.at);
-        const float radius = wheel.radius() * dial_;
-        const SkColor4f tint = wheel.gold ? gold_ : steel_;
-        metal(wheelPath(at, radius, wheel, .0085f * dial_), at, radius, tint);
-        SkPaint groove;
-        groove.setAntiAlias(true);
-        groove.setStyle(SkPaint::kStroke_Style);
-        groove.setStrokeWidth(1.1f * unit_);
-        groove.setColor4f(shade(tint, .75f));
-        canvas_.drawCircle(at, radius * .87f, groove);
-        jewel(at, std::max(radius * .085f, 4.f * unit_), tint);
+        const float radius = wheel.radius() * dial_, depth = .0165f * dial_, pitch = 2.f * kPi / float(wheel.teeth);
+        const SkColor4f color = tint_;
+        std::vector<SkPoint> corners;
+        corners.reserve(std::size_t(wheel.teeth) * 4);
+        for (int tooth = 0; tooth < wheel.teeth; ++tooth) {
+            const float middle = wheel.turn + float(tooth) * pitch;
+            corners.push_back(polar(at, radius + depth, middle - pitch * .14f));
+            corners.push_back(polar(at, radius + depth, middle + pitch * .14f));
+            corners.push_back(polar(at, radius - depth, middle + pitch * .26f));
+            corners.push_back(polar(at, radius - depth, middle + pitch * .74f));
+        }
+        prism(corners, color, 2.6f, .085f);
+
+        if (wheel.sides == 0) return; // mostly hidden by the one on its arbor
+        const bool large = radius > .24f * dial_;
+        stump(at, radius * .76f, radius * (large ? .52f : .38f), wheel.sides, wheel.turn, color, .62f);
+        if (large) {
+            const float part = kPi / float(wheel.sides), way = radius * .845f;
+            const SkRect ring = SkRect::MakeLTRB(at.x() - way, at.y() - way, at.x() + way, at.y() + way);
+            SkPathBuilder dashes;
+            for (int dash = 0; dash < wheel.sides * 2; ++dash)
+                dashes.addArc(ring, (wheel.turn + (float(dash) + .2f) * part) * 180.f / kPi, part * .6f * 180.f / kPi);
+            tube(dashes.detach(), color, 1.3f, .5f);
+        }
+        bearing(at, std::max(radius * .15f, 6.f * unit_), color);
     }
 
-    // The ground plate, finished in overlapping rounds.
+    // The floor: a net of hexagons.
     void plate() {
         SkPaint paint;
         paint.setAntiAlias(true);
-        paint.setShader(radial(center_, dial_, {shade(steel_, .20f), shade(steel_, .12f), shade(steel_, .05f)}, {0.f, .6f, 1.f}));
+        paint.setShader(radial(center_, dial_, {mix(dark_, tint_, .10f), mix(dark_, tint_, .05f), dark_}, {0.f, .6f, 1.f}));
         canvas_.drawCircle(center_, dial_, paint);
-        paint.setShader(nullptr);
-        const float scale = .098f * dial_ / kCell;
+        const float scale = .105f * dial_ / float(kCell);
         SkMatrix local = SkMatrix::Scale(scale, scale);
         local.postTranslate(center_.x(), center_.y());
-        paint.setShader(SkShaders::Blend(SkBlendMode::kDstIn, SkShaders::Color(withAlpha(steel_, .16f), nullptr),
-                                         rounds()->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear), &local)));
+        paint.setShader(SkShaders::Blend(SkBlendMode::kDstIn, SkShaders::Color(withAlpha(tint_, .30f), nullptr),
+                                         net()->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear), &local)));
         canvas_.drawCircle(center_, dial_, paint);
     }
 
-    // A bar carrying the bearings of two arbors.
+    // A plate carrying the bearings of two arbors: a long hexagon.
     void bridge(SkPoint from, SkPoint to, float half) {
         const SkPoint a = place(from), b = place(to);
-        const float along = std::atan2(b.y() - a.y(), b.x() - a.x()), wide = half * dial_, waist = wide * .62f;
-        const SkVector side{-std::sin(along), std::cos(along)};
-        const SkPoint middle{(a.x() + b.x()) * .5f, (a.y() + b.y()) * .5f};
-        const auto box = [wide](SkPoint at) { return SkRect::MakeLTRB(at.x() - wide, at.y() - wide, at.x() + wide, at.y() + wide); };
-        const float degrees = along * 180.f / kPi;
-        SkPathBuilder path;
-        path.arcTo(box(a), degrees + 90.f, 180.f, true);
-        path.quadTo(middle - side * waist, polar(b, wide, along - kPi * .5f));
-        path.arcTo(box(b), degrees - 90.f, 180.f, false);
-        path.quadTo(middle + side * waist, polar(a, wide, along + kPi * .5f));
-        path.close();
-        metal(path.detach(), middle, SkPoint::Distance(a, b) * .5f + wide, shade(steel_, .8f), 7.f);
-        jewel(a, wide * .36f, gold_);
-        jewel(b, wide * .36f, gold_);
-        screw(middle, wide * .27f, along + .8f);
+        const SkColor4f color = tint_;
+        const float length = SkPoint::Distance(a, b), wide = half * dial_;
+        const SkVector along = (b - a) * (1.f / std::max(length, 1.f)), side{-along.y(), along.x()};
+        const auto spot = [&](float x, float y) { return a + along * x + side * y; };
+        prism({spot(-wide * 1.35f, 0), spot(-wide * .55f, -wide), spot(length + wide * .55f, -wide), spot(length + wide * 1.35f, 0),
+               spot(length + wide * .55f, wide), spot(-wide * .55f, wide)}, color, 2.2f, -.05f); // above the wheels
+        SkPathBuilder lines;
+        for (const float y : {-.42f, .42f}) lines.moveTo(spot(wide * .95f, y * wide)).lineTo(spot(length - wide * .95f, y * wide));
+        tube(lines.detach(), color, 1.2f, .5f);
+        bearing(a, wide * .42f, color);
+        bearing(b, wide * .42f, color);
     }
 
-    // Swings to and fro, weighted with screws round its rim.
+    // Swings to and fro: a hoop set with points, a triangle for its spokes.
     void balance(SkPoint where, float size, float swing) {
         const SkPoint at = place(where);
+        const SkColor4f color = tint_;
         const float radius = size * dial_;
-        SkPathBuilder path;
-        path.addCircle(at.x(), at.y(), radius);
-        for (int window = 0; window < 3; ++window) {
-            const float part = 2.f * kPi / 3.f, from = swing + float(window) * part, outer = radius * .86f, inner = radius * .20f;
-            constexpr int kPoints = 14;
-            for (int i = 0; i <= kPoints; ++i) {
-                const SkPoint edge = polar(at, outer, from + .07f + (part - .14f) * float(i) / float(kPoints));
-                i == 0 ? path.moveTo(edge) : path.lineTo(edge);
-            }
-            for (int i = kPoints; i >= 0; --i) path.lineTo(polar(at, inner, from + .32f + (part - .64f) * float(i) / float(kPoints)));
-            path.close();
+        constexpr int kPoints = 12;
+        std::vector<SkPoint> crown;
+        for (int point = 0; point < kPoints; ++point) {
+            const float middle = swing + float(point) * 2.f * kPi / kPoints;
+            crown.push_back(polar(at, radius * 1.13f, middle));
+            crown.push_back(polar(at, radius * .97f, middle + .13f));
+            crown.push_back(polar(at, radius * .97f, middle + 2.f * kPi / kPoints - .13f));
         }
-        path.setFillType(SkPathFillType::kEvenOdd);
-        for (int weight = 0; weight < 12; ++weight)
-            screw(polar(at, radius * 1.05f, swing + (float(weight) + .5f) * kPi / 6.f), radius * .085f, swing + float(weight));
-        metal(path.detach(), at, radius, gold_, 9.f);
-        jewel(at, radius * .08f, gold_);
+        prism(crown, color, 2.4f, .085f);
+        tube(circle(at, radius * .86f), color, 1.8f, .9f);
+        stump(at, radius * .86f, radius * .36f, 3, swing, color, .62f);
+        bearing(at, radius * .11f, color);
     }
 
     // The lever between the train and the balance, thrown over on every beat.
@@ -261,31 +289,77 @@ public:
         const auto spot = [&](float x, float y) {
             return SkPoint{at.x() + s * (x * std::cos(toward) - y * std::sin(toward)), at.y() + s * (x * std::sin(toward) + y * std::cos(toward))};
         };
-        SkPathBuilder path;
-        path.moveTo(spot(1.f, -.20f)).lineTo(spot(.80f, -.07f)).lineTo(spot(.80f, .07f)).lineTo(spot(1.f, .20f)).lineTo(spot(.72f, .20f))
-            .lineTo(spot(.60f, .07f)).lineTo(spot(.15f, .12f)).lineTo(spot(-.12f, .62f)).lineTo(spot(-.50f, .74f)).lineTo(spot(-.34f, .52f))
-            .lineTo(spot(-.16f, 0.f)).lineTo(spot(-.34f, -.52f)).lineTo(spot(-.50f, -.74f)).lineTo(spot(-.12f, -.62f)).lineTo(spot(.15f, -.12f))
-            .lineTo(spot(.60f, -.07f)).lineTo(spot(.72f, -.20f)).close();
-        metal(path.detach(), at, s, mix(steel_, kWhite, .2f), 6.f);
-        jewel(at, s * .09f, gold_);
+        prism({spot(1.f, -.24f), spot(.78f, 0.f), spot(1.f, .24f), spot(.66f, .16f), spot(.10f, .16f), spot(-.40f, .74f), spot(-.18f, 0.f),
+               spot(-.40f, -.74f), spot(.10f, -.16f), spot(.66f, -.16f)}, tint_, 2.2f, .05f);
+        bearing(at, s * .10f, tint_);
+    }
+
+    // A crystal of twenty faces turning in space, brighter towards the viewer.
+    void crystal(SkPoint at, float radius, float yaw, float pitch, SkColor4f color, float glow) {
+        static const auto solid = [] {
+            struct { std::vector<SkPoint3> corners; std::vector<std::array<int, 3>> faces; } out;
+            const float g = (1.f + std::sqrt(5.f)) * .5f, unit = 1.f / std::sqrt(1.f + g * g);
+            for (const float x : {-1.f, 1.f})
+                for (const float y : {-g, g}) {
+                    out.corners.push_back({0, x * unit, y * unit});
+                    out.corners.push_back({x * unit, y * unit, 0});
+                    out.corners.push_back({y * unit, 0, x * unit});
+                }
+            const auto joined = [&](int a, int b) {
+                const SkPoint3 d = out.corners[std::size_t(a)] - out.corners[std::size_t(b)];
+                return d.length() < 2.1f * unit;
+            };
+            for (int a = 0; a < 12; ++a)
+                for (int b = a + 1; b < 12; ++b)
+                    for (int c = b + 1; c < 12; ++c)
+                        if (joined(a, b) && joined(b, c) && joined(a, c)) out.faces.push_back({a, b, c});
+            return out;
+        }();
+        std::array<SkPoint3, 12> seen;
+        for (std::size_t i = 0; i < seen.size(); ++i) {
+            const SkPoint3 p = solid.corners[i];
+            const float x = p.x() * std::cos(yaw) + p.z() * std::sin(yaw), z = p.z() * std::cos(yaw) - p.x() * std::sin(yaw);
+            seen[i] = {x, p.y() * std::cos(pitch) - z * std::sin(pitch), p.y() * std::sin(pitch) + z * std::cos(pitch)};
+        }
+        SkPaint face;
+        face.setAntiAlias(true);
+        face.setBlendMode(SkBlendMode::kPlus);
+        for (const bool front : {false, true}) {
+            SkPathBuilder edges;
+            for (const auto& corner : solid.faces) {
+                const SkPoint3 &a = seen[std::size_t(corner[0])], &b = seen[std::size_t(corner[1])], &c = seen[std::size_t(corner[2])];
+                const float toward = (a.z() + b.z() + c.z()) / 2.4f; // out of the picture: 1 for a face seen square on
+                if ((toward > 0.f) != front) continue;
+                const auto flat = [&](const SkPoint3& p) { return SkPoint{at.x() + p.x() * radius, at.y() + p.y() * radius}; };
+                SkPathBuilder one;
+                one.moveTo(flat(a)).lineTo(flat(b)).lineTo(flat(c)).close();
+                const SkPath path = one.detach();
+                edges.addPath(path);
+                if (!front) continue;
+                face.setColor4f(withAlpha(mix(color, kWhite, .5f * glow * toward), (.10f + .55f * glow) * toward * toward));
+                canvas_.drawPath(path, face);
+            }
+            tube(edges.detach(), color, front ? 1.7f : 1.f, front ? .8f : .28f);
+        }
     }
 
 private:
-    // One repeat of the finish, drawn once: outlining hundreds of rounds for every frame is slow.
-    static constexpr int kCell = 48, kRow = 42;
-    static const sk_sp<SkImage>& rounds() {
+    // One repeat of the net, drawn once: outlining hundreds of cells for every frame is slow.
+    static constexpr int kCell = 56, kRise = 97;
+    static const sk_sp<SkImage>& net() {
         static const sk_sp<SkImage> tile = [] {
-            const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(kCell, 2 * kRow));
+            const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(kCell, kRise));
             SkCanvas& canvas = *surface->getCanvas();
             canvas.clear(SK_ColorTRANSPARENT);
             SkPaint paint;
             paint.setAntiAlias(true);
             paint.setStyle(SkPaint::kStroke_Style);
-            paint.setStrokeWidth(1.5f);
+            paint.setStrokeWidth(1.6f);
             paint.setColor4f(kWhite);
-            for (int row = -1; row <= 3; ++row)
-                for (int column = -1; column <= 2; ++column)
-                    canvas.drawCircle((float(column) + (row & 1 ? .5f : 0.f)) * float(kCell), float(row * kRow), float(kCell) * .60f, paint);
+            for (int row = 0; row <= 2; ++row)
+                for (int column = 0; column <= 1; ++column)
+                    canvas.drawPath(polygon({(float(column) + (row & 1 ? .5f : 0.f)) * float(kCell), float(row) * float(kRise) * .5f},
+                                            float(kRise) / 3.f, 6, kPi * .5f), paint);
             return surface->makeImageSnapshot()->withDefaultMipmaps();
         }();
         return tile;
@@ -294,7 +368,7 @@ private:
     SkCanvas& canvas_;
     SkPoint center_;
     float dial_, unit_;
-    SkColor4f jewel_, gold_, steel_, dark_;
+    SkColor4f tint_, dark_; // one colour for all of it: the shapes tell the parts apart
 };
 
 // A great ring round the clock, seen at a slant.
@@ -454,12 +528,12 @@ void drawStarClock(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
             SkAutoCanvasRestore clipped(&canvas, true);
             canvas.clipPath(circle(center, dial), true);
 
-            const float onward = 2.f * beat.turns + .7f * float(motionClock(tMs, frame, 3.f)); // in teeth
-            const Wheel great{{0, 0}, 60, onward * 2.f * kPi / 60.f, 6, true};
-            const Wheel left = driven(great, 32, 3.58f, 5, false), right = driven(great, 26, -.84f, 4, false), foot = driven(great, 20, 1.22f, 4, true);
-            const Wheel leftTop = onArborOf(left, 16, 0, true), rightTop = onArborOf(right, 14, 0, true), footTop = onArborOf(foot, 12, 0, false);
-            const Wheel over = driven(leftTop, 22, -.87f, 4, true), third = driven(rightTop, 30, 1.05f, 5, true), last = driven(footTop, 24, .10f, 5, false);
-            const Wheel tiny = driven(over, 14, -.35f, 3, false), top = driven(tiny, 18, .05f, 5, true), side = driven(third, 20, 1.66f, 4, false);
+            const float onward = beat.turns + .35f * float(motionClock(tMs, frame, 3.f)); // in teeth
+            const Wheel great{{0, 0}, 30, onward * 2.f * kPi / 30.f, 6};
+            const Wheel left = driven(great, 16, 3.58f, 0), right = driven(great, 13, -.84f, 0), foot = driven(great, 10, 1.22f, 0);
+            const Wheel leftTop = onArborOf(left, 8, 3), rightTop = onArborOf(right, 7, 3), footTop = onArborOf(foot, 6, 3);
+            const Wheel over = driven(leftTop, 11, -.87f, 4), third = driven(rightTop, 15, 1.05f, 5), last = driven(footTop, 12, .10f, 5);
+            const Wheel tiny = driven(over, 7, -.35f, 3), top = driven(tiny, 9, .05f, 4), side = driven(third, 10, 1.66f, 4);
             const SkPoint balance{-.455f, .465f}, lever{-.055f, .655f};
             const float beats = turns * float(beatsPerBar(features)), swing = std::sin(kPi * beats);
 
@@ -468,16 +542,16 @@ void drawStarClock(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
             movement.plate();
             for (const Wheel* wheel : {&great, &left, &right, &foot, &leftTop, &rightTop, &footTop, &over, &third, &last, &tiny, &top, &side}) movement.wheel(*wheel);
             movement.lever(lever, 2.93f + .16f * std::tanh(3.5f * swing), .17f);
-            movement.bridge(left.at, over.at, .060f);
-            movement.bridge(right.at, third.at, .060f);
-            movement.bridge(foot.at, last.at, .050f);
-            movement.balance(balance, .305f, 1.5f * swing);
+            movement.balance(balance, .285f, 1.5f * swing);
+            movement.bridge(left.at, over.at, .052f);
+            movement.bridge(right.at, third.at, .052f);
+            movement.bridge(foot.at, last.at, .044f);
 
             // The light itself.
             SkPaint keep;
             keep.setBlendMode(SkBlendMode::kDstIn);
             canvas.saveLayer(box, &keep);
-            canvas.drawColor(withAlpha(kWhite, alpha * .055f));
+            canvas.drawColor(withAlpha(kWhite, alpha * .07f));
             SkPaint light;
             light.setBlendMode(SkBlendMode::kPlus);
             const auto shine = [&](SkPoint at, float radius, float strength, float core_) {
@@ -524,10 +598,10 @@ void drawStarClock(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
             ring.addCircle(center.x(), center.y(), dial + 20.f * unit);
             ring.addCircle(center.x(), center.y(), dial);
             ring.setFillType(SkPathFillType::kEvenOdd);
-            SkPaint metal;
-            metal.setAntiAlias(true);
-            metal.setShader(turned(center, shade(mix(colors.b, SkColor4f{.62f, .66f, .72f, 1.f}, .6f), .55f), alpha));
-            canvas.drawPath(ring.detach(), metal);
+            SkPaint glass;
+            glass.setAntiAlias(true);
+            glass.setColor4f(withAlpha(mix(shade(colors.bgOuter, .8f), colors.b, .16f + .10f * beat.punch), alpha * .92f));
+            canvas.drawPath(ring.detach(), glass);
         }
         strokeHot(canvas, circle(center, dial), colors.b, (2.6f + 4.f * beat.punch) * unit, alpha * (.7f + .3f * beat.punch), .7f);
         strokeHot(canvas, circle(center, dial + 20.f * unit), colors.b, 1.3f * unit, alpha * .6f, .3f);
@@ -574,63 +648,36 @@ void drawStarClock(SkCanvas& canvas, const AudioVisualizer& visualizer, const Vi
         strokeHot(canvas, circle(polar(center, dial * (core + .13f) + 11.f * unit, pointing + kPi), 11.f * unit), bright, 3.f * unit, alpha * .9f, .7f);
         drawHotDot(canvas, polar(center, dial * 1.06f, pointing), (6.f + 9.f * beat.punch) * unit, colors.a, alpha);
 
-        // The bearing the hands turn in: balls rolling between two races, and a cut stone in the middle
-        // that lights up with the bass.
+        // The bearing the hands turn in: rhombs running round between two rings, and in the middle a
+        // crystal that turns on with the beat and fills with light from the bass.
         {
-            const float inner = hub * (visualizer.cover ? .80f : .62f), track = (inner + hub) * .5f, ball = (hub - inner) * .36f;
+            const float inner = hub * (visualizer.cover ? .80f : .64f), track = (inner + hub) * .5f, half = (hub - inner) * .40f;
             float bass = 0.f;
             for (std::size_t band = 0; band < 8; ++band) bass = std::max(bass, std::min(levels[band], 1.f));
-            SkPaint metal;
-            metal.setAntiAlias(true);
-            metal.setColor4f(withAlpha(shade(colors.bgOuter, .6f), alpha));
-            canvas.drawCircle(center, hub, metal);
-            const SkColor4f race = mix(colors.a, kWhite, .2f);
-            const auto ring = [&](float from, float to) {
-                SkPathBuilder path;
-                path.addCircle(center.x(), center.y(), to);
-                path.addCircle(center.x(), center.y(), from);
-                path.setFillType(SkPathFillType::kEvenOdd);
-                metal.setShader(turned(center, race, alpha));
-                canvas.drawPath(path.detach(), metal);
-            };
-            ring(hub * .93f, hub * 1.06f);
-            ring(inner * .90f, inner * 1.03f);
-            const int balls = std::max(int(2.f * kPi * track / (ball * 2.9f)), 6);
-            for (int i = 0; i < balls; ++i) {
-                const SkPoint at = polar(center, track, notch * 1.4f + float(motionClock(tMs, frame, 1.5f)) * .12f + float(i) * 2.f * kPi / float(balls));
-                metal.setShader(radial({at.x() - ball * .3f, at.y() - ball * .35f}, ball * 1.35f,
-                                       {withAlpha(kWhite, alpha), withAlpha(mix(colors.b, kWhite, .35f), alpha), withAlpha(shade(colors.b, .18f), alpha)},
-                                       {0.f, .35f, 1.f}));
-                canvas.drawCircle(at, ball, metal);
+            SkPaint dark;
+            dark.setAntiAlias(true);
+            dark.setColor4f(withAlpha(shade(colors.bgOuter, .7f), alpha));
+            canvas.drawCircle(center, hub, dark);
+            strokeHot(canvas, circle(center, hub), colors.a, (4.f + 2.5f * beat.punch) * unit, alpha, .8f);
+            strokeHot(canvas, circle(center, inner), colors.b, (3.f + 1.5f * beat.punch) * unit, alpha * .95f, .8f);
+            const int stones = std::max(int(2.f * kPi * track / (half * 3.1f)), 6);
+            SkPathBuilder rhombs;
+            for (int i = 0; i < stones; ++i) {
+                const float at = notch * 1.4f + float(motionClock(tMs, frame, 1.5f)) * .12f + float(i) * 2.f * kPi / float(stones);
+                rhombs.addPath(polygon(polar(center, track, at), half, 4, at));
             }
-            metal.setShader(nullptr);
-            strokeHot(canvas, circle(center, hub * 1.06f), colors.a, (1.6f + 2.f * beat.punch) * unit, alpha * .9f, .6f);
+            strokeHot(canvas, rhombs.detach(), colors.b, 2.4f * unit, alpha * .95f, .75f);
             if (!visualizer.cover) {
-                // The stone: a table within eight facets, each catching the light by its slope.
-                const float edge = inner * .86f, table = edge * .52f, glow = .25f + .75f * std::max(bass * .8f, beat.punch);
-                constexpr int kFacets = 8;
-                for (int facet = 0; facet < kFacets; ++facet) {
-                    const float a = (float(facet) - .5f) * 2.f * kPi / kFacets, b = a + 2.f * kPi / kFacets, middle = (a + b) * .5f;
-                    const float facing = .5f + .5f * std::cos(middle + kPi * .72f);
-                    for (const bool upper : {true, false}) {
-                        SkPathBuilder path;
-                        if (upper) path.moveTo(polar(center, table, a)).lineTo(polar(center, edge, middle)).lineTo(polar(center, table, b)).close();
-                        else path.moveTo(polar(center, table, b)).lineTo(polar(center, edge, middle)).lineTo(polar(center, edge, middle + 2.f * kPi / kFacets)).close();
-                        const float lit = (upper ? .22f : .10f) + .75f * facing * facing;
-                        metal.setColor4f(withAlpha(mix(shade(colors.a, lit * (.45f + .55f * glow)), kWhite, .5f * facing * facing * glow), alpha));
-                        canvas.drawPath(path.detach(), metal);
-                    }
-                }
-                SkPathBuilder top;
-                for (int corner = 0; corner < kFacets; ++corner) {
-                    const SkPoint at = polar(center, table, (float(corner) - .5f) * 2.f * kPi / kFacets);
-                    corner == 0 ? top.moveTo(at) : top.lineTo(at);
-                }
-                top.close();
-                metal.setShader(linear({center.x() - table, center.y() - table}, {center.x() + table, center.y() + table},
-                                       {withAlpha(mix(colors.a, kWhite, .35f + .5f * glow), alpha), withAlpha(shade(colors.a, .35f + .45f * glow), alpha)}, {0.f, 1.f}));
-                canvas.drawPath(top.detach(), metal);
-                fill.setShader(radial(center, hub * 1.5f, {withAlpha(colors.a, alpha * .55f * beat.punch), withAlpha(colors.a, alpha * .22f * beat.punch),
+                const float glow = std::min(.25f + .75f * std::max(bass * .8f, beat.punch), 1.f);
+                const SkRect box = SkRect::MakeLTRB(center.x() - inner, center.y() - inner, center.x() + inner, center.y() + inner);
+                SkPaint whole;
+                whole.setAlphaf(alpha);
+                whole.setBlendMode(SkBlendMode::kPlus);
+                canvas.saveLayer(box, &whole);
+                Movement(canvas, center, dial, unit, colors)
+                    .crystal(center, inner * (.78f + .10f * beat.punch), notch * 1.9f + seconds * .25f, .45f + notch * .7f, colors.a, glow);
+                canvas.restore();
+                fill.setShader(radial(center, hub * 1.5f, {withAlpha(colors.a, alpha * .50f * beat.punch), withAlpha(colors.a, alpha * .20f * beat.punch),
                                                            withAlpha(colors.a, 0.f)}, {0.f, .5f, 1.f}));
                 canvas.drawCircle(center, hub * 1.5f, fill);
                 fill.setShader(nullptr);
