@@ -299,6 +299,10 @@ class PeekingCookie(QWidget):
         self._glance = QTimer(self)
         self._glance.setInterval(self._GLANCE_MS)
         self._glance.timeout.connect(self._peek)
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(1100)
+        self._settle.timeout.connect(self._go)
 
     @property
     def shown(self) -> float:
@@ -342,7 +346,7 @@ class PeekingCookie(QWidget):
     def _peek(self) -> None:
         if self.isEnabled() and not self._hovered and not self._selected:
             self._go(self.CURIOUS)
-            QTimer.singleShot(1100, self._slide, self._go)
+            self._settle.start()
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
@@ -351,7 +355,7 @@ class PeekingCookie(QWidget):
             self._frames.start()
 
     def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
-        for timer in (self._glance, self._frames, self._slide):
+        for timer in (self._glance, self._settle, self._frames, self._slide):
             timer.stop()
         self._hovered = False
         self._set_shown(self.IN_USE if self._selected else self.RESTING)

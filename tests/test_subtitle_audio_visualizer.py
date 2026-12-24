@@ -1244,6 +1244,9 @@ def test_hidden_preset_peeks_out_and_is_picked_apart_from_the_cards(editor) -> N
         return there()
 
     assert 15 < visible() < pet.SIZE // 2  # 平时只露一点
+    pet._peek()  # 隔一阵子自己探一下头，再缩回去
+    assert arrives(lambda: pet.shown == pytest.approx(pet.CURIOUS))
+    assert arrives(lambda: pet.shown == pytest.approx(pet.RESTING))
     spot = QPointF(12, pet.SIZE / 2)
     QApplication.sendEvent(pet, QEnterEvent(spot, spot, QPointF(pet.mapToGlobal(spot))))
     assert arrives(lambda: visible() == pet.SIZE)  # 鼠标移上去整只出来
