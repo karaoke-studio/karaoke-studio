@@ -182,10 +182,11 @@ git push origin vX.Y.Z[.N]
   | `KaraokeStudio-windows-updater.zip` | 只含 `Updater.exe` 的引导分包；只有 v1 宿主下载 |
 
   同一个 job 按矩阵再跑一次 ARM64（`windows-11-arm`），产出独立的 `KaraokeStudio-windows-arm64.zip`、
-  v2 清单/签名与差分包，没有 v1 引导资产。打好的 ARM64 包先由
-  `windows-package-check.yml` 在 ARM64 机器上实际运行一遍（播放音频、导出视频、差分与完整包更新、启动），
-  通过才收进 Release。ARM64 失败不影响其他平台发版：运行会给出「没有 ARM64 包」的警告，修好后重跑失败的
-  job 即可把它补传到同一个 Release。同一套检查也可以手动对 x64 包运行。
+  v2 清单/签名与差分包，没有 v1 引导资产。ARM64 打包失败不影响其他平台发版：运行会给出
+  「没有 ARM64 包」的警告，修好后重跑失败的 job 即可把它补传到同一个 Release。
+  发版时不会实际运行打好的包。改动音频库、渲染器、更新器等带架构差异的部件后，可以手动触发
+  `windows-package-check.yml`，填入构建的运行 ID，在对应架构的机器上检查播放音频、导出视频、
+  差分与完整包更新和启动；x64 与 ARM64 都支持。
 
   不再发布 schema-1 增量清单与 `-app.zip`/`-runtime.zip`；同名
   `KaraokeStudio-windows.json` 仍发布，但只承载 schema 3 引导元数据（见

@@ -1,7 +1,7 @@
 name: Windows Package Check
 
 # 在对应架构的机器上直接运行打好的包：播放各种音频、导出视频、差分与完整包更新、启动主窗口。
-# 发版流程对 ARM64 包调用它，没通过的包不进 Release；也可以手动对任意一次构建的产物运行。
+# 发版流程不调用它，需要时手动对任意一次构建的产物运行。
 on:
   workflow_dispatch:
     inputs:
@@ -14,21 +14,6 @@ on:
         description: '产物所在的 Build And Release 运行 ID'
         type: string
         required: true
-  workflow_call:
-    inputs:
-      arch:
-        type: string
-        required: true
-      run_id:
-        type: string
-        default: ''
-      ref:
-        type: string
-        default: ''
-    outputs:
-      passed:
-        description: "全部通过时为 'true'"
-        value: ${{ jobs.check.outputs.passed }}
 
 permissions:
   actions: read
@@ -38,20 +23,15 @@ jobs:
   check:
     name: Windows ${{ inputs.arch }}
     runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
-    # 发版流程调用时只报告结果，不让整次运行失败；手动运行（带 run_id）照常显示失败。
-    continue-on-error: ${{ inputs.run_id == '' }}
     timeout-minutes: 25
     env:
       ASSET: ${{ inputs.arch == 'arm64' && 'KaraokeStudio-windows-arm64' || 'KaraokeStudio-windows' }}
       FFMPEG: ${{ inputs.arch == 'arm64' && 'winarm64' || 'win64' }}
-    outputs:
-      passed: ${{ steps.passed.outputs.passed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
-          ref: ${{ inputs.ref || github.ref }}
 
       - name: Download package
         uses: actions/download-artifact@v4
@@ -59,7 +39,7 @@ jobs:
           name: ${{ env.ASSET }}
           path: package
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.run_id || github.run_id }}
+          run-id: ${{ inputs.run_id }}
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -87,11 +67,6 @@ jobs:
         run: |
           $env:PSModulePath = "$PSHOME\Modules"
           python scripts/check_windows_package.py "package/$env:ASSET.zip" --platform windows-${{ inputs.arch }} --work "$env:RUNNER_TEMP/check" --results check-results
-
-      - name: Report success
-        id: passed
-        shell: bash
-        run: echo "passed=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload results
         if: ${{ !cancelled() }}

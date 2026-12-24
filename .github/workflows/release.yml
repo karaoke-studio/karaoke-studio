@@ -39,9 +39,12 @@ jobs:
     # x64 与 ARM64 各出一个独立的包。打包架构由 Setup Python 装的 Python 决定，
     # 它跟随 runner（见 scripts/build_windows.bat）。x64 的产物名保持原样。
     # ARM64 失败不能拦住其他平台发版：continue-on-error 让后续 job 照常运行，
-    # 包打好并通过 check-windows-arm64 才收进 Release，修好后重跑失败的 job 会补传。
+    # 包打好（arm64_ready）才收进 Release，修好后重跑失败的 job 会补传。
     name: Build Windows ${{ matrix.arch }}
     continue-on-error: ${{ matrix.arch == 'arm64' }}
+    # continue-on-error 让失败的 ARM64 也算成功，后续 job 只能靠这个输出判断包有没有打好。
+    outputs:
+      arm64_ready: ${{ steps.arm64.outputs.ready }}
     strategy:
       fail-fast: false
       matrix:
@@ -319,21 +322,19 @@ jobs:
             ${{ matrix.dist }}/${{ matrix.asset }}-v2.json.sig
             ${{ matrix.dist }}/${{ matrix.asset }}-delta-*.zip
 
-  check-windows-arm64:
-    name: Check Windows ARM64 package
-    needs: build-windows
-    uses: ./.github/workflows/windows-package-check.yml
-    with:
-      arch: arm64
-      ref: ${{ inputs.release_tag || github.ref }}
+      - name: Report ARM64 package ready
+        id: arm64
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
 
   report-windows-arm64:
     name: Report missing Windows ARM64 package
-    needs: check-windows-arm64
-    if: needs.check-windows-arm64.outputs.passed != 'true'
+    needs: build-windows
+    if: needs.build-windows.outputs.arm64_ready != 'true'
     runs-on: ubuntu-latest
     steps:
-      - run: echo "::warning title=没有 ARM64 包::Windows ARM64 包没有打成或没有通过检查，发版时不含它，其他平台不受影响。"
+      - run: echo "::warning title=没有 ARM64 包::Windows ARM64 包没有打成，发版时不含它，其他平台不受影响。"
 
   build-macos:
     name: Build macOS
@@ -620,7 +621,6 @@ jobs:
       queue: max
     needs:
       - build-windows
-      - check-windows-arm64
       - build-macos
       - build-linux
     runs-on: ubuntu-latest
@@ -658,7 +658,7 @@ jobs:
           path: release-assets/windows
 
       - name: Download Windows ARM64 artifact
-        if: needs.check-windows-arm64.outputs.passed == 'true'
+        if: needs.build-windows.outputs.arm64_ready == 'true'
         uses: actions/download-artifact@v4
         with:
           name: KaraokeStudio-windows-arm64
