@@ -4301,6 +4301,7 @@ class SubtitleRenderWindow(QWidget):
         # Preserve the existing optional unified-player runtime ownership.
 
         self._property_panel.styleChanged.connect(self._apply_style)
+        self._property_panel.styleEditBoundary.connect(self._finish_style_edit)
         self._property_panel.undoRequested.connect(self._undo_edit)
         self._property_panel.redoRequested.connect(self._redo_edit)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)
@@ -7621,6 +7622,11 @@ class SubtitleRenderWindow(QWidget):
                 old.get(key), new.get(key), child_prefix, depth - 1
             )
         return paths
+
+    def _finish_style_edit(self) -> None:
+        """A completed gesture must not merge with the next adjustment."""
+        if self._undo_stack and self._undo_stack[-1][0] == "style":
+            self._undo_stack[-1] = (*self._undo_stack[-1][:4], float("-inf"))
 
     def _record_style_undo(self, previous: Style, current: Style) -> None:
         """字体/布局等属性面板编辑入撤销栈（Ctrl+Z / Ctrl+Y）。"""

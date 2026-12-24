@@ -666,6 +666,13 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     dialog = panel._radial_gradient_dialog
     dialog.rotation_spin.setValue(32.5)
     dialog.flush_edits()
+    dialog.mode_pill._buttons["color"].click()
+    dialog.guides_combo.setCurrentIndex(dialog.guides_combo.findData("all"))
+    dialog.pad.zoom_view(1.25)
+    edits = []
+    dialog.fillEdited.connect(edits.append)
+    assert dialog.mode_pill._buttons["color"].text() == "Color"
+    assert dialog.guides_combo.accessibleName() == "Contours"
     assert dialog.rotation_spin.accessibleName() == "Radial gradient rotation"
     assert dialog.windowTitle() == "Radial gradient"
     assert dialog.target_label.text().startswith("Editing: ")
@@ -675,6 +682,25 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     assert dialog.target_label.text().startswith("編集中：")
     assert dialog.rotation_spin.accessibleName() == "放射状グラデーションの回転角度"
     assert dialog.rotation_spin.value() == panel._current_paint_fill().radial_rotation_deg == 32.5
+    assert dialog.mode_pill._buttons["color"].text() == "色"
+    assert dialog.guides_combo.currentText() == "すべて"
+    assert "ひし形" in dialog.hints.currentWidget().text()
+    assert dialog.pad.view_zoom == 1.25
+    dialog.resize(580, 625)
+    qapp.processEvents()
+    canvas_size = dialog.pad.size()
+    for mode in ("shape", "color"):
+        dialog.mode_pill._buttons[mode].click()
+        qapp.processEvents()
+        hint = dialog.hints.currentWidget()
+        assert hint.height() >= hint.heightForWidth(hint.width())
+        assert dialog.pad.size() == canvas_size
+    _use_catalog(monkeypatch, "zh_CN")
+    qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+    assert dialog.guides_combo.currentText() == "全部"
+    assert dialog.guides_combo.currentData() == "all"
+    assert dialog.pad.view_zoom == 1.25 and dialog.pad.color_mode
+    assert not edits
     dialog.close()
     panel.close()
 

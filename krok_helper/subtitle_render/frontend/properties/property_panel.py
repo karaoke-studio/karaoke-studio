@@ -848,6 +848,7 @@ class PropertyPanel(QWidget):
     _PAGE_SPECS = PROPERTY_PAGE_SPECS
 
     styleChanged = Signal(Style)
+    styleEditBoundary = Signal()
     lineEffectsEdited = Signal(object, str)
     """特效页改了选中的行：每行的新 ``LineEffects``，以及改动的控件名。"""
     pageChanged = Signal(int)
@@ -5725,6 +5726,7 @@ class PropertyPanel(QWidget):
                 self._radial_gradient_dialog = None
 
         dialog.fillEdited.connect(apply_changes)
+        dialog.editBoundary.connect(self.styleEditBoundary)
         dialog.undoRequested.connect(self.undoRequested)
         dialog.redoRequested.connect(self.redoRequested)
         dialog.finished.connect(finished)
@@ -5750,7 +5752,9 @@ class PropertyPanel(QWidget):
         dialog.set_sample(self._radial_preview_sample())
         colors = self._current_editing_karaoke_colors()
         dialog.set_target(
-            getattr(colors, self._current_color_state_key()), self._current_color_layer_key()
+            getattr(colors, self._current_color_state_key()), self._current_color_layer_key(),
+            target_key=(self._current_scheme_key(), self._current_color_subject_key(),
+                        self._current_color_state_key()),
         )
 
     def _radial_preview_sample(self):
