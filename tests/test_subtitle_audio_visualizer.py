@@ -875,6 +875,54 @@ def test_scene_ir_splits_the_beat_only_in_six_eight(tmp_path) -> None:
     assert _scene(tmp_path, **radar, meter="6/8").to_ir()["beat_division"] == 3
     assert "beat_division" not in _scene(tmp_path, **radar, meter="3/4").to_ir()
     assert "beat_division" not in _scene(tmp_path, preset="hud_radar", meter="6/8").to_ir()
+    assert _scene(tmp_path, preset="audio_tunnel", variant="on_beat", meter="6/8").to_ir()["beat_division"] == 3
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("variant", ["on_beat", "pulse"])
+def test_tunnel_is_divided_as_the_song_is_counted(binary, tmp_path, variant) -> None:
+    """同样的鼓点按不同拍号数，隧道的画面就不同；默认的圆环隧道不看拍号。"""
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"meter")
+    samples = _song(4, 0.5, bars=5)
+    frames = {}
+    for shape in (variant, "default"):
+        for meter in ("4/4", "3/4", "2/4"):
+            config = AudioVisualizerConfig(enabled=True, preset="audio_tunnel", variant=shape, meter=meter,
+                                           show_progress=False)
+            features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: samples,
+                                       cache_dir=tmp_path / "cache")
+            ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+            frames[shape, meter] = _render(binary, ir, [3_400])[0].astype(int)
+    for first, second in (("4/4", "3/4"), ("3/4", "2/4"), ("4/4", "2/4")):
+        assert (np.abs(frames[variant, first] - frames[variant, second]).max(axis=2) > 60).sum() > 150
+        assert np.array_equal(frames["default", first], frames["default", second])
+
+
+@pytest.mark.real_skia
+def test_tunnel_on_the_beat_flares_and_depends_only_on_its_time(binary, tmp_path) -> None:
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"beat")
+    config = AudioVisualizerConfig(enabled=True, preset="audio_tunnel", variant="on_beat", meter="4/4",
+                                   show_progress=False)
+    features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: _song(4, 0.5, bars=5),
+                               cache_dir=tmp_path / "cache")
+    ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+    before, on, again = _render(binary, ir, [2_210, 2_310, 2_210])  # 第二小节首拍在 2.25 秒
+    assert np.array_equal(before, again)
+    middle = np.s_[60:210, 160:320]
+    assert on[middle][..., :3].mean() > 1.1 * before[middle][..., :3].mean()
+
+
+@pytest.mark.real_skia
+def test_tunnel_on_the_beat_draws_without_any_beats(binary, tmp_path) -> None:
+    audio = tmp_path / "quiet.wav"
+    audio.write_bytes(b"quiet")
+    config = AudioVisualizerConfig(enabled=True, preset="audio_tunnel", variant="on_beat")
+    features = load_or_analyze(audio, config.analysis_params(), decoder=lambda _path, _sr: np.zeros(4 * SAMPLE_RATE, np.float32),
+                               cache_dir=tmp_path / "cache")
+    ir = VisualizerScene(config.normalized(), features, start_ms=0, end_ms=features.duration_ms).to_ir()
+    assert _render(binary, ir, [2_000])[0][..., :3].max() > 60
 
 
 @pytest.mark.real_skia
@@ -1133,7 +1181,7 @@ def test_editor_edits_are_reported_whole(editor) -> None:
                                                 color_scheme="gold", show_background=False).normalized()
 
 
-def test_editor_offers_the_meter_for_pulse_shapes_only(editor) -> None:
+def test_editor_offers_the_meter_only_where_it_counts(editor) -> None:
     _host, ed, emitted = editor
     ed.set_config(AudioVisualizerConfig(enabled=True, preset="hud_radar"))
     assert not ed._meter_combo.isEnabled()
@@ -1143,6 +1191,82 @@ def test_editor_offers_the_meter_for_pulse_shapes_only(editor) -> None:
     assert emitted[-1].meter == "3/4" and emitted[-1].variant == "pulse"
     ed._cards["dot_wave"].chosen.emit("dot_wave")
     assert emitted[-1].meter == "3/4" and not ed._meter_combo.isEnabled()  # 换预设不丢
+    ed._cards["audio_tunnel"].chosen.emit("audio_tunnel")
+    ed._variant_combo.setCurrentIndex(ed._variant_combo.findData("on_beat"))
+    assert ed._meter_combo.isEnabled()
+
+
+def _drag(widget, *moves, modifiers=None, release=True) -> None:
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtWidgets import QApplication
+
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    start = QPointF(5, 5)
+    steps = [(QEvent.Type.MouseButtonPress, 0, left, left)]
+    steps += [(QEvent.Type.MouseMove, x, none, left) for x in moves]
+    if release:
+        steps.append((QEvent.Type.MouseButtonRelease, moves[-1] if moves else 0, left, none))
+    for kind, x, button, held in steps:
+        at = start + QPointF(x, 0)
+        QApplication.sendEvent(widget, QMouseEvent(kind, at, widget.mapToGlobal(at), button, held,
+                                                   modifiers or Qt.KeyboardModifier.NoModifier))
+
+
+def test_editor_numbers_are_dragged_sideways(editor) -> None:
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QLabel
+
+    host, ed, emitted = editor
+    host.show()
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    spin = ed._offset_x_spin
+    _drag(spin.lineEdit(), 20, 60)
+    assert spin.value() == 30 and emitted[-1].offset_x == 0.3
+    _drag(spin.lineEdit(), -20, -40)
+    assert spin.value() == 10
+    caption = next(label for label in spin.parentWidget().findChildren(QLabel) if label.text() == "水平位置")
+    _drag(caption, 20)
+    assert spin.value() == 20 and emitted[-1].offset_x == 0.2
+    _drag(caption, 20, modifiers=Qt.KeyboardModifier.ShiftModifier)
+    assert spin.value() == 70
+    _drag(caption, 2_000, 1_980)  # 到头之后往回拖立刻生效
+    assert spin.value() == spin.maximum() - 10
+    count = len(emitted)
+    _drag(spin.lineEdit())  # 只点一下：选中数字等待输入
+    assert len(emitted) == count and spin.lineEdit().selectedText()
+    ed.set_config(AudioVisualizerConfig(enabled=False))
+    _drag(spin.lineEdit(), 40)
+    assert spin.value() == 0 and len(emitted) == count
+
+
+def test_editor_reports_a_drag_at_a_steady_pace(editor) -> None:
+    host, ed, emitted = editor
+    host.show()
+    ed.set_config(AudioVisualizerConfig(enabled=True))
+    _drag(ed._offset_y_spin.lineEdit(), *range(4, 81), release=False)
+    assert len(emitted) == 1 and ed._offset_y_spin.scrubbing  # 其余的等画面跟上
+    ed._scrub_pause.timeout.emit()
+    assert len(emitted) == 2 and emitted[-1].offset_y == 0.4
+    ed._scrub_pause.timeout.emit()
+    assert len(emitted) == 2
+    ed._offset_y_spin._end_scrub()
+    assert len(emitted) == 2 and ed._config.offset_y == 0.4 and not ed._scrub_pause.isActive()
+
+
+def test_scrub_hint_follows_the_language(editor) -> None:
+    import json
+
+    from PyQt6.QtWidgets import QLabel
+
+    from krok_helper.subtitle_render.frontend.properties.controls.inputs import SCRUB_HINT
+
+    _host, ed, _emitted = editor
+    for spin in ed._number_spins:
+        assert spin.toolTip().endswith("\n" + SCRUB_HINT)
+        assert any(label.toolTip() == SCRUB_HINT for label in spin.parentWidget().findChildren(QLabel))
+    catalog = json.loads(Path("krok_helper/assets/i18n/render_properties.json").read_text(encoding="utf-8"))
+    assert all(catalog["RenderProperties"][SCRUB_HINT])
 
 
 def test_every_preset_is_implemented() -> None:

@@ -3,6 +3,7 @@
 No full IR is built or diffed on the update path. Unsupported edits retain the
 canonical compiler. A candidate becomes reusable only after native acceptance.
 """
+from copy import deepcopy
 from dataclasses import dataclass, fields, is_dataclass
 import json
 from threading import RLock
@@ -37,7 +38,8 @@ def encode_preview_scene(ir):
 def _key(tracks, style, options):
     return (capabilities_generation(), _signature((tracks, style), colors=True, animations=True),
             value_signature({k: v for k, v in options.items()
-                if k not in {'metrics_session', 'layout_cache', 'extra_tracks', 'missing_fallbacks', 'on_layout'}}))
+                if k not in {'metrics_session', 'layout_cache', 'extra_tracks', 'missing_fallbacks', 'on_layout',
+                             'audio_visualizer'}}))
 
 
 def _signature(value, *, colors=False, animations=False):
@@ -102,6 +104,22 @@ def _palettes(tracks, style, duration):
     return tuple(result)
 
 
+_SONG_INFO_PLACE = ('offset_y', 'scale')
+
+
+def _visualizer_update(base, wanted):
+    """``(True, description)`` when ``wanted`` needs no new fonts or word shapes."""
+    if wanted is None:
+        return True, None
+    info = wanted.get('song_info')
+    if not info:
+        return True, wanted
+    known = (base.visualizer or {}).get('song_info')
+    if not known or any(known.get(key) != info.get(key) for key in {*known, *info} - {*_SONG_INFO_PLACE}):
+        return False, None
+    return True, {**wanted, 'song_info': {**base.compiled_song_info, **{key: info[key] for key in _SONG_INFO_PLACE}}}
+
+
 @dataclass(frozen=True)
 class _Base:
     resource_id: str
@@ -112,6 +130,8 @@ class _Base:
     bindings: tuple
     color_supported: bool
     animation_sensitive: bool
+    visualizer: dict | None = None  # As the caller described it, before its words were compiled.
+    compiled_song_info: dict | None = None
 
 
 class SkiaSceneCompiler:
@@ -151,7 +171,8 @@ class SkiaSceneCompiler:
             with self._lock:
                 base = self._base
             if base is not None and base.key == key and not force_full:
-                update = self._update(base, tracks, style, color_key, options.get('duration_ms'))
+                update = self._update(base, tracks, style, color_key, options.get('duration_ms'),
+                                      options.get('audio_visualizer'))
                 if update is not None:
                     # Preserve the established per-preparation content check;
                     # metadata and same-size/mtime replacements are insufficient.
@@ -195,13 +216,17 @@ class SkiaSceneCompiler:
             palettes = _palettes(tracks, style, options.get('duration_ms'))
             stable = key == _key(tracks, style, options)
         candidate = (_Base(resource_id, key, color_key, palettes, tuple(snapshot.get('resources', ())),
-                           tuple(bindings), color_supported, animation_sensitive)
+                           tuple(bindings), color_supported, animation_sensitive,
+                           deepcopy(options.get('audio_visualizer')),
+                           (ir.get('audio_visualizer') or {}).get('song_info'))
                      if snapshot.get('primary', False) and stable else None)
         with self._lock:
             self._candidate = candidate
         return ir
 
-    def _update(self, base, tracks, style, color_key, duration):
+    def _update(self, base, tracks, style, color_key, duration, visualizer=None):
+        if visualizer != base.visualizer:
+            return self._update_visualizer(base, tracks, style, color_key, visualizer)
         colors = {}
         if base.color_key != color_key:
             if not base.color_supported:
@@ -231,3 +256,24 @@ class SkiaSceneCompiler:
                                exit if out_ms > 0 and old_exit != 'none' else 'none'])
         return {'skia_update': True, 'skia_resource_id': base.resource_id,
                 'colors': [[old, new] for old, new in colors.items() if old != new], 'animations': animations}
+
+    def _update_visualizer(self, base, tracks, style, color_key, visualizer):
+        """Only the layer under the subtitles changed: every line stays as the base has it.
+
+        The message deliberately has no line state. A sidecar that does not know this
+        update rejects it, and the caller then sends the whole scene.
+        """
+        if base.color_key != color_key:
+            return None
+        appearances = []
+        for track in tracks:
+            effective = style_for_track(style, track)
+            section_edge_context(track, effective)
+            appearances.append([style_for_line(effective, line) for line in track.lines])
+        for source, index, entry, exit, _in_ms, _out_ms in base.bindings:
+            if source >= 0 and (appearances[source][index].entry_anim, appearances[source][index].exit_anim) != (entry, exit):
+                return None
+        reusable, description = _visualizer_update(base, visualizer)
+        if not reusable:
+            return None
+        return {'skia_update': True, 'skia_resource_id': base.resource_id, 'audio_visualizer': description}

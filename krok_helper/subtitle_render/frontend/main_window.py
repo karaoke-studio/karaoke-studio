@@ -7472,7 +7472,7 @@ class SubtitleRenderWindow(QWidget):
             )
             audio = visualizer_audio_path(self._background_source, self._video_path, separate_audio)
         if audio is None:
-            self._audio_visualizer_request = None
+            self._audio_visualizer_request = self._audio_visualizer_running = None
             self._audio_visualizer_generation = getattr(self, "_audio_visualizer_generation", 0) + 1
             self._preview_panel.set_audio_visualizer(None)
             return
@@ -7482,6 +7482,13 @@ class SubtitleRenderWindow(QWidget):
         request = (config.normalized(), str(audio), start_ms, end_ms)
         if request == getattr(self, "_audio_visualizer_request", None):
             return
+        analysis = (str(audio), config.analysis_params())
+        if analysis == getattr(self, "_audio_visualizer_running", None):
+            # 同一首歌的分析还在进行（例如正在拖动位置）：等它完成后再按最新设置准备，
+            # 不为每一步各开一个线程。
+            self._audio_visualizer_waiting = True
+            return
+        self._audio_visualizer_running, self._audio_visualizer_waiting = analysis, False
         self._audio_visualizer_request = request
         self._audio_visualizer_generation = getattr(self, "_audio_visualizer_generation", 0) + 1
         thread = QThread(self)
@@ -7510,6 +7517,13 @@ class SubtitleRenderWindow(QWidget):
     def _on_audio_visualizer_prepared(self, generation: int, scene: object, error: object) -> None:
         if generation != getattr(self, "_audio_visualizer_generation", 0):
             return  # 设置或音频已变，丢弃过期结果
+        self._audio_visualizer_running = None
+        waiting = getattr(self, "_audio_visualizer_waiting", False)
+        self._audio_visualizer_waiting = False
+        if waiting and error is not None:  # 旧设置的错误不必报告，最新设置会自己得出结果
+            self._audio_visualizer_request = None
+            self._refresh_audio_visualizer()
+            return
         if error is not None:
             self._audio_visualizer_request = None
             self._preview_panel.set_audio_visualizer(None)
@@ -7522,6 +7536,8 @@ class SubtitleRenderWindow(QWidget):
             )
             return
         self._preview_panel.set_audio_visualizer(scene)
+        if waiting:
+            self._refresh_audio_visualizer()
 
     def _apply_style(self, style: Style) -> None:
         previous = self._style

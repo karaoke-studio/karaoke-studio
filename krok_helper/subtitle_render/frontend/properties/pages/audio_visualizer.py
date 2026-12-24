@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from PyQt6.QtCore import QRectF, QSize, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QWidget
+from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
@@ -48,6 +48,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
     edge_placement,
+    follows_meter,
     has_decor,
     strip_placement,
     variants_for,
@@ -61,7 +62,8 @@ from krok_helper.subtitle_render.frontend.properties.color_controls import (
     selected_color_value,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
-    NoWheelSpinBox,
+    SCRUB_HINT,
+    ScrubSpinBox,
     WheelFocusedFontComboBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import property_field, property_section
@@ -101,6 +103,7 @@ VARIANT_LABELS = {
     ("particle_halo", "pulse"): "律动星尘",
     ("audio_tunnel", "default"): "圆环隧道",
     ("audio_tunnel", "hexagon"): "六边形隧道",
+    ("audio_tunnel", "on_beat"): "踩拍圆环",
     ("audio_tunnel", "pulse"): "律动隧道",
     ("hud_radar", "default"): "仪表盘",
     ("hud_radar", "sweep"): "雷达扫描",
@@ -136,6 +139,7 @@ _LOOP_START_MS = 400
 _LOOP_SPAN_MS = 3160
 _FRAME_INTERVAL_MS = 40
 _TYPING_PAUSE_MS = 400
+_SCRUB_PAUSE_MS = 120  # about what the preview needs to show one change
 
 
 def variant_label(preset: str, variant: str) -> str:
@@ -294,6 +298,15 @@ class _PresetGallery(QWidget):
             self._arrange(columns)
 
 
+def _scrub_field(label: str, spin: ScrubSpinBox) -> QWidget:
+    """A number under its caption; both can be dragged sideways."""
+    field = property_field(label, spin)
+    caption_label = field.findChild(QLabel)
+    spin.add_handle(caption_label)
+    bind(caption_label.setToolTip, SCRUB_HINT)
+    return field
+
+
 class AudioVisualizerEditor:
     """Builds the section and keeps its controls in step with one ``AudioVisualizerConfig``."""
 
@@ -304,8 +317,14 @@ class AudioVisualizerEditor:
         self._config = AudioVisualizerConfig()
         self._syncing = False
         self._waiting_thumbnails: list[tuple] = []
+        self._number_spins: list[ScrubSpinBox] = []
         section, layout = property_section("音频可视化", switch=True)
         self.section = section
+        self._scrub_unsent = False
+        self._scrub_pause = QTimer(section)
+        self._scrub_pause.setSingleShot(True)
+        self._scrub_pause.setInterval(_SCRUB_PAUSE_MS)
+        self._scrub_pause.timeout.connect(self._send_scrub)
         self._enabled = section.header_switch
         self._enabled.toggled.connect(lambda checked: self._update(enabled=bool(checked)))
         bind(self._enabled.setToolTip, "启用音频可视化")
@@ -340,13 +359,9 @@ class AudioVisualizerEditor:
         self._scheme_combo.currentIndexChanged.connect(
             lambda _index: self._update(color_scheme=str(self._scheme_combo.currentData() or "default"))
         )
-        self._intensity_spin = NoWheelSpinBox(section)
-        self._intensity_spin.setRange(round(INTENSITY_MIN * 100), round(INTENSITY_MAX * 100))
+        self._intensity_spin = self._percent_spin(
+            "intensity", round(INTENSITY_MIN * 100), round(INTENSITY_MAX * 100), "频谱高度的倍率，100% 为预设原样。")
         self._intensity_spin.setSingleStep(5)
-        self._intensity_spin.setSuffix(" %")
-        self._intensity_spin.setKeyboardTracking(False)
-        self._intensity_spin.valueChanged.connect(lambda value: self._update(intensity=value / 100.0))
-        bind(self._intensity_spin.setToolTip, "频谱高度的倍率，100% 为预设原样。")
 
         self._meter_combo = FluentComboBox(section)
         for meter in VISUALIZER_METERS:
@@ -355,14 +370,14 @@ class AudioVisualizerEditor:
             lambda _index: self._update(meter=str(self._meter_combo.currentData() or METER_AUTO))
         )
         bind(self._meter_combo.setToolTip,
-             "决定哪一拍是小节的强拍，只对「律动」形态有效。自动只区分 4/4 和 3/4；2/4、6/8 或判断不对时请手动选择。")
+             "决定哪一拍是小节的强拍，只对「律动」和「踩拍」形态有效。自动只区分 4/4 和 3/4；2/4、6/8 或判断不对时请手动选择。")
 
         fields = QGridLayout()
         fields.setContentsMargins(0, 0, 0, 0)
         fields.setSpacing(8)
         fields.addWidget(property_field("形态", self._variant_combo), 0, 0)
         fields.addWidget(property_field("配色", self._scheme_combo), 0, 1)
-        fields.addWidget(property_field("强度", self._intensity_spin), 0, 2)
+        fields.addWidget(_scrub_field("强度", self._intensity_spin), 0, 2)
         fields.addWidget(property_field("拍号", self._meter_combo), 1, 0)
         layout.addLayout(fields)
 
@@ -388,10 +403,10 @@ class AudioVisualizerEditor:
         place_fields = QGridLayout()
         place_fields.setContentsMargins(0, 0, 0, 0)
         place_fields.setSpacing(8)
-        place_fields.addWidget(property_field("水平位置", self._offset_x_spin), 0, 0)
-        place_fields.addWidget(property_field("垂直位置", self._offset_y_spin), 0, 1)
-        place_fields.addWidget(property_field("大小", self._scale_spin), 0, 2)
-        place_fields.addWidget(property_field("旋转", self._rotation_spin), 1, 0)
+        place_fields.addWidget(_scrub_field("水平位置", self._offset_x_spin), 0, 0)
+        place_fields.addWidget(_scrub_field("垂直位置", self._offset_y_spin), 0, 1)
+        place_fields.addWidget(_scrub_field("大小", self._scale_spin), 0, 2)
+        place_fields.addWidget(_scrub_field("旋转", self._rotation_spin), 1, 0)
         turn_row = QHBoxLayout()
         turn_row.setContentsMargins(0, 0, 0, 0)
         turn_row.setSpacing(16)
@@ -482,16 +497,18 @@ class AudioVisualizerEditor:
 
     # ------------------------------------------------------------------ building blocks
 
-    def _percent_spin(self, field: str, low: int, high: int, tip: str) -> NoWheelSpinBox:
+    def _percent_spin(self, field: str, low: int, high: int, tip: str) -> ScrubSpinBox:
         return self._number_spin(field, low, high, " %", 100.0, tip)
 
-    def _number_spin(self, field: str, low: int, high: int, suffix: str, per_unit: float, tip: str) -> NoWheelSpinBox:
-        spin = NoWheelSpinBox(self.section)
+    def _number_spin(self, field: str, low: int, high: int, suffix: str, per_unit: float, tip: str) -> ScrubSpinBox:
+        spin = ScrubSpinBox(self.section)
         spin.setRange(low, high)
         spin.setSuffix(suffix)
         spin.setKeyboardTracking(False)
         spin.valueChanged.connect(lambda value: self._update(**{field: value / per_unit}))
-        bind(spin.setToolTip, tip)
+        spin.scrubFinished.connect(self._finish_scrub)
+        bind(spin.set_tip, tip)
+        self._number_spins.append(spin)
         return spin
 
     def _turn_check(self, label: str, field: str, tip: str) -> CheckBox:
@@ -539,8 +556,8 @@ class AudioVisualizerEditor:
         rows.addWidget(property_field("歌手", self._artist_edit), 0, 1)
         rows.addWidget(property_field("字体", self._info_font_combo), 1, 0)
         rows.addWidget(property_field("封面位置", self._cover_place_combo), 1, 1)
-        rows.addWidget(property_field("信息栏位置", self._info_offset_spin), 2, 0)
-        rows.addWidget(property_field("信息栏大小", self._info_scale_spin), 2, 1)
+        rows.addWidget(_scrub_field("信息栏位置", self._info_offset_spin), 2, 0)
+        rows.addWidget(_scrub_field("信息栏大小", self._info_scale_spin), 2, 1)
         rows.addWidget(self._info_bold_check, 3, 0)
         rows.setColumnStretch(0, 1)
         rows.setColumnStretch(1, 1)
@@ -641,7 +658,7 @@ class AudioVisualizerEditor:
                 card.set_selected(preset == config.preset)
             for control in self._controls:
                 control.setEnabled(config.enabled)
-            self._meter_combo.setEnabled(config.enabled and config.variant == "pulse")
+            self._meter_combo.setEnabled(config.enabled and follows_meter(config.variant))
             self._strip_button.setEnabled(strip_placement(config.preset, config.variant) is not None)
             self._decor_check.setEnabled(config.enabled and has_decor(config.preset, config.variant))
         finally:
@@ -679,8 +696,29 @@ class AudioVisualizerEditor:
     def _report(self, updated: AudioVisualizerConfig) -> None:
         if updated == self._config:
             return
+        if any(spin.scrubbing for spin in self._number_spins):
+            # Being dragged: the picture follows at a pace it can keep up with; the
+            # other controls and the thumbnails wait for the button to be let go.
+            self._config = updated
+            self._scrub_unsent = True
+            if not self._scrub_pause.isActive():
+                self._send_scrub()
+            return
         self.set_config(updated)
         self._host.audioVisualizerChanged.emit(updated)
+
+    def _send_scrub(self) -> None:
+        if self._scrub_unsent:
+            self._scrub_unsent = False
+            self._scrub_pause.start()
+            self._host.audioVisualizerChanged.emit(self._config)
+
+    def _finish_scrub(self) -> None:
+        self._scrub_pause.stop()
+        unsent, self._scrub_unsent = self._scrub_unsent, False
+        self.set_config(self._config)
+        if unsent:
+            self._host.audioVisualizerChanged.emit(self._config)
 
     def _refresh_thumbnails(self) -> None:
         from krok_helper.subtitle_render.engine.visualizer.cache import ANALYSIS_VERSION

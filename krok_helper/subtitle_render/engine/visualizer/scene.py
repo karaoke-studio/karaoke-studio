@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     COVER_CORNER,
     VISUALIZER_PRESETS,
     AudioVisualizerConfig,
+    follows_meter,
 )
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.engine.visualizer.cache import (
@@ -62,7 +63,7 @@ class VisualizerScene:
                 "rate": self.features.rate,
             },
         }
-        if config.meter == "6/8" and config.variant == "pulse":
+        if config.meter == "6/8" and follows_meter(config.variant):
             ir["beat_division"] = 3  # 一拍是附点四分音符，内含三个八分音符
         if config.color_scheme == COLOR_SCHEME_CUSTOM:
             ir["custom_colors"] = list(config.custom_colors)

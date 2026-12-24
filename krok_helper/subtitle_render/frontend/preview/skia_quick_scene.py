@@ -109,6 +109,12 @@ class _PrepareScene(QRunnable):
             self.result.finished.emit(self.revision, data, '', False)
 
 
+def _only_visualizer_differs(old, new) -> bool:
+    before, after = dict(old[2]), dict(new[2])
+    shown = before.pop('audio_visualizer', None), after.pop('audio_visualizer', None)
+    return None not in shown and shown[0] != shown[1] and old[0] is new[0] and old[1] == new[1] and before == after
+
+
 class SkiaQuickScene(QObject):
     preparation_failed = pyqtSignal(str)
     # What Skia left out of the accepted scene because it cannot draw it (localized).
@@ -120,6 +126,8 @@ class SkiaQuickScene(QObject):
         self._revision = 0
         self._pending = None
         self._active_source = None
+        self._requested = None  # the inputs being prepared, until the renderer answers
+        self._held = None
         self._retried_missing_revision = -1
         self._running = None
         self._font_steps = None
@@ -140,16 +148,37 @@ class SkiaQuickScene(QObject):
         canvas.scene_prepared.connect(self._native_prepared)
 
     def set_scene(self, track, style, **options) -> int:
+        inputs = (track, style, options)
+        if self._requested is not None and _only_visualizer_differs(self._requested, inputs):
+            # One of its numbers is being dragged. Every new revision drops the one being
+            # prepared, which would freeze the picture: finish that one, then show the latest.
+            self._held = inputs
+            return self._revision
+        self._requested = self._held = None
         self._revision += 1
         if not self._canvas.reserve_scene(self._revision):
             raise RuntimeError(t("Skia 预览场景版本必须递增"))
+        self._requested = inputs
         self._pending = (self._revision, track, style, options)
         self._active_source = None
         self._font_steps = None
         self._timer.start()
         return self._revision
 
+    def _prepare_again(self) -> None:
+        """The latest inputs once more, under a new revision."""
+        track, style, options = self._held or self._active_source[1:]
+        self._requested = None
+        self.set_scene(track, style, **options)
+
+    def _finish_request(self) -> None:
+        held, self._requested, self._held = self._held, None, None
+        if held is not None:
+            track, style, options = held
+            self.set_scene(track, style, **options)
+
     def clear(self) -> None:
+        self._requested = self._held = None
         self._revision += 1
         self._pending = None
         self._active_source = None
@@ -248,10 +277,12 @@ class SkiaQuickScene(QObject):
                 self._timer.start()
                 return
             self.preparation_failed.emit(localized_processing_message(error))
+            self._finish_request()
         else:
             self._submitted = (revision, getattr(task, 'resource_id', None), getattr(task, 'incremental', False))
             if not self._canvas.configure_scene(data, revision):
                 self.preparation_failed.emit(t("Skia 预览场景配置已失效"))
+                self._finish_request()
 
     def _native_prepared(self, revision, accepted: bool, error: str) -> None:
         if revision != self._revision:
@@ -263,20 +294,20 @@ class SkiaQuickScene(QObject):
                 self._accepted = submitted[1]
             if self._omission is not None and self._omission.notices:
                 self.omitted.emit(localized_processing_message(omission_summary(self._omission.notices)))
+            self._finish_request()
         elif submitted is not None and submitted[0] == revision and submitted[2] and self._active_source is not None:
             # The base may have been superseded before native prepared it.
             # Retry once with a fresh full configuration and a new revision.
             self._compiler.clear()
             self._accepted = None
-            _, track, style, options = self._active_source
-            self.set_scene(track, style, **options)
+            self._prepare_again()
         elif (self._omission is not None and self._active_source is not None
               and self._omission.advance(str(error))):
             # The sidecar rejected what Python accepted: leave out one more
             # kind of element and prepare again under a new revision.
             self._carried_omission = self._omission
-            _, track, style, options = self._active_source
-            self.set_scene(track, style, **options)
+            self._prepare_again()
         else:
             self._fonts.clear()
             self.preparation_failed.emit(error)
+            self._finish_request()

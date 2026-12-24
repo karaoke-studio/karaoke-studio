@@ -112,6 +112,37 @@ Rhythm rhythmAt(const VisualizerFeatures& features, double audioMs) {
     return rhythm;
 }
 
+int beatsPerBar(const VisualizerFeatures& features) {
+    std::vector<int> lengths;
+    int last = -1;
+    for (int i = 0; i < int(features.beats.size()); ++i) {
+        if (!features.beats[std::size_t(i)].bar) continue;
+        if (last >= 0) lengths.push_back(i - last);
+        last = i;
+    }
+    if (lengths.empty()) return 4;
+    // A pause can cut a bar short; most of them are whole.
+    std::nth_element(lengths.begin(), lengths.begin() + std::ptrdiff_t(lengths.size() / 2), lengths.end());
+    return std::clamp(lengths[lengths.size() / 2], 2, 6);
+}
+
+std::vector<Strike> strikes(const VisualizerFeatures& features, int parts, int division, float until) {
+    std::vector<Strike> out;
+    float target = 0.f;
+    for (std::size_t i = 0; i < features.beats.size() && features.beats[i].seconds <= until; ++i) {
+        const VisualizerBeat& beat = features.beats[i];
+        target = beat.bar ? std::floor(target + 1.f - 1e-3f) : target + 1.f / float(parts);
+        out.push_back({beat.seconds, target, beat.bar, true});
+        if (division < 2 || i + 1 >= features.beats.size()) continue;
+        const float step = (features.beats[i + 1].seconds - beat.seconds) / float(division);
+        for (int k = 1; k < division && beat.seconds + step * float(k) <= until && step < 1.f; ++k) {
+            target += 1.f / float(parts);
+            out.push_back({beat.seconds + step * float(k), target, false, false});
+        }
+    }
+    return out;
+}
+
 NoteMap::NoteMap(const VisualizerFeatures& features, int count, float lowHz, float highHz)
     : count_(count), low_(lowHz), high_(highHz), notes_(source(features.spectrum)), struck_(source(features.snap)) {}
 

@@ -455,8 +455,14 @@ class PreviewGraphicsView(QGraphicsView):
         """音频可视化场景描述（:meth:`VisualizerScene.to_ir`）；None = 不画。"""
         if scene == self._audio_visualizer:
             return
+        appears_or_goes = scene is None or self._audio_visualizer is None
         self._audio_visualizer = scene
-        self._subtitle_changed()
+        if appears_or_goes:
+            self._subtitle_changed()
+        elif not self._defer_subtitles():
+            # The shown picture stays until the next one is ready; clearing it for every
+            # step of a dragged number would make the preview flash.
+            self._submit_subtitles()
 
     @property
     def preview_pending(self) -> bool:

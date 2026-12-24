@@ -110,7 +110,8 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
     VISUALIZER_PRESET_AUDIO_TUNNEL: (
         VARIANT_DEFAULT,  # 圆环隧道
         "hexagon",
-        "pulse",  # 每个音点亮隧道壁上的一格，随节拍冲向镜头
+        "on_beat",  # 圆环隧道，圆环按节拍出发，每拍一道亮环
+        "pulse",  # 每个音点亮隧道壁上的一格，随节拍冲向镜头，拍点按拍号轮流点亮一格
     ),
     VISUALIZER_PRESET_HUD_RADAR: (
         VARIANT_DEFAULT,  # 仪表盘
@@ -346,7 +347,7 @@ class AudioVisualizerConfig:
             attack_ms=normalized.attack_ms,
             release_ms=normalized.release_ms,
             # 其他形态不画小节：换拍号不必重新分析。
-            meter=normalized.meter if normalized.variant == "pulse" else METER_AUTO,
+            meter=normalized.meter if follows_meter(normalized.variant) else METER_AUTO,
         )
 
 
@@ -510,6 +511,11 @@ def strip_placement(preset: str, variant: str) -> Optional[dict[str, Any]]:
     }
 
 
+def follows_meter(variant: str) -> bool:
+    """这种形态按小节和拍子作画，拍号对它有意义。"""
+    return variant in {"pulse", "on_beat"}
+
+
 def has_decor(preset: str, variant: str) -> bool:
     """这种形态有没有可以关掉的漂浮装饰（隧道与粒子光环的粒子就是频谱本身）。"""
     return variant == "pulse" or preset not in {VISUALIZER_PRESET_AUDIO_TUNNEL, VISUALIZER_PRESET_PARTICLE_HALO}
@@ -554,6 +560,7 @@ __all__ = [
     "PLACEMENT_EDGES",
     "edge_placement",
     "strip_placement",
+    "follows_meter",
     "has_decor",
     "with_shape",
     "with_song_details",

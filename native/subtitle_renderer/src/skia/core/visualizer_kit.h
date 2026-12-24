@@ -145,6 +145,18 @@ struct Rhythm {
 };
 Rhythm rhythmAt(const VisualizerFeatures& features, double audioMs);
 
+// How many beats the song's bars have.
+int beatsPerBar(const VisualizerFeatures& features);
+
+// A step through the bar, for pictures cut into as many parts as the song is counted in: when it
+// falls, and where it leads in turns - a whole number on the first beat of a bar.
+struct Strike {
+    float seconds = 0, target = 0;
+    bool bar = false, beat = true; // `beat` is false for the steps in between, in 6/8
+};
+// `parts` steps to a bar, `division` of them to a beat.
+std::vector<Strike> strikes(const VisualizerFeatures& features, int parts, int division, float until);
+
 // Which pitches are sounding, and nothing else: what the "pulse" shapes draw. `count` bands evenly
 // spaced in pitch; each is measured mostly against what it reaches over the song, so a melody
 // shows beside the bass, and whatever half of the bands do at a moment counts as silence.

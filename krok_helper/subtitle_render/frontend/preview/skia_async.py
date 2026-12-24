@@ -149,6 +149,16 @@ class SkiaAsyncSubtitleRenderer(QObject):
             self._state_epoch += 1
             self._version += 1
 
+    def _still_shows(self, state, target) -> bool:
+        """Only the audio visualizer has changed since: an older frame is a step on the way.
+
+        While one of its numbers is dragged, changes come faster than a slow machine draws
+        them; dropping every overtaken frame would freeze the picture until the drag ends.
+        """
+        current = self._state
+        return (current is not None and target == self._target and current[:6] == state[:6]
+                and current[6] is not None and state[6] is not None)
+
     def set_render_target(self, width, height, device_pixel_ratio=1.0):
         target = (max(int(width), 1), max(int(height), 1), max(float(device_pixel_ratio), 0.1))
         with self._condition:
@@ -279,7 +289,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                     retry_count = 0
                     missing_reprepare_count = 0
                     with self._condition:
-                        valid = (not self._stopped and version == self._version
+                        valid = (not self._stopped and (version == self._version or self._still_shows(state, target))
                                  and not self._font_change_pending
                                  and font_generation == capabilities_generation())
                     if valid:

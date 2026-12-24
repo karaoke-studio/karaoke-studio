@@ -2,7 +2,8 @@
 // camera. Whatever the music did at that moment stays with the ring: its two arcs are as long,
 // and turned as far, as the song was loud. Dots sit on the arcs' ends, every fifth ring burns
 // white, and the closer a ring comes the further it falls out of focus. The "hexagon" shape
-// sends hexagons instead. A dark disc (or the cover) covers the vanishing point.
+// sends hexagons instead. "on_beat" sends the rings in time with the song: see beatRings.
+// A dark disc (or the cover) covers the vanishing point.
 #include "visualizer_kit.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -58,7 +59,71 @@ struct Ring {
     float seconds = 0; // when it left
     float blur = 0;    // radius of the lens blur where the ring is now
     float burn = 0;    // the ring still being made at the centre lights up when the music is loud
+    float middle = 0;  // where its first arc points, in degrees
+    float weight = 1;  // on the beat: how much the ring counts among the others
 };
+
+// In time with the song, a ring leaves on every beat and a few in between, about as densely as
+// in the template. The camera is pushed on by every beat.
+constexpr double kShoveMs = 150.0;
+double travelled(const VisualizerFeatures& features, double audioMs) {
+    double distance = .74 * audioMs;
+    for (const VisualizerBeat& beat : features.beats) {
+        const double since = audioMs - double(beat.seconds) * 1000.0;
+        if (since <= 0.0) break;
+        distance += kShoveMs * double(beat.strength) * (beat.bar ? 1.3 : 1.) * (1.0 - std::exp(-since / 100.0));
+    }
+    return distance;
+}
+
+struct Departure {
+    double ms = 0;
+    float middle = 0, burn = 0, weight = 1;
+    int phase = 2; // as the index of a ring in the template: 0 burns, 1 carries the thin lines and a wall
+};
+// Every departure from `from` to `to`, oldest first. The arcs turn half a circle in a bar, which
+// brings them upright again on its first beat: the burning rings stand along four, three or two
+// axes, as the song is counted (six in 6/8).
+std::vector<Departure> departures(const AudioVisualizer& visualizer, double from, double to) {
+    const auto& beats = visualizer.features->beats;
+    std::vector<Departure> out;
+    if (beats.size() < 2) {
+        for (auto k = std::int64_t(std::max(std::ceil(from / kCircles.emitMs), 0.0)); double(k) * kCircles.emitMs <= to; ++k)
+            out.push_back({double(k) * kCircles.emitMs, float(k % 40) * 9.f, k % 5 == 0 ? 1.f : 0.f, 1.f, int(k % 5)});
+        return out;
+    }
+    const int division = visualizer.beatDivision, parts = beatsPerBar(*visualizer.features) * division;
+    std::vector<float> lengths;
+    for (std::size_t i = 1; i < beats.size(); ++i) lengths.push_back(beats[i].seconds - beats[i - 1].seconds);
+    std::nth_element(lengths.begin(), lengths.begin() + std::ptrdiff_t(lengths.size() / 2), lengths.end());
+    const double usual = std::max(double(lengths[lengths.size() / 2]) * 1000.0, 120.0);
+    int share = division; // rings to a beat
+    while (usual / double(share) > kCircles.emitMs * 1.42 && share < 24) share *= 2;
+    const double step = usual / double(share);
+    const auto plain = [&](double ms, float target, int phase) {
+        if (ms >= std::max(from, 0.0) && ms <= to) out.push_back({ms, 180.f * target - 90.f, 0.f, .8f, phase});
+    };
+    // Before the first beat, and after the last, the rings keep the pace.
+    const double first = double(beats.front().seconds) * 1000.0;
+    for (int k = int(first / step); k >= 1; --k) plain(first - step * k, 1.f - float(k) / float(share * parts / division), 2);
+    const auto steps = strikes(*visualizer.features, parts / division, 1, float(to / 1000.0) + 60.f);
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const double at = double(steps[i].seconds) * 1000.0;
+        if (at > to) break;
+        const bool last = i + 1 >= steps.size();
+        const double gap = last ? to + step - at : double(steps[i + 1].seconds) * 1000.0 - at;
+        if (at + gap < from) continue;
+        const int count = last ? int(gap / step) + 1 : std::max(int(std::lround(gap / step)), 1);
+        const float ahead = last ? float(count) / float(share * parts / division) : steps[i + 1].target - steps[i].target;
+        if (at >= std::max(from, 0.0))
+            out.push_back({at, 180.f * steps[i].target - 90.f, steps[i].bar ? 1.f : .4f + .35f * beats[i].strength,
+                           steps[i].bar ? 1.45f : 1.f, 0});
+        for (int k = 1; k < count; ++k)
+            plain(last ? at + step * k : at + gap * double(k) / double(count),
+                  steps[i].target + ahead * float(k) / float(count), steps[i].bar && k == 1 ? 1 : 2);
+    }
+    return out;
+}
 
 // The lens keeps the middle sharp and blurs with the square of the distance from it.
 float lensBlur(float radius, float unit) {
@@ -206,8 +271,7 @@ void drawCircleRing(SkCanvas& canvas, const Palette& colors, const Ring& ring, f
                     float unit, float alpha) {
     const float radius = 110.f * ring.scale;
     const float share = std::clamp((1.02f * ring.level - .13f) * intensity, .015f, .97f); // of half the circle
-    const float turned = 68.f + 30.f * ring.seconds + 120.f * (1.3f * ring.level - .278f);
-    const float middle = std::fmod(turned, 360.f), sweep = share * 180.f;
+    const float middle = ring.middle, sweep = share * 180.f;
     const std::int64_t phase = ((ring.index % 5) + 5) % 5;
     if (phase == 1) {
         // Thin lines in the arcs' gaps.
@@ -217,7 +281,13 @@ void drawCircleRing(SkCanvas& canvas, const Palette& colors, const Ring& ring, f
                        alpha * .7f);
     }
     const SkPath path = arcs(center, radius, middle, sweep);
-    drawNeonArms(canvas, colors, path, ring, phase == 0 ? 1.f : ring.burn, unit, alpha);
+    // The rings of the template all count the same; on the beat, `burn` says how hard each one is hit.
+    const bool counted = ring.weight != 1.f || ring.burn > 0.f;
+    drawNeonArms(canvas, colors, path, ring, phase == 0 && !counted ? 1.f : ring.burn, unit,
+                 alpha * std::min(ring.weight, 1.f));
+    if (ring.weight > 1.f) // the first beat of a bar closes the circle
+        strokeSoft(canvas, arcs(center, radius, middle + 90.f, 180.f - sweep), mix(colors.line, SkColor4f{1, 1, 1, 1}, .45f),
+                   2.f * ring.scale, ring.blur, alpha * .8f);
     for (const float side : {0.f, 180.f})
         for (const float end : {-.5f, .5f})
             drawLens(canvas, polar(center, radius, (middle + side + end * sweep) * kPi / 180.f), 1.35f * ring.scale,
@@ -280,8 +350,11 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     const float unit = std::min(width / 1920.f, height / 1080.f);
     const SkPoint center{width * .5f, height * .5f};
     const bool hexagon = visualizer.variant == VisualizerVariant::Hexagon;
+    const bool onBeat = visualizer.variant == VisualizerVariant::OnBeat && frame.features;
     const double now = double(tMs - visualizer.startMs);
-    const float loud = frame.features ? amplitudeAt(*frame.features, now) : 0.f;
+    const Rhythm beat = onBeat ? rhythmAt(*frame.features, now) : Rhythm{};
+    const float amplitude = frame.features ? amplitudeAt(*frame.features, now) : 0.f;
+    const float loud = onBeat ? std::max(.55f * amplitude, beat.punch) : amplitude; // what the lamp follows
     const Stage stage = stageFor(visualizer, center, width, height);
     SkAutoCanvasRestore placed(&canvas, true);
     canvas.concat(stage.matrix);
@@ -296,7 +369,7 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     std::vector<Ring> rings; // from the centre outwards, the one still being made first
     const Pace pace = hexagon ? kHexagons : kCircles;
     const auto newest = std::int64_t(std::floor(now / pace.emitMs));
-    for (int i = -1; i < int(pace.flightMs / pace.emitMs); ++i) {
+    for (int i = -1; !onBeat && i < int(pace.flightMs / pace.emitMs); ++i) {
         Ring ring;
         ring.index = newest - i;
         const double left = i < 0 ? now : double(ring.index) * pace.emitMs;
@@ -309,7 +382,33 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         ring.seconds = float(left / 1000.0);
         ring.blur = lensBlur(radius, unit);
         if (ring.blur < 1.6f * unit) ring.blur = 0.f;
+        ring.middle = std::fmod(68.f + 30.f * ring.seconds + 120.f * (1.3f * ring.level - .278f), 360.f);
         rings.push_back(ring);
+    }
+    if (onBeat) {
+        const double here = travelled(*frame.features, now);
+        const auto place = [&](const Departure& left) {
+            Ring ring;
+            ring.index = left.phase;
+            ring.burn = left.burn;
+            ring.middle = left.middle;
+            ring.weight = left.weight;
+            ring.seconds = float(left.ms / 1000.0);
+            ring.level = amplitudeAt(*frame.features, left.ms);
+            const double flown = std::min((here - travelled(*frame.features, left.ms)) / pace.flightMs, 1.0);
+            ring.scale = 1500.f / (1000.f - float(flown) * kTravel) * unit;
+            ring.blur = lensBlur(110.f * ring.scale, unit);
+            if (ring.blur < 1.6f * unit) ring.blur = 0.f;
+            return ring;
+        };
+        rings.push_back(place({now, 0.f, beat.punch, .7f, 3}));
+        auto left = departures(visualizer, now - 2.0 * pace.flightMs, now);
+        rings.front().middle = left.empty() ? -90.f : left.back().middle;
+        for (auto one = left.rbegin(); one != left.rend(); ++one) {
+            const Ring ring = place(*one);
+            if (110.f * ring.scale > beyond || here - travelled(*frame.features, one->ms) >= pace.flightMs) break;
+            rings.push_back(ring);
+        }
     }
     // Outside the bloom: a layer is composited over the picture, and the walls' wide, dark fills
     // would dim what lies behind them there.
@@ -333,7 +432,7 @@ void drawAudioTunnel(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     SkPaint disc;
     disc.setAntiAlias(true);
     disc.setColor4f(SkColor4f{.02f, .012f, .035f, alpha});
-    const float radius = kDisc * unit;
+    const float radius = kDisc * unit * (1.f + .06f * beat.punch - .04f * beat.inhale);
     if (hexagon) canvas.drawPath(hexagonPath(center, 172.f * unit), disc);
     else canvas.drawCircle(center, radius, disc);
     if (visualizer.cover) drawCover(canvas, visualizer, center, hexagon ? 148.f * unit : radius, alpha);

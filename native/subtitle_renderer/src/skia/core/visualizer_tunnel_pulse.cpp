@@ -2,7 +2,9 @@
 // tunnel whose wall is a keyboard: the bass along the bottom, rising in pitch up both sides to
 // the treble at the top. A note lights its own strip of the wall for as long as it sounds and
 // flies past the camera; where nothing sounds the wall stays dark. Beats throw the camera
-// forward and leave a ring of light.
+// forward and leave light on the wall: a whole ring on the first beat of a bar, then one part of
+// it after the other, clockwise from the top. The wall is cut into as many parts as the song is
+// counted in - four, three or two, six in 6/8 - and the rim round the far end shows them too.
 #include "visualizer_kit.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -80,7 +82,7 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         canvas.drawPaint(paint);
     }
 
-    // The wall's own seams, one every five bands: they show the space and where a pitch belongs.
+    // The wall's own seams: they show the space, and the wider ones where a beat's part begins.
     paint.setAntiAlias(true);
     paint.setBlendMode(SkBlendMode::kPlus);
     paint.setStyle(SkPaint::kStroke_Style);
@@ -89,8 +91,12 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
     paint.setShader(radial(center, seams,
                            {withAlpha(colors.a, 0.f), withAlpha(colors.a, alpha * .26f), withAlpha(colors.a, alpha * .10f * (1.f - small))},
                            {start / seams, .35f, 1.f}));
-    for (int seam = 0; seam < 16; ++seam) {
-        const float angle = kPi * .5f + float(seam) * kPi / 8.f;
+    const int division = visualizer.beatDivision, parts = beatsPerBar(features) * division;
+    const float part = 2.f * kPi / float(parts), top = -kPi * .5f;
+    const int between = std::max(16 / parts, 1);
+    for (int seam = 0; seam < parts * between; ++seam) {
+        const float angle = top + float(seam) * part / float(between);
+        paint.setStrokeWidth((seam % between == 0 ? 3.2f : 1.3f) * unit);
         canvas.drawLine(polar(center, start, angle), polar(center, beyond, angle), paint);
     }
     paint.setShader(nullptr);
@@ -146,17 +152,32 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
             canvas.drawPath(path, fill);
         });
 
-        // Beats: rings of light racing outwards with the wall.
-        forEachRecentBeat(features, now, 3.f, [&](const VisualizerBeat& hit, int) {
-            const float radius = radiusAt(double(hit.seconds) * 1000.0);
-            if (radius > beyond) return;
-            const float close = radius / beyond;
-            SkPathBuilder ring;
-            ring.addCircle(center.x(), center.y(), radius);
-            const float strength = alpha * hit.strength * (hit.bar ? .95f : .5f) * (.5f + .5f * beat.energy) * (1.f - .6f * close) * presence(radius);
-            strokeHot(canvas, ring.detach(), hit.bar ? colors.b : colors.a, ((hit.bar ? 3.f : 1.8f) + 9.f * close) * unit,
-                      strength, .75f);
-        });
+        // Beats: light racing outwards with the wall, over the part whose turn it is.
+        const auto around = [&](float radius, int which, float gap) {
+            SkPathBuilder arc;
+            arc.addArc(SkRect::MakeLTRB(center.x() - radius, center.y() - radius, center.x() + radius, center.y() + radius),
+                       (top + (float(which) + gap) * part) * 180.f / kPi, part * (1.f - 2.f * gap) * 180.f / kPi);
+            return arc.detach();
+        };
+        const auto placeOf = [&](const Strike& one) {
+            const float turn = one.target - std::floor(one.target + 1e-3f);
+            return int(std::lround(std::max(turn, 0.f) * float(parts))) % parts;
+        };
+        const auto struck = strikes(features, parts, division, float(seconds));
+        for (auto one = struck.rbegin(); one != struck.rend() && seconds - one->seconds < 4.0; ++one) {
+            const float radius = radiusAt(double(one->seconds) * 1000.0);
+            if (radius > beyond) break;
+            const float close = radius / beyond, thick = one->bar ? 4.5f : one->beat ? 3.5f : 2.f;
+            const float strength = alpha * (one->bar ? 1.f : one->beat ? .9f : .5f) * (.6f + .4f * beat.energy)
+                                 * (1.f - .55f * close) * presence(radius);
+            if (one->bar) {
+                SkPathBuilder ring;
+                ring.addCircle(center.x(), center.y(), radius);
+                strokeHot(canvas, ring.detach(), colors.b, (thick + 9.f * close) * unit, strength * .7f, .75f);
+            }
+            strokeHot(canvas, around(radius, placeOf(*one), .04f), one->bar ? colors.b : mix(colors.a, kWhite, .15f),
+                      (thick + 15.f * close) * unit, strength, .75f);
+        }
 
         // Dust streaming past, stretched by every leap.
         paint.setStrokeCap(SkPaint::kRound_Cap);
@@ -187,8 +208,13 @@ void drawTunnelPulse(SkCanvas& canvas, const AudioVisualizer& visualizer, const 
         if (visualizer.cover) drawCover(canvas, visualizer, center, swell * .94f, alpha);
         SkPathBuilder rim;
         rim.addCircle(center.x(), center.y(), swell);
-        strokeHot(canvas, rim.detach(), mix(colors.a, kWhite, .25f), (2.5f + 3.f * beat.punch) * unit,
-                  alpha * (.6f + .4f * beat.punch), .8f);
+        strokeHot(canvas, rim.detach(), mix(colors.a, kWhite, .25f), 2.f * unit, alpha * .45f, .8f);
+        // Which beat of the bar this is.
+        for (int which = 0; which < parts; ++which) {
+            const bool on = !struck.empty() && placeOf(struck.back()) == which;
+            strokeHot(canvas, around(swell + 9.f * unit, which, .07f), on ? (which == 0 ? colors.b : mix(colors.a, kWhite, .4f)) : colors.a,
+                      (on ? 5.f + 5.f * beat.punch : 2.f) * unit, alpha * (on ? .75f + .25f * beat.punch : .22f), .8f);
+        }
     }
     if (visualizer.progress)
         drawProgressArc(canvas, progressAt(visualizer, tMs), center, start * .84f, withAlpha(colors.a, .3f), colors.b, unit,
