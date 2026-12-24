@@ -1,643 +1,313 @@
-<!-- =======================================================
-     Lin-K Lyrics · README
-     双语 README · 紫色霓虹 / 二次元风
-     ======================================================= -->
-
 <div align="center">
 
-<a href="#"><img src="assets/mascot.png" width="200" alt="Lin-K Lyrics mascot" /></a>
+<img src="assets/mascot.png" width="104" alt="凛K" />
 
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)"
-            srcset="https://readme-typing-svg.demolab.com?font=Zen+Maru+Gothic&weight=700&size=44&duration=3000&pause=18000&color=C792EA&center=true&vCenter=true&width=560&height=64&lines=Lin-K+Lyrics" />
-    <img alt="Lin-K Lyrics"
-         src="https://readme-typing-svg.demolab.com?font=Zen+Maru+Gothic&weight=700&size=44&duration=3000&pause=18000&color=6B3FA0&center=true&vCenter=true&width=560&height=64&lines=Lin-K+Lyrics" />
-  </picture>
-</h1>
+<h1>Lin-K Lyrics · 凛K</h1>
+
+<p><b>逐字打轴、分角色配色，制作原唱和伴奏版卡拉 OK 视频</b><br/>
+Karaoke timing, animated lyrics and audio visualization for Windows, macOS and Linux.</p>
 
 <p>
-  <b>凛K · 从素材下载到 Hi-Res 成品的一条龙</b><br/>
-  <i>Lin-K · An all-in-one workflow from source downloads to Hi-Res deliverables.</i>
+  <a href="https://github.com/karaoke-studio/karaoke-studio/releases/latest"><b>下载最新版</b></a> ·
+  <a href="https://cnb.cool/lin-k-lyrics/lin-k-releases/-/releases">腾讯 CNB 国内镜像</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="#english">English</a> ·
+  <a href="#日本語">日本語</a>
 </p>
-
-<p>
-  <a href="https://github.com/karaoke-studio/karaoke-studio/releases">
-    <img src="https://img.shields.io/github/v/release/karaoke-studio/karaoke-studio?style=for-the-badge&logo=github&color=B388FF&labelColor=2D1B4E&label=Release" alt="Release" />
-  </a>
-  <a href="https://github.com/karaoke-studio/karaoke-studio/stargazers">
-    <img src="https://img.shields.io/github/stars/karaoke-studio/karaoke-studio?style=for-the-badge&logo=starship&color=F48FB1&labelColor=2D1B4E&label=Stars" alt="Stars" />
-  </a>
-  <a href="https://github.com/karaoke-studio/karaoke-studio/issues">
-    <img src="https://img.shields.io/github/issues/karaoke-studio/karaoke-studio?style=for-the-badge&logo=githubactions&logoColor=white&color=9575CD&labelColor=2D1B4E&label=Issues" alt="Issues" />
-  </a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-7E57C2?style=for-the-badge&logo=windows&labelColor=2D1B4E" alt="Platform" />
-  <img src="https://img.shields.io/badge/Python-3.12+-B388FF?style=for-the-badge&logo=python&logoColor=white&labelColor=2D1B4E" alt="Python" />
-  <img src="https://img.shields.io/badge/License-GPL_v3-CE93D8?style=for-the-badge&labelColor=2D1B4E" alt="License" />
-</p>
-
-<p>
-  <a href="#-简介--about">简介</a> ·
-  <a href="#-截图--screenshots">截图</a> ·
-  <a href="#-功能特性--features">功能</a> ·
-  <a href="#-常用功能入口--where-to-find-settings">入口</a> ·
-  <a href="#-安装与运行--installation">安装</a> ·
-  <a href="#-faq">FAQ</a>
-</p>
-
-<sub>🇨🇳 中文 · 🇬🇧 English &nbsp;|&nbsp; <code> 卡拉OK · Karaoke · 打轴 · 字幕渲染 · Hi-Res</code></sub>
-
-<br/><br/>
-
-<a href="https://github.com/karaoke-studio/karaoke-studio">
-  <img src="assets/click-star.gif" alt="点个 Star ⭐ / Give it a Star" height="48" />
-</a>
-
-<sub>觉得有帮助？<b>点亮一颗 ⭐ Star</b> 就是对作者最大的鼓励！<br/>
-<i>Found it useful? A ⭐ Star is the warmest "thank you".</i></sub>
 
 </div>
-
-<br/>
 
 当前版本：`5.1.0`
 
-<!-- ───────────────────────────── 简介 ───────────────────────────── -->
+**Lin-K Lyrics** 是一款开源字幕制作工具。你可以对照波形给每个字定时，把原词、注音和译文排进同一画面。字幕只需渲染一次，就能分别配上原唱、伴奏或带和声的伴奏。没有歌词时，也可以用音乐和封面制作频谱视频。
 
-## 💜 简介 / About
+[下载与安装](#下载与安装) · [从哪一步开始](#从哪一步开始) · [图解工作流](#图解工作流) · [音频可视化](#音频可视化) · [导出与混流](#导出与混流) · [常见问题](#常见问题) · [开发与贡献](#开发与贡献)
 
-> **Lin-K Lyrics**（凛K）把做一支卡拉 OK 投稿要用到的几乎所有工具收进了一个应用。界面是一条**六步工作流**：`视频下载 → 音视频处理 → 歌词检索 → 歌词打轴 → 字幕视频生成 → Hi-Res 混流`。每一步的产物可以**一键交接**给下一步 —— 对齐好的视频直接变成字幕渲染的背景素材，分离出的伴奏直接落进混流页的伴奏卡，不用在文件管理器里来回倒腾。
->
-> **Lin-K Lyrics** collapses nearly every tool needed to produce a karaoke video into one app, laid out as a **six-step workflow**: `video download → audio/video processing → lyrics lookup → lyrics timing → subtitle video rendering → Hi-Res muxing`. Each step can **hand its output to the next with one click**: an aligned video can become the subtitle renderer's background, while a separated instrumental can go straight into an instrumental card on the muxing page—no shuttling files back and forth through Explorer.
+[![Lin-K Lyrics 中的 LEVEL 工程。左侧选择歌词和演唱者，右侧预览两行错位布局，底部时间轴显示每个字的起止位置](assets/shot-workflow.png)](assets/shot-workflow.png)
 
-<table>
-<tr>
-<td width="50%" valign="top">
+## 下载与安装
 
-**🎯 适合谁 / Who it's for**
+按系统和处理器选择**完整包**，解压后直接运行。压缩包沿用项目旧名 `KaraokeStudio`，内含 Lin-K Lyrics、打轴模块和 Skia 字幕渲染器，无需另装 Python。
 
-- 做卡拉OK字幕 / 翻唱字幕 / Vocaloid 字幕投稿的 UP 主 / Creators publishing karaoke, cover-song, or Vocaloid subtitle videos
-- 需要 on vocal + off vocal + 和声伴奏三版本成品的人 / Anyone who needs on-vocal, off-vocal, and backing-vocal versions
-- 想快速量产高质量卡拉OK视频的用户 / Users who want to produce high-quality karaoke videos efficiently
+| 系统 | 最新完整包 | 启动方式 |
+| --- | --- | --- |
+| Windows 10 / 11 · x64 | [KaraokeStudio-windows.zip](https://github.com/karaoke-studio/karaoke-studio/releases/latest/download/KaraokeStudio-windows.zip) | 完整解压，双击 `Lin-K Lyrics.exe`，保留同目录的 `_internal` |
+| Windows 11 · ARM64 | [KaraokeStudio-windows-arm64.zip](https://github.com/karaoke-studio/karaoke-studio/releases/latest/download/KaraokeStudio-windows-arm64.zip) | 适用于骁龙等 ARM64 电脑。从 x64 版切换时需手动下载一次 |
+| macOS · Apple Silicon | [KaraokeStudio-macos.zip](https://github.com/karaoke-studio/karaoke-studio/releases/latest/download/KaraokeStudio-macos.zip) | 解压后打开 `Lin-K Lyrics.app` |
+| Linux · x86_64（Ubuntu 22.04 及以上） | [KaraokeStudio-linux.tar.xz](https://github.com/karaoke-studio/karaoke-studio/releases/latest/download/KaraokeStudio-linux.tar.xz) | 解压并进入程序目录，运行 `"./Lin-K Lyrics"` |
 
-</td>
-<td width="50%" valign="top">
+Linux 手动安装推荐 `.tar.xz`，可保留可执行权限和符号链接。`.zip` 供应用内更新使用。首次安装只需要表中的对应压缩包，无需单独下载更新器、清单或差分包。
 
-**🚫 不是什么 / What it isn't**
+### 首次运行
 
-- 不是全自动卡拉OK字幕生成器 / Not a fully automatic karaoke subtitle generator
-- 不是视频剪辑软件 / Not a video editor
-- 不是 DAW / Not a digital audio workstation
+1. 点击右上角齿轮，在 **全局设置 → 工具 → FFmpeg 工具包 → 安装 / 检测** 检查外部工具。完整包不含 FFmpeg。Windows 可通过 WinGet 安装，macOS 可用 Homebrew，Ubuntu 可运行 `sudo apt install ffmpeg` 后再检测。
+2. 如果已安装 FFmpeg，直接在「FFmpeg 目录」选择包含 `ffmpeg`、`ffprobe`、`ffplay` 的 `bin` 目录，或使用系统 `PATH`。前两个工具负责转码和读取媒体信息，波形试听还会用到 `ffplay`。
+3. 在「界面」选择简体中文、English 或日本語，在「工具 → 作品文件夹」指定新作品的位置。每次启动后，可在第 1 步「新建」或「打开」作品文件夹。各步输出默认归入该文件夹，单独指定过的输出目录优先。
 
-</td>
-</tr>
-</table>
+<details>
+<summary>查看工具、界面和工作流设置</summary>
 
-> 🔗 第 4 步「歌词打轴」由姊妹项目 **[StrangeUtaGame](https://github.com/karaoke-studio/StrangeUtaGame)** 以 git 子模块的形式内嵌提供，详见下文[「与 StrangeUtaGame 的关系」](#-与-strangeutagame-的关系--relationship-to-sug)。
->
-> Step 4, **Lyrics Timing**, is provided by the sister project **[StrangeUtaGame](https://github.com/karaoke-studio/StrangeUtaGame)**, embedded as a git submodule. See [Relationship to StrangeUtaGame](#-与-strangeutagame-的关系--relationship-to-sug) below.
+| 外部工具、作品文件夹与旧数据导入 | 语言、配色与可选的第七步 |
+| --- | --- |
+| [![全局设置的工具页，包含 FFmpeg 安装与检测、作品文件夹和数据迁移](assets/shot-tools.png)](assets/shot-tools.png) | [![全局设置的界面页，显示 B 站投稿模块的开关默认关闭](assets/shot-settings.png)](assets/shot-settings.png) |
 
-<!-- ───────────────────────────── 截图 ───────────────────────────── -->
+</details>
 
-## 🎬 截图 / Screenshots
+## 从哪一步开始
 
-<div align="center">
+顶部步骤可以直接点击。默认显示六步，需要发布到 B 站时再[开启第七步](#投稿到-b-站)。
 
-<table>
-<tr>
-<td align="center" width="50%">
-  <a href="assets/shot-workflow.png"><img src="assets/shot-workflow.png" width="100%" alt="主界面 / Main window" /></a><br/>
-  <sub><b>主界面 · Six-step workflow</b><br/>顶部工作流条串起从下载到成品的完整链路</sub>
-</td>
-<td align="center" width="50%">
-  <a href="assets/shot-download.png"><img src="assets/shot-download.png" width="100%" alt="视频下载 / Download" /></a><br/>
-  <sub><b>视频下载 · YouTube / Bilibili</b><br/>格式表逐条列出分辨率、编码与体积，可批量解析</sub>
-</td>
-</tr>
-<tr>
-<td align="center" width="50%">
-  <a href="assets/shot-align.png"><img src="assets/shot-align.png" width="100%" alt="波形对齐 / Waveform align" /></a><br/>
-  <sub><b>波形对齐 · Waveform alignment</b><br/>互相关自动求偏移，前导补黑 / 补白 / 冻结首帧</sub>
-</td>
-<td align="center" width="50%">
-  <a href="assets/shot-separation.png"><img src="assets/shot-separation.png" width="100%" alt="音频分离 / Separation" /></a><br/>
-  <sub><b>音频分离 · Vocal separation</b><br/>人声 / 伴奏 / 和声伴奏三种任务，分阶段进度可见</sub>
-</td>
-</tr>
-<tr>
-<td align="center" width="50%">
-  <a href="assets/shot-lyrics.png"><img src="assets/shot-lyrics.png" width="100%" alt="歌词检索 / Lyrics search" /></a><br/>
-  <sub><b>歌词检索 · Multi-source lookup</b><br/>QQ音乐 / 酷狗 / 网易云 / LRCLIB 聚合排序</sub>
-</td>
-<td align="center" width="50%">
-  <a href="assets/shot-timing.png"><img src="assets/shot-timing.png" width="100%" alt="歌词打轴 / Timing" /></a><br/>
-  <sub><b>歌词打轴 · Embedded StrangeUtaGame</b><br/>低延迟回放 + 逐字节奏点 + 注音 + 多演唱者分色</sub>
-</td>
-</tr>
-<tr>
-<td align="center" width="50%">
-  <a href="assets/shot-subtitle.png"><img src="assets/shot-subtitle.png" width="100%" alt="字幕预览 / Subtitle preview" /></a><br/>
-  <sub><b>字幕视频生成 · 预览</b><br/>实时走字预览，右侧按角色配色逐字符指派</sub>
-</td>
-<td align="center" width="50%">
-  <a href="assets/shot-export.png"><img src="assets/shot-export.png" width="100%" alt="字幕导出 / Subtitle export" /></a><br/>
-  <sub><b>字幕视频生成 · 导出</b><br/>NVENC / QSV / AMF 硬编、H.264 与 H.265、多进程渲染</sub>
-</td>
-</tr>
-<tr>
-<td align="center" width="50%">
-  <a href="assets/shot-hires.png"><img src="assets/shot-hires.png" width="100%" alt="Hi-Res 混流 / Hi-Res mux" /></a><br/>
-  <sub><b>Hi-Res 混流 · Final mux</b><br/>多条伴奏各出一个成品，音频统一提到 Hi-Res FLAC</sub>
-</td>
-<td align="center" width="50%">
-  <a href="assets/shot-settings.png"><img src="assets/shot-settings.png" width="100%" alt="全局设置 / Settings" /></a><br/>
-  <sub><b>全局设置 · Settings</b><br/>工具 / 界面 / 网络与更新 / 关于 四个分页</sub>
-</td>
-</tr>
-</table>
+| 手头已有 | 从这里开始 |
+| --- | --- |
+| 视频链接或 BV 号 | 在 [第 1 步 · 视频下载](#准备视频和音频) 解析链接，选择清晰度和音轨 |
+| MV 和另一份音频 | 在 [第 2 步 · 音视频处理](#准备视频和音频) 对齐两者的起点，试听后导出 |
+| 歌名或音频，缺歌词 | 在 [第 3 步 · 歌词检索](#找到歌词并逐字打轴) 对照歌手和时长，选好歌词送去打轴 |
+| 歌词文本、按行 LRC 或打轴中的 `.sug` | 在 [第 4 步 · 歌词打轴](#找到歌词并逐字打轴) 补逐字节奏点、注音和演唱者 |
+| 已打好轴的 `.sug`、Nicokara 逐字 `.lrc` 或 `.kra` | 在 [第 5 步 · 字幕视频生成](#编排字幕和标题) 导入字幕源，添加背景、设置角色与布局 |
+| `.yurika` 或 NicoKaraMaker3 的 `.n3proj` | 在 [第 5 步 → 文件管理](#编排字幕和标题) 中分别选「打开」或「导入 N3 项目」 |
+| 只有音频，想做播放器视频 | 在 [第 5 步 → 背景/音频](#音频可视化) 选纯色或图片背景，添加独立音频，开启音频可视化 |
+| 字幕视频和原唱或伴奏 | 在 [第 6 步 · Hi-Res 混流](#同一画面生成原唱和伴奏版) 复用画面，为每份音频分别生成 MKV |
 
-</div>
+## 图解工作流
 
-<!-- ───────────────────────────── 功能 ───────────────────────────── -->
+下面用 **LEVEL** 演示一首双人曲的制作过程。先把 MV 对齐到原唱，再按两位歌手分色，最后只渲染一次画面，分别配上原唱和伴奏。所有截图均可点击放大。
 
-## ✨ 功能特性 / Features
+> 截图取自 Windows 版中文界面。下载链接、视频详情和检索结果使用本地示例数据，投稿页展示未登录时的填写示例。曲目、封面与视频素材仅用于演示，未随软件提供。
 
-<table>
-<tr>
-  <td width="60" align="center">🧭</td>
-  <td>
-    <b>六步工作流 + 步骤间自动交接 / Six-step workflow with hand-offs</b><br/>
-    <sub>顶部工作流条把六个模块串成一条线，可折叠为紧凑模式。关键在于<b>交接</b>：波形对齐导出完会问你要不要把成片直接当作「字幕渲染背景素材」或「Hi-Res 原唱音源」；音频分离跑完会问你要不要把伴奏 / 和声伴奏直接送进第 6 步的伴奏卡。<br/>
-    A collapsible stepper links all six modules, and each step offers to hand its result to the next — aligned video becomes the subtitle background or the Hi-Res on-vocal source, separated stems drop straight into the mux page.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">⬇️</td>
-  <td>
-    <b>视频下载 / Video download</b><br/>
-    <sub>基于 <b>yt-dlp</b> 拉取 <b>YouTube / Bilibili</b> 素材，支持多链接一次粘贴批量解析。下载走 <b>aria2c 多连接</b>加速，找不到或启动失败时自动回退 yt-dlp 自带的分块下载。支持<b>浏览器 Cookie 导入</b>（应对 YouTube 机器人校验）与 <b>B 站扫码登录</b>，并内置「一键更新 yt-dlp」按钮。<br/>
-    Powered by <b>yt-dlp</b> with batch URL parsing, <b>aria2c multi-connection</b> downloads (auto-fallback when unavailable), browser cookie import for YouTube, Bilibili QR login, and a one-click yt-dlp self-update.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">〰️</td>
-  <td>
-    <b>波形对齐 / Waveform alignment</b><br/>
-    <sub>把下载来的视频和你手上的无损音源在时间轴上对齐：互相关自动搜索 <b>±6.0 秒</b>窗口求偏移，也可以手动微调。前导段可选<b>补黑 / 补白 / 冻结首帧</b>三种填充方式；导出时可选软件编码或 GPU 硬编（<b>NVENC / QSV / AMF</b>，默认按本机显卡自动选择，没有独显时用核显），输出分辨率（720p / 1080p / 1440p / 4K）与帧率（30 / 60 / 120 fps）可分别选择，默认保持原样；视频格式、硬件编码器、质量值与补边颜色在「波形对齐设置」里调整。<br/>
-    Cross-correlation auto-alignment over a ±6.0 s window plus manual nudging, lead-in filled with black / white / a frozen first frame, software or NVENC encoding, and an optional re-encode to 1920×1080 @ 60 fps (off by default).</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">🎚️</td>
-  <td>
-    <b>人声分离 / Vocal separation</b><br/>
-    <sub>三种任务：<b>分离人声</b>、<b>分离伴奏</b>、<b>提取和声伴奏</b>（去掉主唱、保留和声与伴奏）。两套后端可选 —— 内置 <b>PyMSS 托管运行时</b>（自动下载内嵌 Python 与 PyTorch，CPU 或 CUDA 版，全程 SHA-256 校验），或直接<b>复用你已装好的 MSST-WebUI</b> 模型库。四路安装向导覆盖「全新安装 / 复用 MSST 模型 / 使用已有 PyMSS / 直接用 MSST」。输入支持 wav·flac·mp3·m4a·aac·ape·alac，输出 <b>WAV 或 FLAC 无损</b>。分离出的人声还能被第 4 步的 <b>AI 打轴</b>直接复用。<br/>
-    Three tasks: <b>separate vocals</b>, <b>separate instrumental</b>, or <b>extract backing vocals plus instrumental</b> (remove the lead vocal while retaining backing vocals and accompaniment). Choose either the managed <b>PyMSS runtime</b>—which automatically downloads an embedded Python and CPU or CUDA PyTorch build, all SHA-256 verified—or reuse the model library from an existing <b>MSST-WebUI</b> install. The four-path setup wizard supports a fresh install, reusing MSST models, using an existing PyMSS runtime, or using MSST directly. Inputs include wav, flac, mp3, m4a, aac, ape, and alac; outputs are lossless <b>WAV or FLAC</b>. Separated vocals can also feed the <b>AI timing</b> feature in step 4.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">🔎</td>
-  <td>
-    <b>歌词检索 / Lyrics lookup</b><br/>
-    <sub>同时查 <b>QQ音乐 · 酷狗 · 网易云 · LRCLIB · UTATEN</b> 五个来源，聚合去重后统一排序，支持增量加载更多结果。可切换<b>逐行 / 逐字</b>预览，可一键略过歌曲介绍行。<br/>
-    Searches <b>QQ Music, Kugou, NetEase Cloud Music, LRCLIB, and UTATEN</b> in parallel, then deduplicates and ranks the combined results with incremental loading. Switch between <b>per-line and per-character</b> previews, with a one-click option to omit song-introduction lines.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">⏱️</td>
-  <td>
-    <b>歌词打轴（内嵌 StrangeUtaGame） / Timing (embedded SUG)</b><br/>
-    <sub>整个 <b>StrangeUtaGame</b> 作为一页嵌进工作台：BASS 低延迟回放、<b>AI 打轴（Beta）</b>、<b>13 种导出格式</b>（LRC×3 / KRA / TXT / SRT / txt2ass / ASS / Nicokara×2 / RL 编辑模式 / 春日向注音 / Kirakara）、多演唱者管理与逐字分色、自动注音与一键罗马音、变速不变调慢放扒轴。嵌入模式下配置由工作台统一托管，不需要另外单独装一份 SUG。<br/>
-    The full <b>StrangeUtaGame</b> app runs as one page: BASS-backed low-latency playback, <b>AI timing (Beta)</b>, <b>13 export formats</b> (LRC×3 / KRA / TXT / SRT / txt2ass / ASS / Nicokara×2 / RhythmicaLyrics editing mode / Haruhi Mukai furigana / Kirakara), multi-singer management with per-character coloring, automatic furigana and one-click romaji, and pitch-preserving slow playback for timing. In embedded mode the workbench manages its configuration, so no separate SUG install is needed.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">🎬</td>
-  <td>
-    <b>字幕视频生成 / Subtitle video rendering</b><br/>
-    <sub>把打好轴的歌词渲染成卡拉 OK 动画字幕视频。工程格式 <code>.yurika</code>，可导入 <b>SUG 的 <code>.sug</code></b>、<b>Nicokara 逐字 LRC</b>、<b>NicoKaraMaker3 的 <code>.n3proj</code></b> 与 N3 字体模板。样式能力：<b>角色配色</b>（逐字符指派，含<b>自动和声分色</b> —— 按括号自动把和声段落分给指定角色）、注音、渐变与图片填充、<b>二重描边</b>、三档浓度的发光、竖排与 RTL、标题与逐行特效、<b>导唱符</b>（可用自定义 SVG）、分页布局。背景支持视频 / 静态图 / 图片序列 / 纯色，配自动保存与备份历史。<br/>
-    Renders timed lyrics into animated karaoke subtitle videos. Native <code>.yurika</code> projects can import SUG <code>.sug</code>, Nicokara per-character LRC, NicoKaraMaker3 <code>.n3proj</code>, and N3 font templates. Styling includes role colors with per-character assignment and <b>automatic backing-vocal coloring</b> (parenthesized backing-vocal passages are assigned to a chosen role), ruby, gradient and image fills, double strokes, three-layer glow, vertical and RTL text, titles, per-line effects, guide symbols with custom SVG support, and paginated layout. Backgrounds can be video, a still image, an image sequence, or a solid color, with auto-save and backup history.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">⚡</td>
-  <td>
-    <b>GPU 字幕渲染 / GPU subtitle rendering</b><br/>
-    <sub>随包附带基于 <b>Skia</b> 的 C++ 渲染侧车，预览与导出用同一套渲染：Windows / Linux 走 Vulkan，macOS 走 Metal。显卡不可用时自动改用 Skia CPU 渲染，画面口径一致。<br/>
-    A bundled C++ renderer built on <b>Skia</b> draws both preview and export: Vulkan on Windows and Linux, Metal on macOS. If the GPU is unavailable it switches to Skia's CPU renderer with the same visual output.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">🎛️</td>
-  <td>
-    <b>导出编码可选 / Encoder choices</b><br/>
-    <sub>编码器：<b>CPU 软编 / 自动硬编 / NVIDIA NVENC / Intel QSV / AMD AMF / 骁龙 Media Foundation</b>；编解码：<b>H.264 (AVC)</b> 与 <b>H.265 (HEVC)</b>；可调 CRF、preset、帧率（60 / 120）与<b>渲染进程数</b>（自动或 4/8/12/16）。导出过程带 ETA 与逐帧进度，中止时自动清理半成品。<br/>
-    CPU software / automatic hardware / NVIDIA NVENC / Intel QSV / AMD AMF / Snapdragon Media Foundation encoders, H.264 (AVC) or H.265 (HEVC), adjustable CRF and preset, 60 or 120 fps, and an automatic or 4/8/12/16 render-process count—with per-frame progress, ETA, and cleanup on abort.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">🎼</td>
-  <td>
-    <b>Hi-Res 混流 / Hi-Res muxing</b><br/>
-    <sub>把字幕视频与无损音源合成可投稿的成品。<b>伴奏可以放多条，每条各出一个视频</b>（命名模板会自动带上音频名防重名）。音频统一规范到 <b>FLAC 32-bit / 2 声道</b>，采样率不足 48 kHz 会提到 48 kHz；视频、字幕、附件等非音频轨原样保留，并加 <code>+faststart</code>。<br/>
-    Muxes the subtitle video with lossless audio into publish-ready files. <b>Multiple instrumental tracks each produce their own video</b>, with the audio name automatically included in the naming template to avoid collisions. Audio is normalised to Hi-Res FLAC 32-bit stereo at ≥48 kHz; video, subtitle, attachment, and other non-audio streams are preserved unchanged, with <code>+faststart</code> enabled.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">🔄</td>
-  <td>
-    <b>应用内自动更新 / In-app auto-update</b><br/>
-    <sub><b>增量更新</b>：按发布清单比对本地文件，只下发生变化的那部分（应用包或运行时包），清单异常时自动回退整包。下载源可在 <b>腾讯 CNB 与 GitHub</b> 之间排序，代理支持<b>跟随系统 / 自动探测 / 手动指定 / 关闭</b>四种模式。更新弹窗直接展示中文更新日志。<br/>
-    Manifest-diffed <b>incremental updates</b> download only the changed app or runtime payload, with automatic full-package fallback if the manifest is invalid. Users can reorder the Tencent CNB mirror and GitHub, while proxy handling offers four modes: <b>follow system / auto-detect / manual / off</b>. The update dialog displays the Chinese changelog directly.</sub>
-  </td>
-</tr>
-<tr>
-  <td align="center">🎨</td>
-  <td>
-    <b>界面与迁移 / UI &amp; migration</b><br/>
-    <sub>基于 <b>PyQt6 + Fluent Widgets</b> 的 Win11 风格界面，支持<b>亮色 / 暗色 / 跟随系统</b>三种主题，工作流条可切紧凑模式。老用户可以在设置里<b>一键导入旧版 StrangeUtaGame 数据目录</b>（主配置覆盖，读音词典与演唱者预设合并）。<br/>
-    A Windows 11-style UI built with <b>PyQt6 + Fluent Widgets</b>, offering light / dark / system themes and a compact workflow stepper. Existing users can import a legacy StrangeUtaGame data directory with one click: the main configuration is overwritten, while pronunciation dictionaries and singer presets are merged.</sub>
-  </td>
-</tr>
-</table>
+### 准备视频和音频
 
-### 🧭 常用功能入口 / Where to find settings
+在 **第 1 步「视频下载」** 粘贴 YouTube、Bilibili 链接或 BV 号，每行一条。点「解析」后检查时长、清晰度和音轨，再加入下载列表。已有本地文件可以跳过下载。
 
-| 功能 / Feature | 入口 / Location | 说明 / Notes |
-|---|---|---|
-| 主题（亮 / 暗 / 跟随系统） | **右上角齿轮 → 全局设置 → 界面** | 切换后立即生效。 |
-| FFmpeg 目录 | **全局设置 → 工具** | 留空时走系统 `PATH`；填了则**优先**在该目录及其 `bin` 子目录里找。 |
-| 导入旧版 StrangeUtaGame 数据 | **全局设置 → 工具 → 数据迁移** | 主配置覆盖，读音词典 / 演唱者预设合并。 |
-| 代理设置 | **全局设置 → 网络与更新** | 跟随系统 / 自动探测 / 手动指定 / 关闭，四选一。 |
-| 自动更新与下载源顺序 | **全局设置 → 网络与更新** | 可开关自动更新、启动时检查、检查间隔，并调整 GitHub 与镜像源优先级。 |
-| 打开日志目录 | **全局设置 → 关于** | 报 bug 时请附上这里的日志。 |
-| 对齐导出命名与位置 | **步骤 2 · 波形对齐 → 页面设置** | 支持 `{video_name}` / `{audio_name}` 模板。 |
-| 分离模型与输出格式 | **步骤 2 · 音频分离 → 设置** | 换模型、选输出音轨、导入本地模型或批量导入模型文件夹。 |
-| 字幕导出编码参数 | **步骤 5 → 导出** | 编码器 / 编解码 / CRF / preset / 帧率 / 渲染进程数。 |
-| 角色配色与自动和声分色 | **步骤 5 → 右侧属性面板 → 角色** | 角色可存成预设复用；自动和声分色默认**不覆盖**已分配过角色的字符。 |
-| Hi-Res 输出命名 | **步骤 6 → 页面设置** | `fixed` / `template` / `video_name` 三种模式。 |
+切到 **第 2 步「音视频处理」→ 波形对齐**，把 `LEVEL.mp4` 和 `LEVEL.flac` 拖进素材区。这里以原唱为准，选择「对齐字幕视频」，依次点「生成波形」和「自动对齐」。图中视频偏移为 `+0.738 s`。分别试听第一句和最后一段副歌，确认人声与画面同步，再导出 `LEVEL_aligned.mp4`。
 
-<!-- ───────────────────────────── 安装 ───────────────────────────── -->
+导出完成后，可以直接把对齐后的视频送到第 5 步作背景，把原唱送到第 6 步待用。
 
-## 📦 安装与运行 / Installation
+| 选择视频版本与音轨 | 比较两条波形，确认偏移量 |
+| --- | --- |
+| [![视频下载页的 LEVEL 示例链接、封面、清晰度和待下载列表](assets/shot-download.png)](assets/shot-download.png) | [![LEVEL 视频与原唱的波形对齐结果，红色视频音轨向右偏移 0.738 秒](assets/shot-align.png)](assets/shot-align.png) |
 
-> 🪟 **支持系统 / Supported OS：** Windows 10 / 11（x64）、Windows 11（ARM64） · 🍎 macOS（Apple Silicon） · 🐧 Linux（x86_64，Ubuntu 22.04 及之后）
+<details>
+<summary>还缺伴奏，或需要把几段音频拼在一起？</summary>
 
-> ⚙️ **前置依赖 / Prerequisite：** 本工具**不打包 FFmpeg**，全程通过 `ffmpeg` / `ffprobe` 子进程干活。请先自行安装并加入 `PATH`，或在 **全局设置 → 工具** 里指定 FFmpeg 目录。<br/>
-> FFmpeg is **not bundled**; the app runs `ffmpeg` and `ffprobe` as subprocesses throughout the workflow. Install FFmpeg and put it on `PATH`, or point the app at its folder under **Settings → Tools**.
+**音频分离**可以提取人声、伴奏，或分开主唱与和声。Windows 首次使用可按向导安装 PyMSS 和推荐模型，也能复用已有 PyMSS 或 MSST-WebUI 环境。macOS 和 Linux 使用外部环境，macOS 可连接已安装的 PyMSS Studio。分离完成后，可将伴奏直接送到第 6 步。
 
-### 🚀 方式一 · 直接运行（推荐） / Pre-built release (recommended)
+[![Windows 音频分离向导，可安装 PyMSS 和推荐模型，也可使用已有环境](assets/shot-separation-setup.png)](assets/shot-separation-setup.png)
 
-- **Windows**：从 [Releases](https://github.com/karaoke-studio/karaoke-studio/releases) 页面下载 `KaraokeStudio-windows.zip`，解压后双击 `Lin-K Lyrics.exe` 即可。之后的版本可以直接用应用内的自动更新，不必再手动下载整包。骁龙等 ARM64 电脑请下载单独的 `KaraokeStudio-windows-arm64.zip`。
-- **macOS**：下载 `KaraokeStudio-macos.zip`，解压后运行 `Lin-K Lyrics.app`。
-- **Linux（x86_64）**：推荐下载 `KaraokeStudio-linux.tar.xz`（原生保留符号链接与可执行权限，KDE Dolphin / Ark 等桌面归档管理器可直接右键解压），解压后运行 `./Lin-K Lyrics`。`KaraokeStudio-linux.zip` 保留用于应用内自动更新；如手动解压 `.zip`，请使用 `unzip`、`7z` 或 `bsdtar` 命令行工具，避免部分图形解压器的 `libzip` 插件破坏符号链接。
+**音频合成**按列表顺序拼接片段。先在波形上裁掉多余部分，再选择直拼、留出间隔或交叉淡化，试听接缝后导出 WAV 或 FLAC。
 
-- **Windows**: Download `KaraokeStudio-windows.zip` from [Releases](https://github.com/karaoke-studio/karaoke-studio/releases), extract, and launch `Lin-K Lyrics.exe`. Later versions arrive through the in-app updater. On ARM64 PCs such as Snapdragon, download the separate `KaraokeStudio-windows-arm64.zip`.
-- **macOS**: Download `KaraokeStudio-macos.zip`, extract, and launch `Lin-K Lyrics.app`.
-- **Linux (x86_64)**: Download `KaraokeStudio-linux.tar.xz` (preserves symlinks and executable permissions in desktop archive managers such as KDE Dolphin/Ark), extract, and run `./Lin-K Lyrics`. `KaraokeStudio-linux.zip` is retained for in-app updates; if extracting the `.zip` manually, use `unzip`, `7z`, or `bsdtar`.
+| 选择分离任务和输出格式 | 裁剪和拼接音频片段 |
+| --- | --- |
+| [![音频分离页中放入 LEVEL.flac，显示人声、伴奏、主唱与和声任务](assets/shot-separation.png)](assets/shot-separation.png) | [![音频合成页面，两段素材按列表顺序显示在同一条波形时间线上](assets/shot-merge.png)](assets/shot-merge.png) |
 
-<sub>💡 人声分离所需的运行时与模型**不在安装包里**，首次使用时按向导下载（CPU 版数百 MB，CUDA 版约 3–4 GB）。<br/>
-<i>The vocal-separation runtime and models are downloaded through the first-use wizard, not shipped in the zip (a few hundred MB for the CPU runtime or roughly 3–4 GB for CUDA).</i></sub>
+</details>
 
-<sub>📦 目录里还有一个同内容的 <code>Karaoke Studio.exe</code>——那是改名前的旧文件名，留着是为了让老版本能正常自动更新。用哪个都能启动，日常用 <code>Lin-K Lyrics.exe</code> 就行。<br/>
-<i>The folder also contains an identical <code>Karaoke Studio.exe</code>—the pre-rename filename, kept so existing installs can still auto-update. Either one launches the app; use <code>Lin-K Lyrics.exe</code> for everyday use.</i></sub>
+### 找到歌词并逐字打轴
 
----
+**第 3 步「歌词检索」** 可以同时搜索 QQ 音乐、酷狗音乐、网易云音乐和 LRCLIB。日文注音可单独查 UtaTen。选中结果后切换「按行 LRC」和「按字 LRC」预览，点「导入到打轴」。如果来源只有行时间，按字时间可能是估算值，需要试听校正。
 
-### 🛠️ 方式二 · 从源码运行 / Run from source
+**第 4 步「歌词打轴」** 内嵌了 [StrangeUtaGame](https://github.com/karaoke-studio/StrangeUtaGame)（SUG）。加载同一版原唱，跟着波形打节奏点，放慢播放检查长音、停顿和抢拍，再给不同声部分配演唱者。也可用 AI 打轴生成初稿，再逐句校对。
 
-```bash
-# 克隆仓库（务必带子模块）/ Clone with submodules
-git clone --recurse-submodules https://github.com/karaoke-studio/karaoke-studio.git
-cd karaoke-studio
+| 核对歌手、时长和歌词版本 | 逐字校正，标出两位歌手的交接 |
+| --- | --- |
+| [![LEVEL 本地示例检索结果及带行时间的歌词预览](assets/shot-lyrics.png)](assets/shot-lyrics.png) | [![SUG 打轴编辑器显示波形、节奏点、假名注音和红蓝两位演唱者](assets/shot-timing.png)](assets/shot-timing.png) |
 
-# 创建虚拟环境（推荐） / Create a virtualenv (recommended)
-python -m venv venv
-venv\Scripts\activate
+<details>
+<summary>同一首歌怎样同时保留原文、译文和罗马音？</summary>
 
-# 安装依赖 / Install dependencies
-pip install -r krok_helper/lyrics_timing/requirements.txt
-pip install -r krok_helper/lyrics_timing/requirements-winrt.txt   # Windows 日语注音，可选 / optional
-pip install -r requirements-dev.txt                            # 工作台补充依赖与测试工具，源码运行也需要
+- 搜索结果带译文时，导入时选「原文和译文分轴」，让两种文字各自占一条歌词轴。
+- 日文歌词已有注音时，点轴栏的 **＋ → 基于当前轴创建 → 从注音生成罗马音**。用轴名前的眼睛图标切换显示，边听边对照原文。
+- 在打轴页的「导出」里勾选要输出的轴，点「按演唱者自动拆分」生成分组。只需歌词文件时，可在这里导出 LRC、KRA、SRT、ASS 等格式。
 
-# 启动 / Launch
-python -m krok_helper
-```
+| 主轴与罗马音轴叠加预览 | 按歌词轴和演唱者分组导出 |
+| --- | --- |
+| [![由 LEVEL 的注音生成第二条罗马音轴，显示在日文原词下方](assets/shot-tracks.png)](assets/shot-tracks.png) | [![导出字幕分组中分别列出主轴和罗马音轴，以及按演唱者拆分的组](assets/shot-groups.png)](assets/shot-groups.png) |
 
-> **忘了 `--recurse-submodules`？** 补一句就行 / Forgot the flag? Fix it with:
-> ```bash
-> git submodule update --init --recursive
-> ```
-> 没有子模块的话第 4 步「歌词打轴」会直接起不来。
-> Without the submodule, step 4 (timing) will not load.
+</details>
 
-> **依赖文件说明 / Dependency files.** 源码运行需要同时安装子模块的 `requirements.txt` 和根目录的 `requirements-dev.txt`。后者沿用既有文件名，除了测试工具，也包含工作台需要的 `psutil`、`yt-dlp`、`fonttools`、`pillow` 等依赖，不能跳过。子模块的 `requirements*.txt` 被发布流程做内容哈希用于增量更新，**改动需谨慎**。
-> Source runs require both the submodule's `requirements.txt` and the root `requirements-dev.txt`. Despite its historical name, the latter includes workbench dependencies as well as test tools. The submodule's requirement files are content-hashed by the release pipeline—change them with care.
+保存为 `LEVEL.sug`，在打轴页的「导出」中点 **进入下一步**。若有未保存的修改，选择「保存并进入下一步」。第 5 步会读取所有歌词轴和分组，保留逐字时间、注音和演唱者，无需中转 LRC。
 
-#### 源码运行：构建 Skia 渲染 sidecar
+### 编排字幕和标题
 
-字幕预览和导出使用独立的 C++ 程序 `krok_skia_subtitle_renderer`，仅安装 Python 依赖不会生成它，首次运行前需要构建一次。构建脚本会下载并校验锁定版本的 Skia 及其依赖（首次较慢），并在本机定位编译工具链，无需先打开开发者命令行。
+进入 **第 5 步「字幕视频生成」**。已有逐字歌词文件时，也可以直接拖进左侧歌词区。如果还没从对齐页送入视频，点「添加背景素材」选择背景。使用 `LEVEL_aligned.mp4` 时，预览和导出都跟随视频内嵌音轨。若想直接用 `LEVEL.flac`，可选纯色、图片、GIF 或图片序列背景，再添加「独立音频」。
 
-1. Windows：安装 Visual Studio 或 Build Tools，勾选「使用 C++ 的桌面开发」（含 MSVC x64 工具和 Windows SDK），并确保 Git 已安装。
-2. 在仓库根目录激活前面创建的虚拟环境，安装与 PyQt6 一致的 Qt SDK（当前固定 **6.11.0**，不要混用 6.11.1），然后构建：
+1. 在 **角色** 页为两位歌手分别设置走字前后的配色。在样字上检查正文、注音、描边和发光，确认合唱段也能分辨声部。
+2. 在 **布局** 画布上排好两行歌词，用「最长歌词」检查是否越界，再切回真实歌词。拖动底部时间轴核对换页、开唱与退场时机。
+3. 在 **特效** 页顶部，用循环播放的样句预览入场、开唱前、演唱和退场效果。只想突出副歌时，选中对应歌词，切到「选中的行」单独调整。
+4. 在 **标题** 页直接拖动歌名和歌手，拖四角缩放，在时间条上调出现和消失的时刻。常用排版可以存为模板。需要片头片尾时，在「前黑/后黑」里配置画面、音频和转场。
+
+| 角色配色与注音样字 | 放大编辑双行歌词布局 |
+| --- | --- |
+| [![角色页对照显示同一汉字及注音在走字前后的颜色、描边和发光](assets/shot-subtitle.png)](assets/shot-subtitle.png) | [![布局编辑器在 LEVEL 的城堡画面上预览两行歌词的左右对齐、边距和行距](assets/shot-layout.png)](assets/shot-layout.png) |
+
+| 用样句预览特效 | 在画面和时间条上调整标题 |
+| --- | --- |
+| [![特效页顶部循环预览样句，下方按演唱阶段排列特效](assets/shot-effects.png)](assets/shot-effects.png) | [![标题页在画面左上放置曲名与歌手，时间条控制标题显示区间](assets/shot-title.png)](assets/shot-title.png) |
+
+把排版结果保存为 **`LEVEL.yurika`**。它记录字幕源、背景、样式和导出参数。换电脑时连同 `LEVEL.sug`、音视频和图片一起复制，并确认目标电脑装有用到的字体。
+
+### 音频可视化
+
+**只有一首歌也能导出视频**。在第 5 步添加背景和音频，然后在 **背景/音频** 页开启 **音频可视化**。可视化跟随视频音轨或独立音频，歌词轨道可以留空。
+
+- **自由摆放**适合做播放器。选一套内置场景，在「放大编辑」里分别拖动频谱、进度条、封面和歌名歌手。下图给 LEVEL 配了夜景和唱片封面。15 套场景都可继续修改，场景和频谱样式可以保存复用。
+- **整屏动画**适合让画面跟随节拍变化。从「霓虹环形频谱」「音浪隧道」「时空钟表」等 9 种预设中选一种，再调整形态、配色和位置。下方的导出示例使用了「霓虹环形频谱」。
+
+| 自由摆放 · 封面、进度条与频谱 | 整屏动画 · 选择频谱预设 |
+| --- | --- |
+| [![音频可视化放大编辑窗口，在夜景前拖动 LEVEL 的唱片封面和波形频谱](assets/shot-visualizer.png)](assets/shot-visualizer.png) | [![整屏动画的九种预设，当前选中霓虹环形频谱](assets/shot-spectrum.png)](assets/shot-spectrum.png) |
+
+## 导出与混流
+
+### 先试一段再导出整首
+
+在第 5 步切到 **导出 → 导出片段…**，选一段包含对唱、长音和换页的副歌。用「预览 MP4 成片帧」检查画面，再导出几秒试听。确认走字和声音同步后，回到导出页生成完整视频。
+
+[![LEVEL 的 1080p、60 fps MP4 导出监视器，霓虹环形频谱与两位歌手的歌词同时显示](assets/shot-export.png)](assets/shot-export.png)
+
+| 用途 | 选择的输出格式 | 得到的文件 |
+| --- | --- | --- |
+| 直接播放、投稿或送去混流 | MP4 视频 | 带声音的 H.264 或 H.265 视频。初次尝试可选 1080p、60 fps、H.264 |
+| 在剪辑软件里叠字 | 透明视频 ProRes 4444 / QuickTime 动画 | 带透明通道和音频的 `.mov`。普通播放器可能把透明区域显示成黑色 |
+| 逐帧合成或单独处理图层 | PNG 序列（透明字幕 / 含背景） | 独立文件夹中的连续编号图片，无音频。导入剪辑软件时指定相同帧率 |
+
+帧率可以跟随原视频、选原视频 2×、60 / 120 fps 或自定义。选 2× 时，背景沿用原视频帧，字幕按目标帧率绘制。**只有完整 MP4 导出完成后才会询问是否进入下一步**。片段、透明 MOV 和 PNG 序列留在导出目录。
+
+### 同一画面生成原唱和伴奏版
+
+**第 6 步「Hi-Res 混流」** 会复制已有视频流，把每份音频分别处理为 FLAC 并封装进 MKV，省去重复渲染字幕的时间。可以只放原唱或只放伴奏，也可以添加多份伴奏。
+
+本例把完整 MP4 命名为 `on_vocal.mp4`，放入「字幕视频」，再把原唱和伴奏拖到对应的音频卡。选择固定命名后会得到两个独立文件。
+
+| 音频卡 | 与视频同步的音频 | 成片 |
+| --- | --- | --- |
+| 原唱音频 | `LEVEL.flac` | `on_vocal.mkv` |
+| 伴奏音频 | `ins_aligned.wav` | `off_vocal.mkv` |
+
+如果视频有额外的片头或片尾，在「视频内前黑时长」和「视频内后黑时长」填入相应秒数。多份伴奏可在「命名设置」里用 `{audio_name}` 区分。混流无法补回有损音源已丢失的细节，建议保留原始音频。
+
+### 投稿到 B 站
+
+打开 **全局设置 → 界面 → 工作流模块 → 显示 B 站投稿模块**，顶部会出现第 7 步。可从混流页把两份成片送来作为 P1 原唱和 P2 伴奏，也可以直接添加本地视频。
+
+**已登录时，加入分 P 的文件会按顺序自动上传。** 请先确认账号和文件。上传期间可以填写标题、分区、标签和简介，分别调整首页推荐（4∶3）与个人空间（16∶9）的封面。检查无误后再点「投稿」。
+
+| 一步生成两份 MKV | 原唱和伴奏组成一个多 P 稿件 |
+| --- | --- |
+| [![混流页同时放入字幕视频、原唱 FLAC 和对齐后的伴奏 WAV，日志显示处理完成](assets/shot-hires.png)](assets/shot-hires.png) | [![未登录的 B 站投稿页，两个分 P、封面裁剪、标题、标签和简介均为示例](assets/shot-publish.png)](assets/shot-publish.png) |
+
+## 常见问题
+
+<details>
+<summary>人声对上了开头，为什么到结尾又错了？</summary>
+
+先对照 MV、原唱和伴奏的总时长。若开头和结尾始终差同样的时间，在「波形对齐」里微调偏移量即可。如果越唱偏差越大，或从某一段突然错开，检查是否混用了剪辑版、专辑版或不同速度的音源。先统一版本，再调整歌词时间。
+
+</details>
+
+<details>
+<summary>第 5 步已有工程，再从打轴页送入歌词会覆盖什么？</summary>
+
+遇到另一个主字幕源时，按希望保留的内容选择。
+
+- **直接导入**会替换主字幕和它的分轴，保留当前样式。
+- **新建字幕轨道**会把新歌词作为副字幕源加入，保留原有主字幕和媒体。
+- **新建视频渲染项目**会先询问是否保存当前工程，再开始新项目。
+
+打轴历史数据可在 **全局设置 → 工具 → 数据迁移** 导入。旧版 SUG 主配置会覆盖当前打轴配置，读音词典和演唱者预设会合并，建议先备份。
+
+</details>
+
+<details>
+<summary>预览黑屏、导出异常或硬件编码器不可用，先查哪里？</summary>
+
+- **字幕画面**由 Skia 绘制。Windows / Linux 使用 Vulkan，macOS 使用 Metal。到「导出」页分别关闭「使用 GPU 渲染字幕预览」或「使用 GPU 渲染字幕导出」，即可用 CPU 上的 Skia Raster 测试对应环节。遇到元素省略提示，请按提示检查具体效果。
+- **视频编码**由 FFmpeg 完成。NVENC、QSV、AMF、骁龙 Media Foundation 和 Apple VideoToolbox 是否可用取决于平台、硬件、驱动和 FFmpeg。编码失败时先用「CPU 软编」导出相同片段，再比对日志。
+
+</details>
+
+<details>
+<summary>如何更新、找日志或反馈问题？</summary>
+
+- **全局设置 → 网络与更新** 可以设置代理和更新源。Windows / Linux 优先使用可用的差分包，失败时回退到完整包。macOS 使用 Sparkle。旧版更新失败时可直接下载[最新完整包](#下载与安装)。
+- **全局设置 → 关于** 可以打开日志目录，或在「诊断信息」中生成诊断包。提交前请检查文件名、本机路径和账号信息，勿附带 Cookie 或登录凭据。
+
+</details>
+
+欢迎到 [工作台 Issues](https://github.com/karaoke-studio/karaoke-studio/issues) 或 [打轴模块 Issues](https://github.com/karaoke-studio/StrangeUtaGame/issues) 反馈。请附上应用版本、操作系统、复现步骤和预期结果。画面问题也请注明显卡与驱动版本。**Lin-K / SUG 反馈交流群 QQ 1108437280**。
+
+## English
+
+Lin-K Lyrics is a desktop editor for karaoke videos. Time lyrics against a waveform, give each singer a color, and render one video for both vocal and instrumental versions. You can also turn a single audio file into a music visualizer without adding lyrics.
+
+**Install** · Pick a [full release package](#下载与安装) for Windows x64, Windows ARM64, Apple Silicon or Linux x86_64. Extract the entire archive and open **Lin-K Lyrics**. On Linux, use the `.tar.xz` package and run `"./Lin-K Lyrics"` from the extracted directory. The release includes the timing editor and Skia renderer.
+
+1. Use the gear icon, then **全局设置 → 界面 → 界面语言** to select **English**. Under **Settings → Tools → FFmpeg tools → Set up / Check**, install or locate FFmpeg. Linux users should install it with their package manager first.
+2. **Download / Media** · Start with a local video or a YouTube or Bilibili link. Align the video to your recording, then check the first and last verses. Vocal separation is optional and requires its own runtime and models.
+3. **Lyrics / Timing** · Find lyrics or open an existing `.sug` project. Use separate tracks for the original, translation and romanization. Check syllable timing and singer assignments, save the project, then choose **Next step** on the timing editor’s export page.
+4. **Subtitles** · Load a timed `.sug`, Nicokara `.lrc` or `.kra` file, or reopen a `.yurika` video project. Video backgrounds use their embedded audio. For separate audio, choose a solid color, image, GIF or image sequence. Under **Background/audio → Audio visualizer**, arrange a player or pick a full-screen animation.
+5. **Export / Hi-Res** · Test a chorus with **Export clip…**. Export a full MP4 to continue to step 6, then add one or more synchronized audio files. Each produces a separate MKV with FLAC audio and the same video stream. For compositing, choose transparent MOV or a PNG sequence in step 5.
+
+Step 7 is optional. Enable **Show the Bilibili upload module** under **Settings → Interface → Workflow modules**. When signed in, adding a video starts its upload. Review the form before submitting.
+
+[Windows screenshots](#图解工作流) use the LEVEL project. Download and search data are local examples. The upload page shows a signed-out draft. For help, [open an issue](https://github.com/karaoke-studio/karaoke-studio/issues) with your app version, OS and steps to reproduce the problem. Diagnostic bundles are under **Settings → About**.
+
+## 日本語
+
+Lin-K Lyrics は、波形を見ながら歌詞にタイミングを付け、歌い手ごとに色分けできるカラオケ動画制作ツールです。歌詞がなくても、音源とジャケット画像だけでビジュアライザー動画を作れます。
+
+1. [ダウンロード一覧](#下载与安装)からお使いの環境に合うファイルを選び、すべて展開して **Lin-K Lyrics** を起動します。右上の歯車から **全局设置 → 界面 → 界面语言** を開き、日本語を選びます。
+2. **全体設定 → ツール → FFmpeg ツール → 導入・確認** で FFmpeg を設定します。Linux では先にパッケージマネージャーでインストールしてください。
+3. **歌詞検索 → タイミング** で原文と訳文を別々のトラックに分け、ルビや歌い手を確認します。`.sug` で保存し、書き出し画面から次のステップへ進みます。
+4. **字幕作成** で背景や歌詞の配置を調整し、動画プロジェクトを `.yurika` で保存します。映像に合わせるときは動画内の音声を使います。別の音源を使うときは、単色や画像を背景にします。
+5. **区間を書き出す…** でサビを確認してから曲全体を MP4 に書き出します。**Hi-Res** で歌入りとカラオケの音源をそれぞれ指定すると、同じ映像を使った 2 本の MKV ができます。
+
+[LEVEL の操作画面](#图解工作流) · [不具合の報告](https://github.com/karaoke-studio/karaoke-studio/issues)
+
+## 开发与贡献
+
+工作台使用 Python 和 PyQt6，歌词打轴由 SUG 子模块提供，字幕预览和导出使用 C++ Skia 渲染器。开发者可以从 [应用入口](krok_helper/cli.py)、[工作流定义](krok_helper/workflow_bar.py) 和 [原生渲染器](native/subtitle_renderer/README.md) 读起。
+
+<details>
+<summary>从源码运行 · Windows x64 / PowerShell</summary>
+
+以下示例使用与打包流程一致的 Python 3.12。另需 Git、Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」组件（含 MSVC x64 和 Windows SDK），以及上文的 FFmpeg 工具。
 
 ```powershell
-venv\Scripts\activate
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -InstallQtIfMissing
-python scripts\build_skia_renderer.py --platform windows --arch x64 --gpu-api vulkan --qt-root "$env:LOCALAPPDATA\krok-helper\qt\6.11.0\msvc2022_64"
-python -m krok_helper
+git clone --recurse-submodules https://github.com/karaoke-studio/karaoke-studio.git
+Set-Location karaoke-studio
+python -m venv .venv
+$py = ".\.venv\Scripts\python.exe"
+& $py -m pip install -r krok_helper/lyrics_timing/requirements.txt -r requirements-dev.txt
+& $py -m pip install -r krok_helper/lyrics_timing/requirements-winrt.txt
 ```
 
-产物在 `%USERPROFILE%\.cache\krok-helper\skia-deps\native\windows-x64-vulkan\`，源码运行会自动查找它。macOS 用 `--platform macos --gpu-api metal`，Linux 用 `--platform linux --gpu-api vulkan`，并把 `--qt-root` 指向同版本的 Qt SDK。细节见 [`native/subtitle_renderer/README.md`](native/subtitle_renderer/README.md)。
+已有仓库可运行 `git submodule update --init --recursive` 补齐 SUG。根目录的 `requirements-dev.txt` 也包含工作台运行依赖。最后一条安装 Windows 日语注音所用的 WinRT 组件。
 
----
+在同一 PowerShell 窗口中，用系统 Python 准备原生工具和 Qt SDK，用虚拟环境启动应用。首次构建会下载 Skia 及其依赖，默认缓存目录为 `~/.cache/krok-helper/skia-deps`，Windows 上该路径须为 ASCII。
 
-### 📦 方式三 · 自行打包 / Build it yourself
-
-```bash
-scripts\build_windows.bat
+```powershell
+python -m pip install --user cmake ninja
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ensure_qt_sdk.ps1 -QtVersion 6.11.0 -InstallQtIfMissing
+$qt = "$env:LOCALAPPDATA\krok-helper\qt\6.11.0\msvc2022_64"
+python scripts\build_skia_renderer.py --platform windows --arch x64 --gpu-api vulkan --qt-root $qt
+& $py -m krok_helper
 ```
 
-脚本会依次校验依赖、构建 Skia 渲染侧车、打包独立更新器、拉取 aria2c、跑 PyInstaller、裁剪产物并做打包后自检。成品在 `dist\windows\Lin-K Lyrics\`。用 ARM64 版 Python 运行时打出独立的 ARM64 包，成品在 `dist\windows-arm64\`。
-The script verifies deps, builds the Skia renderer sidecar, builds the standalone updater, fetches aria2c, runs PyInstaller, trims the payload and self-checks the result. Output lands in `dist\windows\Lin-K Lyrics\`. Run with an ARM64 Python, it builds the separate ARM64 package into `dist\windows-arm64\`.
-
-<sub>📖 打包细节、增量分包与发布流程见 <a href="docs/README_DEV.md"><code>docs/README_DEV.md</code></a> 与 <a href="docs/release-process.md"><code>docs/release-process.md</code></a>。</sub>
-
-<!-- ───────────────────────────── 与 SUG 的关系 ───────────────────────────── -->
-
-## 🔗 与 StrangeUtaGame 的关系 / Relationship to SUG
-
-**[StrangeUtaGame](https://github.com/karaoke-studio/StrangeUtaGame)**（SUG）是一款独立的卡拉 OK 打轴软件，也是本仓库的 git 子模块，挂在 `krok_helper/lyrics_timing/`。工作台以**嵌入模式**加载它 —— SUG 从一个独立窗口降级成工作台里的一页，配置不再读自己的 `config.json`，而是由工作台统一注入并保存。所以：
-
-- **只用工作台**：不需要单独安装 SUG，打轴功能开箱可用。
-- **只想打轴**：直接去用 SUG 本体，更轻量。
-- **打轴相关的 bug 与需求**：请提到 [StrangeUtaGame 仓库](https://github.com/karaoke-studio/StrangeUtaGame/issues)。
-- **改代码**：不要直接改 `krok_helper/lyrics_timing/` 里的内容，先给 SUG 提 PR，合并后在本仓库更新子模块指针。
-
-> **StrangeUtaGame** is both a standalone karaoke timing tool and this repository's git submodule under `krok_helper/lyrics_timing/`. The workbench loads it in **embedded mode**: SUG becomes a page inside the workbench instead of a separate window, and the host injects and persists its configuration instead of reading SUG's own `config.json`. If you use the workbench, there is no need to install SUG separately; if timing is all you need, the standalone SUG app is lighter. File timing-related bugs and feature requests in the SUG repository. Never edit the submodule tree in place—upstream the change first, then bump the gitlink here.
-
-<!-- ───────────────────────────── 技术栈 ───────────────────────────── -->
-
-## 🧰 技术栈 / Tech Stack
-
-<div align="center">
-
-<img src="https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white" />
-<img src="https://img.shields.io/badge/PyQt6-6.11-41CD52?style=flat-square&logo=qt&logoColor=white" />
-<img src="https://img.shields.io/badge/Fluent_Widgets-Win11_UI-005FB8?style=flat-square&logo=microsoft&logoColor=white" />
-<img src="https://img.shields.io/badge/FFmpeg-Media_Pipeline-007808?style=flat-square&logo=ffmpeg&logoColor=white" />
-<img src="https://img.shields.io/badge/yt--dlp-Downloader-FF0000?style=flat-square&logo=youtube&logoColor=white" />
-<img src="https://img.shields.io/badge/aria2-Multi--connection-4A90D9?style=flat-square" />
-<img src="https://img.shields.io/badge/Skia-GPU_Renderer-4285F4?style=flat-square&logo=google&logoColor=white" />
-<img src="https://img.shields.io/badge/PyTorch-Separation_Runtime-EE4C2C?style=flat-square&logo=pytorch&logoColor=white" />
-<img src="https://img.shields.io/badge/BASS-Audio_Engine-FF6B6B?style=flat-square" />
-<img src="https://img.shields.io/badge/PyInstaller-Build-3670A0?style=flat-square" />
-<img src="https://img.shields.io/badge/pytest-CI-43B581?style=flat-square" />
-
-<br/>
-
-<sub>以上仅为代表性依赖；完整清单以 <code>krok_helper/lyrics_timing/requirements*.txt</code> 与 <code>requirements-dev.txt</code> 为准。<br/>
-<i>Representative dependencies only—see <code>krok_helper/lyrics_timing/requirements*.txt</code> and <code>requirements-dev.txt</code> for the full list.</i></sub>
-
-</div>
-
-<!-- ───────────────────────────── 项目结构 ───────────────────────────── -->
-
-## 🗂️ 项目结构 / Project Structure
-
-```text
-karaoke-studio/
-├── app.py                        # 兼容入口 / Compat entry point
-├── requirements-dev.txt          # 工作台补充依赖与测试工具 / Workbench deps and test tools
-├── AGENTS.md                     # 协作与开发约定 / Contributor conventions
-├── CHANGELOG.md / LICENSE / NOTICE / AUTHORS.md
-│
-├── assets/                       # README 用图 / README artwork
-├── docs/                         # 设计文档 / Design docs
-│   ├── README_DEV.md             #   开发与运维参考 / Dev & ops reference
-│   ├── release-process.md        #   发布流程 / Release process
-│   ├── auto_update.md            #   自动更新 / Auto-update
-│   └── ……                        #   逆向、性能、UI 改造等专题文档
-│
-├── krok_helper/                  # 主包 / Main package
-│   ├── cli.py                    #   参数解析与 CLI/GUI 分发 / Arg parsing & dispatch
-│   ├── config.py                 #   版本号与应用常量 / Version & app constants
-│   ├── gui_qt.py                 #   主窗口外壳与步骤交接 / Shell & hand-offs
-│   ├── settings.py               #   设置持久化 / Settings persistence
-│   ├── workflow*.py              #   六步工作流模型与步骤条 / Workflow model & stepper
-│   ├── pipeline.py               #   Hi-Res 混流管线 / Hi-Res mux pipeline
-│   ├── audio_alignment.py        #   波形提取与自动对齐 / Waveform & auto-align
-│   ├── lyrics.py                 #   多来源歌词检索 / Multi-source lyrics
-│   ├── ffmpeg.py · network.py    #   外部工具查找 · 代理解析 / Tool lookup & proxy
-│   ├── theme_workbench.py        #   配色与 QSS（与 SUG 共用）/ Shared palette & QSS
-│   │
-│   ├── video_download/           #   步骤 1 · 视频下载 / Step 1
-│   ├── audio_processing/         #   步骤 2 · 容器（波形对齐 + 音频分离）/ Step 2
-│   │   └── separation/           #     人声分离：向导 / 后端 / 模型 / 交接
-│   ├── alignment/                #   步骤 2a · 波形对齐 UI / Waveform align UI
-│   ├── lyrics_search/            #   步骤 3 · 歌词检索 UI / Step 3
-│   ├── lyrics_timing/            #   步骤 4 · ⚠ git 子模块：StrangeUtaGame
-│   ├── subtitle_render/          #   步骤 5 · 字幕视频生成 / Step 5
-│   │   ├── engine/               #     布局 / 绘制 / 动画 / 时间轴 / 编码器选择
-│   │   └── frontend/             #     Qt 界面：预览 / 属性面板 / 时间轴 / 歌词表
-│   ├── hires/                    #   步骤 6 · Hi-Res 混流 UI / Step 6
-│   ├── global_settings/          #   全局与分页设置 / Global & per-page settings
-│   ├── updater/ · updater_app/   #   应用内更新客户端 · 独立更新器 / Updater
-│   └── assets/                   #   图标与内置素材 / Icons & bundled art
-│
-├── native/subtitle_renderer/     # C++ Skia 渲染侧车与预览模块 / Skia renderer sidecar & preview
-├── scripts/                      # 打包、发布与性能基线脚本 / Build, release & bench
-└── tests/                        # pytest 测试 / Test suite
-```
-
-<sub>📌 节略自仓库实际目录；以 <code>krok_helper/</code> 真实内容为准。<br/>
-<i>Compressed from the real layout — see <code>krok_helper/</code> for the authoritative tree.</i></sub>
-
-<!-- ───────────────────────────── 贡献 ───────────────────────────── -->
-
-## 🤝 贡献指南 / Contributing
-
-我们欢迎任何形式的贡献！
-We welcome contributions of all kinds.
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-**🐛 报 Bug / Report a bug**
-
-1. 复现步骤、系统版本、显卡型号
-2. 附上 **全局设置 → 关于 → 打开日志目录** 里的日志
-3. 在 [Issues](https://github.com/karaoke-studio/karaoke-studio/issues) 提交
-
-</td>
-<td width="50%" valign="top">
-
-**✨ 提功能 / Propose a feature**
-
-1. 先开 Discussion 聊聊思路
-2. 通过后再写代码
-3. PR 时附带截图 / GIF
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**🔧 改代码 / Send a pull request**
-
-```bash
-git checkout -b feat/your-idea
-# ……写代码 / make changes
-git commit -m "feat: your idea"
-git push origin feat/your-idea
-```
-
-</td>
-<td width="50%" valign="top">
-
-**⚠️ 别碰子模块 / Don't edit the submodule**
-
-打轴相关的改动请提到
-[StrangeUtaGame](https://github.com/karaoke-studio/StrangeUtaGame)，
-合并后再在本仓库更新子模块指针。
-
-Timing changes go upstream to SUG first;
-this repo only bumps the gitlink.
-
-</td>
-</tr>
-</table>
-
-<sub>提交前请运行 <code>python -m pytest tests</code>；用户可见的字符串（界面文案 / 更新日志 / 发布说明）一律用中文。更多约定见 <a href="AGENTS.md"><code>AGENTS.md</code></a>。<br/>
-Run <code>python -m pytest tests</code> before opening a PR. All user-facing strings are Chinese; see <code>AGENTS.md</code> for the full conventions.</sub>
-
-<!-- ───────────────────────────── 致谢 ───────────────────────────── -->
-
-## 💐 致谢 / Credits
-
-- **[StrangeUtaGame](https://github.com/karaoke-studio/StrangeUtaGame)** — 内嵌的打轴模块 / The embedded timing module
-- **[RhythmicaLyrics](http://suwa.pupu.jp/RhythmicaLyrics.html)**（作者 すわ）— 打轴工作流的原型 / The original timing workflow
-- **NicoKaraMaker3** — 字幕样式与布局口径的参考 / Reference for subtitle styling & layout
-- **[FFmpeg](https://ffmpeg.org/)** — 全流程音视频处理 / The entire media pipeline
-- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** · **[aria2](https://aria2.github.io/)** — 素材下载与多连接加速 / Downloading
-- **[PyQt6](https://www.riverbankcomputing.com/software/pyqt/)** + **[PyQt6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)** — UI 框架 / UI framework
-- **[MSST-WebUI](https://github.com/SUC-DriverOld/MSST-WebUI)** · **PyMSS** — 人声分离模型生态 / Vocal separation ecosystem
-- **[PyTorch](https://pytorch.org/)** — 分离推理运行时 / Separation inference runtime
-- **[BASS Audio Library](https://www.un4seen.com/bass.html)**（un4seen）— 打轴模块的低延迟音频引擎 / Low-latency audio engine
-- **[LRCLIB](https://lrclib.net/)** 及各歌词来源 / and the other lyrics providers
-- **所有提 issue / PR 的伙伴们** · *Everyone who filed an issue or PR* 💜
-
-<!-- ───────────────────────────── FAQ ───────────────────────────── -->
-
-## ❓ FAQ
-
-<details>
-<summary><b>Q1. 以前叫 Karaoke Studio，改名后我的设置和工程还在吗？</b> &nbsp; <i>It used to be called Karaoke Studio — did I lose my settings?</i></summary>
-
-<br/>
-
-都在。首次启动新版时，应用会把 `%APPDATA%\Karaoke Studio\` 整个目录改名成 `%APPDATA%\Lin-K Lyrics\` —— 设置、未保存工程的恢复文件、备份历史、已下载的 AI 模型、登录 Cookie 全部跟着走，不需要重新下载或重新配置。
-
-安装目录里会同时出现 <code>Lin-K Lyrics.exe</code> 和改名前的 <code>Karaoke Studio.exe</code>，两个是同一个程序。保留旧名是为了让老版本的自动更新能正常完成 —— 执行更新的是旧版代码，它只认旧文件名。更新到新版后，更新器会尽量把指向旧名的快捷方式自动改为指向新程序，并清理旧名副本；万一自动改写没有成功，旧快捷方式会失效，重新创建一次即可。
-
-Nothing is lost. On first launch the app renames the whole `%APPDATA%\Karaoke Studio\` directory to `%APPDATA%\Lin-K Lyrics\`, carrying settings, unsaved-project recovery files, backup history, downloaded AI models, and login cookies with it—nothing needs to be downloaded or configured again. The install folder ships both `Lin-K Lyrics.exe` and the old `Karaoke Studio.exe` (identical binaries) so that updates launched from older versions still complete and relaunch correctly. When updating, the updater tries to retarget shortcuts that point to the old name to the new executable and then removes the old copy; if the automatic retouch fails, the old shortcut stops working and can simply be recreated.
+PyQt6、Qt 运行时与原生 SDK 必须保持相同版本。构建时传入 `--qt-root` 才会生成字幕渲染程序和 Qt Quick 预览模块。Linux 使用 Vulkan，macOS 使用 Metal。各平台完整打包流程见 [Windows](scripts/build_windows.bat)、[macOS](scripts/build_macos.command) 和 [Linux](scripts/build_linux.sh) 脚本。
 
 </details>
 
-<details>
-<summary><b>Q2. 和 StrangeUtaGame 什么关系？两个都要装吗？</b> &nbsp; <i>How does this relate to StrangeUtaGame? Do I need both?</i></summary>
+- 修改打轴功能请先向 [StrangeUtaGame](https://github.com/karaoke-studio/StrangeUtaGame) 提交变更，合并后再更新本仓库的子模块指针。
+- 工作台界面文案以简体中文为源文，同步维护[英文与日文译文](krok_helper/assets/i18n/)。提交前运行相关测试，例如 `python -m pytest tests/test_workbench_language.py -q`。
+- [开发约定与测试](AGENTS.md) · [命令行、数据路径和环境变量](docs/README_DEV.md) · [自动更新](docs/auto_update.md) · [发版流程](docs/release-process.md)
 
-<br/>
+## 致谢与许可
 
-不用。SUG 已经作为子模块**内嵌**在工作台里，装了工作台就有完整的打轴功能。反过来，如果你只想打轴、不需要下载 / 对齐 / 渲染 / 混流，那单独用 SUG 会更轻。
-No. SUG is **embedded** as a submodule, so the workbench already includes the full timing feature. If you only need timing, the standalone SUG is lighter.
+Lin-K Lyrics 曾用名 Karaoke Studio，由 karaoke-helper 和 StrangeUtaGame 合并而来。感谢 [项目作者与维护者](AUTHORS.md) 和每一位贡献者。打轴流程参考了 すわ 的 RhythmicaLyrics，字幕排版参考了 NicoKaraMaker3。
 
-</details>
+感谢 FFmpeg、yt-dlp、aria2、Skia、PyQt6、PyQt-Fluent-Widgets、PyMSS、MSST-WebUI、BASS 和各歌词来源。第三方组件及其许可见 [NOTICE](NOTICE)。打轴模块使用的 **BASS** 对非商业用途免费，商业使用需另向 un4seen 取得授权。
 
-<details>
-<summary><b>Q3. 提示找不到 ffmpeg / ffprobe 怎么办？</b> &nbsp; <i>"ffmpeg not found" — how do I fix it?</i></summary>
-
-<br/>
-
-本工具不打包 FFmpeg。查找顺序是：
-
-1. 你在 **全局设置 → 工具** 里指定的目录（会同时看该目录本身和它的 `bin` 子目录）
-2. 系统环境变量 `PATH`
-
-所以只要装了 FFmpeg 并加进 `PATH` 就能直接用；没加 `PATH` 的话，在设置里选到 `...\ffmpeg\bin` 这一层即可 —— **指定目录的优先级高于 `PATH`**。
-FFmpeg is not bundled. Install it and add it to `PATH`, or select a folder such as `...\ffmpeg\bin` in the app. The app looks in **your configured folder first** (both the folder itself and its `bin` subfolder), then falls back to `PATH`.
-
-</details>
-
-<details>
-<summary><b>Q4. 人声分离要下多大？CUDA 有什么要求？</b> &nbsp; <i>How big is the separation download? What are the CUDA requirements?</i></summary>
-
-<br/>
-
-首次使用时向导会告诉你确切体积。大致口径：**CPU 版**运行时数百 MB，**CUDA 版**约 3–4 GB；每个分离模型另需约 900 MB。解压后总占用大约 1–7 GB，取决于你选了哪套。
-
-用 CUDA 需要 NVIDIA 驱动版本足够新，向导会先探测再决定是否让你选 CUDA；驱动不满足时会引导你走 CPU 版。
-The wizard reports exact sizes before downloading—roughly a few hundred MB for the CPU runtime, 3–4 GB for CUDA, plus about 900 MB per model. Total disk usage after extraction is roughly 1–7 GB, depending on your selection. CUDA requires a sufficiently recent NVIDIA driver; the wizard checks first and directs you to the CPU build if the requirement is not met.
-
-</details>
-
-<details>
-<summary><b>Q5. 我已经装了 MSST-WebUI，模型能复用吗？</b> &nbsp; <i>Can I reuse my existing MSST-WebUI models?</i></summary>
-
-<br/>
-
-能。安装向导里选「复用已有 MSST 模型」或「直接使用已有 MSST」，指向你的 MSST-WebUI 安装目录即可，工作台会**只读**地扫描并注册那边的模型，不会改动它。
-Yes—choose either "Reuse existing MSST models" or "Use existing MSST directly" in the setup wizard, then point it at your MSST-WebUI installation directory. The workbench scans and registers those models **read-only** and never modifies that directory.
-
-</details>
-
-<details>
-<summary><b>Q6. 字幕预览卡顿 / 花屏怎么办？</b> &nbsp; <i>Subtitle preview stutters or glitches?</i></summary>
-
-<br/>
-
-预览和导出默认用 Skia GPU 渲染（Windows / Linux 为 Vulkan，macOS 为 Metal）。遇到花屏、黑屏或崩溃，先到 **步骤 5 → 导出** 里关掉「使用 GPU 渲染字幕预览 / 导出」，改用 Skia CPU 渲染验证一下 —— 两条路径的画面口径是一致的，只是速度差别大。如果关掉就好了，请带上显卡型号和驱动版本开 issue。
-Preview and export use Skia on the GPU by default (Vulkan on Windows and Linux, Metal on macOS). If you hit glitches, turn off the GPU checkboxes under **Step 5 → Export** to switch to Skia's CPU renderer (same visual output, slower), and file an issue with your GPU model and driver version.
-
-</details>
-
-<details>
-<summary><b>Q7. <code>.yurika</code> 是什么？能导入 NicoKaraMaker3 的工程吗？</b> &nbsp; <i>What is <code>.yurika</code>? Can I import NicoKaraMaker3 projects?</i></summary>
-
-<br/>
-
-`.yurika` 是字幕视频生成模块自己的工程格式，保存背景、样式、角色配色、分页与时间信息。导入方面支持：SUG 的 `.sug`、Nicokara 逐字 `.lrc`、NicoKaraMaker3 的 `.n3proj` 工程与 N3 字体模板。
-`.yurika` is the subtitle video module's own project format, storing the background, styling, role colors, pagination, and timing data. It can import SUG `.sug`, Nicokara per-character `.lrc`, NicoKaraMaker3 `.n3proj` projects, and N3 font templates.
-
-</details>
-
-<details>
-<summary><b>Q8. 更新下载很慢 / 连不上 GitHub？</b> &nbsp; <i>Updates are slow or GitHub is unreachable?</i></summary>
-
-<br/>
-
-到 **全局设置 → 网络与更新** 里确认腾讯 CNB 排在 GitHub 前面（默认如此），或者配置代理（跟随系统 / 自动探测 / 手动指定 / 关闭）。另外更新默认是**增量**的，只下发生变化的那部分，正常情况下比整包快得多。
-Under **Settings → Network & Updates**, keep the Tencent CNB mirror ahead of GitHub (the default), or configure the proxy mode (follow system / auto-detect / manual / off). Updates are incremental by default and download only the changed parts, so they normally transfer far less than a full package.
-
-</details>
-
-<details>
-<summary><b>Q9. 设置和日志存在哪儿？报 bug 要交哪个文件？</b> &nbsp; <i>Where are settings and logs? What should I attach to a bug report?</i></summary>
-
-<br/>
-
-Windows 下设置在 `%APPDATA%\Lin-K Lyrics\settings.json`，日志在同一目录的 `logs\` 下。最省事的办法是点 **全局设置 → 关于 → 打开日志目录**，把最新的日志文件附到 issue 里。完整的路径解析顺序见 [`docs/README_DEV.md`](docs/README_DEV.md)。
-On Windows, settings live at `%APPDATA%\Lin-K Lyrics\settings.json` and logs in `logs\` beside it. Easiest route: **Settings → About → Open log folder**, then attach the newest log. Full path resolution order is documented in [`docs/README_DEV.md`](docs/README_DEV.md).
-
-</details>
-
-<!-- ───────────────────────────── License ───────────────────────────── -->
-
-## 📜 License
-
-本项目采用 [**GNU General Public License v3.0**](LICENSE) 开源。
-Released under the [**GNU General Public License v3.0**](LICENSE).
+Released under the [GNU General Public License v3.0 or later](LICENSE). Third-party terms are listed in [NOTICE](NOTICE). Commercial use of BASS requires a separate license from un4seen.
 
 ```
 Copyright (C) 2026 karaoke-studio and contributors
@@ -653,33 +323,10 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
 General Public License for more details.
 ```
 
-第三方组件的授权与出处（含随包分发的 **aria2**）记录在 [`NOTICE`](NOTICE)。请特别留意：打轴模块使用的 **BASS 音频库**对**非商业用途**免费，商业使用需要另行向 un4seen 取得授权。
-Third-party attributions, including the bundled **aria2** binary, are recorded in [`NOTICE`](NOTICE). Note that the **BASS** audio library used by the timing module is free for **non-commercial** use only — commercial use requires a licence from un4seen.
-
-<br/>
-
-<!-- ───────────────────────────── Footer ───────────────────────────── -->
-
 <div align="center">
 
-<img src="assets/mascot.png" width="72" alt="Lin-K Lyrics" />
+<a href="https://github.com/karaoke-studio/karaoke-studio"><img src="assets/click-star.gif" height="38" alt="喜欢这个项目？在 GitHub 上点亮 Star" /></a>
 
-<br/>
-
-<a href="https://github.com/karaoke-studio/karaoke-studio">
-  <img src="assets/click-star.gif" alt="点个 Star ⭐ / Give it a Star" height="42" />
-</a>
-
-<br/>
-
-<sub>
-  Made with 💜 by <b>karaoke-studio</b> &nbsp;·&nbsp;
-  Powered by <code>Python</code> + <code>PyQt6</code> + <code>FFmpeg</code>
-</sub>
-
-<br/><br/>
-
-<i>「创作，本该连在一起。」</i><br/>
-<sub><i>"Creation belongs together."</i></sub>
+<sub>「创作，本该连在一起。」 · Creation belongs together.</sub>
 
 </div>
