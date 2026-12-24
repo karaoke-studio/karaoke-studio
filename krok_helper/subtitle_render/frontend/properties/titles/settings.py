@@ -6,8 +6,15 @@ from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import FlowLayout, FluentIcon as FIF, TransparentToolButton
 
+from ....domain.effect_catalog import ENTRY_ANIMATION_OPTIONS, EXIT_ANIMATION_OPTIONS
 from ....domain.models import TITLE_SCALE_RANGE
+from ....domain.timing import WIND_DIRECTION_LABELS, visual_direction_field
 from ...widgets.theme import palette, themed
+from ..controls.effect_fields import EffectField
+from ..controls.effect_variants import make_variant_field
+from ..controls.grouped_animation_combo import (
+    ENTRY_ANIMATION_GROUPS, EXIT_ANIMATION_GROUPS, GroupedAnimationComboBox,
+)
 from ..controls.inputs import GrowingPlainTextEdit, NoWheelSpinBox, TimecodeEdit, WheelFocusedComboBox
 from ..controls.layout import ResponsiveFieldGrid, compact_property_control, property_field
 from ..controls.widgets import Disclosure, style_pills, subgroup_label
@@ -394,27 +401,42 @@ class LookGroup(Group):
 
 
 class TransitionField(QWidget):
-    """An effect and its length, which belong together."""
+    """An animation, its length and whatever else that animation can be told."""
 
     changed = pyqtSignal(str, int)
+    directionPicked = pyqtSignal(object)
 
-    def __init__(self, title, fade, parent=None):
+    def __init__(self, scope, title, parent=None):
         super().__init__(parent)
+        self.scope = scope  # "entry" or "exit"
         self.last = 500  # Length to use when an effect is switched on.
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
-        self.effect = WheelFocusedComboBox(self)
+        row.setSpacing(8)
+        entry = scope == "entry"
+        self.effect = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS if entry else EXIT_ANIMATION_GROUPS, self)
         compact_property_control(self.effect)
         self.effect.setMinimumWidth(84)
-        for text, key in (("无", "none"), (fade, "fade"), ("冰晶破碎", "crystal_shatter")):
+        for text, key in ENTRY_ANIMATION_OPTIONS if entry else EXIT_ANIMATION_OPTIONS:
             add_choice(self.effect, text, key)
         bind(self.effect.setAccessibleName, "{title}效果", title=t(title))
         self.ms = _spin(0, FADE_MAX_MS, " ms", 100)
-        self.ms.setMinimumWidth(76)
+        self.ms.setFixedWidth(80)
         bind(self.ms.setAccessibleName, "{title}时长", title=t(title))
-        row.addWidget(self.effect, 3)
-        row.addWidget(self.ms, 2)
+        variant = make_variant_field(self.effect, scope)
+        self.direction = WheelFocusedComboBox(self)
+        compact_property_control(self.direction)
+        add_choice(self.direction, "跟随全局", None)
+        for value, label in WIND_DIRECTION_LABELS.items():
+            add_choice(self.direction, label, value)
+        self.direction_field = EffectField("方向", self.direction, parent=self)
+        row.addWidget(property_field(title, self.effect, parent=self), 4)
+        for field in (variant, self.direction_field):
+            field.put_label_above()
+            row.addWidget(field, 3)
+        row.addWidget(property_field("时长", self.ms, parent=self))
+        self.direction.currentIndexChanged.connect(
+            lambda _: self.directionPicked.emit(self.direction.currentData()))
         self.effect.currentIndexChanged.connect(self._effect)
         self.ms.valueChanged.connect(self._length)
 
@@ -426,9 +448,15 @@ class TransitionField(QWidget):
         key = self.effect.currentData()
         self.changed.emit("fade" if key == "none" and value else key, value)
 
-    def sync(self, effect: str, ms: int, locked: bool) -> None:
+    def sync(self, effect: str, ms: int, locked: bool, direction: str | None, project: dict[str, str]) -> None:
+        """``project`` has the directions a title without one of its own uses."""
         if ms:
             self.last = ms
+        used = visual_direction_field(effect, self.scope == "entry") if ms else None
+        self.direction_field.setVisible(used is not None)
+        with QSignalBlocker(self.direction):
+            self.direction.setCurrentIndex(max(0, self.direction.findData(direction)))
+        self.effect.set_preview_directions({name: direction or value for name, value in project.items()}, False)
         with QSignalBlocker(self.effect):
             self.effect.setCurrentIndex(max(0, self.effect.findData(effect if ms else "none")))
         _put(self.ms, ms)
@@ -445,6 +473,7 @@ class TimeGroup(Group):
     tailChanged = pyqtSignal(int, int)  # distance from the end, length
     entryChanged = pyqtSignal(str, int)
     exitChanged = pyqtSignal(str, int)
+    directionPicked = pyqtSignal(str, object)  # "entry" or "exit"
 
     def __init__(self, parent=None):
         super().__init__("时间", parent)
@@ -492,22 +521,22 @@ class TimeGroup(Group):
             edit.setMinimumWidth(96)
             edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             edit.editingFinished.connect(self._show_times)
-        self.entry = TransitionField("入场", "淡入", self)
-        self.exit = TransitionField("退场", "淡出", self)
+        self.entry = TransitionField("entry", "入场", self)
+        self.exit = TransitionField("exit", "退场", self)
         self.entry.changed.connect(self.entryChanged)
         self.exit.changed.connect(self.exitChanged)
+        for field in (self.entry, self.exit):
+            field.directionPicked.connect(lambda way, side=field.scope: self.directionPicked.emit(side, way))
         self.fields = ResponsiveFieldGrid(self, min_column_width=110, max_columns=2)
-        transitions = ResponsiveFieldGrid(self, min_column_width=168, max_columns=2)
         self.begin_field = property_field("开始", self.begin, parent=self.fields)
         self.end_field = property_field("结束", self.end, parent=self.fields)
         self.fields.add_widget(self.begin_field)
         self.fields.add_widget(self.end_field)
-        transitions.add_widget(property_field("入场", self.entry, parent=transitions))
-        transitions.add_widget(property_field("退场", self.exit, parent=transitions))
         self._begin_label = self.begin_field.findChild(QLabel)
         self._end_label = self.end_field.findChild(QLabel)
         self.body.addWidget(self.fields)
-        self.body.addWidget(transitions)
+        self.body.addWidget(self.entry)
+        self.body.addWidget(self.exit)
         self.add = small_button("＋ 添加时间段", self.segmentAdded.emit, self)
         style_pills(self.add)
         self.body.addWidget(self.add, 0, Qt.AlignmentFlag.AlignLeft)
@@ -537,7 +566,7 @@ class TimeGroup(Group):
         else:
             self.placed.emit(self.key, first, second)
 
-    def sync(self, title, segments, key, total, sources, source, source_name) -> None:
+    def sync(self, title, segments, key, total, sources, source, source_name, directions) -> None:
         """``title`` already has the times of the title it follows."""
         self.key = key
         locked = source is not None
@@ -573,8 +602,8 @@ class TimeGroup(Group):
         self._show_times()
         for edit in (self.begin, self.end):
             edit.setEnabled(not locked)
-        self.entry.sync(title.entry_effect, segment.fade_in, locked)
-        self.exit.sync(title.exit_effect, segment.fade_out, locked)
+        self.entry.sync(title.entry_effect, segment.fade_in, locked, title.entry_direction, directions)
+        self.exit.sync(title.exit_effect, segment.fade_out, locked, title.exit_direction, directions)
 
     @staticmethod
     def _tail_length(title):

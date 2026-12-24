@@ -14,6 +14,7 @@ from krok_helper.qt_ui_font import windows_ui_font
 from ...widgets.theme import palette
 from ..text import bind, t
 from .segments import MIN_MS, Segment
+from .time_entry import TimeEntry
 
 RULER = 26
 ROW = 32
@@ -59,6 +60,8 @@ class TitleTrack(QWidget):
         self._draft: Segment | None = None
         self._hover = None
         self._guide = None
+        self._entry: TimeEntry | None = None
+        self._typed = (-1, "", "")  # Row, segment and end the entry is open for.
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -79,6 +82,8 @@ class TitleTrack(QWidget):
     def set_rows(self, rows, current: int, key: str) -> None:
         self._cancel()
         self.rows, self.current, self.key = list(rows), current, key
+        if self._entry is not None and self._segment(*self._typed[:2]) is None:
+            self._entry.hide()
         self.setFixedHeight(RULER + ROW * max(len(self.rows), 1) + 4)
         if 0 <= current < len(self.rows):
             self.setAccessibleDescription(self.rows[current].text)
@@ -198,9 +203,15 @@ class TitleTrack(QWidget):
         shade.setAlpha(22)
         painter.save()
         painter.setClipRect(QRectF(lane.left(), 0, lane.width(), self.height()))
+        shown: list[list[float]] = []
         for start, stop in self.lyrics:
-            box = QRectF(self._x(start), RULER - 4, max(self._x(stop) - self._x(start), 1), lane.height() + 4)
-            painter.fillRect(box, shade)
+            left, right = self._x(start), self._x(stop)
+            if shown and left - shown[-1][1] < 2:  # Too narrow a gap to see.
+                shown[-1][1] = max(right, shown[-1][1])
+            else:
+                shown.append([left, right])
+        for left, right in shown:
+            painter.fillRect(QRectF(left, RULER - 4, max(right - left, 1), lane.height() + 4), shade)
         painter.restore()
         line = QColor(p.card_border)
         tick = (begin + step - 1) // step * step
@@ -399,6 +410,41 @@ class TitleTrack(QWidget):
             self.renameRequested.emit(hit[0])
         elif hit is not None and hit[2] == "eye":
             self.toggled.emit(hit[0])
+        elif hit is not None and hit[1] and event.button() == Qt.MouseButton.LeftButton and self._movable(hit[0]):
+            self._cancel()
+            self._type_time(*hit, event.position().x())
+
+    def _type_time(self, index: int, key: str, part: str, x: float) -> None:
+        """Type the time of the end that was double-clicked, or of the nearer one."""
+        segment = self._segment(index, key)
+        bar = self._bar(index, segment)
+        if part == "body":
+            part = "begin" if x < bar.center().x() else "end"
+        self._typed = index, key, part
+        if self._entry is None:
+            self._entry = TimeEntry(self)
+            self._entry.confirmed.connect(self._time_typed)
+        edge = bar.left() if part == "begin" else bar.right()
+        self._entry.open("开始" if part == "begin" else "结束", segment.begin if part == "begin" else segment.end,
+                         QRectF(edge, bar.top(), 0, bar.height()))
+
+    def _time_typed(self, ms: int) -> None:
+        index, key, part = self._typed
+        segment = self._segment(index, key)
+        self.setFocus()
+        if segment is None:
+            return
+        begin, end = segment.begin, segment.end
+        shortest = min(MIN_MS, end - begin)
+        if part == "end":
+            end = max(min(ms, self.total), begin + shortest)
+        elif ms < end:
+            begin = min(ms, end - shortest)
+        else:  # Starting after the end moves the segment.
+            begin = min(ms, self.total - shortest)
+            end = min(begin + segment.end - segment.begin, self.total)
+        if (begin, end) != (segment.begin, segment.end):
+            self.placed.emit(index, key, begin, end)
 
     def contextMenuEvent(self, event):  # noqa: N802
         hit = self._hit(QPointF(event.pos()))
@@ -474,7 +520,7 @@ class TitleTrack(QWidget):
             return ""
         if row.follows:
             return t("时间跟随「{name}」，请在那个标题里改。", name=row.follows)
-        return t("{begin} – {end}\n拖两端改起止时间，按住 Alt 不吸附，Ctrl + 滚轮缩放。",
+        return t("{begin} – {end}\n拖两端改起止时间，双击可以输入时间，按住 Alt 不吸附，Ctrl + 滚轮缩放。",
                  begin=clock(segment.begin), end=clock(segment.end))
 
     def leaveEvent(self, event):  # noqa: N802

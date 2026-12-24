@@ -569,9 +569,9 @@ def title_show_specs(
         ]
         if rows:
             return rows
-        # 无自定义窗口时，仅为主动选择冰晶的那一端启用时长。
-        empty_entry = head_fade_in if title.entry_effect == "crystal_shatter" else 0
-        empty_exit = head_fade_out if title.exit_effect == "crystal_shatter" else 0
+        # 无自定义窗口时，仅为主动选了动画的那一端启用时长。
+        empty_entry = head_fade_in if title.entry_effect != "fade" else 0
+        empty_exit = head_fade_out if title.exit_effect != "fade" else 0
         return [
             (begin, end, empty_entry, empty_exit)
             for begin, end in title_show_window(title, track, duration_ms=duration_ms)

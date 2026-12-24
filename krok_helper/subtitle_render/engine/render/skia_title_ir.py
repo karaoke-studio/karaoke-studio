@@ -1,10 +1,14 @@
 """Adapt resolved project titles to the canonical Skia text input."""
 
+from dataclasses import replace
+
 from krok_helper.messages import SourceMessage
 from ...domain.models import GuideSymbol, Style, SubtitleStyleScheme, TimingChar, TimingLine, TimingTrack, title_line_units
+from ...domain.timing import LineAnimationOverride, visual_direction_field
 from ...domain.paint import KaraokeColorState, KaraokeColors
 from ...serialization.paint import paint_fill_from_dict
 from ...serialization.timing import guide_symbol_from_dict
+from ..guide.semantics import guide_symbol_is_bitmap
 from ..layout.line.skia_geometry import local_line_geometry
 from ..layout.line.skia_placement import LinePosition
 
@@ -179,17 +183,95 @@ def _title_lines(title, rows):
                              display_start_override_ms=row, display_end_override_ms=row + 1)
 
 
-def build_title_sources(titles, build_source, **kwargs):
+# Fades and the crystal are drawn from one still picture of the title for all of its windows.
+# Every other animation needs lines with a clock, exactly like lyrics.
+_STILL_EFFECTS = {'fade', 'crystal_shatter'}
+_EFFECT_FIELDS = tuple(name for name in Style.__dataclass_fields__
+                       if name.startswith(('anim_fx_', 'fx_')) or name.endswith('_direction'))
+_UTOPIA_LEAVE_MS = 750  # The renderer's length for one character, however long the exit is.
+_UTOPIA_STAGGER_MS = 200
+
+
+def _moves(title, windows):
+    return any(title.get(field, 'fade') not in _STILL_EFFECTS and any(window[index] > 0 for window in windows)
+               for field, index in (('entry_effect', 2), ('exit_effect', 3)))
+
+
+def _joined_windows(windows):
+    """Overlapping windows show the title once, from the first beginning to the last end."""
+    joined = []
+    for begin, end, enter, leave in sorted(windows):
+        if joined and begin < joined[-1][1]:
+            if end > joined[-1][1]:
+                joined[-1][1], joined[-1][3] = end, leave
+            continue
+        joined.append([begin, end, enter, leave])
+    return joined
+
+
+def _still_guide(symbol):
+    """The clock of a title only starts its exit, so an image must not switch to its sung state."""
+    if not guide_symbol_is_bitmap(symbol):
+        return symbol
+    return replace(symbol, bitmap_after_path=symbol.bitmap_before_path, bitmap_after_transparent=False)
+
+
+def _moving_lines(title, lines, windows):
+    for begin, end, enter, leave in _joined_windows(windows):
+        length = end - begin
+        if enter + leave > length:
+            enter = length * enter // (enter + leave)
+            leave = length - enter
+        effects = {'entry_anim': title['entry_effect'] if enter else 'none',
+                   'exit_anim': title['exit_effect'] if leave else 'none'}
+        directions = {visual_direction_field(effects[f'{side}_anim'], side == 'entry'): title.get(f'{side}_direction')
+                      for side in ('entry', 'exit')}
+        directions.pop(None, None)
+        first = last = end - leave
+        if effects['exit_anim'] == 'utopia':
+            # Characters leave one after another, each when its successor's clock is over.
+            leave = min(max(leave, _UTOPIA_LEAVE_MS + _UTOPIA_STAGGER_MS), length - enter)
+            first = end - leave
+            last = max(first, end - _UTOPIA_LEAVE_MS)
+        animation = LineAnimationOverride(**effects, entry_duration_ms=enter, exit_duration_ms=leave,
+                                          karaoke_anim='none', sing_fx='none', **directions)
+        for line in lines:
+            steps = max(len(line.chars) - 1, 1)
+            clock = [first + (last - first) * index // steps for index in range(len(line.chars))]
+            yield replace(
+                line, end_ms=clock[-1], display_start_override_ms=begin, display_end_override_ms=end,
+                animation_override=animation,
+                chars=[replace(char, start_ms=start, vector_glyph=_still_guide(char.vector_glyph))
+                       for char, start in zip(line.chars, (clock[0], *clock[:-1]), strict=True)])
+
+
+def _moving_style(title, project):
+    """Particles and directions look the way the project sets them up for lyrics."""
+    style = title_style(title)
+    schemes = dict(style.custom_style_schemes)
+    role = project.anim_fx_role_name
+    if role and role in project.custom_style_schemes:
+        schemes.setdefault(role, project.custom_style_schemes[role])
+    return replace(style, line_lead_in_ms=0, line_tail_ms=0, custom_style_schemes=schemes,
+                   **{name: getattr(project, name) for name in _EFFECT_FIELDS})
+
+
+def build_title_sources(titles, project, build_source, **kwargs):
     sources = []
     for title in titles:
         windows = [window for window in title['windows'] if window[0] < window[1]]
         if not windows:
             continue
-        style = title_style(title)
         rows = list(title_rows(title))
         if len(rows) > 32:
             raise ValueError(SourceMessage('Skia 单个标题最多支持 32 行'))
         lines = list(_title_lines(title, rows))
+        if _moves(title, windows):
+            track = TimingTrack(lines=list(_moving_lines(title, lines, windows)))
+            sources.append({'source': build_source(track, _moving_style(title, project), title={**title, 'timed': True},
+                                                   **{**kwargs, 'roll_shift_ms': 0})})
+            continue
+        style = title_style(title)
         source = build_source(TimingTrack(lines=lines), style, title=title,
                               **{**kwargs, 'roll_shift_ms': 0})
         item = {'windows': windows, 'source': source}

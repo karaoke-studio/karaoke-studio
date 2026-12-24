@@ -25,7 +25,7 @@ import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from difflib import SequenceMatcher
-from typing import Iterable, Literal, Optional
+from typing import Iterable, Literal, Optional, get_args
 from uuid import uuid4
 
 from krok_helper.subtitle_render.domain.background import (
@@ -65,6 +65,7 @@ from krok_helper.subtitle_render.domain.timing import (
     post_filters_to_payload,
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
+    WIND_DIRECTION_LABELS,
     normalized_wind_direction,
     ENTRY_FX_KINDS,
     EXIT_FX_KINDS,
@@ -412,10 +413,13 @@ class TitleOverlay:
     # 「自定义」模式的显示时间段；空列表 = 全程显示（见 ``title_show_window``）。
     # ``show_mode != "custom"`` 时忽略不删，切回自定义模式后原样恢复。
     custom_windows: list[TitleTimeWindow] = field(default_factory=list)
-    # 每个标题独立选退场效果，仍使用各显示时段原有的淡出时长。
-    exit_effect: Literal["fade", "crystal_shatter"] = "fade"
-    # 独立保存入场选择，旧工程缺省时仍使用原来的淡入。
-    entry_effect: Literal["fade", "crystal_shatter"] = "fade"
+    # 入场和退场各选各的动画，与歌词同一份清单；时长取各显示时段自己的淡入、淡出，
+    # 为 0 就是没有动画，所以这里不存 ``"none"``。
+    exit_effect: ExitAnimation = "fade"
+    entry_effect: EntryAnimation = "fade"
+    # 风化、燃烧这类有朝向的动画往哪边走；``None`` 跟随全局特效里的方向。
+    entry_direction: Optional[str] = None
+    exit_direction: Optional[str] = None
 
     title_id: str = ""
     """工程内稳定标识，仅供 :attr:`time_source_id` 引用；空串 = 尚未被引用。
@@ -443,6 +447,8 @@ class TitleOverlay:
 
 
 TITLE_SCALE_RANGE = (20, 500)
+_TITLE_ENTRY_EFFECTS = frozenset(get_args(EntryAnimation)) - {"none"}
+_TITLE_EXIT_EFFECTS = frozenset(get_args(ExitAnimation)) - {"none"}
 
 
 TITLE_TIMING_FIELDS: tuple[str, ...] = (
@@ -4471,6 +4477,8 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         "tail_fade_out_ms": title.tail_fade_out_ms,
         "exit_effect": title.exit_effect,
         "entry_effect": title.entry_effect,
+        "entry_direction": title.entry_direction,
+        "exit_direction": title.exit_direction,
         "custom_windows": [
             title_time_window_to_dict(window) for window in title.custom_windows
         ],
@@ -4610,8 +4618,10 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
             else None
         ),
         show_mode=show_mode,  # type: ignore[arg-type]
-        exit_effect="crystal_shatter" if payload.get("exit_effect") == "crystal_shatter" else "fade",
-        entry_effect="crystal_shatter" if payload.get("entry_effect") == "crystal_shatter" else "fade",
+        exit_effect=_known(payload.get("exit_effect"), _TITLE_EXIT_EFFECTS, "fade"),
+        entry_effect=_known(payload.get("entry_effect"), _TITLE_ENTRY_EFFECTS, "fade"),
+        entry_direction=_known(payload.get("entry_direction"), WIND_DIRECTION_LABELS, None),
+        exit_direction=_known(payload.get("exit_direction"), WIND_DIRECTION_LABELS, None),
         head_offset_ms=_int_value(payload.get("head_offset_ms"), defaults.head_offset_ms),
         duration_ms=_int_value(payload.get("duration_ms"), defaults.duration_ms),
         tail_offset_ms=_int_value(payload.get("tail_offset_ms"), defaults.tail_offset_ms),
@@ -5212,6 +5222,10 @@ def _bool_value(value: object) -> bool:
             "", "0", "false", "no", "off", "none", "null",
         }
     return bool(value)
+
+
+def _known(value: object, choices, fallback):
+    return value if isinstance(value, str) and value in choices else fallback
 
 
 def _int_value(value: object, fallback: int) -> int:

@@ -63,6 +63,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         if (source.endMs < source.startMs) throw std::runtime_error("Skia: invalid resolved line time");
         Line line{{}, source.startMs, source.endMs};
         line.titleWindows = source.titleWindows;
+        line.title = source.title;
         line.roleBodyPaints = source.roleBodyPaints;
         line.noWipe = source.noWipe;
         line.wipeRightToLeft = source.wipeRightToLeft;
@@ -601,13 +602,9 @@ bool PreparedScene::hasContent(int tMs) const {
     if (lineBand_.image && lineBand_.opacity > 0)
         for (const auto& line : lines_)
             if (tMs >= line.startMs && tMs < line.endMs && !line.lineBand.isEmpty()) return true;
-    for (const auto& line : lines_) {
-        if (line.titleWindows.empty()) break;
-        if (titleOpacity(line, tMs) > 0.f) return true;
-    }
-    for (const auto& line : lines_)
-        if (line.titleWindows.empty() && bodyLevel(line, tMs) != 0) return true;
-    return false;
+    return std::ranges::any_of(lines_, [tMs](const auto& line) {
+        return line.titleWindows.empty() ? bodyLevel(line, tMs) != 0 : titleOpacity(line, tMs) > 0.f;
+    });
 }
 
 void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
@@ -618,7 +615,11 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
         drawLineBands(canvas, tMs);
     }
     for (const auto& line : lines_) {
-        if (line.titleWindows.empty()) break;
+        if (!line.title) break;
+        if (line.titleWindows.empty()) {
+            drawTimedLine(canvas, line, tMs);
+            continue;
+        }
         float crystalProgress = 0.f;
         const float opacity = titleOpacity(line, tMs, &crystalProgress);
         if (opacity <= 0.f) releaseGlowCaches(line);
@@ -630,38 +631,40 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
     }
     SkAutoCanvasRestore restore(&canvas, !viewport_.isIdentity());
     if (!viewport_.isIdentity()) canvas.concat(viewport_);
-    for (const auto& line : lines_) {
-        if (!line.titleWindows.empty()) continue;
-        const bool textVisible = line.startMs <= tMs && tMs < line.endMs;
-        const int level = bodyLevel(line, tMs);
-        if (level == 0) {
-            // Cached halos are kept only for lines on screen.
-            releaseGlowCaches(line);
-            continue;
-        }
-        if (textVisible) {
-            const float entryPhase = line.visualEntry.entryProgress(tMs, line.startMs);
-            const float exitPhase = line.visualExit.exitProgress(tMs, line.endMs);
-            // 唱前只倒放动画相位，歌词颜色、滤镜和媒体贴图一直使用真实播放时间。
-            if (entryPhase > 0.f || exitPhase > 0.f) {
-                const auto& effect = entryPhase > 0.f ? line.visualEntry : line.visualExit;
-                drawVisualTransition(canvas, line, effect, tMs, std::max(entryPhase, exitPhase), level);
-                continue;
-            }
-        }
-        if (level == 64) {
-            drawLine(canvas, line, tMs, textVisible);
-            continue;
-        }
-        auto scratch = canvas.makeSurface(SkImageInfo::MakeN32Premul(width_, height_));
-        if (!scratch) throw std::runtime_error("Skia noise surface allocation failed");
-        auto& source = *scratch->getCanvas();
-        source.clear(SK_ColorTRANSPARENT);
-        drawLine(source, line, tMs, textVisible);
-        auto image = scratch->makeImageSnapshot();
-        if (!image) throw std::runtime_error("Skia noise surface snapshot failed");
-        line.noise.composite(canvas, *image, level);
+    for (const auto& line : lines_)
+        if (!line.title) drawTimedLine(canvas, line, tMs);
+}
+
+void PreparedScene::drawTimedLine(SkCanvas& canvas, const Line& line, int tMs) const {
+    const bool textVisible = line.startMs <= tMs && tMs < line.endMs;
+    const int level = bodyLevel(line, tMs);
+    if (level == 0) {
+        // Cached halos are kept only for lines on screen.
+        releaseGlowCaches(line);
+        return;
     }
+    if (textVisible) {
+        const float entryPhase = line.visualEntry.entryProgress(tMs, line.startMs);
+        const float exitPhase = line.visualExit.exitProgress(tMs, line.endMs);
+        // 唱前只倒放动画相位，歌词颜色、滤镜和媒体贴图一直使用真实播放时间。
+        if (entryPhase > 0.f || exitPhase > 0.f) {
+            const auto& effect = entryPhase > 0.f ? line.visualEntry : line.visualExit;
+            drawVisualTransition(canvas, line, effect, tMs, std::max(entryPhase, exitPhase), level);
+            return;
+        }
+    }
+    if (level == 64) {
+        drawLine(canvas, line, tMs, textVisible);
+        return;
+    }
+    auto scratch = canvas.makeSurface(SkImageInfo::MakeN32Premul(width_, height_));
+    if (!scratch) throw std::runtime_error("Skia noise surface allocation failed");
+    auto& source = *scratch->getCanvas();
+    source.clear(SK_ColorTRANSPARENT);
+    drawLine(source, line, tMs, textVisible);
+    auto image = scratch->makeImageSnapshot();
+    if (!image) throw std::runtime_error("Skia noise surface snapshot failed");
+    line.noise.composite(canvas, *image, level);
 }
 
 }

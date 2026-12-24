@@ -99,6 +99,7 @@ std::uint32_t color(const QJsonValue& value) {
 void animate(ResolvedSubtitleInput& input, const QJsonArray& animations) {
     if (animations.size() != qsizetype(input.lines.size())) throw BackendError("Skia update line count differs from geometry");
     for (qsizetype i = 0; i < animations.size(); ++i) {
+        if (input.lines[std::size_t(i)].title) continue; // Changing a title prepares the whole scene again.
         const auto modes = animations[i].toArray();
         const auto entry = modes.size() == 2 ? modes[0].toString() : QString{};
         const auto exit = modes.size() == 2 ? modes[1].toString() : QString{};

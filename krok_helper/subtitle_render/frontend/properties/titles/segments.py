@@ -35,10 +35,9 @@ def explicit(title: TitleOverlay) -> TitleOverlay:
     """A custom title without segments is shown all the time. Say so, without changing the picture."""
     if title.show_mode != "custom" or _valid(title):
         return title
-    crystal = "crystal_shatter"
     return replace(title, show_mode="whole", custom_windows=[],
-                   fade_in_ms=title.fade_in_ms if title.entry_effect == crystal else 0,
-                   fade_out_ms=title.fade_out_ms if title.exit_effect == crystal else 0)
+                   fade_in_ms=title.fade_in_ms if title.entry_effect != "fade" else 0,
+                   fade_out_ms=title.fade_out_ms if title.exit_effect != "fade" else 0)
 
 
 def segments(title: TitleOverlay, total: int) -> list[Segment]:
@@ -149,20 +148,16 @@ def remove(title: TitleOverlay, key: str) -> TitleOverlay:
     return replace(title, custom_windows=windows)
 
 
-def lyric_ranges(track: TimingTrack | None, shift: int, gap: int = 4000) -> list[tuple[int, int]]:
-    """Stretches of the song that have lyrics on screen, on the title timeline."""
+def joined(spans) -> list[tuple[int, int]]:
+    """Sorted stretches without overlaps."""
     found: list[tuple[int, int]] = []
-    if track is None:
-        return found
-    lines = sorted((line.chars[0].start_ms + shift, (line.end_ms or line.chars[-1].start_ms) + shift)
-                   for line in track.lines if line.chars and not line.is_blank)
-    for begin, end in lines:
-        if found and begin - found[-1][1] < gap:
+    for begin, end in sorted(spans):
+        if found and begin <= found[-1][1]:
             found[-1] = found[-1][0], max(found[-1][1], end)
         else:
             found.append((begin, end))
     return found
 
 
-__all__ = ["FADE_MAX_MS", "MAX_MS", "MIN_MS", "Segment", "add", "explicit", "lyric_ranges", "place", "remove",
+__all__ = ["FADE_MAX_MS", "MAX_MS", "MIN_MS", "Segment", "add", "explicit", "joined", "place", "remove",
            "segments", "set_fade", "set_mode", "set_tail"]

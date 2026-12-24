@@ -65,6 +65,7 @@ private:
         int startMs, endMs;
         std::vector<ResolvedLine::Translation> translations;
         std::vector<ResolvedLine::TitleWindow> titleWindows;
+        bool title = false;
         SkPoint translationAt(int timeMs) const;
         SkRect lineBand = SkRect::MakeEmpty();
         LineBandTransition lineBandTransition;
@@ -125,6 +126,7 @@ private:
     };
     void drawLine(SkCanvas&, const Line&, int time, bool textVisible, float titleOpacity = 1.f,
                   int mediaTimeMs = 0, bool historySample = false) const;
+    void drawTimedLine(SkCanvas&, const Line&, int time) const;
     void drawLineBands(SkCanvas&, int time) const;
     void drawVisualTransition(SkCanvas&, const Line&, const VisualExit&, int time, float progress, int noiseLevel,
                         float titleOpacity = 1.f, int mediaTimeMs = 0) const;

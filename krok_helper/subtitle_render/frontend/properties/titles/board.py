@@ -39,6 +39,7 @@ from ....settings.title_templates import (
 )
 from ...dialogs.fluent_dialogs import fluent_get_text, fluent_question
 from ...widgets.theme import palette, themed
+from ..controls.grouped_animation_combo import ANIMATION_DIRECTION_TITLES
 from ..controls.layout import plain_property_card
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..controls.widgets import style_pills
@@ -61,7 +62,7 @@ class TitleContext:
 
     track: TimingTrack | None = None
     duration_ms: int = 0
-    lyric_shift_ms: int = 0
+    lyrics: tuple[tuple[int, int], ...] = ()  # Every line from the start of its entry to the end of its exit.
     playhead_ms: int = 0
     background: BackgroundSource | None = None
     lead_in_ms: int = 0  # Black before the background starts.
@@ -247,6 +248,8 @@ class TitleBoard(QWidget):
             lambda offset, length: self._set_time(segments.set_tail(self.title, offset, length)))
         self.time.entryChanged.connect(lambda effect, ms: self._transition("in", effect, ms))
         self.time.exitChanged.connect(lambda effect, ms: self._transition("out", effect, ms))
+        self.time.directionPicked.connect(
+            lambda side, way: self._set_time(replace(self.title, **{f"{side}_direction": way})))
 
     # ------------------------------------------------------------------ model
 
@@ -348,7 +351,7 @@ class TitleBoard(QWidget):
                 self.style_, self.blank_provider() if self.blank_provider is not None else None)
             blank = changes["title_overlays"][added]
             blank = replace(blank, text_template=blank.name)
-        lyrics = segments.lyric_ranges(self.context.track, self.context.lyric_shift_ms)
+        lyrics = segments.joined(self.context.lyrics)
         title = purpose_title(purpose, size=self._size, tags=self._tags(),
                               first_lyric=lyrics[0][0] if lyrics else None, blank=blank)
         if blank is None:
@@ -612,7 +615,7 @@ class TitleBoard(QWidget):
         self._redraw.start()
 
     def _sync_track(self) -> None:
-        self.track.set_song(self.total, segments.lyric_ranges(self.context.track, self.context.lyric_shift_ms))
+        self.track.set_song(self.total, segments.joined(self.context.lyrics))
         rows = []
         for index, title in enumerate(self.titles):
             source = self._controller.time_source_index(self.style_, index)
@@ -627,7 +630,8 @@ class TitleBoard(QWidget):
             segments.explicit(resolve_title_timing(self.style_, self.title)), self._segments(self.current), self.key,
             self.total, [(self.titles[i].name, i)
                          for i in self._controller.time_source_candidates(self.style_, self.current)],
-            source, self.titles[source].name if source is not None else "")
+            source, self.titles[source].name if source is not None else "",
+            {name: getattr(self.style_, name) for name in ANIMATION_DIRECTION_TITLES})
 
     def _sync_canvas(self) -> None:
         title = self.title

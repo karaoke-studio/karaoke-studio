@@ -9,6 +9,7 @@ from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PyQt6.QtGui import QImage, QMouseEvent
 from PyQt6.QtTest import QSignalSpy, QTest
 
+from krok_helper.subtitle_render.domain.effect_catalog import ENTRY_ANIMATION_OPTIONS, EXIT_ANIMATION_OPTIONS
 from krok_helper.subtitle_render.domain.models import (
     LyricsLayout,
     Style,
@@ -200,6 +201,63 @@ def test_an_edge_snaps_to_the_lyrics(qapp):
     assert list(placed[0]) == [0, "0", 20_000, 80_000]
 
 
+def _double_click(track, x, bar):
+    QTest.mouseDClick(track, Qt.MouseButton.LeftButton, pos=QPointF(x, bar.center().y()).toPoint())
+
+
+def _type(track, text, key=Qt.Key.Key_Return):
+    edit = track._entry.edit
+    assert track._entry.isVisible() and edit.selectedText() == edit.text()
+    QTest.keyClicks(edit, text)
+    QTest.keyClick(edit, key)
+    assert not track._entry.isVisible()
+
+
+@pytest.mark.parametrize(("side", "text", "expected"), [
+    ("begin", "0:30.5", (30_500, 80_000)),
+    ("end", "1:30", (40_000, 90_000)),
+    ("end", "0:10", (40_000, 40_000 + segments.MIN_MS)),  # Never before the start.
+    ("end", "59:00", (40_000, TOTAL)),
+    ("begin", "2:00", (120_000, 160_000)),  # Past the end the whole segment moves.
+])
+def test_double_clicking_an_end_opens_a_field_for_its_time(qapp, side, text, expected):
+    title = TitleOverlay(show_mode="custom", custom_windows=[TitleTimeWindow(40_000, 80_000)])
+    track = _track(qapp, title)
+    track.show()
+    placed = QSignalSpy(track.placed)
+    bar = track._bar(0, track.rows[0].segments[0])
+    _double_click(track, bar.left() + 2 if side == "begin" else bar.right() - 2, bar)
+    _type(track, text)
+    assert [list(args) for args in placed] == [[0, "0", *expected]]
+    track.close()
+
+
+def test_the_field_works_at_the_very_start_of_the_song_and_can_be_cancelled(qapp):
+    track = _track(qapp, TitleOverlay(show_mode="whole"), TitleOverlay(show_mode="whole"), current=1)
+    track.show()
+    placed = QSignalSpy(track.placed)
+    bar = track._bar(1, track.rows[1].segments[0])
+    _double_click(track, bar.left() + 1, bar)
+    assert track.rect().contains(track._entry.geometry())
+    _type(track, "0:20", Qt.Key.Key_Escape)
+    _double_click(track, bar.left() + 1, bar)
+    _type(track, "abc")  # Not a time, so the field goes back to the time it had.
+    assert len(placed) == 0
+    _double_click(track, bar.left() + 1, bar)
+    QTest.keyClicks(track._entry.edit, "0:20")
+    QTest.mouseClick(track._entry.ok, Qt.MouseButton.LeftButton)
+    assert [list(args) for args in placed] == [[1, "whole", 20_000, TOTAL]]
+    track.close()
+
+
+def test_a_title_with_the_time_of_another_has_no_field(qapp):
+    track = _track(qapp, TitleOverlay())
+    track.set_rows([replace(track.rows[0], follows="b")], 0, "whole")
+    bar = track._bar(0, track.rows[0].segments[0])
+    _double_click(track, bar.left() + 2, bar)
+    assert track._entry is None
+
+
 def test_the_eye_does_not_change_the_selection(qapp):
     track = _track(qapp, TitleOverlay(name="a"), TitleOverlay(name="b"))
     toggled, selected = QSignalSpy(track.toggled), QSignalSpy(track.selected)
@@ -374,6 +432,26 @@ def test_no_effect_means_no_transition_time(make_board):
     assert (board.title.fade_in_ms, board.title.entry_effect) == (700, "crystal_shatter")
     board.time.entry.ms.setValue(900)
     assert board.title.fade_in_ms == 900
+
+
+def test_the_animations_are_the_ones_of_the_lyrics(make_board):
+    board = make_board(TitleOverlay(show_mode="head", fade_in_ms=700, fade_out_ms=300), wind_exit_direction="up")
+    entry, exit_ = board.time.entry, board.time.exit
+    for field, options in ((entry, ENTRY_ANIMATION_OPTIONS), (exit_, EXIT_ANIMATION_OPTIONS)):
+        assert {field.effect.itemData(i) for i in range(field.effect.count())} == {key for _, key in options}
+    _pick(entry.effect, "snow")
+    _pick(exit_.effect, "wind_dissolve")
+    assert (board.title.entry_effect, board.title.exit_effect) == ("snow", "wind_dissolve")
+    assert not entry.direction_field.isVisible() and exit_.direction_field.isVisible()
+    assert exit_.direction.currentData() is None
+    _pick(exit_.direction, "left")
+    assert (board.title.entry_direction, board.title.exit_direction) == (None, "left")
+    _pick(exit_.effect, "none")
+    assert not exit_.direction_field.isVisible() and board.title.fade_out_ms == 0
+
+
+def test_lyrics_that_touch_are_one_stretch():
+    assert segments.joined([(9, 12), (0, 5), (3, 4), (5, 7)]) == [(0, 7), (9, 12)]
 
 
 def test_a_title_that_follows_another_only_chooses_its_effects(make_board):

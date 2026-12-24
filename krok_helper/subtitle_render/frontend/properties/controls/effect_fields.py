@@ -46,7 +46,8 @@ class EffectField(QWidget):
             self.label = caption(QLabel(title, self))
             self.label.setWordWrap(True)
             self.label.setMinimumHeight(_ROW_HEIGHT)
-            themed(self.label, lambda: f"color: {palette().text_secondary}; font-size: 9.5pt;")
+            self._label_size = 9.5
+            themed(self.label, self._label_qss)
             row.addWidget(self.label, 0, Qt.AlignmentFlag.AlignTop)
         for control in controls:
             if title is not None and len(controls) == 1 and not control.accessibleName():
@@ -81,6 +82,18 @@ class EffectField(QWidget):
                 width = max(width, min(control.minimumSizeHint().width(), _COMFORTABLE_WIDTH))
             widths.append(width)
         return sum(widths) + self._row.spacing() * max(0, len(widths) - 1)
+
+    def _label_qss(self) -> str:
+        return f"color: {palette().text_secondary}; font-size: {self._label_size}pt;"
+
+    def put_label_above(self) -> None:
+        """单独放进别的页面时，名称固定在控件上方，和 ``property_field`` 一样。"""
+        self._row.setDirection(QBoxLayout.Direction.TopToBottom)
+        self._row.setSpacing(4)
+        self._label_size = 9
+        self.label.setStyleSheet(self._label_qss())
+        self.label.setWordWrap(False)
+        self.label.setMinimumHeight(0)
 
     def place(self, label_width: int, column_width: int, *, stacked: bool) -> None:
         """由整块设置统一决定名称宽度，以及名称放在控件左边还是上面。"""

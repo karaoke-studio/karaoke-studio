@@ -152,6 +152,7 @@ from krok_helper.subtitle_render.engine.layout.display.diagnostics import (
     layout_pass,
 )
 from krok_helper.subtitle_render.engine.layout.line_locator import line_locators
+from krok_helper.subtitle_render.engine.layout.display.schedule import single_line_display_windows
 from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     TimelineDisplay,
     timeline_display_for_style as project_timeline_display,
@@ -7945,19 +7946,28 @@ class SubtitleRenderWindow(QWidget):
     def _title_context(self) -> TitleContext:
         """标题页显示的歌词、时长和背景；时间都换到标题的时间轴上。"""
         plan = self._current_roll_plan()
-        track = self._timing_track
-        shift = plan.lyric_shift_ms
-        if track is not None:
-            shift += style_for_track(self._style, track).timing_offset_ms
         return TitleContext(
-            track=track,
+            track=self._timing_track,
             duration_ms=self._title_content_duration_ms(),
-            lyric_shift_ms=shift,
+            lyrics=self._lyric_spans(plan.lyric_shift_ms),
             playhead_ms=self._transport_bar.current_time_ms,
             background=self._background_source,
             lead_in_ms=plan.pre_ms,
             ffmpeg_dir=self._resolve_ffmpeg_dir(),
         )
+
+    def _lyric_spans(self, shift_ms: int) -> tuple[tuple[int, int], ...]:
+        """各字幕轨每行从入场动画开始到退场动画结束的时间，与字幕轨道的把手同源。"""
+        measured = self._tracks_view.source_display_windows()
+        spans = []
+        for index, track in enumerate(self._all_tracks()):
+            style = style_for_track(self._style, track)
+            windows = measured[index] if index < len(measured) else {}
+            # 刚打开工程时排版还没算完，先用不避让的显示时段，算完会再刷新一次。
+            windows = windows or single_line_display_windows(track, style)
+            shift = shift_ms + style.timing_offset_ms
+            spans.extend((max(begin + shift, 0), end + shift) for begin, end in windows.values())
+        return tuple(spans)
 
     def _refresh_preview_style_soon(self) -> None:
         """纯尾沿防抖：每次样式变化只重置计时器，停手后才渲最后一版。"""
@@ -8377,6 +8387,7 @@ class SubtitleRenderWindow(QWidget):
                 for track in self._all_tracks()
             ]
         self._tracks_view.set_display_windows(windows)
+        self._property_panel.refresh_title_context()
 
     def _refresh_tracks_view_windows_async(self) -> None:
         """与 ``_refresh_tracks_view_windows`` 同样的结果，只是不在 GUI 线程上算。
@@ -8461,6 +8472,7 @@ class SubtitleRenderWindow(QWidget):
         # 加载期间的 stale 窗口已由 generation 过滤；当前代际的结果直接应用，
         # 不能因 _loading_project 丢弃（deferred 的 ffprobe 嵌套等待就会撞上）。
         self._tracks_view.set_display_windows(windows)
+        self._property_panel.refresh_title_context()
 
     def _schedule_tracks_view_window_refresh(self) -> None:
         if self._timing_track is None or self._loading_project:

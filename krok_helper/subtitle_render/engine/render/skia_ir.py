@@ -260,7 +260,7 @@ def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=No
         extras = [_build_source_ir(source, replace(style_for_track(style, source), title_overlays=[]),
                                    measure=measure, resolve_font=resolve_font, **kwargs)
                   for source in sources]
-        title_sources = build_title_sources(titles, _build_source_ir, measure=measure, resolve_font=resolve_font, **kwargs)
+        title_sources = build_title_sources(titles, style, _build_source_ir, measure=measure, resolve_font=resolve_font, **kwargs)
     ir['titles'] = []
     if not extras and not title_sources:
         return ir
@@ -299,6 +299,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         if style.lower_ruby_enabled or style.right_to_left:
             style = replace(style, lower_ruby_enabled=False, right_to_left=False)
     prepared = []
+    # An animated title is placed like a title and drawn like a lyric line.
+    static_title = title is not None and not title.get('timed')
     animated_bitmap_guides = False
     role_vector_guides = False
 
@@ -312,7 +314,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             validate_vertical_source(source)
         nonlocal animated_bitmap_guides, role_vector_guides
         role_vector_guides = validate_vector_guides(source, source_style)
-        animated_bitmap_guides = validate_bitmap_guides(source, static_title=title is not None)
+        animated_bitmap_guides = validate_bitmap_guides(source, static_title=static_title)
         with layout_pass():
             section_edge_context(source, source_style)
             for line in source.lines:
@@ -579,7 +581,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             ir['required_features'].append('p06_ruby_horizontal_outline')
         ir['required_features'].extend(f'p06_ruby_{kind}' for kind in ('shadow', 'glow')
                                        if vertical_ruby.get(f'ruby_{kind}_schema'))
-    secondary_outline = declare_outline_layers(ir, plan, title=title is not None)
+    secondary_outline = declare_outline_layers(ir, plan, title=static_title)
     vector_guide_lines = [item for item in plan.lines if any(
         char.vector_glyph is not None and not guide_symbol_is_bitmap(char.vector_glyph)
         for char in item.render_line.chars)]
@@ -952,7 +954,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         ir['required_features'].append('p07_character_transform')
         if singing_transform_lines:
             ir['required_features'].append('p07_singing_character_transform')
-    if title is None and uses_inline_bitmap_guides(plan.lines):
+    if not static_title and uses_inline_bitmap_guides(plan.lines):
         ir['required_features'].append('p08_inline_bitmap_guides')
     write_body_gradient_bounds(ir, plan)
     write_scanline_schema(ir, track, style)
@@ -1107,7 +1109,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             declare_vertical_scanline_viewport(ir)
     write_line_band(ir, style, prepared[0], width=kwargs['width'], height=kwargs['height'])
     compose_vector_guides(plan.lines, ir)
-    declare_bitmap_guides(plan.lines, ir, static_title=title is not None)
+    declare_bitmap_guides(plan.lines, ir, static_title=static_title)
     for (index, field), effect in visual_transitions.items():
         ir['skia_layout']['lines'][index][field] = effect
     for item in plan.lines:

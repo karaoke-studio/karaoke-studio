@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import os
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 import sys
@@ -316,6 +317,27 @@ def test_project_load_routes_tracks_window_refresh_by_platform(
     win._apply_project_data(data)
     assert sync_calls == [True]
     assert scheduled == []
+    win.close()
+    win.deleteLater()
+    qapp.processEvents()
+
+
+def test_the_title_page_gets_lyrics_from_entry_to_exit_animation(qapp, monkeypatch):
+    """标题时间条的灰底和字幕轨道的把手同源，按入场开始到退场结束算。"""
+    win = _make_window(qapp, monkeypatch)
+    line = TimingLine(chars=[TimingChar("A", 5000)], end_ms=6000)
+    win._timing_track = TimingTrack(lines=[line])
+    win._style = replace(win._style, line_lead_in_ms=1200, line_tail_ms=300, timing_offset_ms=50)
+    win._tracks_view.set_display_windows([])
+    assert win._title_context().lyrics == ((3850, 6350),)  # 排版还没算完时的估计
+
+    refreshed: list[bool] = []
+    monkeypatch.setattr(win._property_panel, "refresh_title_context", lambda: refreshed.append(True))
+    win._tracks_view.set_timing_display_offset(700)
+    win._on_tracks_view_windows_ready(win._tracks_window_generation, [{0: (2000, 9000)}])
+    assert refreshed == [True]
+    shift = win._current_roll_plan().lyric_shift_ms
+    assert win._title_context().lyrics == ((2050 + shift, 9050 + shift),)
     win.close()
     win.deleteLater()
     qapp.processEvents()

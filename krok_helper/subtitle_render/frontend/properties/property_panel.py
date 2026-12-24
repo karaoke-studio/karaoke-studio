@@ -4137,6 +4137,10 @@ class PropertyPanel(QWidget):
         board = getattr(self, "_effect_board", None)
         if board is not None:
             board.refresh_lyrics()
+        self.refresh_title_context()
+
+    def refresh_title_context(self) -> None:
+        """标题页时间条背后的歌词时段变了。"""
         if self._title_board is not None:
             self._title_board.refresh_context()
 
