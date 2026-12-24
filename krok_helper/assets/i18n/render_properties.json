@@ -645,7 +645,7 @@
     "径向渐变": ["Radial gradient", "円形グラデーション"],
     "等色线": ["Contours", "等色線"],
     "隐藏": ["Hide", "非表示"],
-    "G / C 切换　Alt 临时切换　空格隐藏辅助线": ["G / C switch · Hold Alt to swap · Space hides guides", "G / C 切替　Alt 一時切替　スペースでガイド非表示"],
+    "C 切换形状和颜色　Alt 临时切换　空格隐藏辅助线": ["C toggles shape and color · Hold Alt to swap · Space hides guides", "C で形状と色を切替　Alt で一時切替　スペースでガイド非表示"],
     "控制线方向": ["Guide direction", "ガイドの方向"],
     "超出渐变范围，使用末端颜色。可在形状模式扩大半径。": ["Outside the gradient. The end color applies here. Increase the radius in Shape mode.", "グラデーションの範囲外では終点の色が適用されます。形状モードで半径を広げられます。"],
     "单击添加色阶，双击改色。拖动菱形或等色线调整位置，拖动末端圆环只改变控制线方向。": ["Click to add a stop, double-click to edit its color. Drag a diamond or contour to move a stop. Drag the end ring to turn the guide independently.", "クリックで制御点を追加、ダブルクリックで色を変更。ひし形または等色線をドラッグして位置を調整します。端のリングをドラッグするとガイドの向きだけが変わります。"],

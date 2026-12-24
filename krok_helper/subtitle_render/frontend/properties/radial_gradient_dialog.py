@@ -229,7 +229,7 @@ class RadialGradientDialog(PropertyDialog):
         tools.addWidget(self.mode_pill)
         self.shortcuts = CaptionLabel(self)
         self.shortcuts.setWordWrap(True)
-        bind(self.shortcuts.setText, "G / C 切换　Alt 临时切换　空格隐藏辅助线")
+        bind(self.shortcuts.setText, "C 切换形状和颜色　Alt 临时切换　空格隐藏辅助线")
         tools.addWidget(self.shortcuts, 1)
         tools.addWidget(caption(CaptionLabel("等色线", self)))
         self.guides_combo = WheelFocusedComboBox(self)

@@ -8,7 +8,7 @@ from pathlib import Path
 import unicodedata
 from typing import Callable, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal as Signal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -590,6 +590,8 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
     可调缩放、偏移和余白。未显式传值时按上次记忆预填。
     """
 
+    _MIN_WIDTH = 560
+
     def __init__(
         self,
         *,
@@ -602,7 +604,7 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         super().__init__(parent.window() if parent is not None else None)
         bind(self.setWindowTitle, "图片导唱符设置")
         self.setWindowModality(Qt.WindowModality.NonModal)
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(self._MIN_WIDTH)
         self._start_dir = start_dir
         remembered = last_bitmap_settings()
         self._before_default = str(before_path or remembered.get("before_path") or "")
@@ -661,6 +663,18 @@ class GuideBitmapSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         self.before_edit.setText(self._before_default)
         self.after_edit.setText(self._after_default)
         self._sync_ok_button()
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize) and self.isVisible():
+            # Qt's minimum size counts only one line of the wrapped instructions.
+            # Reserve their actual height as the margins expand or the width changes.
+            layout = self.layout()
+            width = max(self._MIN_WIDTH, layout.totalMinimumSize().width())
+            height = layout.totalHeightForWidth(max(width, self.width()))
+            if self.minimumWidth() != width or self.minimumHeight() != height:
+                self.setMinimumSize(width, height)
+        return handled
 
     def _path_row(
         self, label: str, edit: LineEdit, browse_attr: str, clear_attr: str

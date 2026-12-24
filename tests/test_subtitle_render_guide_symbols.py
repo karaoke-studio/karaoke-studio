@@ -355,6 +355,34 @@ def test_after_only_bitmap_guide_keeps_visual_and_persists(tmp_path):
     assert guide_symbol_from_dict(guide_symbol_to_dict(symbol)) == symbol
 
 
+def test_guide_bitmap_settings_keeps_margin_fields_fully_visible(qapp, tmp_path):
+    dialog = guide_replacement_module.GuideBitmapSettingsDialog(
+        before_path=str(tmp_path / "lead.svg"),
+    )
+    row = dialog.options_row
+    row.offset_x_edit.setText("20")
+    row.offset_y_edit.setText("-200")
+    original = dialog.settings()
+    dialog.show()
+    qapp.processEvents()
+    for width in (dialog.width(), dialog.minimumWidth()):
+        dialog.resize(width, dialog.minimumHeight())
+        qapp.processEvents()
+        row.advanced_button.click()
+        qapp.processEvents()
+        assert row.advanced_margins.isVisible()
+        assert row.offset_x_edit.geometry().bottom() < row.advanced_margins.y()
+        for edit in (
+            row.zoom_value_edit, row.offset_x_edit, row.offset_y_edit,
+            row.margin_left_px_edit, row.margin_right_px_edit, row.margin_bottom_px_edit,
+        ):
+            assert edit.visibleRegion().boundingRect().height() == edit.height()
+        assert dialog.settings() == original
+        row.advanced_button.click()
+        qapp.processEvents()
+    dialog.close()
+
+
 def test_guide_bitmap_settings_dialog_requires_at_least_one_image(tmp_path):
     guide_replacement_module.remember_bitmap_settings({})
     before = _write_png(tmp_path / "before.png", "#FF0000")

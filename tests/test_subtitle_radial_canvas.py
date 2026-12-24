@@ -3,8 +3,8 @@
 from dataclasses import replace
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtGui import QColor, QKeyEvent
 from PyQt6.QtTest import QTest
 
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, PaintFill
@@ -57,7 +57,7 @@ def test_rotated_canvas_projection_selection_and_strip(editor):
     QTest.keyClick(pad, KEY.Key_Delete)
     dialog.flush_edits()
     assert strip.stops == STOPS
-    QTest.keyClick(pad, KEY.Key_G)
+    QTest.keyClick(pad, KEY.Key_C)
     assert not pad.color_mode
     QTest.mouseClick(strip, LEFT, pos=strip._marker_center(STOPS[1][0]).toPoint())
     assert pad.color_mode and strip.selected_index == 1
@@ -165,6 +165,10 @@ def test_overlay_zoom_and_colour_shortcuts(editor):
     dialog.guides_combo.setCurrentIndex(dialog.guides_combo.findData("off"))
     assert pad._color_hit(point, axis)[0] != "ring"
     QTest.keyClick(pad, KEY.Key_G)
+    QTest.keyClick(pad, KEY.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert pad.color_mode
+    QTest.keyClick(pad, KEY.Key_C)
+    pad.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, KEY.Key_C, Qt.KeyboardModifier.NoModifier, "c", True))
     assert not pad.color_mode
     QTest.keyClick(pad, KEY.Key_C)
     assert pad.color_mode and pad.view_zoom == 1.2

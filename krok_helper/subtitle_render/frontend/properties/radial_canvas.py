@@ -541,8 +541,9 @@ class RadialCanvas(RadialGradientPad):
         if self.dragging or self._hidden:
             return
         self.finish_click()
-        if key in (Qt.Key.Key_G, Qt.Key.Key_C) and not event.modifiers():
-            self.set_mode("shape" if key == Qt.Key.Key_G else "color")
+        if key == Qt.Key.Key_C and not event.modifiers():
+            if not event.isAutoRepeat():
+                self.set_mode("shape" if self.color_mode else "color")
         elif self.color_mode and key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             self.strip.delete_selected_stop()
         elif self.color_mode and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):

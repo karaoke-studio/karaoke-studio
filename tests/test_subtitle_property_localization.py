@@ -672,6 +672,7 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     edits = []
     dialog.fillEdited.connect(edits.append)
     assert dialog.mode_pill._buttons["color"].text() == "Color"
+    assert dialog.shortcuts.text().startswith("C toggles")
     assert dialog.guides_combo.accessibleName() == "Contours"
     assert dialog.rotation_spin.accessibleName() == "Radial gradient rotation"
     assert dialog.windowTitle() == "Radial gradient"
@@ -683,6 +684,7 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     assert dialog.rotation_spin.accessibleName() == "放射状グラデーションの回転角度"
     assert dialog.rotation_spin.value() == panel._current_paint_fill().radial_rotation_deg == 32.5
     assert dialog.mode_pill._buttons["color"].text() == "色"
+    assert dialog.shortcuts.text().startswith("C で形状")
     assert dialog.guides_combo.currentText() == "すべて"
     assert "ひし形" in dialog.hints.currentWidget().text()
     assert dialog.pad.view_zoom == 1.25
@@ -698,6 +700,7 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
     _use_catalog(monkeypatch, "zh_CN")
     qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
     assert dialog.guides_combo.currentText() == "全部"
+    assert dialog.shortcuts.text().startswith("C 切换形状和颜色")
     assert dialog.guides_combo.currentData() == "all"
     assert dialog.pad.view_zoom == 1.25 and dialog.pad.color_mode
     assert not edits
