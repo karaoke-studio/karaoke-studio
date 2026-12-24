@@ -1,4 +1,4 @@
-"""Check whether the user's FFmpeg can actually encode with NVENC, QSV or AMF.
+"""Check whether the user's FFmpeg can actually encode with NVENC, QSV, AMF or Media Foundation.
 
 ``ffmpeg -encoders`` lists ``h264_nvenc``, ``h264_qsv`` and ``h264_amf``
 whenever FFmpeg was built with them, which common Windows builds always are,
@@ -41,8 +41,10 @@ PROBES_ENABLED = True
 KIND_NVENC = "nvenc"
 KIND_QSV = "qsv"
 KIND_AMF = "amf"
-KINDS = (KIND_NVENC, KIND_QSV, KIND_AMF)
-KIND_LABELS = {KIND_NVENC: "NVENC", KIND_QSV: "Intel QSV", KIND_AMF: "AMD AMF"}
+KIND_MEDIAFOUNDATION = "mediafoundation"
+KINDS = (KIND_NVENC, KIND_QSV, KIND_AMF, KIND_MEDIAFOUNDATION)
+KIND_LABELS = {KIND_NVENC: "NVENC", KIND_QSV: "Intel QSV", KIND_AMF: "AMD AMF",
+               KIND_MEDIAFOUNDATION: "Snapdragon Media Foundation"}
 
 STATUS_OK = "ok"
 STATUS_DRIVER_TOO_OLD = "driver_too_old"
@@ -56,7 +58,10 @@ _ENCODERS = {
     KIND_NVENC: {"h264": "h264_nvenc", "hevc": "hevc_nvenc"},
     KIND_QSV: {"h264": "h264_qsv", "hevc": "hevc_qsv"},
     KIND_AMF: {"h264": "h264_amf", "hevc": "hevc_amf"},
+    KIND_MEDIAFOUNDATION: {"h264": "h264_mf", "hevc": "hevc_mf"},
 }
+# Media Foundation must be told to use hardware, and Snapdragon takes NV12 only.
+_TRIAL_OPTIONS = {KIND_MEDIAFOUNDATION: ("nv12", ("-hw_encoding", "1"))}
 _REQUIRED_DRIVER = re.compile(r"minimum required nvidia driver for nvenc is\s+([0-9][0-9.]*)", re.I)
 _API_VERSIONS = re.compile(r"required:\s*([0-9]+\.[0-9]+)\s*found:\s*([0-9]+\.[0-9]+)", re.I)
 # Lower-cased, whitespace-collapsed fragments of FFmpeg's own log lines.
@@ -88,6 +93,8 @@ _NO_DEVICE_MARKERS = {
         "failed to initialize amf via vulkan",
         "amf failed to initialise on the given vulkan device",
     ),
+    # libavcodec/mfenc.c: no hardware encoder is registered for this codec.
+    KIND_MEDIAFOUNDATION: ("could not find any mft for the given media type",),
 }
 _AMF_DLL_MISSING = re.compile(r"dll \S+ failed to open")
 _CODEC_UNSUPPORTED_MARKERS = {
@@ -95,6 +102,7 @@ _CODEC_UNSUPPORTED_MARKERS = {
     KIND_QSV: ("current codec type is unsupported", "current profile is unsupported"),
     # amfenc.c names the missing encoder component, e.g. AMFVideoEncoder_HEVC.
     KIND_AMF: ("createcomponent(",),
+    KIND_MEDIAFOUNDATION: (),
 }
 _DISPLAY_CLASS_KEY = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
 
@@ -196,7 +204,9 @@ def _windows_display_adapters() -> list[tuple[str, str]]:
 VENDOR_NVIDIA = "nvidia"
 VENDOR_AMD = "amd"
 VENDOR_INTEL = "intel"
-_PCI_VENDORS = {0x10DE: VENDOR_NVIDIA, 0x1002: VENDOR_AMD, 0x8086: VENDOR_INTEL}
+VENDOR_QUALCOMM = "qualcomm"
+# Adreno is not a PCI device: DXGI reports the ACPI vendor "QCOM" instead.
+_PCI_VENDORS = {0x10DE: VENDOR_NVIDIA, 0x1002: VENDOR_AMD, 0x8086: VENDOR_INTEL, 0x4D4F4351: VENDOR_QUALCOMM}
 _DXGI_ADAPTER_FLAG_SOFTWARE = 2
 
 
@@ -423,10 +433,11 @@ def run_probe(
     if key is None:
         return None
     encoders = _ENCODERS[kind]
+    pixel_format, options = _TRIAL_OPTIONS.get(kind, ("yuv420p", ()))
     command = [
         ffmpeg_path, "-hide_banner", "-nostdin", "-loglevel", "error",
         "-f", "lavfi", "-i", "color=c=black:s=256x256:r=30",
-        "-frames:v", "3", "-pix_fmt", "yuv420p", "-c:v", encoders.get(codec, encoders["h264"]),
+        "-frames:v", "3", "-pix_fmt", pixel_format, "-c:v", encoders.get(codec, encoders["h264"]), *options,
         "-f", "null", "-",
     ]
     try:
@@ -473,6 +484,7 @@ QSV_NO_DEVICE = "未检测到可用的 Intel 核显或显卡，Intel QSV 无法�
 QSV_CODEC_UNSUPPORTED = "本机 Intel 显卡的 QSV 不支持 {codec} 编码。"
 AMF_NO_DEVICE = "未检测到可用的 AMD 显卡或核显，AMD AMF 无法使用。"
 AMF_CODEC_UNSUPPORTED = "本机 AMD 显卡的 AMF 不支持 {codec} 编码。"
+MEDIAFOUNDATION_NO_DEVICE = "未检测到可用的硬件编码器，Media Foundation 无法使用。"
 # A GPU is in the machine but automatic encoding does not use it.
 GPU_UNUSED = "检测到 {gpu}，但自动硬编没有用它，改用了 {encoder}。"
 GPU_UNUSED_CPU = "检测到 {gpu}，但自动硬编没有用它，改用了 CPU 编码。"
@@ -480,7 +492,8 @@ GPU_ENCODER_NO_DEVICE = "当前 FFmpeg 无法通过 {encoder} 使用这块显卡
 GPU_ENCODER_NOT_IN_FFMPEG = "当前 FFmpeg 没有编入 {encoder}，换用带 {encoder} 的 FFmpeg 才能用这块显卡编码。"
 GPU_ENCODER_CHOOSE = "要用这块显卡编码，请在编码器里手动选 {encoder}。"
 
-_NO_DEVICE_TEXT = {KIND_NVENC: NVENC_NO_DEVICE, KIND_QSV: QSV_NO_DEVICE, KIND_AMF: AMF_NO_DEVICE}
+_NO_DEVICE_TEXT = {KIND_NVENC: NVENC_NO_DEVICE, KIND_QSV: QSV_NO_DEVICE, KIND_AMF: AMF_NO_DEVICE,
+                   KIND_MEDIAFOUNDATION: MEDIAFOUNDATION_NO_DEVICE}
 _CODEC_UNSUPPORTED_TEXT = {
     KIND_NVENC: NVENC_CODEC_UNSUPPORTED,
     KIND_QSV: QSV_CODEC_UNSUPPORTED,

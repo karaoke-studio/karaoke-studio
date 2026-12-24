@@ -663,6 +663,8 @@ _HW_ENCODER_NAMES = frozenset(
         "hevc_amf",
         "h264_videotoolbox",
         "hevc_videotoolbox",
+        "h264_mf",
+        "hevc_mf",
     }
 )
 

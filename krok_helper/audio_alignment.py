@@ -62,18 +62,22 @@ HW_ENCODER_NVENC = "nvenc"
 HW_ENCODER_QSV = "qsv"
 HW_ENCODER_AMF = "amf"
 HW_ENCODER_VIDEOTOOLBOX = "videotoolbox"
-HW_ENCODERS = (HW_ENCODER_AUTO, HW_ENCODER_NVENC, HW_ENCODER_QSV, HW_ENCODER_AMF, HW_ENCODER_VIDEOTOOLBOX)
+HW_ENCODER_MEDIAFOUNDATION = "mediafoundation"
+HW_ENCODERS = (HW_ENCODER_AUTO, HW_ENCODER_NVENC, HW_ENCODER_QSV, HW_ENCODER_AMF, HW_ENCODER_VIDEOTOOLBOX,
+               HW_ENCODER_MEDIAFOUNDATION)
 HW_ENCODER_LABELS = {
     HW_ENCODER_NVENC: "NVIDIA NVENC",
     HW_ENCODER_QSV: "Intel QSV",
     HW_ENCODER_AMF: "AMD AMF",
     HW_ENCODER_VIDEOTOOLBOX: "Apple VideoToolbox",
+    HW_ENCODER_MEDIAFOUNDATION: "Snapdragon Media Foundation",
 }
 _HW_ENCODER_NAMES = {
     HW_ENCODER_NVENC: {"h264": "h264_nvenc", "hevc": "hevc_nvenc"},
     HW_ENCODER_QSV: {"h264": "h264_qsv", "hevc": "hevc_qsv"},
     HW_ENCODER_AMF: {"h264": "h264_amf", "hevc": "hevc_amf"},
     HW_ENCODER_VIDEOTOOLBOX: {"h264": "h264_videotoolbox", "hevc": "hevc_videotoolbox"},
+    HW_ENCODER_MEDIAFOUNDATION: {"h264": "h264_mf", "hevc": "hevc_mf"},
 }
 # 软编只用 x264 / x265。VP9、VP8、AV1、MPEG-4 等源一律转 H.264：libvpx-vp9 不带
 # 速度参数时 1080p60 只有约 0.16 倍速（30 s 素材要 3 分钟，x264 只要 8 s），
@@ -382,6 +386,11 @@ def _hardware_encoding_options(video_codec: str, hardware_encoder: str, quality:
         # 线性映射到 1-100（越大越好），与其他编码器「越小越清晰」同向。
         level = 100 - round(int(qp) * 99 / VIDEO_QUALITY_MAX)
         return ["-c:v", encoder, "-allow_sw", "0", "-q:v", str(max(1, min(100, level)))]
+    if hardware_encoder == HW_ENCODER_MEDIAFOUNDATION:
+        from krok_helper.subtitle_render.engine.export.encoder_select import mediafoundation_quality_level
+
+        return ["-c:v", encoder, "-hw_encoding", "1", "-rate_control", "quality",
+                "-quality", str(mediafoundation_quality_level(int(qp)))]
     return ["-c:v", encoder, "-preset", "p1", "-rc", "constqp", "-qp", qp]
 
 
@@ -404,6 +413,7 @@ def resolve_hardware_encoder(ffmpeg_path: str, choice: str, video_codec: str) ->
         encoder_select.ENCODER_AMF_CQP: HW_ENCODER_AMF,
         encoder_select.ENCODER_AMF_QVBR: HW_ENCODER_AMF,
         encoder_select.ENCODER_VIDEOTOOLBOX: HW_ENCODER_VIDEOTOOLBOX,
+        encoder_select.ENCODER_MEDIAFOUNDATION: HW_ENCODER_MEDIAFOUNDATION,
     }.get(mode)
 
 
@@ -1208,6 +1218,8 @@ def build_aligned_video_command(
         video_stream, encode_mode, video_format=output.video_format, quality=output.quality,
         hardware_encoder=output.hardware_encoder,
     ))
+    if encode_mode == ENCODE_MODE_HARDWARE and output.hardware_encoder == HW_ENCODER_MEDIAFOUNDATION:
+        pixel_format = "nv12"  # 骁龙编码器只收这种格式
     command.extend(["-pix_fmt", pixel_format, "-r", target_frame_rate])
     command.extend(_audio_encoding_options(first_audio_stream, output_path=output_path))
     command.extend(["-c:s", "copy", "-c:d", "copy", "-c:t", "copy", str(output_path)])

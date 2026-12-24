@@ -50,6 +50,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_AMF_QVBR,
     ENCODER_AUTO,
     ENCODER_CPU,
+    ENCODER_MEDIAFOUNDATION,
     ENCODER_NVENC,
     ENCODER_QSV,
     ENCODER_VIDEOTOOLBOX,
@@ -866,6 +867,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         encoder_combo.addItem("Intel QSV", userData=ENCODER_QSV)
         encoder_combo.addItem("AMD AMF (QVBR)", userData=ENCODER_AMF_QVBR)
         encoder_combo.addItem("AMD AMF (CQP)", userData=ENCODER_AMF_CQP)
+        add_choice(encoder_combo, "骁龙 Media Foundation", userData=ENCODER_MEDIAFOUNDATION)
         add_choice(encoder_combo, "骁龙TermuxVA", userData=ENCODER_ADRENO_TERMUXVA)
         add_choice(encoder_combo, "其他TermuxVA", userData=ENCODER_MAIL_TERMUXVA)
         bind(encoder_combo.setToolTip, "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；"
@@ -925,6 +927,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             "NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；"
             "AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接"
             "作为固定量化参数直通；"
+            "骁龙 Media Foundation 会在后台换算为 0-100 的质量等级；"
             "实际画质和文件大小会因显卡型号、编码器与画面内容而异。"
             "Termux-va不支持质量控制，1-51映射为码率控制100M-1M")
         bitrate_spin = make_export_spin(1, 2000, DEFAULT_VIDEO_BITRATE_MBPS, "")

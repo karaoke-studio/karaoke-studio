@@ -231,8 +231,8 @@
   <td align="center">🎛️</td>
   <td>
     <b>导出编码可选 / Encoder choices</b><br/>
-    <sub>编码器：<b>CPU 软编 / 自动硬编 / NVIDIA NVENC / Intel QSV / AMD AMF</b>；编解码：<b>H.264 (AVC)</b> 与 <b>H.265 (HEVC)</b>；可调 CRF、preset、帧率（60 / 120）与<b>渲染进程数</b>（自动或 4/8/12/16）。导出过程带 ETA 与逐帧进度，中止时自动清理半成品。<br/>
-    CPU software / automatic hardware / NVIDIA NVENC / Intel QSV / AMD AMF encoders, H.264 (AVC) or H.265 (HEVC), adjustable CRF and preset, 60 or 120 fps, and an automatic or 4/8/12/16 render-process count—with per-frame progress, ETA, and cleanup on abort.</sub>
+    <sub>编码器：<b>CPU 软编 / 自动硬编 / NVIDIA NVENC / Intel QSV / AMD AMF / 骁龙 Media Foundation</b>；编解码：<b>H.264 (AVC)</b> 与 <b>H.265 (HEVC)</b>；可调 CRF、preset、帧率（60 / 120）与<b>渲染进程数</b>（自动或 4/8/12/16）。导出过程带 ETA 与逐帧进度，中止时自动清理半成品。<br/>
+    CPU software / automatic hardware / NVIDIA NVENC / Intel QSV / AMD AMF / Snapdragon Media Foundation encoders, H.264 (AVC) or H.265 (HEVC), adjustable CRF and preset, 60 or 120 fps, and an automatic or 4/8/12/16 render-process count—with per-frame progress, ETA, and cleanup on abort.</sub>
   </td>
 </tr>
 <tr>

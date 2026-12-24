@@ -804,6 +804,10 @@
       "Auto hardware",
       "ハードウェア自動"
     ],
+    "骁龙 Media Foundation": [
+      "Snapdragon Media Foundation",
+      "Snapdragon Media Foundation"
+    ],
     "骁龙TermuxVA": [
       "Snapdragon TermuxVA",
       "Snapdragon TermuxVA"
@@ -824,9 +828,9 @@
       "Encoder",
       "エンコーダー"
     ],
-    "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接作为固定量化参数直通；实际画质和文件大小会因显卡型号、编码器与画面内容而异。Termux-va不支持质量控制，1-51映射为码率控制100M-1M": [
-      "Lower values increase quality and file size. On CPU, 18 is often visually lossless. NVIDIA NVENC adds 5.5 internally to roughly match CPU quality. AMD QVBR maps the value to a quality level. AMD CQP passes it directly as a quantizer. Hardware, encoder and content affect the result. TermuxVA maps values 1–51 to bitrates of 100–1 Mbps.",
-      "値が小さいほど高画質・大容量になります。CPU では18程度が目視上ほぼ無劣化です。NVIDIA NVENC は内部で 5.5 を加え、CPU とほぼ同じ画質にします。AMD QVBR は品質レベルに換算し、CQP は固定量子化値として使います。結果は GPU、エンコーダー、映像によって変わります。TermuxVA は1～51を100～1 Mbps のビットレートに換算します。"
+    "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接作为固定量化参数直通；骁龙 Media Foundation 会在后台换算为 0-100 的质量等级；实际画质和文件大小会因显卡型号、编码器与画面内容而异。Termux-va不支持质量控制，1-51映射为码率控制100M-1M": [
+      "Lower values increase quality and file size. On CPU, 18 is often visually lossless. NVIDIA NVENC adds 5.5 internally to roughly match CPU quality. AMD QVBR maps the value to a quality level. AMD CQP passes it directly as a quantizer. Snapdragon Media Foundation maps it to a 0–100 quality level. Hardware, encoder and content affect the result. TermuxVA maps values 1–51 to bitrates of 100–1 Mbps.",
+      "値が小さいほど高画質・大容量になります。CPU では18程度が目視上ほぼ無劣化です。NVIDIA NVENC は内部で 5.5 を加え、CPU とほぼ同じ画質にします。AMD QVBR は品質レベルに換算し、CQP は固定量子化値として使います。Snapdragon Media Foundation は 0～100 の品質レベルに換算します。結果は GPU、エンコーダー、映像によって変わります。TermuxVA は1～51を100～1 Mbps のビットレートに換算します。"
     ],
     "使用 GPU 渲染字幕预览": [
       "GPU subtitle preview",
@@ -1076,6 +1080,7 @@
     "{problem}\n{action}": ["{problem}\n{action}", "{problem}\n{action}"],
     "未检测到可用的 Intel 核显或显卡，Intel QSV 无法使用。": ["No usable Intel GPU was found, so Intel QSV is unavailable.", "使用できる Intel GPU が見つからないため、Intel QSV は使用できません。"],
     "本机 Intel 显卡的 QSV 不支持 {codec} 编码。": ["This Intel GPU's QSV does not support {codec}.", "この Intel GPU の QSV は {codec} に対応していません。"],
+    "未检测到可用的硬件编码器，Media Foundation 无法使用。": ["No usable hardware encoder was found, so Media Foundation is unavailable.", "使用できるハードウェアエンコーダーが見つからないため、Media Foundation は使用できません。"],
     "未检测到可用的 AMD 显卡或核显，AMD AMF 无法使用。": ["No usable AMD GPU was found, so AMD AMF is unavailable.", "使用できる AMD GPU が見つからないため、AMD AMF は使用できません。"],
     "检测到 {gpu}，但自动硬编没有用它，改用了 {encoder}。": ["Found {gpu}, but automatic hardware encoding does not use it and uses {encoder} instead.", "{gpu} が見つかりましたが、自動ハードウェアエンコードはこれを使わず {encoder} を使用します。"],
     "检测到 {gpu}，但自动硬编没有用它，改用了 CPU 编码。": ["Found {gpu}, but automatic hardware encoding does not use it and uses CPU encoding instead.", "{gpu} が見つかりましたが、自動ハードウェアエンコードはこれを使わず CPU エンコードを使用します。"],

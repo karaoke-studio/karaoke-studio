@@ -568,3 +568,58 @@ def test_encoder_listing_retries_failures_and_notices_replaced_binary(tmp_path, 
     assert enc.encoder_listed(str(path), "qsv")
     assert not enc.encoder_listed(str(path), "nvenc")
     assert len(calls) == 3
+
+
+ADRENO = (probe.VENDOR_QUALCOMM, "Qualcomm(R) Adreno(TM) X1-45 GPU")
+WITH_MF = ALL_HARDWARE | {"h264_mf", "hevc_mf"}
+
+
+def test_snapdragon_gpu_makes_auto_use_media_foundation(ffmpeg, machine):
+    machine.gpus = (ADRENO,)
+    machine.encoders = set(WITH_MF)
+
+    probes, complete = enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+
+    assert complete and [mode for mode, _ in probes] == [enc.ENCODER_MEDIAFOUNDATION]
+    trial = ffmpeg.runs[0]
+    # The Snapdragon encoder refuses yuv420p; without the flag Windows may encode on the CPU.
+    assert trial[trial.index("-pix_fmt") + 1] == "nv12"
+    assert trial[trial.index("-hw_encoding") + 1] == "1"
+    assert enc.resolve_encoder_mode(ffmpeg.path, "auto") == enc.ENCODER_MEDIAFOUNDATION
+    assert enc.unused_gpu_reminder(ffmpeg.path, "h264") is None
+
+
+@pytest.mark.parametrize("gpus", [(), (UHD_770,), (GTX_1060,), (RX_6600,)])
+def test_auto_never_uses_media_foundation_without_a_snapdragon_gpu(ffmpeg, machine, gpus):
+    machine.gpus = gpus
+    machine.encoders = set(WITH_MF)
+    ffmpeg.outcomes.update({
+        "h264_nvenc": NO_NVIDIA, "h264_qsv": (QSV_WITHOUT_INTEL, 1), "h264_amf": (AMF_WITHOUT_AMD, 1),
+    })
+    enc.auto_encoder_probes(ffmpeg.path, "h264", run=True)
+    assert "h264_mf" not in _encoders(ffmpeg.runs)
+    assert enc.resolve_encoder_mode(ffmpeg.path, "auto") == enc.ENCODER_CPU
+
+
+def test_media_foundation_without_hardware_switches_to_cpu(ffmpeg, listed):
+    listed.add("h264_mf")
+    ffmpeg.outcomes["h264_mf"] = ("[h264_mf @ 0] could not find any MFT for the given media type\n", 1)
+    logs = []
+    job = renderer._preflight_hardware_encoder(_job(encoder_mode="mediafoundation"), ffmpeg.path, logs.append)
+    assert job.encoder_mode == "cpu"
+    assert logs == [probe.MEDIAFOUNDATION_NO_DEVICE, "已改用 CPU 编码导出。"]
+
+
+def test_media_foundation_quality_follows_the_shared_scale():
+    options = enc.video_encoder_options("ffmpeg", "mediafoundation", crf=16.5, preset="medium", codec="hevc")
+    assert options == ["-c:v", "hevc_mf", "-hw_encoding", "1", "-rate_control", "quality", "-quality", "78",
+                       "-tag:v", "hvc1"]
+    assert [enc.mediafoundation_quality_level(crf) for crf in (0, 51)] == [100, 32]
+    assert enc.encoder_pixel_format("mediafoundation") == "nv12"
+    assert enc.encoder_pixel_format("nvenc") == "yuv420p"
+
+
+def test_export_knows_every_hardware_encoder_it_can_select():
+    """The stall watchdog and the CPU retry only act on encoders in this list."""
+    names = {name for kind in probe.KINDS for name in probe._ENCODERS[kind].values()}
+    assert names <= renderer._HW_ENCODER_NAMES
