@@ -71,7 +71,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # hdiffpatch 没有 ARM64 的现成包，现编时要替换只有 x86 才有的指令（见 scripts/build_env.py）。
+          if ('${{ inputs.arch }}' -eq 'arm64') { $env:CL = '/D_mm_pause#__yield' }
           python -m pip install hdiffpatch==2.6.0 pillow
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           gh release download --repo BtbN/FFmpeg-Builds --pattern "ffmpeg-n8.1*-$env:FFMPEG-gpl-8.1.zip" --output ffmpeg.zip
           if ($LASTEXITCODE -ne 0) { exit 1 }
           tar -xf ffmpeg.zip
