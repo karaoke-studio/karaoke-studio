@@ -405,9 +405,11 @@ class PeekingCookie(QWidget):
             pink.setColorAt(0, QColor("#ff66ab"))
             pink.setColorAt(1, QColor("#cc5289"))
             painter.fillPath(face, pink)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             for index, (x, side, pace) in enumerate(((-26, 26, 5.0), (-4, 40, 3.2), (22, 30, 4.1), (8, 18, 6.3))):
                 y = 60 - (elapsed * pace * (2.2 if lively else 1.0) + index * 37) % 130
-                painter.setBrush(QColor(255, 255, 255, 46) if index % 2 else QColor(120, 20, 70, 40))
+                faint = max(0.0, min((y + 45) / 80, 1.0))  # outlines, gone by the time they reach the top
+                painter.setPen(QPen(QColor(190, 30, 100, round(130 * faint)), 1.3))
                 painter.drawPolygon(QPolygonF([QPointF(x, y - side * .87), QPointF(x + side / 2, y), QPointF(x - side / 2, y)]))
             painter.restore()
             # The eyes are where it is looking: out past the edge while it hides, at the mouse otherwise.

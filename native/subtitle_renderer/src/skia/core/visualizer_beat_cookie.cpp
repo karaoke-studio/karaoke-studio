@@ -1,16 +1,20 @@
 // Preset "beat_cookie", the hidden one: a homage to the round logo that bounces in the main menu
-// of the rhythm game osu!. A disc with a white rim and triangles rising in it; on every beat it is
-// pressed in and springs back, leaving a pale copy of itself behind. The spectrum stands around it,
-// repeated five times and carried on by five bars every twentieth of a second, each bar sinking
-// slowly, so that a note becomes a turning comb. Rings close in on the rim and meet it on the first
-// beat of every bar. The lettering is our own; a cover takes its place.
+// of the rhythm game osu!, its movements measured on a recording of it. A disc with a white rim and
+// the outlines of triangles rising in it; every beat presses it in a little and it swells again until
+// the next. The spectrum stands around it, repeated five times and carried on by five bars every
+// twentieth of a second, each bar sinking slowly, so that a note becomes a turning comb. In a chorus
+// every beat lights up the face, and as it begins two streams of stars rise from below. The lettering
+// is our own; a cover takes its place.
 #include "visualizer_kit.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkBlurTypes.h"
+#include "include/core/SkMaskFilter.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/effects/SkGradient.h"
 
 #include <algorithm>
+#include <array>
 
 namespace subtitle::skia::viz {
 namespace {
@@ -22,6 +26,9 @@ constexpr int kBars = 200, kRounds = 5, kCarry = 5;
 constexpr float kStepMs = 50.f, kDecay = .0024f, kSink = .03f; // a bar loses this much of itself (and of `kSink`) a millisecond
 
 float outQuint(float x) { return 1.f - std::pow(1.f - std::clamp(x, 0.f, 1.f), 5.f); }
+float chorusAt(const VisualizerFeatures& features, float seconds) {
+    return std::clamp((energyAt(features, double(seconds) * 1000.0) - .55f) / .3f, 0.f, 1.f);
+}
 SkColor4f shade(SkColor4f color, float by) { return {color.fR * by, color.fG * by, color.fB * by, color.fA}; }
 
 SkPath circle(SkPoint center, float radius) {
@@ -45,7 +52,7 @@ std::vector<float> standing(const VisualizerFeatures& features, double now) {
             const int source = (bar + step * kCarry) % kBars;
             // Treble is far weaker than bass; lifted, it shows between the tall bars. What is left of
             // the hiss between the notes would only blur the rim.
-            const float level = std::min(std::max(levels[std::size_t(source)] * (1.f + 3.5f * float(source) / kBars) - .07f, 0.f) * 1.05f, 1.1f);
+            const float level = std::min(std::max(levels[std::size_t(source)] * (1.f + 3.0f * float(source) / kBars) - .12f, 0.f) * 1.35f, 1.1f);
             bars[std::size_t(bar)] = std::max(bars[std::size_t(bar)], ((level + kSink) * left - kSink) * rise);
         }
     }
@@ -83,6 +90,57 @@ SkPath lettering() {
     return path.detach();
 }
 
+// When the chorus under way began: on the first bar that was loud again after a quieter passage.
+float chorusStart(const VisualizerFeatures& features, float until) {
+    float began = -100.f;
+    bool quiet = true;
+    for (const VisualizerBeat& hit : features.beats) {
+        if (hit.seconds > until) break;
+        const float loud = chorusAt(features, hit.seconds);
+        if (loud < .4f) quiet = true;
+        if (quiet && hit.bar && loud > .85f) began = hit.seconds, quiet = false;
+    }
+    return began;
+}
+
+// Two streams of glowing stars from below, swept from outside inwards while they rise.
+void starStreams(SkCanvas& canvas, float since, float width, float height, SkColor4f glow, float alpha) {
+    constexpr int kStars = 120, kShades = 5;
+    constexpr float kPouring = .95f;
+    if (since < 0.f || since > kPouring + 1.4f) return;
+    std::array<SkPathBuilder, kShades> shades;
+    for (std::uint32_t star = 0; star < 2 * kStars; ++star) {
+        const float born = float(star / 2) / float(kStars), age = since - born * kPouring;
+        const float left = 1.f - age / (.95f + .45f * hash01(star, 0x57a2u));
+        if (age <= 0.f || left <= 0.f) continue;
+        const float side = star % 2 ? 1.f : -1.f, drift = .54f - 1.12f * born + .10f * (hash01(star, 0x57a3u) - .5f);
+        const float rise = 1.52f + .12f * (hash01(star, 0x57a4u) - .5f);
+        const SkPoint at{width * .5f + side * height * (.42f + .02f * (hash01(star, 0x57a5u) - .5f) + drift * age),
+                         height * (1.03f - rise * age + .86f * age * age)};
+        const float big = height * (.015f + .008f * hash01(star, 0x57a6u)), turn = 7.f * hash01(star, 0x57a7u) + side * 2.4f * age;
+        SkPathBuilder& into = shades[std::size_t(std::min(int(std::min(left * 2.4f, 1.f) * kShades), kShades - 1))];
+        for (int corner = 0; corner < 10; ++corner) {
+            const SkPoint tip = polar(at, corner % 2 ? big * .56f : big, turn + float(corner) * kPi / 5.f);
+            corner == 0 ? into.moveTo(tip) : into.lineTo(tip);
+        }
+        into.close();
+    }
+    SkPaint light;
+    light.setAntiAlias(true);
+    light.setBlendMode(SkBlendMode::kPlus);
+    for (int shade = 0; shade < kShades; ++shade) {
+        if (shades[std::size_t(shade)].isEmpty()) continue;
+        const SkPath stars = shades[std::size_t(shade)].detach();
+        const float strength = alpha * float(shade + 1) / float(kShades);
+        light.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, height * .009f));
+        light.setColor4f(withAlpha(glow, strength * .9f));
+        canvas.drawPath(stars, light);
+        light.setMaskFilter(nullptr);
+        light.setColor4f(withAlpha(mix(glow, kWhite, .8f), strength * .85f));
+        canvas.drawPath(stars, light);
+    }
+}
+
 } // namespace
 
 void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs, float width,
@@ -92,24 +150,28 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     const double now = double(tMs - visualizer.startMs);
     const float seconds = float(now / 1000.0), unit = std::min(width, height) / 1080.f;
     const Rhythm beat = rhythmAt(features, now);
-    const float chorus = std::clamp((beat.energy - .55f) / .3f, 0.f, 1.f);
+    const float chorus = chorusAt(features, seconds);
     const SkPoint center{width * .5f, height * .5f};
 
-    // Pressed in just before a beat, let go on it: over within two beats.
-    float press = 0.f;
-    for (const VisualizerBeat& hit : features.beats) {
+    // Pressed in just before a beat, let go on it, back to its size as the next one comes.
+    float press = 0.f, light = 0.f;
+    for (std::size_t i = 0; i < features.beats.size(); ++i) {
+        const VisualizerBeat& hit = features.beats[i];
         const float since = seconds - hit.seconds;
         if (since < -.06f) break;
-        if (since > 1.6f) continue;
-        const float force = hit.strength * (hit.bar ? 1.f : .75f) * (.45f + .55f * beat.energy);
-        press = std::max(press, force * (since < 0.f ? 1.f - since * since / (.06f * .06f) : 1.f - outQuint(since / .85f)));
+        const float gap = i + 1 < features.beats.size() ? features.beats[i + 1].seconds - hit.seconds : .5f;
+        const float left = 1.f - std::max(since, 0.f) / std::clamp(gap, .25f, 1.f);
+        if (left <= 0.f) continue;
+        const float force = (.55f + .45f * hit.strength) * (.5f + .5f * beat.energy);
+        press = std::max(press, force * (since < 0.f ? 1.f - since * since / (.06f * .06f) : left * left));
+        light = std::max(light, force * left * std::min(since / .03f + 1.f, 1.f));
     }
-    const float size = (1.f - .055f * press) * (1.f - .03f * std::max(amplitudeAt(features, now) - .4f, 0.f)) * (1.f + .02f * chorus);
-    const float full = 305.f * unit, disc = full * size, rim = disc * .092f;
+    const float size = (1.f - .024f * press) * (1.f - .04f * std::max(amplitudeAt(features, now) - .4f, 0.f));
+    const float full = 330.f * unit, disc = full * size, rim = disc * .094f;
 
     SkPaint fill;
     fill.setAntiAlias(true);
-    const float travel = seconds * .035f + .022f * beat.turns + .03f * float(frame.levelIntegral);
+    const float travel = seconds * .03f + .03f * float(frame.levelIntegral);
 
     if (visualizer.background) {
         fill.setShader(linear({0, 0}, {0, height}, {withAlpha(mix(colors.bgInner, colors.a, .05f * beat.punch), alpha), withAlpha(colors.bgOuter, alpha)}, {0.f, 1.f}));
@@ -121,6 +183,9 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
                             fill.setColor4f(withAlpha(tint, alpha * (.030f + .055f * tone) * std::clamp(down + .15f, 0.f, 1.f) * (1.f + 1.1f * beat.punch)));
                             canvas.drawPath(shape, fill);
                         });
+    }
+
+    if (visualizer.decor) {
         // The edges of the picture flash: both on a bar, turn and turn about on the beats of a chorus.
         fill.setBlendMode(SkBlendMode::kPlus);
         forEachRecentBeat(features, now, .9f, [&](const VisualizerBeat& hit, int index) {
@@ -144,43 +209,15 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
     line.setAntiAlias(true);
     line.setStyle(SkPaint::kStroke_Style);
 
-    if (visualizer.decor) {
-        // A chorus throws up stars from below on both sides, bar by bar.
-        fill.setBlendMode(SkBlendMode::kPlus);
-        forEachRecentBeat(features, now, 2.2f, [&](const VisualizerBeat& hit, int index) {
-            const float loud = std::clamp((energyAt(features, double(hit.seconds) * 1000.0) - .55f) / .3f, 0.f, 1.f);
-            if (!hit.bar || loud <= 0.f) return;
-            const float since = seconds - hit.seconds;
-            for (std::uint32_t star = 0; star < 44; ++star) {
-                const std::uint32_t seed = std::uint32_t(index) * 977u + star;
-                const float age = since - .28f * hash01(seed, 1), side = star % 2 ? 1.f : -1.f;
-                if (age <= 0.f) continue;
-                const float left = 1.f - age / (1.1f + .8f * hash01(seed, 2));
-                if (left <= 0.f) continue;
-                const SkPoint at{center.x() + side * (.30f * width - (hash01(seed, 3) - .3f) * 420.f * unit * age),
-                                 height * 1.02f - (1050.f + 620.f * hash01(seed, 4)) * unit * age + 820.f * unit * age * age};
-                const float big = (7.f + 10.f * hash01(seed, 5)) * unit * (.5f + .5f * left), turn = seconds * 3.f + float(star);
-                SkPathBuilder shape;
-                for (int corner = 0; corner < 10; ++corner) {
-                    const SkPoint tip = polar(at, corner % 2 ? big * .45f : big, turn + float(corner) * kPi / 5.f);
-                    corner == 0 ? shape.moveTo(tip) : shape.lineTo(tip);
-                }
-                fill.setColor4f(withAlpha(mix(hash01(seed, 6) < .5f ? colors.a : colors.b, kWhite, .45f), alpha * loud * std::min(left * 1.6f, 1.f) * .9f));
-                canvas.drawPath(shape.close().detach(), fill);
-            }
-        });
-        fill.setBlendMode(SkBlendMode::kSrcOver);
-    }
-
     {
         // Bars: every one drawn in all five rounds, light added to light where they overlap.
         const auto bars = standing(features, now);
-        const float foot = disc * .95f, tall = 560.f * unit * visualizer.intensity * (.62f + .38f * chorus);
-        const float half = foot * kPi / float(kBars) * .66f;
-        SkPaint light;
-        light.setAntiAlias(true);
-        light.setBlendMode(SkBlendMode::kPlus);
-        light.setColor4f(withAlpha(mix(kWhite, colors.a, .30f), alpha * (.17f + .10f * beat.punch * chorus)));
+        const float foot = disc * .95f, tall = 720.f * unit * visualizer.intensity * (.55f + .45f * chorus);
+        const float half = foot * kPi / float(kBars) * .92f;
+        SkPaint white;
+        white.setAntiAlias(true);
+        white.setBlendMode(SkBlendMode::kPlus);
+        white.setColor4f(withAlpha(mix(kWhite, colors.a, .08f), alpha * .165f));
         for (int round = 0; round < kRounds; ++round) {
             SkPathBuilder path;
             for (int bar = 0; bar < kBars; ++bar) {
@@ -188,33 +225,21 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
                 if (level < .004f) continue;
                 const float at = (float(bar) / float(kBars) + float(round) / float(kRounds)) * 2.f * kPi;
                 const SkVector out{std::cos(at), std::sin(at)}, across{-out.y() * half, out.x() * half};
-                const SkPoint a = center + out * foot, b = center + out * (foot + (disc - foot) + tall * level);
+                const SkPoint a = center + out * foot, b = center + out * (disc + tall * level / (1.f + .9f * level));
                 path.moveTo(a - across).lineTo(b - across).lineTo(b + across).lineTo(a + across).close();
             }
-            canvas.drawPath(path.detach(), light);
+            canvas.drawPath(path.detach(), white);
         }
     }
 
-    // Pale copies left behind by the beats.
+    // A pale copy left behind by every beat.
     forEachRecentBeat(features, now, .8f, [&](const VisualizerBeat& hit, int) {
-        const float x = (seconds - hit.seconds) / .8f, strength = hit.strength * (hit.bar ? 1.f : .7f) * (.35f + .65f * beat.energy);
-        fill.setColor4f(withAlpha(kWhite, alpha * .30f * strength * (1.f - outQuint(x * .75f))));
+        const float x = (seconds - hit.seconds) / .8f;
+        fill.setColor4f(withAlpha(kWhite, alpha * .12f * hit.strength * (.35f + .65f * beat.energy) * (1.f - outQuint(x * .75f))));
         fill.setBlendMode(SkBlendMode::kPlus);
-        canvas.drawCircle(center, full * (1.f + (hit.bar ? .20f : .11f) * outQuint(x)), fill);
+        canvas.drawCircle(center, full * (1.f + .045f * outQuint(x)), fill);
         fill.setBlendMode(SkBlendMode::kSrcOver);
     });
-
-    // Rings closing in, to meet the rim on the first beat of the bar.
-    if (visualizer.decor)
-        for (const VisualizerBeat& hit : features.beats) {
-            const float ahead = hit.seconds - seconds;
-            if (ahead > .9f) break;
-            if (ahead < 0.f || !hit.bar) continue;
-            const float near = 1.f - ahead / .9f;
-            line.setStrokeWidth((3.f + 4.f * near) * unit);
-            line.setColor4f(withAlpha(mix(colors.b, kWhite, .5f), alpha * .75f * near * near * hit.strength));
-            canvas.drawCircle(center, full * (1.f + 1.05f * (1.f - near)), line);
-        }
 
     // The cookie: its shadow, the rim, the face.
     fill.setShader(radial({center.x(), center.y() + 8.f * unit}, disc * 1.12f, {withAlpha({0, 0, 0, 1}, alpha * .55f), withAlpha({0, 0, 0, 1}, alpha * .55f), withAlpha({0, 0, 0, 1}, 0.f)}, {0.f, .86f, 1.f}));
@@ -232,10 +257,18 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
         fill.setShader(linear({0, box.top()}, {0, box.bottom()}, {withAlpha(colors.a, alpha), withAlpha(shade(colors.a, .80f), alpha)}, {0.f, 1.f}));
         canvas.drawRect(box, fill);
         fill.setShader(nullptr);
-        risingTriangles(canvas, box, 34, face * .16f, face * .85f, travel * 1.9f, 0xc00cu, [&](const SkPath& shape, float tone, float) {
-            fill.setColor4f(withAlpha(tone < .5f ? mix(colors.a, kWhite, .55f) : shade(colors.a, .62f), alpha * (.10f + .20f * std::abs(tone - .5f) * 2.f)));
-            canvas.drawPath(shape, fill);
+        // Outlines that fade away on their way up.
+        line.setStrokeJoin(SkPaint::kMiter_Join);
+        line.setStrokeWidth(2.8f * unit);
+        const SkColor4f outline{.8f * colors.a.fR * colors.a.fR, .8f * colors.a.fG * colors.a.fG, .8f * colors.a.fB * colors.a.fB, 1.f};
+        risingTriangles(canvas, box, 24, face * .30f, face * 1.10f, travel * 1.6f, 0xc00cu, [&](const SkPath& shape, float tone, float down) {
+            line.setColor4f(withAlpha(outline, alpha * (.32f + .36f * tone) * std::clamp(down * 1.3f, 0.f, 1.f)));
+            canvas.drawPath(shape, line);
         });
+        // The rim throws its shadow on the face.
+        fill.setShader(radial({center.x(), center.y() + face * .03f}, face * 1.04f, {withAlpha(shade(colors.a, .3f), 0.f), withAlpha(shade(colors.a, .3f), 0.f), withAlpha(shade(colors.a, .3f), alpha * .42f)}, {0.f, .92f, 1.f}));
+        canvas.drawRect(box, fill);
+        fill.setShader(nullptr);
         // The lettering stays readable however the picture is turned.
         canvas.translate(center.x(), center.y());
         canvas.scale(visualizer.mirror ? -1.f : 1.f, visualizer.flip ? -1.f : 1.f);
@@ -247,8 +280,11 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
         line.setStrokeJoin(SkPaint::kRound_Join);
         line.setStrokeWidth(.34f);
         for (const bool shadow : {true, false}) {
-            const float down = shadow ? .05f : 0.f;
-            const SkColor4f tint = shadow ? withAlpha(shade(colors.a, .45f), alpha * .45f) : withAlpha(kWhite, alpha);
+            const float down = shadow ? .07f : 0.f;
+            const SkColor4f tint = shadow ? withAlpha(shade(colors.a, .40f), alpha * .55f) : withAlpha(kWhite, alpha);
+            const auto soft = shadow ? SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, .07f) : nullptr;
+            line.setMaskFilter(soft);
+            fill.setMaskFilter(soft);
             SkAutoCanvasRestore moved(&canvas, true);
             canvas.translate(-.10f, down);
             line.setColor4f(tint);
@@ -258,9 +294,9 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
             canvas.drawCircle(2.72f, .68f, .20f, fill);
         }
     }
-    // A beat lights the whole face for a moment in a chorus.
+    // In a chorus every beat lights the whole face, which dims again until the next.
     fill.setBlendMode(SkBlendMode::kPlus);
-    fill.setColor4f(withAlpha(kWhite, alpha * (.05f + .20f * chorus) * beat.punch));
+    fill.setColor4f(withAlpha(kWhite, alpha * .25f * chorus * light));
     canvas.drawCircle(center, face, fill);
 
     if (visualizer.progress) {
@@ -273,6 +309,11 @@ void drawBeatCookie(SkCanvas& canvas, const AudioVisualizer& visualizer, const V
         line.setStrokeWidth(wide);
         line.setColor4f(withAlpha(mix(colors.a, kWhite, .15f), alpha));
         canvas.drawPath(path.detach(), line);
+    }
+
+    if (visualizer.decor) {
+        placed.restore(); // the streams belong to the picture, wherever the cookie is
+        starStreams(canvas, seconds - chorusStart(features, seconds), width, height, mix(colors.a, kWhite, .55f), alpha);
     }
 }
 
