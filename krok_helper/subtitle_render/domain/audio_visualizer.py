@@ -133,7 +133,10 @@ VISUALIZER_VARIANTS: dict[str, tuple[str, ...]] = {
         VARIANT_DEFAULT,  # 单圈蓝色方柱
         "pulse",  # 内外两圈，每拍一道水波扫过，镜头随拍推进
     ),
-    VISUALIZER_PRESET_STAR_CLOCK: (VARIANT_DEFAULT,),  # 指针每小节一圈，每拍照亮机芯的一部分
+    VISUALIZER_PRESET_STAR_CLOCK: (  # 指针每小节一圈，每拍照亮机芯的一部分
+        VARIANT_DEFAULT,  # 单色霓虹几何体机芯
+        "brass",  # 金属机芯
+    ),
     VISUALIZER_PRESET_BEAT_COOKIE: (VARIANT_DEFAULT,),
 }
 """各预设可选的形态；未列出的预设只有默认形态。"""

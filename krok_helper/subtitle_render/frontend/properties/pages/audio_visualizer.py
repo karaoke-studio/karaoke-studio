@@ -125,7 +125,8 @@ VARIANT_LABELS = {
     ("twin_wave", "default"): "镜像双线",
     ("bar_ring", "default"): "单圈光柱",
     ("bar_ring", "pulse"): "律动水环",
-    ("star_clock", "default"): "星际怀表",
+    ("star_clock", "default"): "霓虹机芯",
+    ("star_clock", "brass"): "金属机芯",
     ("beat_cookie", "default"): "弹弹饼",
 }
 

@@ -228,7 +228,7 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     protocol::requireKnownValue(value, {"default", "circular_bands", "linear_spikes", "linear_bands", "dot_ring",
                                         "led_mirror", "vortex", "hexagon", "sweep", "fine_lines", "mountain",
                                         "particle_stream", "radial_lines", "radial_segments", "swirl", "pulse",
-                                        "on_beat"},
+                                        "on_beat", "brass"},
                                 "音频可视化形态");
     // Each shape belongs to one preset; Python only sends a preset's own shapes.
     const auto owned = [&](VisualizerPreset owner, VisualizerVariant result) {
@@ -254,6 +254,7 @@ VisualizerVariant variant(VisualizerPreset preset, const QString& value) {
     if (value == "vortex") return owned(VisualizerPreset::ParticleHalo, VisualizerVariant::Vortex);
     if (value == "on_beat") return owned(VisualizerPreset::AudioTunnel, VisualizerVariant::OnBeat);
     if (value == "hexagon") return owned(VisualizerPreset::AudioTunnel, VisualizerVariant::Hexagon);
+    if (value == "brass") return owned(VisualizerPreset::StarClock, VisualizerVariant::Brass);
     if (value == "sweep") return owned(VisualizerPreset::HudRadar, VisualizerVariant::Sweep);
     return VisualizerVariant::Default;
 }

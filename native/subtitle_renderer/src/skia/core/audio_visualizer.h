@@ -51,7 +51,7 @@ enum class VisualizerPreset { LedEqualizer, NeonRing, AudioTunnel, ParticleHalo,
                               BeatCookie };
 enum class VisualizerVariant {
     Default, CircularBands, LinearSpikes, LinearBands, DotRing, LedMirror, Vortex, Hexagon, Sweep,
-    FineLines, Mountain, ParticleStream, RadialLines, RadialSegments, Swirl, Pulse, OnBeat
+    FineLines, Mountain, ParticleStream, RadialLines, RadialSegments, Swirl, Pulse, OnBeat, Brass
 };
 enum class VisualizerScheme { Default, Gold, Emerald, Ruby, Violet, Rose, Custom };
 

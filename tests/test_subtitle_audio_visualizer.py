@@ -815,7 +815,7 @@ def test_pulse_shape_stays_flat_where_nothing_sounds(binary, tmp_path) -> None:
 
 PULSE_SHAPES = [(preset, "pulse") for preset in
                 ("led_equalizer", "neon_ring", "audio_tunnel", "particle_halo", "dot_wave", "hud_radar", "bar_ring")]
-PULSE_SHAPES.append(("star_clock", "default"))
+PULSE_SHAPES += [("star_clock", "default"), ("star_clock", "brass")]
 
 
 @pytest.mark.real_skia
@@ -884,7 +884,7 @@ def test_scene_ir_splits_the_beat_only_in_six_eight(tmp_path) -> None:
 
 @pytest.mark.real_skia
 @pytest.mark.parametrize(("preset", "variant"), [("audio_tunnel", "on_beat"), ("audio_tunnel", "pulse"),
-                                                 ("star_clock", "default")])
+                                                 ("star_clock", "default"), ("star_clock", "brass")])
 def test_picture_is_divided_as_the_song_is_counted(binary, tmp_path, preset, variant) -> None:
     """同样的鼓点按不同拍号数，隧道与钟表的画面就不同；默认的圆环隧道不看拍号。"""
     audio = tmp_path / "song.wav"
@@ -1221,19 +1221,24 @@ def test_hidden_preset_peeks_out_and_is_picked_apart_from_the_cards(editor) -> N
     def visible() -> int:
         return pet.visibleRegion().boundingRect().width()
 
+    def arrives(there) -> bool:  # 机器忙时滑动会晚一些到位
+        until = time.monotonic() + 5
+        while not there() and time.monotonic() < until:
+            QTest.qWait(20)
+        return there()
+
     assert 15 < visible() < pet.SIZE // 2  # 平时只露一点
     spot = QPointF(12, pet.SIZE / 2)
     QApplication.sendEvent(pet, QEnterEvent(spot, spot, QPointF(pet.mapToGlobal(spot))))
-    QTest.qWait(600)
-    assert visible() == pet.SIZE  # 鼠标移上去整只出来
+    assert arrives(lambda: visible() == pet.SIZE)  # 鼠标移上去整只出来
     QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=QPoint(pet.SIZE // 2, pet.SIZE // 2))
     assert emitted[-1].preset == "beat_cookie" and ed._meter_combo.isEnabled()
     assert not any(card._selected for card in ed._cards.values())
     QApplication.sendEvent(pet, QEvent(QEvent.Type.Leave))
-    QTest.qWait(500)
+    assert arrives(lambda: pet.shown == pytest.approx(pet.IN_USE))
     assert visible() > pet.SIZE * 0.7  # 用着它时不缩回去
     ed._cards["dot_wave"].chosen.emit("dot_wave")
-    QTest.qWait(500)
+    assert arrives(lambda: pet.shown == pytest.approx(pet.RESTING))
     assert visible() < pet.SIZE // 2
     ed.set_config(AudioVisualizerConfig(enabled=False))
     count = len(emitted)
