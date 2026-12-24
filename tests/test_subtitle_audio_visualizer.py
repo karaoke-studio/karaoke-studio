@@ -961,6 +961,18 @@ def test_hexagon_tunnel_leaves_no_hole_in_its_corners(binary, tmp_path) -> None:
 
 
 @pytest.mark.real_skia
+@pytest.mark.parametrize("variant", variants_for("audio_tunnel"))
+def test_tunnel_looks_the_same_on_gpu_and_cpu(binary, tmp_path, variant) -> None:
+    """隧道的柔光由着色器计算，不同显卡接口（Vulkan、Metal）都要画出与 CPU 相同的画面。"""
+    ir = _scene(tmp_path, preset="audio_tunnel", variant=variant).to_ir()
+    for gpu, cpu in zip(_render(binary, ir, [900, 2_600], "gpu"), _render(binary, ir, [900, 2_600])):
+        assert cpu[..., :3].max() > 150
+        # 按 10×10 的小块取平均：细线边缘的抗锯齿本来就各有差别，柔光缺一块或亮度不对仍会露出来。
+        blocks = (gpu.astype(int) - cpu).reshape(27, 10, 48, 10, 4).mean(axis=(1, 3))
+        assert np.abs(blocks).max() < 20 and np.abs(blocks).mean() < 1
+
+
+@pytest.mark.real_skia
 def test_tunnel_on_the_beat_draws_without_any_beats(binary, tmp_path) -> None:
     audio = tmp_path / "quiet.wav"
     audio.write_bytes(b"quiet")
