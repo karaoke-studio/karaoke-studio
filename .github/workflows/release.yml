@@ -37,7 +37,7 @@ jobs:
     # x64 与 ARM64 各出一个独立的包。打包架构由 Setup Python 装的 Python 决定，
     # 它跟随 runner（见 scripts/build_windows.bat）。x64 的产物名保持原样。
     # ARM64 失败不能拦住其他平台发版：continue-on-error 让后续 job 照常运行，
-    # 有没有产出由 windows-arm64-package 说明，修好后重跑失败的 job 会补传。
+    # 包打好并通过 check-windows-arm64 才收进 Release，修好后重跑失败的 job 会补传。
     name: Build Windows ${{ matrix.arch }}
     continue-on-error: ${{ matrix.arch == 'arm64' }}
     strategy:
@@ -309,25 +309,13 @@ jobs:
             ${{ matrix.dist }}/${{ matrix.asset }}-v2.json.sig
             ${{ matrix.dist }}/${{ matrix.asset }}-delta-*.zip
 
-  windows-arm64-package:
-    name: Windows ARM64 package status
+  check-windows-arm64:
+    name: Check Windows ARM64 package
     needs: build-windows
-    runs-on: ubuntu-latest
-    outputs:
-      available: ${{ steps.find.outputs.available }}
-    steps:
-      - name: Look for the ARM64 package
-        id: find
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=KaraokeStudio-windows-arm64" --jq .total_count)
-          if [ "$count" -gt 0 ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=没有 ARM64 包::Windows ARM64 构建失败，本次发版不含 ARM64 包，其他平台不受影响。"
-          fi
+    uses: ./.github/workflows/windows-package-check.yml
+    with:
+      arch: arm64
+      ref: ${{ inputs.release_tag || github.ref }}
 
   build-macos:
     name: Build macOS
@@ -614,7 +602,7 @@ jobs:
       queue: max
     needs:
       - build-windows
-      - windows-arm64-package
+      - check-windows-arm64
       - build-macos
       - build-linux
     runs-on: ubuntu-latest
@@ -652,11 +640,15 @@ jobs:
           path: release-assets/windows
 
       - name: Download Windows ARM64 artifact
-        if: needs.windows-arm64-package.outputs.available == 'true'
+        if: needs.check-windows-arm64.outputs.passed == 'true'
         uses: actions/download-artifact@v4
         with:
           name: KaraokeStudio-windows-arm64
           path: release-assets/windows-arm64
+
+      - name: Report missing Windows ARM64 package
+        if: needs.check-windows-arm64.outputs.passed != 'true'
+        run: echo "::warning title=没有 ARM64 包::Windows ARM64 包没有打成或没有通过检查，本次发版不含它，其他平台不受影响。"
 
       - name: Download macOS artifact
         uses: actions/download-artifact@v4
