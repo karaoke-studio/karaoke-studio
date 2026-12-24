@@ -70,7 +70,7 @@ def test_every_element_setting_survives_saving() -> None:
                                  "left", 100.0, 900.0, 0.8, "tall", "#010203", "#040506", 0.5, 0.4, 0.3, "#070809"),
         progress=ProgressElement(False, 0.2, 0.3, 0.6, 0.1, "star", "remaining", 0.6, "#0A0B0C", "#0D0E0F", 0.7),
         cover=CoverElement(True, 0.4, 0.5, 0.2, 0.3, "rounded", False, 0.6, "#101112", 0.8),
-        title=TitleElement(False, 0.6, 0.7, 0.5, 0.2, "right", "#131415", 0.9),
+        title=TitleElement(False, 0.6, 0.7, 0.5, 0.2, "right", "合唱", (("合唱", None), ()), 0.9),
         follow_background=False,
     )
     defaults = VisualizerElements()
@@ -223,11 +223,11 @@ def render():
     hardware = os.environ.get("KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE", "1") != "0"
     processes: dict[str, SkiaRendererProcess] = {}
 
-    def draw(ir, times, target="raster"):
+    def draw(ir, times, target="raster", style=None, dpr=1):
         if target not in processes:
             processes[target] = SkiaRendererProcess(path, selection=SkiaSelection(target, "none", hardware)).__enter__()
-        processes[target].configure(TimingTrack(), Style(), width=WIDTH, height=HEIGHT, fps=60, duration_ms=4_000,
-                                    audio_visualizer=ir)
+        processes[target].configure(TimingTrack(), style or Style(), width=WIDTH, height=HEIGHT, fps=60,
+                                    duration_ms=4_000, dpr=dpr, audio_visualizer=ir)
         return collect(processes[target], list(times))[0]
 
     yield draw
@@ -372,7 +372,7 @@ def test_cover_border_hides_the_edge_of_the_picture(render, tmp_path, cover_file
 @pytest.mark.real_skia
 def test_song_name_is_aligned_and_never_wider_than_its_box(render, tmp_path) -> None:
     def extent(align, title):
-        element = TitleElement(x=0.5, y=0.5, width=0.5, height=0.3, align=align, color="#FF0000")
+        element = TitleElement(x=0.5, y=0.5, width=0.5, height=0.3, align=align)
         frame = render(_ir(tmp_path, replace(NOTHING, title=element), song_title=title), [2_000])[0]
         return _extent(_alpha(frame) > 64)
     left, right = extent("left", "Song"), extent("right", "Song")
@@ -390,6 +390,8 @@ def test_sidecar_reports_values_it_does_not_know(render, tmp_path, element, key,
     from krok_helper.subtitle_render.native.skia_backend import SkiaSidecarOutdatedError
 
     ir = _ir(tmp_path, VisualizerElements(cover=CoverElement(enabled=True)))
+    if element == "title":  # Pre-role input remains readable by the sidecar.
+        ir["elements"]["title"] = {"x": .5, "y": .5, "width": .4, "height": .2, "color": "#FF0000"}
     ir["elements"][element][key] = value
     with pytest.raises(SkiaSidecarOutdatedError):
         render(ir, [2_000])
@@ -408,3 +410,82 @@ def test_preview_moves_an_element_without_compiling_the_words_again(render, tmp_
     assert reusable and description["song_info"]["compiled"] and description["elements"]["spectrum"]["x"] == 0.2
     renamed = _ir(tmp_path, VisualizerElements(), song_title="Other")
     assert _visualizer_update(Base, renamed) == (False, None)
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_song_uses_title_roles_and_does_not_draw_a_second_copy(render, tmp_path, target):
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+
+    style = Style(custom_style_schemes={
+        name: SubtitleStyleScheme(base_color=color, stroke_width_px=0, font_family="Arial", font_size_px=50)
+        for name, color in (("red", "#FF0000"), ("green", "#00FF00"))
+    })
+    part = TitleElement(x=.5, y=.5, width=.65, height=.35, scheme_name="red",
+                        char_role_labels=((None, "green"), ()))
+    ir = _ir(tmp_path, replace(NOTHING, title=part), song_title="HH", song_artist="HH")
+    ir["start_ms"], ir["end_ms"] = 1000, 3000
+    before, shown, after = render(ir, [500, 2000, 3500], target, style)
+    assert not before[..., 3].any() and not after[..., 3].any()
+    red = (shown[..., 0] > 200) & (shown[..., 1] < 30) & (shown[..., 3] > 150)
+    green = (shown[..., 1] > 200) & (shown[..., 0] < 30) & (shown[..., 3] > 150)
+    assert red[:HEIGHT//2, :WIDTH//2].any() and green[:HEIGHT//2, WIDTH//2:].any()
+    assert red[HEIGHT//2 + 10:].any() and not green[HEIGHT//2 + 10:].any()
+
+
+def test_song_roles_follow_text_rename_delete_and_project_round_trip():
+    from krok_helper.subtitle_render.domain.audio_visualizer import remap_song_roles, with_edited_song
+
+    part = TitleElement(scheme_name="A", char_role_labels=(("B", None), ("A",)))
+    old = _config(replace(NOTHING, title=part), song_title="AB", song_artist="C")
+    edited = with_edited_song(old, replace(old, song_title="1AB", song_artist="CD"))
+    assert edited.elements.title.char_role_labels == ((None, "B", None), ("A", "A"))
+    updated = remap_song_roles(edited, {"A": "C", "B": None})
+    assert updated.elements.title.scheme_name == "C"
+    assert updated.elements.title.char_role_labels == ((None, None, None), ("C", "C"))
+    assert audio_visualizer_from_dict(audio_visualizer_to_dict(updated)) == updated
+
+
+@pytest.mark.real_skia
+def test_song_box_position_scales_with_the_preview(render, tmp_path):
+    title = TitleElement(x=.65, y=.35, width=.5, height=.14)
+    scene = _ir(tmp_path, replace(NOTHING, title=title), song_title="Example", song_artist="AB")
+    for dpr in (.5, 1, 2):
+        frame = render(scene, [2000], dpr=dpr)[0]
+        left, top, right, bottom = _extent(_alpha(frame) > 64)
+        assert (top + bottom) / 2 == pytest.approx(HEIGHT * title.y * dpr, abs=4 * dpr)
+        assert (left + right) / 2 == pytest.approx(WIDTH * title.x * dpr, abs=4 * dpr)
+
+
+@pytest.mark.real_skia
+def test_artist_only_compiles_in_a_worker_and_drops_with_the_visualizer(qapp, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
+    from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
+    from krok_helper.subtitle_render.native.skia_incremental import SkiaSceneCompiler
+    from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
+
+    binary = os.environ.get("KROK_TEST_SKIA_SIDECAR")
+    if not binary:
+        pytest.skip("Set KROK_TEST_SKIA_SIDECAR to the Skia sidecar executable")
+    track = TimingTrack()
+    style = Style(custom_style_schemes={"solo": SubtitleStyleScheme(font_family="Georgia", base_color="#FF0000")})
+    part = TitleElement(char_role_labels=((), ("solo", None)))
+    ir = _ir(tmp_path, VisualizerElements(title=part), song_artist="A歌")
+    list(iter_prepare_skia_fallbacks(track, style))
+    list(iter_prepare_song_info(ir["song_info"], style))
+    compiler = SkiaSceneCompiler()
+    with ThreadPoolExecutor(1) as pool:
+        def prepare(scene):
+            return pool.submit(compiler.prepare, track, style, executable=binary, full_compile=prepare_skia_scene_ir,
+                               width=WIDTH, height=HEIGHT, duration_ms=4000, fps=60, audio_visualizer=scene).result()
+
+        built = prepare(ir)
+        title, = built["skia_titles"]
+        assert title["placement"] and title["source"]["track"]["lines"][0]["chars"][0]["text"] == "A"
+        assert not built["audio_visualizer"]["song_info"]["artist"]
+        compiler.accept(built["skia_resource_id"])
+        removed = prepare(None)
+        assert not removed.get("skia_update") and not removed.get("skia_titles")

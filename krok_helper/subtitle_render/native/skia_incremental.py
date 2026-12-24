@@ -109,6 +109,15 @@ _SONG_INFO_PLACE = ('offset_y', 'scale')
 
 def _visualizer_update(base, wanted):
     """``(True, description)`` when ``wanted`` needs no new fonts or word shapes."""
+    # A placed song name is compiled with the other titles. Its timing and
+    # character roles must change in that layer even when the clock is unchanged.
+    def title_inputs(scene):
+        info = (scene or {}).get('song_info') or {}
+        if info.get('role_title'):
+            return info, scene['start_ms'], scene['end_ms']
+
+    if title_inputs(base.visualizer) != title_inputs(wanted):
+        return False, None
     if wanted is None:
         return True, None
     info = wanted.get('song_info')
@@ -229,6 +238,8 @@ class SkiaSceneCompiler:
             return self._update_visualizer(base, tracks, style, color_key, visualizer)
         colors = {}
         if base.color_key != color_key:
+            if ((visualizer or {}).get('song_info') or {}).get('role_title'):
+                return None  # The temporary title is outside the project's palette table.
             if not base.color_supported:
                 return None
             palettes = _palettes(tracks, style, duration)

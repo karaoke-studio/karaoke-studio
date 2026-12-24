@@ -256,6 +256,15 @@ class PillSelector(QWidget):
         self._current = key
         self._refresh_checked()
 
+    def set_none(self) -> None:
+        """The value is none of the options."""
+        self._current = ""
+        self._refresh_checked()
+
+    def set_label(self, key: str, label: str) -> None:
+        """The same option under another name."""
+        bind(self._buttons[key].setText, label)
+
     def _select(self, key: str) -> None:
         if key != self._current:
             self._current = key

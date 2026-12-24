@@ -96,7 +96,7 @@ def _elements_ir(config: AudioVisualizerConfig) -> dict[str, Any]:
     """只列出打开的元件；关闭的不占用绘制，也不会因为缺封面而报错。"""
     saved = elements_to_dict(config.elements)
     shown = {name: {key: value for key, value in saved[name].items() if key != "enabled"}
-             for name in VISUALIZER_ELEMENTS if saved[name]["enabled"]}
+             for name in VISUALIZER_ELEMENTS if name != "title" and saved[name]["enabled"]}
     ir: dict[str, Any] = {"preset": ELEMENTS_PRESET, "elements": shown}
     if config.cover_image and "cover" in shown:
         ir["cover_image"] = config.cover_image
@@ -112,18 +112,21 @@ def uses_cover(config: AudioVisualizerConfig) -> bool:
 def song_info(config: Optional[AudioVisualizerConfig]) -> Optional[dict[str, Any]]:
     """歌曲信息栏的描述；字体在编译场景时才换成字体文件（见 ``song_info.py``）。
 
-    摆放元件的文字也由它提供：歌名歌手，以及进度条两侧的时间数字。
+    摆放元件时，歌名和歌手走标题管线，时间数字仍由进度条绘制。
     """
     if config is None or not config.enabled:
         return None
     config = config.normalized()
     if config.mode == MODE_ELEMENTS:
         title, progress = config.elements.title, config.elements.progress
-        if not title.enabled and not (progress.enabled and progress.time != "none"):
+        clock = progress.enabled and progress.time != "none"
+        words = title.enabled and (config.song_title or config.song_artist)
+        if not words and not clock:
             return None
         return {
-            "title": config.song_title if title.enabled else "",
-            "artist": config.song_artist if title.enabled else "",
+            **({"role_title": elements_to_dict(config.elements)["title"]} if words else {}),
+            "title": config.song_title if words else "",
+            "artist": config.song_artist if words else "",
             "font_family": config.info_font,
             "bold": config.info_bold,
             "cover": False,

@@ -1448,9 +1448,10 @@ def test_editor_gallery_stays_apart_in_a_real_panel(qapp) -> None:
         panel.show()
         panel.set_audio_visualizer_state(AudioVisualizerConfig(enabled=True, preset="hud_radar"))
         panel.setCurrentIndex(property_page_index("background"))
+        panel._background_views.show_view("visualizer")
         for _ in range(5):
             QApplication.processEvents()
-        ed = panel._audio_visualizer_editor
+        ed = panel._visualizer_board.scene_editor
         assert ed._gallery.isVisible() and ed._gallery._columns >= 2
         _assert_cards_do_not_overlap(ed)
     finally:

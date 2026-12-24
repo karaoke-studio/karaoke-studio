@@ -1,0 +1,214 @@
+"""Small previews of the actual background and sound, loaded only on the media page."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PyQt6.QtCore import QProcess, QProcessEnvironment, QRectF, QSizeF, Qt, QTimer
+from PyQt6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath
+from PyQt6.QtWidgets import QSizePolicy, QWidget
+
+from krok_helper.errors import MissingMediaToolError
+from krok_helper.ffmpeg import find_tool
+from krok_helper.linux_environment import external_subprocess_env, needs_linux_library_path_cleanup
+
+from ....domain.background import background_sequence_frame_path
+from ...widgets.theme import palette
+from ..layout_preview import BackgroundStill
+from ..text import bind
+
+
+class BackgroundSample(QWidget):
+    """The first picture in the source, using the project's fit and output aspect."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(128, 78)
+        self._frames = BackgroundStill(self)
+        self._frames.ready.connect(self._read)
+        self._picture = ("black", None, False)
+        self._output = QSizeF(1920, 1080)
+        self._moment = 0
+        bind(self.setAccessibleName, "背景预览")
+
+    def set_output(self, width, height):
+        self._output = QSizeF(width, height)
+        self.update()
+
+    def set_source(self, source, ffmpeg_dir=None, duration=0):
+        self._frames.set_source(source, ffmpeg_dir)
+        self._moment = min(3000, round(duration * 100)) if source.kind == "video" else 0
+        self._picture = ("black", None, False)
+        if self.isVisible():
+            self._read()
+        self.update()
+
+    def _read(self):
+        picture = self._frames.at(self._moment)
+        if picture is not None:
+            self._picture = picture
+            self.update()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self._read()
+
+    def hideEvent(self, event):  # noqa: N802
+        self._frames.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        frame = QRectF(self.rect())
+        clip = QPainterPath()
+        clip.addRoundedRect(frame, 6, 6)
+        painter.setClipPath(clip)
+        painter.fillRect(frame, QColor(palette().panel_bg))
+        area = QRectF(frame)
+        area.setSize(self._output.scaled(frame.size(), Qt.AspectRatioMode.KeepAspectRatio))
+        area.moveCenter(frame.center())
+        painter.setClipRect(area, Qt.ClipOperation.IntersectClip)
+        color, image, cover = self._picture
+        painter.fillRect(area, QColor(color))
+        if image is not None and not image.isNull():
+            mode = Qt.AspectRatioMode.KeepAspectRatioByExpanding if cover else Qt.AspectRatioMode.KeepAspectRatio
+            target = QRectF(area)
+            target.setSize(QSizeF(image.size()).scaled(area.size(), mode))
+            target.moveCenter(area.center())
+            painter.drawImage(target, image)
+        painter.end()
+
+
+def source_details(source, info):
+    if source.kind == "solid":
+        return source.color.upper()
+    parts = []
+    fps = source.source_fps
+    if source.kind == "video":
+        if info is None:
+            return ""
+        width, height = info.display_size
+        fps = info.video_fps
+    else:
+        path = background_sequence_frame_path(source, 0) if source.kind == "image_sequence" else source.path
+        reader = QImageReader(str(path))
+        size = reader.size()
+        width, height = size.width(), size.height()
+        if reader.transformation().value & 4:  # Quarter turn in the image metadata.
+            width, height = height, width
+    if width > 0 and height > 0:
+        parts.append(f"{width} × {height}")
+    if fps:
+        parts.append(f"{fps:g} fps")
+    if source.kind == "video" and info.duration > 0:
+        parts.append(duration_label(info.duration))
+    return "   ·   ".join(parts)
+
+
+def duration_label(seconds):
+    minutes, rest = divmod(round(seconds), 60)
+    return f"{minutes}:{rest:02d}"
+
+
+class AudioSample(QWidget):
+    """A silent waveform. FFmpeg decodes in another process and returns one small image."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedHeight(44)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        bind(self.setAccessibleName, "音频波形")
+        self._key = None
+        self._image = QImage()
+        self._process = QProcess(self)
+        self._process.finished.connect(self._read)
+        self._process.errorOccurred.connect(self._failed)
+        self._timeout = QTimer(self, singleShot=True, interval=30000)
+        self._timeout.timeout.connect(self._process.kill)
+        self._failed_key = None
+        self.hide()
+
+    def set_source(self, path, ffmpeg_dir):
+        key = (Path(path), ffmpeg_dir) if path else None
+        if key == self._key:
+            return
+        self._stop()
+        self._key = key
+        self._image = QImage()
+        self.setVisible(key is not None and key != self._failed_key)
+        self._start()
+        self.update()
+
+    def _start(self):
+        if not self.isVisible() or not self._key or not self._image.isNull() or self._key == self._failed_key:
+            return
+        if self._process.state() != QProcess.ProcessState.NotRunning:
+            return
+        path, ffmpeg_dir = self._key
+        if not path.is_file():
+            self._failed()
+            return
+        try:
+            program = find_tool("ffmpeg", ffmpeg_dir)
+        except MissingMediaToolError:
+            self._failed()
+            return
+        if needs_linux_library_path_cleanup():
+            env = QProcessEnvironment()
+            for key, value in external_subprocess_env().items():
+                env.insert(key, value)
+            self._process.setProcessEnvironment(env)
+        self._process.start(program, [
+            "-nostdin", "-v", "error", "-threads", "1", "-i", str(path), "-filter_complex_threads", "1",
+            "-filter_complex", "[0:a:0]aformat=channel_layouts=mono,aresample=8000,"
+            "showwavespic=s=1024x88:colors=white:scale=sqrt:filter=peak[wave]",
+            "-map", "[wave]", "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-",
+        ])
+        self._timeout.start()
+
+    def _failed(self, *_args):
+        self._timeout.stop()
+        self._failed_key = self._key
+        self.hide()
+
+    def _read(self, code, status):
+        self._timeout.stop()
+        self._image = QImage.fromData(self._process.readAllStandardOutput())
+        if code or self._image.isNull():
+            self._failed()
+        else:
+            self.update()
+
+    def _stop(self):
+        self._timeout.stop()
+        if self._process.state() != QProcess.ProcessState.NotRunning:
+            self._process.blockSignals(True)
+            self._process.kill()
+            self._process.waitForFinished(1000)
+            self._process.readAllStandardOutput()
+            self._process.blockSignals(False)
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self._start()
+
+    def hideEvent(self, event):  # noqa: N802
+        self._stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        tint = QColor(palette().accent_primary)
+        tint.setAlpha(25)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(tint)
+        painter.drawRoundedRect(self.rect(), 5, 5)
+        if not self._image.isNull():
+            wave = self._image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+            mask = QPainter(wave)
+            mask.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+            mask.fillRect(wave.rect(), QColor(palette().accent_primary))
+            mask.end()
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(self.rect().adjusted(5, 2, -5, -2), wave)
+        painter.end()

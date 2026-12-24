@@ -7,11 +7,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PyQt6.QtCore import QPoint, QSize, QTimer, pyqtSignal
-from PyQt6.QtGui import QImage, QImageReader
 from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import Action, FlowLayout, FluentIcon as FIF, RoundMenu
 
-from ....domain.background import BackgroundSource, background_sequence_frame_path
+from ....domain.background import BackgroundSource
 from ....domain.models import (
     TITLE_SCHEME_NAME,
     Style,
@@ -44,7 +43,7 @@ from ..controls.grouped_animation_combo import ANIMATION_DIRECTION_TITLES
 from ..controls.layout import plain_property_card
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..controls.widgets import style_pills
-from ..layout_preview import LayoutSource, VideoStill
+from ..layout_preview import BackgroundStill
 from ..text import bind, caption, icon_tip, t
 from . import placement, segments
 from .add_button import AddButton
@@ -122,7 +121,6 @@ class TitleBoard(QWidget):
         self._controller = TitleOverlaysController()
         self._size = (1920, 1080)
         self._drawn: tuple[int, ...] = ()  # Titles in the picture that was asked for last.
-        self._images: dict[tuple, QImage] = {}
         self._larger = None  # The canvas of the title editor while that is open.
         self._typing = QTimer(self, interval=_TYPING_MS, singleShot=True)
         self._typing.timeout.connect(self.commit_text)
@@ -139,8 +137,8 @@ class TitleBoard(QWidget):
         self.editor = _SideBySide(self._build_picture(), self._build_settings(), self, enough=620, spacing=10)
         root.addWidget(self.editor)
         self._slot = SkiaThumbnailSlot(self.canvas, on_change=self._drawn_ready)
-        self._video = VideoStill(LayoutSource(), self)
-        self._video.finished.connect(self._video_ready)
+        self._behind = BackgroundStill(self)
+        self._behind.ready.connect(self._background_ready)
         self._connect()
         self.refresh()
 
@@ -315,9 +313,7 @@ class TitleBoard(QWidget):
         if self.context_provider is None:
             return
         self.context = self.context_provider()
-        source = self.context.background
-        video = Path(source.path) if source is not None and source.kind == "video" and source.path else None
-        self._video.set_source(LayoutSource(video=video, ffmpeg_dir=self.context.ffmpeg_dir))
+        self._behind.set_source(self.context.background, self.context.ffmpeg_dir)
         self.refresh()
 
     def _apply(self, style: Style, current: int | None = None, key: str | None = None) -> None:
@@ -773,38 +769,12 @@ class TitleBoard(QWidget):
             canvas.set_background(*background)
 
     def _show_background(self, at: int) -> None:
-        source = self.context.background
-        at -= self.context.lead_in_ms
-        if source is None or at < 0:
-            self._set_background("black")
-        elif source.kind == "solid":
-            self._set_background(source.color)
-        elif source.kind == "video":
-            image = self._video.frame(at)
-            if image is not None:  # Keep the last frame while the next one is decoded.
-                self._set_background("black", image)
-        else:
-            path = Path(source.path) if source.kind == "image" else background_sequence_frame_path(source, at)
-            self._set_background("black", self._still(path), source.image_fit == "cover")
+        background = self._behind.at(at - self.context.lead_in_ms)
+        if background is not None:  # Keep the last frame while the next one is decoded.
+            self._set_background(*background)
 
-    def _still(self, path) -> QImage | None:
-        try:
-            key = str(path), path.stat().st_mtime_ns
-        except (OSError, AttributeError):
-            return None
-        if key not in self._images:
-            reader = QImageReader(str(path))
-            reader.setAutoTransform(True)
-            size = reader.size()
-            if size.width() > 1920:
-                reader.setScaledSize(size * (1920 / size.width()))
-            if len(self._images) > 4:
-                self._images.clear()
-            self._images[key] = reader.read()
-        return self._images[key]
-
-    def _video_ready(self, ok: bool) -> None:
-        if ok and self._watched() and self.titles:
+    def _background_ready(self) -> None:
+        if self._watched() and self.titles:
             self._show_background(self._moment())
 
     # ------------------------------------------------------------------ events
@@ -825,7 +795,7 @@ class TitleBoard(QWidget):
 
     def _rest(self) -> None:
         self._redraw.stop()
-        self._video.stop()
+        self._behind.stop()
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)

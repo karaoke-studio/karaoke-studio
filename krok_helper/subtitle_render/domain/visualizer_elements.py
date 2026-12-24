@@ -3,7 +3,7 @@
 整屏动画（``audio_visualizer`` 里的预设）自带构图；这里的元件各有自己的位置和大小，
 画在工程背景上，不带底图。位置与大小都是占画面宽、高的比例，换分辨率不必重排。
 
-封面图片、歌名、歌手和字体存在 ``AudioVisualizerConfig`` 上，两种方式共用。
+歌名歌手使用标题的角色样式。封面图片、歌名、歌手和时间字体存在 ``AudioVisualizerConfig`` 上，两种方式共用。
 """
 
 from __future__ import annotations
@@ -57,6 +57,13 @@ def _clean(spec: Any, value: object) -> Any:
     if "color" in spec.metadata:
         valid = isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value)
         return value.upper() if valid else default
+    if spec.name == "scheme_name":
+        return value.strip() or None if isinstance(value, str) else None
+    if spec.name == "char_role_labels":
+        if not isinstance(value, (list, tuple)):
+            return ()
+        return tuple(tuple((v.strip() or None) if isinstance(v, str) else None for v in row[:200])
+                     if isinstance(row, (list, tuple)) else () for row in value[:2])
     low, high = spec.metadata["range"]
     if isinstance(value, bool):
         return default
@@ -158,7 +165,9 @@ class TitleElement:
     width: float = _number(0.4, 0.05, 1.5)
     height: float = _number(0.14, 0.02, 0.8)
     align: str = _choice("center", TITLE_ALIGNS)
-    color: str = _color("#3B2A45")
+    scheme_name: str | None = None
+    char_role_labels: tuple[tuple[str | None, ...], ...] = ()
+    """第一行是歌名，第二行是歌手。None 继承整段样式，行号不随另一行清空而变。"""
     opacity: float = _number(1.0, 0.05, 1.0)
 
 

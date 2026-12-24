@@ -30,6 +30,28 @@ def _text_style(info: dict[str, Any], style):
     return replace(style, font_size_px=EM_PX, latin_font_size_px=None)
 
 
+def song_title(info):
+    """Use the title editor's schemes and character units, including with no lyric track."""
+    from ...domain.models import LyricsLayout, TitleOverlay
+    from ...domain.timing import TimingTrack, TimingTrackMeta
+    from ...domain.title_rows import TitleRowStyle
+
+    part = info["role_title"]
+    track = TimingTrack(meta=TimingTrackMeta(title=info["title"], artist=info["artist"]))
+    layout = LyricsLayout(line_y_position="center", horizontal_margin_px=0, line_gap_px=8,
+                          line_alignments=[part["align"]])
+    title = TitleOverlay(enabled=True, text_template="{title}\n{artist}", scheme_name=part["scheme_name"],
+                         char_role_labels=[list(row) for row in part["char_role_labels"]],
+                         show_mode="whole", own_layout=layout, layout_index=None,
+                         row_styles={1: TitleRowStyle(scale_pct=70)} if info["title"] and info["artist"] else {})
+    return track, title
+
+
+def clock_only(info):
+    """The native progress bar needs just its clock when the words are a title."""
+    return {**{k: v for k, v in info.items() if k != "role_title"}, "title": "", "artist": ""}
+
+
 def compile_song_info(info: dict[str, Any], style, resolve_font) -> dict[str, Any]:
     """把 ``VisualizerScene.to_ir`` 给出的文字与字体名换成 sidecar 可直接使用的字体文件与单元。"""
     style = _text_style(info, style)
@@ -57,6 +79,12 @@ def iter_prepare_song_info(info: Optional[dict[str, Any]], style) -> Iterator[No
         return
     from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_font_requests
 
+    if info.get("role_title"):
+        from ...native.skia_font_preparation import iter_prepare_skia_fallbacks
+
+        track, title = song_title(info)
+        yield from iter_prepare_skia_fallbacks(track, replace(style, title_overlays=[title]))
+        info = clock_only(info)
     style = _text_style(info, style)
     requests = defaultdict(set)
     for unit in (*grapheme_clusters((info.get("title") or "") + (info.get("artist") or "")), *CLOCK_UNITS):

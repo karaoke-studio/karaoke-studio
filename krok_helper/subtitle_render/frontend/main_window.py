@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from functools import wraps
 from copy import deepcopy
-from dataclasses import dataclass, fields as dataclass_fields, replace
+from dataclasses import asdict, dataclass, fields as dataclass_fields, replace
 from itertools import chain
 from math import isfinite
 import logging
@@ -509,6 +509,7 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     SettingsEffectPresetLibrary,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
+from krok_helper.subtitle_render.settings.spectrum_styles import SPECTRUM_STYLES_SETTINGS_KEY, SpectrumStyles
 from krok_helper.subtitle_render.settings.title_templates import (
     SettingsTitleTemplates,
     TITLE_TEMPLATES_SETTINGS_KEY,
@@ -4365,6 +4366,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.undoRequested.connect(self._undo_edit)
         self._property_panel.redoRequested.connect(self._redo_edit)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)
+        self._property_panel.set_spectrum_styles(SpectrumStyles(self._settings_store))
         self._property_panel.trackTimingChanged.connect(self._on_track_timing_changed)
         self._property_panel.set_title_providers(
             context_provider=self._title_context,
@@ -4439,6 +4441,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.audioBrowseRequested.connect(self._browse_audio)
         self._property_panel.audioClearRequested.connect(self._clear_audio)
         self._property_panel.audioVisualizerChanged.connect(self._on_panel_audio_visualizer_changed)
+        self._property_panel.audioVisualizerRecolored.connect(self._on_audio_visualizer_recolored)
         self._property_panel.audioVisualizerCoverBrowseRequested.connect(self._browse_audio_visualizer_cover)
         self._roll_audition = RollAudition(self._transport_bar, self)
         self._property_panel.set_roll_context(self._roll_editor_context, self._roll_audition)
@@ -4907,6 +4910,7 @@ class SubtitleRenderWindow(QWidget):
         self._background_source = updated
         self._preview_panel.set_background_source(updated)
         self._property_panel.set_background_state(updated)
+        self._follow_visualizer_background()
         self._mark_project_dirty()
 
     # ------------------------------------------------------------------ 前黑/后黑
@@ -5469,11 +5473,13 @@ class SubtitleRenderWindow(QWidget):
         self._sync_source_screen_options()
         if not hasattr(self, "_property_panel"):
             return
+        self._property_panel.set_media_info(self._video_info, self._audio_info, self._resolve_ffmpeg_dir())
         self._property_panel.set_background_state(
             self._background_source or BackgroundSource()
         )
         self._property_panel.set_audio_state(self._audio_path)
         self._property_panel.refresh_lit_bpm_source()
+        self._follow_visualizer_background()
 
     def _lit_bpm_source(self):
         source = self._background_source
@@ -5539,14 +5545,50 @@ class SubtitleRenderWindow(QWidget):
             if filled != config:
                 config = filled
                 self._property_panel.set_audio_visualizer_state(config)
+        self._record_visualizer_undo(previous, config)
+        self._apply_audio_visualizer(config)
+
+    def _on_audio_visualizer_recolored(self, config) -> None:
+        """颜色跟着背景变了：换背景本身不可撤销，这一步也不单独记。"""
+        if self._project_document.audio_visualizer is not None:
+            self._apply_audio_visualizer(config)
+
+    def _apply_audio_visualizer(self, config) -> None:
         self._project_document.audio_visualizer = config
         self._mark_project_dirty()
         self._refresh_audio_visualizer()
 
-    def _browse_audio_visualizer_cover(self) -> None:
-        from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
+    def _follow_visualizer_background(self) -> None:
+        """工程里存的颜色就是当时背景的颜色，打开工程时不用重算。"""
+        if not self._loading_project and self._project_document.audio_visualizer is not None:
+            self._property_panel.follow_visualizer_background()
 
-        config = self._project_document.audio_visualizer or AudioVisualizerConfig()
+    def _record_visualizer_undo(self, previous, current) -> None:
+        changed = frozenset(self._style_diff_paths(*(asdict(value) if value else {} for value in (previous, current))))
+        now = time.monotonic()
+        top = self._undo_stack[-1] if self._undo_stack else None
+        if (top is not None and top[0] == "visualizer" and top[3] == changed
+                and now - top[4] <= self._STYLE_UNDO_MERGE_WINDOW_S):
+            # 长按方向键、连点数值是同一步。
+            if top[1] == current:
+                self._undo_stack.pop()
+            else:
+                self._undo_stack[-1] = "visualizer", top[1], current, changed, now
+        else:
+            self._undo_stack.append(("visualizer", previous, current, changed, now))
+            del self._undo_stack[:-_UNDO_STACK_LIMIT]
+        self._redo_stack.clear()
+
+    def _restore_visualizer(self, config) -> bool:
+        self._property_panel.set_audio_visualizer_state(config)
+        self._apply_audio_visualizer(config)
+        self._follow_visualizer_background()
+        return True
+
+    def _browse_audio_visualizer_cover(self) -> None:
+        from krok_helper.subtitle_render.domain.audio_visualizer import new_visualizer_config
+
+        config = self._project_document.audio_visualizer or new_visualizer_config()
         start_dir = self._initial_file_dialog_directory(Path(config.cover_image) if config.cover_image else None)
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("选择音频可视化封面图片"), start_dir, file_filter(IMAGE_FILTER)
@@ -7583,12 +7625,9 @@ class SubtitleRenderWindow(QWidget):
             self._project_document.audio_visualizer, self._background_source, self._video_path
         )
         audio = None
-        if config is not None and config.enabled and config.normalized().preset in IMPLEMENTED_PRESETS:
-            separate_audio = (
-                self._audio_path
-                if self._audio_path is not None and self._audio_path != self._video_path
-                else None
-            )
+        if (self._audio_path is not None and config is not None and config.enabled
+                and config.normalized().preset in IMPLEMENTED_PRESETS):
+            separate_audio = self._audio_path if self._audio_path != self._video_path else None
             audio = visualizer_audio_path(self._background_source, self._video_path, separate_audio)
         if audio is None:
             self._audio_visualizer_request = self._audio_visualizer_running = None
@@ -7701,7 +7740,18 @@ class SubtitleRenderWindow(QWidget):
         tracks_before: tuple[TimingTrack, ...] = ()
         role_remap = self._consume_pending_role_remap()
         role_remap_applied = False
+        song_change = ()
         if role_remap is not None:
+            from krok_helper.subtitle_render.domain.audio_visualizer import remap_song_roles
+
+            visualizer = getattr(getattr(self, "_project_document", None), "audio_visualizer", None)
+            if visualizer is not None:
+                remapped = remap_song_roles(visualizer, role_remap)
+                if remapped is not visualizer:
+                    song_change = (visualizer, remapped)
+                    self._property_panel.set_audio_visualizer_state(remapped)
+                    self._apply_audio_visualizer(remapped)
+                    role_remap_applied = True
             # 角色改名 / 删除必须连同内容里的引用一起改，否则那些句子会指向
             # 一个已经不在方案表里的名字：渲染回落默认，名字却仍被
             # ``role_options`` 反推出来，界面上就多出一个幽灵角色。
@@ -7830,6 +7880,7 @@ class SubtitleRenderWindow(QWidget):
                         track_indices,
                         tracks_before,
                         tracks_after,
+                        *song_change,
                     )
                 )
                 del self._undo_stack[:-_UNDO_STACK_LIMIT]
@@ -12540,7 +12591,7 @@ class SubtitleRenderWindow(QWidget):
             # 预设库是多实例共享的内容库，与最近打开列表一样不随偏好重置走。
             if key in {
                 _RECENT_PROJECTS_SETTINGS_KEY, "style_presets", EFFECT_PRESETS_SETTINGS_KEY,
-                TITLE_TEMPLATES_SETTINGS_KEY,
+                TITLE_TEMPLATES_SETTINGS_KEY, SPECTRUM_STYLES_SETTINGS_KEY,
             }
         }
         preserved["layout_presets"] = factory_layout_presets

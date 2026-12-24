@@ -902,6 +902,19 @@ class _CharChipsView(QWidget):
         painter.end()
 
 
+def choose_song_char_roles(parent, row, texts, labels, style, scheme):
+    """Reuse the title character picker even in a project without a lyric source."""
+    dialog = _CharRoleDialog(
+        row, texts, labels, [name for name in style.custom_style_schemes if name != TITLE_SCHEME_NAME],
+        style, parent, default_role_text="标题默认", default_swatch_role=scheme or TITLE_SCHEME_NAME,
+        allow_svg_replacement=False, allow_new_role=False,
+    )
+    try:
+        return dialog.char_labels() if dialog.exec() == QDialog.DialogCode.Accepted else None
+    finally:
+        _release_dialog(dialog)
+
+
 class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
     """行内逐字符角色编辑器：拖选字符块 → 点角色按钮应用 → 确定写回。"""
 
@@ -919,6 +932,7 @@ class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
         vector_symbols: Optional[list[Optional[GuideSymbol]]] = None,
         protected_prefix_count: int = 0,
         allow_svg_replacement: bool = True,
+        allow_new_role: bool = True,
     ) -> None:
         super().__init__(parent)
         bind(self.setWindowTitle, "逐字符角色 · 第 {row} 行", row=row + 1)
@@ -963,9 +977,10 @@ class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
         self._add_role_button("", default_role_text)
         for name in role_options:
             self._add_role_button(name, name)
-        new_button = caption(FluentPushButton("＋新建角色", roles_host))
-        new_button.clicked.connect(self._create_role)
-        self._roles_flow.addWidget(new_button)
+        if allow_new_role:
+            new_button = caption(FluentPushButton("＋新建角色", roles_host))
+            new_button.clicked.connect(self._create_role)
+            self._roles_flow.addWidget(new_button)
         layout.addWidget(roles_host)
 
         self._replace_symbol_button = caption(FluentPushButton("替换为图片导唱符…", self))

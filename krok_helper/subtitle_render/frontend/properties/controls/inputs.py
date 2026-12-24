@@ -1355,6 +1355,8 @@ class CanvasSliderSpinBox(QWidget):
     """
 
     valueChanged = Signal(int)
+    dragged = Signal(int)
+    """拖动过程中的数值，只用来预览；松手后才发 ``valueChanged``。"""
 
     def __init__(
         self,
@@ -1472,6 +1474,7 @@ class CanvasSliderSpinBox(QWidget):
             self._spin.setValue(int(value))
         finally:
             self._spin.blockSignals(blocked)
+        self.dragged.emit(int(value))
 
     def _on_slider_released(self) -> None:
         # 输入框可以超出滑条范围，此时把手停在端点；只点一下没有拖动，

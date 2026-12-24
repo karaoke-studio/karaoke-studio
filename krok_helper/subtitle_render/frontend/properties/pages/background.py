@@ -2,43 +2,74 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import (
-    CaptionLabel,
     ComboBox as FluentComboBox,
     DoubleSpinBox as FluentDoubleSpinBox,
-    FluentIcon as FIF,
-    LineEdit as FluentLineEdit,
-    PushButton as FluentPushButton,
     RadioButton,
 )
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
-    DynamicStackedWidget,
     NoWheelSpinBox,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.layout import (
-    property_field,
-    property_section,
-)
+from krok_helper.subtitle_render.frontend.properties.controls.layout import property_field
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
     CanvasSizePresetController,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import PillSelector
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
+from krok_helper.ui_kit import ElidedLabel
+from ....domain.background import BackgroundSource
+from ..controls.effect_fields import EffectSection
+from ..controls.media_samples import AudioSample, BackgroundSample, duration_label, source_details
+from ..controls.widgets import style_pills
 from ..text import add_choice, bind, caption
+from ..titles.settings import small_button
 
 
 BACKGROUND_KIND_PAGES = (
-    ("video", "视频", "选择背景视频文件..."),
-    ("image", "静态图", "选择静态背景图片..."),
-    ("image_sequence", "图片序列", "选择图片序列首帧..."),
-    ("solid", "纯色", ""),
+    ("video", "视频"),
+    ("image", "静态图"),
+    ("image_sequence", "图片序列"),
+    ("solid", "纯色"),
 )
+
+
+class BackgroundViews(QWidget):
+    """The two halves of the page: what the picture is made of, and what moves with the sound."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+        self.pills = PillSelector((("media", "素材与画面"), ("visualizer", "音频可视化")), self)
+        self.pills.changed.connect(self.show_view)
+        root.addWidget(self.pills)
+        self._pages: dict[str, QWidget] = {}
+        for key in ("media", "visualizer"):
+            page = self._pages[key] = QWidget(self)
+            column = QVBoxLayout(page)
+            column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(10)
+            root.addWidget(page)
+        self.show_view("media")
+
+    def add(self, key: str, widget: QWidget) -> None:
+        self._pages[key].layout().addWidget(widget)
+
+    def current(self) -> str:
+        return self.pills.current()
+
+    def show_view(self, key: str) -> None:
+        self.pills.set_current(key)
+        for name, page in self._pages.items():
+            page.setVisible(name == key)
 
 
 class BackgroundPropertyPageBuilder:
@@ -53,7 +84,6 @@ class BackgroundPropertyPageBuilder:
         fps_combo_factory: Callable[..., Any] = FluentComboBox,
         preset_controller_factory: Callable[..., Any] | None = None,
         color_button_factory: Callable[..., Any] | None = None,
-        kind_pages: Iterable[tuple[str, str, str]] = BACKGROUND_KIND_PAGES,
     ) -> None:
         self._host = host
         self._fps_options = tuple(int(fps) for fps in fps_options)
@@ -61,186 +91,158 @@ class BackgroundPropertyPageBuilder:
         self._fps_combo_factory = fps_combo_factory
         self._preset_controller_factory = preset_controller_factory
         self._color_button_factory = color_button_factory
-        self._kind_pages = tuple(kind_pages)
+        self._source = BackgroundSource()
+        self._audio_path = self._video_info = self._audio_info = self._ffmpeg_dir = None
 
     def make_source_section(self) -> QFrame:
         host = self._host
-        section, layout = property_section("背景素材")
-        hint = caption(CaptionLabel(
-            "四种背景互斥：左侧选择类型，右侧选择素材；"
-            "视频与画面比例不同时等比缩放并自动加黑边。"
-        ))
-        hint.setWordWrap(True)
-        themed(hint, lambda: f"color: {palette().text_secondary};")
-        layout.addWidget(hint)
+        section = EffectSection("背景素材")
+        section.content_layout.setContentsMargins(12, 10, 12, 12)
+        section.content_layout.setSpacing(10)
+        self.change = small_button("更换…", lambda: host.backgroundBrowseRequested.emit(self._source.kind), section)
+        self.clear = small_button("移除", host.backgroundClearRequested.emit, section)
+        bind(self.clear.setToolTip, "清除背景（恢复纯色黑）")
+        section.header_layout.addWidget(self.change)
+        section.header_layout.addWidget(self.clear)
+        style_pills(section.header.parentWidget())
 
-        host._background_kind_pill = PillSelector(
-            tuple((kind, label) for kind, label, _placeholder in self._kind_pages),
-            section,
-            vertical=True,
-        )
-        host._background_kind_pill.changed.connect(
-            host._on_background_kind_pill_changed
-        )
+        host._background_kind_pill = PillSelector(BACKGROUND_KIND_PAGES, section)
+        host._background_kind_pill.changed.connect(host._on_background_kind_pill_changed)
+        section.content_layout.addWidget(host._background_kind_pill)
 
-        host._background_detail_stack = DynamicStackedWidget(section)
-        host._background_path_edits: dict[str, FluentLineEdit] = {}
-        host._audio_path_edits: list[FluentLineEdit] = []
-        for kind, label, placeholder in self._kind_pages:
-            host._background_detail_stack.addWidget(
-                self.make_detail_page(kind, label, placeholder, section)
-            )
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.sample = BackgroundSample(section)
+        row.addWidget(self.sample)
+        detail = QVBoxLayout()
+        detail.setSpacing(4)
+        self.name = ElidedLabel(parent=section)
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
+        themed(self.name, lambda: f"color: {palette().text_primary}; font-weight: 600;")
+        detail.addWidget(self.name)
+        self.details = ElidedLabel(parent=section)
+        themed(self.details, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
+        detail.addWidget(self.details)
+        if self._color_button_factory is None:
+            raise RuntimeError("color_button_factory is required for solid backgrounds")
+        host._solid_color_btn = self._color_button_factory("#000000", section)
+        bind(host._solid_color_btn.setAccessibleName, "背景颜色（点击色块输入色值）")
+        host._solid_color_btn.clicked.connect(host._choose_solid_color_dialog)
+        host._solid_color_btn.screenPickRequested.connect(
+            lambda: host._begin_screen_color_pick(host._solid_color_btn, host._apply_solid_color))
+        host._solid_color_btn.colorEntered.connect(host._apply_solid_color)
+        detail.addWidget(host._solid_color_btn)
 
-        host._image_fit_cover_radio = caption(RadioButton("铺满屏幕", section))
-        host._image_fit_contain_radio = caption(RadioButton("加入黑边", section))
+        host._image_fit_group = QWidget(section)
+        fits = QHBoxLayout(host._image_fit_group)
+        fits.setContentsMargins(0, 0, 0, 0)
+        fits.setSpacing(10)
+        host._image_fit_cover_radio = caption(RadioButton("铺满画面", host._image_fit_group))
+        host._image_fit_contain_radio = caption(RadioButton("完整显示", host._image_fit_group))
         bind(host._image_fit_cover_radio.setToolTip, "等比放大铺满画面并居中裁掉超出部分（旧工程默认观感）。")
         bind(host._image_fit_contain_radio.setToolTip, "等比缩小完整放入画面，不足处补纯黑边，与视频背景和导出一致。")
-        host._image_fit_cover_radio.toggled.connect(
-            lambda checked: (
-                host.imageFitChanged.emit("cover")
-                if checked and not host._syncing
-                else None
-            )
-        )
-        host._image_fit_contain_radio.toggled.connect(
-            lambda checked: (
-                host.imageFitChanged.emit("contain")
-                if checked and not host._syncing
-                else None
-            )
-        )
-        host._syncing = True
-        try:
-            host._image_fit_cover_radio.setChecked(True)
-        finally:
-            host._syncing = False
-
-        fit_row = QHBoxLayout()
-        fit_row.setContentsMargins(0, 0, 0, 0)
-        fit_row.setSpacing(16)
-        fit_row.addWidget(host._image_fit_cover_radio)
-        fit_row.addWidget(host._image_fit_contain_radio)
-        fit_row.addStretch(1)
-        host._image_fit_group = QWidget(section)
-        fit_group_layout = QVBoxLayout(host._image_fit_group)
-        fit_group_layout.setContentsMargins(0, 0, 0, 0)
-        fit_group_layout.setSpacing(4)
-        fit_title = caption(CaptionLabel("图片缩放策略", host._image_fit_group))
-        themed(fit_title, lambda: f"color: {palette().text_secondary};")
-        fit_group_layout.addWidget(fit_title)
-        fit_group_layout.addLayout(fit_row)
-        host._image_fit_group.setVisible(False)
-
-        columns = QHBoxLayout()
-        columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(10)
-        columns.addWidget(
-            host._background_kind_pill,
-            0,
-            Qt.AlignmentFlag.AlignTop,
-        )
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(10)
-        right.addWidget(host._background_detail_stack, 1)
-        right.addWidget(host._image_fit_group)
-        right.addStretch(1)
-        columns.addLayout(right, 1)
-        layout.addLayout(columns)
-
-        clear_row = QHBoxLayout()
-        clear_row.setContentsMargins(0, 0, 0, 0)
-        clear_row.addStretch(1)
-        clear_button = caption(FluentPushButton("清除背景（恢复纯色黑）", section))
-        clear_button.setMinimumHeight(30)
-        clear_button.clicked.connect(host.backgroundClearRequested.emit)
-        clear_row.addWidget(clear_button)
-        layout.addLayout(clear_row)
+        for radio, mode in ((host._image_fit_cover_radio, "cover"), (host._image_fit_contain_radio, "contain")):
+            radio.toggled.connect(lambda on, fit=mode: on and not host._syncing and host.imageFitChanged.emit(fit))
+            fits.addWidget(radio)
+        fits.addStretch(1)
+        detail.addStretch(1)
+        row.addLayout(detail, 1)
+        section.content_layout.addLayout(row)
+        section.content_layout.addWidget(host._image_fit_group)
+        self.set_background(self._source)
         return section
 
-    def make_detail_page(
-        self,
-        kind: str,
-        label: str,
-        placeholder: str,
-        section: QWidget,
-    ) -> QWidget:
-        """Build the material and optional audio controls for one source kind."""
+    def make_audio_section(self) -> QFrame:
         host = self._host
-        page = QWidget(section)
-        page_layout = QVBoxLayout(page)
-        page_layout.setContentsMargins(0, 0, 0, 0)
-        page_layout.setSpacing(10)
+        self.sound = section = EffectSection("声音")
+        section.content_layout.setContentsMargins(12, 10, 12, 12)
+        section.content_layout.setSpacing(8)
+        self.browse_audio = small_button("添加音频…", host.audioBrowseRequested.emit, section)
+        self.remove_audio = small_button("移除", host.audioClearRequested.emit, section)
+        section.header_layout.addWidget(self.browse_audio)
+        section.header_layout.addWidget(self.remove_audio)
+        style_pills(section.header.parentWidget())
+        self.audio_name = ElidedLabel(parent=section)
+        self.audio_name.setTextFormat(Qt.TextFormat.PlainText)
+        themed(self.audio_name, lambda: f"color: {palette().text_secondary}; font-size: 9.5pt;")
+        section.content_layout.addWidget(self.audio_name)
+        self.wave = AudioSample(section)
+        section.content_layout.addWidget(self.wave)
+        self.set_audio(None)
+        return section
 
-        if kind == "solid":
-            if self._color_button_factory is None:
-                raise RuntimeError("color_button_factory is required for solid backgrounds")
-            host._solid_color_btn = self._color_button_factory("#000000", page)
-            host._solid_color_btn.clicked.connect(host._choose_solid_color_dialog)
-            host._solid_color_btn.screenPickRequested.connect(
-                lambda: host._begin_screen_color_pick(
-                    host._solid_color_btn,
-                    host._apply_solid_color,
-                )
-            )
-            host._solid_color_btn.colorEntered.connect(host._apply_solid_color)
-            page_layout.addWidget(
-                property_field(
-                    "背景颜色（点击色块输入色值）",
-                    host._solid_color_btn,
-                )
-            )
+    def choose_kind(self, kind: str) -> None:
+        # Only a successful selection changes the model. Cancelling the picker
+        # keeps the current background, its badge, and its audio controls.
+        self._host._background_kind_pill.set_current(self._source.kind)
+        if kind != self._source.kind:
+            self._host.backgroundBrowseRequested.emit(kind)
+
+    def set_background(self, source):
+        host = self._host
+        self._source = source
+        host._background_kind_pill.set_current(source.kind)
+        solid, image = source.kind == "solid", source.kind in ("image", "image_sequence")
+        self.change.setVisible(not solid)
+        self.clear.setVisible(not solid or source.color.upper() != "#000000")
+        host._solid_color_btn.setVisible(solid)
+        if solid:
+            bind(self.name.setText, "纯色")
+            bind(self.name.setToolTip, "纯色")
+            if host._solid_color_btn.color != source.color:
+                host._solid_color_btn.set_color(source.color)
         else:
-            path_row = QHBoxLayout()
-            path_row.setContentsMargins(0, 0, 0, 0)
-            path_row.setSpacing(8)
-            path_edit = FluentLineEdit(page)
-            bind(path_edit.setPlaceholderText, placeholder)
-            path_edit.setReadOnly(True)
-            path_row.addWidget(path_edit, 1)
-            browse_button = caption(FluentPushButton("浏览...", page))
-            browse_button.setMinimumHeight(30)
-            browse_button.setIcon(FIF.FOLDER)
-            browse_button.clicked.connect(
-                lambda _checked=False, source_kind=kind: (
-                    host.backgroundBrowseRequested.emit(source_kind)
-                )
-            )
-            path_row.addWidget(browse_button)
-            page_layout.addLayout(path_row)
-            host._background_path_edits[kind] = path_edit
+            bind(self.name.setText, "{name}", name=Path(source.path).name if source.path else "")
+            bind(self.name.setToolTip, "{name}", name=source.path or "")
+        host._image_fit_group.setVisible(image)
+        first, second = host._image_fit_cover_radio, host._image_fit_contain_radio
+        first.setEnabled(image)
+        second.setEnabled(image)
+        with QSignalBlocker(first), QSignalBlocker(second):
+            (second if source.image_fit == "contain" else first).setChecked(True)
+        duration = self._video_info.duration if self._video_info is not None else 0
+        self.sample.set_source(source, self._ffmpeg_dir, duration)
+        self.details.setText(source_details(source, self._video_info))
+        if hasattr(self, "sound"):
+            self.set_audio(self._audio_path)
 
-        if kind != "video":
-            audio_label = caption(CaptionLabel("独立音频（非视频背景的配乐）", page))
-            themed(audio_label, lambda: f"color: {palette().text_secondary};")
-            page_layout.addWidget(audio_label)
-            audio_row = QHBoxLayout()
-            audio_row.setContentsMargins(0, 0, 0, 0)
-            audio_row.setSpacing(8)
-            audio_edit = FluentLineEdit(page)
-            bind(audio_edit.setPlaceholderText, "未设置（点击右侧按钮选择音频）")
-            audio_edit.setReadOnly(True)
-            audio_row.addWidget(audio_edit, 1)
-            audio_browse = caption(FluentPushButton("浏览...", page))
-            audio_browse.setMinimumHeight(30)
-            audio_browse.setIcon(FIF.MUSIC)
-            audio_browse.clicked.connect(host.audioBrowseRequested.emit)
-            audio_row.addWidget(audio_browse)
-            audio_remove = caption(FluentPushButton("移除", page))
-            audio_remove.setMinimumHeight(30)
-            audio_remove.clicked.connect(host.audioClearRequested.emit)
-            audio_row.addWidget(audio_remove)
-            page_layout.addLayout(audio_row)
-            host._audio_path_edits.append(audio_edit)
-        return page
+    def set_audio(self, path) -> None:
+        self._audio_path = path
+        video = self._source.kind == "video"
+        self.browse_audio.setVisible(not video)
+        self.remove_audio.setVisible(not video and bool(path))
+        bind(self.browse_audio.setText, "更换…" if path else "添加音频…")
+        if video:
+            bind(self.audio_name.setText, "使用视频自带的声音" if path else "视频没有音轨")
+            bind(self.audio_name.setToolTip, "使用视频自带的声音" if path else "视频没有音轨")
+        elif path:
+            bind(self.audio_name.setText, "{name}", name=Path(path).name)
+            bind(self.audio_name.setToolTip, "{name}", name=str(path))
+        else:
+            bind(self.audio_name.setText, "未添加音频")
+            bind(self.audio_name.setToolTip, "未添加音频")
+        info = self._audio_info
+        self.sound.note.setText(duration_label(info.duration) if path and info and info.duration > 0 else "")
+        self.wave.set_source(path, self._ffmpeg_dir)
+
+    def set_media_info(self, video, audio, ffmpeg_dir):
+        self._video_info, self._audio_info, self._ffmpeg_dir = video, audio, ffmpeg_dir
+
+    def focus_audio(self) -> None:
+        target = self.change if self._source.kind == "video" else self.browse_audio
+        target.setFocus(Qt.FocusReason.OtherFocusReason)
+        area = target.parentWidget()
+        while area is not None and not isinstance(area, QScrollArea):
+            area = area.parentWidget()
+        if area is not None:
+            area.ensureWidgetVisible(target)
 
     def make_screen_size_section(self) -> QFrame:
         host = self._host
-        section, layout = property_section("画面尺寸")
-        hint = caption(CaptionLabel("宽度 / 高度 / 帧率与预览页「画面」及导出页设置双向联动。"))
-        hint.setWordWrap(True)
-        themed(hint, lambda: f"color: {palette().text_secondary};")
-        layout.addWidget(hint)
+        section = EffectSection("画面尺寸")
+        bind(section.note.setText, "与导出页共用")
+        layout = section.content_layout
+        layout.setContentsMargins(12, 10, 12, 12)
 
         host._screen_size_width_spin = self._size_spin_factory(section)
         host._screen_size_width_spin.setRange(160, 7680)

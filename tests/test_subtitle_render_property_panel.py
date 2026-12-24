@@ -11890,18 +11890,13 @@ def test_property_panel_background_page_pill_and_signals(qapp):
     panel = PropertyPanel()
 
     assert len(panel._pages) == 7
-    # 竖排类型胶囊四状态（与颜色区图层列同一 _PillSelector 模式）
-    assert set(panel._background_path_edits) == {
-        "video", "image", "image_sequence",
-    }
-    # 独立音频行内嵌在三个非视频详情页里（每页一份，共享同一状态）
-    assert len(panel._audio_path_edits) == 3
-
+    # 选类型即发出选文件请求；取消时仍显示原来的背景和声音。
     requested = []
     panel.backgroundBrowseRequested.connect(requested.append)
-    panel._on_background_kind_pill_changed("image_sequence")
-    # 胶囊只切换查看，不发选择请求；选择由详情页「浏览...」按钮发出
-    assert requested == []
+    panel._background_kind_pill._buttons["image_sequence"].click()
+    assert requested == ["image_sequence"]
+    assert panel._background_kind_pill.current() == "solid"
+    assert not panel._background_page_builder.browse_audio.isHidden()
 
 
 def test_property_panel_background_state_updates_pill_and_radios(qapp):
@@ -11922,7 +11917,7 @@ def test_property_panel_background_state_updates_pill_and_radios(qapp):
     assert panel._background_kind_pill.current() == "image"
     assert panel._image_fit_contain_radio.isChecked()
     assert panel._image_fit_cover_radio.isEnabled()
-    assert panel._background_path_edits["image"].text() == r"C:\fake dir\bg_pic.png"
+    assert panel._background_page_builder.name.toolTip() == r"C:\fake dir\bg_pic.png"
     # 面板未 show 时 isVisible() 恒 False，断言显式可见性标志
     assert not panel._image_fit_group.isHidden()
 
@@ -11930,7 +11925,7 @@ def test_property_panel_background_state_updates_pill_and_radios(qapp):
         BackgroundSource(kind="video", path=r"C:\fake dir\bg.mp4")
     )
     assert panel._background_kind_pill.current() == "video"
-    assert panel._background_path_edits["video"].text() == r"C:\fake dir\bg.mp4"
+    assert panel._background_page_builder.name.toolTip() == r"C:\fake dir\bg.mp4"
     assert panel._image_fit_group.isHidden()
 
 

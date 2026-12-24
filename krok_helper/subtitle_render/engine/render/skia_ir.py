@@ -248,21 +248,23 @@ def _character_transforms(ir, plan, measured, character_warp_lines, composed_geo
 
 def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, audio_visualizer=None, **kwargs):
     """``audio_visualizer`` 是 :meth:`VisualizerScene.to_ir` 的结果，附在场景上，画在字幕之下。"""
+    if audio_visualizer is not None and not isinstance(audio_visualizer, dict):
+        raise ValueError(SourceMessage('Skia 音频可视化描述无效'))
     ir = _build_skia_render_ir(track, style, measure=measure, resolve_font=resolve_font,
-                               extra_tracks=extra_tracks, **kwargs)
+                               extra_tracks=extra_tracks, visualizer=audio_visualizer, **kwargs)
     if audio_visualizer is not None:
-        if not isinstance(audio_visualizer, dict):
-            raise ValueError(SourceMessage('Skia 音频可视化描述无效'))
         audio_visualizer = dict(audio_visualizer)
         if info := audio_visualizer.get('song_info'):
-            from krok_helper.subtitle_render.engine.visualizer.song_info import compile_song_info
+            from ..visualizer.song_info import clock_only, compile_song_info
+            if info.get("role_title"):
+                info = clock_only(info)
             with layout_pass(), font_snapshot(resolve_font):
                 audio_visualizer['song_info'] = compile_song_info(info, style, resolve_font)
         ir['audio_visualizer'] = audio_visualizer
     return ir
 
 
-def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, title_row_view=None, **kwargs):
+def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, title_row_view=None, visualizer=None, **kwargs):
     from .linear_paints import linear_paint_style
     style = linear_paint_style(style)
     sources = tuple(extra_tracks or ())
@@ -271,6 +273,17 @@ def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=N
     with layout_pass(), font_snapshot(resolve_font):
         ir = _build_source_ir(track, style, measure=measure, resolve_font=resolve_font, **kwargs)
         titles = ir['titles']
+        info = (visualizer or {}).get("song_info") or {}
+        if info.get("role_title"):
+            from ..visualizer.song_info import song_title
+            from .render_ir import title_to_ir
+
+            song_track, overlay = song_title(info)
+            song = title_to_ir(song_track, style, overlay=overlay)
+            if song is not None:
+                song["windows"] = [[visualizer["start_ms"], visualizer["end_ms"], 250, 250]]
+                song["fit_box"] = info["role_title"]
+                titles.append(song)
         if not sources and not titles:
             return ir
         extras = [_build_source_ir(source, replace(style_for_track(style, source), title_overlays=[]),

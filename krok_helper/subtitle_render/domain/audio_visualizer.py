@@ -581,6 +581,28 @@ def shows_song_text(config: Optional[AudioVisualizerConfig]) -> bool:
     return config.show_song_info
 
 
+def with_edited_song(previous: AudioVisualizerConfig, updated: AudioVisualizerConfig) -> AudioVisualizerConfig:
+    """歌名和歌手分别对位，改写一行不会把逐字角色带到另一行。"""
+    part = updated.elements.title
+    if not part.char_role_labels or (previous.song_title, previous.song_artist) == (updated.song_title, updated.song_artist):
+        return updated
+    from .models import migrate_title_char_role_labels
+
+    labels = list(part.char_role_labels)
+    rows = tuple(
+        tuple(migrate_title_char_role_labels(getattr(previous, field), labels[row:row + 1], getattr(updated, field))[0])
+        for row, field in enumerate(("song_title", "song_artist")))
+    return replace(updated, elements=replace(updated.elements, title=replace(part, char_role_labels=rows)))
+
+
+def remap_song_roles(config: AudioVisualizerConfig, mapping: dict[str, str | None]) -> AudioVisualizerConfig:
+    """角色改名或删除时，整段与逐字引用和歌词、标题一同更新。"""
+    part = config.elements.title
+    labels = tuple(tuple(mapping.get(name, name) for name in row) for row in part.char_role_labels)
+    title = replace(part, scheme_name=mapping.get(part.scheme_name, part.scheme_name), char_role_labels=labels)
+    return replace(config, elements=replace(config.elements, title=title)) if title != part else config
+
+
 def with_song_details(
     previous: Optional[AudioVisualizerConfig], config: AudioVisualizerConfig, title: object, artist: object
 ) -> AudioVisualizerConfig:
@@ -623,6 +645,8 @@ __all__ = [
     "has_decor",
     "with_shape",
     "with_song_details",
+    "with_edited_song",
+    "remap_song_roles",
     "AudioVisualizerConfig",
     "ELEMENT_ANALYSIS",
     "MODE_ELEMENTS",

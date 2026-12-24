@@ -786,8 +786,17 @@ class AudioVisualizerEditor:
         edit = FluentLineEdit(parent)
         edit.setMaxLength(SONG_TEXT_LIMIT)
         edit.textEdited.connect(lambda _text: self._typing.start())
-        edit.editingFinished.connect(self._flush_typing)
+        edit.editingFinished.connect(self.flush)
         return edit
+
+    def discard_pending(self) -> None:
+        self._typing.stop()
+        self._scrub_pause.stop()
+        self._scrub_unsent = False
+
+    def flush(self) -> None:
+        if self._typing.isActive():
+            self._flush_typing()
 
     def _flush_typing(self) -> None:
         """Typed text is taken over after a short pause, or as soon as anything else happens."""
@@ -911,7 +920,8 @@ class AudioVisualizerEditor:
             return
         if self._typing.isActive():
             changes = {"song_title": self._title_edit.text(), "song_artist": self._artist_edit.text(), **changes}
-        self._report(replace(self._config, **changes).normalized())
+        from ....domain.audio_visualizer import with_edited_song
+        self._report(with_edited_song(self._config, replace(self._config, **changes).normalized()))
 
     def _report(self, updated: AudioVisualizerConfig) -> None:
         if updated == self._config:

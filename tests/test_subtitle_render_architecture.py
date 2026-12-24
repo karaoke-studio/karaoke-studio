@@ -2375,7 +2375,7 @@ def test_subtitle_property_panel_delegates_background_source_construction() -> N
     )
     delegated = {
         "_make_background_source_section": "make_source_section",
-        "_make_background_detail_page": "make_detail_page",
+        "_make_audio_source_section": "make_audio_section",
     }
     for method_name, builder_method in delegated.items():
         method = next(

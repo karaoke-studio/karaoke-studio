@@ -6,12 +6,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
-from PyQt6.QtGui import QImage
+from PyQt6.QtGui import QImage, QImageReader
 
 from krok_helper.errors import MissingMediaToolError
 from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE, find_tool
 from krok_helper.linux_environment import external_subprocess_env, needs_linux_library_path_cleanup
 
+from ...domain.background import background_sequence_frame_path
 from ...domain.timing import TimingTrack, TrackPage, TrackPagePlan, TrackSection
 from ...engine.layout.line.style import line_layout_index
 from ...engine.layout.page.pagination import renderable_page_map
@@ -170,3 +171,53 @@ class VideoStill(QObject):
             self.process.kill()
             self.process.waitForFinished(1000)
             self.blockSignals(blocked)
+
+
+class BackgroundStill(QObject):
+    """What the background of the project shows at one moment, for canvases that draw on top of it."""
+
+    ready = pyqtSignal()  # A frame of the video was decoded. Ask again.
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.source = None
+        self._video = VideoStill(LayoutSource(), self, keep=5)
+        self._video.finished.connect(lambda ok: ok and self.ready.emit())
+        self._images = {}
+
+    def set_source(self, source, ffmpeg_dir=None):
+        self.source = source
+        video = Path(source.path) if source is not None and source.kind == "video" and source.path else None
+        self._video.set_source(LayoutSource(video=video, ffmpeg_dir=ffmpeg_dir))
+
+    def at(self, ms):
+        """``(color, image, cover)``, or ``None`` while the video frame is decoded."""
+        source = self.source
+        if source is None or ms < 0:
+            return "black", None, False
+        if source.kind == "solid" or not source.path:
+            return source.color, None, False
+        if source.kind == "video":
+            image = self._video.frame(ms)
+            return None if image is None else ("black", image, False)
+        path = Path(source.path) if source.kind == "image" else background_sequence_frame_path(source, ms)
+        return "black", self._still(path), source.image_fit == "cover"
+
+    def _still(self, path):
+        try:
+            key = str(path), path.stat().st_mtime_ns
+        except (OSError, AttributeError):
+            return None
+        if key not in self._images:
+            reader = QImageReader(str(path))
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.width() > 1920:
+                reader.setScaledSize(size * (1920 / size.width()))
+            if len(self._images) > 4:
+                self._images.clear()
+            self._images[key] = reader.read()
+        return self._images[key]
+
+    def stop(self):
+        self._video.stop()
