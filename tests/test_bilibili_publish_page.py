@@ -2864,7 +2864,7 @@ def test_replacing_a_submitted_part_keeps_its_place_and_title(page, tmp_path, mo
     widget._part_rows[1].replaceRequested.disconnect()  # the file dialog is not under test here
     assert widget._replace_part(1, video)
 
-    assert len(asked) == 1 and "P2" in asked[0]  # the danmaku and analytics caveats are spelled out
+    assert not asked  # selecting a replacement starts uploading without confirmation
     first, second = widget._parts
     assert first.existing.cid == 11
     assert (second.title, second.path, second.existing, second.replaces.cid) == ("第二P", video, None, 12)
@@ -2879,17 +2879,6 @@ def test_replacing_a_submitted_part_keeps_its_place_and_title(page, tmp_path, mo
     restored = widget._parts[1]
     assert (restored.title, restored.path, restored.existing.cid) == ("第二P", None, 12)
     assert not widget._uploads  # the replacement's upload was dropped
-
-
-def test_declining_the_replacement_keeps_the_submitted_part(page, tmp_path, monkeypatch) -> None:
-    widget, _calls = page
-    _edit_two_parts(widget)
-    monkeypatch.setattr(page_module, "ask_fluent_confirm", lambda *_a, **_kw: False)
-    video = tmp_path / "新成片.mp4"
-    video.write_bytes(b"v")
-
-    assert not widget._replace_part(0, video)
-    assert widget._parts[0].existing.cid == 11 and widget._parts[0].path is None
 
 
 def test_replacing_a_local_file_needs_no_confirmation(page, tmp_path, monkeypatch) -> None:
@@ -2995,7 +2984,7 @@ def test_dropping_a_video_onto_a_submitted_part_replaces_it_in_place(page, tmp_p
     assert drop.isAccepted()
     QApplication.processEvents()
 
-    assert len(asked) == 1 and "P2" in asked[0]
+    assert not asked
     first, second = widget._parts
     assert first.existing.cid == 11
     assert (second.title, second.path, second.existing, second.replaces.cid) == ("第二P", video, None, 12)

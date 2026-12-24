@@ -266,14 +266,6 @@ def _face_axes(
     return {tag.decode("latin-1"): value for tag, value in axes.items()}
 
 
-def _face_weight_axis(
-    family: str, style_name: str | None
-) -> tuple[float, float, float] | None:
-    """``_face_axes`` 的 wght 便捷视图（兼容旧调用方）。"""
-    axes = _face_axes(family, style_name)
-    return None if axes is None else axes.get("wght")
-
-
 _NORMAL_STYLE_NAMES = frozenset({"regular", "normal", "标准", "標準", "レギュラー"})
 
 

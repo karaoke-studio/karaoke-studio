@@ -48,7 +48,8 @@ std::optional<ResolvedCell> posedUnit(const ResolvedCell& cell, const CharacterT
         if (*layer) {
             auto& outline = **layer;
             outline.path = outline.protectBody ? outline.path.makeTransform(transform.matrix)
-                                               : prepareOutlinePath(visual.path, outline.width);
+                                               : prepareOutlinePath(visual.path, outline.width,
+                                                                    layer == &visual.outline);
         }
     }
     return visual;
@@ -273,6 +274,8 @@ void PreparedWipeGroup::compositeTransformedGlow(SkCanvas& canvas, const Prepare
     const bool complete = !before && lineWipeComplete(cells_, timeMs);
     if (after ? before : complete) return;
     const auto edge = before || complete ? std::nullopt : std::optional(frontAt(timeMs, bounds_.left()));
+    // compositeTransformedCell joins both colors before the shared blur.
+    if (edge && !after && glow.visible(true)) return;
     for (std::size_t index = 0; index < cells_.size(); ++index) {
         const auto matrix = drip_ ? readingDrip(cells_[index], pose) : pose;
         glow.compositeTransformedCell(canvas, *glowOffset_ + index, after, edge, matrix, opacity);
@@ -303,16 +306,15 @@ void PreparedWipeGroup::drawShadow(SkCanvas& canvas, int timeMs, const SingingSc
     if ((!shadow_.before.enabled && !shadow_.after.enabled) || bounds_.isEmpty() || motion.opacity <= 0.f) return;
     const float edge = frontAt(timeMs, wipeStart());
     const bool complete = lineWipeComplete(cells_, timeMs);
-    const float pad = std::max(shadow_.outlineWidth + shadow_.secondaryWidth, 2.f) + 4.f;
     const bool posed = !motion.pose.isIdentity();
     const bool singing = (scale.active || motion.entryScale || motion.exit) && !vertical_;
     if (!singing && !posed && motion.opacity >= 1.f && !(scale.active && vertical_)) {
-        shadow_.drawAt(canvas, cells_, bounds_, timeMs, edge, complete, pad, vertical_, rightToLeft_, noWipe_,
+        shadow_.drawAt(canvas, cells_, bounds_, timeMs, edge, complete, vertical_, rightToLeft_, noWipe_,
                        1.f, cellShadows_, true);
         return;
     }
     // The shadow takes the pose and opacity its reading is drawn with.
-    shadow_.drawAnimated(canvas, cells_, bounds_, timeMs, edge, complete, pad, [&](std::size_t index) {
+    shadow_.drawAnimated(canvas, cells_, timeMs, [&](std::size_t index) {
         const auto& cell = cells_[index];
         auto transform = posed ? CharacterTransformState{1.f, unitPose(cell, motion.pose, motion.ownerPivot), true}
             : singing ? readingMotion(cell, timeMs, scale, motion.exit, motion.followingDone, motion.entryScale)
@@ -383,8 +385,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
                                         : singingFront(cell, timeMs, originX, cell.path.computeTightBounds(), rightToLeft_);
             if (edge + band.halfWidth <= inkStart - pad || edge - band.halfWidth >= inkEnd + pad)
                 continue;
-            band.drawSlices(canvas, edge, [&](int layer, bool after, float opacity) {
-                paintRubyLayer(canvas, brush, cell, layer,
+            band.drawSlices(canvas, edge, [&](SkCanvas& target, int layer, bool after, float opacity) {
+                paintRubyLayer(target, brush, cell, layer,
                     [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
                     opacity, scanlineGradients_[layer][after]);
             }, bandAlpha);
@@ -395,8 +397,8 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
     if (front + band.halfWidth <= inkStart - pad || front - band.halfWidth >= inkEnd + pad) return;
     for (const auto& cell : cells_) {
         if (cell.path.isEmpty() || !ScanlineBand::sweeping(cell, timeMs)) continue;
-        band.drawSlices(canvas, front, [&](int layer, bool after, float opacity) {
-            paintRubyLayer(canvas, brush, cell, layer,
+        band.drawSlices(canvas, front, [&](SkCanvas& target, int layer, bool after, float opacity) {
+            paintRubyLayer(target, brush, cell, layer,
                 [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
                 opacity, scanlineGradients_[layer][after]);
         }, bandAlpha);
@@ -495,6 +497,29 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
             }
             return;
         }
+    }
+    const auto matrix = canvas.getTotalMatrix();
+    if (revealed && pose.isIdentity() && !scale.active && matrix.isTranslate() && opacity == 1.f) {
+        const auto cut = localWipeEdge(matrix, edge, vertical_);
+        const auto first = layerShaders(canvas, false, timeMs);
+        const auto last = layerShaders(canvas, true, timeMs);
+        for (std::size_t index = 0; index < cells_.size(); ++index) {
+            const auto& cell = cells_[index];
+            const auto beforePaint = cellShaders(canvas, index, false, timeMs, first, nullptr);
+            const auto afterPaint = cellShaders(canvas, index, true, timeMs, last, nullptr);
+            const auto split = [&](int layer, const auto& part) {
+                auto splitPaint = hardWipePaint(part.path.getBounds(), cut, vertical_, rightToLeft_,
+                    beforePaint[layer], part.before, afterPaint[layer], part.after);
+                paintRubyLayer(canvas, paint, cell, layer, [&](auto a, auto b) { return splitPaint.sung ? b : a; },
+                               opacity, std::move(splitPaint.shader));
+            };
+            if (cell.outerOutline) split(0, *cell.outerOutline);
+            if (cell.outline) split(1, *cell.outline);
+            split(2, cell);
+            drawStrokeFlash(canvas, cell.path, timeMs - cell.startMs, cell.strokeFlashWidth,
+                            cell.strokeFlashStrength, cell.strokeFlashColor);
+        }
+        return;
     }
     // Completed groups release the wipe clip so overhangs stay fully sung.
     canvas.save();

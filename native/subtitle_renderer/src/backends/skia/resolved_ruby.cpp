@@ -699,8 +699,10 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             }
             if (!glyph.path.isEmpty()) {
                 using namespace ::subtitle::skia;
+                // An opaque reading closes narrow counters like the main text does,
+                // so the outer outline cannot show through the inner one.
                 if (primary.width)
-                    glyph.outline = SolidOutline{glyphs.outline(glyph.path, innerWidth), primary.before,
+                    glyph.outline = SolidOutline{glyphs.outline(glyph.path, innerWidth, !protectFill), primary.before,
                                                 primary.after, protectFill, innerWidth};
                 if (secondary.width)
                     glyph.outerOutline = SolidOutline{glyphs.outline(glyph.path, outerWidth), secondary.before,

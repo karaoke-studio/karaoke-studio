@@ -343,7 +343,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._resize_render_timer.timeout.connect(self._refresh_async_target)
         self._video_player: Optional[QMediaPlayer] = None
         self._video_audio_out: Optional[QAudioOutput] = None
-        # 单播放器统一（步骤2，§10.9）：use_external_player 后视频由共享 controller 驱动，
+        # 单播放器统一：use_external_player 后视频由共享 controller 驱动，
         # 本视图不再自建/seek 视频 player；set_time 只驱动字幕层。None → 旧自建路径不变。
         self._external_player = None
 
@@ -1283,10 +1283,6 @@ class PreviewGraphicsView(QGraphicsView):
     @_output_height.setter
     def _output_height(self, height: int) -> None:
         self.set_output_size(self._output_w, height)
-
-    @property
-    def current_video_frame(self):
-        return None
 
     # ------------------------------------------------------------------ internal
 

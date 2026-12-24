@@ -1,0 +1,326 @@
+"""特效舞台：时间分段、单看一项、边播边取帧，以及和演出轨、设置区的配合。"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+import pytest
+from PyQt6.QtCore import QPointF, Qt, QEvent
+from PyQt6.QtGui import QImage, QMouseEvent
+from PyQt6.QtWidgets import QApplication
+
+from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.frontend.properties import property_panel as pp
+from krok_helper.subtitle_render.frontend.properties.controls import stage_feed as sf
+from krok_helper.subtitle_render.frontend.properties.controls.effect_stage import EffectStage
+from krok_helper.subtitle_render.frontend.properties.controls.effect_track import EffectTrack
+from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import SkiaThumbnailService
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    yield QApplication.instance() or QApplication([])
+
+
+def _wait(app, condition, limit=8.0):
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        app.processEvents()
+        if condition():
+            return
+        time.sleep(.002)
+    raise AssertionError("等待超时")
+
+
+class _Renderer:
+    """记下打开的场景和取帧顺序，不起 sidecar。"""
+
+    def __init__(self, fail=None, gate=None):
+        self.opened, self.batches, self.closed, self.fail, self.gate = [], [], 0, fail, gate
+
+    def open(self, clip):
+        self.opened.append(clip)
+        if self.gate is not None:
+            assert self.gate.wait(8)
+        if self.fail is not None:
+            raise self.fail
+
+    def frames_at(self, times):
+        self.batches.append(list(times))
+        image = QImage(8, 4, QImage.Format.Format_RGBA8888)
+        image.fill(0xFFFFFFFF)
+        return {t: QImage(image) for t in times}
+
+    def close(self):
+        self.closed += 1
+
+
+@pytest.fixture
+def fonts(monkeypatch):
+    monkeypatch.setattr("krok_helper.subtitle_render.native.skia_font_preparation.iter_prepare_skia_fallbacks",
+                        lambda track, style, extras: iter(()))
+
+
+def _scene(style=None, **kwargs):
+    return sf.stage_scene(style or Style(), 640, 40, output_height=1080, **kwargs)
+
+
+def test_timeline_follows_the_signal_countdown_and_round_trips():
+    timeline = _scene(Style(lit_enabled=True, signals_duration_ms=4000, entry_anim="fade", entry_lead_ms=600)).timeline
+    start, ready, sing, done, end = timeline.bounds
+    assert ready - start == 700 and sing - start == 4100  # 倒计时和歌词一起出现
+    assert timeline.position(start) == 0 and timeline.position(sing) == 2 and timeline.position(end) == 4
+    for ms in (start, ready + 5, sing + 900, done + 40, end):
+        assert timeline.time_at(timeline.position(ms)) == pytest.approx(ms)
+    # 没有倒计时的时候不空等。
+    assert _scene(Style(entry_anim="fade", entry_lead_ms=300)).timeline.bounds[2] < sing
+    for effect in ("entry", "lit", "sing", "exit", "line_band", ""):
+        first, last = timeline.span(effect)
+        assert start <= first < last <= end
+    assert timeline.span("exit")[0] < done < timeline.span("exit")[1]
+
+
+def test_sample_line_can_wipe_backwards():
+    """选中反向走字的行时，舞台的样句也倒着走。"""
+    assert not _scene().clip.track.lines[0].wipe_reverse
+    assert _scene(reverse=True).clip.track.lines[0].wipe_reverse
+
+
+def test_solo_keeps_only_the_selected_effect():
+    style = Style(entry_anim="petal", exit_anim="fade", sing_fx="twinkle", scanline_enabled=True, volume_enabled=True,
+                  lit_enabled=True, line_band_enabled=True, karaoke_stroke_flash=True, wipe_feather_px=12)
+    full = _scene(style).clip.style
+    assert full.volume_enabled and full.lit_enabled and full.line_band_enabled and full.sing_fx == "twinkle"
+    only = _scene(style, solo="sing_fx").clip.style
+    assert only.sing_fx == "twinkle" and only.entry_anim == only.exit_anim == "none"
+    assert not (only.scanline_enabled or only.volume_enabled or only.lit_enabled or only.line_band_enabled)
+    assert only.wipe_feather_px == 0 and not only.karaoke_stroke_flash
+    assert set(sf._EFFECT_OFF) == set(EffectTrackKeys())
+
+
+def EffectTrackKeys():
+    from krok_helper.subtitle_render.frontend.properties.controls.effect_track import SLOTS
+
+    return SLOTS
+
+
+def test_canvas_keeps_the_output_height_so_scaled_effects_match_the_export():
+    for output_height in (1080, 2160):
+        clip = sf.stage_scene(Style(font_size_px=100), 640, 40, output_height=output_height).clip
+        assert clip.logical_size == (1600, output_height) and clip.pixel_size[0] == 640
+
+
+def test_frames_start_at_the_playhead_and_fill_only_the_loop(qapp, fonts):
+    renderer = _Renderer()
+    feed = sf.StageFeed(lambda: renderer)
+    ready = []
+    feed.framesReady.connect(ready.append)
+    try:
+        scene = _scene()
+        feed.set_active(True)
+        feed.seek(2.5, "sing")
+        feed.show(scene)
+        times = scene.clip.times_ms
+        first, last = scene.timeline.span("sing")
+        expected = [t for t in times if first - sf.FRAME_STEP_MS < t <= last]
+        _wait(qapp, lambda: ready and len(ready[-1].images) == len(expected))
+        middle = scene.timeline.time_at(2.5)
+        assert middle - sf.FRAME_STEP_MS < renderer.batches[0][0] <= middle
+        assert sorted(ready[-1].images) == expected
+        # 播到末尾之后从这一段的开头接上，不会去画别的段。
+        feed.seek(3.6, "exit")
+        _wait(qapp, lambda: len(ready[-1].images) > len(expected))
+        assert len(renderer.opened) == 1
+    finally:
+        feed.close()
+    assert renderer.closed == 1
+
+
+def test_latest_scene_wins_and_a_failure_does_not_block_the_next_one(qapp, fonts):
+    gate = threading.Event()
+    renderers = [_Renderer(gate=gate), _Renderer(fail=RuntimeError("x")), _Renderer()]
+    pending = list(renderers)
+    feed = sf.StageFeed(lambda: pending.pop(0))
+    ready, failed = [], []
+    feed.framesReady.connect(ready.append)
+    feed.failed.connect(failed.append)
+    try:
+        feed.set_active(True)
+        scenes = [_scene(Style(fx_particle_count=n)) for n in (1, 2, 3)]
+        feed.show(scenes[0])
+        _wait(qapp, lambda: renderers[0].opened)
+        for scene in scenes[1:]:
+            newest = feed.show(scene)
+            qapp.processEvents()
+        gate.set()
+        _wait(qapp, lambda: ready and ready[-1].revision == newest)
+        assert [clip.style.fx_particle_count for clip in renderers[0].opened] == [1, 3]
+
+        renderers[0].fail = RuntimeError("x")
+        broken = feed.show(_scene(Style(fx_particle_count=4)))
+        _wait(qapp, lambda: broken in failed)
+        pending[:] = [renderers[2]]
+        again = feed.show(_scene(Style(fx_particle_count=5)))
+        _wait(qapp, lambda: ready[-1].revision == again)
+        assert renderers[0].closed == 1 and failed == [broken]
+    finally:
+        gate.set()
+        feed.close()
+
+
+def test_frame_budget_keeps_the_frames_about_to_play(qapp, fonts, monkeypatch):
+    monkeypatch.setattr(sf, "_FRAME_BUDGET_BYTES", 8 * 4 * 4 * 40)
+    monkeypatch.setattr(sf, "_AHEAD_FRAMES", 24)
+    feed = sf.StageFeed(_Renderer)
+    ready = []
+    feed.framesReady.connect(ready.append)
+    try:
+        feed.set_active(True)
+        feed.show(_scene())
+        for position in (0.0, 2.5):
+            feed.seek(position, "")
+            _wait(qapp, lambda: ready and all(
+                t in ready[-1].images for t in ready[-1].order(
+                    ready[-1].scene.timeline.time_at(position), ready[-1].scene.timeline.span(""))[:24]))
+            assert ready[-1].nbytes <= sf._FRAME_BUDGET_BYTES
+    finally:
+        feed.close()
+
+
+@pytest.fixture
+def stage(qapp, fonts):
+    widget = EffectStage(feed=sf.StageFeed(_Renderer))
+    widget.resize(520, widget.height_for(520))
+    widget.set_effect("sing")
+    widget.set_source(Style(), 1080)
+    widget.show()
+    _wait(qapp, lambda: widget._shown is not None)
+    yield widget
+    widget.close()
+    widget._feed.close()
+
+
+def test_stage_plays_the_selected_part_and_keeps_its_place_when_settings_change(qapp, stage):
+    timeline = stage._shown.scene.timeline
+    positions = []
+    stage.moved.connect(positions.append)
+    assert stage._ms >= timeline.span("sing")[0]
+    _wait(qapp, lambda: stage._ms > timeline.span("sing")[0] + 60)
+
+    stage.toggle_playing()
+    stage.seek(2.5)
+    held = stage._ms
+    revision = stage._shown.revision
+    # 倒计时把开唱推后，画面仍停在演唱的同一处。
+    stage.set_source(Style(lit_enabled=True, signals_duration_ms=5000), 1080)
+    _wait(qapp, lambda: stage._shown.revision > revision)
+    assert stage._ms > held and positions[-1] == pytest.approx(2.5, abs=.01)
+    assert not stage.is_playing()
+
+    stage.set_effect("exit")
+    assert stage._shown.scene.timeline.position(stage._ms) == pytest.approx(3, abs=.2)
+    stage.solo_button.click()
+    _wait(qapp, lambda: not stage._shown.scene.clip.style.lit_enabled)
+
+
+def test_stage_stops_working_while_hidden(qapp, stage):
+    stage.hide()
+    revision = stage._revision
+    stage.set_source(Style(fx_particle_count=3), 1080)
+    qapp.processEvents()
+    assert not stage._timer.isActive() and stage._revision == revision
+    stage.show()
+    _wait(qapp, lambda: stage._revision > revision)
+
+
+def test_dragging_the_phase_names_moves_the_playhead(qapp):
+    track = EffectTrack()
+    track.resize(640, track.height())
+    track.show()
+    sought = []
+    track.seeked.connect(sought.append)
+    track.set_position(2.0)
+
+    def press(x, kind=QEvent.Type.MouseButtonPress):
+        point = QPointF(x, 10)
+        QApplication.sendEvent(track, QMouseEvent(
+            kind, point, track.mapToGlobal(point), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier))
+
+    press(track._x(2.5))
+    press(track.width() + 50, QEvent.Type.MouseMove)
+    assert sought == [pytest.approx(2.5), pytest.approx(4)]
+    assert not track._playhead.isHidden()
+    assert track._playhead.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    track.close()
+
+
+def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch):
+    monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: True))
+    monkeypatch.setattr("krok_helper.subtitle_render.native.skia_thumbnails.SkiaThumbnailRenderer", _Renderer)
+    panel = pp.PropertyPanel()
+    try:
+        panel.resize(520, 700)
+        panel.setCurrentIndex(pp.property_page_index("effects"))
+        panel.show()
+        panel.select_effect("line_band")
+        qapp.processEvents()
+        board = panel._effect_board
+        area = panel.widget(panel.currentIndex())
+        bar = area.verticalScrollBar()
+        _wait(qapp, lambda: bar.maximum() > 200)
+
+        def top():
+            return board.stage.mapTo(area.viewport(), board.stage.rect().topLeft()).y()
+
+        assert top() > 0
+        bar.setValue(bar.maximum())
+        qapp.processEvents()
+        assert top() == 0
+        bar.setValue(0)
+        qapp.processEvents()
+        assert board.stage.geometry() == board._stage_slot.geometry()
+        # 很矮的窗口里不固定，留出地方看设置。
+        panel.resize(520, 260)
+        qapp.processEvents()
+        bar.setValue(bar.maximum())
+        qapp.processEvents()
+        assert top() < 0
+        # 改设置就换新的画面，工程不会被舞台改动。
+        revision = board.stage._revision
+        style = panel.subtitle_style
+        board.stage.solo_button.click()
+        _wait(qapp, lambda: board.stage._revision > revision)
+        assert panel.subtitle_style is style
+    finally:
+        panel._effect_board.stage._feed.close()
+        panel.close()
+
+
+@pytest.mark.real_skia
+def test_real_sidecar_draws_the_line_and_its_effects(qapp):
+    if not os.environ.get("KROK_TEST_SKIA_SIDECAR"):
+        pytest.skip("KROK_TEST_SKIA_SIDECAR 未设置")
+    from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer
+
+    feed = sf.StageFeed(lambda: SkiaThumbnailRenderer(os.environ["KROK_TEST_SKIA_SIDECAR"]))
+    ready = []
+    feed.framesReady.connect(ready.append)
+    try:
+        feed.set_active(True)
+        feed.seek(1.5, "lit")
+
+        def drawn(style, **kwargs):
+            revision = feed.show(_scene(style, **kwargs))
+            _wait(qapp, lambda: ready and ready[-1].revision == revision, 20)
+            return ready[-1].frame(ready[-1].scene.timeline.time_at(1.5))
+
+        style = Style(lit_enabled=True, line_band_enabled=False)
+        lamps, (_, lamps_top) = drawn(style)
+        plain, (_, plain_top) = drawn(style, solo="sing")
+        assert plain.width() > 100 and plain.height() > 20
+        assert lamps_top < plain_top or lamps.size() != plain.size() or lamps != plain
+    finally:
+        feed.close()

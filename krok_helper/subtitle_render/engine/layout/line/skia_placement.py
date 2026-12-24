@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import math
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import effective_ruby_font_size_px
-from .alignment import lane_alignment, lane_offset_x, row_layout_params
+from .alignment import lane_alignment, lane_offset_x, lane_offset_y, row_layout_params
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,29 @@ def legacy_ruby_allowance(style):
     return max(style.ruby_gap_px + ruby_size + max(int(ruby_edge), 0), 0)
 
 
+def horizontal_frame(style, metrics, row_frame=None):
+    """Main row ascent, descent and the separate top reading allowance."""
+    edge = max(int(style.stroke_width_px), 0)
+    if style.layout_semantics == 'legacy':
+        ascent, descent = float(metrics['ascent']), float(metrics['descent'])
+        edge2 = max(int(style.stroke2_width_px), 0) if style.stroke2_enabled else 0
+        visual_pad = math.ceil((edge + edge2) / 2)
+        ascent += visual_pad
+        descent += visual_pad
+        extra = legacy_ruby_allowance(style)
+    elif style.layout_semantics == 'n3_1074':
+        size = max(int(style.font_size_px), 1)
+        descent = math.floor(size * max(float(metrics['descent']), 0)
+                             / max(float(metrics['ascent']) + float(metrics['descent']), 1))
+        descent += edge // 2
+        ascent, extra = size + edge - descent, 0
+    else:
+        raise ValueError(SourceMessage('Skia 不支持此布局语义'))
+    if row_frame is not None:
+        return row_frame.ascent, row_frame.descent, row_frame.ruby_extra
+    return ascent, descent, extra
+
+
 def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, layout_width, row_frame=None,
                           inline_width=0, anchor=None):
     style = item.layout_style
@@ -36,30 +59,12 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
         raise ValueError(SourceMessage('Skia 行网格索引无效'))
     if style.line_y_position not in {'top', 'center', 'bottom'}:
         raise ValueError(SourceMessage('Skia 行纵向位置无效'))
-    edge = max(int(style.stroke_width_px), 0)
-    if style.layout_semantics == 'legacy':
-        left, right = ink_left, ink_right
-        ascent, descent = float(metrics['ascent']), float(metrics['descent'])
-        edge2 = max(int(style.stroke2_width_px), 0) if style.stroke2_enabled else 0
-        visual_pad = math.ceil((edge + edge2) / 2)
-        ascent += visual_pad
-        descent += visual_pad
-        extra = legacy_ruby_allowance(style)
-    elif style.layout_semantics == 'n3_1074':
-        left, right = 0, max(layout_width, 1)
-        size = max(int(style.font_size_px), 1)
-        descent = math.floor(size * max(float(metrics['descent']), 0)
-                             / max(float(metrics['ascent']) + float(metrics['descent']), 1))
-        descent += edge // 2
-        ascent, extra = size + edge - descent, 0
-    else:
-        raise ValueError(SourceMessage('Skia 不支持此布局语义'))
+    ascent, descent, extra = horizontal_frame(style, metrics, row_frame)
+    left, right = (ink_left, ink_right) if style.layout_semantics == 'legacy' else (0, max(layout_width, 1))
     if anchor is not None:
         left, right = anchor
     if inline_width:
         left, right = min(left, -inline_width), max(right, 0)
-    if row_frame is not None:
-        ascent, descent, extra = row_frame.ascent, row_frame.descent, row_frame.ruby_extra
     row_align, row_x, row_y = row_layout_params(style, item.lane)
     margin = style.horizontal_margin_px
     x_extra, y_extra = 0, 0
@@ -100,4 +105,4 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
     # Match the shared native projection's distinct alignment/offset slots.
     offset_rows = item.page_line_count if style.dual_line_layout and mode == 'asymmetric' else None
     return LinePosition(x + x_extra + lane_offset_x(style, item.lane, offset_rows),
-                        baseline + step * item.lane + y_extra)
+                        baseline + step * item.lane + y_extra + lane_offset_y(style, item.lane, offset_rows))

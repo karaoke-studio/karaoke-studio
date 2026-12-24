@@ -1038,6 +1038,23 @@ def test_import_title_preserves_per_character_font_roles(tmp_path):
     assert {"標準配色", "青配色"} <= set(style.custom_style_schemes)
 
 
+def test_import_title_keeps_indents_and_space_only_rows(tmp_path):
+    payload = _project_payload(tmp_path)
+    payload["TitleInfos"][0]["LineInfos"] = [
+        {"Kind": 5, "LyricsCharInfos": [
+            _char(char, 5999990, 5999990, font_index=index) for char, index in row
+        ]}
+        for row in ([("\u3000", 0), ("青", 1)], [(" ", 0)], [])
+    ]
+
+    result = load_n3proj(_write_n3proj(tmp_path, payload))
+    title = style_from_dict(result.project_data["style"]).title_overlays[0]
+
+    # N3 里只含空格的行占高度，没有字符的行不占。
+    assert title.text_template == "\u3000青\n "
+    assert title.char_role_labels == [["標準配色", "青配色"], ["標準配色"]]
+
+
 def test_import_multiple_title_infos_all_imported_with_entry_names(tmp_path):
     """多 TitleInfos 全量导入：逐条命名「标题 1..N」，不再只取第一条。"""
     payload = _project_payload(tmp_path)

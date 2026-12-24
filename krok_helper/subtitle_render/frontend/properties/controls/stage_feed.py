@@ -1,0 +1,349 @@
+"""特效舞台的取帧：把当前全部特效叠在一句样句上，边播边渲染。
+
+和悬停小样不同，舞台要跟着设置连续变化：每次改动只重新编译一次场景，然后从播放
+位置往后一小批一小批地取帧，先到的先画。渲染走与预览、导出相同的 Skia 场景编译和
+软件光栅，独占一个后台线程和一个 sidecar，不和悬停小样互相等待。
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from dataclasses import dataclass, field
+import logging
+import threading
+import time
+from typing import Callable, Optional
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PyQt6.QtGui import QImage
+
+from krok_helper.subtitle_render.engine.layout.display.signal import signal_lead_in_ms
+from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailClip, crop_loop, thumbnail_style
+from .preview_samples import ANIMATION_PREVIEW_SING_DURATION_MS, sample_lyric_track
+
+_log = logging.getLogger(__name__)
+
+FRAME_STEP_MS = 33
+_CHUNK_FRAMES = 8
+_FRAME_BUDGET_BYTES = 96 * 1024 * 1024
+_AHEAD_FRAMES = 60
+_IDLE_CLOSE_S = 30.0
+_FONT_STEP_BUDGET_S = 0.008
+
+# 单看一个特效时，其余特效各自回到「没有」。
+_EFFECT_OFF = {
+    "entry": {"entry_anim": "none", "entry_fx": "none"},
+    "exit": {"exit_anim": "none", "exit_fx": "none"},
+    "volume": {"volume_enabled": False},
+    "lit": {"lit_enabled": False},
+    "sing": {"karaoke_anim": "none", "wipe_feather_px": 0},
+    "scanline": {"scanline_enabled": False},
+    "sing_fx": {"sing_fx": "none"},
+    "flash": {"karaoke_stroke_flash": False},
+    "post_filter": {"post_filter_enabled": False},
+    "line_band": {"line_band_enabled": False},
+}
+
+
+@dataclass(frozen=True)
+class StageTimeline:
+    """样句的五个分界点（毫秒）：入场、开唱前、演唱、退场依次相接。
+
+    ``position`` 用与演出轨相同的阶段坐标：0 是入场开头，2.5 是演唱正中。
+    """
+
+    bounds: tuple[int, int, int, int, int]
+
+    def position(self, ms: float) -> float:
+        index = min(max(bisect_right(self.bounds, ms) - 1, 0), 3)
+        start, end = self.bounds[index:index + 2]
+        return index + min(max((ms - start) / max(end - start, 1), 0.0), 1.0)
+
+    def time_at(self, position: float) -> float:
+        index = min(max(int(position), 0), 3)
+        start, end = self.bounds[index:index + 2]
+        return start + (end - start) * min(max(position - index, 0.0), 1.0)
+
+    def span(self, effect: str) -> tuple[float, float]:
+        """只循环一个特效时播放的时间段，前后各留一点静止画面。"""
+        start, ready, sing, done, end = self.bounds
+        if effect == "entry":
+            return start, min(ready + 500, sing)
+        if effect in ("volume", "lit"):
+            return start, sing + 900
+        if effect in ("sing", "scanline", "sing_fx", "flash"):
+            return max(sing - 300, start), min(done + 300, end)
+        if effect == "exit":
+            return done - 400, end
+        return start, end
+
+
+@dataclass(frozen=True)
+class StageScene:
+    clip: ThumbnailClip
+    timeline: StageTimeline
+
+
+def stage_scene(
+    style, pixel_width: int, font_px: float, *, output_height: int, solo: str = "", reverse: bool = False,
+) -> StageScene:
+    """样句加当前特效。画布高度取成片高度，按成片高度换算的特效才和导出一样大。"""
+    overrides = {"lit_enabled": style.lit_enabled, "volume_enabled": style.volume_enabled}
+    if solo:
+        for key, off in _EFFECT_OFF.items():
+            if key != solo:
+                overrides.update(off)
+    look = thumbnail_style(style, **overrides)
+
+    entry = max(int(look.entry_lead_ms), 0) if look.entry_anim != "none" else 0
+    fade = max(int(look.exit_fade_ms), 0) if look.exit_anim != "none" else 0
+    shown = 1000
+    ready = shown + max(entry, 300)
+    sing = max(ready + 400, shown + min(signal_lead_in_ms(look), 6000))
+    done = sing + ANIMATION_PREVIEW_SING_DURATION_MS
+    gone = done + 300 + fade
+    # 退场粒子会比文字多留一会儿，再空一小段才回到开头。
+    timeline = StageTimeline((shown - 100, ready, sing, done, gone + 500))
+    track = sample_lyric_track(sing, display_start_ms=shown, display_end_ms=gone)
+    track.lines[0].wipe_reverse = reverse
+
+    dpr = font_px / max(float(look.font_size_px or 0), 1.0)
+    logical = max(round(pixel_width / dpr), 1), max(int(output_height), 1)
+    times = tuple(range(timeline.bounds[0], timeline.bounds[-1], FRAME_STEP_MS))
+    return StageScene(ThumbnailClip(track=track, style=look, logical_size=logical, dpr=dpr,
+                                    times_ms=times, duration_ms=gone + 1500), timeline)
+
+
+@dataclass
+class StageFrames:
+    """一个场景已经画好的帧，各自裁到有内容的范围。渲染线程写入，界面线程只读。"""
+
+    revision: int
+    scene: StageScene
+    images: dict[int, tuple[QImage, tuple[int, int]]] = field(default_factory=dict)
+    nbytes: int = 0
+
+    def frame(self, ms: float):
+        times = self.scene.clip.times_ms
+        return self.images.get(times[max(bisect_right(times, ms) - 1, 0)])
+
+    def order(self, ms: float, span: tuple[float, float]) -> list[int]:
+        """接下来要播放的先后顺序：播到这一段的末尾，再从这一段的开头接上。"""
+        times = self.scene.clip.times_ms
+        now = max(bisect_right(times, ms) - 1, 0)
+        first = max(bisect_right(times, span[0]) - 1, 0)
+        last = max(bisect_right(times, span[1]), first + 1)
+        if now >= last:
+            last = len(times)
+        return [*times[now:last], *times[first:min(now, last)]]
+
+
+class StageFeed(QObject):
+    """只画最新的场景；播放位置和循环范围随时可以改。"""
+
+    framesReady = pyqtSignal(object)
+    failed = pyqtSignal(int)
+    _fontsMissing = pyqtSignal(int)
+
+    def __init__(self, renderer_factory: Optional[Callable] = None) -> None:
+        super().__init__()
+        self._renderer_factory = renderer_factory
+        self._condition = threading.Condition()
+        self._frames: Optional[StageFrames] = None
+        self._position = 0.0
+        self._focus = ""
+        self._active = False
+        self._closed = False
+        self._broken = -1
+        self._thread: Optional[threading.Thread] = None
+
+        self._revision = 0
+        self._scene: Optional[StageScene] = None
+        self._font_steps = None
+        self._font_key = None
+        self._ready_fonts: set = set()
+        self._retried = -1
+        self._font_timer = QTimer(self)
+        self._font_timer.setInterval(0)
+        self._font_timer.timeout.connect(self._advance_fonts)
+        self._fontsMissing.connect(self._retry_fonts)
+
+    # ------------------------------------------------------------------ 界面线程
+
+    def show(self, scene: StageScene) -> int:
+        """换成新的场景，返回它的编号。旧帧由调用方继续显示到新帧到达为止。"""
+        self._revision += 1
+        self._scene = scene
+        self._font_timer.start()
+        return self._revision
+
+    def seek(self, position: float, focus: str) -> None:
+        with self._condition:
+            self._position, self._focus = position, focus
+            self._condition.notify_all()
+
+    def set_active(self, active: bool) -> None:
+        with self._condition:
+            self._active = active
+            self._condition.notify_all()
+
+    def stop(self) -> None:
+        """让渲染线程自己收尾，不等它。"""
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
+
+    def close(self) -> None:
+        self._font_timer.stop()
+        self.stop()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=3.0)
+
+    def _advance_fonts(self) -> None:
+        """字体查找只能在界面线程做，分成小步，不卡住拖动。"""
+        from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
+        from .skia_thumbnail_service import SkiaThumbnailService
+
+        deadline = time.monotonic() + _FONT_STEP_BUDGET_S
+        while time.monotonic() < deadline:
+            if self._font_steps is None:
+                clip = self._scene.clip
+                self._font_key = SkiaThumbnailService._font_key(clip)
+                if self._font_key in self._ready_fonts:
+                    self._font_timer.stop()
+                    self._submit()
+                    return
+                self._font_steps = iter_prepare_skia_fallbacks(clip.track, clip.style, ())
+            try:
+                next(self._font_steps)
+                continue
+            except StopIteration:
+                pass
+            except Exception:  # noqa: BLE001 - 缺字体由渲染端报告
+                _log.warning("特效舞台字体准备失败", exc_info=True)
+            self._font_steps = None
+            if len(self._ready_fonts) > 64:
+                self._ready_fonts.clear()
+            self._ready_fonts.add(self._font_key)
+
+    def _submit(self) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            self._frames = StageFrames(self._revision, self._scene)
+            self._broken = -1
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="EffectStageWorker", daemon=True)
+                self._thread.start()
+            self._condition.notify_all()
+
+    def _retry_fonts(self, revision: int) -> None:
+        """准备之后字体库又变了：重新准备一次，再不行就报失败。"""
+        if revision != self._revision:
+            return
+        if self._retried == revision:
+            self.failed.emit(revision)
+            return
+        self._retried = revision
+        self._ready_fonts.clear()
+        self._font_timer.start()
+
+    # ------------------------------------------------------------------ 渲染线程
+
+    def _next_times(self) -> list[int]:
+        frames = self._frames
+        if frames is None or not self._active or frames.revision == self._broken:
+            return []
+        timeline = frames.scene.timeline
+        order = frames.order(timeline.time_at(self._position), timeline.span(self._focus))
+        if frames.nbytes >= _FRAME_BUDGET_BYTES:
+            order = order[:_AHEAD_FRAMES]  # 放不下整段时只保证马上要播的
+        return [t for t in order if t not in frames.images][:_CHUNK_FRAMES]
+
+    def _wait(self, renderer) -> Optional[tuple[StageFrames, list[int]]]:
+        """等到有帧要画；返回 None 表示空闲太久，可以先关掉渲染进程。"""
+        idle_since = time.monotonic()
+        with self._condition:
+            while not self._closed:
+                times = self._next_times()
+                if times:
+                    return self._frames, times
+                if renderer is not None and time.monotonic() - idle_since > _IDLE_CLOSE_S:
+                    return None
+                self._condition.wait(timeout=1.0)
+        return None
+
+    def _make_renderer(self):
+        if self._renderer_factory is not None:
+            return self._renderer_factory()
+        from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer
+
+        return SkiaThumbnailRenderer()
+
+    def _run(self) -> None:
+        renderer, opened = None, -1
+        try:
+            while True:
+                work = self._wait(renderer)
+                if self._closed:
+                    return
+                if work is None:
+                    renderer.close()
+                    renderer, opened = None, -1
+                    continue
+                frames, times = work
+                try:
+                    if renderer is None:
+                        renderer = self._make_renderer()
+                    if opened != frames.revision:
+                        renderer.open(frames.scene.clip)
+                        opened = frames.revision
+                        with self._condition:  # 编译期间还在播放，从现在的位置开始画
+                            times = self._next_times() if self._frames is frames else times
+                        if not times:
+                            continue
+                    images = renderer.frames_at(sorted(times))
+                except Exception as exc:  # noqa: BLE001 - 失败后换一个新进程
+                    if renderer is not None:
+                        renderer.close()
+                    renderer, opened = None, -1
+                    self._report(frames, exc)
+                    continue
+                self._store(frames, images)
+        finally:
+            if renderer is not None:
+                renderer.close()
+
+    def _report(self, frames: StageFrames, exc: Exception) -> None:
+        from krok_helper.subtitle_render.native.skia_fonts import SkiaFontNotPreparedError
+
+        with self._condition:
+            self._broken = frames.revision  # 同一个场景不再反复重试
+            if self._closed:
+                return
+        if isinstance(exc, SkiaFontNotPreparedError):
+            self._fontsMissing.emit(frames.revision)
+            return
+        _log.warning("特效舞台无法渲染: %s", exc)
+        self.failed.emit(frames.revision)
+
+    def _store(self, frames: StageFrames, images: dict[int, QImage]) -> None:
+        for ms, image in images.items():
+            loop = crop_loop({ms: image}, (image.width(), image.height()))
+            frames.images[ms] = loop.images[0], loop.origin
+            frames.nbytes += loop.images[0].sizeInBytes()
+        if frames.nbytes > _FRAME_BUDGET_BYTES:
+            with self._condition:
+                timeline = frames.scene.timeline
+                order = frames.order(timeline.time_at(self._position), timeline.span(self._focus))
+            soon = {t: index for index, t in enumerate(order)}
+            for ms in sorted(frames.images, key=lambda t: soon.get(t, len(order)), reverse=True):
+                if frames.nbytes <= _FRAME_BUDGET_BYTES:
+                    break
+                frames.nbytes -= frames.images.pop(ms)[0].sizeInBytes()
+        if not self._closed:
+            self.framesReady.emit(frames)
+
+
+__all__ = ["StageFeed", "StageFrames", "StageScene", "StageTimeline", "stage_scene"]

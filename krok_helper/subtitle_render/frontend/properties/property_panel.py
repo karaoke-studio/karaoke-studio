@@ -59,7 +59,6 @@ from qfluentwidgets import (
     FlowLayout,
     Action,
     BodyLabel as FluentBodyLabel,
-    CaptionLabel,
     CheckBox,
     ComboBox as FluentComboBox,
     FluentIcon as FIF,
@@ -76,7 +75,7 @@ from qfluentwidgets import (
     ToolButton as FluentToolButton,
     TransparentToolButton as FluentTransparentToolButton,
 )
-from krok_helper.qfluent_compat import dialog_actions, dialog_layout, install_fluent_tooltip
+from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.subtitle_render.frontend.properties.controls.order_menu import OrderableComboBox
 from krok_helper.subtitle_render.frontend.properties.controls.role_target import (
     RoleTargetComboBox, RoleTargetStrip,
@@ -84,7 +83,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.role_target import
 from krok_helper.subtitle_render.frontend.widgets.role_colors import (
     role_swatch_icon, role_swatch_state, scheme_swatch_color,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.effects_card_locator import EffectsCardTabs
+from krok_helper.subtitle_render.frontend.properties.controls.effect_fields import effect_section
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import (
     PropertyPageNavigation,
     PropertyNavigationScrollArea,
@@ -97,10 +96,12 @@ from krok_helper.subtitle_render.domain.band_presets import (
     preset_id_for_image,
     resolve_band_render_image,
 )
+from krok_helper.ui_kit import ElidedLabel
 from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
     band_spec,
 )
+from krok_helper.subtitle_render.engine.fx.particles import CUSTOM_LIFE_SING_KINDS
 from krok_helper.subtitle_render.engine.fx.scanline_image_asset import (
     scanline_image_available,
 )
@@ -124,7 +125,6 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_info,
     fluent_question,
     fluent_role_delete_dialog,
-    fluent_warning,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.registry import (
     PROPERTY_PAGE_SPECS,
@@ -144,18 +144,14 @@ from krok_helper.subtitle_render.domain.roll import (
     roll_config_with_defaults,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
-    _ALIGN_SEGMENT_OPTIONS,
-    _POSITION_SEGMENT_OPTIONS,
     _GlyphSegment,
-    _LayoutSchematic,
-    _SchematicBoard,
+    LayoutBoard,
     ResponsiveFieldGrid as _ResponsiveFieldGrid,
     ResponsivePropertyPair as _ResponsivePropertyPair,
     ResponsiveRoleHeader as _ResponsiveRoleHeader,
     compact_property_control as _compact_control,
     inline_property_section as _inline_section,
     plain_property_card as _plain_card,
-    property_field as _field,
     property_section as _section,
     property_section_pair as _section_pair,
 )
@@ -182,6 +178,12 @@ from krok_helper.subtitle_render.frontend.properties.pages.effects import (
     FX_PARTICLE_COLOR_MODE_OPTIONS,
     PARTICLE_TARGET_FIELDS,
     SCANLINE_PARTICLE_COLOR_MODE_OPTIONS,
+)
+from krok_helper.subtitle_render.frontend.properties.layout_edit import (
+    offsets,
+    realign,
+    resize_rows,
+    row_specs,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.layout import (
     LayoutPropertyPageBuilder,
@@ -214,7 +216,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
     PillSelector as _PillSelector,
     SubGroup as _SubGroup,
     ToggleSwitch,
-    subgroup_label as _subgroup_label,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.title import (
     TitleCard,
@@ -229,12 +230,18 @@ from krok_helper.subtitle_render.n3.font_catalog import (
     canonicalize_n3_font_family,
     n3_font_families,
 )
+from krok_helper.subtitle_render.engine.layout.line.style import line_layout_index
+from krok_helper.subtitle_render.engine.ruby.style_semantics import (
+    linked_outline_switches,
+    ruby_stroke_width,
+    ruby_stroke2_enabled,
+    ruby_stroke2_width_value,
+)
 from krok_helper.subtitle_render.domain.models import (
     N3_FONT_INHERITANCE_FIELDS,
     PRESET_REFERENCE_HEIGHT,
     clamp_particle_speed_pct,
     ensure_page_layout_defaults,
-    RUBY_DECORATION_OVERRIDE_FIELDS,
     StylePreset,
     SubtitleStyleScheme,
     Style,
@@ -254,6 +261,7 @@ from krok_helper.subtitle_render.domain.models import (
     layout_capacity,
     layout_display_name,
     LYRICS_LAYOUT_CHAR_FIELDS,
+    LYRICS_LAYOUT_GEOMETRY_FIELDS,
     effective_ruby_font_size_px,
     effective_ruby_latin_font_size_px,
     materialize_ruby_decoration_changes,
@@ -288,7 +296,6 @@ from krok_helper.subtitle_render.settings.property_controllers import (
     normalize_decoration_kind as _normalize_decoration_kind,
     normalize_entry_animation as _normalize_entry_animation,
     normalize_exit_animation as _normalize_exit_animation,
-    normalize_horizontal_align as _normalize_horizontal_align,
     normalize_horizontal_layout as _normalize_horizontal_layout,
     normalize_karaoke_animation as _normalize_karaoke_animation,
     normalize_line_position as _normalize_line_position,
@@ -363,7 +370,6 @@ EDIT_COMMIT_DEBOUNCE_MS = 200
 更难受。降回 200ms：仍然覆盖得住正常打字的字符间隔，又不显眼。
 """
 _FONT_SIZE_MAX_PX = 4096
-_LAYOUT_SIZE_MAX_PX = 16_384
 _FILL_MODE_ICON_DIR = SUBTITLE_RENDER_ASSET_DIR / "fill_modes"
 _COLOR_STATE_SWAP_ICON = SUBTITLE_RENDER_ASSET_DIR / "swap-colors.svg"
 _AUTO_ROLE_COLORS = (
@@ -812,28 +818,6 @@ class _WheelFocusedSpinBox(WheelFocusedSpinBox):
         super().__init__(parent, commit_delay_ms=EDIT_COMMIT_DEBOUNCE_MS)
 
 
-class _CharacterSpacingSpinBox(_WheelFocusedSpinBox):
-    """Give both spacing inputs equal room while allowing a narrow board to shrink."""
-
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        # Qt's minimumSizeHint for the signed px range can exceed the preferred width.
-        self.setMaximumWidth(120)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        hint = super().sizeHint()
-        hint.setWidth(self.maximumWidth())
-        return hint
-
-
-class _LineOffsetSpinBox(_WheelFocusedSpinBox):
-    """Reserve room for a signed value and its unit in the compact row editor."""
-
-    def _sync_text_minimum(self) -> None:
-        super()._sync_text_minimum()
-        self.setMinimumWidth(max(96, self.minimumWidth() + 20))
-
-
 class _WheelFocusedDoubleSpinBox(WheelFocusedDoubleSpinBox):
     """Bind the shared decimal input to this panel's commit debounce."""
 
@@ -938,12 +922,14 @@ def retranslate_properties(panel: QWidget) -> None:
     """Update registered captions without calling any editor's style or model setters."""
     refresh_bound_text(panel)
     # Summaries include the newly translated choices. Preserve open disclosures and style values.
-    if getattr(panel, "_animation_card", None) is not None:
-        panel._animation_card.refresh()
+    if getattr(panel, "_effect_board", None) is not None:
+        panel._effect_board.refresh()
     for combo in panel.findChildren(WheelFocusedFontComboBox):
         combo.refresh_inheritance_caption()
     if hasattr(panel, "_singer_combo"):
         panel._sync_scheme_combo_width()
+    if hasattr(panel, "_role_editor"):
+        panel._role_editor.sync_selection()
     for nav in panel.findChildren(PropertyPageNavigation):
         nav.refresh_caption_widths()
 
@@ -954,6 +940,8 @@ class PropertyPanel(QWidget):
     _PAGE_SPECS = PROPERTY_PAGE_SPECS
 
     styleChanged = Signal(Style)
+    lineEffectsEdited = Signal(object, str)
+    """特效页改了选中的行：每行的新 ``LineEffects``，以及改动的控件名。"""
     pageChanged = Signal(int)
     rolesChanged = Signal(list)
     roleOrderChanged = Signal(list)  # 拖放完成后，宿主同步角色菜单并标记工程已修改。
@@ -1020,11 +1008,14 @@ class PropertyPanel(QWidget):
         self._defer_pages = defer_pages
         self._pending_pages: dict[str, Generator] = {}
         self._pending_layout_index = 0
+        self._lyric_lines = ()  # Selected in the lyrics list
         self._layout_order: tuple[str, ...] = ()
         self._pending_rolls = (None, None)
         self._pending_before_state = False
         self._role_sample_allowed = True
         self._layout_output_size = None
+        self._layout_source_provider = None
+        self._layout_editor = None
         self._lit_bpm_source_provider = None
         self._section_parent = None
         self._style = (
@@ -1032,8 +1023,8 @@ class PropertyPanel(QWidget):
             if initial_style is not None else Style()
         )
         self._syncing = False
-        # 粒子设置对象（药丸切换）：anim / sing / scanline。三类粒子的
-        # 颜色/尺寸/数量独立保存，这里只是当前编辑目标，不写进样式。
+        # 粒子参数正在编辑哪一类：anim / sing / scanline，由演出轨选中的特效
+        # 决定。三类粒子的颜色/尺寸/数量独立保存，这个值不写进样式。
         self._fx_target = "sing"
         # 字重下拉最近一次重建对应的（字体库代际, 字体族），按槽位。
         # 代际或字体族变化才整表 clear+重填；选项不变时只调整选中项。
@@ -1097,7 +1088,6 @@ class PropertyPanel(QWidget):
         self._timing_page_builder = TimingPropertyPageBuilder(
             self,
             spin_factory=_spin,
-            tooltip_installer=install_fluent_tooltip,
         )
         self._background_page_builder = BackgroundPropertyPageBuilder(
             self,
@@ -1132,7 +1122,9 @@ class PropertyPanel(QWidget):
         self._roll_self_transition_combos: dict[str, object] = {}
         self._effects_page_builder = EffectsPropertyPageBuilder(
             self,
-            section_factory=self._new_section,
+            section_factory=lambda title, *, switch=False: effect_section(
+                title, switch=switch, parent=self._section_parent
+            ),
             spin_factory=_spin,
         )
         self._layout_page_builder = LayoutPropertyPageBuilder(
@@ -1140,16 +1132,16 @@ class PropertyPanel(QWidget):
             spin_factory=_spin,
             plain_card_factory=lambda: _plain_card(self._section_parent),
             glyph_segment_factory=_GlyphSegment,
-            layout_schematic_factory=_LayoutSchematic,
-            schematic_board_factory=_SchematicBoard,
+            layout_stage_factory=self._make_layout_stage,
+            layout_inspector_factory=self._make_layout_inspector,
+            layout_board_factory=LayoutBoard,
         )
+        from .roles.editor import RoleEditor
         self._role_page_builder = RolePropertyPageBuilder(
             self,
+            editor_factory=RoleEditor,
             plain_card_factory=lambda: _plain_card(self._section_parent),
             role_header_factory=_ResponsiveRoleHeader,
-            font_preview_factory=lambda parent: _FontPreviewWidget(
-                parent, compact=True
-            ),
             property_pair_factory=_ResponsivePropertyPair,
         )
         self._role_font_page_builder = RoleFontSettingsPageBuilder(
@@ -1367,15 +1359,11 @@ class PropertyPanel(QWidget):
             self._sync_subtitle_scheme_controls()
             if self._pending_before_state:
                 self._select_before_state()
-            self._font_preview_widget.setVisible(self.currentIndex() == 0)
-            self.set_role_sample_context_allowed(self._role_sample_allowed)
             self._sync_font_preview()
             for combo in scroll.findChildren(WheelFocusedFontComboBox):
                 combo.refresh_inheritance_caption()
         elif route == "layout":
             self._sync_layout_controls(self._pending_layout_index)
-            if self._layout_output_size:
-                self._sync_schematic_size(*self._layout_output_size)
         elif route == "timing":
             self._sync_timing_controls()
             if self._timing_scope_names:
@@ -1386,7 +1374,6 @@ class PropertyPanel(QWidget):
             self.set_rolls_state(*self._pending_rolls)
             self._pending_rolls = (None, None)
         elif route == "effects":
-            self._card_tabs = EffectsCardTabs(scroll)
             self._refresh_canvas_slider_ranges()
             self._sync_scanline_size_controls()
             self._refresh_scanline_role_combo()
@@ -1394,16 +1381,12 @@ class PropertyPanel(QWidget):
             if self._lit_bpm_source_provider is not None:
                 self._lit_bpm_controls.set_source_provider(self._lit_bpm_source_provider)
                 self.refresh_lit_bpm_source()
-            self._card_tabs.show()
 
     def _install_pages(self, pages) -> None:
         self._defer_pages = False
         self._section_parent = None
         for page, (route_key, label) in zip(pages, self._PAGE_SPECS):
             self._add_navigation_page(page, route_key, label)
-        # 导航随特效页显示，直接借用卡片标题行的空白区域。
-        if "effects" not in self._pending_pages:
-            self._card_tabs = EffectsCardTabs(self.widget(property_page_index("effects")))
         self._refresh_canvas_slider_ranges()
         self.setCurrentIndex(0)
         self.set_roles([])
@@ -1482,12 +1465,8 @@ class PropertyPanel(QWidget):
     def _on_page_changed(self, index: int) -> None:
         if self._pending_pages and self._stack.isVisible():
             self._update_page_loading(index)
-        if "font" not in self._pending_pages and hasattr(self, "_font_preview_widget"):
-            self._font_preview_widget.setVisible(
-                index == 0 and self._font_preview_requested
-            )
-            if index == 0 and self._font_preview_requested:
-                self._sync_font_preview()
+        if index == 0:
+            self._sync_font_preview()
         if index == property_page_index("effects") and "effects" not in self._pending_pages:
             # 特效页颜色条依赖 set_style 全量同步；任何只刷新子集的路径
             # 漏掉它们时，用户首次切到特效页会看到默认白色，点一下才显示
@@ -1573,6 +1552,8 @@ class PropertyPanel(QWidget):
     def set_project_generation(self, generation: int) -> None:
         """记录当前编辑的工程代号（宿主切换工程时推进）。"""
         if self._project_generation != generation:
+            if self._layout_editor is not None:
+                self._layout_editor.reject()
             self._singer_combo.close_stale_menu()
             if hasattr(self, "_layout_combo"):
                 self._layout_combo.close_stale_menu()
@@ -1734,7 +1715,7 @@ class PropertyPanel(QWidget):
             self._syncing = was_syncing
 
     def set_output_size(self, width: int, height: int) -> None:
-        """Update output-dependent preset resolution and layout schematic."""
+        """Update output-dependent preset resolution and layout canvas."""
         width = int(width)
         height = int(height)
         if width <= 0 or height <= 0:
@@ -1744,15 +1725,8 @@ class PropertyPanel(QWidget):
         if hasattr(self, '_line_band_enabled_switch'):
             self._sync_line_band_controls()
         self._layout_output_size = (width, height)
-        if "layout" not in self._pending_pages:
-            self._sync_schematic_size(width, height)
-
-    def _sync_schematic_size(self, width: int, height: int) -> None:
-        if hasattr(self, "_layout_schematic"):
-            self._layout_schematic.set_output_size(width, height)
-        if hasattr(self, "_schematic_board"):
-            self._schematic_board._sync(force=True)
-            self._schematic_board.updateGeometry()
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.set_output_size((width, height))
 
     def set_n3_template_lyrics_directory(self, path: Optional[Path]) -> None:
         """Set the project lyrics directory used for delayed bitmap lookup."""
@@ -1822,34 +1796,10 @@ class PropertyPanel(QWidget):
         self._sync_layout_editor_controls()
 
     def _sync_timing_controls(self) -> None:
-        timing = self._style.timing
-        self._line_lead_spin.setValue(timing.line_lead_in_ms)
-        self._line_tail_spin.setValue(timing.line_tail_ms)
-        self._line_offset_spin.setValue(timing.timing_offset_ms)
-        self._ruby_main_reading_units_check.setChecked(
-            self._style.ruby_main_progress_mode == "reading_units"
-        )
-        self._section_gap_spin.setValue(timing.section_gap_ms)
-        self._lane_gap_spin.setValue(timing.line_lane_gap_ms)
-        self._line_protect_spin.setValue(timing.line_protect_ms)
-        self._entry_anim_protect_spin.setValue(timing.entry_anim_protect_ms)
-        self._exit_anim_protect_spin.setValue(timing.exit_anim_protect_ms)
+        self._section_gap_spin.setValue(self._style.timing.section_gap_ms)
         # 时间卡片显示值按当前轴 scope 刷新（跟随副轴显示主轴值，
         # 非跟随副轴显示叠加 overrides 后的值）。
         self._sync_timing_scope_values()
-        self._section_ending_combo.setCurrentIndex(
-            max(0, self._section_ending_combo.findData(timing.section_ending_mode))
-        )
-        self._sync_entry_check.setChecked(timing.sync_entry)
-        self._sync_ending_check.setChecked(timing.sync_ending)
-        self._allow_animation_overlap_check.setChecked(
-            timing.allow_entry_exit_animation_overlap
-        )
-        self._sync_each_page_check.setChecked(timing.sync_each_page)
-        self._auto_fill_section_time_check.setChecked(
-            timing.auto_fill_section_time
-        )
-        self._sync_sync_each_page_enabled()
         self._apply_timing_scope_controls_state()
 
     def _sync_effects_controls(self) -> None:
@@ -1986,8 +1936,8 @@ class PropertyPanel(QWidget):
         self._sync_animation_directions()
         self._sync_lit_controls()
         self._sync_line_band_controls()
-        # 工程回填结束后统一重算详情摘要，覆盖信号被屏蔽的控件。
-        self._animation_card.refresh()
+        # 工程回填结束后统一刷新演出轨，覆盖信号被屏蔽的控件。
+        self._effect_board.refresh()
 
     def set_auto_appearance_track(self, track: object) -> None:
         """推送「跟随字体」大小推导基准的主轨（auto/role 档回显同源渲染）。
@@ -2119,35 +2069,14 @@ class PropertyPanel(QWidget):
         return self._font_tab_panel.current_left() or "japanese"
 
     def _sync_font_preview(self) -> None:
-        if "font" in self._pending_pages or not hasattr(self, "_font_preview_widget"):
-            return
-        inline_visible = self._font_preview_requested and self.currentIndex() == 0
-        if not inline_visible and not self._font_preview_widget.sample_window_visible():
-            return
-        self._font_preview_widget.set_preview_state(
-            self._style,
-            self.current_scheme_key(),
-            self.current_font_script(),
-        )
+        if "font" not in self._pending_pages and hasattr(self, "_role_editor"):
+            self._role_editor.refresh()
 
     def set_role_sample_context_allowed(self, allowed: bool) -> None:
-        """让独立样字窗跟随编辑工作区，恢复时补上隐藏期间的角色和样式修改。"""
+        """切换工作区时收起或恢复独立样字窗。"""
         self._role_sample_allowed = allowed
-        preview = getattr(self, "_font_preview_widget", None)
-        if preview is None:
-            return
-        was_visible = preview.sample_window_visible()
-        preview.set_sample_window_context_allowed(allowed)
-        if not was_visible and preview.sample_window_visible():
-            self._sync_font_preview()
-
-    def _toggle_font_preview(self) -> None:
-        self._font_preview_requested = not self._font_preview_requested
-        self._font_preview_widget.setVisible(
-            self.currentIndex() == 0 and self._font_preview_requested
-        )
-        if self._font_preview_requested:
-            self._sync_font_preview()
+        if hasattr(self, "_role_editor"):
+            self._role_editor.sync_sample_visibility()
 
     def _make_font_settings_page(
         self, subject: str, script: str, parent: QWidget
@@ -2327,6 +2256,8 @@ class PropertyPanel(QWidget):
         subject_index = 0 if self._font_tab_panel.current_right() == "main" else 1
         script_index = 0 if self._font_tab_panel.current_left() == "japanese" else 1
         self._font_tab_stack.setCurrentIndex(subject_index * 2 + script_index)
+        if hasattr(self, "_role_editor"):
+            self._role_editor.sync_selection()
 
     def _on_font_stroke2_toggled(
         self, field_name: str, width_spin: FluentSpinBox, checked: bool
@@ -2536,12 +2467,12 @@ class PropertyPanel(QWidget):
             control.setEnabled(enabled)
 
     def _sync_fx_particle_controls(self) -> None:
-        """按药丸当前目标回显粒子颜色/尺寸/数量。
+        """按正在编辑的特效回显粒子颜色/尺寸/数量。
 
         三类目标字段彻底解耦：入退场 ``anim_fx_*``、唱字装饰
         ``fx_particle_*``、扫字线粒子 ``scanline_effect_*``。颜色模式决定
         第三列显示双色槽还是来源下拉；取色层级只对来源配色四档启用；
-        入退场粒子数量固定，目标为入退场时数量控件隐藏。
+        入退场粒子数量固定，编辑入退场时不显示数量。
         """
 
         target = self._fx_target if self._fx_target in PARTICLE_TARGET_FIELDS else "sing"
@@ -2612,12 +2543,8 @@ class PropertyPanel(QWidget):
             self._fx_count_spin.blockSignals(True)
             try:
                 if count_field is None:
-                    # 入退场数量固定 14：控件保持可见但停用（用户口径：
-                    # 不可调不等于隐藏）。
-                    self._fx_count_spin.setVisible(True)
-                    self._fx_count_spin.setEnabled(False)
-                    self._fx_count_spin.setRange(1, 64)
-                    self._fx_count_spin.setValue(14)
+                    # 入退场的粒子数量固定，没有可调的内容。
+                    self._fx_count_spin.setVisible(False)
                 else:
                     self._fx_count_spin.setVisible(True)
                     self._fx_count_spin.setEnabled(True)
@@ -2665,11 +2592,7 @@ class PropertyPanel(QWidget):
                     spin.setValue(int(getattr(self._style, field, 600 if slot == "life_min" else 1200)) if field else 600)
                 finally:
                     spin.blockSignals(False)
-            show_life = target != "anim"
-            self._fx_life_mode_field.setVisible(show_life)
-            self._fx_life_min_field.setVisible(show_life and life_mode != "auto")
-            self._fx_life_max_field.setVisible(show_life and life_mode == "range")
-            self._fx_grid.refresh_layout()
+            self._sync_fx_life_fields()
 
             color1 = str(
                 getattr(self._style, fields["color"], "#FFFFFF") or "#FFFFFF"
@@ -2687,9 +2610,7 @@ class PropertyPanel(QWidget):
             theme = mode == "theme"
             self._fx_color_slot.setVisible(mode == "color")
             self._fx_particle_role_combo.setVisible(role)
-            if hasattr(self, "_fx_color_field"):
-                self._fx_color_field.setVisible(mode == "color" or role)
-            self._fx_particle_layers_combo.setEnabled(
+            self._fx_particle_layers_combo.setVisible(
                 mode in {"follow_before", "follow_after", "follow_mix", "role"}
             )
             if role:
@@ -2709,8 +2630,20 @@ class PropertyPanel(QWidget):
         finally:
             self._syncing = was_syncing
 
+    def _sync_fx_life_fields(self) -> None:
+        """入退场粒子跟随动画时长；火焰、闪电等唱字粒子的寿命也是固定的，都不显示寿命。"""
+        target = self._fx_target
+        kind = self._style.sing_fx
+        adjustable = target == "scanline" or (
+            target == "sing" and (kind == "none" or kind in CUSTOM_LIFE_SING_KINDS)
+        )
+        mode = self._fx_life_mode_combo.currentData()
+        self._fx_life_mode_field.setVisible(adjustable)
+        self._fx_life_min_field.setVisible(adjustable and mode != "auto")
+        self._fx_life_max_field.setVisible(adjustable and mode == "range")
+
     def _on_fx_target_changed(self, target: str) -> None:
-        """药丸切换当前编辑的粒子对象（不写样式）。"""
+        """换到当前特效的粒子参数（不写样式）。"""
 
         if target not in PARTICLE_TARGET_FIELDS or target == self._fx_target:
             return
@@ -2930,7 +2863,14 @@ class PropertyPanel(QWidget):
         size = self._ruby_slot_font_size(merged, slot)
         pct_field, px_field = self._RUBY_SIZE_RATIO_FIELDS[slot]
         if checked:
-            self._update_style(**{pct_field: self._ruby_size_pct_for(merged, size)})
+            # Only entering ratio mode relinks both widths. Later manual edits
+            # pin a single layer, even when changing the percentage again.
+            prefix = "ruby_latin_" if slot[1] == "latin" else "ruby_"
+            widths = (prefix + "stroke_width_px", prefix + "stroke2_width_px")
+            changes = self._scheme_local_inheritance_changes(*widths)
+            changes.update(dict.fromkeys(widths))
+            changes[pct_field] = self._ruby_size_pct_for(merged, size)
+            self._update_style(**changes)
         else:
             self._update_style(**{pct_field: 0, px_field: size})
 
@@ -3102,83 +3042,20 @@ class PropertyPanel(QWidget):
             }
         self._update_style(**changes)
 
-    def _make_character_layout_group(self, parent: QWidget) -> QWidget:
-        """左侧紧凑字符排版组，与智能水平共享幕布侧边区域。"""
-        group = QWidget(parent)
-        self._character_layout_section = group
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-
-        layout.addWidget(_subgroup_label("字符排版"))
-
-        fields = QWidget(group)
-        fields_layout = QHBoxLayout(fields)
-        fields_layout.setContentsMargins(0, 0, 0, 0)
-        fields_layout.setSpacing(8)
-
-        self._letter_spacing_spin = _spin(
-            -_LAYOUT_SIZE_MAX_PX, _LAYOUT_SIZE_MAX_PX, suffix=" px", cls=_CharacterSpacingSpinBox
-        )
-        self._letter_spacing_spin.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        bind(self._letter_spacing_spin.setToolTip,
-            "同一行内相邻字形之间的额外间距（N3 字間），可为负让文字收紧；"
-            "默认 7px 来自 N3。"
-        )
-        self._letter_spacing_spin.valueChanged.connect(
-            lambda value: self._update_layout_field(letter_spacing_px=value)
-        )
-        fields_layout.addWidget(_field("字间距", self._letter_spacing_spin))
-
-        self._space_width_spin = _spin(10, 100, suffix=" %", cls=_CharacterSpacingSpinBox)
-        self._space_width_spin.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        bind(self._space_width_spin.setToolTip,
-            "半角空格的渲染宽度相对原字体的百分比；日文歌词里的英文词间距用它微调。"
-        )
-        self._space_width_spin.valueChanged.connect(
-            lambda value: self._update_layout_field(space_width_percent=value)
-        )
-        fields_layout.addWidget(_field("空格宽度", self._space_width_spin))
-
-        layout.addWidget(fields)
-        return group
-
-    def _make_ruby_section(
-        self, parent: Optional[QWidget] = None, *, inline: bool = False
-    ) -> QWidget:
-        return self._layout_page_builder.make_ruby_section(parent, inline=inline)
-
     def _apply_main_colors_to_ruby(self) -> None:
         if self._syncing:
             return
-        # 只复制颜色和填充矩阵；装饰参数保持当前生效值（跟随中则先物化
-        # 快照），字体卡片里的描边尺寸不属于这个按钮的职责。
-        changes = self._ruby_independence_changes()
-        changes["ruby_karaoke_colors"] = deepcopy(self._current_karaoke_colors())
-        self._update_style(**changes)
+        self._update_style(
+            ruby_colors_follow_main=False,
+            ruby_karaoke_colors=deepcopy(self._current_karaoke_colors()),
+        )
 
     def _on_ruby_colors_follow_main_toggled(self, checked: bool) -> None:
-        if self._syncing:
-            return
-        if checked:
-            # 打开跟随：清空全部独立覆盖（配色矩阵 + 装饰参数），文字、
-            # 描边、装饰及填充全部实时同步主文字。
+        if not self._syncing:
             self._update_style(
-                ruby_colors_follow_main=True,
-                ruby_karaoke_colors=None,
-                **{
-                    field_name: None
-                    for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-                },
+                ruby_colors_follow_main=checked,
+                ruby_karaoke_colors=None if checked else deepcopy(self._effective_ruby_matrix()),
             )
-            return
-        # 关闭跟随：整卡快照当前生效值，颜色矩阵与装饰参数全部转为独立，
-        # 保证外观不跳变。
-        self._update_style(**self._ruby_independence_changes())
 
     def _sync_ruby_color_follow_controls(self) -> None:
         if not hasattr(self, "_ruby_colors_follow_main_check"):
@@ -3358,26 +3235,17 @@ class PropertyPanel(QWidget):
         self._update_shared_decoration(decoration_kind=new_kind)
 
     def _update_shared_decoration(self, **changes) -> None:
-        """装饰编辑按配色主体路由：主文字槽位是权威存储；注音在独立模式
-        下写自己的覆盖槽，跟随中编辑则先整卡快照退出跟随（与编辑注音填充
-        颜色的行为一致）。"""
+        """装饰和尺寸按当前对象单独编辑，保留未编辑的比例回退槽。"""
         routed = self._route_decoration_changes(changes)
         routed = self._implied_decoration_kind(routed)
         routed = self._seed_visible_decoration(routed, changes)
         if self._current_color_subject_key() == "ruby":
-            self._update_ruby_decoration(**routed)
-            return
-        shared = dict(routed)
-        if bool(self._scheme_value("ruby_colors_follow_main")):
-            # 跟随中：注音装饰实时读主文字，清掉遗留独立覆盖保持同步。
-            shared.update(
-                {
-                    ruby_field: None
-                    for field, ruby_field in _RUBY_DECORATION_SLOTS.items()
-                    if field in routed
-                }
-            )
-        self._update_style(**shared)
+            routed = {
+                _RUBY_DECORATION_SLOTS[field]: value
+                for field, value in routed.items()
+                if field in _RUBY_DECORATION_SLOTS
+            }
+        self._update_style(**routed)
 
     def _update_glow_strength(self, value: float) -> None:
         """发光强度是主文字槽位，走字前后与注音共用，不经注音路由。"""
@@ -3385,122 +3253,27 @@ class PropertyPanel(QWidget):
             return
         self._update_style(glow_strength=round(float(value), 2))
 
-    def _update_ruby_decoration(self, **changes) -> None:
-        snapshot: dict[str, object] = {}
-        if bool(self._scheme_value("ruby_colors_follow_main")):
-            snapshot.update(self._ruby_independence_changes())
-        snapshot.update(
-            {
-                _RUBY_DECORATION_SLOTS[field]: value
-                for field, value in changes.items()
-                if field in _RUBY_DECORATION_SLOTS
-            }
-        )
-        self._update_style(**snapshot)
-
     def _on_decoration_sync_toggled(self, checked: bool) -> None:
         if self._syncing:
             return
-        if checked:
-            # 开启同步：以走字前当前生效值为源，物化并复制到走字后；之后
-            # 任一侧编辑都会同时写两侧。发光宽度保持前后独立。
-            kind = self._scheme_value("decoration_kind_before")
-            kind = (
-                str(kind)
-                if kind is not None
-                else str(self._scheme_value("decoration_kind"))
-            )
-            concentration = self._scheme_value("glow_before_concentration_level")
-            concentration = (
-                int(concentration)
-                if concentration is not None
-                else int(self._scheme_value("glow_concentration_level"))
-            )
-            shadow_x = self._scheme_value("shadow_before_offset_x")
-            shadow_x = (
-                int(shadow_x)
-                if shadow_x is not None
-                else int(self._scheme_value("shadow_offset_x"))
-            )
-            shadow_y = self._scheme_value("shadow_before_offset_y")
-            shadow_y = (
-                int(shadow_y)
-                if shadow_y is not None
-                else int(self._scheme_value("shadow_offset_y"))
-            )
-            changes: dict[str, object] = {
-                "decoration_before_sync": True,
-                "decoration_kind_before": kind,
-                "decoration_kind": kind,
-                "glow_before_concentration_level": concentration,
-                "glow_concentration_level": concentration,
-                "shadow_before_offset_x": shadow_x,
-                "shadow_offset_x": shadow_x,
-                "shadow_before_offset_y": shadow_y,
-                "shadow_offset_y": shadow_y,
-            }
-            if not bool(self._scheme_value("ruby_colors_follow_main")):
-                # 注音独立模式同样以注音走字前值为源复制到走字后；发光
-                # 宽度不参与同步，保持各自槽位。
-                before_values = self._effective_ruby_decoration_values(
-                    after=False
-                )
-                after_field_by_before = {
-                    "ruby_decoration_kind_before": "ruby_decoration_kind",
-                    "ruby_glow_before_concentration_level": (
-                        "ruby_glow_concentration_level"
-                    ),
-                    "ruby_shadow_before_offset_x": "ruby_shadow_offset_x",
-                    "ruby_shadow_before_offset_y": "ruby_shadow_offset_y",
-                }
-                for before_field, after_field in after_field_by_before.items():
-                    changes[before_field] = before_values[before_field]
-                    changes[after_field] = before_values[before_field]
-            self._update_style(**changes)
-            return
-        # 关闭同步：把当前生效的走字前值物化到独立槽，外观不跳变。
-        kind = self._scheme_value("decoration_kind_before")
-        kind = (
-            str(kind)
-            if kind is not None
-            else str(self._scheme_value("decoration_kind"))
-        )
-        concentration = self._scheme_value("glow_before_concentration_level")
-        concentration = (
-            int(concentration)
-            if concentration is not None
-            else int(self._scheme_value("glow_concentration_level"))
-        )
-        shadow_x = self._scheme_value("shadow_before_offset_x")
-        shadow_x = (
-            int(shadow_x)
-            if shadow_x is not None
-            else int(self._scheme_value("shadow_offset_x"))
-        )
-        shadow_y = self._scheme_value("shadow_before_offset_y")
-        shadow_y = (
-            int(shadow_y)
-            if shadow_y is not None
-            else int(self._scheme_value("shadow_offset_y"))
-        )
-        changes: dict[str, object] = {
-            "decoration_before_sync": False,
-            "decoration_kind_before": kind,
-            "glow_before_concentration_level": concentration,
-            "shadow_before_offset_x": shadow_x,
-            "shadow_before_offset_y": shadow_y,
-        }
-        if not bool(self._scheme_value("ruby_colors_follow_main")):
-            # 注音独立模式：同步物化注音自己的走字前值；跟随模式继续镜像
-            # 主文字，不写入独立槽。
-            before_values = self._effective_ruby_decoration_values(after=False)
-            for field in (
-                "ruby_decoration_kind_before",
-                "ruby_glow_before_concentration_level",
-                "ruby_shadow_before_offset_x",
-                "ruby_shadow_before_offset_y",
-            ):
-                changes[field] = before_values[field]
+        # 前后同步仅复制有独立值的注音参数。两个空槽继续按字号缩放。
+        changes = {"decoration_before_sync": checked}
+        for after, before in _DECORATION_BEFORE_SLOTS.items():
+            value = self._scheme_value(before)
+            if value is None:
+                value = self._scheme_value(after)
+            changes[before] = value
+            if checked:
+                changes[after] = value
+            ruby_before = _RUBY_DECORATION_SLOTS[before]
+            ruby_after = _RUBY_DECORATION_SLOTS[after]
+            override = self._scheme_value(ruby_before)
+            if override is None:
+                override = self._scheme_value(ruby_after)
+            if override is not None:
+                changes[ruby_before] = override
+                if checked:
+                    changes[ruby_after] = override
         self._update_style(**changes)
 
     def _make_solid_fill_page(self) -> QWidget:
@@ -3688,15 +3461,8 @@ class PropertyPanel(QWidget):
         save_group_layout.setSpacing(0)
         save_group_layout.addWidget(self._save_scheme_button)
         save_group_layout.addWidget(self._save_scheme_menu_button)
+        save_group.setFixedSize(save_group_layout.sizeHint())
         row_layout.addWidget(save_group)
-
-        self._font_preview_button = caption(FluentPushButton("显示/隐藏预览", nav))
-        self._font_preview_button.setFixedSize(
-            self._font_preview_button.sizeHint().width(), 30
-        )
-        bind(self._font_preview_button.setToolTip, "显示或隐藏样式预览")
-        self._font_preview_button.clicked.connect(self._toggle_font_preview)
-        row_layout.addWidget(self._font_preview_button)
 
         themed(
             nav,
@@ -4102,15 +3868,14 @@ class PropertyPanel(QWidget):
         usage = (self._layout_usage_provider() or {}).get(name)
         if not usage:
             return ""
-        parts = []
         pages, lines = usage
-        if pages:
-            parts.append(t("{pages} 个页面", pages=pages))
-        if lines:
-            parts.append(t("{lines} 行歌词", lines=lines))
-        if not parts:
+        if not pages and not lines:
             return ""
-        return t("当前工程正在使用该布局（{usage}）。", usage='、'.join(parts))
+        if pages and lines:
+            detail = t("{pages} 个页面、{lines} 行歌词", pages=pages, lines=lines)
+        else:
+            detail = t("{pages} 个页面", pages=pages) if pages else t("{lines} 行歌词", lines=lines)
+        return t("当前工程正在使用该布局（{usage}）。", usage=detail)
 
     def _title_total_duration_ms(self) -> Optional[int]:
         if self._title_duration_provider is None:
@@ -4542,14 +4307,36 @@ class PropertyPanel(QWidget):
     def _make_animation_section(self) -> QFrame | Generator[None, None, QFrame]:
         return self._effects_page_builder.make_animation_section(incremental=True)
 
-    def _make_scanline_section(self) -> QFrame:
-        return self._effects_page_builder.make_scanline_section()
-
-    def _make_particle_section(self) -> QFrame:
-        return self._effects_page_builder.make_particle_section()
-
     def _make_post_filter_section(self) -> QFrame:
         return self._effects_page_builder.make_post_filter_section()
+
+    def _make_effect_board(self) -> QWidget:
+        return self._effects_page_builder.make_effect_board()
+
+    def select_effect(self, key: str) -> None:
+        """在特效页选中一个特效（键见 ``effect_track.SLOTS``）。"""
+        self._effect_board.select(key)
+
+    def set_effect_lines(self, rows: tuple, effects: tuple, text: str = "") -> None:
+        """歌词列表里选中的行号、各行的 ``LineEffects``，以及单选时的歌词文字。"""
+        self._effect_lines = rows, effects, text
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.set_lines(rows, effects, text)
+
+    def show_line_effects(self) -> None:
+        """翻到特效页，只编辑选中的行。页面还没建好时，建好后再切换。"""
+        self._effect_scope = "lines"
+        self.setCurrentIndex(property_page_index("effects"))
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.set_scope("lines")
+
+    def flush_line_effects(self) -> None:
+        """把还没写出去的逐行改动立刻交给宿主。"""
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.lines.flush()
 
     def _sync_post_filter_controls(self) -> None:
         if not hasattr(self, "_post_filter_enabled_switch"):
@@ -4560,9 +4347,6 @@ class PropertyPanel(QWidget):
         self._post_filter_enabled_switch.blockSignals(False)
         self._post_filter_stack.set_filters(getattr(self._style, "post_filters", ()))
         self._post_filter_stack.setEnabled(enabled)
-
-    def _make_viewport_section(self) -> QFrame:
-        return self._layout_page_builder.make_viewport_section()
 
     def _make_layout_navigation(self, parent: QWidget) -> QFrame:
         """行结构卡片顶部的布局方案导航条。"""
@@ -4649,29 +4433,6 @@ class PropertyPanel(QWidget):
         )
         return nav
 
-    def _make_smart_horizontal_field(self, parent: QWidget) -> QWidget:
-        """布局方案导航下方的智能水平配置。"""
-        self._smart_horizontal_combo = _WheelFocusedComboBox(parent)
-        _compact_control(self._smart_horizontal_combo)
-        self._smart_horizontal_combo.setFixedWidth(180)
-        for label, value in [
-            ("左右余白对齐", "equal_margins"),
-            ("中心位置对齐", "center_position"),
-            ("不调整", "none"),
-        ]:
-            add_choice(self._smart_horizontal_combo, label, value)
-        bind(self._smart_horizontal_combo.setToolTip,
-            "智能水平配置：短行自动向画面中央收拢。左右余白对齐 = "
-            "按页整体判断（N3 默认）；中心位置对齐 = 逐行判断；"
-            "不调整 = 行永远贴左右边距，同时关闭单行页居中。"
-        )
-        self._smart_horizontal_combo.currentIndexChanged.connect(
-            lambda _index: self._update_layout_field(
-                smart_horizontal=self._smart_horizontal_combo.currentData()
-            )
-        )
-        return _field("智能水平", self._smart_horizontal_combo)
-
     def _make_layout_assignment_actions(self, parent: QWidget) -> QWidget:
         """行结构工作区右上角的批量布局操作。"""
         assign_btn_row = QWidget(parent)
@@ -4703,14 +4464,181 @@ class PropertyPanel(QWidget):
             assign_btn_layout.addWidget(btn, 1)
         return assign_btn_row
 
-    def _make_row_structure_section(self) -> QFrame:
-        return self._layout_page_builder.make_row_structure_section()
+    def _make_layout_section(self) -> QFrame:
+        return self._layout_page_builder.make_layout_section()
 
-    def _make_vertical_layout_section(self) -> QFrame:
-        return self._layout_page_builder.make_vertical_section()
+    def _make_layout_project_section(self) -> QFrame:
+        return self._layout_page_builder.make_project_section()
 
-    def _make_overlap_section(self) -> QFrame:
-        return self._timing_page_builder.make_overlap_section()
+    def _make_layout_stage(self, parent: QWidget) -> QWidget:
+        """The canvas on the layout page. It edits the project directly."""
+        from .layout_stage import LayoutStage
+
+        stage = LayoutStage(self._editable_layout(), self._style, self._layout_output_size or (1920, 1080),
+                            parent=parent)
+        stage.set_provider(self._layout_source_provider and self._read_layout_source)
+        stage.show_lines(self._lyric_lines)
+        stage.edited.connect(self._on_layout_stage_edited)
+        stage.expandRequested.connect(self._open_layout_editor)
+        return stage
+
+    def _make_layout_inspector(self, whole: QWidget, row: QWidget, ruby: QWidget, parent: QWidget) -> QWidget:
+        """The settings next to that canvas. They follow its selection."""
+        from .layout_inspector import LayoutInspector
+
+        inspector = LayoutInspector(whole, row, ruby, parent)
+        inspector.chosen.connect(self._on_layout_object_chosen)
+        inspector.addRequested.connect(self._on_add_layout_row)
+        self._layout_stage.changed.connect(self._sync_layout_inspector)
+        return inspector
+
+    def _on_layout_object_chosen(self, target) -> None:
+        self._layout_stage.canvas.set_selection(
+            {target} if isinstance(target, int) else (), ruby=target == "ruby")
+
+    def _sync_layout_inspector(self) -> None:
+        if "layout" in self._pending_pages:
+            return
+        canvas = self._layout_stage.canvas
+        layout, vertical = self._editable_layout(), self._style.vertical
+        count = len(layout.line_alignments)
+        rows = {row for row in canvas.selection if row < count}
+        free = bool(layout.line_offsets_y)
+        syncing, self._syncing = self._syncing, True
+        try:
+            self._layout_mode_combo.setCurrentIndex(self._layout_mode_combo.findData(free))
+            self._lower_ruby_hint.setVisible(self._style.lower_ruby_enabled and not vertical)
+            if len(rows) == 1:
+                row = next(iter(rows))
+                align, x, y = row_specs(layout)[row]
+                self._row_align_seg.setValue(align)
+                self._row_x_spin.setValue(x)
+                self._row_y_spin.setValue(y)
+                self._row_align_field.setVisible(not vertical)
+                self._row_y_field.setVisible(free)
+                self._row_grid.refresh_layout()
+                if free or vertical or count == 1:
+                    bind(self._row_hint.setText, "也可以在画布上拖动这一行，或用方向键微调。")
+                else:
+                    bind(self._row_hint.setText,
+                         "规则布局共用行间距，上下拖动会改变它。要单独移动这一行，请在「整体」里把「行排列」改为自由布局。")
+            elif rows:
+                bind(self._row_hint.setText, "已选 {count} 行。可以在画布上一起拖动，或用方向键微调。", count=len(rows))
+            self._row_grid.setVisible(len(rows) == 1)
+            self._row_delete_button.setVisible(len(rows) == 1 and count > 1)
+        finally:
+            self._syncing = syncing
+        self._layout_inspector.follow(count, rows, canvas.ruby)
+        self._sync_row_distance()
+
+    def _sync_row_distance(self) -> None:
+        """How far the selected row is from the edges of the picture, also while it is dragged."""
+        canvas = self._layout_stage.canvas
+        boxes, shifts = canvas.geometry_rows()
+        row = next(iter(canvas.selection)) if len(canvas.selection) == 1 else len(boxes)
+        self._row_distance.setVisible(row < len(boxes))
+        if row < len(boxes):
+            box, (width, height) = boxes[row], canvas.output
+            detail = t("左 {l} · 右 {r} · 上 {u} · 下 {d} px", l=round(box.left()), r=round(width - box.right()),
+                       u=round(box.top()), d=round(height - box.bottom()))
+            if shifts[row]:
+                detail += "\n" + t("智能水平调整 {value} px", value=f"{round(shifts[row]):+d}")
+            self._row_distance.setText(detail)
+        # A second line would squeeze the settings above it for one paint.
+        for group in (self._layout_row_group, self._layout_row_group.parentWidget()):
+            group.layout().activate()
+
+    def _edit_layout_row(self, edit) -> None:
+        """Change the row selected on the canvas."""
+        rows = self._layout_stage.canvas.selection
+        if self._syncing or len(rows) != 1:
+            return
+        current = self._editable_layout()
+        updated = edit(current, next(iter(rows)))
+        if updated != current:
+            self._apply_edited_layout(updated)
+
+    def _on_row_align_changed(self, align: str) -> None:
+        self._edit_layout_row(lambda layout, row: realign(layout, row, align))
+
+    def _on_row_offset_changed(self, field: str, value: int) -> None:
+        def edit(layout, row):
+            values = offsets(getattr(layout, field), len(layout.line_alignments))
+            values[row] = value
+            return replace(layout, **{field: values})
+
+        self._edit_layout_row(edit)
+
+    def _on_layout_mode_changed(self, free: bool) -> None:
+        if not self._syncing:
+            layout = self._editable_layout()
+            self._apply_edited_layout(replace(layout, line_offsets_y=[0] * len(layout.line_alignments) if free else []))
+
+    def _on_add_layout_row(self) -> None:
+        current = self._editable_layout()
+        updated = resize_rows(current)
+        if updated != current:
+            self._apply_edited_layout(updated)
+            self._on_layout_object_chosen(0 if current.line_y_position == "bottom" else len(current.line_alignments))
+
+    def _on_delete_layout_row(self) -> None:
+        self._edit_layout_row(resize_rows)
+        self._on_layout_object_chosen("whole")
+
+    def _on_layout_stage_edited(self, layout, commit: bool) -> None:
+        if commit and layout != self._editable_layout():
+            self._apply_edited_layout(layout)
+            self._sync_layout_editor_controls()
+        self._sync_row_distance()
+
+    def set_layout_source_provider(self, provider):
+        """``provider(layout_index)`` returns the lyrics and video for editing that layout."""
+        self._layout_source_provider = provider
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.set_provider(provider and self._read_layout_source)
+
+    def _read_layout_source(self):
+        self._layout_stage.set_appearance(self._style)  # Title edits do not refresh the canvas themselves.
+        index = self._current_layout_index()
+        return replace(self._layout_source_provider(index), layout_index=index)
+
+    def refresh_layout_source(self) -> None:
+        """The lyrics or the background video changed."""
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.reload()
+
+    def _editable_layout(self):
+        source = self._current_layout_source()
+        return replace(source, line_alignments=self._current_layout_alignments())
+
+    def _open_layout_editor(self) -> None:
+        """Move the canvas and its settings into a larger window until that closes."""
+        from krok_helper.qfluent_compat import show_modeless_dialog
+        from .layout_editor import LayoutEditor
+
+        if self._layout_editor is not None:
+            self._layout_editor.raise_()
+            self._layout_editor.activateWindow()
+            return
+        editor = self._layout_editor = LayoutEditor(
+            self._layout_board, lambda: self._layout_usage_text(self._editable_layout().name), self)
+        editor.undoRequested.connect(self.undoRequested)
+        editor.redoRequested.connect(self.redoRequested)
+
+        def closed(_result: int) -> None:
+            self._layout_editor = None
+
+        editor.finished.connect(closed)
+        show_modeless_dialog(editor)
+
+    def _apply_edited_layout(self, layout):
+        index = self._current_layout_index()
+        changes = {key: getattr(layout, key) for key in LYRICS_LAYOUT_GEOMETRY_FIELDS}
+        if not index and self._style.horizontal_margin_px != layout.horizontal_margin_px:
+            changes.update(upper_line_left_margin_px=layout.horizontal_margin_px,
+                           lower_line_right_margin_px=layout.horizontal_margin_px)
+        self._update_style(_force_global=True, dual_line_layout=True, line_horizontal_layout="asymmetric",
+                           **self._layout_controller.field_changes(self._style, index, changes))
 
     def _on_line_position_changed(self, _value: str = "") -> None:
         self._update_layout_field(
@@ -4727,6 +4655,7 @@ class PropertyPanel(QWidget):
             bind(self._vertical_margin_label.setText, "上余白" if position == "top" else "下余白")
         if hasattr(self, "_vertical_margin_field"):
             self._vertical_margin_field.setVisible(position != "center")
+            self._layout_whole_grid.refresh_layout()
 
     def _on_horizontal_margin_changed(self, value: int) -> None:
         if self._current_layout_index() > 0:
@@ -4785,6 +4714,29 @@ class PropertyPanel(QWidget):
             return
         self._refresh_layout_combo(selected=resolved)
         self._sync_layout_editor_controls()
+
+    def follow_lyric_lines(self, lines) -> None:
+        """歌词列表选中了这些行：布局页切换到它们用的布局，并翻到所在页。"""
+        if not lines:
+            return
+        self._lyric_lines = tuple(lines)
+        index = line_layout_index(self._style, lines[0])
+        if index != self._current_layout_index():
+            self.select_layout_index(index)
+        if hasattr(self, "_layout_stage"):
+            self._layout_stage.show_lines(lines)
+
+    def refollow_lyric_lines(self, old, new) -> None:
+        """撤销或重做换掉了整条轨道；跟随的行若换回了别的布局，布局页也换回去。"""
+        pairs = [
+            (before, after)
+            for before, after in zip(old.lines, new.lines)
+            if any(before is line for line in self._lyric_lines)
+        ]
+        if pairs:
+            self._lyric_lines = tuple(after for _, after in pairs)
+            if pairs[0][0].layout_index != pairs[0][1].layout_index:
+                self.follow_lyric_lines(self._lyric_lines)
 
     def current_layout_index(self) -> int:
         """当前选中的布局条目（0 = 默认布局；布局库「保存当前」用）。"""
@@ -4897,15 +4849,15 @@ class PropertyPanel(QWidget):
             self._horizontal_margin_spin.setValue(int(values["horizontal_margin_px"]))
             self._sync_character_layout_controls()
             self._force_top_bottom_check.setChecked(bool(values["force_top_bottom_n3"]))
-            self._rebuild_line_alignment_rows()
             self._sync_vertical_margin_enabled()
         finally:
             self._syncing = was_syncing
-        self._refresh_layout_schematic()
+        self._refresh_layout_stage()
 
     def _on_layout_combo_changed(self) -> None:
         if self._syncing:
             return
+        self._lyric_lines = ()  # Undo must not switch away from the user's own choice.
         self._refresh_layout_combo()
         self._sync_layout_editor_controls()
 
@@ -5008,40 +4960,11 @@ class PropertyPanel(QWidget):
             return
         self.defaultLayoutSaveRequested.emit(index)
 
-    def _make_line_alignments_box(self, parent: QWidget) -> QWidget:
-        """行布局编辑器（示意图右侧列）：每行一个对齐按钮组，自上而下即
-        第 1、2、…行——顺序即语义，不再需要「第N行」标签（N3 同款）。"""
-        box = self._line_alignments_box = QWidget(parent)
-        root = QVBoxLayout(box)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(6)
-        root.addWidget(_subgroup_label("行布局"))
-
-        self._line_alignment_rows_host = QWidget(box)
-        self._line_alignment_rows = QVBoxLayout(self._line_alignment_rows_host)
-        self._line_alignment_rows.setContentsMargins(0, 0, 0, 0)
-        self._line_alignment_rows.setSpacing(6)
-        root.addWidget(self._line_alignment_rows_host)
-
-        self._add_line_alignment_btn = caption(FluentPushButton("添加一行", box))
-        self._add_line_alignment_btn.setMinimumHeight(30)
-        bind(self._add_line_alignment_btn.setToolTip,
-            "底部锚定时在上方插入一行（复制第一行对齐），顶部/居中锚定时在下方"
-            "追加一行（复制最后一行对齐）——与 N3 一致。"
-        )
-        self._add_line_alignment_btn.clicked.connect(
-            lambda _checked=False: self._on_add_line_alignment()
-        )
-        root.addWidget(self._add_line_alignment_btn)
-        root.addStretch(1)
-        self._rebuild_line_alignment_rows()
-        return box
-
     def _current_layout_alignments(self) -> list:
         source = self._current_layout_source()
         alignments = list(source.line_alignments) or ["left"]
         # 旧项目可能仍带「单行 / 居中 / 逐行独立」字段。新界面不再
-        # 暴露这两个模式开关，因此把它们投影成右侧「行布局」的直接行列表。
+        # 暴露这两个模式开关，因此把它们投影成逐行对齐的列表。
         if not self._style.dual_line_layout:
             if self._style.line_horizontal_layout == "center":
                 return ["center"]
@@ -5054,151 +4977,15 @@ class PropertyPanel(QWidget):
             return [self._style.row1_align, self._style.row2_align]
         return alignments
 
-    def _current_layout_offsets(self) -> list[int]:
-        count = len(self._current_layout_alignments())
-        offsets = list(self._current_layout_source().line_offsets_x)
-        return (offsets + [0] * count)[:count]
-
-    def _on_line_offset_changed(self, index: int, value: int) -> None:
-        if self._syncing:
+    def _refresh_layout_stage(self) -> None:
+        if "layout" in self._pending_pages or not hasattr(self, "_layout_stage"):
             return
-        offsets = self._current_layout_offsets()
-        if not 0 <= index < len(offsets) or offsets[index] == value:
-            return
-        offsets[index] = value
-        self._update_layout_field(line_offsets_x=offsets)
+        self._layout_stage.set_appearance(self._style)
+        self._layout_stage.switch_to(self._current_layout_index(), self._editable_layout())
+        self._sync_layout_inspector()
 
-    def _update_direct_line_alignments(
-        self, alignments: list[str], offsets: list[int] | None = None,
-    ) -> None:
-        """行列表是新 UI 的唯一水平布局来源，写入时将旧模式归一化。"""
-        normalized = [_normalize_horizontal_align(value) for value in alignments]
-        if offsets is None:
-            offsets = self._current_layout_offsets()
-        offsets = (list(offsets) + [0] * len(normalized))[:len(normalized)]
-        index = self._current_layout_index()
-        if index <= 0:
-            self._update_style(
-                line_alignments=normalized,
-                line_offsets_x=offsets,
-                dual_line_layout=True,
-                line_horizontal_layout="asymmetric",
-            )
-            return
-        layouts = list(self._style.layouts)
-        layouts[index - 1] = replace(
-            layouts[index - 1], line_alignments=normalized, line_offsets_x=offsets
-        )
-        self._update_style(
-            layouts=layouts,
-            dual_line_layout=True,
-            line_horizontal_layout="asymmetric",
-        )
-
-    def _rebuild_line_alignment_rows(self) -> None:
-        while self._line_alignment_rows.count():
-            item = self._line_alignment_rows.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        alignments = self._current_layout_alignments()
-        offsets = self._current_layout_offsets()
-        removable = len(alignments) > 1
-        for index, align in enumerate(alignments):
-            row = QWidget(self._line_alignment_rows_host)
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(6)
-            seg = _GlyphSegment(_ALIGN_SEGMENT_OPTIONS, row)
-            bind(seg.setToolTip, "第 {row} 行对齐", row=index + 1)
-            seg.setValue(align)  # 先设值再连信号，避免建行时误触更新
-            seg.valueChanged.connect(
-                lambda value, idx=index: self._on_line_alignment_changed(idx, value)
-            )
-            remove_btn = FluentTransparentToolButton(FIF.CLOSE, row)
-            bind(remove_btn.setToolTip, "删除此行")
-            remove_btn.setEnabled(removable)
-            remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            remove_btn.clicked.connect(
-                lambda _checked=False, idx=index: self._on_remove_line_alignment(idx)
-            )
-            offset_spin = _spin(-16_384, 16_384, suffix=" px", cls=_LineOffsetSpinBox)
-            offset_spin.setObjectName(f"line_offset_x_{index}")
-            bind(offset_spin.setToolTip, "第 {row} 行额外水平偏移：正值向右，负值向左", row=index + 1)
-            offset_spin.setValue(offsets[index])
-            offset_spin.valueChanged.connect(
-                lambda value, idx=index: self._on_line_offset_changed(idx, value)
-            )
-            row_layout.addWidget(seg, 0)
-            row_layout.addWidget(offset_spin, 0)
-            row_layout.addStretch(1)
-            row_layout.addWidget(remove_btn, 0)
-            self._line_alignment_rows.addWidget(row)
-        self._add_line_alignment_btn.setEnabled(len(alignments) < 8)
-
-    def _on_line_alignment_changed(self, index: int, value: str) -> None:
-        if self._syncing:
-            return
-        alignments = self._current_layout_alignments()
-        if not (0 <= index < len(alignments)) or alignments[index] == value:
-            return
-        alignments[index] = value
-        self._update_direct_line_alignments(alignments)
-
-    def _on_add_line_alignment(self) -> None:
-        alignments = self._current_layout_alignments()
-        if len(alignments) >= 8:
-            return
-        offsets = self._current_layout_offsets()
-        if self._current_layout_source().line_y_position == "bottom":
-            offsets.insert(0, 0)
-            alignments.insert(0, alignments[0])
-        else:
-            alignments.append(alignments[-1])
-            offsets.append(0)
-        self._update_direct_line_alignments(alignments, offsets)
-        self._rebuild_line_alignment_rows()
-
-    def _on_remove_line_alignment(self, index: int) -> None:
-        alignments = self._current_layout_alignments()
-        if len(alignments) <= 1 or not (0 <= index < len(alignments)):
-            return
-        offsets = self._current_layout_offsets()
-        del offsets[index]
-        del alignments[index]
-        self._update_direct_line_alignments(alignments, offsets)
-        self._rebuild_line_alignment_rows()
-
-    def _refresh_layout_schematic(self) -> None:
-        if "layout" in self._pending_pages or not hasattr(self, "_layout_schematic"):
-            return
-        values = self._current_layout_values()
-        style = self._style
-        self._layout_schematic.set_state(
-            mode="asymmetric",
-            dual_line=True,
-            alignments=self._current_layout_alignments(),
-            offsets_x=self._current_layout_offsets(),
-            y_position=values["line_y_position"],
-            y_margin=int(values["line_y_margin_px"]),
-            gap=int(values["line_gap_px"]),
-            h_margin=int(values["horizontal_margin_px"]),
-            font_px=int(style.font_size_px or 70),
-            vertical=bool(style.vertical),
-        )
-
-    def _make_timing_section(self) -> QFrame:
-        return self._timing_page_builder.make_section()
-
-    def _sync_sync_each_page_enabled(self) -> None:
-        """Enable the child option only while either synchronization mode is active."""
-
-        if not hasattr(self, "_sync_each_page_check"):
-            return
-        self._sync_each_page_check.setEnabled(
-            self._sync_entry_check.isChecked()
-            or self._sync_ending_check.isChecked()
-        )
+    def _make_timing_sections(self) -> Generator[QWidget, None, None]:
+        return self._timing_page_builder.make_sections()
 
     # -- 时间卡片按轴（scope）------------------------------------------------
 
@@ -5245,6 +5032,7 @@ class PropertyPanel(QWidget):
                 combo.setCurrentIndex(self._timing_scope_index)
             finally:
                 combo.blockSignals(False)
+            self._timing_scope_card.setVisible(len(self._timing_scope_names) > 1)
         self._syncing = True
         try:
             self._sync_timing_scope_values()
@@ -5306,40 +5094,26 @@ class PropertyPanel(QWidget):
         if combo is None:
             return
         timing = self._timing_scope_timing_view()
-        self._line_lead_spin.setValue(timing.line_lead_in_ms)
-        self._line_tail_spin.setValue(timing.line_tail_ms)
+        self._line_lead_slider.setValue(timing.line_lead_in_ms)
+        self._line_tail_slider.setValue(timing.line_tail_ms)
         self._line_offset_spin.setValue(timing.timing_offset_ms)
         self._section_ending_combo.setCurrentIndex(
-            max(
-                0,
-                self._section_ending_combo.findData(timing.section_ending_mode),
-            )
+            max(0, self._section_ending_combo.findData(timing.section_ending_mode))
         )
         self._lane_gap_spin.setValue(timing.line_lane_gap_ms)
         self._line_protect_spin.setValue(timing.line_protect_ms)
         self._entry_anim_protect_spin.setValue(timing.entry_anim_protect_ms)
         self._exit_anim_protect_spin.setValue(timing.exit_anim_protect_ms)
-        # 重叠设置随轴回显：胶囊先于开关设值，再统一按开关恢复可用性。
         self._overlap_fallback_switch.setCurrentItem(timing.overlap_fallback_mode)
-        self._allow_inter_page_line_overlap_check.setChecked(
-            timing.allow_inter_page_line_overlap
-        )
-        self._overlap_fallback_switch.setEnabled(
-            not timing.allow_inter_page_line_overlap
-        )
-        self._sync_entry_check.setChecked(timing.sync_entry)
-        self._sync_ending_check.setChecked(timing.sync_ending)
-        self._sync_each_page_check.setChecked(timing.sync_each_page)
-        self._ruby_main_reading_units_check.setChecked(
-            timing.ruby_main_progress_mode == "reading_units"
-        )
-        self._allow_animation_overlap_check.setChecked(
+        self._avoid_overlap_switch.setChecked(not timing.allow_inter_page_line_overlap)
+        self._sync_entry_switch.setChecked(timing.sync_entry)
+        self._sync_ending_switch.setChecked(timing.sync_ending)
+        self._sync_range_switch.setCurrentItem("pages" if timing.sync_each_page else "edges")
+        self._ruby_main_progress_switch.setCurrentItem(timing.ruby_main_progress_mode)
+        self._allow_animation_overlap_switch.setChecked(
             timing.allow_entry_exit_animation_overlap
         )
-        self._auto_fill_section_time_check.setChecked(
-            timing.auto_fill_section_time
-        )
-        self._sync_sync_each_page_enabled()
+        self._auto_fill_section_time_switch.setChecked(timing.auto_fill_section_time)
 
     def _apply_timing_scope_controls_state(self) -> None:
         """跟随主字幕的副轴：卡片整体只读；跟随开关仅副轴可见。"""
@@ -5353,28 +5127,16 @@ class PropertyPanel(QWidget):
         read_only = index > 0 and follow
         for control in getattr(self, "_timing_scope_managed_controls", ()) or ():
             control.setEnabled(not read_only)
-        # 「启用行间重叠」勾选时收尾策略无效：通用恢复循环会重新启用胶囊，
-        # 这里在可编辑态下按开关重新压掉（只读态两者都保持禁用）。
-        fallback_switch = getattr(self, "_overlap_fallback_switch", None)
-        overlap_check = getattr(self, "_allow_inter_page_line_overlap_check", None)
-        if (
-            fallback_switch is not None
-            and overlap_check is not None
-            and not read_only
-            and overlap_check.isChecked()
-        ):
-            fallback_switch.setEnabled(False)
-        follow_check = getattr(self, "_timing_follow_check", None)
-        if follow_check is not None:
-            follow_check.blockSignals(True)
+        follow_switch = getattr(self, "_timing_follow_switch", None)
+        if follow_switch is not None:
+            self._timing_follow_row.setVisible(index > 0)
+            self._timing_scope_grid.refresh_layout()
+            follow_switch.blockSignals(True)
             try:
-                follow_check.setVisible(index > 0)
-                follow_check.setChecked(follow)
+                follow_switch.setChecked(follow)
             finally:
-                follow_check.blockSignals(False)
-        # 只读恢复时，每句同步子开关的可用性要重新按同步开关计算。
-        if not read_only:
-            self._sync_sync_each_page_enabled()
+                follow_switch.blockSignals(False)
+            follow_switch.update()
 
     def _route_timing_scope_changes(self, changes: dict) -> bool:
         """scope>0 时拦截时间字段编辑：非跟随改道发信号，跟随直接忽略。
@@ -5413,7 +5175,7 @@ class PropertyPanel(QWidget):
         return button
 
     def _fx_color_button(self, slot: str, color: str) -> ColorButton:
-        """粒子目标颜色按钮（槽位在当前药丸目标里解析真实字段）。"""
+        """粒子颜色按钮（槽位在正在编辑的那类粒子里解析真实字段）。"""
 
         button = ColorButton(color)
         self._wire_color_edit_session(button)
@@ -5778,14 +5540,6 @@ class PropertyPanel(QWidget):
         ]
         self._update_style(scanline_image_color_layers=",".join(tokens))
 
-    def _scanline_image_missing(self) -> bool:
-        """素材是否处于「两级查找都失败」状态（仅提示用）。"""
-
-        path = str(getattr(self._style, "scanline_image_path", "") or "").strip()
-        if not path:
-            return False
-        return not scanline_image_available(path)
-
     def _reset_line_band_tint(self) -> None:
         preset = band_preset(
             preset_id_for_image(self._style.line_band_image or "") or ""
@@ -5860,12 +5614,6 @@ class PropertyPanel(QWidget):
         data = self._color_subject_combo.currentData()
         return "ruby" if data == "ruby" else "main"
 
-    def _scheme_glow_radius(self, *, after: bool) -> int:
-        value = int(
-            self._scheme_value("glow_after_radius_px" if after else "glow_before_radius_px")
-        )
-        return max(value, 0)
-
     def _current_karaoke_colors(self) -> KaraokeColors:
         return self._style_controller.current_karaoke_colors(
             self._style,
@@ -5899,17 +5647,6 @@ class PropertyPanel(QWidget):
         if isinstance(value, KaraokeColors):
             return deepcopy(value)
         return self._current_karaoke_colors()
-
-    def _ruby_independence_changes(self) -> dict[str, object]:
-        """退出「跟随主文字」的整卡快照：矩阵取当前生效矩阵，装饰参数按
-        渲染同款回退物化（只填 None 槽），外观不跳变。"""
-        merged = style_for_role(self._style, self._current_custom_scheme_name())
-        changes: dict[str, object] = {
-            "ruby_colors_follow_main": False,
-            "ruby_karaoke_colors": deepcopy(self._effective_ruby_matrix()),
-        }
-        changes.update(materialize_ruby_decoration_changes(merged))
-        return changes
 
     def _effective_ruby_decoration_values(self, *, after: bool) -> dict[str, object]:
         """注音装饰的生效值：覆盖槽有值取槽值，否则按渲染回退物化。"""
@@ -5989,12 +5726,15 @@ class PropertyPanel(QWidget):
         """
         if not hasattr(self, "_fill_mode_combo"):
             return
+        if hasattr(self, "_role_editor"):
+            self._role_editor.sync_selection()
         self._sync_radial_gradient_dialog()
         fill = self._current_paint_fill()
         # 判重必须带上「当前编辑的是哪一格颜色」（方案 / before-after / 图层）：
         # 换格子时新旧填充可能恰好相等，但可见性等仍要按新格子重算。
         slot = (
             self._current_scheme_key(),
+            self._current_color_subject_key(),
             self._current_color_state_key(),
             self._current_color_layer_key(),
         )
@@ -6015,16 +5755,19 @@ class PropertyPanel(QWidget):
                 self._fill_mode_combo.setCurrentIndex(mode_index)
                 self._fill_editor_stack.setCurrentIndex(_fill_stack_index(fill.mode))
                 self._fill_editor_stack.updateGeometry()
-                self._gradient_editor.set_orientation(fill.mode)
-                self._arrange_stop_editor(
-                    self._gradient_editor_layout,
-                    self._gradient_bar_field,
-                    self._gradient_color_field,
-                    self._gradient_position_field,
-                    vertical=fill.mode == "gradient_vertical",
-                    footer=self._gradient_footer,
-                    actions=self._gradient_actions_row,
-                )
+                if hasattr(self, "_role_fill_toolbar"):
+                    self._role_fill_toolbar.select(fill.mode)
+                else:
+                    self._gradient_editor.set_orientation(fill.mode)
+                    self._arrange_stop_editor(
+                        self._gradient_editor_layout,
+                        self._gradient_bar_field,
+                        self._gradient_color_field,
+                        self._gradient_position_field,
+                        vertical=fill.mode == "gradient_vertical",
+                        footer=self._gradient_footer,
+                        actions=self._gradient_actions_row,
+                    )
                 self._gradient_linear_options_row.setVisible(is_linear)
                 self._gradient_radial_options_grid.setVisible(is_radial)
             self._ruby_horizontal_gradient_with_main_check.setVisible(
@@ -6078,6 +5821,8 @@ class PropertyPanel(QWidget):
                 self._sync_split_stop_controls()
             if previous is None or previous.image_path != fill.image_path:
                 self._paint_image_path_edit.setText(fill.image_path)
+                if hasattr(self, "_paint_image_reload_btn"):
+                    self._paint_image_reload_btn.setEnabled(bool(fill.image_path))
             if previous is None or previous.image_scale_pct != fill.image_scale_pct:
                 self._paint_image_scale_spin.setValue(fill.image_scale_pct)
             if hasattr(self, "_paint_material_kind_combo"):
@@ -6152,6 +5897,8 @@ class PropertyPanel(QWidget):
         is_shadow = decoration_kind in {"shadow", "both"}
         is_glow = decoration_kind in {"glow", "both"}
         self._decoration_type_field.setVisible(is_decoration)
+        self._shadow_enabled_check.setVisible(layer == "shadow")
+        self._glow_enabled_check.setVisible(layer == "glow")
         if hasattr(self, "_decoration_sync_check"):
             self._decoration_sync_check.setVisible(is_decoration and not after)
         self._shadow_x_field.setVisible(layer == "shadow" and is_shadow)
@@ -6508,7 +6255,7 @@ class PropertyPanel(QWidget):
         style = style_for_role(self._style, role)
         if self._current_color_subject_key() == "ruby":
             from krok_helper.subtitle_render.engine.ruby.style_semantics import (
-                font_style_for_ruby_cell, ruby_stroke_width, ruby_stroke2_width,
+                font_style_for_ruby_cell, ruby_stroke2_width,
             )
 
             stroke, stroke2 = ruby_stroke_width(style), ruby_stroke2_width(style)
@@ -6657,10 +6404,9 @@ class PropertyPanel(QWidget):
         self._fit_role_navigation()
 
     def _fit_role_navigation(self) -> None:
-        if not hasattr(self, "_font_preview_button"):
+        if not hasattr(self, "_save_scheme_menu_button"):
             return
         layout = self._role_navigation_layout
-        self._font_preview_button.setFixedWidth(self._font_preview_button.sizeHint().width())
         margins = layout.contentsMargins()
         buttons = [layout.itemAt(index).widget() for index in range(layout.count())]
         inset = margins.left() + margins.right()
@@ -6865,8 +6611,9 @@ class PropertyPanel(QWidget):
         row.setSpacing(3)
         label = caption(FluentBodyLabel("特效预设", bar))
         row.addWidget(label)
-        hint = caption(CaptionLabel("把整套特效存起来，在其他工程一键套用", bar))
-        themed(hint, lambda: f"color: {palette().text_secondary};")
+        hint = ElidedLabel(parent=bar)
+        bind(hint.setText, "把整套特效存起来，在其他工程一键套用")
+        themed(hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         row.addWidget(hint, 1)
         self._effect_preset_library_btn = FluentTransparentToolButton(FIF.PALETTE, bar)
         icon_tip(self._effect_preset_library_btn, "特效预设库：浏览、整理并应用已保存的特效预设")
@@ -6980,8 +6727,8 @@ class PropertyPanel(QWidget):
                 duration=2500,
             )
             return False
-        # 一次 _update_style = 一次样式提交，宿主据此记成一个撤销步。
-        self._update_style(_force_global=True, **changes)
+        # 预设没有触发编辑的控件，需主动回填整页。宿主回传等值样式时会跳过同步。
+        self._update_style(_force_global=True, _sync_all_effects=True, **changes)
         InfoBar.success(
             title=t("已应用特效预设"),
             content=t("已把“{name}”应用到当前工程。", name=preset.name),
@@ -7645,26 +7392,10 @@ class PropertyPanel(QWidget):
             0 if latin_width2_value is None else int(latin_width2_value)
         )
 
-        ruby_width_value = self._scheme_value("ruby_stroke_width_px")
-        ruby_enabled_value = self._scheme_value("ruby_stroke2_enabled")
-        ruby_width2_value = self._scheme_value("ruby_stroke2_width_px")
-        scale = self._effective_ruby_font_size() / max(
-            int(self._scheme_value("font_size_px")), 1
-        )
-        ruby_width = (
-            _scaled_panel_px(main_width, scale)
-            if ruby_width_value is None
-            else int(ruby_width_value)
-        )
-        ruby_enabled = (
-            main_enabled if ruby_enabled_value is None else bool(ruby_enabled_value)
-        )
-        ruby_width2 = (
-            _scaled_panel_px(main_width2, scale)
-            if ruby_width2_value is None
-            else int(ruby_width2_value)
-        )
-
+        merged = self._merged_scheme_style()
+        ruby_width = ruby_stroke_width(merged)
+        ruby_enabled = ruby_stroke2_enabled(merged)
+        ruby_width2 = ruby_stroke2_width_value(merged)
         ruby_latin_width_value = self._scheme_value("ruby_latin_stroke_width_px")
         ruby_latin_enabled_value = self._scheme_value("ruby_latin_stroke2_enabled")
         ruby_latin_width2_value = self._scheme_value("ruby_latin_stroke2_width_px")
@@ -7674,9 +7405,7 @@ class PropertyPanel(QWidget):
             ("ruby", "japanese"): (ruby_width, ruby_enabled, ruby_width2),
             ("ruby", "latin"): (
                 0 if ruby_latin_width_value is None else int(ruby_latin_width_value),
-                False
-                if ruby_latin_enabled_value is None
-                else bool(ruby_latin_enabled_value),
+                ruby_stroke2_enabled(merged, latin=True),
                 0
                 if ruby_latin_width2_value is None
                 else int(ruby_latin_width2_value),
@@ -7684,13 +7413,18 @@ class PropertyPanel(QWidget):
         }
         inherited_enabled = {
             ("main", "latin"): latin_enabled_value is None,
-            ("ruby", "japanese"): ruby_enabled_value is None,
+            ("ruby", "japanese"): merged.ruby_stroke2_enabled is None,
             ("ruby", "latin"): ruby_latin_enabled_value is None,
         }
+        linked = merged.ruby_colors_follow_main
         for key, (width, enabled, width2) in values.items():
             width_spin, enabled_check, width2_spin = self._font_stroke_controls[key]
             width_spin.setValue(width)
             inherited = inherited_enabled.get(key, False)
+            if key[0] == "ruby":
+                enabled_check.setEnabled(not linked)
+                if linked:
+                    inherited = False
             if inherited:
                 enabled_check.setCheckState(Qt.CheckState.PartiallyChecked)
             else:
@@ -7778,35 +7512,15 @@ class PropertyPanel(QWidget):
             label = Path(image).name
         self._line_band_image_label.setText(label)
         # 两个音符开关只对带音符变体的预设（五线谱）显示；其余预设整行隐藏。
-        notes_rows_changed = False
         supports_note_variants = (
             preset is not None and preset.has_note_variants
         )
-        for check_attr, row_attr, field_name in (
-            (
-                "_line_band_static_notes_check",
-                "_line_band_static_notes_row",
-                "line_band_static_notes_enabled",
-            ),
-            (
-                "_line_band_dynamic_notes_check",
-                "_line_band_dynamic_notes_row",
-                "line_band_dynamic_notes_enabled",
-            ),
+        for check, enabled in (
+            (self._line_band_static_notes_check, style.line_band_static_notes_enabled),
+            (self._line_band_dynamic_notes_check, style.line_band_dynamic_notes_enabled),
         ):
-            check = getattr(self, check_attr, None)
-            if check is None:
-                continue
-            check.setChecked(bool(getattr(style, field_name, True)))
-            row = getattr(self, row_attr, check)
-            if row is not None and row.isHidden() == supports_note_variants:
-                row.setVisible(supports_note_variants)
-                notes_rows_changed = True
-        if notes_rows_changed:
-            grid = getattr(self, "_line_band_source_grid", None)
-            refresh = getattr(grid, "refresh_layout", None)
-            if callable(refresh):
-                refresh()
+            check.setChecked(enabled)
+            check.setVisible(supports_note_variants)
         for combo, value in (
             (self._line_band_fill_combo, style.line_band_fill_mode),
             (self._line_band_mid_combo, style.line_band_mid_mode),
@@ -7956,14 +7670,15 @@ class PropertyPanel(QWidget):
         image_mode = self._style.lit_style == "image"
         if self._lit_image_path_edit.text() != self._style.lit_image_path:
             self._lit_image_path_edit.setText(self._style.lit_image_path)
+        self._lit_image_row.setVisible(image_mode)
         for control in (
             self._lit_image_path_edit,
             self._lit_image_browse_btn,
             self._lit_image_clear_btn,
         ):
             control.setEnabled(image_mode)
-        # auto/role 模式下大小/颜色由主文字推导：控件停用但回显推导值，让
-        # 用户看到「自动配合字体」实际产出的数字与颜色。推导基准 = 主轨
+        # auto/role 模式下大小/颜色由主文字推导：对应控件不显示，仍同步推导值，
+        # 切到「自选颜色」前后读到的数字一致。推导基准 = 主轨
         # 信号宿主行最高频首角色方案（与渲染入口同一口径，宿主经
         # set_auto_appearance_track 推送轨道；未推送时回退全局主样式）。
         lit_auto_basis = auto_appearance_basis(self._style, self._auto_appearance_track)
@@ -7992,6 +7707,7 @@ class PropertyPanel(QWidget):
             self._style.lit_auto_size_ratio_pct
         )
         self._lit_auto_size_ratio_spin.setEnabled(not lit_manual)
+        self._lit_auto_size_ratio_spin.setVisible(not lit_manual)
         for control in (
             self._lit_stroke_btn,
             self._lit_stroke_width_spin,
@@ -7999,10 +7715,13 @@ class PropertyPanel(QWidget):
             self._lit_shadow_check,
         ):
             control.setEnabled(not image_mode and lit_manual)
+            control.setVisible(not image_mode and lit_manual)
         # 高光两档共用（auto 画在装饰栈之上），仅图片模式下停用。
         self._lit_edge_brightness_spin.setEnabled(not image_mode)
-        self._lit_size_spin.setEnabled(lit_manual)
-        self._lit_fill_btn.setEnabled(lit_manual)
+        self._lit_edge_brightness_spin.setVisible(not image_mode)
+        for control in (self._lit_size_spin, self._lit_fill_btn):
+            control.setEnabled(lit_manual)
+            control.setVisible(lit_manual)
         self._lit_number_spin.setValue(self._style.lit_number)
         self._lit_size_spin.setValue(lit_display_style.lit_size)
         self._lit_x_spin.setValue(self._offset_display_px(self._style.lit_offset_x))
@@ -8024,6 +7743,10 @@ class PropertyPanel(QWidget):
         self._lit_transition_mode_combo.setCurrentIndex(
             max(0, self._lit_transition_mode_combo.findData(self._style.lit_transition_mode))
         )
+        transition = self._lit_transition_mode_combo.currentData()
+        self._lit_transition_ratio_spin.setVisible(transition != "none")
+        self._lit_transition_angle_spin.setVisible(transition == "slide")
+        self._lit_transition_distance_spin.setVisible(transition == "slide")
         self._lit_transition_ratio_spin.setValue(self._style.lit_transition_ratio_pct)
         self._lit_transition_angle_spin.setValue(self._style.lit_transition_angle_deg)
         self._lit_transition_distance_spin.setValue(self._style.lit_transition_distance)
@@ -8035,8 +7758,7 @@ class PropertyPanel(QWidget):
                 ),
             )
         )
-        # auto/role 模式下大小/颜色由主文字推导：控件停用但回显推导值，让
-        # 用户看到「自动配合字体」实际产出的数字与颜色（基准同上：主轨
+        # 同指示灯：推导出来的大小和颜色不显示，只同步数值（基准同上：主轨
         # 信号宿主行最高频首角色方案）。
         volume_display_style = resolve_volume_appearance(
             self._style, auto_basis=lit_auto_basis
@@ -8058,6 +7780,8 @@ class PropertyPanel(QWidget):
             self._style.volume_auto_column_ratio_pct
         )
         self._volume_auto_column_ratio_spin.setEnabled(not volume_manual)
+        self._volume_auto_size_ratio_spin.setVisible(not volume_manual)
+        self._volume_auto_column_ratio_spin.setVisible(not volume_manual)
         self._volume_size_spin.setValue(volume_display_style.volume_size)
         self._volume_duration_spin.setValue(self._style.volume_duration_ms)
         self._volume_waiting_time_spin.setValue(self._style.volume_waiting_time_ms)
@@ -8102,6 +7826,7 @@ class PropertyPanel(QWidget):
             self._volume_overlay_stroke_btn,
         ):
             control.setEnabled(volume_manual)
+            control.setVisible(volume_manual)
 
     @staticmethod
     def _scheme_sync_groups_for_changes(
@@ -8128,7 +7853,7 @@ class PropertyPanel(QWidget):
         if scheme_hit & {"font_size_px", "ruby_font_size_px", "ruby_font_size_pct"}:
             # 左侧面板的注音阴影/发光在跟随时按 注音÷主字号 换算显示。
             groups.add("color")
-        if scheme_hit & _STROKE_SYNC_FIELDS:
+        if scheme_hit & _STROKE_SYNC_FIELDS or "ruby_colors_follow_main" in scheme_hit:
             groups.add("stroke")
         remaining = scheme_hit - _FONT_SYNC_FIELDS - _STROKE_SYNC_FIELDS
         if remaining:
@@ -8295,10 +8020,19 @@ class PropertyPanel(QWidget):
             # 扫字线颜色不在方案/指示灯的再同步集合里：选色后按钮必须
             # 立即回显新值（宿主回流 set_style 会走等值快路径跳过）。
             self._scanline_color_btn.set_color(self._style.scanline_color)
+        if changes.intersection(_LIT_FIELDS):
+            self._sync_lit_controls()
+        if changes.intersection(_LINE_BAND_FIELDS):
+            self._sync_line_band_controls()
 
-    def _update_style(self, _force_global: bool = False, **changes) -> None:
+    def _update_style(
+        self, _force_global: bool = False, *, _sync_all_effects: bool = False, **changes
+    ) -> None:
         if self._syncing:
             return
+        if changes.get("ruby_colors_follow_main") is False:
+            for key, value in linked_outline_switches(self._merged_scheme_style()).items():
+                changes.setdefault(key, value)
         if self._appearance_only:
             result = self._style_controller.update(self._style, changes, force_global=True)
             self._style = result.style
@@ -8392,7 +8126,10 @@ class PropertyPanel(QWidget):
         self._syncing = True
         try:
             if "effects" not in self._pending_pages:
-                self._sync_effects_changes(changes)
+                if _sync_all_effects:
+                    self._sync_effects_controls()
+                else:
+                    self._sync_effects_changes(changes)
             if set(changes).intersection(
                 _SCHEME_FIELDS | {"singer_style_overrides", "custom_style_schemes"}
             ):
@@ -8403,18 +8140,8 @@ class PropertyPanel(QWidget):
                 # 角色方案表换了键（新建 / 改名 / 删除）：标题卡片的「基础
                 # 配色方案」下拉也要跟着重建，否则被删角色会一直留在列表里。
                 self._sync_title_controls()
-            if set(changes).intersection(
-                {"ruby_colors_follow_main", "ruby_karaoke_colors"}
-                | set(_RUBY_DECORATION_SLOTS.values())
-            ):
-                # 跟随开关可能在编辑中被翻转（注音装饰/填充编辑自动退出跟随、
-                # 应用主文字配色），勾选框要立即跟上；宿主回流 set_style 走
-                # 等值快路径不会补这次同步。
+            if set(changes).intersection({"ruby_colors_follow_main", "ruby_karaoke_colors"}):
                 self._sync_ruby_color_follow_controls()
-            if set(changes).intersection(_LIT_FIELDS):
-                self._sync_lit_controls()
-            if set(changes).intersection(_LINE_BAND_FIELDS):
-                self._sync_line_band_controls()
             if self._touches_character_layout(changes):
                 # 字符排版回显以布局为源：布局目录/全局字符字段被外部改动
                 # （预设应用、撤销重做、换布局）时控件必须同一次跟上，不能
@@ -8422,23 +8149,10 @@ class PropertyPanel(QWidget):
                 self._sync_character_layout_controls()
         finally:
             self._syncing = False
-        # 布局示意图跟随所有影响排版的修改（set_state 内部有变更判重）
-        self._refresh_layout_schematic()
+        # 布局画布跟随所有影响排版的修改（隐藏时不渲染，相同画面不重复渲染）
+        self._refresh_layout_stage()
         self._sync_font_preview()
         self.styleChanged.emit(self._style)
-
-
-def _scaled_panel_px(value: int, scale: float) -> int:
-    if value <= 0:
-        return 0
-    return max(1, int(round(value * scale)))
-
-
-def _scaled_panel_signed_px(value: int, scale: float) -> int:
-    if value == 0:
-        return 0
-    sign = 1 if value > 0 else -1
-    return sign * max(1, int(round(abs(value) * scale)))
 
 
 def _fill_stack_index(mode: str) -> int:
@@ -8534,12 +8248,10 @@ def _auto_role_scheme(base: SubtitleStyleScheme, index: int) -> SubtitleStyleSch
     colors = _apply_legacy_color_to_matrix(colors, "fill_color", color) or colors
     ruby_updates: dict[str, object] = {}
     if base.ruby_colors_follow_main is not False:
-        # 跟随模式下新建角色不能残留基底的 ruby_karaoke_colors / 装饰覆盖，
+        # 跟随模式下新建角色不能残留基底的 ruby_karaoke_colors，
         # 否则新角色的注音会停留在基底（全局默认）的配色上。
         ruby_updates["ruby_color"] = color
         ruby_updates["ruby_karaoke_colors"] = None
-        for field_name in RUBY_DECORATION_OVERRIDE_FIELDS:
-            ruby_updates[field_name] = None
     return replace(
         deepcopy(base),
         fill_color=color,
@@ -8600,31 +8312,3 @@ def _scroll_page(parent=None) -> tuple[FluentScrollArea, QVBoxLayout]:
     layout.setSpacing(10)
     scroll.setWidget(page)
     return scroll, layout
-
-
-def _grid_adder(grid: QGridLayout):
-    """Return an ``add(label, control)`` that fills a 2-column grid left→right."""
-    pos = [0, 0]
-
-    def add(label: Optional[str], control: QWidget) -> None:
-        widget = _field(label, control) if label is not None else control
-        grid.addWidget(widget, pos[0], pos[1])
-        pos[1] += 1
-        if pos[1] >= 2:
-            pos[0] += 1
-            pos[1] = 0
-
-    return add
-
-
-def _solid_paint_fill(color: str) -> PaintFill:
-    normalized = _normalize_hex(color)
-    return PaintFill(
-        mode="solid",
-        color=normalized,
-        start_color=normalized,
-        end_color=normalized,
-        gradient_stops=[(0, normalized), (100, normalized)],
-        split_top_color=normalized,
-        split_bottom_color=normalized,
-    )

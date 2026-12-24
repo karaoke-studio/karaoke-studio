@@ -45,6 +45,7 @@ class _FallbackPalette:
     accent_subtle_bg: str = "#FFF1F2"
     result_accent_text: str = "#B52F50"
     workflow_bar_brush: str = "#F7F8FB"
+    workflow_bar_bg: str = "#F7F8FB"
     error_text: str = "#B32637"
     error_bg: str = "#FDEBEE"
     accent_badge_text: str = "#FF5A6F"

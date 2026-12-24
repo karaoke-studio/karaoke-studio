@@ -33,7 +33,7 @@ from PyQt6.QtCore import (
     QVariantAnimation,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath
+from PyQt6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QWidget
 
 from qfluentwidgets import FluentIconBase
@@ -116,6 +116,12 @@ class _WorkspaceSwitchItem(HoverMotion, QAbstractButton):
             painter.setBrush(hover)
             radius = self.height() / 2.0
             painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
+        if self.hasFocus():  # Only where the host lets Tab reach the items.
+            painter.setPen(QPen(QColor(p.on_accent if checked else p.text_primary), 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(
+                QRectF(self.rect()).adjusted(2, 2, -2, -2), self.height() / 2 - 2, self.height() / 2 - 2
+            )
 
         normal = p.text_primary if self.underMouse() else p.text_secondary
         if not self.isEnabled():
@@ -179,7 +185,8 @@ class WorkspaceSwitcher(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setFixedHeight(_WIDGET_HEIGHT)
-        self.setAccessibleName(tr("Workflow", "工作区切换"))
+        self._default_name = tr("Workflow", "工作区切换")
+        self.setAccessibleName(self._default_name)
 
         self._items: dict[str, _WorkspaceSwitchItem] = {}
         self._current_key: Optional[str] = None
@@ -209,8 +216,9 @@ class WorkspaceSwitcher(QWidget):
         super().changeEvent(event)
         if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
             self._finish_slide()
-        if event.type() == QEvent.Type.LanguageChange:
-            self.setAccessibleName(tr("Workflow", "工作区切换"))
+        if event.type() == QEvent.Type.LanguageChange and self.accessibleName() == self._default_name:
+            self._default_name = tr("Workflow", "工作区切换")
+            self.setAccessibleName(self._default_name)
 
     def addItem(
         self,

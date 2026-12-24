@@ -12,6 +12,7 @@ from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.roll import (
     ROLL_FILL_FIT,
+    ROLL_FILL_ORIGINAL,
     ROLL_FILL_STRETCH,
     ROLL_FILL_TILE,
     RollSegmentConfig,
@@ -210,7 +211,7 @@ def test_roll_graph_sequence_main_background_resamples_with_round_up(tmp_path):
 
     # 主段（图片序列，cover 分支）链带 round=up，且全图仅此一处。
     assert (
-        "crop=320:180,fps=30:round=up,format=yuv420p" in graph
+        "crop=320:180,setsar=1,fps=30:round=up,format=yuv420p" in graph
     )
     assert graph.count("fps=30:round=up") == 1
     # 前黑段（视频）保持 plain 重采样。
@@ -357,7 +358,7 @@ def test_roll_graph_stretch_fill(tmp_path):
         ),
     )
     graph, _ = roll_background_graph(job, resolve_roll_timeline(job), 7.5)
-    assert "scale=320:180[2:v:0f]" in graph
+    assert "scale=320:180,setsar=1[2:v:0f]" in graph
 
 
 def test_roll_still_images_decode_once_and_hold(tmp_path):
@@ -381,7 +382,7 @@ def test_roll_still_images_decode_once_and_hold(tmp_path):
     # MP4 converts the held frame to BT.709 once; the final normalization passes it through.
     conversion = "scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,"
     assert f"[2:v:0f]{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
-    assert f"crop=320:180,{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
+    assert f"crop=320:180,setsar=1,{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
     assert graph.count("loop=loop=-1:size=1") == 2
 
 
@@ -585,6 +586,58 @@ def test_roll_graph_runs_real_ffmpeg(tmp_path, fps):
     hours, minutes, seconds = token.split(":")
     total = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
     assert abs(total - 6.5) < 0.05
+
+
+@pytest.mark.skipif(_ffmpeg_path() is None, reason="本机无 ffmpeg，跳过实跑冒烟")
+@pytest.mark.parametrize("stored, sample_aspect", [("270x180", "32/27"), ("320x120", "2/3")])
+@pytest.mark.parametrize(
+    "roll", [None, "solid", ROLL_FILL_FIT, ROLL_FILL_STRETCH, ROLL_FILL_ORIGINAL, ROLL_FILL_TILE]
+)
+def test_non_square_pixel_video_fills_a_square_pixel_export(tmp_path, stored, sample_aspect, roll):
+    """非方形像素视频先还原到显示比例；成片恒为方形像素，不把字幕一起拉伸。"""
+    ffmpeg = _ffmpeg_path()
+    video = tmp_path / "anamorphic.mp4"
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=red:s={stored}:r=10:d=2",
+         "-vf", f"setsar={sample_aspect}", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)],
+        check=True,
+    )
+    source = BackgroundSource(kind="video", path=str(video))
+    pre = None
+    if roll is not None:
+        solid = BackgroundSource(kind="solid", color="#ff0000")
+        pre = RollSegmentConfig(
+            enabled=True, source=solid if roll == "solid" else source, duration_ms=500,
+            source_width=320, source_height=180, main_transition_style="none",
+            self_transition_style="none", fill=ROLL_FILL_FIT if roll == "solid" else roll,
+        )
+    job = RenderJob(
+        track=_track(end_ms=900), style=None, background_video_path=video,
+        output_path=tmp_path / "out.mp4", background_source=source,
+        width=320, height=180, fps=10, duration_ms=1000, include_audio=False,
+        output_format=OUTPUT_FORMAT_MP4, pre_roll=pre, main_media_end_ms=1000,
+    )
+    frames = 10 if pre is None else 15
+    blank = bytes(320 * 180 * 5 // 2 if subtitle_pipe_format(job) == "yuva420p" else 320 * 180 * 4)
+    done = subprocess.run(
+        build_render_command(ffmpeg, job), input=blank * frames, capture_output=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr.decode("utf-8", errors="replace")
+
+    streams = subprocess.run([ffmpeg, "-hide_banner", "-i", str(job.output_path)],
+                             capture_output=True, text=True, encoding="utf-8").stderr
+    assert "320x180 [SAR 1:1 DAR 16:9]" in streams
+    pixels = subprocess.run(
+        [ffmpeg, "-v", "error", "-i", str(job.output_path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    size = 320 * 180 * 3
+    assert len(pixels) == size * frames
+    # 每帧四角都是视频内容：没有左右或上下黑边。
+    for frame in range(frames):
+        for x, y in ((1, 1), (318, 1), (1, 178), (318, 178)):
+            red = pixels[frame * size + (y * 320 + x) * 3]
+            assert red > 200, (frame, x, y, red)
 
 
 @pytest.mark.skipif(_ffmpeg_path() is None, reason="本机无 ffmpeg，跳过实跑冒烟")

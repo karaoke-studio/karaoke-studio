@@ -5,7 +5,8 @@ Page membership comes from the shared pager; visibility never filters siblings.
 """
 import math
 from krok_helper.messages import SourceMessage
-from ..line.alignment import lane_alignment, row_layout_params
+from ..line.alignment import lane_alignment, row_layout_params, short_page_row_offset
+from ..line.style import lane_count
 from .pagination import renderable_page_map, line_center_override
 from ...style.style_semantics import style_for_role_in_layout
 
@@ -63,7 +64,9 @@ class SmartHorizontalPages:
     def alignment(self, line, natural_lane, count):
         i = self.indices[id(line)]
         style = self.styles[i]
-        lane = self.lanes.get(id(line), natural_lane)
+        lane = self.lanes.get(id(line))
+        if lane is None:
+            lane = natural_lane + short_page_row_offset(style.line_y_position, lane_count(style), count)
         if line_center_override(self.track, line, style, respect_page_plan=True) or style.line_horizontal_layout == 'center':
             return 'center'
         if style.line_horizontal_layout == 'per_row':

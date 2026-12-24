@@ -197,17 +197,11 @@ class PropertyStyleController:
                 and scheme_has_legacy_color_values(scheme)
             ):
                 return None
-            if (
-                scheme is not None
-                and scheme.ruby_colors_follow_main is True
-                and (
-                    field_name == "ruby_karaoke_colors"
-                    or field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-                )
-            ):
-                return None
-            if field_name == "ruby_karaoke_colors" and scheme is not None:
-                return scheme.ruby_karaoke_colors
+            if scheme is not None:
+                if field_name in RUBY_DECORATION_OVERRIDE_FIELDS:
+                    return getattr(scheme, field_name)
+                if field_name == "ruby_karaoke_colors":
+                    return None if scheme.ruby_colors_follow_main else scheme.ruby_karaoke_colors
             value = getattr(scheme, field_name, None) if scheme is not None else None
             if (
                 scheme is not None
@@ -308,8 +302,8 @@ class PropertyStyleController:
                 changes[field] = None
         if scheme.ruby_colors_follow_main is True:
             changes["ruby_karaoke_colors"] = None
-            for field_name in RUBY_DECORATION_OVERRIDE_FIELDS:
-                changes[field_name] = None
+        # A preset's empty effect slots derive from its main text, even on the global card.
+        changes.update({key: getattr(scheme, key) for key in RUBY_DECORATION_OVERRIDE_FIELDS})
         return changes
 
     def _legacy_colors(

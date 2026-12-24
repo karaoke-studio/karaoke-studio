@@ -1,4 +1,5 @@
 #include "static_glow.h"
+#include "character_wipe.h"
 #include "solid_outline.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorFilter.h"
@@ -103,9 +104,9 @@ PreparedGlow::PreparedGlow(const StaticGlow& spec, const GlowState& state, std::
     }
 }
 
-std::vector<PreparedGlow> PreparedGlow::prepare(const StaticGlow& spec, bool mergeMatchingPhases) {
+std::vector<PreparedGlow> PreparedGlow::prepare(const StaticGlow& spec) {
     std::vector<PreparedGlow> layers;
-    if (mergeMatchingPhases && spec.before.radius == spec.after.radius
+    if (spec.before.radius == spec.after.radius
         && spec.before.concentration == spec.after.concentration
         && spec.before.strength == spec.after.strength) {
         if (spec.before.radius > 0) layers.push_back(PreparedGlow(spec, spec.before, std::nullopt));
@@ -199,6 +200,15 @@ void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std
     const auto& cell = cells_[index];
     const auto& path = posed ? *posed : cell.path;
     if (!visible(after) || path.isEmpty() || opacity <= 0) return;
+    if (edge && !posed) {
+        const auto bounds = path.getBounds();
+        const float lo = vertical ? bounds.top() : bounds.left();
+        const float hi = vertical ? bounds.bottom() : bounds.right();
+        if (*edge < lo - 1.f || *edge > hi + 1.f) {
+            if (after != ((*edge > hi) != reverse)) return;
+            edge.reset();
+        }
+    }
     SkAutoCanvasRestore restore(&canvas, edge.has_value());
     if (edge) {
         const bool clipLow = after != reverse;
@@ -206,7 +216,7 @@ void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std
         const auto clip = vertical ? SkRect::MakeLTRB(-1e6f, low, 1e6f, high)
                                    : SkRect::MakeLTRB(low, -1e6f, high, 1e6f);
         // Split the blur source at pixel boundaries to keep the shared edge covered.
-        canvas.clipRect(clip);
+        clipViewportWipe(canvas, clip, 0.f);
     }
     auto paint = posed ? strokePaint() : SkPaint{};
     paint.setAntiAlias(true);
@@ -390,7 +400,10 @@ void PreparedGlow::compositeTransformedCell(SkCanvas& canvas, std::size_t index,
     // Blur in glyph space before applying the animation transform.
     imageDevice_ = canvas.getTotalMatrix();
     auto mask = makeSource(canvas, bounds, byteSource ? kN32_SkColorType : kRGBA_F16_SkColorType, true);
-    drawCell(*mask.surface->getCanvas(), index, after, edge, nullptr, byteSource ? 1.f : opacity);
+    const float sourceOpacity = byteSource ? 1.f : opacity;
+    if (edge && after && visible(false))
+        drawCell(*mask.surface->getCanvas(), index, false, edge, nullptr, sourceOpacity);
+    drawCell(*mask.surface->getCanvas(), index, after, edge, nullptr, sourceOpacity);
     auto blurred = makeSource(canvas, bounds, kRGBA_F16_SkColorType);
     if (byteSource) {
         // Blur is linear in alpha. Filter at full brush opacity in N32,

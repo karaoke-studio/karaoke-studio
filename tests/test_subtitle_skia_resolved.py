@@ -103,6 +103,64 @@ def test_opaque_outline_closes_counter_narrower_than_stroke(
         clear_font_weight_cache()
 
 
+@pytest.mark.parametrize('target', ['raster', 'gpu'])
+@pytest.mark.parametrize('singing', ['none', 'utopia'])
+def test_opaque_ruby_outline_closes_narrow_counter(
+    binary, tmp_path, application, target, singing
+):
+    """注音窄内孔由内描边填满，不透出外描边或背景；Utopia 变形时重建的描边也一样。"""
+    from fontTools.ttLib import TTFont
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from krok_helper.subtitle_render.domain.models import RubyAnnotation
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
+
+    font_path = make_font(tmp_path / 'ruby-counter.ttf', family='LinK Ruby Counter')
+    font = TTFont(font_path)
+    pen = TTGlyphPen(None)
+    # 与「む」的小圈同样大小的椭圆内孔：描边的内侧曲线在孔中央交叠后会留下空洞。
+    pen.moveTo((50, 0))
+    for point in ((50, 900), (550, 900), (550, 0)):
+        pen.lineTo(point)
+    pen.closePath()
+    pen.moveTo((250, 300))
+    pen.qCurveTo((295, 300), (295, 383), (295, 466), (250, 466))
+    pen.qCurveTo((205, 466), (205, 383), (205, 300), (250, 300))
+    pen.closePath()
+    font['glyf']['A'] = pen.glyph()
+    font.save(font_path)
+    font_id = QFontDatabase.addApplicationFont(str(font_path))
+    assert font_id >= 0
+    clear_font_weight_cache()
+    try:
+        family = QFontDatabase.applicationFontFamilies(font_id)[0]
+        state = KaraokeColorState(text=PaintFill(color='#FFFFFF'), stroke=PaintFill(color='#0000FF'),
+                                  stroke2=PaintFill(color='#FF0000'), shadow=PaintFill(color='#00000000'))
+        style = replace(sample()[1], font_family=family, font_family_latin=family, font_size_px=40,
+                        stroke_width_px=0, stroke2_enabled=False, decoration_kind='none',
+                        ruby_font_size_px=100, ruby_stroke_width_px=22, ruby_stroke2_enabled=True,
+                        ruby_stroke2_width_px=6, ruby_colors_follow_main=True, karaoke_anim=singing,
+                        line_y_position='center', karaoke_colors=KaraokeColors(before=state, after=state))
+        track = TimingTrack(
+            lines=[TimingLine(chars=[TimingChar('字', 200)], end_ms=1200,
+                              display_start_override_ms=0, display_end_override_ms=1600)],
+            rubies=[RubyAnnotation('字', 'A', pos_start_ms=200, pos_end_ms=1200, target_line_index=0,
+                                   target_char_start=0, target_char_end=1)])
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            process.configure(track, style, width=640, height=360, fps=60)
+            frames, _ = collect(process, [100, 450, 700, 950, 1400])
+        for frame in frames:
+            red = (frame[..., 0] > 200) & (frame[..., 2] < 50) & (frame[..., 3] > 200)
+            white = frame.min(axis=-1) == 255
+            white[np.nonzero(red)[0].max():] = False  # 去掉下方的正文，只留注音字身。
+            ys, xs = np.nonzero(white)
+            body = frame[ys.min() + 1:ys.max(), xs.min() + 1:xs.max()]
+            # 字身（白）与内描边（蓝）的蓝通道都是满值；外描边或背景从内孔露出时会缺蓝或变透明。
+            assert body.size and body[..., 2:].min() >= 250
+    finally:
+        QFontDatabase.removeApplicationFont(font_id)
+        clear_font_weight_cache()
+
+
 def test_skia_scene_preparation_does_not_retain_transient_layout_plan(binary, project, monkeypatch):
     from krok_helper.subtitle_render.engine.layout.plan import orchestrator
 

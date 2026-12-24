@@ -218,14 +218,14 @@ def title_row_alignments(
     return [title.align] * count
 
 
-def title_row_offsets_x(
-    style: Optional[Style], title: TitleOverlay, row_count: int,
+def title_row_offsets(
+    style: Optional[Style], title: TitleOverlay, row_count: int, *, vertical: bool = False,
 ) -> list[int]:
     """Titles consume layout slots top-down, just like their row alignments."""
     source = title_layout_source(style, title.layout_index) if style is not None else None
     if source is None:
         return [0] * row_count
-    offsets = list(source.line_offsets_x)
+    offsets = source.line_offsets_y if vertical else source.line_offsets_x
     last = max(len(source.line_alignments) - 1, 0)
     return [
         int(offsets[min(index, last)]) if min(index, last) < len(offsets) else 0
@@ -292,6 +292,8 @@ _TITLE_SEPARATOR_CHARS = " \t/|・-–—~　"
 
 _CUSTOM_TAG_RE = re.compile(r"^@([^\s=]+)\s*=\s*(.*)$")
 _PLACEHOLDER_RE = re.compile(r"\{([^{}\s]+)\}")
+# 渲染器拒绝控制字符；制表符等按一个空格处理，单元格数量不变。
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def title_available_tags(track: TimingTrack) -> list[tuple[str, str]]:
@@ -301,15 +303,21 @@ def title_available_tags(track: TimingTrack) -> list[tuple[str, str]]:
     ``@Key=Value`` 行（功能性 / 信息性 / 用户自定义一视同仁）；排除
     ``@Emoji*`` 图片标签与 ``@RubyN`` 注音（非文字信息，无可读值）。
     """
+    return [(name, value) for name, value in _title_tags(track) if value]
+
+
+def _title_tags(track: TimingTrack) -> list[tuple[str, str]]:
+    """保留空标签供模板识别，同名标签取第一个非空值。"""
     tags: list[tuple[str, str]] = []
-    seen: set[str] = set()
+    populated: set[str] = set()
 
     def add(name: str, value: object) -> None:
-        text = str(value or "").strip()
         key = name.lower()
-        if not name or not text or key in seen:
+        if not name or key in populated:
             return
-        seen.add(key)
+        text = str(value or "").strip()
+        if text:
+            populated.add(key)
         tags.append((name, text))
 
     meta = track.meta
@@ -330,44 +338,66 @@ def title_available_tags(track: TimingTrack) -> list[tuple[str, str]]:
 
 
 def resolve_title_text(title: TitleOverlay, track: TimingTrack) -> str:
-    """Replace ``{tag}`` placeholders from source tags and clean orphan separators.
+    """按标签名替换占位符，忽略大小写，未知标签保留原文。
 
-    任意标签占位符（``{title}`` / ``{artist}`` / 自定义 ``@Key`` → ``{Key}``）
-    都按 :func:`title_available_tags` 的大小写不敏感查表替换；未知占位符
-    原样保留。返回值按 :func:`title_line_units` 组合规范化（テ+゙→デ，
-    issue #14）：占位符替换进来的元数据同样可能带分解形浊点，Painter 与
-    GPU 两条后端都以这里的输出为对位基。
+    手写的空格和空行原样保留，行首行尾和整段首尾也不例外：它们是排版的一部分，
+    逐字角色和导唱符也按这些位置对位。只清理占位符之间的模板分隔符，以及空标签
+    与文字之间留下的空白。整段没有可见文字时返回空串。
     """
-    template = title.text_template or ""
-    if "{" not in template:
-        return _normalize_title_lines(template)
-    lookup = {name.lower(): value for name, value in title_available_tags(track)}
-    # 具名字段即使没值也按「已知但为空」替换成空串（沿用旧行为：缺 artist 时
-    # ``{title} / {artist}`` 清成 ``曲名``）；只有文件里不存在的未知占位符才
-    # 原样保留，方便用户看出哪个标签没解析到。
-    meta = track.meta
-    for name, raw in (
-        ("title", meta.title),
-        ("artist", meta.artist),
-        ("album", meta.album),
-        ("tagging_by", meta.tagging_by),
-    ):
-        lookup.setdefault(name, str(raw or ""))
-
-    def _substitute(match: "re.Match[str]") -> str:
-        return lookup.get(match.group(1).strip().lower(), match.group(0))
-
-    text = _PLACEHOLDER_RE.sub(_substitute, template)
-    return _normalize_title_lines(text)
-
-
-def _normalize_title_lines(text: str) -> str:
-    """逐行组合规范化（单元格拼接）并清理孤儿分隔符 / 首尾空行。"""
-    lines = [
-        "".join(title_line_units(raw.strip().strip(_TITLE_SEPARATOR_CHARS).strip()))
-        for raw in str(text).split("\n")
+    lookup = {name.lower(): value for name, value in _title_tags(track)}
+    rows = [
+        _resolve_title_line(_CONTROL_CHAR_RE.sub(" ", line), lookup)
+        for line in (title.text_template or "").split("\n")
     ]
-    return "\n".join(lines).strip("\n")
+    visible = [index for index, (text, _) in enumerate(rows) if text.strip()]
+    if not visible:
+        return ""
+    first, last = visible[0], visible[-1]
+    # 首尾的空标签行连同它与文字之间的空行一起去掉，外侧手写的空行保留。
+    head_end = next((i for i in range(first) if rows[i][1]), first)
+    tail_start = next(
+        (i + 1 for i in range(len(rows) - 1, last, -1) if rows[i][1]), last + 1
+    )
+    kept = [*rows[:head_end], *rows[first : last + 1], *rows[tail_start:]]
+    return "\n".join("".join(title_line_units(text)) for text, _ in kept)
+
+
+def _resolve_title_line(line: str, lookup: dict[str, str]) -> tuple[str, bool]:
+    """替换一行里的占位符，并返回这一行是否因标签为空而没有文字。"""
+    matches = list(_PLACEHOLDER_RE.finditer(line))
+    if not matches:
+        return line, False
+    parts: list[str] = []
+    end = matches[0].start()
+    group_has_value = False
+    for match in matches:
+        literal = line[end : match.start()]
+        value = lookup.get(match.group(1).lower(), match.group(0))
+        # 普通文字隔开不同组。每组从第二个非空值起，保留它前面的分隔符。
+        if literal.strip(_TITLE_SEPARATOR_CHARS):
+            parts.append(literal)
+            group_has_value = False
+        elif group_has_value and value:
+            parts.append(literal)
+        if value:
+            parts.append(value)
+            group_has_value = True
+        end = match.end()
+    head, body, tail = line[: matches[0].start()], "".join(parts), line[end:]
+    if not (head + body + tail).strip():
+        return "", True
+    # 占位符外侧的空白是手写缩进；内侧贴着行边的空白只可能来自空标签。
+    if not head.strip():
+        if body:
+            body = body.lstrip()
+        else:
+            tail = tail.lstrip()
+    if not tail.strip():
+        if body:
+            body = body.rstrip()
+        else:
+            head = head.rstrip()
+    return head + body + tail, False
 
 
 def title_show_window(

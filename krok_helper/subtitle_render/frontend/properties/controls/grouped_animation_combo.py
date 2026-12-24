@@ -40,7 +40,7 @@ from krok_helper.subtitle_render.domain.effect_catalog import (
 from krok_helper.subtitle_render.domain.timing import resolved_wind_direction, visual_direction_field
 
 
-# 属性面板与逐行对话框共用标题和字段，菜单样片分别读取当前阶段的风向或火线方向。
+# 全局设置与选中行的设置共用标题和字段，菜单样片分别读取当前阶段的风向或火线方向。
 ANIMATION_DIRECTION_TITLES = {
     "wind_entry_direction": "风化入场方向", "burn_entry_direction": "燃烧入场方向",
     "wind_exit_direction": "风化退场方向", "burn_exit_direction": "燃烧退场方向",

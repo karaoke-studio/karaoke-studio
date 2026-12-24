@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PyQt6.QtCore import QSignalBlocker, Qt
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtCore import QSignalBlocker
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 from qfluentwidgets import (
     CheckBox,
     LineEdit as FluentLineEdit,
     PushButton as FluentPushButton,
     SegmentedWidget,
-    SwitchButton,
 )
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
@@ -27,7 +26,6 @@ from krok_helper.subtitle_render.domain.models import (
     ZOOM_PULSE_PEAK_PCT_MAX,
     ZOOM_PULSE_PEAK_PCT_MIN,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.animation_card import AnimationCardBody
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
     ZoomPulseCurveComboBox,
 )
@@ -37,6 +35,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.effect_preview imp
     install_stroke_flash_hover,
     make_effect_preview_combo,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.effect_fields import EffectGroup, effect_section
 from krok_helper.subtitle_render.frontend.properties.controls.effect_variants import make_variant_field
 from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_combo import (
     ANIMATION_DIRECTION_TITLES,
@@ -47,24 +46,19 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
 )
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     CanvasSliderSpinBox,
+    ParticleSpeedSpinBox,
     WheelFocusedComboBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     ResponsiveControlPair,
-    ResponsiveFieldGrid,
-    ResponsivePropertyPair,
     compact_property_control,
-    property_field,
-    property_section,
 )
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.subtitle_render.frontend.properties.controls.lit_bpm import LitBpmControls
 from krok_helper.subtitle_render.frontend.properties.band_preview_dialog import LineBandRealPreview
-from krok_helper.subtitle_render.frontend.properties.controls.widgets import (
-    LineBandCapPreview,
-    SubGroup,
-)
+from krok_helper.subtitle_render.frontend.properties.controls.widgets import LineBandCapPreview, ToggleSwitch
+from krok_helper.subtitle_render.frontend.properties.pages.effect_board import EffectBoard
 from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import (  # noqa: F401 - 旧入口
     POST_FILTER_PARAM_LABELS,
     POST_FILTER_TRIGGER_OPTIONS,
@@ -74,7 +68,8 @@ from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack imp
     make_post_filter_sliders,
     post_filter_param_label,
 )
-from ..text import add_choice, bind, caption, t
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from ..text import add_choice, bind, caption
 
 
 ENTRY_ANIMATION_OPTIONS = effect_options("entry")
@@ -90,12 +85,12 @@ FX_PARTICLE_OPTIONS = (
 FX_SING_OPTIONS = effect_options("sing_fx")
 
 FX_PARTICLE_COLOR_MODE_OPTIONS = (
-    ("默认颜色", "sakura"),
-    ("单独颜色", "color"),
-    ("跟随字体·前后各一", "follow_mix"),
-    ("跟随字体·走字前", "follow_before"),
-    ("跟随字体·走字后", "follow_after"),
-    ("复用配色方案", "role"),
+    ("自带颜色", "sakura"),
+    ("自选颜色", "color"),
+    ("跟随歌词 · 唱前唱后混合", "follow_mix"),
+    ("跟随歌词 · 唱前颜色", "follow_before"),
+    ("跟随歌词 · 唱后颜色", "follow_after"),
+    ("借用角色颜色", "role"),
 )
 
 FX_PARTICLE_LAYER_OPTIONS = (
@@ -113,12 +108,6 @@ SCANLINE_SHAPE_OPTIONS = (
     ("烈焰棒", "flame"),
     ("水泡", "bubble"),
     ("自定义图片", "image"),
-)
-
-PARTICLE_TARGET_OPTIONS = (
-    ("入退场动画", "anim"),
-    ("唱字装饰粒子", "sing"),
-    ("扫字线特效", "scanline"),
 )
 
 PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
@@ -164,16 +153,9 @@ PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
 }
 
 SCANLINE_PARTICLE_COLOR_MODE_OPTIONS = (
-    ("特效主题色", "theme"),
-) + FX_PARTICLE_COLOR_MODE_OPTIONS
-
-def _effect_property(label: str, row: QWidget, variant: QWidget | None = None) -> QWidget:
-    """标题与控件顶端对齐；相邻列展开变体时，这一列仍保持原来的间距。"""
-    field = property_field(label, row)
-    field.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
-    if variant is not None:
-        field.layout().addWidget(variant)
-    return field
+    ("自带颜色", "theme"),
+    ("自带颜色 · 同唱字粒子", "sakura"),
+) + FX_PARTICLE_COLOR_MODE_OPTIONS[1:]
 
 
 class EffectsPropertyPageBuilder:
@@ -184,7 +166,7 @@ class EffectsPropertyPageBuilder:
         host: Any,
         *,
         spin_factory: Callable[..., Any] = timing_spin,
-        section_factory: Callable[..., Any] = property_section,
+        section_factory: Callable[..., Any] = effect_section,
     ) -> None:
         self._host = host
         self._spin_factory = spin_factory
@@ -197,73 +179,50 @@ class EffectsPropertyPageBuilder:
     def _make_volume_section_steps(self):
         """Build the line-leading volume-bar module as an independent card."""
         host = self._host
-        section, layout = self._section_factory("音量柱", switch=True)
+        section, _layout = self._section_factory("音量柱", switch=True)
         host._volume_section = section
         host._volume_enabled_switch = section.header_switch
         host._volume_enabled_switch.toggled.connect(
             lambda checked: host._update_style(volume_enabled=checked)
         )
-        host._volume_group_grids = {}
 
-        def group(
-            title: str,
-            *,
-            collapsed: bool = False,
-            min_column_width: int = 135,
-            max_columns: int = 4,
-        ):
-            box = SubGroup(title, collapsed=collapsed, parent=section)
-            layout.addWidget(box)
-            fields = ResponsiveFieldGrid(
-                box,
-                min_column_width=min_column_width,
-                max_columns=max_columns,
-            )
-            box.grid.addWidget(fields, 0, 0, 1, 2)
-            host._volume_group_grids[title] = fields
+        add = section.group("样式").add
+        self._add_canvas_spin(add, "_volume_column_count_spin", "柱数", 1, 16, "volume_column_count", "hard")
+        self._add_canvas_spin(add, "_volume_ratio_spin", "首尾高度比", 1, 20, "volume_ratio", "hard", transform=float)
 
-            def add(label: str | None, control: QWidget) -> None:
-                fields.add_widget(property_field(label, control) if label is not None else control)
-            return add
-
-        add = group("时序", max_columns=3)
-        self._add_spin(add, "_volume_duration_spin", "持续时间", 0, 60_000, "volume_duration_ms", suffix=" ms")
-        self._add_spin(add, "_volume_waiting_time_spin", "结束等待", 0, 60_000, "volume_waiting_time_ms", suffix=" ms")
-        self._add_spin(add, "_volume_time_offset_spin", "时间偏移", -60_000, 60_000, "volume_time_offset_ms", suffix=" ms")
-
-        add = group("布局", min_column_width=220, max_columns=2)
+        add = section.group("颜色").add
         host._volume_appearance_mode_combo = self._combo(
             section,
             (
-                ("自动配合字体", "auto"),
-                ("复用配色方案", "role"),
-                ("自定义", "custom"),
+                ("自选颜色", "custom"),
+                ("跟随歌词", "auto"),
+                ("借用角色颜色", "role"),
             ),
             "volume_appearance_mode",
         )
-        bind(host._volume_appearance_mode_combo.setToolTip, "自动配合字体：整体高度、柱宽按主文字字号推导（比例由「相对字号」"
-            "调整）；柱体改用段首行第一个角色的完整装饰管线——填充/渐变、描边"
-            "与二重描边、发光/阴影、整字放大动画与该角色同款同比缩放。对应控件"
-            "停用并回显推导值，改字号或输出高度后自动跟随；"
-            "复用配色方案：大小推导同自动配合字体，但装饰管线固定改用"
-            "「配色来源」所选方案（全局默认/「标题」/角色方案）的配色，"
-            "不随所在行的角色变化（与扫字线「复用配色方案」同口径）；"
-            "自定义：全部参数独立设置")
-        add("外观模式", host._volume_appearance_mode_combo)
+        bind(host._volume_appearance_mode_combo.setToolTip, "跟随歌词：用段首行第一个角色的填充、描边和发光，大小按主文字字号计算；"
+            "借用角色颜色：大小同样自动计算，颜色固定取所选角色；自选颜色：颜色和大小都在这里设置。")
+        add("颜色来源", host._volume_appearance_mode_combo)
         host._volume_role_combo = WheelFocusedComboBox(section)
         compact_property_control(host._volume_role_combo)
-        bind(host._volume_role_combo.setToolTip, "复用配色方案模式下装饰管线引用的来源（全局默认/「标题」方案或"
-            "角色方案）；在「角色」卡片编辑该来源的配色与描边/发光等装饰，"
-            "音量柱即可使用渐变/拼色等效果。来源悬空时按「自动配合字体」"
-            "口径回退（段首行第一个角色）")
+        bind(host._volume_role_combo.setToolTip, "使用所选角色的颜色；在「角色」里修改后，这里同步变化。")
         host._volume_role_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 volume_role_name=host._volume_role_combo.currentData()
             )
         )
         host._volume_role_combo.hide()
-        add("配色来源", host._volume_role_combo)
+        add("角色", host._volume_role_combo)
         yield
+        self._add_color(add, "_volume_fill_btn", "柱填充色", "volume_fill_color")
+        self._add_color(add, "_volume_stroke_btn", "柱描边色", "volume_stroke_color")
+        self._add_color(add, "_volume_overlay_fill_btn", "覆盖填充色", "volume_overlay_fill_color")
+        self._add_color(add, "_volume_overlay_stroke_btn", "覆盖描边色", "volume_overlay_stroke_color")
+        self._add_spin(add, "_volume_stroke_width_spin", "描边宽度", 0, 40, "volume_stroke_width", suffix=" px")
+        self._add_spin(add, "_volume_opacity_spin", "不透明度", 0, 100, "volume_opacity_pct", suffix=" %")
+
+        yield
+        add = section.group("大小与位置").add
         self._add_canvas_spin(
             add,
             "_volume_auto_size_ratio_spin",
@@ -274,8 +233,7 @@ class EffectsPropertyPageBuilder:
             "hard",
             suffix=" %",
         )
-        bind(host._volume_auto_size_ratio_spin.setToolTip, "auto/复用配色方案模式下整体高度相对主文字字号的百分比"
-            "（默认 50%）；自定义模式下停用")
+        bind(host._volume_auto_size_ratio_spin.setToolTip, "整体高度占主文字字号的百分比。")
         self._add_canvas_spin(
             add,
             "_volume_auto_column_ratio_spin",
@@ -286,13 +244,10 @@ class EffectsPropertyPageBuilder:
             "hard",
             suffix=" %",
         )
-        bind(host._volume_auto_column_ratio_spin.setToolTip, "auto/复用配色方案模式下柱宽相对整体高度的百分比（默认 25%，"
-            "与 N3 默认比例一致）；描边上限随柱宽推导。自定义模式下停用")
+        bind(host._volume_auto_column_ratio_spin.setToolTip, "柱宽占整体高度的百分比。")
         self._add_canvas_spin(add, "_volume_size_spin", "整体高度", 4, 240, "volume_size", "short_quarter", suffix=" px")
         self._add_canvas_spin(add, "_volume_column_width_spin", "柱宽", 1, 120, "volume_column_width", "short_twelfth", suffix=" px")
-        self._add_canvas_spin(add, "_volume_column_count_spin", "柱数", 1, 16, "volume_column_count", "hard")
         self._add_canvas_spin(add, "_volume_column_spacing_spin", "柱间距", 0, 120, "volume_column_spacing", "short_twelfth", suffix=" px")
-        self._add_canvas_spin(add, "_volume_ratio_spin", "首尾高度比", 1, 20, "volume_ratio", "hard", transform=float)
         yield
         host._volume_align_combo = self._combo(section, (("顶部", 0), ("居中", 1), ("底部", 2)), "volume_align", transform=int)
         add("垂直对齐", host._volume_align_combo)
@@ -305,20 +260,16 @@ class EffectsPropertyPageBuilder:
             add, "_volume_y_spin", "垂直偏移", -100_000, 100_000, "volume_offset_y", "offset_y",
             suffix=" px", transform=offset_base,
         )
-        add = group("动画", collapsed=True, max_columns=3)
+
+        yield
+        add = section.group("时间").add
+        self._add_spin(add, "_volume_duration_spin", "持续时间", 0, 60_000, "volume_duration_ms", suffix=" ms")
+        self._add_spin(add, "_volume_waiting_time_spin", "结束等待", 0, 60_000, "volume_waiting_time_ms", suffix=" ms")
+        self._add_spin(add, "_volume_time_offset_spin", "时间偏移", -60_000, 60_000, "volume_time_offset_ms", suffix=" ms")
+        add = section.more_group("闪烁").add
         self._add_spin(add, "_volume_flash_times_spin", "闪烁次数", 1, 20, "volume_flash_times")
         self._add_spin(add, "_volume_flash_duration_spin", "闪烁占比", 0, 100, "volume_flash_duration_ratio", suffix=" %", transform=lambda value: value / 100.0)
         self._add_spin(add, "_volume_transition_ratio_spin", "覆盖过渡", 0, 100, "volume_transition_ratio_pct", suffix=" %")
-
-        yield
-        add = group("外观", max_columns=3)
-        self._add_spin(add, "_volume_stroke_width_spin", "描边宽度", 0, 40, "volume_stroke_width", suffix=" px")
-        self._add_spin(add, "_volume_opacity_spin", "透明度", 0, 100, "volume_opacity_pct", suffix=" %")
-        self._add_color(add, "_volume_fill_btn", "柱填充色", "volume_fill_color")
-        self._add_color(add, "_volume_stroke_btn", "柱描边色", "volume_stroke_color")
-        self._add_color(add, "_volume_overlay_fill_btn", "覆盖填充色", "volume_overlay_fill_color")
-        self._add_color(add, "_volume_overlay_stroke_btn", "覆盖描边色", "volume_overlay_stroke_color")
-        section.set_expanded(False)
         return section
 
     def make_lit_section(self, *, incremental: bool = False):
@@ -327,7 +278,7 @@ class EffectsPropertyPageBuilder:
 
     def _make_lit_section_steps(self):
         host = self._host
-        section, layout = self._section_factory("指示灯", switch=True)
+        section, _layout = self._section_factory("指示灯", switch=True)
         host._lit_section = section
         host._lit_enabled_switch = section.header_switch
         host._lit_enabled_switch.toggled.connect(
@@ -340,32 +291,6 @@ class EffectsPropertyPageBuilder:
                 ),
             )
         )
-        host._lit_group_grids = {}
-
-        def group(
-            title: str,
-            *,
-            collapsed: bool = False,
-            min_column_width: int = 135,
-            max_columns: int = 4,
-        ):
-            box = SubGroup(title, collapsed=collapsed, parent=section)
-            layout.addWidget(box)
-            fields = ResponsiveFieldGrid(
-                box,
-                min_column_width=min_column_width,
-                max_columns=max_columns,
-            )
-            box.grid.addWidget(fields, 0, 0, 1, 2)
-            host._lit_group_grids[title] = fields
-
-            def add(label: str | None, control: QWidget) -> None:
-                fields.add_widget(
-                    property_field(label, control) if label is not None else control
-                )
-
-            return add
-
         host._lit_style_combo = self._combo(
             section,
             (
@@ -381,11 +306,12 @@ class EffectsPropertyPageBuilder:
             "lit_style",
             preview_category="lit_style",
         )
-        add = group("布局", min_column_width=220, max_columns=2)
+        add = section.group("样式").add
         add("形状", host._lit_style_combo)
+        self._add_canvas_spin(add, "_lit_number_spin", "数量", 1, 8, "lit_number", "hard")
         host._lit_image_path_edit = FluentLineEdit(section)
         compact_property_control(host._lit_image_path_edit)
-        bind(host._lit_image_path_edit.setPlaceholderText, "形状=图片时的素材文件")
+        bind(host._lit_image_path_edit.setPlaceholderText, "选择一张图片")
         host._lit_image_path_edit.editingFinished.connect(
             lambda: host._update_style(
                 lit_image_path=host._lit_image_path_edit.text().strip()
@@ -405,41 +331,44 @@ class EffectsPropertyPageBuilder:
         lit_image_layout.addWidget(host._lit_image_browse_btn)
         lit_image_layout.addWidget(host._lit_image_clear_btn)
         host._lit_image_row = lit_image_row
-        add("图片", lit_image_row)
+        add("图片", lit_image_row, wide=True)
         yield
+        add = section.group("颜色").add
         host._lit_appearance_mode_combo = self._combo(
             section,
             (
-                ("自动配合字体", "auto"),
-                ("复用配色方案", "role"),
-                ("自定义", "custom"),
+                ("自选颜色", "custom"),
+                ("跟随歌词", "auto"),
+                ("借用角色颜色", "role"),
             ),
             "lit_appearance_mode",
         )
-        bind(host._lit_appearance_mode_combo.setToolTip, "自动配合字体：灯大小按主文字字号推导（比例由「相对字号」调整）；"
-            "矢量灯改用段首行第一个角色的完整装饰管线——填充/渐变、描边与"
-            "二重描边、发光/阴影与高光取该角色走字后配色并同比缩放，且不跟随"
-            "行入退场动画（独立悬浮，靠自身倒计时转场淡出）。对应控件停用并"
-            "回显推导值，改字号或输出高度后自动跟随；"
-            "复用配色方案：大小推导同自动配合字体，但装饰管线固定改用"
-            "「配色来源」所选方案（全局默认/「标题」/角色方案）的配色，"
-            "不随所在行的角色变化（与扫字线「复用配色方案」同口径）；"
-            "自定义：全部参数独立设置")
-        add("外观模式", host._lit_appearance_mode_combo)
+        bind(host._lit_appearance_mode_combo.setToolTip, "跟随歌词：用段首行第一个角色的填充、描边和发光，大小按主文字字号计算；"
+            "借用角色颜色：大小同样自动计算，颜色固定取所选角色；自选颜色：颜色和大小都在这里设置。")
+        add("颜色来源", host._lit_appearance_mode_combo)
         host._lit_role_combo = WheelFocusedComboBox(section)
         compact_property_control(host._lit_role_combo)
-        bind(host._lit_role_combo.setToolTip, "复用配色方案模式下装饰管线引用的来源（全局默认/「标题」方案或"
-            "角色方案）；在「角色」卡片编辑该来源的配色与描边/发光等装饰，"
-            "指示灯即可使用渐变/拼色等效果。来源悬空时按「自动配合字体」"
-            "口径回退（段首行第一个角色）")
+        bind(host._lit_role_combo.setToolTip, "使用所选角色的颜色；在「角色」里修改后，这里同步变化。")
         host._lit_role_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 lit_role_name=host._lit_role_combo.currentData()
             )
         )
         host._lit_role_combo.hide()
-        add("配色来源", host._lit_role_combo)
+        add("角色", host._lit_role_combo)
+        self._add_color(add, "_lit_fill_btn", "填充颜色", "lit_fill_color")
+        self._add_color(add, "_lit_stroke_btn", "描边颜色", "lit_stroke_color")
+        self._add_spin(add, "_lit_stroke_width_spin", "描边宽度", 0, 40, "lit_stroke_width", suffix=" px")
+        self._add_spin(add, "_lit_stroke_soften_spin", "描边柔化", 0, 40, "lit_stroke_soften", suffix=" px")
+        self._add_spin(add, "_lit_opacity_spin", "不透明度", 0, 100, "lit_opacity_pct", suffix=" %")
+        self._add_spin(add, "_lit_edge_brightness_spin", "高光亮度", 0, 100, "lit_edge_brightness_pct", suffix=" %")
+        host._lit_shadow_check = caption(CheckBox("启用", section))
+        host._lit_shadow_check.toggled.connect(
+            lambda checked: host._update_style(lit_shadow=checked)
+        )
+        add("阴影", host._lit_shadow_check)
         yield
+        add = section.group("大小与位置").add
         self._add_canvas_spin(
             add,
             "_lit_auto_size_ratio_spin",
@@ -450,9 +379,7 @@ class EffectsPropertyPageBuilder:
             "hard",
             suffix=" %",
         )
-        bind(host._lit_auto_size_ratio_spin.setToolTip, "auto/复用配色方案模式下灯边长相对主文字字号的百分比"
-            "（默认 50%）；自定义模式下停用")
-        self._add_canvas_spin(add, "_lit_number_spin", "数量", 1, 8, "lit_number", "hard")
+        bind(host._lit_auto_size_ratio_spin.setToolTip, "每个灯的大小占主文字字号的百分比。")
         self._add_canvas_spin(add, "_lit_size_spin", "大小", 4, 160, "lit_size", "short_quarter", suffix=" px")
         self._add_canvas_spin(add, "_lit_tracking_spin", "间距", 0, 200, "lit_tracking", "short_twelfth", suffix=" px")
         # 偏移类：输入硬范围刻意放宽（手动输入无实际上下限），滑条给画布
@@ -471,7 +398,8 @@ class EffectsPropertyPageBuilder:
         )
 
         yield
-        add = group("时序", max_columns=3)
+        time_group = section.group("时间")
+        add = time_group.add
         self._add_spin(add, "_lit_duration_spin", "持续时间", 0, 60_000, "signals_duration_ms", suffix=" ms")
         self._add_spin(add, "_lit_waiting_time_spin", "结束等待", 0, 60_000, "lit_waiting_time_ms", suffix=" ms")
         self._add_spin(add, "_lit_time_offset_spin", "时间偏移", -60_000, 60_000, "lit_time_offset_ms", suffix=" ms")
@@ -479,22 +407,9 @@ class EffectsPropertyPageBuilder:
         host._lit_bpm_controls.edited.connect(
             lambda enabled, bpm: host._update_style(lit_bpm_enabled=enabled, lit_bpm=bpm)
         )
-        layout.addWidget(host._lit_bpm_controls)
+        time_group.add_block(host._lit_bpm_controls)
         yield
-        add = group("外观", max_columns=4)
-        self._add_color(add, "_lit_fill_btn", "填充颜色", "lit_fill_color")
-        self._add_color(add, "_lit_stroke_btn", "描边颜色", "lit_stroke_color")
-        self._add_spin(add, "_lit_stroke_width_spin", "描边宽度", 0, 40, "lit_stroke_width", suffix=" px")
-        self._add_spin(add, "_lit_opacity_spin", "透明度", 0, 100, "lit_opacity_pct", suffix=" %")
-        self._add_spin(add, "_lit_edge_brightness_spin", "高光亮度", 0, 100, "lit_edge_brightness_pct", suffix=" %")
-        self._add_spin(add, "_lit_stroke_soften_spin", "描边柔化", 0, 40, "lit_stroke_soften", suffix=" px")
-        host._lit_shadow_check = caption(CheckBox("启用", section))
-        host._lit_shadow_check.toggled.connect(
-            lambda checked: host._update_style(lit_shadow=checked)
-        )
-        add("阴影", host._lit_shadow_check)
-
-        add = group("转场", collapsed=True, min_column_width=220, max_columns=2)
+        add = section.more_group("转场").add
         host._lit_transition_mode_combo = self._combo(
             section,
             (("无", "none"), ("淡入淡出", "fade"), ("滑动", "slide")),
@@ -517,8 +432,6 @@ class EffectsPropertyPageBuilder:
         self._add_spin(add, "_lit_transition_ratio_spin", "时长比例", 0, 100, "lit_transition_ratio_pct", suffix=" %")
         self._add_spin(add, "_lit_transition_angle_spin", "角度", -360, 360, "lit_transition_angle_deg", suffix=" °")
         self._add_canvas_spin(add, "_lit_transition_distance_spin", "距离", 0, 800, "lit_transition_distance", "short", suffix=" px")
-
-        section.set_expanded(False)
         return section
 
     def make_animation_section(self, *, incremental: bool = False):
@@ -527,18 +440,21 @@ class EffectsPropertyPageBuilder:
 
     def _make_animation_section_steps(self):
         host = self._host
-        # 此处共用一组样式控件；扫字线和粒子设置分别挂到自己的卡片。
-        section, layout = self._section_factory("入退场/唱字动画")
-        host._scanline_section, host._scanline_layout = self._section_factory(
-            "扫字线", switch=True
-        )
+        # 五个特效共用这一轮构建：粒子参数和段首段尾只建一份，由特效页主体搬到选中的特效下面。
+        section, _layout = self._section_factory("入场", switch=True)
+        host._entry_section = section
+        host._exit_section, _layout = self._section_factory("退场", switch=True)
+        host._sing_section, _layout = self._section_factory("唱字动画")
+        host._scanline_section, _layout = self._section_factory("扫字线", switch=True)
+        host._sing_fx_section, _layout = self._section_factory("唱字粒子", switch=True)
+        host._flash_section, _layout = self._section_factory("唱字闪光", switch=True)
         host._scanline_enabled_switch = host._scanline_section.header_switch
-        bind(host._scanline_enabled_switch.setToolTip, "扫字线总开关：开启后按下方范围在唱字锋面叠加高亮；"
-            "与音量柱/形状指示灯一样独立于唱字动画档位")
+        bind(host._scanline_enabled_switch.setToolTip, "在唱到的位置叠加一条高亮，可以和任意唱字动画一起使用。")
         host._scanline_enabled_switch.toggled.connect(
             lambda checked: host._update_style(scanline_enabled=checked)
         )
-        host._particle_section, host._particle_layout = self._section_factory("粒子设置")
+        host._edge_slots = {}
+        host._particle_slots = {}
         host._entry_anim_combo = self._animation_combo(
             section,
             ENTRY_ANIMATION_OPTIONS,
@@ -549,16 +465,13 @@ class EffectsPropertyPageBuilder:
         host._entry_lead_spin.valueChanged.connect(
             lambda value: host._update_style(entry_lead_ms=value)
         )
-        host._entry_animation_row = self._animation_row(
-            section,
-            host._entry_anim_combo,
-            host._entry_lead_spin,
-            "入场动画时长",
-        )
-        entry_field = _effect_property(
-            "入场动画 / 时长", host._entry_animation_row,
-            make_variant_field(host._entry_anim_combo, "entry"),
-        )
+        bind(host._entry_lead_spin.setToolTip, "入场动画时长")
+        entry_style = section.group("样式")
+        entry_style.add("入场动画", host._entry_anim_combo)
+        entry_style.add_widget(self._variant(host._entry_anim_combo, "entry"))
+        host._particle_slots["entry"] = section.slot()
+        section.group("时间").add("入场时长", host._entry_lead_spin)
+        host._edge_slots["entry"] = section.slot()
 
         host._exit_anim_combo = self._animation_combo(
             section,
@@ -570,16 +483,13 @@ class EffectsPropertyPageBuilder:
         host._exit_fade_spin.valueChanged.connect(
             lambda value: host._update_style(exit_fade_ms=value)
         )
-        host._exit_animation_row = self._animation_row(
-            section,
-            host._exit_anim_combo,
-            host._exit_fade_spin,
-            "退场动画时长",
-        )
-        exit_field = _effect_property(
-            "退场动画 / 时长", host._exit_animation_row,
-            make_variant_field(host._exit_anim_combo, "exit"),
-        )
+        bind(host._exit_fade_spin.setToolTip, "退场动画时长")
+        exit_style = host._exit_section.group("样式")
+        exit_style.add("退场动画", host._exit_anim_combo)
+        exit_style.add_widget(self._variant(host._exit_anim_combo, "exit"))
+        host._particle_slots["exit"] = host._exit_section.slot()
+        host._exit_section.group("时间").add("退场时长", host._exit_fade_spin)
+        host._edge_slots["exit"] = host._exit_section.slot()
         # 每个效果、每个阶段保留自己的方向，隐藏输入框不会清空另一项已选的值。
         direction_options = tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items())
         host._animation_direction_combos = {}
@@ -588,7 +498,7 @@ class EffectsPropertyPageBuilder:
             combo = self._animation_combo(section, direction_options, name)
             with QSignalBlocker(combo):
                 combo.setCurrentIndex(combo.findData(VISUAL_DIRECTION_DEFAULTS[name]))
-            field = property_field(title, combo)
+            field = (entry_style if "entry" in name else exit_style).add(title, combo)
             field.hide()
             host._animation_direction_combos[name] = combo
             host._animation_direction_fields[name] = field
@@ -610,9 +520,8 @@ class EffectsPropertyPageBuilder:
             ("整字放大", "zoom_pulse"),
         ):
             add_choice(host._karaoke_anim_combo, label, value)
-        bind(host._karaoke_anim_combo.setToolTip, "控制歌词正在着色时的逐字动画；旧项目的 Utopia 入退场会自动兼容。"
-            "扫字线由下方独立扫字线总开关控制，可叠加在任意唱字动画上；"
-            "整字放大在唱字期间持续放大、唱字结束后缓慢缩回")
+        bind(host._karaoke_anim_combo.setToolTip, "正在唱的字使用的动画。整字放大会在唱字期间放大，唱完后缩回。"
+            "扫字线是单独的特效，可以和这里的任意动画叠加。")
         host._karaoke_anim_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 karaoke_anim=host._karaoke_anim_combo.currentData()
@@ -636,8 +545,7 @@ class EffectsPropertyPageBuilder:
             ("整字放大", "zoom_pulse"),
         ):
             add_choice(host._reverse_karaoke_anim_combo, label, value)
-        bind(host._reverse_karaoke_anim_combo.setToolTip, "仅对标记为反向唱字的歌词行生效；扫字线在下方扫字线配置里用"
-            "「应用于反向唱字特效」控制")
+        bind(host._reverse_karaoke_anim_combo.setToolTip, "只对标记为反向唱字的行生效。扫字线是否用于这些行，在扫字线的「应用范围」里选择。")
         host._reverse_karaoke_anim_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 reverse_karaoke_anim=host._reverse_karaoke_anim_combo.currentData()
@@ -681,22 +589,17 @@ class EffectsPropertyPageBuilder:
         host._scanline_mode_combo = WheelFocusedComboBox(host._scanline_section)
         compact_property_control(host._scanline_mode_combo)
         for label, value in (
-            ("默认颜色", "default"),
-            ("单独颜色", "color"),
-            ("底色发光", "brighten"),
-            ("跟随字体·走字前", "follow_before"),
-            ("跟随字体·走字后", "follow_after"),
-            ("复用配色方案", "role"),
+            ("自带颜色", "default"),
+            ("自选颜色", "color"),
+            ("跟随歌词 · 提亮", "brighten"),
+            ("跟随歌词 · 唱前颜色", "follow_before"),
+            ("跟随歌词 · 唱后颜色", "follow_after"),
+            ("借用角色颜色", "role"),
         ):
             add_choice(host._scanline_mode_combo, label, value)
-        bind(host._scanline_mode_combo.setToolTip, "默认颜色：稳定回到出厂火色/水蓝，忽略单独颜色残留；"
-            "单独颜色：外沿/水泡主色用设定色，内焰与火芯自动提亮；"
-            "选纯白就渲染纯白，不会套用默认色；"
-            "底色发光：保留锋面两侧原有前后色的色相和饱和度，只提高 HSV 明度；"
-            "跟随字体·走字前/后：与底色发光同一通路，但整条高亮带固定用当前行"
-            "实际配色的走字前/走字后颜色（可再提亮，0 = 原色）；"
-            "复用配色方案：整条高亮带用所选来源（全局默认/「标题」/角色方案）"
-            "「走字后-主文字」的填充，渐变/拼色取首尾色、图片取平均色")
+        bind(host._scanline_mode_combo.setToolTip, "自带颜色：当前形态原本的颜色；自选颜色：用旁边选的颜色，烈焰棒和水泡的内层会自动提亮；"
+            "跟随歌词：提亮锋面两侧的颜色，或整条使用本行唱前、唱后的颜色；"
+            "借用角色颜色：使用所选角色唱后的颜色，渐变取首尾两色，图片取平均色。")
         host._scanline_mode_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 scanline_mode=host._scanline_mode_combo.currentData()
@@ -704,9 +607,7 @@ class EffectsPropertyPageBuilder:
         )
         host._scanline_role_combo = WheelFocusedComboBox(host._scanline_section)
         compact_property_control(host._scanline_role_combo)
-        bind(host._scanline_role_combo.setToolTip, "复用配色方案模式下引用的来源（全局默认/「标题」方案或角色方案）；"
-            "在「角色」卡片编辑该来源「走字后-主文字」的填充方式，"
-            "扫字线即可使用渐变/拼色等效果")
+        bind(host._scanline_role_combo.setToolTip, "使用所选角色的颜色；在「角色」里修改后，这里同步变化。")
         host._scanline_role_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 scanline_role_name=host._scanline_role_combo.currentData()
@@ -727,57 +628,29 @@ class EffectsPropertyPageBuilder:
             )
         )
         host._scanline_brightness_spin = self._spin_factory(0, 100, suffix=" %")
-        bind(host._scanline_brightness_spin.setToolTip, "底色发光/跟随字体的亮度提升程度；0 = 不提亮（跟随字体时为原色），"
-            "100 = 提到纯白")
+        bind(host._scanline_brightness_spin.setToolTip, "在歌词颜色上提亮多少：0% 保持原色，100% 为纯白。")
         host._scanline_brightness_spin.valueChanged.connect(
             lambda value: host._update_style(scanline_brightness_pct=value)
         )
         host._scanline_color_btn = host._color_button(
             "scanline_color", getattr(host._style, "scanline_color", "#FFFFFF")
         )
-        bind(host._scanline_color_btn.setToolTip, "单独颜色：柱体外沿/水泡主色取此色，内焰与火芯自动提亮；"
-            "选纯白就是纯白，不再套用默认火色/水蓝。要回到出厂色请把"
-            "左侧模式切到「默认颜色」。")
-        host._scanline_row = self._scanline_param_row(
-            host._scanline_section,
-            host._scanline_mode_combo,
-            host._scanline_width_spin,
-            host._scanline_color_btn,
-            host._scanline_brightness_spin,
-            host._scanline_role_combo,
-            host._scanline_glow_spin,
-        )
+        bind(host._scanline_color_btn.setToolTip, "扫字线的颜色。烈焰棒和水泡用它画外沿，内层会自动提亮。")
         host._scanline_shape_combo = self._combo(
             host._scanline_section,
             SCANLINE_SHAPE_OPTIONS,
             "scanline_shape",
             preview_category="scanline_shape",
         )
-        bind(host._scanline_shape_combo.setToolTip, "替换普通高亮带的锋面形态（只在唱字/反向唱字选择扫字线档位时"
-            "显示）；能量脉冲=锋面经过时笔画局部鼓起并恢复。烈焰棒、水泡和图片用于横排。"
-            "烈焰棒=扫字线本体变成高度固定的发光火棒，"
-            "呼吸只改外圈绕柱半径，火舌围绕柱体旋转；水泡=从锋面底部冒出"
-            "镂空水泡，中心浅蓝光柱把水泡分成前后两层，并保留一条高亮扫字线；"
-            "自定义图片=在走字锋面叠加自己的图片素材（支持 GIF/动图 WebP 等"
-            "含透明的动图，逐帧播放；默认锚点为锋面 + 主文字垂直中心，可用"
-            "下方偏移微调；是否保留普通高亮带、取色层级装饰在该形态的专属"
-            "配置组里设置，素材缺失自动回退普通高亮）。"
-            "烈焰棒/水泡沿用上方扫字线颜色方案：默认颜色=出厂火色/水蓝，"
-            "单独颜色=外沿取所选色、内焰/火芯自动提亮，复用配色方案=取来源"
-            "渐变/拼色首尾色，图片填充取平均色。形态与下方「扫字线特效」粒子"
-            "可同时使用。上方「柔化半径」只对普通高亮生效")
+        bind(host._scanline_shape_combo.setToolTip, "普通高亮：一条发光带；能量脉冲：锋面经过时笔画鼓起再恢复；"
+            "烈焰棒、水泡和自定义图片只用于横排。找不到图片时显示普通高亮。")
         host._scanline_effect_combo = self._combo(
             host._scanline_section,
             SCANLINE_EFFECT_OPTIONS,
             "scanline_effect",
             preview_category="scanline_effect",
         )
-        bind(host._scanline_effect_combo.setToolTip, "沿扫字线锋面发射装饰粒子。唱字或反向唱字选择扫字线档位时可用，"
-            "Skia 的竖排高亮带也可用。樱花、羽毛、雪花、星光和音符"
-            "从锋面向后飘出，越晚出生的粒子越靠近当前走字位置，换字后继续"
-            "拖尾。颜色/尺寸/数量在下方「粒子设置对象」切到「扫字线特效」"
-            "编辑，与入退场、唱字装饰粒子彻底解耦")
-        host._scanline_effect_row = host._scanline_effect_combo
+        bind(host._scanline_effect_combo.setToolTip, "沿锋面放出的装饰粒子，换到下一个字后继续拖尾。")
         yield
         host._zoom_pulse_curve_combo = ZoomPulseCurveComboBox(section)
         compact_property_control(host._zoom_pulse_curve_combo)
@@ -844,8 +717,7 @@ class EffectsPropertyPageBuilder:
         host._zoom_pulse_curve_combo.set_style_provider(
             lambda: getattr(host, "_style", None)
         )
-        host._stroke_flash_check = caption(CheckBox("启用", section))
-        bind(host._stroke_flash_check.setAccessibleName, "启用唱字闪光")
+        host._stroke_flash_check = host._flash_section.header_switch
         bind(host._stroke_flash_check.setToolTip, "正文和注音会在各自起唱时以所选颜色闪光，约 240 毫秒后淡出")
         host._stroke_flash_color_btn = host._global_color_button("stroke_flash_color", host._style.stroke_flash_color)
         bind(host._stroke_flash_color_btn.setAccessibleName, "闪光颜色")
@@ -867,7 +739,7 @@ class EffectsPropertyPageBuilder:
 
         yield
         host._fx_sing_combo = self._combo(
-            host._particle_section,
+            host._sing_fx_section,
             FX_SING_OPTIONS,
             "sing_fx",
             preview_category="sing_fx",
@@ -875,28 +747,12 @@ class EffectsPropertyPageBuilder:
         bind(host._fx_sing_combo.setToolTip, "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机"
             "位置冒星、音符飘出=自字框升起、涟漪光环=每字两圈细环扩散"
             "（随机位置/大小/时机）")
-        host._fx_target_pill = PropertyPageNavigation(section, compact=True)
-        for label, target_key in PARTICLE_TARGET_OPTIONS:
-            host._fx_target_pill.addItem(target_key, label)
-        host._fx_target_pill.setCurrentItem("sing")
-        bind(host._fx_target_pill.setToolTip, "粒子设置对象：切换下方颜色/尺寸/数量设置作用于哪一类粒子。"
-            "入退场动画 / 唱字装饰粒子 / 扫字线特效各自独立保存，互不影响")
-        host._fx_target_pill.currentItemChanged.connect(
-            host._on_fx_target_changed
-        )
         host._fx_particle_mode_combo = WheelFocusedComboBox(section)
         compact_property_control(host._fx_particle_mode_combo)
         for label, value in FX_PARTICLE_COLOR_MODE_OPTIONS:
             add_choice(host._fx_particle_mode_combo, label, value)
-        bind(host._fx_particle_mode_combo.setToolTip, "当前粒子设置对象的颜色模式：默认颜色=按档位/粒子类型的默认双色；"
-            "单独颜色=颜色一/颜色二双色槽随机混发（两色相同为单色）；"
-            "跟随字体·前后各一=所在行实际配色的走字前/后主文字实色双色随机混发"
-            "（渐变/拼色取平均色）；"
-            "跟随字体·走字前/后=取所在行实际配色的走字前/走字后主文字"
-            "完整装饰（渐变/描边按取色层级下发，渐变/拼色取平均色仅作回退）；"
-            "复用配色方案=用所选来源（全局默认/「标题」/角色方案）的配色。"
-            "扫字线特效额外提供「特效主题色」档（樱花粉/羽毛白/雪花蓝白/"
-            "星光金/音符白粉）")
+        bind(host._fx_particle_mode_combo.setToolTip, "自带颜色：每种粒子原本的两种颜色；自选颜色：两种颜色随机混合，选成相同就是单色；"
+            "跟随歌词：使用所在行唱前、唱后的颜色；借用角色颜色：使用所选角色的颜色。")
         host._fx_particle_mode_combo.currentIndexChanged.connect(
             lambda _index: host._on_fx_color_mode_changed(
                 host._fx_particle_mode_combo.currentData()
@@ -904,9 +760,7 @@ class EffectsPropertyPageBuilder:
         )
         host._fx_particle_role_combo = WheelFocusedComboBox(section)
         compact_property_control(host._fx_particle_role_combo)
-        bind(host._fx_particle_role_combo.setToolTip, "「复用配色方案」模式下粒子引用的来源（全局默认/「标题」方案或"
-            "角色方案）；在「角色」卡片编辑该来源「走字后-主文字」的填充方式，"
-            "渐变/拼色折算为平均色")
+        bind(host._fx_particle_role_combo.setToolTip, "使用所选角色的颜色；在「角色」里修改后，这里同步变化。")
         host._fx_particle_role_combo.currentIndexChanged.connect(
             lambda _index: host._on_fx_role_name_changed(
                 host._fx_particle_role_combo.currentData()
@@ -916,58 +770,35 @@ class EffectsPropertyPageBuilder:
         compact_property_control(host._fx_particle_layers_combo)
         for label, value in FX_PARTICLE_LAYER_OPTIONS:
             add_choice(host._fx_particle_layers_combo, label, value)
-        bind(host._fx_particle_layers_combo.setToolTip, "取色层级（仅对从配色方案取色的四档生效：跟随字体·走字前/"
-            "走字后/前后各一、复用配色方案）：仅实色=只取该态主文字色，"
-            "粒子呈纯色剪影（默认）；+描边=按角色方案的描边栈（方案启用"
-            "二重描边时一起加）、不加装饰；+装饰=不加描边、仅加装饰层；"
-            "全有=描边栈 + 装饰层，完全按角色方案。装饰层随角色方案的"
-            "装饰设置（阴影/发光）走；改一次一直沿用")
+        bind(host._fx_particle_layers_combo.setToolTip, "从歌词或角色取色时用到哪些部分：仅实色只取文字填充；另外两项分别加上描边、阴影或发光；"
+            "全有则都加上。")
         host._fx_particle_layers_combo.currentIndexChanged.connect(
             lambda _index: host._on_fx_layers_changed(
                 host._fx_particle_layers_combo.currentData()
             )
         )
         host._fx_size_spin = self._spin_factory(5, 200, suffix=" %")
-        bind(host._fx_size_spin.setToolTip, "当前粒子设置对象的尺寸（相对主字号的百分比）；入退场目标下"
-            "作用于入退场动画粒子，扫字线目标下作用于扫字线粒子特效")
+        bind(host._fx_size_spin.setToolTip, "粒子大小占主文字字号的百分比。")
         host._fx_size_spin.valueChanged.connect(
             lambda value: host._on_fx_size_changed(value)
         )
         host._fx_count_spin = self._spin_factory(1, 64, suffix=" 个")
-        bind(host._fx_count_spin.setToolTip, "当前粒子设置对象的每字数量；入退场动画粒子数量固定为 14，"
-            "目标为入退场时控件停用但保持显示")
+        bind(host._fx_count_spin.setToolTip, "每个字放出多少粒子。")
         host._fx_count_spin.valueChanged.connect(
             lambda value: host._on_fx_count_changed(value)
         )
-        # 粒子速度调整：项目内通用的 slider + 输入框复合控件。输入范围
-        # -1000%~1000%，0 为原速；滑条按百分比等距、速度按对数轴等比变化
-        # （负值减速、正值加速），与 style 字段 1:1 对应，不做额外换算。
-        host._fx_speed_control = CanvasSliderSpinBox(
-            self._spin_factory(
-                PARTICLE_SPEED_PCT_MIN,
-                PARTICLE_SPEED_PCT_MAX,
-                suffix=" %",
-            )
-        )
+        # 滑条按存储的百分比等距，对应的倍数按等比变化；输入框直接显示倍数。
+        host._fx_speed_control = CanvasSliderSpinBox(ParticleSpeedSpinBox())
         host._fx_speed_control.set_slider_range(
             PARTICLE_SPEED_PCT_MIN, PARTICLE_SPEED_PCT_MAX
         )
-        bind(host._fx_speed_control.setToolTip, "当前粒子设置对象的速度调整：负值减速、0 为原速、正值加速。"
-            "百分比走对数轴（速度倍率 = 10^(百分比/1000)）："
-            "±250% ≈ 1.78×/0.56×，±500% ≈ 3.16×/0.32×，"
-            "±1000% = 10×/0.1×，0% 恰在滑条正中。"
-            "粒子自身的运动以及 burst 内部的发射间隔（如涟漪三圈环的"
-            "错峰）都会同步缩放，密度观感不随速度突变；"
-            "逐字错峰与入场提前量仍跟文字时间轴，不随速度变化。"
-            "使用原有效果时淡出也随速度缩放；自定义寿命时由寿命设置控制淡出。"
-            "入退场动画 / 唱字装饰粒子 / 扫字线特效各自独立保存，"
-            "GPU 预览与 CPU/GPU 导出同口径")
+        bind(host._fx_speed_control.setToolTip, "粒子运动的快慢，×1 为原速。只影响粒子自身，逐字的先后和入场提前量仍按歌词时间。")
         host._fx_speed_control.valueChanged.connect(host._on_fx_speed_changed)
         host._fx_life_mode_combo = WheelFocusedComboBox(section)
         compact_property_control(host._fx_life_mode_combo)
         for label, value in (("使用原有效果", "auto"), ("固定值", "fixed"), ("区间值", "range")):
             add_choice(host._fx_life_mode_combo, label, value)
-        bind(host._fx_life_mode_combo.setToolTip, "设置唱字装饰或扫字线粒子出生后的寿命，运动与淡出随寿命延展。入退场、火焰、闪电、涟漪和爪印不适用；使用原有效果保持旧工程画面。")
+        bind(host._fx_life_mode_combo.setToolTip, "粒子从出现到消失的时间。「使用原有效果」按粒子种类自动决定。")
         host._fx_life_mode_combo.currentIndexChanged.connect(
             lambda _index: host._on_fx_life_mode_changed(host._fx_life_mode_combo.currentData())
         )
@@ -980,28 +811,18 @@ class EffectsPropertyPageBuilder:
         host._fx_color_btn = host._fx_color_button(
             "color", getattr(host._style, "fx_particle_color", "#FFFFFF")
         )
-        bind(host._fx_color_btn.setToolTip, "当前粒子设置对象的颜色一；单独颜色档下与颜色二双色随机混发")
+        bind(host._fx_color_btn.setToolTip, "粒子的第一种颜色，与第二种颜色随机混合。")
         host._fx_color_btn2 = host._fx_color_button(
             "color2",
             getattr(host._style, "fx_particle_color2", "#FFFFFF"),
         )
-        bind(host._fx_color_btn2.setToolTip, "当前粒子设置对象的颜色二（默认白色）：单独颜色档恒为双色随机混发")
+        bind(host._fx_color_btn2.setToolTip, "粒子的第二种颜色，与第一种颜色随机混合。")
         # 双色槽容器：两颗颜色按钮并排，共占参数行的「颜色/来源」列位。
         # 窄窗下自动改竖排——两颗颜色按钮并排要 344px，会把特效页网格的
         # 最小宽度顶到 539px，360px 窄窗就再也降不到 1 列（响应式失效）。
         host._fx_color_slot = ResponsiveControlPair(section)
         host._fx_color_slot.set_widgets(host._fx_color_btn, host._fx_color_btn2)
-        host._fx_color_row = self._fx_color_row(
-            section,
-            host._fx_color_slot,
-            host._fx_particle_role_combo,
-        )
-        # 网格条目顺序：入场/退场 → 唱字对 + 段首尾区块 → 整字放大速度
-        # 等级 → 整字放大倍数（滑条 + 数值输入）→ 唱字闪光 → 唱字粒子
-        # 样式（两列网格，窄窗降一列时逐条顺延；扫字线/粒子参数行在各自
-        # 卡片，不在这张网格里）。
-        # 粒子参数拆成三个字段：单行塞六控件会把网格最小宽度顶到 539px，
-        # 特效页在 360px 窄窗下再也降不到 1 列（响应式失效）。
+        host._fx_particle_role_combo.hide()
 
         yield
         host._section_edge_check = caption(CheckBox("段首尾独立动画", section))
@@ -1039,8 +860,6 @@ class EffectsPropertyPageBuilder:
             combo.currentIndexChanged.connect(sync_animation_directions)
         host._sync_animation_directions = sync_animation_directions
         sync_animation_directions()
-        # 扫字线单独成栏：参数行、形态、特效都归入上面的「扫字线」卡片，
-        # 不再挤在入退场/唱字动画网格里。
         host._scanline_scope_row = QWidget(host._scanline_section)
         scope_layout = QHBoxLayout(host._scanline_scope_row)
         scope_layout.setContentsMargins(0, 0, 0, 0)
@@ -1053,93 +872,112 @@ class EffectsPropertyPageBuilder:
         blend_layout.setSpacing(8)
         blend_layout.addWidget(host._scanline_blend_pill)
         blend_layout.addStretch(1)
-        host._scanline_scope_blend_row = ResponsiveControlPair(
-            host._scanline_section
-        )
-        host._scanline_scope_blend_row.set_widgets(
-            property_field("应用范围", host._scanline_scope_row),
-            property_field("混合模式", host._scanline_blend_row),
-        )
-        host._scanline_layout.addWidget(host._scanline_scope_blend_row)
-        host._scanline_layout.addWidget(
-            property_field(
-                "模式 · 粗细 · 颜色/亮度/角色 · 柔化半径",
-                host._scanline_row,
-                wrap_label=True,
-            )
-        )
-        host._scanline_shape_effect_row = ResponsiveControlPair(
-            host._scanline_section
-        )
-        host._scanline_shape_effect_row.set_widgets(
-            property_field("扫字线形态", host._scanline_shape_combo),
-            _effect_property("扫字线特效", host._scanline_effect_combo,
-                             make_variant_field(host._scanline_effect_combo, "scanline_effect")),
-        )
-        host._scanline_layout.addWidget(host._scanline_shape_effect_row)
-        host._scanline_layout.addWidget(
-            self._make_scanline_image_group(host._scanline_section)
-        )
-        # 动画卡复用原控件和信号；段落覆盖与唱字细节的展开状态只属于界面。
         yield
-        host._animation_card = AnimationCardBody(
-            host, section, entry_field, exit_field,
-            _effect_property("段首入场", host._section_head_anim_combo,
-                             make_variant_field(host._section_head_anim_combo, "entry")),
-            _effect_property("段尾退场", host._section_tail_anim_combo,
-                             make_variant_field(host._section_tail_anim_combo, "exit")),
-            make_variant_field(host._fx_sing_combo, "sing_fx"),
-        )
-        layout.addWidget(host._animation_card)
-        yield
-        # 粒子设置对象药丸单独成行。
-        host._fx_target_row = QWidget(section)
-        fx_target_layout = QHBoxLayout(host._fx_target_row)
-        fx_target_layout.setContentsMargins(0, 0, 0, 0)
-        fx_target_layout.setSpacing(6)
-        fx_target_layout.addWidget(host._fx_target_pill)
-        fx_target_layout.addStretch(1)
-        host._particle_layout.addWidget(
-            property_field("粒子设置对象", host._fx_target_row)
-        )
-        # 速度调整独占一整行：滑条需要横向空间，塞进 3 列网格会把窄窗下的
-        # 最小宽度顶爆；全宽滑条也好拖（0% 在正中，左右各半对应减速/加速）。
-        host._particle_layout.addWidget(
-            property_field("粒子速度调整", host._fx_speed_control)
-        )
-        # 下方粒子/闪光单独一张 3 列网格：与扫字线参数分栏，避免单张
-        # 2 列网格里控件越塞越挤；窄窗仍按 3→2→1 列自适应。
-        host._fx_grid = ResponsiveFieldGrid(
-            host._particle_section, min_column_width=170, max_columns=3
-        )
-        host._fx_grid.add_field("颜色模式", host._fx_particle_mode_combo)
-        host._fx_grid.add_field("取色层级", host._fx_particle_layers_combo)
-        host._fx_grid.add_field("粒子尺寸", host._fx_size_spin)
-        host._fx_grid.add_field("粒子数量", host._fx_count_spin)
-        host._fx_life_mode_field = property_field("粒子寿命", host._fx_life_mode_combo)
-        host._fx_life_min_field = property_field("固定值 / 最短寿命", host._fx_life_min_spin)
-        host._fx_life_max_field = property_field("最长寿命", host._fx_life_max_spin)
-        host._fx_grid.add_widget(host._fx_life_mode_field)
-        host._fx_grid.add_widget(host._fx_life_min_field)
-        host._fx_grid.add_widget(host._fx_life_max_field)
-        host._fx_color_field = property_field(
-            "粒子颜色 / 来源",
-            host._fx_color_row,
-        )
-        host._fx_grid.add_widget(host._fx_color_field)
-        host._particle_layout.addWidget(host._fx_grid)
+        self._arrange_animation_sections()
         return section
 
-    def make_scanline_section(self) -> QFrame:
-        """扫字线独立分栏（参数/形态/特效），排在入退场动画卡片之后。"""
+    def _arrange_animation_sections(self) -> None:
+        """每个特效都按「样式、颜色、大小与位置、时间」的顺序排列设置。"""
+        host = self._host
+        edges = host._section_edge_group = EffectGroup("段首段尾", host._entry_section)
+        edges.add(None, host._section_edge_check)
+        # 具体样式和主选项放在同一格，切换入场、退场时一起显示或收起。
+        host._section_head_field = edges.add(
+            "段首入场", host._section_head_anim_combo,
+            self._variant(host._section_head_anim_combo, "entry"), wide=True)
+        host._section_tail_field = edges.add(
+            "段尾退场", host._section_tail_anim_combo,
+            self._variant(host._section_tail_anim_combo, "exit"), wide=True)
+        edges.add(None, host._section_edge_both_check)
+        host._edge_slots["entry"].addWidget(edges)
 
-        return self._host._scanline_section
+        style = host._sing_section.group("样式")
+        style.add("唱字动画", host._karaoke_anim_combo)
+        style.add("反向唱字动画", host._reverse_karaoke_anim_combo)
+        style.add("走字边界羽化", host._wipe_feather_control)
+        host._zoom_group = host._sing_section.group("整字放大")
+        host._zoom_group.add("放大倍数", host._zoom_pulse_peak_control)
+        host._zoom_group.add("速度等级", host._zoom_pulse_curve_combo)
 
-    def make_particle_section(self) -> QFrame:
-        return self._host._particle_section
+        scanline = host._scanline_section
+        style = scanline.group("样式")
+        style.add("扫字线形态", host._scanline_shape_combo)
+        style.add("应用范围", host._scanline_scope_row)
+        style.add("混合模式", host._scanline_blend_row)
+        self._fill_scanline_image_group(scanline.group("图片"))
+        color = scanline.group("颜色")
+        color.add("颜色来源", host._scanline_mode_combo)
+        color.add("颜色", host._scanline_color_btn)
+        color.add("亮度", host._scanline_brightness_spin)
+        color.add("角色", host._scanline_role_combo)
+        host._scanline_brightness_spin.hide()
+        host._scanline_role_combo.hide()
+        size = scanline.group("大小")
+        size.add("粗细", host._scanline_width_spin)
+        size.add("柔化半径", host._scanline_glow_spin)
+        particles = scanline.group("粒子")
+        particles.add("锋面粒子", host._scanline_effect_combo)
+        particles.add_widget(self._variant(host._scanline_effect_combo, "scanline_effect"))
+        host._particle_slots["scanline"] = scanline.slot()
+
+        style = host._sing_fx_section.group("样式")
+        style.add("唱字粒子", host._fx_sing_combo)
+        style.add_widget(self._variant(host._fx_sing_combo, "sing_fx"))
+        host._particle_slots["sing_fx"] = host._sing_fx_section.slot()
+
+        flash = host._flash_section.group("颜色")
+        flash.add("闪光颜色", host._stroke_flash_color_btn)
+        flash.add("闪光强度", host._stroke_flash_strength)
+
+        # 三类粒子各存各的数值，共用这一份控件。
+        group = host._particle_group = EffectGroup("粒子参数", host._sing_fx_section)
+        group.add("颜色来源", host._fx_particle_mode_combo)
+        group.add("颜色", host._fx_color_slot)
+        group.add("角色", host._fx_particle_role_combo)
+        group.add("取色层级", host._fx_particle_layers_combo)
+        group.add("大小", host._fx_size_spin)
+        group.add("数量", host._fx_count_spin)
+        group.add("速度", host._fx_speed_control)
+        host._fx_life_mode_field = group.add("寿命", host._fx_life_mode_combo)
+        host._fx_life_min_field = group.add("固定值 / 最短寿命", host._fx_life_min_spin)
+        host._fx_life_max_field = group.add("最长寿命", host._fx_life_max_spin)
+        host._particle_shared_note = caption(QLabel("入场和退场共用这些粒子设置", group))
+        host._particle_shared_note.setWordWrap(True)
+        themed(host._particle_shared_note, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
+        group.add_block(host._particle_shared_note)
+        host._particle_slots["sing_fx"].addWidget(group)
+
+    @staticmethod
+    def _variant(combo: Any, scope: str) -> QWidget:
+        """同族动画的具体样式排在主选项旁边，外观与其他设置一致。"""
+        field = make_variant_field(combo, scope)
+        field.layout().setSpacing(8)
+        themed(field.label, lambda: f"color: {palette().text_secondary}; font-size: 9.5pt;")
+        return field
+
+    def make_effect_board(self) -> EffectBoard:
+        """全部设置建好以后，装进演出轨下面的设置区。"""
+        host = self._host
+        host._effect_board = EffectBoard(host, {
+            "post_filter": host._post_filter_section,
+            "volume": host._volume_section,
+            "lit": host._lit_section,
+            "entry": host._entry_section,
+            "sing": host._sing_section,
+            "scanline": host._scanline_section,
+            "sing_fx": host._sing_fx_section,
+            "flash": host._flash_section,
+            "exit": host._exit_section,
+            "line_band": host._line_band_section,
+        })
+        lines = getattr(host, "_effect_lines", None)
+        if lines is not None:
+            host._effect_board.set_lines(*lines)
+        host._effect_board.set_scope(getattr(host, "_effect_scope", "all"))
+        return host._effect_board
 
     def make_post_filter_section(self) -> QFrame:
-        """画面后期可折叠卡片：可叠加多个滤镜，作用于文字本体、字内扫字高亮带和音量柱，绕开行背景与粒子挂件。"""
+        """画面后期：可叠加多个滤镜，作用于文字本体、字内扫字高亮带和音量柱，绕开行背景与粒子挂件。"""
         host = self._host
         section, layout = self._section_factory("画面后期", switch=True)
         host._post_filter_section = section
@@ -1150,8 +988,6 @@ class EffectsPropertyPageBuilder:
         host._post_filter_stack = stack
 
         def _on_toggled(checked: bool) -> None:
-            if checked and not section.is_expanded():
-                section.set_expanded(True)
             if checked and not stack.filters():
                 # 首次打开时给一个默认滤镜，和单滤镜时代打开开关即见效一致；添加时一并打开总开关。
                 stack.add_kind(default_post_filter().kind)
@@ -1179,26 +1015,9 @@ class EffectsPropertyPageBuilder:
         host._post_filter_param_control = stack.param_control
         host._post_filter_param_field = stack.param_field
         host._post_filter_param_label = stack.param_label
+        layout.addSpacing(8)
         layout.addWidget(stack)
-        section.set_expanded(False)
         return section
-
-    @staticmethod
-    def _fx_color_row(
-        parent: QWidget,
-        color_button: QWidget,
-        role_combo: Any,
-    ) -> QWidget:
-        """粒子颜色/来源单行：双色槽与来源下拉共用同一列位（按颜色模式
-        互换显示）。"""
-        row = QWidget(parent)
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(6)
-        row_layout.addWidget(color_button, 1)
-        row_layout.addWidget(role_combo, 1)
-        role_combo.hide()
-        return row
 
     def _animation_combo(
         self,
@@ -1229,9 +1048,9 @@ class EffectsPropertyPageBuilder:
         return steps if incremental else finish_construction(steps)
 
     def _make_line_band_section_steps(self):
-        """行背景带卡片：图源 / 端点 / 几何 / 外观四组。"""
+        """行背景带：样式（图源与端点）、颜色、大小与位置、图层效果四组。"""
         host = self._host
-        section, layout = self._section_factory("行背景带", switch=True)
+        section, _layout = self._section_factory("行背景带", switch=True)
         host._line_band_section = section
         host._line_band_enabled_switch = section.header_switch
         host._line_band_enabled_switch.toggled.connect(
@@ -1240,33 +1059,9 @@ class EffectsPropertyPageBuilder:
         )
         )
 
-        def group(
-            title: str,
-            *,
-            collapsed: bool = False,
-            min_column_width: int = 135,
-            max_columns: int = 4,
-        ):
-            box = SubGroup(title, collapsed=collapsed, parent=section)
-            layout.addWidget(box)
-            fields = ResponsiveFieldGrid(
-                box,
-                min_column_width=min_column_width,
-                max_columns=max_columns,
-            )
-            box.grid.addWidget(fields, 0, 0, 1, 2)
-
-            def add(label: str | None, control: QWidget) -> QWidget:
-                widget = (
-                    property_field(label, control) if label is not None else control
-                )
-                fields.add_widget(widget)
-                return widget
-
-            return add, fields
-
-        add, source_grid = group("图源", min_column_width=220, max_columns=2)
-        host._line_band_source_grid = source_grid
+        source = section.group("样式")
+        add = source.add
+        host._line_band_source_grid = source.fields
         host._line_band_preset_combo = WheelFocusedComboBox(section)
         compact_property_control(host._line_band_preset_combo)
         bind(host._line_band_preset_combo.setToolTip, "内置预设会同时写入左右端点与四边建议边距；选「自定义图片」后"
@@ -1337,6 +1132,8 @@ class EffectsPropertyPageBuilder:
 
         # 图片行独占一行：和预设下拉挤在同一排时路径会被压没。
         yield
+        for title in ("颜色", "大小与位置"):
+            section.group(title)
         host._line_band_image_label = FluentLineEdit(section)
         compact_property_control(host._line_band_image_label)
         host._line_band_image_label.setReadOnly(True)
@@ -1354,7 +1151,7 @@ class EffectsPropertyPageBuilder:
         image_layout.addWidget(host._line_band_image_label, 1)
         image_layout.addWidget(host._line_band_pick_btn)
         image_layout.addWidget(host._line_band_clear_btn)
-        layout.addWidget(image_row)
+        source.add_block(image_row)
 
         host._line_band_preview = LineBandCapPreview(section)
         host._line_band_preview.setMinimumHeight(84)
@@ -1366,20 +1163,20 @@ class EffectsPropertyPageBuilder:
         )
         bind(host._line_band_preview.setToolTip, "棋盘格是透明底；拖左右两个把手设置端点（左蓝右红），"
             "中间就是中段实际铺出来的样子。")
-        layout.addWidget(host._line_band_preview)
+        source.add_block(host._line_band_preview)
 
         host._line_band_real_preview = QLabel(section)
         host._line_band_real_preview.setMinimumHeight(96)
         bind(host._line_band_real_preview.setToolTip, "真实效果（与成片同一比例尺：端点缩放、中段铺法、上色、整图投影"
             "发光），随参数实时刷新。")
-        layout.addWidget(host._line_band_real_preview)
+        source.add_block(host._line_band_real_preview)
         host._line_band_real_preview_driver = LineBandRealPreview(host._line_band_real_preview)
 
         # 端点不再单独给数字输入框：直接在预览图上拖把手（用户口径
         # 2026-10-24）。保留属性名占位，同步代码按存在性判断，缺控件也不会崩。
 
         yield
-        add, _geometry_grid = group("几何", max_columns=2)
+        add = section.groups["大小与位置"].add
         for attribute, label, field_name in (
             ("_line_band_pad_top_spin", "上边距", "line_band_pad_top_px"),
             ("_line_band_pad_bottom_spin", "下边距", "line_band_pad_bottom_px"),
@@ -1400,13 +1197,14 @@ class EffectsPropertyPageBuilder:
         )
         add(None, host._line_band_include_ruby_check)
 
-        add, color_grid = group("外观 · 颜色", max_columns=2)
+        color = section.groups["颜色"]
+        add = color.add
         self._add_canvas_spin(add, "_line_band_opacity_spin", "不透明度", 0, 100,
                               "line_band_opacity_pct", "hard", suffix=" %", force_global=True)
         # 下面这几行只对部分预设成立（可调色 / 有谱线层 / 有谱号层）。不适用的
         # 时候整行隐藏，不留灰掉的色板（用户口径 2026-10-24）。宿主按 key 控制
         # 显隐，见 ``PropertyPanel._show_line_band_color_rows``。
-        host._line_band_color_grid = color_grid
+        host._line_band_color_grid = color.fields
         host._line_band_color_rows: dict[str, tuple[QWidget, ...]] = {}
         host._line_band_color_rows["tint"] = (
             self._add_canvas_spin(
@@ -1454,34 +1252,24 @@ class EffectsPropertyPageBuilder:
         host._line_band_fx_pill.setFixedWidth(270)
         bind(host._line_band_fx_pill.setToolTip, "像 PS 图层样式一样作用于合成后的整张带子图（含 alpha）。"
             "每个效果尺寸为 0 即关闭。")
-        layout.addWidget(host._line_band_fx_pill)
+        layer_group = section.group("图层效果")
+        layer_group.add_block(host._line_band_fx_pill)
 
         host._line_band_fx_pages: dict[str, QWidget] = {}
-        host._line_band_fx_fields: dict[str, ResponsiveFieldGrid] = {}
         for key in ("shadow", "stroke", "glow"):
             yield
-            page = QWidget(section)
-            page_layout = QVBoxLayout(page)
-            page_layout.setContentsMargins(0, 4, 0, 0)
-            page_layout.setSpacing(6)
-            fields = ResponsiveFieldGrid(
-                page, min_column_width=135, max_columns=2
-            )
-            page_layout.addWidget(fields)
-            layout.addWidget(page)
+            page = EffectGroup("", section)
+            page.title.hide()
+            page.layout().setContentsMargins(0, 4, 0, 0)
+            layer_group.add_block(page)
             host._line_band_fx_pages[key] = page
-            host._line_band_fx_fields[key] = fields
+            add = page.add
 
-            def add(label: str | None, control: QWidget, grid=fields) -> None:
-                grid.add_widget(
-                    property_field(label, control) if label is not None else control
-                )
-
-            switch = SwitchButton(page)
+            switch = ToggleSwitch(page)
             switch.setChecked(
                 bool(getattr(host._style, f"line_band_{key}_enabled", False))
             )
-            switch.checkedChanged.connect(
+            switch.toggled.connect(
                 lambda checked, name=f"line_band_{key}_enabled": (
                     host._update_style(_force_global=True, **{name: bool(checked)})
                 )
@@ -1556,7 +1344,6 @@ class EffectsPropertyPageBuilder:
 
         host._line_band_fx_pill.currentItemChanged.connect(show_fx_page)
         show_fx_page("shadow")
-        section.set_expanded(False)
         return section
 
     def _combo(
@@ -1673,7 +1460,7 @@ class EffectsPropertyPageBuilder:
         setattr(host, attribute, button)
         return add(label, button)
 
-    def _make_scanline_image_group(self, parent: QWidget) -> QWidget:
+    def _fill_scanline_image_group(self, group: EffectGroup) -> None:
         """自定义图片形态的专属配置组：仅形态选「自定义图片」时显示。
 
         素材行参考行背景带（只读路径框 + 选择/清除），但按 2026-10 用户
@@ -1683,11 +1470,6 @@ class EffectsPropertyPageBuilder:
         """
 
         host = self._host
-        group = QWidget(parent)
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-
         host._scanline_image_path_edit = FluentLineEdit(group)
         compact_property_control(host._scanline_image_path_edit)
         host._scanline_image_path_edit.setReadOnly(True)
@@ -1705,27 +1487,25 @@ class EffectsPropertyPageBuilder:
         image_layout.addWidget(host._scanline_image_path_edit, 1)
         image_layout.addWidget(host._scanline_image_pick_btn)
         image_layout.addWidget(host._scanline_image_clear_btn)
-        layout.addWidget(property_field("扫字线图片", image_row))
+        group.add("扫字线图片", image_row, wide=True)
 
         host._scanline_image_missing_label = QLabel(group)
         host._scanline_image_missing_label.setStyleSheet("color: #d64545;")
         host._scanline_image_missing_label.setWordWrap(True)
         bind(host._scanline_image_missing_label.setToolTip, "仅提示，不改变设置：渲染会回退普通高亮扫字线；"
             "把素材放回原路径或放到工程（.yurika）所在目录即可恢复")
-        layout.addWidget(host._scanline_image_missing_label)
+        group.add_widget(host._scanline_image_missing_label, wide=True)
 
         host._scanline_image_band_check = caption(CheckBox(
             "同时绘制文字高亮扫字线", group
         ))
-        bind(host._scanline_image_band_check.setToolTip, "自定义图片形态下是否保留普通高亮带（颜色沿用上方扫字线颜色"
-            "方案，与旧模式完全相同）；默认开启。素材缺失时无论开关如何都"
-            "自动回退绘制普通高亮")
+        bind(host._scanline_image_band_check.setToolTip, "使用自定义图片时，同时保留普通高亮带。找不到图片时始终显示普通高亮带。")
         host._scanline_image_band_check.toggled.connect(
             lambda checked: host._update_style(
                 scanline_image_band_enabled=checked
             )
         )
-        layout.addWidget(host._scanline_image_band_check)
+        group.add(None, host._scanline_image_band_check, wide=True)
 
         def offset_control(field: str, label: str, tooltip: str):
             # 编辑框硬范围给足 4×基准的余量：显示值随输出高度换算（2160p
@@ -1739,7 +1519,7 @@ class EffectsPropertyPageBuilder:
                     **{field: host._scanline_base_px(value)}
                 )
             )
-            layout.addWidget(property_field(label, control))
+            group.add(label, control)
             return control
 
         host._scanline_image_offset_x_control = offset_control(
@@ -1762,7 +1542,7 @@ class EffectsPropertyPageBuilder:
             control.valueChanged.connect(
                 lambda value: host._update_style(**{field: value})
             )
-            layout.addWidget(property_field(label, control))
+            group.add(label, control)
             return control
 
         host._scanline_image_scale_control = pct_control(
@@ -1814,64 +1594,14 @@ class EffectsPropertyPageBuilder:
             host._scanline_image_layer_checks[token] = check
             layers_layout.addWidget(check)
         layers_layout.addStretch(1)
-        layout.addWidget(property_field("取色层级", layers_row))
+        group.add("取色层级", layers_row, wide=True)
         hint = caption(QLabel(
             "取色层级可任意组合；动图（GIF/WebP）的上色/描边/装饰会跟随"
             "每一帧轮廓变化", group
         ))
         hint.setWordWrap(True)
         hint.setStyleSheet("color: rgba(128, 128, 128, 200);")
-        layout.addWidget(hint)
+        group.add_block(hint)
 
         host._scanline_image_group = group
         group.setVisible(False)
-        return group
-
-    @staticmethod
-    def _scanline_param_row(
-        parent: QWidget,
-        mode_combo: Any,
-        width_spin: Any,
-        color_button: QWidget,
-        brightness_spin: Any,
-        role_combo: Any,
-        glow_spin: Any,
-    ) -> QWidget:
-        """扫字线参数单行：模式 · 粗细 · 颜色/亮度/来源 · 柔化半径。
-
-        控件全部常驻；模式切换只换第三列的显示项（颜色 ↔ 亮度提升 ↔
-        来源下拉；跟随字体两档复用亮度提升），不隐藏其他列、不移位。
-        """
-
-        row = QWidget(parent)
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(6)
-        row_layout.addWidget(mode_combo, 3)
-        row_layout.addWidget(width_spin, 2)
-        row_layout.addWidget(color_button, 2)
-        row_layout.addWidget(brightness_spin, 2)
-        row_layout.addWidget(role_combo, 2)
-        row_layout.addWidget(glow_spin, 2)
-        # 参数永久可编辑；宿主按模式回显：单独颜色显示颜色，底色发光与
-        # 跟随字体两档显示亮度提升，复用配色方案显示来源下拉
-        # （同一列位互换，行宽不变）。
-        brightness_spin.hide()
-        role_combo.hide()
-        return row
-
-    @staticmethod
-    def _animation_row(
-        parent: QWidget,
-        combo: WheelFocusedComboBox,
-        duration_spin: Any,
-        tooltip: str,
-    ) -> QWidget:
-        row = QWidget(parent)
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(6)
-        row_layout.addWidget(combo, 2)
-        bind(duration_spin.setToolTip, tooltip)
-        row_layout.addWidget(duration_spin, 1)
-        return row

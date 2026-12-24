@@ -25,6 +25,34 @@ _LINE_MOTIONS = [('fade', 'fade'), ('slide_in', 'slide_out'), ('rise', 'rise')]
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('vertical,reverse', [(False, False), (False, True), (True, False), (True, True)])
+@pytest.mark.parametrize('blur', [0, 12])
+@pytest.mark.parametrize('change_color', [False, True])
+def test_shadow_does_not_dim_or_double_during_wipe(binary, project, target, vertical, reverse, blur, change_color):
+    from test_subtitle_skia_roles import colors
+
+    track, style = project
+    line = replace(track.lines[0], chars=[replace(track.lines[0].chars[0], text='字', start_ms=200)],
+                   end_ms=1600, wipe_reverse=reverse, display_start_override_ms=0, display_end_override_ms=2000)
+    track = replace(track, lines=[line])
+    palette = colors('#00000000', '#00000000')
+    state = replace(palette.before, shadow=PaintFill(color='#80FF0000'))
+    after = replace(state, shadow=PaintFill(color='#800000FF')) if change_color else state
+    style = replace(style, vertical=vertical, line_y_position='center', decoration_kind='shadow',
+                    decoration_before_sync=True, shadow_offset_x=8, shadow_offset_y=8, shadow_blur_px=blur,
+                    karaoke_colors=replace(palette, before=state, after=after), custom_style_schemes={})
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, dpr=1.5, fps=60)
+        frames, _ = collect(process, [150, 365, 650, 900, 1100, 1355, 1610])
+    alpha = np.stack([f[..., 3] for f in frames])
+    assert alpha[0].max() == 128
+    assert np.ptp(alpha, axis=0).max() <= 1
+    if change_color:
+        assert not frames[0][..., 2].any() and not frames[-1][..., 0].any()
+        assert frames[3][..., 0].any() and frames[3][..., 2].any()
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_shadow_material_animates_on_stationary_text(binary, project, target):
     from krok_helper.subtitle_render.domain.paint import KaraokeColors
 

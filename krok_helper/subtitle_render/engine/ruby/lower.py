@@ -16,6 +16,7 @@ from .lower_semantics import (
     lower_rubies_for_line as derive_lower_rubies,
 )
 from .style import build_ruby_font, build_ruby_font_for_text
+from .style_semantics import linked_outline_switches
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_ruby_karaoke_colors
 from strange_uta_game.backend.infrastructure.parsers.romaji import RomajiOptions
 
@@ -92,6 +93,7 @@ def lower_style_snapshot(style: Style) -> dict:
     frozen = replace(
         style,
         **materialize_ruby_decoration_changes(style),
+        **linked_outline_switches(style),
         ruby_font_follow_main=False,
         ruby_font_size_px=effective_ruby_font_size_px(style),
         ruby_font_family=japanese.family(),

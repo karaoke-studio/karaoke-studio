@@ -421,6 +421,56 @@ def test_panel_saves_then_applies_a_preset_as_one_style_change(qapp, info_bars, 
         panel.deleteLater()
 
 
+def test_preset_updates_effect_controls_before_editing_back_to_previous_values(
+    qapp, info_bars, monkeypatch
+):
+    panel = PropertyPanel()
+    try:
+        original = Style(entry_anim="fade", karaoke_anim="none", scanline_width_px=16)
+        panel.set_style(original)
+        # 主窗口把提交的样式原样回传，等值时不会再次回填控件。
+        emitted: list[Style] = []
+        panel.styleChanged.connect(emitted.append)
+        panel.styleChanged.connect(panel.set_style)
+        source = replace(
+            original,
+            entry_anim="char_fade",
+            entry_lead_ms=700,
+            karaoke_anim="utopia",
+            karaoke_stroke_flash=True,
+            stroke_flash_strength_pct=75,
+            scanline_enabled=True,
+            scanline_mode="brighten",
+            scanline_width_px=42,
+        )
+        blocks = ["animation", "scanline"]
+        preset = _preset(**ep.capture_effect_blocks(source, blocks))
+        monkeypatch.setattr(epd, "ApplyEffectPresetDialog", _FakeDialog(selected_blocks=blocks))
+        assert panel._apply_effect_preset(preset)
+        assert len(emitted) == 1
+        assert emitted[0].entry_anim == "char_fade"
+        assert panel._entry_anim_combo.currentData() == "char_fade"
+        assert panel._entry_lead_spin.value() == 700
+        assert panel._karaoke_anim_combo.currentData() == "utopia"
+        assert panel._stroke_flash_check.isChecked()
+        assert panel._stroke_flash_strength.isEnabled()
+        assert panel._stroke_flash_strength.value() == 75
+        assert panel._scanline_mode_combo.currentData() == "brighten"
+        assert panel._scanline_width_spin.value() == 42
+
+        panel._entry_anim_combo.setCurrentIndex(panel._entry_anim_combo.findData("fade"))
+        panel._karaoke_anim_combo.setCurrentIndex(panel._karaoke_anim_combo.findData("none"))
+        panel._stroke_flash_check.click()
+        panel._scanline_width_spin.setValue(16)
+        assert len(emitted) == 5
+        assert emitted[-1].entry_anim == original.entry_anim
+        assert emitted[-1].karaoke_anim == original.karaoke_anim
+        assert not emitted[-1].karaoke_stroke_flash
+        assert emitted[-1].scanline_width_px == original.scanline_width_px
+    finally:
+        panel.deleteLater()
+
+
 def test_library_dialog_rename_group_reorder_delete(qapp, info_bars, monkeypatch):
     library = InMemoryEffectPresetLibrary(
         ep.effect_presets_to_rows(
@@ -480,6 +530,7 @@ def test_main_window_counts_line_overrides_across_tracks():
     host._timing_track = TimingTrack(
         lines=[
             TimingLine(animation_override=LineAnimationOverride()),
+            TimingLine(animation_override=LineAnimationOverride(sing_fx="none", scanline_enabled=False)),
             TimingLine(volume_duration_override_ms=500),
             TimingLine(),
         ]
@@ -489,4 +540,23 @@ def test_main_window_counts_line_overrides_across_tracks():
         track = TimingTrack(lines=[TimingLine(lit_head_override=False)])
 
     host._extra_sources = [Extra()]
-    assert host._effect_override_counts() == {"animation": 1, "post_filter": 0, "volume": 1, "lit": 1}
+    # 逐行动画总会写明入场与退场；唱字几项沿用全局时不计入。
+    assert host._effect_override_counts() == {
+        "animation": 2, "entry": 2, "exit": 2, "sing": 0, "sing_fx": 1, "flash": 0, "scanline": 1,
+        "post_filter": 0, "volume": 1, "lit": 1,
+    }
+
+
+def test_wipe_feather_is_saved_with_the_singing_animation_and_old_presets_keep_it():
+    """羽化属于唱字动画：只开羽化时默认保存；旧预设把它存在扫字线块里，照常套用。"""
+    style = Style(wipe_feather_px=24)
+    blocks = [block for block in EFFECT_PRESET_BLOCKS if ep.style_block_enabled(style, block)]
+    captured = ep.capture_effect_blocks(style, blocks)
+    preset = _preset(**captured)
+    assert ep.apply_effect_blocks(Style(), preset, blocks, ()) == {"wipe_feather_px": 24}
+
+    old = _preset(animation={"entry_anim": "fade"}, scanline={"scanline_enabled": True, "wipe_feather_px": 18})
+    assert ep.apply_effect_blocks(Style(), old, ["scanline"], ())["wipe_feather_px"] == 18
+    # 新预设的扫字线块不再带羽化，套用时不会清掉工程里的值。
+    new = _preset(scanline=ep.capture_effect_blocks(Style(scanline_enabled=True), ["scanline"])["scanline"])
+    assert "wipe_feather_px" not in ep.apply_effect_blocks(style, new, ["scanline"], ())

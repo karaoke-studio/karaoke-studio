@@ -56,10 +56,6 @@ def stable_candidate_id(model_path: Path, task: TaskType, *, source: str = "msst
     return f"{source}:{task.value}:{digest}"
 
 
-def _stable_candidate_id(model_path: Path, task: TaskType) -> str:
-    return stable_candidate_id(model_path, task)
-
-
 def _registry_name(candidate_id: str) -> str:
     return "krok_" + candidate_id.replace(":", "_")
 

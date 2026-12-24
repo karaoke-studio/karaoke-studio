@@ -678,6 +678,7 @@ void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
         cfg.rubyStroke2WidthPx.reset();
         cfg.rubyFontFamilyLatin.clear();
         cfg.rubyLatinFontSizePx.reset();
+        cfg.rubyLatinFontSizePct = 0;
         cfg.rubyLatinFontWeight.reset();
         cfg.rubyLatinItalic.reset();
         cfg.rubyLatinStrokeWidthPx.reset();
@@ -895,7 +896,11 @@ void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
         );
     }
     if (hasNonNull(style, QStringLiteral("ruby_font_size_px"))) {
+        cfg.rubyFontSizePct = 0;
         cfg.rubyFontSizePx = std::max(1, intValue(style, QStringLiteral("ruby_font_size_px"), cfg.rubyFontSizePx));
+    }
+    if (hasNonNull(style, QStringLiteral("ruby_font_size_pct"))) {
+        cfg.rubyFontSizePct = std::clamp(intValue(style, QStringLiteral("ruby_font_size_pct"), 0), 0, 400);
     }
     if (hasNonNull(style, QStringLiteral("ruby_font_family"))) {
         cfg.rubyFontFamily = stringValue(
@@ -916,9 +921,13 @@ void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
         QStringLiteral("ruby_font_axis")
     ).toBool(cfg.rubyFontAxis);
     if (hasNonNull(style, QStringLiteral("ruby_latin_font_size_px"))) {
+        cfg.rubyLatinFontSizePct = 0;
         cfg.rubyLatinFontSizePx = std::max(
             1, intValue(style, QStringLiteral("ruby_latin_font_size_px"), cfg.rubyFontSizePx)
         );
+    }
+    if (hasNonNull(style, QStringLiteral("ruby_latin_font_size_pct"))) {
+        cfg.rubyLatinFontSizePct = std::clamp(intValue(style, QStringLiteral("ruby_latin_font_size_pct"), 0), 0, 400);
     }
     if (hasNonNull(style, QStringLiteral("ruby_latin_font_stretch_pct"))) {
         cfg.rubyLatinFontStretchPct = std::clamp(
@@ -1073,8 +1082,23 @@ void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
     }
 }
 
-ResolvedStyle styleWithOverrides(const ResolvedStyle &base, const QJsonObject &scheme) {
+ResolvedStyle styleWithOverrides(const ResolvedStyle &base, const QJsonObject &scheme, bool namedRole = false) {
     ResolvedStyle cfg = base;
+    if (namedRole) {
+        // Unset reading dimensions derive from this role's body, not the global reading.
+        cfg.rubyDecorationKind.clear();
+        cfg.rubyDecorationKindBefore.clear();
+        cfg.rubyGlowBeforeRadiusPx.reset();
+        cfg.rubyGlowAfterRadiusPx.reset();
+        cfg.rubyGlowConcentrationLevel.reset();
+        cfg.rubyGlowBeforeConcentrationLevel.reset();
+        cfg.rubyShadowOffsetX.reset();
+        cfg.rubyShadowOffsetY.reset();
+        cfg.rubyShadowBeforeOffsetX.reset();
+        cfg.rubyShadowBeforeOffsetY.reset();
+        cfg.rubyShadowBlurPx.reset();
+        cfg.rubyShadowSpreadPx.reset();
+    }
     applyScalarStyleOverrides(cfg, scheme);
 
     const bool hasLegacyColorChanges =
@@ -1097,26 +1121,14 @@ ResolvedStyle styleWithOverrides(const ResolvedStyle &base, const QJsonObject &s
         refreshLegacyMainFills(cfg);
     }
 
-    // 方案显式「注音默认跟随主文字」时，注音整套配色与装饰全部同步本方案主文字：
-    // 清空从全局继承来的注音装饰覆盖，并忽略全局或残留的 ruby_karaoke_colors，
-    // 与 Python ``style_for_role`` 保持一致。
+    // The second outline switch follows the palette link, independently of widths.
+    cfg.rubyOutlineFollowsMain = scheme.value(QStringLiteral("ruby_colors_follow_main"))
+                                    .toBool(base.rubyOutlineFollowsMain);
     const bool rubyColorsFollowMain =
         scheme.value(QStringLiteral("ruby_colors_follow_main")).isBool()
         && scheme.value(QStringLiteral("ruby_colors_follow_main")).toBool();
     if (rubyColorsFollowMain) {
         cfg.rubyColorsFollowMain = true;
-        cfg.rubyDecorationKind.clear();
-        cfg.rubyDecorationKindBefore.clear();
-        cfg.rubyGlowBeforeRadiusPx.reset();
-        cfg.rubyGlowAfterRadiusPx.reset();
-        cfg.rubyGlowConcentrationLevel.reset();
-        cfg.rubyGlowBeforeConcentrationLevel.reset();
-        cfg.rubyShadowOffsetX.reset();
-        cfg.rubyShadowOffsetY.reset();
-        cfg.rubyShadowBeforeOffsetX.reset();
-        cfg.rubyShadowBeforeOffsetY.reset();
-        cfg.rubyShadowBlurPx.reset();
-        cfg.rubyShadowSpreadPx.reset();
         if (cfg.hasMainKaraokeColors) {
             cfg.hasRubyKaraokeColors = true;
             copyMainColorsToRuby(cfg);
@@ -1640,6 +1652,8 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
             QStringLiteral("ruby_shadow_before_offset_y")
         ).toInt();
     }
+    base.rubyFontSizePct = std::clamp(intValue(style, QStringLiteral("ruby_font_size_pct"), 0), 0, 400);
+    base.rubyLatinFontSizePct = std::clamp(intValue(style, QStringLiteral("ruby_latin_font_size_pct"), 0), 0, 400);
     base.rubyFontSizePx = std::max(1, intValue(style, QStringLiteral("ruby_font_size_px"), base.rubyFontSizePx));
     base.rubyFontFamily = stringValue(style, QStringLiteral("ruby_font_family"), base.rubyFontFamily);
     base.rubyFontFamilyLatin = stringValue(
@@ -2049,6 +2063,7 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
     } else {
         base.rubyColorsFollowMain = !hasRubyKaraokeColors;
     }
+    base.rubyOutlineFollowsMain = base.rubyColorsFollowMain;
     cfg.singerStyleOverrides = style.value(QStringLiteral("singer_style_overrides")).toObject();
     cfg.customStyleSchemes = style.value(QStringLiteral("custom_style_schemes")).toObject();
     const QJsonObject mainKaraokeColors = style.value(QStringLiteral("karaoke_colors")).toObject();
@@ -3035,7 +3050,7 @@ ResolvedStyle resolvedStyleForRole(const RenderConfig &cfg, const ResolvedStyle 
     if (!value.isObject()) {
         return lineStyle;
     }
-    return styleWithOverrides(lineStyle, value.toObject());
+    return styleWithOverrides(lineStyle, value.toObject(), true);
 }
 
 void cacheResolvedStyle(RenderConfig &cfg, int singerId, const QString &roleLabel) {

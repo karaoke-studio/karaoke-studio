@@ -2208,8 +2208,9 @@ def test_subtitle_property_panel_delegates_responsive_layout_primitives() -> Non
     assert "_ResponsiveFieldGrid" not in inline_names
     assert "_ResponsivePropertyPair" not in inline_names
     assert "_GlyphSegment" not in inline_names
-    assert "_LayoutSchematic" not in inline_names
-    assert "_SchematicBoard" not in inline_names
+    assert "LayoutBoard" not in inline_names
+    assert "LayoutStage" not in inline_names
+    assert "LayoutInspector" not in inline_names
     inline_functions = {
         node.name
         for node in tree.body
@@ -2355,7 +2356,7 @@ def test_subtitle_property_panel_delegates_timing_page_construction() -> None:
     method = next(
         node
         for node in panel_class.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_make_timing_section"
+        if isinstance(node, ast.FunctionDef) and node.name == "_make_timing_sections"
     )
     calls = {
         node.func.attr
@@ -2365,7 +2366,7 @@ def test_subtitle_property_panel_delegates_timing_page_construction() -> None:
         and isinstance(node.func.value, ast.Attribute)
         and node.func.value.attr == "_timing_page_builder"
     }
-    assert calls == {"make_section"}
+    assert calls == {"make_sections"}
 
 
 def test_subtitle_property_panel_delegates_background_screen_construction() -> None:
@@ -2493,7 +2494,7 @@ def test_subtitle_property_panel_delegates_indicator_construction() -> None:
     assert volume_calls == {"make_volume_section"}
 
 
-def test_subtitle_property_panel_delegates_viewport_construction() -> None:
+def test_subtitle_property_panel_delegates_layout_page_construction() -> None:
     panel_path = ROOT / "frontend" / "properties" / "property_panel.py"
     panel_module = f"{PACKAGE}.frontend.properties.property_panel"
     targets = _import_targets(panel_module, panel_path)
@@ -2505,94 +2506,20 @@ def test_subtitle_property_panel_delegates_viewport_construction() -> None:
         for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name == "PropertyPanel"
     )
-    method = next(
-        node
-        for node in panel_class.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_make_viewport_section"
-    )
-    calls = {
-        node.func.attr
-        for node in ast.walk(method)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Attribute)
-        and node.func.value.attr == "_layout_page_builder"
-    }
-    assert calls == {"make_viewport_section"}
-
-
-def test_subtitle_property_panel_delegates_vertical_layout_construction() -> None:
-    panel_path = ROOT / "frontend" / "properties" / "property_panel.py"
-    tree = ast.parse(panel_path.read_text(encoding="utf-8-sig"))
-    panel_class = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "PropertyPanel"
-    )
-    method = next(
-        node
-        for node in panel_class.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name == "_make_vertical_layout_section"
-    )
-    calls = {
-        node.func.attr
-        for node in ast.walk(method)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Attribute)
-        and node.func.value.attr == "_layout_page_builder"
-    }
-    assert calls == {"make_vertical_section"}
-
-
-def test_subtitle_property_panel_delegates_ruby_layout_construction() -> None:
-    panel_path = ROOT / "frontend" / "properties" / "property_panel.py"
-    tree = ast.parse(panel_path.read_text(encoding="utf-8-sig"))
-    panel_class = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "PropertyPanel"
-    )
-    method = next(
-        node
-        for node in panel_class.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_make_ruby_section"
-    )
-    calls = {
-        node.func.attr
-        for node in ast.walk(method)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Attribute)
-        and node.func.value.attr == "_layout_page_builder"
-    }
-    assert calls == {"make_ruby_section"}
-
-
-def test_subtitle_property_panel_delegates_row_structure_construction() -> None:
-    panel_path = ROOT / "frontend" / "properties" / "property_panel.py"
-    tree = ast.parse(panel_path.read_text(encoding="utf-8-sig"))
-    panel_class = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "PropertyPanel"
-    )
-    method = next(
-        node
-        for node in panel_class.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name == "_make_row_structure_section"
-    )
-    calls = {
-        node.func.attr
-        for node in ast.walk(method)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Attribute)
-        and node.func.value.attr == "_layout_page_builder"
-    }
-    assert calls == {"make_row_structure_section"}
+    methods = {node.name: node for node in panel_class.body if isinstance(node, ast.FunctionDef)}
+    for name, builder_method in (
+        ("_make_layout_section", "make_layout_section"),
+        ("_make_layout_project_section", "make_project_section"),
+    ):
+        calls = {
+            node.func.attr
+            for node in ast.walk(methods[name])
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Attribute)
+            and node.func.value.attr == "_layout_page_builder"
+        }
+        assert calls == {builder_method}
 
 
 def test_subtitle_property_panel_delegates_role_page_composition() -> None:

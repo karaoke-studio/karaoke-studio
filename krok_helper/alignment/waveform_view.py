@@ -36,7 +36,8 @@ class WaveformView(QWidget):
         self.offset_seconds = 0.0
         self.playhead_seconds = 0.0
         self.view_start_seconds = 0.0
-        self.trim_end_seconds: float | None = None
+        # 尾裁点按目标轨分开存：给视频标的点不会在切到音频后跟着生效。
+        self._trim_ends: dict[str, float] = {}
         self.pixels_per_second = 120.0
         self.drag_mode = "offset"
         self._drag_kind = ""
@@ -101,7 +102,7 @@ class WaveformView(QWidget):
         self.offset_seconds = 0.0
         self.playhead_seconds = 0.0
         self.view_start_seconds = 0.0
-        self.trim_end_seconds = None
+        self._trim_ends.clear()
         self._auto_fit_view = True
         self.update()
 
@@ -113,7 +114,7 @@ class WaveformView(QWidget):
         self.offset_seconds = 0.0
         self.playhead_seconds = 0.0
         self.view_start_seconds = 0.0
-        self.trim_end_seconds = None
+        self._trim_ends.clear()
         self._auto_fit_view = True
         self.fit_to_waveforms()
         self.update()
@@ -148,13 +149,18 @@ class WaveformView(QWidget):
                 if self.track_label_width <= x < self.width() - self.right_reserved_width:
                     self.update(int(x) - 7, 0, 15, self.height())
 
+    @property
+    def trim_end_seconds(self) -> float | None:
+        """当前目标轨的手动尾裁点（时间轴秒），没有设置时为 ``None``。"""
+        return self._trim_ends.get(self.target_track)
+
     def set_trim_end(self, seconds: float) -> None:
-        self.trim_end_seconds = max(0.0, seconds)
+        self._trim_ends[self.target_track] = max(0.0, seconds)
         self.trimChanged.emit(self.trim_end_seconds)
         self.update()
 
     def clear_trim_end(self) -> None:
-        self.trim_end_seconds = None
+        self._trim_ends.pop(self.target_track, None)
         self.trimChanged.emit(None)
         self.update()
 
@@ -383,10 +389,11 @@ class WaveformView(QWidget):
                 amber = QColor("#F4BD64" if p.is_dark else "#A9660A")
                 shade = QColor(amber)
                 shade.setAlpha(28)
-                painter.fillRect(video.adjusted(max(0, x - plot.left()), 0, 0, 0), shade)
+                track = audio if self.target_track == ALIGN_TARGET_AUDIO else video
+                painter.fillRect(track.adjusted(max(0, x - plot.left()), 0, 0, 0), shade)
                 if x >= plot.left():
                     painter.setPen(QPen(amber, 2, Qt.PenStyle.DashLine))
-                    painter.drawLine(x, video.top(), x, video.bottom())
+                    painter.drawLine(x, track.top(), x, track.bottom())
 
         x = self._time_to_x(self.playhead_seconds, plot.left())
         if plot.left() <= x < plot.right() + 1:

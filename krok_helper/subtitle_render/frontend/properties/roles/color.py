@@ -7,7 +7,7 @@ from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
 from qfluentwidgets import CheckBox, PushButton as FluentPushButton
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
@@ -32,6 +32,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import Fol
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.ui_kit import foreground_icon
 from ..text import add_choice, bind, caption
+from .fill_tools import FillToolbar
 
 
 def _plain_double_spin(minimum: float, maximum: float, *, decimals: int = 2):
@@ -74,15 +75,14 @@ class RoleColorPropertyPageBuilder:
         self, parent: Optional[QWidget] = None, *, inline: bool = False
     ):
         host = self._host
+        visual = inline and not getattr(host, "_appearance_only", False)
         section, layout = (
-            inline_property_section("颜色", parent)
+            inline_property_section("配色" if visual else "颜色", parent)
             if inline
             else property_section("颜色")
         )
 
-        # 编辑对象 / 走字前后 / 图层 / 填充方式的下拉全部转为隐藏取值后端，
-        # 界面换成文件夹式 tab + 竖排按钮列；依赖 currentData 的取值 / 同步
-        # 逻辑与测试都无需改动。
+        # 画布、对象选择器和独立注音编辑器共用这些业务键和同步逻辑。
         host._color_subject_combo = self._combo_factory(section)
         add_choice(host._color_subject_combo, "主文字", "main")
         add_choice(host._color_subject_combo, "注音", "ruby")
@@ -111,25 +111,29 @@ class RoleColorPropertyPageBuilder:
             lambda _index: host._on_color_target_combo_changed()
         )
 
-        # 文件夹式 tab 面板：左上走字后/走字前，右上主文字/注音。
         host._color_tab_panel = FolderTabPanel(
             (("after", "走字后"), ("before", "走字前")),
             (("main", "主文字"), ("ruby", "注音")),
             section,
+            show_tabs=not visual,
         )
         host._color_tab_panel.leftChanged.connect(host._on_color_state_tab_changed)
         host._color_tab_panel.rightChanged.connect(host._on_color_subject_tab_changed)
-        host._color_state_swap_button = self._anchored_action_factory(
-            host._color_tab_panel,
-            ("left", "after"),
-            ("left", "before"),
-            section,
-        )
+        if visual:
+            host._color_state_swap_button = QToolButton(section)
+            bind(host._color_state_swap_button.setAccessibleName, "交换走字前后配色")
+        else:
+            host._color_state_swap_button = self._anchored_action_factory(
+                host._color_tab_panel, ("left", "after"), ("left", "before"), section,
+            )
         host._color_state_swap_button.setObjectName("ColorStateSwapButton")
         host._color_state_swap_button.setIcon(foreground_icon(QIcon(str(self._color_state_swap_icon))))
         host._color_state_swap_button.setIconSize(QSize(16, 16))
-        host._color_state_swap_button.setFixedSize(22, 22)
-        host._color_state_swap_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        side = 26 if visual else 22
+        host._color_state_swap_button.setFixedSize(side, side)
+        host._color_state_swap_button.setFocusPolicy(
+            Qt.FocusPolicy.StrongFocus if visual else Qt.FocusPolicy.NoFocus
+        )
         host._color_state_swap_button.setCursor(Qt.CursorShape.PointingHandCursor)
         bind(host._color_state_swap_button.setToolTip, "交换走字前后配色")
         host._color_state_swap_button.clicked.connect(
@@ -141,7 +145,9 @@ class RoleColorPropertyPageBuilder:
                 "QToolButton#ColorStateSwapButton {"
                 f" background: {palette().card_bg};"
                 f" border: 1px solid {palette().input_border};"
-                " border-radius: 11px; padding: 2px; }"
+                f" border-radius: {side // 2}px; padding: 2px; }}"
+                "QToolButton#ColorStateSwapButton:focus {"
+                f" border-color: {palette().input_border_focus}; }}"
                 "QToolButton#ColorStateSwapButton:hover {"
                 f" background: {palette().secondary_button_hover_bg}; }}"
                 "QToolButton#ColorStateSwapButton:pressed {"
@@ -181,8 +187,8 @@ class RoleColorPropertyPageBuilder:
                 mode=str(host._fill_mode_combo.currentData())
             )
         )
-        # 填充方式改竖排按钮列，与隐藏 combo 双向同步：
-        # 横/纵渐变合入「渐变」按钮并新增「径向」，保持 5 个对称按钮；
+        # The role canvas owns the layer rail. The standalone lower-reading
+        # editor retains the original vertical selectors.
         # 按钮 → combo 触发 _update_current_fill，_sync_color_fill_controls 设 combo → 按钮跟随。
         host._fill_mode_pill = PillSelector(
             (
@@ -194,7 +200,7 @@ class RoleColorPropertyPageBuilder:
                 ("material", "材质"),
             ),
             section,
-            vertical=True,
+            vertical=not visual,
             icons=self._fill_mode_icons_provider(),
         )
 
@@ -262,11 +268,19 @@ class RoleColorPropertyPageBuilder:
         decoration_type_layout.addWidget(
             host._decoration_sync_check, 0, Qt.AlignmentFlag.AlignVCenter
         )
-        host._decoration_type_field = property_field(
-            "文字装饰", host._decoration_type_row
+        # The role editor pulls these settings out below the layer row, which
+        # already names them.
+        if visual:
+            decoration_type_layout.addStretch(1)
+        host._decoration_type_field = (
+            host._decoration_type_row
+            if visual
+            else property_field("文字装饰", host._decoration_type_row)
         )
 
         host._fill_editor_stack = DynamicStackedWidget(section)
+        if visual:
+            host._role_fill_toolbar = FillToolbar(host, section)
         fill_pages = []
         for factory in (
             host._make_solid_fill_page, host._make_gradient_fill_page,
@@ -292,7 +306,8 @@ class RoleColorPropertyPageBuilder:
             )
         )
 
-        detail_grid = QWidget(section)
+        detail_grid = host._decoration_details = QWidget(section)
+        detail_columns = 4 if visual else 2
         detail_layout = QGridLayout(detail_grid)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.setHorizontalSpacing(8)
@@ -317,13 +332,13 @@ class RoleColorPropertyPageBuilder:
             lambda value: host._update_shared_decoration(shadow_blur_px=value)
         )
         host._shadow_blur_field = property_field("阴影柔化", host._shadow_blur_spin)
-        detail_layout.addWidget(host._shadow_blur_field, 2, 0)
+        detail_layout.addWidget(host._shadow_blur_field, *((1, 2) if visual else (2, 0)))
         host._shadow_spread_spin = self._spin_factory(0, 120, suffix=" px")
         host._shadow_spread_spin.valueChanged.connect(
             lambda value: host._update_shared_decoration(shadow_spread_px=value)
         )
         host._shadow_spread_field = property_field("阴影扩张", host._shadow_spread_spin)
-        detail_layout.addWidget(host._shadow_spread_field, 2, 1)
+        detail_layout.addWidget(host._shadow_spread_field, *((1, 3) if visual else (2, 1)))
 
         host._glow_before_radius_spin = self._spin_factory(0, 120, suffix=" px")
         host._glow_before_radius_spin.valueChanged.connect(
@@ -382,10 +397,10 @@ class RoleColorPropertyPageBuilder:
         glow_row_layout.addWidget(host._glow_after_radius_field, 1)
         glow_row_layout.addWidget(host._glow_concentration_field, 1)
         glow_row_layout.addWidget(host._glow_strength_field, 1)
-        detail_layout.addWidget(host._glow_controls_row, 1, 0, 1, 2)
+        detail_layout.addWidget(host._glow_controls_row, 1, 0, 1, detail_columns)
 
-        detail_layout.setColumnStretch(0, 1)
-        detail_layout.setColumnStretch(1, 1)
+        for column in range(detail_columns):
+            detail_layout.setColumnStretch(column, 1)
 
         host._ruby_color_actions_row = QWidget(section)
         ruby_color_actions_layout = QHBoxLayout(host._ruby_color_actions_row)
@@ -395,8 +410,8 @@ class RoleColorPropertyPageBuilder:
             "默认跟随主文字", host._ruby_color_actions_row
         ))
         host._ruby_colors_follow_main_check.setChecked(True)
-        bind(host._ruby_colors_follow_main_check.setToolTip, "勾选后，注音的文字、描边、描边2、装饰及全部填充参数实时跟随主文字配色；"
-            "取消勾选后整卡转为独立设置（当前值自动保留）。")
+        bind(host._ruby_colors_follow_main_check.setToolTip,
+             "跟随主文字的颜色、填充和描边 2 开关。注音字号、描边宽度、阴影和发光参数保持不变。")
         host._ruby_colors_follow_main_check.toggled.connect(
             host._on_ruby_colors_follow_main_toggled
         )
@@ -409,19 +424,24 @@ class RoleColorPropertyPageBuilder:
         ruby_color_actions_layout.addWidget(host._ruby_apply_main_btn, 1)
         host._set_ruby_color_controls_visible(False)
 
-        # tab 内容区：左·图层列 + 填充方式列（竖排按钮），右·填充编辑和
-        # 整个配色方案共用的装饰参数。描边尺寸已经归入字体卡片。
+        # 角色页的填充方式横排在上方，独立注音编辑器保留左侧的图层和填充方式。
         columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
         columns.setSpacing(10)
-        columns.addWidget(host._color_layer_pill, 0, Qt.AlignmentFlag.AlignTop)
-        columns.addWidget(host._fill_mode_pill, 0, Qt.AlignmentFlag.AlignTop)
+        if visual:
+            host._color_layer_pill.hide()
+            host._color_tab_panel.content_layout.addWidget(host._role_fill_toolbar)
+        else:
+            columns.addWidget(host._color_layer_pill, 0, Qt.AlignmentFlag.AlignTop)
+            columns.addWidget(host._fill_mode_pill, 0, Qt.AlignmentFlag.AlignTop)
         editors = QVBoxLayout()
         editors.setContentsMargins(0, 0, 0, 0)
         editors.setSpacing(10)
-        editors.addWidget(host._decoration_type_field)
+        if not visual:
+            editors.addWidget(host._decoration_type_field)
         editors.addWidget(host._fill_editor_stack)
-        editors.addWidget(detail_grid)
+        if not visual:
+            editors.addWidget(detail_grid)
         editors.addStretch(1)
         columns.addLayout(editors, 1)
         host._color_tab_panel.content_layout.addLayout(columns)

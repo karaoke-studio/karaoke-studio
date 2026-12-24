@@ -10,6 +10,7 @@ from PyQt6.QtGui import QColor
 
 from krok_helper.messages import SourceMessage
 from krok_helper.errors import ProcessingError
+from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.subtitle_render.domain.background import (
     BackgroundSource,
@@ -276,7 +277,8 @@ def _main_source_prefix(job: RenderJob, source: BackgroundSource) -> str:
     gamut = (f"{job.main_background_gamut_filter},"
              if source.kind == "video" and job.main_background_gamut_filter
              and format_needs_background(job.output_format) else "")
-    return tags + _main_video_deinterlace_prefix(job, source) + gamut
+    square = f"{SQUARE_PIXEL_SCALE}," if source.kind == "video" else ""
+    return tags + _main_video_deinterlace_prefix(job, source) + gamut + square
 
 
 def still_background_hold(job: RenderJob, kind: str) -> str:
@@ -310,13 +312,13 @@ def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
         return (
             f"[1:v:0]scale={job.width}:{job.height}"
             ":force_original_aspect_ratio=increase:force_divisible_by=2,"
-            f"crop={job.width}:{job.height},"
+            f"crop={job.width}:{job.height},setsar=1,"
             f"{hold}{resample},trim=duration={duration_seconds:.6f},"
             "setpts=PTS-STARTPTS[bg];"
         )
     return (
         f"[1:v:0]{deint}scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
-        f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black,"
+        f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,"
         f"{hold}{resample},{tail}trim=duration={duration_seconds:.6f},setpts=PTS-STARTPTS[bg];"
     )
 
@@ -392,7 +394,7 @@ def _roll_tile_chain(in_label: str, out_label: str, job: RenderJob, config: Roll
     cols, rows = _roll_tile_counts(config, job)
     count = cols * rows
     if count == 1:
-        return f"[{in_label}]crop={job.width}:{job.height}:0:0[{out_label}];"
+        return f"[{in_label}]crop={job.width}:{job.height}:0:0,setsar=1[{out_label}];"
     split_labels = [f"{out_label}t{i}" for i in range(count)]
     positions = []
     for index in range(count):
@@ -405,7 +407,7 @@ def _roll_tile_chain(in_label: str, out_label: str, job: RenderJob, config: Roll
     return (
         f"[{in_label}]split={count}{inputs};"
         f"{inputs}xstack=inputs={count}:layout={layout}[{in_label}x];"
-        f"[{in_label}x]crop={job.width}:{job.height}:0:0[{out_label}];"
+        f"[{in_label}x]crop={job.width}:{job.height}:0:0,setsar=1[{out_label}];"
     )
 
 
@@ -431,6 +433,8 @@ def _roll_fill_chain(in_label: str, out_label: str, job: RenderJob, config: Roll
     if source.kind == "solid":
         # 固体色输入本身就是画布尺寸，任何填充等价。
         return f"[{in_label}]null[{out_label}];"
+    # The canvas always has square pixels, or the exported video would inherit
+    # the source's pixel aspect and stretch the subtitles with it.
     if fill == ROLL_FILL_STRETCH:
         chain = f"scale={job.width}:{job.height}"
     elif fill == ROLL_FILL_ORIGINAL:
@@ -454,7 +458,7 @@ def _roll_fill_chain(in_label: str, out_label: str, job: RenderJob, config: Roll
             f"scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
             f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black"
         )
-    return f"[{in_label}]{chain}[{out_label}];"
+    return f"[{in_label}]{chain},setsar=1[{out_label}];"
 
 
 def _roll_segment_chain(
@@ -485,12 +489,12 @@ def _roll_segment_chain(
     normalized = config.normalized()
     source = normalized.source
     fill_in_label = in_label
-    deint_prefix = ""
-    if source.kind == "video" and normalized.source_interlaced:
-        deint_label = f"{in_label.replace(':', '_')}d"
-        deint_prefix = f"[{in_label}]{deinterlace_video_filter()}[{deint_label}];"
-        fill_in_label = deint_label
-    graph = deint_prefix + _roll_fill_chain(fill_in_label, f"{in_label}f", job, config)
+    video_prefix = ""
+    if source.kind == "video":
+        deint = f"{deinterlace_video_filter()}," if normalized.source_interlaced else ""
+        fill_in_label = f"{in_label.replace(':', '_')}d"
+        video_prefix = f"[{in_label}]{deint}{SQUARE_PIXEL_SCALE}[{fill_in_label}];"
+    graph = video_prefix + _roll_fill_chain(fill_in_label, f"{in_label}f", job, config)
     still = _is_still_roll_image(source) or source.kind == "solid"
     hold = still_background_hold(job, source.kind) if still else ""
     chain = f"{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
@@ -549,7 +553,7 @@ def _roll_main_chain(
         f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black"
     )
     hold = still_background_hold(job, source.kind) if source.kind in {"image", "solid"} else ""
-    chain = f"{scale},{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
+    chain = f"{scale},setsar=1,{hold}{background_resample_filter(job, source.kind)},format=yuv420p"
     if prepend_clone_ms > 0:
         chain += f",tpad=start_mode=clone:start_duration={_seconds(prepend_clone_ms)}"
     if source.kind == "video":

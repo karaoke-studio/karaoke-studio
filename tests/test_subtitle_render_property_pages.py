@@ -35,17 +35,8 @@ def test_property_page_registry_builds_each_host_page_once_in_order() -> None:
         def addStretch(self, stretch: int) -> None:
             calls.append(f"stretch:{stretch}")
 
-    class Viewport:
-        def set_expanded(self, expanded: bool) -> None:
-            calls.append(f"viewport_expanded:{expanded}")
-
-        def __str__(self) -> str:
-            return "_make_viewport_section"
-
     class Host:
         def __getattr__(self, name: str):
-            if name == "_make_viewport_section":
-                return lambda: calls.append(name) or Viewport()
             if name.startswith("_make_"):
                 return lambda: calls.append(name) or name
             raise AttributeError(name)
@@ -78,9 +69,9 @@ def test_property_page_registry_builds_each_host_page_once_in_order() -> None:
     assert calls.index("_make_background_source_section") < calls.index(
         "_make_screen_size_section"
     )
-    assert "viewport_expanded:False" in calls
+    # 布局页：当前布局在前，整个工程的设置单独一张卡片。
+    assert calls.index("_make_layout_section") < calls.index("_make_layout_project_section")
     assert host._role_section == host._font_color_section
-    assert host._ruby_section == "_make_ruby_section"
 
 
 def test_property_page_registry_resolves_routes_without_leaking_traversal() -> None:

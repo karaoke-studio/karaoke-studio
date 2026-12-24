@@ -525,10 +525,6 @@ class WorkbenchPalette:
     def table_row_hover(self) -> str:
         return "#2B2E36" if self._d else "#EFF2F7"
 
-    @property
-    def table_select_text(self) -> str:
-        return "#FFFFFF" if self._d else "#111827"
-
     # ── 通用 QHeaderView ──
     @property
     def header_bg(self) -> str:

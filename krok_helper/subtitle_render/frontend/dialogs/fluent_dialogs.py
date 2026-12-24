@@ -860,29 +860,6 @@ def fluent_get_text(
     return dialog.value(), accepted
 
 
-def fluent_get_int(
-    parent: Optional[QWidget],
-    title: str,
-    label: str,
-    *,
-    value: int = 0,
-    minimum: int = -2_147_483_648,
-    maximum: int = 2_147_483_647,
-    step: int = 1,
-) -> tuple[int, bool]:
-    dialog = FluentIntInputDialog(
-        title,
-        label,
-        value=value,
-        minimum=minimum,
-        maximum=maximum,
-        step=step,
-        parent=parent,
-    )
-    accepted = exec_modeless_dialog(dialog) == QDialog.DialogCode.Accepted
-    return dialog.value(), accepted
-
-
 def fluent_get_fps(
     parent: Optional[QWidget],
     title: str,

@@ -1,7 +1,7 @@
 """Immutable metric values injected into semantic timing; no Qt measurement calls.
 
 Raw font advances are deliberately distinct from layout widths. The caller supplies
-the calibrated width policy (P05.4), rather than silently treating advance as N3 width.
+the calibrated width policy, rather than silently treating advance as N3 width.
 """
 from __future__ import annotations
 

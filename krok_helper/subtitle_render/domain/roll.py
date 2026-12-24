@@ -193,11 +193,6 @@ def effective_roll_ms(config: RollSegmentConfig) -> int:
     return config.normalized().duration_ms if roll_segment_active(config) else 0
 
 
-def roll_source_path(config: RollSegmentConfig) -> Optional[Path]:
-    path = config.normalized().source.path
-    return Path(path) if path else None
-
-
 ROLL_DEFAULT_FIELDS = (
     "duration_ms",
     "fill",
@@ -396,11 +391,6 @@ class RollTimelinePlan:
     @property
     def active(self) -> bool:
         return self.pre_ms > 0 or self.post_ms > 0
-
-    def main_time_ms(self, display_ms: int) -> int:
-        """display 时刻 → 主段素材时刻（供主背景视频 seek）。"""
-
-        return display_ms - self.pre_ms
 
     def post_time_ms(self, display_ms: int) -> int:
         """display 时刻 → 后黑段素材时刻。"""

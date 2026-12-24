@@ -22,6 +22,81 @@ from skia_reference import SkiaRasterReference
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('reading', [False, True])
+def test_matching_gradient_glows_preserve_coverage_through_wipe(binary, application, target, reading):
+    from test_subtitle_skia_protocol import sample
+    from test_subtitle_skia_roles import colors
+
+    track, style = sample()
+    line = TimingLine(chars=[TimingChar('O', 200)], end_ms=1600,
+                      display_start_override_ms=0, display_end_override_ms=2000)
+    rubies = [RubyAnnotation('O', 'O', pos_start_ms=200, pos_end_ms=1600,
+                             target_line_index=0, target_char_start=0, target_char_end=1)] if reading else []
+    track = replace(track, lines=[line], rubies=rubies)
+    palette = colors('#00000000', '#00000000')
+    gradient = PaintFill(mode='gradient_vertical', start_color='#51F8FF', end_color='#8191FF')
+    state = replace(palette.before, shadow=gradient, glow=gradient)
+    style = replace(style, line_y_position='center', font_size_px=74, ruby_font_size_px=42,
+                    ruby_stroke_width_px=0, ruby_stroke2_enabled=False, ruby_colors_follow_main=True,
+                    decoration_kind='glow', decoration_kind_before='glow', decoration_before_sync=False,
+                    glow_before_radius_px=5, glow_after_radius_px=5,
+                    glow_before_concentration_level=2, glow_concentration_level=2,
+                    karaoke_colors=replace(palette, before=state, after=state), custom_style_schemes={})
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, dpr=1.5, fps=60)
+        frames, _ = collect(process, [150, 440, 675, 900, 1150, 1400, 1610])
+    assert frames[0][..., 3].any()
+    assert np.ptp(np.stack(frames)[..., 3], axis=0).max() <= 1
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('kind', ['body', 'outline', 'reverse', 'vertical', 'ruby', 'vector', 'translucent'])
+def test_hard_wipe_preserves_coverage_between_different_colors(binary, application, target, kind):
+    from test_subtitle_skia_protocol import sample
+    from test_subtitle_skia_vector_guides import SQUARE
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
+
+    track, style = sample()
+    line = TimingLine(chars=[TimingChar('O', 200)], end_ms=1600, wipe_reverse=kind == 'reverse',
+                      display_start_override_ms=0, display_end_override_ms=2000)
+    if kind == 'vector':
+        line = replace(line, inline_guide_symbols={0: SQUARE})
+    rubies = [RubyAnnotation('O', 'O', pos_start_ms=200, pos_end_ms=1600,
+                             target_line_index=0, target_char_start=0, target_char_end=1)] if kind == 'ruby' else []
+    track = replace(track, lines=[line], rubies=rubies)
+
+    def phase(color):
+        fill = PaintFill(color=color)
+        return KaraokeColorState(text=fill, stroke=fill, stroke2=fill)
+
+    alpha_prefix = '80' if kind == 'translucent' else ''
+    palette = KaraokeColors(before=phase(f'#{alpha_prefix}FF0000'), after=phase(f'#{alpha_prefix}0000FF'))
+    style = replace(style, font_size_px=74, vertical=kind == 'vertical', line_y_position='center',
+                    stroke_width_px=0 if kind == 'body' else 11, stroke2_enabled=kind != 'body',
+                    stroke2_width_px=2, ruby_font_size_px=44, ruby_stroke_width_px=8,
+                    ruby_stroke2_enabled=True, ruby_stroke2_width_px=2, ruby_colors_follow_main=True,
+                    karaoke_colors=palette, custom_style_schemes={})
+    times = [150, 357, 546, 731, 850, 915, 1111, 1234, 1440, 1610]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, dpr=1.8, fps=60)
+        frames, _ = collect(process, times)
+    alpha = np.stack([f[..., 3] for f in frames])
+    if kind == 'translucent':
+        assert 100 < alpha[0].max() < 255
+    else:
+        assert alpha[0].max() == 255
+    assert frames[0][..., 0].max() and frames[-1][..., 2].max()
+    axis = 0 if kind == 'vertical' else 1
+    red, blue = (np.nonzero(frames[5][..., channel])[axis] for channel in (0, 2))
+    assert red.size and blue.size
+    assert (red.mean() < blue.mean()) == (kind == 'reverse')
+    assert np.ptp(alpha, axis=0).max() <= 1
+    # Hard wipe must keep its single-pixel partition, even at fractional DPR.
+    for frame in frames[1:-1]:
+        assert not np.any((frame[..., 0] > 0) & (frame[..., 2] > 0))
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
 @pytest.mark.parametrize('dpr', [1, 1.5])
 @pytest.mark.parametrize('glow', [False, True], ids=['body', 'glow'])
 def test_same_paint_has_no_alpha_seam_at_fractional_wipe_front(binary, project, target, dpr, glow):

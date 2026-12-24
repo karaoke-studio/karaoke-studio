@@ -69,13 +69,12 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (  # noq
 )
 from krok_helper.subtitle_render.frontend.properties.property_panel import (  # noqa: E402
     _ColorDialog,
-    _LayoutSchematic,
-    _SchematicBoard,
     _StylePresetDetailsDialog,
     ColorButton,
     PropertyPanel,
     ScreenColorPicker,
     StylePresetManagerDialog,
+    property_page_index,
 )
 from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role  # noqa: E402
 from krok_helper.subtitle_render.domain.models import (  # noqa: E402
@@ -86,6 +85,7 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     LyricsLayout,
     PaintFill,
     StylePreset,
+    RUBY_DECORATION_OVERRIDE_FIELDS,
     SubtitleStyleScheme,
     Style,
     TITLE_SCHEME_NAME,
@@ -550,7 +550,7 @@ def test_property_style_controller_resolves_role_inheritance_and_legacy_colors()
     assert snapshot.n3_font_inheritance is False
     assert controller.changes_from_scheme(
         SubtitleStyleScheme(font_size_px=48, italic=None)
-    ) == {"font_size_px": 48}
+    ) == {"font_size_px": 48, **dict.fromkeys(RUBY_DECORATION_OVERRIDE_FIELDS)}
 
 
 def test_changes_from_n3_scheme_clears_child_slots_for_follow_main():
@@ -608,7 +608,11 @@ def test_scheme_snapshot_and_apply_never_own_layout_character_typography():
             ruby_gap_px=0,
         )
     )
-    assert changes == {"font_size_px": 48}
+    # 注音装饰的空槽要明确写成 None：按预设自己的主文字换算，不残留全局旧值。
+    assert changes == {
+        "font_size_px": 48,
+        **dict.fromkeys(RUBY_DECORATION_OVERRIDE_FIELDS),
+    }
 
 
 def test_apply_preset_to_global_keeps_layout_character_typography(qapp):
@@ -715,61 +719,55 @@ def test_property_panel_uses_fluent_checkboxes(qapp):
         panel._lit_shadow_check,
         panel._vertical_check,
         panel._rtl_check,
-        panel._allow_inter_page_line_overlap_check,
-        panel._sync_entry_check,
-        panel._sync_ending_check,
-        panel._allow_animation_overlap_check,
-        panel._auto_fill_section_time_check,
-        panel._sync_each_page_check,
-        panel._ruby_main_reading_units_check,
     )
 
     assert all(isinstance(checkbox, CheckBox) for checkbox in checkboxes)
-    assert not panel._ruby_main_reading_units_check.isChecked()
-    assert not panel._allow_inter_page_line_overlap_check.isChecked()
-    assert not panel._allow_animation_overlap_check.isChecked()
-    assert panel._auto_fill_section_time_check.isChecked()
-    # 出厂默认只开同步入场；每句同步默认关，但父开关开着所以控件可用。
-    assert not panel._sync_each_page_check.isChecked()
-    assert panel._sync_each_page_check.isEnabled()
-    assert panel._n3_style_row.indexOf(panel._ruby_main_reading_units_check) == 0
-    assert panel._n3_style_row.indexOf(panel._allow_animation_overlap_check) == 1
-    assert panel._n3_style_row.indexOf(panel._auto_fill_section_time_check) == 2
-    tooltip_filters = [
-        getattr(button, "_strange_uta_game_fluent_tooltip_filter", None)
-        for button in (
-            panel._sync_entry_check,
-            panel._sync_ending_check,
-            panel._sync_each_page_check,
-            panel._ruby_main_reading_units_check,
-            panel._allow_animation_overlap_check,
-            panel._auto_fill_section_time_check,
-        )
-    ]
-    assert all(item is not None for item in tooltip_filters)
-    assert len({id(item) for item in tooltip_filters}) == len(tooltip_filters)
-    overlap_tip = panel._allow_inter_page_line_overlap_check.toolTip()
-    assert "不会截断任何走字区间" in overlap_tip
-    assert "不会把非零入场动画自动压到时间设置中的" in overlap_tip
-    assert "「入场动画保护时间」以下" in overlap_tip
-    assert "动画时长或上屏时间由用户手工设定" in overlap_tip
-    assert "非零退场动画自动压缩时至少保留" in overlap_tip
-    assert "「出场动画保护时间」" in overlap_tip
-    assert "不含注音、描边、阴影和发光的主文字字形" in overlap_tip
-    assert "允许出入场动画重叠" in overlap_tip
-    assert "不因页面排版变化而扩大碰撞时间" in overlap_tip
-    assert "开启后不执行跨页时间压缩或空间避让" in overlap_tip
-    # 「重叠设置」卡片：残余冲突胶囊（WorkspaceSwitcher）默认吃掉走字时长
-    # 且可用，两档细节在胶囊 tooltip。
+
+
+def test_timing_page_shows_the_default_strategy(qapp):
+    panel = PropertyPanel()
+
+    assert panel._ruby_main_progress_switch.currentRouteKey() == "checkpoint_segments"
+    assert panel._avoid_overlap_switch.isChecked()
+    assert not panel._allow_animation_overlap_switch.isChecked()
+    assert panel._auto_fill_section_time_switch.isChecked()
+    # 出厂默认只开同步入场，范围是段首 / 段尾，所以范围一行可见。
+    assert panel._sync_entry_switch.isChecked()
+    assert not panel._sync_ending_switch.isChecked()
+    assert panel._sync_range_switch.currentRouteKey() == "edges"
+    assert not panel._sync_range_switch.parentWidget().isHidden()
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
-    assert panel._overlap_fallback_switch.isEnabled() is True
-    fallback_tip = panel._overlap_fallback_switch.toolTip()
-    assert "抬升避让" in fallback_tip
-    assert "吃掉走字时长" in fallback_tip
-    assert "采用被重叠页面布局的行间距" in fallback_tip
-    assert "放不下时改向反方向寻找" in fallback_tip
-    assert "两边都放不下则保持原布局位置" in fallback_tip
-    assert "保持位置直到本页播放完毕" in fallback_tip
+    assert not panel._overlap_fallback_switch.parentWidget().isHidden()
+    assert [
+        spin.value() for spin in (
+            panel._line_protect_spin, panel._entry_anim_protect_spin, panel._exit_anim_protect_spin,
+        )
+    ] == [0, 250, 100]
+    # 只有主字幕时不占一行去选字幕轴。
+    assert panel._timing_scope_card.isHidden()
+
+
+def test_timing_fields_share_one_width_under_the_panel_style(qapp):
+    panel = PropertyPanel()
+    page = property_page_index("timing")
+    panel.setCurrentIndex(page)
+    panel.resize(854, 557)
+    panel.show()
+    for _ in range(5):
+        qapp.processEvents()
+
+    fields = (
+        panel._lane_gap_spin, panel._section_ending_combo, panel._line_protect_spin,
+        panel._entry_anim_protect_spin, panel._exit_anim_protect_spin,
+    )
+    assert {field.width() for field in fields} == {112}
+    # 默认窗口里不滚动就能改到保护时间。
+    area = panel.widget(page)
+    assert area.verticalScrollBar().value() == 0
+    for spin in fields[2:]:
+        bottom = spin.mapTo(area.viewport(), spin.rect().bottomLeft()).y()
+        assert bottom < area.viewport().height()
+    panel.close()
 
 
 def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
@@ -786,32 +784,33 @@ def test_timing_scope_routes_secondary_edits_to_track_signal(qapp):
     assert panel._timing_scope_combo.count() == 2
     assert panel._timing_scope_combo.itemText(1) == "和声"
     panel._timing_scope_combo.setCurrentIndex(1)
-    assert not panel._line_lead_spin.isEnabled()
-    assert not panel._sync_entry_check.isEnabled()
+    assert not panel._line_lead_slider.isEnabled()
+    assert not panel._sync_entry_switch.isEnabled()
     assert not panel._section_ending_combo.isEnabled()
-    assert not panel._timing_follow_check.isHidden()
-    assert panel._timing_follow_check.isChecked() is True
-    assert panel._line_lead_spin.value() == Style().line_lead_in_ms
+    assert not panel._timing_scope_card.isHidden()
+    assert not panel._timing_follow_row.isHidden()
+    assert panel._timing_follow_switch.isChecked() is True
+    assert panel._line_lead_slider.value() == Style().line_lead_in_ms
     # 跟随态下的漏网编辑被整体忽略：不改道、也不泄漏进全局样式。
-    panel._line_lead_spin.setValue(2_000)
+    panel._line_lead_slider.setValue(2_000)
     assert emitted == []
     assert global_emitted == []
     assert panel._style.line_lead_in_ms == Style().line_lead_in_ms
 
     # 关闭跟随：发标记信号，控件恢复可编辑。
-    panel._timing_follow_check.setChecked(False)
+    panel._timing_follow_switch.setChecked(False)
     assert emitted == [(1, {"__follow_main__": False})]
-    assert panel._line_lead_spin.isEnabled()
-    panel._line_tail_spin.setValue(2_400)
+    assert panel._line_lead_slider.isEnabled()
+    panel._line_tail_slider.setValue(2_400)
     assert emitted[-1] == (1, {"line_tail_ms": 2_400})
     assert panel._style.line_tail_ms == Style().line_tail_ms
     assert len(global_emitted) == 0
 
     # 重新开启跟随：清空本地视图、回到只读并显示主轴值。
-    panel._timing_follow_check.setChecked(True)
+    panel._timing_follow_switch.setChecked(True)
     assert emitted[-1] == (1, {"__follow_main__": True})
-    assert not panel._line_lead_spin.isEnabled()
-    assert panel._line_tail_spin.value() == Style().line_tail_ms
+    assert not panel._line_lead_slider.isEnabled()
+    assert panel._line_tail_slider.value() == Style().line_tail_ms
 
 
 def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
@@ -825,8 +824,8 @@ def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
     )
     panel._timing_scope_combo.setCurrentIndex(1)
 
-    panel._line_tail_spin.setValue(2_400)
-    panel._section_ending_combo.setCurrentIndex(1)
+    panel._line_tail_slider.setValue(2_400)
+    panel._section_ending_combo.setCurrentIndex(panel._section_ending_combo.findData("clear"))
 
     assert emitted == [
         (1, {"line_tail_ms": 2_400}),
@@ -836,11 +835,11 @@ def test_timing_scope_custom_edits_leave_global_style_untouched(qapp):
     assert panel._style.line_tail_ms == Style().line_tail_ms
     assert panel._style.section_ending_mode == "hold"
     # 叠加视图随编辑更新。
-    assert panel._line_tail_spin.value() == 2_400
+    assert panel._line_tail_slider.value() == 2_400
 
     # 切回主轴 scope：走既有全局流。
     panel._timing_scope_combo.setCurrentIndex(0)
-    assert panel._line_tail_spin.value() == Style().line_tail_ms
+    assert panel._line_tail_slider.value() == Style().line_tail_ms
     panel._lane_gap_spin.setValue(444)
     assert panel._style.line_lane_gap_ms == 444
     assert emitted == [
@@ -860,41 +859,41 @@ def test_timing_scope_routes_overlap_settings_per_track(qapp):
     global_emitted: list[Style] = []
     panel.styleChanged.connect(global_emitted.append)
 
-    # 跟随副轴（默认）：重叠控件只读、显示主轴值（关 + 吃掉走字时长）。
+    # 跟随副轴（默认）：重叠控件只读、显示主轴值（自动避让开 + 吃掉走字时长）。
     panel.set_timing_context(["主字幕", "和声"], [True, True], [None, None])
     panel._timing_scope_combo.setCurrentIndex(1)
-    assert not panel._allow_inter_page_line_overlap_check.isEnabled()
+    assert not panel._avoid_overlap_switch.isEnabled()
     assert not panel._overlap_fallback_switch.isEnabled()
-    assert panel._allow_inter_page_line_overlap_check.isChecked() is False
+    assert panel._avoid_overlap_switch.isChecked() is True
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
 
-    # 非跟随副轴带覆盖值：开关回显轴值，勾选重叠后胶囊联动禁用。
+    # 非跟随副轴带覆盖值：开关回显轴值，关掉自动避让后收尾策略一行隐藏。
     panel.set_timing_context(
         ["主字幕", "和声"],
         [True, False],
         [None, {"allow_inter_page_line_overlap": True, "overlap_fallback_mode": "displace"}],
     )
-    assert panel._allow_inter_page_line_overlap_check.isEnabled()
-    assert panel._allow_inter_page_line_overlap_check.isChecked() is True
+    assert panel._avoid_overlap_switch.isEnabled()
+    assert panel._avoid_overlap_switch.isChecked() is False
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
-    assert not panel._overlap_fallback_switch.isEnabled()
+    assert panel._overlap_fallback_switch.parentWidget().isHidden()
     # 全局样式保持主轴值：副轴覆盖不泄漏回全局。
     assert panel._style.allow_inter_page_line_overlap is False
     assert panel._style.overlap_fallback_mode == "displace"
 
-    # 副轴编辑改道 trackTimingChanged；取消重叠后胶囊恢复可用。
-    panel._allow_inter_page_line_overlap_check.setChecked(False)
+    # 副轴编辑改道 trackTimingChanged；重新开启自动避让后收尾策略恢复显示。
+    panel._avoid_overlap_switch.setChecked(True)
     assert emitted[-1] == (1, {"allow_inter_page_line_overlap": False})
-    assert panel._overlap_fallback_switch.isEnabled()
+    assert not panel._overlap_fallback_switch.parentWidget().isHidden()
     panel._overlap_fallback_switch._items["lift"].click()
     assert emitted[-1] == (1, {"overlap_fallback_mode": "lift"})
     assert global_emitted == []
 
     # 切回主轴：显示全局值，编辑走全局样式流。
     panel._timing_scope_combo.setCurrentIndex(0)
-    assert panel._allow_inter_page_line_overlap_check.isChecked() is False
+    assert panel._avoid_overlap_switch.isChecked() is True
     assert panel._overlap_fallback_switch.currentRouteKey() == "displace"
-    panel._allow_inter_page_line_overlap_check.setChecked(True)
+    panel._avoid_overlap_switch.setChecked(False)
     assert panel._style.allow_inter_page_line_overlap is True
     assert len(global_emitted) == 1
 
@@ -917,26 +916,30 @@ def test_timing_context_reset_clamps_stale_scope(qapp):
     panel.set_timing_context(["主字幕", "和声"], [True, False], [None, {}])
     assert panel._timing_scope_combo.count() == 2
     assert panel._timing_scope_combo.currentIndex() == 0
-    assert not panel._timing_follow_check.isVisibleTo(panel)
-    assert panel._line_lead_spin.isEnabled()
+    assert not panel._timing_follow_row.isVisibleTo(panel)
+    assert panel._line_lead_slider.isEnabled()
 
-    panel._line_lead_spin.setValue(3_000)
+    panel._line_lead_slider.setValue(3_000)
     assert panel._style.line_lead_in_ms == 3_000
     assert emitted == []
 
 
-def test_sync_each_page_is_enabled_only_for_active_sync_parent(qapp):
+def test_sync_range_is_shown_only_for_an_active_sync(qapp):
     panel = PropertyPanel()
-    # 本测试验证 enable 只跟随同步父开关，先显式归零。
-    panel.set_style(Style(sync_entry=False, sync_ending=False, sync_each_page=False))
+    row = panel._sync_range_switch.parentWidget()
+    # 出厂默认开着同步入场，先显式归零。
+    panel.set_style(Style(sync_entry=False, sync_ending=False, sync_each_page=True))
 
-    assert not panel._sync_each_page_check.isEnabled()
-    panel._sync_entry_check.setChecked(True)
-    assert panel._sync_each_page_check.isEnabled()
-    panel._sync_entry_check.setChecked(False)
-    assert not panel._sync_each_page_check.isEnabled()
-    panel._sync_ending_check.setChecked(True)
-    assert panel._sync_each_page_check.isEnabled()
+    assert row.isHidden()
+    assert panel._sync_range_switch.currentRouteKey() == "pages"
+    panel._sync_entry_switch.setChecked(True)
+    assert not row.isHidden()
+    panel._sync_entry_switch.setChecked(False)
+    assert row.isHidden()
+    panel._sync_ending_switch.setChecked(True)
+    assert not row.isHidden()
+    # 开关来回切换不动已选的范围。
+    assert panel.subtitle_style.sync_each_page is True
 
 
 def test_property_panel_uses_fluent_form_controls(qapp):
@@ -3008,13 +3011,13 @@ def test_property_panel_set_style_populates_controls(qapp):
     assert panel._current_layout_alignments() == ["center"]
     assert not hasattr(panel, "_dual_line_check")
     assert not hasattr(panel, "_horizontal_layout_combo")
-    assert panel._line_lead_spin.value() == 900
-    assert panel._line_tail_spin.value() == 1100
+    assert panel._line_lead_slider.value() == 900
+    assert panel._line_tail_slider.value() == 1100
     assert panel._line_offset_spin.value() == -120
-    assert panel._ruby_main_reading_units_check.isChecked()
+    assert panel._ruby_main_progress_switch.currentRouteKey() == "reading_units"
     assert panel._section_gap_spin.value() == 5000
-    assert panel._sync_entry_check.isChecked()
-    assert panel._sync_ending_check.isChecked()
+    assert panel._sync_entry_switch.isChecked()
+    assert panel._sync_ending_switch.isChecked()
     assert panel._section_ending_combo.currentData() == "clear"
     assert panel._entry_anim_combo.currentData() == "utopia"
     assert panel._entry_lead_spin.value() == 450
@@ -3635,74 +3638,27 @@ def test_property_panel_subtitle_page_has_no_horizontal_scroll(qapp):
     assert panel._font_color_section is first_section
 
 
-def test_property_panel_sections_are_collapsible(qapp):
-    panel = PropertyPanel()
-    effects_page = panel.widget(3)
-    effects_layout = effects_page.widget().layout()
-    # The preset bar precedes the collapsible cards.
-    animation_section = next(
-        widget for index in range(effects_layout.count())
-        if (widget := effects_layout.itemAt(index).widget()) is not None
-        and widget.isAncestorOf(panel._animation_grid)
-    )
-    header = animation_section.header
-    content = animation_section.layout().itemAt(1).widget()
-
-    assert header.text() == "入退场/唱字动画"
-    assert not content.isHidden()
-    assert header.arrowType() == Qt.ArrowType.DownArrow
-
-    header.click()
-    assert content.isHidden()
-    assert header.arrowType() == Qt.ArrowType.RightArrow
-
-    header.click()
-    assert not content.isHidden()
-    assert header.arrowType() == Qt.ArrowType.DownArrow
-
-
-def test_effects_page_uses_compact_responsive_groups(qapp):
+def test_effects_page_groups_reflow_without_overflow(qapp):
     panel = PropertyPanel()
     panel.resize(1050, 820)
     panel.show()
     panel.setCurrentIndex(3)
-    qapp.processEvents()
+    page = panel.widget(3)
+    sections = panel._effect_board.sections
+    for key, title in (("volume", "音量柱"), ("lit", "指示灯")):
+        panel.resize(1050, 820)
+        panel.select_effect(key)
+        qapp.processEvents()
+        assert sections[key].header.text() == title
+        assert not sections[key].header_switch.isChecked()
+        assert list(sections[key].groups)[:4] == ["样式", "颜色", "大小与位置", "时间"]
+        group = sections[key].groups["大小与位置"]
+        assert group.fields._columns == 2
 
-    assert not panel._lit_section.header.isChecked()
-    assert not panel._volume_section.header.isChecked()
-    assert not panel._lit_section.is_expanded()
-    assert panel._lit_section.header.arrowType() == Qt.ArrowType.RightArrow
-
-    panel._lit_section.set_expanded(True)
-    panel._volume_section.set_expanded(True)
-    qapp.processEvents()
-    assert panel._animation_grid._columns == 2
-    assert panel._entry_anim_combo.parentWidget() is panel._entry_animation_row
-    assert panel._entry_lead_spin.parentWidget() is panel._entry_animation_row
-    assert panel._exit_anim_combo.parentWidget() is panel._exit_animation_row
-    assert panel._exit_fade_spin.parentWidget() is panel._exit_animation_row
-    assert panel._lit_group_grids["布局"]._columns == 2
-    assert panel._volume_group_grids["布局"]._columns == 2
-
-    subgroup_titles = [
-        label.text()
-        for label in panel.widget(3).findChildren(QLabel, "SubtitlePropertySubheading")
-    ]
-    assert "音量柱 · 尺寸" not in subgroup_titles
-    assert "音量柱 · 位置" not in subgroup_titles
-    assert "形状灯 · 尺寸" not in subgroup_titles
-    assert "形状灯 · 位置" not in subgroup_titles
-    assert "布局" in subgroup_titles
-
-    panel.resize(360, 820)
-    qapp.processEvents()
-    assert panel._animation_grid._columns == 1
-    # 单列之外还不能横向溢出：粒子双色槽在窄窗转竖排，网格最小宽度
-    # 必须落在视口内（此前六控件挤一行把最小宽度顶到 539px，右缘被裁）。
-    assert (
-        panel._animation_grid.minimumSizeHint().width()
-        <= panel.widget(3).viewport().width()
-    )
+        panel.resize(360, 820)
+        qapp.processEvents()
+        assert group.fields._columns == 1
+        assert page.widget().minimumSizeHint().width() <= page.viewport().width()
 
 
 def test_title_page_uses_compact_responsive_appearance_and_timing(qapp):
@@ -3946,39 +3902,44 @@ def test_title_timing_timecode_edit_does_not_touch_undo_or_dirty_state(qapp, tmp
     assert emitted == [3_500]
 
 
-def test_property_panel_font_and_color_sections_are_side_by_side(qapp):
+def test_title_card_rebuild_survives_collection_before_deferred_delete(qapp):
+    """旧标题卡片断开引用后、延迟删除前发生 GC，不能让仍在的文本框用到已释放的样式。"""
+    import gc
+
+    panel = PropertyPanel()
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.show()
+    for name in ("第一版", "第二版"):
+        panel.set_style(Style(title_overlays=[TitleOverlay(name=name, text_template=name)]))
+        gc.collect()
+    qapp.processEvents()
+    assert panel._title_cards[0].text_edit.toPlainText() == "第二版"
+    panel.close()
+
+
+def test_property_panel_role_canvas_and_inspector_are_side_by_side(qapp):
     panel = PropertyPanel()
     panel.resize(900, 800)
     panel.show()
     qapp.processEvents()
 
-    subtitle_layout = panel.widget(0).widget().layout()
-    assert subtitle_layout.count() == 2  # 一张组合卡片 + 底部 stretch
+    editor = panel._role_editor
     assert panel._font_color_section.isAncestorOf(panel._role_navigation)
     assert panel._scheme_section is panel._font_color_section
     assert panel._role_navigation.geometry().bottom() < panel._font_color_row.geometry().top()
-    assert panel._font_section.parentWidget() is panel._font_color_row
-    assert panel._color_section.parentWidget() is panel._font_color_row
-    assert panel._font_section.geometry().top() == panel._color_section.geometry().top()
-    # 颜色在左、字体在右（与 nicokara maker3 的编辑顺序一致）。
-    assert panel._color_section.geometry().right() < panel._font_section.geometry().left()
-    # 两张卡的 preferred 宽度不同（颜色 324 / 字体 253），并排时按 preferred
-    # 分配而不是 1:1 等分；等分会让色卡右侧的注音 tab 与取色按钮被裁。
-    assert panel._color_section.width() >= panel._color_section.sizeHint().width()
-    assert panel._font_section.width() >= panel._font_section.sizeHint().width()
-    # 顶部只留单行角色导航，预览嵌入色卡下方；两张卡片仍做顶部对齐。
-    assert panel._color_section.isAncestorOf(panel._font_preview_widget)
-    assert (
-        panel._font_tab_panel.mapTo(panel._font_section, QPoint()).y()
-        == panel._color_tab_panel.mapTo(panel._color_section, QPoint()).y()
-    )
-    font_header_top = panel._font_section.mapTo(panel._font_color_row, QPoint()).y()
-    color_header_top = panel._color_section.mapTo(panel._font_color_row, QPoint()).y()
-    assert font_header_top == color_header_top
-    # 注音排版是排版语义，卡片挪到了「布局」页；字体列只留字体本体
-    assert panel._ruby_section.header.text() == "注音"
-    assert panel._pages[1].isAncestorOf(panel._ruby_section)
-    assert not panel._font_section.isAncestorOf(panel._ruby_section)
+    assert not panel._font_color_row.is_stacked()
+    assert editor.geometry().right() < editor.inspector.geometry().left()
+    assert editor.geometry().top() == editor.inspector.geometry().top()
+    assert editor.canvas.isVisible()
+    for mode, section in (("color", panel._color_section), ("font", panel._font_section)):
+        editor.mode._buttons[mode].click()
+        qapp.processEvents()
+        assert editor.inspector.currentWidget() is section
+        assert section.isVisible() and not section.findChildren(pp._FontPreviewWidget)
+        assert section.width() >= section.minimumSizeHint().width()
+        assert editor.canvas.isVisible()
+    # 注音排版是排版语义，挪到了「布局」页；字体列只留字体本体
+    assert panel._pages[1].isAncestorOf(panel._layout_ruby_group)
     subgroup_titles = [
         label.text()
         for label in panel._font_section.findChildren(
@@ -3988,7 +3949,7 @@ def test_property_panel_font_and_color_sections_are_side_by_side(qapp):
     assert subgroup_titles == ["字体"]
 
 
-def test_property_panel_font_and_color_sections_stack_in_narrow_viewport(qapp):
+def test_property_panel_canvas_and_inspector_stack_in_narrow_viewport(qapp):
     panel = PropertyPanel()
     panel.resize(520, 800)
     panel.show()
@@ -3996,9 +3957,10 @@ def test_property_panel_font_and_color_sections_stack_in_narrow_viewport(qapp):
 
     row = panel._font_color_row
     assert row.is_stacked()
-    assert panel._color_section.geometry().bottom() < panel._font_section.geometry().top()
-    assert panel._color_section.geometry().right() <= row.rect().right()
-    assert panel._font_section.geometry().right() <= row.rect().right()
+    editor = panel._role_editor
+    assert editor.geometry().bottom() < editor.inspector.geometry().top()
+    assert editor.geometry().right() <= row.rect().right()
+    assert editor.inspector.geometry().right() <= row.rect().right()
 
     subtitle_page = panel.widget(0)
     assert subtitle_page.widget().width() <= subtitle_page.viewport().width()
@@ -4021,10 +3983,7 @@ def test_role_navigation_keeps_all_fixed_controls_at_minimum_panel_width(qapp):
     ):
         assert button.isVisible()
         assert button.size() == QSize(30, 30)
-    assert panel._font_preview_button.isVisible()
-    assert panel._font_preview_button.size() == QSize(
-        panel._font_preview_button.sizeHint().width(), 30
-    )
+    assert not hasattr(panel, "_font_preview_button")
 
 
 def test_subtitle_preview_frame_keeps_child_at_16_9(qapp):
@@ -4041,201 +4000,73 @@ def test_subtitle_preview_frame_keeps_child_at_16_9(qapp):
     assert geometry.width() / geometry.height() == pytest.approx(16 / 9, rel=0.003)
 
 
-def test_layout_schematic_tracks_output_resolution_and_aspect_ratio(qapp):
-    schematic = _LayoutSchematic()
-
-    assert (schematic._virtual_width, schematic._virtual_height) == (1920, 1080)
-
-    # Same aspect ratio changes pixel mapping even though the widget shape is stable.
-    schematic.set_output_size(3840, 2160)
-    assert (schematic._virtual_width, schematic._virtual_height) == (3840, 2160)
-    assert schematic.width() / schematic.height() == pytest.approx(16 / 9, rel=0.01)
-
-    # A non-16:9 output also changes the visible curtain shape.
-    schematic.set_output_size(1024, 768)
-    assert (schematic._virtual_width, schematic._virtual_height) == (1024, 768)
-    assert schematic.width() / schematic.height() == pytest.approx(4 / 3, rel=0.01)
-
-
-def test_property_panel_forwards_output_size_to_layout_schematic(qapp):
-    panel = PropertyPanel()
-
-    panel.set_output_size(3840, 2160)
-
-    assert panel._n3_template_target_height == 2160
-    assert panel._layout_schematic._virtual_width == 3840
-    assert panel._layout_schematic._virtual_height == 2160
-
-
-def test_schematic_board_places_margin_controls_beside_and_below_screen(qapp):
-    left = QWidget()
-    top_left = QWidget()
-    top_center = QWidget()
-    bottom_left = QWidget()
-    bottom_right = QWidget()
-    center = QWidget()
-    bottom = QWidget()
-    right = QWidget()
-    left.setFixedSize(100, 60)
-    top_left.setFixedSize(100, 40)
-    top_center.setFixedSize(120, 40)
-    bottom_left.setFixedSize(120, 40)
-    bottom_right.setFixedSize(120, 24)
-    center.setFixedSize(320, 180)
-    bottom.setFixedSize(180, 32)
-    right.setFixedSize(100, 60)
-    board = _SchematicBoard(
-        left,
-        center,
-        bottom,
-        right,
-        top_left=top_left,
-        top_center=top_center,
-        bottom_left=bottom_left,
-        bottom_right=bottom_right,
-    )
-
-    board.resize(700, 240)
-    board.show()
-    qapp.processEvents()
-
-    assert left.geometry().right() < center.geometry().left()
-    assert center.geometry().left() - left.geometry().right() <= 13
-    assert top_left.geometry().right() < center.geometry().left()
-    assert top_left.geometry().top() == center.geometry().top()
-    assert top_center.geometry().bottom() < center.geometry().top()
-    assert top_center.geometry().center().x() == pytest.approx(
-        center.geometry().center().x(), abs=1
-    )
-    assert bottom_left.geometry().bottom() == bottom.geometry().bottom()
-    assert bottom_right.geometry().center().y() == bottom.geometry().center().y()
-    assert bottom_right.geometry().right() == board.contentsRect().right()
-    assert bottom_left.geometry().right() < center.geometry().left()
-    assert left.geometry().center().y() == pytest.approx(
-        center.geometry().center().y(), abs=1
-    )
-    assert bottom.geometry().top() > center.geometry().bottom()
-    assert bottom.geometry().center().x() == pytest.approx(
-        center.geometry().center().x(), abs=1
-    )
-
-
-def test_layout_schematic_preserves_columns_until_controls_would_collide(qapp):
+def _show_layout_page(qapp, width, height=900):
     panel = PropertyPanel()
     panel.setCurrentIndex(1)
-    # 「强制顶底(N3)」+「启用文字咬合」并排加宽右下角，三列断点随之抬高。
-    panel.resize(780, 800)
+    panel.resize(width, height)
     panel.show()
+    for _ in range(3):  # The canvas height follows its width one pass later.
+        qapp.processEvents()
+    return panel
+
+
+def _board_rects(panel):
+    board = panel._layout_board
+    widgets = (panel._layout_navigation, panel._layout_assignment_actions, panel._layout_stage,
+               panel._layout_inspector)
+    rects = [QRect(widget.mapTo(board, QPoint()), widget.size()) for widget in widgets]
+    for i, rect in enumerate(rects):
+        assert board.rect().contains(rect)
+        assert not any(rect.intersects(other) for other in rects[i + 1:])
+    return rects
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1024, 768), (1080, 1920)])
+def test_layout_canvas_keeps_output_ratio(qapp, size):
+    panel = _show_layout_page(qapp, 1000)
+    panel.set_output_size(*size)
     qapp.processEvents()
+    canvas = panel._layout_stage.canvas
+    screen, scale = canvas.viewport()
 
-    assert panel._schematic_board._wide is True
-    assert panel._schematic_board.height() < 300
-    assert panel._layout_navigation.geometry().top() == (
-        panel._layout_assignment_actions.geometry().top()
-    )
-    assert panel._smart_horizontal_field.mapTo(
-        panel._schematic_board, QPoint()
-    ).x() < panel._layout_schematic.geometry().left()
-    assert panel._layout_schematic.geometry().right() < (
-        panel._line_alignments_box.geometry().left()
-    )
+    assert panel._n3_template_target_height == size[1]
+    assert canvas.output == size
+    assert screen.width() / screen.height() == pytest.approx(size[0] / size[1])
+    assert canvas.rect().contains(screen.toAlignedRect())
+    assert canvas.height() <= panel._layout_stage.height_limit
+    panel.close()
 
 
-def test_layout_schematic_reflows_into_semantic_groups(qapp):
-    panel = PropertyPanel()
-    panel.setCurrentIndex(1)
-    panel.resize(700, 1000)
-    panel.show()
-    qapp.processEvents()
+def test_layout_board_moves_settings_below_a_narrow_canvas(qapp):
+    # Wide: the settings sit beside a canvas that takes the remaining width.
+    panel = _show_layout_page(qapp, 960)
+    navigation, actions, canvas, settings = _board_rects(panel)
+    assert panel._layout_board.beside
+    assert canvas.width() > 480
+    assert actions.left() > navigation.right() and actions.top() < canvas.top()
+    assert settings.left() > canvas.right() and settings.top() == canvas.top()
+    panel.close()
 
-    board = panel._schematic_board
-    assert board.width() < board._wide_width_hint()
-    assert board._wide is False
-    # 旧的单列堆叠把卡片撑到约 720px；分组压缩后应显著更低。
-    assert board.height() < 600
+    # Narrow: the canvas and the settings each take the full width.
+    panel = _show_layout_page(qapp, 720)
+    *_, canvas, settings = _board_rects(panel)
+    assert not panel._layout_board.beside
+    assert canvas.width() == settings.width() == panel._layout_board.width()
+    assert canvas.bottom() < settings.top()
 
-    schematic = panel._layout_schematic.mapTo(board, QPoint())
-    line_position = panel._line_position_field.mapTo(board, QPoint())
-    vertical_margin = panel._vertical_margin_field.mapTo(board, QPoint())
-    left_controls = panel._left_layout_controls.mapTo(board, QPoint())
-    line_alignments = panel._line_alignments_box.mapTo(board, QPoint())
-    character_layout = panel._character_layout_group.mapTo(board, QPoint())
-    page_anchors = panel._page_anchor_checks.mapTo(board, QPoint())
-
-    # 余白组：示意图在左，水平余白组（智能水平 + 左右余白）居中，
-    # 垂直余白组（上下配置 + 下余白）在右。同类属性不拆散。
-    assert left_controls.x() >= schematic.x() + panel._layout_schematic.width()
-    assert line_position.x() > left_controls.x()
-    assert vertical_margin.x() == line_position.x()
-    assert vertical_margin.y() > line_position.y()
-
-    # 行组：字符排版在示意图下方，行布局在右；两组同一行。
-    assert character_layout.y() >= schematic.y() + panel._layout_schematic.height()
-    assert line_alignments.y() == character_layout.y()
-    assert line_alignments.x() > character_layout.x()
-
-    # 页锚点单独铺底。
-    assert page_anchors.y() > character_layout.y()
-
-    for widget in (
-        panel._layout_navigation,
-        panel._layout_assignment_actions,
-        panel._line_position_field,
-        panel._layout_schematic,
-        panel._vertical_margin_field,
-        panel._left_layout_controls,
-        panel._character_layout_group,
-        panel._line_alignments_box,
-        panel._page_anchor_checks,
-    ):
-        top_left = widget.mapTo(board, QPoint())
-        assert top_left.x() >= 0
-        assert top_left.x() + widget.width() <= board.width()
-
-
-def test_layout_schematic_stacks_semantic_groups_at_minimum_width(qapp):
-    panel = PropertyPanel()
-    panel.setCurrentIndex(1)
-    panel.resize(480, 1000)
-    panel.show()
-    qapp.processEvents()
-
-    board = panel._schematic_board
-    assert board._wide is False
-    assert board.height() < 700
-
-    schematic = panel._layout_schematic.mapTo(board, QPoint())
-    horizontal = panel._left_layout_controls.mapTo(board, QPoint())
-    line_position = panel._line_position_field.mapTo(board, QPoint())
-    vertical_margin = panel._vertical_margin_field.mapTo(board, QPoint())
-    character = panel._character_layout_group.mapTo(board, QPoint())
-    line = panel._line_alignments_box.mapTo(board, QPoint())
-    anchors = panel._page_anchor_checks.mapTo(board, QPoint())
-
-    # 示意图独占一行；余白组在下一行并排：水平余白在左、垂直余白在右。
-    assert horizontal.y() > schematic.y() + panel._layout_schematic.height()
-    assert line_position.y() == horizontal.y()
-    assert vertical_margin.x() == line_position.x()
-    assert vertical_margin.y() > line_position.y()
-    # 行组窄到放不下时上下排列：字符排版在上，行布局在下；锚点铺底。
-    assert character.y() > horizontal.y()
-    assert line.y() > character.y()
-    assert anchors.y() > line.y()
-
-    for widget in (
-        panel._layout_navigation,
-        panel._layout_assignment_actions,
-        panel._line_position_field,
-        panel._layout_schematic,
-        panel._vertical_margin_field,
-        panel._left_layout_controls,
-        panel._character_layout_group,
-        panel._line_alignments_box,
-        panel._page_anchor_checks,
-    ):
-        top_left = widget.mapTo(board, QPoint())
-        assert top_left.x() >= 0
-        assert top_left.x() + widget.width() <= board.width()
+    # The same panel can shrink further and grow back.
+    panel.resize(480, 1200)
+    for _ in range(3):
+        qapp.processEvents()
+    navigation, actions, canvas, settings = _board_rects(panel)
+    assert navigation.bottom() < actions.top() < canvas.top()
+    assert canvas.bottom() < settings.top()
+    panel.resize(960, 900)
+    for _ in range(3):
+        qapp.processEvents()
+    _board_rects(panel)
+    assert panel._layout_board.beside
+    panel.close()
 
 
 def test_property_cards_keep_full_width_at_workspace_minimum_and_side_by_side(qapp):
@@ -4281,117 +4112,38 @@ def test_property_panel_basic_page_has_no_screen_section(qapp):
     basic_layout = panel.widget(1).widget().layout()
     assert basic_layout.itemAt(0).widget() is panel._layout_section
     assert panel._layout_section.objectName() == "SubtitlePropertyCard"
-    pair = basic_layout.itemAt(1).widget()
-    assert [
-        pair.layout().itemAt(index).widget().header.text()
-        for index in range(pair.layout().count())
-    ] == ["注音", "垂直与方向"]
     assert not hasattr(panel, "_screen_preset_combo")
-    # 视图是低频的整体变换，默认折叠
-    viewport_section = basic_layout.itemAt(basic_layout.count() - 2).widget()
-    assert viewport_section.header.text() == "视图"
-    assert viewport_section.is_expanded() is False
+    # 当前布局之外，只有一张「整个工程」卡片，都是低频设置，默认折叠
+    assert basic_layout.count() == 3
+    project_section = basic_layout.itemAt(1).widget()
+    assert project_section is panel._layout_project_section
+    assert project_section.header.text() == "整个工程"
+    assert project_section.is_expanded() is False
 
     timing_layout = panel.widget(2).widget().layout()
-    timing_titles = [
-        timing_layout.itemAt(index).widget().header.text()
+    timing_cards = [
+        timing_layout.itemAt(index).widget()
         for index in range(timing_layout.count() - 1)
     ]
-    # 「重叠设置」随字幕轴编辑迁入时间卡片（布局页不再持有）。
-    assert timing_titles == ["时间", "重叠设置"]
+    # 首尾两张无标题的卡片是「字幕轴」和「注音词的走字」。
+    assert timing_cards[0] is panel._timing_scope_card
+    assert [card.header.text() for card in timing_cards[1:-1]] == [
+        "一句歌词的显示时段", "前后句衔接", "自动避让",
+    ]
+    assert timing_cards[-1].isAncestorOf(panel._ruby_main_progress_switch)
 
 
 def test_layout_navigation_is_merged_above_row_structure(qapp):
-    panel = PropertyPanel()
-    panel.setCurrentIndex(1)
-    panel.resize(1000, 800)
-    panel.show()
-    qapp.processEvents()
-
+    panel = _show_layout_page(qapp, 1000)
     basic_layout = panel.widget(1).widget().layout()
+
     assert basic_layout.itemAt(0).widget() is panel._layout_section
-    assert panel._layout_section.height() < 360
     assert panel._layout_section.isAncestorOf(panel._layout_navigation)
-    assert panel._layout_navigation.geometry().right() < (
-        panel._layout_assignment_actions.geometry().left()
-    )
-    assert panel._layout_navigation.geometry().top() == (
-        panel._layout_assignment_actions.geometry().top()
-    )
-    assert panel._layout_navigation.geometry().right() < (
-        panel._line_position_field.geometry().left()
-    )
-    assert panel._line_position_field.geometry().right() < (
-        panel._layout_assignment_actions.geometry().left()
-    )
     assert panel._layout_navigation.width() < panel._layout_section.width()
-    assert not panel._layout_navigation.isAncestorOf(panel._smart_horizontal_field)
-    smart_top_left = panel._smart_horizontal_field.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert smart_top_left.x() + panel._smart_horizontal_field.width() < (
-        panel._layout_schematic.geometry().left()
-    )
-    assert smart_top_left.y() == panel._layout_schematic.geometry().top()
-    horizontal_margin_top_left = panel._horizontal_margin_field.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert horizontal_margin_top_left.y() > (
-        smart_top_left.y() + panel._smart_horizontal_field.height()
-    )
-    assert panel._line_position_field.geometry().bottom() < (
-        panel._layout_schematic.geometry().top()
-    )
-    assert panel._line_position_field.geometry().center().x() == pytest.approx(
-        panel._layout_schematic.geometry().center().x(), abs=1
-    )
-    character_top_left = panel._character_layout_group.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert character_top_left.y() > (
-        horizontal_margin_top_left.y() + panel._horizontal_margin_field.height()
-    )
-    assert character_top_left.x() + panel._character_layout_group.width() < (
-        panel._layout_schematic.geometry().left()
-    )
-    assert 105 <= panel._letter_spacing_spin.width() <= 120
-    assert 105 <= panel._space_width_spin.width() <= 120
-    horizontal_gap = panel._layout_schematic.geometry().left() - (
-        horizontal_margin_top_left.x() + panel._horizontal_margin_field.width()
-    )
-    line_margin_top_left = panel._line_margin_spin.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    vertical_gap = line_margin_top_left.y() - (
-        panel._layout_schematic.geometry().top()
-        + panel._layout_schematic.height()
-    )
-    assert horizontal_gap == pytest.approx(vertical_gap, abs=1)
-    assert panel._letter_spacing_spin.height() == panel._line_margin_spin.height()
-    assert panel._space_width_spin.height() == panel._line_margin_spin.height()
-    letter_top_left = panel._letter_spacing_spin.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    space_top_left = panel._space_width_spin.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    line_margin_bottom = line_margin_top_left.y() + panel._line_margin_spin.height()
-    assert letter_top_left.y() + panel._letter_spacing_spin.height() == (
-        line_margin_bottom
-    )
-    assert space_top_left.y() + panel._space_width_spin.height() == (
-        line_margin_bottom
-    )
-    biting_top_left = panel._allow_biting_check.mapTo(
-        panel._schematic_board, QPoint()
-    )
-    assert biting_top_left.y() + panel._allow_biting_check.height() / 2 == pytest.approx(
-        line_margin_top_left.y() + panel._line_margin_spin.height() / 2,
-        abs=1,
-    )
-    assert biting_top_left.x() + panel._allow_biting_check.width() - 1 == (
-        panel._schematic_board.contentsRect().right()
-    )
+    assert abs(panel._letter_spacing_spin.width() - panel._space_width_spin.width()) <= 1
+    for spin in (panel._letter_spacing_spin, panel._space_width_spin, panel._horizontal_margin_spin):
+        assert spin.height() == panel._line_margin_spin.height()
+    panel.close()
 
 
 def test_property_panel_uses_scrollable_icon_tabs_in_expected_order(qapp):
@@ -4448,11 +4200,11 @@ def test_property_panel_reports_role_page_and_font_script_changes(qapp):
 
     panel.setCurrentIndex(1)
     panel.setCurrentIndex(0)
-    panel._font_tab_panel._buttons[("left", "latin")].click()
+    panel._role_editor.script._buttons["latin"].click()
 
     assert pages == [1, 0]
     assert panel.current_font_script() == "latin"
-    assert panel._font_preview_widget._script == "latin"
+    assert panel._role_editor.canvas.script == "latin"
 
 
 def test_font_preview_uses_role_japanese_ruby_and_latin_samples(qapp):
@@ -4558,62 +4310,28 @@ def test_font_preview_neutralizes_project_overlays_and_layout(qapp):
     assert preview._style.entry_anim == "none"
 
 
-def test_font_preview_button_lives_in_role_navigation(qapp):
-    panel = PropertyPanel()
-    button = panel._font_preview_button
-
-    assert panel._role_navigation.isAncestorOf(button)
-    assert not panel._navigation_row.isAncestorOf(button)
-    assert button.text() == "显示/隐藏预览"
-
-
-def test_font_preview_widget_embeds_below_color_panel(qapp):
-    panel = PropertyPanel()
-    preview = panel._font_preview_widget
-    panel.resize(1200, 700)
-    panel.show()
-    qapp.processEvents()
-
-    assert panel._color_section.isAncestorOf(preview)
-    assert preview.geometry().top() > panel._color_tab_panel.geometry().bottom()
-    assert panel._font_color_row.geometry().top() < 80
-    assert preview.canvas.size() == QSize(168, 76)
-    assert preview.target_caption.text() == "编辑对象：全局默认"
-
-    height_with_preview = panel._color_section.sizeHint().height()
-    panel._font_preview_button.click()
-    qapp.processEvents()
-    assert not preview.isVisible()
-    assert panel._color_section.sizeHint().height() < height_with_preview
-
-
-def test_font_preview_canvas_geometry_is_stable_across_scripts(qapp):
+def test_role_sample_context_menu_distinguishes_panning_from_clicks(qapp):
     panel = PropertyPanel()
     panel.resize(1200, 700)
     panel.show()
     qapp.processEvents()
-    preview = panel._font_preview_widget
-    japanese_geometry = preview.geometry()
-    japanese_canvas_size = preview.canvas.size()
-
-    panel._font_tab_panel._buttons[("left", "latin")].click()
-    qapp.processEvents()
-
-    assert preview.geometry() == japanese_geometry
-    assert preview.canvas.size() == japanese_canvas_size == QSize(168, 76)
-    assert preview._sample_text == "LinK"
-
-
-def test_font_preview_caption_tracks_scheme_selection(qapp):
-    panel = PropertyPanel()
-    preview = panel._font_preview_widget
-    assert preview.target_caption.text() == "编辑对象：全局默认"
-
-    panel.set_current_scheme_key("custom:标题")
-    assert preview.target_caption.text() == "编辑对象：标题"
-
-    panel._add_custom_scheme("角色A")
-    assert preview.target_caption.text() == "编辑对象：角色A"
+    editor = panel._role_editor
+    canvas = editor.canvas
+    assert not hasattr(panel, "_font_preview_widget")
+    assert not hasattr(editor, "recent")
+    assert canvas.isVisible()
+    start = canvas.rect().center()
+    end = start + QPoint(30, 10)
+    QTest.mousePress(canvas, Qt.MouseButton.RightButton, pos=start)
+    QTest.mouseMove(canvas, end)
+    QTest.mouseRelease(canvas, Qt.MouseButton.RightButton, pos=end)
+    assert not canvas.menu.isVisible() and canvas.pan.toPoint() == end - start
+    QTest.mouseClick(canvas, Qt.MouseButton.RightButton, pos=start)
+    assert canvas.menu.isVisible() and canvas.open_action.text() == "打开独立预览"
+    canvas.menu.hide()
+    canvas.open_action.trigger()
+    assert editor._sample_window.isVisible()
+    panel.close()
 
 
 def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
@@ -4621,16 +4339,16 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     panel = PropertyPanel()
     panel.show()
     qapp.processEvents()
-    preview = panel._font_preview_widget
+    preview = panel._role_editor
     assert preview._sample_window is None
 
-    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     window = preview._sample_window
     assert window is not None and window.isWindow() and window.isVisible()
     assert window.windowModality() == Qt.WindowModality.NonModal
     assert isinstance(window.titleBar, FluentTitleBar)
     assert window.titleBar.isVisible() and window.titleBar.closeBtn.isVisible()
-    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     assert preview._sample_window is window
 
     def sample_scale():
@@ -4645,7 +4363,6 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     assert small > 0 and sample_scale() > small * 1.5
     assert window.titleBar.width() == window.width()
     assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
-    assert preview.canvas.size() == QSize(168, 76)
     # 把浮窗停在自己选的位置后，移动和拉伸主窗均应保留浮窗的位置和大小。
     window.move(panel.pos() + QPoint(60, 40))
     qapp.processEvents()
@@ -4656,8 +4373,7 @@ def test_role_font_preview_window_opens_once_and_scales_visible_glyphs(qapp):
     panel.resize(panel.size() + QSize(60, 48))
     qapp.processEvents()
     assert window.frameGeometry() == floating_geometry
-    # 即使先收起内嵌小样，关闭宿主时也不能留下一个独立浮窗。
-    panel._font_preview_button.click()
+    panel.setCurrentIndex(1)
     assert window.isVisible()
     panel.close()
     qapp.processEvents()
@@ -4672,7 +4388,7 @@ def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp, monke
     panel.show()
     qapp.processEvents()
     panel.set_current_scheme_key("custom:主唱")
-    preview = panel._font_preview_widget
+    preview = panel._role_editor
     QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     window = preview._sample_window
     assert window is not None and "主唱" in window.windowTitle()
@@ -4701,7 +4417,7 @@ def test_role_font_preview_window_tracks_style_and_role_after_reopen(qapp, monke
     QTest.mouseClick(window.titleBar.closeBtn, Qt.MouseButton.LeftButton)
     assert not window.isVisible()
     panel.set_current_scheme_key("custom:主唱")
-    QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+    QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
     assert preview._sample_window is window
     assert window.isVisible() and "主唱" in window.windowTitle()
     assert current_image() == color_changed
@@ -4723,8 +4439,8 @@ def test_role_font_preview_window_follows_workspace_navigation(qapp):
     try:
         qapp.processEvents()
         panel = workspace._property_panel
-        preview = panel._font_preview_widget
-        QTest.mouseClick(preview.canvas, Qt.MouseButton.LeftButton)
+        preview = panel._role_editor
+        QTest.keyClick(preview.canvas, Qt.Key.Key_Return)
         window = preview._sample_window
         assert window is not None and window.isVisible()
         window.move(host.pos() + QPoint(80, 64))
@@ -4772,25 +4488,18 @@ def test_role_font_preview_window_follows_workspace_navigation(qapp):
         host.close()
 
 
-def test_font_preview_restores_open_state_after_page_round_trip(qapp):
+def test_role_canvas_restores_selection_after_page_round_trip(qapp):
     panel = PropertyPanel()
     panel.show()
     qapp.processEvents()
-    assert panel._font_preview_widget.isVisible()
-
+    editor = panel._role_editor
+    editor._pick(1, "ruby", "stroke2")
     panel.setCurrentIndex(1)
-    assert not panel._font_preview_widget.isVisible()
+    assert not editor.canvas.isVisible()
     panel.setCurrentIndex(0)
-    assert panel._font_preview_widget.isVisible()
-
-    panel._font_preview_button.click()
-    assert not panel._font_preview_widget.isVisible()
-    panel.setCurrentIndex(1)
-    panel.setCurrentIndex(0)
-    assert not panel._font_preview_widget.isVisible()
-
-    panel._font_preview_button.click()
-    assert panel._font_preview_widget.isVisible()
+    assert editor.canvas.isVisible()
+    assert editor.canvas.subject == "ruby" and editor.canvas.phase == "before"
+    assert editor.buttons["stroke2"].isChecked()
 
 
 def test_font_preview_survives_repeated_panel_teardown(qapp):
@@ -4801,7 +4510,7 @@ def test_font_preview_survives_repeated_panel_teardown(qapp):
         panel.show()
         panel.setCurrentIndex(1)
         panel.setCurrentIndex(0)
-        panel._font_preview_button.click()
+        panel._role_editor.set_mode("font")
         panel.close()
         panel.deleteLater()
         # processEvents alone does not drain DeferredDelete in this tight loop.
@@ -4913,7 +4622,7 @@ def test_space_width_spin_readback_follows_selected_layout(qapp):
     qapp.processEvents()
 
 
-def test_font_tabs_own_four_independent_stroke_groups(qapp):
+def test_role_colors_own_four_independent_stroke_groups(qapp):
     panel = PropertyPanel()
     panel.set_style(
         Style(
@@ -4939,20 +4648,21 @@ def test_font_tabs_own_four_independent_stroke_groups(qapp):
     assert panel._latin_stroke2_enabled_check.isChecked() is False
     assert panel._latin_stroke2_width_spin.value() == 4
     assert panel._latin_stroke2_width_spin.isEnabled() is False
-    for prefix in ("", "latin_", "ruby_", "ruby_latin_"):
-        enabled_check = getattr(panel, f"_{prefix}stroke2_enabled_check")
-        enabled_field = getattr(panel, f"_{prefix}stroke2_enabled_field")
-        width_field = getattr(panel, f"_{prefix}stroke2_width_field")
-        assert enabled_check.text() == ""
-        assert enabled_field is width_field
-    for field in (
-        panel._stroke_width_field,
-        panel._latin_stroke_width_field,
-        panel._ruby_stroke_width_field,
-        panel._ruby_latin_stroke_width_field,
-    ):
-        assert panel._font_section.isAncestorOf(field)
-        assert not panel._color_section.isAncestorOf(field)
+    editor = panel._role_editor
+    panel.resize(900, 800)
+    panel.show()
+    for (subject, script), (width, check, width2) in panel._font_stroke_controls.items():
+        editor.script._buttons[script].click()
+        editor._pick(0, subject, "stroke")
+        assert width.parentWidget() is editor.buttons["stroke"]
+        assert width2.parentWidget() is editor.buttons["stroke2"]
+        assert editor.quick.isAncestorOf(check)
+        assert width.isVisible() and width2.isVisible() and not check.isVisible()
+        editor.buttons["stroke2"].click()
+        assert width.isVisible() and width2.isVisible() and check.isVisible()
+        editor.set_mode("font")
+        assert not any(control.isVisible() for control in (width, check, width2))
+        editor.set_mode("color")
 
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
@@ -5109,31 +4819,32 @@ def test_default_style_stroke2_sub_slots_show_inherited_state(qapp):
 
     # 日文-主文字是唯一非三态槽，默认仍是显式勾选。
     assert panel._stroke2_enabled_check.isChecked() is True
-    # 出厂预设（74f5c7b）显式开启注音描边 2；英数与注音英数保持半选继承。
-    assert panel._ruby_stroke2_enabled_check.checkState() is Qt.CheckState.Checked
-    for prefix in ("latin_", "ruby_latin_"):
-        check = getattr(panel, f"_{prefix}stroke2_enabled_check")
-        assert check.checkState() == Qt.CheckState.PartiallyChecked
+    assert panel._latin_stroke2_enabled_check.checkState() == Qt.CheckState.PartiallyChecked
+    for check in (panel._ruby_stroke2_enabled_check, panel._ruby_latin_stroke2_enabled_check):
+        assert check.checkState() == Qt.CheckState.Checked and not check.isEnabled()
 
 
-def test_stroke2_checkbox_sits_tightly_beside_width_input(qapp):
+def test_stroke2_checkbox_sits_tightly_beside_its_label(qapp):
     panel = PropertyPanel()
     panel.resize(900, 800)
+    panel._role_editor.buttons["stroke2"].click()
     panel.show()
     qapp.processEvents()
 
     checkbox = panel._stroke2_enabled_check
-    width_spin = panel._stroke2_width_spin
+    assert checkbox.isVisible()
+    label = panel._role_editor.quick_label
     assert checkbox.width() <= 30
-    assert checkbox.parentWidget() is width_spin.parentWidget()
-    gap = width_spin.geometry().left() - checkbox.geometry().right() - 1
-    assert 0 <= gap <= 2
+    assert checkbox.parentWidget() is label.parentWidget()
+    gap = checkbox.geometry().left() - label.geometry().right() - 1
+    assert 0 <= gap <= 6
 
 
 def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
-    """日文页只有 3 行，不能被英数页（6 行）撑高，同排标签高度须对齐。"""
+    """日文页不能被英数页撑高，同排标签高度须对齐。"""
     panel = PropertyPanel()
     panel.resize(900, 800)
+    panel._role_editor.set_mode("font")
     panel.show()
     qapp.processEvents()
 
@@ -5148,61 +4859,57 @@ def test_font_japanese_tab_stays_compact_and_aligned_with_color_panel(qapp):
     assert size_field.height() == weight_field.height() == italic_field.height()
     assert size_field.geometry().top() == weight_field.geometry().top() == italic_field.geometry().top()
 
-    stroke_field = panel._stroke_width_spin.parentWidget()
-    stroke2_field = panel._stroke2_width_spin.parentWidget().parentWidget()
-    assert stroke_field.height() == stroke2_field.height()
-    assert stroke_field.geometry().top() == stroke2_field.geometry().top()
+    assert not panel._font_section.isAncestorOf(panel._stroke_width_spin)
+    assert not panel._font_section.isAncestorOf(panel._stroke2_width_spin)
 
-    color_width_jp = panel._color_section.width()
+    canvas_width_jp = panel._role_editor.canvas.width()
     font_width_jp = panel._font_section.width()
     jp_stack_height = panel._font_tab_stack.height()
 
-    panel._font_tab_panel._buttons[("left", "latin")].click()
+    panel._role_editor.canvas.picked.emit(1, "main", "text")
     qapp.processEvents()
     assert panel._font_tab_stack.height() == latin_page.sizeHint().height()
     assert panel._font_tab_stack.height() > jp_stack_height
-    assert panel._color_section.width() == color_width_jp
+    assert panel._role_editor.canvas.width() == canvas_width_jp
     assert panel._font_section.width() == font_width_jp
 
-    panel._font_tab_panel._buttons[("left", "japanese")].click()
+    panel._role_editor.canvas.picked.emit(0, "main", "text")
     qapp.processEvents()
     assert panel._font_tab_stack.height() == jp_stack_height
 
 
-def test_font_scripts_are_tabs_and_spacing_lives_on_layout_page(qapp):
+def test_font_picker_switches_slots_and_spacing_lives_on_layout_page(qapp):
     panel = PropertyPanel()
 
     assert not hasattr(panel, "_font_latin_check")
     assert panel._font_tab_stack.count() == 4
-    assert panel._font_tab_panel._buttons[("left", "japanese")].text() == "日文"
-    assert panel._font_tab_panel._buttons[("left", "latin")].text() == "英数"
-    assert panel._font_tab_panel._buttons[("right", "main")].text() == "主文字"
-    assert panel._font_tab_panel._buttons[("right", "ruby")].text() == "注音"
+    assert not panel._font_tab_panel._buttons
     assert panel._font_tab_stack.currentIndex() == 0
-
-    panel._font_tab_panel._buttons[("left", "latin")].click()
-    qapp.processEvents()
+    panel._role_editor.set_mode("font")
+    picker = panel._role_editor.font_target
+    assert picker.text() == "日文 · 主文字"
+    picker.picked.emit(1, "main")
+    assert picker.text() == "英数 · 主文字"
     assert panel._font_tab_stack.currentIndex() == 1
     assert panel._font_latin_combo.isEnabled()
 
-    panel._font_tab_panel._buttons[("right", "ruby")].click()
-    qapp.processEvents()
+    picker.picked.emit(1, "ruby")
+    assert picker.text() == "英数 · 注音"
     assert panel._font_tab_stack.currentIndex() == 3
     assert panel._ruby_font_latin_combo.isEnabled()
 
     subgroup_titles = [
         label.text()
-        for label in panel._character_layout_section.findChildren(
+        for label in panel._layout_character_group.findChildren(
             QLabel, "SubtitlePropertySubheading"
         )
     ]
-    assert subgroup_titles == ["字符排版"]
-    assert panel._layout_section.isAncestorOf(panel._character_layout_section)
+    assert subgroup_titles == ["字符"]
+    assert panel._layout_section.isAncestorOf(panel._layout_character_group)
     assert not panel._layout_section.isAncestorOf(panel._ruby_font_size_spin)
     assert not panel._font_tab_panel.isAncestorOf(panel._letter_spacing_spin)
     assert not panel._font_tab_panel.isAncestorOf(panel._space_width_spin)
-    assert not panel._character_layout_section.isAncestorOf(panel._allow_biting_check)
-    assert panel._schematic_board.isAncestorOf(panel._allow_biting_check)
+    assert panel._layout_character_group.isAncestorOf(panel._allow_biting_check)
 
     panel.set_style(
         Style(font_family="Yu Gothic UI", font_size_px=70, font_weight=800)
@@ -5328,10 +5035,9 @@ def test_default_latin_controls_keep_zero_until_user_adds_override(qapp):
     assert panel._ruby_font_latin_size_spin.value() == 0
     assert panel._ruby_font_latin_weight_combo.currentData() == 0
     assert panel._ruby_latin_stroke_width_spin.value() == 0
-    assert (
-        panel._ruby_latin_stroke2_enabled_check.checkState()
-        == Qt.CheckState.PartiallyChecked
-    )
+    # 注音配色跟随主文字时，开关显示实际生效的状态且不可点。
+    assert panel._ruby_latin_stroke2_enabled_check.checkState() == Qt.CheckState.Checked
+    assert not panel._ruby_latin_stroke2_enabled_check.isEnabled()
     assert panel._ruby_latin_stroke2_width_spin.value() == 0
 
     panel._font_latin_size_spin.setValue(64)
@@ -5376,17 +5082,16 @@ def test_layout_ruby_and_direction_controls_are_single_row(qapp):
     panel.show()
     qapp.processEvents()
 
-    assert not panel._ruby_section.isAncestorOf(panel._ruby_font_size_spin)
-    ruby_controls = [
-        panel._ruby_gap_spin,
-        panel._ruby_interval_spin,
-        panel._ruby_alignment_combo,
-    ]
-    assert len({control.geometry().top() for control in ruby_controls}) == 1
+    panel._layout_inspector.ruby.click()
+    panel._layout_project_section.set_expanded(True)
+    qapp.processEvents()
+    assert not panel._layout_ruby_group.isAncestorOf(panel._ruby_font_size_spin)
+    tops = {control.mapTo(panel, QPoint()).y() for control in (panel._ruby_gap_spin, panel._ruby_interval_spin)}
+    assert len(tops) == 1
     # The vertical box stays hidden unless the project already uses vertical layout.
     assert panel._vertical_check.isHidden()
     direction_controls = [
-        panel._line_gap_spin,
+        panel._include_ruby_in_line_width_check,
         panel._rtl_check,
     ]
     assert len({control.geometry().bottom() for control in direction_controls}) == 1
@@ -5446,25 +5151,24 @@ def test_property_panel_swaps_complete_before_after_color_states(qapp):
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
-    tabs = panel._color_tab_panel
     button = panel._color_state_swap_button
     assert not button.icon().isNull()
     assert button.toolTip() == "交换走字前后配色"
-    after_tab = tabs._buttons[("left", "after")]
-    before_tab = tabs._buttons[("left", "before")]
-    after_origin = after_tab.mapTo(panel._color_section, QPoint(0, 0))
-    before_origin = before_tab.mapTo(panel._color_section, QPoint(0, 0))
-    assert button.geometry().bottom() < after_origin.y()
-    seam_x = (after_origin.x() + after_tab.width() - 1 + before_origin.x()) / 2
-    assert button.geometry().center().x() == pytest.approx(seam_x, abs=1)
-
-    panel.resize(900, 900)
-    qapp.processEvents()
-    after_origin = after_tab.mapTo(panel._color_section, QPoint(0, 0))
-    before_origin = before_tab.mapTo(panel._color_section, QPoint(0, 0))
-    seam_x = (after_origin.x() + after_tab.width() - 1 + before_origin.x()) / 2
-    assert button.geometry().bottom() < after_origin.y()
-    assert button.geometry().center().x() == pytest.approx(seam_x, abs=1)
+    editor = panel._role_editor
+    canvas = editor.canvas
+    for width in (520, 901):
+        panel.resize(width, 900)
+        qapp.processEvents()
+        assert button.isVisible() and button.parentWidget() is canvas
+        seam = (canvas.area(0).right() + canvas.area(1).left()) / 2
+        assert button.x() + button.width() / 2 == pytest.approx(seam, abs=0.5)
+        for col, title in enumerate(canvas.phase_buttons):
+            assert title.x() + title.width() / 2 == pytest.approx(canvas.area(col).center().x(), abs=1)
+            assert button.geometry().center().y() == pytest.approx(title.geometry().center().y(), abs=2)
+    editor.set_mode("font")
+    assert not button.isVisible()
+    editor.set_mode("color")
+    assert button.isVisible() and not emitted
 
     button.click()
 
@@ -5492,26 +5196,62 @@ def test_property_panel_swaps_complete_before_after_color_states(qapp):
     panel.close()
 
 
-def test_color_tabs_put_karaoke_state_left_and_subject_right(qapp):
+def test_color_target_reflects_canvas_and_external_selection(qapp):
     panel = PropertyPanel()
-    panel.resize(520, 900)
-    panel.show()
-    qapp.processEvents()
-
-    tabs = panel._color_tab_panel
-    assert tabs._buttons[("left", "after")].text() == "走字后"
-    assert tabs._buttons[("left", "before")].text() == "走字前"
-    assert tabs._buttons[("right", "main")].text() == "主文字"
-    assert tabs._buttons[("right", "ruby")].text() == "注音"
-    assert tabs.current_left() == "after"
-    assert tabs.current_right() == "main"
-
-    tabs._buttons[("left", "before")].click()
-    tabs._buttons[("right", "ruby")].click()
-    qapp.processEvents()
-
+    editor = panel._role_editor
+    assert not panel._color_tab_panel._buttons
+    assert editor.color_target.text() == "走字后 · 主文字 · 文字"
+    editor.canvas.picked.emit(1, "ruby", "stroke2")
+    assert editor.color_target.text() == "走字前 · 注音 · 描边2"
     assert panel._color_state_combo.currentData() == "before"
     assert panel._color_subject_combo.currentData() == "ruby"
+    editor.buttons["shadow"].click()
+    assert editor.color_target.text() == "走字前 · 注音 · 阴影"
+    panel._color_state_combo.setCurrentIndex(panel._color_state_combo.findData("after"))
+    assert editor.color_target.text() == "走字后 · 注音 · 阴影"
+    panel.close()
+
+
+def test_layer_highlight_follows_pointer_after_canvas_click(qapp, monkeypatch):
+    """点样字后移开鼠标，邻近图层不能残留高亮边框。"""
+    panel = PropertyPanel()
+    panel.resize(900, 800)
+    panel.show()
+    qapp.processEvents()
+    editor = panel._role_editor
+    canvas = editor.canvas
+
+    def highlighted():
+        return {key for key, button in editor.buttons.items() if button.pointed or button.nearby}
+
+    def leave():
+        QApplication.sendEvent(canvas, QEvent(QEvent.Type.Leave))
+
+    for hit in (
+        (1, "ruby", "text", ("text", "stroke")),
+        (1, "ruby", "stroke", ("stroke", "stroke2", "shadow")),
+        (0, "main", "glow", ("glow", "shadow")),
+    ):
+        monkeypatch.setattr(canvas, "hit", lambda _pos, hit=hit: hit)
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=canvas.rect().center())
+        assert highlighted() == set(hit[3])  # 鼠标仍在样字上时照常提示邻近图层
+        leave()
+        assert highlighted() == set()
+        assert [key for key, button in editor.buttons.items() if button.isChecked()] == [hit[2]]
+        # 重新同步（如改颜色后刷新）也不能把旧高亮带回来。
+        editor.sync_selection()
+        assert highlighted() == set()
+
+    # 切换方案或播放走字会清掉指向，卡片必须一起复位。
+    canvas.point(hit)
+    canvas.play(True)
+    assert highlighted() == set()
+    canvas.play(False)
+    canvas.point(hit)
+    canvas.set_target(
+        canvas.role_style, "另一方案", False, canvas.script, canvas.subject, canvas.phase, canvas.layer
+    )
+    assert highlighted() == set()
     panel.close()
 
 
@@ -5903,9 +5643,7 @@ def test_split_bar_copy_and_paste_preserves_hard_color_bands(qapp, monkeypatch):
     assert notices[0]["content"] == "拼色信息已复制到剪贴板。"
     assert panel._split_copy_btn.accessibleName() == "复制拼色信息"
     assert panel._split_paste_btn.accessibleName() == "粘贴拼色信息"
-    assert panel._split_editor_layout.getItemPosition(
-        panel._split_editor_layout.indexOf(panel._split_actions_row)
-    ) == (2, 0, 1, 1)
+    assert panel._role_fill_toolbar.isAncestorOf(panel._split_actions_row)
 
     panel._color_layer_combo.setCurrentIndex(
         panel._color_layer_combo.findData("stroke2")
@@ -6220,44 +5958,30 @@ def test_property_panel_fill_editor_height_follows_current_page(qapp):
     assert solid_height < gradient_height
 
 
-def test_vertical_gradient_and_split_use_compact_matching_bar_layout(qapp):
+def test_role_stop_bars_stay_horizontal_with_mode_specific_tools(qapp):
     panel = PropertyPanel()
-    panel.resize(900, 800)
+    panel.resize(930, 800)
     panel.show()
-    panel._fill_mode_combo.setCurrentIndex(
-        panel._fill_mode_combo.findData("gradient_vertical")
-    )
-    qapp.processEvents()
-    layout = panel._gradient_editor_layout
-
-    bar_position = layout.getItemPosition(layout.indexOf(panel._gradient_bar_field))
-    color_position = layout.getItemPosition(layout.indexOf(panel._gradient_color_field))
-    stop_position = layout.getItemPosition(layout.indexOf(panel._gradient_position_field))
-    actions_position = layout.getItemPosition(layout.indexOf(panel._gradient_actions_row))
-    assert bar_position == (0, 0, 2, 1)
-    assert color_position == (0, 1, 1, 1)
-    assert stop_position == (1, 1, 1, 1)
-    assert actions_position == (2, 0, 1, 1)
-    assert panel._gradient_editor.sizeHint().width() == panel._split_editor.sizeHint().width()
-    assert panel._gradient_editor._bar_rect().width() == panel._split_editor._bar_rect().width()
-
-    def label_control_gap(field):
-        field_layout = field.layout()
-        label = field_layout.itemAt(0).widget()
-        control = field_layout.itemAt(1).widget()
-        return control.geometry().top() - label.geometry().bottom() - 1
-
-    assert label_control_gap(panel._gradient_color_field) == label_control_gap(
-        panel._stroke_width_field
-    )
-
-    panel._fill_mode_combo.setCurrentIndex(
-        panel._fill_mode_combo.findData("gradient_horizontal")
-    )
-    bar_position = layout.getItemPosition(layout.indexOf(panel._gradient_bar_field))
-    assert bar_position == (0, 0, 1, 2)
-    assert layout.getItemPosition(layout.indexOf(panel._gradient_actions_row)) == (1, 0, 1, 2)
-    assert layout.getItemPosition(layout.indexOf(panel._gradient_color_field)) == (2, 0, 1, 1)
+    bar = panel._gradient_editor
+    for mode in ("gradient_vertical", "gradient_horizontal", "gradient_radial", "split_vertical"):
+        panel._fill_mode_combo.setCurrentIndex(panel._fill_mode_combo.findData(mode))
+        qapp.processEvents()
+        split = mode == "split_vertical"
+        editor = panel._split_editor if split else bar
+        assert editor._orientation == "horizontal" and editor._hard_edges == split
+        assert editor.width() > editor.height() * 5
+        assert panel._gradient_actions_row.isVisible() != split
+        assert panel._split_actions_row.isVisible() == split
+        assert panel._role_fill_toolbar.isAncestorOf(panel._gradient_actions_row)
+        assert panel._role_fill_toolbar.height() < 40
+        if mode != "gradient_radial":
+            assert panel._fill_editor_stack.sizeHint().height() < 155
+    panel._fill_mode_pill._buttons["solid"].click()
+    assert panel._solid_copy_btn.isVisible() and not panel._split_actions_row.isVisible()
+    panel._fill_mode_pill._buttons["image"].click()
+    assert panel._paint_image_browse_btn.isVisible() and not panel._solid_copy_btn.isVisible()
+    panel._fill_mode_pill._buttons["material"].click()
+    assert panel._paint_material_kind_combo.isVisible() and not panel._paint_image_browse_btn.isVisible()
 
 
 def test_gradient_and_split_editors_do_not_show_redundant_titles(qapp):
@@ -6318,7 +6042,7 @@ def test_split_fill_editor_supports_multiple_hard_color_bands(qapp):
     )
 
     editor = panel._split_editor
-    assert editor._orientation == "vertical"
+    assert editor._orientation == "horizontal"
     assert editor._hard_edges is True
 
     panel._update_split_stops(
@@ -6537,16 +6261,15 @@ def test_property_panel_decoration_controls_visibility_and_emit_style(qapp):
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
+    # 描边宽度常驻图层按钮，选中哪一层都能直接改。
     assert panel._decoration_type_field.isHidden()
-    assert not panel._stroke_width_field.isHidden()
-    assert not panel._stroke2_width_field.isHidden()
-    assert panel._font_section.isAncestorOf(panel._stroke_width_field)
-    assert panel._font_section.isAncestorOf(panel._stroke2_width_field)
+    assert not panel._stroke_width_spin.isHidden()
+    assert not panel._stroke2_width_spin.isHidden()
 
     panel._color_layer_combo.setCurrentIndex(panel._color_layer_combo.findData("shadow"))
     assert not panel._decoration_type_field.isHidden()
-    assert not panel._stroke_width_field.isHidden()
-    assert not panel._stroke2_width_field.isHidden()
+    assert not panel._stroke_width_spin.isHidden()
+    assert not panel._stroke2_width_spin.isHidden()
     assert not panel._shadow_x_field.isHidden()
     assert not panel._shadow_y_field.isHidden()
 
@@ -6809,15 +6532,16 @@ def test_property_panel_line_layout_directly_controls_rows(qapp):
     panel.styleChanged.connect(emitted.append)
 
     assert panel._current_layout_alignments() == ["left", "right"]
-    panel._on_line_alignment_changed(0, "center")
+    panel._layout_inspector.rows[0].click()
+    panel._row_align_seg._buttons["center"].click()
 
     assert emitted[-1].line_alignments == ["center", "right"]
     assert emitted[-1].dual_line_layout is True
     assert emitted[-1].line_horizontal_layout == "asymmetric"
 
-    panel._on_add_line_alignment()
+    panel._layout_inspector.add.click()
     assert len(emitted[-1].line_alignments) == 3
-    panel._on_remove_line_alignment(0)
+    panel._row_delete_button.click()
     assert len(emitted[-1].line_alignments) == 2
 
 
@@ -6832,9 +6556,8 @@ def test_property_panel_legacy_layout_modes_project_into_line_list(qapp):
         )
     )
     assert panel._current_layout_alignments() == ["center"]
-    assert not panel._line_alignments_box.isHidden()
-
-    panel._on_line_alignment_changed(0, "right")
+    panel._layout_inspector.rows[0].click()
+    panel._row_align_seg._buttons["right"].click()
     assert panel.subtitle_style.line_alignments == ["right"]
     assert panel.subtitle_style.dual_line_layout is True
     assert panel.subtitle_style.line_horizontal_layout == "asymmetric"
@@ -6865,19 +6588,17 @@ def test_property_panel_timing_controls_emit_style(qapp):
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
-    panel._line_lead_spin.setValue(1500)
-    panel._line_tail_spin.setValue(1200)
+    panel._line_lead_slider.setValue(1500)
+    panel._line_tail_slider.setValue(1200)
     panel._line_offset_spin.setValue(-250)
     panel._section_gap_spin.setValue(6000)
-    panel._section_ending_combo.setCurrentIndex(
-        panel._section_ending_combo.findData("clear")
-    )
-    panel._sync_entry_check.setChecked(True)
-    panel._sync_ending_check.setChecked(True)
-    panel._allow_animation_overlap_check.setChecked(True)
-    panel._auto_fill_section_time_check.setChecked(False)
-    panel._sync_each_page_check.setChecked(True)
-    panel._ruby_main_reading_units_check.setChecked(True)
+    panel._section_ending_combo.setCurrentIndex(panel._section_ending_combo.findData("clear"))
+    panel._sync_entry_switch.setChecked(True)
+    panel._sync_ending_switch.setChecked(True)
+    panel._allow_animation_overlap_switch.setChecked(True)
+    panel._auto_fill_section_time_switch.setChecked(False)
+    panel._sync_range_switch._items["pages"].click()
+    panel._ruby_main_progress_switch._items["reading_units"].click()
 
     assert emitted[-1].line_lead_in_ms == 1500
     assert emitted[-1].line_tail_ms == 1200
@@ -7002,11 +6723,9 @@ def test_property_panel_animation_controls_emit_style(qapp):
     )
     assert emitted[-1].reverse_karaoke_anim == "utopia"
     assert panel._scanline_width_spin.isEnabled()
-    # 粒子设置对象药丸：切到扫字线后颜色/尺寸/数量编辑扫字线独立字段。
-    assert panel._fx_target_pill.currentRouteKey() == "sing"
-    target_item = panel._fx_target_pill.widget("scanline")
-    QTest.mouseClick(target_item, Qt.MouseButton.LeftButton,
-                     pos=QPoint(target_item.width() // 2, target_item.height() - 2))
+    # 在演出轨上点中扫字线后，颜色/尺寸/数量编辑扫字线自己的字段。
+    tile = panel._effect_board.track.tiles["scanline"]
+    QTest.mouseClick(tile, Qt.MouseButton.LeftButton)
     assert panel._fx_particle_mode_combo.currentData() == "theme"
     assert panel._fx_count_spin.isEnabled()
     assert panel._scanline_effect_combo.currentData() == "none"
@@ -7159,6 +6878,7 @@ def test_property_panel_animation_controls_emit_style(qapp):
 def test_property_panel_particle_color_mode_controls(qapp):
     """粒子颜色模式（仿扫字线）+「入退场同用」开关的联动与回显。"""
     panel = PropertyPanel()
+    panel.select_effect("sing_fx")
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
@@ -7166,29 +6886,29 @@ def test_property_panel_particle_color_mode_controls(qapp):
         panel._fx_particle_mode_combo.itemText(index)
         for index in range(panel._fx_particle_mode_combo.count())
     ] == [
-        "默认颜色", "单独颜色", "跟随字体·前后各一",
-        "跟随字体·走字前", "跟随字体·走字后", "复用配色方案",
+        "自带颜色", "自选颜色", "跟随歌词 · 唱前唱后混合",
+        "跟随歌词 · 唱前颜色", "跟随歌词 · 唱后颜色", "借用角色颜色",
     ]
     assert [
         panel._fx_particle_layers_combo.itemText(index)
         for index in range(panel._fx_particle_layers_combo.count())
     ] == ["仅实色", "+描边", "+装饰", "全有"]
-    # 取色层级仅对来源配色四档启用：默认单独颜色灰显。
+    # 取色层级仅对来源配色四档有意义：默认单独颜色时不显示。
     assert not panel._fx_particle_layers_combo.isEnabled()
+    assert panel._fx_particle_layers_combo.isHidden()
     # 默认单独颜色：显示双色槽（两颗颜色按钮）、隐藏来源下拉。
     assert not panel._fx_color_slot.isHidden()
     assert not panel._fx_color_btn2.isHidden()
     assert panel._fx_particle_role_combo.isHidden()
-    # 药丸默认编辑唱字装饰粒子；扫字线目标额外有「特效主题色」档。
-    assert panel._fx_target_pill.currentRouteKey() == "sing"
+    # 只有扫字线粒子额外有「特效主题色」档。
     assert "theme" not in [
         panel._fx_particle_mode_combo.itemData(index)
         for index in range(panel._fx_particle_mode_combo.count())
     ]
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_particle_mode_combo.currentData() == "theme"
     assert panel._fx_particle_mode_combo.itemData(0) == "theme"
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     # 跟随字体档：双色槽与来源都隐藏（粒子无亮度参数）；取色层级启用。
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("follow_before")
@@ -7197,14 +6917,15 @@ def test_property_panel_particle_color_mode_controls(qapp):
     assert panel._fx_color_slot.isHidden()
     assert panel._fx_particle_role_combo.isHidden()
     assert panel._fx_particle_layers_combo.isEnabled()
+    assert not panel._fx_particle_layers_combo.isHidden()
     # 入退场/扫字线首次切到复用配色同样补默认来源，不能留 None。
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("role")
     )
     assert emitted[-1].anim_fx_color_mode == "role"
     assert emitted[-1].anim_fx_role_name == "__global__"
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("role")
     )
@@ -7217,11 +6938,11 @@ def test_property_panel_particle_color_mode_controls(qapp):
             scanline_effect_color_layers="decor",
         )
     )
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     assert panel._fx_particle_layers_combo.currentData() == "all"
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     assert panel._fx_particle_layers_combo.currentData() == "stroke"
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_particle_layers_combo.currentData() == "decor"
     # 切页/画布刷新颜色条时必须按当前目标取色，不能回落到唱字粒子。
     panel.set_style(
@@ -7231,13 +6952,13 @@ def test_property_panel_particle_color_mode_controls(qapp):
             scanline_effect_color="#333333",
         )
     )
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     panel._refresh_effects_page_color_buttons()
     assert panel._fx_color_btn.color == "#333333"
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     panel._refresh_effects_page_color_buttons()
     assert panel._fx_color_btn.color == "#222222"
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     # 复用配色方案：第三列换来源下拉；无引用时切入自动补第一个角色。
     panel.set_roles(["主唱", "和声"])
     panel._fx_particle_mode_combo.setCurrentIndex(
@@ -7294,6 +7015,7 @@ def test_property_panel_effects_page_switch_refreshes_color_buttons(qapp):
         volume_fill_color="#FEDCBA",
     )
     panel.set_style(style)
+    panel.select_effect("sing_fx")
     effects_index = pp.property_page_index("effects")
     assert effects_index is not None
 
@@ -7327,6 +7049,7 @@ def test_property_panel_rescaled_style_refreshes_effects_color_buttons(qapp):
             font_size_px=64,
         )
     )
+    panel.select_effect("sing_fx")
     rescaled = replace(
         panel.subtitle_style, font_size_px=96, scanline_color="#333333"
     )
@@ -7838,8 +7561,7 @@ def test_role_ruby_follow_off_keeps_own_overrides(qapp):
     assert merged.ruby_shadow_offset_x == 4
 
 
-def test_role_card_ruby_follow_toggle_materializes_scheme_slots(qapp):
-    """角色卡片关跟随：装饰按角色自己的主文字物化进方案槽。"""
+def test_role_color_unlink_keeps_effect_sizes_relative(qapp):
     panel = PropertyPanel()
     panel.set_style(
         Style(
@@ -7862,9 +7584,11 @@ def test_role_card_ruby_follow_toggle_materializes_scheme_slots(qapp):
 
     scheme = emitted[-1].custom_style_schemes["A"]
     assert scheme.ruby_colors_follow_main is False
-    # 物化基于角色自己的主文字阴影 X（20 × 50/100 = 10），不是全局的 10。
-    assert scheme.ruby_shadow_offset_x == 10
-    assert scheme.ruby_decoration_kind == "shadow"
+    assert scheme.ruby_shadow_offset_x is None
+    assert scheme.ruby_decoration_kind is None
+    assert panel._effective_ruby_decoration()["ruby_shadow_offset_x"] == 10
+    panel._update_style(ruby_font_size_pct=25)
+    assert panel._effective_ruby_decoration()["ruby_shadow_offset_x"] == 5
     assert scheme.ruby_karaoke_colors is not None
 
 
@@ -8758,14 +8482,9 @@ def test_apply_n3_preset_to_global_keeps_ruby_stroke2_follow(qapp):
 
     assert panel.subtitle_style.ruby_stroke2_enabled is None
     assert panel.subtitle_style.ruby_latin_stroke2_enabled is None
-    assert (
-        panel._ruby_stroke2_enabled_check.checkState()
-        is Qt.CheckState.PartiallyChecked
-    )
-    assert (
-        panel._ruby_latin_stroke2_enabled_check.checkState()
-        is Qt.CheckState.PartiallyChecked
-    )
+    panel._stroke2_enabled_check.setChecked(False)
+    for check in (panel._ruby_stroke2_enabled_check, panel._ruby_latin_stroke2_enabled_check):
+        assert check.checkState() is Qt.CheckState.Unchecked and not check.isEnabled()
 
 
 def test_property_panel_can_apply_preset_to_global_and_role(qapp):
@@ -11175,8 +10894,7 @@ def test_video_import_syncs_output_size_and_rescales_style(qapp, monkeypatch, tm
     assert win._style.line_gap_px == 90
     assert win._preview_panel.canvas._output_width == 3840
     assert win._preview_panel.canvas._output_height == 2160
-    assert win._property_panel._layout_schematic._virtual_width == 3840
-    assert win._property_panel._layout_schematic._virtual_height == 2160
+    assert win._property_panel._layout_stage.canvas.output == (3840, 2160)
 
     win.load_video(video_720p)
 
@@ -11187,8 +10905,7 @@ def test_video_import_syncs_output_size_and_rescales_style(qapp, monkeypatch, tm
     assert win._style.stroke_width_px == 10
     assert win._style.layout_reference_height == 720
     assert win._style.line_gap_px == 30
-    assert win._property_panel._layout_schematic._virtual_width == 1280
-    assert win._property_panel._layout_schematic._virtual_height == 720
+    assert win._property_panel._layout_stage.canvas.output == (1280, 720)
     win._flush_persisted_state_save()
     assert provider.data["screen"]["width"] == 1280
     assert provider.data["screen"]["height"] == 720
@@ -11262,8 +10979,7 @@ def test_main_window_export_screen_controls_update_and_persist(qapp, monkeypatch
     assert win._export_fps_combo.currentData() == 60
     assert win._preview_panel.canvas._output_width == 3840
     assert win._preview_panel.canvas._output_height == 2160
-    assert win._property_panel._layout_schematic._virtual_width == 3840
-    assert win._property_panel._layout_schematic._virtual_height == 2160
+    assert win._property_panel._layout_stage.canvas.output == (3840, 2160)
     assert provider.data["screen"] == {
         "preset_key": "uhd_4k",
         "par": "1:1",
@@ -12623,16 +12339,15 @@ def test_latin_weight_follow_checkbox_materializes_on_uncheck(qapp):
 def test_line_offset_edit_undo_redo_restores_model_and_control(qapp, monkeypatch):
     win = _export_screen_window(monkeypatch)
     panel = win._property_panel
-    original = panel._current_layout_offsets()
-    panel._on_line_offset_changed(0, -123)
+    original = win._style.line_offsets_x
+    panel._layout_inspector.rows[0].click()
+    panel._row_x_spin.setValue(-123)
     assert win._style.line_offsets_x[0] == -123
     win._undo_edit()
-    assert panel._current_layout_offsets() == original
+    assert win._style.line_offsets_x == original
+    assert panel._row_x_spin.value() == 0
     win._redo_edit()
-    assert panel._current_layout_offsets()[0] == -123
-    row = panel._line_alignment_rows.itemAt(0).widget()
-    spin = row.findChild(QWidget, "line_offset_x_0")
-    assert spin.value() == -123
+    assert win._style.line_offsets_x[0] == panel._row_x_spin.value() == -123
 
 
 def test_delete_layout_confirm_shows_project_usage(qapp, monkeypatch):
@@ -12991,7 +12706,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     panel.set_style(Style(karaoke_anim="scanline"))
 
     # 唱字装饰粒子。
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("color")
     )
@@ -13008,12 +12723,10 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert style.fx_particle_count == 20
     assert style.fx_particle_speed_pct == -250
 
-    # 入退场动画：独立颜色/尺寸，数量控件保持可见但停用且不写字段。
-    panel._fx_target_pill.setCurrentItem("anim")
+    # 入退场动画：独立颜色/尺寸；粒子数量固定，不显示数量也不写字段。
+    panel.select_effect("entry")
     assert panel._fx_particle_mode_combo.currentData() == "sakura"
-    assert not panel._fx_count_spin.isHidden()
-    assert not panel._fx_count_spin.isEnabled()
-    assert panel._fx_count_spin.value() == 14
+    assert panel._fx_count_spin.isHidden()
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("color")
     )
@@ -13032,7 +12745,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert style.fx_particle_speed_pct == -250
 
     # 扫字线粒子：独立设置 + 主题色档。
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_particle_mode_combo.currentData() == "theme"
     assert "theme" in [
         panel._fx_particle_mode_combo.itemData(index)
@@ -13059,7 +12772,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert style.fx_particle_color == "#111111"
 
     # 切回唱字：控件回显原设置，不被后两类改写。
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     assert panel._fx_particle_mode_combo.currentData() == "color"
     assert panel._fx_color_btn.color == "#111111"
     assert panel._fx_color_btn2.color == "#222222"
@@ -13068,23 +12781,23 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert panel._fx_speed_control.value() == -250
 
     # 再切入退场：速度回显各自的值（不串档）。
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     assert panel._fx_speed_control.value() == 500
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_speed_control.value() == 1000
 
 
 def test_particle_lifetime_modes_are_separate_and_hidden_for_transitions(qapp):
     panel = PropertyPanel()
     panel.set_style(Style())
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     panel._fx_life_mode_combo.setCurrentIndex(panel._fx_life_mode_combo.findData("fixed"))
     panel._fx_life_min_spin.setValue(950)
     assert panel._style.fx_particle_life_mode == "fixed"
     assert panel._style.fx_particle_life_min_ms == 950
     assert panel._fx_life_max_field.isHidden()
 
-    panel._fx_target_pill.setCurrentItem("scanline")
+    panel.select_effect("scanline")
     assert panel._fx_life_mode_combo.currentData() == "auto"
     panel._fx_life_mode_combo.setCurrentIndex(panel._fx_life_mode_combo.findData("range"))
     panel._fx_life_min_spin.setValue(250)
@@ -13094,11 +12807,11 @@ def test_particle_lifetime_modes_are_separate_and_hidden_for_transitions(qapp):
     assert panel._style.scanline_effect_life_max_ms == 1100
     assert not panel._fx_life_max_field.isHidden()
 
-    panel._fx_target_pill.setCurrentItem("anim")
+    panel.select_effect("entry")
     assert panel._fx_life_mode_field.isHidden()
     assert panel._fx_life_min_field.isHidden()
     assert panel._fx_life_max_field.isHidden()
-    panel._fx_target_pill.setCurrentItem("sing")
+    panel.select_effect("sing_fx")
     assert panel._fx_life_mode_combo.currentData() == "fixed"
     assert panel._fx_life_min_spin.value() == 950
 
@@ -13190,7 +12903,7 @@ def test_line_band_dynamic_notes_switch_is_staff_only():
     panel.styleChanged.connect(emitted.append)
     check = panel._line_band_dynamic_notes_check
     row = panel._line_band_dynamic_notes_row
-    assert check is not None and row is check
+    assert check is not None and row.isAncestorOf(check)
 
     # 没有静态变体的预设：整行隐藏，不留灰掉的开关。
     panel.set_style(Style(
@@ -13245,7 +12958,7 @@ def test_line_band_static_notes_switch_is_staff_only():
     panel.styleChanged.connect(emitted.append)
     check = panel._line_band_static_notes_check
     row = panel._line_band_static_notes_row
-    assert check is not None and row is check
+    assert check is not None and row.isAncestorOf(check)
 
     panel.set_style(Style(
         line_band_enabled=True,

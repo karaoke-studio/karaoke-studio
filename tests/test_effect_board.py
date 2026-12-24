@@ -1,0 +1,222 @@
+"""特效页的演出轨与设置区：选中、开关、条件参数和工程回填使用同一份样式值。"""
+
+import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QSignalSpy, QTest
+
+from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict
+from krok_helper.subtitle_render.frontend.properties.controls.effect_track import SLOTS
+from krok_helper.subtitle_render.frontend.properties.property_panel import (
+    PropertyPanel, retranslate_properties,
+)
+from post_filter_fixture import filter_style
+
+
+@pytest.fixture
+def panel(qtbot):
+    """让 Qt 实际排布特效页，再验证可见控件与鼠标点击。"""
+    widget = PropertyPanel()
+    qtbot.addWidget(widget)
+    widget.resize(960, 760)
+    widget.set_style(Style())
+    widget.setCurrentIndex(3)
+    widget.show()
+    qtbot.waitUntil(widget._entry_anim_combo.isVisible)
+    return widget
+
+
+def click_tile(panel, key):
+    tile = panel._effect_board.track.tiles[key]
+    QTest.mouseClick(tile, Qt.MouseButton.LeftButton)
+    return tile
+
+
+def test_track_shows_one_section_at_a_time_without_writing(panel):
+    """逐格点一遍：每次只显示对应的设置，整个过程不改动工程。"""
+    board = panel._effect_board
+    panel.set_style(filter_style(post_filter_enabled=False, post_filter_strength_pct=37,
+                                 scanline_enabled=True, entry_anim="snow_solid"))
+    snapshot = style_to_dict(panel.subtitle_style)
+    writes = QSignalSpy(panel.styleChanged)
+    assert list(board.track.tiles) == list(SLOTS) and set(board.sections) == set(SLOTS)
+    for key in SLOTS:
+        tile = click_tile(panel, key)
+        assert tile.isChecked() and board.current() == key
+        assert [name for name, section in board.sections.items() if section.isVisible()] == [key]
+    assert style_to_dict(panel.subtitle_style) == snapshot
+    assert len(writes) == 0
+
+
+def test_tiles_report_state_and_current_choice(panel):
+    tiles = panel._effect_board.track.tiles
+    assert not tiles["scanline"].is_on() and not tiles["entry"].value() == ""
+    panel.set_style(Style(entry_anim="none", exit_anim="snow_solid", karaoke_stroke_flash=True,
+                          stroke_flash_strength_pct=70, volume_enabled=True, volume_column_count=6,
+                          karaoke_anim="utopia", reverse_karaoke_anim="zoom_pulse"))
+    assert not tiles["entry"].is_on() and tiles["entry"].toolTip() == "入场：关"
+    assert tiles["exit"].value() == "飘舞 · 雪花（实心）"
+    assert tiles["flash"].is_on() and tiles["flash"].value() == "70%"
+    assert tiles["volume"].value() == "6 根柱"
+    assert "反向" in tiles["sing"].value()
+    # 控件改动后格子立即跟上。
+    panel._entry_anim_combo.setCurrentIndex(panel._entry_anim_combo.findData("rise"))
+    assert tiles["entry"].is_on() and tiles["entry"].value() == panel._entry_anim_combo.currentText()
+
+
+def test_post_filter_tile_spans_the_phase_it_works_in(panel):
+    """画面后期的格子长度对应触发时机：全程横跨整句，仅唱字时只占演唱段。"""
+    track = panel._effect_board.track
+    panel.set_style(filter_style(post_filter_enabled=True, post_filter_trigger="always"))
+    whole = track.tiles["post_filter"].geometry()
+    panel.set_style(filter_style(post_filter_enabled=True, post_filter_trigger="singing"))
+    singing = track.tiles["post_filter"].geometry()
+    assert whole.width() > singing.width()
+    assert singing.left() == track.tiles["sing"].geometry().left()
+    assert singing.right() == track.tiles["scanline"].geometry().right()
+
+
+@pytest.mark.parametrize("key, attribute, field, chosen", [
+    ("entry", "_entry_anim_combo", "entry_anim", "petal"),
+    ("exit", "_exit_anim_combo", "exit_anim", "wind_dissolve"),
+    ("sing_fx", "_fx_sing_combo", "sing_fx", "twinkle_classic"),
+])
+def test_header_switch_turns_choice_off_and_restores_it(panel, key, attribute, field, chosen):
+    """这三个特效没有单独的开关字段：关闭写成「无」，再打开时回到刚才的选择。"""
+    panel.set_style(Style(**{field: chosen}))
+    click_tile(panel, key)
+    switch = panel._effect_board.sections[key].header_switch
+    assert switch.isChecked()
+    switch.setChecked(False)
+    assert getattr(panel.subtitle_style, field) == "none"
+    assert not panel._effect_board.track.tiles[key].is_on()
+    switch.setChecked(True)
+    assert getattr(panel.subtitle_style, field) == chosen
+    assert getattr(panel, attribute).currentData() == chosen
+
+
+def test_particle_settings_follow_the_selected_effect(panel):
+    """颜色、大小和寿命归到用它的特效；没有粒子时不显示。"""
+    board = panel._effect_board
+    group = panel._particle_group
+    panel.set_style(Style(entry_anim="petal", exit_anim="fade", sing_fx="note",
+                          scanline_enabled=True, scanline_effect="none"))
+    click_tile(panel, "entry")
+    assert board.sections["entry"].isAncestorOf(group)
+    assert group.isVisible() and panel._fx_size_spin.isVisible()
+    # 入退场粒子的寿命就是动画时长，不提供另一个寿命设置。
+    assert not panel._fx_life_mode_combo.isVisible()
+    assert panel._particle_shared_note.isVisible()
+    assert not panel._fx_count_spin.isVisible()
+    click_tile(panel, "exit")
+    assert board.sections["exit"].isAncestorOf(group) and not group.isVisible()
+    click_tile(panel, "sing_fx")
+    assert group.isVisible() and panel._fx_life_mode_combo.isVisible() and panel._fx_count_spin.isVisible()
+    assert not panel._particle_shared_note.isVisible()
+    click_tile(panel, "scanline")
+    assert not group.isVisible()
+    panel._scanline_effect_combo.setCurrentIndex(panel._scanline_effect_combo.findData("snow"))
+    assert board.sections["scanline"].isAncestorOf(group) and group.isVisible()
+
+
+def test_section_edges_and_direction_stay_with_their_effect(panel):
+    """只有段尾用风化时，方向显示在段首段尾那一组，且写回退场方向。"""
+    panel.set_style(style_from_dict({
+        "entry_anim": "slide_in", "exit_anim": "fade", "section_edge_anim_enabled": True,
+        "section_head_anim": "petal", "section_tail_anim": "wind_dissolve", "wind_exit_direction": "up",
+    }))
+    click_tile(panel, "exit")
+    assert panel._section_tail_anim_combo.isVisible() and not panel._section_head_anim_combo.isVisible()
+    assert not panel._section_head_anim_combo.variant_field.isVisible()
+    assert panel._wind_direction_combo.isVisible() and panel._wind_direction_combo.currentData() == "up"
+    assert panel._section_edge_group.isAncestorOf(panel._wind_direction_combo)
+    panel._exit_anim_combo.setCurrentIndex(panel._exit_anim_combo.findData("wind_dissolve"))
+    assert not panel._section_edge_group.isAncestorOf(panel._wind_direction_combo)
+
+    click_tile(panel, "entry")
+    assert panel._section_head_anim_combo.isVisible() and not panel._section_tail_anim_combo.isVisible()
+    assert panel._section_head_anim_combo.variant_field.isVisible()
+    assert not panel._wind_direction_combo.isVisible()
+    panel._section_edge_check.setChecked(False)
+    for control in (panel._section_head_anim_combo, panel._section_head_anim_combo.variant_field,
+                    panel._section_edge_both_check):
+        assert not control.isVisible()
+
+
+def test_zoom_settings_show_when_either_direction_uses_them(panel):
+    click_tile(panel, "sing")
+    assert not panel._zoom_pulse_peak_control.isVisible()
+    panel.set_style(Style(karaoke_anim="utopia", reverse_karaoke_anim="zoom_pulse", zoom_pulse_peak_pct=161))
+    assert panel._zoom_pulse_peak_control.isVisible() and panel._zoom_pulse_peak_control.value() == 161
+    panel._zoom_pulse_peak_control.setValue(178)
+    assert panel.subtitle_style.zoom_pulse_peak_pct == 178
+    # 全局没用放大，但有行单独设置了唱字动画，仍能改到它们共用的倍数。
+    panel.set_style(Style())
+    assert not panel._zoom_pulse_peak_control.isVisible()
+    panel.set_effect_override_counter(lambda: {"sing": 2})
+    panel._effect_board.refresh()
+    assert panel._zoom_pulse_peak_control.isVisible()
+    assert "2" in panel._effect_board.sections["sing"].note.text()
+
+
+@pytest.mark.parametrize("width", [920, 480, 320])
+def test_every_effect_fits_the_viewport(qtbot, panel, width):
+    """每个特效的设置都落在可视宽度内，宽面板两列、窄面板一列。"""
+    panel.resize(width, 760)
+    panel.set_style(filter_style(
+        section_edge_anim_enabled=True, section_tail_anim="wind_dissolve", section_head_anim="petal",
+        entry_anim="petal", reverse_karaoke_anim="zoom_pulse", karaoke_stroke_flash=True, sing_fx="note",
+        scanline_enabled=True, scanline_effect="snow", post_filter_enabled=True,
+        volume_enabled=True, lit_enabled=True, line_band_enabled=True))
+    page = panel.widget(3)
+    for key, section in panel._effect_board.sections.items():
+        click_tile(panel, key)
+        qtbot.wait(20)
+        viewport = page.viewport()
+        assert page.widget().minimumSizeHint().width() <= viewport.width(), key
+        for group in section.groups.values():
+            if not group.isVisible():
+                continue
+            left = group.mapTo(viewport, QPoint()).x()
+            assert 0 <= left and left + group.width() <= viewport.width(), key
+            assert group.fields._columns <= (2 if width == 920 else 1), key
+
+
+def test_track_follows_language(panel, monkeypatch, qtbot):
+    from PyQt6.QtCore import QTranslator
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.text import t
+
+    panel.resize(480, 760)
+    panel.set_style(Style(entry_anim="petal", karaoke_stroke_flash=True, stroke_flash_strength_pct=70))
+    board = panel._effect_board
+    snapshot = style_to_dict(panel.subtitle_style)
+    writes = QSignalSpy(panel.styleChanged)
+    names = {}
+    for code in ("en_US", "ja_JP", "zh_CN"):
+        translator = None
+        if code != "zh_CN":
+            translator = QTranslator()
+            assert translator.load(str(localization._CATALOG_DIR / f"workbench.{code}.qm"))
+        monkeypatch.setattr(localization, "_catalog", translator)
+        retranslate_properties(panel)
+        names[code] = board.sections["entry"].header.text()
+        tile = board.track.tiles["entry"]
+        assert tile.accessibleName() == tile.toolTip()
+        assert t("入场") in tile.toolTip() and tile.value() == panel._entry_anim_combo.currentText()
+        qtbot.wait(20)
+        assert panel.widget(3).widget().minimumSizeHint().width() <= panel.widget(3).viewport().width()
+    assert len(set(names.values())) == 3
+    assert board.current() == "entry"
+    assert style_to_dict(panel.subtitle_style) == snapshot
+    assert len(writes) == 0
+
+
+def test_track_is_usable_from_the_keyboard(panel):
+    """方向键在格子间移动即切换设置，焦点不会丢。"""
+    track = panel._effect_board.track
+    track.tiles["entry"].setFocus(Qt.FocusReason.TabFocusReason)
+    before = panel._effect_board.current()
+    QTest.keyClick(track.tiles["entry"], Qt.Key.Key_Right)
+    current = panel._effect_board.current()
+    assert current != before
+    assert track.tiles[current].isChecked()

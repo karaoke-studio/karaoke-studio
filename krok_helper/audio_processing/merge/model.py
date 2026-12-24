@@ -38,9 +38,6 @@ class MergeClip:
     def effective_end(self) -> float:
         return self.duration if self.trim_end is None else self.trim_end
 
-    def suggested_effective_end(self) -> float:
-        return self.duration if self.suggested_end is None else self.suggested_end
-
     def trimmed_duration(self) -> float:
         return max(0.0, self.effective_end() - self.trim_start)
 

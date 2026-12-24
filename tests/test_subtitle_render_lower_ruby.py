@@ -89,6 +89,8 @@ def test_lower_controls_and_independent_editor_keep_upper_intact(qapp, monkeypat
         assert not hasattr(editor, "_viewport_align_combo")
         assert not hasattr(editor, "_scanline_mode_combo")
         assert not hasattr(editor, "_font_preview_widget")
+        assert editor._font_section.isAncestorOf(editor._ruby_stroke_width_spin)
+        assert editor._font_section.isAncestorOf(editor._ruby_stroke2_width_spin)
         editor._ruby_font_latin_size_spin.setValue(56)
         assert panel.subtitle_style.lower_ruby_style["ruby_latin_font_size_px"] == 56
         assert updates[-1] == panel.subtitle_style

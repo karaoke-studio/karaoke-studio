@@ -48,6 +48,7 @@ from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.background_throttle import UiActivityGuard, ui_active
 from krok_helper.localization import LocalizedText, bind_text, bound_widget, refresh_bound_text, tr
 from krok_helper.qfluent_compat import (
+    ModelessDialog,
     dialog_actions,
     dialog_layout,
     vertical_scroll_area,
@@ -102,7 +103,6 @@ from .video_logic import (
     find_existing_task_for_info,
     find_matching_format,
     select_default_format,
-    video_identity_keys,
 )
 from .ytdlp_service import DownloadCancelledError, VideoDownloadError, YtDlpService
 
@@ -259,19 +259,6 @@ class PanelCard(QFrame):
         layout.setSpacing(self._spacing)
         return layout
 
-    def create_hbox(self) -> QHBoxLayout:
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(*self._padding)
-        layout.setSpacing(self._spacing)
-        return layout
-
-    def create_grid(self) -> QGridLayout:
-        layout = QGridLayout(self)
-        layout.setContentsMargins(*self._padding)
-        layout.setHorizontalSpacing(self._spacing)
-        layout.setVerticalSpacing(self._spacing)
-        return layout
-
 
 class ClickableFrame(QFrame):
     clicked = Signal()
@@ -305,61 +292,6 @@ class AdaptiveStackedWidget(QStackedWidget):
     def setCurrentIndex(self, index: int) -> None:  # noqa: N802
         super().setCurrentIndex(index)
         self.updateGeometry()
-
-
-class ExpandablePanelCard(PanelCard):
-    def __init__(
-        self,
-        title: str,
-        parent: QWidget | None = None,
-        *,
-        expanded: bool = True,
-        radius: int = 12,
-        padding: tuple[int, int, int, int] = (16, 16, 16, 16),
-        spacing: int = 12,
-    ) -> None:
-        super().__init__(parent, surface="work", radius=radius, padding=padding, spacing=spacing)
-        self._expanded = expanded
-
-        outer_layout = self.create_vbox()
-        outer_layout.setSpacing(0)
-
-        self.header = ClickableFrame(self)
-        header_layout = QHBoxLayout(self.header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(8)
-
-        self.title_label = QLabel(title)
-        self.title_label.setProperty("panelTitle", True)
-        self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        header_layout.addWidget(self.title_label, 1)
-
-        self.toggle_button = TransparentToolButton(self.header)
-        self.toggle_button.setFixedSize(28, 28)
-        header_layout.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignRight)
-
-        self.content_widget = QWidget(self)
-        self.content_widget.setStyleSheet("background: transparent; border: 0;")
-        self.content_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.content_layout = QVBoxLayout(self.content_widget)
-        self.content_layout.setContentsMargins(0, 12, 0, 0)
-        self.content_layout.setSpacing(spacing)
-
-        outer_layout.addWidget(self.header)
-        outer_layout.addWidget(self.content_widget)
-
-        self.header.clicked.connect(self.toggle_expanded)
-        self.toggle_button.clicked.connect(self.toggle_expanded)
-        self.set_expanded(expanded)
-
-    def set_expanded(self, expanded: bool) -> None:
-        self._expanded = expanded
-        self.content_widget.setVisible(expanded)
-        icon = FIF.CHEVRON_DOWN_MED if expanded else FIF.CHEVRON_RIGHT_MED
-        self.toggle_button.setIcon(icon)
-
-    def toggle_expanded(self) -> None:
-        self.set_expanded(not self._expanded)
 
 
 class QrPlaceholder(QLabel):
@@ -2066,10 +1998,6 @@ class VideoDownloadPage(QWidget):
         self._set_parse_status("YouTube Cookie 导入失败：{message}", message=lambda: _download_message(message))
         self._refresh_youtube_cookie_status()
 
-    def _handle_cookie_import_worker_finished(self) -> None:
-        self.import_youtube_cookie_button.setEnabled(True)
-        self._cookie_import_worker = None
-
     def _handle_logout_youtube_cookie_clicked(self) -> None:
         self._youtube_login.cancel()
         self.cookie_manager.clear(SOURCE_YOUTUBE)
@@ -2304,11 +2232,8 @@ class VideoDownloadPage(QWidget):
     def _handle_ytdlp_update_worker_finished(self) -> None:
         self._ytdlp_update_worker = None
 
-    def _sync_naming_rule_edit_visibility(self, naming_rule_combo: ComboBox, custom_template_edit: LineEdit) -> None:
-        custom_template_edit.setVisible(naming_rule_combo.currentData() == NAMING_RULE_CUSTOM)
-
     def _open_download_settings_dialog(self) -> None:
-        dialog = QDialog(resolve_fluent_dialog_parent(self))
+        dialog = ModelessDialog(resolve_fluent_dialog_parent(self))
         dialog.setMinimumWidth(560)
         parent_window = resolve_fluent_dialog_parent(self)
         if parent_window is not None:
@@ -2558,7 +2483,7 @@ class VideoDownloadPage(QWidget):
         return selected
 
     def _choose_bilibili_parts(self, infos: list[VideoInfo]) -> list[VideoInfo]:
-        dialog = QDialog(resolve_fluent_dialog_parent(self))
+        dialog = ModelessDialog(resolve_fluent_dialog_parent(self))
         dialog.setMinimumWidth(700)
         parent_window = resolve_fluent_dialog_parent(self)
         if parent_window is not None:
@@ -2627,9 +2552,6 @@ class VideoDownloadPage(QWidget):
 
     def _find_existing_task_for_info(self, info: VideoInfo) -> DownloadTask | None:
         return find_existing_task_for_info(self._tasks, info)
-
-    def _video_identity_keys(self, *urls: str) -> set[str]:
-        return video_identity_keys(*urls)
 
     def _preferred_task_filesize(self, task: DownloadTask) -> int | None:
         if task.status == TASK_STATUS_COMPLETED and task.filesize:

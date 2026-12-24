@@ -136,14 +136,6 @@ class LyricsSearchCandidate:
         return f"{self.provider_id}:{self.track_id}"
 
     @property
-    def has_synced_lyrics(self) -> bool:
-        return bool(self.line_lyrics.strip() or self.verbatim_lyrics.strip())
-
-    @property
-    def best_available_lyrics(self) -> str:
-        return self.verbatim_lyrics.strip() or self.line_lyrics.strip() or self.plain_lyrics.strip()
-
-    @property
     def has_translation(self) -> bool:
         return bool(self.translation_lyrics.strip())
 
@@ -1533,26 +1525,6 @@ def _estimate_line_end_ms(start_ms: int, next_start_ms: int | None, text: str) -
     return start_ms + estimated_span
 
 
-def _build_query_variants(keyword: str) -> list[str]:
-    variants: list[str] = []
-
-    def add(candidate: str) -> None:
-        cleaned = " ".join(candidate.split())
-        if cleaned and cleaned not in variants:
-            variants.append(cleaned)
-
-    add(keyword)
-    for separator in (" - ", " / ", "、", "|"):
-        if separator in keyword:
-            parts = [part.strip() for part in keyword.split(separator) if part.strip()]
-            if len(parts) >= 2:
-                add(" ".join(parts))
-                for part in parts:
-                    add(part)
-            break
-    return variants
-
-
 def _rank_candidate(candidate: LyricsSearchCandidate, keyword: str) -> None:
     candidate.title_match_tier = _title_match_tier(keyword, candidate.title)
     candidate.title_score = _score_text(keyword, candidate.title)
@@ -1760,38 +1732,6 @@ def _strip_leading_intro_lines(text: str, *, title: str = "", artist: str = "", 
             continue
         break
     return "\n".join(header_lines + body_lines[drop_count:]).strip()
-
-
-def _looks_like_intro_credit_line(text: str, *, title: str = "", artist: str = "", album: str = "") -> bool:
-    content = text.strip()
-    if not content:
-        return False
-    if _INTRO_CREDIT_LINE_PATTERN.match(content):
-        return True
-    separator_index = min((index for index in (content.find(":"), content.find("：")) if index >= 0), default=-1)
-    if 0 < separator_index <= 6 and len(content) <= 40:
-        return True
-
-    compact_content = _compact_compare_text(content)
-    compact_title = _compact_compare_text(title)
-    compact_artist = _compact_compare_text(artist)
-    compact_album = _compact_compare_text(album)
-
-    if compact_title and compact_artist and compact_title in compact_content and compact_artist in compact_content:
-        remainder = compact_content.replace(compact_title, "", 1).replace(compact_artist, "", 1)
-        if len(remainder) <= 4:
-            return True
-    if compact_title and compact_album and compact_title in compact_content and compact_album in compact_content:
-        remainder = compact_content.replace(compact_title, "", 1).replace(compact_album, "", 1)
-        if len(remainder) <= 4:
-            return True
-    normalized_content = _normalize_text(content)
-    normalized_title = _normalize_text(title)
-    if normalized_title and normalized_content.startswith(normalized_title) and len(content) <= 80:
-        tail = normalized_content[len(normalized_title):].strip()
-        if tail.startswith(("-", "–", "—", "/", "／")) or any(separator in content for separator in (" - ", " / ", "/", "／")):
-            return True
-    return False
 
 
 def _compact_compare_text(text: str) -> str:

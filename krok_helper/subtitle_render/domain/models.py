@@ -492,6 +492,8 @@ class LyricsLayout:
     )
     line_offsets_x: list[int] = field(default_factory=list)
     """各布局行位的额外水平偏移（px）；缺省为 0，正值向右。"""
+    line_offsets_y: list[int] = field(default_factory=list)
+    """空列表采用规则布局；自由布局为每个行位保存相对行网格的偏移，正值向下。"""
     letter_spacing_px: Optional[int] = None
     space_width_percent: Optional[int] = None
     """空格宽度（占字号百分比）的布局级覆盖；``None`` 继承全局 ``Style``。"""
@@ -511,6 +513,7 @@ LYRICS_LAYOUT_GEOMETRY_FIELDS: tuple[str, ...] = (
     "horizontal_margin_px",
     "line_alignments",
     "line_offsets_x",
+    "line_offsets_y",
     "force_top_bottom_n3",
 )
 
@@ -1004,7 +1007,7 @@ class Style:
     """
 
     overlap_fallback_mode: OverlapFallbackMode = "displace"
-    """「重叠设置」：时间压缩消耗完两侧底线仍无法消除跨页冲突时的策略。
+    """自动避让的「时间不够时」：时间压缩消耗完两侧底线仍无法消除跨页冲突时的策略。
 
     ``displace``（默认）由将要演唱的下一句直接顶掉还在走字的上一句（允许
     吃掉走字时长）。被顶掉的句子不是瞬间消失：按其「出场动画保护时间」播放
@@ -1211,6 +1214,8 @@ class Style:
     长度，因此 Bottom 锚定的「从下往上取列表末尾」与正序索引等价。"""
     line_offsets_x: list[int] = field(default_factory=list)
     """各布局行位的额外水平偏移（px）；缺省为 0，正值向右。"""
+    line_offsets_y: list[int] = field(default_factory=list)
+    """空列表采用规则布局；自由布局为每个行位保存相对行网格的偏移，正值向下。"""
 
     horizontal_margin_px: int = 50
     """左右余白（N3 ``HorizontalMargin``）：Left 行左缘贴此值，Right 行右缘贴
@@ -1316,7 +1321,7 @@ class Style:
     """允许相邻页面的入场和退场动画在时间上重叠。"""
 
     sync_each_page: bool = False
-    """每句同步：开启时每页同步；关闭时仅同步段首入场和段尾退场。"""
+    """「同步范围」：开启时每页同步；关闭时仅同步段首入场和段尾退场。"""
 
     auto_fill_section_time: bool = True
     """自动填充段内时间：按相邻页对应高度延长退场，段尾填充到本页结束。"""
@@ -1964,12 +1969,12 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
     override = line.animation_override
     changes: dict[str, object] = {}
     if override is not None:
-        changes.update({
-            "entry_anim": override.entry_anim,
-            "entry_lead_ms": max(int(override.entry_duration_ms), 0),
-            "exit_anim": override.exit_anim,
-            "exit_fade_ms": max(int(override.exit_duration_ms), 0),
-        })
+        if override.entry_anim != "inherit":
+            changes["entry_anim"] = override.entry_anim
+            changes["entry_lead_ms"] = max(int(override.entry_duration_ms), 0)
+        if override.exit_anim != "inherit":
+            changes["exit_anim"] = override.exit_anim
+            changes["exit_fade_ms"] = max(int(override.exit_duration_ms), 0)
         for name, default in VISUAL_DIRECTION_DEFAULTS.items():
             direction = getattr(override, name)
             if direction is not None:
@@ -2675,8 +2680,8 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
     渲染侧（Python ``engine/render/effects/metrics.py`` 与 native
     ``gpu_scene_projection.cpp``）对未设定的注音装饰槽按主文字值 × 注音/
     主文字字号比例回退。本函数把同一回退值填进 None 槽，只填空槽、已设
-    值原样保留，因此物化前后渲染结果不变。「关闭默认跟随主文字」的整卡
-    快照与旧工程迁移都走这里。发光半径物化时不吃浓度门控（保留主文字的
+    值原样保留。仅用于解析尺寸和独立的下方注音快照，切换配色跟随时保留
+    空槽以便继续按字号换算。发光半径物化时不吃浓度门控（保留主文字的
     潜在半径，供之后切换装饰类型继续编辑）；``ruby_glow_radius_px`` 是
     旧字段，渲染链为 before/after → 旧字段 → 主文字缩放，物化同样按该
     链取值。
@@ -2767,29 +2772,6 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
             else normalize_glow_concentration_level(main_before_concentration)
         )
     return changes
-
-
-def _migrate_ruby_follow_independence(style: Style) -> Style:
-    """旧工程迁移到「跟随开关管全部注音装饰」的新语义（外观不变）。
-
-    - 开关为开却存有注音装饰独立覆盖 → 翻转为关：旧渲染本就按字段优先
-      绘制，翻转只是让开关诚实。配色矩阵不参与翻转：跟随中的矩阵副本
-      （如 N3 导入）走「编辑主文字颜色即清空」的既有同步路径。
-    - 开关为关且装饰槽仍有 None → 按主文字当前值物化：旧版这些槽实时
-      跟随主文字（阴影 X/Y 等 BUG），物化后冻结为独立值，画面与旧版一致。
-    """
-    has_decoration_override = any(
-        getattr(style, field_name) is not None
-        for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-    )
-    if style.ruby_colors_follow_main:
-        if not has_decoration_override:
-            return style
-        style = replace(style, ruby_colors_follow_main=False)
-    changes = materialize_ruby_decoration_changes(style)
-    if changes:
-        style = replace(style, **changes)
-    return style
 
 
 def _migrate_line_band_edge_effects(style: "Style", payload: dict) -> "Style":
@@ -3195,7 +3177,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             )
         elif key == "smart_horizontal":
             changes[key] = value if value in SMART_HORIZONTALS else defaults.smart_horizontal
-        elif key == "line_offsets_x":
+        elif key in {"line_offsets_x", "line_offsets_y"}:
             changes[key] = _line_offsets_from_payload(value)
         elif key == "line_alignments":
             changes[key] = _line_alignments_from_payload(value)
@@ -3607,7 +3589,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
     _migrate_signal_offset_px_base(changes, payload)
     style = ensure_page_layout_defaults(Style(**changes))
     style = _migrate_line_band_edge_effects(style, payload)
-    return resolve_lit_bpm_timing(_migrate_ruby_follow_independence(style))
+    return resolve_lit_bpm_timing(style)
 
 
 def _migrate_scanline_toggle(changes: dict, payload: dict) -> None:
@@ -3853,6 +3835,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
             line_gap_px=scaled(layout.line_gap_px),
             horizontal_margin_px=scaled(layout.horizontal_margin_px),
             line_offsets_x=[scaled(value) for value in layout.line_offsets_x],
+            line_offsets_y=[scaled(value) for value in layout.line_offsets_y],
             letter_spacing_px=(
                 None
                 if layout.letter_spacing_px is None
@@ -3876,6 +3859,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
         line_gap_px=scaled(style.line_gap_px),
         horizontal_margin_px=margin,
         line_offsets_x=[scaled(value) for value in style.line_offsets_x],
+        line_offsets_y=[scaled(value) for value in style.line_offsets_y],
         letter_spacing_px=scaled(style.letter_spacing_px),
         ruby_interval_px=scaled(style.ruby_interval_px),
         ruby_gap_px=scaled(style.ruby_gap_px),
@@ -4149,6 +4133,7 @@ def lyrics_layout_to_dict(layout: LyricsLayout) -> dict:
         "horizontal_margin_px": layout.horizontal_margin_px,
         "line_alignments": list(layout.line_alignments),
         "line_offsets_x": list(layout.line_offsets_x),
+        "line_offsets_y": list(layout.line_offsets_y),
         "force_top_bottom_n3": layout.force_top_bottom_n3,
         "letter_spacing_px": layout.letter_spacing_px,
         "space_width_percent": layout.space_width_percent,
@@ -4181,6 +4166,7 @@ def lyrics_layout_from_dict(payload: object) -> LyricsLayout:
         ),
         line_alignments=_line_alignments_from_payload(payload.get("line_alignments")),
         line_offsets_x=_line_offsets_from_payload(payload.get("line_offsets_x")),
+        line_offsets_y=_line_offsets_from_payload(payload.get("line_offsets_y")),
         letter_spacing_px=(
             _int_value(payload.get("letter_spacing_px"), 0)
             if payload.get("letter_spacing_px") is not None
@@ -4408,22 +4394,7 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = None if value is None else _int_value(value, 0)
         else:
             changes[key] = value
-    has_ruby_override = (
-        changes.get("ruby_karaoke_colors") is not None
-        or any(
-            changes.get(field_name) is not None
-            for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-        )
-    )
-    if "ruby_colors_follow_main" not in payload and has_ruby_override:
-        # 旧角色方案保存过独立注音矩阵/装饰时，保留原行为。
-        changes["ruby_colors_follow_main"] = False
-    if changes.get("ruby_colors_follow_main") and any(
-        changes.get(field_name) is not None
-        for field_name in RUBY_DECORATION_OVERRIDE_FIELDS
-    ):
-        # 与全局迁移同款翻转：开关为开却带装饰独立覆盖 → 关（渲染本就按
-        # 字段优先）；矩阵副本不参与翻转，跟随 N3 导入映射的既有语义。
+    if "ruby_colors_follow_main" not in payload and changes.get("ruby_karaoke_colors") is not None:
         changes["ruby_colors_follow_main"] = False
     return SubtitleStyleScheme(**changes)
 

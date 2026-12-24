@@ -97,6 +97,53 @@ def test_vector_guide_and_line_animation_share_the_same_render_path(binary, proj
                            check_p00_edges=True)
 
 
+@pytest.mark.parametrize('kind', ['replacement', 'inline'])
+@pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
+def test_svg_offset_moves_only_the_guide_and_its_wipe(binary, project, kind, semantics):
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    shifted = replace(SQUARE, bitmap_margin_left_px=12, bitmap_margin_right_px=-12,
+                      bitmap_margin_bottom_px=6)
+    base, moved = [ir_for(binary, guide_source(project, kind, symbol, semantics=semantics))
+                   for symbol in (SQUARE, shifted)]
+    a, b = [ir['skia_layout']['lines'][0]['cells'] for ir in (base, moved)]
+    index = 0 if kind == 'replacement' else 1
+    assert 'vector_layout' not in a[index]['metrics']
+    assert b[index]['metrics']['advance'] == a[index]['metrics']['advance']
+    assert b[index]['metrics']['ink'] == [17, -41, 57, -6]
+    assert b[index]['wipe_left'] == pytest.approx(a[index]['wipe_left'] + 12)
+    assert b[index]['wipe_right'] == pytest.approx(a[index]['wipe_right'] + 12)
+    assert b[index+1]['origin_x'] == pytest.approx(a[index+1]['origin_x'])
+    assert base['track']['lines'][0]['resolved_intervals'] == moved['track']['lines'][0]['resolved_intervals']
+    frames = render_skia(binary, moved, (250, 750))
+    for series in frames:
+        for frame in series:
+            x = round(b[index]['wipe_left']) + 1
+            y = round(b[index]['baseline_y']) - 40
+            assert frame[y:y+3, x:x+3, 3].min() > 200
+
+
+@pytest.mark.parametrize('right,advance', [(8, 95.75), (-200, 0)])
+def test_svg_zoom_and_margins_share_outline_but_keep_separate_geometry(binary, project, right, advance):
+    from test_subtitle_skia_outline_ruby import render_skia
+
+    track, style = guide_source(project, 'prefix', semantics='n3_1074')
+    second = replace(SQUARE, bitmap_zoom_percent=150, bitmap_margin_left_px=12,
+                     bitmap_margin_right_px=right, bitmap_margin_bottom_px=-4)
+    line = replace(track.lines[0], inline_guide_symbols={1: second, 2: SQUARE})
+    ir = ir_for(binary, (replace(track, lines=[line]), replace(style, stroke_width_px=2)), dpr=1.5)
+    assert len(ir['vector_glyphs']) == 1
+    a, _, b, following, *_ = ir['skia_layout']['lines'][0]['cells']
+    assert a['metrics']['advance'] == 50.5
+    assert b['metrics']['ink'] == [19.5, -48.5, 79.5, 4]
+    assert b['metrics']['advance'] == advance
+    assert following['origin_x'] - b['origin_x'] == pytest.approx(advance + (3 if advance else 0))
+    gpu, raster = render_skia(binary, ir, (250, 750, 1000))
+    for actual, reference in zip(gpu, raster, strict=True):
+        assert actual.any() and reference.any()
+        assert np.mean(np.abs(actual.astype(float) - reference)) < 1
+
+
 def test_qt_free_guide_geometry_matches_the_gpu_contract():
     table = VectorGlyphTable()
     square = table.payload[table.reference(SQUARE)]
@@ -361,6 +408,20 @@ def vertical_vector_guide(project, reverse=False):
     track, style = vertical_source(project, position='center', texts=['字', '한', '字', '한'], reverse=reverse)
     line, = track.lines
     return replace(track, lines=[replace(line, guide_symbol=SQUARE)]), style
+
+
+def test_vertical_svg_offsets_move_ink_and_wipe_together(binary, project):
+    from test_subtitle_skia_outline_ruby import render_skia
+    track, style = vertical_vector_guide(project)
+    guide = replace(SQUARE, bitmap_margin_left_px=-8, bitmap_margin_right_px=8, bitmap_margin_bottom_px=5)
+    line = replace(track.lines[0], guide_symbol=guide)
+    base = ir_for(binary, (track, style))
+    moved = ir_for(binary, (replace(track, lines=[line]), style))
+    a, b = [ir['skia_layout']['lines'][0]['cells'] for ir in (base, moved)]
+    assert b[0]['wipe_left'] == pytest.approx(a[0]['wipe_left'] - 8)
+    assert b[0]['wipe_top'] == pytest.approx(a[0]['wipe_top'] - 5)
+    assert b[1]['wipe_top'] == a[1]['wipe_top']
+    assert all(frame.any() for series in render_skia(binary, moved, (250, 750)) for frame in series)
 
 
 def test_vertical_vector_guide_keeps_cell_clock_and_centers_ink(binary, project):

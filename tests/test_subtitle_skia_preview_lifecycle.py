@@ -1,4 +1,4 @@
-"""P03.7: real render loops, runtime DPR changes, invalidation and owner-thread release."""
+"""Real render loops, runtime DPR changes, invalidation and owner-thread release."""
 from __future__ import annotations
 
 from collections import Counter

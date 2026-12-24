@@ -219,7 +219,7 @@ def _exercise_editor(tmp_path, monkeypatch):
     from strange_uta_game.backend.domain.project import Project
     from strange_uta_game.backend.application.project_service import ProjectCallbacks, ProjectService
     from strange_uta_game.backend.application.ai_timing.wire_text import render_worker_message
-    from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
+    from strange_uta_game.frontend.editor.line_detail_dialog import LineDetailDialog
     from strange_uta_game.frontend.editor.timing.guide_bpm import GuideBpmControl
 
     app = QApplication.instance() or QApplication([])

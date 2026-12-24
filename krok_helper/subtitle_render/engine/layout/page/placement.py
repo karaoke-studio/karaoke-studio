@@ -501,11 +501,3 @@ def _viewport_overflow(
     page_min = min(item.axis_min for item in bands) + offset
     page_max = max(item.axis_max for item in bands) + offset
     return max(viewport_min - page_min, 0.0) + max(page_max - viewport_max, 0.0)
-
-
-def shifted_bands(
-    bands: Iterable[LineVisualBand], offset: float
-) -> tuple[LineVisualBand, ...]:
-    """Convenience helper used by renderer-side diagnostics and tests."""
-
-    return tuple(item.shifted(offset) for item in bands)

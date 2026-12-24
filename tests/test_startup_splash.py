@@ -568,7 +568,7 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
         assert delivered == [subtitle]
         assert window.active_module == gui.WORKFLOW_SUBTITLE_RENDER
         assert subtitle._property_panel._stack.count() == 7
-        assert not hasattr(subtitle._property_panel, "_animation_card")
+        assert not hasattr(subtitle._property_panel, "_effect_board")
         assert not hasattr(subtitle._property_panel, "_font_combo")
         assert not hasattr(subtitle._property_panel, "_layout_combo")
         with monkeypatch.context() as patch:
@@ -588,7 +588,7 @@ def test_deferred_workbench_keeps_selection_and_reuses_pages(monkeypatch, tmp_pa
                 _advance_loading_step(loader)
         assert not subtitle._property_panel._pending_pages
         assert subtitle._property_panel._font_combo is not None
-        assert subtitle._property_panel._animation_card is not None
+        assert subtitle._property_panel._effect_board is not None
         assert subtitle._property_panel.currentIndex() == 0
         assert not subtitle.project_state().dirty
 

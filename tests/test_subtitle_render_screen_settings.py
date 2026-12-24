@@ -111,3 +111,19 @@ def test_fractional_frame_cadence_does_not_drift_over_long_exports(fps):
     assert frame_timestamp(index, fps) == round(index * 1000 / rate)
     expected = 3_600_000 * rate / 1000
     assert frame_count(3_600_000, fps) == -(-expected.numerator // expected.denominator)
+
+
+@pytest.mark.parametrize("size,sample_aspect,expected", [
+    ((1080, 720), 32 / 27, (1280, 720)),
+    ((1440, 1080), 4 / 3, (1920, 1080)),
+    ((720, 480), 8 / 9, (720, 540)),
+    ((1920, 1080), 1.0, (1920, 1080)),
+    ((1920, 1080), None, (1920, 1080)),
+])
+def test_source_resolution_follows_the_display_size(size, sample_aspect, expected):
+    info = SimpleNamespace(
+        video_width=size[0], video_height=size[1], video_fps=25, video_sample_aspect=sample_aspect
+    )
+    resolved = resolve_source_screen(ScreenSettings(resolution_mode="source", fps_mode="source"), info)
+    assert (resolved.width, resolved.height) == expected
+    assert resolve_source_screen(resolved, info) == resolved

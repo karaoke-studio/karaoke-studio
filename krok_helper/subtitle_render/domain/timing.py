@@ -195,6 +195,8 @@ class GuideSymbol:
     kind: Literal["vector", "bitmap"] = "vector"
     bitmap_before_path: Optional[str] = None
     bitmap_after_path: Optional[str] = None
+    # 图片与 SVG 共用缩放百分比和三侧像素余白，沿用工程已有的 bitmap_ 字段名。
+    # Fix、NoDecor 和走字后图片相关选项仅用于位图。
     bitmap_zoom_percent: int = 100
     bitmap_fix_size: bool = False
     bitmap_no_decor: bool = False
@@ -284,11 +286,13 @@ class TimingChar:
 
 @dataclass(frozen=True)
 class LineAnimationOverride:
-    """一行歌词对全局入场/退场/唱字动画的完整覆盖。"""
+    """一行歌词对全局入场/退场/唱字动画的覆盖，各项可以分别沿用全局。"""
 
-    entry_anim: EntryAnimation = "none"
+    entry_anim: Literal[EntryAnimation, "inherit"] = "none"
+    """入场动画。``inherit`` 沿用全局（含段首规则），此时本行的入场时长和方向不起作用。"""
     entry_duration_ms: int = 300
-    exit_anim: ExitAnimation = "none"
+    exit_anim: Literal[ExitAnimation, "inherit"] = "none"
+    """退场动画，``inherit`` 同上。"""
     exit_duration_ms: int = 300
     karaoke_anim: KaraokeAnimation = "inherit"
     """唱字动画。``inherit`` 沿用全局推导（与 Style 同义），让次字幕这类行能单独

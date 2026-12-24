@@ -1,8 +1,7 @@
 # Lin-K Lyrics 自动更新机制
 
 本文面向用户、维护者和后续接手更新器的开发者。发版操作以
-[`release-process.md`](./release-process.md) 为准；设计取舍与跨版本兼容性分析见
-[`工作台更新器完善计划.md`](./工作台更新器完善计划.md)。
+[`release-process.md`](./release-process.md) 为准。
 
 ## 1. Windows 用户视角流程
 

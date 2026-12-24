@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
+import subprocess
 
 import pytest
 
@@ -14,6 +16,7 @@ from krok_helper.audio_alignment import (
     _video_encoding_options,
     build_aligned_video_command,
 )
+from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE
 
 
 def test_hardware_encoding_uses_nvenc_for_h264_source() -> None:
@@ -199,9 +202,50 @@ def test_previous_1080p60_switch_builds_the_same_filter() -> None:
     graph, _ = _filter_graph(AlignedVideoOutput(resolution="1080p", frame_rate="60"))
 
     assert graph.startswith(
-        "[0:v:0]setpts=PTS-STARTPTS,scale=1920:1080:force_original_aspect_ratio=decrease,"
-        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,fps=fps=60[v]"
+        f"[0:v:0]setpts=PTS-STARTPTS,{SQUARE_PIXEL_SCALE},"
+        "scale=1920:1080:force_original_aspect_ratio=decrease,"
+        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=fps=60[v]"
     )
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="本机无 ffmpeg，跳过实跑")
+@pytest.mark.parametrize("offset", [0, 0.2])
+@pytest.mark.parametrize("resolution, geometry", [
+    ("720p", "1280x720 [SAR 1:1 DAR 16:9]"),
+    ("source", "270x180 [SAR 32:27 DAR 16:9]"),
+])
+def test_non_square_pixel_video_keeps_its_display_shape(tmp_path, offset, resolution, geometry) -> None:
+    """270×180、SAR 32:27 显示为 16:9：换分辨率要铺满画布，保持原样则连标记一起保留。"""
+    video = tmp_path / "anamorphic.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=270x180:r=10:d=1",
+         "-f", "lavfi", "-i", "sine=duration=1", "-vf", "setsar=32/27", "-pix_fmt", "yuv420p", str(video)],
+        check=True,
+    )
+    payload = {"streams": [
+        {"codec_type": "video", "codec_name": "h264", "avg_frame_rate": "10/1", "pix_fmt": "yuv420p"},
+        {"codec_type": "audio", "codec_name": "aac"},
+    ]}
+    result = tmp_path / "out.mp4"
+    subprocess.run(
+        build_aligned_video_command(
+            "ffmpeg", video, video, result, offset, source_payload=payload, audio_payload=payload,
+            output=AlignedVideoOutput(resolution=resolution), output_duration_seconds=0.8,
+        ),
+        check=True, capture_output=True,
+    )
+
+    info = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(result)],
+                          capture_output=True, text=True, encoding="utf-8").stderr
+    assert geometry in info
+    width, height = (int(part) for part in geometry.split(" ")[0].split("x"))
+    pixels = subprocess.run(
+        ["ffmpeg", "-v", "error", "-ss", "0.5", "-i", str(result), "-frames:v", "1",
+         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    for x, y in ((1, 1), (width - 2, 1), (1, height - 2), (width - 2, height - 2)):
+        assert pixels[(y * width + x) * 3] > 200, (x, y)
 
 
 def _waveform(**video) -> WaveformData:

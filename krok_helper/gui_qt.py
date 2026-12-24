@@ -145,7 +145,6 @@ from krok_helper.updater.dialogs import WorkbenchUpdateDialog
 from krok_helper.updater.progress_text import error_detail, localized_update_text
 from krok_helper.updater.settings import UpdaterSettings
 from krok_helper.video_download import VideoDownloadPage
-from krok_helper.windows import set_explicit_app_user_model_id
 
 apply_qfluent_stylesheet_cache()
 apply_qfluent_icon_cache()
@@ -444,9 +443,10 @@ class KrokHelperQtApp(QMainWindow):
             self.setWindowIcon(app_icon)
         self._title_bar = None
         if QApplication.platformName() == "windows":
-            from krok_helper.workbench_titlebar import WorkbenchTitleBar
+            from krok_helper.workbench_titlebar import NativeDialogCaptions, WorkbenchTitleBar
 
             self._title_bar = WorkbenchTitleBar(self)
+            NativeDialogCaptions(self)
             self.setMenuWidget(self._title_bar)
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
@@ -558,10 +558,6 @@ class KrokHelperQtApp(QMainWindow):
 
     def notify_handoff(self, title: str, content: str) -> None:
         self._notify_handoff(title, content)
-
-    def _open_settings_window(self, context: str) -> None:
-        # 对齐页还是 mixin，仍用这个私有名字；它对象化后改走 open_settings_window。
-        self._settings_dialogs.open_page_settings(context)
 
     def open_settings_window(self, context: str) -> None:
         self._settings_dialogs.open_page_settings(context)
@@ -2138,7 +2134,7 @@ class KrokHelperQtApp(QMainWindow):
         choice = self._pending_language
         if choice == self.settings.ui_language:
             return
-        from strange_uta_game.frontend.editor.line_interface import LineDetailDialog
+        from strange_uta_game.frontend.editor.line_detail_dialog import LineDetailDialog
 
         # This editor parses its pause-point cells in the language they were
         # displayed in. Some dialog policies let it stay open alongside the host.
@@ -3608,27 +3604,3 @@ def _install_global_excepthook() -> None:
 
     sys.excepthook = hook
     _GLOBAL_EXCEPTHOOK_INSTALLED = True
-
-
-def launch_qt_app() -> int:
-    set_explicit_app_user_model_id("KaraokeStudio.Desktop")
-    _install_global_excepthook()
-    app = QApplication.instance() or QApplication([])
-    from strange_uta_game.frontend.middle_autoscroll import install_middle_autoscroll
-
-    install_middle_autoscroll(app)
-    settings = load_app_settings()
-    apply_language(settings.ui_language)
-    workbench_ui_fonts().set_family(settings.ui_font_family)
-    app_icon = load_taskbar_icon()
-    # Keep the system-rendered bundle icon in the Dock for macOS builds.
-    if app_icon is not None and not (
-        sys.platform == "darwin" and getattr(sys, "frozen", False)
-    ):
-        app.setWindowIcon(app_icon)
-    window = KrokHelperQtApp(defer_pages=True)
-    window.show()
-    exit_code = app.exec()
-    window.deleteLater()
-    app.processEvents()
-    return exit_code

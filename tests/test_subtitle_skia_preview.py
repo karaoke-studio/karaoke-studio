@@ -176,7 +176,7 @@ from pathlib import Path
 from PyQt6.QtCore import QByteArray, QObject, QTimer, QUrl, pyqtProperty
 from PyQt6.QtGui import QGuiApplication, QImage
 from PyQt6.QtQuick import QQuickView
-from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine, TimingTrack
+from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine, TimingTrack, TitleOverlay, TitleTimeWindow
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
 from krok_helper.subtitle_render.frontend.preview.quick_graphics_api import select_quick_graphics_api
 from krok_helper.subtitle_render.native.skia_scene import prepare_skia_scene_ir
@@ -191,6 +191,15 @@ style = Style(font_family='DejaVu Sans' if sys.platform == 'linux' else 'Arial',
         after=KaraokeColorState(text=PaintFill(color='#14FF14'))), decoration_kind='none',
     stroke_width_px=0, stroke2_enabled=False, dual_line_layout=False, karaoke_anim='none', entry_anim='none',
     exit_anim='none', line_horizontal_layout='center', line_y_position='center', smart_horizontal='none')
+# The seek to 1350 ms lands on the seventeenth title. Seeking back must hide it.
+style.custom_style_schemes = {}
+style.title_overlays = [
+    TitleOverlay(enabled=True, text_template='T', layout_index=None, anchor='top_left',
+                 font_family=style.font_family, font_family_latin=None, font_size_px=48,
+                 fill=PaintFill(color='#0000FF'), offset_x=20, offset_y=10,
+                 custom_windows=[TitleTimeWindow(start, start + 50, 0, 0)])
+    for start in range(525, 1375, 50)
+]
 ir = prepare_skia_scene_ir(track, style, executable=binary, width=640, height=360, fps=60)
 
 class Source(QObject):
@@ -306,6 +315,9 @@ def verify_clear():
         return
     assert frames[0] == frames[2]
     assert frames[0] != frames[1]
+    def blue_pixels(frame):
+        return sum(b > 180 and r < 80 and g < 80 for r, g, b in zip(frame[0::4], frame[1::4], frame[2::4]))
+    assert blue_pixels(frames[0]) == 0 and blue_pixels(frames[1]) > 40
     assert not any(frames[3][0::4]) and not any(frames[3][1::4])
     red = sum(r > 180 and g < 80 for r, g in zip(frames[0][0::4], frames[0][1::4]))
     green = sum(r < 80 and g > 180 for r, g in zip(frames[1][0::4], frames[1][1::4]))
@@ -499,7 +511,7 @@ def test_metal_preview_under_active_api_validation(qml_dir):
     assert float(lines["coloured"]) > 0.05 and float(lines["moved"]) > 0.01, stderr
 
 
-# P03.6: the direct preview is one opaque Quick canvas (letterbox, background, Skia subtitles)
+# The direct preview is one opaque Quick canvas (letterbox, background, Skia subtitles)
 # inside the widget hierarchy. A transparent stack-on-top overlay over the old QGraphicsView was
 # rejected: it either hides the background (normal stacking) or covers overlapping widgets such
 # as the floating player's controls (WA_AlwaysStackOnTop, which ignores widget masks).

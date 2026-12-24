@@ -56,7 +56,7 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     style_to_dict,
 )
 from krok_helper.subtitle_render.frontend import main_window as mw  # noqa: E402
-from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_CONTENT  # noqa: E402
+from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_CONTENT, COL_LANE  # noqa: E402
 from krok_helper.subtitle_render.frontend.project.source_watch import (  # noqa: E402
     SourceReloadDisposition,
     SubtitleSourceWatchRuntime,
@@ -900,9 +900,9 @@ def test_sug_directory_change_preserves_translation_timing(qapp, monkeypatch, tm
     assert _pump_until(qapp, settled)
     panel = win._property_panel
     panel._timing_scope_combo.setCurrentIndex(1)
-    panel._timing_follow_check.setChecked(False)
-    panel._line_lead_spin.setValue(1234)
-    panel._line_tail_spin.setValue(2345)
+    panel._timing_follow_switch.setChecked(False)
+    panel._line_lead_slider.setValue(1234)
+    panel._line_tail_slider.setValue(2345)
     track = win._extra_sources[0].track
     overrides = dict(track.display_timing.overrides)
     win._project_dirty = False
@@ -932,9 +932,9 @@ def test_sug_directory_change_preserves_translation_timing(qapp, monkeypatch, tm
     assert updated.lines[0].chars[0].start_ms == 4400
     assert not updated.display_timing.follow_main
     assert updated.display_timing.overrides == overrides
-    assert not panel._timing_follow_check.isChecked()
-    assert panel._line_lead_spin.value() == 1234
-    assert panel._line_tail_spin.value() == 2345
+    assert not panel._timing_follow_switch.isChecked()
+    assert panel._line_lead_slider.value() == 1234
+    assert panel._line_tail_slider.value() == 2345
     assert win._project_dirty
 
 
@@ -1950,7 +1950,7 @@ def test_in_memory_sug_handoff_does_not_enable_file_watching(
     assert track.page_plan is not None
     assert track.loading_settings_mode == "global"
     assert any(
-        row.kind == "page_marker"
+        row.kind == "section_marker"
         for row in win._lyrics_panel._presentation_rows
     )
 
@@ -3565,6 +3565,93 @@ def test_lyrics_row_click_selects_and_reveals_timeline_block(qapp, monkeypatch):
     win.close()
 
 
+def test_selected_lyrics_bring_the_layout_page_along(qapp, monkeypatch, tmp_path):
+    """选中一行歌词 → 布局页切换到它用的布局并翻到那一页，不改动工程。"""
+
+    def track(*starts):
+        return TimingTrack(
+            lines=[
+                TimingLine(
+                    chars=[TimingChar(text="あ", start_ms=start)], end_ms=start + 900
+                )
+                for start in starts
+            ]
+        )
+
+    win = _make_window(qapp, monkeypatch)
+    main = track(1_000, 2_000, 20_000, 21_000, 40_000, 41_000)
+    win._apply_timing_track(main, None)
+    extra = track(1_200, 2_200, 30_000, 31_000)
+    win._extra_sources = [
+        mw.ExtraSubtitleSource(name="コーラス", path=tmp_path / "e.lrc", track=extra)
+    ]
+    win._refresh_source_ui()
+    win._sync_tracks_view()
+    panel = win._property_panel
+    win._video_settings_panel.set_populated(True)
+    panel.setCurrentIndex(1)
+    win.show()
+    stage = panel._layout_stage
+
+    def shown():
+        QTest.qWait(20)
+        page = stage.pages[stage.page] if stage.pages else ()
+        return panel.current_layout_index(), [stage.source.track.lines[i] for i in page]
+
+    def line_layout(line):
+        return int(line.layout_index or 0)
+
+    win._lyrics_panel.rowClicked.emit(3)
+    assert shown() == (line_layout(main.lines[3]), main.lines[2:4])
+
+    # 在列表里给选中的行换布局，布局页跟着换
+    layouts = win._style.layouts
+    current = line_layout(main.lines[3])
+    other = next(
+        i
+        for i, layout in enumerate(layouts, 1)
+        if len(layout.line_alignments) >= 2 and i != current
+    )
+    win._lyrics_panel.layoutChangeRequested.emit([3], other)
+    assert line_layout(main.lines[3]) == other
+    index, lines = shown()
+    assert index == other
+    assert main.lines[3] in lines
+
+    # 撤销、重做这次换布局，布局页也跟着换回去；手动选过别的布局后就不再跟
+    def primary():
+        return win._active_track().lines
+
+    win._undo_edit()
+    index, lines = shown()
+    assert index == line_layout(primary()[3]) == current
+    assert primary()[3] in lines
+    win._redo_edit()
+    assert shown()[0] == line_layout(primary()[3]) == other
+    combo = panel._layout_combo
+    manual = next(i for i in range(len(layouts) + 1) if i not in (current, other))
+    combo.setCurrentIndex(combo.findData(manual))
+    win._undo_edit()
+    assert line_layout(primary()[3]) == current
+    assert shown() == (manual, [])  # 没有歌词用它，只显示布局示意
+    win._redo_edit()
+    main = win._active_track()
+
+    # 点别的行回到它自己的布局；点轨道上的句子块会先切换字幕源
+    before = len(win._undo_stack)
+    win._lyrics_panel.rowClicked.emit(4)
+    index, lines = shown()
+    assert index == line_layout(main.lines[4]) != other
+    assert main.lines[4] in lines
+    win._tracks_view.lineSelected.emit(1, 2)
+    index, lines = shown()
+    assert stage.source.track is extra
+    assert index == line_layout(extra.lines[2])
+    assert extra.lines[2] in lines
+    assert len(win._undo_stack) == before
+    win.close()
+
+
 def test_playback_shortcut_is_disabled_outside_preview_tab(qapp, monkeypatch):
     win = _make_window(qapp, monkeypatch)
     toggles: list[bool] = []
@@ -3680,7 +3767,7 @@ def test_preview_request_is_deferred_while_hidden_or_exporting(qapp, monkeypatch
     win.close()
 
 
-def test_lyrics_list_centers_only_explicit_single_line_page(qapp, monkeypatch):
+def test_lyrics_list_numbers_computed_pages_without_page_plan(qapp, monkeypatch):
     win = _make_window(qapp, monkeypatch)
     lines = [
         TimingLine(chars=[TimingChar(text=text, start_ms=i * 1000)], end_ms=(i + 1) * 1000)
@@ -3690,10 +3777,9 @@ def test_lyrics_list_centers_only_explicit_single_line_page(qapp, monkeypatch):
     lines[3].break_before = "paragraph"
     win._lyrics_panel.set_track(TimingTrack(lines=lines))
 
-    second_alignment = win._lyrics_panel._table.item(1, COL_CONTENT).textAlignment()
-    single_alignment = win._lyrics_panel._table.item(2, COL_CONTENT).textAlignment()
-    assert second_alignment & Qt.AlignmentFlag.AlignRight
-    assert single_alignment & Qt.AlignmentFlag.AlignHCenter
+    panel = win._lyrics_panel
+    assert [panel._table.item(row, COL_LANE).text() for row in range(4)] == ["P1", "P1", "P2", "P3"]
+    assert [panel.shows_page_value(row) for row in range(4)] == [True, False, True, True]
 
 
 def test_preview_window_corners_stay_above_player_controls(qapp, monkeypatch):

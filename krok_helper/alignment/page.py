@@ -70,6 +70,7 @@ from krok_helper.alignment.loudness_card import (
     MEASURE_RUNNING,
     LoudnessCard,
 )
+from krok_helper.alignment.tail_trim import TailTrimControls
 from krok_helper.alignment.waveform_view import WaveformView
 from krok_helper.audio_alignment import (
     DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE,
@@ -91,11 +92,14 @@ from krok_helper.audio_alignment import (
     AutoAlignResult,
     WaveformData,
     build_alignment_preview_command,
+    ensure_audio_survives_tail_trim,
     estimate_waveform_alignment,
     export_aligned_audio,
     export_aligned_video,
     extract_waveform,
     format_offset,
+    tail_trim_duration,
+    tail_trim_removes_all_audio,
     target_video_codec,
 )
 from krok_helper.audio_loudness import LoudnessStats, measure_loudness
@@ -239,7 +243,7 @@ class AlignmentPage(QWidget):
         self.align_audio_zone.detail_label.refresh_text()
         self._refresh_alignment_material_inputs()
         self._refresh_alignment_export_panels()
-        self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
+        self._refresh_align_trim_status()
         self._refresh_toolbar_direction()
         self.waveform_view.invalidate_layer()
 
@@ -669,7 +673,7 @@ class AlignmentPage(QWidget):
         self.waveform_view = WaveformView()
         self.waveform_view.playheadChanged.connect(self._handle_playhead_changed)
         self.waveform_view.offsetChanged.connect(self._handle_waveform_offset_changed)
-        self.waveform_view.trimChanged.connect(self._refresh_align_trim_status)
+        self.waveform_view.trimChanged.connect(lambda _value: self._refresh_align_trim_status())
         self._last_fill_mode = None
         self._pending_offset_finalized_seconds = 0.0
         self._offset_finalize_timer = QTimer(self)
@@ -697,8 +701,6 @@ class AlignmentPage(QWidget):
         self.align_export_button = AlignmentExportProxyButton(self)
         self.align_export_button.clicked.connect(self._start_aligned_export)
         self.align_export_button.setEnabled(False)
-
-        self._align_nudge_step = 0.01
 
         self.align_video_zone = AlignmentDropCard(
             media_label="字幕视频",
@@ -1235,50 +1237,8 @@ class AlignmentPage(QWidget):
         self.spin_head_trim = self.align_lead_trim_seconds_spin
         self.align_head_trim_row_widget.hide()
 
-        self.align_trim_none_radio = bind_text(QRadioButton(), "不处理")
-        self.align_trim_to_audio_radio = bind_text(QRadioButton(), "裁到音频末尾")
-        self.align_trim_none_radio.setChecked(True)
-        self.rb_tail_none = self.align_trim_none_radio
-        self.rb_tail_trim = self.align_trim_to_audio_radio
-        self.align_trim_mode_group = QButtonGroup(self)
-        self.align_trim_mode_group.setExclusive(True)
-        self.align_trim_mode_group.addButton(self.align_trim_none_radio)
-        self.align_trim_mode_group.addButton(self.align_trim_to_audio_radio)
-        tail_row = QHBoxLayout()
-        tail_row.setContentsMargins(0, 0, 0, 0)
-        tail_row.setSpacing(14)
-        tail_row.addWidget(bind_text(BodyLabel(), "片尾："))
-        tail_row.addWidget(self.align_trim_none_radio)
-        tail_row.addWidget(self.align_trim_to_audio_radio)
-        tail_row.addStretch(1)
-        video_layout.addLayout(tail_row)
-        self.align_trim_label = BodyLabel(_t("未设置"))
-        from krok_helper.theme_workbench import palette as _wb_pal, themed as _wb_th
-        _wb_th(self.align_trim_label, lambda: f"color: {_wb_pal().text_secondary};")
-        self.align_trim_mark_button = bind_text(QPushButton(), "设置尾裁点")
-        self.align_trim_clear_button = bind_text(QPushButton(), "清除尾裁点")
-        self.align_trim_mark_button.setMinimumHeight(32)
-        self.align_trim_clear_button.setMinimumHeight(32)
-        self.align_trim_mark_button.clicked.connect(
-            lambda: self.waveform_view.set_trim_end(self.waveform_view.playhead_seconds)
-        )
-        self.align_trim_clear_button.clicked.connect(self.waveform_view.clear_trim_end)
-        tail_action_row = QHBoxLayout()
-        tail_action_row.setContentsMargins(0, 0, 0, 0)
-        tail_action_row.setSpacing(8)
-        tail_action_row.addWidget(self.align_trim_mark_button)
-        tail_action_row.addWidget(self.align_trim_clear_button)
-        tail_action_row.addWidget(self.align_trim_label, 1)
-        video_layout.addLayout(tail_action_row)
-        self.chk_auto_trim = self.align_trim_to_audio_radio
-        self.align_trim_none_radio.toggled.connect(
-            lambda _checked: self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
-        )
-        self.align_trim_none_radio.toggled.connect(lambda _checked: self._refresh_alignment_export_panels())
-        self.align_trim_to_audio_radio.toggled.connect(
-            lambda _checked: self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
-        )
-        self.align_trim_to_audio_radio.toggled.connect(lambda _checked: self._refresh_alignment_export_panels())
+        self.align_video_tail_trim = self._build_tail_trim_controls("裁到音频末尾")
+        video_layout.addWidget(self.align_video_tail_trim)
 
         encode_row = QHBoxLayout()
         encode_row.setContentsMargins(0, 0, 0, 0)
@@ -1356,6 +1316,11 @@ class AlignmentPage(QWidget):
         control_layout.addWidget(self.align_video_options_widget)
         yield
 
+        self.align_audio_options_widget = QWidget()
+        self.align_audio_options_widget.setStyleSheet("background: transparent; border: 0;")
+        audio_layout = QVBoxLayout(self.align_audio_options_widget)
+        audio_layout.setContentsMargins(0, 0, 0, 0)
+        audio_layout.setSpacing(12)
         self.align_audio_offset_widget = QFrame()
         self.align_audio_offset_widget.setObjectName("AlignAudioOffsetPanel")
         _wb_th3(self.align_audio_offset_widget, lambda: (
@@ -1385,14 +1350,17 @@ class AlignmentPage(QWidget):
         audio_offset_layout.addWidget(audio_offset_title)
         audio_offset_layout.addWidget(self.align_offset_label)
         audio_offset_layout.addStretch(1)
-        control_layout.addWidget(self.align_audio_offset_widget)
+        audio_layout.addWidget(self.align_audio_offset_widget, 1)
+        self.align_audio_tail_trim = self._build_tail_trim_controls("裁到视频末尾")
+        audio_layout.addWidget(self.align_audio_tail_trim)
+        control_layout.addWidget(self.align_audio_options_widget)
         yield
-        self.align_audio_offset_widget.hide()
+        self.align_audio_options_widget.hide()
 
         self._align_control_bodies = (
             self.align_control_placeholder,
             self.align_video_options_widget,
-            self.align_audio_offset_widget,
+            self.align_audio_options_widget,
         )
         for body_widget in self._align_control_bodies:
             body_widget.installEventFilter(self)
@@ -1412,6 +1380,19 @@ class AlignmentPage(QWidget):
         self._update_head_mode_buttons("black")
         self._handle_waveform_offset_changed(self.waveform_view.offset_seconds)
         return wrapper
+
+    def _build_tail_trim_controls(self, to_end_caption: str) -> TailTrimControls:
+        controls = TailTrimControls(to_end_caption)
+        controls.markRequested.connect(
+            lambda: self.waveform_view.set_trim_end(self.waveform_view.playhead_seconds)
+        )
+        controls.clearRequested.connect(self.waveform_view.clear_trim_end)
+        controls.modeChanged.connect(self._handle_tail_trim_mode_changed)
+        return controls
+
+    def _handle_tail_trim_mode_changed(self) -> None:
+        self._refresh_align_trim_status()
+        self._refresh_alignment_export_panels()
 
     def _build_export_card(self) -> None:
         from krok_helper.theme_workbench import palette, themed
@@ -1529,14 +1510,6 @@ class AlignmentPage(QWidget):
         else:
             self.align_lead_fill_black_radio.setChecked(True)
             self._update_head_mode_buttons("black")
-
-    def _set_alignment_nudge_step(self, seconds: float) -> None:
-        """记下微调步长。
-
-        原本后面还有一段给「小步/大步」两个按钮上色的代码，但那两个控件是早期
-        布局的遗留、全仓从未创建，被 ``hasattr`` 守卫挡着恒不执行，已一并删除。
-        """
-        self._align_nudge_step = seconds
 
     def _trigger_alignment_export(self, target: str) -> None:
         if target == ALIGN_TARGET_VIDEO:
@@ -1675,6 +1648,8 @@ class AlignmentPage(QWidget):
     def _refresh_alignment_export_panels(self) -> None:
         video_waveform = self.waveform_view.video_waveform
         audio_waveform = self.waveform_view.audio_waveform
+        is_video_target = self._is_align_video_target()
+        trim_duration = self._compute_tail_trim_duration()
 
         video_duration_seconds = None
         if video_waveform is None:
@@ -1683,8 +1658,7 @@ class AlignmentPage(QWidget):
         else:
             video_origin_text = format_media_duration(video_waveform.duration)
             video_duration_seconds = max(0.0, video_waveform.duration + self.waveform_view.offset_seconds)
-            trim_duration = self._compute_video_trim_duration()
-            if trim_duration is not None:
+            if is_video_target and trim_duration is not None:
                 video_duration_seconds = trim_duration
             video_duration_text = format_media_duration(video_duration_seconds)
 
@@ -1695,6 +1669,8 @@ class AlignmentPage(QWidget):
         else:
             audio_origin_text = format_media_duration(audio_waveform.duration)
             audio_duration_seconds = max(0.0, audio_waveform.duration + self.waveform_view.offset_seconds)
+            if not is_video_target and trim_duration is not None:
+                audio_duration_seconds = trim_duration
             audio_duration_text = format_media_duration(audio_duration_seconds)
 
         self.align_video_export_duration_label.setText(video_duration_text)
@@ -1702,7 +1678,6 @@ class AlignmentPage(QWidget):
         self.align_audio_export_duration_label.setText(audio_duration_text)
         self.align_audio_export_origin_label.setText(_t("(原始时长: {original})", original=audio_origin_text))
         if hasattr(self, "align_export_duration_label"):
-            is_video_target = self._is_align_video_target()
             duration_text = video_duration_text if is_video_target else audio_duration_text
             origin_text = video_origin_text if is_video_target else audio_origin_text
             from krok_helper.theme_workbench import palette as _wb_pal
@@ -2261,12 +2236,6 @@ class AlignmentPage(QWidget):
         self._refresh_alignment_preview_controls()
         show_fluent_error(self, message)
 
-    def _handle_align_target_changed(self) -> None:
-        target_track = ALIGN_TARGET_VIDEO if self.align_target_video_radio.isChecked() else ALIGN_TARGET_AUDIO
-        self._stop_alignment_preview(log_message=False)
-        self.waveform_view.set_target_track(target_track)
-        self._refresh_align_target_ui()
-
     def _refresh_align_target_ui(self) -> None:
         is_video_target = self._is_align_video_target()
         has_waveforms = self.waveform_view.video_waveform is not None and self.waveform_view.audio_waveform is not None
@@ -2329,8 +2298,8 @@ class AlignmentPage(QWidget):
             self.align_control_placeholder.setVisible(not has_waveforms)
         if hasattr(self, "align_video_options_widget"):
             self.align_video_options_widget.setVisible(has_waveforms and is_video_target)
-        if hasattr(self, "align_audio_offset_widget"):
-            self.align_audio_offset_widget.setVisible(has_waveforms and not is_video_target)
+        if hasattr(self, "align_audio_options_widget"):
+            self.align_audio_options_widget.setVisible(has_waveforms and not is_video_target)
         if hasattr(self, "align_waveform_placeholder"):
             self.align_waveform_placeholder.setVisible(not has_waveforms)
         if hasattr(self, "align_nudge_panel"):
@@ -2342,7 +2311,7 @@ class AlignmentPage(QWidget):
 
     def _handle_waveform_offset_changed(self, seconds: float) -> None:
         self.align_offset_label.setText(format_offset(seconds))
-        self._refresh_align_trim_status(self.waveform_view.trim_end_seconds)
+        self._refresh_align_trim_status()
         self._refresh_alignment_export_panels()
 
     def _handle_playhead_changed(self, seconds: float) -> None:
@@ -2362,54 +2331,63 @@ class AlignmentPage(QWidget):
         else:
             self._start_alignment_preview()
 
-    def _refresh_align_trim_status(self, trim_seconds: object) -> None:
-        if not self._is_align_video_target():
-            self.align_trim_label.setText(_t("仅在导出字幕视频时生效"))
-            return
+    def _current_tail_trim(self) -> TailTrimControls:
+        return self.align_video_tail_trim if self._is_align_video_target() else self.align_audio_tail_trim
 
-        manual_trim = trim_seconds if isinstance(trim_seconds, float) else self.waveform_view.trim_end_seconds
+    def _refresh_align_trim_status(self) -> None:
+        is_video_target = self._is_align_video_target()
+        controls = self._current_tail_trim()
+        manual_trim = self.waveform_view.trim_end_seconds
+        duration = self._compute_tail_trim_duration()
         parts: list[str] = []
         if manual_trim is not None:
-            parts.append(_t("手动尾裁到 {manual_trim:.3f}s", manual_trim=manual_trim))
-        if self.align_trim_to_audio_radio.isChecked():
-            auto_trim = self._compute_video_trim_duration()
-            if auto_trim is not None and self.waveform_view.audio_waveform is not None:
-                parts.append(_t("自动最多保留到音频末尾 {duration:.3f}s", duration=self.waveform_view.audio_waveform.duration))
+            if is_video_target or duration is not None:
+                parts.append(_t("手动尾裁到 {manual_trim:.3f}s", manual_trim=manual_trim))
             else:
+                parts.append(_t("尾裁点超出音频末尾"))
+        if controls.trims_to_end():
+            if duration is None:
                 parts.append(_t("自动尾裁已开启"))
-        self.align_trim_label.setText("；".join(parts) if parts else _t("未设置"))
+            else:
+                parts.append(_t("自动尾裁到 {duration:.3f}s", duration=duration))
+        if not is_video_target and tail_trim_removes_all_audio(self.waveform_view.offset_seconds, duration):
+            parts = [_t("尾裁点早于音频开头")]
+        controls.status_label.setText("；".join(parts) if parts else _t("未设置"))
         self._sync_align_tail_trim_controls()
 
     def _sync_align_tail_trim_controls(self) -> None:
-        if not hasattr(self, "align_trim_mark_button"):
+        if not hasattr(self, "align_audio_tail_trim"):
             return
         has_waveforms = self.waveform_view.video_waveform is not None and self.waveform_view.audio_waveform is not None
-        is_video_target = self._is_align_video_target()
-        base_enabled = has_waveforms and is_video_target
-        has_manual_trim = self.waveform_view.trim_end_seconds is not None
-        auto_trim_enabled = self.align_trim_to_audio_radio.isChecked()
-        self.align_trim_none_radio.setEnabled(base_enabled)
-        self.align_trim_to_audio_radio.setEnabled(base_enabled and not has_manual_trim)
-        self.align_trim_mark_button.setEnabled(base_enabled and not auto_trim_enabled)
-        self.align_trim_clear_button.setEnabled(base_enabled and not auto_trim_enabled and has_manual_trim)
+        self._current_tail_trim().sync_enabled(
+            enabled=has_waveforms,
+            has_mark=self.waveform_view.trim_end_seconds is not None,
+        )
 
-    def _compute_video_trim_duration(self) -> float | None:
-        if not self._is_align_video_target():
+    def _tail_trim_reference_waveform(self) -> WaveformData | None:
+        """自动尾裁对齐到哪条素材的末尾：移动视频时看音频，移动音频时看视频。"""
+        if self._is_align_video_target():
+            return self.waveform_view.audio_waveform
+        return self.waveform_view.video_waveform
+
+    def _compute_tail_trim_duration(self) -> float | None:
+        """当前目标尾裁后的导出时长；没有启用尾裁或裁不到东西时为 ``None``。"""
+        source = (
+            self.waveform_view.video_waveform
+            if self._is_align_video_target()
+            else self.waveform_view.audio_waveform
+        )
+        if source is None:
             return None
-        if self.waveform_view.video_waveform is None:
-            return None
-        base_duration = max(0.0, self.waveform_view.video_waveform.duration + self.waveform_view.offset_seconds)
-        if base_duration <= 0:
-            return None
-        candidates = [base_duration]
-        if self.waveform_view.trim_end_seconds is not None:
-            candidates.append(self.waveform_view.trim_end_seconds)
-        if self.align_trim_to_audio_radio.isChecked() and self.waveform_view.audio_waveform is not None:
-            candidates.append(self.waveform_view.audio_waveform.duration)
-        trim_duration = min(candidates)
-        if trim_duration < base_duration - 0.001:
-            return max(0.001, trim_duration)
-        return None
+        reference = self._tail_trim_reference_waveform()
+        return tail_trim_duration(
+            source.duration,
+            self.waveform_view.offset_seconds,
+            self.waveform_view.trim_end_seconds,
+            reference.duration
+            if reference is not None and self._current_tail_trim().trims_to_end()
+            else None,
+        )
 
     def _refresh_alignment_preview_controls(self) -> None:
         has_inputs = self._has_complete_alignment_inputs()
@@ -2648,6 +2626,9 @@ class AlignmentPage(QWidget):
         try:
             video_path, audio_path, ffmpeg_dir = self._validate_alignment_inputs()
             is_video_target = self._is_align_video_target()
+            output_duration = self._compute_tail_trim_duration()
+            if not is_video_target:
+                ensure_audio_survives_tail_trim(self.waveform_view.offset_seconds, output_duration)
             initial_path = self._render_alignment_output_path(
                 video_path=video_path,
                 audio_path=audio_path,
@@ -2687,7 +2668,6 @@ class AlignmentPage(QWidget):
             lead_fill_color = LEAD_FILL_BLACK
         video_output = self._current_alignment_output()
         use_source_video_audio = self.align_use_video_audio_check.isChecked() if is_video_target else False
-        video_trim_duration = self._compute_video_trim_duration() if is_video_target else None
         loudness_card = self.align_loudness_card
         loudness_card.set_target(video_target=is_video_target, keep_video_audio=use_source_video_audio)
         gain_plan = loudness_card.gain_plan()
@@ -2736,7 +2716,7 @@ class AlignmentPage(QWidget):
                         encode_mode=encode_mode,
                         lead_fill_color=lead_fill_color,
                         output=video_output,
-                        output_duration_seconds=video_trim_duration,
+                        output_duration_seconds=output_duration,
                         use_source_video_audio=use_source_video_audio,
                         gain_plan=plan,
                     )
@@ -2752,6 +2732,7 @@ class AlignmentPage(QWidget):
                         logger=logger,
                         should_cancel=lambda: self._align_export_cancel_requested,
                         on_process_started=self._register_align_export_process,
+                        output_duration_seconds=output_duration,
                         gain_plan=plan,
                     )
                 )

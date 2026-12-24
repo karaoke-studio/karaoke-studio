@@ -213,21 +213,6 @@ def missing_clusters(family: str, weight: int, italic: bool, text: str) -> tuple
 # ---------------------------------------------------------------------------
 
 
-def _layout_runs(font: QFont, text: str) -> list[tuple[str, str | None]]:
-    """Qt 实际用来画 ``text`` 的 (族名, style 名) 列表（含回退 face）。"""
-    layout = QTextLayout(text, font)
-    layout.setTextOption(QTextOption())
-    layout.beginLayout()
-    line = layout.createLine()
-    line.setLineWidth(1_000_000)
-    layout.endLayout()
-    runs: list[tuple[str, str | None]] = []
-    for run in line.glyphRuns():
-        raw = run.rawFont()
-        runs.append((str(raw.familyName()), str(raw.styleName()) or None))
-    return runs
-
-
 def _layout_run_families(font: QFont, text: str) -> list[tuple[str, int]]:
     """``(族名, 覆盖的码点数)`` 列表（按 run 顺序）。
 

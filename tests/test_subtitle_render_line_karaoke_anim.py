@@ -178,62 +178,21 @@ class TestRenderCacheKey:
             assert style_for_line(style, off).karaoke_stroke_flash is False
 
 
-class TestDialog:
-    @staticmethod
-    def _dialog(override):
-        from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
-
-        style = Style()
-        style.karaoke_anim = "utopia"
-        return _LineAnimationDialog(style, override)
-
-    def test_it_offers_inherit_none_and_utopia(self) -> None:
-        dialog = self._dialog(None)
-        values = {
-            dialog._karaoke_combo.itemData(i)
-            for i in range(dialog._karaoke_combo.count())
-        }
-        assert values == {
-            "inherit",
-            "none",
-            "no_wipe",
-            "utopia",
-            "zoom_pulse",
-        }
-        scanline_values = {
-            dialog._scanline_host_combo.itemData(i)
-            for i in range(dialog._scanline_host_combo.count())
-        }
-        assert scanline_values == {None, True, False}
-        flash_values = {
-            dialog._stroke_flash_combo.itemData(i)
-            for i in range(dialog._stroke_flash_combo.count())
-        }
-        assert flash_values == {None, True, False}
-
-    def test_singing_flash_choice_is_saved_and_summarized(self) -> None:
+class TestSummary:
+    def test_singing_flash_choice_is_summarized(self) -> None:
         from krok_helper.subtitle_render.frontend.editor.lyrics_list import _animation_summary
 
-        dialog = self._dialog(LineAnimationOverride(karaoke_stroke_flash=False))
-        try:
-            assert dialog._stroke_flash_combo.currentData() is False
-            assert dialog.animation_override().karaoke_stroke_flash is False
-            dialog._stroke_flash_combo.setCurrentIndex(dialog._stroke_flash_combo.findData(True))
-            assert dialog.animation_override().karaoke_stroke_flash is True
-            assert "唱字闪光强制开" in _animation_summary(Style(), dialog.animation_override())
-        finally:
-            dialog.close()
+        override = LineAnimationOverride(karaoke_stroke_flash=True)
+        assert "唱字闪光强制开" in _animation_summary(Style(), override)
 
-    def test_it_round_trips_the_choice(self) -> None:
-        override = LineAnimationOverride(
-            entry_anim="fade", exit_anim="fade", karaoke_anim="none"
-        )
-        dialog = self._dialog(override)
-        assert dialog.animation_override().karaoke_anim == "none"
+    def test_a_side_that_follows_the_global_shows_the_global_effect(self) -> None:
+        from krok_helper.subtitle_render.frontend.editor.lyrics_list import _animation_summary
 
-    def test_inheriting_globally_yields_no_override(self) -> None:
-        dialog = self._dialog(None)
-        assert dialog.animation_override() is None
+        style = Style(entry_anim="utopia", exit_anim="fade")
+        only_exit = LineAnimationOverride(entry_anim="inherit", exit_anim="rise")
+        assert _animation_summary(style, only_exit) == "Utopia / 整行移动 · 向上移动"
+        only_sung = LineAnimationOverride(entry_anim="inherit", exit_anim="inherit", karaoke_anim="none")
+        assert _animation_summary(style, only_sung).startswith("全局：Utopia / 淡出")
 
     def test_the_summary_only_mentions_a_changed_sung_effect(self) -> None:
         from krok_helper.subtitle_render.frontend.editor.lyrics_list import _animation_summary
@@ -331,43 +290,7 @@ class TestSingFxCacheKey:
         assert "override.sing_fx" in source
 
 
-class TestSingFxDialog:
-    @staticmethod
-    def _dialog(override, style=None):
-        from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
-
-        return _LineAnimationDialog(style or Style(), override)
-
-    def test_it_offers_the_global_plus_all_kinds(self) -> None:
-        dialog = self._dialog(None)
-        values = {
-            dialog._sing_combo.itemData(i)
-            for i in range(dialog._sing_combo.count())
-        }
-        assert values == {
-            "inherit", "none", "twinkle", "twinkle_classic", "note", "heart",
-            "flame", "ripple", "petal", "snow", "snow_solid",
-            "feather", "lightning", "paw_stamp",
-        }
-
-    def test_it_round_trips_the_choice(self) -> None:
-        override = LineAnimationOverride(
-            entry_anim="fade", exit_anim="fade", sing_fx="note"
-        )
-        assert self._dialog(override).animation_override().sing_fx == "note"
-
-    def test_without_an_override_it_shows_the_global_value(self) -> None:
-        dialog = self._dialog(None, Style(sing_fx="ripple"))
-        assert dialog._sing_combo.currentData() == "ripple"
-        assert dialog.animation_override() is None
-
-    def test_it_follows_the_inherit_checkbox(self) -> None:
-        dialog = self._dialog(None)
-        dialog._inherit_check.setChecked(True)
-        assert not dialog._sing_combo.isEnabled()
-        dialog._inherit_check.setChecked(False)
-        assert dialog._sing_combo.isEnabled()
-
+class TestSingFxSummary:
     def test_the_summary_only_mentions_a_changed_particle_fx(self) -> None:
         from krok_helper.subtitle_render.frontend.editor.lyrics_list import _animation_summary
 
@@ -378,56 +301,6 @@ class TestSingFxDialog:
             entry_anim="fade", exit_anim="fade", sing_fx="twinkle"
         )
         assert "装饰粒子星光闪烁" in _animation_summary(style, changed)
-
-
-class TestPresetCombos:
-    """快捷组合只设置成对入退场，唱字装饰从独立入口选择。"""
-
-    @staticmethod
-    def _apply(dialog, preset: str):
-        index = dialog._preset_combo.findData(preset)
-        assert index >= 0
-        dialog._preset_combo.setCurrentIndex(index)
-        dialog._apply_preset(index)
-        return dialog
-
-    def test_new_effect_pairs_are_offered(self) -> None:
-        dialog = self._dialog()
-        combo = dialog._preset_combo
-        assert combo.count() == 14
-        assert {combo.itemData(i) for i in range(combo.count())} == {
-            "custom", "none", "fade", "slide", "char_fade", "char_drip", "utopia",
-            "sparkle", "fx_ripple", "fx_note", "assemble", "glow", "wave", "stretch",
-        }
-        assert combo.currentData() == "fade"
-        self._apply(dialog, "wave")
-        assert (dialog._entry_combo.currentData(), dialog._exit_combo.currentData()) == ("wave_in", "fade")
-        assert combo.currentData() == "wave"
-        dialog._entry_combo.setCurrentIndex(dialog._entry_combo.findData("snow_solid"))
-        assert combo.currentData() == "custom"
-
-    def test_assemble_preset_sets_the_pair(self) -> None:
-        dialog = self._dialog()
-        dialog._inherit_check.setChecked(False)
-        dialog = self._apply(dialog, "assemble")
-        assert dialog._entry_combo.currentData() == "assemble_in"
-        assert dialog._exit_combo.currentData() == "dissolve_out"
-
-    def test_changing_singing_particles_preserves_entry_and_exit(self) -> None:
-        dialog = self._dialog()
-        dialog._inherit_check.setChecked(False)
-        dialog._sing_combo.setCurrentIndex(dialog._sing_combo.findData("twinkle"))
-        assert dialog._sing_combo.currentData() == "twinkle"
-        # 独立切换唱字装饰，保持原有入退场。
-        assert dialog._entry_combo.currentData() == "fade"
-        assert dialog._exit_combo.currentData() == "fade"
-        assert dialog.animation_override().sing_fx == "twinkle"
-
-    @staticmethod
-    def _dialog():
-        from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
-
-        return _LineAnimationDialog(Style(), None)
 
 
 def _section_edge_track():
@@ -656,10 +529,12 @@ class TestSectionEdgeListRefresh:
 
     @staticmethod
     def _effect_texts(panel) -> list[str]:
+        from krok_helper.subtitle_render.frontend.editor.lyrics_list import COL_EFFECT
+
         table = panel.table_widget
         texts = []
         for row in range(table.rowCount()):
-            item = table.item(row, 2)  # COL_EFFECT
+            item = table.item(row, COL_EFFECT)
             if item is not None and item.text():
                 texts.append(item.text())
         return texts
@@ -712,30 +587,3 @@ class TestSectionEdgeListRefresh:
         # 关掉开关回到全局值——来回切都要跟得上。
         panel.set_style(Style())
         assert self._effect_texts(panel) == ["全局：淡入 / 淡出"] * 8
-
-
-def test_dialog_host_and_wipe_switches_round_trip() -> None:
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
-        _LineAnimationDialog,
-    )
-
-    # 初始显示所选行当前值；无「不修改」档，取值即当前选中项。
-    dialog = _LineAnimationDialog(
-        Style(), None, wipe_reverse=True, volume_host=False, lit_host=None
-    )
-    assert dialog.wipe_reverse_value() is True
-    assert dialog.volume_host_value() is False
-    assert dialog.lit_host_value() is None
-
-    # 改选后返回目标值；清回默认（None）与强制档都能区分。
-    dialog._wipe_check.setChecked(False)
-    assert dialog.wipe_reverse_value() is False
-    dialog._select_by_data(dialog._volume_host_combo, True)
-    assert dialog.volume_host_value() is True
-    clearable = _LineAnimationDialog(
-        Style(), None, wipe_reverse=True, volume_host=False, lit_host=True
-    )
-    clearable._select_by_data(clearable._lit_host_combo, None)
-    assert clearable.lit_host_value() is None
-    clearable._select_by_data(clearable._lit_host_combo, True)
-    assert clearable.lit_host_value() is True

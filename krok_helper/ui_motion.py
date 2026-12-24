@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from PyQt6.QtCore import (
     QAbstractAnimation, QEasingCurve, QEvent, QRectF, QSequentialAnimationGroup,
     QSize, Qt, QVariantAnimation, pyqtSignal,
@@ -41,7 +43,7 @@ class PageTransition(QWidget):
         self.motion.setStartValue(0.0)
         self.motion.setEndValue(1.0)
         self.motion.valueChanged.connect(lambda _: self.update())
-        self.motion.finished.connect(self.stop)
+        self.motion.finished.connect(self._reveal)
         container.installEventFilter(self)
         theme.changing.connect(self.stop)
         app_event_hub().subscribe((
@@ -51,7 +53,7 @@ class PageTransition(QWidget):
 
     def _on_input(self, obj, event) -> None:
         if self.isVisible() and isinstance(obj, QWidget) and self.parentWidget().isAncestorOf(obj):
-            self.stop()
+            self._reveal()
 
     def eventFilter(self, obj, event) -> bool:
         if event.type() in (QEvent.Type.Resize, QEvent.Type.Hide, QEvent.Type.DevicePixelRatioChange):
@@ -97,6 +99,14 @@ class PageTransition(QWidget):
         self.motion.stop()
         self.hide()
         self._old = self._new = QPixmap()
+
+    def _reveal(self) -> None:
+        self.stop()
+        # On macOS a native stack has its own layer. The opaque overlay kept Qt
+        # from painting it, so it still holds the previous page. Repaint before
+        # returning to the event loop, or that page can reach the screen again.
+        if sys.platform == "darwin" and self._stack.testAttribute(Qt.WidgetAttribute.WA_NativeWindow):
+            self._stack.repaint()
 
     @staticmethod
     def _smoothstep(t: float) -> float:

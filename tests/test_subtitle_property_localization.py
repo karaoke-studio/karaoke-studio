@@ -2,12 +2,11 @@ import pytest
 from PyQt6.QtCore import QEvent, QPoint, QTranslator, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QFormLayout, QLabel
+from PyQt6.QtWidgets import QLabel
 
 from krok_helper import localization
 from krok_helper.subtitle_render.domain.models import Style, TitleOverlay
 from krok_helper.subtitle_render.frontend.properties.color_controls import _ColorDialog
-from krok_helper.subtitle_render.frontend.properties.controls.timing_help import TimingHelpButton
 from krok_helper.subtitle_render.frontend.properties.pages.registry import PROPERTY_PAGE_DEFINITIONS
 from krok_helper.subtitle_render.frontend.properties.property_panel import PropertyPanel, retranslate_properties
 from krok_helper.subtitle_render.frontend.properties.text import t
@@ -20,6 +19,17 @@ def _use_catalog(monkeypatch, language):
         translator = QTranslator()
         assert translator.load(str(localization._CATALOG_DIR / f"workbench.{language}.qm"))
     monkeypatch.setattr(localization, "_catalog", translator)
+
+
+def _line_panel(style, effects, *keys):
+    """特效页正在单独编辑一行；依次打开 ``keys``，返回面板和逐行编辑器。"""
+    panel = PropertyPanel()
+    panel.set_style(style)
+    panel.set_effect_lines((0,), (effects,), "关闭")
+    panel.show_line_effects()
+    for key in keys:
+        panel.select_effect(key)
+    return panel, panel._effect_board.lines
 
 
 def test_available_title_tags_keep_selection_and_repeat_insertion(qapp, monkeypatch):
@@ -97,10 +107,13 @@ def test_deferred_editors_restore_imports_and_prioritize_the_visible_tab(qtbot, 
     assert panel._color_state_combo.currentData() == "before"
     assert panel.current_layout_index() == 1 and panel._line_gap_spin.value() == 47
     assert panel._viewport_x_spin.value() == 23
-    assert panel._line_lead_spin.value() == 1234
+    assert panel._line_lead_slider.value() == 1234
     assert panel._timing_scope_combo.itemText(1) == "T2"
     panel._timing_scope_combo.setCurrentIndex(1)
-    assert panel._line_lead_spin.value() == 456
+    assert panel._line_lead_slider.value() == 456
+    assert not writes
+    assert panel._role_editor.canvas.isVisible()
+    panel._role_editor.set_mode("font")
     assert not writes
     assert panel._font_size_spin.isVisible()
     panel._font_size_spin.setValue(73)
@@ -178,7 +191,7 @@ def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
     assert warmed == [True]
     assert not panel._page_timer.isActive()
     assert not panel.widget(index).widget().isHidden()
-    assert panel._card_tabs.isVisible()
+    assert panel._effect_board.track.isVisible()
     assert panel._entry_anim_combo is entry
     assert entry.currentData() == "pudding_bounce"
     assert entry.currentText() == str(t("布丁回弹"))
@@ -197,6 +210,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     panel = PropertyPanel()
     panel.set_style(Style(sing_fx="note", fx_particle_life_mode="range",
                           fx_particle_life_min_ms=350, fx_particle_life_max_ms=950))
+    panel.select_effect("sing_fx")
     writes = []
     panel.styleChanged.connect(writes.append)
     try:
@@ -241,7 +255,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):
     """切换全局与逐行菜单的显示语言，已选的入退场、装饰、滤镜及其节奏保持独立。"""
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, LinePostFilterOverride
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
 
     _use_catalog(monkeypatch, "zh_CN")
     style = filter_style(entry_anim="pudding_bounce", exit_anim=other, sing_fx="paw_stamp",
@@ -249,25 +263,33 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
     panel = PropertyPanel()
     panel.set_style(style)
     override = LineAnimationOverride(entry_anim=other, exit_anim="pudding_bounce", sing_fx="paw_stamp")
-    dialog = _LineAnimationDialog(style, override, post_filter=line_filter(kind="line_boil"))
+    line_panel, line = _line_panel(
+        style, LineEffects(override, line_filter(kind="line_boil")), "entry", "exit", "sing_fx", "post_filter")
     picks = [
         (panel._entry_anim_combo, "pudding_bounce", "布丁回弹"),
         (panel._exit_anim_combo, other, exit_label),
-        (dialog._entry_combo, other, entry_label),
+        (line.combos["entry"], other, entry_label),
         (panel._fx_sing_combo, "paw_stamp", "猫爪点拍"),
         (panel._post_filter_kind_combo, "line_boil", "手绘跳线"),
-        (dialog._exit_combo, "pudding_bounce", "布丁回弹"),
-        (dialog._sing_combo, "paw_stamp", "猫爪点拍"),
-        (dialog._post_filter.stack.kind_combo, "line_boil", "手绘跳线"),
+        (line.combos["exit"], "pudding_bounce", "布丁回弹"),
+        (line.combos["sing_fx"], "paw_stamp", "猫爪点拍"),
+        (line.stack.kind_combo, "line_boil", "手绘跳线"),
     ]
     writes = []
     panel.styleChanged.connect(writes.append)
+    line_panel.lineEffectsEdited.connect(lambda *args: writes.append(args))
     try:
         for locale in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, locale)
             retranslate_properties(panel)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
-            assert dialog.apply_button.text() == {"en_US": "Apply", "ja_JP": "適用", "zh_CN": "应用"}[locale]
+            retranslate_properties(line_panel)
+            # 歌词恰好和界面文字相同，也按原文显示。
+            assert line_panel._effect_board.scope_bar.title.toolTip() == {
+                "en_US": "Line 1: 关闭", "ja_JP": "1 行目：关闭", "zh_CN": "第 1 行：关闭"}[locale]
+            assert line.modes["entry"].widget("own").text() == {
+                "en_US": "Custom", "ja_JP": "個別に設定", "zh_CN": "单独设置"}[locale]
+            assert line_panel._effect_board.track.tiles["entry"].value() == str(t(entry_label))
+            assert line.section("entry").note.toolTip().startswith({"en_US": "Global: ", "ja_JP": "全体：", "zh_CN": "全局："}[locale])
             for combo, key, source in picks:
                 label = str(t(source))
                 if key == "eclipse":
@@ -276,42 +298,41 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
                 else:
                     assert locale == "zh_CN" or label != source
                 assert combo.currentData() == key and combo.itemText(combo.findData(key)) == label
-            assert panel._post_filter_param_label.text() == dialog._post_filter.stack.param_label.text() == str(t("换帧节奏"))
+            assert panel._post_filter_param_label.text() == line.stack.param_label.text() == str(t("换帧节奏"))
         assert not writes
     finally:
-        dialog.close()
+        line_panel.close()
         panel.close()
-        dialog.deleteLater()
+        line_panel.deleteLater()
         panel.deleteLater()
 
 
 def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog, t as editor_t
 
     _use_catalog(monkeypatch, "zh_CN")
-    dialog = _LineAnimationDialog(
-        Style(karaoke_stroke_flash=True),
-        LineAnimationOverride(karaoke_stroke_flash=False),
-    )
+    own = LineEffects(LineAnimationOverride(karaoke_stroke_flash=False))
+    panel, line = _line_panel(Style(karaoke_stroke_flash=True), own, "flash")
+    writes = []
+    panel.lineEffectsEdited.connect(lambda *args: writes.append(args))
     try:
-        for language in ("en_US", "ja_JP", "zh_CN"):
+        for language, labels in (("en_US", ["Use global", "Off", "On"]), ("ja_JP", ["全体設定に従う", "オフ", "オン"]),
+                                 ("zh_CN", ["跟随全局", "关", "开"])):
             _use_catalog(monkeypatch, language)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
-            combo = dialog._stroke_flash_combo
-            assert combo.currentData() is False
-            assert combo.itemText(combo.findData(False)) == str(editor_t("强制关闭"))
-            form = next(form for form in dialog.findChildren(QFormLayout) if form.labelForField(combo))
-            assert form.labelForField(combo).text() == str(editor_t("唱字闪光"))
-            assert dialog.animation_override().karaoke_stroke_flash is False
+            retranslate_properties(panel)
+            pill = line.modes["flash"]
+            assert [item.text() for item in pill.items.values()] == labels
+            assert pill.currentRouteKey() == "off" and line.effects == (own,)
+        assert not writes
     finally:
-        dialog.close()
-        dialog.deleteLater()
+        panel.close()
+        panel.deleteLater()
 
 
 def test_post_filter_sampling_mode_and_live_translation(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
 
     panel = PropertyPanel()
     stack = panel._post_filter_stack
@@ -322,33 +343,34 @@ def test_post_filter_sampling_mode_and_live_translation(qapp, monkeypatch):
     stack.sampling_combo.setCurrentIndex(stack.sampling_combo.findData("dynamic"))
     saved = LinePostFilterOverride(filters=panel.subtitle_style.post_filters)
     assert saved.filters[0].kind == "microlens" and saved.filters[0].sampling_mode == "dynamic"
-    dialog = _LineAnimationDialog(panel.subtitle_style, None, post_filter=saved)
+    line_panel, line = _line_panel(panel.subtitle_style, LineEffects(post_filter=saved), "post_filter")
     writes = []
     panel.styleChanged.connect(writes.append)
+    line_panel.lineEffectsEdited.connect(lambda *args: writes.append(args))
     try:
         for locale, label in (("en_US", "Dynamic"), ("ja_JP", "動的"), ("zh_CN", "动态")):
             _use_catalog(monkeypatch, locale)
             retranslate_properties(panel)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
-            for editor in (stack, dialog._post_filter.stack):
+            retranslate_properties(line_panel)
+            for editor in (stack, line.stack):
                 assert not editor.sampling_field.isHidden()
                 assert editor.param_label.text() == t("透镜大小")
                 assert editor.sampling_combo.currentText() == label
                 assert editor.filters() == saved.filters
-            assert dialog._post_filter.value() == saved
+            assert line.effects[0].post_filter == saved
         assert not writes
         stack.add_kind("film_grain")
         assert stack.sampling_field.isHidden()
     finally:
-        dialog.close()
+        line_panel.close()
         panel.close()
-        dialog.deleteLater()
+        line_panel.deleteLater()
         panel.deleteLater()
 
 
 def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
 
     panel = PropertyPanel()
     style = filter_style(post_filter_enabled=True, post_filter_kind="starburst")
@@ -357,34 +379,33 @@ def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
     mode.setCurrentIndex(mode.findData("twinkle"))
     assert first_filter(panel.subtitle_style).starburst_mode == "twinkle"
     saved = line_filter(kind="starburst", starburst_mode="twinkle")
-    dialog = _LineAnimationDialog(style, None, post_filter=saved)
-    editor = dialog._post_filter
+    line_panel, line = _line_panel(style, LineEffects(post_filter=saved), "post_filter")
     writes = []
     panel.styleChanged.connect(writes.append)
     try:
         for locale, label in (("en_US", "Twinkle"), ("ja_JP", "またたき"), ("zh_CN", "闪烁")):
             _use_catalog(monkeypatch, locale)
             retranslate_properties(panel)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            retranslate_properties(line_panel)
             assert not panel._post_filter_starburst_mode_field.isHidden()
-            assert not editor.stack.starburst_field.isHidden()
-            assert mode.currentText() == editor.stack.starburst_combo.currentText() == label
-            assert mode.currentData() == editor._preview_style().post_filters[0].starburst_mode == "twinkle"
-            assert editor.value() == saved
+            assert not line.stack.starburst_field.isHidden()
+            assert mode.currentText() == line.stack.starburst_combo.currentText() == label
+            assert mode.currentData() == line.stack.starburst_combo.currentData() == "twinkle"
+            assert line.effects[0].post_filter == saved
         assert not writes
         panel.set_style(filter_style(post_filter_kind="wave"))
         assert panel._post_filter_starburst_mode_field.isHidden()
     finally:
-        dialog.close()
+        line_panel.close()
         panel.close()
-        dialog.deleteLater()
+        line_panel.deleteLater()
         panel.deleteLater()
 
 
 def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
     """在已打开的全局、段首尾和逐行设置中切换语言，检查标题、方向值与工程写回。"""
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
 
     _use_catalog(monkeypatch, "zh_CN")
     style = Style(entry_anim="wind_dissolve", exit_anim="burn_erosion",
@@ -393,8 +414,8 @@ def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
                   burn_entry_direction="right", wind_exit_direction="down")
     panel = PropertyPanel()
     panel.set_style(style)
-    dialog = _LineAnimationDialog(style, LineAnimationOverride(
-        entry_anim="burn_erosion", exit_anim="wind_dissolve", burn_entry_direction="up"))
+    line_panel, line = _line_panel(style, LineEffects(LineAnimationOverride(
+        entry_anim="burn_erosion", exit_anim="wind_dissolve", burn_entry_direction="up")), "exit", "entry")
     names = {"wind_entry_direction": "风化入场方向", "burn_entry_direction": "燃烧入场方向",
              "wind_exit_direction": "风化退场方向", "burn_exit_direction": "燃烧退场方向"}
     writes = []
@@ -402,45 +423,46 @@ def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
     try:
         for language in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, language)
-            # 工作台切换语言时由字幕主窗口主动重译属性面板，独立逐行弹窗接收 Qt 事件。
             retranslate_properties(panel)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            retranslate_properties(line_panel)
             for name, title in names.items():
                 picker = panel._animation_direction_combos[name]
                 field = panel._animation_direction_fields[name]
+                # 段首段尾单独用到的方向，只在编辑那一端时显示。
+                panel.select_effect("entry" if "entry" in name else "exit")
                 assert not field.isHidden()
                 translated = str(t(title))
                 if language != "zh_CN":
                     assert translated != title
                 assert field.findChild(QLabel).text() == translated
                 assert picker.currentData() == getattr(style, name)
-                line_picker = dialog._animation_direction_combos[name]
-                form = next(form for form in dialog.findChildren(QFormLayout) if form.labelForField(line_picker))
-                assert form.labelForField(line_picker).text() == translated
+                line_picker = line.directions[name]
+                assert line_picker.parentWidget().findChild(QLabel).text() == translated
                 assert line_picker.itemText(line_picker.findData("left")) == picker.itemText(picker.findData("left"))
                 assert line_picker.itemText(line_picker.findData("left")) == str(t("向左"))
-            assert dialog.animation_override().burn_entry_direction == "up"
-            assert dialog.animation_override().wind_exit_direction is None
+            assert line.effects[0].animation.burn_entry_direction == "up"
+            assert line.effects[0].animation.wind_exit_direction is None
         assert not writes
         # 手动改动入场只更新所选效果的入场值。
         picker = panel._animation_direction_combos["wind_entry_direction"]
         picker.setCurrentIndex(picker.findData("down"))
         assert panel.subtitle_style.wind_entry_direction == "down" and panel.subtitle_style.burn_exit_direction == "up"
     finally:
-        dialog.close()
+        line_panel.close()
         panel.close()
-        dialog.deleteLater()
+        line_panel.deleteLater()
         panel.deleteLater()
 
 
 def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_change(qapp, monkeypatch):
-    from krok_helper.subtitle_render.frontend.properties.controls.font_preview import _FontPreviewWidget
-
     _use_catalog(monkeypatch, "zh_CN")
-    preview = _FontPreviewWidget(None, compact=True)
-    preview.show()
+    panel = PropertyPanel()
+    panel.show()
+    preview = panel._role_editor
     role = "布局 <b>歌手</b> " + "長い名前" * 8
-    preview.set_preview_state(Style(), "custom:" + role, "latin")
+    panel.set_roles([role])
+    panel.set_current_scheme_key("custom:" + role)
+    preview.script._buttons["latin"].click()
     QTest.keyClick(preview.canvas, Qt.Key.Key_Space)
     window = preview._sample_window
     try:
@@ -454,34 +476,36 @@ def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_ch
         )
         for language in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, language)
-            retranslate_properties(preview)
+            retranslate_properties(panel)
             qapp.processEvents()
             assert window is preview._sample_window and window.isVisible()
             title = t("样式预览 · {name}", name=role)
             assert window.windowTitle() == window.titleBar.titleLabel.toolTip() == title
             assert window.titleBar.titleLabel.textFormat() == Qt.TextFormat.PlainText
-            assert preview.target_caption.text() == t("编辑对象：{name}", name=role)
             assert window.titleBar.closeBtn.accessibleName() == t("关闭样字预览")
-            assert preview.canvas.accessibleDescription() == t("点击打开独立预览")
+            assert preview.canvas.accessibleDescription() == t(
+                "配色时左右键切换走字前后，上下键选择注音或主文字。右键或按回车打开独立预览。"
+            )
             assert window.frameGeometry() == geometry
             assert window.titleBar.closeBtn.geometry().right() == window.titleBar.rect().right()
             assert sample_requests == []  # 切换语言不得重新渲染样字
-            assert (preview._sample_text, preview._ruby_text) == ("LinK", "リンク")
-        preview.set_sample_window_context_allowed(False)
+            assert preview.canvas.script == "latin"
+        panel.set_role_sample_context_allowed(False)
         _use_catalog(monkeypatch, "ja_JP")
-        retranslate_properties(preview)
+        retranslate_properties(panel)
         assert not window.isVisible()
         assert window.windowTitle() == t("样式预览 · {name}", name=role)
-        preview.set_sample_window_context_allowed(True)
+        panel.set_role_sample_context_allowed(True)
         assert window.isVisible() and window.frameGeometry() == geometry
-        preview.set_preview_state(Style(), "global", "japanese")
+        panel.set_current_scheme_key("global")
+        preview.script._buttons["japanese"].click()
         _use_catalog(monkeypatch, "en_US")
-        retranslate_properties(preview)
+        retranslate_properties(panel)
         assert window.windowTitle() == "Style preview · Global default"
-        assert (preview._sample_text, preview._ruby_text) == ("人", "ひと")
+        assert preview.canvas.script == "japanese"
     finally:
         window.close()
-        preview.close()
+        panel.close()
 
 
 def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypatch):
@@ -542,6 +566,7 @@ def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, 
         panel.resize(320, 760)
         panel.show()
         panel.setCurrentIndex(1)
+        panel._layout_project_section.set_expanded(True)
         panel.set_style(Style(layouts=[LyricsLayout(name="A"), LyricsLayout(name="B")]))
         panel.select_layout_index(1)
         switch = panel._include_ruby_in_line_width_check
@@ -575,8 +600,7 @@ def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, 
 def test_property_popover_and_prewarmed_color_dialog_retranslate(qapp, monkeypatch):
     _use_catalog(monkeypatch, "en_US")
     panel = PropertyPanel()
-    button = panel.findChildren(TimingHelpButton)[0]
-    popover = button._ensure_popover()
+    popover = panel._timing_help_hover_filters["line_lead_in_ms"]._ensure_popover()
     english = popover._summary_label.text()
     assert english != popover._spec.summary
     color = _ColorDialog(QColor("#445566"))
@@ -643,12 +667,12 @@ def test_radial_gradient_dialog_retranslates(qapp, monkeypatch):
 
 def test_gradient_controls_keep_colors_and_labels_across_languages(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride, PostFilterEntry
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
     from krok_helper.subtitle_render.frontend.properties.pages import post_filter_stack
 
     saved = LinePostFilterOverride(filters=(PostFilterEntry("gradient_map"), PostFilterEntry("posterize")))
-    dialog = _LineAnimationDialog(Style(), None, post_filter=saved)
-    stack = dialog._post_filter.stack
+    panel, line = _line_panel(Style(), LineEffects(post_filter=saved), "post_filter")
+    stack = line.stack
     writes = []
     stack.filtersChanged.connect(writes.append)
 
@@ -658,15 +682,14 @@ def test_gradient_controls_keep_colors_and_labels_across_languages(qapp, monkeyp
 
     monkeypatch.setattr(post_filter_stack, "_select_color", pick)
     try:
-        dialog._navigation.setCurrentItem("post_filter")
-        dialog.resize(480, 500)
-        dialog.show()
+        panel.resize(480, 500)
+        panel.show()
         stack.gradient_buttons[1].click()
         assert len(writes) == 1
-        assert dialog._post_filter.value().filters[0].gradient_colors == ("#151337", "#0A20CC", "#FFDE96")
+        assert line.effects[0].post_filter.filters[0].gradient_colors == ("#151337", "#0A20CC", "#FFDE96")
         for locale in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, locale)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            retranslate_properties(panel)
             qapp.processEvents()
             assert stack.gradient_field.isVisible()
             assert stack.gradient_buttons[1].accessibleName() == t("中间调")
@@ -680,28 +703,27 @@ def test_gradient_controls_keep_colors_and_labels_across_languages(qapp, monkeyp
         stack.add_kind("radial_blur")
         assert stack.selected_entry().trigger == "transition"
     finally:
-        dialog.close()
+        panel.close()
 
 
 def test_line_filter_stack_scrolls_and_retranslates_without_edits(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import (
         POST_FILTER_PIPELINE_ORDER, LinePostFilterOverride, PostFilterEntry,
     )
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
 
     saved = LinePostFilterOverride(filters=tuple(PostFilterEntry(k) for k in POST_FILTER_PIPELINE_ORDER))
-    dialog = _LineAnimationDialog(Style(), None, post_filter=saved)
-    stack = dialog._post_filter.stack
+    panel, line = _line_panel(Style(), LineEffects(post_filter=saved), "post_filter")
+    stack = line.stack
     writes = []
     stack.filtersChanged.connect(writes.append)
     try:
-        dialog._navigation.setCurrentItem("post_filter")
-        dialog.resize(480, 440)
-        dialog.show()
+        panel.resize(480, 440)
+        panel.show()
         stack.select_kind("starburst")
         for locale in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, locale)
-            qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            retranslate_properties(panel)
             qapp.processEvents()
             assert stack._performance_note.isVisible()
             assert stack._performance_note.text() == t("同时启用多个滤镜可能让预览卡顿、导出变慢。")
@@ -715,23 +737,20 @@ def test_line_filter_stack_scrolls_and_retranslates_without_edits(qapp, monkeypa
                 assert stack.param_label.text() == caption
                 assert stack.kind_combo.currentData() == key
             stack.select_kind("starburst")
-            assert stack.selected_kind() == "starburst" and dialog._post_filter.value() == saved
-            scroll = dialog._pages.currentWidget()
-            assert scroll.verticalScrollBar().maximum() > 0
-            assert dialog.rect().contains(dialog.apply_button.mapTo(dialog, QPoint()))
+            assert stack.selected_kind() == "starburst" and line.effects[0].post_filter == saved
+            assert panel.widget(3).verticalScrollBar().maximum() > 0
         assert not writes
     finally:
-        dialog.close()
+        panel.close()
 
 
 def test_open_animation_search_retranslates_and_preserves_query(qapp, monkeypatch):
-    from krok_helper.subtitle_render.frontend.editor.lyrics_list import _LineAnimationDialog
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
 
     _use_catalog(monkeypatch, "zh_CN")
-    dialog = _LineAnimationDialog(Style(), None)
-    dialog._inherit_check.setChecked(False)
-    before = dialog.animation_override()
-    menu = dialog._entry_combo.build_grouped_menu()
+    panel, line = _line_panel(Style(), LineEffects().with_choices(entry_anim="fade"), "entry")
+    before = line.effects
+    menu = line.combos["entry"].build_grouped_menu()
     try:
         menu.exec(QPoint(50, 50))
         menu._search.setText("zoom")
@@ -742,12 +761,12 @@ def test_open_animation_search_retranslates_and_preserves_query(qapp, monkeypatc
             assert menu._empty_hint.text() == t("未找到匹配的特效")
             assert menu._search.text() == "zoom"
             assert menu.visible_option_texts() == (["Random zoom"] if locale == "en_US" else [])
-            assert dialog.animation_override() == before
+            assert line.effects == before
         menu._search.clear()
         assert "随机缩放" in menu.visible_option_texts()
     finally:
         menu.close()
-        dialog.close()
+        panel.close()
 
 
 def test_animation_category_tabs_and_headers_localize_across_languages(qapp, monkeypatch):
@@ -790,3 +809,95 @@ def test_animation_category_tabs_and_headers_localize_across_languages(qapp, mon
     finally:
         panel.close()
         panel.deleteLater()
+
+
+def test_larger_layout_window_switches_language_without_editing(qapp, monkeypatch):
+    from qfluentwidgets import CheckBox
+
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+
+    panel = PropertyPanel()
+    panel.set_style(Style(layouts=[LyricsLayout(name="上移", line_offsets_y=[14, 0])]))
+    panel.select_layout_index(1)
+    panel.set_layout_usage_provider(lambda: {"上移": (3, 0)})
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    panel._open_layout_editor()
+    editor = panel._layout_editor
+    try:
+        for language, mode, guides, back, usage in (
+            ("en_US", "Free layout", "Guides", "Move back here", "3 pages"),
+            ("ja_JP", "自由配置", "ガイド", "ここに戻す", "3 ページ"),
+            ("zh_CN", "自由布局", "辅助线", "移回这里", "3 个页面"),
+        ):
+            _use_catalog(monkeypatch, language)
+            qapp.sendEvent(editor, QEvent(QEvent.Type.LanguageChange))
+            assert editor.windowTitle() == t("布局编辑器")
+            assert panel._layout_combo.currentText() == "上移"
+            assert panel._layout_mode_combo.currentText() == mode
+            assert guides in [box.text() for box in editor.findChildren(CheckBox)]
+            assert usage in editor.usage_label.text()
+            retranslate_properties(panel)
+            assert editor.return_button.text() == back
+            assert panel._layout_stage.draft.line_offsets_y == [14, 0]
+        assert not writes
+    finally:
+        editor.reject()
+        panel.close()
+        panel.deleteLater()
+
+
+def test_layout_page_canvas_switches_language_without_editing(qapp, monkeypatch):
+    panel = PropertyPanel()
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    stage = panel._layout_stage
+    stage.canvas.set_selection({1})
+    before = stage.draft
+    try:
+        for language, hint, expand in (
+            ("en_US", "Click a row or its ruby", "Edit in a larger window"),
+            ("ja_JP", "行やルビをクリック", "大きなウィンドウで編集"),
+            ("zh_CN", "点击歌词行或注音", "放大编辑"),
+        ):
+            _use_catalog(monkeypatch, language)
+            retranslate_properties(panel)
+            assert stage.status.text().startswith(hint)
+            assert stage.expand.toolTip() == stage.expand.accessibleName() == expand
+            assert stage.canvas.selection == {1}
+            assert panel._layout_inspector.page is panel._layout_row_group
+            assert panel._layout_inspector.whole.text() == t("整体")
+            assert panel._row_hint.text() == t(
+                "规则布局共用行间距，上下拖动会改变它。要单独移动这一行，请在「整体」里把「行排列」改为自由布局。")
+            assert stage.draft == before
+        assert not writes
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
+def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypatch):
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.resize(760, 780)
+    panel.show()
+    editor = panel._role_editor
+    editor.set_mode("font")
+    editor._pick(1, "ruby", "text")
+    editor.browse.click()
+    editor.browser.search.setText("a")
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    for locale in ("en_US", "ja_JP", "zh_CN"):
+        _use_catalog(monkeypatch, locale)
+        retranslate_properties(panel)
+        assert editor.mode._buttons["font"].text() == t("字体编辑")
+        assert editor.font_target.text() == " · ".join((t("英数"), t("注音")))
+        assert editor.color_target.text() == " · ".join((t("走字后"), t("主文字"), t("文字")))
+        assert editor.font_target.toolTip() == t("选择字体对象")
+        assert editor.browser.search.text() == "a"
+        assert editor.inspector.currentWidget() is editor.browser
+        assert editor.slot == ("ruby", "latin")
+        assert editor.size_modes[editor.slot].currentText() == t("跟随注音日文")
+    assert not writes

@@ -4,7 +4,7 @@ import threading
 import time
 
 import pytest
-from PyQt6.QtGui import QImage
+from PyQt6.QtGui import QImage, QPainter
 
 from test_subtitle_skia_protocol import application, binary  # noqa: F401 - fixtures
 from krok_helper.subtitle_render.domain.models import Style
@@ -389,7 +389,16 @@ def test_font_sample_clip_is_one_half_sung_cell_with_its_reading(script):
         FONT_SAMPLE_TEXT, FONT_SAMPLE_TIME_MS, font_sample_clip,
     )
 
-    clip = font_sample_clip(Style(font_size_px=80, karaoke_anim="utopia", sing_fx="heart"), script, 3.0)
+    source = Style(font_size_px=80, karaoke_anim="utopia", sing_fx="heart", entry_fx="sparkle",
+                   exit_fx="ripple", scanline_enabled=True, scanline_effect="sparkle",
+                   line_band_enabled=True, line_band_image="preset:stars", decoration_kind="both")
+    clip = font_sample_clip(source, script, 3.0)
+    assert not clip.style.line_band_enabled and source.line_band_enabled
+    assert not clip.style.scanline_enabled and clip.style.scanline_effect == "none"
+    assert clip.style.entry_fx == clip.style.exit_fx == "none"
+    assert clip.style.decoration_kind == "both"
+    assert clip.style.karaoke_colors == source.karaoke_colors
+    assert clip.style.stroke_width_px == source.stroke_width_px
     text, reading = FONT_SAMPLE_TEXT[script]
     line = clip.track.lines[0]
     assert [c.text for c in line.chars] == [text]
@@ -474,3 +483,109 @@ def test_line_band_preview_shows_skia_and_a_placeholder_while_pending(skia_servi
     finally:
         band_preview_dialog.band_placeholder_pixmap = original
         label.deleteLater()
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_layout_editor_uses_rendered_row_boxes_and_free_offsets(binary, application, vertical):
+    from krok_helper.subtitle_render.domain.timing import TimingTrack, TimingLine, TimingChar
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    track = TimingTrack(lines=[
+        TimingLine(chars=[TimingChar(c, 1000 + row * 2000 + i * 300) for i, c in enumerate(text)],
+                   end_ms=2500 + row * 2000)
+        for row, text in enumerate(("AB", "CD"))
+    ])
+    style = Style(font_size_px=38, vertical=vertical, smart_horizontal="none", line_y_margin_px=50)
+    layout = style.default_layout
+    sample = page_clip(track, (0, 1), style, layout, (640, 480))
+    before = _render(sample)
+    assert len(before.rows) == 2
+    assert _ink(before.images[0]) > 0
+    moved = replace(layout, line_offsets_y=[-18, 7])
+    after = _render(page_clip(track, (0, 1), style, moved, (640, 480)))
+    for old, new, dy in zip(before.rows, after.rows, moved.line_offsets_y, strict=True):
+        assert new.rect[0] == old.rect[0]
+        assert new.rect[1] == pytest.approx(old.rect[1] + dy)
+    if not vertical:
+        assert after.origin[1] == before.origin[1] - 18
+        assert after.images[0].height() == before.images[0].height() + 25
+    assert track.lines[0].display_start_override_ms is None
+
+
+def test_page_rows_are_cut_apart_with_their_readings(binary, application):
+    """Dragging one row uses its own layer, which must match the page exactly."""
+    from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar(c, 1000 + row * 2000 + i * 300) for i, c in enumerate("日々重")],
+                          end_ms=2500 + row * 2000) for row in range(2)],
+        rubies=[RubyAnnotation(kanji="日", reading="ひ", pos_start_ms=1000, pos_end_ms=1300)],
+    )
+    # Overlapping rows with a wide outline share pixels.
+    style = Style(font_size_px=60, stroke_width_px=12, smart_horizontal="none", line_gap_px=-20, line_y_margin_px=60)
+    clip = page_clip(track, (0, 1), style, style.default_layout, (640, 480))
+    assert clip.split_rows
+    lines = [replace(line, display_start_override_ms=0) for line in clip.track.lines]
+    whole = _render(replace(clip, track=replace(clip.track, lines=lines), times_ms=(0,), split_rows=False))
+    page = _render(clip)
+    assert page.images == whole.images and page.origin == whole.origin
+    assert [replace(row, layer=None) for row in page.rows] == list(whole.rows)
+
+    first, second = sorted(page.rows, key=lambda row: row.line)
+    assert first.layer.ink[1] < first.rect[1] - 5  # The reading sits above the row box.
+    (x, y, w, h), = first.readings
+    assert second.readings == ()
+    assert first.rect[0] - 5 < x < x + w < first.rect[0] + first.rect[2] / 2
+    assert first.layer.ink[1] <= y < y + h <= first.rect[1] + 1
+    assert first.layer.ink[1] + first.layer.ink[3] > second.layer.ink[1]
+    stacked = QImage(page.images[0].size(), QImage.Format.Format_ARGB32_Premultiplied)
+    stacked.fill(0)
+    painter = QPainter(stacked)
+    for row in (second, first):
+        painter.drawImage(row.layer.origin[0] - page.origin[0], row.layer.origin[1] - page.origin[1], row.layer.image)
+    painter.end()
+    assert stacked == page.images[0]
+
+    # A song that starts singing at once cannot stagger its rows.
+    track.lines[0].chars[0].start_ms = 0
+    early = page_clip(track, (0, 1), style, style.default_layout, (640, 480))
+    assert not early.split_rows and early.times_ms == (0,)
+
+
+def test_vertical_page_places_readings_beside_their_characters(binary, application):
+    from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar, TimingLine, TimingTrack
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    track = TimingTrack(
+        lines=[TimingLine(chars=[TimingChar(c, 1000 + i * 300) for i, c in enumerate("重日々")], end_ms=2500)],
+        rubies=[RubyAnnotation(kanji="日", reading="ひ", pos_start_ms=1300, pos_end_ms=1600)],
+    )
+    style = Style(font_size_px=60, vertical=True, smart_horizontal="none", line_y_margin_px=60,
+                  line_alignments=["left"])
+    page = _render(page_clip(track, (0,), style, style.default_layout, (640, 480)))
+    row, = page.rows
+    (x, y, w, h), = row.readings
+    step = row.rect[3] / 3
+    assert x >= row.rect[0] + row.rect[2] and (y, h) == pytest.approx((row.rect[1] + step, step))
+    # Something is drawn there, and nothing beside the character before it.
+    picture, origin = page.images[0], page.origin
+
+    def ink(top):
+        # Clear of the outlines around the characters.
+        return _ink(picture.copy(round(x - origin[0]) + 14, round(top - origin[1]) + 10, round(w) - 20, round(h) - 20))
+
+    assert ink(y) > 0 == ink(y - step)
+
+
+def test_layout_editor_single_line_shows_smart_center_shift(binary, application):
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import page_clip
+
+    style = Style(font_size_px=32, line_alignments=["left"], line_y_margin_px=50,
+                  horizontal_margin_px=21, smart_horizontal="equal_margins")
+    track = sample_lyric_track(1000)
+    loop = _render(page_clip(track, (0,), style, style.default_layout, (1280, 720)))
+    row, = loop.rows
+    assert row.rect[0] + row.rect[2] / 2 == pytest.approx(640)
+    assert row.shift == pytest.approx(row.rect[0] - 21)
+    assert _ink(loop.images[0]) > 0

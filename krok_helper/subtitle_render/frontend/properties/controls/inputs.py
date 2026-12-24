@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from typing import Any, Optional
 
@@ -44,6 +45,11 @@ from qfluentwidgets.components.widgets.menu import (
     MenuAnimationType,
 )
 
+from krok_helper.subtitle_render.domain.models import (
+    PARTICLE_SPEED_PCT_MAX,
+    PARTICLE_SPEED_PCT_MIN,
+    clamp_particle_speed_pct,
+)
 from krok_helper.subtitle_render.n3.font_catalog import (
     canonicalize_n3_font_family,
     n3_font_families,
@@ -449,6 +455,8 @@ class UnitProtectedSpinBoxMixin:
 class WheelFocusedSpinBox(UnitProtectedSpinBoxMixin, FluentSpinBox):
     """Direct-entry integer spin box with focused wheel input."""
 
+    fit_text = True  # False: the surrounding layout alone decides the width.
+
     def __init__(
         self,
         parent: Optional[QWidget] = None,
@@ -471,6 +479,9 @@ class WheelFocusedSpinBox(UnitProtectedSpinBoxMixin, FluentSpinBox):
         self._sync_text_minimum()
 
     def _sync_text_minimum(self) -> None:
+        if not self.fit_text:
+            self.setMinimumWidth(1)
+            return
         style = self.style()
         text_width = self.lineEdit().fontMetrics().horizontalAdvance(
             self.lineEdit().text()
@@ -494,6 +505,44 @@ class WheelFocusedSpinBox(UnitProtectedSpinBoxMixin, FluentSpinBox):
             event.accept()
             return
         super().wheelEvent(event)
+
+
+class ParticleSpeedSpinBox(WheelFocusedSpinBox):
+    """粒子速度：工程里存对数百分比，界面上显示和输入都用倍数。"""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setRange(PARTICLE_SPEED_PCT_MIN, PARTICLE_SPEED_PCT_MAX)
+        self.setSingleStep(25)
+
+    def textFromValue(self, value: int) -> str:  # noqa: N802
+        return f"×{10 ** (value / 1000):.3g}"
+
+    def valueFromText(self, text: str) -> int:  # noqa: N802
+        # 显示的倍数是取整后的，没有改动文字时要保留工程里原来的值。
+        if text.strip() == self.textFromValue(self.value()):
+            return self.value()
+        return clamp_particle_speed_pct(1000 * math.log10(float(text.strip(" ×xX*"))))
+
+    def validate(self, text: str, pos: int):
+        number = text.strip(" ×xX*")
+        if number in ("", "."):
+            return QValidator.State.Intermediate, text, pos
+        try:
+            factor = float(number)
+        except ValueError:
+            return QValidator.State.Invalid, text, pos
+        # 「0」「0.0」可能还要接着输入，先不判错。
+        low, high = 10 ** (self.minimum() / 1000), 10 ** (self.maximum() / 1000)
+        state = QValidator.State.Acceptable if low <= factor <= high else QValidator.State.Intermediate
+        return state, text, pos
+
+    def fixup(self, text: str) -> str:
+        try:
+            factor = float(text.strip(" ×xX*"))
+        except ValueError:
+            return self.textFromValue(self.value())
+        return self.textFromValue(self.maximum() if factor > 1 else self.minimum())
 
 
 class WheelFocusedDoubleSpinBox(UnitProtectedSpinBoxMixin, FluentDoubleSpinBox):

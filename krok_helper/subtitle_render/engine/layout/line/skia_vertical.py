@@ -12,7 +12,7 @@ import unicodedata
 
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.timing import TimingTrack, remap_track_role_labels
-from .alignment import lane_offset_x
+from .alignment import lane_offset_x, lane_offset_y
 
 _SMALL_KANA = frozenset('ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ')
 _CORNER_PUNCTUATION = frozenset('、。')
@@ -114,7 +114,7 @@ def vertical_line_box(item, measured, count, width, height, ruby_allowance=0):
         column -= item.lane * max(size + float(style.line_gap_px) + ruby_allowance, 1.0)
     top = {'top': margin, 'center': max((height - block) / 2, 0.0),
            'bottom': height - margin - block}[style.line_y_position]
-    return column, top, cell_height, ascent
+    return column, top + lane_offset_y(style, item.lane, page_count), cell_height, ascent
 
 
 def vertical_cells(local, measured, item, *, width, height, ruby_allowance=0, singing_scale=False):
@@ -135,6 +135,11 @@ def vertical_cells(local, measured, item, *, width, height, ruby_allowance=0, si
         if bitmap or 'vector_glyph_id' in cell['metrics']:
             x = column - (ink[0] + ink[2]) / 2
             baseline = cell_top + (cell_height - ink[1] - ink[3]) / 2
+            # Center the original silhouette, then move its vertical wipe box with it.
+            if layout := cell['metrics'].get('vector_layout'):
+                x += layout['margin_left_px']
+                cell_top -= layout['margin_bottom_px']
+                baseline -= layout['margin_bottom_px']
         wipe_pad = measured.edge_sizes[index] // 2
         positioned = {**cell, 'origin_x': x, 'baseline_y': baseline,
                       'wipe_left': x + ink[0] - wipe_pad, 'wipe_right': x + ink[2] + wipe_pad,

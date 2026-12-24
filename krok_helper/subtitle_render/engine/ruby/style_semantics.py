@@ -96,12 +96,24 @@ def ruby_stroke_width(style: Style) -> int:
     return scaled_px(style.stroke_width_px, ruby_scale(style))
 
 
-def ruby_stroke2_enabled(style: Style) -> bool:
-    return (
-        style.stroke2_enabled
-        if style.ruby_stroke2_enabled is None
-        else bool(style.ruby_stroke2_enabled)
-    )
+def ruby_stroke2_enabled(style: Style, *, latin: bool = False) -> bool:
+    if style.ruby_colors_follow_main:
+        if latin and style.latin_stroke2_enabled is not None:
+            return style.latin_stroke2_enabled
+        return style.stroke2_enabled
+    if latin and style.ruby_latin_stroke2_enabled is not None:
+        return style.ruby_latin_stroke2_enabled
+    return style.stroke2_enabled if style.ruby_stroke2_enabled is None else style.ruby_stroke2_enabled
+
+
+def linked_outline_switches(style: Style) -> dict[str, bool]:
+    """Freeze the visible switches when a reading stops sharing body paints."""
+    if not style.ruby_colors_follow_main:
+        return {}
+    return {
+        "ruby_stroke2_enabled": ruby_stroke2_enabled(style),
+        "ruby_latin_stroke2_enabled": ruby_stroke2_enabled(style, latin=True),
+    }
 
 
 def ruby_stroke2_width_value(style: Style) -> int:
@@ -115,31 +127,31 @@ def ruby_stroke2_width(style: Style) -> int:
     return ruby_stroke2_width_value(style) if ruby_stroke2_enabled(style) else 0
 
 
+def ruby_latin_inherited_widths(style: Style) -> tuple[int, int]:
+    if not style.ruby_latin_font_size_pct:
+        return ruby_stroke_width(style), ruby_stroke2_width_value(style)
+    scale = effective_ruby_latin_font_size_px(style) / max(style.font_size_px, 1)
+    return (
+        scaled_px(style.latin_stroke_width_px or style.stroke_width_px, scale),
+        scaled_px(style.latin_stroke2_width_px or style.stroke2_width_px, scale),
+    )
+
+
 def ruby_script_stroke_style(style: Style, reading: str) -> Style:
     """Materialize the reading script's outlines into common ruby fields."""
     if not is_n3_latin_text(reading):
         return style
-    width = (
-        ruby_stroke_width(style)
-        if style.ruby_latin_stroke_width_px is None
-        or int(style.ruby_latin_stroke_width_px) <= 0
-        else max(int(style.ruby_latin_stroke_width_px), 0)
-    )
-    enabled = (
-        ruby_stroke2_enabled(style)
-        if style.ruby_latin_stroke2_enabled is None
-        else bool(style.ruby_latin_stroke2_enabled)
-    )
-    width2 = (
-        ruby_stroke2_width_value(style)
-        if style.ruby_latin_stroke2_width_px is None
-        or int(style.ruby_latin_stroke2_width_px) <= 0
-        else max(int(style.ruby_latin_stroke2_width_px), 0)
-    )
+    width, width2 = ruby_latin_inherited_widths(style)
+    enabled = ruby_stroke2_enabled(style, latin=True)
+    if (style.ruby_latin_stroke_width_px or 0) > 0:
+        width = style.ruby_latin_stroke_width_px
+    if (style.ruby_latin_stroke2_width_px or 0) > 0:
+        width2 = style.ruby_latin_stroke2_width_px
     return replace(
         style,
         ruby_stroke_width_px=width,
-        ruby_stroke2_enabled=True,
+        stroke2_enabled=enabled if style.ruby_colors_follow_main else style.stroke2_enabled,
+        ruby_stroke2_enabled=enabled,
         ruby_stroke2_width_px=width2 if enabled else 0,
     )
 

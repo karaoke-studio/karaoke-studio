@@ -136,6 +136,8 @@ def _detail_parts(preset: LayoutPreset) -> list[str]:
         t(_SMART_LABELS.get(layout.smart_horizontal, layout.smart_horizontal)),
         t("对齐 {alignments}", alignments=alignments),
     ]
+    if layout.line_offsets_y:
+        parts.append(t("Y 偏移 {values}", values="/".join(map(str, layout.line_offsets_y))))
     if layout.line_offsets_x:
         parts.append(
             t("X 偏移 {values}", values="/".join(str(int(value)) for value in layout.line_offsets_x))

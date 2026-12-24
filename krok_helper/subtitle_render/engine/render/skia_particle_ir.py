@@ -17,16 +17,6 @@ RUBY_PARTICLE_EXITS = {'petal', 'feather', 'snow', 'snow_solid', 'note', 'heart'
 RUBY_PARTICLE_ENTRIES = RUBY_PARTICLE_EXITS
 RUBY_SYMBOL_ENTRIES = {'sparkle', 'ripple', 'note'}
 RUBY_PAIRED_PARTICLES = {'petal', 'feather', 'heart'}
-# Companion layers the existing planner emits around each energy transition:
-# fire tongues, back glow, embers and the ignition impact; bolts with their back
-# glow and the strike impact. Burning out also drops ash.
-_IMPACT = {'flash', 'shockwave', 'spark'}
-_TRANSITION_LAYERS = {
-    ('flame', True): {'flame', 'flame_alt', 'flame_glow', 'ember', 'fireball'} | _IMPACT,
-    ('flame', False): {'flame', 'flame_alt', 'flame_glow', 'ember', 'fireball', 'ash'} | _IMPACT,
-    ('lightning', True): {'lightning', 'lightning_glow'} | _IMPACT,
-    ('lightning', False): {'lightning', 'lightning_glow'} | _IMPACT,
-}
 _FLAME_SINGING_SWEEPS = {'flame': 2, 'flame_alt': 2, 'flame_glow': 0, 'smoke': 0, 'ember': 0, 'spark': 0}
 _ENERGY_PARTICLES = {'lightning', 'lightning_glow'} | _FLAME_SINGING_SWEEPS.keys()
 _BACK_PARTICLES = {'ripple', 'lightning_glow', 'flame_glow', 'smoke', 'shockwave'}
@@ -52,10 +42,6 @@ _PAINTED_SPRITES = ({'paw_stamp', 'twinkle', 'twinkle_classic', 'scanline', 'not
 _SPRITE_PAINT_MODES = {'solid', 'gradient_vertical', 'material'}
 _LOCAL_SPRITE_PAINT_MODES = _SPRITE_PAINT_MODES | {'gradient_horizontal', 'gradient_radial', 'split_vertical', 'image'}
 _RIPPLE_PAINT_MODES = _LOCAL_SPRITE_PAINT_MODES
-
-
-def _transition_layers(kind, entry):
-    return _TRANSITION_LAYERS.get((kind, entry), {kind})
 
 
 def _utopia_color_scanline(line, style):

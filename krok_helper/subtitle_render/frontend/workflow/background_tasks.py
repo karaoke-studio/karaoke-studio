@@ -406,8 +406,7 @@ class _RollMediaLoadWorker(QObject):
         )
         result.source_has_audio = info.audio_streams > 0
         result.source_interlaced = info.is_interlaced
-        result.source_width = info.video_width or 0
-        result.source_height = info.video_height or 0
+        result.source_width, result.source_height = info.display_size
         # 先回填面板并建立时间映射，再准备预览源/首帧。
         self.metadataReady.emit(result)
         # 复用普通背景的预览准备：高画质 -c copy 封装（隔行视频自动反交错），

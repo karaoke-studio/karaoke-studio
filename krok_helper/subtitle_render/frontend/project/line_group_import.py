@@ -59,6 +59,7 @@ def prepare_line_group_import(
             ),
             line_alignments=["center"],
             line_offsets_x=[],
+            line_offsets_y=[],
         )))
     grouped_style = replace(style, layouts=[*style.layouts, *layouts])
     for index, track in enumerate(tracks):

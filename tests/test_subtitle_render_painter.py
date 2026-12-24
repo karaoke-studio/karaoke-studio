@@ -839,7 +839,7 @@ def test_ruby_pair_gap_floors_math(qapp):
 
     # 二重描边关闭时需要量降到一重：ab 对描边预留恰好覆盖 → 0；
     # bc 对的右单元墨迹距盒左缘仅 2px（< 预留的一半描边），一重仍缺 3。
-    no_edge2 = replace(style, ruby_stroke2_enabled=False)
+    no_edge2 = replace(style, ruby_colors_follow_main=False, ruby_stroke2_enabled=False)
     assert ruby_layout.ruby_pair_gap_floors(fakes, no_edge2) == [0.0, 3.0]
 
     # 余量充足（假名典型形态）→ 全 0，布局不受影响。
@@ -1223,9 +1223,9 @@ def test_glow_concentration_payloads_are_clamped():
     assert restored.title_overlays[0].glow_concentration_level == 2
 
 
-def test_style_migration_materializes_ruby_decoration_when_independent():
-    """follow=False 的旧工程：None 装饰槽按主文字值 × 注音字号比物化冻结，
-    不再在渲染期实时跟随主文字（阴影 X/Y 的旧 BUG）。"""
+def test_color_unlink_preserves_inherited_ruby_effect_sizes_on_reload():
+    from krok_helper.subtitle_render.domain.models import materialize_ruby_decoration_changes
+
     restored = style_from_dict(
         style_to_dict(
             Style(
@@ -1242,22 +1242,19 @@ def test_style_migration_materializes_ruby_decoration_when_independent():
         )
     )
     assert restored.ruby_colors_follow_main is False
-    assert restored.ruby_decoration_kind == "shadow"
-    assert restored.ruby_shadow_offset_x == 5
-    assert restored.ruby_shadow_offset_y == -3
-    assert restored.ruby_glow_before_radius_px == 10
-    assert restored.ruby_glow_after_radius_px == 15
-    assert restored.ruby_glow_concentration_level == 1
+    assert restored.ruby_decoration_kind is None
+    assert restored.ruby_shadow_offset_x is None
+    assert restored.ruby_glow_after_radius_px is None
+    defaults = materialize_ruby_decoration_changes(restored)
+    assert defaults["ruby_decoration_kind"] == "shadow"
+    assert defaults["ruby_shadow_offset_x"] == 5
+    assert defaults["ruby_shadow_offset_y"] == -3
+    assert defaults["ruby_glow_before_radius_px"] == 10
+    assert defaults["ruby_glow_after_radius_px"] == 15
+    assert defaults["ruby_glow_concentration_level"] == 1
 
-    # 物化后再往返：值保持稳定。
-    again = style_from_dict(style_to_dict(restored))
-    assert again.ruby_shadow_offset_x == 5
-    assert again.ruby_glow_after_radius_px == 15
 
-
-def test_style_migration_flips_follow_only_for_decoration_overrides():
-    """follow=True + 装饰覆盖（旧渲染本就按字段优先）→ 翻转为关保外观；
-    只有矩阵副本（N3 导入映射）不参与翻转。"""
+def test_ruby_effect_overrides_keep_color_follow_on_reload():
     restored = style_from_dict(
         style_to_dict(
             Style(
@@ -1268,9 +1265,9 @@ def test_style_migration_flips_follow_only_for_decoration_overrides():
             )
         )
     )
-    assert restored.ruby_colors_follow_main is False
-    assert restored.ruby_shadow_offset_x == 7  # 已设槽原样保留
-    assert restored.ruby_decoration_kind == "shadow"  # None 槽物化
+    assert restored.ruby_colors_follow_main is True
+    assert restored.ruby_shadow_offset_x == 7
+    assert restored.ruby_decoration_kind is None
 
     matrix_only = style_from_dict(
         style_to_dict(
@@ -1288,7 +1285,7 @@ def test_style_migration_flips_follow_only_for_decoration_overrides():
     assert clean.ruby_glow_concentration_level is None
 
 
-def test_scheme_migration_flips_follow_only_for_decoration_overrides():
+def test_scheme_ruby_effect_override_keeps_color_follow_on_reload():
     style = Style(
         custom_style_schemes={
             "A": SubtitleStyleScheme(
@@ -1303,7 +1300,7 @@ def test_scheme_migration_flips_follow_only_for_decoration_overrides():
     )
     restored = style_from_dict(style_to_dict(style))
 
-    assert restored.custom_style_schemes["A"].ruby_colors_follow_main is False
+    assert restored.custom_style_schemes["A"].ruby_colors_follow_main is True
     assert restored.custom_style_schemes["A"].ruby_shadow_offset_x == 7
     assert restored.custom_style_schemes["B"].ruby_colors_follow_main is True
     assert restored.custom_style_schemes["B"].ruby_karaoke_colors is not None

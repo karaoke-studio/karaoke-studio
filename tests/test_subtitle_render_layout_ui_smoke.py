@@ -248,3 +248,60 @@ def test_layout_catalog_with_reference_height_mismatch_imports(
     assert imported.line_gap_px == 30  # 60 (1080) → 30 (540)
     window.close()
     window.deleteLater()
+
+
+def test_larger_layout_window_uses_the_workbench_history(qapp, answer_dialogs):
+    from krok_helper.subtitle_render.domain.timing import TimingTrack, TrackPagePlan, TrackSection, TrackPage
+
+    window = mw.SubtitleRenderWindow(embedded=True, settings_provider=_Recorder())
+    panel = window._property_panel
+    panel.select_layout_index(0)
+    original = panel.subtitle_style.default_layout
+    panel._layout_stage.expand.click()
+    editor = panel._layout_editor
+    window._STYLE_UNDO_MERGE_WINDOW_S = -1.0  # Quick edits would become one step.
+    panel._layout_mode_combo.setCurrentIndex(1)
+    panel._layout_stage.canvas.set_selection({0})
+    panel._row_y_spin.setValue(-11)
+    assert window._style.line_offsets_y[0] == -11
+    # Every edit is a step of the workbench history, whichever window it was made in.
+    editor.undo_button.click()
+    assert window._style.line_offsets_y == [0, 0]
+    assert panel._layout_stage.draft.line_offsets_y == [0, 0]
+    editor.undo_button.click()
+    assert window._style.default_layout == original
+    editor.redo_button.click()
+    editor.redo_button.click()
+    editor.reject()
+    assert window._style.line_offsets_y[0] == panel._row_y_spin.value() == -11
+    window._timing_track = TimingTrack(page_plan=TrackPagePlan([TrackSection([TrackPage(2)])]))
+    assert window._layout_usage_summary()[original.name] == (1, 0)
+    window.close()
+    window.deleteLater()
+
+
+def test_layout_canvas_reads_the_track_that_uses_the_layout(qapp, answer_dialogs):
+    from types import SimpleNamespace
+
+    from krok_helper.subtitle_render.domain.models import TitleOverlay
+    from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
+
+    def track(index):
+        return TimingTrack(lines=[TimingLine(chars=[TimingChar("A", 1000)], end_ms=2000, layout_index=index)])
+
+    window = mw.SubtitleRenderWindow(embedded=True, settings_provider=_Recorder())
+    window._style = Style(title_overlays=[TitleOverlay(layout_index=3)],
+                          layouts=[LyricsLayout(name=name) for name in "abc"])
+    main, second, third = track(0), track(1), track(1)
+    window._timing_track = main
+    window._extra_sources[:] = [SimpleNamespace(track=second), SimpleNamespace(track=third)]
+    read = lambda index: window._layout_editor_source(index).track
+    assert window._active_track() is main
+    assert read(0) is main
+    assert read(1) is second
+    # Nothing but the title uses the last one, and a title is not lyrics.
+    assert read(2) is read(3) is main
+    window._active_source_index = 2
+    assert read(1) is third  # The subtitles on screen come first.
+    window.close()
+    window.deleteLater()

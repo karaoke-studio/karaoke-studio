@@ -255,7 +255,7 @@ def _show_singer_color_menu(dialog) -> None:
 def _patch_embedded_controls() -> None:
     """Adapt only the pinned SUG modules' local imports, never PyQt classes."""
     from qfluentwidgets import LineEdit, ListWidget, TableWidget, TransparentPushButton, setCustomStyleSheet
-    from strange_uta_game.frontend.editor import line_interface
+    from strange_uta_game.frontend.editor import line_detail_dialog
     from strange_uta_game.frontend.editor.timing import (
         auto_guide_dialog, dialogs, dict_candidate_dialog, inline_edit_label,
     )
@@ -292,7 +292,7 @@ def _patch_embedded_controls() -> None:
     singer_interface.QColorDialog = _SingerColorDialog
     singer_interface.SingerEditDialog._on_load_from_singer = _show_singer_color_menu
     network_dictionary_dialog.QInputDialog = _DictionaryInputDialog
-    line_interface.QLineEdit = song_part
+    line_detail_dialog.QLineEdit = song_part
     inline_edit_label.QLineEdit = inline_value
     dialogs.QPushButton = detail_button
     for module in (dialogs, auto_guide_dialog, dictionary):

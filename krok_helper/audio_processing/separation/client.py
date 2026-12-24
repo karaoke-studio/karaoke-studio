@@ -102,10 +102,6 @@ class PyMSSClient:
     def openapi(self) -> dict:
         return self._json("GET", "/openapi.json")
 
-    def loaded_models(self) -> list[dict]:
-        data = self._json("GET", "/v1/models").get("data", [])
-        return data if isinstance(data, list) else []
-
     def catalog_model(self, model: str, *, source: str = "modelscope") -> dict:
         response = self.session.get(
             f"{self.base_url}/v1/catalog/models/{model}",

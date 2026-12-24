@@ -167,7 +167,6 @@ from .widgets import (
     format_time,
     image_to_jpeg,
     palette,
-    split_tags,
     themed,
     tint,
 )
@@ -252,10 +251,6 @@ class _Metadata:
 
 def _image_to_jpeg(image: QImage, max_width: int = 1920) -> bytes:
     return image_to_jpeg(image, max_width)
-
-
-def _split_tags(text: str) -> list[str]:
-    return split_tags(text)
 
 
 def _fetch(session: CreatorSession, url: str) -> bytes:
@@ -1509,13 +1504,6 @@ class BilibiliPublishPage(QWidget):
             return False
         if any(other.path == path for other in self._parts if other is not part):
             show_fluent_info(self, _t("这个视频已经在分P列表里了。"))
-            return False
-        if part.existing is not None and not ask_fluent_confirm(
-            self,
-            _t("替换后，P{number} 会作为新视频上传：原视频的弹幕不会迁移过来，个性化配置需要重新设置，"
-               "新视频的稿件趋势分析次日生效。确定替换吗？", number=index + 1),
-            yes_text=_t("替换"),
-        ):
             return False
         title = part.title
         if part.path is not None and title == part.path.stem[:TITLE_MAX_LENGTH]:

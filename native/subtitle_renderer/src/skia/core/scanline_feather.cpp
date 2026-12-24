@@ -1,7 +1,11 @@
 #include "scanline_feather.h"
+#include "character_wipe.h"
 
+#include "include/core/SkBlender.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkSurface.h"
+#include "include/effects/SkImageFilters.h"
 #include "include/core/SkString.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
@@ -41,12 +45,53 @@ void drawDstInMask(SkCanvas& canvas, sk_sp<SkShader> shader) {
 }
 }
 
-void clipScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {
-    // The path is already in physical line coordinates.
-    const auto bounds = vertical ? SkRect::MakeLTRB(-1e6f, low - 1.f, 1e6f, high + 1.f)
-                                 : SkRect::MakeLTRB(low - 1.f, -1e6f, high + 1.f, 1e6f);
-    canvas.clipRect(bounds, SkClipOp::kIntersect, false);
-    canvas.clipShader(sliceCoverage(low, high, vertical));
+WipePaint hardWipePaint(const SkRect& bounds, float edge, bool vertical, bool reverse,
+                        sk_sp<SkShader> before, SkColor beforeColor,
+                        sk_sp<SkShader> after, SkColor afterColor) {
+    // Preserve the solid brush's exact premultiplication and rounding when
+    // there is no color transition, including translucent protected outlines.
+    if (before == after && (before || beforeColor == afterColor)) return {false, std::move(before)};
+    const float low = vertical ? bounds.top() : bounds.left();
+    const float high = vertical ? bounds.bottom() : bounds.right();
+    if (edge <= low || edge >= high) {
+        const bool sung = (edge >= high) != reverse;
+        return {sung, sung ? std::move(after) : std::move(before)};
+    }
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader low;
+            uniform shader high;
+            uniform float2 axis;
+            uniform float edge;
+            half4 main(float2 p) {
+                return dot(p, axis) < edge ? low.eval(p) : high.eval(p);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    if (!before) before = SkShaders::Color(beforeColor);
+    if (!after) after = SkShaders::Color(afterColor);
+    SkRuntimeShaderBuilder builder(effect);
+    builder.child("low") = reverse ? before : after;
+    builder.child("high") = reverse ? after : before;
+    builder.uniform("axis") = vertical ? SkV2{0, 1} : SkV2{1, 0};
+    builder.uniform("edge") = edge;
+    auto shader = builder.makeShader();
+    if (!shader) throw std::runtime_error("Skia hard wipe shader unavailable");
+    return {false, std::move(shader)};
+}
+
+void clipWipePixels(SkCanvas& canvas, const SkRect& pixels) {
+    const auto bounds = SkRect::Make(canvas.getDeviceClipBounds());
+    if (!SkRect::Intersects(bounds, pixels)) {
+        canvas.clipRect(SkRect::MakeEmpty());
+        return;
+    }
+    if (pixels.left() > bounds.left() || pixels.right() < bounds.right())
+        canvas.clipShader(sliceCoverage(pixels.left(), pixels.right(), false));
+    if (pixels.top() > bounds.top() || pixels.bottom() < bounds.bottom())
+        canvas.clipShader(sliceCoverage(pixels.top(), pixels.bottom(), true));
 }
 
 void maskScanlineSlice(SkCanvas& canvas, float low, float high, bool vertical) {
@@ -142,6 +187,7 @@ void applyScanlineFeather(SkCanvas& canvas, const SkRect& layer, float front, fl
     canvas.drawRect(layer, paint);
 }
 
+namespace {
 sk_sp<SkBlender> scanlineBlender(ScanlineBlendMode mode) {
     if (mode == ScanlineBlendMode::Normal) return nullptr;
     if (mode == ScanlineBlendMode::Screen) {
@@ -176,6 +222,54 @@ sk_sp<SkBlender> scanlineBlender(ScanlineBlendMode mode) {
         return result.effect->makeBlender(nullptr);
     }();
     return add;
+}
+}
+
+void drawScanlineLayer(SkCanvas& canvas, const SkRect* bounds, ScanlineBlendMode mode, float alpha,
+                       const std::function<void(SkCanvas&)>& draw) {
+    auto blender = scanlineBlender(mode);
+    SkAutoCanvasRestore restore(&canvas, false);
+    if (!blender || !canvas.recordingContext()) {
+        SkPaint layer;
+        layer.setAlphaf(std::min(alpha, 1.f));
+        layer.setBlender(std::move(blender));
+        canvas.saveLayer(bounds, &layer);
+        draw(canvas);
+        return;
+    }
+
+    // Ganesh's destination sampler stores the texture offset and reciprocal
+    // size in half precision. At large coordinates this can shift the backdrop
+    // by a pixel. Use the same blend equations as an image filter in device space.
+    canvas.save();
+    if (bounds) canvas.clipRect(*bounds);
+    const auto clip = canvas.getDeviceClipBounds();
+    if (clip.isEmpty()) return;
+    const auto info = canvas.imageInfo().makeWH(clip.width(), clip.height()).makeAlphaType(kPremul_SkAlphaType);
+    auto surface = canvas.makeSurface(info);
+    if (!surface) throw std::runtime_error("Skia scanline surface unavailable");
+    auto& band = *surface->getCanvas();
+    band.clear(SK_ColorTRANSPARENT);
+    band.translate(-clip.left(), -clip.top());
+    band.concat(canvas.getLocalToDevice());
+    draw(band);
+    if (alpha < 1.f) {
+        SkPaint fade;
+        fade.setAlphaf(alpha);
+        fade.setBlendMode(SkBlendMode::kDstIn);
+        band.drawPaint(fade);
+    }
+
+    auto image = surface->makeImageSnapshot();
+    if (!image) throw std::runtime_error("Skia scanline image unavailable");
+    auto foreground = SkImageFilters::Image(image, SkRect::Make(image->bounds()), SkRect::Make(clip), {});
+    auto blend = SkImageFilters::Blend(std::move(blender), nullptr, std::move(foreground));
+    // The filtered backdrop already includes the destination alpha. Restore
+    // it with Src so partially covered edges are not composited twice.
+    canvas.resetMatrix();
+    SkPaint replace;
+    replace.setBlendMode(SkBlendMode::kSrc);
+    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &replace, blend.get(), 0));
 }
 
 void applyWipeFeatherMask(SkCanvas& canvas, const SkRect& bounds, float edge, float halfFeather,

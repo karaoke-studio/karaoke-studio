@@ -153,10 +153,6 @@ class ProjectAutoSaveRuntime(QObject):
         except ValueError:
             return
 
-    def cancel_pending(self) -> None:
-        """Discard only the coalesced follow-up request."""
-        self._pending = False
-
     def _finish(self) -> None:
         self._thread = None
         self._worker = None

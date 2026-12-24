@@ -412,14 +412,6 @@ class RealSeparationBackend(SeparationBackend):
                 pass
         return bindings
 
-    def _downloaded_tasks(self) -> set[TaskType]:
-        names = self._downloaded_model_names()
-        return {
-            task
-            for task, preset in TASK_PRESETS.items()
-            if all(step.model in names for step in preset.steps)
-        }
-
     def _downloaded_model_names(self) -> set[str]:
         names = {
             str(value)

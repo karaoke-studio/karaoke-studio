@@ -235,17 +235,7 @@ git submodule status
     正常，仅 pytest 的导入环境触发。有它在，`python -m pytest` 与 xdist worker 都可直接用，
     不需要临时启动脚本。
 
-11. **改 sidecar 共享头文件后增量构建不可信，必须 `--clean-first`**——
-    （历史：Direct2D sidecar 与 `build/native-renderer` 构建树已随退役阶段 5 删除，本条仅作记录；Skia 用 clang-cl 构建，见 §9。）
-    本机中文 VS 工具链下 MSVC 的 `/showIncludes` 输出是本地化的「注意: 包含文件:」，
-    ninja 的头文件依赖解析失效；改了 `model/render_scene.h` 这类被大量 TU 包含的
-    头（例如给结构体加字段）后，增量构建只会重编少数几个 .cpp，新旧
-    sizeof 不同的对象文件混链，运行期随机 0xC0000409 / 0xC0000005 崩溃
-    （表现之一：configure 即崩，GPU 预览拉起的 sidecar 死亡，连带
-    `preview_async` 报 `OSError 22`）。预防：凡动 `native/subtitle_renderer`
-    的头文件，用
-    `cmake --build build/native-renderer --config Release --clean-first`
-    全量重建后再验证。
+11. （已失效）旧 Direct2D sidecar 在中文 MSVC 下头文件依赖解析失效、须 `--clean-first`；Skia 改用 clang-cl 构建。
 
 12. **offscreen 冒烟的进程退出码不是回归信号**——`QT_QPA_PLATFORM=offscreen` 下
     「整应用构造→关闭→解释器退出」脚本约半数在进程收尾段错误（exit 139，
@@ -255,34 +245,9 @@ git submodule status
     缺陷。**验证整应用生命周期请用真实平台跑脚本**（offscreen 下构造期断言仍
     可信）。若未来在真实平台复现，再按 §9 的销毁顺序思路深挖。
 
-13. **sidecar 的 d2d_fx / d2d_backend_internal / d2d_backend_render 禁止新增
-    Qt 头文件**——
-    （历史：Direct2D sidecar 与 `build/native-renderer` 构建树已随退役阶段 5 删除，本条仅作记录；Skia 用 clang-cl 构建，见 §9。）
-    Qt 头（未定义 `QT_NO_KEYWORDS` 时）会把 `emit` / `slots` /
-    `signals` **关键字宏**带进编译单元，而这些文件里有既有的同名局部变量
-    （纯特效现已提取到 `src/effects`，如 `effects/particles/scanline.cpp` 的
-    `const int emit = ...`），宏展开为空后声明变成
-    `const int = ...`，在别人的老代码行上报 C2513，极具误导性（例如在
-    d2d_fx.cpp 加 `#include <QImage>` 就会触发）。需要图像像素时传原始预乘
-    BGRA 缓冲（参考 `scanlineImageCompositePixels` 的裸指针 API），Qt 侧解码
-    放在 d2d_backend_configure.cpp（它本来就含 `<QImage>`）。
+13. （已失效）旧 Direct2D 源文件禁止新增 Qt 头文件（`emit` / `slots` 宏展开冲突）；对应文件已删除。
 
-14. **sidecar 构建环境用错一次后，增量构建会复用坏 .obj 造成运行期崩溃**——
-    （历史：Direct2D sidecar 与 `build/native-renderer` 构建树已随退役阶段 5 删除，本条仅作记录；Skia 用 clang-cl 构建，见 §9。）
-    事故时本机构建树（`build/native-renderer`）配置的是 **Community 版 MSVC 14.51**
-    （cl 绝对路径烙在 ninja 规则里），用 BuildTools 版 vcvars 起环境会导致
-    STL 头找不到而部分 TU 编译失败；换回正确环境后**增量构建只重编失败的
-    TU，之前用错误 STL 头编出的 .obj 被留用**，混链出的 exe 在
-    `gpu_configure` 100% 崩 0xC0000005（曾被误判为源码缺陷）。
-    预防：先读目标树的 `CMakeCache.txt`，按写定的 compiler 匹配 vcvars，
-    然后 `--clean-first` 全量重建。历史 `build/full_clean_rebuild.bat` 是
-    Community 缓存的配套脚本，不能套到其他工具链；凡怀疑构建环境出过错，先
-    `cmake --build build/native-renderer --target clean` 全清再编，不要相信
-    增量产物。定位此类崩溃可用「录制 stdin 协议直接重放到 exe」的办法
-    （绕开 pytest/Python 变量；`build/replay_check.py` 参考实现）。`build/`
-    未入库，本地脚本不保证存在。2026-11-15 核对：现有 `build/native-renderer`
-    和 `build/p04-d2d-native` 都已配置为 BuildTools **14.50.35717**，本轮按
-    `vcvars64.bat -vcvars_ver=14.50` 配套干净重建通过；不要把历史 14.51 路径当成当前值。
+14. （已失效）旧 Direct2D sidecar 混用 MSVC 工具链后复用坏 `.obj` 的崩溃；构建树已随退役阶段 5 删除。
 
 ---
 
@@ -292,295 +257,103 @@ git submodule status
 
 ### 接手前必读
 
-1. [`docs/字幕渲染模块-需求设计.md`](docs/字幕渲染模块-需求设计.md)：总体状态、产品决策和剩余主线。
-2. [`docs/N3项目导入兼容性与实施计划.md`](docs/N3项目导入兼容性与实施计划.md)：N3 字段矩阵、明确不做项、下一步 TDD 顺序。
-3. [`docs/字幕布局-N3对齐改造计划.md`](docs/字幕布局-N3对齐改造计划.md)：布局 P1-P4 历史、字符排版参数现状与兼容边界。
-4. [`docs/SUG与字幕渲染模块-Python走字差异.md`](docs/SUG与字幕渲染模块-Python走字差异.md)：SUG/LRC 数据保真边界。
-5. （历史）[`docs/字幕渲染-GPU后端逆向与实施计划.md`](docs/字幕渲染-GPU后端逆向与实施计划.md)：
-   N3 10.74.80.0 逆向证据与已退役的 Direct2D G0-G6 实施记录。Direct2D 后端已于退役阶段 4、5
-   （2026-12-05）删除；只在需要 N3 行为逆向证据时查阅。
-6. 若任务涉及 Skia 或跨平台 GPU 后端，读
-   [`docs/字幕渲染-Skia跨平台后端架构与迁移实施计划.md`](docs/字幕渲染-Skia跨平台后端架构与迁移实施计划.md)：
-   公共核心与平台适配边界、Vulkan/Metal、完整功能迁移、P00-P12 任务与验收。
-   Skia 自退役阶段 3（2026-12-05）起是唯一的字幕渲染器，阶段 4、5 删除了 D2D/Painter 的
-   Python 与 C++ 代码（§0 第 5 条）。
-   Skia 迁移最终目标（2026-11-14 用户明确）：Windows/Linux Vulkan、macOS Metal，
-   CPU fallback 也使用同核心的 Skia Raster；不以 QPainter 做迁移画面对照。
-   2026-12-03 起也不再以 D2D GPU 作画面对照，只做 Skia CPU–Skia GPU 互对（§0 第 8 条）；
-   下文按 D2D 对齐的记录均为历史。
+1. [`docs/字幕渲染模块-需求设计.md`](docs/字幕渲染模块-需求设计.md)：产品决策。其中「当前进度」是 2026-07-13 的快照。
+2. [`docs/N3项目导入兼容性与实施计划.md`](docs/N3项目导入兼容性与实施计划.md)：N3 字段矩阵、布局语义边界、明确不做项。
+3. [`docs/SUG与字幕渲染模块-Python走字差异.md`](docs/SUG与字幕渲染模块-Python走字差异.md)：SUG/LRC 数据保真边界。
+4. [`docs/NicokaraMaker3字幕布局逆向.md`](docs/NicokaraMaker3字幕布局逆向.md)：需要 N3 10.74 布局行为证据时读。
 
-   **读下面 P01–P05.6 段落的前提**：这些是迁移期的逐批记录。凡提到 D2D/Painter/G6 的对齐、
-   “不是已经替换 D2D”“源码 opt-in”“生产行为不变/默认 D2D 路径不变”“整工程回退旧渲染器”
-   “旧 sidecar 明确拒绝”等，都是 Skia 成为唯一渲染器之前的状态，对应代码已删除；
-   其中对 Skia 自身的规则（时钟、几何、字体身份、IPC、协议）仍然有效。
+Skia 迁移、Direct2D 后端等已完成的实施计划已删除，需要追溯过程时查 git 历史。
+待补验收：Skia Vulkan 预览与导出在 Linux 真机显卡上还没有验收记录，已有记录只覆盖 llvmpipe 软件渲染。
 
-   当前源码已接通 P09 正式浮窗直画与 P10 五种导出格式。功能组合以实施计划 §8 的清单和
-   §14 的最新验证为准。下面 P04–P05 段落中的子集限制记录各批次引入时的边界。
+文档与现状冲突时，以本节规则和代码为准。文档或注释里“对齐 GPU/D2D”“源码 opt-in”“回退旧渲染器”
+“仍拒绝某组合”等说法是 Skia 成为唯一渲染器之前的状态。
 
-   **能力协商已取消（2026-11-25，优先于下文所有“须检查 X 能力 / X_schema”的历史描述）**：
-   sidecar 与 IR 构建器同源同版本发布，不再逐项协商。握手只核对单一协议版本
-   `skia_protocol`（Python `skia_process.SKIA_PROTOCOL`，C++ `scene::kSkiaProtocolVersion`），
-   ready 不再携带能力名列表与逐项 `*_schema`。**只有破坏性变更才同时递增这个数字**
-   （2026-12-18 用户明令）：删除或改名字段、已有字段的含义或单位改变、帧/IPC/共享内存布局改变、
-   度量请求或结果格式改变。新增枚举取值（入退场动画、画面滤镜、材质、扫字线形态等）和新增可选字段
-   **不升版本**：native 对不认识的取值经 `protocol::rejectUnknownValue` 报
-   「Skia sidecar 不认识…，请重新构建 sidecar」（`error_code` 为 `skia_unknown_value`，Python 端为
-   `SkiaSidecarOutdatedError`，不进入省略重试），不得静默换成默认效果或跳过。新增枚举时把取值
-   加进 native 对应的已知集合即可。
-   `required_features` 只表示 Python 为该场景**选定的绘制模式**，native 照此执行，
-   **不得**再因能力组合、能力与数据是否一致或缺少 schema 而拒绝场景；
-   `validateSkiaIrEnvelope` 只校验数据本身（版本、必需对象、数值范围、引用存在）。
-   真正未实现的输入（如彩色 emoji、未验证的复杂文字码位）才在单处明确拒绝。
-   新增功能时不要再加“声明 X 必须同时声明 Y”的交叉校验，也不要用
-   `(void)0 /* composition gate lifted */` 这类空判断；画面以 Skia 自身为准（§0 第 8 条）。
+### Skia sidecar 与协议
 
-   P01 的独立构建入口已实现：`scripts/build_skia_renderer.py`，锁文件为
-   `native/subtitle_renderer/skia.lock.json`。它构建 C++ Skia 基础层和 GPU/Raster
-   冒烟目标，现在也构建生产 sidecar 与预览模块。三平台默认缓存均为 `~/.cache/krok-helper/skia-deps`
-   （Windows 即 `%USERPROFILE%\.cache\...`，路径必须为 ASCII；可做成指向其他磁盘的 junction）。
-   **不要放回 `%LOCALAPPDATA%`**：MSIX 打包的工具（如 Claude 桌面版）经重定向层访问
-   `AppData\Local`，解析不了其中指向其他磁盘的 junction（ERROR 649）。缓存根目录变化会改变
-   依赖指纹（LLVM 绝对路径进入编译命令），需 `--clean` 重编一次。
-   GPU 参数固定 Windows/Linux `--gpu-api vulkan`、macOS `--gpu-api metal`；
-   `--cpu-only` 与 GPU 参数互斥。阶段实测和剩余硬件门槛以该实施文档为准。
+- **构建**：`scripts/build_skia_renderer.py`（锁文件 `native/subtitle_renderer/skia.lock.json`），带 `--qt-root` 才产出
+  sidecar 与预览模块。GPU 参数固定 Windows/Linux `--gpu-api vulkan`、macOS `--gpu-api metal`，与 `--cpu-only` 互斥。
+  Windows 构建产物旁的 `icudtl.dat` 必须保留。
+- **缓存目录**：三平台均为 `~/.cache/krok-helper/skia-deps`，路径必须为 ASCII，可做成指向其他磁盘的 junction
+  （目标可能就在本仓库 `build/skia-deps`，清理 `build/` 前先核对）。**不要放回 `%LOCALAPPDATA%`**：MSIX 打包的工具
+  （如 Claude 桌面版）解析不了其中指向其他磁盘的 junction（ERROR 649）。缓存根目录变化会改变依赖指纹，需 `--clean` 重编一次。
+- **源码边界**：`src/effects` 禁止 Qt/平台头；不要重新引入 `model/render_types.h` 式的总括类型头。GPU 与 Raster 共用
+  `src/skia/core`，Qt IR 投影、字体读取、GPU session、共享内存留在各自边界模块；session 由
+  `runtime/OwnerBackendSession` 在单一 owner 线程执行与销毁。
+- **环境变量**：`KROK_SUBTITLE_SKIA_TARGET=gpu|raster`、`KROK_SUBTITLE_SKIA_FALLBACK=none|raster`、
+  `KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE=1|0`、`KROK_SUBTITLE_SKIA_RENDERER`（指定 sidecar）、
+  `KROK_SUBTITLE_SKIA_DIRECT_PREVIEW=0`（关闭浮窗直画）。
+- **单一协议版本，不做能力协商**：sidecar 与 IR 构建器同源同版本发布，握手只核对 `skia_protocol`
+  （Python `skia_process.SKIA_PROTOCOL`，C++ `scene::kSkiaProtocolVersion`）。**只有破坏性变更才同时递增这个数字**
+  （2026-12-18 用户明令）：删除或改名字段、已有字段的含义或单位改变、帧/IPC/共享内存布局改变、
+  度量请求或结果格式改变。新增枚举取值（入退场动画、画面滤镜、材质、扫字线形态等）和新增可选字段**不升版本**。
+- **未知取值必须报错**：native 对不认识的取值经 `protocol::rejectUnknownValue` 报「Skia sidecar 不认识…，请重新构建
+  sidecar」（`error_code` 为 `skia_unknown_value`，Python 端为 `SkiaSidecarOutdatedError`，不进入省略重试），不得静默换成
+  默认效果或跳过。新增枚举时把取值加进 native 对应的已知集合即可。
+- **不加组合门禁**：`required_features` 只表示 Python 为该场景**选定的绘制模式**，native 照此执行，**不得**再因能力组合、
+  能力与数据是否一致或缺少 schema 而拒绝场景；`validateSkiaIrEnvelope` 只校验数据本身（版本、必需对象、数值范围、引用存在）。
+  不要再加“声明 X 必须同时声明 Y”的交叉校验，也不要用 `(void)0 /* composition gate lifted */` 这类空判断。
+- **画不了的输入**：在单处明确拒绝，不得在 Skia 内近似；产品层按 `engine/render/skia_omission.py` 省略并提示。
+- **共享帧所有权**：Qt detach 在 Linux/macOS 不会自动 unlink。`commands/skia/posix_ring_owner` 持有独占创建的
+  私有 key，客户端读完批次后确认释放，`native/skia_ipc.py` 统一处理确认与退出/abort 兜底。不能提前 unlink 尚未消费的批次，
+  不能只清理正常退出，不能扫描删除其他进程的对象。ring 使用 POSIX native IPC key，不能退回 Mac 默认 System V 的大小限制。
 
-   P02 已提取 `src/model` 的分组值类型、`src/effects` 的纯算法和 `src/scene`
-   的 Qt/IR 值投影；原 `model/render_types.h` 已删除，不要重新引入总括类型头。
-   `src/backends/backend_selection.h` / `backend_factory.h` 定义类型化工厂，
-   Skia 使用 `runtime/OwnerBackendSession` 的单 owner 执行与销毁；D2D 的既有
-   worker/共享资源策略保留。`src/effects` 禁止 Qt/平台头。
+### 字体与度量
 
-   P04 最小字幕链路已接入独立的 C++ `krok_skia_subtitle_renderer`，与生产 D2D
-   可执行文件分开；`src/skia/core/prepared_scene` 共用于 GPU/Raster，Qt IR 投影、
-   字体文件读取、GPU session 和共享内存分别在边界模块（现为唯一字幕渲染器）。`KROK_SUBTITLE_SKIA_TARGET=gpu|raster`、
-   `KROK_SUBTITLE_SKIA_FALLBACK=none|raster`、`KROK_SUBTITLE_SKIA_REQUIRE_HARDWARE=1|0`
-   控制目标和回退，`KROK_SUBTITLE_SKIA_RENDERER` 可指定新 sidecar。关闭 GPU 仍走
-   Skia Raster；不支持的功能在 Skia 内显式失败、不得在 Skia 内部近似（4.5.0 起曾由产品层整工程回退旧渲染器；退役阶段 3 起改为按 `skia_omission` 省略不支持的元素，见 §0 第 5 条）。当前产品配置使用 P05
-   `p05_resolved_horizontal`：legacy / n3_1074 横排，左/中/右与顶/中/底定位、
-   主字/英数及行内角色字体实例、逐字实色配色和基础走字，已支持显式字体的 Unicode 塑形单元；
-   多行网格已接入共享分页、碰撞时间压缩、整页平移、段内填充及两种智能水平布局。
-   已接入 §14.24 的基础实色上注音产品子集；§14.25–27 的下方罗马音准备已按 §14.28 接通基础实色产品子集。源布局行框已按 §14.26 使用规范字体度量，Skia 不查询旧 Qt 行框。
-   彩色/位图字形、复杂上下注音组合、描边/装饰与
-   特效等组合仍拒绝，完整 N3 几何兼容尚未验收。
-   旧 P04 ASCII profile 仅保留协议兼容测试。
-   带 `--qt-root` 的 GPU/CPU-only 构建均产出
-   新 sidecar；不传 Qt SDK 仍可构建纯 Skia 基础目标。Unix 的 Skia ring 使用序列化
-   POSIX native IPC key，D2D 普通键维持原行为；不能退回 Mac 默认 System V 的大小限制。
+- **字体身份**由内容摘要、face、实际 axes、字号与粗斜体/stretch 组成，不能用路径、大小或 mtime 代替；改变字形几何时
+  递增 `font_instance.cpp` 里的身份前缀。显示、页面和计划缓存的身份须包含正文、注音、参考串及全部回退候选的字体内容。
+- **字体准备在 GUI 线程**：worker 只查 `prepared_font_instance`，不做系统字体发现，也不使用系统隐式回退；
+  字体代际失效后由 GUI 线程重新准备，途中的旧帧作废。`SkiaFontResolver.snapshot()` 只缓存单次准备的摘要，下次须重读内容；
+  准备中字体改变由 native SHA-256 校验拒绝，帧绘制不读字体。`native/skia_font_aliases` 只接受 name 表确证的本地化族名。
+- **度量**：`measure_text` 是独立 CPU 批量协议，不初始化 GPU。`glyph_outline` 在 em 尺度读取精细轮廓，不要改回
+  `SkFont::getPath` 的 64px 归一化或像素字号的 FT advance 回调，接近整数边界的单元宽度会被截断 1px。
+- **行框与基线**：ascent/descent 在 USE_TYPO_METRICS 时取 OS/2 typo，否则取 OS/2 win，不用 hhea。字体基线度量始终查询主字字体
+  （没有实际字形时也要查），不能用字形墨迹或首字字体代替；源行框取整源实际使用的字体槽，所有单元共享同一最终基线。
+- **单元字形**：普通单元按 nominal cmap/hmtx 排列；含补充平面字符，或多码点且含 Mn/Mc/Me/ZWJ 的单元才做 OpenType 塑形。
+  单元框始终取源 nominal 字形的 advance 与首尾 bearing，不要恢复整词 ligature/kerning。
+- **字体回退**：正文、角色与上下注音共用同一条显式候选链。单元内混排只在 ICU 字素与全部候选 HB cluster 的共同边界
+  换 face，并保留整个单元的时钟；连接文字、IPA、ZWJ、emoji 不混排。彩色 emoji 由回退字体画成单色轮廓；
+  带彩色图层的字形不能把单色基底当成完整结果。
+- **浊音与附加符**：U+3099/U+309A 保留基字与标记并使用字体 GPOS，字素不可拆分，不能为此切换字体、改写原文或改时钟。
+  注音中的独立附加符按 `ruby/skia_standalone_marks.py` 的码位开放，不插入占位圆圈，native 按 Unicode 码点检查。
 
-   P05 已交付字体/度量底座（实施计划 §14.10），尚未完成整个阶段。`src/skia/text`
-   使用锁定的 FreeType/HarfBuzz/ICU；字体以内容摘要、face、实际 axes、字号与粗斜体/
-   stretch 标识，不使用系统隐式 fallback。`measure_text` 是独立 CPU 批量协议，
-   不调用 GPU 初始化；Windows 必须保留构建产物旁的 `icudtl.dat`。Python
-   `native/skia_text.py` 与 `engine/text/metric_snapshot.py` 提供度量客户端和不可变
-   快照，layout orchestrator 通过显式 resolver 接收逐字区间。现有 D2D/Qt 调用者
-   仍显式传入原 resolver，生产行为不变。P05.4 的单行子集已实际接入
-   `engine/render/skia_ir.py`：复用共享整数单元宽度策略、时间/窗口计划，输出最终
-   字形坐标和区间；native `backends/skia/resolved_input` 校验字体摘要、塑形与 cluster
-   快照后消费最终几何，禁止重新分配时间。legacy 按墨迹包络居中，不按 advance
-   或单元总宽居中。完整 P05.4/P05 及 D2D 画质预算尚未通过，见实施计划 §14.11。
-   `gpu/context_options.h` 统一 owned/borrowed Vulkan/Metal 的精细覆盖策略，禁用
-   Ganesh 内部 MSAA 与距离场路径近似；不能把低档覆盖或宽松的冒烟比较当最终画质验收。
-   P05.5 字体槽子集见实施计划 §14.12：`engine/text/font_slots.py` 复用既有整歌词单元
-   英数分类与继承，`skia_metrics.py` 按字体实例/文本去重，一次批量获取度量；字体基线度量
-   始终查询主字字体，不能用实际字形墨迹或首字字体代替。外部源布局行框现按 §14.26
-   取整源实际使用的槽位；所有单元仍共享同一最终基线。布局子协议已为 v2：
-   根级 `runs` 表、逐字 `run_index`，客户端须检查 `resolved_layout_schema=2`；旧 sidecar
-   明确拒绝。主字无实际字形时也必须查询其独立 `font_metrics`，并将其内容身份纳入缓存键。
-   P05.5 单行定位扩展见 §14.13：`engine/layout/line/skia_placement.py` 只计算最终锚点，
-   legacy 锚定墨迹，N3 锚定单元网格；共享 `alignment.py` 保持原调用者语义。
-   客户端还须检查 `p05_single_line_placement` 能力，不能让旧 sidecar 静默接受新布局。
-   `src/skia/text/glyph_outline.*` 使用锁定 FreeType 的公开接口，在 em 尺度读取精细轮廓；
-   不要改回 `SkFont::getPath` 的默认 64px 归一化再放大，它会使接近整数边界的单元宽度
-   被截断多丢 1px。常规字体使用 `skia-m150-hb-ft-v7`（§14.107 校准合成斜体轮廓与侧边距），
-   合成粗体使用 `skia-m150-hb-ft-v9`（§14.269 校准字形推进，§14.404 校准轮廓墨迹范围）；行框 ascent/descent 与 GPU 相同，
-   USE_TYPO_METRICS 时取 OS/2 typo、否则取 OS/2 win（不用 hhea），`vertical_metrics_schema=1` 协商；COLR 字形即使有非空
-   单色基底也仍属未支持的彩色绘制，不能把基底当成完整结果。
-   P05.5 行内角色子集见 §14.14：`style_for_role_in_layout` 已原样移到纯
-   `engine/style/style_semantics.py`，旧 text/layout 入口保留导出；角色视觉覆盖必须保留
-   当前布局的字间距、空格和 AllowBiting。度量快照键必须含逐字角色标签，不能把
-   同文不同角色的行混为一份度量；字体基线度量与外部行框分开，后者以 §14.26 为准。`ResolvedCell` 持有最终
-   before/after 实色，不再用一个行颜色覆盖所有角色；核心不解析角色名或查字体。
-   客户端还须检查 `p05_inline_roles` 能力；规范字体资源以 `skia_layout.fonts/runs`
-   为准，不依赖旧 D2D 字体提示。角色描边、渐变、装饰与特效仍由门禁拒绝。
-   P05 固定行网格子集见 §14.15：`engine/layout/display/skia_schedule.py` 注入共享显示
-   求解器，不能自行分页或重写 show-time 规则。`place_horizontal_line` 仅消费最终 lane
-   与规范主字体行框；该批历史上的跨页避让/填充门禁已由 §14.16 的规范几何端口接通。
-   客户端检查 `p05_fixed_row_grid`，Skia IR 入口须在旧解析器归一化之前校验 lane 为
-   0–31 的整数，不能把负数/小数静默改成第 0 行。不要修改共享解析器的 D2D 兼容行为。
-   P05 跨页碰撞/填充见 §14.16：`line/skia_geometry.py` 统一最终字形坐标与正文墨迹包络，
-   `display/skia_collision.py` 只向共享策略供给二维墨迹、基线与页身份；不要另写碰撞或
-   时间压缩算法。显示/页面偏移缓存的 `metrics_identity` 必须带规范字体内容身份，
-   未提供该参数的旧 Qt/D2D 调用者保留原缓存命名空间。行位改变须重新测对应几何。
-   `p05_page_collisions` 下的页面位移窗口传给公共 Skia 核心，按半开时间窗平移整行
-   （路径与 wipe clip 一起移动）；原解析时间和最终字形排版不得在帧循环重算。
-   P05 智能水平布局见 §14.17：`page/skia_smart_horizontal.py` 在配置期按整页计算
-   `center_position` / `equal_margins`，未上屏同行也参与统计；首字符的角色主字槽字号
-   与 Latin 绘制字号不同，不能混用。legacy 用墨迹包络宽，N3 用单元网格宽。
-   所有同行最终 lane 变化时须清页面统计和碰撞几何缓存；不要仅更新本行。
-   持久化 `TrackPagePlan` 是页成员的权威来源，不能重新按容量分组；查询缓存包含
-   页计划签名。客户端检查 `p05_smart_horizontal`，native 帧循环不重新求 SmartHorizon。
-   P05.6 注音准备层见 §14.18：`ruby/style_semantics.py` 是字体槽/角色/描边继承的
-   纯规则来源，Qt `ruby/style.py` 仅构造字体并保留导出；注音 Latin 的 family/weight
-   继承不同于主字 Latin，不要直接套主字槽解析。`ruby/unit_layout.py` 共用已度量单元
-   的对齐、取整与净空规则；`ruby/skia_metrics.py` 使用共用 `text/skia_batch.py` 批量
-   获取规范几何和日文注音槽基线。全英数/空读音也不能改用实际字形基线。
-   这仍是准备层，产品含 ruby 的 Skia 配置继续拒绝；间距/锚点、两层 timing、最终
-   IR/native 绘制、上下 ruby 和完整 reading parts 验收尚未完成，不要提前解除门禁。
-   注音目标/几何准备见 §14.19：`active_rubies_for_line(intervals=...)` 必须消费规范
-   区间，不能回到默认宽度时钟；`ruby/interference.py` 与 `text/cell_positions.py`
-   是共用空间规则，gaps 不改变主字时间。`ruby/skia_geometry.py` 返回局部主字与
-   注音坐标，实际 ruby 基线须取读音各槽最大 box descent，不能直接套日文度量基线。
-   `RubyLineGeometry.anchor` / `ruby_line_position` 的 N3 锚点包含主字网格与全部注音
-   单元盒并集，legacy 仍取主字墨迹；不要按注音 ink 单独平移。产品门禁未解除，
-   页面/SmartHorizon 仍待消费该锚点。§14.19 历史上的两项字体 GPU 对照已在
-   §14.20 闭环并移除 xfail，原 1px 条件不变：字体提示须与实际继承链一致，
-   D2D 注音度量/角色绘制须保留同一 physical resource/axis hint。部分角色没有
-   改动的字体身份槽不得发空 *_axis 清除父样式资源；显式字体修改与 N3 槽重置
-   仍遵守既有清除语义。此修复不代表已经接通 Skia 注音最终 IR/分段走字。
+### 布局与分页
 
-   P05.6 分段时钟见 §14.21：`ruby/skia_timing.py` 消费已选目标和规范区间，按 GPU 等主字
-   单元份额准备两层时钟，保留 GPU float32 中间值与 duration 取整，不能使用 Painter 宽度权重；
-   显式内部边界与首个相交组的所有权须保留。
-   最终 `cells[].wipe_points` 受 `p05_segmented_wipe` / `wipe_schema=1` 门控，公共
-   `effects/wipe_clock.h` 同供 D2D 和 Skia GPU/Raster；时差只在 Qt 边界叠加一次。
-   无曲线单元保持基本时钟，非法曲线拒绝且保留旧场景。初始时刻/内部重复点/零时长边界
-   必须保持已有 GPU 语义；不得在帧循环分配时长。此批仅接通最终主字曲线执行，产品 ruby
-   门禁仍保留，注音字形/组裁剪与页面锚点整体接入尚未完成。
+- **分工**：Python 在配置期算出最终字形坐标、时间区间和行位；native 校验字体摘要、塑形与 cluster 快照后直接消费，
+  帧循环不重新排版、分配时间或求智能水平布局。
+- **锚点**：legacy 按墨迹包络，`n3_1074` 按单元网格；N3 注音行的锚点是主字网格与全部注音单元盒的并集，不要按注音墨迹单独平移。
+  智能水平布局、页面统计与最终摆放必须使用同一锚点。
+- **分页与碰撞只用共享策略**：不要另写分页、show-time、碰撞或时间压缩。`TrackPagePlan` 是页成员的权威来源，不能按容量重新分组。
+  碰撞只取最终正文墨迹，不含注音。页面位移按半开时间窗平移整行，路径与 wipe 裁剪一起移动。
+- **智能水平布局**按整页计算，未上屏的同行也参与；首字符的角色主字槽字号与英数绘制字号不能混用。
+  行位变化须清整页统计与碰撞几何缓存，不要只更新本行。
+- **角色**：`style_for_role_in_layout` 覆盖视觉时必须保留当前布局的字间距、空格和 AllowBiting；度量快照键须含逐字角色标签。
+  角色中未改动的字体槽不得发空 `*_axis` 清掉父样式资源。
 
-   P05.6 注音页面桥接见 §14.22：`layout/plan/skia_plan.py` 统一规范度量与共享计划编排，
-   `SkiaCollisionGeometry` 可注入已准备的 ruby 几何；SmartHorizon 和最终摆放须消费同一
-   legacy 墨迹/N3 单元盒并集锚点。碰撞仍仅取最终正文墨迹，不能把注音顶加入旧策略。
-   页面/显示/计划缓存身份须包含注音字体内容，行位改变须清整页统计；注入时检查正文度量
-   和时间区间，拒绝过期准备。该入口只接通准备几何，产品 ruby 绘制门禁仍保留。
+### 走字与注音
 
-   P05.6 最终注音组见 §14.23：`render/skia_ruby_ir.py` 序列化已准备的字体/坐标/两层时钟，
-   `p05_resolved_ruby` / `ruby_schema=1` 门控最终 `ruby_groups`；原始源注音仍拒绝。
-   `resolved_glyph` 共用正文/注音快照校验，`resolved_ruby` 在 Qt 边界叠加一次时差并取角色实色。
-   公共 `skia/core/wipe_group` 按整组锋面裁剪全部路径，暂停、互斥半透明、完成后释放裁剪与
-   零时长起点须保持 GPU 语义，不能换成独立字形裁剪。门禁仍限制描边/装饰、下方注音、
-   空读音/短语标记、no_wipe/反向和特效；测试探针不是产品源注音近似路径。
+- **时钟只分配一次**：分段时钟由 `ruby/skia_timing.py` 准备，按等主字单元份额、float32 中间值与 duration half-up 取整；
+  时差只在 Qt 边界叠加一次，绘制统一走 `effects/wipe_clock.h`。零时长起点、内部重复点和首个相交组的归属不能改。
+- **终点**：`skia_overlap.line_endpoints` 为正文与注音统一准备重叠终点，只调终点不改时钟；
+  native 先校验原始曲线起止 0/1 再应用，不能用覆盖后的值掩盖非法数据。
+- **注音组**：`ruby_groups` 是最终结果，native 不得重新推导目标、几何或时钟；`skia/core/wipe_group` 按整组锋面裁剪，
+  不能换成逐字形裁剪。注音基线取读音各槽最大 box descent；注音 Latin 的 family/weight 继承与主字 Latin 不同，以 `ruby/style_semantics.py` 为准。
+- **读音单元**：逐单元 NFC，不能按整段读音重组 checkpoint 或跨 part 合成。空读音不伪造字形，`^` 按单元绘制，
+  二者不覆盖正文时钟，也不占用后续读音的时钟；空文本计时单元保留索引与时钟。
+- **下方罗马音**：参考度量来自 `ruby/skia_reference.py` 的固定参考串，不依赖实际歌词；间距走共享 `resolve_ruby_spacing`，
+  不能覆盖主字时间。竖排时下方注音和右至左排列自动关闭。
+- **反向走字**：只改时间顺序与裁剪方向，不移动字形，也不翻转 HarfBuzz 方向；反向行省略上下注音，但下方注音开关仍决定源行框。
+- **右至左排列**：按整单元框移位，不镜像字形、不反转字符串；物理走字方向为 `right_to_left XOR wipe_reverse`。
+  多码点单元只接受 Python 与 native 同表的已验证码位。
+- **整字变色**：以结束阈值切换，不重新分配时间，也不省略重叠终点或组裁剪。
+- **重叠正文层序**：未唱倒序、已唱、正在唱在最上，只改层序。
 
-   P05.6 产品上注音子集见 §14.24：源码 opt-in 的 Skia 预览/导出调用同一最终组编译器，
-   原始 `track.rubies` 保留为来源信息，`p05_upper_ruby` / `upper_ruby_schema=1` 门控新入口。
-   native 只消费已验证的最终逐行组，不得再次调用旧 Qt ruby 目标/几何/时钟投影。
-   §14.18–23 的总门禁是历史状态；当前仅开放正向横排实色无描边上注音，其他组合继续拒绝。
-   共享读音时钟的 `round_boundary` / `split_reading_units` 默认保持原行为，仅 Skia 显式注入
-   GPU duration half-up 和可视字素规则，不能把小假名 fallback 重新按拍分配；
-   不得为对齐 Skia 擅自改变旧生产时钟。保留 4.4.6.1 的源码 opt-in/发布包排除及生产分页隔离。
+### 预览与导出
 
-   P05.6 下方几何准备见 §14.27：`ruby/skia_reference.py` 批量读取固定主字/上下参考串、
-   字体 cap height 和参考墨迹，不依赖实际歌词或 Qt 参考度量；显式字体须覆盖参考字形。
-   源行框缓存须含参考内容身份。上下间距继续调用共享 `resolve_ruby_spacing`，遵循
-   `b6770aad` 的双侧居中槽位与下方墨迹碰撞规则；下方组不能覆盖主字时间。
-   可选 `p05_overlap_wipe` / `overlap_schema=1` 的 `wipe_end_position` 只调整终点，
-   补偿宽度是一个物理像素；无该能力的旧场景行为不变。终端探针不是产品支持，
-   上述是 §14.27 的准备阶段；当前 §14.28 已接通基础实色产品入口，复杂组合仍拒绝。
-   `render/skia_lower_ir.py` 序列化来源和最终实色；产品保留原始上注音并追加下方来源，
-   逐组链接唯一来源索引，native 校验行/目标/文本/时钟范围和 RGBA 字节。客户端必须
-   检查 `p05_lower_ruby` / `lower_ruby_schema=1` 与重叠能力，拒绝旧 sidecar。
-   `serialize_source_baselines=False` 也跳过旧 Qt 下方派生/基线投影；默认 D2D 路径不变。
-
-   P05.6 空读音/短语标记见 §14.29：产品声明 `p05_ruby_markers` / `ruby_marker_schema=1`，
-   源标记保留但不能覆盖正文时钟或占用后续读音的时钟归属；`^` 按实际 GPU 单元绘制，
-   空读音不伪造字形。标记场景复用重叠终点/裁剪能力，Utopia 动画仍属 P07、继续拒绝。
-
-   P05.6 分段字形单元见 §14.30：`RubyUnitClock.units` 保留 part 局部原文/时钟，
-   `glyph_units` 仅逐单元 NFC；几何必须经 `measure_timed_readings` 消费这些单元，不能
-   按整段 reading 重组 checkpoints。需要新投影时声明 `p05_ruby_units` / `ruby_unit_schema=1`，
-   `text` 保留原文，`glyph_text` 必须等于该单元 NFC；native 验证字体/cluster 后仍绘制最终路径。
-   不能跨 part 合成韩文/IPA 单元；独立组合标记的已验收子集见 §14.34，其他组合继续拒绝。
-   P05 显式单元字体回退见 §14.32：`native/SkiaFontResolver` 导出 GUI 预热的物理 face，
-   `TextMeasurementBatch` 按完整字体链去重，正文/角色/上下注音共用同一度量与最终绘制。
-   `font_chain_schema=1` / `p05_font_fallback` 门控逐候选 `font_options`；主字体基线不随缺字改变，
-   缓存身份必须含所有候选实例。一个完整单元须由一个候选 face 覆盖，彩色/位图与单元内跨字体
-   混排仍拒绝。worker 不发现系统字体；只在源码 Skia opt-in 的 GUI 准备层增加预热。
-   §14.32 的单元内混排门禁已由 §14.33 的保守子集扩展：`fallback_ranges` 仅在 ICU 字素与全部
-   候选 HB cluster 的共同边界换 face，`font_shaping` 直接消费锁定 HarfBuzz 的 OpenType 表，
-   `mixed_cell` 组合一次路径且保留整个歌词单元时钟。`p05_mixed_fonts` / `mixed_font_schema=1`
-   门控 `mixed_fallback`，混排字形/单元快照须含严格字节边界、字体索引与内容身份。
-   字体身份现为 `skia-m150-hb-ft-v5`；不能改回像素字号的 Skia FT advance 回调，它使
-   多字单元的近整数墨迹宽度被截断。连接文字/IPA/ZWJ/emoji 的混排仍拒绝。
-   P05.6 单个独立非间距附加符见 §14.34：`ruby/skia_standalone_marks` 只开放单个 Mn 的
-   U+0300–036F（不含 CGJ/双基字连结符）与 U+3099/U+309A。`p05_standalone_marks` /
-   `standalone_mark_schema=1` 门控，须同时使用单元 NFC 与 overlap 终点；标记必须为单字体、
-   单个原位字形，不加占位圆圈，不跨 part 合成，不移动源时钟。多标记、变体选择符、复杂
-   脚本或补充平面标记继续拒绝。native 按 Unicode 码点检查，不能按 UTF-16 半个代理对放行。
-
-   整字变色子集见 §14.35：`p07_no_wipe` / `no_wipe_schema=1` 仅开放实色正向横排。
-   逐行动画覆盖先由既有 IR 编排完成，`ResolvedLine.noWipe` 只向同一 GPU/Raster 核心传值。
-   基本时钟以结束阈值切换，分段时钟只读首/末进度；不可重分配时间或省略 overlap/组裁剪。
-   正文时钟起点（含零时长）before 优先；注音组合扩展见 §14.41，普通 wipe 的零时长规则不改。
-   `p07_zero_ruby_no_wipe` / `zero_ruby_no_wipe_schema=1` 门控 no_wipe 零时长注音；首单元恰好起点时
-   复现 D2D 的 before/after 叠加（半透明 alpha 128→192→128），不能改写为互斥绘制或移动时钟。
-   空源窗口仍省略；反向行仍省略注音，故不要求该能力。Utopia、竖排和其他特效继续拒绝。
-
-   正文反向横排子集见 §14.36：`p05_reverse_wipe` / `reverse_wipe_schema=1`，仅改变演唱方向。
-   最终 `clock_index` 严格等于 n-1-source_index，原字形/run/实色不换位，原区间不重新分时；
-   `render/skia_direction_ir` 只投影一次。native 验证后按时间序准备，公共 `wipeRightToLeft` 只改物理裁剪方向。
-   不得翻转 HarfBuzz 文本方向来实现反向演唱。§14.35 的正向限制由本子集扩展，竖排和其他特效仍拒绝。
-   正文右至左单元排列子集见 §14.42：`p05_horizontal_rtl` / `horizontal_rtl_schema=1`，
-   多码点单元见 §14.44：`p05_horizontal_rtl_cells` / `horizontal_rtl_cell_schema=1`，仅接受 Python/native 同表的已验证码位（2026-11-25 扩至扩展拉丁、补充平面 CJK、全/半角、假名重复符等），
-   上下注音与竖排继续明确拒绝；负字距多码点 RTL 行已由 §14.45 层序修复验证后开放。
-   假名/日文标点单元见 §14.46：`p05_horizontal_rtl_kana_cells` / `horizontal_rtl_kana_schema=1`，仅 nominal 字形子集；
-   组合浊点/半浊点 U+3099/U+309A 在 LTR 也与 GPU 不同（GPU 不合成、无回退定位），RTL 继续拒绝并保留严格预期失败。
-   `skia_geometry` 按整单元框移位，不镜像字形；逻辑单元、字体塑形方向与时间归属不变。
-   物理走字方向为 `right_to_left XOR wipe_reverse`，不能用反转字符串或重新分配时钟实现。
-   重叠正文单元见 §14.45：D2D 按 N3 逐字相位分层（未唱倒序、已唱、正在唱最上），`body_phase_order_schema=1`；
-   公共 core 只改层序，不改单元时钟、裁剪前沿或颜色。§14.44 曾误记为“行级 wipe edge”。
-
-   含注音轨道的反向行见 §14.38：共享选择、下方派生、Painter 与 Qt→GPU 投影对反向行一律省略
-   上/下注音（D2D 中的 ruby 索引重映射不可达），实际 D2D 有/无注音来源像素一致。因此 Skia 保留源注音，
-   反向行最终 `ruby_groups` 必须为空，不能自行发明反向注音时钟或逐字裁剪；下方注音开关仍决定源行框。
-   GPU 对反向行总是应用右至左 overlap 终点：`skia_overlap.reverse_main_endpoints` 按源单元几何准备，
-   终点随几何不随时钟移动。`p05_reverse_overlap` / `reverse_overlap_schema=1` 门控，旧 sidecar 选择前拒绝。
-   正向终点统一策略见 §14.39：`skia_overlap.line_endpoints` 为全部规范横排正文与注音单元准备终点，
-   `p05_overlap_wipe` / `overlap_schema=1` 属基础契约；旧反向入口只是同一实现的窄包装。
-   原 DPR 1.5 结束前 1ms 约 1.05px 缺口已恢复为普通回归，不放宽 1px 预算。
-   native 先校验原始分段曲线起止 0/1，再应用独立 overlap 终点，禁止用覆盖后的值掩盖非法协议。
-
-   字体内容快照生命周期见 §14.37：`SkiaFontResolver.snapshot()` 只缓存本次准备的首次内容摘要，
-   `text/skia_batch.font_snapshot` 是可选端口，IR/plan 的嵌套边界共用同一线程快照，退出即释放。
-   下次准备必须重新读内容，不能用路径/大小/mtime 作为内容身份。axes/模拟/缩放不缓存为摘要。
-   准备中字体改变须由既有 native SHA-256 校验拒绝；不得静默混合批次，帧绘制不读字体。
-
-   应用字体注册生命周期见 §14.40：Skia worker 只查 `prepared_font_instance`，不得重做 Qt 字体发现；
-   字体代际失效必须由 GUI 线程重新准备。Skia G5 预览在 fontDatabaseChanged 后合并准备并重绘，
-   待准备/代际变化使在途旧帧失效；当前真实错误仍上报，重注册可恢复，stop 断开信号并停表。
-   `native/skia_font_aliases` 只接受匹配 face 的 name 表确证的本地化族名，按字体代际失效；
-   不能接受未核验的系统替身，也不能更改共享 family 发现与生产 D2D 行为。
-
-   计时单元字形策略见 §14.43：`cell_glyph_schema=1` 在 ready、measure 请求/响应中强制协商，
-   旧 sidecar 在度量/选择后端前拒绝，v3 快照不能混入 v4。普通单元按 nominal cmap/hmtx 排列，
-   含补充平面字符或多码点含 Mn/Mc/Me/ZWJ 的单元才做 OpenType 塑形；单元框始终取源 nominal
-   字形的 advance/首尾 bearing，混排按各 face 归一化。不能把整词 ligature/kerning 恢复为默认。
-   空文本计时单元见 §14.49：`empty_cell_schema=1`，保留原索引/文本/时钟，无字形无墨迹，单元框沿用 GPU 的无墨迹宽度；
-   不得插入可见字形、合并或丢弃空单元的时钟。
-   `fi` 与分解重音原 LTR 差异已修复为普通回归；RTL 多码点门禁、完整复杂脚本验收仍保留。
-
-   分解式假名浊音见 §14.47。`kana_mark_schema=1` 在 ready 和度量请求/响应中协商；字体几何身份为 v5。
-   U+3099/U+309A 保留基字与标记，使用字体 GPOS；缺 GPOS 时不使用 HB 合成的标记位置。
-   `p05_horizontal_rtl_kana_marks` 要求基础假名能力。RTL 多码点的浊音符已按实际 GPU 放开孤立、连续和非假名基字的写法（实施计划第六轮）。
-   字素保持不可拆分，不能为复现定位把浊音符切到另一字体、改写源文字或改变时钟。
-
-   Skia POSIX 共享帧所有权见 §14.31：Qt detach 在 Linux/macOS 不会自动 unlink。
-   `commands/skia/posix_ring_owner` 持有独占创建的服务端私有 key；客户端读完批次后确认释放，
-   `native/skia_ipc.py` 统一处理确认和退出/abort 兜底。必须检查 `shared_memory_lifecycle_schema=1`。
-   不能提前 unlink 尚未消费的批次，不能只清理正常退出，不能扫描删除其他进程的对象。
-   普通 D2D key 和共享 runtime 保持原行为。
-
-   P03 宿主直画验证入口在 `src/preview/qt_skia`，采用不透明 QQuickWidget 画布。
-   `frontend/preview/quick_graphics_api.select_quick_graphics_api()` 必须在所有顶层
-   Widgets/Quick 窗口创建前调用；Linux 同时请求 swap interval 0，避免已复现的
-   Wayland FIFO 呈现等待。隐藏保留 Qt device，完整设备恢复重建整个宿主；不要
-   将原窗口强制 QRhi purge 当作已验收恢复模式。生命周期、故障影响与硬件门槛
-   见实施计划 §14.8；P04 产品 G5 闭环见 §14.9。P09 正式浮窗直画默认开启
-   （`KROK_SUBTITLE_SKIA_DIRECT_PREVIEW=0` 可关闭）。浮窗、离屏 GPU 和编码前
-   抽样对照见 §14.237；Mac 托管复验见 §14.238 与 §14.244。Linux 真硬件及 Mac 真机仍需
-   阶段验收。P10 按精确帧时间交付，设 `fallback=raster` 时，结构化 GPU 设备错误可清理
-   半成品并从第 0 帧整轮重导。Windows Skia 导出范围复用见 §14.246。复杂工程兼容面及
-   P11 长播结论以实施计划为准。
-
-文档 1 的「当前进度」是 2026-07-13 的快照（渲染后端口径已于 2026-12-05 按退役结果更新）；其余条目与现状冲突时，以下面的「关键约束」和代码为准。
+- `quick_graphics_api.select_quick_graphics_api()` 必须在所有顶层 Widgets/Quick 窗口创建前调用；Linux 同时请求 swap interval 0，
+  避免 Wayland FIFO 呈现等待。
+- 隐藏预览时保留 Qt device，完整设备恢复要重建整个宿主；不要把强制 QRhi purge 原窗口当作恢复方式。
+- `gpu/context_options.h` 禁用 Ganesh 内部 MSAA 与距离场路径近似，不能为性能放宽字幕边缘覆盖。
+- 导出按精确帧时间交付；GPU 设备故障时清理半成品，改用 Raster 从第 0 帧整轮重导。
 
 ### 关键约束
 

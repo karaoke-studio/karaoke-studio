@@ -12,7 +12,11 @@
 namespace krok::subtitle::native {
 namespace {
 // Scene-local bounds: a configure never holds more than these decoded pixels.
-constexpr std::size_t kMaxImages = 64;
+// An N3 @Emoji singer can use two distinct small PNGs. Keep their keys
+// independent of the multi-frame limit, including failed lookups. All
+// decoded pixels still count against the same scene-wide byte budget.
+constexpr std::size_t kMaxStaticImages = 4096;
+constexpr std::size_t kMaxSequences = 64;
 constexpr int kMaxSide = 8192;
 constexpr std::size_t kMaxBytes = std::size_t(256) << 20;
 constexpr int kMaxImageFrames = 4096;
@@ -59,7 +63,7 @@ sk_sp<SkImage> SkiaImageFillCache::staticImage(const std::wstring& path, std::ui
     if (path.empty()) return {};
     const Key key{path, modifiedMs, size};
     if (const auto found = images_.find(key); found != images_.end()) return found->second;
-    if (images_.size() + scanlineImages_.size() + guideAnimations_.size() >= kMaxImages) return {};
+    if (images_.size() >= kMaxStaticImages) return {};
     auto image = decode(path);
     const std::size_t bytes = image ? imageBytes(image->width(), image->height()) : 0;
     if (!reserveDecodedBytes(bytes)) image = nullptr;
@@ -72,7 +76,7 @@ std::shared_ptr<const ::subtitle::skia::BitmapGuideAnimation> SkiaImageFillCache
         const std::wstring& path, std::uint64_t modifiedMs, std::uint64_t size) {
     const Key key{path, modifiedMs, size};
     if (const auto found = guideAnimations_.find(key); found != guideAnimations_.end()) return found->second;
-    if (images_.size() + scanlineImages_.size() + guideAnimations_.size() >= kMaxImages) return {};
+    if (scanlineImages_.size() + guideAnimations_.size() >= kMaxSequences) return {};
     QImageReader reader(QString::fromStdWString(path));
     reader.setAutoTransform(false);
     const auto dimensions = reader.size();
@@ -112,7 +116,7 @@ std::shared_ptr<const ::subtitle::skia::ScanlineImage> SkiaImageFillCache::scanl
         style.scanlineColor, style.scanlineImageTintStrength, style.scanlineImageTint, style.scanlineImageBandEnabled};
     for (const auto& [cached, image] : scanlineImages_)
         if (cached == key) return image;
-    if (images_.size() + scanlineImages_.size() + guideAnimations_.size() >= kMaxImages) return {};
+    if (scanlineImages_.size() + guideAnimations_.size() >= kMaxSequences) return {};
 
     using ::subtitle::skia::ScanlineImage;
     const auto load = [&]() -> std::shared_ptr<const ScanlineImage> {

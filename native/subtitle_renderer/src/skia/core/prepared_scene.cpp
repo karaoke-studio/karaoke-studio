@@ -210,7 +210,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                                               : nullptr, cell.bodyPaintIndex, cell.strokeFlashStrength, cell.strokeFlashColor});
         }
         for (const auto& group : source.roleGlows) {
-            auto layers = PreparedGlow::prepare(group.glow, false);
+            auto layers = PreparedGlow::prepare(group.glow);
             for (auto index : group.cells) {
                 if (index >= line.cells.size()) throw std::runtime_error("Skia 角色光晕单元索引无效");
                 const auto& cell = line.cells[index];
@@ -264,7 +264,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 // 横排仅在同一角色的前后态光晕及描边宽度均相同时合批；渐变和纹理仍按字形绑定。
                 if (!entry.parameters || (!source.vertical && *entry.parameters != *group.glow)) {
                     entry = {lane.size(), 0, group.glow};
-                    lane.push_back({PreparedGlow::prepare(*group.glow, false), {}});
+                    lane.push_back({PreparedGlow::prepare(*group.glow), {}});
                     if (rubyUtopiaEntry)
                         for (auto& phase : lane.back().phases) phase.prepareBytePasses();
                 }

@@ -300,9 +300,9 @@
       "Image guide symbol",
       "画像ガイド記号"
     ],
-    "走字前图片在走字到达前显示，走字后图片在走字经过后显示。走字前留空时走字到达前保持透明；走字后留空时一直显示走字前图片，勾选「走字后透明」则唱过后变透明。两侧都留空则无法应用。走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项无效。": [
-      "Set the images shown before and after the wipe. With no before-wipe image, the guide stays transparent until the wipe arrives. With no after-wipe image, the before-wipe image stays on screen unless Clear after wipe is checked. Choose at least one image. A before-wipe SVG stays vector and overrides the after image and bitmap options.",
-      "ワイプ前後に表示する画像を指定します。ワイプ前が空欄の場合、ワイプが届くまで透明です。ワイプ後が空欄の場合はワイプ前の画像を表示し続けます。「ワイプ後は透明」をオンにするとワイプ後に透明になります。少なくとも1枚選択してください。ワイプ前に SVG を選ぶとベクターを使用し、ワイプ後の画像とビットマップ設定は無効になります。"
+    "走字前图片在走字到达前显示，走字后图片在走字经过后显示。走字前留空时走字到达前保持透明；走字后留空时一直显示走字前图片，勾选「走字后透明」则唱过后变透明。两侧都留空则无法应用。走字前选择 SVG 时保留矢量轮廓，可调缩放、偏移和余白，忽略走字后图片。": [
+      "Set the images shown before and after the wipe. With no before-wipe image, the guide stays transparent until the wipe arrives. With no after-wipe image, the before-wipe image stays on screen unless Clear after wipe is checked. Choose at least one image. A before-wipe SVG keeps its vector outline and supports zoom, offsets and margins. The after-wipe image is ignored.",
+      "ワイプ前後に表示する画像を指定します。ワイプ前が空欄の場合、ワイプが届くまで透明です。ワイプ後が空欄の場合はワイプ前の画像を表示し続けます。「ワイプ後は透明」をオンにするとワイプ後に透明になります。少なくとも1枚選択してください。ワイプ前に SVG を選ぶと、ベクターのまま倍率、位置、余白を調整できます。ワイプ後の画像は使用されません。"
     ],
     "留空 = 走字前透明；可选 SVG（保持矢量替换）": [
       "Blank for transparency, or choose an SVG to keep it vector",
@@ -344,9 +344,9 @@
       "Detect guide markers",
       "ガイドマーカーを一括検出"
     ],
-    "默认识别歌词行开头的连续同名打轴单元；可选择搜索句中标记。原始字幕文件不会被修改，导唱符会保留每个标记的原始时间。\n走字前 / 走字后图片均可留空，至少选择一张；走字前留空则走字到达前透明，走字后留空则沿用走字前图片（勾选「走字后透明」则唱过后透明）。走字前选择 SVG 时按矢量导唱符替换，走字后图片与选项对其无效。": [
-      "Find repeated timing units with the same name at the start of a lyric line, or search within lines. Original lyrics and marker times are preserved. Choose at least one image. A blank before-wipe side stays transparent until the wipe arrives; a blank after-wipe side keeps the before-wipe image unless Clear after wipe is checked. A before-wipe SVG overrides the other image and bitmap options.",
-      "行頭で同名のタイミング単位が連続する部分を検出します。行の途中も検索できます。元の歌詞とマーカーの時刻は保持されます。前後いずれかの画像を選んでください。ワイプ前が空欄ならワイプが届くまで透明、ワイプ後が空欄ならワイプ前の画像を表示し続けます（「ワイプ後は透明」で透明にできます）。ワイプ前が SVG の場合、後の画像とビットマップ設定は使用しません。"
+    "默认识别歌词行开头的连续同名打轴单元；可选择搜索句中标记。原始字幕文件不会被修改，导唱符会保留每个标记的原始时间。\n走字前 / 走字后图片均可留空，至少选择一张；走字前留空则走字到达前透明，走字后留空则沿用走字前图片（勾选「走字后透明」则唱过后透明）。走字前选择 SVG 时保留矢量轮廓，可调缩放、偏移和余白，忽略走字后图片。": [
+      "Find repeated timing units with the same name at the start of a lyric line, or search within lines. Original lyrics and marker times are preserved. Choose at least one image. A blank before-wipe side stays transparent until the wipe arrives; a blank after-wipe side keeps the before-wipe image unless Clear after wipe is checked. A before-wipe SVG keeps its vector outline and supports zoom, offsets and margins. The after-wipe image is ignored.",
+      "行頭で同名のタイミング単位が連続する部分を検出します。行の途中も検索できます。元の歌詞とマーカーの時刻は保持されます。前後いずれかの画像を選んでください。ワイプ前が空欄ならワイプが届くまで透明、ワイプ後が空欄ならワイプ前の画像を表示し続けます（「ワイプ後は透明」で透明にできます）。ワイプ前に SVG を選ぶと、ベクターのまま倍率、位置、余白を調整できます。ワイプ後の画像は使用されません。"
     ],
     "自动检测：": [
       "Detected markers",

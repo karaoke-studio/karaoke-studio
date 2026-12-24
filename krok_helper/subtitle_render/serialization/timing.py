@@ -229,12 +229,12 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
         exit_ = "fade"
     valid_entry = {
         *VISUAL_EXIT_LABELS,
-        "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+        "inherit", "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
         "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
     valid_exit = {
         *VISUAL_EXIT_LABELS,
-        "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
+        "inherit", "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
         "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
     if entry not in valid_entry or exit_ not in valid_exit:
@@ -317,19 +317,24 @@ def guide_symbol_to_dict(symbol: Optional[GuideSymbol]) -> Optional[dict[str, ob
     }
     if symbol.replacement_anchor:
         data["replacement_anchor"] = list(symbol.replacement_anchor)
-    if symbol.kind != "vector" or symbol.bitmap_before_path:
+    bitmap = symbol.kind != "vector" or symbol.bitmap_before_path
+    if (bitmap or symbol.bitmap_zoom_percent != 100 or symbol.bitmap_margin_left_px
+            or symbol.bitmap_margin_right_px or symbol.bitmap_margin_bottom_px):
+        data.update(
+            bitmap_zoom_percent=max(int(symbol.bitmap_zoom_percent), 1),
+            bitmap_margin_left_px=int(symbol.bitmap_margin_left_px),
+            bitmap_margin_right_px=int(symbol.bitmap_margin_right_px),
+            bitmap_margin_bottom_px=int(symbol.bitmap_margin_bottom_px),
+        )
+    if bitmap:
         data.update(
             {
                 "kind": symbol.kind,
                 "bitmap_before_path": symbol.bitmap_before_path,
                 "bitmap_after_path": symbol.bitmap_after_path,
-                "bitmap_zoom_percent": max(int(symbol.bitmap_zoom_percent), 1),
                 "bitmap_fix_size": bool(symbol.bitmap_fix_size),
                 "bitmap_no_decor": bool(symbol.bitmap_no_decor),
                 "bitmap_force_wipe_decor": bool(symbol.bitmap_force_wipe_decor),
-                "bitmap_margin_left_px": int(symbol.bitmap_margin_left_px),
-                "bitmap_margin_right_px": int(symbol.bitmap_margin_right_px),
-                "bitmap_margin_bottom_px": int(symbol.bitmap_margin_bottom_px),
                 "prefix_timing": symbol.prefix_timing,
             }
         )

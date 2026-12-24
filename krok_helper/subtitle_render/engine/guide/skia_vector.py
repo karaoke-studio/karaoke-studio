@@ -186,11 +186,27 @@ def compose_vector_guides(plan_lines, ir):
     features.extend(sorted(required))
 
 
-def vector_guide_metrics(glyph, size, font_metrics, glyph_id):
-    """Cell metrics payload: glyphless, keyed by the deduplicated glyph table id."""
+def vector_guide_metrics(glyph, size, font_metrics, glyph_id, symbol):
+    """Keep pixel placement on the cell so differently sized guides share one outline."""
+    zoom = max(int(symbol.bitmap_zoom_percent), 1)
+    left = int(symbol.bitmap_margin_left_px)
+    right = int(symbol.bitmap_margin_right_px)
+    bottom = int(symbol.bitmap_margin_bottom_px)
+    size = max(size * zoom / 100, 1.0)
     ink = vector_guide_ink(glyph, size)
-    return {'advance': vector_guide_advance(glyph, size), 'ascent': float(font_metrics['ascent']),
-            'descent': float(font_metrics['descent']), 'leading': float(font_metrics.get('leading', 0.0)),
-            'ink': list(ink) if ink else [0.0, 0.0, 0.0, 0.0], 'glyphs': [], 'outline_available': True,
-            'design_advance': 0.0, 'design_left_bearing': 0.0, 'design_right_bearing': 0.0,
-            'font_identity': f'vector:{glyph_id}', 'vector_glyph_id': glyph_id, 'selected_font': 0}
+    metrics = {
+        'advance': max(vector_guide_advance(glyph, size) + left + right, 0.0),
+        'ascent': float(font_metrics['ascent']), 'descent': float(font_metrics['descent']),
+        'leading': float(font_metrics.get('leading', 0.0)),
+        'ink': ([ink[0] + left, ink[1] - bottom, ink[2] + left, ink[3] - bottom]
+                if ink else [0.0, 0.0, 0.0, 0.0]),
+        'glyphs': [], 'outline_available': True,
+        'design_advance': 0.0, 'design_left_bearing': 0.0, 'design_right_bearing': 0.0,
+        'font_identity': f'vector:{glyph_id}', 'vector_glyph_id': glyph_id, 'selected_font': 0,
+    }
+    if zoom != 100 or left or right or bottom:
+        metrics['vector_layout'] = {
+            'zoom_percent': zoom, 'margin_left_px': left, 'margin_right_px': right,
+            'margin_bottom_px': bottom,
+        }
+    return metrics

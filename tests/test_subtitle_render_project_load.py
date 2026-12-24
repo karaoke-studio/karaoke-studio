@@ -103,11 +103,10 @@ def test_legacy_reverse_scanline_disk_roundtrip_for_main_and_extra_sources(tmp_p
 
 
 def test_migrated_reverse_scanline_can_be_explicitly_enabled():
-    from types import SimpleNamespace
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
     from krok_helper.subtitle_render.domain.models import (
         effective_karaoke_scanline, style_with_line_animation,
     )
-    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
 
     payload = {
         "style": {"karaoke_anim": "none", "reverse_karaoke_anim": "none"},
@@ -119,21 +118,14 @@ def test_migrated_reverse_scanline_can_be_explicitly_enabled():
     plan = ProjectLoadPlan.from_data(payload)
     track = TimingTrack(lines=[TimingLine(chars=[TimingChar("A", 0)], end_ms=1000)])
     apply_track_project_data(track, plan.style, payload)
-    old = track.lines[0].animation_override
-    requested = replace(old, scanline_enabled=True, scanline_legacy=False)
-    host = SimpleNamespace(
-        _active_source_index=0, _track_by_index=lambda _: track,
-        _undo_stack=[], _redo_stack=[],
-        _refresh_after_display_edit=lambda _: None,
-        _lyrics_panel=SimpleNamespace(refresh_row_effect=lambda _: None),
-    )
-    SubtitleRenderWindow._on_line_animation_override_requested(host, [0], requested)
-    assert len(host._undo_stack) == 1
-    assert effective_karaoke_scanline(style_with_line_animation(plan.style, track.lines[0]))
-    assert SubtitleRenderWindow._restore_animation_overrides(host, 0, (0,), (old,))
-    assert not effective_karaoke_scanline(style_with_line_animation(plan.style, track.lines[0]))
-    assert SubtitleRenderWindow._restore_animation_overrides(host, 0, (0,), (requested,))
-    assert effective_karaoke_scanline(style_with_line_animation(plan.style, track.lines[0]))
+    line = track.lines[0]
+    old = LineEffects.of(line)
+    assert not effective_karaoke_scanline(style_with_line_animation(plan.style, line))
+    requested = old.with_choices(scanline_enabled=True)
+    assert requested != old
+    for effects, shown in ((requested, True), (old, False), (requested, True)):
+        effects.write_to(line)
+        assert effective_karaoke_scanline(style_with_line_animation(plan.style, line)) is shown
 
 
 def test_project_load_plan_resolves_legacy_style_reference_height() -> None:

@@ -25,6 +25,7 @@ from krok_helper.subtitle_render.domain.models import (
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, KaraokeColors, PaintFill
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError, SharedFrameRingReader
 from skia_reference import SkiaRasterReference
+from test_subtitle_skia_text import font
 from krok_helper.subtitle_render.native.sidecar import SidecarProcess
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
 
@@ -167,6 +168,37 @@ def test_multiline_title_keeps_blank_row_and_per_row_alignment(binary, target):
     assert frames[1][:120, :200, 3].any() and frames[1][140:260, 440:, 3].any()
     assert not frames[1][100:140, :, 3].any()
     assert not frames[2].any() and np.array_equal(frames[1], frames[-1])
+
+
+@pytest.mark.parametrize('target', ['raster', 'gpu'])
+def test_title_outer_whitespace_moves_visible_text(binary, font, target):
+    from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
+    from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
+    from test_subtitle_skia_ruby_groups import configure
+
+    track, style = sample()
+    track = replace(track, meta=replace(track.meta, offset_ms=5000))
+    with SkiaTextMetricsProcess(binary) as metrics, \
+            SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def bounds(text, vertical, horizontal):
+            layout = LyricsLayout(layout_id='title', line_y_position=vertical, line_y_margin_px=30, line_gap_px=10,
+                                  horizontal_margin_px=40, line_alignments=[horizontal], space_width_percent=50)
+            title = replace(solid_title(style), text_template=text, layout_index=1, font_size_px=60)
+            scene = replace(style, title_overlays=[title], layouts=[layout], custom_style_schemes={})
+            configure(process, build_skia_render_ir(
+                track, scene, measure=metrics.measure, resolve_font=lambda _: ({'path': str(font)}, {}),
+                width=640, height=360, fps=60))
+            ys, xs = np.nonzero(collect(process, [600])[0][0][..., 3])
+            return np.array([xs.min(), xs.max(), ys.min(), ys.max()])
+
+        # 空格宽 60 * 50% = 30px；空行高 60px，加行距 10px。
+        left = bounds('AB', 'top', 'left')
+        assert np.array_equal(bounds('  AB', 'top', 'left') - left, [60, 60, 0, 0])
+        assert np.array_equal(bounds('\nAB', 'top', 'left') - left, [0, 0, 70, 70])
+        assert np.array_equal(bounds('\tAB', 'top', 'left') - left, [30, 30, 0, 0])
+        assert bounds(' \nAB', 'top', 'left')[2] > left[3]
+        right = bounds('AB', 'bottom', 'right')
+        assert np.array_equal(bounds('AB  \n', 'bottom', 'right') - right, [-60, -60, -70, -70])
 
 
 @pytest.mark.parametrize('anchor', ['top', 'center', 'bottom'])
@@ -1629,3 +1661,31 @@ def test_unsupported_product_export_reports_the_error(binary, monkeypatch, tmp_p
         renderer.render_subtitle_video(job, ffmpeg_dir=Path(ffmpeg).parent, logger=logs.append)
     assert not job.output_path.exists()
     assert not any('回退到旧渲染器' in line for line in logs)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('layer', ['text', 'stroke', 'stroke2', 'shadow'])
+@pytest.mark.parametrize('speed', [0, 100])
+def test_title_role_material_uses_playback_clock(binary, target, layer, speed):
+    """Title role materials animate and seek without taking the sung palette."""
+    track, style = role_title(outlined=True)
+    title = replace(style.title_overlays[0], text_template='Skia',
+                    char_role_labels=[['accent'] * 4],
+                    custom_windows=[TitleTimeWindow(300, 1800, 0, 0)])
+    role = style.custom_style_schemes['accent']
+    material = PaintFill(mode='material', color='#88CCFF', material_kind='chrome',
+                         material_speed_pct=speed)
+    before = replace(role.karaoke_colors.before, **{layer: material})
+    after = KaraokeColorState(text=PaintFill(color='#00FF00'))
+    role = replace(role, karaoke_colors=KaraokeColors(before=before, after=after),
+                   decoration_kind='shadow' if layer == 'shadow' else 'none',
+                   shadow_offset_x=35, shadow_offset_y=25)
+    style = replace(style, title_overlays=[title], custom_style_schemes={'accent': role})
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, fps=60)
+        (early, late, replay, hidden), _ = collect(process, [500, 1300, 500, 1900])
+    assert early.any() and late.any()
+    assert np.array_equal(early, replay)
+    assert not hidden.any()
+    assert np.array_equal(early, late) == (speed == 0)
+    assert not ((late[..., 1] > 240) & (late[..., 0] < 10) & (late[..., 2] < 10) & (late[..., 3] > 200)).any()

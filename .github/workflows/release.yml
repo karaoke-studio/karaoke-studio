@@ -458,12 +458,20 @@ jobs:
             "$RUNNER_TEMP/aqt-venv/bin/python" -m aqt install-qt linux desktop 6.11.0 linux_gcc_64 --archives qtbase qtdeclarative icu --outputdir ~/qt-krok
           fi
 
+      # Ubuntu 更新 g++-12 时会换掉 libstdc++ 头文件，ninja 随即把缓存里的 1339 个 C++ 目标全部
+      # 重编（5～13 分钟）；键不变就算命中、不会回存，之后每次都要重编。所以键里带上它的版本。
+      - name: Identify the C++ standard library for the Skia cache
+        id: libstdcxx
+        run: echo "version=$(dpkg-query -W -f='${Version}' g++-12)" >> "$GITHUB_OUTPUT"
+
+      # restore-keys：新版本的缓存还没在 main 上存好时，先用旧缓存（源码和工具仍可复用）。
       - name: Restore Skia dependencies
         id: skia-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
-          key: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          key: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}-${{ steps.libstdcxx.outputs.version }}
+          restore-keys: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
 
       - name: Fetch previous Linux package for v2 delta
         shell: bash

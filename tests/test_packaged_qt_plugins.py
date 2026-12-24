@@ -54,6 +54,14 @@ def test_macos_package_keeps_the_tiff_plugin() -> None:
     assert "libqtiff" not in removed
 
 
+def test_macos_package_keeps_sug_sources_out_of_frameworks() -> None:
+    """codesign rejects plain files under Contents/Frameworks (v5.0.6 release failure)."""
+    text = (SCRIPT.parent / "build_macos.command").read_text(encoding="utf-8")
+    assert 'SUG_DST="$APP_DIST/Contents/Resources/strange_uta_game"' in text
+    assert 'ln -s "../../Resources/strange_uta_game/$name" "$SUG_LINKS/$name"' in text
+    assert '"strange_uta_game/bass/macos/libbass.dylib"' in text
+
+
 def test_linux_package_uses_host_alsa_and_patches_qt_va_symbol() -> None:
     linux_script = (SCRIPT.parent / "build_linux.sh").read_text(encoding="utf-8")
     shim = (SCRIPT.parent / "linux_va_compat.c").read_text(encoding="utf-8")

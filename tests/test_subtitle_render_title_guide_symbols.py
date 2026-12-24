@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication
 from krok_helper.subtitle_render.domain.models import (
     Style,
     TitleOverlay,
+    assign_role_to_title_rows,
     migrate_title_guide_symbols,
     normalize_title_guide_symbols,
     style_from_dict,
@@ -28,6 +29,11 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingLine,
     TimingTrack,
     TimingTrackMeta,
+)
+from krok_helper.subtitle_render.engine.render.render_ir import title_to_ir
+from krok_helper.subtitle_render.engine.style.title_semantics import (
+    resolve_title_text,
+    title_available_tags,
 )
 from krok_helper.subtitle_render.frontend.editor.lyrics_list import (
     LyricsPanel,
@@ -255,10 +261,6 @@ def test_title_guide_symbols_migrate_on_unit_basis():
 
 
 def test_resolve_title_text_composes_metadata_combining_marks():
-    from krok_helper.subtitle_render.engine.style.title_semantics import (
-        resolve_title_text,
-    )
-
     track = _title_track()
     track.meta = TimingTrackMeta(title="テ\u3099スト", artist="う\u3099")
     title = TitleOverlay(enabled=True, text_template="{title} / {artist}")
@@ -266,3 +268,106 @@ def test_resolve_title_text_composes_metadata_combining_marks():
     assert "デ" in text and "ゔ" in text
 
 
+def test_title_preserves_literal_punctuation():
+    text = "輝く世界の魔法 –Magical Step Forward Remix–\n~Ver.~"
+    assert resolve_title_text(TitleOverlay(text_template=text), TimingTrack()) == text
+
+
+def test_default_title_without_artist_keeps_the_song_name():
+    track = TimingTrack(meta=TimingTrackMeta(title="–Remix–"))
+    assert resolve_title_text(TitleOverlay(), track) == "–Remix–"
+
+
+@pytest.mark.parametrize(
+    "song, artist, album, expected",
+    [
+        ("A", "B", "C", "A - B - C"),
+        (None, "B", "C", "B - C"),
+        ("A", None, "C", "A - C"),
+        ("A", "B", None, "A - B"),
+        (None, None, "C", "C"),
+        ("A", None, None, "A"),
+        (None, "B", None, "B"),
+        (None, None, None, ""),
+    ],
+)
+def test_title_joins_only_populated_fields(song, artist, album, expected):
+    track = TimingTrack(meta=TimingTrackMeta(title=song, artist=artist, album=album))
+    title = TitleOverlay(text_template="{title} - {artist} - {album}")
+    assert resolve_title_text(title, track) == expected
+
+
+def test_title_keeps_the_separator_before_the_next_value_on_each_line():
+    track = TimingTrack(meta=TimingTrackMeta(title="曲名", album="专辑"))
+    title = TitleOverlay(text_template="~{title} / {artist} ・ {album}~\n{artist} | {title}")
+    assert resolve_title_text(title, track) == "~曲名 ・ 专辑~\n曲名"
+
+
+def test_title_distinguishes_empty_custom_tags_from_unknown_tags():
+    track = TimingTrack(meta=TimingTrackMeta(custom=["@Band=乐队", "@Vocal="]))
+    title = TitleOverlay(text_template="{band} / {Vocal}\n{Unknown}（{vocal}）")
+    assert resolve_title_text(title, track) == "乐队\n{Unknown}（）"
+    assert title_available_tags(track) == [("Band", "乐队")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["  A  B  ", "\u3000\u3000曲名\n歌手\u3000", "\n\n曲名\n\n歌手\n\n", " \n曲名\n\u3000"],
+)
+def test_title_keeps_authored_outer_whitespace(text):
+    assert resolve_title_text(TitleOverlay(text_template=text), _title_track()) == text
+
+
+@pytest.mark.parametrize(
+    "template, expected",
+    [
+        ("\n\u3000{title}  \n", "\n\u3000曲名  \n"),
+        # 空标签与文字之间的空白去掉，外侧手写的空白保留。
+        ("\u3000作词 {vocal}", "\u3000作词"),
+        ("\u3000{vocal} 作曲", "\u3000作曲"),
+        ("{title} {vocal}\u3000", "曲名\u3000"),
+        ("{title}\n\n{vocal}", "曲名"),
+        ("\n{vocal}\n\n{title}\n", "\n曲名\n"),
+        ("{title}\n{vocal}\n{artist}", "曲名\n\n歌手"),
+        # 没有可见文字时按空标题处理。
+        (" \n{vocal}\n\u3000", ""),
+    ],
+)
+def test_title_cleans_only_blanks_left_by_empty_tags(template, expected):
+    track = _title_track()
+    track.meta = replace(track.meta, custom=["@Vocal="])
+    assert resolve_title_text(TitleOverlay(text_template=template), track) == expected
+
+
+def test_title_control_characters_become_spaces():
+    """渲染器拒绝控制字符；粘贴进来的制表符不能让整个画面报错。"""
+    title = TitleOverlay(text_template="\tA\tB\r\nC")
+    assert resolve_title_text(title, _title_track()) == " A B \nC"
+
+
+def test_title_outer_whitespace_keeps_roles_and_guides_aligned():
+    symbol = _bitmap_symbol("a.png")
+    title = TitleOverlay(
+        enabled=True,
+        text_template="\n  AB\nC",
+        char_role_labels=[[], [None, None, "主唱", "副唱"], ["副唱"]],
+        guide_symbols={1: symbol},
+        inline_guide_symbols={(1, 3): symbol},
+    )
+    ir = title_to_ir(_title_track(), Style(), overlay=title, duration_ms=60000)
+    assert ir["text"] == "\n  AB\nC"
+    assert ir["resolved_role_labels"] == [[], [None, None, "主唱", "副唱"], ["副唱"]]
+    assert [row for row, _ in ir["guide_symbols"]] == [1]
+    assert [(row, index) for row, index, _ in ir["inline_guide_symbols"]] == [(1, 3)]
+
+
+def test_title_list_rows_match_the_template_after_leading_blank_row(qapp):
+    """列表按显示文字列行，选中的行号要能直接用来改模板里的同一行。"""
+    title = TitleOverlay(enabled=True, text_template="\n曲名\n歌手")
+    shown = resolve_title_text(title, _title_track())
+    panel = LyricsPanel()
+    panel.set_title(replace(title, text_template=shown))
+    rows = ["".join(char.text for char in line.chars) for line in panel._track.lines]
+    assert rows == ["", "曲名", "歌手"]
+    assignment = assign_role_to_title_rows(title, [rows.index("曲名")], "主唱")
+    assert assignment.title.char_role_labels == [[], ["主唱", "主唱"], [None, None]]

@@ -62,16 +62,25 @@ def local_line_geometry(measured, style, *, char_gaps=None, letter_spacings=None
     ink = (min(b[0] for b in ink_boxes), min(b[1] for b in ink_boxes),
            max(b[2] for b in ink_boxes), max(b[3] for b in ink_boxes)) if ink_boxes else None
     visual_anchor = None
-    if style.include_ruby_in_line_width and not style.vertical:
+    # Legacy alignment uses visible ink. Keep the authored margins in that
+    # span, otherwise centering cancels part of a leading guide's X offset.
+    # Collision detection and wipe clips still use the actual translated ink.
+    legacy_margins = style.layout_semantics == 'legacy' and any(
+        'vector_layout' in cell['metrics'] for cell in cells)
+    if not style.vertical and (style.include_ruby_in_line_width or legacy_margins):
         boxes = []
-        for cell, radius, width in zip(cells, measured.ink_outline_radii, measured.widths, strict=True):
-            if (box := outlined_cell_x(cell, radius)) is not None:
-                boxes.append(box)
+        for index, cell in enumerate(cells):
             metrics = cell['metrics']
-            if metrics.get('bitmap_guide') or 'vector_glyph_id' in metrics:
+            radius = measured.ink_outline_radii[index] if style.include_ruby_in_line_width else 0
+            if (box := outlined_cell_x(cell, radius)) is not None:
+                if layout := metrics.get('vector_layout'):
+                    left = box[0] - layout['margin_left_px']
+                    box = left, max(left, box[1] + layout['margin_right_px'])
+                boxes.append(box)
+            if style.include_ruby_in_line_width and (metrics.get('bitmap_guide') or 'vector_glyph_id' in metrics):
                 # A guide reserves its complete advance, including authored image margins.
                 left = cell['origin_x']
-                boxes.append((left, left + width))
+                boxes.append((left, left + measured.widths[index]))
         if boxes:
             visual_anchor = min(box[0] for box in boxes), max(box[1] for box in boxes)
     return LocalLineGeometry(tuple(cells), ink, cursor, visual_anchor)

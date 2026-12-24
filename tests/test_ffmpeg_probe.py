@@ -198,3 +198,21 @@ def test_probe_media_extracts_field_order_and_interlaced_flag(
     info = ffmpeg_mod.probe_media("ffprobe", tmp_path / "demo.mp4")
     assert info.video_field_order == expected_order
     assert info.is_interlaced is expected_interlaced
+
+
+@pytest.mark.parametrize("tag, sample_aspect, display_size", [
+    ("32:27", 32 / 27, (1280, 720)),
+    ("1:1", 1.0, (1080, 720)),
+    ("0:1", None, (1080, 720)),
+    ("N/A", None, (1080, 720)),
+    (None, None, (1080, 720)),
+])
+def test_probe_media_extracts_sample_aspect(monkeypatch, tmp_path, tag, sample_aspect, display_size):
+    stream = {"codec_type": "video", "width": 1080, "height": 720}
+    if tag is not None:
+        stream["sample_aspect_ratio"] = tag
+    _patch_ffprobe(monkeypatch, {"format": {}, "streams": [stream]})
+
+    info = ffmpeg_mod.probe_media("ffprobe", tmp_path / "demo.mp4")
+    assert info.video_sample_aspect == sample_aspect
+    assert info.display_size == display_size

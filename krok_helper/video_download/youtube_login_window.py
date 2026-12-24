@@ -14,7 +14,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     from PyQt6.QtCore import QFileSystemWatcher, Qt, QUrl, QThread, QTimer, pyqtSignal
-    from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout, QHBoxLayout
+    from PyQt6.QtWidgets import QApplication, QVBoxLayout, QHBoxLayout
     from qfluentwidgets import BodyLabel, CaptionLabel, PrimaryPushButton, PushButton
     # WebEngine and its proxy/OpenGL setup stay entirely in this child process.
     from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
@@ -23,6 +23,7 @@ def main(argv=None) -> int:
     from krok_helper.localization import apply_language, bind_text, refresh_bound_text, tr
     from krok_helper.settings import get_settings_path
     from krok_helper.network import load_current_app_settings, proxy_url_for_app_settings
+    from krok_helper.qfluent_compat import ModelessDialog
     from krok_helper.ui_kit import workbench_ui_fonts
     from krok_helper.theme_workbench import (
         apply_settings_theme, install_shell_palette, style_description, style_primary_button,
@@ -80,7 +81,7 @@ def main(argv=None) -> int:
             else:
                 self.result.emit(True, "账号验证通过，正在返回客户端。")
 
-    class LoginDialog(QDialog):
+    class LoginDialog(ModelessDialog):
         def __init__(self):
             super().__init__()
             title = "YouTube 登录 · Firefox 兼容模式" if args.mode == "firefox" else "YouTube 登录 · 默认模式"

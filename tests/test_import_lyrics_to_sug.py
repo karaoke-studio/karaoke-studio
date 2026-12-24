@@ -24,11 +24,13 @@ class _FakeTimingPage:
 
 
 class _FakeFileLoader:
-    def __init__(self) -> None:
+    def __init__(self, accepted: bool) -> None:
+        self.accepted = accepted
         self.loaded_text = ""
 
-    def load_lyrics_from_text(self, content: str) -> None:
+    def load_lyrics_from_text(self, content: str) -> bool:
         self.loaded_text = content
+        return self.accepted
 
 
 def test_import_current_lyrics_to_timing_uses_filtered_preview() -> None:
@@ -72,11 +74,12 @@ def test_import_current_lyrics_to_timing_uses_filtered_preview() -> None:
     assert shown_modules == [WORKFLOW_LYRICS_TIMING]
 
 
-def test_sug_public_import_api_routes_text_to_editor_loader() -> None:
+@pytest.mark.parametrize("accepted", [True, False])
+def test_sug_public_import_api_routes_text_to_editor_loader(accepted: bool) -> None:
     pytest.importorskip("numpy")
     from strange_uta_game.frontend.main_window import MainWindow as LyricsTimingMainWindow
 
-    loader = _FakeFileLoader()
+    loader = _FakeFileLoader(accepted)
     editor = SimpleNamespace(_file_loader=loader)
     switched_to: list[object] = []
     window = SimpleNamespace(
@@ -86,7 +89,7 @@ def test_sug_public_import_api_routes_text_to_editor_loader() -> None:
 
     imported = LyricsTimingMainWindow.import_lyrics_from_text(window, "hello\nworld")
 
-    assert imported is True
+    assert imported is accepted
     assert loader.loaded_text == "hello\nworld"
     assert switched_to == [editor]
 

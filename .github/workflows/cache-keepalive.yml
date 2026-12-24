@@ -6,7 +6,8 @@ name: Keep Build Caches Warm
 #
 # 缓存的版本号由 path 字符串和平台压缩方式算出，所以下面的 path、key 与 runner
 # 必须和 release.yml 中对应的恢复步骤逐字一致；改了那边就同步改这里。
-# 查不到缓存时这里直接失败，方便发现缓存已丢失或两边配置走样。
+# 查不到缓存时这里直接失败，方便发现缓存已丢失或两边配置走样。Linux 的 Skia 缓存例外：
+# 它的键随 Ubuntu 的 g++-12 更新而变，查不到时在 main 上触发一次构建补存。
 on:
   schedule:
     - cron: "17 3 * * 1,4"
@@ -98,6 +99,9 @@ jobs:
   linux:
     name: Linux caches
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Checkout cache key files
         uses: actions/checkout@v4
@@ -115,10 +119,27 @@ jobs:
           lookup-only: true
           fail-on-cache-miss: true
 
+      # release.yml 会把 g++-12 装到仓库里的最新版并写进缓存键，这里查同一个版本。
+      - name: Identify the C++ standard library for the Skia cache
+        id: libstdcxx
+        run: |
+          sudo apt-get update
+          version="$(LC_ALL=C apt-cache policy g++-12 | awk '/Candidate:/ {print $2}')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Look up Skia dependencies
+        id: skia-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
-          key: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          key: skia-m150-linux-x64-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}-${{ steps.libstdcxx.outputs.version }}
           lookup-only: true
-          fail-on-cache-miss: true
+
+      # Ubuntu 更新 g++-12 后缓存键随之改变。只有 main 上的构建能存缓存，所以在 main 上
+      # 触发一次构建（不带标签，不会发版）补存。
+      - name: Rebuild the Skia cache on main
+        if: steps.skia-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main

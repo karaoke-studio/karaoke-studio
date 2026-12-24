@@ -862,7 +862,8 @@ def _title_lines(title: dict) -> list[str]:
                 if not _dict(char).get("IsRuby")
             )
         )
-    while lines and not lines[-1].strip():
+    # 只含空格的行在 N3 里照样占高度，这里只去掉末尾没有任何字符的行。
+    while lines and not lines[-1]:
         lines.pop()
     return lines
 
@@ -880,7 +881,7 @@ def _title_character_rows(title: dict) -> list[list[dict]]:
                 if not _dict(char).get("IsRuby")
             ]
         )
-    while rows and not any(str(char.get("Char") or "").strip() for char in rows[-1]):
+    while rows and not any(str(char.get("Char") or "") for char in rows[-1]):
         rows.pop()
     return rows
 

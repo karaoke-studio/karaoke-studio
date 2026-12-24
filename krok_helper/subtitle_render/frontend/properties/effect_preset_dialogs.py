@@ -58,15 +58,15 @@ from .preset_manager import _PresetDropIndicatorStyle
 from .text import PropertyDialog, add_choice, bind, caption, t
 
 EFFECT_BLOCK_TITLES: dict[str, str] = {
-    "animation": "入退场/唱字动画",
+    "animation": "入场、退场与唱字",
     "scanline": "扫字线",
-    "particles": "粒子设置",
+    "particles": "粒子参数",
     "post_filter": "画面后期",
     "line_band": "行背景带",
     "volume": "音量柱",
     "lit": "指示灯",
 }
-"""块标题与特效页分栏标题一致。"""
+"""预设按块保存：入场、退场、唱字动画、唱字粒子的种类与唱字闪光同属第一块。"""
 
 EFFECT_BLOCK_CHIPS: dict[str, str] = {
     "animation": "动画",

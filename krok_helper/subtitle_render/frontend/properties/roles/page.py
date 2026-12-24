@@ -22,7 +22,7 @@ from ..text import bind, caption
 
 
 class RolePropertyPageBuilder:
-    """Compose role navigation, preview, color and font sub-sections."""
+    """Compose role navigation, color and font sub-sections."""
 
     def __init__(
         self,
@@ -30,14 +30,14 @@ class RolePropertyPageBuilder:
         *,
         plain_card_factory: Callable[..., Any],
         role_header_factory: Callable[..., Any],
-        font_preview_factory: Callable[..., Any],
         property_pair_factory: Callable[..., Any],
+        editor_factory: Callable[..., Any] | None = None,
     ) -> None:
         self._host = host
         self._plain_card_factory = plain_card_factory
         self._role_header_factory = role_header_factory
-        self._font_preview_factory = font_preview_factory
         self._property_pair_factory = property_pair_factory
+        self._editor_factory = editor_factory
 
     def make_font_color_section(self, *, incremental: bool = False):
         steps = self._make_font_color_section_steps()
@@ -58,14 +58,11 @@ class RolePropertyPageBuilder:
         host._font_color_row = row
         host._color_section = yield from section_steps(host._make_color_section(parent=row, inline=True))
         yield
-        if not getattr(host, "_appearance_only", False):
-            host._font_preview_requested = True
-            host._font_preview_widget = self._font_preview_factory(
-                host._color_section
-            )
-            color_layout = host._color_section.layout()
-            if color_layout is not None:
-                color_layout.addWidget(host._font_preview_widget)
+        visual = self._editor_factory is not None and not host._appearance_only
+        if visual:
+            # Give the outline controls their final owner during incremental
+            # construction, before the role editor assembles the quick row.
+            host._role_quick = QWidget(host._color_section)
         host._font_section = yield from section_steps(host._make_font_section(parent=row, inline=True))
         yield
         for child in (host._color_section, host._font_section):
@@ -91,7 +88,12 @@ class RolePropertyPageBuilder:
                 "}"
             ),
         )
-        row.set_widgets(host._color_section, divider, host._font_section)
+        if visual:
+            host._role_editor = self._editor_factory(host, row)
+            row.set_widgets(host._role_editor, divider, host._role_editor.inspector)
+        else:
+            # The lower-reading dialog edits a single appearance without role navigation.
+            row.set_widgets(host._color_section, divider, host._font_section)
         layout.addWidget(row)
         return section
 
@@ -120,6 +122,7 @@ class RolePropertyPageBuilder:
             (("japanese", "日文"), ("latin", "英数")),
             (("main", "主文字"), ("ruby", "注音")),
             section,
+            show_tabs=not hasattr(host, "_role_quick"),
         )
         host._font_tab_stack = DynamicStackedWidget(host._font_tab_panel)
         host._font_stroke_controls = {}
@@ -146,7 +149,7 @@ class RolePropertyPageBuilder:
             page_layout = page.layout()
             if page_layout is not None:
                 page_layout.activate()
-        # 四个字体页行数不同（日文 3 行、英数 6 行），用 DynamicStackedWidget 按当前页
+        # 四个字体页行数不同，用 DynamicStackedWidget 按当前页
         # 报告高度，避免日文页被英数页撑高；同时锁定最宽最小宽度，切 tab 时两侧分栏
         # 比例与断点不跳变。
         max_page_width = max(

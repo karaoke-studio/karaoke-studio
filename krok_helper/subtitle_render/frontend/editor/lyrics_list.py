@@ -3,32 +3,34 @@
 UI 设计：
 
 - **空态**：居中显示"拖入字幕文件 / 点击此处选择"，受 :class:`DropPanel` 接管
-- **载入后**：``TableWidget``（qfluentwidgets），五列——轨 / 角色 / 特效 / 内容 / 布局。
+- **载入后**：``TableWidget``（qfluentwidgets），五列——页 / 角色 / 内容 / 特效 / 布局。
+  单元格外观由 :class:`LyricsRowDelegate` 绘制，本模块负责数据与交互。
 
-  - **轨**：多行布局下按实际渲染 lane（非空行序号 % 行数）标 T1 / T2 / …，
-    同一组行共享一个浅色底，直观呈现"按页贴在一起"的显示分组
-  - **角色**：可编辑（下拉选择配色方案），名字前带该方案的颜色色点
-  - **特效**：双击编辑逐行入场/退场动画；右键可批量设置选中行
-  - **内容**：只读；水平对齐跟随布局设置（asymmetric 按每行对齐列表 / center
-    居中 / per_row 按行独立对齐），布局改动即时反映到列表
-  - 有页计划时只显示段落/分页提示行；无页计划的兼容输入才把空行显示为间奏 ♪
+  - **页**：同一页的行共享页号，只画在首行；单击选中整页。播放位置所在的行带三角标记
+  - **角色**：单击弹出菜单换角色，名字前带该方案走字前配色的色点
+  - **内容**：只读，文字按该行在画面上的位置靠左、居中或靠右；左缘色带是角色走字后的颜色
+  - **特效**：只显示本行单独改过的部分；双击或右键到特效页里单独设置选中的行
+  - **布局**：按页设置，只画在页首行；单击弹出菜单更换
+  - 有页计划时每段前有一行段标题；无页计划的兼容输入才把空行显示为间奏 ♪
 """
 
 from __future__ import annotations
 
-from krok_helper.subtitle_render.frontend.widgets.text import EditorDialogLanguage, bind, caption, choice, property_text, t
+from krok_helper.subtitle_render.frontend.widgets.text import EditorDialogLanguage, bind, caption, property_text, t
 from krok_helper.localization import LocalizedText, refresh_bound_text
 from krok_helper.qt_ui_font import windows_ui_font
 
 import contextlib
 from collections import Counter, OrderedDict
+from itertools import groupby
 from pathlib import Path
 from typing import Optional
 
-from dataclasses import dataclass, replace as _dataclass_replace
+from dataclasses import dataclass
 
 from PyQt6.QtCore import (
     QEvent,
+    QItemSelection,
     QItemSelectionModel,
     QSignalBlocker,
     QPoint,
@@ -39,12 +41,11 @@ from PyQt6.QtCore import (
     QTimer,
     pyqtSignal as Signal,
 )
-from PyQt6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
+from PyQt6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDialog,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -54,16 +55,12 @@ from PyQt6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QStylePainter,
-    QStackedWidget,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
     Action,
-    CheckBox,
     ComboBox as FluentComboBox,
     FlowLayout,
     FluentIcon as FIF,
@@ -71,8 +68,6 @@ from qfluentwidgets import (
     PrimaryPushButton as FluentPrimaryPushButton,
     PushButton as FluentPushButton,
     RoundMenu,
-    SpinBox as FluentSpinBox,
-    SubtitleLabel,
     ToggleButton as FluentToggleButton,
     TransparentToolButton,
 )
@@ -103,10 +98,21 @@ from krok_helper.subtitle_render.engine.layout.display.section_edges import (
 from krok_helper.subtitle_render.engine.timing.timeline import (
     assign_lanes,
 )
+from krok_helper.subtitle_render.engine.layout.line.alignment import (
+    lane_alignment,
+    row_layout_params,
+    short_page_row_offset,
+)
+from krok_helper.subtitle_render.engine.layout.line.style import (
+    lane_count,
+    layout_style_for_line,
+    line_layout_index,
+)
 from krok_helper.subtitle_render.engine.layout.page.plan import (
     ResolvedPagePlan,
     resolve_page_plan,
 )
+from krok_helper.subtitle_render.engine.style.title_semantics import title_row_alignments
 from krok_helper.subtitle_render.engine.guide.metrics import bitmap_guide_image
 from krok_helper.subtitle_render.engine.guide.semantics import guide_symbol_is_bitmap
 from krok_helper.subtitle_render.sources.guide_symbols import (
@@ -121,10 +127,8 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_get_text,
     fluent_question,
 )
-from krok_helper.subtitle_render.domain.effect_catalog import effect_label, effect_options
+from krok_helper.subtitle_render.domain.effect_catalog import effect_label
 from krok_helper.subtitle_render.domain.timing import (
-    WIND_DIRECTION_LABELS,
-    visual_direction_field,
     GuideSymbol,
     LineAnimationOverride,
     LinePostFilterOverride,
@@ -135,9 +139,9 @@ from krok_helper.subtitle_render.domain.timing import (
     guide_symbol_replacement_count,
     guide_symbol_role_labels,
     line_visible_chars,
+    timing_line_start_ms,
 )
 from krok_helper.subtitle_render.domain.models import (
-    LYRICS_LAYOUT_FIELDS,
     Style,
     TITLE_SCHEME_NAME,
     TitleOverlay,
@@ -147,29 +151,24 @@ from krok_helper.subtitle_render.domain.models import (
     layout_index_for_id,
     title_line_units,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import make_effect_preview_combo
-from krok_helper.subtitle_render.frontend.properties.controls.effect_variants import make_variant_field
-from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_combo import (
-    ANIMATION_DIRECTION_TITLES,
-    DIRECTION_PREVIEW_PROPERTIES,
-    ENTRY_ANIMATION_GROUPS,
-    EXIT_ANIMATION_GROUPS,
-    GroupedAnimationComboBox,
-)
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.settings.layout_presets import ordered_layout_indices
-from krok_helper.subtitle_render.frontend.editor.line_post_filter import LinePostFilterEditor
+from krok_helper.subtitle_render.frontend.editor.lyrics_row_delegate import (
+    BLANK_ROW_HEIGHT,
+    COL_CONTENT,
+    COL_EFFECT,
+    COL_LANE,
+    COL_LAYOUT,
+    COL_ROLE,
+    DETAIL_ROLE,
+    ROW_HEIGHT,
+    SECTION_ROW_HEIGHT,
+    LyricsRowDelegate,
+)
 from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import post_filter_stack_label
-from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
-from krok_helper.subtitle_render.frontend.properties.text import bind as bind_property_text, caption as property_caption
 
-COL_LANE = 0
-COL_ROLE = 1
-COL_EFFECT = 2
-COL_CONTENT = 3
-COL_LAYOUT = 4
-
-_COLUMN_HEADERS = ["轨", "角色", "特效", "内容", "布局"]
+_COLUMN_HEADERS = ["页", "角色", "内容", "特效", "布局"]
+_TITLE_COLUMN_HEADERS = ["行", "角色", "内容", "", "布局"]
 
 
 def layout_display_name(style: Style, layout_id: str) -> str:
@@ -186,8 +185,6 @@ def _release_dialog(dialog: QDialog) -> None:
     except RuntimeError:
         pass  # Parent destruction may already have ended the nested loop.
 
-_ROW_HEIGHT = 34
-_BLANK_ROW_HEIGHT = 18
 #: 大列表填充时每多少行让出一次事件循环（进度动画保活）。
 _LOAD_YIELD_ROWS = 8
 #: 只有列表足够大时才值得插入让出点，普通歌曲保持既有同步时序与速度。
@@ -216,22 +213,6 @@ _KARAOKE_EFFECTS = (
     ("zoom_pulse", "整字放大"),
 )
 _KARAOKE_LABELS = dict(_KARAOKE_EFFECTS)
-# 快捷组合只改入场和退场；名称、两侧的旧 ID 同表保存，回填时也使用这张表。
-_LINE_ANIMATION_PRESETS = {
-    "none": ("无特效", "none", "none"),
-    "fade": ("淡入淡出", "fade", "fade"),
-    "slide": ("滑入滑出", "slide_in", "slide_out"),
-    "char_fade": ("逐字淡入淡出", "char_fade", "char_fade"),
-    "char_drip": ("逐字垂落", "char_drip", "char_drip"),
-    "utopia": ("Utopia", "utopia", "utopia"),
-    "sparkle": ("星光闪烁", "sparkle", "sparkle"),
-    "fx_ripple": ("涟漪光环", "ripple", "ripple"),
-    "fx_note": ("音符飘出", "note", "note"),
-    "assemble": ("粒子拼散", "assemble_in", "dissolve_out"),
-    "glow": ("辉光浮现", "glow_in", "glow_out"),
-    "wave": ("波浪上浮", "wave_in", "fade"),
-    "stretch": ("逐字拉伸", "stretch_in", "stretch_out"),
-}
 
 
 def _animation_summary(
@@ -243,15 +224,26 @@ def _animation_summary(
     lit_host: object = None,
     post_filter: Optional[LinePostFilterOverride] = None,
 ) -> str:
-    prefix = t("全局：") if override is None else ""
-    entry = style.entry_anim if override is None else override.entry_anim
-    exit_ = style.exit_anim if override is None else override.exit_anim
-    if override is None and any(edge_flags):
-        # 段首页/段尾页替换与渲染端共用同一套替换逻辑，列表显示的就是实际生效值。
-        effective = apply_section_edge_animation(style, *edge_flags)
-        entry = effective.entry_anim
-        exit_ = effective.exit_anim
+    own_entry = override is not None and override.entry_anim != "inherit"
+    own_exit = override is not None and override.exit_anim != "inherit"
+    prefix = "" if own_entry or own_exit else t("全局：")
+    # 段首页/段尾页替换与渲染端共用同一套替换逻辑，列表显示的就是实际生效值。
+    effective = apply_section_edge_animation(style, *edge_flags) if any(edge_flags) else style
+    entry = override.entry_anim if own_entry else effective.entry_anim
+    exit_ = override.exit_anim if own_exit else effective.exit_anim
     summary = f"{prefix}{property_text(effect_label('entry', entry))} / {property_text(effect_label('exit', exit_))}"
+    return summary + _line_effect_extras(override, wipe_reverse, volume_host, lit_host, post_filter)
+
+
+def _line_effect_extras(
+    override: Optional[LineAnimationOverride],
+    wipe_reverse: bool,
+    volume_host: object,
+    lit_host: object,
+    post_filter: Optional[LinePostFilterOverride],
+) -> str:
+    """入退场之外的逐行设置，每项以「 · 」开头；没有时为空。"""
+    summary = ""
     if post_filter is not None:
         label = post_filter_stack_label(post_filter.filters) or t("关闭")
         summary += t(" · 后期 {label}", label=label)
@@ -282,310 +274,15 @@ def _animation_summary(
     return summary
 
 
-# 特效列条目 sizeHint 的有界宽（2026-10-07 栈溢出闪退修复）：摘要文本
-# 变长后，经条目 sizeHint 参与 Qt 布局几何测量，会与 qframeless 主窗的
-# win32 几何路径构成 resize 反馈环（user32→qwindows→Qt 信号→PyQt 槽→
-# pywin32，纯 C 栈溢出 0xC000041D，无 Python 帧、递归上限不设防）。
-# 委托限制自动测量宽度；用户拖动后仍按实际列宽绘制。
-_EFFECT_HINT_W = 160
-
-
-# 挂载行开关三档选项（value, label）——与右键菜单同口径；首项即中性档
-# （跟随默认），多行混合态未命中任何值时代为缺省。反向走字是二态布尔，
-# 用复选框承载（勾选 = 反向）。
-_HOST_SWITCH_ITEMS = (
-    (None, "跟随默认（段首）"),
-    (True, "强制开启"),
-    (False, "强制关闭"),
-)
-
-
-class _LineAnimationDialog(EditorDialogLanguage, ModelessDialog):
-    """歌词列表逐行动画的紧凑编辑弹窗。
-
-    除入退场/唱字动画外，还以独立分栏承载三个行级开关——音量柱特效、
-    指示灯特效（挂载行三态覆盖）与反向走字。开关与「继承全局设置」无关，
-    恒按选中值应用；多行混合时由调用方按中性档（跟随默认/正向）传入。
-    """
-
-    def __init__(
-        self,
-        style: Style,
-        override: Optional[LineAnimationOverride],
-        parent: Optional[QWidget] = None,
-        *,
-        wipe_reverse: bool = False,
-        volume_host: object = None,
-        lit_host: object = None,
-        scanline_host: object = None,
-        post_filter: Optional[LinePostFilterOverride] = None,
-        mixed_post_filters: bool = False,
-    ) -> None:
-        super().__init__(parent)
-        bind(self.setWindowTitle, "逐行特效")
-        self.setMinimumWidth(360)
-        root = dialog_layout(self)
-
-        # 后期与动画分别继承全局，分页可保持原弹窗宽度和常用动画控件的位置。
-        self._navigation = PropertyPageNavigation(self, compact=True)
-        for key, source in (("animation", "动画与开关"), ("post_filter", "画面后期")):
-            self._navigation.addItem(key, source)
-            bind(self._navigation.items[key].setText, source)
-        root.addWidget(self._navigation)
-        self._pages = QStackedWidget(self)
-        root.addWidget(self._pages)
-        # 三组样式均展开时允许滚动动画内容，底部的应用按钮始终可见。
-        animation_scroll = vertical_scroll_area(self._pages)
-        animation_page = QWidget()
-        animation_layout = QVBoxLayout(animation_page)
-        animation_layout.setContentsMargins(0, 0, 0, 0)
-        animation_scroll.setWidget(animation_page)
-        self._pages.addWidget(animation_scroll)
-        # 滤镜可全部叠加，长列表与参数区一起滚动，保留底部的应用按钮。
-        filter_scroll = vertical_scroll_area(self._pages)
-        self._post_filter = LinePostFilterEditor(style, post_filter, mixed_post_filters)
-        filter_scroll.setWidget(self._post_filter)
-        self._pages.addWidget(filter_scroll)
-        self._navigation.currentItemChanged.connect(
-            lambda key: self._pages.setCurrentWidget(filter_scroll if key == "post_filter" else animation_scroll)
-        )
-        self._navigation.setCurrentItem("animation")
-        self._inherit_check = caption(CheckBox("继承全局设置", self))
-        self._inherit_check.setChecked(override is None)
-        animation_layout.addWidget(self._inherit_check)
-
-        form = QFormLayout()
-        form.setSpacing(10)
-        self._preset_combo = _StableFluentComboBox(self)
-        choice(self._preset_combo, "自定义", userData="custom")
-        for value, (label, _entry, _exit) in _LINE_ANIMATION_PRESETS.items():
-            choice(self._preset_combo, label, userData=value)
-        self._entry_combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS, self)
-        self._exit_combo = GroupedAnimationComboBox(EXIT_ANIMATION_GROUPS, self)
-        self._animation_direction_combos = {}
-        for label, value in effect_options("entry"):
-            choice(self._entry_combo, label, context="RenderProperties", userData=value)
-        for label, value in effect_options("exit"):
-            choice(self._exit_combo, label, context="RenderProperties", userData=value)
-        self._karaoke_combo = _StableFluentComboBox(self)
-        for value, label in _KARAOKE_EFFECTS:
-            choice(self._karaoke_combo, label, userData=value)
-        self._sing_combo = make_effect_preview_combo(
-            "sing_fx", self, style_provider=lambda: style, inherit_key_provider=lambda: style.sing_fx,
-        )
-        choice(self._sing_combo, "跟随全局", userData="inherit")
-        for label, value in effect_options("sing_fx"):
-            choice(self._sing_combo, label, context="RenderProperties", userData=value)
-        bind(self._sing_combo.setToolTip, "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机位置冒星、音符飘出=自字框升起、涟漪光环=每字两圈细环扩散；粒子尺寸/数量/颜色仍用全局设置（属性面板·动画页）")
-        self._volume_host_combo = _StableFluentComboBox(self)
-        self._lit_host_combo = _StableFluentComboBox(self)
-        self._scanline_host_combo = _StableFluentComboBox(self)
-        self._stroke_flash_combo = _StableFluentComboBox(self)
-        for combo in (self._volume_host_combo, self._lit_host_combo):
-            for value, label in _HOST_SWITCH_ITEMS:
-                choice(combo, label, userData=value)
-            bind(combo.setToolTip, "本行挂载覆盖（总开关未开启时仅记录、不生效）：跟随默认（段首）= 只挂每段第一行；强制开启 = 非段首行也挂；强制关闭 = 段首行也不挂")
-        for value, label in (
-            (None, "跟随全局"),
-            (True, "强制开启"),
-            (False, "强制关闭"),
-        ):
-            choice(self._scanline_host_combo, label, userData=value)
-            choice(self._stroke_flash_combo, label, userData=value)
-        bind(self._scanline_host_combo.setToolTip, "本行扫字线覆盖：跟随全局按总开关与应用范围；强制开启/关闭则只改本行")
-        bind(self._stroke_flash_combo.setToolTip, "本行唱字闪光覆盖：跟随全局，或仅对本行强制开启或关闭")
-        self._select_by_data(self._volume_host_combo, volume_host)
-        self._select_by_data(self._lit_host_combo, lit_host)
-        self._select_by_data(
-            self._scanline_host_combo,
-            scanline_host if scanline_host is not None else (
-                None if override is None else override.scanline_enabled
-            ),
-        )
-        self._select_by_data(
-            self._stroke_flash_combo,
-            None if override is None else override.karaoke_stroke_flash,
-        )
-        self._wipe_check = caption(CheckBox("反向走字", self))
-        self._wipe_check.setChecked(bool(wipe_reverse))
-        bind(self._wipe_check.setToolTip, "勾选 = 反向消费本行时间戳（横排从右往左、竖排从下往上走字）；不勾 = 按正常顺序走字")
-        self._entry_duration = FluentSpinBox(self)
-        self._exit_duration = FluentSpinBox(self)
-        for spin in (self._entry_duration, self._exit_duration):
-            spin.setRange(0, 10_000)
-            spin.setSuffix(" ms")
-            spin.setSingleStep(50)
-
-        entry = style.entry_anim if override is None else override.entry_anim
-        exit_ = style.exit_anim if override is None else override.exit_anim
-        entry_ms = style.entry_lead_ms if override is None else override.entry_duration_ms
-        exit_ms = style.exit_fade_ms if override is None else override.exit_duration_ms
-        karaoke = style.karaoke_anim if override is None else override.karaoke_anim
-        sing_fx = style.sing_fx if override is None else override.sing_fx
-        self._set_combo_value(self._entry_combo, entry)
-        self._set_combo_value(self._exit_combo, exit_)
-        self._set_combo_value(self._karaoke_combo, karaoke)
-        self._set_combo_value(self._sing_combo, sing_fx)
-        self._entry_duration.setValue(max(int(entry_ms), 0))
-        self._exit_duration.setValue(max(int(exit_ms), 0))
-        def add_animation_row(label, combo, scope):
-            """将样式放在所属动画名下，单一效果不占用第二行。"""
-            choices = QVBoxLayout()
-            choices.setContentsMargins(0, 0, 0, 0)
-            choices.setSpacing(4)
-            choices.addWidget(combo)
-            choices.addWidget(make_variant_field(combo, scope))
-            form.addRow(caption(QLabel(label)), choices)
-
-        def add_direction_rows(is_entry: bool) -> None:
-            """本行可以分别覆盖每个效果的入退场方向，未设置时随当前全局值。"""
-            for kind in DIRECTION_PREVIEW_PROPERTIES:
-                name = visual_direction_field(kind, is_entry)
-                picker = _StableFluentComboBox(self)
-                choice(picker, "跟随全局", userData="inherit")
-                for key, label in WIND_DIRECTION_LABELS.items():
-                    choice(picker, label, context="RenderProperties", userData=key)
-                self._set_combo_value(picker, getattr(override, name, None) or "inherit")
-                form.addRow(property_caption(QLabel(ANIMATION_DIRECTION_TITLES[name])), picker)
-                self._animation_direction_combos[name] = picker
-
-        form.addRow(caption(QLabel("快捷组合")), self._preset_combo)
-        add_animation_row("入场", self._entry_combo, "entry")
-        add_direction_rows(True)
-        form.addRow(caption(QLabel("入场时长")), self._entry_duration)
-        add_animation_row("退场", self._exit_combo, "exit")
-        add_direction_rows(False)
-        self._wind_combo = self._animation_direction_combos["wind_exit_direction"]
-        bind_property_text(self._wind_combo.setToolTip, "选择退场时笔画碎屑飘向的方向。")
-
-        def sync_directions(*_):
-            """只显示选中动画的方向，悬停其他效果时也读它自己的逐行或全局设置。"""
-            visible_fields = {
-                visual_direction_field(self._entry_combo.currentData(), True),
-                visual_direction_field(self._exit_combo.currentData(), False),
-            }
-            directions = {}
-            for name, picker in self._animation_direction_combos.items():
-                form.setRowVisible(picker, name in visible_fields)
-                value = picker.currentData()
-                directions[name] = getattr(style, name) if value == "inherit" else value
-            for combo in (self._entry_combo, self._exit_combo):
-                combo.set_preview_directions(directions, style.vertical)
-
-        for combo in (self._entry_combo, self._exit_combo, *self._animation_direction_combos.values()):
-            combo.currentIndexChanged.connect(sync_directions)
-        sync_directions()
-        form.addRow(caption(QLabel("退场时长")), self._exit_duration)
-        form.addRow(caption(QLabel("唱字特效")), self._karaoke_combo)
-        add_animation_row("唱字装饰粒子", self._sing_combo, "sing_fx")
-        form.addRow(caption(QLabel("唱字闪光")), self._stroke_flash_combo)
-        animation_layout.addLayout(form)
-
-        animation_layout.addSpacing(2)
-        switch_title = caption(SubtitleLabel("本行开关", self))
-        animation_layout.addWidget(switch_title)
-        switch_form = QFormLayout()
-        switch_form.setSpacing(10)
-        switch_form.addRow(caption(QLabel("音量柱特效")), self._volume_host_combo)
-        switch_form.addRow(caption(QLabel("指示灯特效")), self._lit_host_combo)
-        switch_form.addRow(caption(QLabel("扫字线")), self._scanline_host_combo)
-        switch_form.addRow(caption(QLabel("反向走字")), self._wipe_check)
-        animation_layout.addLayout(switch_form)
-
-        cancel = caption(FluentPushButton("取消", self))
-        self.apply_button = caption(FluentPrimaryPushButton("应用", self))
-        cancel.clicked.connect(self.reject)
-        root.addLayout(dialog_actions(self.apply_button, cancel))
-
-        self._inherit_check.toggled.connect(self._sync_enabled)
-        self._preset_combo.activated.connect(self._apply_preset)
-        self._entry_combo.currentIndexChanged.connect(self._sync_preset)
-        self._exit_combo.currentIndexChanged.connect(self._sync_preset)
-        self._sync_preset()
-        self._sync_enabled(self._inherit_check.isChecked())
-        # 正常屏幕按内容给出初始高度，较矮屏幕中的附加样式通过滚动访问。
-        chrome_height = self.sizeHint().height() - self._pages.sizeHint().height()
-        target_height = animation_page.sizeHint().height() + chrome_height
-        self.resize(self.sizeHint().width(), min(target_height, self.screen().availableGeometry().height() - 64))
-
-    @staticmethod
-    def _set_combo_value(combo: FluentComboBox, value: str) -> None:
-        index = combo.findData(value)
-        combo.setCurrentIndex(index if index >= 0 else 0)
-
-    @staticmethod
-    def _select_by_data(combo: FluentComboBox, value: object) -> None:
-        for index in range(combo.count()):
-            if combo.itemData(index) is value:
-                combo.setCurrentIndex(index)
-                return
-        combo.setCurrentIndex(0)
-
-    def volume_host_value(self) -> object:
-        """音量柱特效挂载行的目标值（None/True/False）。"""
-        return self._volume_host_combo.currentData()
-
-    def lit_host_value(self) -> object:
-        """指示灯特效挂载行的目标值（None/True/False）。"""
-        return self._lit_host_combo.currentData()
-
-    def scanline_value(self) -> object:
-        """本行扫字线覆盖值（None/True/False）。"""
-        return self._scanline_host_combo.currentData()
-
-    def wipe_reverse_value(self) -> object:
-        """反向走字目标值（True/False）。"""
-        return bool(self._wipe_check.isChecked())
-
-    def _sync_enabled(self, inherit: bool) -> None:
-        for widget in (
-            self._entry_combo,
-            self._preset_combo,
-            self._entry_duration,
-            self._exit_combo,
-            *self._animation_direction_combos.values(),
-            self._exit_duration,
-            self._karaoke_combo,
-            self._sing_combo,
-            self._stroke_flash_combo,
-            self._scanline_host_combo,
-        ):
-            widget.setEnabled(not inherit)
-
-    def retranslate_ui(self):
-        super().retranslate_ui()
-        if hasattr(self, "_navigation"):
-            self._navigation.refresh_caption_widths()
-
-    def _apply_preset(self, _index: int) -> None:
-        preset = str(self._preset_combo.currentData() or "custom")
-        if preset in _LINE_ANIMATION_PRESETS:
-            _label, entry, exit_ = _LINE_ANIMATION_PRESETS[preset]
-            self._set_combo_value(self._entry_combo, entry)
-            self._set_combo_value(self._exit_combo, exit_)
-
-    def _sync_preset(self) -> None:
-        """回显实际入退场组合；单独换了某个方向或图案后，显示匹配项或自定义。"""
-        pair = (self._entry_combo.currentData(), self._exit_combo.currentData())
-        key = next((key for key, (_, entry, exit_) in _LINE_ANIMATION_PRESETS.items()
-                    if (entry, exit_) == pair), "custom")
-        self._set_combo_value(self._preset_combo, key)
-
-    def animation_override(self) -> Optional[LineAnimationOverride]:
-        if self._inherit_check.isChecked():
-            return None
-        return LineAnimationOverride(
-            entry_anim=str(self._entry_combo.currentData() or "none"),
-            entry_duration_ms=self._entry_duration.value(),
-            exit_anim=str(self._exit_combo.currentData() or "none"),
-            exit_duration_ms=self._exit_duration.value(),
-            karaoke_anim=str(self._karaoke_combo.currentData() or "inherit"),
-            sing_fx=str(self._sing_combo.currentData() or "inherit"),
-            karaoke_stroke_flash=self._stroke_flash_combo.currentData(),
-            scanline_enabled=self.scanline_value(),
-            **{name: picker.currentData() for name, picker in self._animation_direction_combos.items()
-               if picker.currentData() != "inherit"},
-        )
+def _line_effect_badge(line: TimingLine, summary: str) -> str:
+    """特效列标签：入退场改过时给完整摘要，否则只列本行另外改过的项。"""
+    override = line.animation_override
+    if override is not None and (override.entry_anim, override.exit_anim) != ("inherit", "inherit"):
+        return summary
+    return _line_effect_extras(
+        override, bool(line.wipe_reverse), line.volume_head_override,
+        line.lit_head_override, line.post_filter_override,
+    ).removeprefix(" · ")
 
 
 class _StableComboBoxMenu(ComboBoxMenu):
@@ -773,6 +470,13 @@ def _line_guide_tooltip(line: TimingLine) -> str:
     return "\n".join(parts)
 
 
+def _line_content_tooltip(track_index: int, line: TimingLine) -> str:
+    """歌词单元格提示：第几行（与诊断信息同样按字幕源计数，空行也算），再加导唱符说明。"""
+    number = t("第 {row} 行", row=track_index + 1)
+    guides = _line_guide_tooltip(line)
+    return f"{number}\n{guides}" if guides else number
+
+
 def _line_guide_icon_symbol(line: TimingLine) -> Optional[GuideSymbol]:
     """Return the representative outline shown beside the lyrics preview text."""
     if line.guide_symbol is not None and line.guide_symbol.path_commands:
@@ -790,91 +494,20 @@ def _line_role_mixed(line) -> bool:
     return len(set(_line_role_labels(line))) > 1
 
 
-class _GroupBackgroundDelegate(QStyledItemDelegate):
-    """在 QSS item 背景之上自绘"双行组"底色的基类。
-
-    qfluentwidgets 的 TableWidget QSS 会压制 item 的 ``BackgroundRole``，
-    所以组底色不能走 ``setBackground``，改在这里 fillRect。
-    """
-
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self._group_bg_provider = None
-
-    def set_group_bg_provider(self, provider) -> None:
-        """``provider(row) -> Optional[QColor]``，返回该行的组底色。"""
-        self._group_bg_provider = provider
-
-    def paint(self, painter, option, index):  # type: ignore[override]
-        # 选中态自己画：qfluentwidgets 表格 QSS 的 ::item:selected 会把文字刷成
-        # 白色，压在浅底上完全看不清。剥掉 State_Selected（QSS 选中规则不再命中，
-        # 文字保持正常颜色），底色换成主题选中色。
-        opt = QStyleOptionViewItem(option)
-        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
-        if selected:
-            opt.state &= ~QStyle.StateFlag.State_Selected
-        if self._group_bg_provider is not None:
-            color = self._group_bg_provider(index.row())
-            if color is not None:
-                painter.fillRect(opt.rect, color)
-        if selected:
-            p = palette()
-            painter.fillRect(opt.rect, QColor(p.preview_selection_bg))
-            if index.column() == COL_LANE:
-                marker = opt.rect.adjusted(0, 4, 0, -4)
-                marker.setWidth(3)
-                painter.fillRect(marker, QColor(p.accent_primary))
-        # 角色 / 特效列把「色点图标 + 文本」整组水平居中。setTextAlignment
-        # 只居中文字、图标仍钉在左缘，所以改为把绘制矩形收窄到内容理想宽
-        # 后居中放置，再按默认左对齐绘制；空间不足时保持原样走省略号。
-        if index.column() in (COL_ROLE, COL_EFFECT):
-            # 居中用自然宽度，避免自动测量的上限截短用户手动拉宽的列。
-            hint = super().sizeHint(option, index).width()
-            if 0 < hint < opt.rect.width():
-                dx = (opt.rect.width() - hint) // 2
-                opt.rect = opt.rect.adjusted(dx, 0, -dx, 0)
-        super().paint(painter, opt, index)
-
-
-class _ReadOnlyDelegate(_GroupBackgroundDelegate):
-    """禁止编辑的委托。轨和特效列按当前配色绘制，不遍历整张表改色。"""
-
-    def sizeHint(self, option, index):  # noqa: N802
-        hint = super().sizeHint(option, index)
-        if index.column() == COL_EFFECT:
-            hint.setWidth(min(hint.width(), _EFFECT_HINT_W))
-        return hint
-
-    def initStyleOption(self, option, index) -> None:  # noqa: N802
-        super().initStyleOption(option, index)
-        if index.column() not in (COL_LANE, COL_EFFECT):
-            return
-        p = palette()
-        if index.column() == COL_EFFECT and not option.icon.isNull():
-            # The item keeps an icon for width measurement. Only the effect
-            # indicator follows the UI accent, never a role's actual fill.
-            color = QColor(p.accent_primary)
-            option.icon = _swatch_icon(color)
-        else:
-            color = QColor(p.text_hint)
-        option.palette.setColor(QPalette.ColorRole.Text, color)
-
-    def createEditor(self, parent, option, index):  # type: ignore[override]
-        return None
-
-
 _LAYOUT_PRESENTATION_FIELDS: tuple[str, ...] = (
-    # lane / 分页
+    # 分页（行数取自逐行对齐列表的长度）
     "dual_line_layout",
     "line_alignments",
-    "line_offsets_x",
     "section_gap_ms",
-    # 内容列对齐
+    # 内容列的左右位置
     "line_horizontal_layout",
     "row1_align",
     "row2_align",
     "smart_horizontal",
-    # 布局列名称 + 逐行布局套用（_effective_layout_style）
+    "line_y_position",
+    "vertical",
+    "force_top_bottom_n3",
+    # 布局列名称 + 逐行布局套用
     "layouts",
 )
 """会改变行内容或列宽的字段——只有它们需要重新量列宽。"""
@@ -920,15 +553,11 @@ def _animation_presentation_signature(style: Style) -> tuple:
     return tuple(getattr(style, name) for name in _ANIMATION_PRESENTATION_FIELDS)
 
 
-def _effective_layout_style(style: Style, line: TimingLine) -> Style:
-    """行引用的布局套用到 style 上（与渲染端 ``_layout_style_for_line`` 同语义）。"""
-    index = int(getattr(line, "layout_index", 0) or 0)
-    if index <= 0 or index > len(style.layouts):
-        return style
-    layout = style.layouts[index - 1]
-    return _dataclass_replace(
-        style, **{name: getattr(layout, name) for name in LYRICS_LAYOUT_FIELDS}
-    )
+_HORIZONTAL_ALIGN_FLAGS = {
+    "left": Qt.AlignmentFlag.AlignLeft,
+    "center": Qt.AlignmentFlag.AlignHCenter,
+    "right": Qt.AlignmentFlag.AlignRight,
+}
 
 
 _IMAGE_VISIBLE_CACHE: dict[int, bool] = {}
@@ -1469,10 +1098,12 @@ class LyricsPanel(DropPanel):
     autoChorusRequested = Signal()
     titleEditRequested = Signal()
     """标题模式打开逐字符编辑器前，请宿主把动态模板固定为当前实际文字。"""
-    animationOverrideRequested = Signal(list, object)
-    """逐行动画编辑请求：track.lines 行号列表 + ``LineAnimationOverride | None``。"""
-    postFilterOverrideRequested = Signal(list, object)
-    """单独更新选中行的画面后期；空值恢复继承。"""
+    lineSelectionChanged = Signal()
+    """选中的歌词行或列表内容变了；同一轮事件里的多次变化合并成一次。"""
+    lineEffectsRequested = Signal(list)
+    """打开特效页，单独设置这些 track.lines 行的特效。"""
+    lineEffectsResetRequested = Signal(list)
+    """这些行的特效全部改回跟随全局。"""
     wipeReverseRequested = Signal(list, bool)
     """右键菜单批量设置/取消反向走字：(track.lines 行号列表, 目标值)。"""
     volumeHostRequested = Signal(list, object)
@@ -1521,12 +1152,19 @@ class LyricsPanel(DropPanel):
         self._min_width_refresh_timer = QTimer(self)
         self._min_width_refresh_timer.setSingleShot(True)
         self._min_width_refresh_timer.setInterval(400)
-        self._min_width_refresh_timer.timeout.connect(self._update_minimum_width)
+        self._min_width_refresh_timer.timeout.connect(self._refresh_column_widths)
         self._swatch_refresh_pending = False
         self.setObjectName("LyricsPanel")
 
         self._style: Style = Style()
         self._role_swatch_states: dict[str, KaraokeColorState | None] = {}
+        self._role_band_colors: dict[str, QColor] = {}
+        # 显示行 → 色带用到的角色名；逐行遍历字符较慢，只在角色变化后重算。
+        self._row_band_roles: dict[int, tuple[str, ...]] = {}
+        # 播放位置：当前正在唱的 track 行，以及这个结果保持有效的时间区间。
+        self._time_ms = 0
+        self._playing_rows: frozenset[int] = frozenset()
+        self._playing_window: Optional[tuple[float, float]] = None
         self._track: Optional[TimingTrack] = None
         self._title_mode = False
         self._role_options: list[str] = []
@@ -1539,12 +1177,17 @@ class LyricsPanel(DropPanel):
         # 段落最后一行标记（与渲染端 NKM3 式段落划分一致），随 style 阈值重算
         # 每个可渲染行的 lane / 页序号缓存（页首行布局定行数，与渲染端一致）
         self._render_lanes: list[int] = []
+        self._title: Optional[TitleOverlay] = None
         self._render_groups: list[int] = []
+        self._page_heads: set[int] = set()
+        self._page_sizes: Counter[int] = Counter()
+        self._layout_styles: dict[int, Style] = {}
+        """布局编号 → 套用该布局后的样式；整表刷新时同一布局只算一次。"""
         self._page_drag_row: Optional[int] = None
         self._page_drag_start = QPoint()
         self._page_drag_active = False
-        self._header_drag: Optional[tuple[int, int]] = None
-        """内容|布局边界把手的进行中拖动：(按下 x, 按下时布局列宽)。"""
+        self._header_drag: Optional[tuple[int, int, int]] = None
+        """内容右侧各列左缘把手的进行中拖动：(列, 按下 x, 按下时列宽)。"""
 
         # ---- qfluentwidgets TableWidget ----
         self._table = FluentTableWidget(self)
@@ -1578,9 +1221,9 @@ class LyricsPanel(DropPanel):
         self._page_drag_indicator.hide()
 
         self._table.verticalHeader().setVisible(False)
-        self._table.verticalHeader().setDefaultSectionSize(_ROW_HEIGHT)
+        self._table.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
 
-        # 两级宽度策略：轨列按内容紧凑测量，角色 / 特效允许用户调整，内容列
+        # 两级宽度策略：页列按内容紧凑测量，角色 / 特效允许用户调整，内容列
         # Stretch 填满 viewport 剩余空间。这样拖宽角色 / 特效时由内容列吸收，
         # 不会把表格的绘制区域推到右侧属性面板下面。
         # Retain the Python wrapper for Qt's built-in header. Otherwise its
@@ -1588,17 +1231,16 @@ class LyricsPanel(DropPanel):
         self._lyrics_header = hh = self._table.horizontalHeader()
         themed(hh, lambda: f"""
             QHeaderView::section:horizontal {{
-                background: {palette().workflow_bar_brush};
-                color: {palette().text_secondary};
+                background: {palette().card_bg};
+                color: {palette().text_hint};
                 border: 0;
-                border-right: 1px solid {palette().card_border};
-                border-bottom: 1px solid {palette().input_border};
-                font-weight: 600;
-                padding: 0 6px;
-                height: 36px;
+                border-bottom: 1px solid {palette().card_border};
+                font-weight: 400;
+                padding: 0 10px;
+                height: 32px;
             }}
-            QHeaderView::section:horizontal:last {{ border-right: 0; }}
         """)
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hh.setSectionResizeMode(COL_LANE, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(COL_ROLE, QHeaderView.ResizeMode.Interactive)
         hh.setSectionResizeMode(COL_EFFECT, QHeaderView.ResizeMode.Interactive)
@@ -1618,20 +1260,15 @@ class LyricsPanel(DropPanel):
         # 是响应式的唯一可靠信号——resizeEvent 时机早于子布局落位。
         self._table.viewport().installEventFilter(self)
         # 内容列（Stretch）右缘的把手 Qt 会映射给内容列自己，而 Stretch 列不可
-        # 拖，这条边界就成了死把手。接管它的把手区拖动，改为调整右邻的布局列。
+        # 拖；特效列右缘则会朝反方向伸缩。这两条边界都由面板接管，改为调整
+        # 右邻列的左缘。
         self._table.horizontalHeader().viewport().installEventFilter(self)
 
         # 表格内只展示角色，不再叠加半透明 ComboBox 编辑器。单击角色列时
         # 在单元格下方弹出 Fluent RoundMenu，避免底层文字 / 色点透出重影。
-        self._role_delegate = _ReadOnlyDelegate(self)
-        self._readonly_delegate = _ReadOnlyDelegate(self)
-        for delegate in (self._role_delegate, self._readonly_delegate):
-            delegate.set_group_bg_provider(self._group_bg_for_row)
-        self._table.setItemDelegateForColumn(COL_LANE, self._readonly_delegate)
-        self._table.setItemDelegateForColumn(COL_ROLE, self._role_delegate)
-        self._table.setItemDelegateForColumn(COL_EFFECT, self._readonly_delegate)
-        self._table.setItemDelegateForColumn(COL_CONTENT, self._readonly_delegate)
-        self._table.setItemDelegateForColumn(COL_LAYOUT, self._readonly_delegate)
+        self._row_delegate = LyricsRowDelegate(self, self._table)
+        for column in range(self._table.columnCount()):
+            self._table.setItemDelegateForColumn(column, self._row_delegate)
 
         # ---- 字幕源工具条（对标 N3 多歌词文件：メイン / コーラス1 / …）----
         self._syncing_sources = False
@@ -1694,6 +1331,11 @@ class LyricsPanel(DropPanel):
         # 点击行 → 跳转预览
         self._table.cellClicked.connect(self._on_cell_clicked)
         self._table.cellDoubleClicked.connect(self._on_cell_double_clicked)
+        self._line_selection_timer = QTimer(self)
+        self._line_selection_timer.setSingleShot(True)
+        self._line_selection_timer.setInterval(0)
+        self._line_selection_timer.timeout.connect(self.lineSelectionChanged)
+        self._table.itemSelectionChanged.connect(self._line_selection_timer.start)
 
         # 各列语义下限之和向上传给 splitter，面板不再能被压到布局散架
         self._update_minimum_width()
@@ -1702,7 +1344,7 @@ class LyricsPanel(DropPanel):
 
     def retranslate_ui(self) -> None:
         refresh_bound_text(self)
-        headers = ["行", "角色", "", "内容", "布局"] if self._title_mode else _COLUMN_HEADERS
+        headers = _TITLE_COLUMN_HEADERS if self._title_mode else _COLUMN_HEADERS
         self._table.setHorizontalHeaderLabels([t(s) for s in headers])
         self._refresh_presentation(update_widths=False)
         with QSignalBlocker(self._source_combo):
@@ -1788,6 +1430,7 @@ class LyricsPanel(DropPanel):
         previous = self._style
         self._style = style
         self._role_swatch_states.clear()
+        self._role_band_colors.clear()
         if not self._populated:
             return
         # 字号、描边、发光这类只影响画面的字段占了属性面板绝大多数控件，
@@ -1807,7 +1450,7 @@ class LyricsPanel(DropPanel):
             # 列语义/特效摘要变了：立即刷新，但窄化到受影响的列——整表刷新
             # 要重写 5 列 × 全部行并逐单元格量最小宽（屏幕 ~37ms，全在界面
             # 线程），改字号/边距/动画档这类高频调参每次都付不起。
-            # 布局档只动 轨标/内容对齐/布局名 三组；动画档只动 特效列。
+            # 布局档只动 页号/布局名 两组；动画档只动 特效列。
             # 两者同时变化（罕见，如预设切换）仍走整表。待处理的色点刷新
             # 由色点窄刷新就地吸收（与旧行为同样「立即生效」）。
             absorb_swatch = getattr(self, "_swatch_refresh_pending", False)
@@ -1883,78 +1526,208 @@ class LyricsPanel(DropPanel):
         return self._track.lines[track_index]
 
     def _schedule_min_width_refresh(self) -> None:
-        """窄刷新后的表格最小宽重算：尾沿合并，停手 400ms 后算一次。
+        """窄刷新后的列宽重算：尾沿合并，停手 400ms 后算一次。
 
-        最小宽要逐可见单元格量尺寸（很贵），且只是布局下限的滞后语义——
-        连续调参期间用旧下限无感知，不值得每个 tick 付一次。
+        列宽要逐可见单元格量尺寸（很贵），且只是布局下限的滞后语义——
+        连续调参期间用旧列宽无感知，不值得每个 tick 付一次。
         """
         self._min_width_refresh_timer.start()
 
+    def _refresh_column_widths(self) -> None:
+        self._update_minimum_width()
+        self._apply_measured_column_widths()
+        self._clamp_columns_to_viewport()
+
     def _refresh_layout_columns(self) -> None:
-        """布局档变化的窄刷新：轨标 / 内容对齐 / 布局名（不动色点/特效列）。"""
-        style = self._style
-        dual = bool(style.dual_line_layout)
-        self._table.setColumnHidden(
-            COL_LANE, False if self._title_mode else not dual
-        )
+        """布局档变化的窄刷新：页号 / 内容位置 / 布局名（不动色点/特效列）。"""
+        self._table.setColumnHidden(COL_LANE, self._lane_column_hidden())
         self._recompute_render_lanes()
-        page_sizes = Counter(self._render_groups)
         self._table.blockSignals(True)
         try:
             for row in range(self._table.rowCount()):
-                if row >= len(self._row_meta) or self._row_meta[row][0]:
-                    continue
-                lane_item = self._table.item(row, COL_LANE)
-                content_item = self._table.item(row, COL_CONTENT)
-                layout_item = self._table.item(row, COL_LAYOUT)
-                if (
-                    lane_item is None
-                    or content_item is None
-                    or layout_item is None
-                ):
-                    continue
                 line = self._presentation_row_line(row)
-                if line is None:
-                    continue
-                presentation = self._presentation_rows[row]
-                track_index = presentation.track_line_index
-                render_index = presentation.render_line_index
-                lane = (
-                    self._render_lanes[render_index]
-                    if 0 <= render_index < len(self._render_lanes)
-                    else 0
-                )
-                line_style = _effective_layout_style(style, line)
-                layout_ref = int(getattr(line, "layout_index", 0) or 0) if line else 0
-                layout_name = (
-                    style.layouts[layout_ref - 1].name
-                    if 1 <= layout_ref <= len(style.layouts)
-                    else layout_display_name(style, "default")
-                )
-                lane_item.setText(
-                    str((track_index or 0) + 1)
-                    if self._title_mode
-                    else (f"T{lane + 1}" if dual else "")
-                )
-                lane_item.setToolTip(t("布局：{layout_name}", layout_name=layout_name))
-                layout_item.setText(layout_name)
-                layout_item.setToolTip(
-                    t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_item.text())
-                )
-                lane_font = lane_item.font()
-                lane_font.setPointSizeF(8.0)
-                lane_item.setFont(lane_font)
-                single_line_page = (
-                    0 <= render_index < len(self._render_groups)
-                    and page_sizes[self._render_groups[render_index]] == 1
-                )
-                content_item.setTextAlignment(
-                    self._content_alignment(line_style, lane, dual, single_line_page)
-                )
+                if line is not None and not self._row_meta[row][0]:
+                    self._update_page_items(row, line)
         finally:
             self._table.blockSignals(False)
         self._schedule_min_width_refresh()
         self._table.viewport().update()
+
+    def _lane_column_hidden(self) -> bool:
+        """单行显示且没有页计划时没有页可言；标题模式这一列是行号。"""
+        return not (
+            self._title_mode
+            or self._style.dual_line_layout
+            or (self._track is not None and self._track.page_plan is not None)
+        )
+
+    def _update_page_items(self, row: int, line: TimingLine) -> None:
+        """重写一行的页号、内容位置与布局名；页号和布局名是否画出来由委托决定。"""
+        presentation = self._presentation_rows[row]
+        render_index = self._row_meta[row][1]
+        lane_item = self._table.item(row, COL_LANE)
+        layout_item = self._table.item(row, COL_LAYOUT)
+        content_item = self._table.item(row, COL_CONTENT)
+        if lane_item is None or layout_item is None or content_item is None:
+            return
+        content_item.setTextAlignment(
+            _HORIZONTAL_ALIGN_FLAGS.get(
+                self._line_alignment(row, line), Qt.AlignmentFlag.AlignLeft
+            )
+            | Qt.AlignmentFlag.AlignVCenter
+        )
+        layout_ref = int(getattr(line, "layout_index", 0) or 0)
+        layout_name = (
+            self._style.layouts[layout_ref - 1].name
+            if 1 <= layout_ref <= len(self._style.layouts)
+            else layout_display_name(self._style, "default")
+        )
+        layout_item.setText(layout_name)
+        layout_item.setToolTip(
+            t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_name)
+        )
+        if self._title_mode:
+            lane_item.setText(str((presentation.track_line_index or 0) + 1))
+            lane_item.setToolTip(t("布局：{layout_name}", layout_name=layout_name))
+            return
+        if not 0 <= render_index < len(self._render_groups):
+            lane_item.setText("")
+            lane_item.setToolTip("")
+            return
+        page = (
+            presentation.page_index
+            if presentation.page_index is not None
+            else self._render_groups[render_index]
+        ) + 1
+        lane_item.setText(f"P{page}")
+        lane_item.setToolTip(
+            t(
+                "第 {page} 页，显示在画面第 {lane} 行。单击选中整页。",
+                page=page, lane=self._render_lanes[render_index] + 1,
+            )
+        )
+
+    def _line_alignment(self, row: int, line: TimingLine) -> str:
+        """这一行在画面上靠左、居中还是靠右，与渲染端用同一套规则。"""
+        if self._title_mode and self._title is not None:
+            return title_row_alignments(self._style, self._title, row + 1)[row]
+        index = line_layout_index(self._style, line)
+        style = self._layout_styles.get(index)
+        if style is None:
+            style = self._layout_styles[index] = layout_style_for_line(self._style, line)
+        render_index = self._row_meta[row][1]
+        if not style.dual_line_layout or not 0 <= render_index < len(self._render_groups):
+            return "left"
+        lane = self._render_lanes[render_index]
+        if style.line_horizontal_layout == "center":
+            return "center"
+        if style.line_horizontal_layout == "per_row":
+            return row_layout_params(style, lane)[0]
+        page_size = self._page_sizes[self._render_groups[render_index]]
+        if page_size == 1 and style.smart_horizontal != "none":
+            return "center"
+        return lane_alignment(style, lane, page_size)
+
+    def _update_section_item(self, row: int) -> None:
+        """段标题行：段号，以及这一段的页数和行数。"""
+        section_index = self._presentation_rows[row].section_index
+        item = self._table.item(row, COL_LANE)
+        resolved = self._resolved_page_plan
+        if (
+            item is None or section_index is None or resolved is None
+            or not 0 <= section_index < len(resolved.sections)
+        ):
+            return
+        pages = resolved.sections[section_index].pages
+        item.setText(t("第 {index} 段", index=section_index + 1))
+        item.setData(
+            DETAIL_ROLE,
+            t("{pages} 页 · {lines} 行", pages=len(pages), lines=sum(page.line_count for page in pages)),
+        )
+
+    # ------------------------------------------------------------------ 供行委托查询
+
+    def row_kind(self, row: int) -> str:
+        return self._presentation_rows[row].kind if 0 <= row < len(self._presentation_rows) else ""
+
+    def shows_page_value(self, row: int) -> bool:
+        """页号是否画在这一行：页首行；标题模式下每行都有自己的行号。"""
+        return self._title_mode or self._row_meta[row][1] in self._page_heads
+
+    def shows_layout_name(self, row: int) -> bool:
+        """布局按页（标题则按整个标题）设置，只在第一行画一次。"""
+        return row == 0 if self._title_mode else self.shows_page_value(row)
+
+    def starts_page(self, row: int) -> bool:
+        """这一行上方是否要画分页线；紧跟段标题或位于表首时不画。"""
+        return (
+            row > 0
+            and not self._title_mode
+            and not self._table.isColumnHidden(COL_LANE)
+            and self._presentation_rows[row - 1].kind == "lyric"
+            and self.shows_page_value(row)
+        )
+
+    def layout_editable(self) -> bool:
+        return not self._title_mode
+
+    def is_playing_row(self, row: int) -> bool:
+        return self._presentation_rows[row].track_line_index in self._playing_rows
+
+    def band_colors(self, row: int) -> list[QColor]:
+        """行首色带的颜色（走字后）；混合角色的行取前两种。"""
+        roles = self._row_band_roles.get(row)
+        if roles is None:
+            line = self._presentation_row_line(row)
+            labels = list(dict.fromkeys(_line_role_labels(line))) if line is not None else []
+            roles = self._row_band_roles[row] = tuple(labels[:2]) or ("",)
+        return [self._band_color_for(role) for role in roles]
+
+    def _band_color_for(self, role: str) -> QColor:
+        name = role or (TITLE_SCHEME_NAME if self._title_mode else "")
+        color = self._role_band_colors.get(name)
+        if color is None:
+            color = _scheme_swatch_color(self._style, name) or QColor(palette().text_disabled)
+            self._role_band_colors[name] = color
+        return color
+
+    # ------------------------------------------------------------------ 播放位置
+
+    def set_time(self, ms: int) -> None:
+        """标出播放位置所在的歌词行。
+
+        播放时每帧都会调用，因此记住当前结果到什么时刻为止不变，区间内直接返回；
+        越过边界也只重绘状态变了的那几行。
+        """
+        self._time_ms = ms = max(int(ms), 0)
+        if self._playing_window is not None and self._playing_window[0] <= ms < self._playing_window[1]:
+            return
+        lower, upper = float("-inf"), float("inf")
+        playing = set()
+        if self._track is not None and not self._title_mode:
+            for index, line in enumerate(self._track.lines):
+                if line.is_blank or not line.chars:
+                    continue
+                start = timing_line_start_ms(line)
+                end = max(int(line.end_ms if line.end_ms is not None else line.chars[-1].start_ms), start + 1)
+                if start <= ms < end:
+                    playing.add(index)
+                for edge in (start, end):
+                    if edge <= ms:
+                        lower = max(lower, edge)
+                    else:
+                        upper = min(upper, edge)
+        self._playing_window = (lower, upper)
+        changed = self._playing_rows ^ playing
+        self._playing_rows = frozenset(playing)
+        if not changed:
+            return
+        viewport = self._table.viewport()
+        for row, item in enumerate(self._presentation_rows):
+            if item.kind == "lyric" and item.track_line_index in changed:
+                viewport.update(
+                    0, self._table.rowViewportPosition(row), viewport.width(), self._table.rowHeight(row)
+                )
 
     def _update_effect_item(
         self,
@@ -1972,11 +1745,8 @@ class LyricsPanel(DropPanel):
             post_filter=line.post_filter_override,
         )
         item.setText(summary)
-        if line.animation_override is None and line.post_filter_override is None:
-            item.setIcon(QIcon())
-        else:
-            item.setIcon(_swatch_icon(QColor(palette().accent_primary)))
-        item.setToolTip(summary + "\n" + t("双击编辑该行特效；右键可批量设置选中行。"))
+        item.setData(DETAIL_ROLE, _line_effect_badge(line, summary))
+        item.setToolTip(summary + "\n" + t("双击可以单独设置这一行的特效；右键可批量设置选中行。"))
 
     def _refresh_effect_column(self) -> None:
         """动画档变化的窄刷新：只重写「特效」列摘要（标题模式下该列隐藏）。"""
@@ -2024,6 +1794,8 @@ class LyricsPanel(DropPanel):
                 role_item.setToolTip(self._role_swatch_tooltip_for(line, role))
         finally:
             self._table.blockSignals(False)
+        # 内容列的行首色带也取自角色配色，由委托现取现画。
+        self._table.viewport().update()
 
     def refresh_role_labels(self) -> None:
         """角色方案增删 / 改名后重刷角色列文字、色点与当前值。
@@ -2034,6 +1806,8 @@ class LyricsPanel(DropPanel):
         """
         if not self._populated:
             return
+        self._row_band_roles.clear()
+        self._role_band_colors.clear()
         self._table.blockSignals(True)
         try:
             for row in range(self._table.rowCount()):
@@ -2100,12 +1874,11 @@ class LyricsPanel(DropPanel):
         by_track = {item.track_line_index: item for item in resolved.lines}
         rows = []
         seen_sections: set[int] = set()
-        seen_pages: set[int] = set()
         for track_index, _line in enumerate(track.lines):
             item = by_track.get(track_index)
             if item is None:
-                # Once a page plan exists, section/page marker rows are the
-                # sole structural presentation.  Source blanks remain in the
+                # Once a page plan exists, section markers and page numbers are
+                # the sole structural presentation.  Source blanks remain in the
                 # track for round-tripping but must not become operable table
                 # rows or interfere with selection and page dragging.
                 continue
@@ -2115,17 +1888,6 @@ class LyricsPanel(DropPanel):
                     LyricsPresentationRow(
                         "section_marker",
                         section_index=item.section_index,
-                    )
-                )
-            if item.global_page_index not in seen_pages:
-                seen_pages.add(item.global_page_index)
-                rows.append(
-                    LyricsPresentationRow(
-                        "page_marker",
-                        section_index=item.section_index,
-                        page_index=item.page_index_in_section,
-                        global_page_index=item.global_page_index,
-                        layout_id=item.layout_id,
                     )
                 )
             rows.append(
@@ -2153,7 +1915,7 @@ class LyricsPanel(DropPanel):
         ``yield_cb``（可选）在填充大列表时按批回调，让调用方把事件循环还给
         进度动画；默认不回调，保持既有同步语义与测试时序。
 
-        填充/刷新期间把轨列临时切到 Fixed：``ResizeToContents`` 下逐项改写文本
+        填充/刷新期间把页列临时切到 Fixed：``ResizeToContents`` 下逐项改写文本
         会让表头对整列反复重测（O(N²)，可见窗口 800 行可达秒级），而末尾恢复
         原模式仍会得到同样的紧凑宽度。
         """
@@ -2202,6 +1964,8 @@ class LyricsPanel(DropPanel):
         yield_cb=None,
     ) -> None:
         self._title_mode = False
+        # 重建表格时屏蔽了选区信号，补发一次。
+        self._line_selection_timer.start()
         self._table.setHorizontalHeaderLabels([t(s) for s in _COLUMN_HEADERS])
         self._table.setColumnHidden(COL_EFFECT, False)
         self._track = track
@@ -2212,6 +1976,9 @@ class LyricsPanel(DropPanel):
             self._row_meta = []
             self._presentation_rows = []
             self._resolved_page_plan = None
+            self._row_band_roles.clear()
+            self._playing_window = None
+            self._playing_rows = frozenset()
             if track is None:
                 self.set_populated(False)
                 return
@@ -2246,11 +2013,10 @@ class LyricsPanel(DropPanel):
                 )
 
                 lane_item = QTableWidgetItem("")
-                lane_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 lane_item.setFlags(
                     Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
                     if presentation.kind
-                    in {"lyric", "page_marker", "section_marker"}
+                    in {"lyric", "section_marker"}
                     else Qt.ItemFlag.NoItemFlags
                 )
                 self._table.setItem(row, COL_LANE, lane_item)
@@ -2294,7 +2060,9 @@ class LyricsPanel(DropPanel):
                 if icon_symbol is not None:
                     content_item.setIcon(_guide_symbol_icon(icon_symbol))
                 if not blank:
-                    content_item.setToolTip(_line_guide_tooltip(line))
+                    content_item.setToolTip(
+                        _line_content_tooltip(presentation.track_line_index, line)
+                    )
                 content_item.setFlags(
                     content_item.flags() & ~Qt.ItemFlag.ItemIsEditable
                 )
@@ -2303,9 +2071,6 @@ class LyricsPanel(DropPanel):
                 self._table.setItem(row, COL_CONTENT, content_item)
                 layout_item = QTableWidgetItem(
                     self._layout_name_for_id(presentation.layout_id) if lyric else ""
-                )
-                layout_item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter
                 )
                 layout_item.setFlags(
                     layout_item.flags() & ~Qt.ItemFlag.ItemIsEditable
@@ -2316,21 +2081,13 @@ class LyricsPanel(DropPanel):
 
                 if presentation.kind != "lyric":
                     self._table.setSpan(row, 0, 1, 5)
-                    self._table.setRowHeight(row, _BLANK_ROW_HEIGHT)
                     if presentation.kind == "section_marker":
-                        lane_item.setText(
-                            f"♪♪♪ S{int(presentation.section_index or 0) + 1} ♪♪♪"
-                        )
-                    elif presentation.kind == "page_marker":
-                        lane_item.setText(
-                            "♪ "
-                            f"S{int(presentation.section_index or 0) + 1} · "
-                            f"P{int(presentation.page_index or 0) + 1} ♪"
-                        )
+                        self._table.setRowHeight(row, SECTION_ROW_HEIGHT)
                     else:
+                        self._table.setRowHeight(row, BLANK_ROW_HEIGHT)
                         lane_item.setText("♪")
                 else:
-                    self._table.setRowHeight(row, _ROW_HEIGHT)
+                    self._table.setRowHeight(row, ROW_HEIGHT)
                 if (
                     yield_in_batches
                     and row
@@ -2353,6 +2110,7 @@ class LyricsPanel(DropPanel):
             pump()
         self._apply_measured_column_widths()
         self._clamp_columns_to_viewport()
+        self.set_time(self._time_ms)
 
     def set_title(self, title: Optional[TitleOverlay]) -> None:
         """以无时间语义的行适配器显示标题，复用角色与逐字符编辑 UI。"""
@@ -2388,7 +2146,11 @@ class LyricsPanel(DropPanel):
         ]
         self.set_track(TimingTrack(lines=lines))
         self._title_mode = True
-        self._table.setHorizontalHeaderLabels([t("行"), t("角色"), "", t("内容"), t("布局")])
+        self._title = title
+        # 标题没有时间轴，清掉按歌词算出的播放位置。
+        self._playing_window = None
+        self.set_time(self._time_ms)
+        self._table.setHorizontalHeaderLabels([t(s) for s in _TITLE_COLUMN_HEADERS])
         with self._frozen_lane_measurement():
             self._refresh_presentation()
         self._apply_measured_column_widths()
@@ -2417,11 +2179,17 @@ class LyricsPanel(DropPanel):
         display_row = self._display_row_for_track_line(row)
         if display_row is not None:
             self._refresh_presentation(rows=[display_row])
+            self._schedule_min_width_refresh()
 
-    @property
-    def list_widget(self):
-        """向后兼容。"""
-        return self._table
+    def refresh_row_effects(self, rows) -> None:
+        """一次刷新几行的特效摘要。"""
+        display_rows = [
+            display_row for display_row in map(self._display_row_for_track_line, rows)
+            if display_row is not None
+        ]
+        if display_rows:
+            self._refresh_presentation(rows=display_rows)
+            self._schedule_min_width_refresh()
 
     @property
     def table_widget(self) -> FluentTableWidget:
@@ -2444,6 +2212,30 @@ class LyricsPanel(DropPanel):
             QAbstractItemView.ScrollHint.PositionAtCenter,
         )
         return True
+
+    def selected_lyric_rows(self) -> list[int]:
+        """选中的歌词行号，按顺序排列；空行和标题文字不算。"""
+        if self._track is None or self._title_mode:
+            return []
+        lines = self._track.lines
+        return sorted(
+            row for row in self._selected_track_rows()
+            if row < len(lines) and not lines[row].is_blank and lines[row].chars
+        )
+
+    def select_rows(self, rows) -> None:
+        """选中几行歌词；已经选中时不动，免得打乱多选。"""
+        wanted = sorted({int(row) for row in rows})
+        if wanted == self.selected_lyric_rows():
+            return
+        selection = QItemSelection()
+        model = self._table.model()
+        for row in map(self._display_row_for_track_line, wanted):
+            if row is not None:
+                selection.select(model.index(row, 0), model.index(row, model.columnCount() - 1))
+        self._table.selectionModel().select(
+            selection, QItemSelectionModel.SelectionFlag.ClearAndSelect
+        )
 
     def _display_row_for_track_line(self, track_line_index: int) -> Optional[int]:
         return next(
@@ -2478,11 +2270,6 @@ class LyricsPanel(DropPanel):
         resolved = self._resolved_page_plan
         if resolved is None:
             return []
-        if item.kind == "page_marker" and item.global_page_index is not None:
-            if 0 <= item.global_page_index < len(resolved.pages):
-                return list(
-                    resolved.pages[item.global_page_index].track_line_indices
-                )
         if item.kind == "section_marker" and item.section_index is not None:
             if 0 <= item.section_index < len(resolved.sections):
                 return [
@@ -2517,18 +2304,7 @@ class LyricsPanel(DropPanel):
         return max(self._table.horizontalHeader().sectionSizeHint(column), 1)
 
     def _cell_width_hint(self, row: int, column: int) -> int:
-        item = self._table.item(row, column)
-        if item is None or column == COL_EFFECT:
-            index = self._table.model().index(row, column)
-            hint = self._table.sizeHintForIndex(index)
-            return max(hint.width(), 0)
-        fm = self._table.fontMetrics()
-        margin = 2 * self._table.style().pixelMetric(
-            QStyle.PixelMetric.PM_FocusFrameHMargin
-        ) + 2 * self._table.style().pixelMetric(
-            QStyle.PixelMetric.PM_HeaderMargin
-        )
-        return max(fm.horizontalAdvance(item.text()) + margin, 0)
+        return self._row_delegate.natural_width(row, column)
 
     def _visible_column_width_hint(self, column: int) -> int:
         return max(
@@ -2536,32 +2312,38 @@ class LyricsPanel(DropPanel):
             + [self._cell_width_hint(row, column) for row in self._visible_rows()]
         )
 
-    def _role_minimum_width(self) -> int:
-        """Compact role width: header plus the color swatch affordance.
+    def _named_column_width_hint(self, column: int) -> int:
+        """角色 / 布局列按全表出现过的名字测量，滚动后遇到更长的名字也不截断。"""
+        names = {
+            item.text()
+            for row, presentation in enumerate(self._presentation_rows)
+            if presentation.kind == "lyric"
+            and (item := self._table.item(row, column)) is not None
+        }
+        return max(
+            [self._header_width_hint(column)]
+            + [self._row_delegate.text_width(column, name) for name in names]
+        )
 
-        Long role names may elide, but the column must retain room for its localized
-        header and role color icon. Both values come from the live Qt style/DPI.
-        """
+    def _role_minimum_width(self) -> int:
+        """面板很窄时角色名可以省略，但要留出色点、箭头和两三个字。"""
         return max(
             self._header_width_hint(COL_ROLE),
-            self._table.iconSize().width()
-            + 2 * self._table.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin)
-            + self._table.fontMetrics().horizontalAdvance(t(_DEFAULT_ROLE_TEXT)),
+            self._row_delegate.text_width(COL_ROLE, "中中…"),
         )
 
     def _effect_minimum_width(self) -> int:
-        """只给表头、色点和省略号留空间，摘要长度不参与最小宽度计算。"""
-        return (
-            self._header_width_hint(COL_EFFECT)
-            + self._table.iconSize().width()
-            + self._table.fontMetrics().horizontalAdvance("…")
+        """放得下悬停时的「跟随全局」；摘要长度不参与最小宽度计算。"""
+        return max(
+            self._header_width_hint(COL_EFFECT) + 1,
+            self._row_delegate.text_width(COL_EFFECT, t("跟随全局")),
         )
 
     def _content_minimum_width(self) -> int:
-        """内容列语义下限：表头 + 至少能看清几个 CJK 字，宽度随当前字体缩放。"""
+        """内容列语义下限：表头 + 至少能看清四个 CJK 字，宽度随当前字体缩放。"""
         return max(
             self._header_width_hint(COL_CONTENT),
-            self._table.fontMetrics().horizontalAdvance("中") * 6,
+            self._row_delegate.text_width(COL_CONTENT, "中" * 4),
         )
 
     def _column_minimum_width(self, column: int) -> int:
@@ -2574,7 +2356,7 @@ class LyricsPanel(DropPanel):
         if column == COL_LAYOUT:
             return max(
                 self._header_width_hint(COL_LAYOUT),
-                self._table.fontMetrics().horizontalAdvance(t("2 行布局（默认）")) + 20,
+                self._row_delegate.text_width(COL_LAYOUT, "中中中…"),
             )
         return self._content_minimum_width()
 
@@ -2584,24 +2366,12 @@ class LyricsPanel(DropPanel):
         if available <= 0:
             return 16_777_215  # 布局未落位时不设限（QWIDGETSIZE_MAX）
         header = self._table.horizontalHeader()
-        lane = 0 if header.isSectionHidden(COL_LANE) else header.sectionSize(COL_LANE)
-        if column == COL_LAYOUT:
-            maximum = (
-                available
-                - lane
-                - header.sectionSize(COL_ROLE)
-                - header.sectionSize(COL_EFFECT)
-                - self._content_minimum_width()
-            )
-            return max(maximum, self._column_minimum_width(column))
-        other = COL_EFFECT if column == COL_ROLE else COL_ROLE
-        maximum = (
-            available
-            - lane
-            - header.sectionSize(COL_LAYOUT)
-            - header.sectionSize(other)
-            - self._content_minimum_width()
+        others = sum(
+            header.sectionSize(other)
+            for other in (COL_LANE, COL_ROLE, COL_EFFECT, COL_LAYOUT)
+            if other != column and not header.isSectionHidden(other)
         )
+        maximum = available - others - self._content_minimum_width()
         return max(maximum, self._column_minimum_width(column))
 
     def _update_minimum_width(self) -> int:
@@ -2625,13 +2395,10 @@ class LyricsPanel(DropPanel):
         return minimum
 
     def _apply_measured_column_widths(self) -> None:
-        """Choose initial fixed-column widths from live content and viewport space.
+        """按实际内容和可用宽度分配各列初始宽度。
 
-        Role/effect ideals come from visible delegate size hints. If both ideals do
-        not fit, only their space above independently measured semantic minima is
-        compressed; the content column keeps the remainder through Stretch mode.
-        When even minima cannot fit, QTableView's own horizontal scrollbar handles
-        the shortage while its viewport clips painting to the lyrics panel.
+        歌词优先：先给可见歌词留够宽度，不够分时依次压缩特效、角色、布局列到各自
+        的语义下限；仍不够才由内容列（Stretch）承担，直到它自己的下限。
         """
         if self._table.rowCount() <= 0:
             return
@@ -2640,39 +2407,32 @@ class LyricsPanel(DropPanel):
         if available <= 0:
             return
 
-        role_min = self._role_minimum_width()
-        effect_min = self._effect_minimum_width()
-        role_ideal = max(role_min, self._visible_column_width_hint(COL_ROLE))
-        effect_ideal = max(effect_min, self._visible_column_width_hint(COL_EFFECT))
+        ideals = {
+            COL_ROLE: self._named_column_width_hint(COL_ROLE),
+            COL_EFFECT: self._visible_column_width_hint(COL_EFFECT),
+            COL_LAYOUT: self._named_column_width_hint(COL_LAYOUT),
+        }
+        widths = {
+            column: max(ideal, self._column_minimum_width(column))
+            for column, ideal in ideals.items()
+            if not header.isSectionHidden(column)
+        }
         lane_width = 0 if header.isSectionHidden(COL_LANE) else header.sectionSize(COL_LANE)
-        layout_width = max(
-            self._column_minimum_width(COL_LAYOUT),
-            self._visible_column_width_hint(COL_LAYOUT),
-        )
-        content_min = self._column_minimum_width(COL_CONTENT)
-        budget = max(available - lane_width - layout_width - content_min, 0)
-
-        role_width, effect_width = role_ideal, effect_ideal
-        minimum_total = role_min + effect_min
-        ideal_total = role_ideal + effect_ideal
-        if minimum_total < ideal_total and budget < ideal_total:
-            distributable = max(budget - minimum_total, 0)
-            extra_total = ideal_total - minimum_total
-            role_width = role_min + round(
-                distributable * (role_ideal - role_min) / extra_total
-            )
-            effect_width = effect_min + round(
-                distributable * (effect_ideal - effect_min) / extra_total
-            )
+        content = max(self._content_minimum_width(), self._visible_column_width_hint(COL_CONTENT))
+        shortage = lane_width + sum(widths.values()) + content - available
+        for column in (COL_EFFECT, COL_ROLE, COL_LAYOUT):
+            if shortage <= 0:
+                break
+            if column in widths:
+                take = min(shortage, widths[column] - self._column_minimum_width(column))
+                widths[column] -= take
+                shortage -= take
 
         self._setting_column_widths = True
         try:
-            if COL_ROLE not in self._user_sized_columns:
-                header.resizeSection(COL_ROLE, role_width)
-            if COL_EFFECT not in self._user_sized_columns:
-                header.resizeSection(COL_EFFECT, effect_width)
-            if COL_LAYOUT not in self._user_sized_columns:
-                header.resizeSection(COL_LAYOUT, layout_width)
+            for column, width in widths.items():
+                if column not in self._user_sized_columns:
+                    header.resizeSection(column, width)
         finally:
             self._setting_column_widths = False
 
@@ -2702,20 +2462,21 @@ class LyricsPanel(DropPanel):
             self._setting_column_widths = False
 
     def _clamp_columns_to_viewport(self) -> None:
-        """面板变窄后按"先压特效、再压角色"回收超预算宽度，保住内容列下限。"""
+        """面板变窄后依次压特效、角色、布局列，保住内容列下限。"""
         if self._table.rowCount() <= 0:
             return
         available = self._table.viewport().width()
         if available <= 0:
             return
         header = self._table.horizontalHeader()
-        lane = 0 if header.isSectionHidden(COL_LANE) else header.sectionSize(COL_LANE)
-        layout = header.sectionSize(COL_LAYOUT)
-        budget = available - lane - layout - self._content_minimum_width()
-        overflow = (
-            header.sectionSize(COL_ROLE) + header.sectionSize(COL_EFFECT) - budget
+        overflow = self._content_minimum_width() - available + sum(
+            header.sectionSize(column)
+            for column in (COL_LANE, COL_ROLE, COL_EFFECT, COL_LAYOUT)
+            if not header.isSectionHidden(column)
         )
-        for column in (COL_EFFECT, COL_ROLE):
+        for column in (COL_EFFECT, COL_ROLE, COL_LAYOUT):
+            if header.isSectionHidden(column):
+                continue
             if overflow <= 0:
                 return
             width = header.sectionSize(column)
@@ -2801,15 +2562,9 @@ class LyricsPanel(DropPanel):
                 return True
         return super().eventFilter(obj, event)
 
-    def _layout_handle_hit(self, x: float) -> bool:
-        """x 是否落在 内容|布局 边界的把手区内（不窄于 Qt 原生把手宽）。"""
+    def _right_column_handle(self, x: float) -> Optional[int]:
+        """x 落在内容右侧哪一列的左缘把手区内（不窄于 Qt 原生把手宽）。"""
         header = self._table.horizontalHeader()
-        if header.isSectionHidden(COL_LAYOUT):
-            return False
-        boundary = (
-            header.sectionViewportPosition(COL_CONTENT)
-            + header.sectionSize(COL_CONTENT)
-        )
         grip = max(
             int(
                 header.style().pixelMetric(
@@ -2818,14 +2573,22 @@ class LyricsPanel(DropPanel):
             ),
             4,
         )
-        return boundary - grip <= x <= boundary + grip
+        return next(
+            (
+                column
+                for column in (COL_EFFECT, COL_LAYOUT)
+                if not header.isSectionHidden(column)
+                and abs(x - header.sectionViewportPosition(column)) <= grip
+            ),
+            None,
+        )
 
     def _handle_header_boundary_drag(self, event) -> bool:
-        """接管 内容|布局 边界把手的按下 / 拖动 / 松开与悬停光标。
+        """接管特效 / 布局列左缘把手的按下 / 拖动 / 松开与悬停光标。
 
         QHeaderView 的 ``sectionHandleAt`` 非虚函数，无法覆写映射；在这里对
         表头 viewport 过滤事件：把手区内的左键按下改由面板自己拖，宽度直接
-        写到布局列（Interactive），内容列作为 Stretch 自动吸收差值。
+        写到把手右侧那一列（Interactive），内容列作为 Stretch 自动吸收差值。
         """
         header = self._table.horizontalHeader()
         if (
@@ -2833,28 +2596,28 @@ class LyricsPanel(DropPanel):
             and event.button() == Qt.MouseButton.LeftButton
         ):
             x = int(event.position().x())
-            if self._layout_handle_hit(x):
-                self._header_drag = (x, header.sectionSize(COL_LAYOUT))
-                self._user_sized_columns.add(COL_LAYOUT)
+            column = self._right_column_handle(x)
+            if column is not None:
+                self._header_drag = (column, x, header.sectionSize(column))
+                self._user_sized_columns.add(column)
                 return True
         elif event.type() == QEvent.Type.MouseMove:
             if self._header_drag is not None:
                 if not event.buttons() & Qt.MouseButton.LeftButton:
                     self._header_drag = None
                     return True
-                start_x, original = self._header_drag
-                # 边界右移 = 压窄布局列，左移 = 放宽；与"把手属于左列"的
-                # 直觉一致：拖的是布局列的左缘。
+                column, start_x, original = self._header_drag
+                # 拖的是右侧那一列的左缘：右移压窄，左移放宽。
                 desired = original - (int(event.position().x()) - start_x)
                 header.resizeSection(
-                    COL_LAYOUT,
+                    column,
                     min(
-                        max(desired, self._column_minimum_width(COL_LAYOUT)),
-                        self._column_maximum_width(COL_LAYOUT),
+                        max(desired, self._column_minimum_width(column)),
+                        self._column_maximum_width(column),
                     ),
                 )
                 return True
-            if self._layout_handle_hit(event.position().x()):
+            if self._right_column_handle(event.position().x()) is not None:
                 header.viewport().setCursor(Qt.CursorShape.SplitHCursor)
             else:
                 header.viewport().unsetCursor()
@@ -3000,6 +2763,9 @@ class LyricsPanel(DropPanel):
         """按当前布局分配（页首行布局定行数）算出每个可渲染行的 lane / 页序号。"""
         self._render_lanes = []
         self._render_groups = []
+        self._page_heads = set()
+        self._page_sizes.clear()
+        self._layout_styles.clear()
         if self._track is None:
             return
         if self._track.page_plan is not None:
@@ -3010,6 +2776,7 @@ class LyricsPanel(DropPanel):
             for item in resolved.lines:
                 self._render_lanes[item.render_line_index] = item.lane
                 self._render_groups[item.render_line_index] = item.global_page_index
+            self._index_pages()
             return
         render_lines = [
             line for line in self._track.lines if not line.is_blank and line.chars
@@ -3018,14 +2785,20 @@ class LyricsPanel(DropPanel):
         if self._style.dual_line_layout and self._style.layouts:
             style = self._style
             row_count_of = lambda line: max(  # noqa: E731
-                len(_effective_layout_style(style, line).line_alignments), 1
+                len(layout_style_for_line(style, line).line_alignments), 1
             )
-        lanes, page_starts, _page_rows = assign_lanes(
+        lanes, page_starts, page_rows = assign_lanes(
             render_lines,
             self._lane_count(),
             row_count_of,
             section_gap_ms=self._style.section_gap_ms,
         )
+        for index, start in enumerate(page_starts):
+            # 不满的页按布局靠下或居中，行位与渲染端一致。
+            page_style = layout_style_for_line(self._style, render_lines[start])
+            lanes[index] += short_page_row_offset(
+                page_style.line_y_position, lane_count(page_style), page_rows[index]
+            )
         self._render_lanes = lanes
         ordinal = -1
         seen_start: Optional[int] = None
@@ -3034,23 +2807,47 @@ class LyricsPanel(DropPanel):
                 ordinal += 1
                 seen_start = start
             self._render_groups.append(ordinal)
+        self._index_pages()
+
+    def _index_pages(self) -> None:
+        """按 ``_render_groups`` 记下各页首行的可渲染序号和每页行数。"""
+        groups = self._render_groups
+        self._page_heads = {
+            index for index, group in enumerate(groups)
+            if index == 0 or groups[index - 1] != group
+        }
+        self._page_sizes = Counter(groups)
+
+    def _page_track_rows(self, display_row: int) -> list[int]:
+        """与 ``display_row`` 同页的全部 track 行。"""
+        group = self._render_group_for_row(display_row)
+        if group is None:
+            return self._track_rows_for_presentation_row(display_row)
+        return [
+            item.track_line_index
+            for row, item in enumerate(self._presentation_rows)
+            if item.track_line_index is not None
+            and self._render_group_for_row(row) == group
+        ]
+
+    def _render_group_for_row(self, row: int) -> Optional[int]:
+        """显示行所在页的序号；段标题、空行没有页。"""
+        index = self._presentation_rows[row].render_line_index
+        if index is None or not 0 <= index < len(self._render_groups):
+            return None
+        return self._render_groups[index]
 
     def _group_bg_for_row(self, row: int) -> Optional[QColor]:
-        """行组斑马纹：奇数页一层主题色薄底，同页行"贴在一起"。"""
-        if not self._style.dual_line_layout:
+        """行组斑马纹：奇数页一层中性薄底，强调色只留给选中和播放位置。"""
+        if not self._style.dual_line_layout or not 0 <= row < len(self._presentation_rows):
             return None
-        if row < 0 or row >= len(self._row_meta):
-            return None
-        presentation = self._presentation_rows[row]
         # Imported files without an explicit page plan still have computed
-        # page groups. Use the same mapping as the lane column in both cases.
-        index = presentation.render_line_index
-        if presentation.kind != "lyric" or index is None or not 0 <= index < len(self._render_groups):
+        # page groups. Use the same mapping as the page column in both cases.
+        group = self._render_group_for_row(row)
+        if group is None or group % 2 == 0:
             return None
-        if self._render_groups[index] % 2 == 0:
-            return None
-        color = QColor(palette().accent_primary)
-        color.setAlpha(24 if palette().is_dark else 16)
+        color = QColor(palette().text_primary)
+        color.setAlpha(9)
         return color
 
     def _refresh_presentation(
@@ -3060,15 +2857,12 @@ class LyricsPanel(DropPanel):
         update_widths: bool = True,
         yield_cb=None,
     ) -> None:
-        """按当前 Style 刷新：轨标 / 内容对齐 / 角色色点 / 单行页居中。"""
-        style = self._style
-        dual = bool(style.dual_line_layout)
+        """按当前 Style 刷新：页号 / 角色色点 / 内容 / 特效 / 布局名。"""
         edge_flags = self._section_edge_flags()
 
-        self._table.setColumnHidden(COL_LANE, False if self._title_mode else not dual)
+        self._table.setColumnHidden(COL_LANE, self._lane_column_hidden())
         self._table.setColumnHidden(COL_EFFECT, self._title_mode)
         self._recompute_render_lanes()
-        page_sizes = Counter(self._render_groups)
 
         self._table.blockSignals(True)
         try:
@@ -3082,68 +2876,21 @@ class LyricsPanel(DropPanel):
                     yield_cb()
                 if row < 0 or row >= len(self._row_meta):
                     continue
-                blank, render_index = self._row_meta[row]
-                lane = (
-                    self._render_lanes[render_index]
-                    if 0 <= render_index < len(self._render_lanes)
-                    else 0
-                )
-                lane_item = self._table.item(row, COL_LANE)
+                if self._row_meta[row][0]:
+                    if self._presentation_rows[row].kind == "section_marker":
+                        self._update_section_item(row)
+                    continue
+                self._row_band_roles.pop(row, None)
                 role_item = self._table.item(row, COL_ROLE)
                 content_item = self._table.item(row, COL_CONTENT)
                 effect_item = self._table.item(row, COL_EFFECT)
-                layout_item = self._table.item(row, COL_LAYOUT)
-                if (
-                    lane_item is None
-                    or role_item is None
-                    or effect_item is None
-                    or content_item is None
-                    or layout_item is None
-                ):
-                    continue
-                if blank:
+                if role_item is None or effect_item is None or content_item is None:
                     continue
 
-                presentation = self._presentation_rows[row]
-                track_index = presentation.track_line_index
-                line = (
-                    self._track.lines[track_index]
-                    if self._track is not None
-                    and track_index is not None
-                    and 0 <= track_index < len(self._track.lines)
-                    else None
-                )
-                line_style = (
-                    _effective_layout_style(style, line) if line is not None else style
-                )
-                lane_item.setText(
-                    str((track_index or 0) + 1)
-                    if self._title_mode
-                    else (f"T{lane + 1}" if dual else "")
-                )
-                layout_ref = int(getattr(line, "layout_index", 0) or 0) if line else 0
-                layout_name = (
-                    style.layouts[layout_ref - 1].name
-                    if 1 <= layout_ref <= len(style.layouts)
-                    else layout_display_name(style, "default")
-                )
-                lane_item.setToolTip(t("布局：{layout_name}", layout_name=layout_name))
-                layout_item.setText(layout_name)
-                layout_item.setToolTip(
-                    t("当前页面使用“{value}”。单击可选择同容量或更大容量的布局。", value=layout_item.text())
-                )
-                lane_font = lane_item.font()
-                lane_font.setPointSizeF(8.0)
-                lane_item.setFont(lane_font)
-                single_line_page = (
-                    0 <= render_index < len(self._render_groups)
-                    and page_sizes[self._render_groups[render_index]] == 1
-                )
-                content_item.setTextAlignment(
-                    (Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-                    if self._title_mode
-                    else self._content_alignment(line_style, lane, dual, single_line_page)
-                )
+                track_index = self._presentation_rows[row].track_line_index
+                line = self._presentation_row_line(row)
+                if line is not None:
+                    self._update_page_items(row, line)
                 if line is not None:
                     content_item.setText(_line_content_text(line))
                 icon_symbol = _line_guide_icon_symbol(line) if line is not None else None
@@ -3152,7 +2899,7 @@ class LyricsPanel(DropPanel):
                 else:
                     content_item.setIcon(QIcon())
                 content_item.setToolTip(
-                    _line_guide_tooltip(line) if line is not None else ""
+                    _line_content_tooltip(track_index, line) if line is not None else ""
                 )
 
                 # ``role_label`` is the source of truth.  Whole-row/batch edits
@@ -3203,37 +2950,6 @@ class LyricsPanel(DropPanel):
             self._update_minimum_width()
         # 组底色由委托绘制，Style 变化后要触发一次重绘
         self._table.viewport().update()
-
-    @staticmethod
-    def _content_alignment(
-        style: Style, lane: int, dual: bool, single_line_page: bool = False
-    ) -> Qt.AlignmentFlag:
-        vertical = Qt.AlignmentFlag.AlignVCenter
-        if not dual:
-            return Qt.AlignmentFlag.AlignLeft | vertical
-        layout = style.line_horizontal_layout
-        if layout == "center":
-            return Qt.AlignmentFlag.AlignHCenter | vertical
-        if layout == "per_row":
-            align = style.row1_align if lane == 0 else style.row2_align
-            mapping = {
-                "left": Qt.AlignmentFlag.AlignLeft,
-                "center": Qt.AlignmentFlag.AlignHCenter,
-                "right": Qt.AlignmentFlag.AlignRight,
-            }
-            return mapping.get(align, Qt.AlignmentFlag.AlignLeft) | vertical
-        # asymmetric（默认）：按每行对齐列表；仅单行页居中（与 N3
-        # SmartHorizonOnePage 的 topLineIndex == bottomLineIndex 条件一致）。
-        if single_line_page and style.smart_horizontal != "none":
-            return Qt.AlignmentFlag.AlignHCenter | vertical
-        alignments = style.line_alignments or ["left"]
-        align = alignments[min(max(lane, 0), len(alignments) - 1)]
-        mapping = {
-            "left": Qt.AlignmentFlag.AlignLeft,
-            "center": Qt.AlignmentFlag.AlignHCenter,
-            "right": Qt.AlignmentFlag.AlignRight,
-        }
-        return mapping.get(align, Qt.AlignmentFlag.AlignLeft) | vertical
 
     def _show_context_menu(self, pos: QPoint) -> None:
         """右键菜单：把布局应用到选中行（宿主按页联动扩散到同页行）。"""
@@ -3345,14 +3061,15 @@ class LyricsPanel(DropPanel):
             menu.addAction(auto_chorus_action)
         menu.addSeparator()
         if not self._title_mode:
-            effect_action = Action(t("设置所选行特效…"), menu)
+            effect_action = Action(t("单独设置所选行的特效"), menu)
+            effect_action.setToolTip(t("在特效页里只改这些行"))
             effect_action.triggered.connect(
                 lambda _checked=False, rs=list(rows): self._edit_animation_rows(rs)
             )
             menu.addAction(effect_action)
             reset_action = Action(t("所选行恢复全局特效"), menu)
             reset_action.triggered.connect(
-                lambda _checked=False, rs=list(rows): self.animationOverrideRequested.emit(rs, None)
+                lambda _checked=False, rs=list(rows): self.lineEffectsResetRequested.emit(rs)
             )
             menu.addAction(reset_action)
             wipe_values = {
@@ -3503,39 +3220,48 @@ class LyricsPanel(DropPanel):
         self.roleChangeRequested.emit(list(rows), role_name)
 
     def _on_cell_clicked(self, row: int, column: int) -> None:
-        """跳转到歌词行；角色列单击直接弹出 Fluent 角色菜单。"""
+        """跳转到歌词行；页列选中整页，角色 / 布局列弹出菜单。"""
         track_rows = self._track_rows_for_presentation_row(row)
         if not track_rows:
             return
-        if (
-            0 <= row < len(self._presentation_rows)
-            and self._presentation_rows[row].kind
-            in {"page_marker", "section_marker"}
-        ):
-            selection = self._table.selectionModel()
-            selection.clearSelection()
-            flags = (
-                QItemSelectionModel.SelectionFlag.Select
-                | QItemSelectionModel.SelectionFlag.Rows
-            )
-            display_rows = {
-                display_row
-                for track_row in track_rows
-                for display_row in [self._display_row_for_track_line(track_row)]
-                if display_row is not None
-            }
-            display_rows.add(row)
-            for display_row in sorted(display_rows):
-                selection.select(
-                    self._table.model().index(display_row, COL_LANE),
-                    flags,
-                )
+        kind = self.row_kind(row)
+        if kind == "lyric" and column == COL_LANE and not self._title_mode:
+            track_rows = self._page_track_rows(row)
+            self._select_clicked_group(row, track_rows)
+        elif kind == "section_marker":
+            self._select_clicked_group(row, track_rows)
         track_row = track_rows[0]
         self.rowClicked.emit(track_row)
         if column == COL_ROLE:
             self._show_role_picker(track_row)
         elif column == COL_LAYOUT and not self._title_mode:
             self._show_layout_picker(track_row, row)
+
+    def _select_clicked_group(self, row: int, track_rows: list[int]) -> None:
+        """把单击一行扩成选中整页 / 整段；Ctrl 追加或移除，Shift 保留连选结果。"""
+        modifiers = QApplication.keyboardModifiers()
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            return
+        members = set(track_rows)
+        display_rows = [
+            index
+            for index, item in enumerate(self._presentation_rows)
+            if index == row or item.track_line_index in members
+        ]
+        model = self._table.model()
+        group = QItemSelection()
+        # 连续的行并成一个区间，选中整段长歌词时不必逐行通知。
+        for _key, run in groupby(enumerate(display_rows), key=lambda pair: pair[1] - pair[0]):
+            rows = [display_row for _offset, display_row in run]
+            group.select(model.index(rows[0], COL_LANE), model.index(rows[-1], COL_LAYOUT))
+        selection = self._table.selectionModel()
+        flag = QItemSelectionModel.SelectionFlag
+        if not modifiers & Qt.KeyboardModifier.ControlModifier:
+            selection.select(group, flag.ClearAndSelect | flag.Rows)
+        elif selection.isRowSelected(row):
+            selection.select(group, flag.Select | flag.Rows)
+        else:
+            selection.select(group, flag.Deselect | flag.Rows)
 
     def _consume_press_for_batch_picker(self, point, modifiers) -> bool:
         """选中多行后再点「角色 / 布局」列时，吃掉这次按下、保住选区。
@@ -3741,80 +3467,12 @@ class LyricsPanel(DropPanel):
             self._edit_char_roles(track_row)
 
     def _edit_animation_rows(self, rows: list[int]) -> None:
-        if self._track is None or not rows:
+        """到特效页里单独设置这些行。"""
+        if self._track is None:
             return
         valid_rows = [row for row in rows if 0 <= row < len(self._track.lines)]
-        if not valid_rows:
-            return
-        lines = [self._track.lines[row] for row in valid_rows]
-        first = lines[0].animation_override
-
-        def uniform(getter, default):
-            # 多行混合没有「不修改」档可显示：回退中性档（跟随默认/正向）。
-            values = [getter(line) for line in lines]
-            return (
-                values[0]
-                if all(value == values[0] for value in values)
-                else default
-            )
-
-        dialog = _LineAnimationDialog(
-            self._style,
-            first,
-            self,
-            post_filter=lines[0].post_filter_override,
-            mixed_post_filters=any(line.post_filter_override != lines[0].post_filter_override for line in lines),
-            wipe_reverse=uniform(lambda line: line.wipe_reverse, False),
-            volume_host=uniform(lambda line: line.volume_head_override, None),
-            lit_host=uniform(lambda line: line.lit_head_override, None),
-            scanline_host=uniform(
-                lambda line: (
-                    None
-                    if line.animation_override is None
-                    else line.animation_override.scanline_enabled
-                ),
-                None,
-            ),
-        )
-        track = self._track
-        source = self.current_source_index()
-        filters = dialog._post_filter
-
-        def animation_values():
-            return (dialog.animation_override(), dialog.volume_host_value(),
-                    dialog.lit_host_value(), dialog.wipe_reverse_value())
-
-        before = animation_values()
-        filter_before = (filters.mode.currentData(), filters.value())
-
-        def apply_changes():
-            nonlocal before, filter_before
-            # 弹窗允许操作主窗口。换源或重排行后不能把旧行号应用到新内容。
-            if (self._track is not track or self.current_source_index() != source or self._title_mode
-                    or any(row >= len(track.lines) or track.lines[row] is not line
-                           for row, line in zip(valid_rows, lines))):
-                dialog.reject()
-                return
-            values = animation_values()
-            filter_mode, post_filter = filters.mode.currentData(), filters.value()
-            filter_changed = filter_mode != "keep" and (filter_mode, post_filter) != filter_before
-            editing_filter = filter_changed or dialog._navigation.currentRouteKey() == "post_filter"
-            if filter_changed:
-                self.postFilterOverrideRequested.emit(valid_rows, post_filter)
-            # 只调后期时保留每行原有的动画与开关；动画页仍支持统一选中行。
-            signals = (self.animationOverrideRequested, self.volumeHostRequested,
-                       self.litHostRequested, self.wipeReverseRequested)
-            for signal, value, previous in zip(signals, values, before):
-                if not editing_filter or value != previous:
-                    signal.emit(valid_rows, value)
-            before = values
-            filter_before = (filter_mode, post_filter)
-
-        dialog.apply_button.clicked.connect(apply_changes)
-        try:
-            dialog.exec()
-        finally:
-            _release_dialog(dialog)
+        if valid_rows:
+            self.lineEffectsRequested.emit(valid_rows)
 
     def _edit_char_roles(self, row: int) -> None:
         """打开行内逐字符角色编辑器，确定后按整行标签列表发给宿主。"""

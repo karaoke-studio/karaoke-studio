@@ -315,13 +315,33 @@ if [ ! -d "$APP_INTERNAL" ]; then
   echo "Could not locate PyInstaller internal directory in $APP_DIST"
   exit 1
 fi
-SUG_DST="$APP_INTERNAL/strange_uta_game"
+# codesign 把 Contents/Frameworks 里的普通文件都当成未签名代码而拒绝，所以源码
+# 只能放 Contents/Resources。SUG 没有 dylib 时 PyInstaller 会把 Frameworks 下的
+# 整个包目录做成指向 Resources 的链接；带 BASS dylib 后那里是真实目录，只逐项
+# 链接已收集的内容，新增的源码项要自己补链接。bass 已由 add-data 按类型放好。
+SUG_DST="$APP_DIST/Contents/Resources/strange_uta_game"
+SUG_LINKS="$APP_INTERNAL/strange_uta_game"
 mkdir -p "$SUG_DST"
-if ! rsync -a --exclude '__pycache__' --exclude '*.pyc' "$SUG_PACKAGE"/ "$SUG_DST"/; then
+if ! rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '/bass' "$SUG_PACKAGE"/ "$SUG_DST"/; then
   echo "Failed to copy the SUG source tree."
   exit 1
 fi
-if [ ! -f "$SUG_DST/backend/application/ai_timing/worker/client.py" ]; then
+if [ ! -e "$SUG_LINKS" ]; then
+  ln -s "../Resources/strange_uta_game" "$SUG_LINKS"
+elif [ ! "$SUG_LINKS" -ef "$SUG_DST" ]; then
+  for source in "$SUG_DST"/*; do
+    name="$(basename "$source")"
+    if [ ! -e "$SUG_LINKS/$name" ]; then
+      ln -s "../../Resources/strange_uta_game/$name" "$SUG_LINKS/$name"
+    fi
+  done
+  stray="$(find "$SUG_LINKS" -type f ! -name '*.dylib' ! -name '*.so' -print -quit)"
+  if [ -n "$stray" ]; then
+    echo "Unsigned file in Contents/Frameworks, codesign would reject it: $stray"
+    exit 1
+  fi
+fi
+if [ ! -f "$SUG_LINKS/backend/application/ai_timing/worker/client.py" ]; then
   echo "SUG worker source missing after copy."
   exit 1
 fi
@@ -349,6 +369,7 @@ REQUIRED_FILES=(
   "strange_uta_game/backend/application/ai_timing/worker/client.py"
   "strange_uta_game/resource/icon.ico"
   "strange_uta_game/resource/sounds/press.wav"
+  "strange_uta_game/bass/macos/libbass.dylib"
 )
 missing=0
 for rel in "${REQUIRED_FILES[@]}"; do

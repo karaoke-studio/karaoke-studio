@@ -6,8 +6,9 @@ import math
 from functools import lru_cache
 from typing import Callable
 
+from PyQt6 import sip
 from PyQt6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QEventLoop, QPoint, Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import Dialog, ScrollArea, SubtitleLabel, ToolTip
 
 from krok_helper.ui_motion import can_animate
@@ -116,11 +117,47 @@ def dialog_actions(*buttons: QWidget, leading: QWidget | None = None) -> QHBoxLa
 
 
 class ModelessDialog(QDialog):
-    """QDialog whose synchronous API does not disable the workbench."""
+    """QDialog whose synchronous API does not disable the workbench.
+
+    On Windows it also wears the workbench title bar, so the caption follows the
+    theme together with the content instead of the system colors.
+    """
+
+    _title_bar = None
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         _prepare_modeless_dialog(self)
+
+    def setVisible(self, visible: bool) -> None:  # noqa: N802
+        # Subclasses build their layout and set their size after this class is
+        # constructed, so the first show is the earliest moment both are known.
+        if visible and self._title_bar is None and QApplication.platformName() == "windows":
+            from krok_helper.workbench_titlebar import install_dialog_titlebar
+
+            self._title_bar = install_dialog_titlebar(self)
+            if self._title_bar is not None and self.testAttribute(Qt.WidgetAttribute.WA_Resized):
+                # Qt creates the window with room for a system caption, which the
+                # title bar turns into client area. Take that height back unseen.
+                size = self.size()
+                self.winId()
+                self.resize(size)
+        super().setVisible(visible)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        if self._title_bar is not None and not event.spontaneous():
+            self._title_bar.claim_caption()
+            self._title_bar.sync_window()
+        super().showEvent(event)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and self._title_bar is not None:
+            self._title_bar.update_state()
+
+    def nativeEvent(self, event_type, message):  # noqa: N802
+        bar = self._title_bar
+        return bar.native_event(message) if bar is not None else (False, 0)
 
     def exec(self) -> int:
         return exec_modeless_dialog(self)
@@ -198,6 +235,44 @@ def apply_qfluent_stylesheet_cache() -> None:
 
     render_qss._krok_cached = True
     sheets.renderQss = render_qss
+
+
+class _SharedStyleFactory:
+    """``QStyleFactory`` whose styles are shared and live as long as the application."""
+
+    def __init__(self, factory) -> None:
+        self._factory = factory
+        self._styles = {}
+
+    def create(self, key: str):
+        style = self._styles.get(key)
+        if style is None or sip.isdeleted(style):
+            style = self._factory.create(key)
+            if style is not None:
+                style.setParent(QApplication.instance())
+                self._styles[key] = style
+        return style
+
+
+def apply_qfluent_dynamic_style_patch() -> None:
+    """Keep the styles set by ``updateDynamicStyle`` alive longer than their widgets.
+
+    On Windows with Qt 6.8+, qfluentwidgets gives every text editor, list, table and
+    tree its own ``windowsvista`` style. ``QWidget.setStyle`` takes no ownership, so
+    only the widget's Python wrapper keeps that style. After ``deleteLater`` a garbage
+    collection could free the style while the widget still waited for its deferred
+    delete, and polishing the widget then crashed the process.
+    """
+    from qfluentwidgets.common import style_sheet as sheets
+
+    # Widgets import updateDynamicStyle by name. Replace what it looks up instead.
+    factory = getattr(sheets, "QStyleFactory", None)
+    if factory is not None and not isinstance(factory, _SharedStyleFactory):
+        sheets.QStyleFactory = _SharedStyleFactory(factory)
+
+
+# Memory safety must not depend on which page or test imports the shell first.
+apply_qfluent_dynamic_style_patch()
 
 
 ICON_CACHE_LIMIT = 512

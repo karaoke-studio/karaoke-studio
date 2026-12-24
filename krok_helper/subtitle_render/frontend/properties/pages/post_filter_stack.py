@@ -57,7 +57,6 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 )
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
-from krok_helper.localization import refresh_bound_text
 from ..color_controls import _ColorSwatchButton, _select_color
 from ..text import add_choice, bind, icon_tip, t
 
@@ -114,7 +113,7 @@ def post_filter_param_label(kind: str, percent: int) -> str:
 
 
 def make_post_filter_combo(parent: QWidget, style_provider: Callable):
-    """逐行特效和全局属性面板使用同一目录、分类导航和悬停样片。"""
+    """全局设置和选中行的设置使用同一目录、分类导航和悬停样片。"""
     combo = make_effect_preview_combo("post_filter", parent, style_provider=style_provider)
     compact_property_control(combo)
     tab_labels = dict(POST_FILTER_CATEGORY_TABS)
@@ -134,7 +133,7 @@ def make_post_filter_preset_combo(parent: QWidget, options: dict[str, str]) -> W
 def make_post_filter_sliders(
     spin_factory: Callable[..., Any] = timing_spin,
 ) -> tuple[CanvasSliderSpinBox, CanvasSliderSpinBox]:
-    """全局面板和逐行弹窗共用强度、细节滑条，两处使用相同的百分比范围和提示。"""
+    """全局设置和选中行的设置共用强度、细节滑条，两处使用相同的百分比范围和提示。"""
     strength = CanvasSliderSpinBox(spin_factory(0, 100, suffix=" %"))
     param = CanvasSliderSpinBox(spin_factory(0, 100, suffix=" %"))
     for control in (strength, param):
@@ -147,12 +146,6 @@ def make_post_filter_sliders(
 
 
 _TRIGGER_LABELS = {key: label for label, key in POST_FILTER_TRIGGER_OPTIONS}
-
-
-def post_filter_entry_summary(entry: PostFilterEntry) -> str:
-    """列表行的副标题：触发时机与强度。"""
-    return t("{trigger} · {strength}%", trigger=t(_TRIGGER_LABELS.get(entry.trigger, "全程")),
-             strength=entry.strength_pct)
 
 
 def post_filter_stack_label(entries) -> str:
@@ -437,13 +430,6 @@ class PostFilterStackEditor(QWidget):
         self._refresh()
 
     # ---- 对外接口 ---------------------------------------------------------
-
-    def changeEvent(self, event) -> None:  # noqa: N802
-        super().changeEvent(event)
-        # 逐行滤镜编辑器挂在歌词列表的对话框里，不经过属性面板的重译入口。
-        if event.type() == QEvent.Type.LanguageChange:
-            refresh_bound_text(self)
-            self.trigger_pill.refresh_caption_widths()
 
     def filters(self) -> tuple[PostFilterEntry, ...]:
         return self._filters

@@ -21,6 +21,7 @@ from krok_helper.subtitle_render.domain.timing import (
     TrackSection,
     timing_line_start_ms,
 )
+from krok_helper.subtitle_render.engine.layout.line.alignment import short_page_row_offset
 from krok_helper.subtitle_render.domain.models import (
     Style,
     ensure_page_layout_defaults,
@@ -338,16 +339,7 @@ def resolve_page_plan(
             resolved_pages.append(resolved_page)
             capacity = layout_capacity(style, page.layout_id)
             position = _layout_position(style, page.layout_id)
-            if position == "bottom":
-                lane_offset = max(capacity - len(members), 0)
-                if len(members) == 1 and capacity > 1:
-                    # 单行页的行位恒为天然 T1：底部锚定的「强制占最下行」是
-                    # N3 渲染期机制（show_time ForceBottom），不写进静态 lane。
-                    lane_offset = 0
-            elif position == "center":
-                lane_offset = max((capacity - len(members) + 1) // 2, 0)
-            else:
-                lane_offset = 0
+            lane_offset = short_page_row_offset(position, capacity, len(members))
             for lane_in_page, track_index in enumerate(members):
                 resolved_lines.append(
                     ResolvedLine(
@@ -472,14 +464,6 @@ def section_edge_page_line_indices(
         heads.update(section.pages[0].track_line_indices)
         tails.update(section.pages[-1].track_line_indices)
     return frozenset(heads), frozenset(tails)
-
-
-def page_for_track_line(
-    track: TimingTrack, style: Style, track_line_index: int
-) -> Optional[ResolvedPage]:
-    resolved = resolve_page_plan(track, style)
-    line = resolved.line_for_track_index(track_line_index)
-    return resolved.pages[line.global_page_index] if line is not None else None
 
 
 def set_pages_layout(

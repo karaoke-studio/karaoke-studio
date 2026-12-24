@@ -23,7 +23,7 @@ from qfluentwidgets.components.widgets.menu import MenuAnimationType  # noqa: E4
 
 from krok_helper.subtitle_render.frontend import main_window as mw  # noqa: E402
 from krok_helper.subtitle_render.frontend.workflow import import_controller as import_controller_module  # noqa: E402
-from krok_helper.subtitle_render.frontend.editor import lyrics_list  # noqa: E402
+from krok_helper.subtitle_render.frontend.editor import lyrics_list, lyrics_row_delegate  # noqa: E402
 from krok_helper.subtitle_render import models as subtitle_models  # noqa: E402
 from krok_helper.subtitle_render.project import controller as project_controller_module  # noqa: E402
 from krok_helper.subtitle_render.project import store as project_store_module  # noqa: E402
@@ -3446,7 +3446,7 @@ def test_schema_v1_project_is_migrated_to_movable_page_plan_in_memory(
         for page in section.pages
     ] == ["builtin-4", "builtin-4"]
     assert any(
-        row.kind == "page_marker"
+        row.kind == "section_marker"
         for row in win._lyrics_panel._presentation_rows
     )
     assert not any(
@@ -4423,37 +4423,20 @@ def test_char_role_dialog_confirm_writes_back_with_undo_redo(
     assert [ch.role_label for ch in track.lines[0].chars] == labels
 
 
-def test_line_edit_dialogs_are_released_after_each_use(qapp, monkeypatch):
+def test_char_role_dialog_is_released_after_each_use(qapp, monkeypatch):
     from PyQt6.QtCore import QEvent
     from PyQt6.QtWidgets import QDialog
 
     panel = lyrics_list.LyricsPanel()
     panel.set_track(_mixed_track())
     panel.set_role_options(["A", "B"])
-    results = iter([True, False] * 2)
-    def finish(dialog):
-        if not next(results):
-            return QDialog.DialogCode.Rejected
-        if isinstance(dialog, lyrics_list._LineAnimationDialog):
-            dialog.apply_button.click()
-        return QDialog.DialogCode.Accepted
-    for dialog_type in (lyrics_list._CharRoleDialog, lyrics_list._LineAnimationDialog):
-        monkeypatch.setattr(dialog_type, "exec", finish)
-    emitted = []
-    panel.charRolesChanged.connect(lambda *args: emitted.append(args))
-    panel.animationOverrideRequested.connect(lambda *args: emitted.append(args))
-
+    results = iter([QDialog.DialogCode.Accepted, QDialog.DialogCode.Rejected])
+    monkeypatch.setattr(lyrics_list._CharRoleDialog, "exec", lambda _dialog: next(results))
     for _ in range(2):
         panel._edit_char_roles(0)
-    for _ in range(2):
-        panel._edit_animation_rows([0])
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
-    # Accepted edits still reach the host; neither branch leaves a hidden
-    # dialog parented to the panel for the rest of the session.
-    assert len(emitted) == 1
+    # 确定和取消都不留下挂在面板上的隐藏弹窗。
     assert panel.findChildren(lyrics_list._CharRoleDialog) == []
-    assert panel.findChildren(lyrics_list._LineAnimationDialog) == []
 
 
 def test_char_roles_write_back_with_undo_redo(qapp, monkeypatch, tmp_path):
@@ -4618,8 +4601,8 @@ def test_lyrics_table_elides_long_effects_within_auto_and_manual_widths(qapp):
     panel.set_track(track)
     qapp.processEvents()
     summary = table.item(0, effect).text()
-    assert table.fontMetrics().horizontalAdvance(summary) > lyrics_list._EFFECT_HINT_W
-    assert header.sectionSize(effect) <= lyrics_list._EFFECT_HINT_W
+    assert table.fontMetrics().horizontalAdvance(summary) > lyrics_row_delegate.EFFECT_HINT_W
+    assert header.sectionSize(effect) <= lyrics_row_delegate.EFFECT_HINT_W
     assert table.minimumWidth() == minimum
     assert table.textElideMode() == Qt.TextElideMode.ElideRight
     assert not table.wordWrap()
@@ -4799,86 +4782,38 @@ def test_selected_rows_context_menu_sets_head_overrides(qapp, monkeypatch):
     ).text()
 
 
-def test_edit_animation_rows_emits_switch_signals(qapp, monkeypatch):
-    # 双击特效列弹「逐行特效」：三组行级开关恒按选中值发信号（无「不修改」
-    # 档，等值由宿主幂等吸收）；多行混合回退中性档（跟随默认/正向）。
-    panel = lyrics_list.LyricsPanel()
-    track = TimingTrack(
-        lines=[
-            TimingLine(
-                chars=[TimingChar("甲", 1000)],
-                end_ms=1500,
-                wipe_reverse=True,
-                volume_head_override=False,
-            )
-        ]
-    )
-    panel.set_track(track)
-    monkeypatch.setattr(
-        lyrics_list._LineAnimationDialog,
-        "exec",
-        lambda self: self.apply_button.click(),
-    )
-    captured: dict[str, object] = {
-        "override": None, "volume": None, "lit": None, "wipe": None,
-    }
-    panel.animationOverrideRequested.connect(
-        lambda rows, value: captured.update(override=(list(rows), value))
-    )
-    panel.volumeHostRequested.connect(
-        lambda rows, value: captured.update(volume=(list(rows), value))
-    )
-    panel.litHostRequested.connect(
-        lambda rows, value: captured.update(lit=(list(rows), value))
-    )
-    panel.wipeReverseRequested.connect(
-        lambda rows, value: captured.update(wipe=(list(rows), value))
-    )
+def test_double_click_effect_column_edits_that_line_on_the_effects_page(qapp, monkeypatch, tmp_path):
+    """真实窗口走一遍：双击特效列翻到特效页，修改立即写进工程，并能撤销。"""
+    from krok_helper.subtitle_render.domain.line_effects import LineEffects
 
-    # 单行：开关初始即当前值，确认后按该值发（宿主对等值不产生编辑）。
-    panel._edit_animation_rows([0])
-    assert captured["override"] is not None
-    assert captured["volume"] == ([0], False)
-    assert captured["lit"] == ([0], None)
-    assert captured["wipe"] == ([0], True)
-
-    # 多行混合：回退中性档——跟随默认（None）/正向（False）。
-    mixed_track = TimingTrack(
-        lines=[
-            TimingLine(
-                chars=[TimingChar("甲", 1000)],
-                end_ms=1500,
-                wipe_reverse=True,
-                volume_head_override=False,
-            ),
-            TimingLine(
-                chars=[TimingChar("乙", 2000)],
-                end_ms=2500,
-                wipe_reverse=False,
-                volume_head_override=True,
-            ),
-        ]
-    )
-    panel.set_track(mixed_track)
-    panel._edit_animation_rows([0, 1])
-    assert captured["volume"] == ([0, 1], None)
-    assert captured["wipe"] == ([0, 1], False)
-
-    # 弹窗内改选后的目标值原样发出。
-    monkeypatch.setattr(
-        lyrics_list._LineAnimationDialog, "volume_host_value", lambda self: True
-    )
-    monkeypatch.setattr(
-        lyrics_list._LineAnimationDialog, "lit_host_value", lambda self: False
-    )
-    monkeypatch.setattr(
-        lyrics_list._LineAnimationDialog, "wipe_reverse_value", lambda self: False
-    )
-    panel.set_track(track)
-    panel._edit_animation_rows([0])
-    assert captured["volume"] == ([0], True)
-    assert captured["lit"] == ([0], False)
-    assert captured["wipe"] == ([0], False)
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    win = _make_window(qapp, monkeypatch)
+    try:
+        track = _mixed_track()
+        win._timing_track = track
+        win._lyrics_panel.set_track(track)
+        panel = win._property_panel
+        win._style = panel.subtitle_style
+        win._clear_undo_history()
+        win._lyrics_panel._edit_animation_rows([1])
+        qapp.processEvents()
+        board = panel._effect_board
+        assert board.scope() == "lines" and board.lines.rows == (1,)
+        assert board.scope_bar.title.toolTip() == "第 2 行：えお"
+        board.lines.set_mode("volume", "off")
+        board.lines.apply_pair("glow")
+        line = track.lines[1]
+        assert line.volume_head_override is False
+        assert (line.animation_override.entry_anim, line.animation_override.exit_anim) == ("glow_in", "glow_out")
+        assert LineEffects.of(track.lines[0]) == LineEffects()
+        assert win._undo_stack[-1][0] == "line_effects"
+        win._undo_edit()
+        win._undo_edit()
+        assert LineEffects.of(line) == LineEffects() and board.lines.effects == (LineEffects(),)
+        win._redo_edit()
+        assert line.volume_head_override is False and board.lines.mode("volume") == "off"
+    finally:
+        win.close()
 
 
 def test_slow_watch_digest_keeps_heartbeat_and_settles_digest(

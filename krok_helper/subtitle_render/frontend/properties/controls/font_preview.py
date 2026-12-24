@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Optional
 
-from ..text import bind, caption, icon_tip, t
+from ..text import bind, icon_tip, t
 from .skia_thumbnail_clips import FONT_SAMPLE_TIME_MS, font_sample_clip
 from .skia_thumbnail_service import SkiaThumbnailSlot
 
@@ -24,10 +24,7 @@ from PyQt6.QtGui import (
     QPen,
 )
 from PyQt6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
     QLabel,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -66,16 +63,10 @@ class _FontSampleCanvas(QWidget):
 
     _MAX_INK_SIZE = QSize(104, 96)
     _PADDING = 8
-    _COMPACT_MAX_INK_SIZE = QSize(156, 64)
-    _COMPACT_PADDING = 6
     _SUPERSAMPLE = 3.0
     _CANVAS_SIZE = QSize(
         _MAX_INK_SIZE.width() + _PADDING * 2,
         _MAX_INK_SIZE.height() + _PADDING * 2,
-    )
-    _COMPACT_CANVAS_SIZE = QSize(
-        _COMPACT_MAX_INK_SIZE.width() + _COMPACT_PADDING * 2,
-        _COMPACT_MAX_INK_SIZE.height() + _COMPACT_PADDING * 2,
     )
 
     def __init__(
@@ -212,42 +203,6 @@ def _scheme_display_name(scheme_key: str) -> str:
     return t("全局默认")
 
 
-class _RoleSampleButton(_FontSampleCanvas):
-    """整块角色样字响应鼠标和键盘，预设管理器的小样仍只用于展示。"""
-
-    activated = Signal()
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(
-            parent, max_ink_size=self._COMPACT_MAX_INK_SIZE, padding=self._COMPACT_PADDING
-        )
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        bind(self.setToolTip, "点击打开独立预览")
-        bind(self.setAccessibleDescription, "点击打开独立预览")
-
-    def mousePressEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.activated.emit()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
-    def keyPressEvent(self, event):  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            if not event.isAutoRepeat():
-                self.activated.emit()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-
 class _FontSampleWindow(FramelessDialog):
     """沿用渲染模块取色器的 Fluent 窗框，以非模态方式独立查看样字。"""
 
@@ -285,7 +240,7 @@ class _FontSampleWindow(FramelessDialog):
         self.resize(360, 260)
 
     def eventFilter(self, watched, event):  # noqa: N802
-        # 内嵌小样可能早已隐藏，直接监听宿主，关闭工作台时一并收起浮窗。
+        # 切换属性页时保留浮窗，关闭工作台时一并收起。
         if (event.type() == QEvent.Type.Hide and watched is getattr(self, "_host_window", None)
                 and not watched.isMinimized()):
             self.hide()
@@ -316,85 +271,20 @@ class _FontSampleWindow(FramelessDialog):
 
 
 class _FontPreviewWidget(QWidget):
-    """Small embedded sample owned exclusively by ``PropertyPanel``."""
+    """Embedded preview for the preset manager."""
 
-    def __init__(self, parent: QWidget, *, compact: bool = False) -> None:
+    def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setObjectName("SubtitleFontPreviewWidget")
-        self._sample_window: Optional[_FontSampleWindow] = None
-        self._sample_window_requested = False
-        self._sample_window_context_allowed = True
-        self._compact = bool(compact)
-        if self._compact:
-            outer = QVBoxLayout(self)
-            outer.setContentsMargins(0, 0, 0, 0)
-            outer.setSpacing(0)
-            strip = QFrame(self)
-            strip.setObjectName("SubtitleFontPreviewStrip")
-            themed(
-                strip,
-                lambda: (
-                    "QFrame#SubtitleFontPreviewStrip { "
-                    f"background: {palette().shell_bg}; "
-                    f"border: 1px solid {palette().input_border}; "
-                    "border-radius: 8px; "
-                    "}"
-                ),
-            )
-            strip_layout = QHBoxLayout(strip)
-            strip_layout.setContentsMargins(12, 6, 8, 6)
-            strip_layout.setSpacing(12)
-
-            info_layout = QVBoxLayout()
-            info_layout.setContentsMargins(0, 0, 0, 0)
-            info_layout.setSpacing(2)
-            info_layout.addStretch(1)
-            self.title_label = caption(QLabel("样式预览", strip))
-            self.title_label.setObjectName("SubtitleFontPreviewTitle")
-            themed(
-                self.title_label,
-                lambda: (
-                    "QLabel#SubtitleFontPreviewTitle { "
-                    f"color: {palette().title_text}; "
-                    "font-size: 9pt; "
-                    "font-weight: 600; "
-                    "border: 0; "
-                    "}"
-                ),
-            )
-            info_layout.addWidget(self.title_label)
-            self.target_caption = QLabel(strip)
-            self.target_caption.setObjectName("SubtitleFontPreviewTargetCaption")
-            self.target_caption.setAlignment(
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-            )
-            self.target_caption.setMinimumWidth(80)
-            self.target_caption.setSizePolicy(
-                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
-            )
-            info_layout.addWidget(self.target_caption)
-            info_layout.addStretch(1)
-            strip_layout.addLayout(info_layout, 1)
-
-            self.canvas = _RoleSampleButton(strip)
-            self.canvas.activated.connect(self._open_sample_window)
-            strip_layout.addWidget(self.canvas, 0, Qt.AlignmentFlag.AlignVCenter)
-            outer.addWidget(strip)
-            self.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-            )
-        else:
-            layout = QVBoxLayout(self)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(4)
-            self.canvas = _FontSampleCanvas(self)
-            layout.addWidget(self.canvas)
-            # 预览图常驻一行「编辑对象」题注：用户注意力在下方控件上时，
-            # 这里是页面上唯一持续标明当前改的是谁的地方。
-            self.target_caption = QLabel(self)
-            self.target_caption.setObjectName("SubtitleFontPreviewTargetCaption")
-            self.target_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(self.target_caption)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.canvas = _FontSampleCanvas(self)
+        layout.addWidget(self.canvas)
+        self.target_caption = QLabel(self)
+        self.target_caption.setObjectName("SubtitleFontPreviewTargetCaption")
+        self.target_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.target_caption)
         self.target_caption.setTextFormat(Qt.TextFormat.PlainText)
         themed(
             self.target_caption,
@@ -414,37 +304,6 @@ class _FontPreviewWidget(QWidget):
         # 宿主随后用 set_preview_state 传入真实样式；构造时的默认样式不值得请求一次 Skia 渲染。
         self._has_preview_state = False
         self._refresh_sample()
-
-    def sample_window_visible(self) -> bool:
-        return self._sample_window is not None and self._sample_window.isVisible()
-
-    def set_sample_window_context_allowed(self, allowed: bool) -> None:
-        """切页或导出仅暂时隐藏浮窗；返回编辑区时沿用用户上次的开关和窗口位置。"""
-        self._sample_window_context_allowed = allowed
-        if self._sample_window is not None:
-            self._sample_window.setVisible(allowed and self._sample_window_requested)
-
-    def _sample_window_dismissed(self) -> None:
-        """只有用户关窗或按 Esc 时才取消后续恢复，普通 hide 不会结束对话框。"""
-        self._sample_window_requested = False
-
-    def _open_sample_window(self) -> None:
-        """每个角色页复用一个浮窗，再次点击时保留用户选好的窗口位置和大小。"""
-        if self._sample_window is None:
-            self._sample_window = _FontSampleWindow(self)
-            self._sample_window.renderRequested.connect(self._refresh_sample_window)
-            self._sample_window.rejected.connect(self._sample_window_dismissed)
-        self._sample_window_requested = True
-        if self._sample_window_context_allowed:
-            self._sample_window.show()
-            self._sample_window.raise_()
-            self._sample_window.activateWindow()
-
-    def _refresh_sample_window(self) -> None:
-        if self.sample_window_visible():
-            bind(self._sample_window.setWindowTitle, "样式预览 · {name}",
-                 name=_scheme_display_name(self._scheme_key))
-            self._sample_window.canvas.request_sample(self._resolved_style, self._script)
 
     def set_preview_state(self, style: Style, scheme_key: str, script: str) -> None:
         self._style = replace(
@@ -492,6 +351,4 @@ class _FontPreviewWidget(QWidget):
         )
         if not self._has_preview_state:
             return
-        if not self.isHidden() or not self.sample_window_visible():
-            self.canvas.request_sample(self._resolved_style, self._script)
-        self._refresh_sample_window()
+        self.canvas.request_sample(self._resolved_style, self._script)

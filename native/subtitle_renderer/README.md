@@ -2,8 +2,8 @@
 
 The subtitle renderer is the Skia sidecar `krok_skia_subtitle_renderer` plus the
 Qt Quick Skia preview module. Windows and Linux render with Vulkan, macOS with Metal,
-and every platform can fall back to Skia Raster on the CPU. Architecture and
-migration history: `docs/字幕渲染-Skia跨平台后端架构与迁移实施计划.md`.
+and every platform can fall back to Skia Raster on the CPU. Current
+rules: `AGENTS.md` §9.
 
 Source layout:
 

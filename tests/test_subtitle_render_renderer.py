@@ -18,6 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from krok_helper.errors import ExportCancelled, ProcessingError  # noqa: E402
+from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE  # noqa: E402
 from krok_helper.subtitle_render.engine import renderer  # noqa: E402
 import numpy as np  # noqa: E402
 from PyQt6.QtGui import QImage  # noqa: E402
@@ -241,11 +242,11 @@ def test_background_filter_interlaced_video_inserts_bwdif_before_scale(tmp_path)
         main_background_source_fps=30000 / 1001,
     )
     same_graph = _filter_graph(build_render_command("ffmpeg", same_fps_job))
-    assert "[1:v:0]bwdif=mode=0:parity=-1:deint=1,scale=320:180" in same_graph
+    assert f"[1:v:0]bwdif=mode=0:parity=-1:deint=1,{SQUARE_PIXEL_SCALE},scale=320:180" in same_graph
 
     double_fps_job = replace(same_fps_job, fps=60)
     double_graph = _filter_graph(build_render_command("ffmpeg", double_fps_job))
-    assert "[1:v:0]bwdif=mode=1:parity=-1:deint=1,scale=320:180" in double_graph
+    assert f"[1:v:0]bwdif=mode=1:parity=-1:deint=1,{SQUARE_PIXEL_SCALE},scale=320:180" in double_graph
 
 
 def test_roll_background_graph_deinterlaces_interlaced_main_and_roll_video(tmp_path):
@@ -282,8 +283,8 @@ def test_roll_background_graph_deinterlaces_interlaced_main_and_roll_video(tmp_p
         ),
     )
     interlaced_graph = _filter_graph(build_render_command("ffmpeg", interlaced_job))
-    assert "[2:v:0]bwdif=mode=0:parity=-1:deint=1[2_v_0d];[2_v_0d]scale=" in interlaced_graph
-    assert "[1:v:0]bwdif=mode=1:parity=-1:deint=1,scale=320:180" in interlaced_graph
+    assert f"[2:v:0]bwdif=mode=0:parity=-1:deint=1,{SQUARE_PIXEL_SCALE}[2_v_0d];[2_v_0d]scale=" in interlaced_graph
+    assert f"[1:v:0]bwdif=mode=1:parity=-1:deint=1,{SQUARE_PIXEL_SCALE},scale=320:180" in interlaced_graph
 
 
 def test_background_filter_image_fit_cover_and_contain(tmp_path):
@@ -336,7 +337,7 @@ def test_build_render_command_supports_static_image_and_audio(tmp_path):
     ]
     assert "-loop" not in command
     filter_graph = command[command.index("-filter_complex") + 1]
-    assert "crop=320:180,scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,loop=loop=-1:size=1,setpts=N,fps=60,trim=" in filter_graph
+    assert "crop=320:180,setsar=1,scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,loop=loop=-1:size=1,setpts=N,fps=60,trim=" in filter_graph
     assert "2:a:0?" in command
 
 
@@ -1549,7 +1550,7 @@ def test_build_render_command_png_composited_keeps_background(tmp_path):
 
     assert command.count("-i") == 2  # pipe + 背景
     fg = command[command.index("-filter_complex") + 1]
-    assert "[1:v:0]scale=320:180" in fg
+    assert f"[1:v:0]{SQUARE_PIXEL_SCALE},scale=320:180" in fg
     assert command[command.index("-c:v") + 1] == "png"
     pix_fmts = [command[i + 1] for i, part in enumerate(command) if part == "-pix_fmt"]
     assert pix_fmts == ["rgba", "rgb24"]  # 合成画面不透明，输出用 rgb24

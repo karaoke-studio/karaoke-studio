@@ -11,6 +11,7 @@ from krok_helper.subtitle_render.engine.layout.plan.model import (
     TrackLayoutPlan,
 )
 from krok_helper.subtitle_render.engine.layout.page.pagination import line_center_override
+from krok_helper.subtitle_render.engine.layout.line.alignment import short_page_row_offset
 from krok_helper.subtitle_render.engine.layout.line.style import (
     lane_count,
     row_count_resolver,
@@ -90,19 +91,9 @@ def assemble_track_layout_plan(
             page_head = renderable_only[page_start]
             page_style = style_for_line(style, page_head)
             configured_rows = lane_count(page_style)
-            if page_rows >= configured_rows:
-                continue
-            if page_style.line_y_position == "bottom":
-                if page_rows == 1 and configured_rows > 1:
-                    # 单行页保持天然行位（T1）；强制占最下行由渲染期
-                    # show_time ForceBottom 机制处理，不进静态 lane。
-                    continue
-                authored_lanes[track_index] += configured_rows - page_rows
-            elif page_style.line_y_position == "center":
-                authored_lanes[track_index] += max(
-                    (configured_rows - page_rows + 1) // 2,
-                    0,
-                )
+            authored_lanes[track_index] += short_page_row_offset(
+                page_style.line_y_position, configured_rows, page_rows
+            )
 
     index_of = {id(line): index for index, line in enumerate(track.lines)}
     display_page_metadata = {

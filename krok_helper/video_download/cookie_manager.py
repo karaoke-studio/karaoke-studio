@@ -37,9 +37,6 @@ class CookieManager:
         self._configured_path = cookie_path.strip()
         self._app_settings = app_settings
 
-    def set_cookie_path(self, cookie_path: str) -> None:
-        self._configured_path = cookie_path.strip()
-
     def _settings(self):
         return self._app_settings or load_current_app_settings()
 

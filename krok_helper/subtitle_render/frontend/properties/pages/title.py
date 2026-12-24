@@ -569,9 +569,6 @@ class TitleCard:
         for row, window in zip(self.window_rows, windows):
             row.sync(window)
 
-    def append_window_row(self, window: TitleTimeWindow) -> None:
-        self._append_window_row(window)
-
     def _append_window_row(self, window: TitleTimeWindow) -> None:
         row = _TitleWindowRow(
             self._host,

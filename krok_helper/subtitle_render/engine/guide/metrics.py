@@ -288,16 +288,9 @@ def vector_glyph_width(symbol: GuideSymbol, style: Style) -> int:
             + int(symbol.bitmap_margin_right_px),
             0,
         )
-    return max(
-        int(
-            round(
-                max(int(style.font_size_px), 1)
-                * max(float(symbol.advance_width), 0.0)
-                / max(int(symbol.units_per_em), 1)
-            )
-        ),
-        1,
-    )
+    size = max(int(style.font_size_px) * max(int(symbol.bitmap_zoom_percent), 1) / 100, 1.0)
+    width = max(size * float(symbol.advance_width) / max(int(symbol.units_per_em), 1), 1.0)
+    return max(round(width + symbol.bitmap_margin_left_px + symbol.bitmap_margin_right_px), 0)
 
 
 __all__ = [

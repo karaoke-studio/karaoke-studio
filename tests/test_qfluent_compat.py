@@ -232,6 +232,36 @@ def test_stylesheet_cache_tracks_live_theme_fonts_and_accent(qapp, monkeypatch):
             assert render(template + " border: none;") == expected + " border: none;"
 
 
+def test_dynamic_styles_are_shared_and_outlive_collected_wrappers(qapp):
+    import gc
+
+    from PyQt6.QtWidgets import QWidget
+    from qfluentwidgets import PlainTextEdit
+    from qfluentwidgets.common import style_sheet as sheets
+    from krok_helper.qfluent_compat import apply_qfluent_dynamic_style_patch
+
+    factory = sheets.QStyleFactory
+    apply_qfluent_dynamic_style_patch()
+    assert sheets.QStyleFactory is factory
+    assert factory.create("no such style") is None
+    style = factory.create("fusion")
+    assert factory.create("fusion") is style
+    assert not sip.ispyowned(style)
+
+    # The unpolished editor outlives its wrappers until the deferred delete.
+    holder = QWidget()
+    editor = PlainTextEdit(holder)
+    editor.cycle = holder.cycle = [holder, editor]
+    holder.deleteLater()
+    del holder, editor
+    gc.collect()
+    qapp.processEvents()
+
+    # A replaced application takes its styles along; the next one gets a new style.
+    sip.delete(style)
+    assert not sip.isdeleted(factory.create("fusion"))
+
+
 @pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])
 @pytest.mark.parametrize("origin", [(3, 4), (3.5, 4.25), (7.375, 2.875)])
 def test_icon_cache_paints_like_the_svg_renderer(qapp, ratio, origin):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtWidgets import QDialog, QWidget
+from PyQt6.QtWidgets import QWidget
 
 # 勾选框与「取消」必须用 qfluentwidgets 的实现 —— ``gui_qt`` 里这两个名字是
 # ``CheckBox as QCheckBox`` / ``PushButton as QPushButton`` 的别名。换成
@@ -19,14 +19,14 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
-from krok_helper.qfluent_compat import dialog_actions, dialog_layout
+from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 from krok_helper.alignment.text import bind_text
 from krok_helper.localization import refresh_bound_text
 
 __all__ = ["AlignmentHandoffDialog"]
 
 
-class AlignmentHandoffDialog(QDialog):
+class AlignmentHandoffDialog(ModelessDialog):
     """Choose which completed alignment assets to prefill into later modules."""
 
     def __init__(
@@ -37,9 +37,6 @@ class AlignmentHandoffDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setModal(False)
-        self.setWindowModality(Qt.WindowModality.NonModal)
-        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
         title_source = "对齐视频导出完成" if is_video_target else "对齐音频导出完成"
         bind_text(self, title_source, setter="setWindowTitle")
         if parent is not None:

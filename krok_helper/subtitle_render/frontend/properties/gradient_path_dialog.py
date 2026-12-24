@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from ...domain.color import linear_rgba, rgba_float, linear_color, hsv_linear
 from copy import deepcopy
@@ -9,27 +10,34 @@ from dataclasses import replace
 
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QTimer, pyqtSignal as Signal
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QColorSpace, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, ComboBox, FluentIcon as FIF, LineEdit, PushButton, ToolButton
 
 from krok_helper.subtitle_render.domain.gradient_path import (
-    MAX_ANCHORS, MAX_PATH_POINTS, anchor_route, clamp_point, disk_point, path_segment_indices, replace_path_stops,
-    simplify_points, smooth_points,
+    MAX_ANCHORS, MAX_PATH_POINTS, anchor_route, bounded_points, clamp_point, disk_point, hue_saturation_point,
+    path_segment_indices, plane_pieces, plane_route, replace_path_stops, smooth_points,
 )
 from krok_helper.subtitle_render.domain.paint import GradientPath, PaintFill
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_button_row
-from krok_helper.subtitle_render.frontend.properties.color_picker_widgets import HueSaturationWheel
+from krok_helper.subtitle_render.frontend.properties.color_picker_widgets import (
+    HueSaturationWheel, paint_hue_saturation,
+)
 from krok_helper.subtitle_render.frontend.properties.color_controls import (
     ScreenColorPicker, _eyedropper_icon, _normalize_hex, _parse_hex_color, display_color,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 from krok_helper.workspace_switcher import WorkspaceSwitcher
 from .text import PropertyDialog, add_choice, bind, caption, t
 
 
 class GradientPathWheel(HueSaturationWheel):
-    """Cached HSV disk with ordered color anchors and freehand drawing."""
+    """Cached HSV surface with ordered color anchors and freehand drawing.
+
+    Routes are always stored as disk points. The palette is another view of the
+    same route, so switching surfaces never changes the resulting gradient.
+    """
 
     pathChanged = Signal()
     editStarted = Signal()
@@ -48,6 +56,8 @@ class GradientPathWheel(HueSaturationWheel):
         self._gesture = False
         self._handle = None
         self._raw = []
+        self.palette_mode = False
+        self._pieces_key, self._pieces = None, []
         # The disk uses the space left by the controls, including on short or
         # scaled screens. Its preferred 340px height must never force scrolling.
         self.setMinimumSize(100, 100)
@@ -56,19 +66,116 @@ class GradientPathWheel(HueSaturationWheel):
         bind(self.setAccessibleName, "渐变路径色盘")
         bind(self.setToolTip, "绘制模式下自由画线；调整模式下拖动端点改色或修整中间路径。")
 
+    def set_palette_mode(self, enabled):
+        self.palette_mode = enabled
+        bind(self.setAccessibleName, "渐变路径调色板" if enabled else "渐变路径色盘")
+        self.update()
+
     def surface_rect(self) -> QRectF:
+        if self.palette_mode:
+            return QRectF(15, 15, max(self.width() - 30, 1), max(self.height() - 30, 1))
         side = max(min(self.width(), self.height()) - 30, 1)
         return QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
 
+    def _surface_path(self):
+        path = QPainterPath()
+        if self.palette_mode:
+            path.addRoundedRect(self.surface_rect(), 8, 8)
+        else:
+            path.addEllipse(self.surface_rect())
+        return path
+
+    def surface_image(self) -> QImage:
+        if not self.palette_mode:
+            return super().surface_image()
+        rect = self.surface_rect()
+        dpr, linear = self.devicePixelRatioF(), bool(self.property('linearEncoding'))
+        key = ("palette", rect.width(), rect.height(), dpr, linear)
+        if self._surface_key != key:
+            image = QImage(math.ceil(rect.width() * dpr), math.ceil(rect.height() * dpr),
+                           QImage.Format.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(dpr)
+            image.fill(0)
+            painter = QPainter(image)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.translate(-rect.topLeft())
+            painter.setClipPath(self._surface_path())
+            paint_hue_saturation(painter, rect)
+            painter.end()
+            if linear:
+                image.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgbLinear))
+                image.convertToColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
+            self._surface_key, self._surface = key, image
+        return self._surface
+
+    def _plane_screen(self, point):
+        rect = self.surface_rect()
+        return QPointF(rect.left() + point[0] * rect.width(), rect.bottom() - point[1] * rect.height())
+
+    def _plane_pieces(self):
+        key = tuple(self.points)
+        if self._pieces_key != key:
+            self._pieces_key, self._pieces = key, plane_pieces(self.points)
+        return self._pieces
+
+    def _screen_lines(self):
+        """The visible route as (segment, start fraction, end fraction, start, end)."""
+        if self.palette_mode:
+            return [(segment, t0, t1, self._plane_screen(a), self._plane_screen(b))
+                    for segment, t0, t1, a, b in self._plane_pieces()]
+        positions = [self.to_screen(point) for point in self.points]
+        return [(i, 0.0, 1.0, a, b) for i, (a, b) in enumerate(zip(positions, positions[1:]))]
+
+    def _vertex_positions(self):
+        if not self.palette_mode:
+            return [self.to_screen(point) for point in self.points]
+        # Following the route puts a handle on the edge its line arrives at.
+        lines = self._screen_lines()
+        return [start for _segment, t0, _t1, start, _end in lines if t0 == 0] + [lines[-1][4]]
+
+    def _anchor_positions(self):
+        vertices = self._vertex_positions()
+        positions = [vertices[index] for index in self.anchor_indices]
+        if self.palette_mode and self._gesture and self.endpoint_index is not None:
+            # Red sits on both edges; keep a dragged handle under the pointer.
+            rect, position = self.surface_rect(), positions[self.endpoint_index]
+            if min(position.x() - rect.left(), rect.right() - position.x()) < .01:
+                position.setX(rect.left() if self._last_position.x() < rect.center().x() else rect.right())
+        return positions
+
     def to_screen(self, point):
         rect = self.surface_rect()
+        if self.palette_mode:
+            return self._plane_screen((math.atan2(point[1], point[0]) / math.tau % 1, min(1, math.hypot(*point))))
         return rect.center() + QPointF(point[0], -point[1]) * (rect.width() / 2)
 
     def from_screen(self, point):
         rect = self.surface_rect()
+        if self.palette_mode:
+            return hue_saturation_point((point.x() - rect.left()) / rect.width(),
+                                        (rect.bottom() - point.y()) / rect.height())
         radius = rect.width() / 2
         return clamp_point(((point.x() - rect.center().x()) / radius,
                             (rect.center().y() - point.y()) / radius))
+
+    def _stroke_point(self, position):
+        """Pointer position in drawing units, about one per disk radius on either surface."""
+        if not self.palette_mode:
+            return self.from_screen(position)
+        rect = self.surface_rect()
+        return (2 * min(rect.width(), max(0, position.x() - rect.left())) / rect.height(),
+                2 * min(rect.height(), max(0, rect.bottom() - position.y())) / rect.height())
+
+    def _stroke_limit(self):
+        # Palette strokes leave room for the vertices that bend them onto the disk.
+        return MAX_PATH_POINTS // 2 if self.palette_mode else MAX_PATH_POINTS
+
+    def _stroke_route(self, stroke):
+        stroke = bounded_points(stroke, self._stroke_limit())
+        if not self.palette_mode:
+            return stroke
+        rect = self.surface_rect()
+        return plane_route([(x * rect.height() / rect.width() / 2, y / 2) for x, y in stroke])
 
     def set_points(self, points):
         self.points = list(points)
@@ -79,25 +186,24 @@ class GradientPathWheel(HueSaturationWheel):
         self.update()
 
     def endpoint_position(self, index):
-        position = self.to_screen(self.points[self.anchor_indices[index]])
-        overlapping = [i for i, vertex in enumerate(self.anchor_indices)
-                       if math.dist(self.points[vertex], self.points[self.anchor_indices[index]])
-                       * self.surface_rect().width() / 2 < 24]
+        positions = self._anchor_positions()
+        position = positions[index]
+        overlapping = [i for i, other in enumerate(positions)
+                       if math.hypot(other.x() - position.x(), other.y() - position.y()) < 24]
         if len(overlapping) > 1:
-            position += QPointF(0, (overlapping.index(index) - (len(overlapping) - 1) / 2) * 26)
+            position = position + QPointF(0, (overlapping.index(index) - (len(overlapping) - 1) / 2) * 26)
             position.setY(max(12, min(self.height() - 12, position.y())))
         return position
 
     def nearest_segment(self, position):
         best = (float("inf"), 0, 0.0)
-        for i, (a, b) in enumerate(zip(self.points, self.points[1:])):
-            first, last = self.to_screen(a), self.to_screen(b)
+        for i, t0, t1, first, last in self._screen_lines():
             dx, dy = last.x() - first.x(), last.y() - first.y()
             length_sq = dx * dx + dy * dy
             t = min(1, max(0, ((position.x() - first.x()) * dx + (position.y() - first.y()) * dy) / length_sq)) if length_sq else 0
             distance = math.hypot(position.x() - first.x() - t * dx, position.y() - first.y() - t * dy)
             if distance < best[0]:
-                best = distance, i, t
+                best = distance, i, t0 + (t1 - t0) * t
         return best
 
     def mouseDoubleClickEvent(self, event):  # noqa: N802
@@ -127,13 +233,14 @@ class GradientPathWheel(HueSaturationWheel):
             self.anchorSelected.emit(self.endpoint_index)
         rect = self.surface_rect()
         delta = event.position() - rect.center()
-        if self.endpoint_index is None and math.hypot(delta.x(), delta.y()) > rect.width() / 2 + .5:
+        inside = (rect.adjusted(-.5, -.5, .5, .5).contains(event.position()) if self.palette_mode
+                  else math.hypot(delta.x(), delta.y()) <= rect.width() / 2 + .5)
+        if self.endpoint_index is None and not inside:
             return
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         if self.adjusting and self.endpoint_index is None:
-            candidates = [(math.dist((event.position().x(), event.position().y()),
-                                    (self.to_screen(p).x(), self.to_screen(p).y())), i)
-                          for i, p in enumerate(self.points[1:-1], 1)]
+            candidates = [(math.hypot(event.position().x() - p.x(), event.position().y() - p.y()), i)
+                          for i, p in enumerate(self._vertex_positions()[1:-1], 1)]
             if len(self.anchor_indices) > 2 or not candidates or min(candidates)[0] > 12:
                 return
             self._handle = min(candidates)[1]
@@ -143,9 +250,8 @@ class GradientPathWheel(HueSaturationWheel):
         if self.endpoint_index is None and not self.adjusting:
             self.editStarted.emit()
             self._edit_saved = True
-            point = self.from_screen(event.position())
-            self._raw = [point]
-            self.points = [point, point]
+            self._raw = [self._stroke_point(event.position())]
+            self.points = self._stroke_route(self._raw * 2)
             self._changed()
         event.accept()
 
@@ -168,12 +274,13 @@ class GradientPathWheel(HueSaturationWheel):
         elif self.adjusting:
             self.points[self._handle] = point
         else:
+            point = self._stroke_point(event.position())
             if math.dist(self._raw[-1], point) < .006:
                 return
-            if len(self._raw) >= MAX_PATH_POINTS - 2:
+            if len(self._raw) >= self._stroke_limit() - 2:
                 self._raw = [self._raw[0]] + self._raw[1::2]
             self._raw.append(point)
-            self.points = list(self._raw)
+            self.points = self._stroke_route(list(self._raw))
         self._changed()
         event.accept()
 
@@ -183,16 +290,9 @@ class GradientPathWheel(HueSaturationWheel):
         self.mouseMoveEvent(event)
         self._gesture = False
         if not self.adjusting and self.endpoint_index is None:
-            point = self.from_screen(event.position())
-            if self.points[-1] != point:
-                self.points.append(point)
-            points = smooth_points(self.points)
-            # Large scribbles remain bounded for persistence and sampling.
-            tolerance = .003
-            while len(points) > MAX_PATH_POINTS:
-                tolerance *= 2
-                points = simplify_points(points, tolerance)
-            self.points = points
+            point = self._stroke_point(event.position())
+            stroke = self._raw if len(self._raw) > 1 else self._raw * 2
+            self.points = self._stroke_route(smooth_points(stroke + [point] if stroke[-1] != point else stroke))
         self._handle = None
         if self.endpoint_index is None:
             self._changed()
@@ -211,10 +311,13 @@ class GradientPathWheel(HueSaturationWheel):
         painter.drawImage(rect.topLeft(), self.surface_image())
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(palette().card_border), 1))
-        painter.drawEllipse(rect)
-        path = QPainterPath(self.to_screen(self.points[0]))
-        for point in self.points[1:]:
-            path.lineTo(self.to_screen(point))
+        painter.drawPath(self._surface_path())
+        path = QPainterPath()
+        for _segment, _t0, _t1, first, last in self._screen_lines():
+            # Only a hue wrap leaves a gap between consecutive lines.
+            if path.isEmpty() or path.currentPosition() != first:
+                path.moveTo(first)
+            path.lineTo(last)
         painter.setPen(QPen(QColor("#242424"), 4))
         painter.drawPath(path)
         painter.setPen(QPen(QColor("#FFFFFF"), 2, Qt.PenStyle.DashLine))
@@ -222,8 +325,8 @@ class GradientPathWheel(HueSaturationWheel):
         if self.adjusting:
             painter.setPen(QPen(QColor("#FFFFFF"), 1.5))
             painter.setBrush(QColor("#242424"))
-            for point in self.points[1:-1] if len(self.anchor_indices) == 2 else ():
-                painter.drawEllipse(self.to_screen(point), 3.5, 3.5)
+            for position in self._vertex_positions()[1:-1] if len(self.anchor_indices) == 2 else ():
+                painter.drawEllipse(position, 3.5, 3.5)
         if self.adjusting:
             for index in range(len(self.anchor_indices)):
                 label = self.anchor_labels[index]
@@ -368,13 +471,23 @@ class GradientPathDialog(PropertyDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 14)
         root.setSpacing(8)
+        self.surface_switch = WorkspaceSwitcher(self)
+        bind(self.surface_switch.setAccessibleName, "调色模式")
+        for mode, label in (("wheel", "色盘"), ("palette", "调色板")):
+            button = self.surface_switch.addItem(mode, label)
+            bind(button.setText, label)
+            bind(button.setAccessibleName, label)
         self.mode_switch = WorkspaceSwitcher(self)
         bind(self.mode_switch.setAccessibleName, "渐变编辑模式")
         for mode, label in (("adjust", "调整模式"), ("draw", "绘制模式")):
             button = self.mode_switch.addItem(mode, label)
             bind(button.setText, label)
             bind(button.setAccessibleName, label)
-        root.addWidget(self.mode_switch, 0, Qt.AlignmentFlag.AlignHCenter)
+        modes = QHBoxLayout()
+        modes.addWidget(self.surface_switch)
+        modes.addStretch(1)
+        modes.addWidget(self.mode_switch)
+        root.addLayout(modes)
         body = QWidget(self)
         root.addWidget(body, 1)
         layout = QVBoxLayout(body)
@@ -429,6 +542,9 @@ class GradientPathDialog(PropertyDialog):
         self.wheel.insertRequested.connect(self._insert_anchor)
         self.mode_switch.currentItemChanged.connect(self._change_edit_mode)
         self.mode_switch.setCurrentItem("draw")
+        self._settings = SubtitleRenderSettingsStore()
+        self._restore_surface()
+        self.surface_switch.currentItemChanged.connect(self._change_surface)
         self._load_initial()
 
     def _colors(self):
@@ -538,6 +654,25 @@ class GradientPathDialog(PropertyDialog):
         self.wheel.set_adjusting(mode == "adjust")
         bind(self.hint_label.setText, "双击路径添加途经点；选中点后可拖动、输入色号或取色。" if mode == "adjust"
                                 else "按住鼠标自由画线，新线会完整替换当前路径。")
+
+    def _restore_surface(self):
+        try:
+            mode = self._settings.load().get("gradient_path_picker_mode")
+        except Exception:
+            logging.getLogger(__name__).warning("读取勾勒渐变调色模式失败", exc_info=True)
+            return
+        if mode == "palette":
+            self.surface_switch.setCurrentItem(mode)
+            self.wheel.set_palette_mode(True)
+
+    def _change_surface(self, mode):
+        # Only the presentation changes: the draft, its history and any
+        # unfinished hex entry stay as they are.
+        self.wheel.set_palette_mode(mode == "palette")
+        try:
+            self._settings.update_field("gradient_path_picker_mode", lambda _previous: mode)
+        except Exception:
+            logging.getLogger(__name__).warning("保存勾勒渐变调色模式失败", exc_info=True)
 
     def _pick_anchor(self, index, x, y):
         raw = self._anchors[index][1]

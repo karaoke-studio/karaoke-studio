@@ -1,7 +1,6 @@
 """Interactive animated help popovers for subtitle timing properties.
 
-Each timing input can display a compact ``?`` badge next to its field title.
-Hovering the badge opens a floating card containing a live, theme-aware
+Hovering the name of a timing setting opens a floating card containing a live, theme-aware
 QPainter timeline mini-animation modeled after :class:`TimelineView`:
 a ruler on top, lyric blocks with row/page badges in the track lane, and
 dashed red lead-in / tail-out boxes underneath.
@@ -19,7 +18,6 @@ from PyQt6.QtCore import (
     QPoint,
     QPointF,
     QRectF,
-    QSize,
     QTimer,
     Qt,
 )
@@ -39,7 +37,6 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -47,7 +44,7 @@ from PyQt6.QtWidgets import (
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.ui_kit import workbench_ui_fonts
-from ..text import PropertyPopover, bind, caption, t as translate
+from ..text import PropertyPopover, caption, t as translate
 
 
 @dataclass(frozen=True)
@@ -75,7 +72,7 @@ TIMING_HELP_SPECS: dict[str, TimingHelpSpec] = {
     ),
     "timing_offset_ms": TimingHelpSpec(
         key="timing_offset_ms",
-        title="偏移",
+        title="整体偏移",
         summary="将整条字幕轴的走字与出入场区间整体提前（负值）或延后（正值）。",
         cycle_ms=4200,
     ),
@@ -123,14 +120,14 @@ TIMING_HELP_SPECS: dict[str, TimingHelpSpec] = {
     ),
     "sync_each_page": TimingHelpSpec(
         key="sync_each_page",
-        title="每句同步",
-        summary="关闭时仅段首同步入场、段尾同步退场；开启后段内每一页都执行同步。",
+        title="同步范围",
+        summary="「仅段首 / 段尾」只同步段首页入场和段尾页退场；「每一页」让段内每一页都同步。",
         cycle_ms=4400,
     ),
     "ruby_main_progress_mode": TimingHelpSpec(
         key="ruby_main_progress_mode",
-        title="正文按注音字符切分（N3 式）",
-        summary="开启按注音字符数切分连词正文，即使组内已有逐字时间；关闭则保留已有逐字时间。",
+        title="注音词的走字",
+        summary="「按注音字数」会覆盖词内已有的逐字时间；「按已有时间点」保留它们，没有时按注音的时间段数切分。",
         cycle_ms=4400,
     ),
     "allow_entry_exit_animation_overlap": TimingHelpSpec(
@@ -147,13 +144,13 @@ TIMING_HELP_SPECS: dict[str, TimingHelpSpec] = {
     ),
     "allow_inter_page_line_overlap": TimingHelpSpec(
         key="allow_inter_page_line_overlap",
-        title="启用行间重叠",
-        summary="关闭时自动压缩消除跨页冲突；开启后不避让，允许跨页字幕直接叠放。",
+        title="自动避让",
+        summary="开启时自动压缩显示时间，消除跨页冲突；关闭后不避让，允许跨页字幕直接叠放。",
         cycle_ms=4200,
     ),
     "overlap_fallback_mode": TimingHelpSpec(
         key="overlap_fallback_mode",
-        title="残余冲突处理",
+        title="时间不够时",
         summary="压缩到保护底线仍冲突时：「吃掉走字」原地顶替；「抬升避让」上移整页。",
         cycle_ms=4600,
     ),
@@ -1177,13 +1174,13 @@ class TimingHelpCanvas(QWidget):
         font = _ui_font(7.3, bold=True)
         painter.setFont(font)
         painter.setPen(accent if each_on else QColor(p.text_secondary))
-        caption = "开启：段内每一页都执行同步入/退场" if each_on else "关闭：仅段首页同步入场、段尾页同步退场"
+        caption = "每一页都同步入场和退场" if each_on else "仅段首页同步入场、段尾页同步退场"
         painter.drawText(
             QRectF(ctx["left"], row2_y + rh + 7.0, ctx["width"], 18.0),
             Qt.AlignmentFlag.AlignCenter,
             translate(caption),
         )
-        return translate("每句同步：开启" if each_on else "每句同步：关闭"), each_on
+        return translate("每一页" if each_on else "仅段首 / 段尾"), each_on
 
     def _paint_ruby_split_mode(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         """Visual contrast: split main text by ruby time segments vs. by ruby visible characters."""
@@ -1265,16 +1262,16 @@ class TimingHelpCanvas(QWidget):
         painter.setFont(_ui_font(7.3, bold=True))
         painter.setPen(split_color)
         caption = (
-            "开启（N3 式）：按 3 个注音字符比例 1.5 : 1.5 切分正文"
+            "3 个注音字符，按 1.5 : 1.5 切分正文"
             if n3_mode
-            else "关闭：按注音的 2 个时间段直接 1 : 1 切分正文"
+            else "注音有 2 个时间段，按 1 : 1 切分正文"
         )
         painter.drawText(
             QRectF(ctx["left"], 108.0, ctx["width"], 22.0),
             Qt.AlignmentFlag.AlignCenter,
             translate(caption),
         )
-        return translate("N3 按字符切分" if n3_mode else "按时间段切分"), n3_mode
+        return translate("按注音字数（N3）" if n3_mode else "按已有时间点"), n3_mode
 
     def _paint_anim_overlap(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         p = ctx["palette"]
@@ -1402,9 +1399,9 @@ class TimingHelpCanvas(QWidget):
             painter.drawText(
                 QRectF(ctx["left"], row2_y + rh + 6.0, ctx["width"], 16.0),
                 Qt.AlignmentFlag.AlignCenter,
-                translate("关闭：自动压缩避让，跨页不重叠"),
+                translate("自动压缩避让，跨页不重叠"),
             )
-        return translate("行间重叠：开启" if overlap_on else "行间重叠：关闭（自动避让）"), overlap_on
+        return translate("自动避让：关闭" if overlap_on else "自动避让：开启"), overlap_on
 
     def _paint_overlap_fallback(self, painter: QPainter, ctx: dict[str, Any]) -> tuple[str, bool]:
         """Split view: mini timeline on left + mini screen preview on right comparing displace vs. lift."""
@@ -1824,7 +1821,6 @@ class TimingHelpPopover(PropertyPopover):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._spec = TIMING_HELP_SPECS[key]
         self._hide_callback: Optional[Any] = None
-        self._visibility_callback: Optional[Any] = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 9, 10, 9)
@@ -1963,8 +1959,6 @@ class TimingHelpPopover(PropertyPopover):
 
     def hideEvent(self, event: Any) -> None:  # noqa: N802
         self._canvas.stop_animation()
-        if self._visibility_callback is not None:
-            self._visibility_callback()
         super().hideEvent(event)
 
     def enterEvent(self, event: Any) -> None:  # noqa: N802
@@ -1978,182 +1972,6 @@ class TimingHelpPopover(PropertyPopover):
         super().leaveEvent(event)
 
 
-class TimingHelpButton(QToolButton):
-    """Compact ``?`` icon next to a field label that reveals an animated popover."""
-
-    _SHOW_DELAY_MS = 140
-    _HIDE_DELAY_MS = 120
-
-    def __init__(self, key: str, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        if key not in TIMING_HELP_SPECS:
-            raise KeyError(f"Unknown timing help key: {key}")
-        self._key = key
-        self._spec = TIMING_HELP_SPECS[key]
-        self._popover: Optional[TimingHelpPopover] = None
-        self._hovered = False
-
-        self.setObjectName(f"TimingHelpButton_{key}")
-        bind(self.setAccessibleName, "{title}说明", title=translate(self._spec.title))
-        self.setFixedSize(16, 16)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setCursor(Qt.CursorShape.WhatsThisCursor)
-        self.setMouseTracking(True)
-
-        self._show_timer = QTimer(self)
-        self._show_timer.setSingleShot(True)
-        self._show_timer.setInterval(self._SHOW_DELAY_MS)
-        self._show_timer.timeout.connect(self.show_popover)
-
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.setInterval(self._HIDE_DELAY_MS)
-        self._hide_timer.timeout.connect(self._hide_if_unhovered)
-
-        self.clicked.connect(self._toggle_popover)
-
-    @property
-    def help_key(self) -> str:
-        return self._key
-
-    def popover(self) -> Optional[TimingHelpPopover]:
-        if self._popover is not None and sip.isdeleted(self._popover):
-            self._popover = None
-        return self._popover
-
-    def _ensure_popover(self) -> TimingHelpPopover:
-        pop = self.popover()
-        if pop is None:
-            # Parentless top-level tooltip keeps host QWidget/QFrame QSS from
-            # cascading onto the popup and painting an extra outer frame
-            # (same pattern as krok_helper.qfluent_compat).
-            pop = TimingHelpPopover(self._key, None)
-            pop._hide_callback = self._on_popover_hover_change
-            pop._visibility_callback = self._on_popover_hidden
-            self._popover = pop
-
-            def _cleanup_popover(_obj: Any = None, target: TimingHelpPopover = pop) -> None:
-                if not sip.isdeleted(target):
-                    target.hide()
-                    target.close()
-                    target.deleteLater()
-
-            self.destroyed.connect(_cleanup_popover)
-        return pop
-
-    def _is_cursor_inside(self, widget: Optional[QWidget]) -> bool:
-        if widget is None or sip.isdeleted(widget) or not widget.isVisible():
-            return False
-        local_pos = widget.mapFromGlobal(QCursor.pos())
-        return widget.rect().contains(local_pos)
-
-    def _is_highlighted(self) -> bool:
-        pop = self.popover()
-        return self._hovered or (pop is not None and pop.isVisible())
-
-    def _on_popover_hidden(self) -> None:
-        self._hovered = self._is_cursor_inside(self)
-        self.update()
-
-    def show_popover(self) -> None:
-        self._show_timer.stop()
-        self._hide_timer.stop()
-        if not self.isVisible():
-            return
-        pop = self._ensure_popover()
-        pop.show_for_anchor(self)
-        self.update()
-
-    def hide_popover(self) -> None:
-        self._show_timer.stop()
-        self._hide_timer.stop()
-        pop = self.popover()
-        if pop is not None and pop.isVisible():
-            pop.hide()
-        self._hovered = self._is_cursor_inside(self)
-        self.update()
-
-    def _toggle_popover(self) -> None:
-        pop = self.popover()
-        if pop is not None and pop.isVisible():
-            self.hide_popover()
-        else:
-            self.show_popover()
-
-    def _on_popover_hover_change(self, left: bool) -> None:
-        if left:
-            self._hide_timer.start()
-        else:
-            self._hide_timer.stop()
-
-    def _hide_if_unhovered(self) -> None:
-        if self._is_cursor_inside(self):
-            return
-        pop = self.popover()
-        if self._is_cursor_inside(pop):
-            return
-        self._hovered = False
-        self.hide_popover()
-
-    def enterEvent(self, event: Any) -> None:  # noqa: N802
-        self._hovered = True
-        self._hide_timer.stop()
-        self._show_timer.start()
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event: Any) -> None:  # noqa: N802
-        self._hovered = False
-        self._show_timer.stop()
-        self._hide_timer.start()
-        self.update()
-        super().leaveEvent(event)
-
-    def hideEvent(self, event: Any) -> None:  # noqa: N802
-        self._hovered = False
-        self.hide_popover()
-        super().hideEvent(event)
-
-    def changeEvent(self, event: Any) -> None:  # noqa: N802
-        if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
-            self._hovered = False
-            self.hide_popover()
-        super().changeEvent(event)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(16, 16)
-
-    def paintEvent(self, event: Any) -> None:  # noqa: N802
-        p = palette()
-        hovered = self._is_highlighted()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
-        if hovered:
-            accent = QColor(p.accent_primary)
-            fill = QColor(accent)
-            fill.setAlpha(30)
-            border = accent
-            fg = accent
-        else:
-            border = QColor(p.text_hint)
-            border.setAlpha(170)
-            fill = QColor(p.panel_bg)
-            fill.setAlpha(120)
-            fg = QColor(p.text_secondary)
-
-        painter.setPen(QPen(border, 1.1))
-        painter.setBrush(fill)
-        painter.drawEllipse(rect)
-
-        font = _ui_font(7.4, bold=True)
-        painter.setFont(font)
-        painter.setPen(fg)
-        painter.drawText(rect.adjusted(0.0, -0.4, 0.0, 0.0), Qt.AlignmentFlag.AlignCenter, "?")
-        painter.end()
-
-
 _TIMING_HELP_HOVER_ATTR = "_krok_timing_help_hover_filter"
 _FLUENT_TOOLTIP_FILTER_ATTR = "_strange_uta_game_fluent_tooltip_filter"
 
@@ -2161,8 +1979,8 @@ _FLUENT_TOOLTIP_FILTER_ATTR = "_strange_uta_game_fluent_tooltip_filter"
 class TimingHelpHoverFilter(QObject):
     """Show an animated :class:`TimingHelpPopover` directly on widget hover.
 
-    Used by timing checkboxes and switches where an extra ``?`` badge would add
-    visual clutter.  Suppresses native and Fluent text tooltips on the target
+    Used on setting names, where a ``?`` badge on every row would add visual
+    clutter.  Suppresses native and Fluent text tooltips on the target
     widget so only the animated card appears.
     """
 
@@ -2306,7 +2124,6 @@ def install_timing_help_hover(
 
 __all__ = [
     "TIMING_HELP_SPECS",
-    "TimingHelpButton",
     "TimingHelpCanvas",
     "TimingHelpHoverFilter",
     "TimingHelpPopover",
