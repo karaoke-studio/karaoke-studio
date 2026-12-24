@@ -19,7 +19,7 @@ def release(version, **overrides):
     return {'tag_name': 'v' + version, 'assets': [{'name': ASSET_NAME}, {'name': FEED_NAME}], **overrides}
 
 
-def test_selects_latest_twenty_same_minor_using_numeric_four_component_versions():
+def test_selects_latest_twenty_using_numeric_four_component_versions():
     releases = [release(f'4.3.{i}') for i in range(30)]
     releases += [release('4.3.29.2'), release('4.3.29.10'), release('4.4.0'),
                  release('3.3.99'), release('4.3.31'), release('4.3.29.11', prerelease=True),
@@ -28,8 +28,12 @@ def test_selects_latest_twenty_same_minor_using_numeric_four_component_versions(
     assert len(selected) == 20
     assert [r['version'] for r in selected[:4]] == ['4.3.29.10', '4.3.29.2', '4.3.29', '4.3.28']
     assert selected[-1]['version'] == '4.3.12'
-    assert builder.select_baselines(releases, '4.5.0') == []
-    assert [r['version'] for r in builder.select_baselines(releases, '4.3.2')] == ['4.3.1', '4.3.0']
+    # The first release of a new minor or major version still gets deltas.
+    for version in ('4.5.0', '5.0.0'):
+        selected = builder.select_baselines(releases, version)
+        assert len(selected) == 20
+        assert [r['version'] for r in selected[:3]] == ['4.4.0', '4.3.31', '4.3.29.10']
+    assert [r['version'] for r in builder.select_baselines(releases, '4.3.2')] == ['4.3.1', '4.3.0', '3.3.99']
 
 
 @pytest.mark.parametrize('assets', [

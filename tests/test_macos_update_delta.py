@@ -27,7 +27,7 @@ def make_feed(payload=b'full', patch=b'delta', offset=31):
                    offset + len(patch) + 19)
 
 
-@pytest.mark.parametrize('attribute,value', [('from', '4.2.99'), ('from', '4.3.7'),
+@pytest.mark.parametrize('attribute,value', [('from', '4.3.8'), ('from', '4.3.7'),
     ('offset', '-1'), ('length', '999999'), ('signature', 'bad'), ('sha256', 'invalid')])
 def test_invalid_optional_delta_index_keeps_full_enclosure(attribute, value):
     feed = make_feed()
@@ -43,6 +43,20 @@ def test_index_roundtrip_and_duplicate_or_oversized_index_rejection():
     for deltas in ((feed.deltas[0], feed.deltas[0]), feed.deltas * 21):
         parsed = parse_feed(render_feed(replace(feed, deltas=deltas)), tag='v4.3.7', version='4.3.7')
         assert not parsed.deltas and parsed.signature == feed.signature
+
+
+def test_baselines_of_another_minor_stay_out_of_the_index_older_clients_read():
+    """5.1.0 and earlier discard the whole "deltas" index when one baseline has another minor."""
+    feed = make_feed()
+    older = replace(feed.deltas[0], from_version='4.2.9')
+    mixed = replace(feed, deltas=(feed.deltas[0], older))
+    data = render_feed(mixed)
+    assert parse_feed(data, tag='v4.3.7', version='4.3.7') == mixed
+    index = ET.fromstring(data).findall(f'./channel/item/{{{DELTA_NS}}}deltas/{{{DELTA_NS}}}delta')
+    assert [entry.get('from') for entry in index] == ['4.3.6']
+    only_older = render_feed(replace(feed, deltas=(older,)))
+    assert parse_feed(only_older, tag='v4.3.7', version='4.3.7').deltas == (older,)
+    assert ET.fromstring(only_older).find(f'./channel/item/{{{DELTA_NS}}}deltas') is None
 
 
 @pytest.fixture

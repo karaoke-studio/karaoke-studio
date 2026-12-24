@@ -195,7 +195,7 @@ git push origin vX.Y.Z[.N]
   CI 以 `--require-signature` 调用 `build_delta.py`：缺少 Sparkle 密钥会直接失败，
   不会发布没有 v2 签名清单的半成品 release。
 
-- **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 为同次版本的最近 20 个旧版生成直达补丁；通过应用比对和独立签名验证的补丁合并为 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
+- **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 为最近 20 个旧版生成直达补丁；通过应用比对和独立签名验证的补丁合并为 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
 - **Publish Release**：推送版本标签或手动恢复指定标签的发布时，把各平台构建产物上传到 GitHub Release。
 
 GitHub 正式版发布成功后，「同步 GitHub 正式版到 CNB」自动接收同一标签。仅构建或 GitHub 发布失败时，CNB 作业会跳过。
@@ -324,7 +324,7 @@ python3 scripts/build_macos_appcast.py KaraokeStudio-macos.zip --sdk-dir build/s
 python3 scripts/build_macos_deltas.py KaraokeStudio-macos.zip --sdk-dir build/sparkle-2.9.6 --app "dist/macos/Lin-K Lyrics.app"
 ```
 
-增量生成默认两路并行，按版本号数值排序，只选同一主版本、次版本的正式旧版，
+增量生成默认两路并行，按版本号数值排序，只选正式旧版，不限主版本和次版本，
 第四段版本也计入 20 个基线。历史包必须通过 GitHub 资产大小和 SHA256 校验。
 某个基线下载、生成或应用验证失败时省略该补丁，并在构建日志中记录版本与失败类型；
 完整包继续可用。没有有效补丁时不生成空容器。完整包签名或公私钥配置错误仍会失败。

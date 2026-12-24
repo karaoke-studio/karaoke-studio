@@ -15,6 +15,9 @@ ASSET_NAME = "KaraokeStudio-macos.zip"
 FEED_NAME = "KaraokeStudio-macos-appcast.xml"
 DELTA_ASSET_NAME = "KaraokeStudio-macos-deltas.zip"
 DELTA_NS = "urn:lin-k-lyrics:macos-deltas:1"
+# Clients up to 5.1.0 discard the whole "deltas" index if one baseline has another major or
+# minor version, so those baselines are listed in a second index that they do not read.
+DELTA_INDEXES = (f"{{{DELTA_NS}}}deltas", f"{{{DELTA_NS}}}crossDeltas")
 MAX_DELTAS = 20
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 MAX_FEED_SIZE = 1024 * 1024
@@ -98,13 +101,13 @@ def parse_feed(data: bytes, *, tag: str, version: str) -> MacFeed:
     # installers, release-notes downloads or other Sparkle policy overrides.
     deltas = ()
     container_length = 0
-    index = item.find(f"{{{DELTA_NS}}}deltas")
-    if index is not None:
+    indexes = [index for name in DELTA_INDEXES for index in item.findall(name)]
+    if indexes:
         try:
-            if index.get("url") != build_download_url("github", tag, DELTA_ASSET_NAME):
+            if {index.get("url") for index in indexes} != {build_download_url("github", tag, DELTA_ASSET_NAME)}:
                 raise ValueError("Unexpected delta container")
-            container_length = int(index.get("length", "0"))
-            entries = index.findall(f"{{{DELTA_NS}}}delta")
+            (container_length,) = {int(index.get("length", "0")) for index in indexes}
+            entries = [entry for index in indexes for entry in index.findall(f"{{{DELTA_NS}}}delta")]
             if container_length <= 0 or not 1 <= len(entries) <= MAX_DELTAS:
                 raise ValueError("Invalid delta index size")
             rows, builds = [], set()
@@ -112,7 +115,7 @@ def parse_feed(data: bytes, *, tag: str, version: str) -> MacFeed:
             for entry in entries:
                 source = entry.get("from", "")
                 source_build = tuple(map(int, macos_versions(source)[1].split(".")))
-                if source_build[:2] != target[:2] or source_build >= target or source_build in builds:
+                if source_build >= target or source_build in builds:
                     raise ValueError("Invalid or duplicate delta baseline")
                 row = MacDelta(source, int(entry.get("length", "0")), entry.get("signature", ""),
                                int(entry.get("offset", "-1")), entry.get("sha256", ""))
@@ -153,14 +156,19 @@ def render_feed(feed: MacFeed, *, delta: MacDelta | None = None, delta_url: str 
         })
     if include_index and feed.deltas:
         ET.register_namespace("lk", DELTA_NS)
-        index = ET.SubElement(item, f"{{{DELTA_NS}}}deltas", {
-            "url": build_download_url("github", f"v{feed.version}", DELTA_ASSET_NAME),
-            "length": str(feed.delta_container_length),
-        })
-        for entry in feed.deltas:
-            ET.SubElement(index, f"{{{DELTA_NS}}}delta", {
-                "from": entry.from_version, "offset": str(entry.offset),
-                "length": str(entry.length), "signature": entry.signature,
-                "sha256": entry.sha256,
+        minor = feed.version.split(".")[:2]
+        for name, same_minor in zip(DELTA_INDEXES, (True, False)):
+            entries = [d for d in feed.deltas if (d.from_version.split(".")[:2] == minor) is same_minor]
+            if not entries:
+                continue
+            index = ET.SubElement(item, name, {
+                "url": build_download_url("github", f"v{feed.version}", DELTA_ASSET_NAME),
+                "length": str(feed.delta_container_length),
             })
+            for entry in entries:
+                ET.SubElement(index, f"{{{DELTA_NS}}}delta", {
+                    "from": entry.from_version, "offset": str(entry.offset),
+                    "length": str(entry.length), "signature": entry.signature,
+                    "sha256": entry.sha256,
+                })
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)

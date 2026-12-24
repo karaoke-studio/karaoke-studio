@@ -49,7 +49,7 @@ def select_baselines(releases: list[dict], version: str) -> list[dict]:
             key = version_key(tag[1:])
         except ValueError:
             continue
-        if key[:2] != target[:2] or key >= target:
+        if key >= target:
             continue
         assets = release.get('assets', [])
         asset = next((a for a in assets if a['name'] == ASSET_NAME), None)
@@ -192,7 +192,7 @@ def main():
             print(f'No deltas: failed to fetch historical releases ({type(exc).__name__}); full update retained.')
             return
     baselines = select_baselines(releases, version)
-    print(f'Selected {len(baselines)} same-minor baselines (maximum {MAX_DELTAS}).', flush=True)
+    print(f'Selected {len(baselines)} baselines (maximum {MAX_DELTAS}).', flush=True)
     if not baselines:
         print('No auto-update baselines; full update retained.')
         return
