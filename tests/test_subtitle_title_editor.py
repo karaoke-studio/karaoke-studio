@@ -155,6 +155,64 @@ def test_the_corner_changes_the_size_of_the_picked_rows(canvas):
     assert edited[0].title.scale_pct == 100
 
 
+def _corner(box, x, y) -> QPointF:
+    return QPointF(box.right() if x > 0 else box.left(), box.bottom() if y > 0 else box.top())
+
+
+@pytest.mark.parametrize("corner", [(-1, -1), (1, -1), (-1, 1), (1, 1)])
+@pytest.mark.parametrize("vertical, side", [("top", "left"), ("bottom", "right"), ("center", "center"), ("top", "center")])
+def test_every_corner_changes_the_size_and_the_opposite_one_stays(canvas, corner, vertical, side):
+    edited = []
+    canvas.edited.connect(edited.append)
+    title = _title()
+    title = replace(title, own_layout=replace(title.own_layout, line_y_position=vertical, line_alignments=[side],
+                                              horizontal_margin_px=400, line_y_margin_px=300))
+    view = TitleRows(Style(title_overlays=[title]), title, TRACK, SIZE, ((400, 40),) * 4)
+    canvas.show_rows(view, {0, 1, 2, 3}, current=0, faint=False)
+    canvas.set_picture(view, {row: Sprite(QImage(8, 8, QImage.Format.Format_ARGB32), view.frame(row), view.frame(row))
+                              for row in range(4)}, [])
+
+    def box():
+        found = QRectF()
+        for ink in canvas.inks().values():
+            found = found.united(ink)
+        return found
+
+    before, x, y = box(), *corner
+    assert set(canvas._corners()) == {(-1, -1), (1, -1), (-1, 1), (1, 1)}
+    start = canvas._corners()[corner]
+    assert canvas._hit(start) == corner
+    _drag(canvas, start, start + _at(canvas, x * 100, y * 40) - _at(canvas, 0, 0))
+    after = box()
+    percent = edited[0].title.scale_pct
+    assert len(edited) == 1 and percent > 115 and after.width() == pytest.approx(400 * percent / 100)
+    # Line gaps keep their size, so only the text above them grows.
+    assert abs((_corner(after, x, y) - _corner(before, x, y)).x()) > 25
+    for axis, centered in (("x", side == "center"), ("y", vertical == "center")):
+        kept = (lambda b: b.center()) if centered else (lambda b: _corner(b, -x, -y))
+        assert getattr(kept(after), axis)() == pytest.approx(getattr(kept(before), axis)(), abs=.6)
+
+
+def test_a_row_inside_a_group_stays_in_line_at_every_corner(canvas):
+    edited = []
+    canvas.edited.connect(edited.append)
+    for corner in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        canvas.picked.emit({1})
+        start = canvas._corners()[corner]
+        _drag(canvas, start, start + _at(canvas, corner[0] * 60, corner[1] * 6) - _at(canvas, 0, 0))
+        view = edited[-1]
+        assert view.item(1).scale_pct > 105 and view.spot(1) == ("left", 0, 0) and len(view.groups) == 1
+    # The middle of a row still moves it.
+    assert canvas._hit(_middle(canvas, 1)) == 1
+
+
+def test_handles_of_rows_that_go_on_outside_the_picture_stay_in_reach(canvas):
+    view = TitleRows(canvas.view.style, canvas.view.title, TRACK, SIZE, ((2400, 40),) * 4)
+    canvas.set_picture(view, _sprites(view, 2400), [])
+    canvas.picked.emit({0, 1, 2, 3})
+    assert all(canvas.rect().toRectF().contains(at) for at in canvas._corners().values())
+
+
 def test_keys_move_the_rows_and_escape_takes_a_drag_back(canvas):
     edited = []
     canvas.edited.connect(edited.append)

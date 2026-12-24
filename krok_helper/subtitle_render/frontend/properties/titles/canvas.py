@@ -160,10 +160,10 @@ class TitlePicture(QWidget):
             painter.setPen(pen)
             painter.drawRect(box)
 
-    def _paint_handle(self, painter, p, handle: QPointF):
+    def _paint_handle(self, painter, p, handle: QPointF, radius: float = _HANDLE):
         painter.setPen(QPen(QColor(p.accent_primary), 1.4))
         painter.setBrush(QColor("white"))
-        painter.drawEllipse(handle, _HANDLE, _HANDLE)
+        painter.drawEllipse(handle, radius, radius)
 
     def _paint_label(self, painter, box: QRectF, text: str):
         painter.setFont(self._font(11))

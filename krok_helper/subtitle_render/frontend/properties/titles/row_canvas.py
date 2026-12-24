@@ -5,10 +5,11 @@ from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPen
 from PyQt6.QtWidgets import QSizePolicy
 
+from ...widgets.theme import palette
 from ..distance_labels import DistanceEditor, label_box, paint_label
 from ..text import t
 from . import placement
-from .canvas import SNAP, TitlePicture
+from .canvas import _HANDLE, SNAP, TitlePicture
 from .label_places import arrange
 from .measures import Measure, changed, measures
 
@@ -21,6 +22,11 @@ def _union(boxes) -> QRectF:
     for box in boxes:
         found = found.united(box)
     return found
+
+
+def _corner(box: QRectF, at: tuple[int, int]) -> QPointF:
+    """A corner of the box, or the middle of its width or height where ``at`` has 0."""
+    return QPointF(box.center().x() + at[0] * box.width() / 2, box.center().y() + at[1] * box.height() / 2)
 
 
 def _nearest(start: QPointF, end: QPointF, point: QPointF) -> QPointF:
@@ -83,24 +89,40 @@ class TitleRowCanvas(TitlePicture):
         found = {row: self._carried(row) for row in self.sprites if rows is None or row in rows}
         return {row: ink for row, ink in found.items() if ink is not None}
 
-    def _fixed_point(self, view, ink: QRectF) -> QPointF:
-        """The point that stays in place when the size of the selected rows changes."""
+    def _held(self, view) -> tuple[int, int]:
+        """The edges the selected rows hang from: -1 for left and top, 1 for right and bottom, 0 for the middle."""
         rows = [row for row in view.shown if row in self.rows]
         sides = {view.spot(row)[0] for row in rows}
         side = sides.pop() if len(sides) == 1 else "center"
-        x = {"left": ink.left(), "right": ink.right()}.get(side, ink.center().x())
-        y = {"top": ink.top(), "bottom": ink.bottom()}.get(view.place(rows[0]).line_y_position, ink.center().y())
-        return QPointF(x, y)
+        return ({"left": -1, "right": 1}.get(side, 0),
+                {"top": -1, "bottom": 1}.get(view.place(rows[0]).line_y_position, 0))
+
+    def _corners(self) -> dict[tuple[int, int], QPointF]:
+        """Handles for the size. The first one is where the rows grow without a change of their margins."""
+        ink = _union(self.inks(self.rows).values())
+        if ink.isEmpty():
+            return {}
+        box, screen = self._to_screen(ink).adjusted(-3, -3, 3, 3), self.screen()[0]
+        held = self._held(self._draft or self.view)
+        x, y = (-side or 1 for side in held)
+        # Text may go on outside the picture. Its handles stay at the edge.
+        return {corner: QPointF(min(max(_corner(box, corner).x(), screen.left()), screen.right()),
+                                min(max(_corner(box, corner).y(), screen.top()), screen.bottom()))
+                for corner in ((x, y), (x, -y), (-x, y), (-x, -y))}
 
     def _handle(self) -> QPointF | None:
-        ink = _union(self.inks(self.rows).values())
-        view = self._draft or self.view
-        return None if ink.isEmpty() else self._corner_away_from(self._fixed_point(view, ink), ink)
+        return next(iter(self._corners().values()), None)
 
     def _hit(self, point: QPointF):
-        handle = self._handle()
-        if handle is not None and (point - handle).manhattanLength() <= 12:
-            return "size"
+        """A corner, a number or a row."""
+        corners = self._corners()
+        if corners:
+            box = self._to_screen(_union(self.inks(self.rows).values()))
+            # The middle of a small row is still there to move it.
+            reach = min(12, .3 * min(box.width(), box.height())) if box.contains(point) else 12
+            near = min(corners, key=lambda corner: (point - corners[corner]).manhattanLength())
+            if (point - corners[near]).manhattanLength() <= max(reach, 5):
+                return near
         for measure, box in reversed(self._labels):
             if box.contains(point):
                 return measure
@@ -170,16 +192,17 @@ class TitleRowCanvas(TitlePicture):
             painter.setPen(QPen(QColor(p.accent_primary), 1))
             painter.drawRect(self._band)
             return
-        handle = self._handle()
-        if handle is None:
-            return
-        self._paint_handle(painter, p, handle)
         if self._draft is not None and self._drag["label"]:
             self._paint_label(painter, self._to_screen(_union(inks.values())).adjusted(-3, -3, 3, 3), self._drag["label"])
 
     def _paint_measures(self, painter, rect, scale):
         self._labels = []
         view = self._draft or self.view
+        if self._band is None and view is not None:
+            corners = self._corners()
+            height = self._to_screen(_union(self.inks(self.rows).values())).height()
+            for handle in corners.values():
+                self._paint_handle(painter, palette(), handle, min(_HANDLE, max(3, height / 6)))
         if not self.guides or view is None or not self.sprites or self._band is not None:
             return
         painter.setFont(self._font(12))
@@ -220,6 +243,7 @@ class TitleRowCanvas(TitlePicture):
         """Boxes for all numbers. Where it is crowded, gaps go to the other end of their rows."""
         inks = (*self.inks().values(), *(sprite.ink for _, sprite, _ in self.others if sprite is not None))
         texts = [self._to_screen(ink).intersected(rect).adjusted(2, 2, -2, -2) for ink in inks]
+        texts += [QRectF(at.x() - _HANDLE, at.y() - _HANDLE, 2 * _HANDLE, 2 * _HANDLE) for at in self._corners().values()]
         area = QRectF(self.rect())
         groups = [view.group(min(measure.rows)).start if measure.kind == "gap" else None for measure in found]
 
@@ -249,8 +273,6 @@ class TitleRowCanvas(TitlePicture):
         if measure.kind == "size":
             middle = self._to_screen(_union(self.inks(self.rows).values())).center()
             x, y = (1 if handle.x() > middle.x() else -1), (1 if handle.y() > middle.y() else -1)
-            # A handle outside the picture counts as at its edge.
-            handle = QPointF(min(max(handle.x(), rect.left()), rect.right()), min(max(handle.y(), rect.top()), rect.bottom()))
             aside, half = _MARK + 2 + width / 2, height / 2
             return [handle + QPointF(x * dx, y * dy) for dx, dy in (
                 (aside, -half - 8), (aside, 0), (aside, half + 4), (aside, half + 12),
@@ -288,7 +310,7 @@ class TitleRowCanvas(TitlePicture):
         point, modifiers = event.position(), event.modifiers()
         hit = self._hit(point)
         if isinstance(hit, Measure) and hit.kind == "size":
-            hit = "size"  # Its number is dragged like the handle.
+            hit = next(iter(self._corners()))  # Its number is dragged like the handle beside it.
         toggle = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         extend = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         if hit is None:
@@ -306,7 +328,7 @@ class TitleRowCanvas(TitlePicture):
                           "ink": _union(self.inks(hit.rows).values()), "single": None, "label": ""}
             return
         single = None
-        if hit != "size":
+        if isinstance(hit, int):
             if toggle:
                 rows = self.rows ^ {hit}
                 self.picked.emit(rows or {hit})
@@ -320,15 +342,17 @@ class TitleRowCanvas(TitlePicture):
             elif len(self.rows) > 1:
                 single = hit  # A click without a drag picks this one row.
         ink = _union(self.inks(self.rows).values())
-        self._drag = {"kind": "size" if hit == "size" else "move", "start": point, "view": self.view,
+        self._drag = {"kind": "move" if isinstance(hit, int) else "size", "corner": hit, "start": point, "view": self.view,
                       "rows": set(self.rows), "measure": None, "ink": ink, "single": single, "label": ""}
 
     def mouseMoveEvent(self, event):  # noqa: N802
         point = event.position()
         if self._drag is None:
             hit = self._hit(point) if self.view is not None else None
-            if hit == "size" or isinstance(hit, Measure) and hit.kind == "size":
-                self.setCursor(self._size_cursor(self._handle(), _union(self.inks(self.rows).values())))
+            if isinstance(hit, Measure) and hit.kind == "size":
+                hit = next(iter(self._corners()))
+            if isinstance(hit, tuple):
+                self.setCursor(Qt.CursorShape.SizeFDiagCursor if hit[0] == hit[1] else Qt.CursorShape.SizeBDiagCursor)
             elif isinstance(hit, Measure):
                 self.setCursor(Qt.CursorShape.SizeVerCursor if hit.upright else Qt.CursorShape.SizeHorCursor)
             else:
@@ -352,9 +376,19 @@ class TitleRowCanvas(TitlePicture):
 
     def _resize(self, point, _modifiers):
         drag = self._drag
-        view = drag["view"]
-        factor = max(self._size_factor(point, drag["start"], self._fixed_point(view, drag["ink"])), 0)
+        view, ink, corner = drag["view"], drag["ink"], drag["corner"]
+        # The opposite corner stays, or the middle of rows that are centered.
+        held = self._held(view)
+        keep = tuple(-way if side else 0 for way, side in zip(corner, held))
+        start = self._to_screen(QRectF(_corner(ink, corner), QSizeF())).topLeft()
+        factor = max(self._size_factor(start + point - drag["start"], start, _corner(ink, keep)), 0)
         self._draft = view.resize(self.rows, factor)
+        if view.one_group(self.rows) is not None:
+            # At the edge they hang from, the margin makes up for it. Rows inside a group stay in line.
+            gone = _corner(ink, keep) - _corner(_union(self.inks(self.rows).values()), keep)
+            dx, dy = (round(way) if side == at else 0 for way, side, at in zip((gone.x(), gone.y()), corner, held))
+            if dx or dy:
+                self._draft = self._draft.move(self.rows, dx, dy)
         sizes = set(self._draft.scales(self.rows))
         if len(sizes) > 1:
             drag["label"] = f"× {factor:.2f}"
