@@ -5,7 +5,9 @@ from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QSignalSpy, QTest
 
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict
+from krok_helper.subtitle_render.frontend.properties.controls.effect_fields import EffectField, EffectGroup
 from krok_helper.subtitle_render.frontend.properties.controls.effect_track import SLOTS
+from krok_helper.subtitle_render.frontend.properties.controls.inputs import CanvasSliderSpinBox
 from krok_helper.subtitle_render.frontend.properties.property_panel import (
     PropertyPanel, retranslate_properties,
 )
@@ -78,10 +80,9 @@ def test_post_filter_tile_spans_the_phase_it_works_in(panel):
 @pytest.mark.parametrize("key, attribute, field, chosen", [
     ("entry", "_entry_anim_combo", "entry_anim", "petal"),
     ("exit", "_exit_anim_combo", "exit_anim", "wind_dissolve"),
-    ("sing_fx", "_fx_sing_combo", "sing_fx", "twinkle_classic"),
 ])
 def test_header_switch_turns_choice_off_and_restores_it(panel, key, attribute, field, chosen):
-    """这三个特效没有单独的开关字段：关闭写成「无」，再打开时回到刚才的选择。"""
+    """入场和退场没有单独的开关字段：关闭写成「无」，再打开时回到刚才的选择。"""
     panel.set_style(Style(**{field: chosen}))
     click_tile(panel, key)
     switch = panel._effect_board.sections[key].header_switch
@@ -98,7 +99,7 @@ def test_particle_settings_follow_the_selected_effect(panel):
     """颜色、大小和寿命归到用它的特效；没有粒子时不显示。"""
     board = panel._effect_board
     group = panel._particle_group
-    panel.set_style(Style(entry_anim="petal", exit_anim="fade", sing_fx="note",
+    panel.set_style(Style(entry_anim="petal", exit_anim="fade", karaoke_anim="none", sing_fx="note",
                           scanline_enabled=True, scanline_effect="none"))
     click_tile(panel, "entry")
     assert board.sections["entry"].isAncestorOf(group)
@@ -109,9 +110,14 @@ def test_particle_settings_follow_the_selected_effect(panel):
     assert not panel._fx_count_spin.isVisible()
     click_tile(panel, "exit")
     assert board.sections["exit"].isAncestorOf(group) and not group.isVisible()
-    click_tile(panel, "sing_fx")
+    click_tile(panel, "sing")
     assert group.isVisible() and panel._fx_life_mode_combo.isVisible() and panel._fx_count_spin.isVisible()
     assert not panel._particle_shared_note.isVisible()
+    # 唱字粒子选「无」就是关闭，参数跟着收起。
+    assert board.track.tiles["sing"].value() == panel._fx_sing_combo.currentText()
+    panel._fx_sing_combo.setCurrentIndex(panel._fx_sing_combo.findData("none"))
+    assert not group.isVisible() and panel._fx_sing_combo.isVisible()
+    assert board.track.tiles["sing"].value() == panel._karaoke_anim_combo.currentText()
     click_tile(panel, "scanline")
     assert not group.isVisible()
     panel._scanline_effect_combo.setCurrentIndex(panel._scanline_effect_combo.findData("snow"))
@@ -125,6 +131,11 @@ def test_section_edges_and_direction_stay_with_their_effect(panel):
         "section_head_anim": "petal", "section_tail_anim": "wind_dissolve", "wind_exit_direction": "up",
     }))
     click_tile(panel, "exit")
+    more = panel._exit_section.more
+    # 平时收在「更多」里，用上时在旁边写明选了什么。
+    assert not panel._section_edge_check.isVisible() and "段尾退场" in more.button.toolTip()
+    more.button.setChecked(True)
+    panel._entry_section.more.button.setChecked(True)
     assert panel._section_tail_anim_combo.isVisible() and not panel._section_head_anim_combo.isVisible()
     assert not panel._section_head_anim_combo.variant_field.isVisible()
     assert panel._wind_direction_combo.isVisible() and panel._wind_direction_combo.currentData() == "up"
@@ -140,6 +151,7 @@ def test_section_edges_and_direction_stay_with_their_effect(panel):
     for control in (panel._section_head_anim_combo, panel._section_head_anim_combo.variant_field,
                     panel._section_edge_both_check):
         assert not control.isVisible()
+    assert panel._section_edge_check.isVisible() and not panel._entry_section.more.button.toolTip()
 
 
 def test_zoom_settings_show_when_either_direction_uses_them(panel):
@@ -152,7 +164,7 @@ def test_zoom_settings_show_when_either_direction_uses_them(panel):
     # 全局没用放大，但有行单独设置了唱字动画，仍能改到它们共用的倍数。
     panel.set_style(Style())
     assert not panel._zoom_pulse_peak_control.isVisible()
-    panel.set_effect_override_counter(lambda: {"sing": 2})
+    panel.set_effect_override_counter(lambda: {"sing": 2, "karaoke_anim": 2})
     panel._effect_board.refresh()
     assert panel._zoom_pulse_peak_control.isVisible()
     assert "2" in panel._effect_board.sections["sing"].note.text()
@@ -179,6 +191,40 @@ def test_every_effect_fits_the_viewport(qtbot, panel, width):
             left = group.mapTo(viewport, QPoint()).x()
             assert 0 <= left and left + group.width() <= viewport.width(), key
             assert group.fields._columns <= (2 if width == 920 else 1), key
+
+
+@pytest.mark.parametrize("width", [960, 620, 440])
+@pytest.mark.parametrize("changes", [
+    dict(entry_anim="petal", exit_anim="wind_dissolve", karaoke_anim="zoom_pulse", sing_fx="note",
+         section_edge_anim_enabled=True, section_head_anim="petal", section_tail_anim="rise",
+         fx_particle_life_mode="range", scanline_effect="snow", post_filter_kind="gradient_map"),
+    dict(entry_anim="rise", exit_anim="slide_out", scanline_shape="image", scanline_effect="none",
+         volume_appearance_mode="role", lit_style="image", post_filter_kind="starburst"),
+])
+def test_inputs_line_up_within_an_effect(qtbot, panel, width, changes):
+    """同一个特效里，各组的输入框左边对齐，同一列的右边也对齐。"""
+    panel.resize(width, 900)
+    panel.set_style(filter_style(scanline_enabled=True, post_filter_enabled=True, volume_enabled=True,
+                                 lit_enabled=True, line_band_enabled=True, **changes))
+    for key, section in panel._effect_board.sections.items():
+        click_tile(panel, key)
+        if section.more is not None:
+            section.more.button.setChecked(True)
+        qtbot.wait(40)
+        lefts, rights, values = {}, {}, set()
+        for group in section.findChildren(EffectGroup):
+            for field in group.fields.findChildren(EffectField) if group.isVisible() else ():
+                control = next((control for control in field.controls if control.isVisible()), None)
+                if control is None:
+                    continue
+                column = field.x() > 0
+                lefts.setdefault(column, set()).add(control.mapTo(section, QPoint()).x())
+                if isinstance(control, CanvasSliderSpinBox):
+                    values.add(control._spin.width())
+                if not group.fields.is_wide(field):
+                    rights.setdefault(column, set()).add(field.mapTo(section, QPoint(field.width(), 0)).x())
+        assert all(len(edges) == 1 for edges in (*lefts.values(), *rights.values())), (key, lefts, rights)
+        assert len(values) <= 1, (key, values)
 
 
 def test_track_follows_language(panel, monkeypatch, qtbot):

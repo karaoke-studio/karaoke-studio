@@ -376,6 +376,8 @@ class ResponsiveControlPair(ResponsivePropertyPair):
 class ResponsiveFieldGrid(QWidget):
     """Reflow property fields into 1–N columns for the available width."""
 
+    _item_alignment = Qt.AlignmentFlag(0)
+
     def __init__(
         self,
         parent: Optional[QWidget] = None,
@@ -476,7 +478,7 @@ class ResponsiveFieldGrid(QWidget):
             span = min(self._spans.get(widget, 1), columns)
             if column + span > columns:
                 row, column = row + 1, 0
-            self._grid.addWidget(widget, row, column, 1, span)
+            self._grid.addWidget(widget, row, column, 1, span, self._item_alignment)
             column += span
         for column in range(previous):
             self._grid.setColumnStretch(column, 1 if column < columns else 0)

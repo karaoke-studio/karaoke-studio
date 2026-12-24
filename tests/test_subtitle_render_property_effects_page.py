@@ -602,11 +602,11 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
         ("_exit_section", "退场", (host._exit_anim_combo, host._exit_fade_spin)),
         ("_sing_section", "唱字动画", (
             host._karaoke_anim_combo, host._reverse_karaoke_anim_combo,
-            host._wipe_feather_control, host._zoom_pulse_peak_control)),
+            host._wipe_feather_control, host._zoom_pulse_peak_control,
+            host._fx_sing_combo, host._fx_speed_control)),
         ("_scanline_section", "扫字线", (
             host._scanline_shape_combo, host._scanline_mode_combo, host._scanline_width_spin,
             host._scanline_glow_spin, host._scanline_effect_combo)),
-        ("_sing_fx_section", "唱字粒子", (host._fx_sing_combo, host._fx_speed_control)),
         ("_flash_section", "唱字闪光", (host._stroke_flash_color_btn, host._stroke_flash_strength)),
     ):
         effect = getattr(host, name)
@@ -651,7 +651,6 @@ def test_effects_section_edge_builder_defaults_and_order(qapp) -> None:
     host = _Host()
     _section = EffectsPropertyPageBuilder(host).make_animation_section()
 
-    assert host._section_edge_check.text() == "段首尾独立动画"
     assert host._section_edge_both_check.text() == "同时设置出入场"
     assert not host._section_edge_check.isChecked()
     assert not host._section_edge_both_check.isChecked()
@@ -1376,7 +1375,7 @@ def test_effect_family_fields_restore_and_edit_each_legacy_id_independently(qapp
         panel.set_style(Style(section_edge_anim_enabled=True, scanline_enabled=True, **persisted), emit=False)
         assert not changes
         for _, main, old, _ in bindings:
-            assert not main.variant_field.isHidden()
+            assert main.variant_field.has_choices()
             assert main.currentData() == main.variant_field.combo.currentData() == old
         assert panel._entry_anim_combo.currentText() == "飘舞 · 雪花（实心）"
 

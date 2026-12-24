@@ -407,7 +407,7 @@ class EffectsPropertyPageBuilder:
         host._lit_bpm_controls.edited.connect(
             lambda enabled, bpm: host._update_style(lit_bpm_enabled=enabled, lit_bpm=bpm)
         )
-        time_group.add_block(host._lit_bpm_controls)
+        time_group.add(None, host._lit_bpm_controls, wide=True)
         yield
         add = section.more_group("转场").add
         host._lit_transition_mode_combo = self._combo(
@@ -446,7 +446,6 @@ class EffectsPropertyPageBuilder:
         host._exit_section, _layout = self._section_factory("退场", switch=True)
         host._sing_section, _layout = self._section_factory("唱字动画")
         host._scanline_section, _layout = self._section_factory("扫字线", switch=True)
-        host._sing_fx_section, _layout = self._section_factory("唱字粒子", switch=True)
         host._flash_section, _layout = self._section_factory("唱字闪光", switch=True)
         host._scanline_enabled_switch = host._scanline_section.header_switch
         bind(host._scanline_enabled_switch.setToolTip, "在唱到的位置叠加一条高亮，可以和任意唱字动画一起使用。")
@@ -468,10 +467,10 @@ class EffectsPropertyPageBuilder:
         bind(host._entry_lead_spin.setToolTip, "入场动画时长")
         entry_style = section.group("样式")
         entry_style.add("入场动画", host._entry_anim_combo)
-        entry_style.add_widget(self._variant(host._entry_anim_combo, "entry"))
+        entry_style.add_widget(make_variant_field(host._entry_anim_combo, "entry"))
         host._particle_slots["entry"] = section.slot()
         section.group("时间").add("入场时长", host._entry_lead_spin)
-        host._edge_slots["entry"] = section.slot()
+        host._edge_slots["entry"] = section.more_slot()
 
         host._exit_anim_combo = self._animation_combo(
             section,
@@ -486,10 +485,10 @@ class EffectsPropertyPageBuilder:
         bind(host._exit_fade_spin.setToolTip, "退场动画时长")
         exit_style = host._exit_section.group("样式")
         exit_style.add("退场动画", host._exit_anim_combo)
-        exit_style.add_widget(self._variant(host._exit_anim_combo, "exit"))
+        exit_style.add_widget(make_variant_field(host._exit_anim_combo, "exit"))
         host._particle_slots["exit"] = host._exit_section.slot()
         host._exit_section.group("时间").add("退场时长", host._exit_fade_spin)
-        host._edge_slots["exit"] = host._exit_section.slot()
+        host._edge_slots["exit"] = host._exit_section.more_slot()
         # 每个效果、每个阶段保留自己的方向，隐藏输入框不会清空另一项已选的值。
         direction_options = tuple((label, key) for key, label in WIND_DIRECTION_LABELS.items())
         host._animation_direction_combos = {}
@@ -739,7 +738,7 @@ class EffectsPropertyPageBuilder:
 
         yield
         host._fx_sing_combo = self._combo(
-            host._sing_fx_section,
+            host._sing_section,
             FX_SING_OPTIONS,
             "sing_fx",
             preview_category="sing_fx",
@@ -825,7 +824,8 @@ class EffectsPropertyPageBuilder:
         host._fx_particle_role_combo.hide()
 
         yield
-        host._section_edge_check = caption(CheckBox("段首尾独立动画", section))
+        host._section_edge_check = ToggleSwitch(section)
+        bind(host._section_edge_check.setToolTip, "每段第一页的入场、最后一页的退场换成另外的动画")
         host._section_edge_check.toggled.connect(host._on_section_edge_toggled)
         host._section_head_anim_combo = self._animation_combo(
             section,
@@ -880,15 +880,12 @@ class EffectsPropertyPageBuilder:
         """每个特效都按「样式、颜色、大小与位置、时间」的顺序排列设置。"""
         host = self._host
         edges = host._section_edge_group = EffectGroup("段首段尾", host._entry_section)
-        edges.add(None, host._section_edge_check)
-        # 具体样式和主选项放在同一格，切换入场、退场时一起显示或收起。
-        host._section_head_field = edges.add(
-            "段首入场", host._section_head_anim_combo,
-            self._variant(host._section_head_anim_combo, "entry"), wide=True)
-        host._section_tail_field = edges.add(
-            "段尾退场", host._section_tail_anim_combo,
-            self._variant(host._section_tail_anim_combo, "exit"), wide=True)
-        edges.add(None, host._section_edge_both_check)
+        edges.add("单独设置", host._section_edge_check, wide=True)
+        host._section_head_field = edges.add("段首入场", host._section_head_anim_combo)
+        edges.add_widget(make_variant_field(host._section_head_anim_combo, "entry"))
+        host._section_tail_field = edges.add("段尾退场", host._section_tail_anim_combo)
+        edges.add_widget(make_variant_field(host._section_tail_anim_combo, "exit"))
+        edges.add(None, host._section_edge_both_check, wide=True)
         host._edge_slots["entry"].addWidget(edges)
 
         style = host._sing_section.group("样式")
@@ -898,6 +895,10 @@ class EffectsPropertyPageBuilder:
         host._zoom_group = host._sing_section.group("整字放大")
         host._zoom_group.add("放大倍数", host._zoom_pulse_peak_control)
         host._zoom_group.add("速度等级", host._zoom_pulse_curve_combo)
+        particles = host._sing_section.group("粒子")
+        particles.add("唱字粒子", host._fx_sing_combo)
+        particles.add_widget(make_variant_field(host._fx_sing_combo, "sing_fx"))
+        host._particle_slots["sing"] = host._sing_section.slot()
 
         scanline = host._scanline_section
         style = scanline.group("样式")
@@ -917,20 +918,15 @@ class EffectsPropertyPageBuilder:
         size.add("柔化半径", host._scanline_glow_spin)
         particles = scanline.group("粒子")
         particles.add("锋面粒子", host._scanline_effect_combo)
-        particles.add_widget(self._variant(host._scanline_effect_combo, "scanline_effect"))
+        particles.add_widget(make_variant_field(host._scanline_effect_combo, "scanline_effect"))
         host._particle_slots["scanline"] = scanline.slot()
-
-        style = host._sing_fx_section.group("样式")
-        style.add("唱字粒子", host._fx_sing_combo)
-        style.add_widget(self._variant(host._fx_sing_combo, "sing_fx"))
-        host._particle_slots["sing_fx"] = host._sing_fx_section.slot()
 
         flash = host._flash_section.group("颜色")
         flash.add("闪光颜色", host._stroke_flash_color_btn)
         flash.add("闪光强度", host._stroke_flash_strength)
 
         # 三类粒子各存各的数值，共用这一份控件。
-        group = host._particle_group = EffectGroup("粒子参数", host._sing_fx_section)
+        group = host._particle_group = EffectGroup("粒子参数", host._sing_section)
         group.add("颜色来源", host._fx_particle_mode_combo)
         group.add("颜色", host._fx_color_slot)
         group.add("角色", host._fx_particle_role_combo)
@@ -939,21 +935,13 @@ class EffectsPropertyPageBuilder:
         group.add("数量", host._fx_count_spin)
         group.add("速度", host._fx_speed_control)
         host._fx_life_mode_field = group.add("寿命", host._fx_life_mode_combo)
-        host._fx_life_min_field = group.add("固定值 / 最短寿命", host._fx_life_min_spin)
+        host._fx_life_min_field = group.add("最短寿命", host._fx_life_min_spin)
         host._fx_life_max_field = group.add("最长寿命", host._fx_life_max_spin)
         host._particle_shared_note = caption(QLabel("入场和退场共用这些粒子设置", group))
         host._particle_shared_note.setWordWrap(True)
         themed(host._particle_shared_note, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         group.add_block(host._particle_shared_note)
-        host._particle_slots["sing_fx"].addWidget(group)
-
-    @staticmethod
-    def _variant(combo: Any, scope: str) -> QWidget:
-        """同族动画的具体样式排在主选项旁边，外观与其他设置一致。"""
-        field = make_variant_field(combo, scope)
-        field.layout().setSpacing(8)
-        themed(field.label, lambda: f"color: {palette().text_secondary}; font-size: 9.5pt;")
-        return field
+        host._particle_slots["sing"].addWidget(group)
 
     def make_effect_board(self) -> EffectBoard:
         """全部设置建好以后，装进演出轨下面的设置区。"""
@@ -965,7 +953,6 @@ class EffectsPropertyPageBuilder:
             "entry": host._entry_section,
             "sing": host._sing_section,
             "scanline": host._scanline_section,
-            "sing_fx": host._sing_fx_section,
             "flash": host._flash_section,
             "exit": host._exit_section,
             "line_band": host._line_band_section,
@@ -1151,7 +1138,7 @@ class EffectsPropertyPageBuilder:
         image_layout.addWidget(host._line_band_image_label, 1)
         image_layout.addWidget(host._line_band_pick_btn)
         image_layout.addWidget(host._line_band_clear_btn)
-        source.add_block(image_row)
+        source.add("图片", image_row, wide=True)
 
         host._line_band_preview = LineBandCapPreview(section)
         host._line_band_preview.setMinimumHeight(84)

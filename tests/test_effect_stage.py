@@ -9,13 +9,14 @@ import time
 import pytest
 from PyQt6.QtCore import QPointF, Qt, QEvent
 from PyQt6.QtGui import QImage, QMouseEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.frontend.properties import property_panel as pp
 from krok_helper.subtitle_render.frontend.properties.controls import stage_feed as sf
 from krok_helper.subtitle_render.frontend.properties.controls.effect_stage import EffectStage
-from krok_helper.subtitle_render.frontend.properties.controls.effect_track import EffectTrack
+from krok_helper.subtitle_render.frontend.properties.controls.effect_track import phase_x
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import SkiaThumbnailService
 
 
@@ -93,10 +94,12 @@ def test_solo_keeps_only_the_selected_effect():
                   lit_enabled=True, line_band_enabled=True, karaoke_stroke_flash=True, wipe_feather_px=12)
     full = _scene(style).clip.style
     assert full.volume_enabled and full.lit_enabled and full.line_band_enabled and full.sing_fx == "twinkle"
-    only = _scene(style, solo="sing_fx").clip.style
+    only = _scene(style, solo="sing").clip.style
     assert only.sing_fx == "twinkle" and only.entry_anim == only.exit_anim == "none"
     assert not (only.scanline_enabled or only.volume_enabled or only.lit_enabled or only.line_band_enabled)
-    assert only.wipe_feather_px == 0 and not only.karaoke_stroke_flash
+    assert only.wipe_feather_px == 12 and not only.karaoke_stroke_flash
+    plain = _scene(style, solo="entry").clip.style
+    assert plain.entry_anim == "petal" and plain.karaoke_anim == plain.sing_fx == "none" and plain.wipe_feather_px == 0
     assert set(sf._EFFECT_OFF) == set(EffectTrackKeys())
 
 
@@ -204,8 +207,6 @@ def stage(qapp, fonts):
 
 def test_stage_plays_the_selected_part_and_keeps_its_place_when_settings_change(qapp, stage):
     timeline = stage._shown.scene.timeline
-    positions = []
-    stage.moved.connect(positions.append)
     assert stage._ms >= timeline.span("sing")[0]
     _wait(qapp, lambda: stage._ms > timeline.span("sing")[0] + 60)
 
@@ -216,7 +217,7 @@ def test_stage_plays_the_selected_part_and_keeps_its_place_when_settings_change(
     # 倒计时把开唱推后，画面仍停在演唱的同一处。
     stage.set_source(Style(lit_enabled=True, signals_duration_ms=5000), 1080)
     _wait(qapp, lambda: stage._shown.revision > revision)
-    assert stage._ms > held and positions[-1] == pytest.approx(2.5, abs=.01)
+    assert stage._ms > held and stage.progress.position() == pytest.approx(2.5, abs=.01)
     assert not stage.is_playing()
 
     stage.set_effect("exit")
@@ -235,26 +236,91 @@ def test_stage_stops_working_while_hidden(qapp, stage):
     _wait(qapp, lambda: stage._revision > revision)
 
 
-def test_dragging_the_phase_names_moves_the_playhead(qapp):
-    track = EffectTrack()
-    track.resize(640, track.height())
-    track.show()
-    sought = []
-    track.seeked.connect(sought.append)
-    track.set_position(2.0)
+def _drag(widget, x, kind=QEvent.Type.MouseButtonPress):
+    point = QPointF(x, 10)
+    QApplication.sendEvent(widget, QMouseEvent(
+        kind, point, widget.mapToGlobal(point), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier))
 
-    def press(x, kind=QEvent.Type.MouseButtonPress):
-        point = QPointF(x, 10)
-        QApplication.sendEvent(track, QMouseEvent(
-            kind, point, track.mapToGlobal(point), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier))
 
-    press(track._x(2.5))
-    press(track.width() + 50, QEvent.Type.MouseMove)
-    assert sought == [pytest.approx(2.5), pytest.approx(4)]
-    assert not track._playhead.isHidden()
-    assert track._playhead.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    track.close()
+def test_progress_bar_shows_and_moves_the_playhead(qapp, stage):
+    """进度条就在舞台里：显示位置和已画好的部分，点击、拖动、方向键都能移动。"""
+    bar = stage.progress
+    timeline = stage._shown.scene.timeline
+    assert stage.isAncestorOf(bar) and bar.geometry().bottom() == stage.rect().bottom()
+    _wait(qapp, lambda: bar.ready_ranges() and bar.ready_ranges()[-1][1] >= 3)
+    stage.toggle_playing()
+    _drag(bar, phase_x(bar.width(), 2.5))
+    assert bar.is_dragging() and bar.position() == pytest.approx(2.5, abs=.01)
+    assert timeline.position(stage._ms) == pytest.approx(2.5, abs=.01)
+    _drag(bar, bar.width() + 50, QEvent.Type.MouseMove)
+    assert bar.position() == pytest.approx(4, abs=.01)
+    _drag(bar, 0, QEvent.Type.MouseButtonRelease)
+    assert not bar.is_dragging()
+    QTest.keyClick(bar, Qt.Key.Key_Home)
+    QTest.keyClick(bar, Qt.Key.Key_Right)
+    assert bar.position() == pytest.approx(.05, abs=.01)
+
+
+def _frames(count, cost_ms, missing=(), **changes):
+    """入场从头开始，画好了前 ``count`` 帧。"""
+    scene = _scene()
+    times = scene.clip.times_ms
+    frames = sf.StageFrames(1, scene, cost_ms=cost_ms, **changes)
+    frames.images = {t: None for index, t in enumerate(times[:count]) if index not in missing}
+    return frames, times[0], (times[0], times[-1])
+
+
+def test_playback_waits_until_rendering_can_keep_up():
+    """画得比播得快时攒几帧就开始；画得慢时要先画好追不上的部分。"""
+    def readiness(*args, **kwargs):
+        frames, start, span = _frames(*args, **kwargs)
+        return frames.readiness(start, span)
+
+    total = len(_scene().clip.times_ms)
+    assert readiness(0, 5) == 0 and readiness(sf._READY_FRAMES, 5) == 1
+    # 每帧要画三倍播放时间：只攒几帧会断，画好大半才够。
+    slow = 3 * sf.FRAME_STEP_MS
+    values = [readiness(count, slow) for count in range(0, total + 1, 5)]
+    assert values == sorted(values) and values[0] == 0 and values[2] < .2
+    enough = next(count for count in range(total) if readiness(count, slow) == 1)
+    left = total - enough
+    assert left * slow <= total * sf.FRAME_STEP_MS
+    # 眼前缺一帧就不能播；内存放不下整段时，攒够固定长度就播。
+    assert readiness(total, 5, missing=(0,)) == 0 and readiness(total, slow) == 1
+    assert readiness(sf._AHEAD_FRAMES, slow, capped=True) == 1
+
+
+def test_stage_holds_the_picture_and_says_loading_until_ready(qapp, fonts):
+    """来不及画时停在原处显示「加载中」，画好以后自动开始播放。"""
+    gate = threading.Event()
+    widget = EffectStage(feed=sf.StageFeed(lambda: _Renderer(gate=gate)))
+    try:
+        widget.resize(520, widget.height_for(520))
+        widget.set_effect("sing")
+        widget.set_source(Style(), 1080)
+        widget.show()
+        assert widget.is_loading() and widget.notice.isHidden()  # 刚开始等，先不闪提示
+        _wait(qapp, lambda: not widget.notice.isHidden())
+        assert widget.notice.text().startswith("加载中")
+        assert widget._ms == 0
+        gate.set()
+        _wait(qapp, lambda: not widget.is_loading())
+        start = widget._ms
+        _wait(qapp, lambda: widget._ms > start and widget.notice.isHidden())
+
+        # 播放途中换了设置，新画面没攒够之前不往前走。
+        gate.clear()
+        widget.set_source(Style(fx_particle_count=3), 1080)
+        _wait(qapp, lambda: widget._shown.revision != widget._revision)
+        assert widget.is_loading()
+        gate.set()
+        _wait(qapp, lambda: not widget.is_loading())
+        assert widget._shown.scene.clip.style.fx_particle_count == 3
+    finally:
+        gate.set()
+        widget.close()
+        widget._feed.close()
 
 
 def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch):

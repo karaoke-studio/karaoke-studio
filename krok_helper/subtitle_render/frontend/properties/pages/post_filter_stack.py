@@ -40,6 +40,7 @@ from krok_helper.subtitle_render.domain.timing import (
     normalize_post_filters,
     post_filter_kind_selection,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.effect_fields import EffectGroup
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
     POST_FILTER_META,
     directional_blur_angle_label,
@@ -49,12 +50,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     CanvasSliderSpinBox,
     WheelFocusedComboBox,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.layout import (
-    ResponsiveControlPair,
-    ResponsiveFieldGrid,
-    compact_property_control,
-    property_field,
-)
+from krok_helper.subtitle_render.frontend.properties.controls.layout import compact_property_control
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from ..color_controls import _ColorSwatchButton, _select_color
@@ -355,11 +351,17 @@ class PostFilterStackEditor(QWidget):
         self._picker.hide()
         self._picker.activated.connect(lambda index: self.add_kind(str(self._picker.itemData(index))))
 
+        # 选中滤镜的设置和其他特效一样分组排列，输入框左右对齐。
         self.details = QWidget(self)
         detail = QVBoxLayout(self.details)
-        detail.setContentsMargins(0, 4, 0, 0)
-        detail.setSpacing(8)
+        detail.setContentsMargins(0, 0, 0, 0)
+        detail.setSpacing(0)
         root.addWidget(self.details)
+        look = EffectGroup("样式", self.details)
+        self.gradient_field = EffectGroup("颜色", self.details)
+        amount = EffectGroup("强度", self.details)
+        for group in (look, self.gradient_field, amount):
+            detail.addWidget(group)
 
         self.kind_combo = make_post_filter_combo(self.details, self._picker_style)
         self.kind_combo.setMinimumWidth(120)
@@ -379,54 +381,42 @@ class PostFilterStackEditor(QWidget):
         trigger_layout.setSpacing(6)
         trigger_layout.addWidget(self.trigger_pill)
         trigger_layout.addStretch(1)
-        top_pair = ResponsiveControlPair(self.details)
-        top_pair.set_widgets(
-            property_field("滤镜类型", self.kind_combo),
-            property_field("触发时机", trigger_row),
-        )
-        detail.addWidget(top_pair)
+        look.add("滤镜类型", self.kind_combo)
+        look.add("触发时机", trigger_row)
 
         # 两个预设共用一个滤镜 ID，切换时保留已有的强度、范围和触发时机。
         self.turbulence_combo = make_post_filter_preset_combo(self.details, POST_FILTER_TURBULENCE_PRESETS)
         self.turbulence_combo.currentIndexChanged.connect(
             lambda _index: self._edit_selected(turbulence_preset=self.turbulence_combo.currentData())
         )
-        self.turbulence_field = property_field("扰动预设", self.turbulence_combo)
-        detail.addWidget(self.turbulence_field)
+        self.turbulence_field = look.add("扰动预设", self.turbulence_combo)
         self.sampling_combo = make_post_filter_preset_combo(self.details, POST_FILTER_SAMPLING_MODES)
         self.sampling_combo.currentIndexChanged.connect(
             lambda _index: self._edit_selected(sampling_mode=self.sampling_combo.currentData())
         )
-        self.sampling_field = property_field("采样模式", self.sampling_combo)
-        detail.addWidget(self.sampling_field)
+        self.sampling_field = look.add("采样模式", self.sampling_combo)
         self.starburst_combo = make_post_filter_preset_combo(self.details, POST_FILTER_STARBURST_MODES)
         self.starburst_combo.currentIndexChanged.connect(
             lambda _index: self._edit_selected(starburst_mode=self.starburst_combo.currentData())
         )
-        self.starburst_field = property_field("星芒模式", self.starburst_combo)
-        detail.addWidget(self.starburst_field)
+        self.starburst_field = look.add("星芒模式", self.starburst_combo)
 
-        self.gradient_field = ResponsiveFieldGrid(self.details, min_column_width=118, max_columns=3)
         self.gradient_buttons = []
         for index, label in enumerate(("暗部", "中间调", "高光")):
             button = _ColorSwatchButton(POST_FILTER_GRADIENT_COLORS[index], self.gradient_field)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             bind(button.setAccessibleName, label)
             button.clicked.connect(lambda _checked=False, i=index: self._choose_gradient_color(i))
-            self.gradient_field.add_field(label, button)
+            self.gradient_field.add(label, button)
             self.gradient_buttons.append(button)
-        detail.addWidget(self.gradient_field)
 
         self.strength_control, self.param_control = make_post_filter_sliders(spin_factory)
         self.strength_control.valueChanged.connect(lambda value: self._edit_selected(strength_pct=value))
         self.param_control.valueChanged.connect(lambda value: self._edit_selected(param_pct=value))
-        self.param_field = property_field(POST_FILTER_PARAM_LABELS["chromatic"], self.param_control)
-        self.param_label = self.param_field.findChild(QLabel)
+        amount.add("效果强度", self.strength_control)
+        self.param_field = amount.add(POST_FILTER_PARAM_LABELS["chromatic"], self.param_control)
+        self.param_label = self.param_field.label
         self.param_control.valueChanged.connect(lambda _value: self._sync_param_label())
-        grid = ResponsiveFieldGrid(self.details, min_column_width=220, max_columns=2)
-        grid.add_field("效果强度", self.strength_control)
-        grid.add_widget(self.param_field)
-        detail.addWidget(grid)
         self._refresh()
 
     # ---- 对外接口 ---------------------------------------------------------

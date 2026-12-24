@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from PyQt6.QtCore import QEvent, QPointF, QSize, Qt
@@ -13,18 +14,26 @@ from PyQt6.QtWidgets import (
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.ui_kit import ElidedLabel
 from ..text import bind, caption
+from .inputs import CanvasSliderSpinBox
 from .layout import ResponsiveFieldGrid, style_property_section
 from .widgets import Disclosure, ToggleSwitch
 
 _ROW_HEIGHT = 32
 _LABEL_WIDTHS = 58, 108
 _TITLE_WIDTH = 72
+_TITLE_GAP = 12
 _STACK_BELOW = 520
 _COMFORTABLE_WIDTH = 160
+_LABEL_GAP = 8
+_MIN_COLUMN = 236
+_COLUMN_GAP = 18
 
 
 class EffectField(QWidget):
-    """一项设置：名称在左，控件在右。控件被隐藏时整格一起收起，不留下空标题。"""
+    """一项设置：名称在左，控件在右。控件被隐藏时整格一起收起，不留下空标题。
+
+    没有名称的一格（勾选框、按钮）也从控件那一列开始，和上下的输入框对齐。
+    """
 
     def __init__(self, title: Optional[str], *controls: QWidget, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -32,7 +41,7 @@ class EffectField(QWidget):
         self.label: Optional[QLabel] = None
         self._row = row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(_LABEL_GAP)
         if title is not None:
             self.label = caption(QLabel(title, self))
             self.label.setWordWrap(True)
@@ -42,13 +51,15 @@ class EffectField(QWidget):
         for control in controls:
             if title is not None and len(controls) == 1 and not control.accessibleName():
                 bind(control.setAccessibleName, title)
-            align = Qt.AlignmentFlag.AlignTop
+            align = Qt.AlignmentFlag.AlignVCenter
             if control.minimumWidth() == control.maximumWidth() or (
                 control.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Fixed
             ):
                 align |= Qt.AlignmentFlag.AlignLeft  # 宽度固定的控件靠左，不在格内居中
             row.addWidget(control, 1, align)
             control.installEventFilter(self)
+        if title is None:
+            row.addStrut(_ROW_HEIGHT)
         self._follow_controls()
 
     @staticmethod
@@ -59,7 +70,7 @@ class EffectField(QWidget):
         if self.controls:
             self.setVisible(not all(map(self._hidden, self.controls)))
 
-    def _control_width(self, *, comfortable: bool = False) -> int:
+    def control_width(self, *, comfortable: bool = False) -> int:
         """控件的最小宽度；下拉框可以压得很窄，舒适宽度至少留出常见选项的长度。"""
         widths = []
         for control in self.controls:
@@ -71,22 +82,24 @@ class EffectField(QWidget):
             widths.append(width)
         return sum(widths) + self._row.spacing() * max(0, len(widths) - 1)
 
-    def full_width(self) -> int:
-        """名称和控件并排时需要的宽度。"""
-        label = self.label.width() + self._row.spacing() if self.label is not None else 0
-        return label + self._control_width(comfortable=True)
+    def place(self, label_width: int, column_width: int, *, stacked: bool) -> None:
+        """由整块设置统一决定名称宽度，以及名称放在控件左边还是上面。"""
+        direction = QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight
+        if self.label is not None:
+            if self.label.minimumWidth() != label_width or self.label.maximumWidth() != label_width:
+                self.label.setFixedWidth(label_width)
+            if self._row.direction() != direction:
+                self._row.setDirection(direction)
+            return
+        indent = label_width + _LABEL_GAP if label_width and not stacked else 0
+        if indent + self.control_width(comfortable=True) > column_width:
+            indent = 0
+        if self._row.contentsMargins().left() != indent:
+            self._row.setContentsMargins(indent, 0, 0, 0)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         # 实在太窄时名称可以移到控件上方，所以最小宽度只看控件。
-        return QSize(self._control_width(), super().minimumSizeHint().height())
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        direction = (QBoxLayout.Direction.TopToBottom
-                     if len(self.controls) == 1 and self.width() < self.full_width()
-                     else QBoxLayout.Direction.LeftToRight)
-        if self._row.direction() != direction:
-            self._row.setDirection(direction)
-        super().resizeEvent(event)
+        return QSize(self.control_width(), super().minimumSizeHint().height())
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         if event.type() in (QEvent.Type.ShowToParent, QEvent.Type.HideToParent):
@@ -95,12 +108,18 @@ class EffectField(QWidget):
 
 
 class _FieldGrid(ResponsiveFieldGrid):
-    """有格子显示或收起时自动补位；列宽至少放得下最宽的一格。"""
+    """有格子显示或收起时自动补位；分几列由整块设置统一决定。"""
+
+    _item_alignment = Qt.AlignmentFlag.AlignTop
 
     def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent, min_column_width=236, max_columns=2)
-        self.set_spacing(18, 6)
+        super().__init__(parent, min_column_width=_MIN_COLUMN, max_columns=2)
+        self.set_spacing(_COLUMN_GAP, 6)
         self._shown: tuple[QWidget, ...] = ()
+        self._wanted = 1
+        # 第二列没有内容时也占住位置，各组的右边缘才对得齐。
+        self._filler = QWidget(self)
+        self._filler.setFixedHeight(0)
 
     def has_widget(self, widget: QWidget) -> bool:
         return widget in self._items
@@ -111,23 +130,26 @@ class _FieldGrid(ResponsiveFieldGrid):
             self._grid.removeWidget(widget)
             self._relayout(force=True)
 
+    def is_wide(self, widget: QWidget) -> bool:
+        return self._spans.get(widget, 1) > 1
+
+    def set_columns(self, columns: int) -> None:
+        shown = tuple(self._visible_items())
+        self._wanted = columns
+        self._relayout(force=shown != self._shown)
+        self._shown = shown
+
     def _target_columns(self) -> int:
-        spacing = self._grid.horizontalSpacing()
-        visible = self._visible_items()
-        need = max([self._min_column_width, *(
-            item.full_width() if isinstance(item, EffectField) else item.minimumSizeHint().width()
-            for item in visible)])
-        return max(1, min((max(self.width(), 1) + spacing) // (need + spacing), self._max_columns))
+        return self._wanted
+
+    def _relayout(self, *, force: bool = False) -> None:
+        super()._relayout(force=force)
+        if self._columns == 2:
+            self._grid.addWidget(self._filler, 0, 1)
 
     def event(self, event) -> bool:
         if event.type() == QEvent.Type.LayoutRequest:
-            shown = tuple(self._visible_items())
-            if shown != self._shown:
-                self._shown = shown
-                self.parentWidget().fit_labels()
-                self._relayout(force=True)
-            else:
-                self._relayout()
+            self.parentWidget().arrange()
         return super().event(event)
 
 
@@ -138,7 +160,6 @@ class EffectGroup(QWidget):
         super().__init__(parent)
         self._box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
         self._box.setContentsMargins(0, 9, 0, 9)
-        self._box.setSpacing(12)
         self.title = caption(QLabel(title, self))
         self.title.setWordWrap(True)
         themed(self.title, lambda: f"color: {palette().text_primary}; font-size: 9.5pt; font-weight: 600;")
@@ -150,7 +171,7 @@ class EffectGroup(QWidget):
         self._box.addLayout(self._body, 1)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._stacked: Optional[bool] = None
-        self._arrange()
+        self.stack_title(False)
 
     def add(self, title: Optional[str], *controls: QWidget, wide: bool = False) -> EffectField:
         field = EffectField(title, *controls, parent=self)
@@ -161,7 +182,6 @@ class EffectGroup(QWidget):
         self.fields.add_widget(widget)
         if wide:
             self.fields.set_span(widget, 2)
-        self.fit_labels()
         return widget
 
     def add_block(self, widget: QWidget) -> QWidget:
@@ -169,37 +189,30 @@ class EffectGroup(QWidget):
         self._body.addWidget(widget)
         return widget
 
-    def fit_labels(self) -> None:
-        """同组的名称等宽，控件左缘对齐；译文较长时加宽，再长就换行。"""
-        labels = [item.label for item in self.fields._visible_items() if getattr(item, "label", None) is not None]
-        if not labels:
-            return
-        low, high = _LABEL_WIDTHS
-        width = max(label.fontMetrics().horizontalAdvance(label.text()) + 4 for label in labels)
-        for label in labels:
-            label.setFixedWidth(max(low, min(width, high)))
+    def arrange(self) -> None:
+        """显示的内容变了：让整块设置重新对齐。"""
+        section = self.parentWidget()
+        while section is not None and not isinstance(section, EffectSection):
+            section = section.parentWidget()
+        if section is not None:
+            section.arrange()
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         # 按上下排列报告宽度，否则并排的宽度会把面板撑住，永远收不窄。
         return QSize(self.fields.minimumSizeHint().width(), super().minimumSizeHint().height())
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        self._arrange()
-        super().resizeEvent(event)
-
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        self.fit_labels()
+        self.arrange()
 
-    def _arrange(self) -> None:
-        stacked = self.width() < _STACK_BELOW
+    def stack_title(self, stacked: bool) -> None:
         if stacked == self._stacked:
             return
         self._stacked = stacked
         self._box.setDirection(
             QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight
         )
-        self._box.setSpacing(2 if stacked else 12)
+        self._box.setSpacing(2 if stacked else _TITLE_GAP)
         self.title.setMinimumHeight(24 if stacked else _ROW_HEIGHT)
         self.title.setMinimumWidth(0 if stacked else _TITLE_WIDTH)
         self.title.setMaximumWidth(16777215 if stacked else _TITLE_WIDTH)
@@ -215,7 +228,10 @@ class EffectGroup(QWidget):
 
 
 class EffectSection(QFrame):
-    """一个特效的全部设置：标题、总开关、附注，下面依次是各组设置。"""
+    """一个特效的全部设置：标题、总开关、附注，下面依次是各组设置。
+
+    名称宽度、列数和名称的位置按整块统一，各组的输入框左右都对得齐。
+    """
 
     def __init__(self, title: str, parent: Optional[QWidget] = None, *, switch: bool = False) -> None:
         super().__init__(parent)
@@ -263,14 +279,63 @@ class EffectSection(QFrame):
 
     def more_group(self, title: str) -> EffectGroup:
         """少用的设置收在卡片末尾的「更多」里，默认收起。"""
+        group = self.groups[title] = EffectGroup(title, self)
+        self.more_slot().addWidget(group)
+        return group
+
+    def more_slot(self) -> QVBoxLayout:
         if self.more is None:
             self.more = Disclosure("更多", self)
             self.more.fields.setContentsMargins(0, 0, 0, 0)
             self.more.fields.setSpacing(0)
             self.content_layout.addWidget(self.more)
-        group = self.groups[title] = EffectGroup(title, self.more.body)
-        self.more.fields.addWidget(group)
-        return group
+        return self.more.fields
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.arrange()
+
+    def arrange(self) -> None:
+        """按现在显示的全部内容，统一决定怎么排。"""
+        groups = [group for group in self.findChildren(EffectGroup) if group.isVisibleTo(self)]
+        shown = [(group.fields, item) for group in groups for item in group.fields._visible_items()
+                 if isinstance(item, EffectField)]
+        if not shown:
+            return
+        margins = self.content_layout.contentsMargins()
+        width = self.contentsRect().width() - margins.left() - margins.right()
+        stack_titles = width < _STACK_BELOW
+        if not stack_titles:
+            width -= _TITLE_WIDTH + _TITLE_GAP
+        low, high = _LABEL_WIDTHS
+        labels = [item.label for _grid, item in shown if item.label is not None]
+        # 名称里带着当前数值的，按三位数预留，拖动时输入框不会左右跳。
+        label_width = min(max([low, *(
+            label.fontMetrics().horizontalAdvance(re.sub(r"[\d.]+", "000", label.text())) + 4
+            for label in labels)]), high) if labels else 0
+
+        sliders = [control for _grid, item in shown for control in item.controls
+                   if isinstance(control, CanvasSliderSpinBox)]
+        value_width = max((slider.value_width() for slider in sliders), default=0)
+        for slider in sliders:
+            slider.set_value_width(value_width)
+
+        def need(item: EffectField) -> int:
+            return item.control_width(comfortable=True) + (label_width + _LABEL_GAP if item.label is not None else 0)
+
+        # 占满整行的内容不参与分列；分不成两列时，任何一格放不下就全部把名称移到上面。
+        column = max([_MIN_COLUMN, *(need(item) for grid, item in shown if not grid.is_wide(item))])
+        columns = 2 if width >= 2 * column + _COLUMN_GAP else 1
+        stacked = columns == 1 and any(need(item) > width for _grid, item in shown if item.label is not None)
+        column_width = width if columns == 1 else (width - _COLUMN_GAP) // 2
+        for group in groups:
+            group.stack_title(stack_titles)
+            labelled = any(item.label is not None for grid, item in shown if grid is group.fields)
+            for grid, item in shown:
+                if grid is group.fields:
+                    item.place(label_width if labelled else 0, width if grid.is_wide(item) else column_width,
+                               stacked=stacked)
+            group.fields.set_columns(columns)
 
     def slot(self) -> QVBoxLayout:
         """留给几个特效共用的设置组：选中哪个特效，就把组搬到它的这个位置。"""

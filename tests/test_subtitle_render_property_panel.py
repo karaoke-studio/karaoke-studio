@@ -6878,7 +6878,7 @@ def test_property_panel_animation_controls_emit_style(qapp):
 def test_property_panel_particle_color_mode_controls(qapp):
     """粒子颜色模式（仿扫字线）+「入退场同用」开关的联动与回显。"""
     panel = PropertyPanel()
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
 
@@ -6908,7 +6908,7 @@ def test_property_panel_particle_color_mode_controls(qapp):
     panel.select_effect("scanline")
     assert panel._fx_particle_mode_combo.currentData() == "theme"
     assert panel._fx_particle_mode_combo.itemData(0) == "theme"
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     # 跟随字体档：双色槽与来源都隐藏（粒子无亮度参数）；取色层级启用。
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("follow_before")
@@ -6940,7 +6940,7 @@ def test_property_panel_particle_color_mode_controls(qapp):
     )
     panel.select_effect("entry")
     assert panel._fx_particle_layers_combo.currentData() == "all"
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     assert panel._fx_particle_layers_combo.currentData() == "stroke"
     panel.select_effect("scanline")
     assert panel._fx_particle_layers_combo.currentData() == "decor"
@@ -6958,7 +6958,7 @@ def test_property_panel_particle_color_mode_controls(qapp):
     panel.select_effect("entry")
     panel._refresh_effects_page_color_buttons()
     assert panel._fx_color_btn.color == "#222222"
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     # 复用配色方案：第三列换来源下拉；无引用时切入自动补第一个角色。
     panel.set_roles(["主唱", "和声"])
     panel._fx_particle_mode_combo.setCurrentIndex(
@@ -7015,7 +7015,7 @@ def test_property_panel_effects_page_switch_refreshes_color_buttons(qapp):
         volume_fill_color="#FEDCBA",
     )
     panel.set_style(style)
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     effects_index = pp.property_page_index("effects")
     assert effects_index is not None
 
@@ -7049,7 +7049,7 @@ def test_property_panel_rescaled_style_refreshes_effects_color_buttons(qapp):
             font_size_px=64,
         )
     )
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     rescaled = replace(
         panel.subtitle_style, font_size_px=96, scanline_color="#333333"
     )
@@ -12706,7 +12706,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     panel.set_style(Style(karaoke_anim="scanline"))
 
     # 唱字装饰粒子。
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     panel._fx_particle_mode_combo.setCurrentIndex(
         panel._fx_particle_mode_combo.findData("color")
     )
@@ -12772,7 +12772,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
     assert style.fx_particle_color == "#111111"
 
     # 切回唱字：控件回显原设置，不被后两类改写。
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     assert panel._fx_particle_mode_combo.currentData() == "color"
     assert panel._fx_color_btn.color == "#111111"
     assert panel._fx_color_btn2.color == "#222222"
@@ -12790,7 +12790,7 @@ def test_fx_particle_target_pill_keeps_settings_separate(qapp):
 def test_particle_lifetime_modes_are_separate_and_hidden_for_transitions(qapp):
     panel = PropertyPanel()
     panel.set_style(Style())
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     panel._fx_life_mode_combo.setCurrentIndex(panel._fx_life_mode_combo.findData("fixed"))
     panel._fx_life_min_spin.setValue(950)
     assert panel._style.fx_particle_life_mode == "fixed"
@@ -12811,7 +12811,7 @@ def test_particle_lifetime_modes_are_separate_and_hidden_for_transitions(qapp):
     assert panel._fx_life_mode_field.isHidden()
     assert panel._fx_life_min_field.isHidden()
     assert panel._fx_life_max_field.isHidden()
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     assert panel._fx_life_mode_combo.currentData() == "fixed"
     assert panel._fx_life_min_spin.value() == 950
 

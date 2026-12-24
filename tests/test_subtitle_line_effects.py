@@ -247,13 +247,16 @@ def test_each_effect_switches_between_following_and_its_own_setting(panel):
             assert lines.board.track.tiles[key].is_own() and lines.board.track.tiles[key].is_on() is value
         lines.pick(key, "follow")
         assert lines.values == (base,)
-    lines.pick("sing_fx", "off")
-    assert lines.animation.sing_fx == "none"
-    lines.pick("sing_fx", "own")
-    assert lines.animation.sing_fx == "twinkle"
+    # 唱字动画和唱字粒子在同一格里，可以只改其中一样，另一样继续跟随全局。
+    sing = lines.board.track.tiles["sing"]
+    lines.pick("sing", "own")
+    assert (lines.animation.karaoke_anim, lines.animation.sing_fx) == ("none", "inherit")
+    choose(lines.editor.combos["karaoke_anim"], "inherit")
+    choose(lines.editor.combos["sing_fx"], "none")
+    assert (lines.animation.karaoke_anim, lines.animation.sing_fx) == ("inherit", "none")
+    assert sing.is_own() and sing.value().startswith("无唱字粒子")
     choose(lines.editor.combos["sing_fx"], "paw_stamp")
-    assert lines.animation.sing_fx == "paw_stamp"
-    lines.pick("sing_fx", "follow")
+    assert lines.animation.sing_fx == "paw_stamp" and "猫爪点拍" in sing.value()
     lines.pick("sing", "follow")
     assert lines.values == (PLAIN.with_choices(entry_anim="rise").with_reverse(True),)
 

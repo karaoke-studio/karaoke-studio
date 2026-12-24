@@ -11,7 +11,7 @@ from .timing import LineAnimationOverride, LinePostFilterOverride, TimingLine
 _FOLLOW = LineAnimationOverride(entry_anim="inherit", exit_anim="inherit")
 
 #: 能按行单独设置的特效，键与特效页的演出轨相同。行背景带只有全局设置。
-LINE_EFFECT_KEYS = ("post_filter", "entry", "volume", "lit", "sing", "scanline", "sing_fx", "flash", "exit")
+LINE_EFFECT_KEYS = ("post_filter", "entry", "volume", "lit", "sing", "scanline", "flash", "exit")
 
 
 @dataclass(frozen=True)
@@ -53,9 +53,11 @@ class LineEffects:
         if effect == "exit":
             return () if chosen.exit_anim == "inherit" else (
                 chosen.exit_anim, chosen.exit_duration_ms, chosen.wind_exit_direction, chosen.burn_exit_direction)
+        if effect == "sing":
+            # 唱字动画和唱字粒子可以各自跟随全局，两样都跟随才算没有单独设置。
+            pair = chosen.karaoke_anim, chosen.sing_fx
+            return () if pair == ("inherit", "inherit") else pair
         value = {
-            "sing": None if chosen.karaoke_anim == "inherit" else chosen.karaoke_anim,
-            "sing_fx": None if chosen.sing_fx == "inherit" else chosen.sing_fx,
             "scanline": chosen.scanline_enabled,
             "flash": chosen.karaoke_stroke_flash,
             "post_filter": self.post_filter,

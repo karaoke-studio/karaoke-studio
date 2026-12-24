@@ -2637,6 +2637,7 @@ class PropertyPanel(QWidget):
         mode = self._fx_life_mode_combo.currentData()
         self._fx_life_mode_field.setVisible(adjustable)
         self._fx_life_min_field.setVisible(adjustable and mode != "auto")
+        bind(self._fx_life_min_field.label.setText, "最短寿命" if mode == "range" else "固定值")
         self._fx_life_max_field.setVisible(adjustable and mode == "range")
 
     def _on_fx_target_changed(self, target: str) -> None:

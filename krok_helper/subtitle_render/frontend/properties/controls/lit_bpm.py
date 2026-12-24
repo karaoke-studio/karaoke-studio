@@ -15,6 +15,7 @@ from qfluentwidgets import CaptionLabel, CheckBox, PushButton
 from krok_helper.ffmpeg import _build_subprocess_kwargs, find_tool
 from krok_helper.subtitle_render.domain.models import Style
 from .inputs import WheelFocusedComboBox, WheelFocusedDoubleSpinBox
+from .layout import compact_property_control
 from ..text import add_choice, bind, caption, t
 
 
@@ -103,6 +104,7 @@ class LitBpmControls(QWidget):
         row.addStretch()
         root.addLayout(row)
         self.candidates = WheelFocusedComboBox(self)
+        compact_property_control(self.candidates)
         self._clear_candidates()
         self.candidates.currentIndexChanged.connect(self._choose)
         root.addWidget(self.candidates)

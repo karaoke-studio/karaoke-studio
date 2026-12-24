@@ -210,7 +210,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     panel = PropertyPanel()
     panel.set_style(Style(sing_fx="note", fx_particle_life_mode="range",
                           fx_particle_life_min_ms=350, fx_particle_life_max_ms=950))
-    panel.select_effect("sing_fx")
+    panel.select_effect("sing")
     writes = []
     panel.styleChanged.connect(writes.append)
     try:
@@ -264,7 +264,7 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
     panel.set_style(style)
     override = LineAnimationOverride(entry_anim=other, exit_anim="pudding_bounce", sing_fx="paw_stamp")
     line_panel, line = _line_panel(
-        style, LineEffects(override, line_filter(kind="line_boil")), "entry", "exit", "sing_fx", "post_filter")
+        style, LineEffects(override, line_filter(kind="line_boil")), "entry", "exit", "sing", "post_filter")
     picks = [
         (panel._entry_anim_combo, "pudding_bounce", "布丁回弹"),
         (panel._exit_anim_combo, other, exit_label),

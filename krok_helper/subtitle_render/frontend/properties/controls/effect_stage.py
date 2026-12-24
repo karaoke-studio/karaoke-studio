@@ -6,28 +6,30 @@ import logging
 import time
 from typing import Optional
 
-from PyQt6.QtCore import QCoreApplication, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QToolButton, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon, Theme
 
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..text import bind, caption, icon_tip, t
 from .stage_feed import FRAME_STEP_MS, StageFeed, StageFrames, stage_scene
+from .stage_progress import StageProgress
 
 _log = logging.getLogger(__name__)
 
 _BACKDROP = "#11141B"
 _MAX_PIXEL_WIDTH = 1080
 _SETTLE_MS = 30
+_WAIT_NOTICE_S = .2
 
 
 class EffectStage(QWidget):
-    """只负责播放和重画；要画的样式由特效页在每次改动后送进来。"""
+    """只负责播放和重画；要画的样式由特效页在每次改动后送进来。
 
-    moved = pyqtSignal(float)
-    """播放位置，坐标与演出轨的阶段一致。"""
+    画面来不及画好时先停在当前这一帧，显示「加载中」，攒够能连续播完的画面再继续。
+    """
 
     def __init__(self, parent: Optional[QWidget] = None, *, feed: Optional[StageFeed] = None) -> None:
         super().__init__(parent)
@@ -47,6 +49,8 @@ class EffectStage(QWidget):
         self._drawn = None
         self._ms = 0.0
         self._last_tick = 0.0
+        self._loading = True
+        self._waiting_since: Optional[float] = None
 
         self._timer = QTimer(self)
         self._timer.setInterval(FRAME_STEP_MS)
@@ -65,8 +69,20 @@ class EffectStage(QWidget):
         self.loop_button.toggled.connect(self._send_position)
         self.solo_button = self._option("只看这项", "暂时不显示其他特效，不改动工程")
         self.solo_button.toggled.connect(self._refresh_scene)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 0, 8, 7)
+        self.progress = StageProgress(self)
+        self.progress.seeked.connect(self.seek)
+        self.notice = QLabel(self)
+        self.notice.setObjectName("EffectStageNotice")
+        self.notice.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.notice.hide()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addStretch(1)
+        row = QHBoxLayout()
+        root.addLayout(row)
+        root.addWidget(self.progress)
+        row.setContentsMargins(8, 0, 8, 4)
         row.setSpacing(4)
         row.addWidget(self.play_button, 0, Qt.AlignmentFlag.AlignBottom)
         row.addStretch(1)
@@ -80,6 +96,10 @@ class EffectStage(QWidget):
             }}
             QToolButton:hover {{ background: rgba(255, 255, 255, 42); }}
             QToolButton:checked {{ color: {palette().on_accent}; background: {palette().accent_primary}; }}
+            QLabel#EffectStageNotice {{
+                color: #F2F5FA; background: rgba(0, 0, 0, 150); border-radius: 8px;
+                padding: 3px 12px; font-size: 9pt;
+            }}
         """)
         self._playing = True
         self._sync_play_button()
@@ -102,7 +122,11 @@ class EffectStage(QWidget):
 
     @staticmethod
     def height_for(width: int) -> int:
-        return min(max(round(width * .26), 112), 176)
+        return min(max(round(width * .26), 112), 176) + StageProgress.HEIGHT
+
+    def _picture_height(self) -> int:
+        """进度条以上的部分，歌词在这里居中。"""
+        return max(self.height() - StageProgress.HEIGHT, 1)
 
     def set_source(self, style, output_height: int, *, reverse: bool = False) -> None:
         """样式变了。拖动滑块时会连续调用，稍等一下再取最后一次的值。"""
@@ -117,6 +141,7 @@ class EffectStage(QWidget):
         self._effect = effect
         if self._shown is not None and self.loop_button.isChecked():
             self._ms = self._shown.scene.timeline.span(effect)[0]
+            self._loading = True
         self._send_position()
         if self.solo_button.isChecked():
             self._refresh_scene()
@@ -127,7 +152,7 @@ class EffectStage(QWidget):
         ratio = max(self.devicePixelRatioF(), 1.0)
         pixel_width = min(round(self.width() * ratio), _MAX_PIXEL_WIDTH)
         # 样句连同左侧的音量柱大约 16 个字宽；上方还要放得下注音和指示灯。
-        font_px = min(pixel_width / 16, self.height() * pixel_width / self.width() / 4.2)
+        font_px = min(pixel_width / 16, self._picture_height() * pixel_width / self.width() / 4.2)
         solo = self._effect if self.solo_button.isChecked() else ""
         signature = value_signature(self._style), pixel_width, round(font_px, 2), self._output_height, solo, self._reverse
         if signature == self._signature:
@@ -154,7 +179,12 @@ class EffectStage(QWidget):
                         else timeline.time_at(shown.scene.timeline.position(self._ms)))
             self._shown = frames
             self._failed = False
+            self._loading = True
         if frames is self._shown:
+            timeline = frames.scene.timeline
+            self.progress.set_ready([(timeline.position(start), timeline.position(end))
+                                     for start, end in frames.ready_ranges()])
+            self._send_position()
             self.update()
 
     def _on_failed(self, revision: int) -> None:
@@ -171,7 +201,39 @@ class EffectStage(QWidget):
     def toggle_playing(self) -> None:
         self._playing = not self._playing
         self._sync_play_button()
+        self._loading = True
         self._last_tick = time.monotonic()
+
+    def is_loading(self) -> bool:
+        """正在等画面：还没开始画、当前位置还没画到，或者攒的画面不够连续播放。"""
+        shown = self._shown
+        return not self._failed and (
+            shown is None or shown.revision != self._revision or shown.frame(self._ms) is None
+            or (self._playing and self._loading))
+
+    def _sync_notice(self, now: float) -> None:
+        """等得很短时不闪提示。"""
+        if not self.is_loading():
+            self._waiting_since = None
+            self.notice.hide()
+            return
+        if self._waiting_since is None:
+            self._waiting_since = now
+        if now - self._waiting_since < _WAIT_NOTICE_S:
+            return
+        shown = self._shown
+        percent = 0
+        if shown is not None and shown.revision == self._revision:
+            percent = int(shown.readiness(self._ms, shown.scene.timeline.span(self._focus())) * 100)
+        if percent:
+            bind(self.notice.setText, "加载中… {percent}%", percent=min(percent, 99))
+        else:
+            bind(self.notice.setText, "加载中…")
+        self.notice.adjustSize()
+        # 有画面时让到顶上，不挡歌词。
+        top = 8 if self._drawn is not None else (self._picture_height() - self.notice.height()) // 2
+        self.notice.move((self.width() - self.notice.width()) // 2, top)
+        self.notice.show()
 
     def _sync_play_button(self) -> None:
         icon = FluentIcon.PAUSE_BOLD if self._playing else FluentIcon.PLAY_SOLID
@@ -179,10 +241,11 @@ class EffectStage(QWidget):
         icon_tip(self.play_button, "暂停" if self._playing else "播放")
 
     def seek(self, position: float) -> None:
-        """跳到演出轨上的位置；播放中会从这里继续。"""
+        """跳到进度条上的位置；播放中会从这里继续。"""
         if self._shown is None:
             return
         self._ms = self._shown.scene.timeline.time_at(position)
+        self._loading = True
         self._send_position()
         self.update()
 
@@ -194,25 +257,31 @@ class EffectStage(QWidget):
         position = shown.scene.timeline.position(self._ms) if shown is not None else 0.0
         self._feed.seek(position, self._focus())
         if shown is not None:
-            self.moved.emit(position)
+            timeline = shown.scene.timeline
+            start, end = timeline.span(self._focus())
+            self.progress.set_position(position, (timeline.position(start), timeline.position(end)))
 
     def _tick(self) -> None:
         now = time.monotonic()
         step = min((now - self._last_tick) * 1000, 100)
         self._last_tick = now
         shown = self._shown
-        if shown is None:
-            return
-        if self._playing:
-            times = shown.scene.clip.times_ms
-            first, last = shown.scene.timeline.span(self._focus())
-            target = self._ms + step
-            if self._ms < last <= target or target > times[-1]:
-                target = first
-            if shown.frame(target) is not None:  # 还没画到就停在这一帧等
-                self._ms = target
-                self.update()
-        self._send_position()
+        if shown is not None and self._playing:
+            span = first, last = shown.scene.timeline.span(self._focus())
+            if self._loading:
+                self._loading = shown.readiness(self._ms, span) < 1.0
+            if not self._loading and not self.progress.is_dragging():
+                target = self._ms + step
+                if self._ms < last <= target or target > shown.scene.clip.times_ms[-1]:
+                    target = first
+                if shown.frame(target) is None:
+                    self._loading = True
+                else:
+                    self._ms = target
+                    self.update()
+        if shown is not None:
+            self._send_position()
+        self._sync_notice(now)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -246,9 +315,9 @@ class EffectStage(QWidget):
         if frame is not None:
             self._drawn = frame, self._shown.scene.clip.pixel_size
         if self._shown is None or self._drawn is None:
-            painter.setPen(QColor("#DCE3F0"))
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter,
-                             t("预览失败") if self._failed else t("正在渲染…"))
+            if self._failed:
+                painter.setPen(QColor("#DCE3F0"))
+                painter.drawText(box.adjusted(0, 0, 0, -StageProgress.HEIGHT), Qt.AlignmentFlag.AlignCenter, t("预览失败"))
             return
         clip = QPainterPath()
         clip.addRoundedRect(box.adjusted(.5, .5, -.5, -.5), 7.5, 7.5)
@@ -257,8 +326,10 @@ class EffectStage(QWidget):
         (image, (left, top)), (width, height) = self._drawn
         scale = self.width() / width
         # 画布高度是成片高度，舞台只露出中间放着歌词的一条。
-        top = self.height() / 2 + (top - height / 2) * scale
+        top = self._picture_height() / 2 + (top - height / 2) * scale
         painter.drawImage(QRectF(left * scale, top, image.width() * scale, image.height() * scale), image)
+        # 往下飘的粒子会经过进度条，压暗一点，阶段名称仍然看得清。
+        painter.fillRect(QRectF(0, self._picture_height(), self.width(), StageProgress.HEIGHT), QColor(17, 20, 27, 190))
 
 
 __all__ = ["EffectStage"]

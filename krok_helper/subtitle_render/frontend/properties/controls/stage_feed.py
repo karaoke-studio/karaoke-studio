@@ -27,6 +27,10 @@ FRAME_STEP_MS = 33
 _CHUNK_FRAMES = 8
 _FRAME_BUDGET_BYTES = 96 * 1024 * 1024
 _AHEAD_FRAMES = 60
+_READY_FRAMES = 6
+"""开始播放前至少攒的帧数，避免一开始就断。"""
+_READY_MARGIN = 1.3
+"""每帧耗时有起伏，按平均值多留三成。"""
 _IDLE_CLOSE_S = 30.0
 _FONT_STEP_BUDGET_S = 0.008
 
@@ -36,9 +40,8 @@ _EFFECT_OFF = {
     "exit": {"exit_anim": "none", "exit_fx": "none"},
     "volume": {"volume_enabled": False},
     "lit": {"lit_enabled": False},
-    "sing": {"karaoke_anim": "none", "wipe_feather_px": 0},
+    "sing": {"karaoke_anim": "none", "wipe_feather_px": 0, "sing_fx": "none"},
     "scanline": {"scanline_enabled": False},
-    "sing_fx": {"sing_fx": "none"},
     "flash": {"karaoke_stroke_flash": False},
     "post_filter": {"post_filter_enabled": False},
     "line_band": {"line_band_enabled": False},
@@ -71,7 +74,7 @@ class StageTimeline:
             return start, min(ready + 500, sing)
         if effect in ("volume", "lit"):
             return start, sing + 900
-        if effect in ("sing", "scanline", "sing_fx", "flash"):
+        if effect in ("sing", "scanline", "flash"):
             return max(sing - 300, start), min(done + 300, end)
         if effect == "exit":
             return done - 400, end
@@ -122,6 +125,10 @@ class StageFrames:
     scene: StageScene
     images: dict[int, tuple[QImage, tuple[int, int]]] = field(default_factory=dict)
     nbytes: int = 0
+    cost_ms: float = 0.0
+    """画一帧平均要多久。"""
+    capped: bool = False
+    """内存放不下整段，只留着快要播的部分。"""
 
     def frame(self, ms: float):
         times = self.scene.clip.times_ms
@@ -136,6 +143,33 @@ class StageFrames:
         if now >= last:
             last = len(times)
         return [*times[now:last], *times[first:min(now, last)]]
+
+    def readiness(self, ms: float, span: tuple[float, float]) -> float:
+        """从这里开始播放的准备程度；到 1.0 时，播放途中剩下的帧都来得及画好。"""
+        order = self.order(ms, span)
+        missing = [index for index, t in enumerate(order) if t not in self.images]
+        ahead = missing[0] if missing else len(order)
+        if not missing or (self.capped and ahead >= _AHEAD_FRAMES):
+            return 1.0
+        # 播到最后一个缺的帧之前，还能一边播一边画出这么多帧；其余的要先画好。
+        catch_up = int(missing[-1] * FRAME_STEP_MS / (max(self.cost_ms, 1.0) * _READY_MARGIN))
+        drawn = len(order) - len(missing)
+        needed = max(len(order) - catch_up, 1)
+        return min(ahead / min(_READY_FRAMES, len(order)), drawn / needed, 1.0)
+
+    def ready_ranges(self) -> list[tuple[float, float]]:
+        """已经画好的时间段。"""
+        times = self.scene.clip.times_ms
+        ranges: list[tuple[float, float]] = []
+        for index, t in enumerate(times):
+            if t not in self.images:
+                continue
+            end = times[index + 1] if index + 1 < len(times) else t + FRAME_STEP_MS
+            if ranges and ranges[-1][1] == t:
+                ranges[-1] = ranges[-1][0], end
+            else:
+                ranges.append((t, end))
+        return ranges
 
 
 class StageFeed(QObject):
@@ -303,7 +337,11 @@ class StageFeed(QObject):
                             times = self._next_times() if self._frames is frames else times
                         if not times:
                             continue
+                    started = time.perf_counter()
                     images = renderer.frames_at(sorted(times))
+                    cost = (time.perf_counter() - started) * 1000 / len(times)
+                    # 各段快慢不同，越新的越能说明接下来要多久。
+                    frames.cost_ms = (frames.cost_ms + cost) / 2 if frames.images else cost
                 except Exception as exc:  # noqa: BLE001 - 失败后换一个新进程
                     if renderer is not None:
                         renderer.close()
@@ -334,6 +372,7 @@ class StageFeed(QObject):
             frames.images[ms] = loop.images[0], loop.origin
             frames.nbytes += loop.images[0].sizeInBytes()
         if frames.nbytes > _FRAME_BUDGET_BYTES:
+            frames.capped = True
             with self._condition:
                 timeline = frames.scene.timeline
                 order = frames.order(timeline.time_at(self._position), timeline.span(self._focus))

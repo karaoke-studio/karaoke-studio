@@ -21,9 +21,9 @@ from ..text import bind, t
 from .effect_lines import EffectScopeBar, LineEffectEditor
 from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
 
-# 入场和退场共用一组粒子设置，唱字粒子和扫字线各有自己的一组。
-PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing_fx": "sing", "scanline": "scanline"}
-_CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade", "sing_fx": "twinkle"}
+# 入场和退场共用一组粒子设置，唱字和扫字线各有自己的一组。
+PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing": "sing", "scanline": "scanline"}
+_CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade"}
 _NONE = (None, "", "none")
 
 
@@ -54,14 +54,14 @@ class EffectBoard(QWidget):
             section.hide()
             root.addWidget(section)
 
-        # 入场、退场和唱字粒子没有单独的开关字段，关闭就是选「无」；再打开时恢复刚才的选择。
-        self._choices = {"entry": host._entry_anim_combo, "exit": host._exit_anim_combo, "sing_fx": host._fx_sing_combo}
+        # 入场和退场没有单独的开关字段，关闭就是选「无」；再打开时恢复刚才的选择。
+        self._choices = {"entry": host._entry_anim_combo, "exit": host._exit_anim_combo}
         self._last_choice: dict[str, str] = {}
         for key, combo in self._choices.items():
             sections[key].header_switch.toggled.connect(lambda on, name=key: self._switch_choice(name, on))
             combo.currentIndexChanged.connect(self.refresh)
         for combo in (
-            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo,
+            host._karaoke_anim_combo, host._reverse_karaoke_anim_combo, host._fx_sing_combo,
             host._section_head_anim_combo, host._section_tail_anim_combo,
             host._scanline_shape_combo, host._scanline_effect_combo,
             host._lit_style_combo, host._line_band_preset_combo,
@@ -128,10 +128,20 @@ class EffectBoard(QWidget):
     def _show_section(self) -> None:
         """只显示正在编辑的那一块。"""
         lines = self.scope() == "lines"
-        for name, section in self.sections.items():
-            section.setVisible(not lines and name == self._current)
-        for name, section in self.lines.sections.items():
-            section.setVisible(self._editing_lines() and name == self._current)
+        shown = None
+        if not lines:
+            shown = self.sections.get(self._current)
+        elif self._editing_lines():
+            shown = self.lines.sections.get(self._current)
+        for section in (*self.sections.values(), *self.lines.sections.values()):
+            if section is not shown:
+                section.hide()
+        if shown is not None:
+            if shown.isHidden():
+                # 先按现在的宽度排好再显示，切换时不会闪一下旧的高度。
+                shown.resize(self.width(), shown.height())
+                shown.arrange()
+            shown.show()
 
     def _refresh_lines(self) -> None:
         if not self._editing_lines() or not self._current:
@@ -153,8 +163,6 @@ class EffectBoard(QWidget):
     def _add_stage(self, stage: EffectStage) -> None:
         self.stage = stage
         self._stage_slot.show()
-        stage.moved.connect(self.track.set_position)
-        self.track.seeked.connect(stage.seek)
         self._host.styleChanged.connect(self._sync_stage)
 
     def _sync_stage(self, *_args) -> None:
@@ -260,13 +268,18 @@ class EffectBoard(QWidget):
             switch.update()
 
     def _place_edges(self) -> None:
-        """段首段尾的开关由入场和退场共用，选择框各归各的特效。"""
+        """段首段尾的开关由入场和退场共用，收在「更多」里；用上时在收起的标题旁写明选了什么。"""
         host = self._host
         if self._current in ("entry", "exit"):
             self._move(host._section_edge_group, host._edge_slots[self._current])
         separate = host._section_edge_check.isChecked()
-        for key, field in (("entry", host._section_head_field), ("exit", host._section_tail_field)):
-            field.setVisible(separate and self._current == key)
+        for key, field, combo in (("entry", host._section_head_field, host._section_head_anim_combo),
+                                  ("exit", host._section_tail_field, host._section_tail_anim_combo)):
+            shown = separate and self._current == key
+            field.setVisible(shown)
+            combo.variant_field.setVisible(shown and combo.variant_field.has_choices())
+            self.sections[key].more.set_summary(
+                f"{field.label.text()} · {combo.currentText()}" if separate else "")
         host._section_edge_both_check.setVisible(separate)
 
     def _place_directions(self) -> None:
@@ -306,7 +319,7 @@ class EffectBoard(QWidget):
         needed = {
             "entry": entry or bool(counts.get("entry")),
             "exit": exit_ or bool(counts.get("exit")),
-            "sing_fx": host._fx_sing_combo.currentData() not in _NONE or bool(counts.get("sing_fx")),
+            "sing": host._fx_sing_combo.currentData() not in _NONE or bool(counts.get("sing_fx")),
             "scanline": host._scanline_effect_combo.currentData() not in _NONE,
         }
         if self._current not in needed:
@@ -320,7 +333,7 @@ class EffectBoard(QWidget):
     def _sync_zoom(self, counts: dict[str, int]) -> None:
         host = self._host
         used = "zoom_pulse" in (host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData())
-        host._zoom_group.setVisible(used or bool(counts.get("sing")))
+        host._zoom_group.setVisible(used or bool(counts.get("karaoke_anim")))
 
     @staticmethod
     def _move(widget: QWidget, slot: QVBoxLayout) -> None:
@@ -338,9 +351,13 @@ class EffectBoard(QWidget):
         def switched(switch, value: str) -> EffectState:
             return EffectState(switch.isChecked(), value if switch.isChecked() else "")
 
-        sing = host._karaoke_anim_combo.currentText()
+        sing = [host._karaoke_anim_combo.currentText()]
         if host._reverse_karaoke_anim_combo.currentData() not in (None, "inherit"):
-            sing += " · " + t("反向 {effect}", effect=host._reverse_karaoke_anim_combo.currentText())
+            sing.append(t("反向 {effect}", effect=host._reverse_karaoke_anim_combo.currentText()))
+        if host._fx_sing_combo.currentData() not in _NONE:
+            sing.append(host._fx_sing_combo.currentText())
+        if len(sing) > 1 and host._karaoke_anim_combo.currentData() in _NONE:
+            sing.pop(0)  # 有别的内容时不必再写「无」
         scanline = host._scanline_shape_combo.currentText()
         if host._scanline_effect_combo.currentData() not in _NONE:
             scanline += " · " + host._scanline_effect_combo.currentText()
@@ -353,9 +370,8 @@ class EffectBoard(QWidget):
                 shape=host._lit_style_combo.currentText())),
             "entry": choice(host._entry_anim_combo),
             "exit": choice(host._exit_anim_combo),
-            "sing": EffectState(True, sing),
+            "sing": EffectState(True, "\n".join(sing)),
             "scanline": switched(host._scanline_enabled_switch, scanline),
-            "sing_fx": choice(host._fx_sing_combo),
             "flash": switched(host._stroke_flash_check, f"{host._stroke_flash_strength.value()}%"),
             "line_band": switched(host._line_band_enabled_switch, host._line_band_preset_combo.currentText()),
         }

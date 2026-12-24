@@ -57,7 +57,7 @@ _KARAOKE_OPTIONS = (("无", "none"), ("无 Wipe", "no_wipe"), ("utopia", "utopia
 _FOLLOW, _OFF, _ON, _OWN = "follow", "off", "on", "own"
 _MODE_LABELS = {_FOLLOW: "跟随全局", _OFF: "关", _ON: "开", _OWN: "单独设置"}
 _MODES = {
-    **dict.fromkeys(("entry", "exit", "sing_fx", "post_filter"), (_FOLLOW, _OFF, _OWN)),
+    **dict.fromkeys(("entry", "exit", "post_filter"), (_FOLLOW, _OFF, _OWN)),
     **dict.fromkeys(("volume", "lit", "scanline", "flash"), (_FOLLOW, _OFF, _ON)),
     "sing": (_FOLLOW, _OWN),
 }
@@ -175,10 +175,10 @@ class LineEffectEditor(QObject):
         elif key in ("volume", "lit"):
             switched = {key: {_FOLLOW: None, _OFF: False, _ON: True}[mode]}
             change = lambda line: replace(line, **switched)  # noqa: E731
+        elif key == "sing":
+            change = lambda line: line.with_choices(karaoke_anim="inherit", sing_fx="inherit")  # noqa: E731
         else:
             field, value = {
-                "sing": ("karaoke_anim", "inherit"),
-                "sing_fx": ("sing_fx", "inherit" if mode == _FOLLOW else "none"),
                 "scanline": ("scanline_enabled", {_FOLLOW: None, _OFF: False, _ON: True}[mode]),
                 "flash": ("karaoke_stroke_flash", {_FOLLOW: None, _OFF: False, _ON: True}[mode]),
             }[key]
@@ -193,8 +193,7 @@ class LineEffectEditor(QObject):
         names = {
             "entry": ("entry_anim", "entry_duration_ms", "wind_entry_direction", "burn_entry_direction"),
             "exit": ("exit_anim", "exit_duration_ms", "wind_exit_direction", "burn_exit_direction"),
-            "sing": ("karaoke_anim",),
-            "sing_fx": ("sing_fx",),
+            "sing": ("karaoke_anim", "sing_fx"),
         }[key]
         return {name: getattr(line.choices(), name) for name in names}
 
@@ -213,10 +212,10 @@ class LineEffectEditor(QObject):
         if key == "post_filter":
             return LinePostFilterOverride(filters=tuple(style.post_filters) or (default_post_filter(),))
         if key == "sing":
+            # 粒子先继续跟随全局，需要时再单独选。
             value = style.karaoke_anim
-            return {"karaoke_anim": value if value in dict(map(reversed, _KARAOKE_OPTIONS)) else "none"}
-        if key == "sing_fx":
-            return {"sing_fx": style.sing_fx if style.sing_fx != "none" else "twinkle"}
+            return {"karaoke_anim": value if value in dict(map(reversed, _KARAOKE_OPTIONS)) else "none",
+                    "sing_fx": "inherit"}
         kind = getattr(style, _anim(key))
         duration = style.entry_lead_ms if key == "entry" else style.exit_fade_ms
         return {_anim(key): kind if kind != "none" else "fade", _duration(key): max(int(duration), 0) or 300}
@@ -278,7 +277,7 @@ class LineEffectEditor(QObject):
             themed(note, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
             group.add_block(note)
             {"entry": self._build_motion, "exit": self._build_motion, "sing": self._build_sing,
-             "sing_fx": self._build_sing_fx, "post_filter": self._build_post_filter,
+             "post_filter": self._build_post_filter,
              }.get(key, lambda _key, _section: None)(key, section)
         return section
 
@@ -294,12 +293,6 @@ class LineEffectEditor(QObject):
         self._own_groups[key].append(group)
         return group
 
-    def _variant(self, combo, scope: str) -> QWidget:
-        field = make_variant_field(combo, scope)
-        field.layout().setSpacing(8)
-        themed(field.label, lambda: f"color: {palette().text_secondary}; font-size: 9.5pt;")
-        return field
-
     def _build_motion(self, key: str, section: EffectSection) -> None:
         entry = key == "entry"
         combo = GroupedAnimationComboBox(ENTRY_ANIMATION_GROUPS if entry else EXIT_ANIMATION_GROUPS, section)
@@ -311,7 +304,7 @@ class LineEffectEditor(QObject):
         self.combos[key] = combo
         style = self._own_group(key, section, "样式")
         style.add("入场动画" if entry else "退场动画", combo)
-        style.add_widget(self._variant(combo, key))
+        style.add_widget(make_variant_field(combo, key))
         for kind in DIRECTION_PREVIEW_PROPERTIES:
             name = visual_direction_field(kind, entry)
             picker = WheelFocusedComboBox(section)
@@ -329,31 +322,31 @@ class LineEffectEditor(QObject):
         self._own_group(key, section, "时间").add("入场时长" if entry else "退场时长", spin)
 
     def _build_sing(self, key: str, section: EffectSection) -> None:
-        combo = make_effect_preview_combo("karaoke_anim", section, style_provider=lambda: self._host._style)
-        compact_property_control(combo)
-        for label, value in _KARAOKE_OPTIONS:
-            add_choice(combo, label, value)
-        combo.currentIndexChanged.connect(
-            lambda _index: self._choose("sing.anim", karaoke_anim=combo.currentData()))
-        self.combos[key] = combo
-        self._own_group(key, section, "样式").add("唱字动画", combo)
+        style = self._own_group(key, section, "样式")
+        for field, title, options in (
+            ("karaoke_anim", "唱字动画", _KARAOKE_OPTIONS), ("sing_fx", "唱字粒子", effect_options("sing_fx")),
+        ):
+            combo = self._sing_combo(field, section, options)
+            style.add(title, combo)
+        style.add_widget(make_variant_field(combo, "sing_fx"))
         self.direction_pill = self._pill((("forward", "正向"), ("reverse", "反向")))
         bind(self.direction_pill.setToolTip, "反向时按时间戳倒着走字：横排从右往左，竖排从下往上。")
         self.direction_pill.currentItemChanged.connect(
             lambda way: self._edit(lambda line: line.with_reverse(way == "reverse"), "sing.reverse"))
         section.group("走字方向").add(None, self.direction_pill, wide=True)
 
-    def _build_sing_fx(self, key: str, section: EffectSection) -> None:
-        combo = make_effect_preview_combo("sing_fx", section, style_provider=lambda: self._host._style)
+    def _sing_combo(self, field: str, section: EffectSection, options) -> WheelFocusedComboBox:
+        """唱字动画和唱字粒子各选各的，都可以单独留着跟随全局。"""
+        combo = make_effect_preview_combo(
+            field, section, style_provider=lambda: self._host._style,
+            inherit_key_provider=lambda: getattr(self._host._style, field))
         compact_property_control(combo)
-        for label, value in effect_options("sing_fx"):
+        for label, value in (("跟随全局", "inherit"), *options):
             add_choice(combo, label, value)
         combo.currentIndexChanged.connect(
-            lambda _index: self._choose("sing_fx.kind", sing_fx=combo.currentData()))
-        self.combos[key] = combo
-        style = self._own_group(key, section, "样式")
-        style.add("唱字粒子", combo)
-        style.add_widget(self._variant(combo, "sing_fx"))
+            lambda _index: self._choose(f"sing.{field}", **{field: combo.currentData()}))
+        self.combos[field] = combo
+        return combo
 
     def _build_post_filter(self, key: str, section: EffectSection) -> None:
         self.stack = PostFilterStackEditor(section, style_provider=lambda: self._host._style)
@@ -382,7 +375,7 @@ class LineEffectEditor(QObject):
                 self._fill(key)
         finally:
             self._syncing = False
-        bind(section.note.setText, "全局：{value}", value=global_state.value or t("关"))
+        bind(section.note.setText, "全局：{value}", value=global_state.value.replace("\n", " · ") or t("关"))
         self._show_note(key, mode)
 
     @staticmethod
@@ -400,11 +393,12 @@ class LineEffectEditor(QObject):
                 self.stack.set_filters(first.post_filter.filters)
             return
         chosen = first.choices()
-        combo = self.combos[key]
-        value = {"sing": "karaoke_anim", "sing_fx": "sing_fx"}.get(key) or _anim(key)
-        combo.setCurrentIndex(max(0, combo.findData(getattr(chosen, value))))
-        if key not in ("entry", "exit"):
+        if key == "sing":
+            for field in ("karaoke_anim", "sing_fx"):
+                self.combos[field].setCurrentIndex(max(0, self.combos[field].findData(getattr(chosen, field))))
             return
+        combo = self.combos[key]
+        combo.setCurrentIndex(max(0, combo.findData(getattr(chosen, _anim(key)))))
         self.durations[key].setValue(max(int(getattr(chosen, _duration(key))), 0))
         entry = key == "entry"
         used = visual_direction_field(getattr(chosen, _anim(key)), entry)
@@ -427,7 +421,7 @@ class LineEffectEditor(QObject):
         elif mode == _ON and not getattr(style, {"volume": "volume_enabled", "lit": "lit_enabled"}.get(key, ""), True):
             source, fields = "全局还没有打开{effect}，打开以后这里的设置才会生效。", {"effect": t(SLOTS[key].title)}
         elif key == "sing" and mode == _OWN and style.reverse_karaoke_anim != "inherit" and any(
-                line.wipe_reverse for line in self.effects):
+                line.wipe_reverse and line.choices().karaoke_anim != "inherit" for line in self.effects):
             source = "反向走字的行使用全局里的「反向唱字动画」。"
         elif mode == _OWN and self._uses_particles(key):
             source = "粒子的颜色、大小和数量使用全局设置。"
@@ -437,7 +431,7 @@ class LineEffectEditor(QObject):
     def _uses_particles(self, key: str) -> bool:
         chosen = self.effects[0].choices()
         return {
-            "sing_fx": True,
+            "sing": chosen.sing_fx not in ("inherit", "none"),
             "entry": chosen.entry_anim in ENTRY_PARTICLE_ANIMS,
             "exit": chosen.exit_anim in EXIT_PARTICLE_ANIMS,
         }.get(key, False)
@@ -453,7 +447,6 @@ class LineEffectEditor(QObject):
             "lit": style.lit_enabled,
             "sing": True,
             "scanline": style.scanline_enabled,
-            "sing_fx": style.sing_fx != "none",
             "flash": style.karaoke_stroke_flash,
         }
         states = {}
@@ -466,17 +459,22 @@ class LineEffectEditor(QObject):
                 own = bool(setting) or True in ways
                 value = self._value(key, setting) if setting else t("跟随全局")
                 if True in ways:
-                    value = f"{value} · {t('反向')}" if setting else t("反向")
+                    value = f"{value}\n{t('反向')}" if setting else t("反向")
             states[key] = EffectState(bool(active), value, own=own)
         return states
 
     @staticmethod
     def _value(key: str, setting: tuple) -> str:
         value = setting[0]
-        if key in ("entry", "exit", "sing_fx"):
+        if key in ("entry", "exit"):
             return "" if value == "none" else t(effect_label(key, value))
         if key == "sing":
-            return t(next((label for label, kind in _KARAOKE_OPTIONS if kind == value), value))
+            particles = setting[1]
+            parts = [t(label) for label, kind in _KARAOKE_OPTIONS
+                     if kind == value and not (value == "none" and particles not in ("inherit", "none"))]
+            if particles != "inherit":
+                parts.append(t("无唱字粒子") if particles == "none" else t(effect_label("sing_fx", particles)))
+            return "\n".join(parts)
         if key == "post_filter":
             return post_filter_stack_label(value.filters)
         return t("开") if value else ""
