@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QPoint, QSignalBlocker, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSignalBlocker, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from krok_helper.subtitle_render.domain.models import TITLE_SCHEME_NAME
@@ -15,6 +15,7 @@ from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, TimingTrack, visual_direction_field,
 )
 from ..controls.effect_fields import EffectSection
+from ..controls.effect_jump import EffectJumpBar
 from ..controls.effect_stage import EffectStage
 from ..controls.effect_track import EffectState, EffectTrack
 from ..controls.skia_thumbnail_service import SkiaThumbnailService
@@ -30,6 +31,7 @@ _PINNED_SHARE = .36
 """舞台停在顶端时占可视高度的比例。"""
 _SETTINGS_ROOM = 120
 """连这点高度都留不出来时不固定，否则看不到设置。"""
+_PIN_GAP = 6
 _NONE = (None, "", "none")
 
 
@@ -56,6 +58,10 @@ class EffectBoard(QWidget):
         self.stage: EffectStage | None = None
         self.track = EffectTrack(self)
         root.addWidget(self.track)
+        self.jump = EffectJumpBar(self.track, self)
+        self.jump.jumped.connect(self._reveal_later)
+        self.jump.topRequested.connect(lambda: self._scroll_to(0))
+        self._scroll_motion: QPropertyAnimation | None = None
         for section in sections.values():
             section.hide()
             root.addWidget(section)
@@ -239,22 +245,66 @@ class EffectBoard(QWidget):
         if self._sample_role == old:
             self._sample_role = str(new or "")
 
-    def _place_stage(self, *_args) -> None:
-        if self.stage is None:
-            return
-        slot = self._stage_slot
-        top, height = slot.y(), slot.height()
+    def _place_pinned(self, *_args) -> None:
+        """向下滚动后，舞台停在顶端；演出轨也滚出去时，舞台下面换成一排特效名。"""
         area = self._scroll_area()
-        if area is not None:
-            room = area.viewport().height()
-            passed = -self.mapTo(area.viewport(), QPoint(0, top)).y()
+        room = area.viewport().height() if area is not None else 0
+        view_top = -self.mapTo(area.viewport(), QPoint(0, 0)).y() if area is not None else 0
+        bottom = view_top
+        if self.stage is not None:
+            slot = self._stage_slot
+            top, height = slot.y(), slot.height()
+            passed = view_top - top
             smallest = min(self.stage.COMPACT_HEIGHT, height)
-            # 向下滚动后停在顶端；窗口不高时边滚边裁掉歌词上下的空白，大半高度仍留给设置。
+            # 窗口不高时边滚边裁掉歌词上下的空白，大半高度仍留给设置。
             if passed > 0 and room >= smallest + _SETTINGS_ROOM:
                 height = max(height - passed, min(max(smallest, round(room * _PINNED_SHARE)), height))
                 top = min(top + passed, self.height() - height)
-        self.stage.setGeometry(slot.x(), top, slot.width(), height)
-        self.stage.raise_()
+            self.stage.setGeometry(slot.x(), top, slot.width(), height)
+            self.stage.raise_()
+            if not self.stage.isHidden():
+                bottom = max(bottom, top + height)
+        gap = _PIN_GAP if bottom > view_top else 0
+        height = gap + self.jump.height_for(self.width())
+        # 入场到退场那两排滚到这一排要占的位置时就换过来，不等整个演出轨都滚走。
+        shown = (area is not None and not self.track.isHidden()
+                 and self.track.y() + self.track.tiles["line_band"].y() <= bottom + height
+                 and room >= bottom - view_top + height + _SETTINGS_ROOM / 2)
+        if shown:
+            self.jump.pin(min(bottom, self.height() - height), self.width(), gap)
+        self.jump.setVisible(shown)
+
+    def _reveal_later(self) -> None:
+        """换特效后设置区长短变了，等排好再滚到它的开头。"""
+        QTimer.singleShot(0, self._reveal_section)
+
+    def _reveal_section(self) -> None:
+        area = self._scroll_area()
+        section = next((section for section in (*self.sections.values(), *self.lines.sections.values())
+                        if not section.isHidden()), None)
+        if area is None or section is None:
+            return
+        self.layout().activate()
+        area.widget().layout().activate()
+        page_y = section.mapTo(area.widget(), QPoint(0, 0)).y()
+        for _ in range(3):  # 滚动后舞台会变矮、特效名会出现，顶端占的高度要重新算
+            view_top = -self.mapTo(area.viewport(), QPoint(0, 0)).y()
+            pinned = [widget.geometry().bottom() + 1 - view_top
+                      for widget in (self.stage, self.jump) if widget is not None and not widget.isHidden()]
+            area.verticalScrollBar().setValue(page_y - max(pinned, default=0) - self.layout().spacing())
+
+    def _scroll_to(self, value: int) -> None:
+        area = self._scroll_area()
+        if area is None:
+            return
+        if self._scroll_motion is None:
+            self._scroll_motion = QPropertyAnimation(area.verticalScrollBar(), b"value", self)
+            self._scroll_motion.setDuration(180)
+            self._scroll_motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._scroll_motion.stop()
+        self._scroll_motion.setStartValue(area.verticalScrollBar().value())
+        self._scroll_motion.setEndValue(value)
+        self._scroll_motion.start()
 
     def _scroll_area(self) -> QScrollArea | None:
         parent = self.parentWidget()
@@ -265,24 +315,25 @@ class EffectBoard(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         area = self._scroll_area()
-        if self.stage is not None and area is not None and not self._follows_scroll:
+        if area is not None and not self._follows_scroll:
             self._follows_scroll = True
-            area.verticalScrollBar().valueChanged.connect(self._place_stage)
+            area.verticalScrollBar().valueChanged.connect(self._place_pinned)
             area.viewport().installEventFilter(self)
             self._stage_slot.installEventFilter(self)
-        self._place_stage()
+            self.track.installEventFilter(self)
+        self._place_pinned()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         # 除了占位的这一格，页面自己的可视区变高变矮也要重新算。
         if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
-            self._place_stage()
+            self._place_pinned()
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if self.stage is not None:
             self._stage_slot.setFixedHeight(self.stage.height_for(self.width()))
-            self._place_stage()
+        self._place_pinned()
 
     def current(self) -> str:
         return self._current
@@ -321,6 +372,8 @@ class EffectBoard(QWidget):
         else:
             self.track.set_states(self._states())
             self._sync_stage()
+        self.jump.sync()
+        self._place_pinned()
         for key, section in self.sections.items():
             count = counts.get(key, 0)
             # 逐行设置优先于这里的值，先说清楚哪些行不会跟着变。

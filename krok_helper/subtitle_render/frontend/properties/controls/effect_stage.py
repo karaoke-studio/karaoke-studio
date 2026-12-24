@@ -11,6 +11,7 @@ from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon, Theme
 
+from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..text import bind, caption, icon_tip, t
@@ -140,6 +141,9 @@ class EffectStage(QWidget):
         self._source = source
         self.refresh()
 
+    def set_gpu_enabled(self, enabled: bool) -> None:
+        self._feed.set_gpu_enabled(enabled)
+
     def refresh(self) -> None:
         """歌词或样式可能变了。拖动滑块时会连续调用，稍等一下再取最后一次的值。"""
         if self.isVisible() and not self._settle.isActive():
@@ -169,7 +173,9 @@ class EffectStage(QWidget):
         solo = self._effect if self.solo_button.isChecked() else ""
         try:
             lyric, output_height = self._source()
-            signature = value_signature((lyric.style, lyric.track)), pixel_width, round(font_px, 2), output_height, solo
+            # 字体增减后，同样的设置也可能画得不一样。
+            signature = (value_signature((lyric.style, lyric.track)), pixel_width, round(font_px, 2), output_height,
+                         solo, capabilities_generation())
             if signature == self._signature:
                 return
             self._signature = signature
@@ -184,7 +190,7 @@ class EffectStage(QWidget):
             return
         self._failed = False
         self._scene = scene
-        self._revision = self._feed.show(scene)
+        self._revision = self._feed.show(scene, signature)
         self._send_position()
         self.update()
 
@@ -197,14 +203,12 @@ class EffectStage(QWidget):
                         if shown is None or shown.scene.lyric.key != frames.scene.lyric.key
                         else timeline.time_at(shown.scene.timeline.position(self._ms)))
             self._shown = frames
-            if frames.revision == self._revision:
-                self._scene = frames.scene  # 太长的行已经放宽了画布
             self._failed = False
             self._loading = True
+        if frames.revision == self._revision:
+            self._scene = frames.scene  # 太长的行已经放宽了画布
         if frames is self._shown:
-            timeline = frames.scene.timeline
-            self.progress.set_ready([(timeline.position(start), timeline.position(end))
-                                     for start, end in frames.ready_ranges()])
+            self.progress.set_ready(frames.ready_ranges())
             self._send_position()
             self.update()
 
@@ -261,11 +265,11 @@ class EffectStage(QWidget):
         self.play_button.setIcon(icon.icon(Theme.DARK))
         icon_tip(self.play_button, "暂停" if self._playing else "播放")
 
-    def seek(self, position: float) -> None:
+    def seek(self, ms: float) -> None:
         """跳到进度条上的位置；播放中会从这里继续。"""
         if self._shown is None:
             return
-        self._ms = self._shown.scene.timeline.time_at(position)
+        self._ms = ms
         self._loading = True
         self._send_position()
         self.update()
@@ -283,8 +287,7 @@ class EffectStage(QWidget):
             self._feed.seek(position, self._focus())
         if shown is not None:
             timeline = shown.scene.timeline
-            start, end = timeline.span(self._focus())
-            self.progress.set_position(position, (timeline.position(start), timeline.position(end)))
+            self.progress.set_position(self._ms, timeline.span(self._focus()), timeline.bounds)
 
     def _tick(self) -> None:
         now = time.monotonic()
@@ -303,7 +306,7 @@ class EffectStage(QWidget):
                     self._loading = True
                 else:
                     self._ms = target
-                    self.update()
+                    self.update(self.rect().adjusted(0, 1, 0, -1))  # 边框不变，固定在页面顶端时不必连着外框重画
         if shown is not None:
             self._send_position()
         self._sync_notice(now)

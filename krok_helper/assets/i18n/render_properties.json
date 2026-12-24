@@ -1788,6 +1788,8 @@
     "样式：{name}": ["Style: {name}", "スタイル：{name}"],
     "预览使用这个角色的样式": ["Role style used in the preview", "プレビューに使う役のスタイル"],
     "上一行": ["Previous line", "前の行"],
+    "回到顶部": ["Back to top", "先頭へ戻る"],
+    "切换特效": ["Switch effect", "エフェクトを切り替え"],
     "下一行": ["Next line", "次の行"],
     "第 {row} 行 · {index}/{count}": ["Line {row} · {index}/{count}", "{row} 行目 · {index}/{count}"],
     "选择预览哪一行": ["Choose the line to preview", "プレビューする行を選択"],

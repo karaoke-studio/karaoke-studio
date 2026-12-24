@@ -955,6 +955,9 @@ class EffectsPropertyPageBuilder:
             "exit": host._exit_section,
             "line_band": host._line_band_section,
         })
+        gpu = getattr(host, "_gpu_preview", None)
+        if gpu is not None:
+            host.set_gpu_preview_enabled(gpu)
         lines = getattr(host, "_effect_lines", None)
         if lines is not None:
             host._effect_board.set_lines(*lines)

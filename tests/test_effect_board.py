@@ -1,7 +1,7 @@
 """特效页的演出轨与设置区：选中、开关、条件参数和工程回填使用同一份样式值。"""
 
 import pytest
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PyQt6.QtTest import QSignalSpy, QTest
 
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict
@@ -283,3 +283,37 @@ def test_track_is_usable_from_the_keyboard(panel):
     current = panel._effect_board.current()
     assert current != before
     assert track.tiles[current].isChecked()
+
+
+def test_repaints_at_the_scroll_edges_include_the_frame(panel, qapp):
+    """换页、滚动、换设置画到滚动区边缘时连着边框一起画，静止时不会一直重画。"""
+    stack = panel._stack
+    painted = []
+
+    class Spy(QObject):
+        def eventFilter(self, watched, event):  # noqa: N802
+            if event.type() == QEvent.Type.Paint:
+                painted.append(event.region())
+            return False
+
+    spy = Spy()
+    stack.installEventFilter(spy)
+
+    def borders(action):
+        painted.clear()
+        action()
+        for _ in range(12):
+            qapp.processEvents()
+        return tuple(any(region.intersects(QRect(20, y, stack.width() - 40, 1)) for region in painted)
+                     for y in (0, stack.height() - 1))
+
+    panel.resize(600, 480)
+    panel.select_effect("scanline")
+    borders(lambda: None)
+    bar = panel.widget(3).verticalScrollBar()
+    assert bar.maximum() > 60
+    assert borders(lambda: panel.setCurrentIndex(1)) == (True, True)
+    assert borders(lambda: panel.setCurrentIndex(3)) == (True, True)
+    assert borders(lambda: bar.setValue(60)) == (True, True)
+    assert borders(lambda: panel.widget(3).viewport().update()) == (True, True)
+    assert borders(lambda: None) == (False, False)

@@ -52,19 +52,11 @@ _ROWS = (28, 42, 42, 28)
 
 
 def phase_x(width: float, position: float) -> float:
-    """把阶段坐标换成像素，阶段内部按比例取。舞台的进度条用同一把尺，才能和格子对齐。"""
+    """把阶段坐标换成像素，阶段内部按比例取。"""
     total = sum(weight for _title, weight in PHASES)
     index = min(int(position), len(PHASES) - 1)
     units = sum(weight for _title, weight in PHASES[:index]) + (position - index) * PHASES[index][1]
     return _MARGIN + (width - 2 * _MARGIN) * units / total
-
-
-def phase_at(width: float, x: float) -> float:
-    """``phase_x`` 的反算，超出两端时取端点。"""
-    x = min(max(x, _MARGIN), width - _MARGIN)
-    index = next((i for i in range(len(PHASES)) if x <= phase_x(width, i + 1)), len(PHASES) - 1)
-    left, right = phase_x(width, index), phase_x(width, index + 1)
-    return index + min(max((x - left) / max(right - left, 1), 0.0), 1.0)
 
 
 class EffectTile(QAbstractButton):
@@ -81,6 +73,9 @@ class EffectTile(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
+
+    def title(self) -> str:
+        return t(self._title)
 
     def is_on(self) -> bool:
         return self._on

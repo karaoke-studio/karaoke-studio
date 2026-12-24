@@ -19,6 +19,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_cli
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
     SkiaThumbnailService, SkiaThumbnailSlot,
 )
+from krok_helper.subtitle_render.native.sidecar import NativeRendererError
+from krok_helper.subtitle_render.native.skia_backend import SkiaSelection
 from krok_helper.subtitle_render.native.skia_thumbnails import SkiaThumbnailRenderer, crop_loop, thumbnail_style
 
 # Thumbnail/export tests drive the real Skia sidecar (default tests swap in a null renderer).
@@ -265,6 +267,31 @@ def test_animation_clip_draws_the_line_appearing_and_leaving(binary, application
         assert ink(0.62) == ink(0.85)
     else:
         assert ink(0.1) == ink(0.24) > ink(0.6) > ink(0.78)
+
+
+@pytest.mark.parametrize("gpu", [False, True])
+def test_a_batch_of_frames_matches_frames_drawn_one_by_one(binary, application, gpu):
+    """一批多帧分给几个线程或显卡画，每一帧都和单独画的一样。"""
+    from krok_helper.subtitle_render.native.skia_font_preparation import iter_prepare_skia_fallbacks
+
+    clip = animation_clip(Style(), animation_loop("entry", 1800), "fade", SIZE)
+    for _step in iter_prepare_skia_fallbacks(clip.track, clip.style, ()):
+        pass
+    renderer = SkiaThumbnailRenderer(selection=SkiaSelection("gpu" if gpu else "raster", "none", gpu))
+    try:
+        try:
+            renderer.start()
+        except (OSError, NativeRendererError) as error:
+            if not gpu:
+                raise
+            pytest.skip(f"没有可用的显卡：{error}")
+        renderer.open(clip)
+        times = sorted(set(clip.times_ms))[:6]
+        batch = renderer.frames_at(times)
+        assert list(sorted(batch)) == times and len({_ink(image) for image in batch.values()}) > 1
+        assert all(renderer.frames_at([t])[t] == image for t, image in batch.items())
+    finally:
+        renderer.close()
 
 
 def test_animation_canvas_shows_skia_frames_with_the_project_style(skia_service, application):

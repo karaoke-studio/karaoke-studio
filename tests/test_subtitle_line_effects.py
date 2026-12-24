@@ -426,7 +426,7 @@ def add_stage(board):
     """测试环境没有字幕渲染器，不会创建舞台；放一个不画画面的，返回它的选择器。"""
     nothing = lambda *_args: None  # noqa: E731
     stage = Host(picker=StagePicker(board), height_for=lambda _width: 120, COMPACT_HEIGHT=100, **dict.fromkeys(
-        ("set_source", "refresh", "set_effect", "setVisible", "setGeometry", "raise_"), nothing))
+        ("set_source", "refresh", "set_effect", "setVisible", "setGeometry", "raise_", "isHidden"), nothing))
     board._add_stage(stage)
     return stage.picker
 

@@ -19,7 +19,6 @@ from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, Ti
 from krok_helper.subtitle_render.frontend.properties import property_panel as pp
 from krok_helper.subtitle_render.frontend.properties.controls import stage_feed as sf
 from krok_helper.subtitle_render.frontend.properties.controls.effect_stage import EffectStage
-from krok_helper.subtitle_render.frontend.properties.controls.effect_track import phase_x
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import SkiaThumbnailService
 from krok_helper.subtitle_render.frontend.properties.controls.stage_lyrics import line_lyric, sample_lyric
 
@@ -42,9 +41,12 @@ def _wait(app, condition, limit=8.0):
 class _Renderer:
     """记下打开的场景和取帧顺序，不起 sidecar。``row_width`` 是假装量出来的行宽。"""
 
-    def __init__(self, fail=None, gate=None, row_width=0):
+    def __init__(self, fail=None, gate=None, row_width=0, **_options):
         self.opened, self.batches, self.closed, self.fail, self.gate = [], [], 0, fail, gate
         self.row_width = row_width
+
+    def start(self):
+        pass
 
     def open(self, clip):
         self.opened.append(clip)
@@ -178,13 +180,12 @@ def test_frames_start_at_the_playhead_and_fill_only_the_loop(qapp, fonts):
         times = scene.clip.times_ms
         first, last = scene.timeline.span("sing")
         expected = [t for t in times if first - sf.FRAME_STEP_MS < t <= last]
-        _wait(qapp, lambda: ready and len(ready[-1].images) == len(expected))
+        # 播到末尾之后从这一段的开头接上；这一段画完，再趁空把其余的画好，换特效时马上能播。
+        _wait(qapp, lambda: ready and len(ready[-1].images) == len(times))
         middle = scene.timeline.time_at(2.5)
         assert middle - sf.FRAME_STEP_MS < renderer.batches[0][0] <= middle
-        assert sorted(ready[-1].images) == expected
-        # 播到末尾之后从这一段的开头接上，不会去画别的段。
-        feed.seek(3.6, "exit")
-        _wait(qapp, lambda: len(ready[-1].images) > len(expected))
+        drawn = [t for batch in renderer.batches for t in batch]
+        assert sorted(drawn[:len(expected)]) == expected and sorted(drawn) == list(times)
         assert len(renderer.opened) == 1
     finally:
         feed.close()
@@ -220,6 +221,115 @@ def test_latest_scene_wins_and_a_failure_does_not_block_the_next_one(qapp, fonts
         assert renderers[0].closed == 1 and failed == [broken]
     finally:
         gate.set()
+        feed.close()
+
+
+def test_expensive_frames_outside_the_loop_wait_until_needed(qapp, fonts, monkeypatch):
+    monkeypatch.setattr(sf, "_PREFETCH_COST_MS", -1)
+    feed = sf.StageFeed(_Renderer)
+    ready = []
+    feed.framesReady.connect(ready.append)
+    try:
+        feed.set_active(True)
+        feed.seek(2.5, "sing")
+        scene = _scene()
+        feed.show(scene)
+        first, last = scene.timeline.span("sing")
+        expected = [t for t in scene.clip.times_ms if first - sf.FRAME_STEP_MS < t <= last]
+        _wait(qapp, lambda: ready and len(ready[-1].images) == len(expected))
+        assert not feed._next_times()
+        feed.seek(3.6, "exit")
+        _wait(qapp, lambda: len(ready[-1].images) > len(expected))
+    finally:
+        feed.close()
+
+
+def test_recent_scenes_come_back_without_drawing_again(qapp, fonts):
+    """换到另一个角色再换回来，直接用刚才画好的。"""
+    renderer = _Renderer()
+    feed = sf.StageFeed(lambda: renderer)
+    ready = []
+    feed.framesReady.connect(ready.append)
+    try:
+        feed.set_active(True)
+        scenes = {name: _scene(Style(fx_particle_count=index)) for index, name in enumerate("ab", 1)}
+        for name in "ab":
+            revision = feed.show(scenes[name], name)
+            _wait(qapp, lambda: ready and ready[-1].revision == revision
+                  and len(ready[-1].images) == len(scenes[name].clip.times_ms))
+        batches = len(renderer.batches)
+        revision = feed.show(scenes["a"], "a")
+        _wait(qapp, lambda: ready[-1].revision == revision)
+        assert ready[-1].scene.clip.style.fx_particle_count == 1
+        assert len(renderer.batches) == batches and len(renderer.opened) == 2
+        # 只留最近几个。
+        for index in range(sf._RECENT_SCENES + 2):
+            revision = feed.show(scenes["b"], index)
+            _wait(qapp, lambda: ready[-1].revision == revision)
+        assert len(feed._recent) == sf._RECENT_SCENES
+    finally:
+        feed.close()
+
+
+def test_renderer_stays_open_while_the_stage_is_visible(qapp, fonts, monkeypatch):
+    """看得到舞台时一直开着渲染进程，改设置不用等它重新启动；看不到以后才关。"""
+    monkeypatch.setattr(sf, "_IDLE_CLOSE_S", 0)
+    made = []
+    feed = sf.StageFeed(lambda: made.append(_Renderer()) or made[-1])
+    ready = []
+    feed.framesReady.connect(ready.append)
+    try:
+        feed.set_active(True)
+        _wait(qapp, lambda: made)  # 还没有内容就先把进程开好
+        feed.show(_scene())
+        _wait(qapp, lambda: ready and len(ready[-1].images) == len(ready[-1].scene.clip.times_ms))
+        time.sleep(.05)
+        assert not made[0].closed and len(made) == 1
+        feed.set_active(False)
+        _wait(qapp, lambda: made[0].closed)
+        feed.set_active(True)
+        _wait(qapp, lambda: len(made) == 2)
+    finally:
+        feed.close()
+
+
+def test_stage_follows_the_gpu_switch_and_falls_back_to_cpu(qapp, fonts, monkeypatch):
+    made = []
+
+    class Renderer(_Renderer):
+        def __init__(self, *, selection):
+            super().__init__()
+            self.target = selection.target
+            made.append(self)
+
+        def open(self, clip):
+            if self.target == "gpu" and clip.style.fx_particle_count == 7:
+                raise RuntimeError("device lost")
+            return super().open(clip)
+
+    monkeypatch.setattr("krok_helper.subtitle_render.native.skia_thumbnails.SkiaThumbnailRenderer", Renderer)
+    feed = sf.StageFeed()
+    ready, failed = [], []
+    feed.framesReady.connect(ready.append)
+    feed.failed.connect(failed.append)
+
+    def show(count):
+        revision = feed.show(_scene(Style(fx_particle_count=count)))
+        _wait(qapp, lambda: ready and ready[-1].revision == revision)
+        return made[-1].target
+
+    try:
+        feed.set_active(True)
+        assert show(1) == "gpu"
+        feed.set_gpu_enabled(False)
+        assert show(2) == "raster" and made[0].closed
+        feed.set_gpu_enabled(True)
+        assert show(3) == "gpu"
+        # 显卡出错时同一个场景改用 CPU 画，之后也不再用这块显卡。
+        assert show(7) == "raster" and show(4) == "raster" and not failed
+        feed.set_gpu_enabled(True)
+        assert show(5) == "gpu"
+    finally:
         feed.close()
 
 
@@ -261,13 +371,14 @@ def test_stage_plays_the_selected_part_and_keeps_its_place_when_settings_change(
     _wait(qapp, lambda: stage._ms > timeline.span("sing")[0] + 60)
 
     stage.toggle_playing()
-    stage.seek(2.5)
+    stage.seek(timeline.time_at(2.5))
     held = stage._ms
     revision = stage._shown.revision
     # 倒计时把开唱推后，画面仍停在演唱的同一处。
     stage.set_source(_source(Style(lit_enabled=True, signals_duration_ms=5000)))
     _wait(qapp, lambda: stage._shown.revision > revision)
-    assert stage._ms > held and stage.progress.position() == pytest.approx(2.5, abs=.01)
+    assert stage._ms > held and stage.progress.position() == stage._ms
+    assert stage._shown.scene.timeline.position(stage._ms) == pytest.approx(2.5, abs=.01)
     assert not stage.is_playing()
 
     stage.set_effect("exit")
@@ -298,18 +409,34 @@ def test_progress_bar_shows_and_moves_the_playhead(qapp, stage):
     bar = stage.progress
     timeline = stage._shown.scene.timeline
     assert stage.isAncestorOf(bar) and bar.geometry().bottom() == stage.rect().bottom()
-    _wait(qapp, lambda: bar.ready_ranges() and bar.ready_ranges()[-1][1] >= 3)
+    start, end = timeline.bounds[0], timeline.bounds[-1]
+    _wait(qapp, lambda: bar.ready_ranges() and bar.ready_ranges()[-1][1] >= timeline.bounds[3])
     stage.toggle_playing()
-    _drag(bar, phase_x(bar.width(), 2.5))
-    assert bar.is_dragging() and bar.position() == pytest.approx(2.5, abs=.01)
-    assert timeline.position(stage._ms) == pytest.approx(2.5, abs=.01)
+    middle = timeline.time_at(2.5)
+    _drag(bar, bar.x_at(middle))
+    assert bar.is_dragging() and bar.position() == stage._ms == pytest.approx(middle, abs=1)
     _drag(bar, bar.width() + 50, QEvent.Type.MouseMove)
-    assert bar.position() == pytest.approx(4, abs=.01)
+    assert bar.position() == end
     _drag(bar, 0, QEvent.Type.MouseButtonRelease)
     assert not bar.is_dragging()
     QTest.keyClick(bar, Qt.Key.Key_Home)
     QTest.keyClick(bar, Qt.Key.Key_Right)
-    assert bar.position() == pytest.approx(.05, abs=.01)
+    assert bar.position() == start + 100
+
+
+def test_progress_bar_moves_at_an_even_speed(qapp, stage):
+    """同样的时间走同样的距离，跨过阶段的分界也一样；很短的阶段名称互相不重叠。"""
+    bar = stage.progress
+    for bounds in (stage._shown.scene.timeline.bounds, (900, 1200, 7200, 9200, 10_000), (900, 1200, 1600, 9000, 9800)):
+        bar.set_position(bounds[0], (bounds[0], bounds[-1]), bounds)
+        points = [bar.x_at(ms) for ms in range(bounds[0], bounds[-1], 100)]
+        steps = [after - before for before, after in zip(points, points[1:])]
+        assert max(steps) - min(steps) < 1e-6
+        assert bar.ms_at(bar.x_at(bounds[2])) == pytest.approx(bounds[2])
+        boxes = [bar.label_boxes()[index] for index in sorted(bar.label_boxes())]
+        assert len(boxes) >= (4 if bounds[2] > 2000 else 3)  # 两段都太短时，更短的那段可以不写名称
+        assert all(left.right() < right.left() for left, right in zip(boxes, boxes[1:]))
+        assert boxes[0].left() >= 0 and boxes[-1].right() <= bar.width()
 
 
 def _frames(count, cost_ms, missing=(), **changes):
@@ -431,6 +558,76 @@ def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch)
         board.stage.solo_button.click()
         _wait(qapp, lambda: board.stage._revision > revision)
         assert panel.subtitle_style is style
+    finally:
+        panel._effect_board.stage._feed.close()
+        panel.close()
+
+
+def test_gpu_preview_switch_reaches_the_stage(qapp, monkeypatch):
+    """主窗口的「使用 GPU 渲染字幕预览」和运行中的回退都会传到舞台，特效页还没建好时先记着。"""
+    from krok_helper.subtitle_render.frontend.preview.preview_panel import PreviewPanel
+
+    class Renderer(_Renderer):
+        def __init__(self, *, selection):
+            super().__init__()
+
+    monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: True))
+    monkeypatch.setattr("krok_helper.subtitle_render.native.skia_thumbnails.SkiaThumbnailRenderer", Renderer)
+    panel, preview = pp.PropertyPanel(), PreviewPanel()
+    preview.gpuPreviewChanged.connect(panel.set_gpu_preview_enabled)
+    try:
+        preview.set_gpu_preview_enabled(False)
+        panel.setCurrentIndex(pp.property_page_index("effects"))
+        feed = panel._effect_board.stage._feed
+        assert not feed._gpu
+        preview.set_gpu_preview_enabled(True)
+        assert feed._gpu
+        preview._canvas.skiaFallback.emit("device lost")
+        assert not feed._gpu
+    finally:
+        panel._effect_board.stage._feed.close()
+        preview.close()
+        panel.close()
+
+
+def test_effect_names_stay_in_reach_while_long_settings_scroll(qapp, fonts, monkeypatch):
+    """演出轨滚走以后，舞台下面有一排特效名：点一下就换，并回到设置的开头。"""
+    monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: True))
+    monkeypatch.setattr("krok_helper.subtitle_render.native.skia_thumbnails.SkiaThumbnailRenderer", _Renderer)
+    panel = pp.PropertyPanel()
+    try:
+        for width, height in ((520, 480), (620, 700)):
+            panel.resize(width, height)
+            panel.setCurrentIndex(pp.property_page_index("effects"))
+            panel.show()
+            panel.select_effect("scanline")
+            board, jump = panel._effect_board, panel._effect_board.jump
+            area = panel.widget(panel.currentIndex())
+            bar = area.verticalScrollBar()
+            bar.setValue(0)
+            _wait(qapp, lambda: bar.maximum() > 200)
+            assert jump.isHidden()
+            bar.setValue(bar.maximum())
+
+            def span(widget):
+                top = widget.mapTo(area.viewport(), widget.rect().topLeft()).y()
+                return top, top + widget.height()
+
+            assert not jump.isHidden() and span(jump)[0] == span(board.stage)[1]
+            assert not any(chip.geometry().intersects(other.geometry()) for chip in jump.chips.values()
+                           for other in (*jump.chips.values(), jump.top_button) if other is not chip)
+            assert all(jump.rect().contains(chip.geometry()) and chip.width() > chip.text_width()
+                       for chip in jump.chips.values())
+            for key in ("volume", "lit", "scanline"):
+                bar.setValue(bar.maximum())
+                jump.chips[key].click()
+                _wait(qapp, lambda: 0 <= span(board.sections[key])[0] - span(jump)[1] <= 20)
+                qapp.processEvents()
+                assert board.current() == key and not jump.isHidden()
+                assert span(jump)[1] <= span(board.sections[key])[0]
+            jump.top_button.click()
+            _wait(qapp, lambda: bar.value() == 0)
+            assert jump.isHidden()
     finally:
         panel._effect_board.stage._feed.close()
         panel.close()

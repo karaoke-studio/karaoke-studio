@@ -1924,6 +1924,7 @@ class SubtitleRenderWindow(QWidget):
         self._transport_bar.previewQualityChanged.connect(self._on_preview_quality_changed)
         self._preview_window.livePreviewChanged.connect(self._save_persisted_state)
         self._preview_window.previewRefreshRequested.connect(self._flush_preview_style)
+        self._preview_panel.gpuPreviewChanged.connect(self._property_panel.set_gpu_preview_enabled)
         self._preview_panel.gpuFallback.connect(self._on_gpu_preview_fallback)
         self._preview_panel.skiaFallback.connect(self._on_skia_preview_fallback)
         self._preview_panel.skiaOmitted.connect(self._on_skia_preview_omitted)

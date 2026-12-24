@@ -89,6 +89,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.page_navigation im
     PropertyNavigationScrollArea,
     PropertyNavigationScrollButton,
 )
+from krok_helper.subtitle_render.frontend.properties.controls.scroll_edges import ScrollEdgeRepaint
 
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.band_presets import (
@@ -1255,6 +1256,7 @@ class PropertyPanel(QWidget):
         # Each builder finishes one page before starting the next. Give its
         # cards their final parent before adding hundreds of styled children.
         scroll, layout = _scroll_page(self._stack)
+        ScrollEdgeRepaint(scroll, self._stack)
         self._section_parent = scroll.widget()
         return scroll, layout
 
@@ -4299,6 +4301,13 @@ class PropertyPanel(QWidget):
     def select_effect(self, key: str) -> None:
         """在特效页选中一个特效（键见 ``effect_track.SLOTS``）。"""
         self._effect_board.select(key)
+
+    def set_gpu_preview_enabled(self, enabled: bool) -> None:
+        """特效舞台和预览窗口一样，跟随「使用 GPU 渲染字幕预览」。"""
+        self._gpu_preview = bool(enabled)
+        board = getattr(self, "_effect_board", None)
+        if board is not None and board.stage is not None:
+            board.stage.set_gpu_enabled(self._gpu_preview)
 
     def set_effect_lines(self, rows: tuple, effects: tuple, track: Optional[TimingTrack] = None) -> None:
         """歌词列表里选中的行号、各行的 ``LineEffects``，以及这些行所在的歌词。"""

@@ -262,22 +262,30 @@ def thumbnail_rows(prepared, width, height):
                                readings=tuple(_reading_rects(geometry, i, position)))
 
 
-class SkiaThumbnailRenderer:
-    """A raster Skia sidecar owned by one worker thread."""
+# Raster frames are independent, so a few native threads share a range.
+_RASTER_THREADS = min(4, max((os.cpu_count() or 2) // 2, 1))
 
-    def __init__(self, executable=None) -> None:
+
+class SkiaThumbnailRenderer:
+    """A Skia sidecar owned by one worker thread, raster unless ``selection`` says otherwise."""
+
+    def __init__(self, executable=None, *, selection: SkiaSelection | None = None) -> None:
         self._executable = executable
+        self._selection = selection or SkiaSelection("raster", "none", False)
         self._process: SkiaRendererProcess | None = None
         self._generation = 0
 
     def _ensure(self) -> SkiaRendererProcess:
         if self._process is None or not self._process.is_running:
             self.close()
-            process = SkiaRendererProcess(self._executable, selection=SkiaSelection("raster", "none", False),
-                                          response_timeout_s=10.0)
+            process = SkiaRendererProcess(self._executable, selection=self._selection, response_timeout_s=10.0)
             process.start()
             self._process = process
         return self._process
+
+    def start(self) -> None:
+        """Launch the sidecar ahead of the first clip."""
+        self._ensure()
 
     def open(self, clip: ThumbnailClip) -> tuple[ThumbnailRow, ...]:
         """Compile ``clip`` and return its measured rows; ``frames_at`` then draws any of its timestamps."""
@@ -315,7 +323,8 @@ class SkiaThumbnailRenderer:
     def _render_range(self, process, times) -> dict[int, QImage]:
         self._generation += 1
         generation = self._generation
-        process.start_render_range(times, generation=generation, threads=1,
+        gpu = process.skia_info.get("execution_target") == "gpu"
+        process.start_render_range(times, generation=generation, threads=1 if gpu else min(_RASTER_THREADS, len(times)),
                                    shm_key=f"krok-thumb-{os.getpid()}-{uuid.uuid4().hex}", ring_slots=len(times))
         frames: dict[int, QImage] = {}
         while True:

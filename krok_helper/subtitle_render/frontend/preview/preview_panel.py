@@ -24,6 +24,8 @@ class PreviewPanel(DropPanel):
     gpuFallback = Signal(str)
     skiaFallback = Signal(str)
     skiaOmitted = Signal(str)
+    gpuPreviewChanged = Signal(bool)
+    """用 GPU 还是 CPU 渲染预览；其他小预览跟着换。"""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(
@@ -49,6 +51,7 @@ class PreviewPanel(DropPanel):
         skia_fallback = getattr(self._canvas, "skiaFallback", None)
         if skia_fallback is not None:
             skia_fallback.connect(self.skiaFallback.emit)
+            skia_fallback.connect(lambda _reason: self.gpuPreviewChanged.emit(False))
         skia_omitted = getattr(self._canvas, "skiaOmitted", None)
         if skia_omitted is not None:
             skia_omitted.connect(self.skiaOmitted.emit)
@@ -114,6 +117,7 @@ class PreviewPanel(DropPanel):
         setter = getattr(self._canvas, "set_gpu_preview_enabled", None)
         if setter is None:
             return False
+        self.gpuPreviewChanged.emit(bool(enabled))
         return setter(bool(enabled)) is not False
 
     def current_subtitle_frame(self) -> QImage | None:
