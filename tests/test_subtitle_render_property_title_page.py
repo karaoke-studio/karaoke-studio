@@ -120,14 +120,8 @@ def test_a_title_dropped_in_the_middle_stays_there_when_its_text_changes():
 
 
 def test_an_opening_title_leaves_before_the_first_lyric():
-    title = purposes.purpose_title("opening", size=SIZE, first_lyric=5500)
+    title = purposes.opening_title(size=SIZE, first_lyric=5500)
     assert _spans(title) == [("head", 500, 5000)]
-
-
-def test_credits_list_the_tags_of_the_file():
-    tags = [("title", "A"), ("Lyrics", "B"), ("mix", "C")]
-    assert purposes.credits_text(tags) == "作词：{Lyrics}\nmix：{mix}"
-    assert purposes.credits_text([]).splitlines() == ["作词：", "作曲：", "编曲："]
 
 
 def test_a_template_fits_a_project_with_another_height():
@@ -358,13 +352,26 @@ def test_the_first_title_replaces_the_unused_one_of_a_new_project(make_board):
     unused = TitleOverlay(name="标题 1", enabled=False)
     board = make_board(unused)
     board.blank_provider = lambda: TitleOverlay(enabled=True)
-    board.add_purpose("corner")
-    assert [title.name for title in board.titles] == ["角落常驻"]
+    board.add_button.clicked.emit()
+    assert [(title.name, title.enabled) for title in board.titles] == [("标题 1", True)]
 
     changed = make_board(replace(unused, text_template="自己写的"))
     changed.blank_provider = board.blank_provider
-    changed.add_purpose("corner")
-    assert len(changed.titles) == 2
+    changed.add_button.clicked.emit()
+    assert [title.name for title in changed.titles] == ["标题 1", "标题 2"]
+
+
+def test_the_button_adds_a_blank_title_and_the_arrow_offers_the_other_one(make_board, monkeypatch):
+    board = make_board(TitleOverlay(name="a"))
+    shown = []
+    monkeypatch.setattr(board, "_popup", lambda menu, at: shown.append(menu))
+    QTest.mouseClick(board.add_button.button, Qt.MouseButton.LeftButton)
+    assert shown == [] and len(board.titles) == 2 and board.title.text_template == board.title.name
+    QTest.mouseClick(board.add_button.dropButton, Qt.MouseButton.LeftButton)
+    (menu,) = shown
+    assert [action.text() for action in menu.actions()] == ["空白标题", "开场曲名"] and len(board.titles) == 2
+    menu.actions()[1].trigger()
+    assert board.title.text_template == "{title}\n{artist}"
 
 
 def test_a_project_without_titles_offers_the_purposes(make_board):

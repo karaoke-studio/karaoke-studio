@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QPoint, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader
 from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import Action, FlowLayout, FluentIcon as FIF, PrimaryPushButton, RoundMenu
+from qfluentwidgets import Action, FlowLayout, FluentIcon as FIF, PrimarySplitPushButton, RoundMenu
 
 from ....domain.background import BackgroundSource, background_sequence_frame_path
 from ....domain.models import (
@@ -44,11 +44,11 @@ from ..controls.layout import plain_property_card
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..controls.widgets import style_pills
 from ..layout_preview import LayoutSource, VideoStill
-from ..text import bind, caption, t
+from ..text import bind, caption, icon_tip, t
 from . import placement, segments
 from .canvas import TitleCanvas
 from .picture import sprites, titles_clip
-from .purposes import PURPOSES, purpose_title, unique_name
+from .purposes import PURPOSES, opening_title, unique_name
 from .settings import ContentGroup, LookGroup, PlaceGroup, TimeGroup, small_button, tool_button
 from .track import TitleTrack, TrackRow
 
@@ -147,9 +147,11 @@ class TitleBoard(QWidget):
         tools = QHBoxLayout(actions)
         tools.setContentsMargins(0, 0, 0, 0)
         tools.setSpacing(4)
-        self.add_button = caption(PrimaryPushButton(FIF.ADD, "添加标题", self.track_card))
+        self.add_button = caption(PrimarySplitPushButton(FIF.ADD, "添加标题", self.track_card))
         self.add_button.setFixedHeight(32)
-        self.add_button.clicked.connect(lambda: self._popup(
+        self.add_button.clicked.connect(lambda: self.add_purpose("blank"))
+        icon_tip(self.add_button.dropButton, "选择要添加的标题")
+        self.add_button.dropDownClicked.connect(lambda: self._popup(
             self.add_menu(), self.add_button.mapToGlobal(QPoint(0, self.add_button.height() + 4))))
         self.copy_button = tool_button(FIF.COPY, "复制标题", lambda: self.duplicate(self.current), self.track_card)
         self.delete_button = tool_button(FIF.DELETE, "删除标题", lambda: self.remove(self.current), self.track_card)
@@ -177,7 +179,7 @@ class TitleBoard(QWidget):
 
     def _build_empty(self) -> QWidget:
         self.empty, layout = plain_property_card(self)
-        label = caption(QLabel("还没有标题，选一种用途开始", self.empty))
+        label = caption(QLabel("还没有标题", self.empty))
         themed(label, lambda: f"color: {palette().text_secondary}; font-size: 10pt;")
         layout.addWidget(label)
         host = QWidget(self.empty)
@@ -345,17 +347,18 @@ class TitleBoard(QWidget):
 
     def add_purpose(self, purpose: str) -> None:
         self._read_context()
-        blank = None
+        # The unused title of a new project goes away, so its name is free.
+        others = [] if self._only_an_unused_one() else self.titles
         if purpose == "blank":
             changes, added = self._controller.add_changes(
-                self.style_, self.blank_provider() if self.blank_provider is not None else None)
-            blank = changes["title_overlays"][added]
-            blank = replace(blank, text_template=blank.name)
-        lyrics = segments.joined(self.context.lyrics)
-        title = purpose_title(purpose, size=self._size, tags=self._tags(),
-                              first_lyric=lyrics[0][0] if lyrics else None, blank=blank)
-        if blank is None:
-            title = replace(title, name=unique_name(str(t(dict(PURPOSES)[purpose])), self.titles))
+                replace(self.style_, title_overlays=others),
+                self.blank_provider() if self.blank_provider is not None else None)
+            title = changes["title_overlays"][added]
+            title = replace(title, enabled=True, text_template=title.name)
+        else:
+            lyrics = segments.joined(self.context.lyrics)
+            title = replace(opening_title(size=self._size, first_lyric=lyrics[0][0] if lyrics else None),
+                            name=unique_name(str(t(dict(PURPOSES)[purpose])), others))
         self._insert(self.style_, title, len(self.titles))
 
     def add_template(self, template) -> None:
