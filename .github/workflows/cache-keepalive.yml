@@ -27,10 +27,12 @@ jobs:
             runner: windows-latest
             qt_dir: msvc2022_64
             msvc_bin: Hostx64/x64
+            lock: native/subtitle_renderer/skia.lock.json
           - arch: arm64
             runner: windows-11-arm
             qt_dir: msvc2022_arm64
             msvc_bin: Hostarm64/arm64
+            lock: native/subtitle_renderer/skia-windows-arm64.lock.json
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout cache key files
@@ -38,6 +40,7 @@ jobs:
         with:
           sparse-checkout: |
             native/subtitle_renderer/skia.lock.json
+            native/subtitle_renderer/skia-windows-arm64.lock.json
             scripts/skia_build/configuration.py
             scripts/build_pedalboard_arm64.py
           sparse-checkout-cone-mode: false
@@ -46,7 +49,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/krok-helper/skia-deps
-          key: skia-m150-windows-${{ matrix.arch }}-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          key: skia-m150-windows-${{ matrix.arch }}-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', matrix.lock, 'scripts/skia_build/configuration.py') }}
           lookup-only: true
           fail-on-cache-miss: true
 
@@ -62,7 +65,7 @@ jobs:
         id: msvc
         shell: powershell
         run: |
-          $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
+          $lock = Get-Content '${{ matrix.lock }}' -Raw | ConvertFrom-Json
           $version = $lock.toolchains.'windows-${{ matrix.arch }}'.msvc
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $installPath = & $vswhere -latest -property installationPath

@@ -66,7 +66,7 @@ def configure(lock: dict, root: Path, system: str, arch: str, gpu: str | None,
             Path(i["installationPath"]) / "VC/Tools/MSVC" / msvc / "include"
         ).exists()), None)
         if vc is None:
-            raise RuntimeError(f"MSVC {msvc} from skia.lock.json not installed")
+            raise RuntimeError(f"MSVC {msvc} from the Skia lock file not installed")
         sdk = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Windows Kits/10"
         if not (sdk / "Include" / sdk_version / "um/Windows.h").exists():
             raise RuntimeError(f"Windows SDK {sdk_version} not installed")

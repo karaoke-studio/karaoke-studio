@@ -12,6 +12,7 @@ import argparse
 import struct
 import sys
 from pathlib import Path
+from typing import BinaryIO
 
 ARM64 = 0xAA64
 MACHINES = {0x014C: "x86", 0x8664: "x64", ARM64: "arm64"}
@@ -24,9 +25,9 @@ EMULATED = {
 SUFFIXES = {".exe", ".dll", ".pyd"}
 
 
-def pe_machine(path: Path) -> int | None:
+def pe_machine(opened: BinaryIO) -> int | None:
     """Return the PE machine type, or None when the file is not a PE image."""
-    with path.open("rb") as stream:
+    with opened as stream:
         header = stream.read(64)
         if len(header) < 64 or header[:2] != b"MZ":
             return None
@@ -43,7 +44,7 @@ def foreign_binaries(root: Path) -> list[str]:
         if path.suffix.lower() not in SUFFIXES or not path.is_file():
             continue
         relative = path.relative_to(root).as_posix()
-        machine = pe_machine(path)
+        machine = pe_machine(path.open("rb"))
         if machine in (None, ARM64) or relative in EMULATED:
             continue
         found.append(f"{relative} ({MACHINES.get(machine, hex(machine))})")

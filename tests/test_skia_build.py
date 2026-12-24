@@ -12,6 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import build_skia_renderer  # noqa: E402
 from skia_build import configuration  # noqa: E402
 from skia_build.configuration import gn_text, validate_selection  # noqa: E402
 from skia_build.sources import checkout, download, sha256  # noqa: E402
@@ -76,6 +77,19 @@ def test_windows_host_follows_the_interpreter_not_the_cpu(monkeypatch, interpret
     assert configuration.host_platform() == ("windows", arch)
 
 
+def test_windows_arm64_toolchain_leaves_the_other_platforms_fingerprint_alone():
+    shared = json.loads(build_skia_renderer.LOCK.read_text(encoding="utf-8"))
+    lock, digests = build_skia_renderer.load_lock("windows", "x64")
+    assert (lock, digests) == (shared, {"lock_sha256": sha256(build_skia_renderer.LOCK)})
+    lock, digests = build_skia_renderer.load_lock("windows", "arm64")
+    arm64 = lock["toolchains"].pop("windows-arm64")
+    assert lock == shared
+    assert digests["windows_arm64_lock_sha256"] == sha256(build_skia_renderer.WINDOWS_ARM64_LOCK)
+    assert arm64["crt"] == "MD" and arm64["llvm_url"].endswith("-woa64.exe")
+    for name in ("msvc", "sdk", "llvm_version"):
+        assert arm64[name] == shared["toolchains"]["windows-x64"][name]
+
+
 def test_lock_uses_immutable_official_source_and_tool_digests():
     lock = json.loads((ROOT / "native/subtitle_renderer/skia.lock.json").read_text())
     assert lock["skia"]["url"] == "https://skia.googlesource.com/skia.git"
@@ -86,8 +100,7 @@ def test_lock_uses_immutable_official_source_and_tool_digests():
         for tool in platform.values():
             assert re.fullmatch("[0-9a-f]{64}", tool["sha256"])
             assert re.fullmatch("[0-9a-f]{64}", tool["binary_sha256"])
-    for arch in ("x64", "arm64"):
-        assert lock["toolchains"][f"windows-{arch}"]["crt"] == "MD"
+    assert lock["toolchains"]["windows-x64"]["crt"] == "MD"
     assert lock["common_args"]["skia_use_gl"] is False
     assert lock["common_args"]["skia_use_freetype"] is True
 

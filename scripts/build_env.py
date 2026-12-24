@@ -107,6 +107,7 @@ def main() -> int:
             [*uv, "pip", "install", "--python", str(python), "--no-deps", str(pedalboard)],
             check=True,
         )
+        subprocess.run([str(python), "-c", build_pedalboard_arm64.SMOKE], check=True)
     # Fails loudly if the venv could still see the base interpreter's packages.
     subprocess.run(
         [

@@ -13,6 +13,7 @@ on:
       - main
     paths:
       - native/subtitle_renderer/skia.lock.json
+      - native/subtitle_renderer/skia-windows-arm64.lock.json
       - scripts/skia_build/configuration.py
       - scripts/build_pedalboard_arm64.py
       - .github/workflows/release.yml
@@ -34,8 +35,11 @@ permissions:
 jobs:
   build-windows:
     # x64 与 ARM64 各出一个独立的包。打包架构由 Setup Python 装的 Python 决定，
-    # 它跟随 runner（见 scripts/build_windows.bat）。x64 的缓存键与产物名保持原样。
+    # 它跟随 runner（见 scripts/build_windows.bat）。x64 的产物名保持原样。
+    # ARM64 失败不能拦住其他平台发版：continue-on-error 让后续 job 照常运行，
+    # 有没有产出由 windows-arm64-package 说明，修好后重跑失败的 job 会补传。
     name: Build Windows ${{ matrix.arch }}
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -47,6 +51,7 @@ jobs:
             qt_dir: msvc2022_64
             msvc_component: x86.x64
             msvc_bin: Hostx64/x64
+            lock: native/subtitle_renderer/skia.lock.json
           - arch: arm64
             runner: windows-11-arm
             asset: KaraokeStudio-windows-arm64
@@ -54,6 +59,7 @@ jobs:
             qt_dir: msvc2022_arm64
             msvc_component: ARM64
             msvc_bin: Hostarm64/arm64
+            lock: native/subtitle_renderer/skia-windows-arm64.lock.json
     runs-on: ${{ matrix.runner }}
 
     steps:
@@ -138,7 +144,7 @@ jobs:
         with:
           path: ~/.cache/krok-helper/skia-deps
           # v2：不含 LLVM 安装包（见下方保存前的清理步骤）。
-          key: skia-m150-windows-${{ matrix.arch }}-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', 'scripts/skia_build/configuration.py') }}
+          key: skia-m150-windows-${{ matrix.arch }}-v2-${{ hashFiles('native/subtitle_renderer/skia.lock.json', matrix.lock, 'scripts/skia_build/configuration.py') }}
 
       # Skia sidecar 链接的 aqt Qt SDK：命中时 ensure_qt_sdk.ps1 检测到 Qt Quick 已在就跳过下载。
       - name: Restore Qt SDK for the Skia sidecar
@@ -158,7 +164,7 @@ jobs:
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         run: |
-          $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
+          $lock = Get-Content '${{ matrix.lock }}' -Raw | ConvertFrom-Json
           $version = $lock.toolchains.'windows-${{ matrix.arch }}'.msvc
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $installPath = & $vswhere -latest -property installationPath
@@ -186,7 +192,7 @@ jobs:
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         run: |
-          $lock = Get-Content native/subtitle_renderer/skia.lock.json -Raw | ConvertFrom-Json
+          $lock = Get-Content '${{ matrix.lock }}' -Raw | ConvertFrom-Json
           $spec = $lock.toolchains.'windows-${{ matrix.arch }}'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $roots = & $vswhere -all -products * -property installationPath
@@ -230,6 +236,8 @@ jobs:
 
       - name: Build Windows package
         if: inputs.reuse_windows_run_id == ''
+        # 卡住的 ARM64 构建也不能一直拖着发版。
+        timeout-minutes: ${{ matrix.arch == 'arm64' && 75 || 360 }}
         shell: cmd
         env:
           CI: "1"
@@ -300,6 +308,26 @@ jobs:
             ${{ matrix.dist }}/${{ matrix.asset }}-v2.json
             ${{ matrix.dist }}/${{ matrix.asset }}-v2.json.sig
             ${{ matrix.dist }}/${{ matrix.asset }}-delta-*.zip
+
+  windows-arm64-package:
+    name: Windows ARM64 package status
+    needs: build-windows
+    runs-on: ubuntu-latest
+    outputs:
+      available: ${{ steps.find.outputs.available }}
+    steps:
+      - name: Look for the ARM64 package
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=KaraokeStudio-windows-arm64" --jq .total_count)
+          if [ "$count" -gt 0 ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=没有 ARM64 包::Windows ARM64 构建失败，本次发版不含 ARM64 包，其他平台不受影响。"
+          fi
 
   build-macos:
     name: Build macOS
@@ -586,6 +614,7 @@ jobs:
       queue: max
     needs:
       - build-windows
+      - windows-arm64-package
       - build-macos
       - build-linux
     runs-on: ubuntu-latest
@@ -623,6 +652,7 @@ jobs:
           path: release-assets/windows
 
       - name: Download Windows ARM64 artifact
+        if: needs.windows-arm64-package.outputs.available == 'true'
         uses: actions/download-artifact@v4
         with:
           name: KaraokeStudio-windows-arm64

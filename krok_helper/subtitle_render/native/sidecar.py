@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from krok_helper.messages import SourceMessage
+from krok_helper.process_arch import process_arch
 from krok_helper.process_priority import lower_process_priority
 from krok_helper.subtitle_render.engine.export.progress_watchdog import (
     sidecar_send_stall_grace_s,
@@ -653,7 +654,7 @@ def _sidecar_qt_bin_dir(executable_path: Path) -> Path | None:
         / "krok-helper"
         / "qt"
         / qVersion()
-        / "msvc2022_64"
+        / f"msvc2022_{'arm64' if process_arch() == 'arm64' else '64'}"
         / "bin"
     )
     if (qt_bin / "Qt6Core.dll").is_file():

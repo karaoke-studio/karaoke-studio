@@ -151,16 +151,6 @@
       "compiler_sha256": "812f6a0e80a5541108c0f4ae31121bcd5b692707041ac83a86e595f4729f5c8a",
       "linker_sha256": "89c1209acd8d69b83d7c1a95173c59f036890de4cce713b508270ec4ac71c795"
     },
-    "windows-arm64": {
-      "msvc": "14.50.35717",
-      "sdk": "10.0.26100.0",
-      "crt": "MD",
-      "llvm_version": "21.1.8",
-      "llvm_url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/LLVM-21.1.8-woa64.exe",
-      "llvm_sha256": "1a770a49460b73667c1750b79f90e7027ead468f966c5d30e180cae19f61d91e",
-      "compiler_sha256": "7de7a2eb98dba8e868b10a8129fcac7909490a2941757374b9bfad8aee8f42dc",
-      "linker_sha256": "18bc49b68fbdd7865cdb124205aa4456d786dd278fb8ee3270477df30816c4ac"
-    },
     "linux-x64": {
       "compiler": "clang++",
       "major": 21,

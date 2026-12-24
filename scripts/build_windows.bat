@@ -48,13 +48,13 @@ if not defined TARGET_ARCH (
 set "DIST_PATH=dist\windows"
 set "ASSET_BASE=KaraokeStudio-windows"
 set "QT_SDK_DIR=msvc2022_64"
-set "BASS_DATA=%SUG_PACKAGE%\bass;strange_uta_game\bass"
+set "BASS_DIR=x64"
 set "VC_RUNTIME='msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll'"
 if "%TARGET_ARCH%"=="arm64" (
     set "DIST_PATH=dist\windows-arm64"
     set "ASSET_BASE=KaraokeStudio-windows-arm64"
     set "QT_SDK_DIR=msvc2022_arm64"
-    set "BASS_DATA=%CD%\native\bass\windows-arm64;strange_uta_game\bass\x64"
+    set "BASS_DIR=windows_arm64"
     rem vcruntime140_1.dll only exists for x64; ARM64 programs never import it.
     set "VC_RUNTIME='msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll'"
 )
@@ -169,7 +169,7 @@ echo Building Windows package...
     --add-data "%CD%\krok_helper\subtitle_render\frontend\preview\*.qml;krok_helper/subtitle_render/frontend/preview" ^
     --add-data "%SUG_PACKAGE%\config;strange_uta_game\config" ^
     --add-data "%SUG_PACKAGE%\resource;strange_uta_game\resource" ^
-    --add-data "%BASS_DATA%" ^
+    --add-data "%SUG_PACKAGE%\bass;strange_uta_game\bass" ^
     --add-binary "%CD%\build\vendor\aria2\aria2c.exe;tools\aria2" ^
     --add-data "%CD%\build\vendor\aria2\COPYING;tools\aria2" ^
     --add-data "%CD%\build\vendor\aria2\LICENSE.OpenSSL;tools\aria2" ^
@@ -471,22 +471,17 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM SUG only carries x64/x86 BASS and always loads bass\x64 on 64-bit Windows. An ARM64
-REM process cannot load those and would fall back to sounddevice, so the ARM64 package gets
-REM the official ARM64 build under the same folder name; the submodule stays untouched.
-REM sounddevice bundles PortAudio for every CPU; only the ARM64 files are usable here.
+REM SUG carries BASS for every platform and sounddevice bundles PortAudio for every CPU; an
+REM ARM64 process can only load the ARM64 files.
 if not "%TARGET_ARCH%"=="arm64" goto after_arm64_bass
 echo Keeping only ARM64 audio libraries...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ErrorActionPreference = 'Stop';" ^
-    "$bass = Join-Path (Resolve-Path '%APP_DIST%') '_internal\strange_uta_game\bass';" ^
-    "if (Test-Path -LiteralPath $bass) { Remove-Item -LiteralPath $bass -Recurse -Force };" ^
-    "$target = New-Item -ItemType Directory -Path (Join-Path $bass 'x64') -Force;" ^
-    "Copy-Item -Path 'native\bass\windows-arm64\*.dll' -Destination $target.FullName -Force;" ^
+    "Get-ChildItem -LiteralPath (Join-Path (Resolve-Path '%APP_DIST%') '_internal\strange_uta_game\bass') | Where-Object { $_.Name -ne '%BASS_DIR%' } | Remove-Item -Recurse -Force;" ^
     "Get-ChildItem -Path (Join-Path (Resolve-Path '%APP_DIST%') '_internal\_sounddevice_data\portaudio-binaries') -Filter '*.dll' | Where-Object { $_.Name -notlike '*arm64*' } | Remove-Item -Force"
 if errorlevel 1 (
     echo.
-    echo Failed to install the ARM64 audio libraries.
+    echo Failed to remove the audio libraries for other CPUs.
     if not defined IS_CI pause
     exit /b 1
 )
@@ -521,8 +516,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "  'jieba\dict.txt'," ^
     "  'strange_uta_game\resource\icon.ico'," ^
     "  'strange_uta_game\resource\sounds\press.wav'," ^
-    "  'strange_uta_game\bass\x64\bass.dll'," ^
-    "  'strange_uta_game\bass\x64\bass_fx.dll'," ^
+    "  'strange_uta_game\bass\%BASS_DIR%\bass.dll'," ^
+    "  'strange_uta_game\bass\%BASS_DIR%\bass_fx.dll'," ^
     "  'Updater.exe'," ^
     "  'krok_subtitle_renderer.exe'," ^
     "  'krok_skia_subtitle_renderer.exe'," ^

@@ -21,6 +21,19 @@ from skia_build.provenance import (elf_runtime_versions, native_needs_clean, rec
 
 REPO = Path(__file__).resolve().parents[1]
 LOCK = REPO / "native/subtitle_renderer/skia.lock.json"
+# Kept apart: the digest of the shared lock is part of every platform's fingerprint, so an entry
+# added there would force a full Skia rebuild everywhere.
+WINDOWS_ARM64_LOCK = LOCK.with_name("skia-windows-arm64.lock.json")
+
+
+def load_lock(system: str, arch: str) -> tuple[dict, dict]:
+    """Return the pinned inputs of one platform and the file digests that identify them."""
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    digests = {"lock_sha256": sha256(LOCK)}
+    if (system, arch) == ("windows", "arm64"):
+        lock["toolchains"] |= json.loads(WINDOWS_ARM64_LOCK.read_text(encoding="utf-8"))["toolchains"]
+        digests["windows_arm64_lock_sha256"] = sha256(WINDOWS_ARM64_LOCK)
+    return lock, digests
 
 
 def arguments(argv=None):
@@ -75,7 +88,7 @@ def run(command, *, cwd=None):
 
 def main(argv=None) -> int:
     options = arguments(argv)
-    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    lock, lock_digests = load_lock(options.platform, options.arch)
     # abspath preserves an explicitly supplied ASCII junction on Windows; resolve() doesn't.
     root = Path(os.path.abspath(options.cache_dir))
     source = fetch_sources(root, lock, options.cpu_only)
@@ -100,7 +113,7 @@ def main(argv=None) -> int:
         # Qt only affects this project's preview module, never the Skia objects, so it belongs
         # to the native fingerprint: switching Qt must not force a full Skia rebuild.
         qt_identity = {"qt_sdk_config_sha256": sha256(config), "qt_root": options.qt_root.as_posix()}
-    identity |= {"lock_sha256": sha256(LOCK), "gn_args": gn_args,
+    identity |= lock_digests | {"gn_args": gn_args,
                  "gn_sha256": sha256(binaries["gn"]), "ninja_sha256": sha256(binaries["ninja"]),
                  "python_version": sys.version, "python_sha256": sha256(Path(sys.executable))}
     cmake = executable("cmake")
@@ -155,7 +168,8 @@ def main(argv=None) -> int:
          *(["--clean-first"] if options.clean or clean_native else [])])
     ctest = str(Path(cmake).with_name("ctest.exe" if system == "windows" else "ctest"))
     run([ctest, "--test-dir", native_output, "--output-on-failure"])
-    if renderer_digest(REPO) != native_identity["renderer_sources_sha256"] or sha256(LOCK) != identity["lock_sha256"]:
+    if renderer_digest(REPO) != native_identity["renderer_sources_sha256"] or \
+            load_lock(options.platform, options.arch)[1] != lock_digests:
         raise RuntimeError("Build inputs changed during compilation; rerun before publishing evidence")
     artifacts = {}
     if system == "windows":
