@@ -13,6 +13,9 @@ param(
 # against and prints its root. Kept apart from the Direct2D smoke so the Skia
 # build keeps its SDK once the Direct2D sidecar retires.
 $ErrorActionPreference = "Stop"
+# Load modules from the system folder only: the ARM64 runner rescans every module
+# folder at each start, about 23 s (see PS_INIT in build_windows.bat).
+$env:PSModulePath = "$PSHOME\Modules"
 
 # Native and PyQt must use the same Qt minor version or glyph metrics and
 # antialiasing can silently diverge.

@@ -71,6 +71,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           # hdiffpatch 没有 ARM64 的现成包，现编时要替换只有 x86 才有的指令（见 scripts/build_env.py）。
           if ('${{ inputs.arch }}' -eq 'arm64') { $env:CL = '/D_mm_pause#__yield' }
           python -m pip install hdiffpatch==2.6.0 pillow
@@ -84,6 +85,7 @@ jobs:
       - name: Use the package
         shell: powershell
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           python scripts/check_windows_package.py "package/$env:ASSET.zip" --platform windows-${{ inputs.arch }} --work "$env:RUNNER_TEMP/check" --results check-results
 
       - name: Report success

@@ -65,6 +65,7 @@ jobs:
         id: msvc
         shell: powershell
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           $lock = Get-Content '${{ matrix.lock }}' -Raw | ConvertFrom-Json
           $version = $lock.toolchains.'windows-${{ matrix.arch }}'.msvc
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"

@@ -228,7 +228,9 @@ def compare_trees(installed: Path, expected: Path, *, extras_allowed: bool) -> l
 
 def stop_programs(folder: Path) -> None:
     """End what this check started: only programs that live inside its own folder."""
+    # The first statement avoids a 23 s module scan on the ARM64 runner (PS_INIT in build_windows.bat).
     subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "$env:PSModulePath = $PSHOME + '\\Modules'; "
                     "Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($env:CHECK_ROOT) } | "
                     "Stop-Process -Force -ErrorAction SilentlyContinue"], env=os.environ | {"CHECK_ROOT": str(folder)})
     time.sleep(2)

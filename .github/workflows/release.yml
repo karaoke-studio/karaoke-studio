@@ -32,6 +32,8 @@ permissions:
   actions: read
   contents: write
 
+# shell: powershell 的步骤第一行都把 PSModulePath 限定到系统目录：windows-11-arm 每次启动
+# PowerShell 都会重新扫描全部模块，不加这行每步多等约 23 秒（actions/runner-images#14830）。
 jobs:
   build-windows:
     # x64 与 ARM64 各出一个独立的包。打包架构由 Setup Python 装的 Python 决定，
@@ -76,6 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ inputs.reuse_windows_run_id }}
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           if ($env:SOURCE_RUN_ID -notmatch '^\d+$') { throw 'Invalid source run ID.' }
           $sourceRun = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN_ID" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw 'Cannot read source run.' }
@@ -106,6 +109,7 @@ jobs:
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           python -m pip install uv==0.13.13
           uv pip install --python (python -c "import sys; print(sys.executable)") cmake ninja
 
@@ -120,6 +124,7 @@ jobs:
           ASSET: ${{ matrix.asset }}
           PREV_DIR: ${{ matrix.dist }}/prev
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           New-Item -ItemType Directory -Force $env:PREV_DIR | Out-Null
           $releaseJson = gh release view --repo $env:GITHUB_REPOSITORY --json tagName,assets
           if ($LASTEXITCODE -ne 0) { Write-Host 'No previous release found; first-v2 full release.'; exit 0 }
@@ -164,6 +169,7 @@ jobs:
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           $lock = Get-Content '${{ matrix.lock }}' -Raw | ConvertFrom-Json
           $version = $lock.toolchains.'windows-${{ matrix.arch }}'.msvc
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -192,6 +198,7 @@ jobs:
         if: inputs.reuse_windows_run_id == ''
         shell: powershell
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           $lock = Get-Content '${{ matrix.lock }}' -Raw | ConvertFrom-Json
           $spec = $lock.toolchains.'windows-${{ matrix.arch }}'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -250,7 +257,9 @@ jobs:
       - name: Drop LLVM installer before caching Skia
         if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
         shell: powershell
-        run: Remove-Item "$HOME\.cache\krok-helper\skia-deps\downloads\LLVM-*.exe" -Force -ErrorAction SilentlyContinue
+        run: |
+          $env:PSModulePath = "$PSHOME\Modules"
+          Remove-Item "$HOME\.cache\krok-helper\skia-deps\downloads\LLVM-*.exe" -Force -ErrorAction SilentlyContinue
 
       - name: Save Skia dependencies
         if: inputs.reuse_windows_run_id == '' && github.ref == 'refs/heads/main' && steps.skia-cache.outputs.cache-hit != 'true'
@@ -290,6 +299,7 @@ jobs:
           KROK_SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
           KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
         run: |
+          $env:PSModulePath = "$PSHOME\Modules"
           $deltaArgs = @('--platform', 'windows-${{ matrix.arch }}', '--dist-root', '${{ matrix.dist }}', '--prev-dir', '${{ matrix.dist }}/prev', '--tree-dir', '${{ matrix.dist }}/release-tree/Lin-K Lyrics', '--files-index', '${{ matrix.dist }}/release-tree-files.json')
           if ($env:KROK_PREV_TAG) { $deltaArgs += @('--prev-tag', $env:KROK_PREV_TAG) }
           build\pkg-venv\Scripts\python.exe scripts/build_delta.py @deltaArgs --require-signature

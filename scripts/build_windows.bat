@@ -23,6 +23,10 @@ set "PYQT6_BINDING_VERSION=6.11.0"
 set "PYQT6_QT_VERSION=6.11.0"
 set "IS_CI="
 if defined CI set "IS_CI=1"
+rem 每段 PowerShell 命令先执行这一句，只从系统目录加载模块。GitHub 的 ARM64 机器每次启动
+rem 都会重新扫描全部模块，不加这句每段多等约 23 秒（actions/runner-images#14830）。
+rem 只有写在命令里才有效，启动前设置环境变量没有用。
+set "PS_INIT=$env:PSModulePath = $PSHOME + '\Modules';"
 set "UPDATER_LOG=build\updater-build.log"
 set "UPDATER_RC=build\updater-build.rc"
 if "%~1"==":build_updater_bg" goto build_updater_bg
@@ -123,7 +127,7 @@ if errorlevel 1 (
 if not exist "%DIST_PATH%" mkdir "%DIST_PATH%"
 if not exist "%WORK_PATH%" mkdir "%WORK_PATH%"
 if not exist "%SPEC_PATH%" mkdir "%SPEC_PATH%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "Get-ChildItem -LiteralPath '%SPEC_PATH%' -Filter '*.spec' -File -ErrorAction SilentlyContinue | Remove-Item -Force"
 
 echo Waiting for the background Updater.exe build...
@@ -285,7 +289,7 @@ REM （qgif.dll）：两个 imageformats 插件都必须留着，删掉会让动
 REM imageformats\qtiff.dll 也必须留着：字幕页的图片选择框都列出 *.tif/*.tiff，
 REM Skia sidecar 用 QImageReader 读素材，没有它 TIFF 指示灯/图片填充一律读不出。
 echo Trimming Windows package...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$root = Resolve-Path '%BUILD_DIST%\_internal';" ^
     "$qtRoot = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'PyQt6' -ErrorAction SilentlyContinue) + @(Get-ChildItem -LiteralPath $root -Directory -Filter 'PySide6' -ErrorAction SilentlyContinue) | Select-Object -First 1;" ^
     "if (-not $qtRoot) { Write-Host 'PyQt6 directory not found, skipping trim.'; exit 0 };" ^
@@ -314,7 +318,7 @@ REM C++ 扩展在运行新代码路径（如 MP3 编码）时会在旧 MSVCP140.
 REM （0xc0000005，windowed 应用表现为无声闪退）。这里用构建机 System32 的
 REM 新版运行时覆盖，并设版本下限防止未来 PyQt6 升级再次带入旧文件。
 echo Refreshing bundled MSVC runtime DLLs...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$qtBin = '%BUILD_DIST%\_internal\PyQt6\Qt6\bin';" ^
     "if (-not (Test-Path -LiteralPath $qtBin -PathType Container)) { Write-Host 'Qt6 bin not found, skipping MSVC runtime refresh.'; exit 0 };" ^
     "$minVersion = [version]'14.38.0.0';" ^
@@ -341,7 +345,7 @@ if errorlevel 1 (
 )
 
 echo Renaming Windows package...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$distRoot = Resolve-Path '%DIST_PATH%';" ^
     "$buildDir = Join-Path $distRoot '%BUILD_NAME%';" ^
     "$targetDir = Join-Path $distRoot '%APP_NAME%';" ^
@@ -370,7 +374,7 @@ if errorlevel 1 goto SkipLegacyCopy
 set "LEGACY_APP_REQUIRED=1"
 
 echo Creating legacy-name EXE copy for existing installs...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
     "$primary = Join-Path $targetDir ('%APP_NAME%' + '.exe');" ^
     "$legacy = Join-Path $targetDir ('%LEGACY_APP_NAME%' + '.exe');" ^
@@ -391,7 +395,7 @@ echo Skipping legacy-name EXE copy - versions from 4.4.0 ship Lin-K Lyrics.exe o
 :AfterLegacyCopy
 
 echo Copying Updater.exe...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
     "$updater = Resolve-Path 'krok_helper\updater_app\dist\Updater.exe';" ^
     "$skiaDir = Resolve-Path '%SKIA_NATIVE_DIR%';" ^
@@ -421,7 +425,7 @@ REM 根目录没有运行时就会用到用户系统里可能更旧的 VC++ 运�
 REM 可能崩溃，例如 14.40 起的 std::mutex）。这里从构建机 System32 复制同组运行时
 REM 到根目录（app-local 部署），版本不得低于 sidecar 的编译工具集下限 14.50。
 echo Copying VC++ runtime beside the subtitle renderers...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
     "$minVersion = [version]'14.50.0.0';" ^
     "foreach ($name in @(%VC_RUNTIME%)) {" ^
@@ -447,7 +451,7 @@ REM submodule 源码树补复制到同相对路径（剔除 __pycache__/.pyc）�
 REM 依赖分析、不改 worker 代码（frozen 应用自身 import 仍走 PYZ，
 REM FrozenImporter 优先于路径查找，不受该目录影响）。
 echo Copying SUG source tree for the AI timing worker...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
     "$src = (Resolve-Path '%SUG_PACKAGE%').Path;" ^
     "$dst = Join-Path $targetDir '_internal\strange_uta_game';" ^
@@ -475,7 +479,7 @@ REM SUG carries BASS for every platform and sounddevice bundles PortAudio for ev
 REM ARM64 process can only load the ARM64 files.
 if not "%TARGET_ARCH%"=="arm64" goto after_arm64_bass
 echo Keeping only ARM64 audio libraries...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$ErrorActionPreference = 'Stop';" ^
     "Get-ChildItem -LiteralPath (Join-Path (Resolve-Path '%APP_DIST%') '_internal\strange_uta_game\bass') | Where-Object { $_.Name -ne '%BASS_DIR%' } | Remove-Item -Recurse -Force;" ^
     "Get-ChildItem -Path (Join-Path (Resolve-Path '%APP_DIST%') '_internal\_sounddevice_data\portaudio-binaries') -Filter '*.dll' | Where-Object { $_.Name -notlike '*arm64*' } | Remove-Item -Force"
@@ -488,7 +492,7 @@ if errorlevel 1 (
 :after_arm64_bass
 
 echo Validating Windows package contents...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$targetDir = Resolve-Path '%APP_DIST%';" ^
     "$internal = Join-Path $targetDir '_internal';" ^
     "$legacyFiles = @();" ^
@@ -558,7 +562,7 @@ if errorlevel 1 (
 :after_arch_check
 
 echo Validating packaged multiprocessing spawn...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$exe = Resolve-Path '%APP_DIST%\%APP_NAME%.exe';" ^
     "$process = Start-Process -FilePath $exe -ArgumentList '--package-spawn-smoke' -WindowStyle Hidden -Wait -PassThru;" ^
     "if ($process.ExitCode -ne 0) { Write-Host ('Packaged spawn smoke failed with exit code ' + $process.ExitCode); exit 1 };" ^
@@ -571,7 +575,7 @@ if errorlevel 1 (
 )
 
 echo Validating packaged Skia subtitle renderer...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS_INIT%" ^
     "$exe = Resolve-Path '%APP_DIST%\%APP_NAME%.exe';" ^
     "$process = Start-Process -FilePath $exe -ArgumentList '--package-skia-smoke' -WindowStyle Hidden -Wait -PassThru;" ^
     "if ($process.ExitCode -ne 0) { Write-Host ('Packaged Skia subtitle smoke failed with exit code ' + $process.ExitCode); exit 1 };" ^
