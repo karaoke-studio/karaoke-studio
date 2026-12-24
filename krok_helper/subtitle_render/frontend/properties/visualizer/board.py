@@ -14,9 +14,10 @@ from ....domain.audio_visualizer import (
     MODE_ELEMENTS, MODE_SCENE, AudioVisualizerConfig, new_visualizer_config, with_edited_song,
 )
 from ....domain.models import Style
+from ....domain.player_scenes import player_elements, player_scene_of
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, VISUALIZER_ELEMENTS, VisualizerElements,
-    fitted, with_spectrum_style,
+    PLAYER_COVERS, cover_aspect, fitted, with_spectrum_style,
 )
 from ....engine.layout.line.style import line_layout_index
 from ....engine.value_signature import value_signature
@@ -30,9 +31,10 @@ from ..text import bind
 from ..titles.board import TitleContext
 from ..titles.settings import small_button
 from .canvas import Frame, Picture
-from .clips import THUMB_SIZE, PictureLine, centered, element_clip, picture_width, style_clip
+from .clips import THUMB_SIZE, PictureLine, centered, element_clip, picture_width, player_clip, style_clip
 from .colors import FOLLOWING, follow_background, frame_pixels
 from .library import SpectrumLibrary
+from .players import PlayerGallery
 from .settings import CoverSettings, ProgressSettings, SpectrumSettings, TitleSettings
 from .stage import ElementTabs, VisualizerStage
 from .styles import StyleEntry, StyleStrip
@@ -56,6 +58,8 @@ class VisualizerBoard(QWidget):
         self._host = host
         self._make_scene_editor = scene_editor
         self.scene_editor = None
+        self._fresh = True
+        self._unplaced = False
         self.config = new_visualizer_config()
         self.current = ELEMENT_SPECTRUM
         self.context = TitleContext()
@@ -127,13 +131,15 @@ class VisualizerBoard(QWidget):
         column.setSpacing(10)
         self._stage_slot = QWidget(view)
         column.addWidget(self._stage_slot)
+        self.players = PlayerGallery(view)
+        column.addWidget(self.players)
         self.tabs = ElementTabs(view)
         column.addWidget(self.tabs)
         self.settings = {
             ELEMENT_SPECTRUM: SpectrumSettings(self._host, view), ELEMENT_PROGRESS: ProgressSettings(self._host, view),
             ELEMENT_COVER: CoverSettings(self._host, view), ELEMENT_TITLE: TitleSettings(self._host, view),
         }
-        self.style_card = EffectSection("样式", view)
+        self.style_card = EffectSection("频谱样式", view)
         self.styles = StyleStrip(self.style_card)
         self.style_card.content_layout.setContentsMargins(12, 10, 12, 10)
         self.style_card.content_layout.addWidget(self.styles)
@@ -150,6 +156,8 @@ class VisualizerBoard(QWidget):
         self.mode.changed.connect(self._change_mode)
         self.tabs.picked.connect(self.select)
         self.tabs.toggled.connect(self._toggle_element)
+        self.players.picked.connect(self._pick_player)
+        self.players.opened.connect(self._redraw.start)
         self.styles.picked.connect(self._pick_style)
         for name, section in self.settings.items():
             section.changed.connect(lambda values, final, key=name: self._change(key, values, final))
@@ -177,7 +185,9 @@ class VisualizerBoard(QWidget):
         if self.scene_editor is not None:
             self.scene_editor.discard_pending()
         self._recolor_later, self._trial = False, None
-        self.config = (config or new_visualizer_config()).normalized()
+        self._fresh = config is None
+        self.config = (config or new_visualizer_config(self._aspect())).normalized()
+        self._unplaced = self.config.mode == MODE_SCENE and self.elements == VisualizerElements()
         self._show()
 
     def set_audio(self, available: bool, *, video: bool = False) -> None:
@@ -192,6 +202,8 @@ class VisualizerBoard(QWidget):
         if tuple(size) == self._size:
             return
         self._size = tuple(size)
+        if self._fresh:
+            self.config = new_visualizer_config(self._aspect())
         self.stage.canvas.set_output(self._size)
         self._pixels = None
         self._fit_stage()
@@ -199,12 +211,18 @@ class VisualizerBoard(QWidget):
 
     def _change_mode(self, mode: str) -> None:
         self.flush()
-        self._edit(mode=mode)
+        # Older full-screen projects have no placement of their own.
+        if mode == MODE_ELEMENTS and self._unplaced:
+            self._unplaced = False
+            self._edit(mode=mode, elements=player_elements(aspect=self._aspect(), base=self.elements))
+        else:
+            self._edit(mode=mode)
 
     def _edit(self, **changes) -> None:
         config = with_edited_song(self.config, replace(self.config, **changes).normalized())
         if config == self.config:
             return
+        self._fresh = False
         self.config = self._followed(config)
         self._show()
         self.edited.emit(self.config)
@@ -224,6 +242,14 @@ class VisualizerBoard(QWidget):
         part = replace(before, **values)
         if name == ELEMENT_SPECTRUM and part.layout != before.layout:
             part = fitted(part, self._aspect())
+        if name == ELEMENT_PROGRESS and part.controls != before.controls:
+            # Keep the track itself in place when showing or hiding the icons below it.
+            height = min(.5, before.height * 3) if part.controls else max(.01, before.height / 3)
+            part = replace(part, height=height, y=before.y + (height - before.height) / 2)
+        if name == ELEMENT_COVER and part.shape != before.shape:
+            width = part.height * cover_aspect(part.shape) / self._aspect()
+            scale = min(1., max(.9, before.width) / width)
+            part = replace(part, width=width * scale, height=part.height * scale)
         elements = replace(self.elements, **{name: part})
         if any(field in values for field in FOLLOWING.get(name, ())):
             elements = replace(elements, follow_background=False)
@@ -236,6 +262,13 @@ class VisualizerBoard(QWidget):
         self.current = name
         self._edit_element(name, {"enabled": on})
         self._show()
+
+    def _pick_player(self, scene: str) -> None:
+        self.flush()
+        elements = player_elements(scene, self._aspect(), self.elements)
+        if not getattr(elements, self.current).enabled:
+            self.current = ELEMENT_SPECTRUM
+        self._edit(enabled=True, mode=MODE_ELEMENTS, elements=elements)
 
     def _pick_style(self, entry: StyleEntry) -> None:
         """A style says how the spectrum looks, so choosing one also shows it."""
@@ -254,8 +287,12 @@ class VisualizerBoard(QWidget):
         else:
             wanted = type(part)()
         values = {"width": wanted.width, "height": wanted.height}
-        if self.current == ELEMENT_COVER:  # Round on every aspect ratio.
-            values["width"] = wanted.height / self._aspect()
+        if self.current == ELEMENT_PROGRESS and part.controls:
+            values["height"] *= 3
+        if self.current == ELEMENT_COVER:
+            ratio = cover_aspect(part.shape) / self._aspect()
+            values["height"] = min(wanted.height, .9 / ratio)
+            values["width"] = values["height"] * ratio
         self._edit_element(self.current, values)
 
     def _set_follow(self, on: bool) -> None:
@@ -304,6 +341,7 @@ class VisualizerBoard(QWidget):
         self.library.save_button.setEnabled(shown)
         self.library.export_button.setEnabled(shown)
         self._show_scene(not free)
+        self.players.show_choice(player_scene_of(config.elements, self._aspect()), self._aspect(), config.enabled)
         self.tabs.show_elements(self.current, config.elements)
         self.stage.canvas.show_elements(self.current, config.elements)
         self.styles.set_chosen(self._chosen_style())
@@ -334,6 +372,7 @@ class VisualizerBoard(QWidget):
     def scene_edited(self, config: AudioVisualizerConfig) -> None:
         """The full-screen editor reports to the panel itself."""
         if config != self.config:
+            self._fresh = False
             self.config = config
             self._show()
 
@@ -365,6 +404,8 @@ class VisualizerBoard(QWidget):
         if self.config.mode != MODE_ELEMENTS:
             return
         self._show_background()
+        if self.players.strip.isVisible():
+            self.players.strip.show_pictures(self._player_picture)
         if self.styles.isVisible():
             elements = self.elements
             if not self.config.enabled and elements.follow_background:
@@ -383,7 +424,8 @@ class VisualizerBoard(QWidget):
         config = replace(self.config, elements=self._trial or self.elements)
         for name in sorted(VISUALIZER_ELEMENTS, key=lambda name: name != self.current):
             part = getattr(config.elements, name)
-            needed = (part.enabled or name == self.current) and (name != ELEMENT_COVER or self.config.cover_image)
+            visible = name != ELEMENT_COVER or self.config.cover_image or part.shape in PLAYER_COVERS
+            needed = (part.enabled or name == self.current) and visible
             if not needed:
                 self._slots[name].clear()
                 canvas.set_picture(name, None)
@@ -400,6 +442,15 @@ class VisualizerBoard(QWidget):
             wanted.append((self._lyric_slot, ("visualizer lyrics", value_signature(clip)), lambda: clip,
                            self._lyrics_ready))
         self.line.ask(wanted)
+
+    def _player_picture(self, entry: StyleEntry):
+        elements = player_elements(entry.key, self._aspect(), self.elements)
+        if elements.follow_background:
+            pixels = self._background_pixels()
+            if pixels is not None:
+                elements = follow_background(elements, pixels)
+        style = self.style_provider() if self.style_provider is not None else Style()
+        return player_clip(replace(self.config, elements=elements), style, self._size)
 
     def _picture_ready(self, name: str, frame: Frame) -> None:
         self.stage.canvas.set_picture(name, Picture(self._slots[name].loop, frame))
@@ -438,11 +489,15 @@ class VisualizerBoard(QWidget):
         if shown is None:
             return
         self.stage.canvas.set_background(*shown)
-        self.styles.set_backdrop(self._behind_spectrum(*shown))
+        if self.players.strip.isVisible():
+            self.players.strip.set_backdrop(self._backdrop(*shown, whole=True))
+        self.styles.set_backdrop(self._backdrop(*shown, whole=False))
 
-    def _behind_spectrum(self, color, image, cover) -> QPixmap:
-        """The part of the background a style is seen on."""
+    def _backdrop(self, color, image, cover, *, whole: bool) -> QPixmap:
+        """The whole picture for a player, the region behind the spectrum for a style."""
         width, height = THUMB_SIZE[0] * 2, THUMB_SIZE[1] * 2
+        if whole:
+            height = max(1, round(width / self._aspect()))
         pixmap = QPixmap(width, height)
         pixmap.fill(QColor(color))
         if image is None or image.isNull():
@@ -451,11 +506,13 @@ class VisualizerBoard(QWidget):
         mode = Qt.AspectRatioMode.KeepAspectRatioByExpanding if cover else Qt.AspectRatioMode.KeepAspectRatio
         target = QRectF(QPointF(), QSizeF(image.size()).scaled(QSizeF(across, down), mode))
         target.moveCenter(QPointF(across / 2, down / 2))
-        spectrum = self.elements.spectrum
-        part = QRectF(0, 0, across * .5, across * .5 * height / width)
-        part.moveCenter(QPointF(spectrum.x * across, spectrum.y * down))
-        part.moveLeft(min(max(part.left(), 0), across - part.width()))
-        part.moveTop(min(max(part.top(), 0), down - part.height()))
+        part = QRectF(0, 0, across, down)
+        if not whole:
+            spectrum = self.elements.spectrum
+            part = QRectF(0, 0, across * .5, across * .5 * height / width)
+            part.moveCenter(QPointF(spectrum.x * across, spectrum.y * down))
+            part.moveLeft(min(max(part.left(), 0), across - part.width()))
+            part.moveTop(min(max(part.top(), 0), down - part.height()))
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.scale(width / part.width(), height / part.height())

@@ -30,8 +30,14 @@ SPECTRUM_BASS = ("center", "left", "right")
 SPECTRUM_PAINTS = ("solid", "along", "tall")
 PROGRESS_MARKERS = ("flower", "dot", "diamond", "bar", "heart", "star", "none")
 PROGRESS_TIMES = ("total", "remaining", "none")
-COVER_SHAPES = ("circle", "rounded", "square")
+PLAYER_COVERS = ("sleeve", "vinyl", "cassette", "print")
+COVER_SHAPES = ("circle", "rounded", "square", *PLAYER_COVERS)
 TITLE_ALIGNS = ("left", "center", "right")
+
+
+def cover_aspect(shape: str) -> float:
+    """原生画面里封面物件的宽高比，包括露出来的唱片和相纸。"""
+    return {"sleeve": 1.46, "cassette": 1.58, "print": .9}.get(shape, 1.0)
 
 
 # --------------------------------------------------------------------------- 字段
@@ -140,6 +146,8 @@ class ProgressElement:
     color_rest: str = _color("#5B4A66")
     """时间文字与未播放部分的颜色。"""
     opacity: float = _number(1.0, 0.05, 1.0)
+    controls: bool = False
+    """进度条下方的播放图标，整组一起移动和缩放。"""
 
 
 @dataclass(frozen=True)
@@ -151,7 +159,7 @@ class CoverElement:
     height: float = _number(0.4, 0.02, 1.5)
     shape: str = _choice("circle", COVER_SHAPES)
     spin: bool = True
-    """圆形封面像唱片一样转动；其他外形不转。"""
+    """圆形封面、唱片或磁带卷轴随播放转动。"""
     border: float = _number(0.0, 0.0, 1.0)
     border_color: str = _color("#FFFFFF")
     opacity: float = _number(1.0, 0.05, 1.0)
@@ -288,6 +296,7 @@ __all__ = [
     "ELEMENT_SPECTRUM",
     "ELEMENT_TITLE",
     "FREQUENCY_RANGES",
+    "PLAYER_COVERS",
     "PROGRESS_MARKERS",
     "PROGRESS_TIMES",
     "ProgressElement",
@@ -303,6 +312,7 @@ __all__ = [
     "TitleElement",
     "VISUALIZER_ELEMENTS",
     "VisualizerElements",
+    "cover_aspect",
     "elements_from_dict",
     "elements_to_dict",
     "fitted",

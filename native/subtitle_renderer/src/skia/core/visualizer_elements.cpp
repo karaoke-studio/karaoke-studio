@@ -385,9 +385,59 @@ SkPath markerPath(ProgressElement::Marker marker, SkPoint at, float r) {
     return path.detach();
 }
 
+// A printed transport row, part of the progress element. The pause bars are
+// cut out so the project background shows through, even on a moving picture.
+void drawTransport(SkCanvas& canvas, const SkRect& box, SkColor4f color, float alpha) {
+    const float r = std::min(box.height() * .245f, box.width() * .064f);
+    if (r <= 0.f) return;
+    SkAutoCanvasRestore save(&canvas, true);
+    canvas.translate(box.centerX(), box.top() + box.height() * .715f);
+    canvas.scale(r, r);
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setColor4f(withAlpha(color, alpha));
+    SkPathBuilder pause;
+    pause.setFillType(SkPathFillType::kEvenOdd);
+    pause.addCircle(0, 0, 1);
+    for (float x : {-.23f, .23f})
+        pause.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(x - .11f, -.43f, .22f, .86f), .055f, .055f));
+    canvas.drawPath(pause.detach(), paint);
+    for (float direction : {-1.f, 1.f}) {
+        SkAutoCanvasRestore side(&canvas, true);
+        canvas.scale(direction, 1);
+        SkPathBuilder skip;
+        skip.moveTo(2.68f, -.48f).lineTo(3.4f, 0).lineTo(2.68f, .48f).close();
+        skip.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(3.4f, -.47f, .15f, .94f), .05f, .05f));
+        canvas.drawPath(skip.detach(), paint);
+    }
+    paint.setColor4f(withAlpha(color, .82f * alpha));
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeCap(SkPaint::kRound_Cap);
+    paint.setStrokeJoin(SkPaint::kRound_Join);
+    paint.setStrokeWidth(.11f);
+    SkPathBuilder shuffle;
+    shuffle.moveTo(-6.36f, .28f).cubicTo(-5.88f, .28f, -5.94f, -.28f, -5.46f, -.28f)
+           .moveTo(-6.36f, -.28f).quadTo(-6.15f, -.28f, -6.04f, -.13f)
+           .moveTo(-5.79f, .13f).quadTo(-5.69f, .28f, -5.46f, .28f);
+    for (float y : {-.28f, .28f})
+        shuffle.moveTo(-5.6f, y - .14f).lineTo(-5.45f, y).lineTo(-5.6f, y + .14f);
+    canvas.drawPath(shuffle.detach(), paint);
+    for (int side = 0; side < 2; ++side) {
+        SkPathBuilder repeat;
+        repeat.moveTo(5.48f, .11f).lineTo(5.48f, -.08f).quadTo(5.48f, -.29f, 5.69f, -.29f)
+              .lineTo(6.19f, -.29f).moveTo(6.04f, -.44f).lineTo(6.19f, -.29f).lineTo(6.04f, -.14f);
+        canvas.drawPath(repeat.detach(), paint);
+        canvas.rotate(180.f, 5.92f, 0);
+    }
+}
+
 void drawProgress(SkCanvas& canvas, const ProgressElement& progress, const AudioVisualizer& visualizer, int tMs,
                   float width, float height, float alpha) {
-    const SkRect box = frameRect(progress.box, width, height);
+    SkRect box = frameRect(progress.box, width, height);
+    if (progress.controls) {
+        drawTransport(canvas, box, progress.rest, alpha);
+        box.fBottom = box.top() + box.height() / 3.f;
+    }
     const float middle = box.centerY(), size = std::min(box.height() * .72f, box.width() * .07f);
     SkPaint paint;
     paint.setAntiAlias(true);
@@ -431,8 +481,14 @@ void drawProgress(SkCanvas& canvas, const ProgressElement& progress, const Audio
 
 void drawCoverElement(SkCanvas& canvas, const CoverElement& cover, const AudioVisualizer& visualizer, int tMs,
                       float width, float height, float alpha) {
-    if (!visualizer.cover) return;
     const SkRect box = frameRect(cover.box, width, height);
+    using Shape = CoverElement::Shape;
+    if (cover.shape == Shape::Sleeve || cover.shape == Shape::Vinyl ||
+        cover.shape == Shape::Cassette || cover.shape == Shape::Print) {
+        drawPlayerCover(canvas, cover, visualizer, tMs, box, alpha);
+        return;
+    }
+    if (!visualizer.cover) return;
     const float r = std::min(box.width(), box.height()) * .5f;
     if (r <= 1.f) return;
     const SkImage& image = *visualizer.cover;

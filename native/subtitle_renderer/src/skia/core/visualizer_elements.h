@@ -45,10 +45,11 @@ struct ProgressElement {
     float thickness = .3f;
     SkColor4f played{1, 1, 1, 1}, rest{1, 1, 1, 1};
     float opacity = 1.f;
+    bool controls = false;
 };
 
 struct CoverElement {
-    enum class Shape { Circle, Rounded, Square };
+    enum class Shape { Circle, Rounded, Square, Sleeve, Vinyl, Cassette, Print };
     ElementBox box;
     Shape shape = Shape::Circle;
     bool spin = false;

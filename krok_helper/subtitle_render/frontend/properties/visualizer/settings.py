@@ -17,7 +17,7 @@ from ....domain.audio_visualizer import SONG_TEXT_LIMIT, AudioVisualizerConfig
 from ....domain.models import TITLE_SCHEME_NAME, normalize_title_char_role_labels, title_line_units
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, FREQUENCY_RANGES, VisualizerElements,
-    frequency_range_of, number_range,
+    PLAYER_COVERS, frequency_range_of, number_range,
 )
 from ...widgets.theme import palette, themed
 from ..color_controls import ColorButton, _select_color, display_color, editing_color, selected_color_value
@@ -264,6 +264,8 @@ class ProgressSettings(ElementSettings):
             ("none", "none", "没有标记")), wide=True)
         self._pills(shape, "时间显示", "time", (("total", "已播/总长"), ("remaining", "已播/剩余"), ("none", "不显示")),
                     wide=True)
+        controls = self._switch(shape, "播放图标", "controls")
+        bind(controls.setToolTip, "在进度条下方绘制播放图标，仅作画面装饰。")
         self._slider(shape, "线条粗细", "thickness")
         self._slider(shape, "不透明度", "opacity")
         color = self.group("颜色")
@@ -315,7 +317,13 @@ class CoverSettings(ElementSettings):
         style_pills(box)
         picture.add(None, box, wide=True)
         shape = self.group("样子")
-        self._pills(shape, "外形", "shape", (("circle", "圆形"), ("rounded", "圆角"), ("square", "方形")))
+        self.shape = WheelFocusedComboBox(self)
+        compact_property_control(self.shape)
+        for key, text in (("sleeve", "唱片封套"), ("vinyl", "黑胶唱片"), ("cassette", "磁带"), ("print", "拍立得"),
+                          ("circle", "圆形"), ("rounded", "圆角"), ("square", "方形")):
+            add_choice(self.shape, text, key)
+        self.shape.currentIndexChanged.connect(lambda _: self._report(shape=self.shape.currentData()))
+        shape.add("外形", self.shape)
         self._spin = self._switch(shape, "转动", "spin")
         self._slider(shape, "边框", "border")
         self._border = self._color(shape, "边框颜色", "border_color")
@@ -324,14 +332,18 @@ class CoverSettings(ElementSettings):
         self._shows.append(self._show_rows)
 
     def _show_rows(self, part) -> None:
-        self._spin.setVisible(part.shape == "circle")
+        self.shape.setCurrentIndex(self.shape.findData(part.shape))
+        self._spin.setVisible(part.shape in ("circle", "sleeve", "vinyl", "cassette"))
         self._border.setVisible(part.border > 0)
 
     def show_song(self, config) -> None:
         path = config.cover_image
         bind(self.browse.setText, "更换…" if path else "选择图片…")
         self.remove.setVisible(bool(path))
-        self.file.setText(Path(path).name if path else "")
+        if path:
+            bind(self.file.setText, "{filename}", filename=Path(path).name)
+        else:
+            bind(self.file.setText, "使用内置图案" if config.elements.cover.shape in PLAYER_COVERS else "还没有封面图片")
         self.file.setToolTip(path)
 
 

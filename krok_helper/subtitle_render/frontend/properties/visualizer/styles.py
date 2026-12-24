@@ -1,4 +1,4 @@
-"""频谱样式的缩略图。"""
+"""播放器场景和频谱样式的缩略图。"""
 from __future__ import annotations
 
 import time
@@ -19,6 +19,8 @@ from .clips import FRAME_MS, STILL_MS, THUMB_SIZE, PictureLine, loop_time
 STYLE_NAMES = {
     "thin": "细条", "thick": "粗条", "segment": "分段", "dot": "点阵",
     "line": "曲线", "area": "山形", "arch": "拱形", "ring": "圆环",
+    "sleeve": "落日唱片", "orbit": "星轨黑胶", "tape": "复古磁带",
+    "postcard": "海风相纸", "skyline": "远山", "mini": "迷你播放器",
 }
 _CAPTION = 20
 _GAP = 8
@@ -117,14 +119,20 @@ class StyleStrip(QWidget):
     picked = pyqtSignal(object)  # The chosen entry.
     menuRequested = pyqtSignal(object, object)  # entry, global position
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, entries=BUILT_IN) -> None:
         super().__init__(parent)
+        self._aspect: float | None = None
         self.cards: list[StyleCard] = []
         self._backdrop: QPixmap | None = None
         self.line = PictureLine(self)
         self._pictures: Callable[[StyleEntry], tuple] | None = None
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.set_entries(BUILT_IN)
+        self.set_entries(entries)
+
+    def set_aspect(self, aspect: float) -> None:
+        if aspect != self._aspect:
+            self._aspect = aspect
+            self._arrange()
 
     def set_entries(self, entries) -> None:
         kept = {card.entry: card for card in self.cards}
@@ -178,9 +186,14 @@ class StyleStrip(QWidget):
 
     def _arrange(self) -> None:
         fit = (self.width() + _GAP) // (_NARROWEST + _GAP)
-        columns = next((count for count in (8, 4, 3) if count <= fit), 2)  # The eight built-in styles fill their rows.
+        if self._aspect is None:
+            columns = next((count for count in (8, 4, 3) if count <= fit), 2)
+        elif self._aspect < .85 and self.width() >= 440:
+            columns = 6
+        else:
+            columns = 3 if fit >= 3 else 2
         width = (self.width() - (columns - 1) * _GAP) // columns
-        height = round(width * THUMB_SIZE[1] / THUMB_SIZE[0]) + _CAPTION
+        height = round(width / (self._aspect or (THUMB_SIZE[0] / THUMB_SIZE[1]))) + _CAPTION
         for index, card in enumerate(self.cards):
             row, column = divmod(index, columns)
             card.setGeometry(column * (width + _GAP), row * (height + 4), width, height)

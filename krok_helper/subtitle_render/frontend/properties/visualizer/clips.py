@@ -17,6 +17,7 @@ from ....domain.visualizer_elements import (
 from ....engine.value_signature import value_signature
 from ....native.skia_thumbnails import ThumbnailClip, thumbnail_style
 from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
+from ..text import t
 
 LOOP_START_MS, LOOP_MS, FRAME_MS = 2000, 2000, 40
 STILL_MS = LOOP_START_MS + 80
@@ -30,8 +31,14 @@ _NOTHING = VisualizerElements(**{
     name: replace(getattr(VisualizerElements(), name), enabled=False) for name in VISUALIZER_ELEMENTS})
 
 
-def loop_time(elapsed_ms: float) -> float:
-    return LOOP_START_MS + elapsed_ms % LOOP_MS
+def loop_time(elapsed_ms: float, period: int = LOOP_MS) -> float:
+    return LOOP_START_MS + elapsed_ms % period
+
+
+def cover_period(part) -> int:
+    if part.spin and part.shape in ("sleeve", "vinyl"):
+        return 18_000
+    return LOOP_MS
 
 
 def picture_width(pixels: float, *, moving: bool) -> int:
@@ -68,6 +75,13 @@ def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, p
     look = thumbnail_style(style if texts else Style())
     if name == ELEMENT_SPECTRUM:
         times, end = tuple(range(LOOP_START_MS, LOOP_START_MS + LOOP_MS, FRAME_MS)), LOOP_START_MS + LOOP_MS
+    elif name == ELEMENT_COVER and part.spin and part.shape in ("sleeve", "vinyl", "cassette"):
+        # The record takes nine spectrum loops to turn once. Bound the working set
+        # even on high-DPI portrait screens. The tape moves one turn per loop.
+        period = cover_period(part)
+        pixels = min(pixels, 640, max(1, round(480 * size[0] / size[1])))
+        times = tuple(range(LOOP_START_MS, LOOP_START_MS + period, 200 if period > LOOP_MS else FRAME_MS))
+        end = _SAMPLE_SONG_MS
     elif name == ELEMENT_PROGRESS:
         end = song_ms if song_ms > 0 else _SAMPLE_SONG_MS
         times = (round(end * _PROGRESS_SHARE),)
@@ -79,6 +93,18 @@ def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, p
     key = ("visualizer element", name, value_signature(part), shown.cover_image, words,
            value_signature(look) if texts else "", tuple(size), pixels, end)
     return key, lambda: _clip(shown, look, size, pixels, times, end)
+
+
+def player_clip(config: AudioVisualizerConfig, style: Style, size):
+    """A single frame on the project's canvas. Example text stays out of the project."""
+    look = thumbnail_style(style)
+    shown = replace(config, enabled=True)
+    if not shown.song_title and not shown.song_artist:
+        shown = replace(shown, song_title=t("歌名"), song_artist=t("歌手"))
+    key = ("visualizer player", value_signature(shown.elements), shown.cover_image, shown.song_title,
+           shown.song_artist, shown.info_font, shown.info_bold, value_signature(look), tuple(size))
+    pixels = min(360, round(360 * size[0] / size[1]))
+    return key, lambda: _clip(shown, look, size, pixels, (STILL_MS,), round(STILL_MS / _PROGRESS_SHARE))
 
 
 def style_clip(spectrum: SpectrumElement, values, *, colors: bool):
@@ -143,5 +169,5 @@ class PictureLine(QObject):
 
 
 __all__ = [
-    "PictureLine", "STILL_MS", "THUMB_SIZE", "centered", "element_clip", "loop_time", "picture_width", "style_clip",
+    "PictureLine", "STILL_MS", "THUMB_SIZE", "centered", "cover_period", "element_clip", "loop_time", "picture_width", "player_clip", "style_clip",
 ]

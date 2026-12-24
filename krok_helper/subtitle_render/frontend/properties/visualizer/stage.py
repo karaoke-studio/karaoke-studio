@@ -15,7 +15,7 @@ from ..controls.widgets import ToggleSwitch
 from ..text import bind, caption, icon_tip
 from ..titles.settings import tool_button
 from .canvas import ElementCanvas
-from .clips import FRAME_MS, STILL_MS, loop_time
+from .clips import FRAME_MS, LOOP_START_MS, STILL_MS
 from .settings import ELEMENT_NAMES
 
 _TOOLS = 34
@@ -83,13 +83,13 @@ class VisualizerStage(QWidget):
 
     def _follow(self) -> None:
         if self._playing and self.isVisible():
-            self._started = time.monotonic() - (self.canvas.time_ms - loop_time(0)) / 1000
+            self._started = time.monotonic() - (self.canvas.time_ms - LOOP_START_MS) / 1000
             self._frames.start()
         else:
             self._frames.stop()
 
     def _advance(self) -> None:
-        self.canvas.set_time(loop_time((time.monotonic() - self._started) * 1000))
+        self.canvas.set_time(LOOP_START_MS + (time.monotonic() - self._started) * 1000)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

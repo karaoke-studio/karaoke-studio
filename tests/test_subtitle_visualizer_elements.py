@@ -22,7 +22,10 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
 )
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.domain.models import Style, TimingTrack
+from krok_helper.subtitle_render.domain.player_scenes import PLAYER_SCENES, player_elements, player_scene_of
 from krok_helper.subtitle_render.domain.visualizer_elements import (
+    PLAYER_COVERS,
+    cover_aspect,
     PROGRESS_MARKERS,
     SPECTRUM_DIRECTIONS,
     SPECTRUM_LAYOUTS,
@@ -64,11 +67,54 @@ def test_old_projects_keep_their_full_picture_and_new_ones_start_with_elements()
     assert new_visualizer_config().mode == MODE_ELEMENTS and not new_visualizer_config().enabled
 
 
+@pytest.mark.parametrize("aspect", [16 / 9, 4 / 3, 1.0, 9 / 16, 21 / 9])
+@pytest.mark.parametrize("scene", PLAYER_SCENES)
+def test_player_scenes_fit_above_the_lyrics_and_save_as_editable_parts(scene, aspect):
+    parts = player_elements(scene, aspect)
+    assert player_scene_of(parts, aspect) == scene
+    config = replace(new_visualizer_config(aspect), elements=parts, enabled=True)
+    saved = audio_visualizer_to_dict(config)
+    assert audio_visualizer_from_dict(saved) == config
+    assert config.analysis_params() == ELEMENT_ANALYSIS
+    for name in VISUALIZER_ELEMENTS:
+        part = getattr(parts, name)
+        if part.enabled:
+            assert part.width / 2 <= part.x <= 1 - part.width / 2
+            assert part.height / 2 <= part.y <= .68 - part.height / 2
+    if parts.cover.enabled:
+        assert parts.cover.width * aspect == pytest.approx(parts.cover.height * cover_aspect(parts.cover.shape), abs=2e-5)
+    if scene == "orbit":
+        assert parts.spectrum.width * aspect == pytest.approx(parts.spectrum.height, abs=2e-5)
+        assert parts.spectrum.height * .62 > parts.cover.height
+    if scene == "sleeve":
+        assert parts == new_visualizer_config(aspect).elements
+        if aspect >= 1.3:
+            assert parts.cover.x + parts.cover.width / 2 < parts.title.x - parts.title.width / 2
+        else:
+            assert parts.cover.y + parts.cover.height / 2 < parts.title.y - parts.title.height / 2
+
+
+def test_each_player_preserves_the_roles_colors_and_audio_response():
+    custom = VisualizerElements(
+        title=TitleElement(scheme_name="夜色", char_role_labels=(("橙", None), ("蓝",))),
+        spectrum=SpectrumElement(gain=1.7, low_hz=120., color_a="#ABCDEF", color_b="#EDCBA0"),
+        progress=ProgressElement(color_played="#FF7722"), follow_background=False)
+    for key in PLAYER_SCENES:
+        parts = player_elements(key, base=custom)
+        assert not parts.follow_background
+        assert parts.title.scheme_name == "夜色" and parts.title.char_role_labels == custom.title.char_role_labels
+        assert parts.spectrum.gain == 1.7 and parts.spectrum.low_hz == 120.
+        assert (parts.spectrum.color_a, parts.spectrum.color_b) == ("#ABCDEF", "#EDCBA0")
+        assert parts.progress.color_played == "#FF7722"
+        assert player_scene_of(parts, 16 / 9) == key
+        assert not player_scene_of(replace(parts, spectrum=replace(parts.spectrum, x=.23)), 16 / 9)
+
+
 def test_every_element_setting_survives_saving() -> None:
     elements = VisualizerElements(
         spectrum=SpectrumElement(False, 0.1, 0.9, 0.3, 0.2, 45.0, "dot", "ring", "in", 33, 0.7, 0.2, 1.5, 0.1,
                                  "left", 100.0, 900.0, 0.8, "tall", "#010203", "#040506", 0.5, 0.4, 0.3, "#070809"),
-        progress=ProgressElement(False, 0.2, 0.3, 0.6, 0.1, "star", "remaining", 0.6, "#0A0B0C", "#0D0E0F", 0.7),
+        progress=ProgressElement(False, 0.2, 0.3, 0.6, 0.1, "star", "remaining", 0.6, "#0A0B0C", "#0D0E0F", 0.7, True),
         cover=CoverElement(True, 0.4, 0.5, 0.2, 0.3, "rounded", False, 0.6, "#101112", 0.8),
         title=TitleElement(False, 0.6, 0.7, 0.5, 0.2, "right", "合唱", (("合唱", None), ()), 0.9),
         follow_background=False,
@@ -326,6 +372,19 @@ def test_progress_fills_up_with_the_song(render, tmp_path, marker) -> None:
 
 
 @pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_transport_icons_are_optional_and_inside_the_progress_box(render, tmp_path, target):
+    progress = ProgressElement(x=.5, y=.5, width=.6, height=.21, controls=True, time="none")
+    ir = _ir(tmp_path, replace(NOTHING, progress=progress))
+    icons = _alpha(render(ir, [1200], target)[0])
+    assert icons[141:162, 220:260].max() == 255
+    assert icons[164:].max() == 0 and icons[:105].max() == 0
+    del ir["elements"]["progress"]["controls"]  # Existing projects draw just the line.
+    plain = _alpha(render(ir, [1200], target)[0])
+    assert plain[142:, 220:260].max() == 0 and plain[133:137, 220:260].max() > 30
+
+
+@pytest.mark.real_skia
 def test_progress_without_times_spans_the_whole_box(render, tmp_path) -> None:
     progress = ProgressElement(y=0.5, width=0.5, height=0.1, time="none", marker="none")
     alpha = _alpha(render(_ir(tmp_path, replace(NOTHING, progress=progress)), [2_000])[0])
@@ -357,6 +416,37 @@ def test_cover_keeps_its_shape_and_only_a_circle_turns(render, tmp_path, cover_f
     corner = _alpha(first)[top + 2, left + 2] > 128
     assert corner == (shape == "square")
     assert (first != later).any() == (shape == "circle")
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("shape", PLAYER_COVERS)
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_player_artwork_needs_no_file_and_accepts_a_replacement(render, tmp_path, cover_file, shape, target):
+    cover = CoverElement(enabled=True, shape=shape, x=.5, y=.5, height=.6, width=.6 * cover_aspect(shape) * HEIGHT / WIDTH)
+    elements = replace(NOTHING, cover=cover)
+    ir = _ir(tmp_path, elements)
+    assert "cover_image" not in ir
+    first, later = render(ir, [600, 2140], target)
+    left, top, right, bottom = _extent(_alpha(first) > 128)
+    assert left == pytest.approx((1 - cover.width) * WIDTH / 2, abs=3)
+    assert right == pytest.approx((1 + cover.width) * WIDTH / 2, abs=3)
+    assert top == pytest.approx(.2 * HEIGHT, abs=9) and bottom == pytest.approx(.8 * HEIGHT, abs=2)
+    assert ((first != later).any()) == (shape != "print")
+    if shape == "sleeve":  # The paper stays upright while the record turns behind it.
+        assert np.array_equal(first[:, left:left + 155], later[:, left:left + 155])
+    replacement = render(dict(ir, cover_image=cover_file), [600], target)[0]
+    assert ((replacement[..., 1] > 245) & (replacement[..., 0] < 5)).sum() > 100
+    assert ((replacement[..., 2] > 245) & (replacement[..., 0] < 5)).sum() > 100
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("shape", ["sleeve", "vinyl"])
+def test_player_can_stop_the_record_and_fade_every_layer_together(render, tmp_path, shape):
+    cover = CoverElement(enabled=True, x=.5, y=.5, width=.6, height=.6, shape=shape,
+                         opacity=.5, border=.3, spin=False)
+    early, late = render(_ir(tmp_path, replace(NOTHING, cover=cover)), [600, 2400])
+    assert np.array_equal(early, late)
+    assert 126 <= _alpha(early).max() <= 129
 
 
 @pytest.mark.real_skia

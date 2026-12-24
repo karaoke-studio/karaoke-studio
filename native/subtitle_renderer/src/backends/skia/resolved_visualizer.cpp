@@ -365,13 +365,15 @@ std::shared_ptr<const VisualizerElements> visualizerElements(const QJsonObject& 
         progress.played = color(from.value("color_played"));
         progress.rest = color(from.value("color_rest"));
         progress.opacity = decimal(from, "opacity", 1.0, 0.0, 1.0);
+        progress.controls = from.value("controls").toBool(false);
         result->progress = progress;
     }
     if (object.contains("cover")) {
         const auto from = object.value("cover").toObject();
         CoverElement cover;
         cover.box = elementBox(from);
-        cover.shape = choice<CoverElement::Shape>(from, "shape", {"circle", "rounded", "square"}, "封面外形");
+        cover.shape = choice<CoverElement::Shape>(
+            from, "shape", {"circle", "rounded", "square", "sleeve", "vinyl", "cassette", "print"}, "封面外形");
         cover.spin = from.value("spin").toBool(false);
         cover.border = decimal(from, "border", 0.0, 0.0, 1.0);
         cover.borderColor = color(from.value("border_color"));

@@ -10,11 +10,12 @@ from PyQt6.QtGui import QColor, QImage, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QSizePolicy
 
 from ....domain.visualizer_elements import (
-    ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, number_range,
+    ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, PLAYER_COVERS, number_range,
 )
 from ..text import bind, t
 from ..titles import placement
 from ..titles.canvas import SNAP, TitlePicture
+from .clips import LOOP_MS, LOOP_START_MS, cover_period, loop_time
 
 DRAWN = ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE
 """先画的在下面，与成片相同。"""
@@ -122,6 +123,10 @@ class ElementCanvas(TitlePicture):
             area = self._to_screen(frame.bounds())
             grown = max(area.height(), area.width()) * .3 + 24  # Glow reaches past the frame.
             self.update(area.adjusted(-grown, -grown, grown, grown).toAlignedRect())
+        cover = self.pictures.get(ELEMENT_COVER)
+        if cover is not None and len(cover.loop.images) > 1 and self._on(ELEMENT_COVER):
+            area = self._to_screen(self.frame(ELEMENT_COVER).bounds())
+            self.update(area.adjusted(-2, -2, 2, 2).toAlignedRect())
 
     def _on(self, name: str) -> bool:
         return name in self.parts and self.parts[name].enabled
@@ -186,17 +191,18 @@ class ElementCanvas(TitlePicture):
             painter.setOpacity(1 if shown else .35)
             picture = self.pictures.get(name)
             if picture is not None:
-                self._paint_picture(painter, rect, scale, picture, self.frame(name))
-            elif name == ELEMENT_COVER:
+                period = cover_period(self.parts[name]) if name == ELEMENT_COVER else LOOP_MS
+                self._paint_picture(painter, rect, scale, picture, self.frame(name), period)
+            elif name == ELEMENT_COVER and self.parts[name].shape not in PLAYER_COVERS:
                 self._paint_missing_cover(painter, rect, scale)
         painter.setOpacity(1)
         if self.lyrics is not None and not self.lyrics.isNull():
             painter.drawImage(rect, self.lyrics)
 
-    def _paint_picture(self, painter, rect, scale, picture, frame) -> None:
+    def _paint_picture(self, painter, rect, scale, picture, frame, period) -> None:
         loop, drawn = picture.loop, picture.frame
         pixel = self.output[0] / max(loop.pixel_size[0], 1)
-        image = loop.frame_at(self.time_ms)
+        image = loop.frame_at(loop_time(self.time_ms - LOOP_START_MS, period))
         area = QRectF(loop.origin[0] * pixel, loop.origin[1] * pixel, image.width() * pixel, image.height() * pixel)
         painter.save()
         painter.translate(rect.topLeft())

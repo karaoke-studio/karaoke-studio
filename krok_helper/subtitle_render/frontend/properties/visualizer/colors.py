@@ -65,14 +65,14 @@ def _behind(pixels: np.ndarray, part) -> float:
     return float(_luminance(pixels[y0:y1, x0:x1]).mean())
 
 
-def background_hues(pixels: np.ndarray) -> tuple[float, float]:
+def background_hues(pixels: np.ndarray, fallback=_PLAIN_HUES) -> tuple[float, float]:
     """最显眼的色相，以及与它明显不同的第二种（没有时取相邻的颜色）。"""
     rgb = pixels.reshape(-1, 3)
     high, low = rgb.max(axis=1), rgb.min(axis=1)
     spread = high - low
     rgb, high, spread = rgb[spread > .12], high[spread > .12], spread[spread > .12]
     if len(rgb) < pixels.shape[0] * pixels.shape[1] * .005:
-        return _PLAIN_HUES
+        return fallback
     red, green, blue = rgb.T
     hue = 60 * np.select([high == red, high == green],
                          [((green - blue) / spread) % 6, (blue - red) / spread + 2], (red - green) / spread + 4)
@@ -107,7 +107,9 @@ def _tone(hue: float, saturation: float, behind: float, contrast: float) -> str:
 
 def follow_background(elements: VisualizerElements, pixels: np.ndarray) -> VisualizerElements:
     """换上从背景推出的颜色，其余设置不变。"""
-    first, second = background_hues(pixels)
+    colors = {"sleeve": (14., 268.), "vinyl": (184., 261.), "cassette": (165., 35.), "print": (207., 343.)}
+    shape = elements.cover.shape if elements.cover.enabled else ""
+    first, second = background_hues(pixels, colors.get(shape, _PLAIN_HUES))
     spectrum, progress = (
         _behind(pixels, part) for part in (elements.spectrum, elements.progress))
     return replace(

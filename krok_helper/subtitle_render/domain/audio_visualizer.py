@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from math import ceil, isfinite
 from typing import Any, Optional
 
+from krok_helper.subtitle_render.domain.player_scenes import player_elements
 from krok_helper.subtitle_render.domain.visualizer_elements import (
     VisualizerElements,
     elements_from_dict,
@@ -393,9 +394,9 @@ class AudioVisualizerConfig:
         )
 
 
-def new_visualizer_config() -> AudioVisualizerConfig:
+def new_visualizer_config(aspect: float = 16 / 9) -> AudioVisualizerConfig:
     """工程里还没有可视化设置时的起点。"""
-    return AudioVisualizerConfig(mode=MODE_ELEMENTS)
+    return AudioVisualizerConfig(mode=MODE_ELEMENTS, elements=player_elements(aspect=aspect))
 
 
 def audio_visualizer_to_dict(config: AudioVisualizerConfig) -> dict[str, Any]:

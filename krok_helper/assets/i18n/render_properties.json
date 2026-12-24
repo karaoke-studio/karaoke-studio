@@ -2182,6 +2182,27 @@
     "这里用示例节奏预览排版，主预览和导出使用实际音频。": ["This layout uses a sample beat. The main preview and export use your audio.", "ここではサンプルのリズムで配置を確認できます。メインプレビューと書き出しには実際の音声が使われます。"],
     "视频没有音轨，请换用带声音的视频或关闭可视化。": ["This video has no audio. Use a video with sound or turn off the visualizer.", "動画に音声がありません。音声付きの動画に変更するか、ビジュアライザーをオフにしてください。"],
     "请先添加音频，或在导出前关闭可视化。": ["Add audio or turn off the visualizer before exporting.", "書き出す前に音声を追加するか、ビジュアライザーをオフにしてください。"],
-    "查看背景": ["View source", "背景を確認"]
+    "查看背景": ["View source", "背景を確認"],
+    "频谱样式": ["Spectrum styles", "スペクトラムスタイル"],
+    "播放器场景": ["Player scenes", "プレーヤーシーン"],
+    "落日唱片": ["Sunset LP", "夕映えのレコード"],
+    "星轨黑胶": ["Orbit", "星の軌道"],
+    "复古磁带": ["Mixtape", "レトロカセット"],
+    "海风相纸": ["Sea breeze", "潮風の写真"],
+    "远山": ["Skyline", "遠い山並み"],
+    "迷你播放器": ["Mini player", "ミニプレーヤー"],
+    "上一个场景": ["Previous scene", "前のシーン"],
+    "下一个场景": ["Next scene", "次のシーン"],
+    "展开场景": ["Show scenes", "シーンを表示"],
+    "收起场景": ["Hide scenes", "シーンを閉じる"],
+    "套用四个元件的布局和样式，保留自己的封面、歌名歌手、角色和手选颜色。": ["Apply a four-element layout and style. Keep your artwork, song details, roles and custom colors.", "4つの要素の配置とスタイルを適用します。画像、曲名、アーティスト、役割、手動で選んだ色はそのままです。"],
+    "唱片封套": ["Record sleeve", "レコードジャケット"],
+    "黑胶唱片": ["Vinyl", "レコード"],
+    "磁带": ["Cassette", "カセットテープ"],
+    "拍立得": ["Instant photo", "インスタント写真"],
+    "使用内置图案": ["Built-in artwork", "内蔵イラストを使用"],
+    "{filename}": ["{filename}", "{filename}"],
+    "播放图标": ["Playback icons", "再生アイコン"],
+    "在进度条下方绘制播放图标，仅作画面装饰。": ["Show decorative playback icons below the progress bar.", "プログレスバーの下に装飾用の再生アイコンを表示します。"]
   }
 }

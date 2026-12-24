@@ -34,6 +34,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/particle_ring.cpp src/skia/core/audio_visualizer.cpp
             src/skia/core/visualizer_kit.cpp
             src/skia/core/visualizer_elements.cpp
+            src/skia/core/visualizer_player.cpp
             src/skia/core/visualizer_neon_ring.cpp
             src/skia/core/visualizer_neon_pulse.cpp
             src/skia/core/visualizer_ridge_pulse.cpp

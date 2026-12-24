@@ -12014,6 +12014,30 @@ def test_main_window_screen_size_undo_restores_size_and_style(qapp, monkeypatch)
     assert win._style.font_reference_height == 2160
 
 
+def test_main_window_player_reflows_with_screen_undo_until_placed_by_hand(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.player_scenes import player_scene_of
+
+    win = _export_screen_window(monkeypatch)
+    board = win._property_panel._visualizer_board
+    board.enabled.click()
+    landscape = board.elements
+    assert player_scene_of(landscape, 16 / 9) == "sleeve"
+    win._property_panel._screen_size_width_spin.setValue(608)
+    portrait = board.elements
+    assert player_scene_of(portrait, 608 / 1080) == "sleeve"
+    assert portrait.title.align == "center" and portrait.cover.y < portrait.title.y
+    assert win._project_document.audio_visualizer == board.config
+    assert win._undo_stack[-1][0] == "screen"
+    win._undo_edit()
+    assert board.elements == landscape
+    win._redo_edit()
+    assert board.elements == portrait
+    board._edit_element("spectrum", {"x": .63})
+    placed = board.elements
+    win._export_width_spin.setValue(1920)
+    assert win._screen_settings.width == 1920 and board.elements == placed
+
+
 def test_main_window_screen_size_undo_merges_rapid_edits(qapp, monkeypatch):
     """1.2s 内的连续尺寸微调合并为一条撤销记录。"""
     win = _export_screen_window(monkeypatch)

@@ -5588,7 +5588,8 @@ class SubtitleRenderWindow(QWidget):
     def _browse_audio_visualizer_cover(self) -> None:
         from krok_helper.subtitle_render.domain.audio_visualizer import new_visualizer_config
 
-        config = self._project_document.audio_visualizer or new_visualizer_config()
+        screen = self._screen_settings
+        config = self._project_document.audio_visualizer or new_visualizer_config(screen.width / screen.height)
         start_dir = self._initial_file_dialog_directory(Path(config.cover_image) if config.cover_image else None)
         path_str, _ = QFileDialog.getOpenFileName(
             self, render_text("选择音频可视化封面图片"), start_dir, file_filter(IMAGE_FILTER)
@@ -10714,6 +10715,7 @@ class SubtitleRenderWindow(QWidget):
             ),
         )
         self._set_export_screen_controls(self._screen_settings, video_info=source)
+        self._reflow_player(old_screen["width"], old_screen["height"])
         self._sync_preview_output_size()
         self._refresh_export_format_label()
         self._transport_bar.set_preview_fps(self._screen_settings.fps)
@@ -10722,6 +10724,22 @@ class SubtitleRenderWindow(QWidget):
         self._schedule_persisted_state_save()
         self._mark_project_dirty()
         self._record_screen_undo(old_screen, old_style)
+
+    def _reflow_player(self, old_width: int, old_height: int) -> None:
+        """只随用户改画幅（含撤销）重排完整的内置场景。打开工程或手动摆过的元件保留原位。"""
+        settings = self._screen_settings
+        if self._loading_project or old_width * settings.height == settings.width * old_height:
+            return
+        config = self._project_document.audio_visualizer
+        if config is None:
+            return
+        from krok_helper.subtitle_render.domain.player_scenes import player_elements, player_scene_of
+
+        key = player_scene_of(config.elements, old_width / old_height)
+        if key:
+            elements = player_elements(key, settings.width / settings.height, config.elements)
+            if elements != config.elements:
+                self._restore_visualizer(replace(config, elements=elements))
 
     def _record_screen_undo(self, old_screen: dict, old_style: dict) -> None:
         """画面尺寸 + 高度重算样式入撤销栈；连续微调按 1.2s 窗口合并。"""
@@ -10755,8 +10773,10 @@ class SubtitleRenderWindow(QWidget):
         if not isinstance(screen_payload, dict):
             return False
         settings = screen_settings_from_dict(screen_payload)
+        before = self._screen_settings
         self._screen_settings = settings
         self._set_export_screen_controls(settings)
+        self._reflow_player(before.width, before.height)
         self._sync_preview_output_size()
         self._refresh_export_format_label()
         self._transport_bar.set_preview_fps(settings.fps)

@@ -12,6 +12,7 @@ from PyQt6.QtTest import QTest
 
 from krok_helper.subtitle_render.domain.audio_visualizer import MODE_ELEMENTS, MODE_SCENE, AudioVisualizerConfig
 from krok_helper.subtitle_render.domain.models import BackgroundSource
+from krok_helper.subtitle_render.domain.player_scenes import PLAYER_SCENES, player_scene_of
 from krok_helper.subtitle_render.domain.visualizer_elements import (
     SPECTRUM_STYLES, SpectrumElement, VisualizerElements, spectrum_style_of,
 )
@@ -312,9 +313,106 @@ def test_choosing_a_style_switches_the_visualizer_on(page) -> None:
     assert board.stage.isVisible() and board.settings["spectrum"].isVisible()
 
 
+def test_player_gallery_applies_one_edit_and_matches_the_thumbnail(page):
+    board, panel = page.board, page.panel
+    panel.set_output_size(1080, 1920)
+    gallery = board.players
+    assert not board.config.enabled and gallery.strip.isVisible()
+    assert [card.entry.key for card in gallery.strip.cards] == list(PLAYER_SCENES)
+    assert player_scene_of(board.elements, 9 / 16) == "sleeve"
+    board._draw()
+    card = gallery.strip.cards[2]
+    _, build = gallery.strip._pictures(card.entry)
+    shown = build().audio_visualizer
+    assert not page.edits and not page.recolored
+    card.click()
+    assert len(page.edits) == 1 and not gallery.strip.isVisible()
+    assert board.config.enabled and board.config.song_title == board.config.song_artist == ""
+    assert player_scene_of(board.elements, 9 / 16) == "tape"
+    assert shown["elements"]["cover"]["shape"] == board.elements.cover.shape == "cassette"
+    assert shown["elements"]["spectrum"]["color_a"] == board.elements.spectrum.color_a
+    gallery.forward.click()
+    assert player_scene_of(board.elements, 9 / 16) == "postcard"
+    gallery.back.click()
+    assert player_scene_of(board.elements, 9 / 16) == "tape"
+    gallery.toggle.click()
+    assert gallery.strip.isVisible() and card.isChecked()
+    assert len(page.edits) == 3
+    board._edit_element("title", {"x": .42})
+    assert not any(item.isChecked() for item in gallery.strip.cards)
+
+
+def test_custom_layout_is_preserved_across_modes_and_loaded_as_saved(page):
+    board = page.board
+    legacy = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS)
+    board.set_config(legacy)
+    board.mode.changed.emit(MODE_SCENE)
+    board.mode.changed.emit(MODE_ELEMENTS)
+    # The old layout stays in place. Its automatic colors still follow the background.
+    pixels = frame_pixels((1920, 1080), page.background.value.color)
+    assert board.config == replace(legacy, elements=follow_background(legacy.elements, pixels))
+    board.set_config(None)
+    board.enabled.click()
+    board._edit_element("progress", {"y": .76, "color_played": "#112233"})
+    board._edit_element("cover", {"shape": "rounded", "enabled": False})
+    custom = board.config
+    board.mode.changed.emit(MODE_SCENE)
+    board.mode.changed.emit(MODE_ELEMENTS)
+    assert board.config == custom
+    page.edits.clear()
+    board.set_config(None)
+    board.set_config(custom)
+    assert board.config == custom and not page.edits
+    assert board.players.note.text() == "自定义布局"
+
+
+def test_cover_selector_uses_the_artwork_ratio_and_shows_the_picked_file(page, monkeypatch):
+    from krok_helper import localization
+
+    board = page.board
+    board._edit(enabled=True, song_title="AB", song_artist="CD", cover_image="角色.png")
+    board.select("cover")
+    settings = board.settings["cover"]
+    settings.shape.setCurrentIndex(settings.shape.findData("cassette"))
+    cover = board.elements.cover
+    assert cover.shape == "cassette" and cover.width * 1920 == pytest.approx(cover.height * 1080 * 1.58, abs=.02)
+    board._reset_size()
+    cover = board.elements.cover
+    assert cover.width * 1920 == pytest.approx(cover.height * 1080 * 1.58, abs=.02)
+    board.players.back.click()
+    assert board.config.cover_image == "角色.png" and settings.file.text() == "角色.png"
+    assert board.config.song_title == "AB" and board.config.song_artist == "CD"
+    page.edits.clear()
+    for language in ("en_US", "ja_JP", "zh_CN"):
+        catalog = None if language == "zh_CN" else localization.load_catalog(language)
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        localization.refresh_bound_text(page.panel)
+        assert settings.file.text() == "角色.png" and settings.shape.currentData() == "vinyl"
+    assert not page.edits
+    settings.remove.click()
+    assert board.config.cover_image == "" and settings.file.text() == "使用内置图案"
+
+
+def test_transport_toggle_keeps_the_track_at_the_same_height_and_position(page):
+    board = page.board
+    board.enabled.click()
+    board.select("progress")
+    original = board.elements.progress
+    assert original.controls
+    board.settings["progress"].changed.emit({"controls": False}, True)
+    plain = board.elements.progress
+    assert plain.y == pytest.approx(original.y - original.height / 3)
+    assert plain.height == pytest.approx(original.height / 3)
+    board.settings["progress"].changed.emit({"controls": True}, True)
+    assert board.elements.progress == original
+
+
 def test_each_element_has_its_own_switch_and_settings(page) -> None:
     board = page.board
     board.enabled.click()
+    assert board.elements.cover.enabled and board.elements.cover.shape == "sleeve"
+    board.tabs.tabs["cover"].switch.click()
+    assert not board.elements.cover.enabled
     board.tabs.tabs["cover"].switch.click()
     assert board.elements.cover.enabled and board.current == "cover"
     assert board.settings["cover"].isVisible() and not board.settings["spectrum"].isVisible()
@@ -329,13 +427,14 @@ def test_a_drag_on_the_canvas_is_one_edit_and_updates_the_numbers(page, qapp) ->
     qapp.processEvents()
     page.edits.clear()
     canvas = board.stage.canvas
+    before_x = board.elements.spectrum.x
     start = _at(canvas, "spectrum")
     _pull(canvas, start, start + QPointF(40, 0), start + QPointF(80, 0), modifiers=Qt.KeyboardModifier.AltModifier,
           release=False)
     assert page.edits == []
     _mouse(canvas, QEvent.Type.MouseButtonRelease, start + QPointF(80, 0))
     assert len(page.edits) == 1
-    assert page.edits[0].elements.spectrum.x == pytest.approx(.5 + 80 / canvas.screen()[1] / 1920, abs=2 / 1920)
+    assert page.edits[0].elements.spectrum.x == pytest.approx(before_x + 80 / canvas.screen()[1] / 1920, abs=2 / 1920)
 
 
 def test_dragging_a_slider_shows_the_value_and_edits_once(page) -> None:
@@ -390,6 +489,7 @@ def test_a_project_with_an_animation_opens_in_its_own_editor(page) -> None:
     QTest.keyClicks(editor._title_edit, "New")
     board.mode.changed.emit(MODE_ELEMENTS)
     assert changed[-1].mode == MODE_ELEMENTS and changed[-1].preset == "hud_radar"
+    assert changed[-1].elements.cover.shape == "sleeve"
     assert changed[-1].intensity == .5 and changed[-1].song_title == "New"
     assert board.elements_view.isVisible() and not editor.section.isVisible()
 
@@ -474,6 +574,7 @@ def test_switching_the_language_changes_nothing(page, monkeypatch) -> None:
     refresh_bound_text(page.panel)
     assert board.tabs.tabs["spectrum"].label.text() == "Spectrum"
     assert board.styles.cards[0].entry.label == "Thin bars"
+    assert board.players.strip.cards[0].entry.label == "Sunset LP" and board.players.note.text() == "Sunset LP"
     assert board.config == before and page.edits == []
 
 
