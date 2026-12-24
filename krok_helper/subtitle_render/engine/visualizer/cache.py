@@ -35,7 +35,7 @@ from krok_helper.subtitle_render.engine.visualizer.feature_file import (
     read_feature_header,
 )
 
-ANALYSIS_VERSION = 7
+ANALYSIS_VERSION = 8
 """分析算法版本；改动 ``analysis`` 的任何常量或算法都要递增，使旧缓存失效。"""
 
 CACHE_DIR_NAME = "audio-visualizer"

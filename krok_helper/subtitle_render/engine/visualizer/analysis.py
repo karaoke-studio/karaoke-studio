@@ -71,6 +71,10 @@ GRID_BPM_RANGE = (50.0, 240.0)
 GRID_BPM_CENTER = 120.0
 GRID_BPM_SPREAD_OCTAVES = 0.7
 """速度先验：同样吻合时偏向每分钟 120 拍附近，避免取到一半或两倍速度。"""
+GRID_PLAIN_BPM_CENTER = 140.0
+GRID_PLAIN_BPM_SPREAD_OCTAVES = 0.9
+GRID_THIRDS_WEIGHT = 0.6
+"""三分之二、三分之四处也重复，说明把一拍半当成了一拍：按这个比例扣分。"""
 GRID_LOW_WEIGHT = 6.0
 GRID_TIGHTNESS = 100.0
 """越大，拍距越贴近全曲速度；越小，越迁就单个音头。"""
@@ -425,8 +429,32 @@ def _onset_strength(mono: np.ndarray, sample_rate: int) -> np.ndarray:
     return smooth / deviation if deviation > 1e-9 else np.zeros(frames)
 
 
+def _plain_beat_period(onsets: np.ndarray) -> int:
+    """一拍对半分的歌：一、二、四、八拍处都像，而三分之二、三分之四拍处不像的间隔。
+
+    切分多的快歌里，一拍半处往往和一拍处一样像；真正的拍不会在它的三分之二处重复，一拍半会。
+    """
+    fastest, slowest = (60.0 * GRID_RATE / bpm for bpm in reversed(GRID_BPM_RANGE))
+    lags = np.arange(fastest, slowest + 0.25, 0.25)  # 隔八拍再比，差半帧就会错开
+    size = 1 << int(np.ceil(np.log2(onsets.size + 8 * slowest + 3)))
+    spectrum = np.fft.rfft(onsets, size)
+    correlation = np.fft.irfft(spectrum * np.conj(spectrum), size)
+    nearby = np.maximum(np.maximum(correlation[:-2], correlation[1:-1]), correlation[2:])
+
+    def likeness(times: float) -> np.ndarray:
+        return nearby[np.rint(lags * times).astype(int) - 1]
+
+    score = sum(likeness(times) for times in (1, 2, 4, 8)) / 4
+    score = score - GRID_THIRDS_WEIGHT * (likeness(2 / 3) + likeness(4 / 3)) / 2
+    octaves = np.log2(lags * GRID_PLAIN_BPM_CENTER / (60.0 * GRID_RATE))
+    prior = np.exp(-0.5 * (octaves / GRID_PLAIN_BPM_SPREAD_OCTAVES) ** 2)
+    return int(round(float(lags[int(np.argmax((score - score.min()) * prior))])))
+
+
 def _beat_period(onsets: np.ndarray, meter: str) -> int:
     """全曲一拍的帧数：自相关在一拍、数拍处都高的间隔，按速度先验加权。"""
+    if meter not in ("3/4", "6/8"):
+        return _plain_beat_period(onsets)
     compound = meter == "6/8"
     bpm_range, center = (COMPOUND_BPM_RANGE, COMPOUND_BPM_CENTER) if compound else (GRID_BPM_RANGE, GRID_BPM_CENTER)
     slowest, fastest = (int(round(60.0 * GRID_RATE / bpm)) for bpm in bpm_range)
@@ -434,7 +462,7 @@ def _beat_period(onsets: np.ndarray, meter: str) -> int:
     size = 1 << int(np.ceil(np.log2(onsets.size + 6 * slowest + 1)))
     spectrum = np.fft.rfft(onsets, size)
     correlation = np.fft.irfft(spectrum * np.conj(spectrum), size)
-    near, far = (3, 6) if meter == "3/4" else (2, 4)
+    near, far = (2, 4) if compound else (3, 6)
     comb = correlation[lags] + 0.5 * correlation[near * lags] + 0.25 * correlation[far * lags]
     if compound:
         # 一拍要能再分成三个八分音符，否则会把两个八分音符当成一拍。

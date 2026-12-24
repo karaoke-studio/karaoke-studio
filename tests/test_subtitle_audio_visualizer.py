@@ -310,6 +310,22 @@ def _song(per_bar: int, beat: float, bars: int, division: int = 2) -> np.ndarray
     return out
 
 
+def test_fast_syncopated_song_is_not_counted_in_beats_and_a_half() -> None:
+    """快歌的重音常按三、三、二个八分音符排，一拍半处也很像；拍距仍应是一拍。"""
+    beat, eighths = 60 / 187, 187 * 24 // 30
+    out = np.zeros(int((eighths * beat / 2 + 1) * SAMPLE_RATE), np.float32)
+    rng = np.random.default_rng(3)
+    for index in range(eighths):
+        start, place = int((0.25 + index * beat / 2) * SAMPLE_RATE), index % 16
+        t = np.arange(int(0.12 * SAMPLE_RATE)) / SAMPLE_RATE
+        accent = 0.6 if place in (0, 3, 6, 9, 12, 14) else 0.0
+        snare = 0.25 if place % 4 == 2 else 0.05
+        out[start:start + t.size] += (accent * np.sin(2 * np.pi * 60 * t) * np.exp(-t * 30)
+                                      + snare * rng.standard_normal(t.size) * np.exp(-t * 40)).astype(np.float32)
+    beats = analyze_samples(out, SAMPLE_RATE, VisualizerAnalysisParams()).beats
+    assert np.median(np.diff(beats[:, 0])) == pytest.approx(beat, abs=0.015)
+
+
 @pytest.mark.parametrize(("meter", "per_bar", "beat", "division", "expected"), [
     ("auto", 4, 0.5, 2, 4), ("auto", 3, 0.5, 2, 3), ("3/4", 3, 1 / 3, 2, 3), ("2/4", 2, 0.5, 2, 2), ("6/8", 2, 0.9, 3, 2),
 ])
