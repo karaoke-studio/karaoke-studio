@@ -506,6 +506,11 @@ class RadialCanvas(RadialGradientPad):
                 self._insert_at(event.position())
         self.chooseColor.emit()
 
+    def zoom_view(self, factor, anchor=None):
+        # A trackpad pinch does not go through wheelEvent.
+        if not self.dragging:
+            super().zoom_view(factor, anchor)
+
     def wheelEvent(self, event):
         if not self.dragging:
             super().wheelEvent(event)

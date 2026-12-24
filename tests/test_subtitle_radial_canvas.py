@@ -4,11 +4,13 @@ from dataclasses import replace
 
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
-from PyQt6.QtGui import QColor, QKeyEvent
+from PyQt6.QtGui import QColor, QKeyEvent, QNativeGestureEvent, QPointingDevice
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, PaintFill
 from krok_helper.subtitle_render.frontend.properties import radial_gradient_dialog as radial
+from krok_helper.subtitle_render.frontend.widgets import trackpad
 
 LEFT = Qt.MouseButton.LeftButton
 KEY = Qt.Key
@@ -153,6 +155,27 @@ def test_momentary_shape_locks_until_release_and_escape_cancels(editor):
     assert pad._hidden
     QTest.keyRelease(pad, KEY.Key_Space)
     assert not pad._hidden
+
+
+@pytest.mark.parametrize("mode", ["shape", "color"])
+def test_pinch_leaves_the_view_alone_during_a_drag(editor, monkeypatch, mode):
+    dialog, pad, _, _ = editor
+    monkeypatch.setattr(trackpad.sys, "platform", "darwin")
+    dialog.mode_pill._buttons[mode].click()
+    point = QPointF(pad.rect().center())
+
+    def pinch():
+        QApplication.sendEvent(pad, QNativeGestureEvent(
+            Qt.NativeGestureType.ZoomNativeGesture, QPointingDevice.primaryPointingDevice(), 2,
+            point, point, pad.mapToGlobal(point), .25, QPointF()))
+
+    QTest.mousePress(pad, LEFT, pos=point.toPoint())
+    assert pad.dragging
+    pinch()
+    assert pad.view_zoom == 1
+    QTest.mouseRelease(pad, LEFT, pos=point.toPoint())
+    pinch()
+    assert pad.view_zoom == 1.25
 
 
 def test_overlay_zoom_and_colour_shortcuts(editor):
