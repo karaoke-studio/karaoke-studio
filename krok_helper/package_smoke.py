@@ -17,18 +17,9 @@ def run_spawn_smoke() -> int:
     return 0 if result == [1, 4, 9, 16] else 1
 
 
-def run_skia_subtitle_smoke() -> int:
-    """Render one frame through the bundled Skia sidecar on Skia Raster.
-
-    Build machines may have no GPU, so this checks the packaged sidecar, its
-    Qt runtime, ``icudtl.dat`` and the shared-memory frame path on the CPU
-    target that every user falls back to.
-    """
-    from functools import partial
-    from pathlib import Path
-
+def _subtitle_sample():
+    """A one-second line and a plain style in a font every machine has."""
     from PyQt6.QtGui import QFontDatabase
-    from PyQt6.QtWidgets import QApplication
 
     from krok_helper.subtitle_render.domain.models import (
         Style,
@@ -36,17 +27,7 @@ def run_skia_subtitle_smoke() -> int:
         TimingLine,
         TimingTrack,
     )
-    from krok_helper.subtitle_render.engine.export.native_export import (
-        iter_native_rgba_frames_at_times,
-    )
-    from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
-    from krok_helper.subtitle_render.native.skia_backend import (
-        SkiaRendererProcess,
-        SkiaSelection,
-    )
-    from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
 
-    app = QApplication.instance() or QApplication([])
     family = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
     track = TimingTrack(
         lines=[TimingLine(chars=[TimingChar(c, 100 * i) for i, c in enumerate("Skia")], end_ms=1_000)]
@@ -65,6 +46,33 @@ def run_skia_subtitle_smoke() -> int:
         exit_anim="none",
         karaoke_anim="none",
     )
+    return track, style
+
+
+def run_skia_subtitle_smoke() -> int:
+    """Render one frame through the bundled Skia sidecar on Skia Raster.
+
+    Build machines may have no GPU, so this checks the packaged sidecar, its
+    Qt runtime, ``icudtl.dat`` and the shared-memory frame path on the CPU
+    target that every user falls back to.
+    """
+    from functools import partial
+    from pathlib import Path
+
+    from PyQt6.QtWidgets import QApplication
+
+    from krok_helper.subtitle_render.engine.export.native_export import (
+        iter_native_rgba_frames_at_times,
+    )
+    from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
+    from krok_helper.subtitle_render.native.skia_backend import (
+        SkiaRendererProcess,
+        SkiaSelection,
+    )
+    from krok_helper.subtitle_render.native.skia_process import resolve_skia_renderer_path, skia_qml_import_dir
+
+    app = QApplication.instance() or QApplication([])
+    track, style = _subtitle_sample()
     path = resolve_skia_renderer_path()
     # Raster export does not load the QML plugin. Check it separately so a
     # package cannot pass smoke while omitting the native preview module.
@@ -144,3 +152,108 @@ def run_multimedia_smoke() -> int:
             "-f", "null", "-",
         ], check=True, timeout=30)
         return 0
+
+
+def run_media_smoke(directory) -> int:
+    """Load every audio sample in ``directory`` and export two short videos next to them.
+
+    ``scripts/check_windows_package.py`` prepares the samples and reads ``result.json``. The
+    BASS "no sound" device stands in for a sound card, so decoding, the tempo change and the
+    playback clock are real while nothing is heard.
+    """
+    import json
+    import os
+    import traceback
+    from pathlib import Path
+
+    directory = Path(directory)
+    result: dict = {"audio": {}, "export": {}}
+    try:
+        os.environ["STRANGE_UTA_BASS_DEVICE"] = "0"
+        for sample in sorted((directory / "audio").iterdir()):
+            try:
+                result["audio"][sample.name] = _load_and_play(sample)
+            except Exception:  # noqa: BLE001 - every format gets its own line in the report
+                result["audio"][sample.name] = {"error": traceback.format_exc()}
+        result["stretch"] = _stretch_a_tone()
+        result["export"] = _export_two_videos(directory)
+    except Exception:  # noqa: BLE001 - a windowed program has no console to fail on
+        result["error"] = traceback.format_exc()
+    (directory / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    failed = "error" in result or any("error" in entry for entry in result["audio"].values())
+    return 1 if failed else 0
+
+
+def _load_and_play(sample) -> dict:
+    """Open one file the way the timing editor does and play it at half speed."""
+    import time
+
+    import numpy as np
+    from strange_uta_game.backend.infrastructure.audio import BassEngine
+
+    if BassEngine is None:
+        raise RuntimeError("BASS is not available")
+    engine = BassEngine()
+    try:
+        engine.load(str(sample))
+        samples = engine._original_data
+        engine.set_speed(0.5)
+        engine.play()
+        time.sleep(0.5)
+        position = engine.get_position_ms()
+        return {
+            # False: BASS cannot read the format and the editor converted it to WAV first.
+            "direct": engine._playback_path == str(sample),
+            "duration_ms": engine.get_duration_ms(),
+            "peak": 0.0 if samples is None else round(float(np.abs(samples).max()), 3),
+            "position_ms_after_half_a_second": position,
+        }
+    finally:
+        engine.release()
+
+
+def _stretch_a_tone() -> dict:
+    """The high-quality slow playback runs through pedalboard."""
+    import numpy as np
+    from pedalboard import time_stretch
+
+    tone = np.sin(np.arange(44_100, dtype=np.float32) * 0.0627)[None]
+    slow = time_stretch(tone, 44_100, stretch_factor=0.5)
+    return {"frames": int(slow.shape[1]), "peak": round(float(np.abs(slow).max()), 3)}
+
+
+def _export_two_videos(directory) -> dict:
+    """Export through the product pipeline: GPU requested, then CPU with the Snapdragon encoder.
+
+    A build machine has neither, so these also prove that both fall back instead of failing.
+    """
+    import sys
+
+    from PyQt6.QtWidgets import QApplication
+
+    from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
+    from krok_helper.subtitle_render.domain.background import BackgroundSource
+    from krok_helper.subtitle_render.engine.export.encoder_select import ENCODER_CPU, ENCODER_MEDIAFOUNDATION
+    from krok_helper.subtitle_render.engine.export.render_job import RenderJob
+    from krok_helper.subtitle_render.engine.renderer import render_subtitle_video
+    from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
+
+    app = QApplication.instance() or QApplication([])
+    track, style = _subtitle_sample()
+    prepare_fonts(track, style, [])
+    report = {}
+    windows = sys.platform == "win32"
+    for name, gpu, encoder in (("gpu", True, ENCODER_CPU),
+                               ("cpu", False, ENCODER_MEDIAFOUNDATION if windows else ENCODER_CPU)):
+        logs: list[str] = []
+        job = RenderJob(
+            track, style, directory / "unused", directory / f"{name}.mp4", width=1280, height=720, fps=60,
+            background_source=BackgroundSource(kind="solid", color="#183048"),
+            audio_path=directory / "audio" / "wav.wav", duration_ms=1_500, encoder_mode=encoder, preset="ultrafast",
+            gpu_export_enabled=gpu,
+            audio_visualizer=AudioVisualizerConfig(enabled=True, preset="audio_tunnel", variant="hexagon"),
+        )
+        output = render_subtitle_video(job, logger=lambda message: logs.append(str(message)))
+        app.processEvents()
+        report[name] = {"bytes": output.stat().st_size, "log": logs}
+    return report
