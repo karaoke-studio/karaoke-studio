@@ -75,7 +75,8 @@ jobs:
           gh release download --repo BtbN/FFmpeg-Builds --pattern "ffmpeg-n8.1*-$env:FFMPEG-gpl-8.1.zip" --output ffmpeg.zip
           if ($LASTEXITCODE -ne 0) { exit 1 }
           tar -xf ffmpeg.zip
-          (Resolve-Path 'ffmpeg-n8.1-*\bin').Path | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          # Windows PowerShell 的 Out-File utf8 会写 BOM，路径会失效。
+          [IO.File]::AppendAllText($env:GITHUB_PATH, (Resolve-Path 'ffmpeg-n8.1*\bin').Path + "`n")
 
       - name: Use the package
         shell: powershell
