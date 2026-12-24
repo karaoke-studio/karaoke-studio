@@ -84,19 +84,19 @@ class SkiaQuickPreview(QObject):
             if reconfigure:
                 self._reconfigure()
 
-    def set_source(self, track, style, extra_tracks, duration) -> None:
+    def set_source(self, track, style, extra_tracks, duration, audio_visualizer=None) -> None:
         if track is None or (self._source is not None and self._source[0] is not track):
             self._scene.clear()
-        self._source = (track, style, extra_tracks, duration) if track is not None else None
+        self._source = (track, style, extra_tracks, duration, audio_visualizer) if track is not None else None
         self._reconfigure()
 
     def _reconfigure(self) -> None:
         if self._source is None or self._target is None:
             return
-        track, style, extras, duration = self._source
+        track, style, extras, duration, visualizer = self._source
         width, height, dpr = self._target
         self._scene.set_scene(track, style, executable=self._binary, width=width, height=height, dpr=dpr,
-                              fps=60, extra_tracks=extras, duration_ms=duration)
+                              fps=60, extra_tracks=extras, duration_ms=duration, audio_visualizer=visualizer)
 
     def _check_graphics(self, backend: str, accepted: bool, hardware: bool) -> None:
         if self.active and (not accepted or (self._require_hardware and not hardware)):

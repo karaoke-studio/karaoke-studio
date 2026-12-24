@@ -11,9 +11,9 @@ font decisions the GUI thread prepared (``iter_prepare_skia_fallbacks``).
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import os
-from typing import Any
+from typing import Any, Optional
 import uuid
 
 from PyQt6.QtCore import QRect
@@ -37,6 +37,8 @@ class ThumbnailClip:
     dpr: float
     times_ms: tuple[int, ...]
     duration_ms: int
+    audio_visualizer: Optional[dict] = field(default=None, compare=False, hash=False)
+    """可选的音频可视化场景描述（``VisualizerScene.to_ir``），画在样例之下。"""
     measure_rows: bool = False
     # Each timestamp adds one more row, last row first. Needs measure_rows.
     split_rows: bool = False
@@ -333,6 +335,8 @@ class SkiaThumbnailRenderer:
             options["on_layout"] = capture
         if clip.title_row_view is not None:
             options["title_row_view"] = replace(clip.title_row_view, report=sizes.extend)
+        if clip.audio_visualizer is not None:
+            options["audio_visualizer"] = clip.audio_visualizer
         self._ensure().configure(clip.track, clip.style, width=width, height=height, dpr=clip.dpr,
                                  fps=THUMBNAIL_FPS, duration_ms=max(int(clip.duration_ms), 1), **options)
         return tuple(rows)

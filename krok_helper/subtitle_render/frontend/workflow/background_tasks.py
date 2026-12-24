@@ -552,3 +552,37 @@ class _RollRefreshWorker(QObject):
             self.done.emit(RollRefreshResult(self._generation, None, None))
         finally:
             QThread.currentThread().quit()
+
+
+class _AudioVisualizerPrepareWorker(QObject):
+    """分析可视化所用音频（或读取缓存），结果交回 GUI 线程给预览使用。
+
+    首次分析一首 4 分钟的歌约需数秒，因此放在后台；结果携带代数，设置或
+    音频再次变化后，GUI 侧直接丢弃过期结果。
+    """
+
+    done = Signal(int, object, object)  # generation, scene IR dict | None, error | None
+
+    def __init__(self, generation: int, *, config, audio_path, start_ms: int, end_ms, ffmpeg_dir=None) -> None:
+        super().__init__()
+        self._ffmpeg_dir = ffmpeg_dir
+        self._generation = int(generation)
+        self._config = config
+        self._audio_path = audio_path
+        self._start_ms = int(start_ms)
+        self._end_ms = end_ms
+
+    def run(self) -> None:
+        from krok_helper.subtitle_render.engine.visualizer.scene import prepare_visualizer_scene
+
+        try:
+            from krok_helper.ffmpeg import find_tool
+
+            scene = prepare_visualizer_scene(
+                self._config, self._audio_path, start_ms=self._start_ms, end_ms=self._end_ms,
+                ffmpeg_path=Path(find_tool("ffmpeg.exe", self._ffmpeg_dir)),
+            )
+        except Exception as exc:  # noqa: BLE001 - reported to the user by the GUI thread
+            self.done.emit(self._generation, None, exc)
+            return
+        self.done.emit(self._generation, scene.to_ir() if scene is not None else None, None)

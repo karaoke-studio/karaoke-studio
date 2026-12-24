@@ -246,7 +246,23 @@ def _character_transforms(ir, plan, measured, character_warp_lines, composed_geo
     return version
 
 
-def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, title_row_view=None, **kwargs):
+def build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, audio_visualizer=None, **kwargs):
+    """``audio_visualizer`` 是 :meth:`VisualizerScene.to_ir` 的结果，附在场景上，画在字幕之下。"""
+    ir = _build_skia_render_ir(track, style, measure=measure, resolve_font=resolve_font,
+                               extra_tracks=extra_tracks, **kwargs)
+    if audio_visualizer is not None:
+        if not isinstance(audio_visualizer, dict):
+            raise ValueError(SourceMessage('Skia 音频可视化描述无效'))
+        audio_visualizer = dict(audio_visualizer)
+        if info := audio_visualizer.get('song_info'):
+            from krok_helper.subtitle_render.engine.visualizer.song_info import compile_song_info
+            with layout_pass(), font_snapshot(resolve_font):
+                audio_visualizer['song_info'] = compile_song_info(info, style, resolve_font)
+        ir['audio_visualizer'] = audio_visualizer
+    return ir
+
+
+def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=None, title_row_view=None, **kwargs):
     from .linear_paints import linear_paint_style
     style = linear_paint_style(style)
     sources = tuple(extra_tracks or ())

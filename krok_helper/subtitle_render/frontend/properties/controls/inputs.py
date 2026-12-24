@@ -188,6 +188,104 @@ class NoWheelSpinBox(FluentSpinBox):
         event.ignore()
 
 
+SCRUB_HINT = "按住左右拖动调整，点一下可直接输入；拖动时按住 Shift 更快，按住 Alt 更细。"
+
+
+class ScrubSpinBox(NoWheelSpinBox):
+    """A number that is changed by dragging it sideways, as in video and image editors.
+
+    Its caption can be dragged too (:meth:`add_handle`). A click without movement still
+    selects the number for typing. Shift drags five times as fast, Alt five times as finely.
+    """
+
+    scrubStarted = Signal()
+    scrubFinished = Signal()
+
+    PIXELS_PER_STEP = 2.0
+    FASTER = 5.0
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._scrub_x: Optional[float] = None
+        self._scrub_value = 0.0
+        self._scrubbing = False
+        self.add_handle(self.lineEdit())
+        for button in (self.upButton, self.downButton):
+            button.setCursor(Qt.CursorShape.ArrowCursor)
+
+    @property
+    def scrubbing(self) -> bool:
+        return self._scrubbing
+
+    def set_tip(self, text: str) -> None:
+        """What the number means, followed by how to change it; bound, so it follows the language."""
+        self.setToolTip(f"{text}\n{t(SCRUB_HINT)}")
+
+    def add_handle(self, widget: QWidget) -> None:
+        widget.setCursor(Qt.CursorShape.SizeHorCursor)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            if not self.isEnabled():
+                return False
+            self.interpretText()  # What was being typed counts before the drag starts from it.
+            self._scrub_x = event.globalPosition().x()
+            self._scrub_value = float(self.value())
+            return True
+        if kind == QEvent.Type.MouseMove and self._scrub_x is not None:
+            if not event.buttons() & Qt.MouseButton.LeftButton:
+                self._end_scrub()
+                return True
+            self._scrub_to(event.globalPosition().x(), event.modifiers())
+            return True
+        if (kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
+                and self._scrub_x is not None):
+            if self._scrubbing:
+                self._end_scrub()
+            else:
+                self._scrub_x = None
+                self.setFocus(Qt.FocusReason.MouseFocusReason)
+                self.selectAll()
+            return True
+        if kind == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+            return True  # The first click has selected the number already.
+        return super().eventFilter(watched, event)
+
+    def _scrub_to(self, x: float, modifiers) -> None:
+        moved = x - self._scrub_x
+        if not self._scrubbing:
+            if abs(moved) < QApplication.startDragDistance() / 2:
+                return
+            self._scrubbing = True
+            self.scrubStarted.emit()
+        steps = moved / self.PIXELS_PER_STEP
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            steps *= self.FASTER
+        elif modifiers & Qt.KeyboardModifier.AltModifier:
+            steps /= self.FASTER
+        self._scrub_x = x
+        # Held at the ends, so turning back takes effect at once.
+        self._scrub_value = min(max(self._scrub_value + steps, self.minimum()), self.maximum())
+        self.setValue(round(self._scrub_value))
+
+    def _end_scrub(self) -> None:
+        self._scrub_x = None
+        if self._scrubbing:
+            self._scrubbing = False
+            self.scrubFinished.emit()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._end_scrub()
+        super().hideEvent(event)
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
+            self._end_scrub()
+        super().changeEvent(event)
+
+
 class TimecodeEdit(FluentLineEdit):
     """Single timecode input exposing an integer-millisecond value contract."""
 

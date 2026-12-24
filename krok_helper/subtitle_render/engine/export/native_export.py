@@ -444,6 +444,7 @@ def iter_native_rgba_frames_at_times(
     fps: int,
     duration_ms: int | None = None,
     roll_shift_ms: int = 0,
+    audio_visualizer: dict | None = None,
     renderer_path: str | os.PathLike[str] | None = None,
     threads: int | None = None,
     chunk_frames: int | None = None,
@@ -490,6 +491,8 @@ def iter_native_rgba_frames_at_times(
             configure_kwargs["duration_ms"] = max(int(duration_ms), 0)
         if roll_shift_ms:
             configure_kwargs["roll_shift_ms"] = int(roll_shift_ms)
+        if audio_visualizer is not None:
+            configure_kwargs["audio_visualizer"] = audio_visualizer
         renderer.configure(track, style, **configure_kwargs)
 
         def log(message: SourceMessage | None) -> None:

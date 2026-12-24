@@ -1,6 +1,7 @@
 #include "skia_scene_state.h"
 #include "../../scene/skia_text_projection.h"
 #include "resolved_input.h"
+#include "resolved_visualizer.h"
 #include "../render_backend.h"
 #include <algorithm>
 #include <cmath>
@@ -123,8 +124,18 @@ SkiaSceneState::Candidate SkiaSceneState::prepare(const QJsonObject& request, Sk
     if (result.incremental) {
         const auto found = std::find_if(bases_.begin(), bases_.end(), [&](const auto& base) { return base.id == result.id; });
         if (result.id.isEmpty() || found == bases_.end()) throw BackendError("Skia geometry resource no longer exists");
-        verifyFonts(found->fonts);
         auto input = std::make_shared<ResolvedSubtitleInput>(*found->input);
+        result.fonts = found->fonts; result.metrics = found->metrics;
+        if (request.contains("audio_visualizer")) { // Only the layer under the subtitles changed.
+            // No glyph is shaped again, and Python has just checked the font files. Hashing them here as well
+            // takes longer than everything else in this update together.
+            SkiaFontFileSnapshot snapshot;
+            input->visualizer = resolveAudioVisualizer(request.value("audio_visualizer"), snapshot);
+            result.input = std::move(input);
+            result.prepared = std::make_shared<const PreparedScene>(*result.input);
+            return result;
+        }
+        verifyFonts(found->fonts);
         if (!request.value("colors").isArray() || !request.value("animations").isArray())
             throw BackendError("Skia incremental draw state is missing");
         ColorMap colors;
@@ -139,7 +150,7 @@ SkiaSceneState::Candidate SkiaSceneState::prepare(const QJsonObject& request, Sk
         }
         recolor(*input, colors);
         animate(*input, request.value("animations").toArray());
-        result.input = std::move(input); result.fonts = found->fonts; result.metrics = found->metrics;
+        result.input = std::move(input);
     } else {
         SkiaFontFileSnapshot snapshot;
         result.input = std::make_shared<const ResolvedSubtitleInput>(resolvedSkiaInput(request, resources, &snapshot));

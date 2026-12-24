@@ -26,6 +26,7 @@ from __future__ import annotations
 from functools import wraps
 from copy import deepcopy
 from dataclasses import dataclass, fields as dataclass_fields, replace
+from itertools import chain
 from math import isfinite
 import logging
 import os
@@ -193,6 +194,7 @@ from krok_helper.subtitle_render.engine.export.render_job import (
 )
 from krok_helper.subtitle_render.sources.guide_symbols import GuideSymbolImportError
 from krok_helper.subtitle_render.frontend.workflow.background_tasks import (
+    _AudioVisualizerPrepareWorker,
     _WorkerBenchmarkWorker,
     _MediaProbeWorker,
     _N3ImportWorker,
@@ -2776,12 +2778,15 @@ class SubtitleRenderWindow(QWidget):
         # 前黑/后黑配置只在工程打开时整体替换（加载态不发信号/不平移标题）。
         self._pre_roll = plan.pre_roll
         self._post_roll = plan.post_roll
+        self._project_document.audio_visualizer = plan.audio_visualizer
+        self._property_panel.set_audio_visualizer_state(plan.audio_visualizer)
         self._property_panel.set_rolls_state(self._pre_roll, self._post_roll)
         self._roll_refresh_generation += 1  # 丢弃装载前在途的异步结果
         roll_plan = self._current_roll_plan()
         self._preview_panel.set_roll_plan(roll_plan if roll_plan.active else None)
         self._transport_bar.set_roll_plan(roll_plan if roll_plan.active else None)
         self._tracks_view.set_timing_display_offset(roll_plan.lyric_shift_ms)
+        self._refresh_audio_visualizer()
         # Project/N3 role payloads are authoritative.  Populate missing role
         # schemes only after those payloads have replaced source-LRC markers;
         # otherwise a transient ``【アクア】`` marker can auto-create an unrelated
@@ -3242,6 +3247,9 @@ class SubtitleRenderWindow(QWidget):
             self._export_clip_range = None
             self._pre_roll = None
             self._post_roll = None
+            self._project_document.audio_visualizer = None
+            self._property_panel.set_audio_visualizer_state(None)
+            self._refresh_audio_visualizer()
             self._roll_refresh_generation += 1  # 丢弃在途异步结果
             self._preview_panel.set_roll_plan(None)
             self._transport_bar.set_roll_plan(None)
@@ -4381,6 +4389,8 @@ class SubtitleRenderWindow(QWidget):
         )
         self._property_panel.audioBrowseRequested.connect(self._browse_audio)
         self._property_panel.audioClearRequested.connect(self._clear_audio)
+        self._property_panel.audioVisualizerChanged.connect(self._on_panel_audio_visualizer_changed)
+        self._property_panel.audioVisualizerCoverBrowseRequested.connect(self._browse_audio_visualizer_cover)
         self._roll_audition = RollAudition(self._transport_bar, self)
         self._property_panel.set_roll_context(self._roll_editor_context, self._roll_audition)
         self._property_panel.rollPreviewRequested.connect(self._preview_roll_transition)
@@ -5467,6 +5477,37 @@ class SubtitleRenderWindow(QWidget):
         if color.isValid():
             # 背景只收不透明色：name() 丢掉调色板滑条上的 alpha 是有意的。
             self.set_solid_background(color.name())
+
+    def _on_panel_audio_visualizer_changed(self, config) -> None:
+        previous = self._project_document.audio_visualizer
+        if config == previous:
+            return
+        if self._timing_track is not None:
+            from krok_helper.subtitle_render.domain.audio_visualizer import with_song_details
+
+            meta = self._timing_track.meta
+            filled = with_song_details(previous, config, meta.title, meta.artist)
+            if filled != config:
+                config = filled
+                self._property_panel.set_audio_visualizer_state(config)
+        self._project_document.audio_visualizer = config
+        self._mark_project_dirty()
+        self._refresh_audio_visualizer()
+
+    def _browse_audio_visualizer_cover(self) -> None:
+        from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
+
+        config = self._project_document.audio_visualizer or AudioVisualizerConfig()
+        start_dir = self._initial_file_dialog_directory(Path(config.cover_image) if config.cover_image else None)
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, render_text("选择音频可视化封面图片"), start_dir, file_filter(IMAGE_FILTER)
+        )
+        if not path_str:
+            return
+        self._remember_initial_file_directory(Path(path_str))
+        updated = replace(config, cover_image=str(Path(path_str))).normalized()
+        self._property_panel.set_audio_visualizer_state(updated)
+        self._on_panel_audio_visualizer_changed(updated)
 
     def _browse_audio(self) -> None:
         start_dir = self._initial_file_dialog_directory(self._audio_path)
@@ -7464,7 +7505,97 @@ class SubtitleRenderWindow(QWidget):
             transport_bar=self._transport_bar,
             roll_plan=roll_plan if roll_plan.active else None,
         )
+        self._refresh_audio_visualizer()
         self._property_panel.refresh_roll_context()
+
+    def _refresh_audio_visualizer(self) -> None:
+        """按当前设置、音频与前黑时间线准备预览用的音频可视化（后台分析）。"""
+        if not hasattr(self, "_preview_panel"):
+            return
+        from krok_helper.subtitle_render.engine.visualizer.scene import (
+            IMPLEMENTED_PRESETS,
+            config_for_background,
+            visualizer_audio_path,
+        )
+
+        config = config_for_background(
+            self._project_document.audio_visualizer, self._background_source, self._video_path
+        )
+        audio = None
+        if config is not None and config.enabled and config.normalized().preset in IMPLEMENTED_PRESETS:
+            separate_audio = (
+                self._audio_path
+                if self._audio_path is not None and self._audio_path != self._video_path
+                else None
+            )
+            audio = visualizer_audio_path(self._background_source, self._video_path, separate_audio)
+        if audio is None:
+            self._audio_visualizer_request = self._audio_visualizer_running = None
+            self._audio_visualizer_generation = getattr(self, "_audio_visualizer_generation", 0) + 1
+            self._preview_panel.set_audio_visualizer(None)
+            return
+        roll_plan = self._current_roll_plan()
+        start_ms = roll_plan.pre_ms if roll_plan.active else 0
+        end_ms = roll_plan.main_end_ms if roll_plan.active else None
+        request = (config.normalized(), str(audio), start_ms, end_ms)
+        if request == getattr(self, "_audio_visualizer_request", None):
+            return
+        analysis = (str(audio), config.analysis_params())
+        if analysis == getattr(self, "_audio_visualizer_running", None):
+            # 同一首歌的分析还在进行（例如正在拖动位置）：等它完成后再按最新设置准备，
+            # 不为每一步各开一个线程。
+            self._audio_visualizer_waiting = True
+            return
+        self._audio_visualizer_running, self._audio_visualizer_waiting = analysis, False
+        self._audio_visualizer_request = request
+        self._audio_visualizer_generation = getattr(self, "_audio_visualizer_generation", 0) + 1
+        thread = QThread(self)
+        worker = _AudioVisualizerPrepareWorker(
+            self._audio_visualizer_generation, config=config, audio_path=audio, start_ms=start_ms, end_ms=end_ms,
+            ffmpeg_dir=self._resolve_ffmpeg_dir(),
+        )
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.done.connect(self._on_audio_visualizer_prepared)
+        worker.done.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(lambda task=thread: self._forget_audio_visualizer_task(task))
+        thread.start()
+        # 无父 worker 需要显式持有引用，否则会在运行中被回收（同前黑重算任务）。
+        tasks = getattr(self, "_audio_visualizer_tasks", [])
+        tasks.append((thread, worker))
+        self._audio_visualizer_tasks = tasks
+
+    def _forget_audio_visualizer_task(self, thread) -> None:
+        self._audio_visualizer_tasks = [
+            pair for pair in getattr(self, "_audio_visualizer_tasks", []) if pair[0] is not thread
+        ]
+
+    def _on_audio_visualizer_prepared(self, generation: int, scene: object, error: object) -> None:
+        if generation != getattr(self, "_audio_visualizer_generation", 0):
+            return  # 设置或音频已变，丢弃过期结果
+        self._audio_visualizer_running = None
+        waiting = getattr(self, "_audio_visualizer_waiting", False)
+        self._audio_visualizer_waiting = False
+        if waiting and error is not None:  # 旧设置的错误不必报告，最新设置会自己得出结果
+            self._audio_visualizer_request = None
+            self._refresh_audio_visualizer()
+            return
+        if error is not None:
+            self._audio_visualizer_request = None
+            self._preview_panel.set_audio_visualizer(None)
+            InfoBar.warning(
+                title=render_text("音频可视化"),
+                content=localized_processing_message(error),
+                parent=self,
+                position=InfoBarPosition.BOTTOM_RIGHT,
+                duration=6000,
+            )
+            return
+        self._preview_panel.set_audio_visualizer(scene)
+        if waiting:
+            self._refresh_audio_visualizer()
 
     def _apply_style(self, style: Style) -> None:
         previous = self._style
@@ -13426,6 +13557,7 @@ class SubtitleRenderWindow(QWidget):
                     if self._video_info is not None
                     else ""
                 ),
+                audio_visualizer=self._project_document.audio_visualizer,
             )
         )
         if result.used_default_name:
@@ -13538,6 +13670,8 @@ class SubtitleRenderWindow(QWidget):
             self._export_start_pending = False
 
         from ..engine.text.font_preparation import iter_prepare_fonts
+        from ..engine.visualizer.scene import song_info
+        from ..engine.visualizer.song_info import iter_prepare_song_info
         self._benchmark_active = True
         self._export_start_button.setEnabled(False)
         self._export_clip_button.setEnabled(False)
@@ -13565,7 +13699,8 @@ class SubtitleRenderWindow(QWidget):
         self._render_worker = worker
         runtime = ExportRuntimeHandles(thread=thread, worker=worker)
         self._render_runtime = runtime
-        steps = iter_prepare_fonts(job.track, job.style, list(job.extra_tracks))
+        steps = chain(iter_prepare_fonts(job.track, job.style, list(job.extra_tracks)),
+                      iter_prepare_song_info(song_info(job.audio_visualizer), job.style))
         timer = QTimer(self)
         timer.setInterval(1)
         runtime.preparation_timer = timer

@@ -114,6 +114,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
 
     def _reprepare_fonts(self):
         from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
+        from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
         with self._condition:
             state, stopped = self._state, self._stopped
             if stopped or not state or state[0] is None or state[1] is None:
@@ -123,6 +124,8 @@ class SkiaAsyncSubtitleRenderer(QObject):
             # GUI thread and synchronous: no set_state can interleave here.
             self.font_preparation_cache.clear()
             prepare_fonts(state[0], state[1], state[2])
+            for _ in iter_prepare_song_info((state[6] or {}).get("song_info"), state[1]):
+                pass
         finally:
             with self._condition:
                 self._font_change_pending = False
@@ -137,12 +140,24 @@ class SkiaAsyncSubtitleRenderer(QObject):
                 self._pending = self._last_request
             self._condition.notify()
 
-    def set_state(self, track, style, extra_tracks=None, *, duration_ms=None, relayout_scope=None, roll_shift_ms=0):
+    def set_state(self, track, style, extra_tracks=None, *, duration_ms=None, relayout_scope=None, roll_shift_ms=0,
+                  audio_visualizer=None):
         with self._condition:
-            self._state = (track, style, list(extra_tracks or []), duration_ms, relayout_scope, roll_shift_ms)
+            self._state = (track, style, list(extra_tracks or []), duration_ms, relayout_scope, roll_shift_ms,
+                           audio_visualizer)
             self._prepared_generation = capabilities_generation()  # Owners prepare before set_state.
             self._state_epoch += 1
             self._version += 1
+
+    def _still_shows(self, state, target) -> bool:
+        """Only the audio visualizer has changed since: an older frame is a step on the way.
+
+        While one of its numbers is dragged, changes come faster than a slow machine draws
+        them; dropping every overtaken frame would freeze the picture until the drag ends.
+        """
+        current = self._state
+        return (current is not None and target == self._target and current[:6] == state[:6]
+                and current[6] is not None and state[6] is not None)
 
     def set_render_target(self, width, height, device_pixel_ratio=1.0):
         target = (max(int(width), 1), max(int(height), 1), max(float(device_pixel_ratio), 0.1))
@@ -226,11 +241,11 @@ class SkiaAsyncSubtitleRenderer(QObject):
                         renderer.start()
                     if configured_version != version:
                         stage = "configure"
-                        track, style, extras, duration, scope, roll_shift = state
+                        track, style, extras, duration, scope, roll_shift, visualizer = state
                         self.renderProgress.emit(0, "Skia 字幕准备")
                         renderer.configure(track, style, width=target[0], height=target[1], dpr=target[2], fps=60,
                                            extra_tracks=extras, duration_ms=duration, relayout_scope=scope,
-                                           roll_shift_ms=roll_shift or 0)
+                                           roll_shift_ms=roll_shift or 0, audio_visualizer=visualizer)
                         configured_version = version
                         if renderer.omitted:
                             from krok_helper.subtitle_render.engine.render.skia_omission import omission_summary
@@ -274,7 +289,7 @@ class SkiaAsyncSubtitleRenderer(QObject):
                     retry_count = 0
                     missing_reprepare_count = 0
                     with self._condition:
-                        valid = (not self._stopped and version == self._version
+                        valid = (not self._stopped and (version == self._version or self._still_shows(state, target))
                                  and not self._font_change_pending
                                  and font_generation == capabilities_generation())
                     if valid:
