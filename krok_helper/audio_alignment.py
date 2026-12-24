@@ -417,6 +417,16 @@ def resolve_hardware_encoder(ffmpeg_path: str, choice: str, video_codec: str) ->
     }.get(mode)
 
 
+def hardware_keeps_pixel_format(hardware_encoder: str, video_stream: dict) -> bool:
+    """这个硬件编码器能否保留源视频的位深与色度；对齐导出不该悄悄把 10-bit 降成 8-bit。
+
+    只有骁龙编码器固定收 NV12（8-bit 4:2:0），其余编码器直接用源像素格式。
+    """
+    if hardware_encoder != HW_ENCODER_MEDIAFOUNDATION:
+        return True
+    return str(video_stream.get("pix_fmt") or "yuv420p") in {"yuv420p", "yuvj420p", "nv12"}
+
+
 def describe_output_spec(output: AlignedVideoOutput) -> tuple[str, str]:
     """把输出规格写成 ``("1920×1080", "60")``；保持原样的那一项为空串。"""
     size = output.canvas_size
@@ -963,6 +973,12 @@ def export_aligned_video_v2(
         hardware_encoder = resolve_hardware_encoder(ffmpeg_path, output.hardware_encoder, video_codec)
         if hardware_encoder is None:
             logger(SourceMessage("没有检测到可用的硬件编码器，改用软编"))
+            encode_mode = ENCODE_MODE_SOFTWARE
+        elif not hardware_keeps_pixel_format(hardware_encoder, video_stream):
+            logger(SourceMessage(
+                "{encoder} 只能输出 8-bit 4:2:0，会降低这个视频（{pixel_format}）的画质，改用软编",
+                encoder=HW_ENCODER_LABELS[hardware_encoder], pixel_format=str(video_stream["pix_fmt"]),
+            ))
             encode_mode = ENCODE_MODE_SOFTWARE
         else:
             logger(SourceMessage(

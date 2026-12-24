@@ -68,6 +68,7 @@
     "白边": ["white borders", "白"],
     "视频输出: 帧率转换为 {fps} fps": ["Converting the frame rate to {fps} fps", "フレームレートを {fps} fps に変換"],
     "没有检测到可用的硬件编码器，改用软编": ["No usable hardware encoder found; using software encoding", "使えるハードウェアエンコーダーが見つからないため、ソフトウェアエンコードを使います"],
+    "{encoder} 只能输出 8-bit 4:2:0，会降低这个视频（{pixel_format}）的画质，改用软编": ["{encoder} only outputs 8-bit 4:2:0, which would lower the quality of this video ({pixel_format}); using software encoding", "{encoder} は 8-bit 4:2:0 でしか出力できず、この動画（{pixel_format}）の画質が下がるため、ソフトウェアエンコードを使います"],
     "硬件编码器: {encoder}{auto}": ["Hardware encoder: {encoder}{auto}", "ハードウェアエンコーダー：{encoder}{auto}"],
     "（自动选择）": [" (chosen automatically)", "（自動選択）"],
     "音频尾部裁剪: 输出时长限制为 {output_duration_seconds:.3f}s": ["Trim the vocal track to a total of {output_duration_seconds:.3f} s", "ボーカル音源の末尾をカットして全体を {output_duration_seconds:.3f} 秒に制限"],

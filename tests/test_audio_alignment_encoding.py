@@ -298,6 +298,53 @@ def test_snapdragon_encoder_is_fed_nv12() -> None:
     assert _option(command, "-pix_fmt") == "nv12"
 
 
+@pytest.mark.parametrize(
+    ("choice", "pixel_format", "encoder", "output_format"),
+    [
+        ("mediafoundation", "yuv420p10le", "libx265", "yuv420p10le"),
+        ("auto", "yuv420p10le", "libx265", "yuv420p10le"),
+        ("mediafoundation", "yuv444p", "libx265", "yuv444p"),
+        ("mediafoundation", "yuv420p", "hevc_mf", "nv12"),
+        ("nvenc", "yuv420p10le", "hevc_nvenc", "yuv420p10le"),
+    ],
+)
+def test_snapdragon_export_never_lowers_the_source_pixel_format(
+    monkeypatch, tmp_path, choice, pixel_format, encoder, output_format,
+) -> None:
+    from types import SimpleNamespace
+
+    from krok_helper import audio_alignment
+    from krok_helper.subtitle_render.engine.export import encoder_probe, encoder_select
+
+    payload = {"streams": [
+        {"codec_type": "video", "codec_name": "hevc", "avg_frame_rate": "60/1", "pix_fmt": pixel_format},
+        {"codec_type": "audio", "codec_name": "aac"},
+    ]}
+    target, commands, logs = tmp_path / "aligned.mp4", [], []
+    monkeypatch.setattr(audio_alignment, "find_tool", lambda name, _directory: name)
+    monkeypatch.setattr(audio_alignment, "probe_media", lambda *_a: SimpleNamespace(video_streams=1, audio_streams=1))
+    monkeypatch.setattr(audio_alignment, "_probe_payload", lambda *_a: payload)
+    monkeypatch.setattr(encoder_probe, "present_gpus", lambda: ())
+    monkeypatch.setattr(encoder_select, "auto_encoder_probes", lambda *_a, **_k: ([], True))
+    monkeypatch.setattr(encoder_select, "resolve_encoder_mode", lambda *_a: encoder_select.ENCODER_MEDIAFOUNDATION)
+
+    def run(command, *_args, **_kwargs) -> None:
+        commands.append(command)
+        target.write_bytes(b"video")
+
+    monkeypatch.setattr(audio_alignment, "run_command", run)
+    audio_alignment.export_aligned_video(
+        tmp_path / "source.mp4", tmp_path / "voice.wav", target, 0.0, None, logs.append,
+        encode_mode=ENCODE_MODE_HARDWARE, output=AlignedVideoOutput(hardware_encoder=choice),
+    )
+
+    assert len(commands) == 1
+    assert _option(commands[0], "-c:v") == encoder
+    assert _option(commands[0], "-pix_fmt") == output_format
+    assert any(pixel_format in str(message) and "8-bit" in str(message) for message in logs) == (
+        encoder == "libx265")
+
+
 def test_unresolved_auto_falls_back_to_nvenc_options() -> None:
     options = _video_encoding_options({"codec_name": "vp9"}, ENCODE_MODE_HARDWARE, hardware_encoder="auto")
 
