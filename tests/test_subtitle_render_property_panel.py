@@ -3084,13 +3084,11 @@ def test_effect_spatial_sliders_follow_canvas_without_clamping_input(qapp):
 
     committed: list[int] = []
     panel._lit_x_spin.valueChanged.connect(committed.append)
-    blocked = panel._lit_x_spin._slider.blockSignals(True)
+    panel._lit_x_spin._slider.setSliderDown(True)
     panel._lit_x_spin._slider.setValue(30)
-    panel._lit_x_spin._slider.blockSignals(blocked)
-    panel._lit_x_spin._on_slider_moved(30)
     assert panel._lit_x_spin.value() == 30
     assert committed == []
-    panel._lit_x_spin._commit_slider_value()
+    panel._lit_x_spin._slider.setSliderDown(False)
     assert committed == [30]
 
     # 滑条范围内取值：滑块跟随到同值；size 滑块仍钳制到画布范围。

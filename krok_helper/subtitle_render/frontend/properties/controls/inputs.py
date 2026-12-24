@@ -1297,9 +1297,9 @@ class CanvasSliderSpinBox(QWidget):
         # 拖拽期间只刷新数值显示，松手才提交一次（见 _CommitOnReleaseSlider）；
         # 逐帧提交会在拖动时反复重配 native 渲染器，曾导致 GPU 回退与崩溃。
         self._committed_value = int(self._spin.value())
+        self._dragged = False
         self._slider.valueChanged.connect(self._on_slider_value_changed)
-        self._slider.sliderMoved.connect(self._on_slider_moved)
-        self._slider.sliderReleased.connect(self._commit_slider_value)
+        self._slider.sliderReleased.connect(self._on_slider_released)
         self._spin.valueChanged.connect(self._on_spin_value_changed)
 
     def value_width(self) -> int:
@@ -1362,17 +1362,25 @@ class CanvasSliderSpinBox(QWidget):
         self._slider.setToolTip(text)
         self._spin.setToolTip(text)
 
-    def _on_slider_value_changed(self, _value: int) -> None:
+    def _on_slider_value_changed(self, value: int) -> None:
         # 拖拽/按压期间（sliderDown）只刷新显示不提交；键盘等非按压值变化
         # 没有释放信号，立即提交。
         if not self._slider.isSliderDown():
             self._commit_slider_value()
-    def _on_slider_moved(self, value: int) -> None:
+            return
+        self._dragged = True
         blocked = self._spin.blockSignals(True)
         try:
             self._spin.setValue(int(value))
         finally:
             self._spin.blockSignals(blocked)
+
+    def _on_slider_released(self) -> None:
+        # 输入框可以超出滑条范围，此时把手停在端点；只点一下没有拖动，
+        # 不能把输入的数值改成端点的值。
+        if self._dragged:
+            self._dragged = False
+            self._commit_slider_value()
 
     def _commit_slider_value(self) -> None:
         value = int(self._slider.value())

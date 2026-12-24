@@ -1554,3 +1554,35 @@ def test_slider_writes_once_when_the_drag_ends(qapp, grab):
     slider.setValue(slider.value() + 1)  # Keys have no release, so they still write at once.
     assert writes[1:] == [slider.value()]
     control.close()
+
+
+def test_clicking_the_handle_keeps_a_number_beyond_the_slider(qapp):
+    control = CanvasSliderSpinBox(timing_spin(-8000, 8000))
+    control.set_slider_range(-2000, 2000)
+    control.resize(400, control.height())
+    control.show()
+    control.setValue(5000)
+    qapp.processEvents()
+    slider, window = control._slider, control.windowHandle()
+    writes = []
+    control.valueChanged.connect(writes.append)
+    end = slider.handle.geometry().center()
+
+    def gesture(*points):
+        QTest.mousePress(window, Qt.MouseButton.LeftButton, pos=slider.mapTo(control, end))
+        for point in points:
+            QTest.mouseMove(window, slider.mapTo(control, point))
+        QTest.mouseRelease(window, Qt.MouseButton.LeftButton,
+                           pos=slider.mapTo(control, points[-1] if points else end))
+
+    gesture()
+    gesture(end + QPoint(3, 0))  # Past the end, so the handle has not moved.
+    assert writes == [] and control.value() == 5000
+    gesture(QPoint(slider.width() // 2, 11), end + QPoint(3, 0))
+    assert writes == [2000] and control.value() == 2000  # Dragged away and back to the end.
+    control.setValue(-8000)
+    writes.clear()
+    end = slider.handle.geometry().center()
+    gesture()
+    assert writes == [] and control.value() == -8000
+    control.close()
