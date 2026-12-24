@@ -388,5 +388,21 @@ def test_linux_picks_only_the_linux_package(monkeypatch) -> None:
 
 def test_windows_asset_choice_is_unchanged(monkeypatch) -> None:
     monkeypatch.setattr(worker.sys, "platform", "win32")
+    monkeypatch.setattr(worker, "process_arch", lambda: "x64")
     release = replace(_release("4.5.0"), assets=_assets("KaraokeStudio-linux.zip", "KaraokeStudio-windows.zip"))
     assert release.pick_primary_asset(worker.current_asset_name()).name == "KaraokeStudio-windows.zip"
+
+
+@pytest.mark.parametrize("arch,own,other", [
+    ("x64", "KaraokeStudio-windows.zip", "KaraokeStudio-windows-arm64.zip"),
+    ("arm64", "KaraokeStudio-windows-arm64.zip", "KaraokeStudio-windows.zip"),
+])
+def test_windows_packages_never_replace_each_other(monkeypatch, arch, own, other) -> None:
+    monkeypatch.setattr(worker.sys, "platform", "win32")
+    monkeypatch.setattr(worker, "process_arch", lambda: arch)
+    assert worker.current_asset_name() == own
+    both = replace(_release("9.9.9"), assets=_assets(other, own))
+    assert both.pick_primary_asset(own).name == own
+    # A release that lacks this architecture is not an update.
+    only_other = replace(_release("9.9.9"), assets=_assets(other))
+    assert only_other.pick_primary_asset(own) is None

@@ -7,25 +7,25 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import sysconfig
 
 from .sources import output, sha256, windows_llvm
 
 
 def host_platform() -> tuple[str, str]:
     system = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}[platform.system()]
-    arch = "arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "x64"
+    # Windows on ARM also runs x64 Python, where platform.machine() still reports the
+    # ARM64 CPU. The interpreter's own architecture is the one PyInstaller packages.
+    machine = sysconfig.get_platform() if system == "windows" else platform.machine().lower()
+    arch = "arm64" if machine in {"arm64", "aarch64", "win-arm64"} else "x64"
     return system, arch
 
 
 def validate_selection(system: str, arch: str, gpu: str | None, cpu_only: bool) -> None:
-    # Linux supports native x64 and arm64 (host must match; cross-OS/cross-arch
-    # compilation is rejected in build_skia_renderer.arguments()).
-    # Windows stays x64-only: configure() hardcodes MSVC lib/x64 + INCLUDE/LIB
-    # paths, and skia.lock.json has no windows-arm64 toolchain entry.
-    if system == "windows" and arch != "x64":
-        raise ValueError("P01 Windows currently supports x64 only")
-    if system == "linux" and arch not in {"x64", "arm64"}:
-        raise ValueError("P01 Linux supports x64 and arm64 only")
+    # Host and target must match; cross-OS/cross-arch compilation is rejected in
+    # build_skia_renderer.arguments().
+    if system in {"windows", "linux"} and arch not in {"x64", "arm64"}:
+        raise ValueError(f"P01 {system.capitalize()} supports x64 and arm64 only")
     if cpu_only and gpu:
         raise ValueError("--cpu-only cannot be combined with --gpu-api")
     expected = "metal" if system == "macos" else "vulkan"
@@ -70,7 +70,7 @@ def configure(lock: dict, root: Path, system: str, arch: str, gpu: str | None,
         sdk = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Windows Kits/10"
         if not (sdk / "Include" / sdk_version / "um/Windows.h").exists():
             raise RuntimeError(f"Windows SDK {sdk_version} not installed")
-        llvm = windows_llvm(root, spec, llvm_root)
+        llvm = windows_llvm(root, spec, llvm_root, arch)
         compiler = llvm / "bin/clang-cl.exe"
         args |= {"win_vc": vc.as_posix(), "win_toolchain_version": msvc,
                  "win_sdk": sdk.as_posix(), "win_sdk_version": sdk_version,
@@ -84,9 +84,9 @@ def configure(lock: dict, root: Path, system: str, arch: str, gpu: str | None,
             vc / "Tools/MSVC" / msvc / "include",
             *[sdk / "Include" / sdk_version / part for part in ("ucrt", "shared", "um", "winrt")]])
         os.environ["LIB"] = os.pathsep.join(str(p) for p in [
-            vc / "Tools/MSVC" / msvc / "lib/x64",
-            *[sdk / "Lib" / sdk_version / part / "x64" for part in ("ucrt", "um")]])
-        os.environ["PATH"] = str(sdk / "bin" / sdk_version / "x64") + os.pathsep + os.environ["PATH"]
+            vc / "Tools/MSVC" / msvc / "lib" / arch,
+            *[sdk / "Lib" / sdk_version / part / arch for part in ("ucrt", "um")]])
+        os.environ["PATH"] = str(sdk / "bin" / sdk_version / arch) + os.pathsep + os.environ["PATH"]
         identity |= {"msvc": msvc, "sdk": sdk_version, "crt": "MD"}
         identity["sdk_windows_h_sha256"] = sha256(sdk / "Include" / sdk_version / "um/Windows.h")
         identity["stl_yvals_sha256"] = sha256(vc / "Tools/MSVC" / msvc / "include/yvals_core.h")

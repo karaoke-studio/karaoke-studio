@@ -3,6 +3,9 @@ param(
     # The packaging build passes the pinned version: its base Python no longer
     # has PyQt6 (packaging uses build/pkg-venv, see scripts/build_env.py).
     [string]$QtVersion = "",
+    # x64 or arm64: the architecture of the Python that is being packaged.
+    [ValidateSet("x64", "arm64")]
+    [string]$Arch = "x64",
     [switch]$InstallQtIfMissing
 )
 
@@ -20,8 +23,13 @@ if (-not $qtVersion) {
 if (-not $qtVersion) {
     throw "Could not read the PyQt6 Qt version."
 }
+$qtHost, $qtArch, $qtDir = if ($Arch -eq "arm64") {
+    "windows_arm64", "win64_msvc2022_arm64", "msvc2022_arm64"
+} else {
+    "windows", "win64_msvc2022_64", "msvc2022_64"
+}
 if (-not $QtRoot) {
-    $QtRoot = "$env:LOCALAPPDATA\krok-helper\qt\$qtVersion\msvc2022_64"
+    $QtRoot = "$env:LOCALAPPDATA\krok-helper\qt\$qtVersion\$qtDir"
 }
 # The Skia preview module (P03) also needs Qt Quick/QML from qtdeclarative; an older
 # qtbase-only install is completed in place.
@@ -46,7 +54,7 @@ if (-not (Test-Path $quickConfig)) {
     }
     & "$aqtVenv\Scripts\python.exe" -m pip install --disable-pip-version-check $aqtRequirement | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Could not install aqtinstall." }
-    & "$aqtVenv\Scripts\python.exe" -m aqt install-qt windows desktop $qtVersion win64_msvc2022_64 `
+    & "$aqtVenv\Scripts\python.exe" -m aqt install-qt $qtHost desktop $qtVersion $qtArch `
         --archives qtbase qtdeclarative --outputdir "$env:LOCALAPPDATA\krok-helper\qt" | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "aqt failed to install Qt $qtVersion."

@@ -181,6 +181,9 @@ git push origin vX.Y.Z[.N]
   | `KaraokeStudio-windows.json` | schema 3 v1→v2 引导清单；只有 4.4.x–4.5.4.1 的 v1 宿主读取 |
   | `KaraokeStudio-windows-updater.zip` | 只含 `Updater.exe` 的引导分包；只有 v1 宿主下载 |
 
+  同一个 job 按矩阵再跑一次 ARM64（`windows-11-arm`），产出独立的 `KaraokeStudio-windows-arm64.zip`、
+  v2 清单/签名与差分包，没有 v1 引导资产。
+
   不再发布 schema-1 增量清单与 `-app.zip`/`-runtime.zip`；同名
   `KaraokeStudio-windows.json` 仍发布，但只承载 schema 3 引导元数据（见
   [`auto_update.md`](./auto_update.md) §8.3），当前客户端不读取它。旧客户端
@@ -190,7 +193,7 @@ git push origin vX.Y.Z[.N]
   不会发布没有 v2 签名清单的半成品 release。
 
 - **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 为同次版本的最近 20 个旧版生成直达补丁；通过应用比对和独立签名验证的补丁合并为 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
-- **Publish Release**：推送版本标签或手动恢复指定标签的发布时，把三平台构建产物上传到 GitHub Release。
+- **Publish Release**：推送版本标签或手动恢复指定标签的发布时，把各平台构建产物上传到 GitHub Release。
 
 GitHub 正式版发布成功后，「同步 GitHub 正式版到 CNB」自动接收同一标签。仅构建或 GitHub 发布失败时，CNB 作业会跳过。
 同步任务先核对 GitHub 原始附件和 CNB 副本的大小及 SHA-256，再上传并校验客户端读取的 `update-index.json`。全部校验通过后才公开 CNB 草稿。

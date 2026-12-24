@@ -194,7 +194,7 @@ v2 是唯一自动增量路径；任何一步不满足条件就回退到完整 z
 | `KaraokeStudio-windows-v2.json.sig` | 对清单**原始字节**的 Ed25519 签名（Base64），复用 Sparkle EdDSA 密钥 |
 | `KaraokeStudio-windows-delta-v{prev}-to-v{new}.zip` | 只含相邻两版之间变化文件的 HDiffPatch 补丁 + `index.json` |
 
-Linux 同理使用 `KaraokeStudio-linux-*`。差分包只做**相邻版本**，客户端逐跳应用；
+Linux 同理使用 `KaraokeStudio-linux-*`，Windows ARM64 使用 `KaraokeStudio-windows-arm64*`（平台键 `windows-arm64`）。ARM64 与 x64 按运行中的程序架构各取各的包，互不回落。差分包只做**相邻版本**，客户端逐跳应用；
 链最多保留 30 个版本（`MAX_CHAIN_VERSIONS`），从链上最早版本升级到当前版本最多
 29 跳；各跳 delta 合计不小于完整包时直接下完整包。该上限同时是客户端的清单校验上限，
 已发布的 v2 客户端会拒绝更长的链，调大须先发一版放宽校验的客户端。链中任何一跳缺 delta、下载/校验失败、本地旧文件哈希不符、磁盘空间不足或

@@ -213,6 +213,14 @@ DLL → 改名为 `Lin-K Lyrics` → **复制一份旧名 `Karaoke Studio.exe` �
 
 成品在 `dist\windows\Lin-K Lyrics\`，主程序 `Lin-K Lyrics.exe`，同目录另有同内容的 `Karaoke Studio.exe` 兼容副本 —— 缺了它，存量客户端的更新会整包失败并且再也重启不起来。
 
+**ARM64 包**：脚本按 `python` 的架构决定产物，ARM64 版 Python 产出独立的 `KaraokeStudio-windows-arm64.zip`（`dist\windows-arm64\`），x64 版 Python 产出不变。与 x64 包的差别：
+
+- 需要 VS 的 ARM64 C++ 工具集、Rust 和 7-Zip：`hdiffpatch`、`sudachipy` 没有 ARM64 wheel，按锁文件从源码编译。
+- `pedalboard` 在 PyPI 上没有 ARM64 版，`scripts/build_pedalboard_arm64.py` 从上游未合并的 PR 固定提交编译；上游发布后删掉该脚本。
+- BASS 用 `native/bass/windows-arm64` 里的官方 ARM64 版替换 SUG 自带的 x64 版。ARM64 版 BASS 不能直接读 OGG，SUG 会自动转成 WAV 播放。
+- `aria2c.exe` 与 `deno.exe` 仍是 x64，由系统模拟运行；`scripts/check_package_arch.py` 会拦下其他混入的 x64 文件。
+- 人声分离的托管运行时是独立的 x64 Python，同样由系统模拟运行。
+
 **打包环境与构建工具分开**（三平台一致）：`scripts/build_env.py` 每次都用机器上的 Python 重建 `build/pkg-venv`，再用 uv 按 `scripts/build-requirements.lock`（带哈希、三平台共用一份）精确同步；PyInstaller、Updater 打包、`build_parts.py` 与 CI 里的 `build_delta.py`、macOS appcast 脚本都用这个 venv。Skia 构建、下载脚本、cmake/ninja 留在机器 Python，aqtinstall 在独立 venv 里运行。PyInstaller 会收集可选导入能找到的任何模块：5.0.0.2 在 Qt 缓存未命中时装了 aqtinstall，其依赖 `backports.zstd` 因 urllib3 的可选导入被打进包，命中缓存的 5.0.1 又没有了。升级或新增打包依赖时改 `scripts/build-requirements.in`，再运行 `uv pip compile scripts/build-requirements.in --universal --generate-hashes --python-version 3.12 -o scripts/build-requirements.lock`，不要在构建脚本里直接 `pip install`。
 
 仓库里**没有提交 `.spec` 文件**，PyInstaller 完全靠命令行参数驱动。`torch` / `pymss` / `pymss_core`

@@ -5,8 +5,9 @@ removed in stage 4 of the legacy renderer retirement (2026-12-05).
 """
 import os
 from pathlib import Path
-import platform
 import sys
+
+from krok_helper.process_arch import process_arch
 
 
 def _skia_executable_name() -> str:
@@ -27,7 +28,7 @@ def skia_sidecar_available() -> bool:
     if getattr(sys, 'frozen', False):
         return (Path(sys.executable).resolve().parent / name).is_file()
     system = 'windows' if sys.platform == 'win32' else 'macos' if sys.platform == 'darwin' else 'linux'
-    arch = 'arm64' if platform.machine().lower() in {'arm64', 'aarch64'} else 'x64'
+    arch = process_arch()
     api = 'metal' if sys.platform == 'darwin' else 'vulkan'
     cache_root = Path.home() / '.cache/krok-helper/skia-deps/native'
     candidates = (

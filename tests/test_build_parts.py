@@ -199,3 +199,82 @@ def test_main_emits_single_all_in_one_package(tmp_path, monkeypatch) -> None:
     assert "KaraokeStudio-windows-runtime.zip" not in names
     payload = json.loads((dist / build_parts.RELEASE_FILES_INDEX).read_text(encoding="utf-8"))
     assert build_parts.APP_EXE_NAME in payload
+
+
+def test_arm64_package_is_separate_and_has_no_v1_bootstrap(tmp_path, monkeypatch) -> None:
+    app = _make_app_dir(tmp_path)
+    (app / build_parts.LEGACY_APP_EXE_NAME).unlink()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    shutil.copytree(app, dist / build_parts.APP_DIR_NAME)
+    (dist / build_parts.APP_DIR_NAME / "vcruntime140_1.dll").unlink(missing_ok=True)
+    monkeypatch.setattr(build_parts, "read_app_version", lambda: "9.9.9")
+
+    assert build_parts.main(["--platform", "windows-arm64", "--dist-root", str(dist)]) == 0
+    names = {path.name for path in dist.iterdir() if path.is_file()}
+    assert names == {
+        "KaraokeStudio-windows-arm64.zip",
+        "KaraokeStudio-windows-arm64.zip.sha256",
+        build_parts.RELEASE_FILES_INDEX,
+    }
+
+
+def test_platform_names_agree_between_packaging_and_updating() -> None:
+    from scripts import build_delta
+
+    for platform, (asset_base, _) in build_parts.PLATFORMS.items():
+        assert build_delta.ASSET_BASES[platform] == asset_base
+
+
+def test_arm64_package_rejects_x64_libraries_except_emulated_tools(tmp_path) -> None:
+    from scripts import check_package_arch
+
+    def binary(name: str, machine: int) -> None:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"MZ".ljust(60, b"\0") + (64).to_bytes(4, "little")
+                         + b"PE\0\0" + machine.to_bytes(2, "little"))
+
+    binary("Lin-K Lyrics.exe", 0xAA64)
+    binary("_internal/tools/aria2/aria2c.exe", 0x8664)
+    assert check_package_arch.main([str(tmp_path)]) == 0
+    binary("_internal/strange_uta_game/bass/x64/bass.dll", 0x8664)
+    assert check_package_arch.foreign_binaries(tmp_path) == [
+        "_internal/strange_uta_game/bass/x64/bass.dll (x64)"]
+    assert check_package_arch.main([str(tmp_path)]) == 1
+
+
+def test_arm64_lock_swaps_only_pedalboard() -> None:
+    import importlib
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    sys.path.insert(0, scripts_dir)
+    try:
+        build_env = importlib.import_module("build_env")
+    finally:
+        sys.path.remove(scripts_dir)
+    lock = build_env.LOCK_FILE.read_text(encoding="utf-8")
+
+    def pins(text: str) -> set[str]:
+        return {line.split(" ")[0] for line in text.splitlines() if line[:1].isalnum()}
+
+    filtered = build_env._without_pedalboard(lock)
+    assert pins(lock) - pins(filtered) == {f"pedalboard=={build_env.build_pedalboard_arm64.VERSION}"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows package layout")
+@pytest.mark.parametrize("interpreter,required", [("win-amd64", True), ("win-arm64", False)])
+def test_updater_requires_the_x64_only_runtime_just_on_x64(interpreter, required) -> None:
+    """The ARM64 package has no vcruntime140_1.dll; its updater must still accept it."""
+    import subprocess
+
+    code = (
+        "import sysconfig; sysconfig.get_platform = lambda: %r\n"
+        "from krok_helper.updater_app import main\n"
+        "print('vcruntime140_1.dll' in main.REQUIRED_ROOT_PAYLOAD)" % interpreter
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.stdout.strip() == str(required), result.stderr

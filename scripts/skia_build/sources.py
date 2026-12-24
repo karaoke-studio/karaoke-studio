@@ -85,8 +85,9 @@ def fetch_sources(root: Path, lock: dict, cpu_only: bool) -> Path:
     return source
 
 
-def windows_llvm(root: Path, spec: dict, supplied: Path | None) -> Path:
-    llvm = supplied or root / "tools" / "llvm"
+def windows_llvm(root: Path, spec: dict, supplied: Path | None, arch: str = "x64") -> Path:
+    # x64 keeps its original folder so existing caches stay valid.
+    llvm = supplied or root / "tools" / ("llvm" if arch == "x64" else f"llvm-{arch}")
     if not (llvm / "bin" / "clang-cl.exe").exists():
         if supplied:
             raise RuntimeError(f"clang-cl.exe missing: {supplied}")
@@ -96,7 +97,7 @@ def windows_llvm(root: Path, spec: dict, supplied: Path | None) -> Path:
             extractor = str(candidate) if candidate.exists() else None
         if not extractor:
             raise RuntimeError("Install 7-Zip or supply --llvm-root for LLVM 21.1.8")
-        archive = download(root / "downloads", "LLVM-21.1.8-win64.exe", {
+        archive = download(root / "downloads", spec["llvm_url"].rsplit("/", 1)[-1], {
             "url": spec["llvm_url"], "sha256": spec["llvm_sha256"],
         })
         subprocess.run([extractor, "x", str(archive), f"-o{llvm}", "-y"], check=True,

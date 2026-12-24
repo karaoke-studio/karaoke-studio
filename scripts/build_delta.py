@@ -2,8 +2,8 @@
 
 The script runs after the normal platform build has produced the full package
 and the unpacked application directory.  It is platform-neutral: pass
-``--platform windows-x64`` with ``dist/windows`` or ``--platform linux-x64``
-with ``dist/linux``.
+``--platform windows-x64`` with ``dist/windows``, ``--platform windows-arm64``
+with ``dist/windows-arm64`` or ``--platform linux-x64`` with ``dist/linux``.
 
 Windows CI passes ``--tree-dir dist/windows/release-tree/Lin-K Lyrics`` and
 ``--files-index dist/windows/release-tree-files.json`` so the v2 manifest and
@@ -58,14 +58,17 @@ _force_utf8_stdio()
 
 ASSET_BASES = {
     "windows-x64": "KaraokeStudio-windows",
+    "windows-arm64": "KaraokeStudio-windows-arm64",
     "linux-x64": "KaraokeStudio-linux",
 }
 APP_DIR_NAMES = {
     "windows-x64": "Lin-K Lyrics",
+    "windows-arm64": "Lin-K Lyrics",
     "linux-x64": "Lin-K Lyrics",
 }
 UPDATER_NAMES = {
     "windows-x64": "Updater.exe",
+    "windows-arm64": "Updater.exe",
     "linux-x64": "Updater",
 }
 LOCAL_MANIFEST_NAMES = {
