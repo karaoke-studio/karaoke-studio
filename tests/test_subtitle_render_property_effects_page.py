@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 from dataclasses import replace
 
-from PyQt6.QtCore import Qt
+import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QLabel, QPushButton
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
@@ -20,6 +22,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.grouped_animation_
 from krok_helper.subtitle_render.frontend.properties.pages.effects import (
     EffectsPropertyPageBuilder,
 )
+from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.subtitle_render.domain.timing import PostFilterEntry
 from post_filter_fixture import filter_style, first_filter
 
@@ -1524,3 +1527,30 @@ def test_menu_category_tabs_widen_the_menu_for_long_labels(qapp) -> None:
         view.close()
         view.deleteLater()
         qapp.processEvents()
+
+
+@pytest.mark.parametrize("grab", ["handle", "groove"])
+def test_slider_writes_once_when_the_drag_ends(qapp, grab):
+    """Window-level events: the round handle grabs its presses like a real mouse."""
+    control = CanvasSliderSpinBox(timing_spin(0, 100))
+    control.set_slider_range(0, 100)
+    control.resize(400, control.height())
+    control.show()
+    qapp.processEvents()
+    slider, window = control._slider, control.windowHandle()
+    writes, ends = [], []
+    control.valueChanged.connect(writes.append)
+    slider.sliderReleased.connect(lambda: ends.append(slider.isSliderDown()))
+    start = slider.handle.geometry().center() if grab == "handle" else QPoint(slider.width() // 4, 11)
+    QTest.mousePress(window, Qt.MouseButton.LeftButton, pos=slider.mapTo(control, start))
+    for part in (3, 2):
+        QTest.mouseMove(window, slider.mapTo(control, QPoint(slider.width() // part, 11)))
+        assert control.value() == slider.value() > 0  # The number follows the drag.
+    assert writes == [] and slider.isSliderDown()
+    QTest.mouseRelease(window, Qt.MouseButton.LeftButton,
+                       pos=slider.mapTo(control, QPoint(slider.width() // 2, 11)))
+    assert writes == [slider.value()] and not slider.isSliderDown()
+    assert ends and not any(ends)
+    slider.setValue(slider.value() + 1)  # Keys have no release, so they still write at once.
+    assert writes[1:] == [slider.value()]
+    control.close()

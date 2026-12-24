@@ -47,10 +47,6 @@ class HueShiftRow(QWidget):
         self.control.set_slider_range(-180, 180)
         self.control.setValue(0)
         slider = self.control._slider
-        # The Fluent handle keeps its own presses, so the slider does not know
-        # it is held and would write on every move.
-        slider.handle.pressed.connect(lambda: slider.setSliderDown(True))
-        slider.handle.released.connect(lambda: slider.setSliderDown(False))
         slider.valueChanged.connect(self._preview)
         self.control.valueChanged.connect(self._write)
         slider.sliderReleased.connect(self._end_preview)

@@ -1208,8 +1208,25 @@ class _CommitOnReleaseSlider(Slider):
     在把手上按起才发。这里接管按压状态，恢复标准滑块语义：
     - 按下即进入 ``sliderDown`` 态，期间值变化只刷新显示，不提交；
     - 释放（含槽点击跳变）统一补发 ``sliderReleased``，由宿主提交一次；
+    - 抓着把手拖同样如此：把手是子控件，按下和松开只有它自己收到，滑条
+      要靠它的信号才知道自己被按住；
     - 滚轮/触摸板滚动不调值——面板内极易误触，事件交回外层滚动区。
     """
+
+    def __init__(self, orientation: Qt.Orientation, parent: Optional[QWidget] = None) -> None:
+        super().__init__(orientation, parent)
+        # setSliderDown 自己会发 sliderPressed / sliderReleased，替换掉 Fluent
+        # 原来的直连，避免松手时在仍算按住的状态下先提交一次。
+        self.handle.pressed.disconnect(self.sliderPressed)
+        self.handle.released.disconnect(self.sliderReleased)
+        self.handle.pressed.connect(self._hold)
+        self.handle.released.connect(self._release)
+
+    def _hold(self) -> None:
+        self.setSliderDown(True)
+
+    def _release(self) -> None:
+        self.setSliderDown(False)
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API
         event.ignore()
