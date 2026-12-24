@@ -25,6 +25,7 @@ EncoderMode = Literal[
     "amf_qvbr",
     "amf_cqp",
     "videotoolbox",
+    "mediafoundation",
     "adreno_termuxva",
     "mail_termuxva",
 ]
@@ -35,6 +36,8 @@ ENCODER_AUTO = "auto"
 ENCODER_NVENC = "nvenc"
 ENCODER_QSV = "qsv"
 ENCODER_VIDEOTOOLBOX = "videotoolbox"
+# Windows Media Foundation：骁龙电脑上 FFmpeg 唯一能用的硬件编码入口。
+ENCODER_MEDIAFOUNDATION = "mediafoundation"
 ENCODER_AMF_QVBR = "amf_qvbr"
 ENCODER_AMF_CQP = "amf_cqp"
 # 4.3.x 及更早版本保存的旧值。QVBR 仅在用户显式选择时生效（含 legacy
@@ -50,6 +53,7 @@ ENCODER_MODES: set[str] = {
     ENCODER_NVENC,
     ENCODER_QSV,
     ENCODER_VIDEOTOOLBOX,
+    ENCODER_MEDIAFOUNDATION,
     ENCODER_AMF_QVBR,
     ENCODER_AMF_CQP,
     ENCODER_ADRENO_TERMUXVA,
@@ -79,6 +83,7 @@ _CODEC_ENCODER_NAMES: dict[str, dict[str, str]] = {
         ENCODER_NVENC: "h264_nvenc",
         ENCODER_QSV: "h264_qsv",
         ENCODER_VIDEOTOOLBOX: "h264_videotoolbox",
+        ENCODER_MEDIAFOUNDATION: "h264_mf",
         ENCODER_AMF_QVBR: "h264_amf",
         ENCODER_AMF_CQP: "h264_amf",
         ENCODER_ADRENO_TERMUXVA: "h264_vaapi",
@@ -89,6 +94,7 @@ _CODEC_ENCODER_NAMES: dict[str, dict[str, str]] = {
         ENCODER_NVENC: "hevc_nvenc",
         ENCODER_QSV: "hevc_qsv",
         ENCODER_VIDEOTOOLBOX: "hevc_videotoolbox",
+        ENCODER_MEDIAFOUNDATION: "hevc_mf",
         ENCODER_AMF_QVBR: "hevc_amf",
         ENCODER_AMF_CQP: "hevc_amf",
         ENCODER_ADRENO_TERMUXVA: "hevc_vaapi",
@@ -235,6 +241,21 @@ def amf_qvbr_quality_level(crf: float) -> int:
     return round(26 - (normalized_crf - 18) * 25 / 33)
 
 
+def mediafoundation_quality_level(crf: float) -> int:
+    """Map UI quality to Media Foundation's 0-100 scale, where higher is better.
+
+    Measured on a Snapdragon X Plus with 1080p60 visualizer exports: level 78
+    matches x264 faster_tuned and x265 faster at 16.5 on SSIM. H.264 files are
+    about twice as large there, HEVC about one and a half times.
+    """
+    return round(100 - max(0.0, min(51.0, float(crf))) * 4 / 3)
+
+
+def encoder_pixel_format(mode: str) -> str:
+    """MP4 input format: the Snapdragon encoder refuses planar 4:2:0."""
+    return "nv12" if normalize_encoder_mode(mode) == ENCODER_MEDIAFOUNDATION else "yuv420p"
+
+
 def termuxva_bitrate_mbps(crf: float) -> int:
     """Map the UI quality slider (CRF 1-51) to VAAPI average bitrate.
 
@@ -288,6 +309,10 @@ def video_encoder_options(
         # so preserve the shared UI range while translating only this endpoint.
         return ["-c:v", names[ENCODER_QSV], "-global_quality", str(max(1, crf_whole)),
                 *(["-async_depth", str(encoding_parallelism)] if encoding_parallelism > 0 else []), *hevc_tag]
+    if selected == ENCODER_MEDIAFOUNDATION:
+        # 不加 -hw_encoding 1 时会悄悄退回微软的软件编码器。
+        return ["-c:v", names[ENCODER_MEDIAFOUNDATION], "-hw_encoding", "1", "-rate_control", "quality",
+                "-quality", str(mediafoundation_quality_level(crf)), *hevc_tag]
     if selected in (ENCODER_ADRENO_TERMUXVA, ENCODER_MAIL_TERMUXVA):
         # VAAPI 的 h264_vaapi / hevc_vaapi 在 VBR 下由 -b:v 决定平均码率；
         # UI 仍用 CRF 刻度，这里反向映射到 1-100 Mbps（crf 1 → 100M，
@@ -355,6 +380,7 @@ def resolved_encoder_label(ffmpeg_path: str, mode: str, codec: str = CODEC_H264)
         ENCODER_NVENC: "NVIDIA NVENC",
         ENCODER_QSV: "Intel QSV",
         ENCODER_VIDEOTOOLBOX: "Apple VideoToolbox",
+        ENCODER_MEDIAFOUNDATION: "Snapdragon Media Foundation",
         ENCODER_AMF_QVBR: "AMD AMF(QVBR)",
         ENCODER_AMF_CQP: "AMD AMF(CQP)",
         ENCODER_ADRENO_TERMUXVA: "Adreno TermuxVA",
@@ -370,9 +396,11 @@ _PROBE_KINDS: dict[str, str] = {
     ENCODER_QSV: encoder_probe.KIND_QSV,
     ENCODER_AMF_QVBR: encoder_probe.KIND_AMF,
     ENCODER_AMF_CQP: encoder_probe.KIND_AMF,
+    ENCODER_MEDIAFOUNDATION: encoder_probe.KIND_MEDIAFOUNDATION,
 }
 # auto 模式解析到 A 卡时走 CQP；QVBR 必须用户显式选择。
 # Termux VAAPI 模式依赖 Termux 专有环境变量与设备名，auto 不自动落。
+# Media Foundation 只在认出骁龙显卡时由 _main_gpu 排到最前，其他电脑不会自动用它。
 _AUTO_HARDWARE_ORDER = (ENCODER_NVENC, ENCODER_QSV, ENCODER_AMF_CQP, ENCODER_VIDEOTOOLBOX)
 
 
@@ -500,6 +528,7 @@ def _main_gpu(gpus: tuple[tuple[str, str], ...]) -> tuple[str, str] | None:
         (encoder_probe.VENDOR_NVIDIA, ENCODER_NVENC, lambda _name: True),
         (encoder_probe.VENDOR_INTEL, ENCODER_QSV, lambda name: bool(_DISCRETE_ARC.search(name))),
         (encoder_probe.VENDOR_AMD, ENCODER_AMF_CQP, lambda _name: True),
+        (encoder_probe.VENDOR_QUALCOMM, ENCODER_MEDIAFOUNDATION, lambda _name: True),
     ):
         for gpu_vendor, name in gpus:
             if gpu_vendor == vendor and accept(name):

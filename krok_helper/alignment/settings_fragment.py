@@ -42,6 +42,7 @@ from krok_helper.audio_alignment import (
     HW_ENCODER_AMF,
     HW_ENCODER_AUTO,
     HW_ENCODER_LABELS,
+    HW_ENCODER_MEDIAFOUNDATION,
     HW_ENCODER_NVENC,
     HW_ENCODER_QSV,
     HW_ENCODER_VIDEOTOOLBOX,
@@ -159,7 +160,8 @@ class AlignmentSettingsFragment(QWidget):
         add_choice(self._hardware_combo, "Alignment", "自动", userData=HW_ENCODER_AUTO)
         hardware_choices = (
             (HW_ENCODER_VIDEOTOOLBOX,) if sys.platform == "darwin"
-            else (HW_ENCODER_NVENC, HW_ENCODER_QSV, HW_ENCODER_AMF)
+            else (HW_ENCODER_NVENC, HW_ENCODER_QSV, HW_ENCODER_AMF,
+                  *((HW_ENCODER_MEDIAFOUNDATION,) if sys.platform == "win32" else ()))
         )
         for key in hardware_choices:
             self._hardware_combo.addItem(HW_ENCODER_LABELS[key], userData=key)

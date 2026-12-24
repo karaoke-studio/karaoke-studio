@@ -273,6 +273,8 @@ def test_export_summary_is_hidden_without_video_geometry() -> None:
     [
         ("nvenc", "h264", ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "constqp", "-qp", "18"]),
         ("qsv", "hevc", ["-c:v", "hevc_qsv", "-preset", "veryfast", "-global_quality", "18"]),
+        ("mediafoundation", "h264", ["-c:v", "h264_mf", "-hw_encoding", "1",
+                                     "-rate_control", "quality", "-quality", "76"]),
         ("amf", "h264", ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp",
                          "-qp_i", "18", "-qp_p", "18", "-qp_b", "18"]),
         ("amf", "hevc", ["-c:v", "hevc_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "18", "-qp_p", "18"]),
@@ -284,6 +286,16 @@ def test_each_hardware_encoder_gets_its_own_options(hardware, codec, expected) -
     )
 
     assert options == expected
+
+
+def test_snapdragon_encoder_is_fed_nv12() -> None:
+    output = AlignedVideoOutput(hardware_encoder="mediafoundation")
+    command = build_aligned_video_command(
+        "ffmpeg", Path("subtitle.mp4"), Path("voice.wav"), Path("aligned.mp4"), 0,
+        source_payload=_SOURCE_PAYLOAD, audio_payload=_SOURCE_PAYLOAD, output=output,
+        encode_mode=ENCODE_MODE_HARDWARE,
+    )
+    assert _option(command, "-pix_fmt") == "nv12"
 
 
 def test_unresolved_auto_falls_back_to_nvenc_options() -> None:

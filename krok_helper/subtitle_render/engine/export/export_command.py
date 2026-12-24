@@ -31,7 +31,9 @@ from krok_helper.subtitle_render.domain.roll import (
 from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODER_ADRENO_TERMUXVA,
     ENCODER_MAIL_TERMUXVA,
+    encoder_pixel_format,
     is_termuxva_mode,
+    resolve_encoder_mode,
     video_encoder_options,
 )
 from krok_helper.subtitle_render.engine.export.render_job import (
@@ -1199,7 +1201,8 @@ def build_render_command(
         # VAAPI 编码器的输入格式由滤镜图里的 format=nv12,hwupload 决定，
         # 不接受（也不应该）再传 -pix_fmt。
         if not vaapi_mode:
-            command.extend(["-pix_fmt", "yuv420p"])
+            mode = resolve_encoder_mode(ffmpeg_path, job.encoder_mode, job.codec)
+            command.extend(["-pix_fmt", encoder_pixel_format(mode)])
         command.extend([
             "-color_range", "tv",
             "-colorspace", "bt709",
