@@ -8,6 +8,7 @@ from PyQt6.QtCore import QLibraryInfo
 from krok_helper.messages import SourceMessage
 from krok_helper.linux_environment import restore_linux_library_path
 from krok_helper.process_arch import process_arch
+from .backend_selection import skia_renderer_override
 from .sidecar import NativeRendererError, SidecarProcess, repository_root
 
 _log = logging.getLogger(__name__)
@@ -22,14 +23,14 @@ SKIA_METRICS_TIMEOUT_S = 15.0
 
 
 def resolve_skia_renderer_path() -> Path:
-    override = os.environ.get("KROK_SUBTITLE_SKIA_RENDERER")
+    override = skia_renderer_override()
     suffix = ".exe" if sys.platform == "win32" else ""
     name = "krok_skia_subtitle_renderer" + suffix
     system = "windows" if sys.platform == "win32" else "macos" if sys.platform == "darwin" else "linux"
     arch = process_arch()
     api = "metal" if sys.platform == "darwin" else "vulkan"
     root = Path.home() / ".cache/krok-helper/skia-deps/native"
-    candidates = [Path(override)] if override else [
+    candidates = [override] if override is not None else [
         Path(sys.executable).parent / name,
         repository_root() / "build/skia-deps/native" / f"{system}-{arch}-{api}" / name,
         root / f"{system}-{arch}-{api}" / name,

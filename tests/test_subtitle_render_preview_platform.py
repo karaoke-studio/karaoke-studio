@@ -513,3 +513,26 @@ def test_live_player_language_preserves_media_and_transport(qapp):
         window.shutdown()
         owner.close()
         owner.deleteLater()
+
+
+def test_renderer_override_for_another_cpu_is_ignored(tmp_path, monkeypatch) -> None:
+    """A source checkout's x64 override must not break an installed ARM64 package."""
+    from krok_helper.subtitle_render.native import backend_selection
+
+    def program(name: str, machine: int):
+        path = tmp_path / name
+        path.write_bytes(b"MZ".ljust(60, b"\0") + (64).to_bytes(4, "little")
+                         + b"PE\0\0" + machine.to_bytes(2, "little"))
+        return path
+
+    x64, arm64 = program("x64.exe", 0x8664), program("arm64.exe", 0xAA64)
+    monkeypatch.setattr(backend_selection.sys, "platform", "win32")
+    for process, own, foreign in (("arm64", arm64, x64), ("x64", x64, arm64)):
+        monkeypatch.setattr(backend_selection, "process_arch", lambda: process)
+        monkeypatch.setenv("KROK_SUBTITLE_SKIA_RENDERER", str(own))
+        assert backend_selection.skia_renderer_override() == own
+        monkeypatch.setenv("KROK_SUBTITLE_SKIA_RENDERER", str(foreign))
+        assert backend_selection.skia_renderer_override() is None
+    # A missing file is still reported to the user instead of being replaced.
+    monkeypatch.setenv("KROK_SUBTITLE_SKIA_RENDERER", str(tmp_path / "missing.exe"))
+    assert backend_selection.skia_renderer_override() == tmp_path / "missing.exe"
