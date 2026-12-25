@@ -188,6 +188,10 @@
       "Connecting to update source ({source})…",
       "更新元に接続中（{source}）…"
     ],
+    "网络已切换，正在重新连接…": [
+      "Network changed. Reconnecting…",
+      "ネットワークが切り替わりました。再接続中…"
+    ],
     "正在将更新包交给 macOS 更新器…": [
       "Sending the package to the macOS updater…",
       "macOS 更新ツールにパッケージを渡しています…"
@@ -299,6 +303,10 @@
     "网络错误: {error}": [
       "Network error: {error}",
       "ネットワークエラー：{error}"
+    ],
+    "下载期间网络已切换": [
+      "The network changed during the download",
+      "ダウンロード中にネットワークが切り替わりました"
     ],
     "JSON 解析失败: {error}": [
       "Could not parse JSON: {error}",

@@ -6,11 +6,16 @@ import hashlib
 import secrets
 import tempfile
 import threading
+import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Iterator
+
+import requests
 
 from krok_helper.network import requests_session_for_proxy
 from krok_helper.updater import http_client
@@ -18,11 +23,70 @@ from krok_helper.updater.progress_text import UpdateStatus, error_detail
 from krok_helper.updater.macos_feed import (
     ASSET_NAME, DELTA_ASSET_NAME, FEED_NAME, MAX_FEED_SIZE, MacDelta, MacFeed, macos_versions, parse_feed, render_feed,
 )
+from krok_helper.updater.macos_network import open_network_monitor
 from krok_helper.updater.sources import build_release_urls
 
 if TYPE_CHECKING:
     from krok_helper.updater.settings import UpdaterSettings
     from krok_helper.updater.worker import CheckResult
+
+
+# One Wi-Fi switch is announced several times within about three seconds, and proxy
+# or DNS changes are announced the same way. Only a download that stalls reconnects.
+NETWORK_POLL_SECONDS = 0.25
+NETWORK_STALL_SECONDS = 3.0
+
+
+@contextmanager
+def _watch_network(response: requests.Response, *, progress: Callable[[str], None]) -> Iterator[None]:
+    """Interrupt this body read when a network change has left it without data."""
+    raw = response.raw
+    # Older urllib3 versions cannot interrupt a read.
+    network = open_network_monitor() if callable(getattr(raw, "shutdown", None)) else None
+    if network is None:  # The read timeout still recovers the download.
+        yield
+        return
+
+    stop = threading.Event()
+    interrupted = False
+
+    def monitor() -> None:
+        nonlocal interrupted
+        changed_at = None
+        received, received_at = raw.tell(), time.monotonic()
+        while not stop.wait(NETWORK_POLL_SECONDS):
+            now = time.monotonic()
+            if raw.tell() != received:
+                received, received_at = raw.tell(), now
+            if network.changed():
+                changed_at = now
+            if changed_at is None:
+                continue
+            if received_at - changed_at > NETWORK_STALL_SECONDS:
+                changed_at = None  # The connection survived the change.
+            elif now - received_at >= NETWORK_STALL_SECONDS and network.online():
+                try:
+                    raw.shutdown()
+                except (OSError, RuntimeError, ValueError):
+                    # The response may already have released its socket.
+                    return
+                interrupted = True
+                return
+
+    thread = threading.Thread(target=monitor, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+        network.close()
+        if interrupted:
+            # Only the download thread writes to the progress pipe.
+            progress(UpdateStatus("网络已切换，正在重新连接…"))
+    if interrupted:
+        # Without Content-Length a shutdown can look like a successful EOF.
+        raise requests.ConnectionError(UpdateStatus("下载期间网络已切换"))
 
 
 class UpdateCancelled(Exception):
@@ -66,6 +130,7 @@ def prepare_update(
         if cancelled():
             raise UpdateCancelled()
 
+    watch_response = partial(_watch_network, progress=progress)
     errors = []
     try:
         feeds = feed_candidates if feed_candidates is not None else build_release_urls(settings.source_order, release.tag, FEED_NAME)
@@ -101,7 +166,7 @@ def prepare_update(
                     url, str(patch), offset=delta.offset, length=delta.length,
                     resource_size=feed.delta_container_length, session=session, proxies=proxies,
                     progress_cb=lambda done, total: progress(UpdateStatus("正在下载增量包：{percent}%", percent=min(100, done * 100 // total))),
-                    cancel_check=cancelled,
+                    cancel_check=cancelled, on_response=watch_response,
                 )
                 check_cancel()
                 if downloaded.ok:
@@ -126,7 +191,7 @@ def prepare_update(
             downloaded = http_client.download(
                 url, str(archive), session=session, proxies=proxies,
                 progress_cb=download_progress, cancel_check=cancelled,
-                expected_size=feed.length,
+                expected_size=feed.length, on_response=watch_response,
             )
             check_cancel()
             if not downloaded.ok:

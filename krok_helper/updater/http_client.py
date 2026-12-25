@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import requests
 
 from krok_helper.config import APP_VERSION
-from krok_helper.updater.progress_text import UpdateStatus
+from krok_helper.updater.progress_text import UpdateStatus, error_detail
 
 # 默认超时（连接 / 读取）。
 DEFAULT_TIMEOUT: Tuple[float, float] = (10.0, 30.0)
@@ -28,6 +29,8 @@ CHUNK_SIZE = 64 * 1024
 DOWNLOAD_RETRY_COUNT = 3
 # 下载重试间隔（秒）。
 DOWNLOAD_RETRY_INTERVAL = 2.0
+
+ResponseWatcher = Callable[[requests.Response], AbstractContextManager[None]]
 
 
 def _headers() -> Dict[str, str]:
@@ -176,6 +179,7 @@ def download(
     expected_size: Optional[int] = None,
     raise_file_error: bool = False,
     max_attempts: int | None = None,
+    on_response: ResponseWatcher | None = None,
 ) -> HttpResult:
     """流式下载到 ``dest_path``，支持断点续传和重试。
 
@@ -184,6 +188,7 @@ def download(
         cancel_check: 每次写入前调用；返回 ``True`` 立即放弃下载。
         raise_file_error: 将本地写入异常交给调用方，便于区分缓存故障和更新源故障。
         max_attempts: 由差分链统一重试时，每个源每轮只请求一次。
+        on_response: 在读取响应体期间监测换网。启用时每次重试都清空旧连接池。
 
     成功时返回 ``HttpResult.file_path`` 指向已写入的文件。
     """
@@ -194,6 +199,9 @@ def download(
         if cancel_check and cancel_check():
             return HttpResult(ok=False, error="用户取消", kind="cancel")
         try:
+            if attempt > 1 and on_response is not None and session is not None:
+                # Discard idle connections left by redirects, preserving the proxy settings.
+                session.close()
             existing_size = 0
             if os.path.exists(dest_path):
                 existing_size = os.path.getsize(dest_path)
@@ -240,7 +248,8 @@ def download(
 
                 os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
                 mode = "ab" if existing_size > 0 and resp.status_code == 206 else "wb"
-                with open(dest_path, mode) as f:
+                watcher = on_response(resp) if on_response else nullcontext()
+                with open(dest_path, mode) as f, watcher:
                     for chunk in resp.iter_content(CHUNK_SIZE):
                         if cancel_check and cancel_check():
                             return HttpResult(ok=False, error="用户取消", kind="cancel")
@@ -259,7 +268,7 @@ def download(
                                 pass
             return HttpResult(ok=True, status=200, file_path=dest_path)
         except requests.RequestException as e:
-            last_error = UpdateStatus("网络错误: {error}", error=str(e))
+            last_error = UpdateStatus("网络错误: {error}", error=error_detail(e))
         except OSError as e:
             if raise_file_error:
                 raise
@@ -275,6 +284,7 @@ def download_range(
     url: str, dest_path: str, *, offset: int, length: int, resource_size: int,
     session: requests.Session, proxies=None,
     progress_cb=None, cancel_check=None, timeout=DEFAULT_TIMEOUT,
+    on_response: ResponseWatcher | None = None,
 ) -> HttpResult:
     """Fetch exactly one stored payload; never turn an ignored Range into a full download."""
     if offset < 0 or length <= 0 or offset + length > resource_size:
@@ -286,6 +296,8 @@ def download_range(
         if cancel_check and cancel_check():
             return HttpResult(ok=False, error="用户取消")
         try:
+            if attempt > 0 and on_response is not None:
+                session.close()
             if os.path.exists(dest_path):
                 os.unlink(dest_path)
             with session.get(url, headers=headers, proxies=proxies, timeout=timeout,
@@ -296,7 +308,8 @@ def download_range(
                     return HttpResult(ok=False, status=response.status_code, error=UpdateStatus("更新源未返回准确的增量包范围"))
                 done = 0
                 os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
-                with open(dest_path, "wb") as output:
+                watcher = on_response(response) if on_response else nullcontext()
+                with open(dest_path, "wb") as output, watcher:
                     for chunk in response.iter_content(CHUNK_SIZE):
                         if cancel_check and cancel_check():
                             return HttpResult(ok=False, error="用户取消")
@@ -313,7 +326,7 @@ def download_range(
                 else:
                     return HttpResult(ok=True, status=206, file_path=dest_path)
         except (requests.RequestException, OSError, ValueError) as exc:
-            last_error = UpdateStatus("增量包下载失败: {error}", error=str(exc))
+            last_error = UpdateStatus("增量包下载失败: {error}", error=error_detail(exc))
         if attempt + 1 < DOWNLOAD_RETRY_COUNT:
             time.sleep(DOWNLOAD_RETRY_INTERVAL)
     return HttpResult(ok=False, error=last_error)
