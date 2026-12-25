@@ -99,6 +99,7 @@ private:
         SkRect decorationInk = SkRect::MakeEmpty();
         NoiseTransition noise;
         VisualExit visualEntry, visualExit;
+        TextScramble scramble;
         std::vector<SkRect> transitionCells; // 按书写顺序排列，相对整行绘制框。
         CharacterFade characterFade;
         CharacterGeometry characterGeometry;

@@ -48,6 +48,19 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                              int mediaTimeMs, bool historySample) const {
     // Titles keep their wipe clock at zero, but their surfaces follow playback.
     const int materialTimeMs = line.titleWindows.empty() ? tMs : mediaTimeMs;
+    // 在画笔、描边、阴影和滤镜之前替换字形。静止期直接复用原始单元。
+    std::vector<Cell> scrambled;
+    auto firstSymbol = line.cells.size();
+    if (textVisible && !line.scramble.letters.empty()) {
+        const float head = line.visualEntry.kind == VisualExitKind::Scramble
+            ? line.visualEntry.entryProgress(tMs, line.startMs) : 0.f;
+        const float tail = line.visualExit.kind == VisualExitKind::Scramble
+            ? line.visualExit.exitProgress(tMs, line.endMs) : 0.f;
+        if (head > 0.f || tail > 0.f)
+            firstSymbol = line.scramble.apply(std::max(head, tail), head > 0.f ? tMs - line.startMs : line.endMs - tMs,
+                                              line.cells, scrambled);
+    }
+    const auto& paintCells = scrambled.empty() ? line.cells : scrambled;
     SkPaint paint;
     paint.setAntiAlias(true);
     const auto animation = textVisible ? line.animation.at(tMs, line.startMs, line.endMs)
@@ -242,7 +255,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     std::size_t puddingBegin = line.cells.size(), puddingEnd = 0;
 
     for (std::size_t index = 0; index < line.cells.size(); ++index) {
-        const auto& cell = line.cells[index];
+        const auto& cell = paintCells[index];
         float progress = rawProgress(cell);
         float edge = front(cell, progress);
         if (cell.adjustedWipeEnd) {
@@ -462,7 +475,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     }
     using PhaseFlags = std::array<bool, 2>;
     const auto drawCell = [&](std::size_t index, Layer layer, const PhaseShaders& shaders, const PhaseFlags& glyph) {
-        const auto& cell = line.cells[index];
+        const auto& cell = paintCells[index];
         if (cell.bitmap) {
             if (layer == Layer::Body) drawBitmapGuide(index);
             return;
@@ -663,7 +676,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (line.cells[i].bitmap)
                 drawBitmapGuide(i, true);
             else
-                drawCharacterHalo(canvas, state.animatedInk ? *state.animatedInk : line.cells[i].path,
+                drawCharacterHalo(canvas, state.animatedInk ? *state.animatedInk : paintCells[i].path,
                                   state.transform, line.characterGeometry.fontPx);
         }
         if (line.volumeSignal) line.volumeSignal->drawTransitionHalo(canvas, tMs, signalTransition);
@@ -686,6 +699,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     };
     const auto rubyOpacity = [&](const PreparedWipeGroup& group) {
         const auto owner = group.fadeOwner();
+        if (owner && *owner >= firstSymbol) return 0.f;
         return owner ? states[*owner].transform.opacity : 1.f;
     };
     const auto rubyEntryScale = [&](const PreparedWipeGroup& group) -> std::optional<float> {
@@ -799,7 +813,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     if (posedShadow && (line.shadow.visible() || !line.cellShadows.empty())) {
         // The posed shadow clips on the line's physical wipe side (horizontal too).
         const bool reverse = line.wipeRightToLeft;
-        line.shadow.drawAnimated(canvas, line.cells, tMs, [&](std::size_t index) {
+        line.shadow.drawAnimated(canvas, paintCells, tMs, [&](std::size_t index) {
             const auto& state = states[index];
             if (!line.vertical) {
                 const auto phase = horizontalShadowPhase(line.cells[index], tMs, line.noWipe);
@@ -825,10 +839,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         std::vector<StaticShadow> cellShadows;
         cellShadows.reserve(line.cellShadows.size());
         for (const auto& cell : line.cellShadows) cellShadows.push_back(animatedShadow(cell));
-        shadow.draw(canvas, line.cells, tMs, line.decorationInk, line.vertical, line.wipeRightToLeft,
+        shadow.draw(canvas, paintCells, tMs, line.decorationInk, line.vertical, line.wipeRightToLeft,
                     titleOpacity, line.noWipe, cellShadows);
     } else {
-        line.shadow.draw(canvas, line.cells, tMs, line.decorationInk, line.vertical, line.wipeRightToLeft,
+        line.shadow.draw(canvas, paintCells, tMs, line.decorationInk, line.vertical, line.wipeRightToLeft,
                          titleOpacity, line.noWipe, line.cellShadows);
     }
     for (const auto& group : line.rubyGroups) {
@@ -933,7 +947,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 for (const auto index : group.cells) {
                     if (!grouped(states[index])) continue;
                     posed |= states[index].transform.transformed;
-                    if (!line.cells[index].path.isEmpty()) content.join(line.cells[index].path.computeTightBounds());
+                    if (!paintCells[index].path.isEmpty()) content.join(paintCells[index].path.computeTightBounds());
                 }
                 const auto source = layer.createSource(canvas, posed ? content : line.bodyGlowTransitionBounds);
                 if (source.surface) {
@@ -943,7 +957,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                         if (!grouped(state)) continue;
                         const auto edge = state.phase == Phase::Wiping
                             ? std::optional(utopia ? transformedEdge(index) : state.edge) : std::nullopt;
-                        const auto* ink = state.animatedInk ? &*state.animatedInk : nullptr;
+                        const auto* ink = state.animatedInk ? &*state.animatedInk
+                            : index >= firstSymbol ? &paintCells[index].path : nullptr;
                         // Role glows clip on the line's physical wipe side, like the line glow.
                         const auto draw = [&](bool sung) {
                             layer.drawCell(*source.surface->getCanvas(), local, sung, edge, ink,
@@ -975,7 +990,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         };
         // Record the source draws first: an unchanged frame reuses the blurred passes.
         std::vector<GlowDraw> draws;
-        bool posedDraw = false;
+        bool posedDraw = !scrambled.empty();
         inPhaseOrder([&](std::size_t index, Phase phase) {
             if (!usesStaticGlow(states[index])) return;
             posedDraw |= states[index].animatedInk.has_value();
@@ -1003,7 +1018,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             auto& glowCanvas = *source.surface->getCanvas();
             for (const auto& draw : draws) {
                 const auto& ink = states[draw.index].animatedInk;
-                layer.drawCell(glowCanvas, draw.index, draw.after, draw.edge, ink ? &*ink : nullptr, draw.opacity,
+                const auto* path = ink ? &*ink : draw.index >= firstSymbol ? &paintCells[draw.index].path : nullptr;
+                layer.drawCell(glowCanvas, draw.index, draw.after, draw.edge, path, draw.opacity,
                                draw.vertical, draw.reverse, draw.sampleCoverage);
             }
             if (canonicalComposite) layer.compositeCanonical(canvas, source);
@@ -1072,7 +1088,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             [&](std::size_t index) { return line.vertical ? states[index].edge : transformedEdge(index); },
             [&](std::size_t index) { return states[index].transform.opacity * scanlineAlpha; },
             [&](SkCanvas& target, std::size_t index, int layer, bool after, float slice) {
-                const auto& cell = line.cells[index];
+                const auto& cell = paintCells[index];
                 const auto& state = states[index];
                 // Band alpha, blend mode and the cell's opacity apply to the composed stack.
                 const float opacity = slice;
@@ -1104,7 +1120,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             });
     } else line.scanline.draw(canvas, line.cells, tMs, line.inkStart, line.inkTop,
                               [&](SkCanvas& target, std::size_t index, bool sung) {
-        const auto& cell = line.cells[index];
+        const auto& cell = paintCells[index];
         const auto& state = states[index];
         const float opacity = state.transform.opacity * scanlineAlpha;
         if (opacity <= 0) return;
@@ -1149,7 +1165,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     });
     if (line.hasStrokeFlash)
         for (std::size_t index = 0; index < line.cells.size(); ++index) {
-            const auto& cell = line.cells[index];
+            const auto& cell = paintCells[index];
             const auto& ink = states[index].animatedInk;
             drawStrokeFlash(canvas, ink ? *ink : cell.path, tMs - cell.startMs, cell.strokeFlashWidth, cell.strokeFlashStrength, cell.strokeFlashColor);
         }

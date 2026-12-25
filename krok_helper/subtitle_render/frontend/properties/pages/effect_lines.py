@@ -13,7 +13,7 @@ from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import PushButton as FluentPushButton
 
-from krok_helper.subtitle_render.domain.effect_catalog import effect_label, effect_options
+from krok_helper.subtitle_render.domain.effect_catalog import animation_selection, effect_label, effect_options
 from krok_helper.subtitle_render.domain.line_effects import LineEffects, style_with_line_effects
 from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, WIND_DIRECTION_LABELS, LinePostFilterOverride,
@@ -257,8 +257,13 @@ class LineEffectEditor(QObject):
         compact_property_control(combo)
         for label, value in effect_options(key):
             add_choice(combo, label, value)
-        combo.currentIndexChanged.connect(
-            lambda _index: self._choose(f"{key}.anim", **{_anim(key): combo.currentData()}))
+
+        def select_animation(_index: int) -> None:
+            duration = _duration(key)
+            self._edit(lambda line: line.with_choices(**animation_selection(
+                _anim(key), combo.currentData(), duration, getattr(line.choices(), duration))), f"{key}.anim")
+
+        combo.currentIndexChanged.connect(select_animation)
         self.combos[key] = combo
         style = self._own_group(key, section, "样式")
         style.add("入场动画" if entry else "退场动画", combo)

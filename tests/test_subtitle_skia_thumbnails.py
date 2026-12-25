@@ -255,6 +255,20 @@ def _render(clip):
 
 
 @pytest.mark.parametrize("direction", ["entry", "exit"])
+def test_scramble_thumbnail_shuffles_then_holds_the_sample_lyric(binary, application, direction):
+    loop = animation_loop(direction, 2100)
+    frames = _render(animation_clip(Style(), loop, "text_scramble", SIZE))
+    first, last = loop.active_phases
+    def at(progress):
+        phase = first + (last - first) * (progress if direction == "entry" else 1 - progress)
+        return frames.frame_at(loop.time_at(phase))
+
+    assert _ink(at(.08)) > 0 and at(.08) != at(.20)
+    assert at(.45) != at(.85)
+    assert at(1.) == frames.frame_at(loop.time_at(.84 if direction == "entry" else .10))
+
+
+@pytest.mark.parametrize("direction", ["entry", "exit"])
 def test_animation_clip_draws_the_line_appearing_and_leaving(binary, application, direction):
     loop = animation_loop(direction, 1800)
     clip = animation_clip(Style(), loop, "fade", SIZE)

@@ -456,6 +456,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "vhs_rewind") return VisualExitKind::Vhs;
     if (id == "hologram") return VisualExitKind::Hologram;
     if (id == "data_decode") return VisualExitKind::Decode;
+    if (id == "text_scramble") return VisualExitKind::Scramble;
     if (id == "pixel_rebuild") return VisualExitKind::Pixelate;
     if (id == "dimension_slash") return VisualExitKind::DimensionSlash;
     if (id == "black_hole") return VisualExitKind::BlackHole;
@@ -542,6 +543,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
         drawSignal(canvas, source, ink, progress, em);
         break;
     case VisualExitKind::Burn: drawBurn(canvas, source, ink, progress, em, sweepAxis(canvas, *this, vertical, reverse)); break;
+    case VisualExitKind::Scramble: // 替换字形后走正文绘制，不对整行截图做处理。
     case VisualExitKind::None: break;
     }
 }

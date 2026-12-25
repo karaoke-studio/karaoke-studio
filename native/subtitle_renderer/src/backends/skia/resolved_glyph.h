@@ -5,8 +5,10 @@
 #include "../../model/glyph_resources.h"
 #include <QtCore/QJsonObject>
 #include <QtCore/QString>
+#include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace krok::subtitle::native {
@@ -23,6 +25,10 @@ struct ResolvedGlyphContext {
     scene::SkiaResourceCache* resources = nullptr;
     SkPath transform(const SkPath&, const SkMatrix&) const;
     SkPath outline(const SkPath&, float width, bool includeBody = false) const;
+    std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> scrambleAlphabet(
+        int run, const ::subtitle::skia::ResolvedCell&);
+    std::map<std::tuple<int, float, float, bool>,
+             std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet>> scrambleFonts;
     ::subtitle::skia::ResolvedCell cell(const QJsonObject&, const QString& text, int startMs, int endMs,
                                      std::uint32_t before, std::uint32_t after, double wipePad = 0) const;
     // vector_guide_schema=1: an authored guide outline at logical font size.

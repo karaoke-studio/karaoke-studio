@@ -6,6 +6,7 @@
 #include "line_animation.h"
 #include "noise_transition.h"
 #include "visual_exit.h"
+#include "text_scramble.h"
 #include "post_filter.h"
 #include "scanline_band.h"
 #include "shape_signal.h"
@@ -116,6 +117,7 @@ struct ResolvedLine {
     std::vector<RoleGlow> roleGlows;
     NoiseTransition noise;
     VisualExit visualEntry, visualExit;
+    TextScramble scramble;
     CharacterFade characterFade;
     CharacterGeometry characterGeometry;
     bool rubyGeometryComposition = false;

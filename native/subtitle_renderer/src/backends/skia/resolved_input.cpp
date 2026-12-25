@@ -263,6 +263,9 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         ::subtitle::skia::ResolvedLine prepared{{}, line.displayWindows[0].startMs, line.displayWindows[0].endMs};
         prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, true, line.startMs);
         prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false, line.endMs);
+        const bool scramble = prepared.visualEntry.kind == ::subtitle::skia::VisualExitKind::Scramble
+            || prepared.visualExit.kind == ::subtitle::skia::VisualExitKind::Scramble;
+        if (scramble) prepared.scramble.seed = std::uint32_t(index + 1) * 0x51ed270bu + std::uint32_t(line.startMs);
         if (projected.lineBand.enabled) {
             const auto rect = source.value("line_band_rect").toArray();
             if (rect.size() != 4 || std::ranges::any_of(rect, [](const auto& value) {
@@ -696,6 +699,22 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             } else if (cell.contains("layout_right") || cell.contains("pivot_y")) {
                 throw BackendError("Skia 版面单元轴心缺少逐字特效能力声明");
             }
+            if (scramble && !vector && !bitmap && !glyph.path.isEmpty()) {
+                const int run = cell.value("run_index").toInt();
+                auto alphabet = glyphs.scrambleAlphabet(run, glyph);
+                if (!alphabet->empty()) {
+                    // 横排半角符号和参考字幕一样靠单元起点对齐。窄字位只缩小，不撑宽标点。
+                    const float em = glyphs.fonts[run].front()->shapingFont().getSize() * float(glyphs.dpr);
+                    const float width = style.vertical ? em
+                        : std::clamp(glyph.pivot.layoutRight - glyph.pivot.layoutLeft, 1.f, std::max(1.f, em * .64f));
+                    const float x = style.vertical ? glyph.path.getBounds().centerX()
+                        : (style.rightToLeft ? glyph.pivot.layoutRight - width * .5f : glyph.pivot.layoutLeft + width * .5f);
+                    const float y = style.vertical ? (glyph.top + glyph.bottom) * .5f
+                        : float(cell.value("baseline_y").toDouble() * glyphs.dpr);
+                    prepared.scramble.letters.push_back({std::size_t(clock), std::move(alphabet), x, y, width,
+                                                        style.vertical ? glyph.bottom - glyph.top : 0.f});
+                }
+            }
             glyph.strokeFlashColor = line.strokeFlashColor;
             glyph.strokeFlashStrength = line.strokeFlashStrength;
             if (line.strokeFlashEnabled && !glyph.path.isEmpty())
@@ -756,7 +775,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (rubyUtopiaExit) rubyTransition = RubyTransition::UtopiaExit;
         // Any other per-character transition: readings follow their owner cell.
         if (rubyTransition == RubyTransition::None && annotated
-            && (charEntry || charExit || geoEntry || geoExit || utopiaEntry || utopiaExit))
+            && (charEntry || charExit || geoEntry || geoExit || utopiaEntry || utopiaExit || scramble))
             rubyTransition = RubyTransition::Fade;
         std::optional<RolePaintBounds> rolePaintBounds;
         const bool gradientScanlineRole = line.scanlineEnabled && style.scanlineMode == "role"
@@ -1069,6 +1088,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         }
         if (line.wipeReverse) {
             std::reverse(prepared.cells.begin(), prepared.cells.end());
+            std::ranges::reverse(prepared.scramble.letters);
             // Per-cell role glows and shadows were resolved in source order.
             const auto last = prepared.cells.size() - 1;
             for (auto& group : prepared.roleGlows)

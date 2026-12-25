@@ -4,6 +4,14 @@ from dataclasses import dataclass
 from .timing import VISUAL_EXIT_LABELS
 
 
+def animation_selection(field: str, value: str, duration_field: str, current_ms: int) -> dict[str, str | int]:
+    """只在手动选择时给乱码重组留出逐字还原时间。保留自定义时长及工程原值。"""
+    changes: dict[str, str | int] = {field: value}
+    if value == "text_scramble" and current_ms == 300:
+        changes[duration_field] = 1000
+    return changes
+
+
 @dataclass(frozen=True)
 class AnimationGroupSpec:
     """动画列表中的分类页，包括分组标题和原始效果 ID。"""
@@ -21,6 +29,7 @@ _SIGNAL_EFFECTS = (
     "vhs_rewind",
     "hologram",
     "data_decode",
+    "text_scramble",
     "digital_dissolve",
     "pixel_rebuild",
 )

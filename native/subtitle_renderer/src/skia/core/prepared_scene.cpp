@@ -97,6 +97,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         line.visualEntry = source.visualEntry;
         line.visualEntry.entering = true;
         line.visualExit = source.visualExit;
+        line.scramble = source.scramble;
         line.characterFade = source.characterFade;
         const bool visualTransition = line.visualEntry.kind != VisualExitKind::None || line.visualExit.kind != VisualExitKind::None;
         const bool needsTransitionInk = line.visualEntry.usesGlyphBounds() || line.visualExit.usesGlyphBounds();
@@ -661,8 +662,8 @@ void PreparedScene::drawTimedLine(SkCanvas& canvas, const Line& line, int tMs) c
         const float entryPhase = line.visualEntry.entryProgress(tMs, line.startMs);
         const float exitPhase = line.visualExit.exitProgress(tMs, line.endMs);
         // 唱前只倒放动画相位，歌词颜色、滤镜和媒体贴图一直使用真实播放时间。
-        if (entryPhase > 0.f || exitPhase > 0.f) {
-            const auto& effect = entryPhase > 0.f ? line.visualEntry : line.visualExit;
+        const auto& effect = entryPhase > 0.f ? line.visualEntry : line.visualExit;
+        if ((entryPhase > 0.f || exitPhase > 0.f) && effect.kind != VisualExitKind::Scramble) {
             drawVisualTransition(canvas, line, effect, tMs, std::max(entryPhase, exitPhase), level);
             return;
         }

@@ -5,12 +5,13 @@ import numpy as np
 import pytest
 
 from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
+from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
 from test_subtitle_skia_outline_ruby import upper_ir
 from test_subtitle_skia_print_filters import binary
 from test_subtitle_skia_protocol import collect, sample, selection
 from test_subtitle_skia_ruby_groups import configure
-from test_subtitle_skia_turbulence import annotated_lyric
+from test_subtitle_skia_turbulence import annotated_lyric, ruby_split
 from test_subtitle_skia_print_filters import application  # noqa: F401 - pytest fixtures
 
 
@@ -455,6 +456,69 @@ def test_dimension_slash_crosses_lyric_then_separates_real_strokes(binary, targe
     split = frames[6][..., 3]
     assert ((full > 180) & (split < 20)).sum() > 100
     assert ((full < 10) & (split > 90)).sum() > 100
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_scramble_uses_caption_paints_and_an_independent_change_clock(binary, target):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "mmmm", [(0, "ab"), (3, "cd")])
+    line, = track.lines
+    chars = [replace(c, start_ms=1000 + 300 * i) for i, c in enumerate(line.chars)]
+    track = replace(track, lines=[replace(line, chars=chars, end_ms=2200)], rubies=[
+        replace(r, pos_start_ms=chars[i].start_ms, pos_end_ms=chars[i].start_ms + 300)
+        for r, i in zip(track.rubies, (0, 3), strict=True)])
+    paint = replace(style.karaoke_colors.before, text=PaintFill(color="#FF503ED6"),
+                    stroke=PaintFill(color="#FFEDBB33"), stroke2=PaintFill(color="#FF126687"))
+    # 分开相邻的双层描边，排除未唱和已唱时覆盖顺序相反造成的边缘舍入。
+    style = replace(style, entry_lead_ms=1000, exit_fade_ms=1000, font_size_px=85, letter_spacing_px=14,
+                    karaoke_colors=replace(style.karaoke_colors, before=paint, after=paint),
+                    stroke_width_px=6, stroke2_width_px=5, stroke2_enabled=True, scanline_enabled=False)
+    effect = replace(style, entry_anim="text_scramble", exit_anim="text_scramble")
+    scene = upper_ir(binary, (track, effect), 1)
+    cells = scene["skia_layout"]["lines"][0]["cells"]
+    times = (0, 20, 75, 85, 500, 585, 1000, 1300, 3500, 4000, 4480, 4500, 500)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, scene)
+        frames, _ = collect(process, times)
+        configure(process, upper_ir(binary, (track, style), 1))
+        plain, _ = collect(process, (1000, 1300, 3500), generation=2)
+    assert not frames[0].any() and not frames[-2].any()
+    assert np.array_equal(frames[1], frames[2]) and not np.array_equal(frames[2], frames[3])
+    assert np.array_equal(frames[1], frames[10])
+    assert np.array_equal(frames[4], frames[9]) and np.array_equal(frames[4], frames[-1])
+    for expected, actual in zip(plain, frames[6:9], strict=True):
+        assert np.array_equal(expected, actual)
+    for rgb in ((80, 62, 214), (237, 187, 51), (18, 102, 135)):
+        assert (frames[1][..., :3] == rgb).all(axis=2).any()
+    # 两个字已经复原（含所属注音），另两个仍在跳动，后半句的注音未提前露出。
+    split = int(cells[2]["layout_left"])
+    assert np.array_equal(frames[4][:, :split-8], plain[0][:, :split-8])
+    assert np.array_equal(frames[4][:, :split-8], frames[5][:, :split-8])
+    assert not np.array_equal(frames[4][:, split:], frames[5][:, split:])
+    top = ruby_split(plain[0])
+    assert plain[0][:top, split:, 3].any() and not frames[4][:top, split:, 3].any()
+
+
+@pytest.mark.parametrize("layout", ("vertical", "rtl", "reverse"))
+def test_scramble_locks_cells_in_writing_order_before_singing(binary, layout):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "mmmm", [])
+    track = replace(track, lines=[replace(track.lines[0], wipe_reverse=layout == "reverse")])
+    style = replace(style, vertical=layout == "vertical", right_to_left=layout == "rtl",
+                    viewport_offset_x=-180 if layout == "vertical" else 0, font_size_px=56,
+                    entry_anim="text_scramble", entry_lead_ms=1000, scanline_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection("raster")) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        mid, full, repeat = collect(process, (125, 250, 125))[0]
+    assert np.array_equal(mid, repeat)
+    if layout == "vertical":
+        mid, full = mid.swapaxes(0, 1), full.swapaxes(0, 1)
+    else:
+        mid, full = mid[:, ::-1], full[:, ::-1]
+    _, x = np.nonzero(full[..., 3] > 128)
+    third = np.ptp(x) // 3
+    assert np.array_equal(mid[:, :x.min() + third], full[:, :x.min() + third])
+    assert not np.array_equal(mid[:, x.max() - third:], full[:, x.max() - third:])
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

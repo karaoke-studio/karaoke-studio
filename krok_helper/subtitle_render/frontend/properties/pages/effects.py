@@ -15,7 +15,7 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
-from krok_helper.subtitle_render.domain.effect_catalog import effect_options
+from krok_helper.subtitle_render.domain.effect_catalog import animation_selection, effect_options
 from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS, default_post_filter,
 )
@@ -1038,11 +1038,20 @@ class EffectsPropertyPageBuilder:
         compact_property_control(combo)
         for label, value in options:
             add_choice(combo, label, value)
-        combo.currentIndexChanged.connect(
-            lambda _index, field=model_field, control=combo: host._update_style(
-                **{field: control.currentData()}
-            )
-        )
+
+        def select_animation(_index: int) -> None:
+            duration = {"entry_anim": "entry_lead_ms", "exit_anim": "exit_fade_ms"}.get(model_field)
+            if not duration:
+                host._update_style(**{model_field: combo.currentData()})
+                return
+            spin = host._entry_lead_spin if model_field == "entry_anim" else host._exit_fade_spin
+            changes = animation_selection(model_field, combo.currentData(), duration, spin.value())
+            if duration in changes:
+                with QSignalBlocker(spin):
+                    spin.setValue(changes[duration])
+            host._update_style(**changes)
+
+        combo.currentIndexChanged.connect(select_animation)
         return combo
 
     def make_line_band_section(self, *, incremental: bool = False):

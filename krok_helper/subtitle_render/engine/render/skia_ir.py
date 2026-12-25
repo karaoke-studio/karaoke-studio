@@ -366,6 +366,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
                          vertical_scanline_particles=True, **kwargs)
     # 两端整层效果单独描述。其余逐字布局继续使用已排好的显示窗口与原始唱字时间。
     visual_transitions = {}
+    scramble_lines = set()
     for item in prepared[0].plan.lines:
         index = item.track_index
         source = ir['track']['lines'][index]
@@ -377,6 +378,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
                 visual_transitions[index, f'pudding_{phase}_ms'] = source[duration_key]
                 source[anim_key], source[duration_key] = 'none', 0
             elif kind in VISUAL_EXIT_LABELS:
+                if kind == 'text_scramble':
+                    scramble_lines.add(index)
                 effect = {'kind': kind, 'duration_ms': source[duration_key]}
                 field = visual_direction_field(kind, phase == 'entry')
                 if field:
@@ -838,6 +841,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             and ({ir['track']['lines'][item.track_index].get(phase) for phase in ('entry_anim', 'exit_anim')}
                  - {'none', 'fade', 'slide_in', 'slide_out', 'rise', 'noise'})
         }
+        # 横排注音跟随目标组的首字，不能用组内提供配色的角色字代替。
+        follow_lines.update(i for i, item in enumerate(plan.lines) if item.track_index in scramble_lines)
         ir['skia_layout'] = prepared_ruby_layout(prepared[0], width=kwargs['width'], height=kwargs['height'],
             dpr=kwargs.get('dpr', 1), lower_source_indices=indices if lower_enabled else None,
             lower_gradients='p07_lower_ruby_scanline_singing_particles' in ir['required_features'],
@@ -1151,6 +1156,14 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     declare_bitmap_guides(plan.lines, ir, static_title=static_title)
     for (index, field), effect in visual_transitions.items():
         ir['skia_layout']['lines'][index][field] = effect
+    for index in scramble_lines:
+        final = ir['skia_layout']['lines'][index]
+        if style.vertical:
+            # 竖排的 style_cell 始终是注音组首字。
+            for group in final.get('ruby_groups', ()):
+                group.setdefault('fade_owner', group['style_cell'])
+        elif final['cells'] and 'layout_left' not in final['cells'][0]:
+            write_horizontal_pivots(final['cells'], measured.lines[index])
     for item in plan.lines:
         look = item.animation_style
         if look.karaoke_anim == 'pudding_sing':

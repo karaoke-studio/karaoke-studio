@@ -8,7 +8,7 @@ class SkImage;
 
 namespace subtitle::skia {
 enum class VisualExitKind {
-    None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Pixelate, DimensionSlash,
+    None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Scramble, Pixelate, DimensionSlash,
     BlackHole, SpaceFold, WaterRefraction, MirrorFlip,
     LensFocus, LongExposure, Backlight, PrismDispersion, FilmBurn, Eclipse, InkBleed, PaperTear, NeonTube,
     WaterMist, Stardust, IridescentDust
@@ -38,7 +38,7 @@ struct VisualExit {
     bool fadesLineBand() const {
         return kind == VisualExitKind::Crt || kind == VisualExitKind::Glitch
             || kind == VisualExitKind::Vhs || kind == VisualExitKind::Hologram
-            || kind == VisualExitKind::Decode || kind == VisualExitKind::Pixelate
+            || kind == VisualExitKind::Decode || kind == VisualExitKind::Scramble || kind == VisualExitKind::Pixelate
             || kind == VisualExitKind::DimensionSlash || kind == VisualExitKind::BlackHole
             || kind == VisualExitKind::SpaceFold || kind == VisualExitKind::WaterRefraction
             || kind == VisualExitKind::MirrorFlip || kind == VisualExitKind::LensFocus

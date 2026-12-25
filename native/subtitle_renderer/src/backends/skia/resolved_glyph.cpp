@@ -7,6 +7,7 @@
 #include "include/core/SkPathBuilder.h"
 #include <QtCore/QJsonArray>
 #include <cmath>
+#include <string_view>
 
 namespace krok::subtitle::native {
 namespace {
@@ -49,6 +50,33 @@ SkPath ResolvedGlyphContext::transform(const SkPath& path, const SkMatrix& matri
 SkPath ResolvedGlyphContext::outline(const SkPath& path, float width, bool includeBody) const {
     const auto build = [&] { return ::subtitle::skia::prepareOutlinePath(path, width, includeBody); };
     return resources ? resources->outline(path, width, includeBody, build) : build();
+}
+std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> ResolvedGlyphContext::scrambleAlphabet(
+        int run, const ::subtitle::skia::ResolvedCell& cell) {
+    const float stroke = cell.outline ? cell.outline->width : 0.f;
+    const float outer = cell.outerOutline ? cell.outerOutline->width : 0.f;
+    const bool fillStroke = cell.outline && !cell.outline->protectBody;
+    auto& cached = scrambleFonts[{run, stroke, outer, fillStroke}];
+    if (cached) return cached;
+    // ASCII 单字符直接读正文所用的精细轮廓和显式回退链。缺字不抽中 .notdef。
+    auto alphabet = std::make_shared<::subtitle::skia::ScrambleAlphabet>();
+    constexpr std::string_view symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*+-=<>?/[]{}|~";
+    for (const auto ch : symbols) {
+        for (const auto& font : fonts[run]) {
+            const auto id = font->shapingFont().unicharToGlyph(ch);
+            if (!id) continue;
+            const auto shape = font->glyphGeometry(id);
+            if (!shape.path || shape.path->isEmpty()) continue;
+            const auto scale = SkMatrix::Scale(float(dpr) * font->horizontalScale(), float(dpr));
+            auto body = transform(*shape.path, scale);
+            const auto ink = body.computeTightBounds();
+            if (ink.isEmpty()) continue;
+            alphabet->push_back({body, stroke ? outline(body, stroke, fillStroke) : SkPath{},
+                                 outer ? outline(body, outer) : SkPath{}, ink});
+            break;
+        }
+    }
+    return cached = std::move(alphabet);
 }
 ::subtitle::skia::ResolvedCell ResolvedGlyphContext::cell(const QJsonObject& cell, const QString& sourceText,
     int start, int end, std::uint32_t before, std::uint32_t after, double wipePad) const {
