@@ -266,3 +266,24 @@ def test_lower_geometry_matches_gpu_raster(binary, source, semantics, independen
             width = (full_a+full_b)/(2*height)
             assert abs(ca.sum()/full_a-cb.sum()/full_b)*width <= 1, (t, template, ca.sum(), cb.sum())
             assert (ca.sum() == 0) == (cb.sum() == 0), (t, template)
+
+
+def test_prefix_guide_keeps_lower_readings_on_their_repeated_cells(binary, source):
+    from test_subtitle_skia_vector_guides import SQUARE
+    from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingChar, TimingLine
+
+    track, style, resolve = source
+    upper = [RubyAnnotation('字', 'かな', target_line_index=0, target_char_start=i,
+                            target_char_end=i+1, pos_start_ms=t, pos_end_ms=t+600)
+             for i, t in enumerate((1000, 1600))]
+    line = TimingLine(chars=[TimingChar('字', 1000), TimingChar('字', 1600)], end_ms=2200,
+                      track_line_index=0, guide_symbol=SQUARE)
+    value = prepared(binary, (replace(track, lines=[line], rubies=upper), style, resolve))
+    groups = value.geometry.ruby.lines[0].rubies
+    above = [g.span for g in groups if not g.target.lower]
+    below = [g for g in groups if g.target.lower]
+    assert len(above) == len(below) == 2
+    assert [g.span for g in below] == above
+    for group, span in zip(below, above, strict=True):
+        center = (group.cells[0]['layout_left'] + group.cells[-1]['layout_right']) / 2
+        assert abs(center - sum(span)/2) <= .5
