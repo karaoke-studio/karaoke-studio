@@ -225,8 +225,14 @@ Pane {
         anchors.fill: parent
         hoverEnabled: true
         onPositionChanged: root.showControls()
-        onClicked: { if (playerControls.experimental) singleTap.restart(); else playerControls.toggle() }
-        onDoubleClicked: { singleTap.stop(); playerControls.fullscreen(); root.showControls() }
+        onClicked: singleTap.restart()
+        onDoubleClicked: {
+            // 双击的第二下不会再触发 clicked。若第一下已生效，第二下就切回原来的播放状态。
+            if (singleTap.running) singleTap.stop()
+            else playerControls.toggle()
+            playerControls.fullscreen()
+            root.showControls()
+        }
     }
     Timer { id: singleTap; interval: 220; onTriggered: playerControls.toggle() }
     Timer {
