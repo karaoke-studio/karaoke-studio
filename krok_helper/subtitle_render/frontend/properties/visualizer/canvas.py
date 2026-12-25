@@ -9,6 +9,8 @@ from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QSizePolicy
 
+from krok_helper.qt_cursor import move_cursor
+
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, PLAYER_COVERS, number_range,
 )
@@ -296,7 +298,7 @@ class ElementCanvas(TitlePicture):
         if hit is None:
             return Qt.CursorShape.ArrowCursor
         if isinstance(hit, str):
-            return Qt.CursorShape.SizeAllCursor
+            return move_cursor()
         frame = self.frame(self.current)
         away = frame.corner(*hit) - frame.center
         return Qt.CursorShape.SizeFDiagCursor if (away.x() > 0) == (away.y() > 0) else Qt.CursorShape.SizeBDiagCursor

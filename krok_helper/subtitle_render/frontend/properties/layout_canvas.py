@@ -8,6 +8,8 @@ from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPen
 from PyQt6.QtWidgets import QWidget
 from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
+from krok_helper.qt_cursor import move_cursor
+
 from .distance_labels import AMBER, CYAN, WHITE, DistanceEditor, kept_inside, label_box, label_text, paint_label
 from .layout_edit import ALIGN, bounded, move_rows, row_boxes
 from .text import bind, t
@@ -359,7 +361,7 @@ class LayoutCanvas(QWidget):
             cursor = Qt.CursorShape
             self.setCursor(cursor.OpenHandCursor if self._space else
                            cursor.PointingHandCursor if isinstance(hit, tuple) else
-                           cursor.SizeAllCursor if isinstance(hit, int) else
+                           move_cursor() if isinstance(hit, int) else
                            cursor.SizeVerCursor if hit in ("line_y_margin_px", "line_gap_px") else
                            cursor.SizeHorCursor if hit else cursor.CrossCursor)
             return

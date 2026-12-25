@@ -48,6 +48,7 @@ from qfluentwidgets import (
 from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
 from krok_helper.qfluent_compat import dialog_layout
+from krok_helper.qt_cursor import move_cursor
 from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.domain.paint import (
     MATERIAL_KIND_LABELS, ColorLayerKey, KaraokeColorState, PaintFill,
@@ -1444,7 +1445,7 @@ class RadialGradientPad(QWidget):
             if self._view_base is None:
                 self._view_base = self._fit_box_rect()
             self._pan_last = event.position()
-            self.setCursor(Qt.CursorShape.SizeAllCursor)
+            self.setCursor(move_cursor())
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return

@@ -6,6 +6,7 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 from strange_uta_game.frontend.middle_autoscroll import exclude_from_middle_autoscroll
 
+from krok_helper.qt_cursor import move_cursor
 from krok_helper.qt_ui_font import windows_ui_font
 
 from ....domain.models import TITLE_SCALE_RANGE
@@ -332,11 +333,10 @@ class TitleCanvas(TitlePicture):
     def mouseMoveEvent(self, event):  # noqa: N802
         if self._drag is None:
             hit = self._hit(event.position())
-            shape = Qt.CursorShape
             if hit == "size":
                 self.setCursor(self._size_cursor(self._handle(), self.ink(self.current)))
             else:
-                self.setCursor(shape.ArrowCursor if hit is None else shape.SizeAllCursor)
+                self.setCursor(Qt.CursorShape.ArrowCursor if hit is None else move_cursor())
             return
         kind, start, layout, ink, before, percent = self._drag
         delta = event.position() - start

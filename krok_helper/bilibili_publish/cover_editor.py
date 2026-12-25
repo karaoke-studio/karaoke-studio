@@ -33,6 +33,7 @@ from qfluentwidgets import (
 from krok_helper.localization import bind_text
 from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout, show_fluent_error
 from krok_helper.project_folder import current_project_folder
+from krok_helper.qt_cursor import move_cursor
 
 from .publish import (
     grab_video_frame,
@@ -154,7 +155,7 @@ class CropCanvas(QWidget):
     def __init__(self, parent: QWidget | None = None, *, size: QSize = QSize(400, 225)) -> None:
         super().__init__(parent)
         self.setFixedSize(size)
-        self.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.setCursor(move_cursor())
         self._image = QImage()
         self._pixmap = QPixmap()
         self._crop = QRectF()

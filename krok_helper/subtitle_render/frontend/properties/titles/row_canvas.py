@@ -5,6 +5,8 @@ from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPen
 from PyQt6.QtWidgets import QSizePolicy
 
+from krok_helper.qt_cursor import move_cursor
+
 from ...widgets.theme import palette
 from ..distance_labels import DistanceEditor, label_box, paint_label
 from ..text import t
@@ -358,7 +360,7 @@ class TitleRowCanvas(TitlePicture):
             else:
                 over = hit is not None or self.view is not None and self._other(point) is not None
                 self.setCursor(Qt.CursorShape.ArrowCursor if not over else
-                               Qt.CursorShape.SizeAllCursor if hit in self.rows else Qt.CursorShape.PointingHandCursor)
+                               move_cursor() if hit in self.rows else Qt.CursorShape.PointingHandCursor)
             hover = hit if isinstance(hit, int) else None
             if hover != self._hover:
                 self._hover = hover

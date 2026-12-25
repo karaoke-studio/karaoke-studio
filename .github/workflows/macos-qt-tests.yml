@@ -1,0 +1,41 @@
+name: macOS Qt canvas tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: Optional earlier tag or commit to reproduce the hover issue with the same Qt runtime
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  cocoa:
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      QT_QPA_PLATFORM: cocoa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Mac build's Qt runtime and canvas dependencies
+        run: |
+          sw_vers
+          uname -m
+          python -m pip install pytest numpy requests PyQt6-Fluent-Widgets PyQt6==6.11.0 PyQt6-Qt6==6.11.0
+      - name: Exercise canvas cursors in native windows
+        run: python -m pytest --noconftest tests/test_qt_canvas_cursor.py -v
+      - name: Compare the layout hover on an earlier revision
+        if: inputs.baseline_ref != ''
+        continue-on-error: true
+        env:
+          BASELINE: ${{ inputs.baseline_ref }}
+        run: |
+          git fetch --depth 1 origin "$BASELINE"
+          git restore --source=FETCH_HEAD -- krok_helper
+          python -m pytest --noconftest tests/test_qt_canvas_cursor.py -v -k move_over_lyrics
