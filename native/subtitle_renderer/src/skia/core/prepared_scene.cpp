@@ -368,7 +368,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             for (const auto& cell : line.cells) right = std::max(right, cell.pivot.layoutRight);
             line.characterMotionCenter = (left + right) * .5f;
         }
-        if (line.scanline.shape.guidingStar()) {
+        if (line.scanline.shape.guidingStar() || source.characterMotion.usesStar()) {
             // The star travels below the bottom reading or to the left of a vertical column.
             SkRect bounds = SkRect::MakeEmpty();
             for (const auto& cell : source.cells) includeGlyphInk(bounds, cell);
@@ -376,6 +376,8 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 for (const auto& cell : group.cells) includeGlyphInk(bounds, cell);
             line.starEdge = line.vertical ? bounds.left() : bounds.bottom();
         }
+        if (source.characterMotion.active())
+            line.characterMotion.emplace(source, line.starEdge);
         if (line.scanline.shape && !line.scanline.shape.guidingStar())
             for (const auto& group : source.rubyGroups)
                 for (const auto& cell : group.cells)
@@ -453,6 +455,7 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
         // 电子特效只处理歌词，避免横跨画面的行底图也发生撕裂、卷动或发光。
         const bool fadeBand = visual && visual->fadesLineBand();
         const float alpha = lineBand_.opacity * animation.opacity
+            * (line.characterMotion ? line.characterMotion->bandOpacity(timeMs) : 1.f)
             * line.lineBandTransition.opacityAt(timeMs, line.startMs, line.endMs);
         if (alpha <= 0) continue;
         const auto origin = line.translationAt(timeMs);

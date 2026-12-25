@@ -72,6 +72,8 @@ from krok_helper.subtitle_render.domain.timing import (
     post_filters_to_payload,
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
+    ENTRY_CHARACTER_MOTION_LABELS,
+    EXIT_CHARACTER_MOTION_LABELS,
     WIND_DIRECTION_LABELS,
     normalized_wind_direction,
     ENTRY_FX_KINDS,
@@ -3245,7 +3247,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note",
-                    *VISUAL_EXIT_LABELS,
+                    *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                     "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
                 }
                 else defaults.entry_anim
@@ -3256,7 +3258,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple",
-                    *VISUAL_EXIT_LABELS,
+                    *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                     "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
                 }
                 else defaults.exit_anim
@@ -3478,7 +3480,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
-                    *VISUAL_EXIT_LABELS,
+                    *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                 }
                 else defaults.section_head_anim
             )
@@ -3490,7 +3492,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
-                    *VISUAL_EXIT_LABELS,
+                    *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                 }
                 else defaults.section_tail_anim
             )

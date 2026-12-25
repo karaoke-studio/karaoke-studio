@@ -2,6 +2,7 @@
 #include "include/core/SkPath.h"
 #include "resolved_scene.h"
 #include "wipe_group.h"
+#include "character_motion.h"
 #include <memory>
 #include <cstdint>
 #include <vector>
@@ -79,6 +80,7 @@ private:
         bool hasOuterOutline = false;
         bool hasRubyShadow = false;
         bool hasStrokeFlash = false;
+        std::optional<CharacterMotion> characterMotion;
         LineAnimation animation;
         SkRect puddingInk = SkRect::MakeEmpty(); // 正文字面包络（含导唱图像），注音随同这条底边变换。
         sk_sp<SkShader> beforeGradient, afterGradient;

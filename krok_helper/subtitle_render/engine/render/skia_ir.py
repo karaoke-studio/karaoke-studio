@@ -10,8 +10,8 @@ from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.models import clamp_pudding_speed_pct, clamp_pudding_strength_pct, style_for_track
 from krok_helper.subtitle_render.domain.timing import (
-    VISUAL_DIRECTION_DEFAULTS, VISUAL_EXIT_LABELS, active_post_filters, post_filters_to_payload,
-    visual_direction_field,
+    CHARACTER_MOTION_ANIMS, VISUAL_DIRECTION_DEFAULTS, VISUAL_EXIT_LABELS,
+    active_post_filters, post_filters_to_payload, visual_direction_field,
 )
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
 from krok_helper.subtitle_render.engine.layout.display.section_edges import section_edge_context
@@ -364,9 +364,10 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
 
     ir = build_render_ir(track, style, layout_plan_builder=build_plan,
                          vertical_scanline_particles=True, **kwargs)
-    # 两端整层效果单独描述。其余逐字布局继续使用已排好的显示窗口与原始唱字时间。
+    # 剥离独立求值的入退场效果，保留布局已分配的显示窗口和唱字时钟。
     visual_transitions = {}
     scramble_lines = set()
+    character_motion_lines = set()
     for item in prepared[0].plan.lines:
         index = item.track_index
         source = ir['track']['lines'][index]
@@ -377,9 +378,11 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
                 # 交给完整行组做变换，逐字填色、注音、粒子仍走各自原始时钟。
                 visual_transitions[index, f'pudding_{phase}_ms'] = source[duration_key]
                 source[anim_key], source[duration_key] = 'none', 0
-            elif kind in VISUAL_EXIT_LABELS:
+            elif kind in VISUAL_EXIT_LABELS or kind in CHARACTER_MOTION_ANIMS:
                 if kind == 'text_scramble':
                     scramble_lines.add(index)
+                elif kind in CHARACTER_MOTION_ANIMS:
+                    character_motion_lines.add(index)
                 effect = {'kind': kind, 'duration_ms': source[duration_key]}
                 field = visual_direction_field(kind, phase == 'entry')
                 if field:
@@ -847,7 +850,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             dpr=kwargs.get('dpr', 1), lower_source_indices=indices if lower_enabled else None,
             lower_gradients='p07_lower_ruby_scanline_singing_particles' in ir['required_features'],
             singing_lines=singing_lines | zoom_lines | utopia_entry_lines | utopia_exit_lines, zoom_lines=zoom_lines,
-            fade_lines=fade_lines | composed_geometry_lines | utopia_entry_lines | drip_lines | follow_lines,
+            fade_lines=fade_lines | composed_geometry_lines | utopia_entry_lines | drip_lines | follow_lines | character_motion_lines,
             spin_lines=spin_lines, drip_lines=drip_lines,
             affine_lines=affine_geometry_lines | utopia_exit_lines, utopia_exit_lines=utopia_exit_lines)
         if 'p05_vector_guides' in ir['required_features']:
@@ -1154,6 +1157,11 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     write_line_band(ir, style, prepared[0], width=kwargs['width'], height=kwargs['height'])
     compose_vector_guides(plan.lines, ir)
     declare_bitmap_guides(plan.lines, ir, static_title=static_title)
+    # A vertical reading's style_cell is its first owner in the final column.
+    if style.vertical:
+        for index in character_motion_lines:
+            for group in ir['skia_layout']['lines'][index].get('ruby_groups', ()):
+                group['fade_owner'] = group['style_cell']
     for (index, field), effect in visual_transitions.items():
         ir['skia_layout']['lines'][index][field] = effect
     for index in scramble_lines:

@@ -29,19 +29,33 @@ namespace krok::subtitle::native {
 namespace {
 // 旧场景只记录风化退场的方向；缺少方向的入场沿画面向右，退场沿原书写轴。
 ::subtitle::skia::VisualExit resolveVisualTransition(const QJsonValue& value, float fontPx,
-                                                     bool entering, int singingBoundaryMs) {
+                                                     bool entering, int singingBoundaryMs,
+                                                     ::subtitle::skia::ResolvedLine& line) {
     ::subtitle::skia::VisualExit effect;
     effect.fontPx = fontPx;
     if (value.isUndefined()) return effect;
     const auto spec = value.toObject();
     const auto kind = spec.value("kind").toString();
-    effect.kind = ::subtitle::skia::VisualExit::fromId(kind.toStdString());
-    if (effect.kind == ::subtitle::skia::VisualExitKind::None)
+    const auto id = kind.toStdString();
+    effect.kind = ::subtitle::skia::VisualExit::fromId(id);
+    const bool character = entering ? id == "star_drop" : id == "star_return";
+    if (!character && effect.kind == ::subtitle::skia::VisualExitKind::None)
         protocol::rejectUnknownValue(kind, "入退场动画");
     const auto duration = spec.value("duration_ms").toDouble(-1.);
     if (!std::isfinite(duration)
         || duration < 0 || duration > 172800000 || duration != std::floor(duration))
         throw BackendError("Skia 字幕视觉动画类型或时长无效");
+    if (character) {
+        auto& motion = line.characterMotion;
+        if (entering) {
+            motion.entry = id;
+            motion.entryMs = int(duration);
+        } else {
+            motion.exit = id;
+            motion.exitMs = int(duration);
+        }
+        return {};
+    }
     effect.durationMs = int(duration);
     effect.singingBoundaryMs = singingBoundaryMs;
     using ::subtitle::skia::VisualExitKind;
@@ -261,8 +275,16 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (cells.size() != int(line.chars.size()) || intervals.size() != cells.size() || (totalCells += cells.size()) > 65536)
             throw BackendError("Skia 最终布局与解析计时单元不一致或超限");
         ::subtitle::skia::ResolvedLine prepared{{}, line.displayWindows[0].startMs, line.displayWindows[0].endMs};
-        prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, true, line.startMs);
-        prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false, line.endMs);
+        prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, true,
+                                                       line.startMs, prepared);
+        prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false,
+                                                      line.endMs, prepared);
+        const bool hasCharacterMotion = prepared.characterMotion.active();
+        if (hasCharacterMotion) {
+            prepared.characterMotion.fontPx = style.fontSize;
+            prepared.characterMotion.stacked = original.value("page_line_count").toInt() > 1;
+            prepared.characterMotion.lowerLane = original.value("layout_lane").toInt(line.lane) > 0;
+        }
         const bool scramble = prepared.visualEntry.kind == ::subtitle::skia::VisualExitKind::Scramble
             || prepared.visualExit.kind == ::subtitle::skia::VisualExitKind::Scramble;
         if (scramble) prepared.scramble.seed = std::uint32_t(index + 1) * 0x51ed270bu + std::uint32_t(line.startMs);
@@ -783,7 +805,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (rubyUtopiaExit) rubyTransition = RubyTransition::UtopiaExit;
         // Any other per-character transition: readings follow their owner cell.
         if (rubyTransition == RubyTransition::None && annotated
-            && (charEntry || charExit || geoEntry || geoExit || utopiaEntry || utopiaExit || scramble))
+            && (charEntry || charExit || geoEntry || geoExit || utopiaEntry || utopiaExit || scramble || hasCharacterMotion))
             rubyTransition = RubyTransition::Fade;
         std::optional<RolePaintBounds> rolePaintBounds;
         const bool gradientScanlineRole = line.scanlineEnabled && style.scanlineMode == "role"

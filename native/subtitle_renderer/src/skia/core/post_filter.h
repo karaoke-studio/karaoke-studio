@@ -105,9 +105,11 @@ private:
 // there is cheap.
 class PostFilterLayer {
 public:
+    enum class Mode { Filter, TintF16 };
     static bool supportsBounds(SkCanvas& canvas);
     static int filterReach(const SkImageFilter& filter, const SkMatrix& matrix, float extraReach = 0.f);
-    PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach = 0.f);
+    PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach = 0.f,
+                    Mode mode = Mode::Filter);
     ~PostFilterLayer();
     PostFilterLayer(const PostFilterLayer&) = delete;
     PostFilterLayer& operator=(const PostFilterLayer&) = delete;
@@ -117,6 +119,7 @@ public:
 private:
     SkCanvas* canvas_;
     sk_sp<SkImageFilter> filter_;
+    SkCanvas::SaveLayerFlags flags_;
     int saveCount_ = 0;
     bool bounded_ = false;
     bool finished_ = false;

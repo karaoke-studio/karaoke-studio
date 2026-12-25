@@ -2,6 +2,7 @@
 #include "include/core/SkPath.h"
 #include "character_fade.h"
 #include "character_geometry.h"
+#include "character_motion.h"
 #include "character_transform.h"
 #include "line_animation.h"
 #include "noise_transition.h"
@@ -137,6 +138,7 @@ struct ResolvedLine {
     ParticleVisibility particleVisibility;
     SkRect lineBand = SkRect::MakeEmpty();
     LineBandTransition lineBandTransition;
+    CharacterMotionSpec characterMotion;
 };
 struct ResolvedSubtitleInput {
     int width = 0, height = 0;

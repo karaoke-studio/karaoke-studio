@@ -11,7 +11,7 @@ from typing import Literal, Optional
 LineBreakKind = Literal["none", "page", "paragraph"]
 EntryAnimation = Literal[
     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
-    "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in",
+    "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "star_drop",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
     "signal_glitch", "vhs_rewind", "hologram", "data_decode", "text_scramble", "pixel_rebuild", "dimension_slash", "black_hole",
     "space_fold", "water_refraction", "mirror_flip",
@@ -22,7 +22,7 @@ EntryAnimation = Literal[
 ]
 ExitAnimation = Literal[
     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
-    "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out",
+    "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "star_return",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
     "signal_glitch", "vhs_rewind", "hologram", "data_decode", "text_scramble", "pixel_rebuild", "dimension_slash", "black_hole",
     "space_fold", "water_refraction", "mirror_flip",
@@ -97,6 +97,11 @@ def resolved_wind_direction(value: object, vertical: bool) -> str:
     """把随书写方向的选项转换成渲染或样片需要的屏幕方向。"""
     direction = normalized_wind_direction(value)
     return ("down" if vertical else "right") if direction == "writing" else direction
+
+# 逐字运动按设置的入退场时长编排。
+ENTRY_CHARACTER_MOTION_LABELS = {"star_drop": "星光垂落"}
+EXIT_CHARACTER_MOTION_LABELS = {"star_return": "星光回掠"}
+CHARACTER_MOTION_ANIMS: frozenset[str] = frozenset(ENTRY_CHARACTER_MOTION_LABELS | EXIT_CHARACTER_MOTION_LABELS)
 
 # 逐字几何变换类入场：进入 _paint_line_with_character_transition 的通用变换分支
 # （dx/dy/rotation/scale 七元组），N3 语义之外的自研档位。
