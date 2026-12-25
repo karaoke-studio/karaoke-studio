@@ -1,12 +1,14 @@
 #pragma once
 
 #include "../../model/paint_types.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkImageFilter.h"
 #include "include/core/SkRect.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 class SkCanvas;
 namespace subtitle::skia {
@@ -34,7 +36,23 @@ struct ScanlineShape {
     static constexpr float starGapEm = .044f;
     float starRadius() const;
     bool guidingStar() const { return kind == Kind::GuidingStar; }
-    struct StarSample { SkPoint center; float opacity; };
+    struct GuideColor {
+        SkColor solid = SK_ColorTRANSPARENT;
+        float start = 0.f, scale = 0.f;
+        std::vector<SkColor> samples;
+        void prepare(const SkRect& ink, bool vertical, SkPaint fill, std::optional<SkPaint> before);
+        SkColor at(float edge) const;
+        SkColor boundary(bool high) const {
+            if (samples.empty()) return solid;
+            return high ? samples.back() : samples.front();
+        }
+    };
+    struct StarSample {
+        SkPoint center;
+        float opacity;
+        std::optional<SkColor> color;
+    };
+    ScanlineShape withStarColor(std::optional<SkColor>) const;
     SkPoint starCenter(float front, float crossEdge, float progress, bool vertical) const;
     void drawGuide(SkCanvas&, int timeMs, bool vertical, bool reverse,
                    const std::function<std::optional<StarSample>(int)>& sample,

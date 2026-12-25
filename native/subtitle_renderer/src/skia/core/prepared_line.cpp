@@ -1123,27 +1123,31 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (time < start || time < line.startMs) return std::nullopt;
             if (time >= end) {
                 if (passToExit && time < line.characterMotion->exitStart())
-                    return ScanlineShape::StarSample{line.characterMotion->guideRest(), 1.f};
+                    return ScanlineShape::StarSample{line.characterMotion->guideRest(), 1.f, line.scanline.guideEndpoint(true)};
                 return std::nullopt;
             }
             const float attack = line.characterMotion && line.characterMotion->handoff() ? 1.f : float(time - start) / 65.f;
             const float release = passToExit ? 1.f : float(end - time) / 95.f;
             const float alpha = std::clamp(std::min(attack, release), 0.f, 1.f);
+            std::size_t restingCell = 0;
             for (std::size_t i = 0; i < line.cells.size(); ++i) {
                 const auto& cell = line.cells[i];
-                if (cell.path.isEmpty() || time < wipeStart(cell) || time >= wipeEnd(cell)) continue;
+                if (cell.path.isEmpty() || time < wipeStart(cell)) continue;
+                restingCell = i;
+                if (time >= wipeEnd(cell)) continue;
                 const bool singing = usesUtopia(time, line.characterFade.side(time, line.startMs, line.endMs));
                 const auto state = cellAt(i, time, singing, {});
                 const float edge = animatedWipe(state, singing)
                     ? posedEdge(cell, state.transform, time, singing) : state.edge;
                 const float cross = line.characterMotion ? line.characterMotion->guideEdge(line.starEdge, state.progress) : line.starEdge;
                 return ScanlineShape::StarSample{star.starCenter(edge, cross, state.progress, line.vertical),
-                                                 alpha * state.transform.opacity};
+                                                 alpha * state.transform.opacity, line.scanline.guideColor(i, state.edge)};
             }
             // Gaps and timed spaces share the flame's resting front, without a bounce.
             const auto edge = line.scanline.frontAt(line.cells, time, line.inkStart, false);
             if (!edge) return std::nullopt;
-            return ScanlineShape::StarSample{star.starCenter(*edge, line.starEdge, 0.f, line.vertical), alpha};
+            return ScanlineShape::StarSample{star.starCenter(*edge, line.starEdge, 0.f, line.vertical), alpha,
+                                             line.scanline.guideColor(restingCell, front(line.cells[restingCell], 1.f))};
         };
         // Once the exit owns the head, let the guide's actual trail fade behind it.
         if (characterFrame.leaving())

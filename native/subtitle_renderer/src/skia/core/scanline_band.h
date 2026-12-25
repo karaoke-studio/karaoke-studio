@@ -35,6 +35,17 @@ struct ScanlineBand {
     ScanlineGradients gradients;
     bool energyPulse = false;
 
+    // One row per timed cell, in singing order. Fixed palettes need no rows.
+    std::vector<ScanlineShape::GuideColor> guideColors;
+    std::optional<SkColor> guideColor(std::size_t index, float edge) const {
+        if (guideColors.empty()) return std::nullopt;
+        return guideColors[index].at(edge);
+    }
+    std::optional<SkColor> guideEndpoint(bool end) const {
+        if (guideColors.empty()) return std::nullopt;
+        return (end ? guideColors.back() : guideColors.front()).boundary(end != rightToLeft);
+    }
+
     bool repaintsGlyphs() const { return !image || image->showBand; }
 
     // Band clips are snapped to whole pixels: Ganesh resolves a fractional

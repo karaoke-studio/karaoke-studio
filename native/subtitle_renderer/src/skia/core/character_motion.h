@@ -101,6 +101,7 @@ private:
     std::vector<Glyph> glyphs_;
     sk_sp<SkShader> exitCues_;
     ScanlineShape star_;
+    std::optional<SkColor> returnStarColor_;
     float em_, first_ = 0, last_ = 0, top_ = 0, bottom_ = 0, restingY_ = 0;
     float textEdge_ = 0.f;
     bool starReturn_ = false;

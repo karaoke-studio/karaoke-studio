@@ -17,6 +17,7 @@
 #include "../../scene/skia_text_projection.h"
 #include "../../protocol/json_value.h"
 #include "../../skia/core/stroke_flash.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkMatrix.h"
 #include <QtCore/QJsonArray>
 #include <cmath>
@@ -73,6 +74,50 @@ namespace {
 
 std::uint32_t argb(const RgbaColor& c) {
     return (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16) | (std::uint32_t(c.green) << 8) | c.blue;
+}
+
+// Reuse the body paint resolved for the active role, including its gradient
+// domain. A borrowed role keeps its own fill across the entire line.
+void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const PaintStyle* borrowed,
+                        const sk_sp<SkShader>& roleShader, float pad, const SkRect& canvasBounds) {
+    auto& band = line.scanline;
+    const auto& paint = band.paint;
+    if (!band.shape.guidingStar() || (!borrowed && paint.mode == ::subtitle::skia::ScanlineColorMode::Color)) return;
+    band.guideColors.reserve(line.cells.size());
+    std::size_t firstInk = line.cells.size();
+    for (const auto& cell : line.cells) {
+        const auto ink = cell.path.computeTightBounds();
+        if (ink.isEmpty()) {
+            // Timed spaces and trailing blanks hold the preceding color.
+            const auto held = band.guideColors.empty() ? SK_ColorTRANSPARENT
+                : band.guideColors.back().boundary(!line.wipeRightToLeft);
+            band.guideColors.emplace_back().solid = held;
+            continue;
+        }
+        firstInk = std::min(firstInk, band.guideColors.size());
+        const auto* role = cell.bodyPaintIndex < 0 ? nullptr : &line.roleBodyPaints.at(cell.bodyPaintIndex);
+        const auto shader = [&](bool sung) -> sk_sp<SkShader> {
+            if (borrowed) {
+                if (borrowed->gradientSpace == "glyph")
+                    return ::subtitle::skia::lineGradient(*borrowed, ink, pad, canvasBounds);
+                return roleShader;
+            }
+            const auto& image = (role ? role->images : line.images).body[paint.sourceAfter(sung)];
+            if (image) return image.shaderAt(SkMatrix::I());
+            return (role ? role->scanlineGradients : band.gradients)[2][sung];
+        };
+        const auto brush = [&](bool sung) {
+            SkPaint fill;
+            fill.setShader(shader(sung));
+            if (!fill.getShader()) fill.setColor(paint.shade(cell.before, cell.after, sung));
+            return fill;
+        };
+        auto& row = band.guideColors.emplace_back();
+        row.prepare(ink, line.vertical, brush(true), paint.splitAtFront() ? std::optional{brush(false)} : std::nullopt);
+    }
+    if (firstInk < band.guideColors.size())
+        for (std::size_t i = 0; i < firstInk; ++i)
+            band.guideColors[i].solid = band.guideColors[firstInk].boundary(line.wipeRightToLeft);
 }
 
 void applyVerticalGeometry(::subtitle::skia::ResolvedCell& glyph, const QJsonObject& cell,
@@ -809,7 +854,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             rubyTransition = RubyTransition::Fade;
         std::optional<RolePaintBounds> rolePaintBounds;
         const bool gradientScanlineRole = line.scanlineEnabled && style.scanlineMode == "role"
-            && isGradientMode(style.scanlineRolePaint.mode) && features.contains("p07_scanline_role_gradient");
+            && isGradientMode(style.scanlineRolePaint.mode)
+            && (features.contains("p07_scanline_role_gradient") || prepared.scanline.shape.guidingStar());
         const bool hasRubyGroups = !source.value("ruby_groups").toArray().isEmpty();
         if (roleBodyPaints || roleShadowPaints || gradientGlow || gradientScanlineRole || bodyShadowGradients
             || hasRubyGroups
@@ -828,12 +874,13 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 first->second.combinedInk.fLeft = std::min(first->second.combinedInk.left(), *volumeBandLeft);
             }
         }
+        sk_sp<SkShader> roleGradient;
         if (gradientScanlineRole && !rolePaintBounds->line.isEmpty()) {
             const auto& ink = style.scanlineRolePaint.mode == "gradient_horizontal"
                 ? rolePaintBounds->forRole(-1) : rolePaintBounds->line;
-            auto gradient = ::subtitle::skia::lineGradient(style.scanlineRolePaint, ink, rolePaintBounds->outlinePad,
-                                                           canvasBounds);
-            for (auto& layers : prepared.scanline.gradients) layers = {gradient, gradient};
+            roleGradient = ::subtitle::skia::lineGradient(style.scanlineRolePaint, ink, rolePaintBounds->outlinePad,
+                                                         canvasBounds);
+            for (auto& layers : prepared.scanline.gradients) layers = {roleGradient, roleGradient};
         }
         if (roleBodyPaints) {
             if (source.contains("body_gradient_bounds"))
@@ -1126,6 +1173,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             std::reverse(prepared.cellShadows.begin(), prepared.cellShadows.end());
         }
         attachGlassShapes(prepared);
+        prepareGuideColors(prepared, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
+                           roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);
         out.lines.push_back(std::move(prepared));
     }
     return out;

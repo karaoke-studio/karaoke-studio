@@ -75,6 +75,11 @@ void CharacterMotion::prepareStars(const ResolvedLine& line, int done) {
     }
     star_ = guide_ ? line.scanline.shape
         : ScanlineShape::make("guiding_star", {255, 161, 39, 255}, .10f * em_, em_, startMs_, endMs_, done);
+    if (guide_) {
+        // Match the guide at each handoff, including a reversed line.
+        star_ = star_.withStarColor(line.scanline.guideEndpoint(false));
+        returnStarColor_ = line.scanline.guideEndpoint(true);
+    }
     // Entry and exit own the star's fade even in a shortened display window.
     star_.displayStart = star_.displayEnd = 0;
     restingY_ = bottom_ + star_.starRadius() + ScanlineShape::starGapEm * em_;
@@ -420,7 +425,7 @@ void CharacterMotion::drawReturn(SkCanvas& canvas, float t) const {
     const float scale = (1.f + .35f * charge + .48f * flash) * alpha;
     canvas.translate(head.x(), head.y());
     canvas.scale(scale, scale);
-    star_.drawStar(canvas, exitStart() + int(exitMs_ * t), {0, 0}, alpha, false, false);
+    star_.withStarColor(returnStarColor_).drawStar(canvas, exitStart() + int(exitMs_ * t), {0, 0}, alpha, false, false);
     sparkle(canvas, {0, 0}, em_ * (.185f * strength + .087f * flash), alpha * .73f);
 }
 } // namespace subtitle::skia

@@ -2,6 +2,7 @@
 
 #include "../../effects/scanline_column.h"
 #include "../../effects/unit_hash.h"
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
@@ -21,6 +22,7 @@
 namespace subtitle::skia {
 namespace {
 using krok::subtitle::native::RgbaColor;
+constexpr float innerLightening = .55f;
 
 float smooth(float value) {
     const float v = std::clamp(value, 0.f, 1.f);
@@ -181,7 +183,7 @@ ScanlineShape ScanlineShape::make(const std::string& name, RgbaColor base, float
     const bool flame = shape.kind == Kind::Flame;
     // The `color` mode palette: base, then a lighter inner and core.
     shape.outer = base;
-    shape.inner = lighten(base, flame ? .40f : .55f);
+    shape.inner = lighten(base, flame ? .40f : innerLightening);
     shape.core = flame ? lighten(base, .80f) : RgbaColor{255, 255, 255, 255};
     shape.bandWidth = bandWidth;
     shape.fontPx = fontPx;
@@ -206,6 +208,11 @@ constexpr float minStarRadiusEm = .11f, maxStarRadiusEm = .20f, bounceEm = .105f
 constexpr float guideTrailEm = 1.35f, cutDistanceEm = .5f;
 constexpr float pulseRate = 8.f, swayDegrees = 12.f, swayRate = 4.f;
 constexpr float haloScale = 2.7f, haloPulse = .48f;
+
+RgbaColor starColor(SkColor color) {
+    return {std::uint8_t(SkColorGetR(color)), std::uint8_t(SkColorGetG(color)),
+            std::uint8_t(SkColorGetB(color)), std::uint8_t(SkColorGetA(color))};
+}
 
 SkPath starRays(float radius, float pulse) {
     // Alternate long and short rays, separated by the same inner radius.
@@ -233,12 +240,66 @@ SkPoint ScanlineShape::starCenter(float front, float crossEdge, float progress, 
     return vertical ? SkPoint{crossEdge - offset, front} : SkPoint{front, crossEdge + offset};
 }
 
+// Sample the center of the glyph along the wipe axis at layout time. The
+// head and its entire trail then use the same colors, even after seeking.
+void ScanlineShape::GuideColor::prepare(const SkRect& ink, bool vertical, SkPaint fill, std::optional<SkPaint> before) {
+    if (!fill.getShader() && (!before || !before->getShader())) {
+        solid = fill.getColor();
+        if (before) {
+            const auto a = fill.getColor4f(), b = before->getColor4f();
+            solid = SkColor4f{(a.fR + b.fR) * .5f, (a.fG + b.fG) * .5f,
+                              (a.fB + b.fB) * .5f, (a.fA + b.fA) * .5f}.toSkColor();
+        }
+        return;
+    }
+    const float span = vertical ? ink.height() : ink.width();
+    const int steps = int(std::clamp(std::ceil(span), 1.f, 256.f));
+    start = vertical ? ink.top() : ink.left();
+    scale = steps / span;
+    SkBitmap strip;
+    strip.allocN32Pixels(vertical ? 1 : steps, vertical ? steps : 1);
+    SkCanvas canvas(strip);
+    canvas.translate(vertical ? .5f : 0.f, vertical ? 0.f : .5f);
+    canvas.scale(vertical ? 1.f : scale, vertical ? scale : 1.f);
+    canvas.translate(vertical ? -ink.centerX() : -ink.left(), vertical ? -ink.top() : -ink.centerY());
+    // Brighten straddles both sides of the wipe. Give each side half the weight.
+    if (before) fill.setAlphaf(fill.getAlphaf() * .5f);
+    fill.setBlendMode(SkBlendMode::kSrc);
+    canvas.drawPaint(fill);
+    if (before) {
+        before->setAlphaf(before->getAlphaf() * .5f);
+        before->setBlendMode(SkBlendMode::kPlus);
+        canvas.drawPaint(*before);
+    }
+    samples.reserve(steps);
+    for (int i = 0; i < steps; ++i)
+        samples.push_back(strip.getColor(vertical ? 0 : i, vertical ? i : 0));
+}
+
+SkColor ScanlineShape::GuideColor::at(float edge) const {
+    if (samples.empty()) return solid;
+    const auto pos = std::clamp((edge - start) * scale, 0.f, float(samples.size() - 1));
+    return samples[std::size_t(pos)];
+}
+
+ScanlineShape ScanlineShape::withStarColor(std::optional<SkColor> color) const {
+    auto shape = *this;
+    if (color) {
+        shape.outer = starColor(*color);
+        shape.inner = lighten(shape.outer, innerLightening);
+    }
+    return shape;
+}
+
 void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool reverse,
                               const std::function<std::optional<StarSample>(int)>& sample,
                               std::optional<float> trailProgress) const {
     if (trailProgress && *trailProgress >= 1.f) return;
     constexpr int lifetimeMs = 250, smoothingMs = 150, stepMs = 5;
     constexpr int halfWindow = smoothingMs / stepMs;
+    constexpr int colorBlendMs = 100; // Each side of a color change.
+    constexpr int colorRadius = colorBlendMs / stepMs;
+    static_assert(colorRadius <= halfWindow);
     constexpr int count = lifetimeMs / stepMs + 2 * halfWindow + 1;
     std::array<std::optional<StarSample>, count> path{};
     path[halfWindow] = sample(timeMs);
@@ -254,10 +315,34 @@ void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool 
             path[i] = point;
         }
     }
+    // Blend in linear light to keep the glow bright between unlike hues.
+    // Convert each time sample once, shared by the head and its trail.
+    std::array<SkV4, count> colors{};
+    if (path[halfWindow]->color) {
+        for (int i = 0; i < count; ++i) {
+            if (!path[i] || !path[i]->color) continue;
+            const auto [r, g, b, a] = linearColor(starColor(*path[i]->color));
+            colors[i] = {r * a, g * a, b * a, a};
+        }
+    }
+    const auto blendedColor = [&](int i) {
+        float total = colorRadius + 1.f;
+        auto sum = colors[i] * total;
+        for (int j = 1; j <= colorRadius && path[i - j] && path[i + j]; ++j) {
+            const float weight = colorRadius + 1.f - j;
+            sum = sum + (colors[i - j] + colors[i + j]) * weight;
+            total += 2.f * weight;
+        }
+        if (sum.w <= 0.f) return SkColor(SK_ColorTRANSPARENT);
+        using krok::subtitle::native::linearToSrgb;
+        return SkColor4f{linearToSrgb(sum.x / sum.w), linearToSrgb(sum.y / sum.w),
+                         linearToSrgb(sum.z / sum.w), sum.w / total}.toSkColor();
+    };
     // Smooth the path in both directions in time, without delaying constant-speed motion.
     // Shrink both sides equally near the start or end. Opacity stays on its own clock.
     const auto smoothed = [&](int i) {
         auto result = *path[i];
+        if (result.color) result.color = blendedColor(i);
         SkPoint delta{0, 0};
         float weight = halfWindow + 1.f;
         for (int j = 1; j <= halfWindow && path[i - j] && path[i + j]; ++j) {
@@ -274,7 +359,7 @@ void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool 
     const float reach = guideTrailEm * std::max(1.f, fontPx);
     const float radius = starRadius();
     const float spacing = std::max(.45f, radius * .085f);
-    const float alpha = head.opacity * fadeAt(timeMs) * outer.alpha / 255.f;
+    const float alpha = head.opacity * fadeAt(timeMs) / 255.f;
     SkPaint paint;
     paint.setAntiAlias(true);
     auto previous = head;
@@ -283,6 +368,8 @@ void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool 
         const int i = halfWindow + age / stepMs;
         if (!path[i]) break;
         const auto past = smoothed(i);
+        // Each trail point keeps the blended color from its own timestamp.
+        const auto trail = withStarColor(past.color);
         const auto delta = past.center - previous.center;
         const float distance = delta.length();
         while (next < length + distance && next < reach) {
@@ -292,18 +379,18 @@ void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool 
             const float elapsed = ageMs / lifetimeMs + trailProgress.value_or(0.f);
             if (trailProgress && elapsed >= 1.f) return;
             const float remaining = 1.f - std::max(next / reach, elapsed);
-            const float weight = alpha * remaining * std::lerp(previous.opacity, past.opacity, u);
+            const float weight = alpha * trail.outer.alpha * remaining * std::lerp(previous.opacity, past.opacity, u);
             const float width = radius * (.035f + .125f * remaining);
-            paint.setColor4f(opaque(outer, .17f * weight));
+            paint.setColor4f(opaque(trail.outer, .17f * weight));
             canvas.drawCircle(center, 2.f * width, paint);
-            paint.setColor4f(opaque(inner, .57f * weight));
+            paint.setColor4f(opaque(trail.inner, .57f * weight));
             canvas.drawCircle(center, width, paint);
             next += spacing;
         }
         length += distance;
         previous = past;
     }
-    if (!trailProgress) drawStar(canvas, timeMs, head.center, head.opacity, vertical, reverse);
+    if (!trailProgress) withStarColor(head.color).drawStar(canvas, timeMs, head.center, head.opacity, vertical, reverse);
 }
 
 void ScanlineShape::drawStar(SkCanvas& canvas, int timeMs, SkPoint center, float opacity,
