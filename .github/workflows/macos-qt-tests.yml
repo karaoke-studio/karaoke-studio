@@ -3,6 +3,15 @@ name: macOS Qt canvas tests
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: Mac to test on (xcode-27 runs macOS 27 on Apple Silicon)
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-26
+          - xcode-27
       baseline_ref:
         description: Optional earlier tag or commit to reproduce the hover issue with the same Qt runtime
         type: string
@@ -12,7 +21,7 @@ permissions:
 
 jobs:
   cocoa:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     env:
       QT_QPA_PLATFORM: cocoa
