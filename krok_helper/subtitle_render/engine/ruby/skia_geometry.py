@@ -108,6 +108,17 @@ def upper_ruby_targets(track, index, line, appearance, clock, annotation_indices
     return targets
 
 
+def _target_span(target, track, authored, clock, ranges, prefix):
+    # Lower readings always own whole rendered cells. Their indices already
+    # include any leading guides. Only upper annotations can target a fraction
+    # of an authored cell and require lookup in the original lyric line.
+    if target.lower:
+        return (min(ranges[i][0] for i in target.indices),
+                max(ranges[i][1] for i in target.indices))
+    return ruby_target_x_range(track.rubies[target.annotation_index], authored,
+                               clock[prefix:], ranges[prefix:])
+
+
 def _target_trims(target, track, authored, clock, initial_ranges, prefix):
     """Distances from the target's outer cell edges to its drawn span.
 
@@ -115,8 +126,7 @@ def _target_trims(target, track, authored, clock, initial_ranges, prefix):
     that fraction, so interference must measure the same span. The fraction
     depends only on the cell width, so the trims survive inserted gaps.
     """
-    original = target.effective if target.lower else track.rubies[target.annotation_index]
-    span = ruby_target_x_range(original, authored, clock, initial_ranges[prefix:])
+    span = _target_span(target, track, authored, clock, initial_ranges, prefix)
     if span is None:
         return 0, 0
     first, last = min(target.indices), max(target.indices)
@@ -179,7 +189,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
                                            n3_no_backtracking=appearance.layout_semantics == 'n3_1074')
         initial_ranges = [(x, x+w) for x, w in zip(initial_lefts, main.widths, strict=True)]
         if not appearance.right_to_left:
-            trims = [_target_trims(target, track, authored, clock[prefix:], initial_ranges, prefix)
+            trims = [_target_trims(target, track, authored, clock, initial_ranges, prefix)
                      for target in line_targets]
             gaps, left_overflow, right_overflow = resolve_line_spacing(main, appearance, line_targets,
                                                                        reading_metrics, trims)
@@ -191,8 +201,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
         has_lower = any(t.lower for t in line_targets)
         rubies = []
         for target, metrics in zip(line_targets, reading_metrics, strict=True):
-            original = target.effective if target.lower else track.rubies[target.annotation_index]
-            span = ruby_target_x_range(original, authored, clock[prefix:], ranges[prefix:])
+            span = _target_span(target, track, authored, clock, ranges, prefix)
             if span is None:
                 continue
             if has_lower and not appearance.right_to_left:
@@ -200,7 +209,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
                 # slots, then translates each whole group with its first main
                 # cell. Re-rounding after a negative origin crosses zero can
                 # move an internal wipe boundary by an extra pixel.
-                initial = ruby_target_x_range(original, authored, clock[prefix:], initial_ranges[prefix:])
+                initial = _target_span(target, track, authored, clock, initial_ranges, prefix)
                 if initial is None:
                     raise ValueError(SourceMessage('Skia 注音缺少初始正文几何'))
                 shift = lefts[min(target.indices)]-initial_lefts[min(target.indices)]
