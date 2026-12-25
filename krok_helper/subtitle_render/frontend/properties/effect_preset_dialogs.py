@@ -84,6 +84,7 @@ _KARAOKE_LABELS = {
     "no_wipe": "无 Wipe",
     "utopia": "Utopia",
     "zoom_pulse": "整字放大",
+    "pudding_sing": "布丁弹字",
 }
 _SCANLINE_SHAPE_LABELS = {
     "band": "普通高亮",

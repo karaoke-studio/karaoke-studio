@@ -16,6 +16,19 @@
 
 namespace subtitle::skia {
 namespace {
+// Move a whole reading on the existing canvas. No per-unit paths, surfaces
+// or independent bounces for the kana of a single syllable.
+class ReadingShift {
+    std::optional<SkAutoCanvasRestore> restore_;
+public:
+    ReadingShift(SkCanvas& canvas, float dy) {
+        if (dy != 0.f) {
+            restore_.emplace(&canvas, true);
+            canvas.translate(0.f, dy);
+        }
+    }
+};
+
 sk_sp<SkColorFilter> byteOpacityFilter(float opacityByte) {
     static const auto compiled = SkRuntimeEffect::MakeForColorFilter(SkString(R"(
         uniform float opacityByte;
@@ -148,7 +161,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const bool warpingLine = fadeActive && (fadeSide < 0 ? line.characterFade.entryKind
                                                          : line.characterFade.exitKind) != CharacterFade::Kind::Fade;
     const bool movingGlow = compositingSpin || compositingDrip || warpingLine;
-    const SingingScale rubyScale = utopia ? line.singingScale : SingingScale{};
+    const bool pudding = line.singingScale.puddingStrength > 0.f;
+    const SingingScale readingScale = pudding ? SingingScale{} : line.singingScale;
+    const SingingScale rubyScale = utopia ? readingScale : SingingScale{};
     const bool movingCells = line.characterFade.transforms() || geometry || utopia;
     // Move the path independently of paint anchored to the line or canvas.
     const bool lineBodyShader = line.beforeGradient || line.afterGradient
@@ -222,6 +237,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     };
     std::vector<State> states;
     states.reserve(line.cells.size());
+    // Usually only one character moves. Restrict ruby and custom scanline
+    // lookups to that interval, even on long lines with several reading groups.
+    std::size_t puddingBegin = line.cells.size(), puddingEnd = 0;
 
     for (std::size_t index = 0; index < line.cells.size(); ++index) {
         const auto& cell = line.cells[index];
@@ -277,6 +295,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             }
             return faded;
         }();
+        if (pudding && transform.transformed && utopia && !utopiaEntry && !transform.utopiaExit) {
+            puddingBegin = std::min(puddingBegin, index);
+            puddingEnd = index + 1;
+            if (line.vertical) edge = transform.matrix.mapPoint({0, edge}).y();
+        }
         std::optional<SkPath> animatedInk;
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
             && (cell.outline || cell.outerOutline || cell.bodyPaintIndex >= 0 || lineBodyShader
@@ -645,6 +668,22 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         }
         if (line.volumeSignal) line.volumeSignal->drawTransitionHalo(canvas, tMs, signalTransition);
     }
+    const auto readingShift = [&](const PreparedWipeGroup& group) {
+        if (!puddingEnd || !group.puddingSpan()) return 0.f;
+        const auto [first, last] = *group.puddingSpan();
+        for (auto i = std::max(first, puddingBegin); i <= last && i < puddingEnd; ++i) {
+            const auto& pose = states[i].transform;
+            if (!pose.transformed || pose.utopiaExit) continue;
+            const auto& cell = line.cells[i];
+            if (cell.path.isEmpty()) continue;
+            // Follow the top edge fully on stretch to protect the gap. On
+            // compression the reading trails slightly, like a softer spring.
+            const float height = std::max(0.f, cell.pivot.baseline - cell.path.getBounds().top());
+            const float dy = height * (1.f - pose.matrix.getScaleY());
+            return dy > 0.f ? .4f * dy : dy;
+        }
+        return 0.f;
+    };
     const auto rubyOpacity = [&](const PreparedWipeGroup& group) {
         const auto owner = group.fadeOwner();
         return owner ? states[*owner].transform.opacity : 1.f;
@@ -806,7 +845,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 motion.ownerPivot = {(pivot.layoutLeft + pivot.layoutRight) * .5f, pivot.centerY};
             }
         }
-        group.drawShadow(canvas, tMs, line.singingScale, line.rubySingingOrigin, motion);
+        if (line.hasRubyShadow) {
+            ReadingShift shift(canvas, readingShift(group));
+            group.drawShadow(canvas, tMs, readingScale, line.rubySingingOrigin, motion);
+        }
     }
     // Tracking and wave restore static glow as each unit settles. Spin keeps
     // a separate blurred source for moving glyphs.
@@ -819,6 +861,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         SkRect transitionBounds = SkRect::MakeEmpty();
         if (line.utopiaTransition.leave)
             for (const auto index : readings) transitionBounds.join(line.rubyGroups[index].inkBounds());
+        if (puddingEnd)
+            for (const auto index : readings) {
+                const auto& group = line.rubyGroups[index];
+                const float dy = readingShift(group);
+                if (dy != 0.f) transitionBounds.join(group.inkBounds().makeOffset(0.f, dy));
+            }
         const auto source = std::ranges::any_of(readings, usesStaticGlow)
             ? layer.createSource(canvas, transitionBounds, canonicalFadeGlow) : PreparedGlow::Source{};
         if (source.surface) {
@@ -827,6 +875,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 const auto& group = line.rubyGroups[index];
                 const auto owner = group.utopiaExitOwner();
                 const int done = owner ? line.followingDone[*owner] : 0;
+                ReadingShift shift(*source.surface->getCanvas(), readingShift(group));
                 // Matching blur passes share a source. Compositing blurred
                 // halves separately creates a dark stripe at the wipe edge.
                 for (bool after : {false, true}) {
@@ -1116,17 +1165,23 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             const auto& pivot = line.cells[*owner].pivot;
             ownerPivot = {(pivot.layoutLeft + pivot.layoutRight) * .5f, pivot.centerY};
         }
+        ReadingShift shift(canvas, readingShift(group));
         group.draw(canvas, tMs, rubyScale, line.rubySingingOrigin, rubyOpacity(group), wipeViewportHeight,
                    rubyPose(group), ownerPivot, rubyEntryScale(group));
     }
     // Filter the bars and lyrics together so spatial effects are continuous across the line.
     // Front particles, scanline columns/images and signal lamps remain outside.
     const bool filtered = postFilterRestore || accumulate || historySample;
+    const auto drawReadingScanlines = [&] {
+        if (!line.scanline.rubyHighlight || !line.scanline.repaintsGlyphs()
+            || !line.scanline.frontAt(line.cells, tMs, line.inkStart)) return;
+        for (const auto& group : line.rubyGroups) {
+            ReadingShift shift(canvas, readingShift(group));
+            group.drawScanline(canvas, line.scanline, tMs, readingScale, line.rubySingingOrigin);
+        }
+    };
     if (filtered) {
-        if (line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
-            && line.scanline.frontAt(line.cells, tMs, line.inkStart))
-            for (const auto& group : line.rubyGroups)
-                group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
+        drawReadingScanlines();
         if (line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
         if (postFilterRestore) postFilterRestore->finish(&filterCache_, line.postFilters.rasterKey(pass, tMs));
         if (historySample) return;
@@ -1144,12 +1199,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, SkCanvas::kF16ColorType));
         drawSingParticles(canvas, line.particles, tMs, true, line.vertical, sampledKind, quantizedKind);
     }
-    if (!filtered && line.scanline.rubyHighlight && line.scanline.repaintsGlyphs()
-        && line.scanline.frontAt(line.cells, tMs, line.inkStart))
-        for (const auto& group : line.rubyGroups)
-            group.drawScanline(canvas, line.scanline, tMs, line.singingScale, line.rubySingingOrigin);
+    if (!filtered) drawReadingScanlines();
     if (line.scanline.shape && !line.bodyInk.isEmpty()) {
-        if (const auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
+        if (auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
+            if (puddingEnd)
+                front = line.vertical ? states[puddingBegin].edge : transformedEdge(puddingBegin);
             if (line.scanline.image)
                 line.scanline.image->draw(canvas, tMs, *front, line.bodyInk.centerY(), scanlineAlpha);
             else

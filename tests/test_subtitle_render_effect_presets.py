@@ -547,6 +547,14 @@ def test_main_window_counts_line_overrides_across_tracks():
     }
 
 
+def test_pudding_singing_preset_preserves_the_user_strength():
+    style = Style(karaoke_anim="pudding_sing", pudding_strength_pct=118)
+    blocks = ep.capture_effect_blocks(style, ["animation"])
+    assert blocks["animation"]["pudding_strength_pct"] == 118
+    changes = ep.apply_effect_blocks(Style(), _preset(animation=blocks["animation"]), ["animation"], ())
+    assert changes["karaoke_anim"] == "pudding_sing" and changes["pudding_strength_pct"] == 118
+
+
 def test_wipe_feather_is_saved_with_the_singing_animation_and_old_presets_keep_it():
     """羽化属于唱字动画：只开羽化时默认保存；旧预设把它存在扫字线块里，照常套用。"""
     style = Style(wipe_feather_px=24)

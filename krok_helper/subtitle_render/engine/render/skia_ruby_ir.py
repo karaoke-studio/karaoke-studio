@@ -105,6 +105,10 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
                 if unit_projection:
                     units[-1]['glyph_text'] = clock.glyph_units[unit_index]
             serialized = {'style_cell': style_cell, 'units': units}
+            if singing and item.animation_style.karaoke_anim == 'pudding_sing' and not group.target.lower:
+                # A whole reading follows the current base character, including
+                # when a single character has several shorter reading clocks.
+                serialized['pudding_span'] = [indices[0], indices[-1]]
             if line_index in fade_lines or line_index in spin_lines:
                 serialized['fade_owner'] = indices[0]
             if line_index in utopia_exit_lines:

@@ -458,10 +458,11 @@ class EffectBoard(QWidget):
         host._sync_fx_life_fields()
 
     def _sync_sing(self, counts: dict[str, int]) -> None:
-        """放大和闪光没有用到时收起参数；有行单独打开时仍要能改，它们用的也是这里的值。"""
+        """只显示当前动画使用的参数，逐行设置仍使用全局强度。"""
         host = self._host
-        used = "zoom_pulse" in (host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData())
-        host._zoom_group.setVisible(used or bool(counts.get("karaoke_anim")))
+        modes = (host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData())
+        host._zoom_group.setVisible("zoom_pulse" in modes or bool(counts.get("zoom_pulse")))
+        host._pudding_group.setVisible("pudding_sing" in modes or bool(counts.get("pudding_sing")))
         for field in host._stroke_flash_fields:
             field.setVisible(host._stroke_flash_check.isChecked() or bool(counts.get("flash")))
 

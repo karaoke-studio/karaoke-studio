@@ -94,7 +94,7 @@ SkMatrix readingDrip(const ResolvedCell& cell, const SkMatrix& pose) {
 PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe, bool vertical,
                                      std::optional<std::size_t> glowOffset)
     : cells_(group.cells), shadow_(group.shadow), cellShadows_(group.cellShadows),
-      glowOffset_(glowOffset), fadeOwner_(group.fadeOwner),
+      glowOffset_(glowOffset), fadeOwner_(group.fadeOwner), puddingSpan_(group.puddingSpan),
       utopiaExitOwner_(group.utopiaExitOwner),
       noWipe_(noWipe), vertical_(vertical), rightToLeft_(group.rightToLeft),
       spinPivot_(group.spinPivot), affine_(group.affine), lower_(group.lower),

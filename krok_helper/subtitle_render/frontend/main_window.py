@@ -1020,6 +1020,7 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "stroke_flash_color",
     "zoom_pulse_curve_level",
     "zoom_pulse_peak_pct",
+    "pudding_strength_pct",
 })
 # 出入场动画「类型」字段：类型本身只在跨 ``none`` 边界时改变显示窗口（动画
 # 时间守卫按类型 != none 扩窗），其余组合（fade→slide 等）窗口不动——用逐行
@@ -13146,6 +13147,8 @@ class SubtitleRenderWindow(QWidget):
                     counts["sing"] += (override.karaoke_anim, override.sing_fx, override.karaoke_stroke_flash) != (
                         "inherit", "inherit", None)
                     counts["karaoke_anim"] += override.karaoke_anim != "inherit"
+                    if override.karaoke_anim in ("pudding_sing", "zoom_pulse"):
+                        counts[override.karaoke_anim] = counts.get(override.karaoke_anim, 0) + 1
                     counts["sing_fx"] += override.sing_fx != "inherit"
                     counts["flash"] += override.karaoke_stroke_flash is not None
                     counts["scanline"] += override.scanline_enabled is not None

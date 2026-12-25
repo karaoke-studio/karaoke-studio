@@ -8,7 +8,7 @@ from hashlib import sha256
 
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.gradient_path import rgba
-from krok_helper.subtitle_render.domain.models import style_for_track
+from krok_helper.subtitle_render.domain.models import clamp_pudding_strength_pct, style_for_track
 from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS, VISUAL_EXIT_LABELS, active_post_filters, post_filters_to_payload,
     visual_direction_field,
@@ -1152,9 +1152,13 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     for (index, field), effect in visual_transitions.items():
         ir['skia_layout']['lines'][index][field] = effect
     for item in plan.lines:
+        look = item.animation_style
+        if look.karaoke_anim == 'pudding_sing':
+            strength = clamp_pudding_strength_pct(look.pudding_strength_pct)
+            if strength:
+                ir['skia_layout']['lines'][item.track_index]['pudding_sing_pct'] = strength
         if track.lines[item.track_index].post_filter_override is not None:
             # 继承行继续使用轨道样式；仅覆盖行携带最终的滤镜参数，包含显式关闭。
-            look = item.animation_style
             ir['skia_layout']['lines'][item.track_index]['post_filters'] = post_filters_to_payload(
                 active_post_filters(look.post_filter_enabled, look.post_filters)
             )

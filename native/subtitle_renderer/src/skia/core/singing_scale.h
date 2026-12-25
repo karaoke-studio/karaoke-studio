@@ -8,13 +8,38 @@ struct SingingScale {
     bool zoomPulse = false;
     int curveLevel = 1;
     int peakPercent = 125;
+    float puddingStrength = 0.f;
 
     SkMatrix peakMatrix(const CharacterPivot& pivot) const {
+        // Width and height peak at different instants. Reserve their union for glow.
+        if (puddingStrength > 0.f) {
+            const float peak = 1.f + .06f * puddingStrength;
+            return puddingMatrix(pivot, peak, peak);
+        }
         return active ? matrix(pivot, zoomPulse ? float(peakPercent) / 100.f : 1.15f) : SkMatrix::I();
     }
 
     CharacterTransformState at(std::int64_t time, std::int64_t start, std::int64_t end, const CharacterPivot& pivot) const {
         if (!active || end <= start || time <= start) return {};
+        if (puddingStrength > 0.f) {
+            const auto elapsed = time - start;
+            const auto duration = std::min<std::int64_t>(end - start, 200);
+            if (elapsed >= duration) return {};
+            // One smoothstep per moving cell. Fast syllables get just the first
+            // rebound, with progressively less stretch as the window narrows.
+            const float p = float(elapsed) / float(duration);
+            const float amplitude = puddingStrength * std::min(1.f, float(duration) / 150.f);
+            const auto ease = [](float t) { return t * t * (3.f - 2.f * t); };
+            const float settle = std::clamp((float(duration) - 120.f) / 60.f, 0.f, 1.f);
+            float squash;
+            if (p < .20f) squash = ease(p * 5.f);
+            else if (p < .50f) squash = 1.f - 1.5f * ease((p - .20f) / .30f);
+            else if (p < .75f) squash = -.50f + (.50f + .16f * settle) * ease((p - .50f) * 4.f);
+            else squash = .16f * settle * (1.f - ease((p - .75f) * 4.f));
+            if (squash == 0.f) return {};
+            const float delta = .06f * amplitude * squash;
+            return {1.f, puddingMatrix(pivot, 1.f + delta, 1.f - 2.f * delta), true};
+        }
         float scale = 1.f;
         if (zoomPulse && time < end + 300) {
             const double fraction = time < end ? 1.0 - double(time - start) / (end - start)
@@ -37,6 +62,12 @@ struct SingingScale {
     }
 
 private:
+    static SkMatrix puddingMatrix(const CharacterPivot& pivot, float sx, float sy) {
+        SkMatrix pose;
+        pose.setScale(sx, sy, (pivot.layoutLeft + pivot.layoutRight) * .5f, pivot.baseline);
+        return pose;
+    }
+
     SkMatrix matrix(const CharacterPivot& pivot, float scale) const {
         const float x = zoomPulse ? (pivot.layoutLeft + pivot.layoutRight) * .5f : pivot.layoutLeft;
         const float y = zoomPulse ? pivot.centerY : pivot.baseline;

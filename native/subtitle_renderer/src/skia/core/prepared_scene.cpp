@@ -276,10 +276,13 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 preparedGlow.readings.push_back(line.rubyGroups.size());
                 for (auto& layer : preparedGlow.phases)
                     for (const auto& cell : group.cells)
-                        layer.appendCell(cell.path, glowPeak(cell.pivot), cell.glowGradients, group.glowImages, cell.glyphGlow);
+                        layer.appendCell(cell.path, line.singingScale.puddingStrength > 0.f && !rubyUtopiaEntry
+                            ? SkMatrix::I() : glowPeak(cell.pivot), cell.glowGradients, group.glowImages, cell.glyphGlow);
             }
             if (group.utopiaExitOwner && (!line.utopiaTransition.leave || *group.utopiaExitOwner >= line.followingDone.size()))
                 throw std::runtime_error("Skia 上注音 Utopia 退场归属无效");
+            if (group.puddingSpan && group.puddingSpan->second >= line.cells.size())
+                throw std::runtime_error("Skia 布丁弹字注音归属无效");
             line.rubyGroups.emplace_back(group, source.noWipe, source.vertical, glowOffset);
             if (needsPaintBounds) {
                 SkRect groupBounds = SkRect::MakeEmpty();

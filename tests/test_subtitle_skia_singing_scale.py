@@ -19,6 +19,7 @@ from scripts.subtitle_gpu_baseline.policy import COMPARISON_BUDGETS
 
 TIMES = [0, 199, 200, 201, 275, 300, 450, 599, 600, 601, 750, 900, 1100, 1400, 1799, 1800, 1900, 2099, 2100, 2200]
 CASES = [('utopia', False, 125, 1), ('utopia', True, 125, 1),
+         ('pudding_sing', False, 125, 1), ('pudding_sing', True, 125, 1),
          ('zoom_pulse', False, 200, 0), ('zoom_pulse', True, 150, 5)]
 
 

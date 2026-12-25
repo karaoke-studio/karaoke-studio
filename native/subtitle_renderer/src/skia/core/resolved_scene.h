@@ -76,6 +76,8 @@ struct ResolvedRubyGroup {
     std::vector<BodyPaint> cellPaints;
     float wipeFeather = 0.f;
     std::vector<StaticShadow> cellShadows;
+    // Inclusive base-cell range. The reading retains its own wipe clock.
+    std::optional<std::pair<std::size_t, std::size_t>> puddingSpan;
 };
 enum class ParticleEntryGlow { None, Standard, SampledSymbols };
 

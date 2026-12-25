@@ -36,7 +36,10 @@ from ..text import add_choice, bind, caption, t
 from .post_filter_stack import PostFilterStackEditor, post_filter_stack_label
 from .timing import timing_spin
 
-_KARAOKE_OPTIONS = (("无", "none"), ("无 Wipe", "no_wipe"), ("utopia", "utopia"), ("整字放大", "zoom_pulse"))
+_KARAOKE_OPTIONS = (
+    ("无", "none"), ("无 Wipe", "no_wipe"), ("utopia", "utopia"),
+    ("整字放大", "zoom_pulse"), ("布丁弹字", "pudding_sing"),
+)
 _SING_FIELDS = ("karaoke_anim", "sing_fx", "karaoke_stroke_flash")
 _FOLLOW, _OFF, _ON, _OWN = "follow", "off", "on", "own"
 _MODE_LABELS = {_FOLLOW: "跟随全局", _OFF: "关", _ON: "开", _OWN: "单独设置"}

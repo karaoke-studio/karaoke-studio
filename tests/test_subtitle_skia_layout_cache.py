@@ -31,6 +31,19 @@ def prepare(binary, track, style, *, cache=None, metrics=None, **options):
                                  height=360, fps=60, layout_cache=cache, metrics_session=metrics, **options)
 
 
+def test_pudding_strength_reuses_geometry_and_refreshes_the_pose(binary, scene, monkeypatch):
+    track, style = scene
+    style = replace(style, karaoke_anim="pudding_sing", pudding_strength_pct=60)
+    cache = SkiaLayoutCache()
+    prepare(binary, track, style, cache=cache)
+    changed = replace(style, pudding_strength_pct=135)
+    expected = prepare(binary, track, changed)
+    assert expected["skia_layout"]["lines"][0]["pudding_sing_pct"] == 135
+    monkeypatch.setattr(skia_plan, "build_track_layout_plan", lambda *a, **k: pytest.fail("rebuilt layout"))
+    monkeypatch.setattr(skia_plan, "measure_track", lambda *a, **k: pytest.fail("measured again"))
+    assert prepare(binary, track, changed, cache=cache) == expected
+
+
 def test_fallback_collection_reuses_roles_and_releases_memos(scene, monkeypatch):
     from krok_helper.subtitle_render.native import skia_font_preparation as preparation
     from krok_helper.subtitle_render.engine.layout.layout_context import _LAYOUT_PASS

@@ -661,6 +661,7 @@ def test_vertical_reverse_outline_uses_bottom_cells_first(binary, project, targe
     (1.5, 5, 'glow', 'brighten', 'none'), (1, 0, 'none', 'follow_before', 'none'),
     (1.5, 5, 'shadow', 'follow_after', 'none'),
     (1, 0, 'none', 'color', 'utopia'), (1.5, 5, 'glow', 'brighten', 'zoom_pulse'),
+    (1, 0, 'none', 'color', 'pudding_sing'),
     (1.5, 5, 'glow', 'follow_before', 'utopia'), (1.5, 5, 'glow', 'follow_after', 'zoom_pulse'),
 ])
 def test_vertical_reverse_scanline_follows_the_wipe_from_bottom_to_top(

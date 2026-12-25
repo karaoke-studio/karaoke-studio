@@ -75,7 +75,13 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 # ------------------------------------------------------------------ metadata
 
+_PUDDING_SING = AnimationPreviewMeta(
+    "布丁弹字",
+    "唱到的字先压扁再回弹，快句轻弹，长音弹一下就停稳。",
+)
+
 KARAOKE_ANIM_META: dict[str, AnimationPreviewMeta] = {
+    "pudding_sing": _PUDDING_SING,
     "none": AnimationPreviewMeta(
         "无（标准 Wipe）",
         "按打轴时间从左到右平滑扫色着色，是最经典的卡拉 OK 走字方式。",
@@ -95,6 +101,7 @@ KARAOKE_ANIM_META: dict[str, AnimationPreviewMeta] = {
 }
 
 REVERSE_KARAOKE_ANIM_META: dict[str, AnimationPreviewMeta] = {
+    "pudding_sing": _PUDDING_SING,
     "inherit": AnimationPreviewMeta(
         "跟随唱字特效",
         "反向唱字行直接沿用上方「唱字特效」的当前选择，从右向左反向走字。",

@@ -22,6 +22,7 @@ from krok_helper.subtitle_render.domain.timing import (
 from krok_helper.subtitle_render.domain.models import (
     PARTICLE_SPEED_PCT_MAX,
     PARTICLE_SPEED_PCT_MIN,
+    PUDDING_STRENGTH_MAX,
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
     ZOOM_PULSE_PEAK_PCT_MAX,
     ZOOM_PULSE_PEAK_PCT_MIN,
@@ -516,6 +517,7 @@ class EffectsPropertyPageBuilder:
             ("无 Wipe", "no_wipe"),
             ("utopia", "utopia"),
             ("整字放大", "zoom_pulse"),
+            ("布丁弹字", "pudding_sing"),
         ):
             add_choice(host._karaoke_anim_combo, label, value)
         bind(host._karaoke_anim_combo.setToolTip, "正在唱的字使用的动画。整字放大会在唱字期间放大，唱完后缩回。"
@@ -541,6 +543,7 @@ class EffectsPropertyPageBuilder:
             ("无 Wipe", "no_wipe"),
             ("Utopia", "utopia"),
             ("整字放大", "zoom_pulse"),
+            ("布丁弹字", "pudding_sing"),
         ):
             add_choice(host._reverse_karaoke_anim_combo, label, value)
         bind(host._reverse_karaoke_anim_combo.setToolTip, "只对标记为反向唱字的行生效。扫字线是否用于这些行，在扫字线的「应用范围」里选择。")
@@ -697,6 +700,15 @@ class EffectsPropertyPageBuilder:
             "记忆")
         host._zoom_pulse_peak_control.valueChanged.connect(
             lambda value: host._update_style(zoom_pulse_peak_pct=value)
+        )
+        host._pudding_strength_control = CanvasSliderSpinBox(
+            self._spin_factory(0, PUDDING_STRENGTH_MAX, suffix=" %")
+        )
+        host._pudding_strength_control.set_slider_range(0, PUDDING_STRENGTH_MAX)
+        host._pudding_strength_control.setValue(100)
+        bind(host._pudding_strength_control.setToolTip, "控制唱字时压扁和回弹的幅度。0% 只扫色，100% 为默认强度。")
+        host._pudding_strength_control.valueChanged.connect(
+            lambda value: host._update_style(pudding_strength_pct=value)
         )
         host._wipe_feather_control = CanvasSliderSpinBox(
             self._spin_factory(0, 120, suffix=" px")
@@ -894,6 +906,8 @@ class EffectsPropertyPageBuilder:
         host._zoom_group = host._sing_section.group("整字放大")
         host._zoom_group.add("放大倍数", host._zoom_pulse_peak_control)
         host._zoom_group.add("速度等级", host._zoom_pulse_curve_combo)
+        host._pudding_group = host._sing_section.group("布丁弹字")
+        host._pudding_group.add("弹性强度", host._pudding_strength_control)
         flash = host._sing_section.group("唱字闪光")
         flash.add("启用", host._stroke_flash_check, wide=True)
         host._stroke_flash_fields = (

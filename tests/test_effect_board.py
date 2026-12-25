@@ -163,10 +163,32 @@ def test_zoom_settings_show_when_either_direction_uses_them(panel):
     # 全局没用放大，但有行单独设置了唱字动画，仍能改到它们共用的倍数。
     panel.set_style(Style())
     assert not panel._zoom_pulse_peak_control.isVisible()
-    panel.set_effect_override_counter(lambda: {"sing": 2, "karaoke_anim": 2})
+    panel.set_effect_override_counter(lambda: {"sing": 2, "karaoke_anim": 2, "zoom_pulse": 2})
     panel._effect_board.refresh()
     assert panel._zoom_pulse_peak_control.isVisible()
     assert "2" in panel._effect_board.sections["sing"].note.text()
+
+
+def test_pudding_singing_control_follows_selection_and_line_overrides(panel):
+    click_tile(panel, "sing")
+    control = panel._pudding_strength_control
+    assert not control.isVisible()
+    combo = panel._karaoke_anim_combo
+    combo.setCurrentIndex(combo.findData("pudding_sing"))
+    assert control.isVisible() and not panel._zoom_pulse_peak_control.isVisible()
+    assert control.slider_range() == (0, 150) and control.value() == 100
+    control.setValue(126)
+    assert panel.subtitle_style.pudding_strength_pct == 126
+    saved = style_to_dict(panel.subtitle_style)
+    panel.set_style(Style(karaoke_anim="none", reverse_karaoke_anim="pudding_sing"))
+    assert control.isVisible() and control.value() == 100
+    panel.set_style(Style())
+    assert not control.isVisible()
+    panel.set_effect_override_counter(lambda: {"sing": 1, "karaoke_anim": 1, "pudding_sing": 1})
+    panel._effect_board.refresh()
+    assert control.isVisible() and not panel._zoom_pulse_peak_control.isVisible()
+    panel.set_style(style_from_dict(saved))
+    assert combo.currentData() == "pudding_sing" and control.value() == 126
 
 
 def test_flash_is_part_of_the_singing_effect(panel):

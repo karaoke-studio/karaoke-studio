@@ -211,6 +211,7 @@ _KARAOKE_EFFECTS = (
     ("no_wipe", "无 Wipe"),
     ("utopia", "Utopia"),
     ("zoom_pulse", "整字放大"),
+    ("pudding_sing", "布丁弹字"),
 )
 _KARAOKE_LABELS = dict(_KARAOKE_EFFECTS)
 

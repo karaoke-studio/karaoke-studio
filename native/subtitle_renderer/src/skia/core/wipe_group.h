@@ -19,6 +19,7 @@ public:
     explicit PreparedWipeGroup(const ResolvedRubyGroup&, bool noWipe = false, bool vertical = false,
                                std::optional<std::size_t> glowOffset = std::nullopt);
     std::optional<std::size_t> fadeOwner() const { return fadeOwner_; }
+    const auto& puddingSpan() const { return puddingSpan_; }
     std::optional<std::size_t> utopiaExitOwner() const { return utopiaExitOwner_; }
     const SkRect& inkBounds() const { return bounds_; }
     bool spins() const { return spinPivot_.has_value(); }
@@ -51,6 +52,7 @@ private:
     std::vector<StaticShadow> cellShadows_;
     std::optional<std::size_t> glowOffset_;
     std::optional<std::size_t> fadeOwner_;
+    std::optional<std::pair<std::size_t, std::size_t>> puddingSpan_;
     std::optional<std::size_t> utopiaExitOwner_;
     SkRect bounds_;
     bool noWipe_ = false;

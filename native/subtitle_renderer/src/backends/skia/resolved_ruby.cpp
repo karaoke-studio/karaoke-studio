@@ -897,6 +897,12 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                           std::move(outlineGradients), std::move(outerOutlineGradients), std::move(scanlineGradients),
                           dripComposition});
         groups.back().cellShadows = std::move(cellShadows);
+        if (object.contains("pudding_span")) {
+            const auto span = object.value("pudding_span").toArray();
+            if (span.size() != 2) throw BackendError("Skia 布丁弹字注音范围无效");
+            const auto first = integer(span[0], 0, int(line.chars.size()) - 1);
+            groups.back().puddingSpan = std::pair{first, integer(span[1], int(first), int(line.chars.size()) - 1)};
+        }
         if (materialFill) {
             groups.back().fillMaterials = {makeRubyMat(beforeFill, ink, sharedFillBounds),
                                            makeRubyMat(afterFill, ink, sharedFillBounds)};

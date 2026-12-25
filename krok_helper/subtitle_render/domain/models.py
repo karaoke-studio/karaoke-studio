@@ -1382,7 +1382,7 @@ class Style:
     burn_exit_direction: str = field(default=VISUAL_DIRECTION_DEFAULTS["burn_exit_direction"], kw_only=True)
 
     karaoke_anim: KaraokeAnimation = "utopia"
-    """唱字动画：inherit（兼容旧 Utopia）/ none / utopia / zoom_pulse。
+    """唱字动画：inherit（兼容旧 Utopia）/ none / utopia / zoom_pulse / pudding_sing。
 
     扫字线是独立叠加特效，由 :attr:`scanline_enabled` 总开关控制，
     不再占用唱字动画档位。``zoom_pulse`` 整字放大：唱字期间持续缓出放大、
@@ -1558,6 +1558,9 @@ class Style:
     """整字放大峰值倍数（百分比，100~200，125 = 1.25× 为历史默认）：
     唱字期间缓出放大到的目标倍数。纯绘制参数，不参与布局推导；跨工程
     口味记忆（见 ``PARTICLE_MODULE_STYLE_FIELDS``）。"""
+
+    pudding_strength_pct: int = field(default=100, kw_only=True)
+    """布丁弹字的形变强度（0~150%），不改变入退场、走字时钟或排版。"""
 
     stroke_flash_strength_pct: int = 100
     """正文和注音共用的闪光不透明度百分比。"""
@@ -2077,6 +2080,9 @@ def effective_karaoke_animation(style: Style) -> Literal["none", "no_wipe", "uto
     :func:`effective_karaoke_zoom_pulse`。
     """
     timing = style.timing
+    if timing.karaoke_anim == "pudding_sing":
+        # Reuse the canonical cell pivots and wipe. At 0% skip all pose work.
+        return "utopia" if clamp_pudding_strength_pct(style.pudding_strength_pct) else "none"
     if (
         timing.karaoke_anim == "utopia"
         or timing.karaoke_anim == "utopia_scanline"
@@ -2156,6 +2162,16 @@ def clamp_particle_speed_pct(value: object) -> int:
     except (TypeError, ValueError):
         return PARTICLE_SPEED_PCT_DEFAULT
     return max(PARTICLE_SPEED_PCT_MIN, min(PARTICLE_SPEED_PCT_MAX, pct))
+
+
+PUDDING_STRENGTH_MAX = 150
+
+
+def clamp_pudding_strength_pct(value: object) -> int:
+    try:
+        return max(0, min(PUDDING_STRENGTH_MAX, round(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return 100
 
 
 ZOOM_PULSE_PEAK_PCT_MIN = 100
@@ -3359,6 +3375,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "scanline_effect_life_min_ms", "scanline_effect_life_max_ms",
         }:
             changes[key] = max(50, min(10000, _int_value(value, 600)))
+        elif key == "pudding_strength_pct":
+            changes[key] = clamp_pudding_strength_pct(value)
         elif key == "zoom_pulse_peak_pct":
             # 整字放大峰值倍数：与粒子速度同口径，装载即钳到 [100, 200]，
             # 手改 settings.json / 工程文件的越界值不会原样留在存储里。
@@ -3372,7 +3390,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 value
                 if value in {
                     "inherit", "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
-                    "zoom_pulse", "zoom_pulse_scanline"
+                    "zoom_pulse", "zoom_pulse_scanline", "pudding_sing"
                 }
                 else getattr(defaults, key)
             )

@@ -345,7 +345,8 @@ def test_singing_overrides_turn_on_the_demonstrated_effect():
         singing_overrides(style, category, "none")
 
 
-@pytest.mark.parametrize("category, key", [("karaoke_anim", "none"), ("reverse_karaoke_anim", "none")])
+@pytest.mark.parametrize("category", ["karaoke_anim", "reverse_karaoke_anim"])
+@pytest.mark.parametrize("key", ["none", "pudding_sing"])
 def test_singing_clip_wipes_the_sample_lyric(binary, application, category, key):
     from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import (
         sing_time_at, singing_clip,

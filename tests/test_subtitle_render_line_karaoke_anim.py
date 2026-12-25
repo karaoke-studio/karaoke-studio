@@ -29,6 +29,10 @@ def _resolved(global_karaoke: str, override: LineAnimationOverride | None) -> st
 
 
 class TestPerLineOverride:
+    def test_pudding_singing_round_trips_independently_of_line_bounce(self) -> None:
+        choice = LineAnimationOverride(entry_anim="pudding_bounce", exit_anim="none", karaoke_anim="pudding_sing")
+        assert line_animation_override_from_dict(line_animation_override_to_dict(choice)) == choice
+
     def test_a_line_can_switch_the_sung_effect_off(self) -> None:
         assert _resolved("utopia", LineAnimationOverride(karaoke_anim="none")) == "none"
 

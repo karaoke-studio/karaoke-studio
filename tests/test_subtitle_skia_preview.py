@@ -781,6 +781,8 @@ track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 400), TimingChar('B
 effect_styles = {
     'cute-slow': {},
     'cute-fast': {},
+    'cute-pudding-slow': {},
+    'cute-pudding-fast': {},
     # 两种后期都经过正式浮窗、离屏和透明导出。白描边给星芒提供真实高光。
     'directional_blur': dict(post_filter_enabled=True, post_filters=(
                              PostFilterEntry('directional_blur', strength_pct=85, param_pct=25),)),
@@ -916,11 +918,13 @@ if effect:
     style = replace(style, **effect_styles[effect])
     if effect == 'particle-image-band':
         style = replace(style, scanline_image_path=str(Path(sys.argv[-1]) / 'scanline.gif'))
-    if effect in {'cute-slow', 'cute-fast'}:
+    if effect.startswith('cute-'):
         # 子进程从仓库根启动，加载两句有真实注音时间的共用验收歌词。
         sys.path.insert(0, str(Path.cwd() / 'tests'))
         from skia_cute_fixture import cute_lyric_sample
-        track, style = cute_lyric_sample(effect == 'cute-fast')
+        track, style = cute_lyric_sample(effect.endswith('-fast'))
+        if effect.startswith('cute-pudding-'):
+            style = replace(style, karaoke_anim='pudding_sing')
     elif vertical_effect:
         from PyQt6.QtGui import QFontDatabase
 
@@ -986,6 +990,8 @@ if '--compare-export' in sys.argv:
     indices = {
         'cute-slow': {9: 150, 21: 350, 38: 633, 58: 967, 86: 1433, 107: 1783},
         'cute-fast': {9: 150, 21: 350, 34: 567, 52: 867, 68: 1133, 107: 1783},
+        'cute-pudding-slow': {9: 150, 26: 433, 30: 500, 36: 600, 71: 1183, 107: 1783},
+        'cute-pudding-fast': {9: 150, 39: 650, 41: 683, 52: 867, 54: 900, 107: 1783},
         'shadow-motion': {24: 400, 48: 800, 90: 1500},
         'mist-dust': {12: 200, 20: 333, 48: 800, 93: 1550, 105: 1750},
         'dust-mist': {10: 167, 19: 317, 48: 800, 90: 1500, 102: 1700},
@@ -1045,7 +1051,8 @@ if '--compare-export' in sys.argv:
         if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
-                                        'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle', 'cute-slow', 'cute-fast'}:
+                                        'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle',
+                                        'cute-slow', 'cute-fast', 'cute-pudding-slow', 'cute-pudding-fast'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -1180,7 +1187,7 @@ def test_floating_preview_selects_opted_in_skia_quick_path(qml_dir):
     assert 'floating preview verified' in run_floating_preview(qml_dir)
 
 
-@pytest.mark.parametrize("speed", ("slow", "fast"))
+@pytest.mark.parametrize("speed", ("slow", "fast", "pudding-slow", "pudding-fast"))
 def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
     """同一时钟对齐入场、唱字和退场实帧，检查三个效果叠加后的注音与逐字扫色。"""
     result = run_floating_preview(qml_dir, compare_path=tmp_path, effects=f"cute-{speed}")
