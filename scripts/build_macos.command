@@ -302,11 +302,8 @@ for rel in "${REMOVE_QT_LIBS[@]}"; do
   done
 done
 
-# 嵌入的 AI 打轴 worker 以外部解释器子进程运行，runpy 引导要求 bundle
-# 内 strange_uta_game 下有真实 .py 源码；--collect-submodules 只服务
-# frozen 应用自身（PYZ），数据 add-data 只落了 config/resource/bass。
-# 打包末尾补复制 submodule 源码树到同相对路径（剔除 __pycache__/.pyc）。
-echo "Copying SUG source tree for the AI timing worker..."
+# 主程序从 PYZ 加载模块，额外的数据文件（包括翻译）仍放在原包路径下。
+echo "Copying SUG resources..."
 APP_INTERNAL="$APP_DIST/Contents/Frameworks"
 if [ ! -d "$APP_INTERNAL" ]; then
   APP_INTERNAL="$APP_DIST/Contents/Resources"
@@ -315,15 +312,15 @@ if [ ! -d "$APP_INTERNAL" ]; then
   echo "Could not locate PyInstaller internal directory in $APP_DIST"
   exit 1
 fi
-# codesign 把 Contents/Frameworks 里的普通文件都当成未签名代码而拒绝，所以源码
+# codesign 把 Contents/Frameworks 里的普通文件都当成未签名代码而拒绝，所以资源
 # 只能放 Contents/Resources。SUG 没有 dylib 时 PyInstaller 会把 Frameworks 下的
 # 整个包目录做成指向 Resources 的链接；带 BASS dylib 后那里是真实目录，只逐项
-# 链接已收集的内容，新增的源码项要自己补链接。bass 已由 add-data 按类型放好。
+# 链接已收集的内容，新增的资源要自己补链接。bass 已由 add-data 按类型放好。
 SUG_DST="$APP_DIST/Contents/Resources/strange_uta_game"
 SUG_LINKS="$APP_INTERNAL/strange_uta_game"
 mkdir -p "$SUG_DST"
-if ! rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '/bass' "$SUG_PACKAGE"/ "$SUG_DST"/; then
-  echo "Failed to copy the SUG source tree."
+if ! rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '*.py' --exclude '/bass' "$SUG_PACKAGE"/ "$SUG_DST"/; then
+  echo "Failed to copy SUG resources."
   exit 1
 fi
 if [ ! -e "$SUG_LINKS" ]; then
@@ -341,10 +338,10 @@ elif [ ! "$SUG_LINKS" -ef "$SUG_DST" ]; then
     exit 1
   fi
 fi
-if [ ! -f "$SUG_LINKS/backend/application/ai_timing/worker/client.py" ]; then
-  echo "SUG worker source missing after copy."
-  exit 1
-fi
+
+echo "Preparing isolated AI timing worker..."
+"$PYTHON_BIN" -I -B "$PROJECT_ROOT/scripts/prepare_macos_ai_worker.py" \
+  "$SUG_PACKAGE" "$APP_DIST/Contents/Resources/ai_timing_worker"
 
 echo "Validating macOS package contents..."
 REQUIRED_FILES=(
@@ -365,7 +362,6 @@ REQUIRED_FILES=(
   "strange_uta_game/config/g2p_en_checkpoint20.npz"
   "strange_uta_game/config/kanji_readings.json"
   "strange_uta_game/config/hanja_korean.json"
-  "strange_uta_game/backend/application/ai_timing/worker/client.py"
   "strange_uta_game/resource/icon.ico"
   "strange_uta_game/resource/sounds/press.wav"
   "strange_uta_game/bass/macos/libbass.dylib"
@@ -434,6 +430,11 @@ if ! "$APP_DIST/Contents/MacOS/$APP_NAME" --package-spawn-smoke; then
   exit 1
 fi
 echo "Packaged multiprocessing spawn passed."
+
+echo "Validating packaged AI timing worker..."
+SUG_AI_TIMING_LOG="$WORK_PATH/ai_timing.log" \
+  "$APP_DIST/Contents/MacOS/$APP_NAME" --package-ai-timing-smoke "$PYTHON_BIN"
+echo "Packaged AI timing worker passed."
 
 echo "Validating packaged Skia subtitle renderer..."
 if ! QML_IMPORT_TRACE=1 "$APP_DIST/Contents/MacOS/$APP_NAME" --package-skia-smoke; then

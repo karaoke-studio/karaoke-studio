@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 from types import SimpleNamespace
 from pathlib import Path
@@ -189,6 +190,7 @@ def test_ai_adapter_installs_alignment_only_in_owned_overlay(monkeypatch, tmp_pa
     args = calls[0]
     assert 'torchaudio==2.7.1' in args
     assert sug_runtime.PINNED_TRANSFORMERS in args
+    assert 'charset-normalizer' in args
     assert not any('audio-separator' in arg for arg in args)
     assert '--extra-index-url' not in args  # Mac wheels are served by PyPI.
 
@@ -240,7 +242,8 @@ def test_editor_adapter_keeps_service_runtime_reference():
     from strange_uta_game.backend.application.ai_timing.runtime import AiRuntimeManager
 
     manager = AiRuntimeManager()
-    service = SimpleNamespace(runtime=manager)
+    original_factory = object()
+    service = SimpleNamespace(runtime=manager, _worker_factory=original_factory)
     parts = (service, None, None, manager)
     editor = SimpleNamespace(_build_ai_timing_service=lambda: parts)
     original_probe = manager.probe
@@ -249,3 +252,48 @@ def test_editor_adapter_keeps_service_runtime_reference():
     result = editor._build_ai_timing_service()
     assert result[0].runtime is manager
     assert manager.probe != original_probe
+    assert service._worker_factory is original_factory
+
+
+def test_macos_bundle_runs_alignment_without_importing_gui_libraries(monkeypatch, tmp_path):
+    from krok_helper import SUG_SRC, cli
+    from krok_helper.audio_processing.separation.studio_ai import MacBundleWorker, install_editor_adapter
+    from strange_uta_game.backend.application.ai_timing import (
+        AiCache, AiRuntimeManager, AiTimingService, AiTimingSettings,
+    )
+
+    contents = tmp_path / 'Lin-K Lyrics.app/Contents'
+    frameworks = contents / 'Frameworks'
+    worker_root = contents / 'Resources/ai_timing_worker'
+    script = Path(__file__).parents[1] / 'scripts/prepare_macos_ai_worker.py'
+    # Use the same source selection and headless import check as the Mac build.
+    subprocess.run(
+        [sys.executable, '-E', '-P', '-B', script, SUG_SRC / 'strange_uta_game', worker_root],
+        check=True, timeout=30,
+    )
+    # A host package visible from _MEIPASS, the working directory or PYTHONPATH
+    # would win over the worker's appended source directory.
+    (frameworks / 'strange_uta_game').mkdir(parents=True)
+    (frameworks / 'strange_uta_game/__init__.py').write_text('raise RuntimeError("host package imported")')
+    monkeypatch.chdir(frameworks)
+    monkeypatch.setenv('PYTHONPATH', str(frameworks))
+    monkeypatch.setenv('PYTHONHOME', str(frameworks))
+    monkeypatch.setenv('SUG_AI_TIMING_LOG', str(tmp_path / 'ai_timing.log'))
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, '_MEIPASS', str(frameworks), raising=False)
+    manager = AiRuntimeManager()
+    settings = AiTimingSettings(model_root=str(tmp_path / 'models'), runtime_python=sys.executable)
+    service = AiTimingService(settings=settings, runtime=manager, cache=AiCache(tmp_path / 'cache'))
+    editor = SimpleNamespace(_build_ai_timing_service=lambda: (service, settings, None, manager))
+    with monkeypatch.context() as mac:
+        mac.setattr(sys, 'platform', 'darwin')
+        install_editor_adapter(editor)
+        editor._build_ai_timing_service()
+
+    # The signed app's build check must use the same worker as the editor.
+    assert service._worker_factory is MacBundleWorker
+    assert service._worker_factory._package_root() == worker_root
+    monkeypatch.setattr(sys, 'argv', ['app', '--package-ai-timing-smoke', sys.executable])
+    assert cli.main() == 0
+    assert (tmp_path / 'ai_timing.log').is_file()
+    assert not any(worker_root.rglob('__pycache__'))

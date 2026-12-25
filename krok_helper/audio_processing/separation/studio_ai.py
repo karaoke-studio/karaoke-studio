@@ -8,10 +8,29 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from strange_uta_game.backend.application.ai_timing.worker.client import AlignmentWorkerClient
+
 from .ui_text import t
+
+
+class MacBundleWorker(AlignmentWorkerClient):
+    """Only expose the headless SUG sources to the external interpreter."""
+
+    @staticmethod
+    def _package_root() -> Path:
+        # _MEIPASS itself also exposes the GUI's Qt and native audio extensions.
+        return Path(sys._MEIPASS).parent / 'Resources' / 'ai_timing_worker'
+
+    def _build_env(self, *, propagate_sys_path: bool) -> dict[str, str]:
+        env = super()._build_env(propagate_sys_path=propagate_sys_path)
+        env.pop('PYTHONHOME', None)
+        env['PYTHONSAFEPATH'] = '1'  # python -c must not search the app's working directory
+        env['PYTHONDONTWRITEBYTECODE'] = '1'  # keep the signed bundle read-only
+        return env
 
 
 def is_studio_overlay(executable: str) -> bool:
@@ -44,7 +63,7 @@ def configure_runtime(runtime) -> None:
         if not is_studio_overlay(python_exe):
             return original_probe(python_exe, timeout_s=timeout_s)
         code = (
-            'import json,torch,torchaudio,soundfile,transformers; '
+            'import json,torch,torchaudio,soundfile,transformers,charset_normalizer; '
             'from transformers import Wav2Vec2ForCTC,Wav2Vec2Processor; '
             'from torchaudio.functional import resample; '
             'print(json.dumps({"torch":torch.__version__,"torchaudio":torchaudio.__version__, '
@@ -88,7 +107,7 @@ def configure_runtime(runtime) -> None:
         args = ['-m', 'pip', 'install', '--disable-pip-version-check',
                 '--no-warn-script-location', '-i', mirror or PIP_DEFAULT_INDEX,
                 torchaudio_pin(version, tag), PINNED_TRANSFORMERS,
-                'soundfile', 'huggingface_hub', 'librosa==0.10.2.post1']
+                'soundfile', 'huggingface_hub', 'librosa==0.10.2.post1', 'charset-normalizer']
         if proxy:
             args += ['--proxy', proxy]
         progress(2, t('复用 Studio 的 PyTorch，正在 Lin-K 环境安装 AI 对齐依赖…'))
@@ -109,6 +128,8 @@ def install_editor_adapter(editor) -> None:
         parts = original()
         if parts is not None:
             configure_runtime(parts[3])
+            if sys.platform == 'darwin' and getattr(sys, 'frozen', False):
+                parts[0]._worker_factory = MacBundleWorker
         return parts
 
     editor._build_ai_timing_service = build

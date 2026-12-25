@@ -17,6 +17,20 @@ def run_spawn_smoke() -> int:
     return 0 if result == [1, 4, 9, 16] else 1
 
 
+def run_ai_timing_smoke(python) -> int:
+    """Exercise the signed Mac app's external worker without a model or audio file."""
+    from strange_uta_game.backend.application.ai_timing import AlignmentRequest, AlignmentToken
+    from krok_helper.audio_processing.separation.studio_ai import MacBundleWorker
+
+    request = AlignmentRequest(
+        annotation_digest="smoke",
+        tokens=[AlignmentToken(index=0, text="a", raw_reading="あ", location=(0, 0, 0), line_idx=0)],
+    )
+    with MacBundleWorker(python_exe=str(python)) as worker:
+        result = worker.run(request, "smoke.wav", {"provider": "fake"}, timeout_s=30)
+    return 0 if len(result.spans) == 1 and result.spans[0].end_ms == 1000 else 1
+
+
 def _subtitle_sample():
     """A one-second line and a plain style in a font every machine has."""
     from PyQt6.QtGui import QFontDatabase

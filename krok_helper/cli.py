@@ -57,6 +57,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--gui", action="store_true", help="强制启动图形界面")
     parser.add_argument("--package-updater-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--package-spawn-smoke", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--package-ai-timing-smoke", type=Path, metavar="PYTHON", help=argparse.SUPPRESS)
     parser.add_argument("--package-skia-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--package-audio-smoke", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--package-multimedia-smoke", action="store_true", help=argparse.SUPPRESS)
@@ -260,6 +261,10 @@ def main() -> int:
         from krok_helper.package_smoke import run_spawn_smoke
 
         return run_spawn_smoke()
+    if args.package_ai_timing_smoke is not None:
+        from krok_helper.package_smoke import run_ai_timing_smoke
+
+        return run_ai_timing_smoke(args.package_ai_timing_smoke)
     if args.package_skia_smoke:
         from krok_helper.package_smoke import run_skia_subtitle_smoke
 
