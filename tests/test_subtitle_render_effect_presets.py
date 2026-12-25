@@ -547,12 +547,14 @@ def test_main_window_counts_line_overrides_across_tracks():
     }
 
 
-def test_pudding_singing_preset_preserves_the_user_strength():
-    style = Style(karaoke_anim="pudding_sing", pudding_strength_pct=118)
+def test_pudding_singing_preset_preserves_strength_and_speed():
+    style = Style(karaoke_anim="pudding_sing", pudding_strength_pct=275, pudding_speed_pct=70)
     blocks = ep.capture_effect_blocks(style, ["animation"])
-    assert blocks["animation"]["pudding_strength_pct"] == 118
+    assert blocks["animation"]["pudding_strength_pct"] == 275
+    assert blocks["animation"]["pudding_speed_pct"] == 70
     changes = ep.apply_effect_blocks(Style(), _preset(animation=blocks["animation"]), ["animation"], ())
-    assert changes["karaoke_anim"] == "pudding_sing" and changes["pudding_strength_pct"] == 118
+    assert changes["karaoke_anim"] == "pudding_sing"
+    assert changes["pudding_strength_pct"] == 275 and changes["pudding_speed_pct"] == 70
 
 
 def test_wipe_feather_is_saved_with_the_singing_animation_and_old_presets_keep_it():

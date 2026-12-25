@@ -22,6 +22,8 @@ from krok_helper.subtitle_render.domain.timing import (
 from krok_helper.subtitle_render.domain.models import (
     PARTICLE_SPEED_PCT_MAX,
     PARTICLE_SPEED_PCT_MIN,
+    PUDDING_SPEED_MAX,
+    PUDDING_SPEED_MIN,
     PUDDING_STRENGTH_MAX,
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
     ZOOM_PULSE_PEAK_PCT_MAX,
@@ -710,6 +712,15 @@ class EffectsPropertyPageBuilder:
         host._pudding_strength_control.valueChanged.connect(
             lambda value: host._update_style(pudding_strength_pct=value)
         )
+        host._pudding_speed_control = CanvasSliderSpinBox(
+            self._spin_factory(PUDDING_SPEED_MIN, PUDDING_SPEED_MAX, suffix=" %")
+        )
+        host._pudding_speed_control.set_slider_range(PUDDING_SPEED_MIN, PUDDING_SPEED_MAX)
+        host._pudding_speed_control.setValue(100)
+        bind(host._pudding_speed_control.setToolTip, "控制压扁和回弹的快慢。50% 为半速，200% 为两倍速，歌词扫色时间不变。")
+        host._pudding_speed_control.valueChanged.connect(
+            lambda value: host._update_style(pudding_speed_pct=value)
+        )
         host._wipe_feather_control = CanvasSliderSpinBox(
             self._spin_factory(0, 120, suffix=" px")
         )
@@ -908,6 +919,7 @@ class EffectsPropertyPageBuilder:
         host._zoom_group.add("速度等级", host._zoom_pulse_curve_combo)
         host._pudding_group = host._sing_section.group("布丁弹字")
         host._pudding_group.add("弹性强度", host._pudding_strength_control)
+        host._pudding_group.add("回弹速度", host._pudding_speed_control)
         flash = host._sing_section.group("唱字闪光")
         flash.add("启用", host._stroke_flash_check, wide=True)
         host._stroke_flash_fields = (

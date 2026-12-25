@@ -172,23 +172,27 @@ def test_zoom_settings_show_when_either_direction_uses_them(panel):
 def test_pudding_singing_control_follows_selection_and_line_overrides(panel):
     click_tile(panel, "sing")
     control = panel._pudding_strength_control
-    assert not control.isVisible()
+    speed = panel._pudding_speed_control
+    assert not control.isVisible() and not speed.isVisible()
     combo = panel._karaoke_anim_combo
     combo.setCurrentIndex(combo.findData("pudding_sing"))
     assert control.isVisible() and not panel._zoom_pulse_peak_control.isVisible()
-    assert control.slider_range() == (0, 150) and control.value() == 100
-    control.setValue(126)
-    assert panel.subtitle_style.pudding_strength_pct == 126
+    assert control.slider_range() == (0, 400) and control.value() == 100
+    assert speed.isVisible() and speed.slider_range() == (25, 400) and speed.value() == 100
+    control.setValue(325)
+    speed.setValue(65)
+    assert panel.subtitle_style.pudding_strength_pct == 325 and panel.subtitle_style.pudding_speed_pct == 65
     saved = style_to_dict(panel.subtitle_style)
     panel.set_style(Style(karaoke_anim="none", reverse_karaoke_anim="pudding_sing"))
     assert control.isVisible() and control.value() == 100
+    assert speed.isVisible() and speed.value() == 100
     panel.set_style(Style())
-    assert not control.isVisible()
+    assert not control.isVisible() and not speed.isVisible()
     panel.set_effect_override_counter(lambda: {"sing": 1, "karaoke_anim": 1, "pudding_sing": 1})
     panel._effect_board.refresh()
-    assert control.isVisible() and not panel._zoom_pulse_peak_control.isVisible()
+    assert control.isVisible() and speed.isVisible() and not panel._zoom_pulse_peak_control.isVisible()
     panel.set_style(style_from_dict(saved))
-    assert combo.currentData() == "pudding_sing" and control.value() == 126
+    assert combo.currentData() == "pudding_sing" and control.value() == 325 and speed.value() == 65
 
 
 def test_flash_is_part_of_the_singing_effect(panel):

@@ -30,6 +30,7 @@ from krok_helper.subtitle_render.domain.models import (
     ViewportAlign,
     builtin_preset_layout_ids,
     clamp_particle_speed_pct,
+    clamp_pudding_speed_pct,
     clamp_pudding_strength_pct,
     clamp_zoom_pulse_peak_pct,
     migrate_title_char_role_labels,
@@ -561,6 +562,8 @@ def normalize_style_changes(changes: dict[str, object]) -> dict[str, object]:
             )
     if "pudding_strength_pct" in normalized:
         normalized["pudding_strength_pct"] = clamp_pudding_strength_pct(normalized["pudding_strength_pct"])
+    if "pudding_speed_pct" in normalized:
+        normalized["pudding_speed_pct"] = clamp_pudding_speed_pct(normalized["pudding_speed_pct"])
     if "zoom_pulse_peak_pct" in normalized:
         normalized["zoom_pulse_peak_pct"] = clamp_zoom_pulse_peak_pct(
             normalized["zoom_pulse_peak_pct"]

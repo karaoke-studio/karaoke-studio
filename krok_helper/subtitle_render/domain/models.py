@@ -1560,7 +1560,10 @@ class Style:
     口味记忆（见 ``PARTICLE_MODULE_STYLE_FIELDS``）。"""
 
     pudding_strength_pct: int = field(default=100, kw_only=True)
-    """布丁弹字的形变强度（0~150%），不改变入退场、走字时钟或排版。"""
+    """布丁弹字的形变强度（0~400%），0% 时只扫色。"""
+
+    pudding_speed_pct: int = field(default=100, kw_only=True)
+    """布丁弹字的回弹速度（25~400%），只缩放形变时间，扫色仍跟随原唱词时钟。"""
 
     stroke_flash_strength_pct: int = 100
     """正文和注音共用的闪光不透明度百分比。"""
@@ -2164,14 +2167,24 @@ def clamp_particle_speed_pct(value: object) -> int:
     return max(PARTICLE_SPEED_PCT_MIN, min(PARTICLE_SPEED_PCT_MAX, pct))
 
 
-PUDDING_STRENGTH_MAX = 150
+PUDDING_STRENGTH_MAX = 400
+PUDDING_SPEED_MIN = 25
+PUDDING_SPEED_MAX = 400
+
+
+def _clamp_pudding_pct(value: object, minimum: int, maximum: int) -> int:
+    try:
+        return max(minimum, min(maximum, round(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return 100
 
 
 def clamp_pudding_strength_pct(value: object) -> int:
-    try:
-        return max(0, min(PUDDING_STRENGTH_MAX, round(float(value))))
-    except (TypeError, ValueError, OverflowError):
-        return 100
+    return _clamp_pudding_pct(value, 0, PUDDING_STRENGTH_MAX)
+
+
+def clamp_pudding_speed_pct(value: object) -> int:
+    return _clamp_pudding_pct(value, PUDDING_SPEED_MIN, PUDDING_SPEED_MAX)
 
 
 ZOOM_PULSE_PEAK_PCT_MIN = 100
@@ -3377,6 +3390,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = max(50, min(10000, _int_value(value, 600)))
         elif key == "pudding_strength_pct":
             changes[key] = clamp_pudding_strength_pct(value)
+        elif key == "pudding_speed_pct":
+            changes[key] = clamp_pudding_speed_pct(value)
         elif key == "zoom_pulse_peak_pct":
             # 整字放大峰值倍数：与粒子速度同口径，装载即钳到 [100, 200]，
             # 手改 settings.json / 工程文件的越界值不会原样留在存储里。

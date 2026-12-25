@@ -239,6 +239,7 @@ from krok_helper.subtitle_render.domain.models import (
     TITLE_SCHEME_NAME,
     TRACK_TIMING_FIELDS,
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
+    clamp_pudding_speed_pct,
     clamp_pudding_strength_pct,
     clamp_zoom_pulse_peak_pct,
     effective_karaoke_animation,
@@ -1802,6 +1803,7 @@ class PropertyPanel(QWidget):
             )
         )
         self._pudding_strength_control.setValue(clamp_pudding_strength_pct(self._style.pudding_strength_pct))
+        self._pudding_speed_control.setValue(clamp_pudding_speed_pct(self._style.pudding_speed_pct))
         self._zoom_pulse_peak_control.setValue(
             clamp_zoom_pulse_peak_pct(
                 getattr(

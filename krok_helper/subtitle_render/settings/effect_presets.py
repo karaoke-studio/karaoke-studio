@@ -66,6 +66,7 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "zoom_pulse_curve_level",
         "zoom_pulse_peak_pct",
         "pudding_strength_pct",
+        "pudding_speed_pct",
         "wipe_feather_px",
         "karaoke_stroke_flash",
         "stroke_flash_strength_pct",

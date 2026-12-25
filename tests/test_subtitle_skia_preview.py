@@ -927,7 +927,7 @@ if effect:
         from skia_cute_fixture import cute_lyric_sample
         track, style = cute_lyric_sample(effect.endswith('-fast'))
         if effect.startswith('cute-pudding-'):
-            style = replace(style, karaoke_anim='pudding_sing')
+            style = replace(style, karaoke_anim='pudding_sing', pudding_strength_pct=300, pudding_speed_pct=50)
     elif vertical_effect:
         from PyQt6.QtGui import QFontDatabase
 

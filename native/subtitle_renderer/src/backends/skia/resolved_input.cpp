@@ -448,8 +448,13 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         prepared.singingScale = {singingScale, line.zoomPulseEnabled, style.zoomPulseCurveLevel, style.zoomPulsePeakPct};
         if (source.contains("pudding_sing_pct")) {
             const int strength = source.value("pudding_sing_pct").toInt(-1);
-            if (strength < 1 || strength > 150) throw BackendError("Skia 布丁弹字强度超出范围");
+            if (strength < 1 || strength > 400) throw BackendError("Skia 布丁弹字强度超出范围");
             prepared.singingScale.puddingStrength = strength * .01f;
+            if (source.contains("pudding_speed_pct")) {
+                const int speed = source.value("pudding_speed_pct").toInt(-1);
+                if (speed < 25 || speed > 400) throw BackendError("Skia 布丁弹字速度超出范围");
+                prepared.singingScale.puddingSpeedPct = speed;
+            }
         }
         if ((singingScale || ((rubyUtopiaEntry || rubyUtopiaExit) && source.contains("utopia_origin_x")))
             && annotated && !verticalSinging) {

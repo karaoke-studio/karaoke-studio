@@ -4,6 +4,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from krok_helper.subtitle_render.domain.models import style_from_dict
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState, PaintFill
 from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
@@ -103,6 +104,39 @@ def test_pudding_singing_keeps_the_baseline_and_moves_the_whole_reading(binary, 
     assert np.all(np.diff([np.count_nonzero(f[..., 2] > 127) for f in frames[:-1]]) > 0)
 
 
+def test_pudding_settings_load_old_projects_and_clamp_invalid_values():
+    old = style_from_dict({"karaoke_anim": "pudding_sing", "pudding_strength_pct": 150})
+    assert old.pudding_strength_pct == 150 and old.pudding_speed_pct == 100
+    for value, strength, speed in ((-1, 0, 25), (999, 400, 400), (None, 100, 100), ("bad", 100, 100)):
+        style = style_from_dict({"pudding_strength_pct": value, "pudding_speed_pct": value})
+        assert (style.pudding_strength_pct, style.pudding_speed_pct) == (strength, speed)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_pudding_speed_changes_only_pose_timing_at_full_strength(binary, target):
+    track, style = singing_source()
+    with SkiaRendererProcess(binary, selection=selection(target)) as renderer:
+        configure(renderer, upper_ir(binary, (track, replace(style, pudding_strength_pct=150)), 1))
+        previous, _ = collect(renderer, [290, 350])
+        reference = None
+        for generation, speed in enumerate((100, 25, 50, 200, 400), 2):
+            look = replace(style, pudding_strength_pct=400, pudding_speed_pct=speed)
+            scene = upper_ir(binary, (track, look), 1)
+            assert scene["track"]["lines"][0]["resolved_intervals"] == [[250, 750]]
+            configure(renderer, scene)
+            times = [250 + t * 100 // speed for t in (0, 40, 100, 200, 40)]
+            frames, _ = collect(renderer, times, generation=generation)
+            poses = np.array([[bounds(f), bounds(f, reading=True)] for f in frames])
+            assert np.array_equal(frames[1], frames[-1])
+            if reference is None:
+                reference = poses
+                assert poses[1, 0, 1] < bounds(previous[0])[1] < bounds(previous[1])[1] < poses[2, 0, 1]
+                assert np.array_equal(poses[0], poses[3])
+            else:
+                # Wipe colors differ at equal poses. Body and reading geometry must match.
+                assert np.max(abs(poses - reference)) <= 1
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_pudding_singing_bakes_the_resolved_choice_and_skips_zero_strength(binary, reverse):
     track, style = singing_source()
@@ -111,11 +145,13 @@ def test_pudding_singing_bakes_the_resolved_choice_and_skips_zero_strength(binar
         style = replace(style, reverse_karaoke_anim="pudding_sing")
     else:
         track.lines[0].animation_override = LineAnimationOverride(karaoke_anim="pudding_sing")
-    style = replace(style, karaoke_anim="none", pudding_strength_pct=130)
+    style = replace(style, karaoke_anim="none", pudding_strength_pct=320, pudding_speed_pct=65)
     active = upper_ir(binary, (track, style), 1)
     off = upper_ir(binary, (track, replace(style, pudding_strength_pct=0)), 1)
-    assert active["skia_layout"]["lines"][0]["pudding_sing_pct"] == 130
+    assert active["skia_layout"]["lines"][0]["pudding_sing_pct"] == 320
+    assert active["skia_layout"]["lines"][0]["pudding_speed_pct"] == 65
     assert "pudding_sing_pct" not in off["skia_layout"]["lines"][0]
+    assert "pudding_speed_pct" not in off["skia_layout"]["lines"][0]
     assert "p07_singing_scale" not in off["required_features"]
     assert active["track"]["lines"][0]["resolved_intervals"] == off["track"]["lines"][0]["resolved_intervals"]
 
@@ -129,7 +165,12 @@ def test_fast_pudding_has_a_smaller_squash_and_no_second_bounce(binary):
         slow, _ = collect(renderer, [250, 290])
         configure(renderer, upper_ir(binary, (short_note, style), 1))
         fast, _ = collect(renderer, [250, 272, 305, 340, 360], generation=2)
+        configure(renderer, upper_ir(binary, (short_note, replace(style, pudding_speed_pct=25)), 1))
+        slowed, _ = collect(renderer, [338, 470, 690], generation=3)
     full_depth = bounds(slow[0])[1] - bounds(slow[1])[1]
     heights = [bounds(frame)[1] for frame in fast]
     assert 0 < heights[0] - heights[1] < full_depth
     assert heights[2] > heights[0] == heights[3] == heights[4]
+    assert [bounds(frame)[1] for frame in slowed] == [heights[1], heights[2], heights[0]]
+    # At 470 ms the short note is still rebounding, but has finished the wipe.
+    assert not np.any(slowed[1][..., 1] > 127)

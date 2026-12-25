@@ -250,9 +250,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     };
     std::vector<State> states;
     states.reserve(line.cells.size());
-    // Usually only one character moves. Restrict ruby and custom scanline
-    // lookups to that interval, even on long lines with several reading groups.
+    // Slow rebounds can overlap. Limit ruby lookups to moving cells and
+    // attach the custom scanline only to the cell that is still wiping.
     std::size_t puddingBegin = line.cells.size(), puddingEnd = 0;
+    std::optional<std::size_t> puddingFront;
 
     for (std::size_t index = 0; index < line.cells.size(); ++index) {
         const auto& cell = paintCells[index];
@@ -311,7 +312,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         if (pudding && transform.transformed && utopia && !utopiaEntry && !transform.utopiaExit) {
             puddingBegin = std::min(puddingBegin, index);
             puddingEnd = index + 1;
-            if (line.vertical) edge = transform.matrix.mapPoint({0, edge}).y();
+            if (tMs < end) {
+                if (!puddingFront) puddingFront = index;
+                if (line.vertical) edge = transform.matrix.mapPoint({0, edge}).y();
+            }
         }
         std::optional<SkPath> animatedInk;
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
@@ -684,6 +688,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const auto readingShift = [&](const PreparedWipeGroup& group) {
         if (!puddingEnd || !group.puddingSpan()) return 0.f;
         const auto [first, last] = *group.puddingSpan();
+        float shift = 0.f;
         for (auto i = std::max(first, puddingBegin); i <= last && i < puddingEnd; ++i) {
             const auto& pose = states[i].transform;
             if (!pose.transformed || pose.utopiaExit) continue;
@@ -693,9 +698,13 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             // compression the reading trails slightly, like a softer spring.
             const float height = std::max(0.f, cell.pivot.baseline - cell.path.getBounds().top());
             const float dy = height * (1.f - pose.matrix.getScaleY());
-            return dy > 0.f ? .4f * dy : dy;
+            if (first == last || (line.singingScale.puddingSpeedPct >= 100 && line.singingScale.puddingStrength <= 1.5f))
+                return dy > 0.f ? .4f * dy : dy;
+            // On strong or overlapping bounces a shared reading needs to
+            // clear both the tallest moving character and its still neighbors.
+            shift = std::min(shift, dy);
         }
-        return 0.f;
+        return shift;
     };
     const auto rubyOpacity = [&](const PreparedWipeGroup& group) {
         const auto owner = group.fadeOwner();
@@ -1218,8 +1227,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     if (!filtered) drawReadingScanlines();
     if (line.scanline.shape && !line.bodyInk.isEmpty()) {
         if (auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
-            if (puddingEnd)
-                front = line.vertical ? states[puddingBegin].edge : transformedEdge(puddingBegin);
+            if (puddingFront)
+                front = line.vertical ? states[*puddingFront].edge : transformedEdge(*puddingFront);
             if (line.scanline.image)
                 line.scanline.image->draw(canvas, tMs, *front, line.bodyInk.centerY(), scanlineAlpha);
             else

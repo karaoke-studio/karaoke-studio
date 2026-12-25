@@ -35,13 +35,15 @@ def test_pudding_strength_reuses_geometry_and_refreshes_the_pose(binary, scene, 
     track, style = scene
     style = replace(style, karaoke_anim="pudding_sing", pudding_strength_pct=60)
     cache = SkiaLayoutCache()
-    prepare(binary, track, style, cache=cache)
-    changed = replace(style, pudding_strength_pct=135)
+    initial = prepare(binary, track, style, cache=cache)
+    changed = replace(style, pudding_strength_pct=300, pudding_speed_pct=45)
     expected = prepare(binary, track, changed)
-    assert expected["skia_layout"]["lines"][0]["pudding_sing_pct"] == 135
+    assert expected["skia_layout"]["lines"][0]["pudding_sing_pct"] == 300
+    assert expected["skia_layout"]["lines"][0]["pudding_speed_pct"] == 45
     monkeypatch.setattr(skia_plan, "build_track_layout_plan", lambda *a, **k: pytest.fail("rebuilt layout"))
     monkeypatch.setattr(skia_plan, "measure_track", lambda *a, **k: pytest.fail("measured again"))
     assert prepare(binary, track, changed, cache=cache) == expected
+    assert prepare(binary, track, style, cache=cache) == initial
 
 
 def test_fallback_collection_reuses_roles_and_releases_memos(scene, monkeypatch):
