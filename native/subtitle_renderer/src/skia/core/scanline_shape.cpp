@@ -240,22 +240,33 @@ SkPoint ScanlineShape::starCenter(float front, float crossEdge, float progress, 
     return vertical ? SkPoint{crossEdge - offset, front} : SkPoint{front, crossEdge + offset};
 }
 
-// Sample the center of the glyph along the wipe axis at layout time. The
-// head and its entire trail then use the same colors, even after seeking.
-void ScanlineShape::GuideColor::prepare(const SkRect& ink, bool vertical, SkPaint fill, std::optional<SkPaint> before) {
+void ScanlineShape::GuideColorAverage::add(SkColor4f color) {
+    // Transparent stops contribute coverage but must not tint the visible light.
+    red += color.fR * color.fA;
+    green += color.fG * color.fA;
+    blue += color.fB * color.fA;
+    alpha += color.fA;
+    ++count;
+}
+
+std::optional<SkColor> ScanlineShape::GuideColorAverage::color() const {
+    if (!count) return std::nullopt;
+    if (alpha <= 0.f) return SK_ColorTRANSPARENT;
+    return SkColor4f{red / alpha, green / alpha, blue / alpha, alpha / count}.toSkColor();
+}
+
+// Sample the same wipe axis as the text. Accumulate the active paint across
+// the whole role run instead of replaying the gradient with every character.
+void ScanlineShape::GuideColorAverage::addGlyph(const SkRect& ink, bool vertical, SkPaint fill,
+                                               std::optional<SkPaint> before) {
     if (!fill.getShader() && (!before || !before->getShader())) {
-        solid = fill.getColor();
-        if (before) {
-            const auto a = fill.getColor4f(), b = before->getColor4f();
-            solid = SkColor4f{(a.fR + b.fR) * .5f, (a.fG + b.fG) * .5f,
-                              (a.fB + b.fB) * .5f, (a.fA + b.fA) * .5f}.toSkColor();
-        }
+        add(fill.getColor4f());
+        if (before) add(before->getColor4f());
         return;
     }
     const float span = vertical ? ink.height() : ink.width();
     const int steps = int(std::clamp(std::ceil(span), 1.f, 256.f));
-    start = vertical ? ink.top() : ink.left();
-    scale = steps / span;
+    const float scale = steps / span;
     SkBitmap strip;
     strip.allocN32Pixels(vertical ? 1 : steps, vertical ? steps : 1);
     SkCanvas canvas(strip);
@@ -271,15 +282,8 @@ void ScanlineShape::GuideColor::prepare(const SkRect& ink, bool vertical, SkPain
         before->setBlendMode(SkBlendMode::kPlus);
         canvas.drawPaint(*before);
     }
-    samples.reserve(steps);
     for (int i = 0; i < steps; ++i)
-        samples.push_back(strip.getColor(vertical ? 0 : i, vertical ? i : 0));
-}
-
-SkColor ScanlineShape::GuideColor::at(float edge) const {
-    if (samples.empty()) return solid;
-    const auto pos = std::clamp((edge - start) * scale, 0.f, float(samples.size() - 1));
-    return samples[std::size_t(pos)];
+        add(SkColor4f::FromColor(strip.getColor(vertical ? 0 : i, vertical ? i : 0)));
 }
 
 ScanlineShape ScanlineShape::withStarColor(std::optional<SkColor> color) const {

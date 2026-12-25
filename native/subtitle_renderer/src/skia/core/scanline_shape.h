@@ -8,7 +8,6 @@
 #include <functional>
 #include <optional>
 #include <string>
-#include <vector>
 
 class SkCanvas;
 namespace subtitle::skia {
@@ -36,16 +35,14 @@ struct ScanlineShape {
     static constexpr float starGapEm = .044f;
     float starRadius() const;
     bool guidingStar() const { return kind == Kind::GuidingStar; }
-    struct GuideColor {
-        SkColor solid = SK_ColorTRANSPARENT;
-        float start = 0.f, scale = 0.f;
-        std::vector<SkColor> samples;
-        void prepare(const SkRect& ink, bool vertical, SkPaint fill, std::optional<SkPaint> before);
-        SkColor at(float edge) const;
-        SkColor boundary(bool high) const {
-            if (samples.empty()) return solid;
-            return high ? samples.back() : samples.front();
-        }
+    struct GuideColorAverage {
+        void addGlyph(const SkRect& ink, bool vertical, SkPaint fill, std::optional<SkPaint> before);
+        std::optional<SkColor> color() const;
+
+    private:
+        void add(SkColor4f color);
+        float red = 0, green = 0, blue = 0, alpha = 0;
+        int count = 0;
     };
     struct StarSample {
         SkPoint center;

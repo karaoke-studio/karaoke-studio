@@ -1141,13 +1141,13 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     ? posedEdge(cell, state.transform, time, singing) : state.edge;
                 const float cross = line.characterMotion ? line.characterMotion->guideEdge(line.starEdge, state.progress) : line.starEdge;
                 return ScanlineShape::StarSample{star.starCenter(edge, cross, state.progress, line.vertical),
-                                                 alpha * state.transform.opacity, line.scanline.guideColor(i, state.edge)};
+                                                 alpha * state.transform.opacity, line.scanline.guideColor(i)};
             }
             // Gaps and timed spaces share the flame's resting front, without a bounce.
             const auto edge = line.scanline.frontAt(line.cells, time, line.inkStart, false);
             if (!edge) return std::nullopt;
             return ScanlineShape::StarSample{star.starCenter(*edge, line.starEdge, 0.f, line.vertical), alpha,
-                                             line.scanline.guideColor(restingCell, front(line.cells[restingCell], 1.f))};
+                                             line.scanline.guideColor(restingCell)};
         };
         // Once the exit owns the head, let the guide's actual trail fade behind it.
         if (characterFrame.leaving())

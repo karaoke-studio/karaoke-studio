@@ -78,23 +78,20 @@ std::uint32_t argb(const RgbaColor& c) {
 
 // Reuse the body paint resolved for the active role, including its gradient
 // domain. A borrowed role keeps its own fill across the entire line.
-void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const PaintStyle* borrowed,
+void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const TextLine& source, const PaintStyle* borrowed,
                         const sk_sp<SkShader>& roleShader, float pad, const SkRect& canvasBounds) {
     auto& band = line.scanline;
     const auto& paint = band.paint;
     if (!band.shape.guidingStar() || (!borrowed && paint.mode == ::subtitle::skia::ScanlineColorMode::Color)) return;
-    band.guideColors.reserve(line.cells.size());
-    std::size_t firstInk = line.cells.size();
-    for (const auto& cell : line.cells) {
+    auto& colors = band.guideColors;
+    colors.reserve(line.cells.size());
+    const auto roleAt = [&](std::size_t index) {
+        // The prepared cells are already reversed, the source style indices are not.
+        return source.chars[source.wipeReverse ? source.chars.size() - 1 - index : index].styleIndex;
+    };
+    const auto sample = [&](::subtitle::skia::ScanlineShape::GuideColorAverage& average, const auto& cell) {
         const auto ink = cell.path.computeTightBounds();
-        if (ink.isEmpty()) {
-            // Timed spaces and trailing blanks hold the preceding color.
-            const auto held = band.guideColors.empty() ? SK_ColorTRANSPARENT
-                : band.guideColors.back().boundary(!line.wipeRightToLeft);
-            band.guideColors.emplace_back().solid = held;
-            continue;
-        }
-        firstInk = std::min(firstInk, band.guideColors.size());
+        if (ink.isEmpty()) return;
         const auto* role = cell.bodyPaintIndex < 0 ? nullptr : &line.roleBodyPaints.at(cell.bodyPaintIndex);
         const auto shader = [&](bool sung) -> sk_sp<SkShader> {
             if (borrowed) {
@@ -112,12 +109,18 @@ void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const PaintStyle* 
             if (!fill.getShader()) fill.setColor(paint.shade(cell.before, cell.after, sung));
             return fill;
         };
-        auto& row = band.guideColors.emplace_back();
-        row.prepare(ink, line.vertical, brush(true), paint.splitAtFront() ? std::optional{brush(false)} : std::nullopt);
+        average.addGlyph(ink, line.vertical, brush(true), paint.splitAtFront() ? std::optional{brush(false)} : std::nullopt);
+    };
+    for (std::size_t first = 0; first < line.cells.size();) {
+        std::size_t last = first + 1;
+        while (last < line.cells.size() && (borrowed || roleAt(last) == roleAt(first))) ++last;
+        ::subtitle::skia::ScanlineShape::GuideColorAverage average;
+        for (auto i = first; i < last; ++i) sample(average, line.cells[i]);
+        // Hold through a blank run. Leading blanks inherit the first visible color.
+        if (const auto color = average.color()) colors.resize(last, *color);
+        else if (!colors.empty()) colors.resize(last, colors.back());
+        first = last;
     }
-    if (firstInk < band.guideColors.size())
-        for (std::size_t i = 0; i < firstInk; ++i)
-            band.guideColors[i].solid = band.guideColors[firstInk].boundary(line.wipeRightToLeft);
 }
 
 void applyVerticalGeometry(::subtitle::skia::ResolvedCell& glyph, const QJsonObject& cell,
@@ -1173,7 +1176,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             std::reverse(prepared.cellShadows.begin(), prepared.cellShadows.end());
         }
         attachGlassShapes(prepared);
-        prepareGuideColors(prepared, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
+        prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
                            roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);
         out.lines.push_back(std::move(prepared));
     }
