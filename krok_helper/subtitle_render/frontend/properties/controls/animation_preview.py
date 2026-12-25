@@ -297,6 +297,8 @@ ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
 }
 
 EXIT_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "candle_out": AnimationPreviewMeta(
+        EXIT_CHARACTER_MOTION_LABELS["candle_out"], "唱完后，烛光沿走字方向逐字点亮、熄灭，留下一缕轻烟。", 4100),
     "star_return": AnimationPreviewMeta(
         EXIT_CHARACTER_MOTION_LABELS["star_return"], "星星从行尾折返，沿途将文字和注音一起收进金色星光。", 3200),
     "bell_echo": AnimationPreviewMeta("平安夜钟声", "歌词随钟声般的金色波纹轻摆，渐渐淡出。", 2800),

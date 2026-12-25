@@ -38,7 +38,7 @@ namespace {
     const auto kind = spec.value("kind").toString();
     const auto id = kind.toStdString();
     effect.kind = ::subtitle::skia::VisualExit::fromId(id);
-    const bool character = entering ? id == "star_drop" : id == "star_return";
+    const bool character = entering ? id == "star_drop" : id == "candle_out" || id == "star_return";
     if (!character && effect.kind == ::subtitle::skia::VisualExitKind::None)
         protocol::rejectUnknownValue(kind, "入退场动画");
     const auto duration = spec.value("duration_ms").toDouble(-1.);

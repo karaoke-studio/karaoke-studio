@@ -326,8 +326,8 @@ const char CharacterMotion::returnLight[] = R"(
     lit = gold * smoothstep(0.035, 0.46, level);
 )";
 
-SkV2 CharacterMotion::returnTintClock(Frame frame) {
-    return {frame.exit + .125f, .120f};
+SkV3 CharacterMotion::returnTintClock(Frame frame) {
+    return {frame.exit + .125f, .120f, 1.f};
 }
 
 void CharacterMotion::drawReturnGlow(SkCanvas& canvas, Frame frame, const Glyph& cell,

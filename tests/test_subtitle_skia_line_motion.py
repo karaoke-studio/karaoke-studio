@@ -1878,7 +1878,7 @@ def test_volume_survives_the_glowing_character_fade_layer(binary, project):
         assert during[:, :split, 3].sum() < before[:, :split, 3].sum() * .8
 
 
-@pytest.mark.parametrize('exit_anim', ['char_fade', 'char_drip', 'spin_flip'])
+@pytest.mark.parametrize('exit_anim', ['char_fade', 'char_drip', 'spin_flip', 'candle_out'])
 def test_volume_character_exit_leaves_with_the_first_cell(binary, project, exit_anim):
     """All columns share one clock, and it is the leading cell's: the group must not outlive the text before it."""
     from test_subtitle_skia_outline_ruby import render_skia
@@ -1887,16 +1887,21 @@ def test_volume_character_exit_leaves_with_the_first_cell(binary, project, exit_
     track, style = project
     line, = track.lines
     track = replace(track, lines=[replace(line, display_start_override_ms=0, display_end_override_ms=2750)])
+    # Keep the column samples clear of the glow from the first letter.
     style = replace(style, entry_anim='none', exit_anim=exit_anim, exit_fade_ms=600,
                     volume_enabled=True, volume_appearance_mode='custom', volume_column_count=3,
-                    volume_column_spacing=12, volume_fill_color='#FF00FF',
+                    volume_column_spacing=12, volume_offset_x=-60, volume_fill_color='#FF00FF',
                     volume_overlay_fill_color='#FF00FF', volume_duration_ms=1200,
                     volume_stroke_width=0, volume_flash_times=0)
     ir = ir_for(binary, (track, style))
-    cells = len(ir['skia_layout']['lines'][0]['cells'])
-    # The text staggers its 250ms exits by 350 / (cells - 1) ms; the first cell ends first.
-    first_end = 2750 - 350 // (cells - 1) * (cells - 1)
-    times = (2100, first_end - 100, first_end + 50)
+    if exit_anim == 'candle_out':
+        # Sample the leading candle mid-fade and again while later letters are still lit.
+        times = (2100, 2275, 2400)
+    else:
+        cells = len(ir['skia_layout']['lines'][0]['cells'])
+        # The text staggers its 250ms exits by 350 / (cells - 1) ms; the first cell ends first.
+        first_end = 2750 - 350 // (cells - 1) * (cells - 1)
+        times = (2100, first_end - 100, first_end + 50)
     gpu, raster = render_skia(binary, ir, times)
     assert_glow_parity(times, None, gpu, raster, ('volume_character_group_exit', exit_anim))
     split = round(ir['skia_layout']['lines'][0]['volume_signal_anchor'][0])
@@ -1905,14 +1910,14 @@ def test_volume_character_exit_leaves_with_the_first_cell(binary, project, exit_
         occupied = np.flatnonzero(mask.any(axis=0))
         groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > 1) + 1)
         assert len(groups) == 3
-        if exit_anim == 'char_fade':
+        if exit_anim in ('char_fade', 'candle_out'):
             ratios = [during[:, group, 3].sum() / before[:, group, 3].sum() for group in groups]
             assert all(.25 < ratio < .55 for ratio in ratios)
             assert max(ratios) - min(ratios) < .1
         else:
             assert np.all(during[..., :3] == [255, 0, 255], axis=-1).any()
-        # The first cell has gone while later cells are still on screen: so has the group.
-        assert not np.all(after[:, :split, :3] == [255, 0, 255], axis=-1).any()
+        # The exit can recolor the columns. Check that the area they occupied is now clear.
+        assert not after[:, occupied, 3].any()
         assert after[:, split:, 3].any()
 
 

@@ -4,10 +4,11 @@
 #include "scanline_shape.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkShader.h"
+#include <optional>
 #include <string>
 #include <vector>
 
-struct SkV2;
+struct SkV3;
 
 namespace subtitle::skia {
 struct ResolvedLine;
@@ -24,7 +25,7 @@ struct CharacterMotionSpec {
     }
 };
 
-// The entry and exit share the prepared positions of the typeset
+// The entry and both exits share the prepared positions of the typeset
 // cells. Time is sampled from the media clock, including after a seek.
 class CharacterMotion {
 public:
@@ -56,9 +57,12 @@ private:
     struct Glyph {
         SkRect ink;
         SkRect bounds;
+        std::optional<SkPoint> wick;
         float release = 0.f;
         float cue = 0.f;
         CharacterTransformState transform(float opacity, float dx, float dy, float rotation, float scale = 1.f) const;
+        float heat(Frame) const;
+        float snuffAge(Frame) const;
     };
     static float unit(float x);
     static float ease(float start, float end, float x);
@@ -74,7 +78,7 @@ private:
     CharacterTransformState dropPose(Frame, std::size_t index) const;
     CharacterTransformState returnPose(Frame, std::size_t index) const;
     static const char returnLight[];
-    static SkV2 returnTintClock(Frame);
+    static SkV3 returnTintClock(Frame);
     void drawDropThread(SkCanvas&, Frame, std::size_t index, const CharacterTransformState&) const;
     void drawReturnGlow(SkCanvas&, Frame, const Glyph&, const CharacterTransformState&) const;
     float passTime(float center) const;
@@ -86,6 +90,13 @@ private:
     void drawReturnTrail(SkCanvas&, SkPoint head, float t) const;
     void drawReturnSparks(SkCanvas&, float t) const;
     SkPoint flight(float time) const;
+
+    void prepareCandles(const ResolvedLine&);
+    CharacterTransformState candlePose(Frame, const Glyph&) const;
+    static const char candleLight[];
+    static SkV3 candleTintClock(Frame);
+    void drawCandleGlow(SkCanvas&, Frame, const Glyph&) const;
+    void drawCandles(SkCanvas&, Frame) const;
 
     std::vector<Glyph> glyphs_;
     sk_sp<SkShader> exitCues_;

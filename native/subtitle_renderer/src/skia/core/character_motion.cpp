@@ -77,6 +77,7 @@ CharacterMotion::CharacterMotion(const ResolvedLine& line, float starEdge)
         for (const auto& cell : group.cells) owner.bounds.join(cell.path.getBounds());
     }
     if (entryMs_ || starReturn_) prepareStars(line, done);
+    if (exitMs_ && motion.exit == "candle_out") prepareCandles(line);
     if (exitMs_) {
         // Map positions on the writing axis to exit cues once. A short
         // blend at each cell boundary keeps shared outlines and halos seamless.
@@ -118,7 +119,7 @@ CharacterMotion::Frame CharacterMotion::at(int timeMs) const {
     }
     if (exitMs_ && timeMs >= exitStart()) {
         const float progress = float(timeMs - exitStart()) / exitMs_;
-        return {-1.f, progress};
+        return {-1.f, starReturn_ ? progress : 2.25f * progress};
     }
     return {};
 }
@@ -126,7 +127,7 @@ CharacterMotion::Frame CharacterMotion::at(int timeMs) const {
 float CharacterMotion::bandOpacity(int timeMs) const {
     const auto frame = at(timeMs);
     if (frame.entering()) return ease(0.f, .65f, frame.entry);
-    if (frame.leaving()) return returnBandOpacity(frame.exit);
+    if (frame.leaving()) return starReturn_ ? returnBandOpacity(frame.exit) : 1.f - ease(.35f, 1.55f, frame.exit);
     return 1.f;
 }
 
@@ -147,17 +148,18 @@ CharacterTransformState CharacterMotion::Glyph::transform(float opacity, float d
 
 CharacterTransformState CharacterMotion::pose(Frame frame, std::size_t index) const {
     if (frame.entering()) return dropPose(frame, index);
-    return returnPose(frame, index);
+    return starReturn_ ? returnPose(frame, index) : candlePose(frame, glyphs_[index]);
 }
 
 sk_sp<SkImageFilter> CharacterMotion::exitTint(Frame frame) const {
     // Keep the fill, outlines, readings, glow and leading signal together as
-    // the star reaches them. Preserve white highlights and coverage.
+    // the star or the flame reaches them. Preserve white highlights and coverage.
+    // Keep one shader for both exits so Metal evaluates the same color arithmetic.
     static const auto effect = [] {
         SkString code(R"(
         uniform shader ink;
         uniform shader cues;
-        uniform float2 clock;
+        uniform float3 clock;
         half4 main(float2 p) {
             half4 src = ink.eval(p);
             if (src.a <= 0.0) return src;
@@ -166,9 +168,15 @@ sk_sp<SkImageFilter> CharacterMotion::exitTint(Frame frame) const {
             float peak = max(c.r, max(c.g, c.b));
             float level = 0.28 * peak + 0.72 * dot(c, float3(0.26, 0.61, 0.13));
             float3 lit;
+            if (clock.z > 0.0) {
         )");
         code.append(returnLight);
         code.append(R"(
+            } else {
+        )");
+        code.append(candleLight);
+        code.append(R"(
+            }
             // Protect neutral highlights while tinting saturated colors.
             float white = min(c.r, min(c.g, c.b));
             float tint = amount * (1.0 - smoothstep(0.55, 1.0, white));
@@ -181,7 +189,7 @@ sk_sp<SkImageFilter> CharacterMotion::exitTint(Frame frame) const {
     }();
     SkRuntimeShaderBuilder filter(effect);
     filter.child("cues") = exitCues_;
-    filter.uniform("clock") = returnTintClock(frame);
+    filter.uniform("clock") = starReturn_ ? returnTintClock(frame) : candleTintClock(frame);
     return SkImageFilters::RuntimeShader(filter, 0.f, "ink", nullptr);
 }
 
@@ -190,10 +198,12 @@ void CharacterMotion::drawBehind(SkCanvas& canvas, Frame frame, std::size_t inde
     const auto& cell = glyphs_[index];
     if (cell.ink.isEmpty()) return;
     if (frame.entering()) drawDropThread(canvas, frame, index, pose);
-    else drawReturnGlow(canvas, frame, cell, pose);
+    else if (starReturn_) drawReturnGlow(canvas, frame, cell, pose);
+    else drawCandleGlow(canvas, frame, cell);
 }
 
 void CharacterMotion::drawExit(SkCanvas& canvas, Frame frame) const {
-    drawReturn(canvas, frame.exit);
+    if (starReturn_) drawReturn(canvas, frame.exit);
+    else drawCandles(canvas, frame);
 }
 } // namespace subtitle::skia

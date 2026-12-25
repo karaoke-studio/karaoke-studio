@@ -128,7 +128,8 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
-        counts = {"basic": 3, "char": 9, "dissolve": 16, "signal": 8, "light": 8, "particle": 6}
+        char_count = 9 if expected_groups == ENTRY_ANIMATION_GROUPS else 10
+        counts = {"basic": 3, "char": char_count, "dissolve": 16, "signal": 8, "light": 8, "particle": 6}
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
@@ -536,7 +537,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "water_refraction", "mirror_flip",
             "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
             "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust",
-            "bell_echo", "star_drop" if slide == "slide_in" else "star_return",
+            "bell_echo", *(("star_drop",) if slide == "slide_in" else ("candle_out", "star_return")),
         ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.itemText(combo.findData("pudding_bounce")) == "布丁回弹"

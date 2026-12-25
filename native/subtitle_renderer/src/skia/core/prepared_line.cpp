@@ -836,7 +836,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // 手绘跳线单独描出正文和音量柱的外缘，其余滤镜按列表顺序处理整句。
     auto boilFilter = line.postFilters.lineBoilFilter(tMs, line.startMs, line.endMs);
     if (filter) postFilterRestore.emplace(canvas, std::move(filter), line.postFilters.extraReach());
-    // Tint only this line, below the returning star.
+    // Tint only this line, below the returning star or the flame and smoke.
     // Its color layer also provides the F16 surface needed for the staggered fade.
     std::optional<PostFilterLayer> exitLayer;
     if (characterFrame.exit > 0.f && std::ranges::any_of(states, [](const State& s) { return s.transform.opacity > 0.f; })) {
