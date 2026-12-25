@@ -67,12 +67,15 @@ private:
     static float unit(float x);
     static float ease(float start, float end, float x);
     static float variation(int index);
-    static void glow(SkCanvas&, SkPoint, float radius, float opacity, SkColor color = 0xffffa72b);
+    static constexpr SkColor goldGlow = 0xffffa72b;
+    static void glow(SkCanvas&, SkPoint, float radius, float opacity, SkColor color = goldGlow);
     float along(float x) const { return reverse_ ? -x : x; }
 
     void prepareStars(const ResolvedLine&, int done);
+    std::optional<SkColor> dropColor(float time) const;
+    std::optional<SkColor> returnColor(float progress) const;
     bool longEntry() const { return entryMs_ >= 1000; }
-    static void sparkle(SkCanvas&, SkPoint, float radius, float opacity);
+    static void sparkle(SkCanvas&, SkPoint, float radius, float opacity, std::optional<SkColor> color = {});
     static float returnEase(float u);
     static float returnBandOpacity(float progress);
     CharacterTransformState dropPose(Frame, std::size_t index) const;
@@ -101,7 +104,7 @@ private:
     std::vector<Glyph> glyphs_;
     sk_sp<SkShader> exitCues_;
     ScanlineShape star_;
-    std::optional<SkColor> returnStarColor_;
+    std::optional<SkColor> entryStarColor_, returnStarColor_;
     float em_, first_ = 0, last_ = 0, top_ = 0, bottom_ = 0, restingY_ = 0;
     float textEdge_ = 0.f;
     bool starReturn_ = false;

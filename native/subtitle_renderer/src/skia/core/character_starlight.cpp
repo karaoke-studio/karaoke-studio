@@ -12,9 +12,11 @@
 namespace subtitle::skia {
 namespace {
 constexpr float pi = std::numbers::pi_v<float>;
+constexpr SkColor flightWhite = 0xffffe7b8;
 // Entry time follows the star's flight. Geometry and release times share the same sweep.
 constexpr float sweepStart = .024f, sweepDuration = .635f, turn = sweepStart + sweepDuration;
 constexpr float returnStart = .777f, atRest = 1.307f;
+constexpr float handoffStart = 1.11f, handoffEnd = 1.53f;
 constexpr float leadInEm = .45f, overrunEm = .41f, sweepHeightEm = .31f;
 constexpr float arcHeightEm = .27f, arcRippleEm = .105f, returnArcEm = .134f;
 constexpr float swingAngle = .098f, lowerSwingAngle = .067f;
@@ -27,10 +29,28 @@ constexpr int entrySparks = 117;
 
 // Exit time is a fraction of the available exit window.
 constexpr float turnEnd = .18f, passEnd = .79f, departureEnd = .982f;
+constexpr float returnColorEnd = .28f;
 constexpr float startInsetEm = .035f, endInsetEm = .032f, returnHeightEm = .465f;
 constexpr float returnTrailEm = 1.44f, returnSparkLifetime = .115f;
 constexpr int returnSparks = 120;
 constexpr float flashStart = .78f, flashPeak = .884f, flashEnd = .979f;
+
+// Mix only at the handoff. Fixed colors and standalone effects keep their own palette.
+std::optional<SkColor> flightTint(std::optional<SkColor> endpoint, float amount) {
+    if (!endpoint) return std::nullopt;
+    if (amount <= 0.f) return flightWhite;
+    if (amount >= 1.f) return endpoint;
+    const auto a = SkColor4f::FromColor(flightWhite), b = SkColor4f::FromColor(*endpoint);
+    return SkColor4f{std::lerp(a.fR, b.fR, amount), std::lerp(a.fG, b.fG, amount),
+                     std::lerp(a.fB, b.fB, amount), std::lerp(a.fA, b.fA, amount)}.toSkColor();
+}
+
+SkColor4f trailColor(std::optional<SkColor> color, SkColor4f preset, float white = 0.f) {
+    if (!color) return preset;
+    const auto c = SkColor4f::FromColor(*color);
+    return {std::lerp(c.fR, 1.f, white), std::lerp(c.fG, 1.f, white),
+            std::lerp(c.fB, 1.f, white), c.fA * preset.fA};
+}
 
 float flightEnd(bool returns) { return returns ? atRest : turn; }
 
@@ -39,14 +59,15 @@ float sweepProgress(float time) {
 }
 }
 
-void CharacterMotion::sparkle(SkCanvas& canvas, SkPoint point, float r, float opacity) {
+void CharacterMotion::sparkle(SkCanvas& canvas, SkPoint point, float r, float opacity, std::optional<SkColor> color) {
     if (r < .2f || opacity <= 0.f) return;
     SkAutoCanvasRestore save(&canvas, true);
     canvas.translate(point.x(), point.y());
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(0xfffff3b6);
-    paint.setAlphaf(unit(opacity));
+    auto tint = SkColor4f::FromColor(0xfffff3b6);
+    tint.fA = unit(opacity);
+    paint.setColor4f(trailColor(color, tint, .75f));
     SkPathBuilder star;
     star.moveTo(0, -r).quadTo(.08f*r, -.12f*r, .70f*r, 0).quadTo(.08f*r, .12f*r, 0, r)
         .quadTo(-.08f*r, .12f*r, -.70f*r, 0).quadTo(-.08f*r, -.12f*r, 0, -r).close();
@@ -76,13 +97,20 @@ void CharacterMotion::prepareStars(const ResolvedLine& line, int done) {
     star_ = guide_ ? line.scanline.shape
         : ScanlineShape::make("guiding_star", {255, 161, 39, 255}, .10f * em_, em_, startMs_, endMs_, done);
     if (guide_) {
-        // Match the guide at each handoff, including a reversed line.
-        star_ = star_.withStarColor(line.scanline.guideEndpoint(false));
+        entryStarColor_ = line.scanline.guideEndpoint(false);
         returnStarColor_ = line.scanline.guideEndpoint(true);
     }
     // Entry and exit own the star's fade even in a shortened display window.
     star_.displayStart = star_.displayEnd = 0;
     restingY_ = bottom_ + star_.starRadius() + ScanlineShape::starGapEm * em_;
+}
+
+std::optional<SkColor> CharacterMotion::dropColor(float time) const {
+    return flightTint(entryStarColor_, handoff() ? ease(handoffStart, handoffEnd, time) : 0.f);
+}
+
+std::optional<SkColor> CharacterMotion::returnColor(float progress) const {
+    return flightTint(returnStarColor_, 1.f - ease(0.f, returnColorEnd, progress));
 }
 
 float CharacterMotion::guideEdge(float edge, float progress) const {
@@ -161,11 +189,12 @@ void CharacterMotion::drawDropTrail(SkCanvas& canvas, SkPoint head, float time, 
             const float alpha = opacity * moving * (1.f-u) * (1.f-u);
             const float radius = scale * em_ * (.009f + .044f * (1.f-u));
             const int segments = std::max(1, int(std::ceil(distance / (radius * .55f))));
+            const auto color = dropColor(time - age);
             for (int j = 0; j < segments; ++j) {
                 const auto center = previous + (pos - previous) * (float(j) / segments);
-                paint.setColor4f({1.f, .67f, .21f, .14f * alpha});
+                paint.setColor4f(trailColor(color, {1.f, .67f, .21f, .14f * alpha}));
                 canvas.drawCircle(center, radius, paint);
-                paint.setColor4f({1.f, .93f, .69f, .43f * alpha});
+                paint.setColor4f(trailColor(color, {1.f, .93f, .69f, .43f * alpha}, .55f));
                 canvas.drawCircle(center, radius * .45f, paint);
             }
         }
@@ -179,13 +208,14 @@ void CharacterMotion::drawDropTrail(SkCanvas& canvas, SkPoint head, float time, 
         auto pos = flight(spawn);
         const float u = std::max(age / sparkLifetime, SkPoint::Distance(pos, head) / (reach * 1.12f));
         if (u >= 1.f) continue;
+        const auto color = dropColor(spawn);
         const float m = scale * em_;
         pos.offset(.08f*m*(variation(j+4)-.5f)*u, m*(.23f*(variation(j+13)-.5f)*u + .038f*u*u));
         const float alpha = (1.f-u) * (1.f-u) * moving * opacity;
         const float radius = m * (.005f + .011f * variation(j+2));
-        if (j % 5 == 0) sparkle(canvas, pos, 2.45f * radius, alpha);
+        if (j % 5 == 0) sparkle(canvas, pos, 2.45f * radius, alpha, color);
         else {
-            paint.setColor4f({1.f, .87f, .59f, alpha});
+            paint.setColor4f(trailColor(color, {1.f, .87f, .59f, alpha}, .55f));
             canvas.drawCircle(pos, radius, paint);
         }
     }
@@ -211,14 +241,16 @@ void CharacterMotion::drawStar(SkCanvas& canvas, Frame frame) const {
     canvas.translate(head.x(), head.y());
     canvas.scale(scale, scale);
     canvas.translate(-head.x(), -head.y());
+    const auto color = dropColor(time);
     const float bright = 1.f - ease(.59f, 1.28f, time);
     if (bright > 0.f) {
-        glow(canvas, head, em_*.465f, opacity*.64f*bright*(lower_ ? .60f : 1.f));
-        sparkle(canvas, head, em_*.285f*bright, opacity*bright*(lower_ ? .64f : 1.f));
+        glow(canvas, head, em_*.465f, opacity*.64f*bright*(lower_ ? .60f : 1.f), color.value_or(goldGlow));
+        sparkle(canvas, head, em_*.285f*bright, opacity*bright*(lower_ ? .64f : 1.f), color);
     }
     // Freeze the resting star at the singing clock's first sample.
     const int phase = singMs_ + int(std::min(0.f, time - phaseEnd) * 930.f);
-    star_.drawStar(canvas, phase, head, opacity * (lower_ ? 1.f - .22f * crossing : 1.f), false, false);
+    star_.withStarColor(color).drawStar(canvas, phase, head, opacity * (lower_ ? 1.f - .22f * crossing : 1.f),
+                                        false, false);
 }
 
 void CharacterMotion::drawDropThread(SkCanvas& canvas, Frame frame, std::size_t index,
@@ -357,16 +389,17 @@ void CharacterMotion::drawReturnTrail(SkCanvas& canvas, SkPoint head, float t) c
         const auto point = returnPath(t - lag);
         const auto delta = point - previous;
         const float distance = delta.length();
+        const auto color = returnColor(t - lag);
         while (next < length + distance && next < reach) {
             const auto pos = previous + delta * ((next - length) / distance);
             const float u = std::max(lag / returnTrailSpan, next / reach);
             const float weight = (1.f-u) * (1.f-u) * (1.f - ease(.96f, 1.f, t));
             const float r = em_ * (.005f + .031f * (1.f-u));
-            paint.setColor4f({1.f, .52f, .045f, .092f * weight});
+            paint.setColor4f(trailColor(color, {1.f, .52f, .045f, .092f * weight}));
             canvas.drawCircle(pos, r * 2.25f, paint);
-            paint.setColor4f({1.f, .72f, .23f, .34f * weight});
+            paint.setColor4f(trailColor(color, {1.f, .72f, .23f, .34f * weight}, .35f));
             canvas.drawCircle(pos, r, paint);
-            paint.setColor4f({1.f, .97f, .75f, .75f * weight});
+            paint.setColor4f(trailColor(color, {1.f, .97f, .75f, .75f * weight}, .75f));
             canvas.drawCircle(pos, r * .38f, paint);
             next += std::max(.35f, .56f * r);
         }
@@ -384,12 +417,13 @@ void CharacterMotion::drawReturnSparks(SkCanvas& canvas, float t) const {
         if (age <= 0.f || age >= 1.f) continue;
         const float fade = std::sin(age*pi) * (1.f - ease(.932f, 1.f, t));
         auto point = returnPath(spawn);
+        const auto color = returnColor(spawn);
         const float side = variation(i*4 + 73) - .48f;
         point.offset(em_ * (.10f * age + .09f * variation(3*i + 7)), em_ * side * (.14f + .54f * age));
         const float r = em_ * (.006f + .012f * variation(2*i + 21));
-        if (i % 5 == 1) sparkle(canvas, point, r * 2.7f * fade, .92f * fade);
+        if (i % 5 == 1) sparkle(canvas, point, r * 2.7f * fade, .92f * fade, color);
         else {
-            paint.setColor4f({1.f, .82f, .42f, .83f * fade});
+            paint.setColor4f(trailColor(color, {1.f, .82f, .42f, .83f * fade}, .55f));
             canvas.drawCircle(point, r, paint);
         }
     }
@@ -402,9 +436,10 @@ void CharacterMotion::drawReturnSparks(SkCanvas& canvas, float t) const {
         const float light = ease(-.045f, .025f, dt) * (1.f - ease(.024f, .144f, dt));
         if (light <= 0.f) continue;
         auto point = returnPath(glyph.cue);
+        const auto color = returnColor(glyph.cue);
         point.offset(.30f * em_ * dt, -em_ * (.105f + .98f * dt));
-        glow(canvas, point, .38f * em_, .50f * light);
-        sparkle(canvas, point, em_ * light * (.074f + .026f * variation(53 + int(i))), light);
+        glow(canvas, point, .38f * em_, .50f * light, color.value_or(goldGlow));
+        sparkle(canvas, point, em_ * light * (.074f + .026f * variation(53 + int(i))), light, color);
     }
 }
 
@@ -421,11 +456,12 @@ void CharacterMotion::drawReturn(SkCanvas& canvas, float t) const {
     drawReturnTrail(canvas, head, t);
     drawReturnSparks(canvas, t);
     if (alpha <= 0.f) return;
-    glow(canvas, head, (.51f + .34f * flash) * em_, (.53f * strength + .4f * flash) * alpha);
+    const auto color = returnColor(t);
+    glow(canvas, head, (.51f + .34f * flash) * em_, (.53f * strength + .4f * flash) * alpha, color.value_or(goldGlow));
     const float scale = (1.f + .35f * charge + .48f * flash) * alpha;
     canvas.translate(head.x(), head.y());
     canvas.scale(scale, scale);
-    star_.withStarColor(returnStarColor_).drawStar(canvas, exitStart() + int(exitMs_ * t), {0, 0}, alpha, false, false);
-    sparkle(canvas, {0, 0}, em_ * (.185f * strength + .087f * flash), alpha * .73f);
+    star_.withStarColor(color).drawStar(canvas, exitStart() + int(exitMs_ * t), {0, 0}, alpha, false, false);
+    sparkle(canvas, {0, 0}, em_ * (.185f * strength + .087f * flash), alpha * .73f, color);
 }
 } // namespace subtitle::skia
