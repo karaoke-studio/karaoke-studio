@@ -590,11 +590,11 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     assert [
         host._scanline_shape_combo.itemData(index)
         for index in range(host._scanline_shape_combo.count())
-    ] == ["band", "energy_pulse", "flame", "bubble", "image"]
+    ] == ["band", "energy_pulse", "flame", "bubble", "guiding_star", "image"]
     assert [
         host._scanline_shape_combo.itemText(index)
         for index in range(host._scanline_shape_combo.count())
-    ] == ["普通高亮", "能量脉冲", "烈焰棒", "水泡", "自定义图片"]
+    ] == ["普通高亮", "能量脉冲", "烈焰棒", "水泡", "引路星", "自定义图片"]
     # 粒子速度调整：项目通用 slider+输入框复合控件，-1000~1000%，默认 0。
     assert isinstance(host._fx_speed_control, CanvasSliderSpinBox)
     assert host._fx_speed_control.input_range() == (-1000, 1000)

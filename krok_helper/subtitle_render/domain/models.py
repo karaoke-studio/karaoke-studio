@@ -203,8 +203,8 @@ ScanlineEffect = Literal[
 SCANLINE_EFFECT_KINDS: frozenset[str] = frozenset(
     {"none", "sakura", "feather", "snow", "snow_solid", "star", "note"}
 )
-ScanlineShape = Literal["band", "energy_pulse", "flame", "bubble", "image"]
-"""扫字线形态：``band`` 普通高亮带；``flame`` 烈焰棒；``bubble`` 水泡；
+ScanlineShape = Literal["band", "energy_pulse", "flame", "bubble", "guiding_star", "image"]
+"""扫字线形态：``band`` 普通高亮带；``flame`` 烈焰棒；``bubble`` 水泡；``guiding_star`` 引路星；
 ``image`` 自定义图片（2026-10 新增，见 ``scanline_image_*`` 字段组）。
 
 烈焰棒/水泡是**独立形态**，不是普通高亮带的颜色变体：烈焰棒把扫字线本体
@@ -213,7 +213,7 @@ ScanlineShape = Literal["band", "energy_pulse", "flame", "bubble", "image"]
 固定水蓝/白水感。
 """
 SCANLINE_SHAPE_KINDS: frozenset[str] = frozenset(
-    {"band", "energy_pulse", "flame", "bubble", "image"}
+    {"band", "energy_pulse", "flame", "bubble", "guiding_star", "image"}
 )
 LitAppearanceMode = Literal["custom", "auto", "role"]
 """指示灯外观模式：``custom`` 手动逐项设置；``auto`` 大小自动跟随主文字

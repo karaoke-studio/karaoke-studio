@@ -1939,7 +1939,7 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
     );
     // 脉冲沿用普通带的排版与颜色协议；继承行/角色样式时保留独立的位移开关。
     base.scanlineEnergyPulse = scanlineShape == QStringLiteral("energy_pulse");
-    requireKnownValue(scanlineShape, {"band", "energy_pulse", "flame", "bubble", "image"}, "扫字线形态");
+    requireKnownValue(scanlineShape, {"band", "energy_pulse", "flame", "bubble", "guiding_star", "image"}, "扫字线形态");
     base.scanlineShape = scanlineShape == QStringLiteral("energy_pulse") ? QStringLiteral("band") : scanlineShape;
     // 自定义图片形态（2026-10）：路径/偏移/高亮开关/取色层级 + role 模式
     // 的装饰几何物化值。路径为空 = 素材缺失（渲染端回退普通高亮带）。

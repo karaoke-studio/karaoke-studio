@@ -110,6 +110,7 @@ SCANLINE_SHAPE_OPTIONS = (
     ("能量脉冲", "energy_pulse"),
     ("烈焰棒", "flame"),
     ("水泡", "bubble"),
+    ("引路星", "guiding_star"),
     ("自定义图片", "image"),
 )
 
@@ -600,7 +601,7 @@ class EffectsPropertyPageBuilder:
             ("借用角色颜色", "role"),
         ):
             add_choice(host._scanline_mode_combo, label, value)
-        bind(host._scanline_mode_combo.setToolTip, "自带颜色：当前形态原本的颜色；自选颜色：用旁边选的颜色，烈焰棒和水泡的内层会自动提亮；"
+        bind(host._scanline_mode_combo.setToolTip, "自带颜色：当前形态原本的颜色；自选颜色：用旁边选的颜色，烈焰棒、水泡和引路星的内层会自动提亮；"
             "跟随歌词：提亮锋面两侧的颜色，或整条使用本行唱前、唱后的颜色；"
             "借用角色颜色：使用所选角色唱后的颜色，渐变取首尾两色，图片取平均色。")
         host._scanline_mode_combo.currentIndexChanged.connect(
@@ -638,7 +639,7 @@ class EffectsPropertyPageBuilder:
         host._scanline_color_btn = host._color_button(
             "scanline_color", getattr(host._style, "scanline_color", "#FFFFFF")
         )
-        bind(host._scanline_color_btn.setToolTip, "扫字线的颜色。烈焰棒和水泡用它画外沿，内层会自动提亮。")
+        bind(host._scanline_color_btn.setToolTip, "扫字线的颜色。烈焰棒、水泡和引路星用它画外沿，内层会自动提亮。")
         host._scanline_shape_combo = self._combo(
             host._scanline_section,
             SCANLINE_SHAPE_OPTIONS,
@@ -646,7 +647,7 @@ class EffectsPropertyPageBuilder:
             preview_category="scanline_shape",
         )
         bind(host._scanline_shape_combo.setToolTip, "普通高亮：一条发光带；能量脉冲：锋面经过时笔画鼓起再恢复；"
-            "烈焰棒、水泡和自定义图片只用于横排。找不到图片时显示普通高亮。")
+            "引路星：横排、竖排都能用；烈焰棒、水泡和自定义图片只用于横排。找不到图片时显示普通高亮。")
         host._scanline_effect_combo = self._combo(
             host._scanline_section,
             SCANLINE_EFFECT_OPTIONS,

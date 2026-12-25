@@ -7,12 +7,14 @@
 #include "include/core/SkImage.h"
 #include "include/core/SkM44.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkRRect.h"
 #include "include/effects/SkGradient.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -173,6 +175,7 @@ ScanlineShape ScanlineShape::make(const std::string& name, RgbaColor base, float
                                   int displayStart, int displayEnd, int lastCharEnd) {
     ScanlineShape shape;
     shape.kind = name == "flame" ? Kind::Flame : name == "bubble" ? Kind::Bubble
+        : name == "guiding_star" ? Kind::GuidingStar
         : name == "image" ? Kind::Image : Kind::None;
     if (!shape) return shape;
     const bool flame = shape.kind == Kind::Flame;
@@ -198,6 +201,144 @@ float ScanlineShape::fadeAt(int timeMs) const {
     return std::min(fadeIn, fadeOut);
 }
 
+namespace {
+constexpr float minStarRadiusEm = .11f, maxStarRadiusEm = .20f, bounceEm = .105f;
+constexpr float guideTrailEm = 1.35f, cutDistanceEm = .5f;
+constexpr float pulseRate = 8.f, swayDegrees = 12.f, swayRate = 4.f;
+constexpr float haloScale = 2.7f, haloPulse = .48f;
+
+SkPath starRays(float radius, float pulse) {
+    // Alternate long and short rays, separated by the same inner radius.
+    constexpr float valley = .22f, diagonal = .53f, rayPulse = .16f;
+    SkPathBuilder star;
+    for (int i = 0; i < 16; ++i) {
+        const float angle = i * .39269908f;
+        const float r = radius * (i % 2 ? valley : i % 4 ? diagonal : 1.f + rayPulse * pulse);
+        const SkPoint point{r * std::cos(angle), r * std::sin(angle)};
+        if (i == 0) star.moveTo(point);
+        else star.lineTo(point);
+    }
+    return star.close().detach();
+}
+}
+
+float ScanlineShape::starRadius() const {
+    const float em = std::max(1.f, fontPx);
+    return std::clamp(.10f * em + .24f * bandWidth, minStarRadiusEm * em, maxStarRadiusEm * em);
+}
+
+SkPoint ScanlineShape::starCenter(float front, float crossEdge, float progress, bool vertical) const {
+    const float arc = std::sin(std::clamp(progress, 0.f, 1.f) * 3.141593f);
+    const float offset = starRadius() + std::max(1.f, fontPx) * (starGapEm + bounceEm * arc);
+    return vertical ? SkPoint{crossEdge - offset, front} : SkPoint{front, crossEdge + offset};
+}
+
+void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool reverse,
+                              const std::function<std::optional<StarSample>(int)>& sample,
+                              std::optional<float> trailProgress) const {
+    if (trailProgress && *trailProgress >= 1.f) return;
+    constexpr int lifetimeMs = 250, smoothingMs = 150, stepMs = 5;
+    constexpr int halfWindow = smoothingMs / stepMs;
+    constexpr int count = lifetimeMs / stepMs + 2 * halfWindow + 1;
+    std::array<std::optional<StarSample>, count> path{};
+    path[halfWindow] = sample(timeMs);
+    if (!path[halfWindow] || path[halfWindow]->opacity <= 0.f) return;
+
+    // Share one time grid between the head and trail. Stop at cuts so neither
+    // the smoother nor the trail connects unrelated positions.
+    for (int direction : {-1, 1}) {
+        for (int i = halfWindow + direction; i >= 0 && i < count; i += direction) {
+            const auto point = sample(timeMs + (halfWindow - i) * stepMs);
+            if (!point || point->opacity <= 0.f ||
+                SkPoint::Distance(point->center, path[i - direction]->center) > cutDistanceEm * fontPx) break;
+            path[i] = point;
+        }
+    }
+    // Smooth the path in both directions in time, without delaying constant-speed motion.
+    // Shrink both sides equally near the start or end. Opacity stays on its own clock.
+    const auto smoothed = [&](int i) {
+        auto result = *path[i];
+        SkPoint delta{0, 0};
+        float weight = halfWindow + 1.f;
+        for (int j = 1; j <= halfWindow && path[i - j] && path[i + j]; ++j) {
+            const float w = halfWindow + 1.f - j;
+            const auto backward = path[i - j]->center - result.center;
+            const auto forward = path[i + j]->center - result.center;
+            delta += (backward + forward) * w;
+            weight += 2.f * w;
+        }
+        result.center += delta * (1.f / weight);
+        return result;
+    };
+    const auto head = smoothed(halfWindow);
+    const float reach = guideTrailEm * std::max(1.f, fontPx);
+    const float radius = starRadius();
+    const float spacing = std::max(.45f, radius * .085f);
+    const float alpha = head.opacity * fadeAt(timeMs) * outer.alpha / 255.f;
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    auto previous = head;
+    float length = 0.f, next = spacing;
+    for (int age = stepMs; age <= lifetimeMs && next < reach; age += stepMs) {
+        const int i = halfWindow + age / stepMs;
+        if (!path[i]) break;
+        const auto past = smoothed(i);
+        const auto delta = past.center - previous.center;
+        const float distance = delta.length();
+        while (next < length + distance && next < reach) {
+            const float u = (next - length) / distance;
+            const auto center = previous.center + delta * u;
+            const float ageMs = float(age - stepMs) + u * stepMs;
+            const float elapsed = ageMs / lifetimeMs + trailProgress.value_or(0.f);
+            if (trailProgress && elapsed >= 1.f) return;
+            const float remaining = 1.f - std::max(next / reach, elapsed);
+            const float weight = alpha * remaining * std::lerp(previous.opacity, past.opacity, u);
+            const float width = radius * (.035f + .125f * remaining);
+            paint.setColor4f(opaque(outer, .17f * weight));
+            canvas.drawCircle(center, 2.f * width, paint);
+            paint.setColor4f(opaque(inner, .57f * weight));
+            canvas.drawCircle(center, width, paint);
+            next += spacing;
+        }
+        length += distance;
+        previous = past;
+    }
+    if (!trailProgress) drawStar(canvas, timeMs, head.center, head.opacity, vertical, reverse);
+}
+
+void ScanlineShape::drawStar(SkCanvas& canvas, int timeMs, SkPoint center, float opacity,
+                             bool vertical, bool reverse) const {
+    const float alpha = opacity * fadeAt(timeMs) * outer.alpha / 255.f;
+    if (alpha <= 0.f) return;
+    const float radius = starRadius();
+    const float t = timeMs * .001f;
+    SkAutoCanvasRestore local(&canvas, true);
+    canvas.translate(center.x(), center.y());
+    if (vertical) canvas.rotate(90.f);
+    if (reverse) canvas.scale(-1.f, 1.f);
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    const float pulse = .5f + .5f * std::cos(pulseRate * t);
+    const SkColor4f glow[] = {opaque(inner, .94f), opaque(outer, .47f), opaque(outer, 0)};
+    const float falloff[] = {0, .27f, 1};
+    const float halo = radius * (haloScale + haloPulse * pulse);
+    paint.setShader(SkShaders::RadialGradient({0, 0}, halo,
+        SkGradient({glow, falloff, SkTileMode::kClamp}, SkGradient::Interpolation{})));
+    paint.setAlphaf(alpha);
+    canvas.drawCircle(0, 0, halo, paint);
+    paint.setShader(nullptr);
+    canvas.rotate(swayDegrees * std::sin(swayRate * t));
+    const auto shape = starRays(radius, pulse);
+    paint.setColor4f(opaque(outer, alpha));
+    paint.setStyle(SkPaint::kStrokeAndFill_Style);
+    paint.setStrokeWidth(.13f * radius);
+    paint.setStrokeJoin(SkPaint::kRound_Join);
+    canvas.drawPath(shape, paint);
+    paint.setStyle(SkPaint::kFill_Style);
+    paint.setColor4f(opaque(core, alpha));
+    canvas.drawPath(shape, paint);
+}
+
 void ScanlineShape::draw(SkCanvas& canvas, int timeMs, float front, const SkRect& bodyInk,
                          std::optional<float> rubyTop) const {
     if (!*this || bodyInk.isEmpty() || kind == Kind::Image) return;
@@ -206,6 +347,6 @@ void ScanlineShape::draw(SkCanvas& canvas, int timeMs, float front, const SkRect
     // Without readings the GPU's line-local target is the baseline, which never rises above the shape.
     const float targetTop = rubyTop ? *rubyTop - lineHeight * .18f : 0.f;
     if (kind == Kind::Flame) drawFlame(canvas, *this, timeMs, front, bodyInk, targetTop, rubyTop.has_value(), opacity);
-    else drawBubbles(canvas, *this, timeMs, front, bodyInk, targetTop, rubyTop.has_value(), opacity);
+    else if (kind == Kind::Bubble) drawBubbles(canvas, *this, timeMs, front, bodyInk, targetTop, rubyTop.has_value(), opacity);
 }
 }

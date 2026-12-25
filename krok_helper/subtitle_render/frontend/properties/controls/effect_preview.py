@@ -299,6 +299,9 @@ SCANLINE_SHAPE_META: dict[str, AnimationPreviewMeta] = {
         "烈焰棒",
         "走字锋面化作发光火棒，火舌围绕柱体旋转摇曳并迸出火星。",
     ),
+    "guiding_star": AnimationPreviewMeta(
+        "引路星", "星星拖着光尾跟随走字，横排在歌词和注音下方，竖排在左侧。",
+    ),
     "bubble": AnimationPreviewMeta(
         "水泡",
         "走字锋面亮起浅蓝光柱，从底部持续冒出前后双层镂空水泡。",
@@ -855,6 +858,7 @@ class SingingEffectPreviewCanvas(EffectPreviewCanvas):
                 "energy_pulse": "笔画随锋面鼓起",
                 "flame": "烈焰火棒扫过",
                 "bubble": "水泡光柱扫过",
+                "guiding_star": "星光跟随走字",
                 "image": "素材随锋面移动",
             }
             return (labels.get(self._effect_key, "扫字线演示") if any_singing else "准备唱字", any_singing)

@@ -124,7 +124,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                              || !std::isfinite(band.softness) || band.softness < 0 || band.softness > band.halfWidth
                              || !std::isfinite(band.paint.brightness) || band.paint.brightness < 0 || band.paint.brightness > 1
                              || band.vertical != source.vertical || band.rightToLeft != source.wipeRightToLeft
-                             || (band.vertical && (band.shape || band.image || source.utopiaTransition.active()
+                             || (band.vertical && ((band.shape && !band.shape.guidingStar()) || band.image || source.utopiaTransition.active()
                                  || (band.rightToLeft && !source.rubyGroups.empty())))
                              || source.noWipe || (!band.rubyHighlight && !source.rubyGroups.empty())))
             throw std::runtime_error("Skia 扫字线的方向、画笔或布局组合无效");
@@ -368,7 +368,15 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             for (const auto& cell : line.cells) right = std::max(right, cell.pivot.layoutRight);
             line.characterMotionCenter = (left + right) * .5f;
         }
-        if (line.scanline.shape)
+        if (line.scanline.shape.guidingStar()) {
+            // The star travels below the bottom reading or to the left of a vertical column.
+            SkRect bounds = SkRect::MakeEmpty();
+            for (const auto& cell : source.cells) includeGlyphInk(bounds, cell);
+            for (const auto& group : source.rubyGroups)
+                for (const auto& cell : group.cells) includeGlyphInk(bounds, cell);
+            line.starEdge = line.vertical ? bounds.left() : bounds.bottom();
+        }
+        if (line.scanline.shape && !line.scanline.shape.guidingStar())
             for (const auto& group : source.rubyGroups)
                 for (const auto& cell : group.cells)
                     if (!cell.path.isEmpty()) {

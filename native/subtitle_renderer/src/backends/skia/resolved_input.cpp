@@ -581,7 +581,10 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 prepared.scanline.shape = ::subtitle::skia::ScanlineShape::make(
                     style.scanlineShape, base, style.scanlineWidth, style.fontSize,
                     line.displayWindows[0].startMs, line.displayWindows[0].endMs, lastCharEnd);
-                if (style.scanlineMode == "default") {
+                if (style.scanlineMode == "default" && prepared.scanline.shape.guidingStar()) {
+                    prepared.scanline.shape.outer = {255, 161, 39, 255};
+                    prepared.scanline.shape.inner = {255, 226, 131, 255};
+                } else if (style.scanlineMode == "default") {
                     const bool flame = style.scanlineShape == "flame";
                     prepared.scanline.shape.outer = flame ? RgbaColor{232, 58, 18, 255} : RgbaColor{143, 211, 255, 255};
                     prepared.scanline.shape.inner = flame ? RgbaColor{255, 176, 46, 255} : RgbaColor{242, 248, 255, 255};

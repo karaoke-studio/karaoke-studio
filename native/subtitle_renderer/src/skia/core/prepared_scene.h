@@ -120,6 +120,7 @@ private:
         std::optional<VolumeSignal> volumeSignal;
         std::vector<SingParticleBurst> particles;
         ParticleVisibility particleVisibility;
+        float starEdge = 0;
         float inkStart = 0, inkTop = 0; // The band appears after the front enters body ink.
         SkRect bodyInk = SkRect::MakeEmpty();  // Main glyph ink; scanline shapes scale to its height.
         std::optional<float> rubyInkTop;       // Highest reading ink; scanline shapes reach up to it.

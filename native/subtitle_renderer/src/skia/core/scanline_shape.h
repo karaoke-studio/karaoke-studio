@@ -4,6 +4,7 @@
 #include "include/core/SkImageFilter.h"
 #include "include/core/SkRect.h"
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -17,7 +18,7 @@ sk_sp<SkImageFilter> energyPulseFilter(float front, float halfWidth, const SkRec
 // The flame raster comes from the shared effects math; geometry, colours and
 // the display-window fade mirror the GPU exactly. Drawn after text and ruby.
 struct ScanlineShape {
-    enum class Kind : std::uint8_t { None, Flame, Bubble, Image };
+    enum class Kind : std::uint8_t { None, Flame, Bubble, Image, GuidingStar };
     Kind kind = Kind::None;
     float bandWidth = 1;   // Physical scanline width.
     float fontPx = 1;      // Physical font size of the line style.
@@ -29,6 +30,16 @@ struct ScanlineShape {
                               float fontPx, int displayStart, int displayEnd, int lastCharEnd);
     // Shape opacity; it also scales the ordinary band while a shape is active.
     float fadeAt(int timeMs) const;
+    // Gap from the outer reading to both the moving and resting star.
+    static constexpr float starGapEm = .044f;
+    float starRadius() const;
+    bool guidingStar() const { return kind == Kind::GuidingStar; }
+    struct StarSample { SkPoint center; float opacity; };
+    SkPoint starCenter(float front, float crossEdge, float progress, bool vertical) const;
+    void drawGuide(SkCanvas&, int timeMs, bool vertical, bool reverse,
+                   const std::function<std::optional<StarSample>(int)>& sample,
+                   std::optional<float> trailProgress = {}) const;
+    void drawStar(SkCanvas&, int timeMs, SkPoint center, float opacity, bool vertical, bool reverse) const;
     void draw(SkCanvas&, int timeMs, float front, const SkRect& bodyInk, std::optional<float> rubyTop) const;
 };
 }

@@ -163,6 +163,7 @@ void applyResolvedStyle(
     target.scanlineShape = (
         source.scanlineShape == QStringLiteral("flame")
         || source.scanlineShape == QStringLiteral("bubble")
+        || source.scanlineShape == QStringLiteral("guiding_star")
         || source.scanlineShape == QStringLiteral("image")
     )
         ? source.scanlineShape.toStdString()

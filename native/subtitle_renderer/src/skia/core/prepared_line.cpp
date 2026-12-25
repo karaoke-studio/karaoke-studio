@@ -184,7 +184,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         || line.images.body[0] || line.images.body[1];
     // Signals, particles and stroke flashes can extend outside the text paint bounds.
     const bool dynamicPaint = movingCells || line.volumeSignal || (line.shapeSignal && !decoratedLamp)
-        || !line.particles.empty() || line.hasStrokeFlash
+        || !line.particles.empty() || line.hasStrokeFlash || line.scanline.shape.guidingStar()
         || line.postFilters.lineBoil() != nullptr;
     // A glow composited into a layer is not cached: the blurred passes take
     // the layer's format, which the cache does not reproduce.
@@ -253,6 +253,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         return pudding && pose.transformed && singing && !pose.utopiaExit
             && !line.utopiaTransition.inEntryWindow(time, line.startMs);
     };
+    // Past star locations need exactly the same wipe and pose as the words,
+    // but no glyph outlines, material filters or drawing work.
     const auto cellAt = [&](std::size_t index, int time, bool singing) {
         const auto& cell = paintCells[index];
         float progress = progressAt(cell, time);
@@ -783,7 +785,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // The history may include an earlier pose even if this frame is stationary.
     std::optional<SkAutoCanvasRestore> filterClip;
     if ((filter || accumulate) && !historySample && !line.paintBounds.isEmpty() && !movingCells
-        && !line.volumeSignal && !line.hasStrokeFlash && !line.scanline.energyPulse && !line.postFilters.lineBoil()
+        && !line.volumeSignal && !line.hasStrokeFlash && !line.scanline.shape.guidingStar() && !line.scanline.energyPulse && !line.postFilters.lineBoil()
         && PostFilterLayer::supportsBounds(canvas)
         && (!accumulate || (!line.animation.active() && line.translations.empty()
                             && !line.singingScale.active && !line.utopiaTransition.active()
@@ -1091,6 +1093,31 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift, VolumeSignal::Pass::Contour);
         boil.finish();
     }
+    if (line.scanline.shape.guidingStar() && !line.bodyInk.isEmpty() && !line.cells.empty()) {
+        const auto& star = line.scanline.shape;
+        const int start = wipeStart(line.cells.front()), end = wipeEnd(line.cells.back());
+        const auto sample = [&](int time) -> std::optional<ScanlineShape::StarSample> {
+            if (time < start || time < line.startMs || time >= end) return std::nullopt;
+            const float attack = float(time - start) / 65.f;
+            const float release = float(end - time) / 95.f;
+            const float alpha = std::clamp(std::min(attack, release), 0.f, 1.f);
+            for (std::size_t i = 0; i < line.cells.size(); ++i) {
+                const auto& cell = line.cells[i];
+                if (cell.path.isEmpty() || time < wipeStart(cell) || time >= wipeEnd(cell)) continue;
+                const bool singing = usesUtopia(time, line.characterFade.side(time, line.startMs, line.endMs));
+                const auto state = cellAt(i, time, singing);
+                const float edge = animatedWipe(state, singing)
+                    ? posedEdge(cell, state.transform, time, singing) : state.edge;
+                return ScanlineShape::StarSample{star.starCenter(edge, line.starEdge, state.progress, line.vertical),
+                                                 alpha * state.transform.opacity};
+            }
+            // Gaps and timed spaces share the flame's resting front, without a bounce.
+            const auto edge = line.scanline.frontAt(line.cells, time, line.inkStart, false);
+            if (!edge) return std::nullopt;
+            return ScanlineShape::StarSample{star.starCenter(*edge, line.starEdge, 0.f, line.vertical), alpha};
+        };
+        star.drawGuide(canvas, tMs, line.vertical, line.wipeRightToLeft, sample);
+    }
     drawGlyphPaint();
     // The GPU repaints the sweeping cells after the body.
     const float scanlineAlpha = line.scanline.alphaAt(tMs);
@@ -1206,7 +1233,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         group.draw(canvas, tMs, rubyScale, line.rubySingingOrigin, rubyOpacity(group), wipeViewportHeight,
                    rubyPose(group), ownerPivot, rubyEntryScale(group));
     }
-    // Filter the bars and lyrics together so spatial effects are continuous across the line.
+    // Filter the bars, lyrics and guiding star together.
     // Front particles, scanline columns/images and signal lamps remain outside.
     const bool filtered = postFilterRestore || accumulate || historySample;
     const auto drawReadingScanlines = [&] {
@@ -1237,7 +1264,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         drawSingParticles(canvas, line.particles, tMs, true, line.vertical, sampledKind, quantizedKind);
     }
     if (!filtered) drawReadingScanlines();
-    if (line.scanline.shape && !line.bodyInk.isEmpty()) {
+    if (line.scanline.shape && !line.scanline.shape.guidingStar() && !line.bodyInk.isEmpty()) {
         if (auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
             if (puddingFront)
                 front = line.vertical ? states[*puddingFront].edge : transformedEdge(*puddingFront);
