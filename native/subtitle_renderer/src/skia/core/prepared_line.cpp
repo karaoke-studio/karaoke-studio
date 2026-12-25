@@ -111,8 +111,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                      1.f - animation.squash * std::min(.18f, limit / std::max(b.height(), 1.f)));
         canvas.translate(-b.centerX(), -b.bottom());
     }
-    const bool geometryPhase = line.geometryOwnsPose
-        && line.characterGeometry.inWindow(tMs, line.startMs, line.endMs);
     const bool rubyGeometryPhase = line.rubyGeometryComposition
         && line.characterGeometry.inWindow(tMs, line.startMs, line.endMs);
     const bool hasParticleEntryGlow = line.particleEntryGlow != ParticleEntryGlow::None;
@@ -153,8 +151,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const bool geometry = line.characterGeometry.active();
     // The opacity-only character transition owns the entry window.
     const int fadeSide = line.characterFade.side(tMs, line.startMs, line.endMs);
-    const bool utopia = !geometryPhase && (line.singingScale.active || line.utopiaTransition.active())
-        && fadeSide == 0;
+    const auto usesUtopia = [&](int time, int side) {
+        return (line.singingScale.active || line.utopiaTransition.active()) && side == 0
+            && !(line.geometryOwnsPose && line.characterGeometry.inWindow(time, line.startMs, line.endMs));
+    };
+    const bool utopia = usesUtopia(tMs, fadeSide);
     const bool utopiaEntry = utopia && line.utopiaTransition.inEntryWindow(tMs, line.startMs);
     const bool rubyUtopiaEntry = utopiaEntry && !line.rubyGroups.empty();
     const bool fadeActive = fadeSide != 0;
@@ -210,23 +211,23 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.saveLayerAlphaf(bounds, lineOpacity);
         }
     }
-    const auto rawProgress = [&](const Cell& cell) {
-        if (line.wipeRightToLeft && tMs <= (cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs))
+    const auto progressAt = [&](const Cell& cell, int time) {
+        if (line.wipeRightToLeft && time <= (cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs))
             return 0.f;
         if (line.noWipe) {
             // The existing GPU's Before phase wins at the initial sample,
             // including a zero-duration cell. Switch on the next sample.
             const int start = cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs;
-            if (tMs <= start) return 0.f;
+            if (time <= start) return 0.f;
             if (!cell.wipePoints.empty())
-                return tMs >= cell.wipePoints.back().timeMs
+                return time >= cell.wipePoints.back().timeMs
                     ? cell.wipePoints.back().position : cell.wipePoints.front().position;
-            return tMs >= cell.endMs ? 1.f : 0.f;
+            return time >= cell.endMs ? 1.f : 0.f;
         }
         return !cell.wipePoints.empty()
-            ? krok::subtitle::native::effects::wipePositionAt(cell.wipePoints, tMs)
-            : (cell.endMs == cell.startMs ? (tMs >= cell.startMs ? 1.f : 0.f)
-               : std::clamp(float(double(tMs) - cell.startMs) / float(double(cell.endMs) - cell.startMs), 0.f, 1.f));
+            ? krok::subtitle::native::effects::wipePositionAt(cell.wipePoints, time)
+            : (cell.endMs == cell.startMs ? (time >= cell.startMs ? 1.f : 0.f)
+               : std::clamp(float(double(time) - cell.startMs) / float(double(cell.endMs) - cell.startMs), 0.f, 1.f));
     };
     // Cells are already in singing order; this flag only chooses the physical front.
     // Vertical lines wipe along y over the fixed cell box (reverse: bottom to top).
@@ -248,6 +249,69 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         CharacterTransformState transform;
         std::optional<SkPath> animatedInk;
     };
+    const auto puddingPose = [&](const CharacterTransformState& pose, int time, bool singing) {
+        return pudding && pose.transformed && singing && !pose.utopiaExit
+            && !line.utopiaTransition.inEntryWindow(time, line.startMs);
+    };
+    const auto cellAt = [&](std::size_t index, int time, bool singing) {
+        const auto& cell = paintCells[index];
+        float progress = progressAt(cell, time);
+        float edge = front(cell, progress);
+        if (cell.adjustedWipeEnd) {
+            const int start = cell.wipePoints.front().timeMs, end = cell.wipePoints.back().timeMs;
+            const Cell* next = index+1 < line.cells.size() ? &line.cells[index+1] : nullptr;
+            const int followingEnd = next ? (next->wipePoints.empty() ? next->endMs : next->wipePoints.back().timeMs) : end;
+            const bool wiping = (start < time && time < end && start != end)
+                || (next && start < time && time < followingEnd && start != followingEnd);
+            if (!wiping) {
+                progress = time <= start ? 0.f : 1.f;
+                edge = front(cell, progress);
+            } else if (time > end && next) {
+                // N3 delegates the finishing cell's clip to its following
+                // cell (next in singing order) until that cell completes.
+                edge = front(*next, progressAt(*next, time));
+                const float covered = line.wipeRightToLeft ? high(cell)-edge : edge-low(cell);
+                progress = std::clamp(covered/std::max(high(cell)-low(cell), 1.f), 0.f, 1.f);
+            }
+        }
+        // The existing GPU's N3 phase classification, used only for paint order.
+        const int start = wipeStart(cell), end = wipeEnd(cell);
+        bool wiping = start < time && time < end && start != end;
+        if (!wiping && index+1 < line.cells.size()) {
+            const int followingEnd = wipeEnd(line.cells[index+1]);
+            wiping = start < time && time < followingEnd && start != followingEnd;
+        }
+        const auto transform = [&] {
+            if (singing) {
+                const int following = line.utopiaTransition.leave ? line.followingDone[index] : 0;
+                const auto pose = line.utopiaTransition.at(time, line.startMs, int(index), int(line.cells.size()),
+                                                           following, cell.pivot, line.singingScale, start, end);
+                // Guides follow entry and exit, but keep their size during singing.
+                if (cell.bitmap && !line.utopiaTransition.inEntryWindow(time, line.startMs) && !pose.utopiaExit) return CharacterTransformState{};
+                return pose;
+            }
+            // Like the GPU, a zoom pulse keeps shrinking back while an exit
+            // transition takes the cell (it multiplies into the exit pose).
+            const auto zoom = line.singingScale.active && line.singingScale.zoomPulse
+                ? line.singingScale.at(time, cell.startMs, cell.endMs, cell.pivot) : CharacterTransformState{};
+            if (geometry && line.characterFade.side(time, line.startMs, line.endMs) == 0)
+                return line.characterGeometry.at(time, line.startMs, line.endMs,
+                                                 int(index), int(line.cells.size()), cell.pivot,
+                                                 line.characterMotionCenter, false,
+                                                 zoom.transformed ? zoom.matrix.getScaleX() : 1.f);
+            auto faded = characterTransformAt(line.characterFade, time, line.startMs, line.endMs,
+                                              int(index), int(line.cells.size()), cell.pivot);
+            if (zoom.transformed && line.characterFade.side(time, line.startMs, line.endMs) > 0) {
+                faded.matrix.preConcat(zoom.matrix);
+                faded.transformed = true;
+            }
+            return faded;
+        }();
+        if (line.vertical && time < end && puddingPose(transform, time, singing))
+            edge = transform.matrix.mapPoint({0, edge}).y();
+        return State{progress, edge, wiping ? Phase::Wiping : (time <= start ? Phase::Before : Phase::After),
+                     transform, {}};
+    };
     std::vector<State> states;
     states.reserve(line.cells.size());
     // Slow rebounds can overlap. Limit ruby lookups to moving cells and
@@ -257,73 +321,17 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
 
     for (std::size_t index = 0; index < line.cells.size(); ++index) {
         const auto& cell = paintCells[index];
-        float progress = rawProgress(cell);
-        float edge = front(cell, progress);
-        if (cell.adjustedWipeEnd) {
-            const int start = cell.wipePoints.front().timeMs, end = cell.wipePoints.back().timeMs;
-            const Cell* next = index+1 < line.cells.size() ? &line.cells[index+1] : nullptr;
-            const int followingEnd = next ? (next->wipePoints.empty() ? next->endMs : next->wipePoints.back().timeMs) : end;
-            const bool wiping = (start < tMs && tMs < end && start != end)
-                || (next && start < tMs && tMs < followingEnd && start != followingEnd);
-            if (!wiping) {
-                progress = tMs <= start ? 0.f : 1.f;
-                edge = front(cell, progress);
-            } else if (tMs > end && next) {
-                // N3 delegates the finishing cell's clip to its following
-                // cell (next in singing order) until that cell completes.
-                edge = front(*next, rawProgress(*next));
-                const float covered = line.wipeRightToLeft ? high(cell)-edge : edge-low(cell);
-                progress = std::clamp(covered/std::max(high(cell)-low(cell), 1.f), 0.f, 1.f);
-            }
-        }
-        // The existing GPU's N3 phase classification, used only for paint order.
-        const int start = wipeStart(cell), end = wipeEnd(cell);
-        bool wiping = start < tMs && tMs < end && start != end;
-        if (!wiping && index+1 < line.cells.size()) {
-            const int followingEnd = wipeEnd(line.cells[index+1]);
-            wiping = start < tMs && tMs < followingEnd && start != followingEnd;
-        }
-        const auto transform = [&] {
-            if (utopia) {
-                const int following = line.utopiaTransition.leave ? line.followingDone[index] : 0;
-                const auto pose = line.utopiaTransition.at(tMs, line.startMs, int(index), int(line.cells.size()),
-                                                           following, cell.pivot, line.singingScale, start, end);
-                // Guides follow entry and exit, but keep their size during singing.
-                if (cell.bitmap && !utopiaEntry && !pose.utopiaExit) return CharacterTransformState{};
-                return pose;
-            }
-            // Like the GPU, a zoom pulse keeps shrinking back while an exit
-            // transition takes the cell (it multiplies into the exit pose).
-            const auto zoom = line.singingScale.active && line.singingScale.zoomPulse
-                ? line.singingScale.at(tMs, cell.startMs, cell.endMs, cell.pivot) : CharacterTransformState{};
-            if (geometry && line.characterFade.side(tMs, line.startMs, line.endMs) == 0)
-                return line.characterGeometry.at(tMs, line.startMs, line.endMs,
-                                                 int(index), int(line.cells.size()), cell.pivot,
-                                                 line.characterMotionCenter, false,
-                                                 zoom.transformed ? zoom.matrix.getScaleX() : 1.f);
-            auto faded = characterTransformAt(line.characterFade, tMs, line.startMs, line.endMs,
-                                              int(index), int(line.cells.size()), cell.pivot);
-            if (zoom.transformed && line.characterFade.side(tMs, line.startMs, line.endMs) > 0) {
-                faded.matrix.preConcat(zoom.matrix);
-                faded.transformed = true;
-            }
-            return faded;
-        }();
-        if (pudding && transform.transformed && utopia && !utopiaEntry && !transform.utopiaExit) {
+        auto& state = states.emplace_back(cellAt(index, tMs, utopia));
+        const auto& transform = state.transform;
+        if (puddingPose(transform, tMs, utopia)) {
             puddingBegin = std::min(puddingBegin, index);
             puddingEnd = index + 1;
-            if (tMs < end) {
-                if (!puddingFront) puddingFront = index;
-                if (line.vertical) edge = transform.matrix.mapPoint({0, edge}).y();
-            }
+            if (tMs < wipeEnd(cell) && !puddingFront) puddingFront = index;
         }
-        std::optional<SkPath> animatedInk;
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
             && (cell.outline || cell.outerOutline || cell.bodyPaintIndex >= 0 || lineBodyShader
                 || transform.glowAlpha > 0 || !line.glow.empty() || !line.roleGlows.empty() || line.hasStrokeFlash))
-            animatedInk = cell.path.makeTransform(transform.matrix);
-        states.push_back({progress, edge, wiping ? Phase::Wiping : (tMs <= start ? Phase::Before : Phase::After),
-                          transform, std::move(animatedInk)});
+            state.animatedInk = cell.path.makeTransform(transform.matrix);
     }
     enum class Layer { OuterOutline, Outline, Body };
     using PhaseShaders = std::array<sk_sp<SkShader>, 2>;
@@ -335,20 +343,21 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         for (std::size_t index = 0; index < line.cells.size(); ++index)
             if (states[index].phase == Phase::Wiping) paintCell(index, Phase::Wiping);
     };
+    const auto posedEdge = [&](const Cell& cell, const CharacterTransformState& transform, int time, bool singing) {
+        const bool useCellProgress = line.noWipe || (singing && time <= wipeEnd(cell));
+        const float ratio = transform.utopiaExit ? 1.f
+            : useCellProgress ? progressAt(cell, time)
+            : transformedWipeRatio(cell.wipePoints, cell.adjustedWipeEnd, wipeStart(cell), wipeEnd(cell), time);
+        const float origin = singing && !line.rubyGroups.empty()
+            ? line.rubySingingOrigin : std::min(line.cells.front().pivot.layoutLeft, line.cells.back().pivot.layoutLeft);
+        return transformedWipeEdge(origin, transform.matrix.mapPoint({cell.pivot.inkLeft, 0}).x(),
+            transform.matrix.mapPoint({cell.pivot.inkRight, 0}).x(), ratio, cell.pivot.wipePad, line.wipeRightToLeft);
+    };
     const auto transformedEdge = [&](std::size_t index) {
         auto owner = index;
         if (tMs > wipeEnd(line.cells[index]) && index + 1 < line.cells.size() && !line.cells[index + 1].path.isEmpty())
             owner = index + 1;
-        const auto& cell = line.cells[owner];
-        const auto& transform = states[owner].transform;
-        const bool useCellProgress = line.noWipe || (utopia && tMs <= wipeEnd(cell));
-        const float ratio = transform.utopiaExit ? 1.f
-            : useCellProgress ? rawProgress(cell)
-            : transformedWipeRatio(cell.wipePoints, cell.adjustedWipeEnd, wipeStart(cell), wipeEnd(cell), tMs);
-        const float origin = utopia && !line.rubyGroups.empty()
-            ? line.rubySingingOrigin : std::min(line.cells.front().pivot.layoutLeft, line.cells.back().pivot.layoutLeft);
-        return transformedWipeEdge(origin, transform.matrix.mapPoint({cell.pivot.inkLeft, 0}).x(),
-            transform.matrix.mapPoint({cell.pivot.inkRight, 0}).x(), ratio, cell.pivot.wipePad, line.wipeRightToLeft);
+        return posedEdge(line.cells[owner], states[owner].transform, tMs, utopia);
     };
     // bitmap_guide_schema=1: the existing GPU draws a bitmap guide (glow, then
     // image) in the body pass. A wiping guide clips each side around its own
@@ -399,7 +408,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             draw(guide.wipes() && phase == Phase::After);
             return;
         }
-        float edge = front(cell, rawProgress(cell));
+        float edge = front(cell, progressAt(cell, tMs));
         if (guide.usesLineFront() && line.bitmapLineFrontOrigin) {
             // A guide displaced from the lyric row keeps its own box and takes
             // the owning line's wipe position while its before/after parts draw.
@@ -407,7 +416,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                                  line.wipeRightToLeft, line.vertical);
         } else if (tMs > wipeEnd(cell)) {
             if (index + 1 < line.cells.size() && !line.cells[index + 1].path.isEmpty()) {
-                edge = front(line.cells[index + 1], rawProgress(line.cells[index + 1]));
+                edge = front(line.cells[index + 1], progressAt(line.cells[index + 1], tMs));
             } else {
                 auto points = cell.wipePoints;
                 if (points.size() < 2) points = {{cell.startMs, 0.f}, {cell.endMs, 1.f}};
@@ -478,6 +487,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         }
     }
     using PhaseFlags = std::array<bool, 2>;
+    const auto animatedWipe = [&](const State& state, bool singing) {
+        return !line.vertical && (singing || (line.transformedWipe && state.transform.transformed))
+            && state.phase == Phase::Wiping;
+    };
     const auto drawCell = [&](std::size_t index, Layer layer, const PhaseShaders& shaders, const PhaseFlags& glyph) {
         const auto& cell = paintCells[index];
         if (cell.bitmap) {
@@ -493,8 +506,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         if (opacity <= 0) return;
         // The outline can reach beyond the integer wipe padding, just as
         // the vertical glyph can reach beyond its fixed cell.
-        const bool animatedClip = !line.vertical && (utopia || (line.transformedWipe && transform.transformed))
-            && phase == Phase::Wiping;
+        const bool animatedClip = animatedWipe(states[index], utopia);
         const float clipEdge = animatedClip ? transformedEdge(index) : edge;
         const bool atFront = (line.vertical || drawOutline || animatedClip) && phase == Phase::Wiping;
         const bool before = !atFront && progress == 0;
