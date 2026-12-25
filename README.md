@@ -17,7 +17,7 @@ Karaoke timing, animated lyrics and audio visualization for Windows, macOS and L
 
 </div>
 
-当前版本：`5.1.0`
+当前版本：`5.1.0.1`
 
 **Lin-K Lyrics** 是一款开源字幕制作工具。你可以对照波形给每个字定时，把原词、注音和译文排进同一画面。字幕只需渲染一次，就能分别配上原唱、伴奏或带和声的伴奏。没有歌词时，也可以用音乐和封面制作频谱视频。
 

@@ -14,6 +14,36 @@
 
 ---
 
+## [5.1.0.1] — 2026-12-25
+
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
+
+字幕新增「布丁弹字」和「乱码重组」两种特效，打轴时更容易看清当前节奏点，修复了标题保存、预览双击和 macOS 画布闪退等问题。打轴模块 StrangeUtaGame 已同步至 `021d31e3`。
+
+### 新增功能
+
+- **布丁弹字**。在特效页的「演唱」里选择「布丁弹字」，唱到的字会随字速伸缩回弹。弹性强度和回弹速度可以分开调，歌词变色仍按原来的时间走。[@凛夜](https://github.com/Myosotis11037)
+- **乱码重组**。入场时，乱码逐字还原成歌词，退场时则从歌词变回乱码。动画沿用字幕的字体和描边。[@凛夜](https://github.com/Myosotis11037)
+
+### 特性改变
+
+- macOS 版从本版开始支持跨主版本和次版本的增量更新。有可用补丁时，无需下载完整安装包。[@凛夜](https://github.com/Myosotis11037)
+
+### 修复项目
+
+- 在标题页或「放大编辑」中改字后，预览会及时刷新。光标还在输入框里时，直接按 `Ctrl+S` 也能保存刚输入的文字。[@凛夜](https://github.com/Myosotis11037)
+- 双击字幕预览画面切换全屏时，正在播放的视频会继续播放，暂停的视频会保持暂停。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复行首有导唱符、歌词中又有重复字时，下方注音与歌词错位的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 打轴时，粉色高亮、状态栏和退格键操作都跟随选中的节奏点。选中没有节奏点的字时，优先定位到本行的节奏点。[@StarFreedomX](https://github.com/StarFreedomX)
+- 右键点击选区外的字时会先选中该字。双击或编辑后，放大的歌词行会停在刚操作的字上。[@StarFreedomX](https://github.com/StarFreedomX)
+- 导出 SRT 时，空行前的歌词会保留已标记的句尾时间，避免字幕一直显示到下一句。[@Xuan-cc](https://github.com/Xuan-cc)
+- 修复 macOS 版中鼠标移入字幕布局、标题、可视化或封面编辑等画布时可能闪退的问题。[@凛夜](https://github.com/Myosotis11037)
+- 修复 macOS 版 AI 打轴可能因加载工作台的界面或音频组件而启动失败的问题。[@凛夜](https://github.com/Myosotis11037)
+
+本版贡献者：凛夜（@Myosotis11037）、@StarFreedomX、@Xuan-cc
+
+---
+
 ## [5.1.0] — 2026-12-25
 
 <span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
