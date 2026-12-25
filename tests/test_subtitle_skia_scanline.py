@@ -1170,7 +1170,7 @@ def test_plain_scanline_uses_the_authored_color_sides(binary, project, target, m
 
 
 @pytest.mark.parametrize('kind', ['brightness_zero', 'tiny'])
-def test_base_brighten_zero_and_subpixel_clips(binary, project, kind):
+def test_base_brighten_zero_and_narrow_band(binary, project, kind):
     track, style = paint_band(project, 'brighten', kind, brightness=0 if kind == 'brightness_zero' else 50)
     with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         configure(process, ir_for(binary, (track, style)))
@@ -1181,7 +1181,7 @@ def test_base_brighten_zero_and_subpixel_clips(binary, project, kind):
         assert np.array_equal(bright, bare)
     else:
         delta = [abs(premultiplied(a) - premultiplied(b)).max() for a, b in zip(bright, bare)]
-        assert 0 < max(delta) <= 7
+        assert max(delta) > 20
         assert delta[0] == delta[-1] == 0
 
 
@@ -1429,12 +1429,6 @@ def test_scanline_color_modes_match_gpu_raster(binary, project, mode, kind, soft
         cand = abs(gt - base_b)[..., :3].max(axis=-1)
         cpu = abs(rt - base_c)[..., :3].max(axis=-1)
         assert bool((ref > 20).any()) == bool((cand > 20).any()) == bool((cpu > 20).any()), (mode, time)
-        if kind == 'tiny':
-            # The inset clips meet only within AA coverage at this width.
-            # Vulkan can cull that intersection while D2D/Raster retain it.
-            for delta in (ref, cand, cpu):
-                assert delta.max() <= 7, (mode, time, 'subpixel coverage')
-                assert np.count_nonzero((delta > 1).any(axis=0)) <= 1, (mode, time, 'subpixel extent')
         if (ref > 20).any():
             ys, xs = np.where(ref > 20)
             y2, x2 = np.where(cand > 20)

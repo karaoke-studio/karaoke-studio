@@ -1,11 +1,13 @@
 #pragma once
 
+#include "character_wipe.h"
 #include "scanline_feather.h"
 #include "scanline_image.h"
 #include "scanline_paint.h"
 #include "scanline_shape.h"
 #include "wipe_front.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkRect.h"
 #include <algorithm>
 #include <cmath>
@@ -133,13 +135,16 @@ struct ScanlineBand {
         };
         drawScanlineLayer(canvas, &layer, paint.blend, 1.f, [&](SkCanvas& target) {
             if (paint.splitAtFront()) {
-                // The GPU offsets before/after by +1/-1 in physical x. Each phase is
-                // composed in its own layer and masked by its exact coverage, so the
-                // split stays fractional without anti-aliased clips.
+                // Both phases meet where the text itself changes color, so no
+                // unlit stripe is left at the front. A scaled line keeps the
+                // fractional front, and adding the two coverages fills its pixels.
+                const auto matrix = target.getTotalMatrix();
+                const float edge = matrix.isTranslate() ? localWipeEdge(matrix, *front, vertical) : *front;
+                SkPaint sum;
+                sum.setBlendMode(SkBlendMode::kPlus);
                 for (const bool sung : {false, true}) {
-                    const float edge = *front + (sung ? -1.f : 1.f);
                     const bool positiveSide = sung == rightToLeft;
-                    target.saveLayer(layer, nullptr);
+                    target.saveLayer(layer, &sum);
                     paintCells(target, sung);
                     maskScanlineSlice(target, positiveSide ? edge : -1e6f, positiveSide ? 1e6f : edge, vertical);
                     target.restore();
