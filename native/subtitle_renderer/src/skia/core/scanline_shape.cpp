@@ -205,7 +205,7 @@ float ScanlineShape::fadeAt(int timeMs) const {
 
 namespace {
 constexpr float minStarRadiusEm = .11f, maxStarRadiusEm = .20f, bounceEm = .105f;
-constexpr float guideTrailEm = 1.35f, cutDistanceEm = .5f;
+constexpr float guideTrailEm = 1.35f;
 constexpr float pulseRate = 8.f, swayDegrees = 12.f, swayRate = 4.f;
 constexpr float haloScale = 2.7f, haloPulse = .48f;
 
@@ -305,13 +305,12 @@ void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool 
     path[halfWindow] = sample(timeMs);
     if (!path[halfWindow] || path[halfWindow]->opacity <= 0.f) return;
 
-    // Share one time grid between the head and trail. Stop at cuts so neither
-    // the smoother nor the trail connects unrelated positions.
+    // Share one time grid between the head and trail. The wipe jumps between
+    // glyphs set apart by wide readings; the smoother turns that into a glide.
     for (int direction : {-1, 1}) {
         for (int i = halfWindow + direction; i >= 0 && i < count; i += direction) {
             const auto point = sample(timeMs + (halfWindow - i) * stepMs);
-            if (!point || point->opacity <= 0.f ||
-                SkPoint::Distance(point->center, path[i - direction]->center) > cutDistanceEm * fontPx) break;
+            if (!point || point->opacity <= 0.f) break;
             path[i] = point;
         }
     }
