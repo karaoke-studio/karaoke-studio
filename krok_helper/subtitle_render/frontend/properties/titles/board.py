@@ -98,7 +98,8 @@ class TitleBoard(QWidget):
         self._drawn: tuple[int, ...] = ()  # Titles in the picture that was asked for last.
         self._larger = None  # The canvas of the title editor while that is open.
         self._typing = QTimer(self, interval=_TYPING_MS, singleShot=True)
-        self._typing.timeout.connect(self.commit_text)
+        # A single-shot timer is already inactive when it emits timeout.
+        self._typing.timeout.connect(lambda: self._apply(self.style_))
         self._redraw = QTimer(self, interval=40, singleShot=True)
         self._redraw.timeout.connect(self._draw)
         self._reload = QTimer(self, interval=0, singleShot=True)
@@ -488,10 +489,9 @@ class TitleBoard(QWidget):
         self._redraw.start()
 
     def commit_text(self) -> None:
+        """Finish typing early, before the timer commits the draft."""
         if self._typing.isActive():
-            self._typing.stop()
-            self.refresh()
-            self.edited.emit(self.style_)
+            self._apply(self.style_)
 
     def tags(self):
         return title_available_tags(self.context.track) if self.context.track is not None else []

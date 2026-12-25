@@ -41,6 +41,8 @@ def _stylesheet():
 class TitleEditor(PropertyDialog):
     undoRequested = pyqtSignal()
     redoRequested = pyqtSignal()
+    projectSaveRequested = pyqtSignal()
+    previewRefreshRequested = pyqtSignal()
 
     def __init__(self, board: TitleBoard, parent: QWidget) -> None:
         super().__init__(parent)
@@ -76,13 +78,15 @@ class TitleEditor(PropertyDialog):
         root.addLayout(bottom)
 
         self._slot = SkiaThumbnailSlot(self.canvas, on_change=self._picture_ready)
-        for sequence, target in (
-            (QKeySequence.StandardKey.Undo, self.undo_button),
-            (QKeySequence.StandardKey.Redo, self.redo_button),
-            ("Ctrl+Shift+Z", self.redo_button),
+        # The shortcuts of the workbench stop at its own window.
+        for sequence, action in (
+            (QKeySequence.StandardKey.Undo, self.undo_button.click),
+            (QKeySequence.StandardKey.Redo, self.redo_button.click),
+            ("Ctrl+Shift+Z", self.redo_button.click),
+            (QKeySequence.StandardKey.Save, self.projectSaveRequested.emit),
+            (Qt.Key.Key_F5, self.previewRefreshRequested.emit),
         ):
-            # The shortcuts of the workbench stop at its own window.
-            QShortcut(QKeySequence(sequence), self, activated=target.click)
+            QShortcut(QKeySequence(sequence), self, activated=action)
         board.refreshed.connect(self.refresh)
         board.drafted.connect(self.refresh)
         board.drawing.connect(self._draw)

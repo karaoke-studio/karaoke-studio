@@ -4153,6 +4153,8 @@ class SubtitleRenderWindow(QWidget):
             return self._save_project_as()
         if preflight.action != ProjectSaveAction.CONTINUE:
             return False
+        # Ctrl+S 不会移走输入焦点，先把标题文字计入本次保存的工程版本。
+        self._property_panel.flush_title_text()
         previous_recovery_path = self._recovery_path()
         self._recovery_policy.invalidate(previous_recovery_path, delete=False)
         self._auto_save_timer.stop()
@@ -4368,6 +4370,8 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.styleEditBoundary.connect(self._finish_style_edit)
         self._property_panel.undoRequested.connect(self._undo_edit)
         self._property_panel.redoRequested.connect(self._redo_edit)
+        self._property_panel.projectSaveRequested.connect(self._save_project)
+        self._property_panel.previewRefreshRequested.connect(self._preview_window.refresh_preview)
         self._property_panel.set_lit_bpm_source_provider(self._lit_bpm_source)
         self._property_panel.set_spectrum_styles(SpectrumStyles(self._settings_store))
         self._property_panel.set_player_styles(PlayerStyles(self._settings_store))
@@ -8317,6 +8321,7 @@ class SubtitleRenderWindow(QWidget):
         self._preview_style_refresh_timer.start()
 
     def _flush_preview_style(self) -> None:
+        self._property_panel.flush_title_text()
         if self._preview_style_refresh_timer.isActive():
             self._apply_preview_style_now()
 

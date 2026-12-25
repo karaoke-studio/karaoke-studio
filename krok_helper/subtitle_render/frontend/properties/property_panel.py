@@ -865,6 +865,8 @@ class PropertyPanel(QWidget):
     #: shortcuts do not reach other top-level windows).
     undoRequested = Signal()
     redoRequested = Signal()
+    projectSaveRequested = Signal()
+    previewRefreshRequested = Signal()
     """打开布局库管理对话框（宿主持有预设库与偏好读写）。"""
     layoutAssignAllRequested = Signal(int)
     """「应用到全部页」：参数为布局 index（0 = 默认布局）。"""
@@ -3659,12 +3661,18 @@ class PropertyPanel(QWidget):
         editor = self._title_editor = TitleEditor(self._title_board, self)
         editor.undoRequested.connect(self.undoRequested)
         editor.redoRequested.connect(self.redoRequested)
+        editor.projectSaveRequested.connect(self.projectSaveRequested)
+        editor.previewRefreshRequested.connect(self.previewRefreshRequested)
 
         def closed(_result: int) -> None:
             self._title_editor = None
 
         editor.finished.connect(closed)
         show_modeless_dialog(editor)
+
+    def flush_title_text(self) -> None:
+        if self._title_board is not None:
+            self._title_board.commit_text()
 
     def set_title_providers(self, **providers) -> None:
         """What the title page needs from the project.

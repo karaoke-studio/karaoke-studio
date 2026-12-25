@@ -17,6 +17,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPoint, QTimer, QUrl, Qt  # noqa: E402
+from PyQt6.QtTest import QSignalSpy  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu  # noqa: E402
 from qfluentwidgets.components.widgets.menu import MenuAnimationType  # noqa: E402
@@ -1792,6 +1793,74 @@ def test_export_location_preference_persists_and_overrides_project_path(
         persist=False,
     )
     assert restored._export_dir_edit.text() == str(source_video.parent)
+
+
+@pytest.fixture(params=["page", "enlarged"])
+def title_text_editor(request, qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
+    win = _make_window(qapp, monkeypatch)
+    panel = win._property_panel
+    title = TitleOverlay(enabled=True, text_template="旧标题")
+    win._style = replace(win._style, title_overlays=[title])
+    panel.set_style(win._style)
+    win._preview_panel.set_style(win._style)
+    editor = panel._title_board
+    if request.param == "enlarged":
+        editor.enlarge.click()
+        editor = panel._title_editor
+    yield win, editor.content.text
+    if panel._title_editor is not None:
+        panel._title_editor.close()
+
+
+def test_title_typing_updates_preview_and_saved_project_after_pause(title_text_editor, tmp_path, qtbot):
+    win, text = title_text_editor
+    edited = QSignalSpy(win._property_panel._title_board.edited)
+    preview = win._preview_panel.canvas._subtitle_item
+    text.setPlainText("新")
+    text.setPlainText("新标题")
+    assert len(edited) == 0
+    # 只等预览收到新文字，不移开焦点或手动提交。
+    qtbot.waitUntil(lambda: preview._style.title_overlays[0].text_template == "新标题")
+    assert len(edited) == 1 and win.has_unsaved_changes()
+
+    path = tmp_path / "title.yurika"
+    assert win._write_project(path)
+    assert load_render_project(path)["style"]["title_overlays"][0]["text_template"] == "新标题"
+    text.editingFinished.emit()
+    assert len(edited) == 1 and not win.has_unsaved_changes()
+    win._undo_edit()
+    assert text.toPlainText() == "旧标题"
+
+
+def test_saving_before_title_typing_timeout_includes_latest_text(title_text_editor, tmp_path):
+    win, text = title_text_editor
+    path = tmp_path / "quick-save.yurika"
+    assert win._write_project(path)
+    text.setPlainText("立即保存")
+    editor = win._property_panel._title_editor
+    if editor is None:
+        assert win.trigger_save()
+    else:
+        editor.projectSaveRequested.emit()
+    assert load_render_project(path)["style"]["title_overlays"][0]["text_template"] == "立即保存"
+    assert win._saved_revision == win._project_revision
+    assert not win.has_unsaved_changes()
+
+
+def test_manual_refresh_before_title_typing_timeout_uses_latest_text(title_text_editor):
+    win, text = title_text_editor
+    win._preview_panel.set_track(_mixed_track())
+    win._preview_window.set_live_preview(False)
+    text.setPlainText("手动刷新")
+    editor = win._property_panel._title_editor
+    if editor is None:
+        win._preview_window.refresh_preview()
+    else:
+        editor.previewRefreshRequested.emit()
+    canvas = win._preview_panel.canvas
+    assert canvas._subtitle_item._style.title_overlays[0].text_template == "手动刷新"
+    assert not canvas.preview_pending and not win._preview_window.live_preview()
 
 
 def test_title_text_is_isolated_between_yurika_projects(qapp, monkeypatch, tmp_path):
