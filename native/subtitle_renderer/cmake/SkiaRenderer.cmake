@@ -59,6 +59,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/visualizer_song_info.cpp
             src/skia/core/prepared_line.cpp
             src/skia/core/noise_transition.cpp src/skia/core/visual_exit.cpp
+            src/skia/core/bell_echo.cpp
             src/skia/core/signal_transition.cpp
             src/skia/core/reconstruction.cpp
             src/skia/core/dimension_slash.cpp

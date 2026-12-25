@@ -36,8 +36,8 @@ _SIGNAL_EFFECTS = (
 _LIGHT_GROUP = AnimationGroupSpec(
     key="light",
     tab_label="光影",
-    header_label="镜头光影",
-    values=("lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse", "neon_tube"),
+    header_label="光影特效",
+    values=("lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse", "neon_tube", "bell_echo"),
 )
 # 其余整行视觉特效归入消散破碎。
 _DISSOLVE_VISUAL_EFFECTS = tuple(

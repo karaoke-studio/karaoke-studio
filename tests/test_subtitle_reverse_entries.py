@@ -63,6 +63,10 @@ def assert_transition_frames(frames, kind):
                   "iridescent_dust"):
         assert not np.array_equal(frames[2], frames[7])
         assert np.array_equal(frames[4], frames[5])
+    elif kind == "bell_echo":
+        # 两端都是光环向外扩散。相同文字透明度下，早期的光环比晚期靠近行中央。
+        assert not np.array_equal(frames[1], frames[8])
+        assert np.array_equal(frames[4], frames[5])
     elif kind == "dimension_slash":
         # 同样的碎片位置，入场刚刚挥刀，退场时刀光已经熄灭。
         assert frames[1][..., 3].sum() > frames[8][..., 3].sum()

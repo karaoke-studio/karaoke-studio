@@ -474,6 +474,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "neon_tube") return VisualExitKind::NeonTube;
     if (id == "water_mist") return VisualExitKind::WaterMist;
     if (id == "stardust") return VisualExitKind::Stardust;
+    if (id == "bell_echo") return VisualExitKind::BellEcho;
     if (id == "iridescent_dust") return VisualExitKind::IridescentDust;
     return VisualExitKind::None;
 }
@@ -499,6 +500,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
                            std::span<const SkRect> cells) const {
     const float em = std::max(4.f, fontPx);
     switch (kind) {
+    case VisualExitKind::BellEcho: drawBellEcho(canvas, source, ink, progress, em, vertical); break;
     case VisualExitKind::WaterMist:
     case VisualExitKind::Stardust:
     case VisualExitKind::IridescentDust:

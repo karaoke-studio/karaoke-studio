@@ -236,6 +236,7 @@ class AnimationPreviewMeta:
 
 
 ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "bell_echo": AnimationPreviewMeta("平安夜钟声", "两道金色光环从字后荡开，歌词轻摆后停稳。", 2800),
     "wind_dissolve": AnimationPreviewMeta("风化消散", "细屑沿所选方向聚拢，依次形成完整笔画。", 2500),
     "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的亮边沿所选方向扫过，沿途显出完整笔画。", 2500),
     "digital_dissolve": AnimationPreviewMeta("数字解体", "方块按退场的相反顺序在原位亮起，拼出整行歌词。", 2300),
@@ -293,6 +294,7 @@ ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
 }
 
 EXIT_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "bell_echo": AnimationPreviewMeta("平安夜钟声", "歌词随钟声般的金色波纹轻摆，渐渐淡出。", 2800),
     "none": AnimationPreviewMeta("无", "直接消失清屏，不播放退场过渡动画。", 1800),
     "fade": AnimationPreviewMeta("淡出", "整行歌词平滑降低透明度淡出消失。", 2200),
     "pudding_bounce": AnimationPreviewMeta("布丁回弹", "整行微微下蹲，向上弹起并淡出。", 2200),
