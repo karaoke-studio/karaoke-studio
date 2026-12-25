@@ -188,11 +188,20 @@ class PreviewPlayerWindow(QWidget):
 
     def __init__(self, owner: QWidget) -> None:
         flags = Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
-        if sys.platform != "win32":
-            # Windows 靠 owner 窗口关系保证预览不被主窗口遮挡；macOS/linux X11 的
-            # 普通 Qt.Window 无此保证，需显式请求置顶。Linux Wayland 可能会报警告，但不影响使用
+        # Windows 靠 owner 窗口关系保证预览不被主窗口遮挡；macOS/linux X11 的
+        # 普通 Qt.Window 无此保证，需要各自处理。
+        if sys.platform == "darwin":
+            # 不能用全局置顶：开着台前调度时，点 Dock 图标会偶发只激活应用、不切换画面。
+            # 工具窗只浮在本应用的窗口之上。
+            flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+        elif sys.platform != "win32":
+            # Linux Wayland 可能会报警告，但不影响使用
             flags |= Qt.WindowType.WindowStaysOnTopHint
         super().__init__(owner, flags)
+        if sys.platform == "darwin":
+            # 工具窗默认会在应用失去焦点时隐藏。
+            self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+            QGuiApplication.instance().applicationStateChanged.connect(self._sync_macos_tool_window)
         self._owner = owner
         self._threaded_canvas = None
         self._drag_origin: Optional[QPoint] = None
@@ -989,6 +998,28 @@ class PreviewPlayerWindow(QWidget):
     def mouseReleaseEvent(self, event):  # noqa: N802
         self._drag_origin = None
         super().mouseReleaseEvent(event)
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self._sync_macos_tool_window()
+
+    def _sync_macos_tool_window(self, *_args) -> None:
+        """主窗口全屏（独立桌面空间）时，切走再切回，预览仍浮在主窗口上面。
+
+        Qt 默认让工具窗移到当前空间，切回时会和主窗口分开；激活应用时 Qt 又只恢复
+        当前空间内窗口的层级，留在其他空间的预览会沉到主窗口后面。
+        """
+        if QGuiApplication.platformName() != "cocoa" or not self.isVisible():
+            return
+        import AppKit
+        import objc
+
+        window = objc.objc_object(c_void_p=ctypes.c_void_p(int(self.winId()))).window()
+        window.setCollectionBehavior_(
+            window.collectionBehavior() & ~AppKit.NSWindowCollectionBehaviorMoveToActiveSpace
+        )
+        if QGuiApplication.applicationState() == Qt.ApplicationState.ApplicationActive:
+            window.setLevel_(AppKit.NSFloatingWindowLevel)
 
     def closeEvent(self, event):  # noqa: N802
         self._hide_controls_timer.stop()
