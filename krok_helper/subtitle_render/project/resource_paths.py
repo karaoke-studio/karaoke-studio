@@ -16,7 +16,7 @@ from krok_helper.subtitle_render.domain.background import (
 def _resource_fields(data: dict) -> list[tuple[dict, str, int | None]]:
     # Callers may stop at the first resource. An eager list avoids closing a
     # partially consumed generator with GeneratorExit under the debugger.
-    fields = [(data, key, None) for key in ("subtitle_path", "video_path", "audio_path")]
+    fields = [(data, key, None) for key in ("subtitle_path", "video_path", "audio_path", "lower_ruby_sug_path")]
     background = data.get("background")
     if isinstance(background, dict) and background.get("kind") in (
         "video", "image", "image_sequence",

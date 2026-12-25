@@ -782,7 +782,7 @@
     "标题": ["titles", "タイトル"],
     "附加轨道": ["extra tracks", "追加トラック"],
     "超出 32 行的行网格": ["line grid rows beyond 32", "32 行を超える行グリッド"],
-    "注音与罗马音": ["ruby and romanization", "ルビとローマ字"],
+    "上下层注音": ["upper and lower ruby", "上段と下段のルビ"],
     "入场、退场与唱字动画": ["entry, exit and singing animations", "登場・退場・歌唱アニメーション"],
     "竖排与右至左排列": ["vertical and right-to-left layout", "縦書きと右から左への配置"],
     "暂不支持在应用内修改联合投稿，请在 B 站创作中心网页修改。": ["Joint uploads can't be edited in the app yet. Edit them in the Bilibili Creator Center website.", "共同投稿はまだアプリ内で修正できません。Bilibili クリエイターセンターのウェブサイトで修正してください。"],

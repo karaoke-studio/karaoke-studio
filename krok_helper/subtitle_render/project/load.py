@@ -759,6 +759,7 @@ class ProjectLoadPlan:
     fallback_video_path: Optional[Path]
     audio_path: Optional[Path]
     background: Optional[dict] = None
+    lower_ruby_sug_path: Path | None = None
     subtitle_sug_axis_singer_ids: Optional[frozenset[str]] = None
     subtitle_sug_source_id: tuple[str, str, str | None] | None = None
     subtitle_sug_axis_name: Optional[str] = None
@@ -809,6 +810,7 @@ class ProjectLoadPlan:
             selected_scheme_key=selected_scheme_key,
             output=output if isinstance(output, dict) else {},
             subtitle_path=paths["subtitle_path"],
+            lower_ruby_sug_path=paths["lower_ruby_sug_path"],
             fallback_video_path=paths["video_path"],
             audio_path=paths["audio_path"],
             background=background if isinstance(background, dict) else None,

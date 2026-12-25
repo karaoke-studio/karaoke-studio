@@ -120,7 +120,8 @@ class SkiaThumbnailService(QObject):
         text = tuple(char.text for line in clip.track.lines for char in line.chars)
         readings = tuple(ruby.reading for ruby in clip.track.rubies)
         song = (clip.audio_visualizer or {}).get("song_info")
-        return capabilities_generation(), value_signature(clip.style), text, readings, value_signature(song)
+        lower = tuple(value_signature(line.lower_rubies) for line in clip.track.lines)
+        return capabilities_generation(), value_signature(clip.style), text, readings, lower, value_signature(song)
 
     def _advance_fonts(self) -> None:
         from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info

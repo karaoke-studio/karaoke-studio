@@ -25,7 +25,7 @@ def _font_track_key(track):
     """
     from ..engine.value_signature import value_signature
     lines = tuple(
-        (line.track_line_index, line.layout_index, line.singer_id,
+        (line.track_line_index, line.layout_index, line.singer_id, value_signature(line.lower_rubies),
          tuple((char.text, char.role_label, char.vector_glyph is not None) for char in line.chars))
         for line in track.lines
     )
@@ -110,14 +110,19 @@ def fallback_requests(track, style):
             selected, _ = font_style_for_cell(effective_role, char.text)
             add(selected, char.text)
         readings = [*unowned, *owned[line.track_line_index if line.track_line_index is not None else index]]
+        if appearance.lower_ruby_enabled:
+            lower_readings = (
+                [*readings, *latin_units] if line.lower_rubies is None else
+                [unit for ruby in line.lower_rubies for unit in ruby_unit_clock(ruby, 0).glyph_units]
+            )
         for role in roles:
             effective = role_style(appearance, role)
             for unit in readings:
                 selected, _ = font_style_for_ruby_cell(effective, unit)
                 add(selected, unit)
-            if effective.lower_ruby_enabled:
+            if appearance.lower_ruby_enabled:
                 lower = lower_style(effective)
-                for unit in [*readings, *latin_units]:
+                for unit in lower_readings:
                     selected, _ = font_style_for_ruby_cell(lower, unit)
                     add(selected, unit)
                 add(effective, MAIN_REFERENCE)

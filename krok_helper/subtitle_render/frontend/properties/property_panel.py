@@ -862,6 +862,7 @@ class PropertyPanel(QWidget):
     defaultSchemeSaveRequested = Signal(str)
     defaultLayoutSaveRequested = Signal(int)
     layoutLibraryRequested = Signal()
+    lowerRubySourceRequested = Signal(str)
     layoutOrderChanged = Signal(list)
     #: Ctrl+Z / Ctrl+Y pressed in a detached property window (the main window's
     #: shortcuts do not reach other top-level windows).
@@ -1027,6 +1028,7 @@ class PropertyPanel(QWidget):
             ),
             spin_factory=_spin,
         )
+        self._lower_source_info = (None, False, 0)
         self._layout_page_builder = LayoutPropertyPageBuilder(
             self,
             spin_factory=_spin,
@@ -7396,6 +7398,13 @@ class PropertyPanel(QWidget):
             groups.add("color")
         return groups or None
 
+    def set_lower_ruby_source(
+        self, path: Path | None, unavailable: bool, mismatch_count: int,
+    ) -> None:
+        self._lower_source_info = path, unavailable, mismatch_count
+        if hasattr(self, "_lower_source_group"):
+            self._layout_page_builder.set_lower_source(*self._lower_source_info)
+
     def _sync_project_ruby_controls(self) -> None:
         if "layout" in self._pending_pages or not hasattr(self, "_lower_ruby_enabled_check"):
             return
@@ -7408,6 +7417,8 @@ class PropertyPanel(QWidget):
             follows = self._style.lower_ruby_follow_upper
             self._lower_ruby_enabled_check.setChecked(enabled)
             self._lower_ruby_enabled_check.setEnabled(not self._style.vertical)
+            self._lower_source_group.setEnabled(enabled)
+            self._layout_page_builder.set_lower_source(*self._lower_source_info)
             self._lower_ruby_follow_check.setChecked(follows)
             self._lower_ruby_gap_spin.setValue(self._style.lower_ruby_gap_px)
             interval = self._style.lower_ruby_interval_px

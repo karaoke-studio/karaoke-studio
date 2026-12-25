@@ -312,3 +312,20 @@ def test_lower_reads_sug_romaji_style_from_embedded_provider(qapp):
         AppSettings.set_default_provider(None)
 
 
+
+
+def test_imported_lower_reading_retimes_pauses_and_keeps_the_exact_character():
+    line = _line("夢の夢")
+    line.lower_rubies = (RubyAnnotation(
+        "夢", "dream", reading_parts=["dr", "", "eam"], reading_part_ms=[200, 400],
+        pos_start_ms=7000, pos_end_ms=7800, target_line_index=0,
+        target_char_start=2, target_char_end=3,
+    ),)
+    intervals = [(0, 400), (400, 750), (750, 1250)]
+    lower, = lower_rubies_for_line(line, [], intervals, _style())
+    assert (lower.target_char_start, lower.target_char_end) == (2, 3)
+    assert (lower.pos_start_ms, lower.pos_end_ms) == (750, 1250)
+    assert lower.reading_part_ms == [125, 250]
+    assert lower.reading_parts == ["dr", "", "eam"]
+    line.chars[2].text = "\uFFFC"
+    assert not lower_rubies_for_line(line, [], intervals, _style())

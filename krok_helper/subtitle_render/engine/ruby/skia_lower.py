@@ -51,13 +51,18 @@ def select_lower_targets(track, style, line_styles, measured, *, rendered_lines=
         # the enabled setting still owns the source row frame like the GPU.
         if appearance.vertical:
             raise ValueError(SourceMessage('Skia 下方注音准备仅支持横排'))
-        options = appearance._lower_romaji_options
-        if options is None or len(options) != 4 or any(type(v) is not bool for v in options):
-            raise ValueError(SourceMessage('Skia 下方注音准备需要已冻结的罗马音选项'))
+        if line.lower_rubies is None:
+            options = appearance._lower_romaji_options
+            if options is None or len(options) != 4 or any(type(v) is not bool for v in options):
+                raise ValueError(SourceMessage('Skia 下方注音准备需要已冻结的罗马音选项'))
+        elif not line.lower_rubies:
+            pending.append([])
+            continue
         intervals = measured.snapshot.resolve_intervals(rendered, style)
         owner = line if line.track_line_index is not None else replace(line, track_line_index=index)
         prefix = len(rendered.chars) - len(line.chars)
-        authored = active_rubies_for_line(track.rubies, owner, intervals=intervals[prefix:])
+        authored = (active_rubies_for_line(track.rubies, owner, intervals=intervals[prefix:])
+                    if line.lower_rubies is None else [])
         if prefix:
             authored = [replace(ruby, target_char_start=ruby.target_char_start + prefix,
                                 target_char_end=ruby.target_char_end + prefix)

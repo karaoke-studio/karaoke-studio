@@ -1,5 +1,8 @@
 {
   "RenderWindow": {
+    "选择下层注音文件": ["Choose a lower ruby file", "下段ルビのファイルを選択"],
+    "SUG 项目": ["SUG project", "SUG プロジェクト"],
+    "下层注音": ["Lower ruby", "下段ルビ"],
     "导出字幕 PNG 序列": ["Exporting subtitle PNG sequence", "字幕 PNG 連番を書き出し"],
     "导出字幕视频": ["Exporting subtitle video", "字幕動画を書き出し"],
     "{action_label}: {name}": ["{action_label}: {name}", "{action_label}：{name}"],

@@ -5946,3 +5946,40 @@ def test_warning_and_success_info_bars_remain_auto_dismiss(qapp, monkeypatch):
     finally:
         host_widget.close()
         win.close()
+
+
+def test_lower_sug_is_a_portable_project_reference_and_can_be_undone(qapp, monkeypatch, tmp_path):
+    from strange_uta_game.backend.domain import Ruby, RubyPart
+    from strange_uta_game.backend.infrastructure.persistence.sug_io import SugProjectParser
+    from tests.test_subtitle_render_sug_project import _sample_sug_project
+
+    upper, lower = tmp_path / "upper.sug", tmp_path / "lower.sug"
+    song = _sample_sug_project()
+    SugProjectParser.save(song, str(upper))
+    song.sentences[0].characters[0].ruby = Ruby(parts=[RubyPart("爱")])
+    SugProjectParser.save(song, str(lower))
+    window = _make_window(qapp, monkeypatch)
+    window.load_from_sug(upper)
+    window._property_panel.set_style(Style(lower_ruby_enabled=True), emit=True)
+    monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", lambda *args: (str(lower), ""))
+    window._property_panel.lowerRubySourceRequested.emit("sug")
+    data = window._current_project_data()
+    assert data["lower_ruby_sug_path"] == str(lower)
+    assert not data.get("extra_subtitle_sources")
+    assert str(lower) not in json.dumps(data["style"])
+    window._undo_edit()
+    assert "lower_ruby_sug_path" not in window._current_project_data()
+    window._redo_edit()
+    assert window._timing_track.lines[0].lower_rubies[0].reading == "爱"
+
+    path = tmp_path / "song.yurika"
+    save_render_project(path, {**data, "lower_ruby_sug_path": lower.name})
+    lower.unlink()
+    reopened = load_render_project(path)
+    assert window._missing_project_resources(reopened) == [("下层注音", lower)]
+    window._apply_project_data(reopened)
+    assert window._timing_track.lines[0].lower_rubies == ()
+    assert window._current_project_data()["lower_ruby_sug_path"] == str(lower)
+    window._property_panel.lowerRubySourceRequested.emit("romaji")
+    assert window._timing_track.lines[0].lower_rubies is None
+    assert "lower_ruby_sug_path" not in window._current_project_data()

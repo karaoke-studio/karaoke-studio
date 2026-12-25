@@ -28,6 +28,7 @@ def find_missing_project_resources(data: dict) -> list[tuple[str, Path]]:
 
     paths = split_project_paths(data)
     add("主字幕", paths["subtitle_path"])
+    add("下层注音", paths["lower_ruby_sug_path"])
 
     background = (
         data.get("background") if isinstance(data.get("background"), dict) else None

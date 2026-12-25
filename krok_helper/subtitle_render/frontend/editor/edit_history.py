@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import MutableSequence
+from pathlib import Path
 from typing import Protocol
 
 
@@ -24,6 +25,8 @@ class EditRestorePort(Protocol):
     def _restore_roll(self, segment: str, config: object, titles: object) -> bool: ...
 
     def _restore_visualizer(self, config: object) -> bool: ...
+
+    def _restore_lower_source(self, path: Path | None) -> bool: ...
 
     def _restore_char_roles(
         self, track_index: int, row: int, labels: object
@@ -138,6 +141,8 @@ def _restore_command(
     if kind == "roll":
         _, segment, before, after = command
         return restorer._restore_roll(segment, *(after if use_new_value else before))
+    if kind == "lower_source":
+        return restorer._restore_lower_source(command[2] if use_new_value else command[1])
     if kind == "visualizer":
         return restorer._restore_visualizer(command[2] if use_new_value else command[1])
     if kind == "screen":

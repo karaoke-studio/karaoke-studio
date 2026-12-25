@@ -105,6 +105,11 @@ def _render_line_with_guide_symbols_uncached(line: TimingLine) -> TimingLine:
     return replace(
         render_line,
         chars=[*guides, *render_line.chars],
+        lower_rubies=tuple(
+            replace(ruby, target_char_start=ruby.target_char_start + len(guides),
+                    target_char_end=ruby.target_char_end + len(guides))
+            for ruby in render_line.lower_rubies
+        ) if render_line.lower_rubies else render_line.lower_rubies,
         guide_symbol=None,
         inline_guide_symbols={},
     )

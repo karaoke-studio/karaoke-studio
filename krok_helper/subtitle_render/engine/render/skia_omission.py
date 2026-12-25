@@ -163,7 +163,7 @@ STEPS = (
     _Step("titles", "标题", _drop_titles),
     _Step("extras", "附加轨道", _drop_extra_tracks),
     _Step("row_grid", "超出 32 行的行网格", _trim_row_grid),
-    _Step("ruby", "注音与罗马音", _drop_ruby),
+    _Step("ruby", "上下层注音", _drop_ruby),
     _Step("animations", "入场、退场与唱字动画", _drop_animations),
     _Step("direction", "竖排与右至左排列", _drop_direction),
 )

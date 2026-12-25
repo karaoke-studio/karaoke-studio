@@ -161,6 +161,7 @@ from krok_helper.subtitle_render.engine.render_progress import (
     render_progress_scope,
     yield_to_gui,
 )
+from krok_helper.subtitle_render.engine.ruby.lower import snapshot_lower_romaji_options
 from krok_helper.subtitle_render.engine.value_signature import (
     lyric_layout_style_signature,
     value_signature,
@@ -490,6 +491,7 @@ from krok_helper.subtitle_render.sources.reload import (
     apply_reloaded_tracks,
     merge_reloaded_track,
 )
+from krok_helper.subtitle_render.sources.lower_ruby import LowerRubySource
 from krok_helper.subtitle_render.sources.sug_axes import (
     AxisSlotState,
     plan_single_axis_reload,
@@ -626,6 +628,7 @@ _BACKGROUND_IMAGE_TIMEOUT_S = 120.0
 class _PreparedProject:
     plan: ProjectLoadPlan
     sug_snapshots: dict[Path, SugSnapshot]
+    lower_source: LowerRubySource | None = None
 
 
 class _ProjectAssemblySuperseded(Exception):
@@ -2643,7 +2646,9 @@ class SubtitleRenderWindow(QWidget):
         def prepare():
             snapshot = deepcopy(data) if isinstance(data, dict) else {}
             sug_snapshots, removed = reconcile_sug_sources(snapshot)
-            return _PreparedProject(ProjectLoadPlan.from_data(snapshot), sug_snapshots), removed
+            plan = ProjectLoadPlan.from_data(snapshot)
+            lower = self._read_lower_source(plan.lower_ruby_sug_path, allow_missing=True)
+            return _PreparedProject(plan, sug_snapshots, lower), removed
 
         prepared, removed = self._run_project_io(
             prepare, label=render_text("解析工程数据")
@@ -2666,6 +2671,8 @@ class SubtitleRenderWindow(QWidget):
         sug_snapshots = prepared.sug_snapshots
         self._assert_project_generation(generation)
         self._project_document.remember_project_data_snapshot(plan.source_data)
+        self._project_document.lower_ruby_source = prepared.lower_source
+        self._sync_lower_source()
         # 项目内容整体替换，旧的样式/轨道撤销记录全部失效
         self._clear_undo_history()
         # 上一个工程的导出预览帧、进度与状态也随之作废（新建/打开/导入/恢复同口径）。
@@ -3294,6 +3301,7 @@ class SubtitleRenderWindow(QWidget):
         self._loading_project = True
         try:
             self._project_document.clear_loaded_media()
+            self._sync_lower_source()
             self._export_clip_range = None
             self._pre_roll = None
             self._post_roll = None
@@ -3774,7 +3782,7 @@ class SubtitleRenderWindow(QWidget):
                 render_text("项目已打开，但部分素材未找到"),
                 render_text("以下素材路径无效，已跳过加载：\n\n")
                 + "\n".join(
-                    f"• {label}：{path}" for label, path in missing_resources
+                    f"• {render_text(label)}：{path}" for label, path in missing_resources
                 ),
                 copyable=True,
             )
@@ -4452,6 +4460,7 @@ class SubtitleRenderWindow(QWidget):
         )
         self._property_panel.audioBrowseRequested.connect(self._browse_audio)
         self._property_panel.audioClearRequested.connect(self._clear_audio)
+        self._property_panel.lowerRubySourceRequested.connect(self._choose_lower_source)
         self._property_panel.audioVisualizerChanged.connect(self._on_panel_audio_visualizer_changed)
         self._property_panel.audioVisualizerRecolored.connect(self._on_audio_visualizer_recolored)
         self._property_panel.audioVisualizerCoverBrowseRequested.connect(self._browse_audio_visualizer_cover)
@@ -6337,6 +6346,11 @@ class SubtitleRenderWindow(QWidget):
                 continue
             path = normalized_source_path(source.path)
             referenced.setdefault(self._subtitle_source_key(path), (path, source.track))
+        lower = self._project_document.lower_ruby_source
+        if lower is not None:
+            path = normalized_source_path(lower.path)
+            baseline = lower.axes[0].track if lower.axes else TimingTrack()
+            referenced.setdefault(self._subtitle_source_key(path), (path, baseline))
         return referenced
 
     def _resume_source_reloads(self) -> None:
@@ -6744,6 +6758,8 @@ class SubtitleRenderWindow(QWidget):
         if self._subtitle_path is not None:
             paths.append(self._subtitle_path)
         paths.extend(source.path for source in self._extra_sources)
+        if self._project_document.lower_ruby_source is not None:
+            paths.append(self._project_document.lower_ruby_source.path)
         return any(
             self._subtitle_source_key(path) == key and path.suffix.lower() == ".sug"
             for path in paths
@@ -6773,7 +6789,7 @@ class SubtitleRenderWindow(QWidget):
             )
         compensation_ms = (
             _sug_software_compensation_ms()
-            if self._sug_compensation_enabled_for_track(owner_track)
+            if owner_track is not None and self._sug_compensation_enabled_for_track(owner_track)
             else 0
         )
         path = state.path
@@ -6925,6 +6941,19 @@ class SubtitleRenderWindow(QWidget):
         axes = axes if isinstance(axes, list) else []
         if not axes:
             return
+        lower = self._project_document.lower_ruby_source
+        if lower is not None and self._subtitle_source_key(lower.path) == preparation.key:
+            self._apply_lower_source(LowerRubySource(lower.path, tuple(axes)))
+            self._refresh_layout_canvas()
+            # A lower-only SUG must never install its axes as subtitle tracks.
+            shared = (
+                self._watch_primary_subtitle_source and self._subtitle_path is not None
+                and self._subtitle_source_key(self._subtitle_path) == preparation.key
+            ) or any(not extra.snapshot and self._subtitle_source_key(extra.path) == preparation.key
+                     for extra in self._extra_sources)
+            if not shared:
+                self._source_watch_runtime.accept_prepared(preparation)
+                return
         whole_track = getattr(readout, "extra", None)
         self._apply_sug_axis_reload(
             preparation,
@@ -8453,6 +8482,7 @@ class SubtitleRenderWindow(QWidget):
 
     def _refresh_source_ui(self) -> None:
         """刷新歌词面板的字幕源下拉；无主字幕时隐藏。"""
+        self._sync_lower_source()
         self._refresh_layout_canvas()
         self._push_timing_context()
         if self._timing_track is None:
@@ -8727,12 +8757,13 @@ class SubtitleRenderWindow(QWidget):
         self._tracks_view.set_style(self._style)
         # GUI 线程可直接做字体发现，不需要预先准备。
         skia = self._skia_editor_measurements("windows")
+        style = snapshot_lower_romaji_options(self._style)
         with layout_pass():
             windows = [
                 self._timeline_display(
                     skia,
                     track,
-                    self._style,
+                    style,
                     self._screen_settings.width,
                     self._screen_settings.height,
                 )
@@ -8766,7 +8797,7 @@ class SubtitleRenderWindow(QWidget):
             self._tracks_window_rerun_pending = True
             return
         tracks = list(self._all_tracks())
-        style = style_snapshot
+        style = snapshot_lower_romaji_options(style_snapshot)
         skia = self._skia_editor_measurements("windows")
         if skia is not None and self._skia_editor_fonts_pending(
             tracks, style, self._refresh_tracks_view_windows_async
@@ -9829,6 +9860,84 @@ class SubtitleRenderWindow(QWidget):
         elif action == "unguide":
             self._on_guide_symbol_remove_requested([row])
 
+    def _read_lower_source(self, path: Path | None, *, allow_missing: bool) -> LowerRubySource | None:
+        """Worker-side load. A missing project reference must never turn into romaji."""
+        if path is None:
+            return None
+        try:
+            axes = self._subtitle_source_loader.load_sug_axes(path)
+        except (OSError, ValueError):
+            if not allow_missing:
+                raise
+            return LowerRubySource(path)
+        return LowerRubySource(path, tuple(axes))
+
+    def _sync_lower_source(self) -> None:
+        source = self._project_document.lower_ruby_source
+        self._property_panel.set_lower_ruby_source(
+            source.path if source else None,
+            source is not None and not source.axes,
+            self._project_document.sync_lower_rubies(),
+        )
+
+    def _apply_lower_source(self, source: LowerRubySource | None) -> None:
+        self._project_document.lower_ruby_source = source
+        self._sync_lower_source()
+        if source is None or source.axes:
+            self._resolve_unresolved_resource_labels({"下层注音"})
+        if self._timing_track is not None:
+            self._preview_panel.set_track(self._timing_track)
+            self._sync_extra_tracks_to_preview()
+            self._refresh_tracks_view_windows_async()
+            self._margin_check_timer.start()
+        self._sync_subtitle_source_watcher()
+
+    @_suspend_source_reload
+    def _choose_lower_source(self, mode: str) -> None:
+        generation = self._project_generation
+        previous = self._project_document.lower_ruby_source
+        old_path = previous.path if previous else None
+        path = None
+        if mode == "sug":
+            start = current_project_folder().dialog_start_dir(old_path or self._subtitle_path)
+            name, _ = QFileDialog.getOpenFileName(
+                self, render_text("选择下层注音文件"), start, file_filter("SUG 项目 (*.sug)")
+            )
+            if not name or generation != self._project_generation:
+                self._sync_lower_source()
+                return
+            path = Path(name)
+        if not self._restore_lower_source(path):
+            self._sync_lower_source()
+            return
+        if old_path != path:
+            self._undo_stack.append(("lower_source", old_path, path))
+            del self._undo_stack[:-_UNDO_STACK_LIMIT]
+            self._redo_stack.clear()
+
+    @_suspend_source_reload
+    def _restore_lower_source(self, path: Path | None) -> bool:
+        generation = self._project_generation
+        source = None
+        if path is not None:
+            allow_missing = self._in_history_restore
+            try:
+                source = self._run_cancelable_io(
+                    lambda: self._read_lower_source(path, allow_missing=allow_missing),
+                    label=render_text("解析 SUG 字幕"), owner="subtitle-import",
+                )
+            except ProjectTaskCanceled:
+                return False
+            except Exception as exc:
+                fluent_error(self, render_text("加载字幕失败"),
+                             render_text("无法解析 SUG 项目：\n{path}\n\n错误：{exc}", path=path, exc=exc))
+                return False
+            if source is _IO_CANCELED or generation != self._project_generation:
+                return False
+        self._apply_lower_source(source)
+        self._mark_project_dirty()
+        return True
+
     def _on_source_add_requested(self) -> None:
         if self._timing_track is None:
             fluent_info(self, render_text("先加载主字幕"), render_text("请先加载主字幕文件，再添加副字幕源。"))
@@ -10560,7 +10669,7 @@ class SubtitleRenderWindow(QWidget):
             self._margin_check_waiting_for_tracks = True
             return
         tracks = list(self._all_tracks())
-        style = self._style
+        style = snapshot_lower_romaji_options(self._style)
         skia = self._skia_editor_measurements("diagnostics")
         if skia is not None and self._skia_editor_fonts_pending(
             tracks, style, self._check_layout_margins
@@ -14598,7 +14707,7 @@ class SubtitleRenderWindow(QWidget):
                         render_text("项目已恢复，但部分素材未找到"),
                         render_text("以下素材路径无效，已跳过加载：\n\n")
                         + "\n".join(
-                            f"• {label}：{path}" for label, path in missing_resources
+                            f"• {render_text(label)}：{path}" for label, path in missing_resources
                         ),
                         copyable=True,
                     )

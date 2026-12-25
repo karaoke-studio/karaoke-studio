@@ -520,9 +520,10 @@ def project_payload(
 
 
 def split_project_paths(data: dict) -> dict[str, Optional[Path]]:
-    """从项目快照里取出三个素材路径（清洗后转 ``Path``，空则 None）。"""
+    """从项目快照里取出素材路径（清洗后转 ``Path``，空则 None）。"""
     return {
         "subtitle_path": _as_path(data.get("subtitle_path")),
+        "lower_ruby_sug_path": _as_path(data.get("lower_ruby_sug_path")),
         "video_path": _as_path(data.get("video_path")),
         "audio_path": _as_path(data.get("audio_path")),
     }

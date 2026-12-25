@@ -785,3 +785,32 @@ def test_project_load_plan_distinguishes_missing_and_empty_axis_filter() -> None
         ).subtitle_sug_axis_singer_ids
         == frozenset()
     )
+
+
+@pytest.mark.parametrize("middle, expected, count", [
+    ("夢", ["一", "", "二", "三"], 0),
+    ("空", ["一", "", "", "三"], 1),
+])
+def test_lower_sug_uses_the_same_row_and_character_positions(middle, expected, count):
+    from krok_helper.subtitle_render.sources.lower_ruby import LowerRubySource
+
+    def axes(text, readings):
+        singer = _singer("a", "主唱", default=True)
+        song = Project(singers=[singer], sentences=[
+            Sentence(singer_id="a", characters=[
+                _timed_char("の", start, "a"),
+                _timed_char(char, start + 400, "a", end_ms=start + 800, ruby_parts=[reading]),
+            ])
+            for start, char, reading in zip((1000, 2000, 3000), ("夢", text, "夢"), readings, strict=True)
+        ])
+        song.sentences.insert(1, Sentence(singer_id="a", characters=[]))
+        return sug_axis_tracks_from_project(song)
+
+    main = axes("夢", ["ゆめ"] * 3)[0].track
+    doc = SubtitleProjectDocument(
+        timing_track=main,
+        lower_ruby_source=LowerRubySource(Path("lower.sug"), tuple(axes(middle, "一二三"))),
+    )
+    assert doc.sync_lower_rubies() == count
+    assert ["".join(r.reading for r in line.lower_rubies) for line in main.lines] == expected
+    assert all(r.target_char_start == 1 for line in main.lines for r in line.lower_rubies)

@@ -43,6 +43,7 @@ from krok_helper.subtitle_render.serialization.timing import (
     track_page_plan_to_dict,
 )
 from krok_helper.subtitle_render.sources.line_groups import source_line_group_to_dict
+from krok_helper.subtitle_render.sources.lower_ruby import LowerRubySource
 from krok_helper.subtitle_render.sources.sug import (
     SugSnapshot,
     match_legacy_sug_output,
@@ -71,6 +72,7 @@ _PROJECT_OWNED_KEYS = frozenset(
     {
         "schema_version",
         "subtitle_path",
+        "lower_ruby_sug_path",
         "subtitle_sug_axis_singer_ids",
         "subtitle_sug_axis_name",
         "subtitle_sug_source_id",
@@ -197,7 +199,26 @@ class SubtitleProjectDocument:
     """后黑段配置（片尾追加）；``None`` = 从未配置（写盘时省键）。"""
     audio_visualizer: Optional[AudioVisualizerConfig] = None
     """音频可视化图层；``None`` = 从未配置（写盘时省键）。"""
+    lower_ruby_source: LowerRubySource | None = None
     preserved_project_data: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def sync_lower_rubies(self) -> int:
+        """Refresh derived readings after a source edit or track snapshot restore."""
+        source = self.lower_ruby_source
+        if source is None:
+            for track in self.tracks():
+                for line in track.lines:
+                    line.lower_rubies = None
+            return 0
+        targets = [self.timing_track] if self.timing_track is not None else []
+        for extra in self.extra_sources:
+            same_file = extra.path == self.subtitle_path or (extra.snapshot and self.subtitle_path is None)
+            if same_file and extra.sug_axis_singer_ids is not None:
+                targets.append(extra.track)
+            else:
+                for line in extra.track.lines:
+                    line.lower_rubies = ()
+        return source.match(targets)
 
     def tracks(self) -> list[TimingTrack]:
         """Return primary and secondary timing tracks in their UI source order."""
@@ -267,6 +288,7 @@ class SubtitleProjectDocument:
         """Clear source material while preserving current project style."""
         self.timing_track = None
         self.extra_sources = []
+        self.lower_ruby_source = None
         self.subtitle_path = None
         self.subtitle_axis_singer_ids = None
         self.subtitle_axis_name = None
@@ -365,6 +387,8 @@ class SubtitleProjectDocument:
             output=dict(output),
             **track_data,
         )
+        if self.lower_ruby_source is not None:
+            payload["lower_ruby_sug_path"] = str(self.lower_ruby_source.path)
         if self.timing_track and self.timing_track.sug_source_id:
             payload["subtitle_sug_source_id"] = list(self.timing_track.sug_source_id)
         return _merge_preserved_project_data(self.preserved_project_data, payload)

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import CheckBox, PushButton
+
+from krok_helper.ui_kit import ElidedLabel
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedComboBox
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
@@ -357,13 +360,54 @@ class LayoutPropertyPageBuilder:
         grid.add_widget(host._vertical_check)
         return grid
 
+    def _make_lower_source(self, parent: QWidget) -> QWidget:
+        group, layout = _group(parent)
+        self.source_combo = WheelFocusedComboBox(group)
+        compact_property_control(self.source_combo)
+        add_choice(self.source_combo, "自动罗马音", "romaji")
+        add_choice(self.source_combo, "另一份 SUG", "sug")
+        bind(self.source_combo.setAccessibleName, "注音来源")
+        bind(self.source_combo.setToolTip,
+             "自动罗马音沿用打轴模块的设置。另一份 SUG 按行号和字的位置提供注音，空行也计入行号。走字时间跟随主字幕。")
+        self.source_combo.currentIndexChanged.connect(
+            lambda _: self._host.lowerRubySourceRequested.emit(self.source_combo.currentData()))
+        layout.addWidget(property_field("注音来源", self.source_combo, parent=group))
+
+        file_row = QHBoxLayout()
+        self.source_name = ElidedLabel(parent=group)
+        self.source_name.setTextFormat(Qt.TextFormat.PlainText)
+        self.replace_button = caption(PushButton("更换…", group))
+        self.replace_button.clicked.connect(lambda: self._host.lowerRubySourceRequested.emit("sug"))
+        file_row.addWidget(self.source_name, 1)
+        file_row.addWidget(self.replace_button)
+        layout.addLayout(file_row)
+        self.source_status = _hint(group)
+        layout.addWidget(self.source_status)
+        self.set_lower_source(None, False, 0)
+        return group
+
+    def set_lower_source(self, path: Path | None, unavailable: bool, mismatch_count: int) -> None:
+        with QSignalBlocker(self.source_combo):
+            self.source_combo.setCurrentIndex(self.source_combo.findData("sug" if path else "romaji"))
+        info = path, unavailable, mismatch_count
+        if getattr(self, "_source_info", None) == info:
+            return
+        self._source_info = info
+        self.source_name.setVisible(path is not None)
+        self.source_name.setText(path.name if path else "")
+        self.source_name.setToolTip(str(path) if path else "")
+        self.replace_button.setVisible(path is not None)
+        self.source_status.setVisible(unavailable or mismatch_count > 0)
+        if unavailable:
+            bind(self.source_status.setText, "无法读取 SUG 文件，请检查路径或更换文件。")
+        elif mismatch_count:
+            bind(self.source_status.setText, "有 {count} 行正文不同，未显示下层注音", count=mismatch_count)
+
     def _make_lower_ruby_group(self, parent: QWidget) -> QWidget:
         host = self._host
         section, layout = inline_property_section("下层注音", parent)
-        host._lower_ruby_enabled_check = caption(CheckBox("生成下层罗马音注音", section))
-        bind(host._lower_ruby_enabled_check.setToolTip, "横排字幕：根据已有注音及正文假名生成下层罗马音，沿用原有分组与走字时间。"
-            "转换选项沿用打轴模块的自动注音设置。"
-            "竖排暂不生成下层注音。")
+        host._lower_ruby_enabled_check = caption(CheckBox("显示下层注音", section))
+        bind(host._lower_ruby_enabled_check.setToolTip, "竖排或反向走字的行不显示下层注音。")
         host._lower_ruby_enabled_check.toggled.connect(
             lambda checked: host._update_style(_force_global=True, lower_ruby_enabled=checked)
         )
@@ -378,19 +422,19 @@ class LayoutPropertyPageBuilder:
         host._lower_ruby_interval_spin = self._spin_factory(
             -LAYOUT_SIZE_MAX_PX, LAYOUT_SIZE_MAX_PX, suffix=" px",
         )
-        bind(host._lower_ruby_interval_spin.setToolTip, "下层罗马音字母之间的最小间距，独立于上层注音，可为负值。\n"
-            "相邻罗马音组保留正文排版的实际字形间隔，包含字体留白与描边预留。\n"
-            "非负时仍会补足描边净空；负值允许字母叠压。")
+        bind(host._lower_ruby_interval_spin.setToolTip, "下层注音的最小字间距，独立于上层注音。负值允许文字重叠，非负值会为描边留出空间。")
         host._lower_ruby_interval_spin.valueChanged.connect(
             lambda value: host._update_style(_force_global=True, lower_ruby_interval_px=value)
         )
         host._lower_ruby_style_button = caption(PushButton("编辑下层注音样式", section))
         host._lower_ruby_style_button.clicked.connect(lambda: host._edit_lower_ruby_style())
         layout.addWidget(host._lower_ruby_enabled_check)
+        host._lower_source_group = self._make_lower_source(section)
+        layout.addWidget(host._lower_source_group)
         layout.addWidget(host._lower_ruby_follow_check)
         grid = ResponsiveFieldGrid(section, min_column_width=130, max_columns=4)
         grid.add_field("下层与正文间距", host._lower_ruby_gap_spin)
-        grid.add_field("罗马音字间距", host._lower_ruby_interval_spin)
+        grid.add_field("下层字间距", host._lower_ruby_interval_spin)
         layout.addWidget(grid)
         layout.addWidget(host._lower_ruby_style_button, 0, Qt.AlignmentFlag.AlignLeft)
         return section

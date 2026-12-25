@@ -1,4 +1,4 @@
-"""Pure render-only romanization; settings and Qt fonts belong to adapters."""
+"""Render-only lower readings; settings and Qt fonts belong to adapters."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from krok_helper.subtitle_render.domain.models import (
 )
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingLine
 from krok_helper.subtitle_render.engine.ruby.selection import (
-    effective_ruby_for_target, ruby_target_indices,
+    effective_ruby_for_target, ruby_explicit_target_indices, ruby_target_indices,
 )
 from krok_helper.subtitle_render.engine.ruby.style_semantics import ruby_style_for_target_indices
 from krok_helper.subtitle_render.engine.ruby.timing import ruby_visual_units_and_intervals
@@ -129,14 +129,47 @@ def _romanized(
     )
 
 
+def _imported_readings(
+    line: TimingLine, intervals: list[tuple[int, int]], style: Style,
+) -> list[LowerRuby]:
+    """Keep SUG checkpoints proportional within the main track's resolved interval."""
+    result = []
+    for ruby in line.lower_rubies or ():
+        # A guide may have replaced a cell. Never search for another occurrence.
+        indices = ruby_explicit_target_indices(ruby, line)
+        if not indices:
+            continue
+        start = min(intervals[i][0] for i in indices)
+        end = max(intervals[i][1] for i in indices)
+        duration = ruby.pos_end_ms - ruby.pos_start_ms
+        checkpoints = ruby.reading_part_ms
+        if duration <= 0:
+            duration = len(checkpoints) + 1
+            checkpoints = range(1, duration)
+        offsets = [
+            (min(max(t, 0), duration) * (end - start) + duration // 2) // duration
+            for t in checkpoints
+        ]
+        result.append(LowerRuby(
+            kanji=ruby.kanji, reading=ruby.reading, reading_parts=ruby.reading_parts,
+            reading_part_ms=offsets, pos_start_ms=start, pos_end_ms=end,
+            target_line_index=line.track_line_index,
+            target_char_start=indices[0], target_char_end=indices[-1] + 1,
+            render_style=lower_style(ruby_style_for_target_indices(style, line, indices)),
+        ))
+    return result
+
+
 def lower_rubies_for_line(
     line: TimingLine, rubies: list[RubyAnnotation],
     intervals: list[tuple[int, int]], style: Style, *,
     read_options: Callable[[], RomajiOptions] = RomajiOptions,
 ) -> list[LowerRuby]:
-    """Derive from authored readings first, then uncovered kana cells."""
+    """Use imported readings exclusively, or romanize upper readings and uncovered kana."""
     if not style.lower_ruby_enabled or style.vertical or line.wipe_reverse:
         return []
+    if line.lower_rubies is not None:
+        return _imported_readings(line, intervals, style)
     sources: list[tuple[RubyAnnotation, list[int], bool]] = []
     covered: set[int] = set()
     for ruby in rubies:

@@ -655,6 +655,11 @@ class TimingLine:
     """本行的画面后期；未指定时随全局滤镜和参数实时变化。"""
 
 
+    lower_rubies: tuple[RubyAnnotation, ...] | None = field(default=None, compare=False, repr=False)
+    """Render-only matches from the second SUG. None selects automatic romaji.
+    Empty tuples suppress all lower readings, including unannotated kana.
+    """
+
 @dataclass(frozen=True)
 class SubtitleLoadingSettings:
     """Rules used to turn one subtitle source into explicit sections and pages."""
