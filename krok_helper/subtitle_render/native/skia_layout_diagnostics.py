@@ -34,12 +34,13 @@ def skia_editor_source(track, style):
     Line order is preserved, so indices into the returned track address the
     same lyrics as the caller's track.
     """
+    from ..engine.ruby.lower import snapshot_lower_romaji_options
     style = linear_paint_style(style_for_track(style, track))
     if style.vertical:
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
             style = replace(style, lower_ruby_enabled=False, right_to_left=False)
-    return track, style
+    return track, snapshot_lower_romaji_options(style)
 
 
 class SkiaEditorMetrics:
