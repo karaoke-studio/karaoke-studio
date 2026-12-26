@@ -128,6 +128,9 @@ class _FakeRingReader:
     def __exit__(self, *_exc):
         return None
 
+    def attach(self):
+        return None
+
     def close(self):
         return None
 
