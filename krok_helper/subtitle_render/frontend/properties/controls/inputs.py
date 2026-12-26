@@ -1457,11 +1457,6 @@ class CanvasSliderSpinBox(QWidget):
     def maximum(self) -> int:
         return int(self._spin.maximum())
 
-    def setToolTip(self, text: str) -> None:  # noqa: N802 - Qt API
-        super().setToolTip(text)
-        self._slider.setToolTip(text)
-        self._spin.setToolTip(text)
-
     def _on_slider_value_changed(self, value: int) -> None:
         # 拖拽/按压期间（sliderDown）只刷新显示不提交；键盘等非按压值变化
         # 没有释放信号，立即提交。
