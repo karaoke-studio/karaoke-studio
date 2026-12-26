@@ -293,3 +293,25 @@ def test_project_controller_saves_with_a_rotated_manual_backup(tmp_path: Path) -
     backups = list(backup_root.rglob("*.manual-backup.yurika"))
     assert len(backups) == 1
     assert load_render_project(backups[0])["value"] == "old"
+
+
+def test_project_controller_reports_a_failed_backup_and_still_saves(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "song.yurika"
+    save_render_project(path, {"value": "old"})
+    blocked_root = tmp_path / "not-a-folder"
+    blocked_root.write_text("占位", encoding="utf-8")
+    errors: list[OSError] = []
+
+    revision = SubtitleProjectController.save(
+        path,
+        {"value": "new"},
+        backup_root=blocked_root,
+        backup_count=1,
+        on_backup_error=errors.append,
+    )
+
+    assert revision.exists is True
+    assert load_render_project(path)["value"] == "new"
+    assert len(errors) == 1

@@ -39,6 +39,9 @@ from krok_helper.subtitle_render.project.resource_paths import (
 
 PROJECT_SCHEMA_VERSION = 5
 """v5 freezes named role and layout values that previously followed global defaults."""
+# 备份路径里工程名只留开头一段：没开长路径的 Windows 上，整条路径（含写入时的临时
+# 文件名）不能超过 260 个字符，歌名较长的工程会因此备份失败。
+_BACKUP_LABEL_LENGTH = 32
 _RECOVERY_WRITE_LOCK = threading.Lock()
 _RECOVERY_SNAPSHOT_FLOORS: dict[Path, int] = {}
 
@@ -92,9 +95,24 @@ def inspect_project_file(path: Path) -> ProjectFileRevision:
 def project_backup_directory(root: Path, source_path: Path) -> Path:
     """Return the stable per-project backup directory without exposing full paths."""
     source = Path(source_path)
+    return Path(root) / f"{source.stem[:_BACKUP_LABEL_LENGTH]}-{_backup_identity(source)}"
+
+
+def _backup_identity(source: Path) -> str:
     identity = str(source.resolve()).encode("utf-8", errors="surrogatepass")
-    suffix = hashlib.sha256(identity).hexdigest()[:12]
-    return Path(root) / f"{source.stem}-{suffix}"
+    return hashlib.sha256(identity).hexdigest()[:12]
+
+
+def _adopt_full_name_backups(root: Path, source: Path, directory: Path) -> None:
+    """Move backups kept under the untruncated project name so they still rotate."""
+    previous = Path(root) / f"{source.stem}-{_backup_identity(source)}"
+    if previous == directory:
+        return
+    try:
+        if previous.is_dir() and not directory.exists():
+            previous.rename(directory)
+    except OSError:
+        pass
 
 
 def backup_project_file(
@@ -109,10 +127,9 @@ def backup_project_file(
     if limit == 0 or not source.is_file():
         return None
     directory = project_backup_directory(root, source)
+    _adopt_full_name_backups(root, source, directory)
     directory.mkdir(parents=True, exist_ok=True)
-    destination = directory / (
-        f"{source.stem}.{time.time_ns()}.manual-backup{PROJECT_FILE_SUFFIX}"
-    )
+    destination = directory / f"{time.time_ns()}.manual-backup{PROJECT_FILE_SUFFIX}"
     temp_path = destination.with_name(f".{destination.name}.{uuid4().hex}.tmp")
     try:
         shutil.copy2(source, temp_path)
@@ -156,7 +173,7 @@ def save_discarded_project_backup(
     source = Path(source_project_path) if source_project_path is not None else None
     stem = source.stem if source is not None else "untitled"
     destination = directory / (
-        f"{stem}.{time.time_ns()}.discarded-backup{PROJECT_FILE_SUFFIX}"
+        f"{stem[:_BACKUP_LABEL_LENGTH]}.{time.time_ns()}.discarded-backup{PROJECT_FILE_SUFFIX}"
     )
     payload = dict(data)
     payload["backup"] = {

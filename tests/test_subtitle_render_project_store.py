@@ -1293,6 +1293,50 @@ def test_manual_project_backups_rotate_to_configured_count(tmp_path):
     assert {load_render_project(path)["version"] for path in backups} == {2, 3}
 
 
+def test_backup_paths_stay_short_for_long_project_names(monkeypatch, tmp_path):
+    """工程名很长时，备份目录、文件名和写入用的临时文件仍放得进 260 个字符。"""
+    written: list[str] = []
+    real_replace = os.replace
+
+    def spy(source, destination):
+        written.extend((str(source), str(destination)))
+        real_replace(source, destination)
+
+    project = tmp_path / f"{'长' * 80}.yurika"
+    save_render_project(project, {"version": 1})
+    root = tmp_path / "backups"
+    monkeypatch.setattr(project_store_module.os, "replace", spy)
+
+    manual = backup_project_file(project, root, max_count=2)
+    discarded = save_discarded_project_backup(root, {}, source_project_path=project)
+
+    assert manual.is_file() and discarded.is_file()
+    assert len(written) == 4
+    # %APPDATA% 下的备份根目录约 66 字符（用户名 4 字），给更长的用户名留出余量。
+    assert max(len(path) - len(str(root)) for path in written) <= 150
+
+
+def test_backups_under_the_full_project_name_keep_rotating(tmp_path):
+    """旧版本按完整工程名建的备份目录改名沿用，旧备份继续参与轮换。"""
+    project = tmp_path / f"{'长' * 40}.yurika"
+    root = tmp_path / "backups"
+    directory = project_store_module.project_backup_directory(root, project)
+    previous = root / f"{project.stem}-{directory.name.rpartition('-')[2]}"
+    previous.mkdir(parents=True)
+    old = previous / f"{project.stem}.1.manual-backup.yurika"
+    save_render_project(old, {"version": 0})
+    os.utime(old, (1, 1))
+
+    save_render_project(project, {"version": 1})
+    backup_project_file(project, root, max_count=2)
+    assert not previous.exists()
+    assert {load_render_project(path)["version"] for path in directory.iterdir()} == {0, 1}
+
+    save_render_project(project, {"version": 2})
+    backup_project_file(project, root, max_count=2)
+    assert {load_render_project(path)["version"] for path in directory.iterdir()} == {1, 2}
+
+
 def test_discarded_backup_is_labelled_with_source_and_retention(tmp_path):
     source = tmp_path / "song.yurika"
     backup = save_discarded_project_backup(
@@ -2286,7 +2330,7 @@ def _fail_saving_to(monkeypatch, unavailable: Path) -> None:
     """让真实保存对 ``unavailable`` 抛盘符/共享断开时的 WinError 3。"""
     real_save = project_controller_module.SubtitleProjectController.save
 
-    def fake_save(path, data, *, backup_root, backup_count):
+    def fake_save(path, data, *, backup_root, backup_count, on_backup_error=None):
         if Path(path) == Path(unavailable):
             raise FileNotFoundError(
                 3, "系统找不到指定的路径", str(Path(unavailable).anchor)
@@ -2296,6 +2340,7 @@ def _fail_saving_to(monkeypatch, unavailable: Path) -> None:
             data,
             backup_root=backup_root,
             backup_count=backup_count,
+            on_backup_error=on_backup_error,
         )
 
     monkeypatch.setattr(
@@ -2339,6 +2384,32 @@ def test_export_can_relocate_a_project_whose_location_is_gone(
     assert prompts[-1][0][1] == "工程保存位置不可用"
     assert "系统找不到指定的路径" in prompts[-1][0][2]
     assert prompts[-1][1]["yes_text"] == "另选位置保存"
+
+
+def test_failed_backup_keeps_the_save_and_only_warns(qapp, monkeypatch, tmp_path):
+    """备份写不进去不能算「工程位置不可用」：工程照常存到原位置，只提示一句。"""
+    win = _make_window(qapp, monkeypatch)
+    project = tmp_path / "song.yurika"
+    assert win._write_project(project)
+    win._style = Style(font_size_px=88)
+    win._mark_project_dirty()
+    captured = _capture_question(monkeypatch, True)
+    warnings: list[dict] = []
+    monkeypatch.setattr(mw.InfoBar, "warning", lambda **kwargs: warnings.append(kwargs))
+    monkeypatch.setattr(
+        project_controller_module,
+        "backup_project_file",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            FileNotFoundError(3, "系统找不到指定的路径")
+        ),
+    )
+
+    assert win._save_project() is True
+    assert load_render_project(project)["style"]["font_size_px"] == 88
+    assert win.has_unsaved_changes() is False
+    assert captured == {}
+    assert [str(item["title"]) for item in warnings] == ["旧版本备份失败"]
+    assert "系统找不到指定的路径" in str(warnings[0]["content"])
 
 
 def test_disk_full_does_not_offer_relocating_the_project(qapp, monkeypatch, tmp_path):

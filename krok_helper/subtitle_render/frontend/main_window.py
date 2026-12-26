@@ -4164,12 +4164,14 @@ class SubtitleRenderWindow(QWidget):
         self._wait_for_recovery_worker()
         revision_at_save = self._project_session.begin_save()
         self._refresh_project_title()
+        backup_errors: list[OSError] = []
         try:
             saved_disk_revision = self._project_controller.save(
                 path,
                 self._current_project_data(),
                 backup_root=self._backup_root(),
                 backup_count=self._project_backup_count,
+                on_backup_error=backup_errors.append,
             )
         except (OSError, TypeError, ValueError) as exc:
             self._project_session.fail_save(localized_processing_message(exc))
@@ -4215,6 +4217,14 @@ class SubtitleRenderWindow(QWidget):
             position=InfoBarPosition.BOTTOM_RIGHT,
             duration=2500,
         )
+        if backup_errors:
+            InfoBar.warning(
+                title=render_text("旧版本备份失败"),
+                content=render_text("工程已保存，但保存前的版本没有备份成功：\n{error}", error=localized_processing_message(backup_errors[0])),
+                parent=self,
+                position=InfoBarPosition.BOTTOM_RIGHT,
+                duration=8000,
+            )
         return True
 
     def _make_preview_tab(self, *, defer_editors=False):

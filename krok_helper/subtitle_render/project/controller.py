@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +19,8 @@ from krok_helper.subtitle_render.project.store import (
     load_render_project,
     save_render_project,
 )
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -89,13 +93,28 @@ class SubtitleProjectController:
         *,
         backup_root: Path,
         backup_count: int,
+        on_backup_error: Callable[[OSError], None] | None = None,
     ) -> ProjectFileRevision:
-        """Back up the old revision, atomically save, and inspect the result."""
+        """Back up the old revision, atomically save, and inspect the result.
+
+        A failed backup never blocks the save, and is reported separately so it
+        is not mistaken for an unavailable project location.
+        """
         path = Path(path)
-        backup_project_file(
-            path,
-            Path(backup_root),
-            max_count=int(backup_count),
-        )
+        try:
+            backup_project_file(
+                path,
+                Path(backup_root),
+                max_count=int(backup_count),
+            )
+        except OSError as exc:
+            _log.warning(
+                "字幕项目旧版本备份失败: error_type=%s winerror=%s errno=%s",
+                type(exc).__name__,
+                getattr(exc, "winerror", None),
+                exc.errno,
+            )
+            if on_backup_error is not None:
+                on_backup_error(exc)
         save_render_project(path, data)
         return inspect_project_file(path)

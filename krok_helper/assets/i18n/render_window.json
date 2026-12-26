@@ -180,6 +180,8 @@
     "保存项目失败": ["Project save failed", "プロジェクトの保存に失敗"],
     "无法写入项目文件：\n{path}\n\n{exc}": ["Could not write the project file:\n{path}\n\n{exc}", "プロジェクトファイルを書き込めません：\n{path}\n\n{exc}"],
     "项目已保存": ["Project saved", "プロジェクトを保存しました"],
+    "旧版本备份失败": ["Previous version not backed up", "前の版をバックアップできません"],
+    "工程已保存，但保存前的版本没有备份成功：\n{error}": ["The project was saved, but its previous version could not be backed up:\n{error}", "プロジェクトは保存されましたが、保存前の版をバックアップできませんでした：\n{error}"],
     "选择 SUG、LRC 等字幕文件": ["Open subtitles (SUG, LRC, etc.)", "字幕ファイルを選択（SUG、LRC など）"],
     "选择背景视频": ["Select background video", "背景動画を選択"],
     "选择背景视频、图片或 GIF": ["Select a background video, image or GIF", "背景動画、画像または GIF を選択"],
