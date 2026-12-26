@@ -106,6 +106,28 @@ def test_dynamic_exits_preserve_wipe_and_animate_after_singing(binary, print_fon
 
 
 @pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_star_drop_and_candles_respect_the_singing_window(binary, print_font, target):
+    """250 毫秒后就要开唱，入场必须让位；退场不能提前盖住歌词或读音。"""
+    track, style = annotated_lyric("Print Filter Test", "字A字W", [(0, "aA"), (2, "Wi")])
+    style = replace(style, post_filter_enabled=False, karaoke_anim="utopia", scanline_shape="guiding_star",
+                    entry_anim="none", exit_anim="none")
+    look = replace(style, entry_anim="star_drop", entry_lead_ms=1800, exit_anim="candle_out", exit_fade_ms=2250)
+    times = [0, 60, 249, 250, 1500, 2249, 2760, 3770, 4500, 60, 3770]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        plain, _ = collect(process, times)
+        configure(process, upper_ir(binary, (track, look), 1))
+        actual, _ = collect(process, times, generation=2)
+    assert not actual[0].any() and not actual[8].any()
+    assert actual[1].any() and not np.array_equal(actual[1], plain[1])
+    for i in (2, 3, 4, 5):
+        assert plain[i].any() and np.array_equal(actual[i], plain[i]), times[i]
+    assert not np.array_equal(actual[6], plain[6])
+    assert 0 < actual[7][..., 3].sum() < plain[7][..., 3].sum()
+    assert np.array_equal(actual[1], actual[9]) and np.array_equal(actual[7], actual[10])
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
 def test_pulse_moves_ink_near_the_sweeping_front(binary, print_font, target):
     """能量脉冲要能改变局部笔画轮廓，保留原有扫色与远离锋面的笔画。"""
     track, base = annotated_lyric("Print Filter Test", "字A字W字i", [(0, "aA"), (2, "Wi"), (4, "fi")])

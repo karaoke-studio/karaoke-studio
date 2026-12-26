@@ -17,6 +17,7 @@
 #include "../../scene/skia_text_projection.h"
 #include "../../protocol/json_value.h"
 #include "../../skia/core/stroke_flash.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkMatrix.h"
 #include <QtCore/QJsonArray>
 #include <cmath>
@@ -29,19 +30,33 @@ namespace krok::subtitle::native {
 namespace {
 // 旧场景只记录风化退场的方向；缺少方向的入场沿画面向右，退场沿原书写轴。
 ::subtitle::skia::VisualExit resolveVisualTransition(const QJsonValue& value, float fontPx,
-                                                     bool entering, int singingBoundaryMs) {
+                                                     bool entering, int singingBoundaryMs,
+                                                     ::subtitle::skia::ResolvedLine& line) {
     ::subtitle::skia::VisualExit effect;
     effect.fontPx = fontPx;
     if (value.isUndefined()) return effect;
     const auto spec = value.toObject();
     const auto kind = spec.value("kind").toString();
-    effect.kind = ::subtitle::skia::VisualExit::fromId(kind.toStdString());
-    if (effect.kind == ::subtitle::skia::VisualExitKind::None)
+    const auto id = kind.toStdString();
+    effect.kind = ::subtitle::skia::VisualExit::fromId(id);
+    const bool character = entering ? id == "star_drop" : id == "candle_out" || id == "star_return";
+    if (!character && effect.kind == ::subtitle::skia::VisualExitKind::None)
         protocol::rejectUnknownValue(kind, "入退场动画");
     const auto duration = spec.value("duration_ms").toDouble(-1.);
     if (!std::isfinite(duration)
         || duration < 0 || duration > 172800000 || duration != std::floor(duration))
         throw BackendError("Skia 字幕视觉动画类型或时长无效");
+    if (character) {
+        auto& motion = line.characterMotion;
+        if (entering) {
+            motion.entry = id;
+            motion.entryMs = int(duration);
+        } else {
+            motion.exit = id;
+            motion.exitMs = int(duration);
+        }
+        return {};
+    }
     effect.durationMs = int(duration);
     effect.singingBoundaryMs = singingBoundaryMs;
     using ::subtitle::skia::VisualExitKind;
@@ -59,6 +74,53 @@ namespace {
 
 std::uint32_t argb(const RgbaColor& c) {
     return (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16) | (std::uint32_t(c.green) << 8) | c.blue;
+}
+
+// Reuse the body paint resolved for the active role, including its gradient
+// domain. A borrowed role keeps its own fill across the entire line.
+void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const TextLine& source, const PaintStyle* borrowed,
+                        const sk_sp<SkShader>& roleShader, float pad, const SkRect& canvasBounds) {
+    auto& band = line.scanline;
+    const auto& paint = band.paint;
+    if (!band.shape.guidingStar() || (!borrowed && paint.mode == ::subtitle::skia::ScanlineColorMode::Color)) return;
+    auto& colors = band.guideColors;
+    colors.reserve(line.cells.size());
+    const auto roleAt = [&](std::size_t index) {
+        // The prepared cells are already reversed, the source style indices are not.
+        return source.chars[source.wipeReverse ? source.chars.size() - 1 - index : index].styleIndex;
+    };
+    const auto sample = [&](::subtitle::skia::ScanlineShape::GuideColorAverage& average, const auto& cell) {
+        const auto ink = cell.path.computeTightBounds();
+        if (ink.isEmpty()) return;
+        const auto* role = cell.bodyPaintIndex < 0 ? nullptr : &line.roleBodyPaints.at(cell.bodyPaintIndex);
+        const auto shader = [&](bool sung) -> sk_sp<SkShader> {
+            if (borrowed) {
+                if (borrowed->gradientSpace == "glyph")
+                    return ::subtitle::skia::lineGradient(*borrowed, ink, pad, canvasBounds);
+                return roleShader;
+            }
+            const auto& image = (role ? role->images : line.images).body[paint.sourceAfter(sung)];
+            if (image) return image.shaderAt(SkMatrix::I());
+            return (role ? role->scanlineGradients : band.gradients)[2][sung];
+        };
+        const auto brush = [&](bool sung) {
+            SkPaint fill;
+            fill.setShader(shader(sung));
+            if (!fill.getShader()) fill.setColor(paint.shade(cell.before, cell.after, sung));
+            return fill;
+        };
+        average.addGlyph(ink, line.vertical, brush(true), paint.splitAtFront() ? std::optional{brush(false)} : std::nullopt);
+    };
+    for (std::size_t first = 0; first < line.cells.size();) {
+        std::size_t last = first + 1;
+        while (last < line.cells.size() && (borrowed || roleAt(last) == roleAt(first))) ++last;
+        ::subtitle::skia::ScanlineShape::GuideColorAverage average;
+        for (auto i = first; i < last; ++i) sample(average, line.cells[i]);
+        // Hold through a blank run. Leading blanks inherit the first visible color.
+        if (const auto color = average.color()) colors.resize(last, *color);
+        else if (!colors.empty()) colors.resize(last, colors.back());
+        first = last;
+    }
 }
 
 void applyVerticalGeometry(::subtitle::skia::ResolvedCell& glyph, const QJsonObject& cell,
@@ -261,8 +323,16 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (cells.size() != int(line.chars.size()) || intervals.size() != cells.size() || (totalCells += cells.size()) > 65536)
             throw BackendError("Skia 最终布局与解析计时单元不一致或超限");
         ::subtitle::skia::ResolvedLine prepared{{}, line.displayWindows[0].startMs, line.displayWindows[0].endMs};
-        prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, true, line.startMs);
-        prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false, line.endMs);
+        prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, true,
+                                                       line.startMs, prepared);
+        prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false,
+                                                      line.endMs, prepared);
+        const bool hasCharacterMotion = prepared.characterMotion.active();
+        if (hasCharacterMotion) {
+            prepared.characterMotion.fontPx = style.fontSize;
+            prepared.characterMotion.stacked = original.value("page_line_count").toInt() > 1;
+            prepared.characterMotion.lowerLane = original.value("layout_lane").toInt(line.lane) > 0;
+        }
         const bool scramble = prepared.visualEntry.kind == ::subtitle::skia::VisualExitKind::Scramble
             || prepared.visualExit.kind == ::subtitle::skia::VisualExitKind::Scramble;
         if (scramble) prepared.scramble.seed = std::uint32_t(index + 1) * 0x51ed270bu + std::uint32_t(line.startMs);
@@ -581,7 +651,10 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 prepared.scanline.shape = ::subtitle::skia::ScanlineShape::make(
                     style.scanlineShape, base, style.scanlineWidth, style.fontSize,
                     line.displayWindows[0].startMs, line.displayWindows[0].endMs, lastCharEnd);
-                if (style.scanlineMode == "default") {
+                if (style.scanlineMode == "default" && prepared.scanline.shape.guidingStar()) {
+                    prepared.scanline.shape.outer = {255, 161, 39, 255};
+                    prepared.scanline.shape.inner = {255, 226, 131, 255};
+                } else if (style.scanlineMode == "default") {
                     const bool flame = style.scanlineShape == "flame";
                     prepared.scanline.shape.outer = flame ? RgbaColor{232, 58, 18, 255} : RgbaColor{143, 211, 255, 255};
                     prepared.scanline.shape.inner = flame ? RgbaColor{255, 176, 46, 255} : RgbaColor{242, 248, 255, 255};
@@ -780,11 +853,12 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (rubyUtopiaExit) rubyTransition = RubyTransition::UtopiaExit;
         // Any other per-character transition: readings follow their owner cell.
         if (rubyTransition == RubyTransition::None && annotated
-            && (charEntry || charExit || geoEntry || geoExit || utopiaEntry || utopiaExit || scramble))
+            && (charEntry || charExit || geoEntry || geoExit || utopiaEntry || utopiaExit || scramble || hasCharacterMotion))
             rubyTransition = RubyTransition::Fade;
         std::optional<RolePaintBounds> rolePaintBounds;
         const bool gradientScanlineRole = line.scanlineEnabled && style.scanlineMode == "role"
-            && isGradientMode(style.scanlineRolePaint.mode) && features.contains("p07_scanline_role_gradient");
+            && isGradientMode(style.scanlineRolePaint.mode)
+            && (features.contains("p07_scanline_role_gradient") || prepared.scanline.shape.guidingStar());
         const bool hasRubyGroups = !source.value("ruby_groups").toArray().isEmpty();
         if (roleBodyPaints || roleShadowPaints || gradientGlow || gradientScanlineRole || bodyShadowGradients
             || hasRubyGroups
@@ -803,12 +877,13 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 first->second.combinedInk.fLeft = std::min(first->second.combinedInk.left(), *volumeBandLeft);
             }
         }
+        sk_sp<SkShader> roleGradient;
         if (gradientScanlineRole && !rolePaintBounds->line.isEmpty()) {
             const auto& ink = style.scanlineRolePaint.mode == "gradient_horizontal"
                 ? rolePaintBounds->forRole(-1) : rolePaintBounds->line;
-            auto gradient = ::subtitle::skia::lineGradient(style.scanlineRolePaint, ink, rolePaintBounds->outlinePad,
-                                                           canvasBounds);
-            for (auto& layers : prepared.scanline.gradients) layers = {gradient, gradient};
+            roleGradient = ::subtitle::skia::lineGradient(style.scanlineRolePaint, ink, rolePaintBounds->outlinePad,
+                                                         canvasBounds);
+            for (auto& layers : prepared.scanline.gradients) layers = {roleGradient, roleGradient};
         }
         if (roleBodyPaints) {
             if (source.contains("body_gradient_bounds"))
@@ -1101,6 +1176,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             std::reverse(prepared.cellShadows.begin(), prepared.cellShadows.end());
         }
         attachGlassShapes(prepared);
+        prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
+                           roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);
         out.lines.push_back(std::move(prepared));
     }
     return out;

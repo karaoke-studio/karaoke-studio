@@ -1135,16 +1135,11 @@ float PostFilterChain::layoutScale() const {
     return filters.empty() ? 1.f : filters.front().layoutScale;
 }
 
-SkIRect contentBounds(const SkPixmap& pixels) {
-    const auto type = pixels.colorType();
-    if (type != kRGBA_8888_SkColorType && type != kBGRA_8888_SkColorType)
-        return SkIRect::MakeWH(pixels.width(), pixels.height());
+namespace {
+SkIRect alphaBounds(const SkPixmap& pixels, auto rowAt, auto hasAlpha) {
     auto ink = SkIRect::MakeEmpty();
-    // Both byte orders store alpha last, the most significant byte of a little-endian word.
-    static_assert(std::endian::native == std::endian::little);
-    const auto hasAlpha = [](std::uint32_t pixel) { return SkColorGetA(pixel) != 0; };
     for (int row = 0; row < pixels.height(); ++row) {
-        const auto* begin = pixels.addr32(0, row);
+        const auto* begin = rowAt(row);
         const auto* end = begin + pixels.width();
         const auto* first = std::find_if(begin, end, hasAlpha);
         if (first == end) continue;
@@ -1152,6 +1147,17 @@ SkIRect contentBounds(const SkPixmap& pixels) {
         ink.join(SkIRect::MakeLTRB(int(first - begin), row, int(last.base() - begin), row + 1));
     }
     return ink;
+}
+}
+
+SkIRect contentBounds(const SkPixmap& pixels) {
+    const auto type = pixels.colorType();
+    if (type != kRGBA_8888_SkColorType && type != kBGRA_8888_SkColorType)
+        return SkIRect::MakeWH(pixels.width(), pixels.height());
+    // Both byte orders store alpha last, the most significant byte of a little-endian word.
+    static_assert(std::endian::native == std::endian::little);
+    return alphaBounds(pixels, [&](int y) { return pixels.addr32(0, y); },
+                       [](std::uint32_t pixel) { return SkColorGetA(pixel) != 0; });
 }
 
 int PostFilterLayer::filterReach(const SkImageFilter& filter, const SkMatrix& matrix, float extraReach) {
@@ -1235,8 +1241,10 @@ bool PostFilterLayer::supportsBounds(SkCanvas& canvas) {
         && ctm.getTranslateY() == std::floor(ctm.getTranslateY());
 }
 
-PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach)
-    : canvas_(&canvas), filter_(std::move(filter)), saveCount_(canvas.getSaveCount()) {
+PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, float extraReach,
+                                 Mode mode)
+    : canvas_(&canvas), filter_(std::move(filter)), flags_(mode == Mode::TintF16 ? SkCanvas::kF16ColorType : 0),
+      saveCount_(canvas.getSaveCount()) {
     SkImageInfo info;
     std::size_t rowBytes = 0;
     device_ = canvas.getDeviceClipBounds();
@@ -1245,7 +1253,7 @@ PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, 
         // The input a filter needs around an output pixel is also how far its
         // output can reach beyond the content.
         // The available input must not limit the answer, so it is far larger than any reach.
-        reach_ = filterReach(*filter_, ctm, extraReach);
+        if (mode != Mode::TintF16) reach_ = filterReach(*filter_, ctm, extraReach);
         translation_ = {int(ctm.getTranslateX()), int(ctm.getTranslateY())};
         // The filtered layer would also hold content up to that reach outside the
         // clip, which bleeds into it. Skia sizes a layer by its filter's input, so
@@ -1263,10 +1271,13 @@ PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, 
             const float halfH = std::max(dot.centerY() - local.top(), local.bottom() - dot.centerY()) + 1.f;
             SkMatrix shrink;
             shrink.setScale(0.5f / halfW, 0.5f / halfH, dot.centerX(), dot.centerY());
+            // A tint reads only the pixel it colors. Preserve the original layer
+            // origin so the rasterizer samples the same animated outlines.
+            auto input = mode == Mode::TintF16 ? SkImageFilters::Crop(local, nullptr) : nullptr;
             SkPaint plain;
             plain.setImageFilter(SkImageFilters::Crop(dot, SkTileMode::kDecal,
-                SkImageFilters::MatrixTransform(shrink, SkSamplingOptions(), nullptr)));
-            canvas.saveLayer(nullptr, &plain);
+                SkImageFilters::MatrixTransform(shrink, SkSamplingOptions(), std::move(input))));
+            canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &plain, flags_));
             // A rescaled layer would hold fewer pixels than the area it covers.
             SkIPoint origin;
             if (canvas.accessTopLayerPixels(&info, &rowBytes, &origin)
@@ -1279,7 +1290,7 @@ PostFilterLayer::PostFilterLayer(SkCanvas& canvas, sk_sp<SkImageFilter> filter, 
     }
     SkPaint paint;
     paint.setImageFilter(filter_);
-    canvas.saveLayer(nullptr, &paint);
+    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &paint, flags_));
 }
 
 PostFilterLayer::~PostFilterLayer() {
@@ -1305,7 +1316,11 @@ void PostFilterLayer::finish(RasterFilterCache* cache, PostFilterChain::RasterKe
         throw std::runtime_error("Skia 画面滤镜图层无法取样");
     }
     const SkPixmap pixels(info, addr, rowBytes);
-    auto area = contentBounds(pixels);
+    // The last half-float holds alpha. Keep even sub-byte fades in the tint.
+    auto area = (flags_ & SkCanvas::kF16ColorType) && pixels.colorType() == kRGBA_F16_SkColorType
+        ? alphaBounds(pixels, [&](int y) { return pixels.addr64(0, y); },
+                      [](std::uint64_t pixel) { return (pixel >> 48) != 0; })
+        : contentBounds(pixels);
     sk_sp<SkImage> content;
     if (!area.isEmpty()) {
         area.outset(reach_, reach_);
@@ -1330,7 +1345,7 @@ void PostFilterLayer::finish(RasterFilterCache* cache, PostFilterChain::RasterKe
     // shader filters have unbounded output; the clip keeps them to the content's reach.
     canvas_->save();
     canvas_->clipRect(local);
-    canvas_->saveLayer(&local, &paint);
+    canvas_->saveLayer(SkCanvas::SaveLayerRec(&local, &paint, flags_));
     canvas_->drawImage(content, local.left(), local.top());
     canvas_->restoreToCount(saveCount_);
 }

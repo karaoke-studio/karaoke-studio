@@ -1,7 +1,7 @@
 """字幕动画选择目录：标签与样式可合并，项目字段始终使用原有渲染 ID。"""
 from dataclasses import dataclass
 
-from .timing import VISUAL_EXIT_LABELS
+from .timing import ENTRY_CHARACTER_MOTION_LABELS, EXIT_CHARACTER_MOTION_LABELS, VISUAL_EXIT_LABELS
 
 
 def animation_selection(field: str, value: str, duration_field: str, current_ms: int) -> dict[str, str | int]:
@@ -36,8 +36,8 @@ _SIGNAL_EFFECTS = (
 _LIGHT_GROUP = AnimationGroupSpec(
     key="light",
     tab_label="光影",
-    header_label="镜头光影",
-    values=("lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse", "neon_tube"),
+    header_label="光影特效",
+    values=("lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse", "neon_tube", "bell_echo"),
 )
 # 其余整行视觉特效归入消散破碎。
 _DISSOLVE_VISUAL_EFFECTS = tuple(
@@ -77,6 +77,7 @@ ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "wave_in",
             "stretch_in",
             "random_zoom",
+            *ENTRY_CHARACTER_MOTION_LABELS,
         ),
     ),
     AnimationGroupSpec(
@@ -120,6 +121,7 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "converge_out",
             "stretch_out",
             "random_zoom",
+            *EXIT_CHARACTER_MOTION_LABELS,
         ),
     ),
     AnimationGroupSpec(
@@ -172,6 +174,7 @@ ENTRY_ANIMATION_OPTIONS = (
     ("雪花飘入·实心", "snow_solid"),
     ("随机缩放", "random_zoom"),
     *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
+    *((label, key) for key, label in ENTRY_CHARACTER_MOTION_LABELS.items()),
 )
 
 EXIT_ANIMATION_OPTIONS = (
@@ -202,6 +205,7 @@ EXIT_ANIMATION_OPTIONS = (
     ("雪花飘出·实心", "snow_solid"),
     ("随机缩放", "random_zoom"),
     *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
+    *((label, key) for key, label in EXIT_CHARACTER_MOTION_LABELS.items()),
 )
 
 FX_SING_OPTIONS = (

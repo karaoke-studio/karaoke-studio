@@ -1956,7 +1956,7 @@ def test_p00_scanline_matches_gpu_raster(binary, application, case_id, tmp_path)
 SHAPE_TIMES = [199, 300, 500, 750, 1100, 1600, 1800, 2200]
 
 
-@pytest.mark.parametrize('shape', ['flame', 'bubble'])
+@pytest.mark.parametrize('shape', ['flame', 'bubble', 'guiding_star'])
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_scanline_shapes_negotiate_draw_and_seek(binary, project, shape, target, tmp_path):
     track, style = scanline_source(project)
@@ -1987,6 +1987,27 @@ def test_scanline_shapes_negotiate_draw_and_seek(binary, project, shape, target,
             'shape': ir['style']['scanline_shape'], 'schema': ir['skia_layout']['scanline_shape_schema'],
             'line': ir['skia_layout']['lines'][0],
         }, sort_keys=True), encoding='utf-8')
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_guiding_star_leaves_the_lyrics_clear_and_waits_during_a_pause(binary, project, target):
+    track, style = scanline_source(project, 'pause')
+    times = [300, 500, 750]  # The first note ends at 400, the next starts at 600.
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir_for(binary, (track, style)))
+        bare, _ = collect(process, times)
+        configure(process, ir_for(binary, (track, replace(style, scanline_shape='guiding_star'))))
+        lit, _ = collect(process, times, generation=2)
+    centers = []
+    for i in range(len(times)):
+        opaque = bare[i][..., 3] == 255
+        assert opaque.any() and np.array_equal(bare[i][opaque], lit[i][opaque])
+        # The bright part of the star stays below the letters and follows the next note.
+        bottom = np.where(opaque)[0].max()
+        xs = np.where(lit[i][bottom + 1:, :, 3] > 160)[1]
+        assert xs.size
+        centers.append(xs.mean())
+    assert centers[0] < centers[1] < centers[2]
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

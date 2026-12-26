@@ -46,6 +46,7 @@ from qfluentwidgets.components.widgets.menu import MenuAnimationType
 from .menu_category_tabs import MenuCategoryTabs
 
 from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.timing import ENTRY_CHARACTER_MOTION_LABELS, EXIT_CHARACTER_MOTION_LABELS
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
 from krok_helper.subtitle_render.engine.render.fill_brushes import (
     brush_for_fill,
@@ -236,6 +237,9 @@ class AnimationPreviewMeta:
 
 
 ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "star_drop": AnimationPreviewMeta(
+        ENTRY_CHARACTER_MOTION_LABELS["star_drop"], "星星掠过，字和注音依次垂落，可衔接「引路星」。", 3200),
+    "bell_echo": AnimationPreviewMeta("平安夜钟声", "两道金色光环从字后荡开，歌词轻摆后停稳。", 2800),
     "wind_dissolve": AnimationPreviewMeta("风化消散", "细屑沿所选方向聚拢，依次形成完整笔画。", 2500),
     "burn_erosion": AnimationPreviewMeta("燃烧侵蚀", "炽热的亮边沿所选方向扫过，沿途显出完整笔画。", 2500),
     "digital_dissolve": AnimationPreviewMeta("数字解体", "方块按退场的相反顺序在原位亮起，拼出整行歌词。", 2300),
@@ -293,6 +297,11 @@ ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
 }
 
 EXIT_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "candle_out": AnimationPreviewMeta(
+        EXIT_CHARACTER_MOTION_LABELS["candle_out"], "唱完后，烛光沿走字方向逐字点亮、熄灭，留下一缕轻烟。", 4100),
+    "star_return": AnimationPreviewMeta(
+        EXIT_CHARACTER_MOTION_LABELS["star_return"], "星星从行尾折返，沿途将文字和注音一起收进金色星光。", 3200),
+    "bell_echo": AnimationPreviewMeta("平安夜钟声", "歌词随钟声般的金色波纹轻摆，渐渐淡出。", 2800),
     "none": AnimationPreviewMeta("无", "直接消失清屏，不播放退场过渡动画。", 1800),
     "fade": AnimationPreviewMeta("淡出", "整行歌词平滑降低透明度淡出消失。", 2200),
     "pudding_bounce": AnimationPreviewMeta("布丁回弹", "整行微微下蹲，向上弹起并淡出。", 2200),

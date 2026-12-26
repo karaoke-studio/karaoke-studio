@@ -13,9 +13,11 @@ struct SignalTransition {
     int startMs, endMs;
     // Lyric cells the character exit staggers over; the volume group leaves with the first.
     int cellCount = 1;
+    std::optional<float> exitOpacity = std::nullopt;
 
     CharacterTransformState volumeAt(int time, int index, int count, float x, float y,
                                      const CharacterPivot& groupPivot, std::int64_t doneMs) const {
+        if (exitOpacity) return {.opacity = *exitOpacity};
         // Filling and entry stay per bar; every exit uses the whole group as one character.
         // The group sits before the first lyric cell, so it leaves on that cell's clock
         // (as the geometric exits below do). Ending with the last cell left it lit

@@ -128,7 +128,8 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
-        counts = {"basic": 3, "char": 8, "dissolve": 16, "signal": 8, "light": 7, "particle": 6}
+        char_count = 9 if expected_groups == ENTRY_ANIMATION_GROUPS else 10
+        counts = {"basic": 3, "char": char_count, "dissolve": 16, "signal": 8, "light": 8, "particle": 6}
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
@@ -161,7 +162,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
                     "数据解码", "乱码重组", "数字解体", "像素重构",
                 } == visible
             if group.key == "light":
-                assert visible == {"镜头对焦", "长曝光", "逆光显影", "棱镜色散", "胶片烧录", "月食", "霓虹灯管"}
+                assert visible == {"镜头对焦", "长曝光", "逆光显影", "棱镜色散", "胶片烧录", "月食", "霓虹灯管", "平安夜钟声"}
             if group.key == "particle":
                 assert {"星光闪烁", "涟漪光环", "符号飘出", "飘舞"} <= visible
 
@@ -536,6 +537,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "water_refraction", "mirror_flip",
             "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
             "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust",
+            "bell_echo", *(("star_drop",) if slide == "slide_in" else ("candle_out", "star_return")),
         ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.itemText(combo.findData("pudding_bounce")) == "布丁回弹"
@@ -589,11 +591,11 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
     assert [
         host._scanline_shape_combo.itemData(index)
         for index in range(host._scanline_shape_combo.count())
-    ] == ["band", "energy_pulse", "flame", "bubble", "image"]
+    ] == ["band", "energy_pulse", "flame", "bubble", "guiding_star", "image"]
     assert [
         host._scanline_shape_combo.itemText(index)
         for index in range(host._scanline_shape_combo.count())
-    ] == ["普通高亮", "能量脉冲", "烈焰棒", "水泡", "自定义图片"]
+    ] == ["普通高亮", "能量脉冲", "烈焰棒", "水泡", "引路星", "自定义图片"]
     # 粒子速度调整：项目通用 slider+输入框复合控件，-1000~1000%，默认 0。
     assert isinstance(host._fx_speed_control, CanvasSliderSpinBox)
     assert host._fx_speed_control.input_range() == (-1000, 1000)

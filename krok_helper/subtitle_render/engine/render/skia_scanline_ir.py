@@ -16,7 +16,7 @@ def suppress_inactive_scanline_bands(ir, plan):
         if not line.get('scanline'):
             continue
         look = item.layout_style
-        inactive_vertical_shape = look.vertical and (
+        inactive_vertical_shape = look.vertical and look.scanline_geometry_shape != 'guiding_star' and (
             look.scanline_geometry_shape != 'band' or look.scanline_mode not in {'color', 'brighten', 'follow_before', 'follow_after'})
         if line.get('karaoke_anim') != 'no_wipe' and not inactive_vertical_shape:
             continue
@@ -102,6 +102,8 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
             singing = index in vertical_singing_tracks
             palette = (look.scanline_mode in {'brighten', 'follow_before', 'follow_after'}
                        and (ordinary or (motion and singing)))
+            if look.scanline_geometry_shape == 'guiding_star':
+                shapes.add(look.scanline_geometry_shape)
             vertical_band = True
             reverse_vertical_band |= source.wipe_reverse
             moving_vertical_band |= motion and not singing

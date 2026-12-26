@@ -67,9 +67,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                                        : LineAnimation::State{1.f, 0.f, 0.f};
     const auto placement = line.translationAt(tMs);
     const auto paintShift = SkPoint::Make(animation.dx + placement.x(), animation.dy + placement.y());
-    const SignalTransition signalTransition{line.characterFade, line.characterGeometry, line.singingScale,
-                                            line.utopiaTransition, line.characterMotionCenter, line.startMs, line.endMs,
-                                            int(line.cells.size())};
+    SignalTransition signalTransition{line.characterFade, line.characterGeometry, line.singingScale,
+                                      line.utopiaTransition, line.characterMotionCenter, line.startMs, line.endMs,
+                                      int(line.cells.size())};
     const bool decoratedLamp = line.shapeSignal && line.shapeSignal->decoration;
     const auto drawDecoratedLamp = [&] {
         const auto entry = line.animation.entryAt(tMs, line.startMs);
@@ -111,8 +111,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                      1.f - animation.squash * std::min(.18f, limit / std::max(b.height(), 1.f)));
         canvas.translate(-b.centerX(), -b.bottom());
     }
-    const bool geometryPhase = line.geometryOwnsPose
-        && line.characterGeometry.inWindow(tMs, line.startMs, line.endMs);
     const bool rubyGeometryPhase = line.rubyGeometryComposition
         && line.characterGeometry.inWindow(tMs, line.startMs, line.endMs);
     const bool hasParticleEntryGlow = line.particleEntryGlow != ParticleEntryGlow::None;
@@ -153,8 +151,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const bool geometry = line.characterGeometry.active();
     // The opacity-only character transition owns the entry window.
     const int fadeSide = line.characterFade.side(tMs, line.startMs, line.endMs);
-    const bool utopia = !geometryPhase && (line.singingScale.active || line.utopiaTransition.active())
-        && fadeSide == 0;
+    const auto characterFrame = line.characterMotion ? line.characterMotion->at(tMs) : CharacterMotion::Frame{};
+    const auto usesUtopia = [&](int time, int side) {
+        return (line.singingScale.active || line.utopiaTransition.active()) && side == 0
+            && !(line.geometryOwnsPose && line.characterGeometry.inWindow(time, line.startMs, line.endMs));
+    };
+    const bool utopia = !characterFrame.active() && usesUtopia(tMs, fadeSide);
     const bool utopiaEntry = utopia && line.utopiaTransition.inEntryWindow(tMs, line.startMs);
     const bool rubyUtopiaEntry = utopiaEntry && !line.rubyGroups.empty();
     const bool fadeActive = fadeSide != 0;
@@ -173,17 +175,17 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // Like the GPU, a spinning or dripping cell blurs its glow before taking its pose.
     const bool warpingLine = fadeActive && (fadeSide < 0 ? line.characterFade.entryKind
                                                          : line.characterFade.exitKind) != CharacterFade::Kind::Fade;
-    const bool movingGlow = compositingSpin || compositingDrip || warpingLine;
+    const bool movingGlow = compositingSpin || compositingDrip || warpingLine || characterFrame.active();
     const bool pudding = line.singingScale.puddingStrength > 0.f;
     const SingingScale readingScale = pudding ? SingingScale{} : line.singingScale;
     const SingingScale rubyScale = utopia ? readingScale : SingingScale{};
-    const bool movingCells = line.characterFade.transforms() || geometry || utopia;
+    const bool movingCells = line.characterFade.transforms() || geometry || utopia || characterFrame.active();
     // Move the path independently of paint anchored to the line or canvas.
     const bool lineBodyShader = line.beforeGradient || line.afterGradient
         || line.images.body[0] || line.images.body[1];
     // Signals, particles and stroke flashes can extend outside the text paint bounds.
     const bool dynamicPaint = movingCells || line.volumeSignal || (line.shapeSignal && !decoratedLamp)
-        || !line.particles.empty() || line.hasStrokeFlash
+        || !line.particles.empty() || line.hasStrokeFlash || line.scanline.shape.guidingStar()
         || line.postFilters.lineBoil() != nullptr;
     // A glow composited into a layer is not cached: the blurred passes take
     // the layer's format, which the cache does not reproduce.
@@ -210,23 +212,23 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.saveLayerAlphaf(bounds, lineOpacity);
         }
     }
-    const auto rawProgress = [&](const Cell& cell) {
-        if (line.wipeRightToLeft && tMs <= (cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs))
+    const auto progressAt = [&](const Cell& cell, int time) {
+        if (line.wipeRightToLeft && time <= (cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs))
             return 0.f;
         if (line.noWipe) {
             // The existing GPU's Before phase wins at the initial sample,
             // including a zero-duration cell. Switch on the next sample.
             const int start = cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs;
-            if (tMs <= start) return 0.f;
+            if (time <= start) return 0.f;
             if (!cell.wipePoints.empty())
-                return tMs >= cell.wipePoints.back().timeMs
+                return time >= cell.wipePoints.back().timeMs
                     ? cell.wipePoints.back().position : cell.wipePoints.front().position;
-            return tMs >= cell.endMs ? 1.f : 0.f;
+            return time >= cell.endMs ? 1.f : 0.f;
         }
         return !cell.wipePoints.empty()
-            ? krok::subtitle::native::effects::wipePositionAt(cell.wipePoints, tMs)
-            : (cell.endMs == cell.startMs ? (tMs >= cell.startMs ? 1.f : 0.f)
-               : std::clamp(float(double(tMs) - cell.startMs) / float(double(cell.endMs) - cell.startMs), 0.f, 1.f));
+            ? krok::subtitle::native::effects::wipePositionAt(cell.wipePoints, time)
+            : (cell.endMs == cell.startMs ? (time >= cell.startMs ? 1.f : 0.f)
+               : std::clamp(float(double(time) - cell.startMs) / float(double(cell.endMs) - cell.startMs), 0.f, 1.f));
     };
     // Cells are already in singing order; this flag only chooses the physical front.
     // Vertical lines wipe along y over the fixed cell box (reverse: bottom to top).
@@ -248,6 +250,72 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         CharacterTransformState transform;
         std::optional<SkPath> animatedInk;
     };
+    const auto puddingPose = [&](const CharacterTransformState& pose, int time, bool singing) {
+        return pudding && pose.transformed && singing && !pose.utopiaExit
+            && !line.utopiaTransition.inEntryWindow(time, line.startMs);
+    };
+    // Past star locations need exactly the same wipe and pose as the words,
+    // but no glyph outlines, material filters or drawing work.
+    const auto cellAt = [&](std::size_t index, int time, bool singing, CharacterMotion::Frame effect) {
+        const auto& cell = paintCells[index];
+        float progress = progressAt(cell, time);
+        float edge = front(cell, progress);
+        if (cell.adjustedWipeEnd) {
+            const int start = cell.wipePoints.front().timeMs, end = cell.wipePoints.back().timeMs;
+            const Cell* next = index+1 < line.cells.size() ? &line.cells[index+1] : nullptr;
+            const int followingEnd = next ? (next->wipePoints.empty() ? next->endMs : next->wipePoints.back().timeMs) : end;
+            const bool wiping = (start < time && time < end && start != end)
+                || (next && start < time && time < followingEnd && start != followingEnd);
+            if (!wiping) {
+                progress = time <= start ? 0.f : 1.f;
+                edge = front(cell, progress);
+            } else if (time > end && next) {
+                // N3 delegates the finishing cell's clip to its following
+                // cell (next in singing order) until that cell completes.
+                edge = front(*next, progressAt(*next, time));
+                const float covered = line.wipeRightToLeft ? high(cell)-edge : edge-low(cell);
+                progress = std::clamp(covered/std::max(high(cell)-low(cell), 1.f), 0.f, 1.f);
+            }
+        }
+        // The existing GPU's N3 phase classification, used only for paint order.
+        const int start = wipeStart(cell), end = wipeEnd(cell);
+        bool wiping = start < time && time < end && start != end;
+        if (!wiping && index+1 < line.cells.size()) {
+            const int followingEnd = wipeEnd(line.cells[index+1]);
+            wiping = start < time && time < followingEnd && start != followingEnd;
+        }
+        const auto transform = [&] {
+            if (effect.active()) return line.characterMotion->pose(effect, index);
+            if (singing) {
+                const int following = line.utopiaTransition.leave ? line.followingDone[index] : 0;
+                const auto pose = line.utopiaTransition.at(time, line.startMs, int(index), int(line.cells.size()),
+                                                           following, cell.pivot, line.singingScale, start, end);
+                // Guides follow entry and exit, but keep their size during singing.
+                if (cell.bitmap && !line.utopiaTransition.inEntryWindow(time, line.startMs) && !pose.utopiaExit) return CharacterTransformState{};
+                return pose;
+            }
+            // Like the GPU, a zoom pulse keeps shrinking back while an exit
+            // transition takes the cell (it multiplies into the exit pose).
+            const auto zoom = line.singingScale.active && line.singingScale.zoomPulse
+                ? line.singingScale.at(time, cell.startMs, cell.endMs, cell.pivot) : CharacterTransformState{};
+            if (geometry && line.characterFade.side(time, line.startMs, line.endMs) == 0)
+                return line.characterGeometry.at(time, line.startMs, line.endMs,
+                                                 int(index), int(line.cells.size()), cell.pivot,
+                                                 line.characterMotionCenter, false,
+                                                 zoom.transformed ? zoom.matrix.getScaleX() : 1.f);
+            auto faded = characterTransformAt(line.characterFade, time, line.startMs, line.endMs,
+                                              int(index), int(line.cells.size()), cell.pivot);
+            if (zoom.transformed && line.characterFade.side(time, line.startMs, line.endMs) > 0) {
+                faded.matrix.preConcat(zoom.matrix);
+                faded.transformed = true;
+            }
+            return faded;
+        }();
+        if (line.vertical && time < end && puddingPose(transform, time, singing))
+            edge = transform.matrix.mapPoint({0, edge}).y();
+        return State{progress, edge, wiping ? Phase::Wiping : (time <= start ? Phase::Before : Phase::After),
+                     transform, {}};
+    };
     std::vector<State> states;
     states.reserve(line.cells.size());
     // Slow rebounds can overlap. Limit ruby lookups to moving cells and
@@ -257,73 +325,22 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
 
     for (std::size_t index = 0; index < line.cells.size(); ++index) {
         const auto& cell = paintCells[index];
-        float progress = rawProgress(cell);
-        float edge = front(cell, progress);
-        if (cell.adjustedWipeEnd) {
-            const int start = cell.wipePoints.front().timeMs, end = cell.wipePoints.back().timeMs;
-            const Cell* next = index+1 < line.cells.size() ? &line.cells[index+1] : nullptr;
-            const int followingEnd = next ? (next->wipePoints.empty() ? next->endMs : next->wipePoints.back().timeMs) : end;
-            const bool wiping = (start < tMs && tMs < end && start != end)
-                || (next && start < tMs && tMs < followingEnd && start != followingEnd);
-            if (!wiping) {
-                progress = tMs <= start ? 0.f : 1.f;
-                edge = front(cell, progress);
-            } else if (tMs > end && next) {
-                // N3 delegates the finishing cell's clip to its following
-                // cell (next in singing order) until that cell completes.
-                edge = front(*next, rawProgress(*next));
-                const float covered = line.wipeRightToLeft ? high(cell)-edge : edge-low(cell);
-                progress = std::clamp(covered/std::max(high(cell)-low(cell), 1.f), 0.f, 1.f);
-            }
-        }
-        // The existing GPU's N3 phase classification, used only for paint order.
-        const int start = wipeStart(cell), end = wipeEnd(cell);
-        bool wiping = start < tMs && tMs < end && start != end;
-        if (!wiping && index+1 < line.cells.size()) {
-            const int followingEnd = wipeEnd(line.cells[index+1]);
-            wiping = start < tMs && tMs < followingEnd && start != followingEnd;
-        }
-        const auto transform = [&] {
-            if (utopia) {
-                const int following = line.utopiaTransition.leave ? line.followingDone[index] : 0;
-                const auto pose = line.utopiaTransition.at(tMs, line.startMs, int(index), int(line.cells.size()),
-                                                           following, cell.pivot, line.singingScale, start, end);
-                // Guides follow entry and exit, but keep their size during singing.
-                if (cell.bitmap && !utopiaEntry && !pose.utopiaExit) return CharacterTransformState{};
-                return pose;
-            }
-            // Like the GPU, a zoom pulse keeps shrinking back while an exit
-            // transition takes the cell (it multiplies into the exit pose).
-            const auto zoom = line.singingScale.active && line.singingScale.zoomPulse
-                ? line.singingScale.at(tMs, cell.startMs, cell.endMs, cell.pivot) : CharacterTransformState{};
-            if (geometry && line.characterFade.side(tMs, line.startMs, line.endMs) == 0)
-                return line.characterGeometry.at(tMs, line.startMs, line.endMs,
-                                                 int(index), int(line.cells.size()), cell.pivot,
-                                                 line.characterMotionCenter, false,
-                                                 zoom.transformed ? zoom.matrix.getScaleX() : 1.f);
-            auto faded = characterTransformAt(line.characterFade, tMs, line.startMs, line.endMs,
-                                              int(index), int(line.cells.size()), cell.pivot);
-            if (zoom.transformed && line.characterFade.side(tMs, line.startMs, line.endMs) > 0) {
-                faded.matrix.preConcat(zoom.matrix);
-                faded.transformed = true;
-            }
-            return faded;
-        }();
-        if (pudding && transform.transformed && utopia && !utopiaEntry && !transform.utopiaExit) {
+        auto& state = states.emplace_back(cellAt(index, tMs, utopia, characterFrame));
+        const auto& transform = state.transform;
+        if (puddingPose(transform, tMs, utopia)) {
             puddingBegin = std::min(puddingBegin, index);
             puddingEnd = index + 1;
-            if (tMs < end) {
-                if (!puddingFront) puddingFront = index;
-                if (line.vertical) edge = transform.matrix.mapPoint({0, edge}).y();
-            }
+            if (tMs < wipeEnd(cell) && !puddingFront) puddingFront = index;
         }
-        std::optional<SkPath> animatedInk;
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
             && (cell.outline || cell.outerOutline || cell.bodyPaintIndex >= 0 || lineBodyShader
                 || transform.glowAlpha > 0 || !line.glow.empty() || !line.roleGlows.empty() || line.hasStrokeFlash))
-            animatedInk = cell.path.makeTransform(transform.matrix);
-        states.push_back({progress, edge, wiping ? Phase::Wiping : (tMs <= start ? Phase::Before : Phase::After),
-                          transform, std::move(animatedInk)});
+            state.animatedInk = cell.path.makeTransform(transform.matrix);
+    }
+    // The bars stay on the left; match the adjacent letter in either exit direction.
+    if (characterFrame.leaving() && line.volumeSignal && !states.empty()) {
+        const auto& adjacent = line.wipeRightToLeft ? states.back() : states.front();
+        signalTransition.exitOpacity = adjacent.transform.opacity;
     }
     enum class Layer { OuterOutline, Outline, Body };
     using PhaseShaders = std::array<sk_sp<SkShader>, 2>;
@@ -335,20 +352,21 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         for (std::size_t index = 0; index < line.cells.size(); ++index)
             if (states[index].phase == Phase::Wiping) paintCell(index, Phase::Wiping);
     };
+    const auto posedEdge = [&](const Cell& cell, const CharacterTransformState& transform, int time, bool singing) {
+        const bool useCellProgress = line.noWipe || (singing && time <= wipeEnd(cell));
+        const float ratio = transform.utopiaExit ? 1.f
+            : useCellProgress ? progressAt(cell, time)
+            : transformedWipeRatio(cell.wipePoints, cell.adjustedWipeEnd, wipeStart(cell), wipeEnd(cell), time);
+        const float origin = singing && !line.rubyGroups.empty()
+            ? line.rubySingingOrigin : std::min(line.cells.front().pivot.layoutLeft, line.cells.back().pivot.layoutLeft);
+        return transformedWipeEdge(origin, transform.matrix.mapPoint({cell.pivot.inkLeft, 0}).x(),
+            transform.matrix.mapPoint({cell.pivot.inkRight, 0}).x(), ratio, cell.pivot.wipePad, line.wipeRightToLeft);
+    };
     const auto transformedEdge = [&](std::size_t index) {
         auto owner = index;
         if (tMs > wipeEnd(line.cells[index]) && index + 1 < line.cells.size() && !line.cells[index + 1].path.isEmpty())
             owner = index + 1;
-        const auto& cell = line.cells[owner];
-        const auto& transform = states[owner].transform;
-        const bool useCellProgress = line.noWipe || (utopia && tMs <= wipeEnd(cell));
-        const float ratio = transform.utopiaExit ? 1.f
-            : useCellProgress ? rawProgress(cell)
-            : transformedWipeRatio(cell.wipePoints, cell.adjustedWipeEnd, wipeStart(cell), wipeEnd(cell), tMs);
-        const float origin = utopia && !line.rubyGroups.empty()
-            ? line.rubySingingOrigin : std::min(line.cells.front().pivot.layoutLeft, line.cells.back().pivot.layoutLeft);
-        return transformedWipeEdge(origin, transform.matrix.mapPoint({cell.pivot.inkLeft, 0}).x(),
-            transform.matrix.mapPoint({cell.pivot.inkRight, 0}).x(), ratio, cell.pivot.wipePad, line.wipeRightToLeft);
+        return posedEdge(line.cells[owner], states[owner].transform, tMs, utopia);
     };
     // bitmap_guide_schema=1: the existing GPU draws a bitmap guide (glow, then
     // image) in the body pass. A wiping guide clips each side around its own
@@ -399,7 +417,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             draw(guide.wipes() && phase == Phase::After);
             return;
         }
-        float edge = front(cell, rawProgress(cell));
+        float edge = front(cell, progressAt(cell, tMs));
         if (guide.usesLineFront() && line.bitmapLineFrontOrigin) {
             // A guide displaced from the lyric row keeps its own box and takes
             // the owning line's wipe position while its before/after parts draw.
@@ -407,7 +425,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                                  line.wipeRightToLeft, line.vertical);
         } else if (tMs > wipeEnd(cell)) {
             if (index + 1 < line.cells.size() && !line.cells[index + 1].path.isEmpty()) {
-                edge = front(line.cells[index + 1], rawProgress(line.cells[index + 1]));
+                edge = front(line.cells[index + 1], progressAt(line.cells[index + 1], tMs));
             } else {
                 auto points = cell.wipePoints;
                 if (points.size() < 2) points = {{cell.startMs, 0.f}, {cell.endMs, 1.f}};
@@ -478,6 +496,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         }
     }
     using PhaseFlags = std::array<bool, 2>;
+    const auto animatedWipe = [&](const State& state, bool singing) {
+        return !line.vertical && (singing || (line.transformedWipe && state.transform.transformed))
+            && state.phase == Phase::Wiping;
+    };
     const auto drawCell = [&](std::size_t index, Layer layer, const PhaseShaders& shaders, const PhaseFlags& glyph) {
         const auto& cell = paintCells[index];
         if (cell.bitmap) {
@@ -493,8 +515,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         if (opacity <= 0) return;
         // The outline can reach beyond the integer wipe padding, just as
         // the vertical glyph can reach beyond its fixed cell.
-        const bool animatedClip = !line.vertical && (utopia || (line.transformedWipe && transform.transformed))
-            && phase == Phase::Wiping;
+        const bool animatedClip = animatedWipe(states[index], utopia);
         const float clipEdge = animatedClip ? transformedEdge(index) : edge;
         const bool atFront = (line.vertical || drawOutline || animatedClip) && phase == Phase::Wiping;
         const bool before = !atFront && progress == 0;
@@ -521,6 +542,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             paint.setShader(shader);
             paint.setColor(shader ? SK_ColorWHITE : drawOutline ? (sung ? stroke->after : stroke->before)
                                                                : (sung ? cell.after : cell.before));
+            if (!drawOutline && characterFrame.entering()) paint.setColorFilter(line.characterMotion->entryTint(characterFrame, index));
             if ((particleExitFade || symbolEntryGlow) && opacity < 1.f && !transform.transformed && !shader) {
                 // Sample stroke coverage before applying the fixed-point fade.
                 // Round the painted pass before blending it into the target.
@@ -718,7 +740,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     };
     const auto rubyPose = [&](const PreparedWipeGroup& group) {
         const auto owner = group.fadeOwner();
-        if (rubyGeometryPhase && owner) return states[*owner].transform.matrix;
+        if ((characterFrame.active() || rubyGeometryPhase) && owner) return states[*owner].transform.matrix;
         if (fadeActive && owner && group.drips() && states[*owner].transform.transformed)
             return states[*owner].transform.matrix;
         return fadeActive && owner ? group.spinMatrix(states[*owner].transform) : SkMatrix::I();
@@ -728,7 +750,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const bool hasGlow = !line.glow.empty() || !line.roleGlows.empty() || line.hasRubyGlow();
     const bool utopiaExitGlow = line.utopiaTransition.leave
         && (line.hasRubyGlow() || !line.bodyGlowTransitionBounds.isEmpty());
-    const bool opacityTransition = (line.characterFade.active() || rubyGeometryPhase || utopiaExitGlow)
+    const bool opacityTransition = (line.characterFade.active() || rubyGeometryPhase || utopiaExitGlow || characterFrame.active())
         && (hasGlow || !line.rubyGroups.empty())
         && std::ranges::any_of(states, [](const State& state) {
             return state.transform.opacity > 0.f && state.transform.opacity < 1.f;
@@ -748,10 +770,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const bool subByteFade = canonicalFadeGlow && std::ranges::none_of(states, [](const State& state) {
         return state.transform.opacity * 255.f >= 1.5f;
     });
-    if (opacityTransition && !particleExitFade && !particleEntryGlow && (!rubyExitFade || subByteFade)) {
+    if (opacityTransition && !characterFrame.leaving() && !particleExitFade && !particleEntryGlow && (!rubyExitFade || subByteFade)) {
         // Volume bars and plain lamps are drawn inside this layer but lie outside the text paint bounds.
         const bool signalsInLayer = line.volumeSignal || (line.shapeSignal && !decoratedLamp);
-        const auto* bounds = line.characterFade.transforms() || rubyGeometryPhase || utopiaExitGlow || signalsInLayer
+        const auto* bounds = characterFrame.active() || line.characterFade.transforms() || rubyGeometryPhase || utopiaExitGlow || signalsInLayer
             ? nullptr : &line.paintBounds;
         layered = true;
         canvas.saveLayer(SkCanvas::SaveLayerRec(bounds, nullptr, SkCanvas::kF16ColorType));
@@ -771,7 +793,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // The history may include an earlier pose even if this frame is stationary.
     std::optional<SkAutoCanvasRestore> filterClip;
     if ((filter || accumulate) && !historySample && !line.paintBounds.isEmpty() && !movingCells
-        && !line.volumeSignal && !line.hasStrokeFlash && !line.scanline.energyPulse && !line.postFilters.lineBoil()
+        && !line.volumeSignal && !line.hasStrokeFlash && !line.scanline.shape.guidingStar() && !line.scanline.energyPulse && !line.postFilters.lineBoil()
         && PostFilterLayer::supportsBounds(canvas)
         && (!accumulate || (!line.animation.active() && line.translations.empty()
                             && !line.singingScale.active && !line.utopiaTransition.active()
@@ -814,6 +836,13 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // 手绘跳线单独描出正文和音量柱的外缘，其余滤镜按列表顺序处理整句。
     auto boilFilter = line.postFilters.lineBoilFilter(tMs, line.startMs, line.endMs);
     if (filter) postFilterRestore.emplace(canvas, std::move(filter), line.postFilters.extraReach());
+    // Tint only this line, below the returning star or the flame and smoke.
+    // Its color layer also provides the F16 surface needed for the staggered fade.
+    std::optional<PostFilterLayer> exitLayer;
+    if (characterFrame.exit > 0.f && std::ranges::any_of(states, [](const State& s) { return s.transform.opacity > 0.f; })) {
+        exitLayer.emplace(canvas, line.characterMotion->exitTint(characterFrame), 0.f, PostFilterLayer::Mode::TintF16);
+        layered = true;
+    }
     // Draw shadows underneath glows so soft/dark shadows do not darken bright outer halos.
     const bool posedShadow = utopia || (titleOpacity >= 1.f
         && std::ranges::any_of(states, [](const State& state) {
@@ -1069,6 +1098,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             drawLayer(Layer::Outline, line.images.outline, line.materials.outline,
                       {line.beforeOutlineGradient, line.afterOutlineGradient});
         drawLayer(Layer::Body, line.images.body, line.materials.body, {line.beforeGradient, line.afterGradient});
+        if (characterFrame.entering()) paint.setColorFilter(nullptr);
     };
     if (boilFilter) {
         // 离屏层只产生正文外缘的一圈笔触。原字与扫色继续直接画到目标，避免二次栅格量化；
@@ -1078,6 +1108,53 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         if (line.volumeSignal)
             line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift, VolumeSignal::Pass::Contour);
         boil.finish();
+    }
+    if (characterFrame.active()) {
+        if (characterFrame.entering()) line.characterMotion->drawStar(canvas, characterFrame);
+        for (std::size_t i = 0; i < states.size(); ++i)
+            line.characterMotion->drawBehind(canvas, characterFrame, i, states[i].transform);
+    }
+    const bool passToExit = line.characterMotion && line.characterMotion->takesGuide();
+    if ((!characterFrame.active() || (characterFrame.leaving() && passToExit)) && line.scanline.shape.guidingStar()
+        && !line.bodyInk.isEmpty() && !line.cells.empty()) {
+        const auto& star = line.scanline.shape;
+        const int start = wipeStart(line.cells.front()), end = wipeEnd(line.cells.back());
+        const auto sample = [&](int time) -> std::optional<ScanlineShape::StarSample> {
+            if (time < start || time < line.startMs) return std::nullopt;
+            if (time >= end) {
+                if (passToExit && time < line.characterMotion->exitStart())
+                    return ScanlineShape::StarSample{line.characterMotion->guideRest(), 1.f, line.scanline.guideEndpoint(true)};
+                return std::nullopt;
+            }
+            const float attack = line.characterMotion && line.characterMotion->handoff() ? 1.f : float(time - start) / 65.f;
+            const float release = passToExit ? 1.f : float(end - time) / 95.f;
+            const float alpha = std::clamp(std::min(attack, release), 0.f, 1.f);
+            std::size_t restingCell = 0;
+            for (std::size_t i = 0; i < line.cells.size(); ++i) {
+                const auto& cell = line.cells[i];
+                if (cell.path.isEmpty() || time < wipeStart(cell)) continue;
+                restingCell = i;
+                if (time >= wipeEnd(cell)) continue;
+                const bool singing = usesUtopia(time, line.characterFade.side(time, line.startMs, line.endMs));
+                const auto state = cellAt(i, time, singing, {});
+                const float edge = animatedWipe(state, singing)
+                    ? posedEdge(cell, state.transform, time, singing) : state.edge;
+                const float cross = line.characterMotion ? line.characterMotion->guideEdge(line.starEdge, state.progress) : line.starEdge;
+                return ScanlineShape::StarSample{star.starCenter(edge, cross, state.progress, line.vertical),
+                                                 alpha * state.transform.opacity, line.scanline.guideColor(i)};
+            }
+            // Gaps and timed spaces share the flame's resting front, without a bounce.
+            const auto edge = line.scanline.frontAt(line.cells, time, line.inkStart, false);
+            if (!edge) return std::nullopt;
+            return ScanlineShape::StarSample{star.starCenter(*edge, line.starEdge, 0.f, line.vertical), alpha,
+                                             line.scanline.guideColor(restingCell)};
+        };
+        // Once the exit owns the head, let the guide's actual trail fade behind it.
+        if (characterFrame.leaving())
+            star.drawGuide(canvas, line.characterMotion->exitStart() - 1, line.vertical, line.wipeRightToLeft,
+                           sample, characterFrame.exit / CharacterMotion::returnTrailSpan);
+        else
+            star.drawGuide(canvas, tMs, line.vertical, line.wipeRightToLeft, sample);
     }
     drawGlyphPaint();
     // The GPU repaints the sweeping cells after the body.
@@ -1194,8 +1271,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         group.draw(canvas, tMs, rubyScale, line.rubySingingOrigin, rubyOpacity(group), wipeViewportHeight,
                    rubyPose(group), ownerPivot, rubyEntryScale(group));
     }
-    // Filter the bars and lyrics together so spatial effects are continuous across the line.
-    // Front particles, scanline columns/images and signal lamps remain outside.
+    // Post-filters include the lyrics, volume bars and guiding star so the star
+    // keeps the same appearance when it takes over from the entry animation.
+    // Front particles, flame and bubble scanlines, scanline images and signal lamps stay outside.
     const bool filtered = postFilterRestore || accumulate || historySample;
     const auto drawReadingScanlines = [&] {
         if (!line.scanline.rubyHighlight || !line.scanline.repaintsGlyphs()
@@ -1205,9 +1283,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             group.drawScanline(canvas, line.scanline, tMs, readingScale, line.rubySingingOrigin);
         }
     };
+    const bool paintVolumeWithText = filtered || exitLayer.has_value();
+    if (filtered) drawReadingScanlines();
+    if (paintVolumeWithText && line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
+    if (exitLayer) exitLayer->finish();
+    if (characterFrame.leaving()) line.characterMotion->drawExit(canvas, characterFrame);
     if (filtered) {
-        drawReadingScanlines();
-        if (line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
         if (postFilterRestore) postFilterRestore->finish(&filterCache_, line.postFilters.rasterKey(pass, tMs));
         if (historySample) return;
         if (accumulation) {
@@ -1225,7 +1306,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         drawSingParticles(canvas, line.particles, tMs, true, line.vertical, sampledKind, quantizedKind);
     }
     if (!filtered) drawReadingScanlines();
-    if (line.scanline.shape && !line.bodyInk.isEmpty()) {
+    if (line.scanline.shape && !line.scanline.shape.guidingStar() && !line.bodyInk.isEmpty()) {
         if (auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
             if (puddingFront)
                 front = line.vertical ? states[*puddingFront].edge : transformedEdge(*puddingFront);
@@ -1235,7 +1316,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 line.scanline.shape.draw(canvas, tMs, *front, line.bodyInk, line.rubyInkTop);
         }
     }
-    if (!filtered && line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
+    if (!paintVolumeWithText && line.volumeSignal) line.volumeSignal->draw(canvas, tMs, signalTransition, paintShift);
     if (decoratedLamp) {
         // Decorated lamps have their own countdown and share only the line's entry pose.
         restore.restore();

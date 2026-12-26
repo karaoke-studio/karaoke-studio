@@ -11,23 +11,23 @@ from typing import Literal, Optional
 LineBreakKind = Literal["none", "page", "paragraph"]
 EntryAnimation = Literal[
     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
-    "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in",
+    "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "star_drop",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
     "signal_glitch", "vhs_rewind", "hologram", "data_decode", "text_scramble", "pixel_rebuild", "dimension_slash", "black_hole",
     "space_fold", "water_refraction", "mirror_flip",
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
-    "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust",
+    "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
 ExitAnimation = Literal[
     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
-    "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out",
+    "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "candle_out", "star_return",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
     "signal_glitch", "vhs_rewind", "hologram", "data_decode", "text_scramble", "pixel_rebuild", "dimension_slash", "black_hole",
     "space_fold", "water_refraction", "mirror_flip",
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
-    "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust",
+    "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -63,6 +63,7 @@ VISUAL_EXIT_LABELS = {
     "water_mist": "水波凝聚",
     "stardust": "星尘消散",
     "iridescent_dust": "幻彩星尘",
+    "bell_echo": "平安夜钟声",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",
@@ -96,6 +97,11 @@ def resolved_wind_direction(value: object, vertical: bool) -> str:
     """把随书写方向的选项转换成渲染或样片需要的屏幕方向。"""
     direction = normalized_wind_direction(value)
     return ("down" if vertical else "right") if direction == "writing" else direction
+
+# 逐字运动按设置的入退场时长编排。
+ENTRY_CHARACTER_MOTION_LABELS = {"star_drop": "星光垂落"}
+EXIT_CHARACTER_MOTION_LABELS = {"candle_out": "吹熄烛光", "star_return": "星光回掠"}
+CHARACTER_MOTION_ANIMS: frozenset[str] = frozenset(ENTRY_CHARACTER_MOTION_LABELS | EXIT_CHARACTER_MOTION_LABELS)
 
 # 逐字几何变换类入场：进入 _paint_line_with_character_transition 的通用变换分支
 # （dx/dy/rotation/scale 七元组），N3 语义之外的自研档位。

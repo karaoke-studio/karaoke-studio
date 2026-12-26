@@ -37,6 +37,17 @@ struct ScanlineBand {
     ScanlineGradients gradients;
     bool energyPulse = false;
 
+    // Cells in singing order share one color per run. Fixed palettes need no table.
+    std::vector<SkColor> guideColors;
+    std::optional<SkColor> guideColor(std::size_t index) const {
+        if (guideColors.empty()) return std::nullopt;
+        return guideColors[index];
+    }
+    std::optional<SkColor> guideEndpoint(bool end) const {
+        if (guideColors.empty()) return std::nullopt;
+        return end ? guideColors.back() : guideColors.front();
+    }
+
     bool repaintsGlyphs() const { return !image || image->showBand; }
 
     // Band clips are snapped to whole pixels: Ganesh resolves a fractional

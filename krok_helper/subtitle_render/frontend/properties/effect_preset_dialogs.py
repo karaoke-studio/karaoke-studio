@@ -91,6 +91,7 @@ _SCANLINE_SHAPE_LABELS = {
     "energy_pulse": "能量脉冲",
     "flame": "烈焰棒",
     "bubble": "水泡",
+    "guiding_star": "引路星",
     "image": "自定义图片",
 }
 _LIT_STYLE_LABELS = {

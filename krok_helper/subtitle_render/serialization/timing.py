@@ -8,6 +8,8 @@ from typing import Optional
 from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
+    ENTRY_CHARACTER_MOTION_LABELS,
+    EXIT_CHARACTER_MOTION_LABELS,
     SING_FX_KINDS,
     normalized_wind_direction,
     GuideSymbol,
@@ -228,12 +230,12 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
     if exit_ == "spectrum_rebuild":
         exit_ = "fade"
     valid_entry = {
-        *VISUAL_EXIT_LABELS,
+        *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
         "inherit", "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
         "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
     valid_exit = {
-        *VISUAL_EXIT_LABELS,
+        *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
         "inherit", "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
         "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
