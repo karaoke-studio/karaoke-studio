@@ -309,8 +309,11 @@ struct StaticShadow {
                     SkAutoCanvasRestore side(&canvas, !vertical && wiping);
                     if (!vertical && wiping) clipViewportWipe(canvas, horizontalShadowClip(*pose.edge, sung, reverse), 0.f);
                     if (width > 0) {
-                        if (pose.transform.transformed) drawFixedOutline(canvas, path, paint, width);
-                        else if (cell.outerOutline) canvas.drawPath(cell.outerOutline->path, paint);
+                        if (pose.transform.transformed) {
+                            // The fixed stroke replaces the shadow brush's stroke width.
+                            // Restore the spread on both sides of the moving outline.
+                            drawFixedOutline(canvas, path, paint, width + 2.f * state.spread);
+                        } else if (cell.outerOutline) canvas.drawPath(cell.outerOutline->path, paint);
                         else if (cell.outline) canvas.drawPath(cell.outline->path, paint);
                     }
                     canvas.drawPath(path, paint);
