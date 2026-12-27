@@ -3627,7 +3627,7 @@ def plan_line_bursts(
                 emit_span=0.9,
             )
     elif style.sing_fx in ("note", "heart"):
-        # 唱字音符/爱心：每字 3 颗、按造型预设拆条发射（多 sprite 预设，
+        # 唱字音符/爱心：默认每字 3 颗、按造型预设拆条发射（多 sprite 预设，
         # 经验 §3.5）；窗口延伸到轨迹自然播完，换字后余韵继续。
         for char_index, (start_ms, end_ms) in enumerate(char_windows):
             duration = int(end_ms) - int(start_ms)
@@ -3638,7 +3638,7 @@ def plan_line_bursts(
             _emit_note_family(
                 style.sing_fx, char_index, int(start_ms),
                 int(start_ms) + SING_NOTE_TOTAL_MS,
-                count=3, size=size, travel=size * 1.8,
+                count=max(1, round(count * 3 / 14)), size=size, travel=size * 1.8,
                 anim=False, seed_offset=5,
             )
     elif style.sing_fx in ("twinkle", "twinkle_classic"):
@@ -3646,9 +3646,9 @@ def plan_line_bursts(
         # 「旧版」档（twinkle_classic）保留 2026-10 运动学改造前的原地闪烁
         # 观感，颗数沿用旧口径（默认 3/字）。
         if style.sing_fx == "twinkle":
-            per_char = max(5, count // 2)
+            per_char = max(1, count // 2)
         else:
-            per_char = max(3, count // 4)
+            per_char = max(1, count // 4)
         total = SING_TWINKLE_TOTAL_MS
         for char_index, (start_ms, end_ms) in enumerate(char_windows):
             duration = int(end_ms) - int(start_ms)

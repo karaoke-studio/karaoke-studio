@@ -53,7 +53,18 @@ void resolveSkiaParticleAnchors(const QJsonValue& box, const QJsonArray& feature
                                        : (anchor.pivot.layoutLeft + anchor.pivot.layoutRight) * .5f;
         float y = style.vertical ? (anchor.top + anchor.bottom) * .5f : anchor.pivot.centerY;
         const float height = style.vertical ? anchor.bottom - anchor.top : float(lineHeight * dpr);
-        if (burst.kind == "paw_stamp") {
+        if (burst.kind == "heart" && !style.vertical && !prepared.rubyGroups.empty()) {
+            const float gap = burst.sizePx * .35f;
+            const float offset = height * .24f - burst.sizePx * .64f;
+            for (const auto& group : prepared.rubyGroups) {
+                if (group.lower) continue;
+                for (const auto& ruby : group.cells) {
+                    const auto bounds = ruby.path.getBounds();
+                    if (bounds.right() > anchor.left - gap && bounds.left() < anchor.right + gap)
+                        y = std::min(y, bounds.top() + offset);
+                }
+            }
+        } else if (burst.kind == "paw_stamp") {
             // 竖排的右侧留给注音；横排先用字身下缘，遇到下置注音再让开该组。
             const float gap = burst.sizePx * .63f;
             if (style.vertical) {
