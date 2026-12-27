@@ -637,7 +637,7 @@ class EffectScopeBar(QWidget):
     def sync_scope(self) -> None:
         lines = self.scope() == "lines"
         role = self.scope() == "role"
-        self.presets.setVisible(not lines and not role)
+        self.presets.setVisible(not lines)
         self.title.setVisible(lines and self._has_lines)
         self.follow_button.setVisible(lines and self._has_lines)
         self.empty.setVisible((lines and not self._has_lines) or (role and not self.has_roles))

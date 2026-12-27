@@ -421,6 +421,46 @@ def test_panel_saves_then_applies_a_preset_as_one_style_change(qapp, info_bars, 
         panel.deleteLater()
 
 
+def test_role_preset_replaces_only_the_target_effects_and_rebinds_its_own_colour(qapp, info_bars, monkeypatch):
+    """分色角色和特效页的目标可以不同。套用要保留目标外观，清掉未保存的旧动作。"""
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.domain.timing import ParticleSettings
+
+    particle = ParticleSettings(fx_particle_color_mode="role", fx_particle_role_name="甲")
+    source = RoleEffects(sing="lift", exit="none", wave_pct=0, particle="heart", particle_settings=particle)
+    target = RoleEffects(entry="drop", exit="float", wave_pct=75)
+    panel = PropertyPanel()
+    try:
+        panel.set_style(Style(custom_style_schemes={
+            "甲": SubtitleStyleScheme(font_size_px=48, role_effects=source),
+            "乙": SubtitleStyleScheme(font_size_px=70, role_effects=target),
+        }))
+        panel.set_roles(["甲", "乙"])
+        panel.set_current_scheme_key("custom:甲")
+        global_library, roles = InMemoryEffectPresetLibrary(), InMemoryEffectPresetLibrary()
+        panel.set_effect_preset_library(global_library, role_library=roles)
+        panel._effect_board.set_scope("role")
+        save = _FakeDialog(name="应援", group="", selected_blocks=["role"], overwrite_target=None)
+        monkeypatch.setattr(epd, "SaveEffectPresetDialog", save)
+        panel._save_effect_preset()
+        assert not global_library.load()
+        preset, = roles.load()
+
+        combo = panel._effect_board.roles.role
+        combo.setCurrentIndex(combo.findData("乙"))
+        before = panel.subtitle_style
+        schemes = before.custom_style_schemes
+        emitted = []
+        panel.styleChanged.connect(emitted.append)
+        assert panel._apply_effect_preset(preset)
+        expected = replace(source, particle_settings=replace(particle, fx_particle_role_name="乙"))
+        assert emitted == [replace(before, custom_style_schemes={
+            **schemes, "乙": replace(schemes["乙"], role_effects=expected),
+        })]
+    finally:
+        panel.deleteLater()
+
+
 def test_preset_updates_effect_controls_before_editing_back_to_previous_values(
     qapp, info_bars, monkeypatch
 ):

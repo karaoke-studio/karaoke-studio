@@ -20,6 +20,7 @@ from krok_helper.subtitle_render.domain.role_effects import (
     IMAGE_FIELDS, MOTION_FIELDS, MOTION_PHASES, ROLE_GROUP_FIELDS, SING_PARAMETERS, RoleEffects,
 )
 from krok_helper.subtitle_render.domain.timing import extra_singing_particles
+from krok_helper.subtitle_render.settings.effect_presets import has_role_effects
 from ..controls.effect_fields import EffectSection
 from ..controls.effect_preview import make_effect_preview_combo
 from ..controls.effect_track import SLOTS, EffectState
@@ -83,6 +84,14 @@ class RoleEffectEditor(QWidget):
     def _select(self) -> None:
         self.name = self.role.currentData() or ""
         self.targetChanged.emit()
+
+    def can_save_preset(self) -> bool:
+        scheme = self._host._style.custom_style_schemes.get(self.name)
+        return scheme is not None and has_role_effects(scheme.role_effects)
+
+    def apply_preset(self, effects: RoleEffects) -> None:
+        self._kept.clear()
+        self._write("preset", effects)
 
     def _follow(self) -> None:
         self._kept.clear()
@@ -352,7 +361,7 @@ class RoleEffectEditor(QWidget):
         if host._syncing or host._style.custom_style_schemes[self.name].role_effects == value:
             return
         # 撤销按样式路径合并，整个 role_effects 只有一个路径。换控件时分开计步。
-        if field != self._last_field or field in {"entry", "exit", "sing", "particle", "image_path", "karaoke_stroke_flash"}:
+        if field != self._last_field or field in {"entry", "exit", "sing", "particle", "image_path", "karaoke_stroke_flash", "preset"}:
             host.styleEditBoundary.emit()
         self._last_field = field
         host._update_style(**host._role_controller.effect_changes(host._style, self.name, value))

@@ -259,11 +259,14 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     InMemoryEffectPresetLibrary,
     apply_effect_blocks,
     capture_effect_blocks,
+    capture_role_effects,
     localize_effect_images,
     missing_preset_images,
     missing_preset_roles,
     new_effect_preset_id,
+    preset_role_effects,
     remove_effect_preset_assets,
+    store_role_image,
     upsert_effect_preset_rows,
 )
 from krok_helper.subtitle_render.settings.factory_style import auto_role_colors
@@ -1076,6 +1079,7 @@ class PropertyPanel(ParticleControls, QWidget):
         self._preset_group_suggestion: Callable[[], str] = lambda: ""
         # 特效预设库端口：宿主注入设置命名空间版；独立面板/测试用内存版。
         self._effect_preset_library: Any = InMemoryEffectPresetLibrary()
+        self._role_effect_preset_library: Any = InMemoryEffectPresetLibrary()
         self._effect_override_counter: Callable[[], dict[str, int]] = dict
         self._pages: list[QWidget] = []
         # 程序化 set_current_scheme_key（工程装载/恢复默认回填选中）期间
@@ -5892,9 +5896,10 @@ class PropertyPanel(ParticleControls, QWidget):
 
     # -- effect presets ---------------------------------------------------
 
-    def set_effect_preset_library(self, library: Any) -> None:
-        """Inject the shared effect preset library port (see ``effect_presets``)."""
+    def set_effect_preset_library(self, library: Any, *, role_library: Any = None) -> None:
+        """全局和角色预设使用相同的库操作，分别读写各自的列表。"""
         self._effect_preset_library = library or InMemoryEffectPresetLibrary()
+        self._role_effect_preset_library = role_library or InMemoryEffectPresetLibrary()
 
     def set_effect_override_counter(
         self, counter: Optional[Callable[[], dict[str, int]]]
@@ -5915,15 +5920,13 @@ class PropertyPanel(ParticleControls, QWidget):
         row = QHBoxLayout(bar)
         row.setContentsMargins(10, 4, 6, 4)
         row.setSpacing(3)
-        label = caption(FluentBodyLabel("全局预设", bar))
-        row.addWidget(label)
+        self._effect_preset_label = FluentBodyLabel(bar)
+        row.addWidget(self._effect_preset_label)
         self._effect_preset_library_btn = FluentTransparentToolButton(FIF.PALETTE, bar)
-        icon_tip(self._effect_preset_library_btn, "特效预设库：浏览、整理并应用已保存的特效预设")
         self._effect_preset_library_btn.clicked.connect(
             lambda _checked=False: self._open_effect_preset_library()
         )
         self._effect_preset_save_btn = FluentTransparentToolButton(FIF.SAVE, bar)
-        icon_tip(self._effect_preset_save_btn, "把当前工程的特效保存为预设")
         self._effect_preset_save_btn.clicked.connect(
             lambda _checked=False: self._save_effect_preset()
         )
@@ -5941,7 +5944,20 @@ class PropertyPanel(ParticleControls, QWidget):
                 "}"
             ),
         )
-        return bar, label
+        self._sync_effect_preset_bar(None, True)
+        return bar, self._effect_preset_label
+
+    def _sync_effect_preset_bar(self, role: str | None, can_save: bool) -> None:
+        if role is None:
+            bind(self._effect_preset_label.setText, "全局预设")
+            icon_tip(self._effect_preset_library_btn, "特效预设库：浏览、整理并应用已保存的特效预设")
+            icon_tip(self._effect_preset_save_btn, "把当前工程的特效保存为预设")
+        else:
+            bind(self._effect_preset_label.setText, "角色特效预设")
+            icon_tip(self._effect_preset_library_btn, "角色特效预设库")
+            icon_tip(self._effect_preset_save_btn, "把当前角色的特效保存为预设" if can_save else "当前角色没有单独设置的特效")
+        self._effect_preset_save_btn.setEnabled(can_save)
+        self._effect_preset_library_btn.setEnabled(role != "")
 
     def _save_effect_preset(self, parent: Optional[QWidget] = None) -> Optional[str]:
         """Open the save dialog; returns the saved preset id."""
@@ -5949,9 +5965,17 @@ class PropertyPanel(ParticleControls, QWidget):
             SaveEffectPresetDialog,
         )
 
-        library = self._effect_preset_library
+        role, can_save = self._effect_board.preset_target
+        if not can_save:
+            return None
         owner = parent or self
-        dialog = SaveEffectPresetDialog(self._style, library.load(), parent=owner)
+        library = self._role_effect_preset_library if role else self._effect_preset_library
+        # 保存窗口允许继续编辑，快照与窗口打开时显示的角色一致。
+        snapshot = None
+        if role:
+            scheme = self._style.custom_style_schemes[role]
+            snapshot = capture_role_effects(scheme.role_effects, role)
+        dialog = SaveEffectPresetDialog(self._style, library.load(), role_name=role, parent=owner)
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return None
@@ -5960,13 +5984,20 @@ class PropertyPanel(ParticleControls, QWidget):
         finally:
             dialog.deleteLater()
         preset_id = target.preset_id if target is not None else new_effect_preset_id()
-        values = capture_effect_blocks(self._style, blocks)
+        values = {"role": snapshot} if snapshot is not None else capture_effect_blocks(self._style, blocks)
         asset_root = getattr(library, "asset_root", None)
         if asset_root is not None:
             try:
-                values = localize_effect_images(values, asset_root, preset_id)
+                if snapshot is not None:
+                    values["role"] = store_role_image(snapshot, asset_root)
+                else:
+                    values = localize_effect_images(values, asset_root, preset_id)
             except OSError:
                 logging.getLogger(__name__).warning("复制特效预设图片失败", exc_info=True)
+                if role:
+                    InfoBar.error(title=t("保存失败"), content=t("无法复制装饰图片，请检查图片后重新保存。"),
+                                  parent=owner, duration=3500)
+                    return None
                 InfoBar.warning(
                     title=t("图片未能复制"),
                     content=t("预设已保存，但图片仍引用原位置；移动或删除原图后需要重新选择。"),
@@ -5993,11 +6024,34 @@ class PropertyPanel(ParticleControls, QWidget):
             return None
         InfoBar.success(
             title=t("已保存特效预设"),
-            content=t("“{name}”包含 {count} 个分块。", name=name, count=len(values)),
+            content=(t("已将角色“{role}”的特效保存为“{name}”。", role=role, name=name) if role else
+                     t("“{name}”包含 {count} 个分块。", name=name, count=len(values))),
             parent=owner,
             duration=2500,
         )
         return preset_id
+
+    def _apply_role_effect_preset(self, preset: EffectPreset, owner: QWidget) -> bool:
+        editor = self._effect_board.roles
+        if editor is None or not editor.name:
+            return False
+        schemes = self._style.custom_style_schemes
+        effects, missing = preset_role_effects(preset, editor.name, schemes)
+        if effects is None:
+            return False
+        if effects == schemes[editor.name].role_effects:
+            InfoBar.info(title=t("没有变化"), content=t("当前角色已使用相同的特效。"), parent=owner, duration=2500)
+            return False
+        editor.apply_preset(effects)
+        if missing:
+            InfoBar.warning(title=t("已应用特效预设"),
+                            content=t("项目中没有角色 {names}，将改用全局默认配色。", names=missing),
+                            parent=owner, duration=3500)
+        else:
+            InfoBar.success(title=t("已应用特效预设"),
+                            content=t("已将“{name}”应用到角色“{role}”。", name=preset.name, role=editor.name),
+                            parent=owner, duration=2500)
+        return True
 
     def _apply_effect_preset(self, preset: EffectPreset, parent: Optional[QWidget] = None) -> bool:
         """Confirm blocks and apply them to the project as one style change."""
@@ -6006,6 +6060,10 @@ class PropertyPanel(ParticleControls, QWidget):
         )
 
         owner = parent or self
+        if self._effect_board.scope() == "role":
+            return self._apply_role_effect_preset(preset, owner)
+        if "role" in preset.blocks:
+            return False
         role_names = list(self._style.custom_style_schemes)
         dialog = ApplyEffectPresetDialog(
             preset,
@@ -6044,22 +6102,29 @@ class PropertyPanel(ParticleControls, QWidget):
             EffectPresetLibraryDialog,
         )
 
-        library = self._effect_preset_library
+        role, can_save = self._effect_board.preset_target
+        if role == "":
+            return
+        library = self._role_effect_preset_library if role else self._effect_preset_library
         asset_root = getattr(library, "asset_root", None)
         dialog = EffectPresetLibraryDialog(
             library,
+            role_name=role,
+            can_save=can_save,
             apply_preset=lambda preset: self._apply_effect_preset(preset, dialog),
             save_current=lambda owner: self._save_effect_preset(owner),
             remove_assets=(
                 (lambda ids: remove_effect_preset_assets(asset_root, ids))
-                if asset_root is not None
+                if not role and asset_root is not None
                 else (lambda _ids: None)
             ),
             parent=self,
         )
+        self._effect_board.presetTargetChanged.connect(dialog.set_target)
         try:
             dialog.exec()
         finally:
+            self._effect_board.presetTargetChanged.disconnect(dialog.set_target)
             dialog.deleteLater()
 
     def set_preset_group_suggestion_provider(

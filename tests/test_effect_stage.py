@@ -662,7 +662,9 @@ def test_compact_navigation_tracks_scope_selection_and_language(effects_panel, q
     panel.set_roles(["甲"])
     board.set_scope("role")
     qapp.processEvents()
-    assert tools.presets.isHidden()
+    assert tools.presets.isVisible()
+    assert panel._effect_preset_library_btn.isEnabled()
+    assert not panel._effect_preset_save_btn.isEnabled()
     assert {key for key, chip in jump.chips.items() if chip.isVisible()} == {"entry", "sing", "exit", "image"}
     jump.chips["sing"].click()
     assert board.roles.sections["sing"].isVisible()
