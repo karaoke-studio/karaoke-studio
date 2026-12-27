@@ -755,6 +755,20 @@ def _exercise_handoff(folder, monkeypatch):
         assert render._all_tracks()[-1].lines[0].chars[0].start_ms == 7920
         # Each singer group contains only one row. Switch pages with different
         # source axes and sentence indices in each direction.
+        monkeypatch.setattr("krok_helper.ui_motion.can_animate", lambda widget: widget.isVisible())
+        transition = window._page_transition
+        play = transition.play
+        incoming = []
+
+        def record_incoming(frame):
+            # play() grabs the incoming page synchronously, before the first frame.
+            if window.active_module == WORKFLOW_LYRICS_TIMING:
+                incoming.append(timing.current_lyric_focus())
+            else:
+                incoming.append((render._active_source_index, render._lyrics_panel.current_lyric_row()))
+            play(frame)
+
+        monkeypatch.setattr(transition, "play", record_incoming)
         render._on_timeline_line_selected(2, 0)
         window._show_module(WORKFLOW_LYRICS_TIMING)
         assert timing.current_lyric_focus() == (0, 2)
@@ -762,6 +776,7 @@ def _exercise_handoff(folder, monkeypatch):
         window._show_module(WORKFLOW_SUBTITLE_RENDER)
         assert render._active_source_index == 4
         assert render._lyrics_panel.current_lyric_row() == 0
+        assert incoming == [(0, 2), (4, 0)], incoming
         assert [answer for _, answer in choices] == [
             "原文和译文分轴", "保存并进入下一步", "仅当前预览", "追加为新轴", "保存并进入下一步"
         ]

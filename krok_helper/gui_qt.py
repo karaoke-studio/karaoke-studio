@@ -1501,8 +1501,6 @@ class KrokHelperQtApp(QMainWindow):
             loader.note_navigation()
         self._sync_page_stack_margins(module_id)
         self.page_stack.setCurrentWidget(page)
-        if outgoing is not None:
-            transition.play(outgoing)
         self.workflow_stepper.setCurrentModule(module_id)
         self._sync_workflow_shortcut_scope()
         if module_changed and module_id == WORKFLOW_LYRICS_TIMING:
@@ -1514,6 +1512,9 @@ class KrokHelperQtApp(QMainWindow):
                 KrokHelperQtApp._sync_lyric_focus(self, module_id)
             except Exception:
                 logging.getLogger(__name__).exception("切换页面时同步歌词焦点失败")
+        # play 会立即截取滑入画面，先让目标页完成切轴和滚动，避免动画结束时再跳一次。
+        if outgoing is not None and self.active_module == module_id:
+            transition.play(outgoing)
 
     def _sync_lyric_focus(self, target: str) -> None:
         timing = getattr(self, "lyrics_timing_page", None)
