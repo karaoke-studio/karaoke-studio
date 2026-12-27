@@ -98,7 +98,9 @@ def write_role_effects(final, item, measured, *, split_phases=(), height=1080):
             if 'entry' in record or 'exit' in record:
                 effects.append(record)
             continue
-        if any(key in record for key in ('entry', 'sing', 'exit')):
+        if fx.wave_pct:
+            record['wave'] = fx.wave_pct / 100
+        if any(key in record for key in ('entry', 'sing', 'exit', 'wave')):
             effects.append(record)
     for group in groups:
         if ink := cells[group['style_cell']].get('role_ink'):

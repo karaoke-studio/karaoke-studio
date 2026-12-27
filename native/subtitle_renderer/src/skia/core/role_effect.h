@@ -22,7 +22,7 @@ struct RoleEffect {
     std::shared_ptr<const CharacterMotion> characterMotion;
     int runCount = 0, runEndMs = 0;
     SkRect runBounds = SkRect::MakeEmpty();
-    float em = 0.f;
+    float wave = 0.f, em = 0.f;
     int runFirst = 0, runStartMs = 0;
 };
 }

@@ -266,6 +266,7 @@ void resolveRoleEffects(const QJsonObject& source, ResolvedLine& line,
             "inherit", "none", "bounce", "lift", "swing", "utopia", "zoom_pulse", "pudding_sing", "no_wipe",
         }, "角色唱字");
         fx.singingScale = readSingingScale(fx.sing.effect, spec.value("sing").toObject());
+        if (spec.contains("wave")) fx.wave = float(number(spec.value("wave"), 0, 2));
         fx.runFirst = first;
         fx.runStartMs = line.cells[first].startMs;
         fx.runBounds = inkBounds(line, first, last);

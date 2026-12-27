@@ -931,7 +931,7 @@ def test_cell_motion_per_phase_matches_across_scopes_and_keeps_other_role_choice
     line = TimingLine(chars=[TimingChar('字', t, role_label='lead') for t in (500, 1050, 1550)],
                       end_ms=1980, display_start_override_ms=0, display_end_override_ms=2500)
     params = dict(entry_scope='run', sing_scope='cell', exit_scope='line',
-                  entry_strength_pct=122, sing_strength_pct=110, exit_strength_pct=95)
+                  entry_strength_pct=122, sing_strength_pct=110, exit_strength_pct=95, wave_pct=45)
     global_style = replace(base, entry_anim='float', exit_anim='pop', karaoke_anim='bounce', **params)
     fx = RoleEffects(entry='drop', sing='bounce', exit='pop', **params)
     role_style = replace(base, custom_style_schemes={'lead': SubtitleStyleScheme(role_effects=fx)})

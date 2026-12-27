@@ -2,6 +2,7 @@
 #include "character_halo.h"
 #include "character_wipe.h"
 #include "role_motion.h"
+#include "role_wipe.h"
 #include "signal_transition.h"
 #include "stroke_flash.h"
 #include "wipe_front.h"
@@ -409,7 +410,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (tMs < wipeEnd(cell) && !posedFront) posedFront = index;
         }
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
-            && (state.rolePose
+            && (state.rolePose || (hasRoles && line.roleEffects[index].wave > 0.f)
                 || cell.outline || cell.outerOutline || cell.bodyPaintIndex >= 0 || lineBodyShader
                 || transform.glowAlpha > 0 || !line.glow.empty() || !line.roleGlows.empty() || line.hasStrokeFlash))
             state.animatedInk = cell.path.makeTransform(transform.matrix);
@@ -693,6 +694,25 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const float featherHalf = std::min(featherLimit, cell.wipeFeather * .5f);
         const bool feather = !whole && featherHalf > 0.25f
             && index >= featherSegFirst && index <= featherSegLast;
+        if (hasRoles && !whole && line.roleEffects[index].wave > 0.f && progress > 0.f && progress < 1.f) {
+            const auto& role = line.roleEffects[index];
+            // The next cell has its own clip. Flatten the wave at both edges
+            // so the last unsung sliver never switches colour in a single frame.
+            const float ramp = std::min(1.f, 4.f * std::min(progress, 1.f - progress));
+            const float wave = role.wave * ramp * ramp * (3.f - 2.f * ramp);
+            const auto& ink = animatedInk ? *animatedInk : cell.path;
+            const auto center = ink.getBounds().center();
+            const auto phaseShader = [&](bool sung, SkColor color) {
+                if (!shaders[sung]) return SkShaders::Color(color);
+                return poseGlyphShader(shaders[sung], glyph[sung], animatedInk ? &transform.matrix : nullptr);
+            };
+            SkAutoCanvasRestore keep(&canvas, true);
+            draw(false, roleWavePaint(phaseShader(false, drawOutline ? stroke->before : cell.before),
+                                      phaseShader(true, drawOutline ? stroke->after : cell.after),
+                                      clipEdge, line.vertical ? center.x() : center.y(), role.em, wave,
+                                      tMs, line.vertical, line.wipeRightToLeft, feather ? featherHalf : 0.f));
+            return;
+        }
         if (feather) {
             SkRect cellBox = posedStroke ? posedStroke->computeTightBounds()
                 : (animatedInk ? animatedInk->computeTightBounds() : path.computeTightBounds());
