@@ -570,8 +570,9 @@ class TestServiceAutoStart:
         status = _host(tmp_path, backend).separation_status()
         assert status["available"] is True
 
-    def test_separate_auto_starts_stopped_service(self, tmp_path, qapp, media):
-        backend = _StubBackend(state=ServiceState.INSTALLED_STOPPED)
+    @pytest.mark.parametrize("state", [ServiceState.INSTALLED_STOPPED, ServiceState.RUNTIME_CHECKING])
+    def test_separate_auto_starts_stopped_service(self, tmp_path, qapp, media, state):
+        backend = _StubBackend(state=state)
         vocal = media.with_name(media.stem + "_人声.wav")
         vocal.write_bytes(b"v")
         backend._next_result = _record(TaskType.VOCAL, vocal)

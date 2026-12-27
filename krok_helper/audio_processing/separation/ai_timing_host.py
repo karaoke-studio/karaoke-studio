@@ -134,12 +134,13 @@ class KaraokeAiTimingHost:
                 "model": str(snap.current_model or ""),
                 "message": service_error("分离环境正在执行任务，请稍候"),
             }
-        # INSTALLED_STOPPED / SERVICE_STARTING 也算可用：环境已配置，
+        # 后台检查、待机和启动中也算可用：环境已配置，
         # separate_vocal 会在执行前自动拉起/等待服务（配置好但服务
         # 未运行是正常待机态，此前被误报为「未就绪」）
         available = snap.state in (
             ServiceState.SERVICE_READY,
             ServiceState.EXTERNAL_MODEL_READY,
+            ServiceState.RUNTIME_CHECKING,
             ServiceState.INSTALLED_STOPPED,
             ServiceState.SERVICE_STARTING,
         )
@@ -147,6 +148,7 @@ class KaraokeAiTimingHost:
         if not available:
             message = snap.error or "分离环境未就绪"
         elif snap.state in (
+            ServiceState.RUNTIME_CHECKING,
             ServiceState.INSTALLED_STOPPED,
             ServiceState.SERVICE_STARTING,
         ):
@@ -213,7 +215,7 @@ class KaraokeAiTimingHost:
                 return
             if state is ServiceState.SERVICE_STARTING:
                 on_progress("vocal", 10, t("正在启动工作台分离服务…"))
-            elif state is ServiceState.INSTALLED_STOPPED and not start_attempted:
+            elif state in (ServiceState.RUNTIME_CHECKING, ServiceState.INSTALLED_STOPPED) and not start_attempted:
                 on_progress("vocal", 8, t("工作台分离服务未运行，正在自动启动…"))
                 _ailog("分离服务未运行，separate_vocal 自动拉起服务")
                 self._backend.start_service()
@@ -462,6 +464,7 @@ class KaraokeAiTimingHost:
             ServiceState.UNCONFIGURED,
             ServiceState.LOCATION_REQUIRED,
             ServiceState.RUNTIME_DOWNLOADING,
+            ServiceState.RUNTIME_CHECKING,
             ServiceState.RUNTIME_VERIFYING,
             ServiceState.INSTALL_MISSING,
             ServiceState.INSTALL_DAMAGED,

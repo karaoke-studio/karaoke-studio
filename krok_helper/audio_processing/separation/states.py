@@ -14,11 +14,12 @@ from qfluentwidgets import FluentIcon as FIF
 
 
 class ServiceState(str, Enum):
-    """PyMSS 服务状态机（需求文档 §6.1，共 22 个状态）。"""
+    """PyMSS 服务状态机（需求文档 §6.1）。"""
 
     UNCONFIGURED = "unconfigured"
     LOCATION_REQUIRED = "location_required"
     RUNTIME_DOWNLOADING = "runtime_downloading"
+    RUNTIME_CHECKING = "runtime_checking"
     RUNTIME_VERIFYING = "runtime_verifying"
     INSTALL_MISSING = "install_missing"
     INSTALL_DAMAGED = "install_damaged"
@@ -90,6 +91,11 @@ STATE_META: dict[ServiceState, StateMeta] = {
         "正在安装音频分离组件", StateLevel.BUSY,
         "正在下载、解压或配置 PyMSS 组件，可随时取消",
         ACTION_CANCEL_INSTALL, "取消",
+    ),
+    # 启动检查允许随时退出，也不应显示修复安装进度。
+    ServiceState.RUNTIME_CHECKING: StateMeta(
+        "正在校验 Runtime", StateLevel.INFO, "正在检查 Runtime 文件完整性，请稍候",
+        ACTION_START_SERVICE, "启动服务",
     ),
     ServiceState.RUNTIME_VERIFYING: StateMeta(
         "正在校验 Runtime", StateLevel.BUSY, "正在检查 Runtime 文件完整性，请稍候",

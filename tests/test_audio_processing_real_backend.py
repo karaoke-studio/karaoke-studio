@@ -42,6 +42,11 @@ def _wait_until(predicate, timeout: float = 3.0) -> None:
     assert predicate(), "后台操作未在期限内完成"
 
 
+def _wait_for_restore(backend: RealSeparationBackend) -> None:
+    # 工作线程结束后，Qt 线程还要接收结果并更新快照和设置。
+    _wait_until(lambda: backend.snapshot().state is not ServiceState.RUNTIME_CHECKING)
+
+
 def _installed_runtime(root: Path) -> None:
     executable = root / "runtime" / "python.exe"
     executable.parent.mkdir(parents=True)
@@ -183,7 +188,10 @@ def test_managed_repair_stops_service_and_smokes_new_runtime(
     backend._service = OldService()
 
     backend.repair_install()
-    _wait_until(lambda: events[-1:] == ["smoke-stop"])
+    _wait_until(
+        lambda: events[-1:] == ["smoke-stop"]
+        and backend.snapshot().state is ServiceState.INSTALLED_STOPPED
+    )
 
     assert events == ["old-stop", "install", "smoke-start", "capabilities", "smoke-stop"]
     assert backend.snapshot().state is ServiceState.INSTALLED_STOPPED
@@ -223,7 +231,7 @@ def test_cancelled_managed_repair_restores_persisted_runtime_state(
     )
 
     backend.repair_install()
-    _wait_until(lambda: not backend._futures)
+    _wait_until(lambda: backend.snapshot().state is ServiceState.INSTALLED_STOPPED)
 
     assert backend.snapshot().state is ServiceState.INSTALLED_STOPPED
     assert "保持不变" in "\n".join(backend.recent_logs)
@@ -303,6 +311,7 @@ class _BrokenServiceFactory:
 def test_restore_detects_deleted_and_damaged_managed_runtime(tmp_path) -> None:
     missing = RealSeparationBackend({"install_dir": str(tmp_path / "deleted")})
     try:
+        _wait_for_restore(missing)
         assert missing.snapshot().state is ServiceState.INSTALL_MISSING
     finally:
         missing.shutdown()
@@ -314,7 +323,7 @@ def test_restore_detects_deleted_and_damaged_managed_runtime(tmp_path) -> None:
     )
     try:
         # 启动仲裁是异步的：等结论落地再断言，避免撞上 VERIFYING 中间态
-        _wait_until(lambda: not damaged._futures)
+        _wait_for_restore(damaged)
         assert damaged.snapshot().state is ServiceState.INSTALL_DAMAGED
     finally:
         damaged.shutdown()
@@ -348,6 +357,144 @@ def test_install_dir_helpers_roundtrip(tmp_path, monkeypatch) -> None:
     assert resolve_install_dir("") == ""
 
 
+@pytest.fixture
+def held_runtime_check(monkeypatch):
+    """只暂停第一次检查，让界面操作与后台返回的顺序可控。"""
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def check(path, **kwargs):
+        calls.append((Path(path), threading.get_ident(), kwargs.get("full", False)))
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(5)
+        return validate_runtime(path, **kwargs)
+
+    monkeypatch.setattr(real_backend_module, "validate_runtime", check)
+    yield started, release, calls
+    release.set()
+
+
+def test_frozen_restore_keeps_ui_responsive_and_checks_install_only_once(
+    qapp, tmp_path, monkeypatch, held_runtime_check,
+):
+    from PyQt6.QtCore import QTimer
+
+    started, release, calls = held_runtime_check
+    root = _frozen_at(monkeypatch, tmp_path / "app" / "Lin-K Lyrics.exe") / "ai_runtime"
+    _installed_runtime(root)
+    settings = AppSettings()
+    settings.pymss = {"install_dir": str(root)}
+    saved = []
+    model_checks = []
+    validate_models = real_backend_module.ExternalModelRegistry.validate
+
+    def check_models(registry):
+        model_checks.append(threading.get_ident())
+        return validate_models(registry)
+
+    monkeypatch.setattr(real_backend_module.ExternalModelRegistry, "validate", check_models)
+    gui_thread = threading.get_ident()
+    page = AudioSeparationPage(settings, lambda: saved.append(threading.get_ident()))
+    backend = page.backend
+    try:
+        assert started.wait(1)
+        assert calls[0][1] != gui_thread
+        assert backend.snapshot().state is ServiceState.RUNTIME_CHECKING
+        assert not page.is_busy()
+        assert not page.update_blocking_labels()
+        page.show()
+        ticks = []
+        QTimer.singleShot(0, lambda: ticks.append(backend.snapshot().state))
+        _wait_until(lambda: bool(ticks))
+        assert ticks == [ServiceState.RUNTIME_CHECKING]
+        assert page.current_view() == "workspace"
+        assert not page._task_panel.isVisible()
+        backend.refresh()
+        release.set()
+        _wait_for_restore(backend)
+        assert backend.snapshot().state is ServiceState.INSTALLED_STOPPED
+        assert saved == [gui_thread]
+        assert model_checks == [calls[0][1]]
+        assert settings.pymss["install_dir"] == "ai_runtime"
+        backend.refresh_on_first_show()
+        assert not backend._futures
+        assert len(calls) == 1
+    finally:
+        release.set()
+        page.shutdown()
+        page.close()
+        page.deleteLater()
+
+
+def test_start_during_restore_can_be_cancelled_and_reuses_check(tmp_path, held_runtime_check):
+    from krok_helper.audio_processing.separation.ai_timing_host import KaraokeAiTimingHost
+
+    started, release, calls = held_runtime_check
+    root = tmp_path / "managed"
+    _installed_runtime(root)
+    backend = RealSeparationBackend({"install_dir": str(root)}, service_factory=_FakeServiceFactory)
+    try:
+        assert started.wait(1)
+        host = KaraokeAiTimingHost(backend, tmp_path / "cache")
+        assert host.separation_status()["available"]
+        backend.start_service()
+        assert backend.snapshot().state is ServiceState.SERVICE_STARTING
+        backend.cancel_start()
+        assert backend.snapshot().state is ServiceState.RUNTIME_CHECKING
+        backend.start_service()
+        backend.start_service()
+        assert backend._service is None
+        release.set()
+        _wait_until(lambda: backend.snapshot().state is ServiceState.SERVICE_READY)
+        assert len(calls) == 1
+        assert backend.snapshot().dependencies[TaskType.VOCAL].ready
+    finally:
+        release.set()
+        backend.shutdown()
+
+
+def test_relocating_during_restore_discards_old_start_and_result(tmp_path, held_runtime_check):
+    started, release, _ = held_runtime_check
+    old, new = tmp_path / "old", tmp_path / "new"
+    _installed_runtime(old)
+    settings = {"install_dir": str(old)}
+    backend = RealSeparationBackend(settings, service_factory=_FakeServiceFactory)
+    try:
+        assert started.wait(1)
+        backend.start_service()
+        backend.relocate_install(str(new))
+        _wait_for_restore(backend)
+        release.set()
+        _wait_until(lambda: not backend._futures)
+        QApplication.processEvents()
+        assert backend.snapshot().state is ServiceState.INSTALL_MISSING
+        assert settings["install_dir"] == backend.snapshot().install_dir == str(new)
+        assert backend._service is None
+    finally:
+        release.set()
+        backend.shutdown()
+
+
+def test_full_check_during_restore_prevents_starting_damaged_runtime(tmp_path, held_runtime_check):
+    started, release, calls = held_runtime_check
+    root = tmp_path / "managed"
+    _installed_runtime(root)
+    exe = root / "runtime" / "python.exe"
+    exe.write_bytes(b"x" * exe.stat().st_size)
+    backend = RealSeparationBackend({"install_dir": str(root)}, service_factory=_BrokenServiceFactory)
+    try:
+        assert started.wait(1)
+        backend.start_service()
+        backend.refresh(full=True)
+        _wait_until(lambda: backend.snapshot().state is ServiceState.INSTALL_DAMAGED)
+        assert [full for _, _, full in calls] == [False, True]
+        assert backend._service is None
+    finally:
+        release.set()
+        backend.shutdown()
+
+
 def test_restore_heals_to_exec_relative_ai_runtime(tmp_path, monkeypatch) -> None:
     """旧版记录被其它副本写坏（指向已删除目录）时，自动认领当前
     exe 目录旁的 ai_runtime 安装并按相对路径落盘（无感过渡）。"""
@@ -361,6 +508,7 @@ def test_restore_heals_to_exec_relative_ai_runtime(tmp_path, monkeypatch) -> Non
 
     backend = RealSeparationBackend(settings, _save)
     try:
+        _wait_for_restore(backend)
         snap = backend.snapshot()
         assert snap.state is ServiceState.INSTALLED_STOPPED
         assert snap.install_dir == str(base / "ai_runtime")
@@ -378,6 +526,7 @@ def test_restore_heals_to_legacy_pymss_directory(tmp_path, monkeypatch) -> None:
 
     backend = RealSeparationBackend(settings)
     try:
+        _wait_for_restore(backend)
         snap = backend.snapshot()
         assert snap.state is ServiceState.INSTALLED_STOPPED
         assert snap.install_dir == str(base / "pymss")
@@ -394,6 +543,7 @@ def test_restore_heal_prefers_ai_runtime_over_legacy(tmp_path, monkeypatch) -> N
 
     backend = RealSeparationBackend(settings)
     try:
+        _wait_for_restore(backend)
         snap = backend.snapshot()
         assert snap.install_dir == str(base / "ai_runtime")
     finally:
@@ -409,6 +559,7 @@ def test_restore_no_heal_when_candidate_invalid(tmp_path, monkeypatch) -> None:
 
     backend = RealSeparationBackend(settings)
     try:
+        _wait_for_restore(backend)
         snap = backend.snapshot()
         assert snap.state is ServiceState.INSTALL_MISSING
         assert snap.install_dir == recorded
@@ -427,6 +578,7 @@ def test_restore_migrates_legacy_absolute_to_relative(tmp_path, monkeypatch) -> 
 
     backend = RealSeparationBackend(settings)
     try:
+        _wait_for_restore(backend)
         snap = backend.snapshot()
         assert snap.state is ServiceState.INSTALLED_STOPPED
         assert snap.install_dir == str(absolute)
@@ -447,7 +599,7 @@ def test_note_runtime_changed_resyncs_manifest(tmp_path) -> None:
     backend = RealSeparationBackend(settings, service_factory=_BrokenServiceFactory)
     try:
         # 等启动期仲裁结束（自检失败维持损坏），避免与宿主通知的结果竞争
-        _wait_until(lambda: not backend._futures)
+        _wait_for_restore(backend)
         assert backend.snapshot().state is ServiceState.INSTALL_DAMAGED
         assert backend.note_runtime_changed() is True
         assert backend.snapshot().state is ServiceState.INSTALLED_STOPPED
@@ -456,6 +608,7 @@ def test_note_runtime_changed_resyncs_manifest(tmp_path) -> None:
 
     again = RealSeparationBackend({"install_dir": str(root)})
     try:
+        _wait_for_restore(again)
         assert again.snapshot().state is ServiceState.INSTALLED_STOPPED
     finally:
         again.shutdown()
@@ -517,7 +670,7 @@ def test_note_runtime_changed_restarts_running_bridge_service(tmp_path) -> None:
         {"install_dir": str(root)}, service_factory=Factory
     )
     try:
-        _wait_until(lambda: not backend._futures)
+        _wait_for_restore(backend)
         backend._service = OldService()
         assert backend.note_runtime_changed() is True
         _wait_until(
@@ -545,7 +698,7 @@ def test_note_runtime_changed_skips_restart_when_idle_or_busy(tmp_path) -> None:
         {"install_dir": str(root)}, service_factory=Factory
     )
     try:
-        _wait_until(lambda: not backend._futures)
+        _wait_for_restore(backend)
         assert backend.note_runtime_changed() is True
         assert backend.snapshot().state is ServiceState.INSTALLED_STOPPED
         assert events == []
@@ -603,7 +756,7 @@ def test_host_stop_separation_service_reaches_real_backend(tmp_path) -> None:
     )
     host = KaraokeAiTimingHost(backend, tmp_path / "cache")
     try:
-        _wait_until(lambda: not backend._futures)
+        _wait_for_restore(backend)
         backend._service = Service()
         backend._snap.state = ServiceState.SERVICE_READY
         result = host.stop_separation_service(timeout_s=3)
@@ -672,6 +825,7 @@ def test_damage_arbitration_failure_keeps_damaged_state(tmp_path) -> None:
         _wait_until(
             lambda: any("功能自检未通过" in line for line in backend.recent_logs)
         )
+        _wait_for_restore(backend)
         snap = backend.snapshot()
         assert snap.state is ServiceState.INSTALL_DAMAGED
         assert "损坏" in snap.error
@@ -689,6 +843,7 @@ def test_restore_keeps_valid_custom_absolute_location(tmp_path, monkeypatch) -> 
 
     backend = RealSeparationBackend(settings)
     try:
+        _wait_for_restore(backend)
         snap = backend.snapshot()
         assert snap.state is ServiceState.INSTALLED_STOPPED
         assert snap.install_dir == str(custom)
@@ -707,6 +862,7 @@ def test_managed_old_version_enters_upgrade_state_without_losing_location(tmp_pa
 
     backend = RealSeparationBackend({"install_dir": str(root)})
     try:
+        _wait_for_restore(backend)
         assert backend.snapshot().state is ServiceState.VERSION_INCOMPATIBLE
         assert backend.snapshot().install_dir == str(root)
         backend.start_wizard(FLOW_UPGRADE)
@@ -843,6 +999,7 @@ def test_normal_refresh_skips_full_runtime_hash(tmp_path, monkeypatch) -> None:
     original = executable.read_bytes()
     executable.write_bytes(b"X" * len(original))
     backend = RealSeparationBackend({"install_dir": str(root)})
+    _wait_for_restore(backend)
     calls: list[bool] = []
     original_validate = validate_runtime
 
@@ -874,6 +1031,7 @@ def test_explicit_full_refresh_detects_same_size_runtime_tampering(tmp_path) -> 
     try:
         # Startup remains lightweight (presence + size); an explicit manual
         # check requests the asynchronous full digest verification.
+        _wait_for_restore(backend)
         assert backend.snapshot().state is ServiceState.INSTALLED_STOPPED
         backend.refresh(full=True)
         _wait_until(
@@ -893,6 +1051,7 @@ def test_managed_service_start_uses_lightweight_validation_off_the_gui_thread(
     backend = RealSeparationBackend(
         {"install_dir": str(root)}, service_factory=_FakeServiceFactory
     )
+    _wait_for_restore(backend)
     validation_started = threading.Event()
     release_validation = threading.Event()
     original_validate = validate_runtime
@@ -943,6 +1102,7 @@ def test_managed_service_failure_full_hashes_runtime_and_detects_damage(
     backend = RealSeparationBackend(
         {"install_dir": str(root)}, service_factory=FailingServiceFactory
     )
+    _wait_for_restore(backend)
     modes: list[bool] = []
     original_validate = validate_runtime
 
@@ -996,6 +1156,7 @@ def test_model_load_failure_full_hashes_runtime_and_detects_damage(
         },
         service_factory=LoadFailureFactory,
     )
+    _wait_for_restore(backend)
     modes: list[bool] = []
     original_validate = validate_runtime
 
@@ -1070,6 +1231,7 @@ def test_managed_service_and_real_separation_pipeline(tmp_path, monkeypatch) -> 
     results = []
     backend.resultReady.connect(results.append)
     try:
+        _wait_for_restore(backend)
         assert backend.snapshot().state is ServiceState.INSTALLED_STOPPED
         backend.start_service()
         _wait_until(lambda: backend.snapshot().state is ServiceState.SERVICE_READY)
@@ -1190,6 +1352,7 @@ def test_managed_model_download_reports_partial_file_progress(tmp_path) -> None:
             return {"object": "model.download"}
 
     backend = RealSeparationBackend({"install_dir": str(root)})
+    _wait_for_restore(backend)
     backend._client = DownloadClient()
     backend._snap.pending_task = TaskType.INSTRUMENTAL
     backend._start_pipeline = completed.append
@@ -1684,6 +1847,7 @@ def test_unresolvable_external_stem_explains_instead_of_guessing(tmp_path) -> No
         service_factory=_FakeServiceFactory,
     )
     try:
+        _wait_for_restore(backend)
         # 不抛异常：依赖计算与后端构造都会走到这里，抛出会让整页报错。
         assert backend._steps_for_task(TaskType.INSTRUMENTAL) == ()
         message = backend._external_stem_problem(TaskType.INSTRUMENTAL)

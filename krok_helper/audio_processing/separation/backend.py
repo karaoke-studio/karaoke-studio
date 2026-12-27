@@ -282,6 +282,9 @@ class SeparationBackend(QObject):
     def cancel_start(self) -> None:
         raise NotImplementedError
 
+    def refresh_on_first_show(self) -> None:
+        self.refresh(full=False)
+
     def refresh(self, *, full: bool = False) -> None:
         """重新检测安装/服务/模型状态；完整哈希仅在明确请求时执行。"""
         raise NotImplementedError

@@ -279,6 +279,50 @@ def test_lyrics_timing_provider_follows_folder_and_unify_switch(tmp_path):
     assert switched == [1]
 
 
+def test_create_dialog_pauses_idle_work_but_allows_requested_handoffs(qapp, tmp_path):
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QWidget
+
+    from krok_helper.project_folder_ui import ProjectFolderCreateDialog
+    from krok_helper.workflow_loading import WorkflowLoader
+
+    folder, _, _ = _state(tmp_path)
+    host = QWidget()
+    host.module_pages = {"ready": QWidget(host)}
+    host.workflow_stepper = SimpleNamespace(isStepVisible=lambda key: True)
+    host._can_prewarm = lambda key, idle: True
+    host._indicate_loading = lambda key: None
+    calls = []
+
+    def build():
+        calls.append("prewarm")
+        yield
+
+    loader = WorkflowLoader(host, {"audio": build})
+    dialog = ProjectFolderCreateDialog(folder, parent=host)
+
+    def interact():
+        loader._tick()
+        loader.request("ready", lambda: calls.append("handoff"))
+        loader._tick()
+        QTest.keyClicks(dialog.name_edit, "Song")
+        dialog.create_button.click()
+
+    try:
+        QTimer.singleShot(0, interact)
+        QTimer.singleShot(3000, dialog.reject)
+        dialog.exec()
+        assert calls == ["handoff"]
+        assert dialog.created_path == tmp_path / "root" / "Song"
+        assert dialog.created_path.is_dir()
+        loader._tick()
+        assert calls == ["handoff", "prewarm"]
+    finally:
+        loader.stop()
+        host.deleteLater()
+
+
 def test_create_dialog_is_parented_to_the_window_not_the_panel(tmp_path, monkeypatch):
     """面板的透明样式曾层叠到新建弹窗上，屏幕上显示为黑底黑字。"""
     from PyQt6.QtWidgets import QApplication, QWidget

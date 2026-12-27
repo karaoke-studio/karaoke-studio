@@ -8,7 +8,7 @@ from collections.abc import Callable, Generator
 from concurrent.futures import Future
 
 from PyQt6.QtCore import QEvent, QObject, QTimer, Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDialog
 
 from krok_helper.app_event_hub import app_event_hub
 
@@ -133,7 +133,10 @@ class WorkflowLoader(QObject):
                 return
             if (QApplication.activeModalWidget() or QApplication.activePopupWidget()
                     or QApplication.mouseButtons() != Qt.MouseButton.NoButton
-                    or not self.host._can_prewarm(module, time.monotonic() - self.last_input)):
+                    or not self.host._can_prewarm(module, time.monotonic() - self.last_input)
+                    # Modeless workbench dialogs also run a Qt event loop.
+                    or any(isinstance(window, QDialog) and window.isVisible()
+                           for window in QApplication.topLevelWidgets())):
                 self.timer.start(150)
                 return
         work = self.waiting.get(module)

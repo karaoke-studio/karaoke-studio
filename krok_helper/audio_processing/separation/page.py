@@ -704,6 +704,4 @@ class AudioSeparationPage(QWidget):
         if self._first_show_checked:
             return
         self._first_show_checked = True
-        # Normal visits perform only the cheap manifest/version/size check.
-        # Full hashing is reserved for explicit diagnostics and failures.
-        self._backend.refresh(full=False)
+        self._backend.refresh_on_first_show()

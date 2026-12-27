@@ -462,6 +462,7 @@ def validate_runtime(
     *,
     full: bool = False,
     expected_variant: str | None = None,
+    cancelled=None,
 ) -> RuntimeValidation:
     root = Path(install_dir)
     if not root.exists():
@@ -512,15 +513,21 @@ def validate_runtime(
     missing: list[str] = []
     damaged: list[str] = []
     for item in package.files:
+        if cancelled is not None and cancelled.is_set():
+            raise InterruptedError
         path = root / Path(item.path)
-        if not path.is_file():
-            missing.append(item.path)
-            continue
         try:
-            if path.stat().st_size != item.size:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                missing.append(item.path)
+            elif info.st_size != item.size:
                 damaged.append(item.path)
-            elif full and sha256_file(path) != item.sha256:
+            elif full and sha256_file(path, cancelled=cancelled) != item.sha256:
                 damaged.append(item.path)
+        except InterruptedError:
+            raise
+        except (FileNotFoundError, NotADirectoryError):
+            missing.append(item.path)
         except OSError:
             damaged.append(item.path)
     if missing or damaged:

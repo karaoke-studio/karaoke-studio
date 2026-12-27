@@ -15,10 +15,11 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from PyQt6.QtCore import QObject, QTimer
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal, pyqtSlot
 
 from krok_helper.messages import SourceMessage, exception_message
 
@@ -108,12 +109,31 @@ class _ExternalVersionMismatch(RuntimeError):
     pass
 
 
+@dataclass
+class _RuntimeRestore:
+    install_dir: str
+    recover: bool = False
+    full: bool = False
+    start_requested: bool = False
+    cancelled: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
+class _RestoredRuntime:
+    install_dir: str
+    saved_path: str
+    validation: RuntimeValidation
+    dependencies: dict[TaskType, TaskDependency]
+
+
 class RealSeparationBackend(SeparationBackend):
     """Threaded adapter around the pinned PyMSS v2 HTTP server.
 
     The backend owns only services it starts. A URL supplied by the user is
     probed and used as-is, and is never stopped by Lin-K Lyrics.
     """
+
+    _restoreFinished = pyqtSignal(object, object)
 
     def __init__(
         self,
@@ -167,7 +187,8 @@ class RealSeparationBackend(SeparationBackend):
         #: 损坏仲裁（功能自检）专用取消事件——不复用 _install_cancel，
         #: 后者在 cleanup_incomplete/shutdown 后保持置位，会让仲裁误判为取消
         self._probe_cancel = threading.Event()
-        self._arbitration_future: Future | None = None
+        self._restore: _RuntimeRestore | None = None
+        self._restoreFinished.connect(self._finish_restore, Qt.ConnectionType.QueuedConnection)
         self.recent_logs: deque[str] = deque(maxlen=200)
         self._snap = SeparationSnapshot()
         self._restore_configuration()
@@ -292,15 +313,9 @@ class RealSeparationBackend(SeparationBackend):
         server_url = str(self._settings.get("external_server_url", "")).strip()
         executable = str(self._settings.get("external_executable", "")).strip()
         if install_dir:
-            if not self._heal_stale_install_dir(install_dir):
-                self._snap.install_dir = install_dir
-                validation = validate_runtime(install_dir)
-                self._apply_runtime_validation(validation)
-                # 清单口径报损坏先仲裁再下结论：构造发生在 GUI 线程，
-                # 功能自检（起一次真实桥接进程）必须交给执行线程
-                self._schedule_damage_arbitration(install_dir, validation)
-                self._normalize_install_dir_setting(install_dir)
-        elif server_url:
+            self._begin_restore(install_dir, recover=True)
+            return
+        if server_url:
             self._snap.state = ServiceState.EXTERNAL_OFFLINE
             self._snap.pymss_version = str(self._settings.get("expected_pymss_version", ""))
         elif executable:
@@ -313,51 +328,99 @@ class RealSeparationBackend(SeparationBackend):
             self._snap.state = ServiceState.INSTALLED_STOPPED
         self._rebuild_dependencies()
 
-    def _heal_stale_install_dir(self, recorded: str) -> bool:
-        """记录的安装目录已失效时，认领基准目录旁的 pymss 安装。
+    def _cancel_restore(self) -> None:
+        with self._lock:
+            if self._restore is not None:
+                self._restore.cancelled.set()
+                self._restore = None
 
-        旧版以绝对路径持久化 install_dir，用户级设置被多副本共用
-        （如解压到下载目录试运行并安装）后，主安装重启即「丢失」分离
-        环境。记录路径 MISSING/DAMAGED 且 <基准目录>/pymss 完整可用
-        时自动重指，并按新口径（相对路径）落盘——旧版用户无感过渡。
-        返回 True 表示已完成认领（调用方无需再走原路径校验）。
-        """
-        if not getattr(sys, "frozen", False):
-            # 源码运行不做认领：cwd 基准随启动目录漂移，测试与开发
-            # 环境不可复现；打包用户才是本问题的影响面
-            return False
-        try:
-            validation = validate_runtime(recorded)
-        except Exception:
-            return False
-        if validation.status not in (RuntimeStatus.MISSING, RuntimeStatus.DAMAGED):
-            return False
-        # 优先新约定目录名，兼容旧版 pymss 目录（内层布局一致）
-        for name in (RUNTIME_DIR_NAME, LEGACY_RUNTIME_DIR_NAME):
-            candidate = portable_base_dir() / name
-            if not candidate.exists():
-                continue
-            try:
-                healed = validate_runtime(str(candidate))
-            except Exception:
-                continue
-            if healed.status is not RuntimeStatus.READY:
-                continue
-            self._snap.install_dir = str(candidate)
-            self._apply_runtime_validation(healed)
-            self._settings["install_dir"] = relativize_install_dir(str(candidate))
-            self._persist()
-            self._log(f"检测到已保存的安装位置失效，已改用 {candidate}。")
-            return True
-        return False
+    def _begin_restore(
+        self, install_dir: str, *, recover: bool = False, full: bool = False,
+        start_requested: bool = False,
+    ) -> None:
+        """只在工作线程读清单、遍历安装目录和进行损坏自检。"""
+        check = _RuntimeRestore(install_dir, recover, full, start_requested)
+        with self._lock:
+            self._cancel_restore()
+            self._restore = check
+            self._snap.install_dir = install_dir
+            self._set_state(ServiceState.SERVICE_STARTING if start_requested else ServiceState.RUNTIME_CHECKING)
 
-    def _normalize_install_dir_setting(self, install_dir: str) -> None:
-        """旧版绝对路径的规范化迁移：校验通过的安装在基准目录内时，
-        顺势改为相对路径持久化，下次搬移/换副本即自动跟随。"""
-        relativized = relativize_install_dir(install_dir)
-        if relativized != str(self._settings.get("install_dir", "")).strip():
-            self._settings["install_dir"] = relativized
-            self._persist()
+        def inspect() -> _RestoredRuntime:
+            root, validation = self._inspect_installation(check)
+            if check.cancelled.is_set():
+                raise InterruptedError
+            # 模型指纹变动时依赖检查可能读取整份权重，也不能占用 GUI 线程。
+            return _RestoredRuntime(
+                root, relativize_install_dir(root), validation, self._build_dependencies(root)
+            )
+
+        def finished(result) -> None:
+            if not check.cancelled.is_set():
+                self._restoreFinished.emit(check, result)
+
+        self._submit(inspect, finished, finished)
+
+    def _inspect_installation(self, check: _RuntimeRestore) -> tuple[str, RuntimeValidation]:
+        def validate(path: str) -> RuntimeValidation:
+            return validate_runtime(path, full=check.full, cancelled=check.cancelled)
+
+        recorded = check.install_dir
+        validation = validate(recorded)
+        # 仅打包版认领程序旁的便携安装，优先新目录，兼容旧版 pymss。
+        # 原路径的检查结果直接复用，避免正常安装每次启动都扫描两遍。
+        if (
+            check.recover and getattr(sys, "frozen", False)
+            and validation.status in (RuntimeStatus.MISSING, RuntimeStatus.DAMAGED)
+        ):
+            base = portable_base_dir()
+            for name in (RUNTIME_DIR_NAME, LEGACY_RUNTIME_DIR_NAME):
+                candidate = base / name
+                if check.cancelled.is_set():
+                    raise InterruptedError
+                try:
+                    if not candidate.is_dir() or candidate.resolve() == Path(recorded).resolve():
+                        continue
+                    healed = validate(str(candidate))
+                except InterruptedError:
+                    raise
+                except (OSError, ValueError):
+                    continue
+                if healed.status is RuntimeStatus.READY:
+                    return str(candidate), healed
+        if validation.status is RuntimeStatus.DAMAGED and not check.cancelled.is_set():
+            validation = self._arbitrate_damaged_runtime(recorded, validation, cancelled=check.cancelled)
+        return recorded, validation
+
+    @pyqtSlot(object, object)
+    def _finish_restore(self, check: _RuntimeRestore, result: _RestoredRuntime | Exception) -> None:
+        # 保存设置会读取工作台控件，必须回到 Qt 线程。已切换环境的结果作废。
+        with self._lock:
+            if self._shutdown_requested or self._restore is not check:
+                return
+            self._restore = None
+            if self._snap.state not in (ServiceState.RUNTIME_CHECKING, ServiceState.SERVICE_STARTING):
+                return
+            if isinstance(result, Exception):
+                self._fail(result)
+                return
+            self._snap.install_dir = result.install_dir
+            self._apply_runtime_validation(result.validation)
+            self._snap.dependencies = result.dependencies
+            start = check.start_requested and result.validation.status is RuntimeStatus.READY
+            if start:
+                # AI 打轴在另一线程轮询，不能在保存设置时短暂回到「服务未启动」。
+                self._snap.state = ServiceState.SERVICE_STARTING
+        if check.recover:
+            if result.saved_path != str(self._settings.get("install_dir", "")).strip():
+                self._settings["install_dir"] = result.saved_path
+                self._persist()
+            if result.install_dir != check.install_dir:
+                self._log(f"检测到已保存的安装位置失效，已改用 {result.install_dir}。")
+        if start:
+            self._start_service(result.validation)
+        else:
+            self._emit()
 
     def _apply_runtime_validation(self, result) -> None:
         mapping = {
@@ -370,7 +433,7 @@ class RealSeparationBackend(SeparationBackend):
         self._snap.error = "" if result.status is RuntimeStatus.READY else result.message
         self._snap.pymss_version = result.package.pymss_version if result.package else ""
 
-    def _registry_path(self) -> Path | None:
+    def _registry_path(self, install_dir: str = "") -> Path | None:
         """工作台自己的用户模型清单路径；返回 None 表示当前模式不支持注册模型。
 
         托管安装放在安装目录下；**外部可执行环境的服务同样由工作台启动**，用的是
@@ -378,7 +441,7 @@ class RealSeparationBackend(SeparationBackend):
         写进去的模型服务读不到。只有「直接连一个已在运行的服务地址」这一种模式不
         支持——那个进程不归工作台管，也无从得知它读哪份清单。
         """
-        install_dir = str(self._snap.install_dir or "").strip()
+        install_dir = install_dir or str(self._snap.install_dir or "").strip()
         if install_dir:
             return Path(install_dir) / "manifests" / "external-models.json"
         if str(self._settings.get("external_executable", "")).strip():
@@ -394,8 +457,8 @@ class RealSeparationBackend(SeparationBackend):
             )
         return "请先完成 PyMSS 配置，再导入或映射模型。"
 
-    def _registry(self) -> ExternalModelRegistry | None:
-        path = self._registry_path()
+    def _registry(self, install_dir: str = "") -> ExternalModelRegistry | None:
+        path = self._registry_path(install_dir)
         return ExternalModelRegistry(path) if path is not None else None
 
     def _external_bindings(self) -> dict[TaskType, str]:
@@ -412,7 +475,7 @@ class RealSeparationBackend(SeparationBackend):
                 pass
         return bindings
 
-    def _downloaded_model_names(self) -> set[str]:
+    def _downloaded_model_names(self, install_dir: str = "") -> set[str]:
         names = {
             str(value)
             for value in (self._settings.get("downloaded_model_names") or [])
@@ -425,10 +488,10 @@ class RealSeparationBackend(SeparationBackend):
             except (KeyError, ValueError):
                 continue
             names.update(step.model for step in preset.steps)
-        names.update(self._locally_present_models())
+        names.update(self._locally_present_models(install_dir))
         return names
 
-    def _locally_present_models(self) -> set[str]:
+    def _locally_present_models(self, install_dir: str) -> set[str]:
         """用户手动放进 models/ 的模型也算已下载（自动导入）。
 
         离线判断，服务没启动时也有效——否则明明有权重，任务卡仍会显示「需下载」。
@@ -436,10 +499,14 @@ class RealSeparationBackend(SeparationBackend):
         """
         if self._external_url or str(self._settings.get("external_executable", "")).strip():
             return set()
-        install_dir = str(self._snap.install_dir or "").strip()
+        install_dir = install_dir or str(self._snap.install_dir or "").strip()
         if not install_dir:
             return set()
-        wanted = {step.model for task in TaskType for step in self._steps_for_task(task)}
+        bindings = self._external_bindings()
+        wanted = {
+            step.model for task in TaskType if task not in bindings
+            for step in effective_steps(self._settings, task)
+        }
         try:
             return scan_local_models(install_dir, wanted)
         except Exception:  # 扫描永远不能拖垮状态刷新
@@ -460,10 +527,13 @@ class RealSeparationBackend(SeparationBackend):
         return self._service is not None and self._service.running and self._client is not None
 
     def _rebuild_dependencies(self) -> None:
+        self._snap.dependencies = self._build_dependencies()
+
+    def _build_dependencies(self, install_dir: str = "") -> dict[TaskType, TaskDependency]:
         service_on = self._service_available()
-        downloaded_models = self._downloaded_model_names()
+        downloaded_models = self._downloaded_model_names(install_dir)
         bindings = self._external_bindings()
-        registry = self._registry()
+        registry = self._registry(install_dir)
         try:
             external_status = registry.validate() if registry else {}
         except (OSError, ValueError):
@@ -491,7 +561,7 @@ class RealSeparationBackend(SeparationBackend):
                     badge = "外部模型 · 待首次加载"
                 elif not service_on:
                     reason = "需要先启动 PyMSS 服务"
-                stem_problem = self._external_stem_problem(task)
+                stem_problem = self._external_stem_problem(task, registry)
                 if stem_problem:
                     # 轨名定不下来就不能提交任务，否则服务会直接拒绝请求。
                     ready = False
@@ -529,7 +599,7 @@ class RealSeparationBackend(SeparationBackend):
                     "推荐模型尚未下载" if service_on else "需要先启动 PyMSS 服务",
                     download_bytes=missing_size,
                 )
-        self._snap.dependencies = dependencies
+        return dependencies
 
     def _ready_state(self) -> ServiceState:
         """Combine service health with the most actionable external-model state."""
@@ -616,6 +686,7 @@ class RealSeparationBackend(SeparationBackend):
         }:
             raise ValueError(SourceMessage("未知配置流程：{flow}", flow=flow))
         if flow not in {FLOW_EXISTING, FLOW_REMAP_MSST, FLOW_UPGRADE}:
+            self._cancel_restore()
             self._set_state(ServiceState.LOCATION_REQUIRED)
 
     def confirm_install_location(self, path: str) -> None:
@@ -623,6 +694,7 @@ class RealSeparationBackend(SeparationBackend):
         if not raw:
             raise ValueError("请选择 PyMSS 安装目录。")
         target = Path(raw).expanduser()
+        self._cancel_restore()
         with self._lock:
             self._snap.install_dir = str(target.resolve())
         self._emit()
@@ -646,6 +718,7 @@ class RealSeparationBackend(SeparationBackend):
         return label, total
 
     def start_install(self) -> None:
+        self._cancel_restore()
         if not self._snap.install_dir:
             self._fail("尚未选择 PyMSS 安装目录。")
             return
@@ -721,12 +794,7 @@ class RealSeparationBackend(SeparationBackend):
                     str(self._settings.get("install_dir", ""))
                 )
                 if persisted:
-                    validation = validate_runtime(persisted, full=True)
-                    with self._lock:
-                        self._apply_runtime_validation(validation)
-                        self._rebuild_dependencies()
-                    self._emit()
-                    self._schedule_damage_arbitration(persisted, validation)
+                    self._begin_restore(persisted, full=True)
                 else:
                     self._set_state(ServiceState.LOCATION_REQUIRED)
                 self._log("PyMSS Runtime 安装已取消，原有安装保持不变。")
@@ -761,7 +829,7 @@ class RealSeparationBackend(SeparationBackend):
                 raise RuntimeError("PyMSS 安装冒烟服务未能正常停止。")
 
     def _arbitrate_damaged_runtime(
-        self, install_dir: str, validation: RuntimeValidation
+        self, install_dir: str, validation: RuntimeValidation, *, cancelled: threading.Event | None = None,
     ) -> RuntimeValidation:
         """清单口径报损坏时的功能仲裁（只能在执行线程调用）。
 
@@ -772,10 +840,14 @@ class RealSeparationBackend(SeparationBackend):
         「文件缺失或损坏」。清单本就不是安全边界（能写文件就能写
         清单），以「能不能跑」为准与用户的实际受损面一致。
         """
+        if cancelled is None:
+            cancelled = self._probe_cancel
         try:
-            self._smoke_managed_runtime(install_dir, cancelled=self._probe_cancel)
+            self._smoke_managed_runtime(install_dir, cancelled=cancelled)
         except Exception as exc:
             self._log(f"运行环境功能自检未通过：{exc}")
+            return validation
+        if cancelled.is_set():
             return validation
         self._log("运行环境功能自检通过，按当前安装内容重新登记清单。")
         try:
@@ -783,38 +855,6 @@ class RealSeparationBackend(SeparationBackend):
         except Exception as exc:
             self._log(f"运行环境清单再登记失败：{exc}")
             return validation
-
-    def _schedule_damage_arbitration(
-        self, install_dir: str, validation: RuntimeValidation
-    ) -> None:
-        """GUI 线程安全入口：DAMAGED 时把功能仲裁交给执行线程异步裁决。"""
-        if self._shutdown_requested:
-            return
-        if validation.status is not RuntimeStatus.DAMAGED:
-            return
-        if self._arbitration_future is not None and not self._arbitration_future.done():
-            return
-        self._probe_cancel = threading.Event()
-
-        def success(result) -> None:
-            with self._lock:
-                self._apply_runtime_validation(result)
-                self._rebuild_dependencies()
-            self._emit()
-
-        def failure(_exc: Exception) -> None:
-            # 仲裁自身出异常：维持原 DAMAGED 结论并刷新一次快照
-            with self._lock:
-                self._apply_runtime_validation(validation)
-                self._rebuild_dependencies()
-            self._emit()
-
-        self._set_state(ServiceState.RUNTIME_VERIFYING)
-        self._arbitration_future = self._submit(
-            lambda: self._arbitrate_damaged_runtime(install_dir, validation),
-            success,
-            failure,
-        )
 
     def cancel_install(self) -> None:
         self._install_cancel.set()
@@ -838,6 +878,7 @@ class RealSeparationBackend(SeparationBackend):
         except Exception as exc:
             self._log(f"运行环境清单再登记失败：{exc}")
             return False
+        self._cancel_restore()
         with self._lock:
             self._snap.install_dir = install_dir
             self._apply_runtime_validation(result)
@@ -891,14 +932,9 @@ class RealSeparationBackend(SeparationBackend):
             str(self._settings.get("install_dir", ""))
         )
         if persisted:
-            self._snap.install_dir = persisted
-            validation = validate_runtime(persisted)
-            with self._lock:
-                self._apply_runtime_validation(validation)
-                self._rebuild_dependencies()
-            self._emit()
-            self._schedule_damage_arbitration(persisted, validation)
+            self._begin_restore(persisted)
             return
+        self._cancel_restore()
         self._snap = SeparationSnapshot()
         with self._lock:
             self._rebuild_dependencies()
@@ -915,15 +951,11 @@ class RealSeparationBackend(SeparationBackend):
         self._settings["install_dir"] = relativize_install_dir(
             self._snap.install_dir
         )
-        validation = validate_runtime(self._snap.install_dir)
-        with self._lock:
-            self._apply_runtime_validation(validation)
-            self._rebuild_dependencies()
         self._persist()
-        self._emit()
-        self._schedule_damage_arbitration(self._snap.install_dir, validation)
+        self._begin_restore(self._snap.install_dir)
 
     def remove_configuration(self) -> None:
+        self._cancel_restore()
         self._install_cancel.set()
         self._task_cancel.set()
         self._stop_owned_service(3.0)
@@ -1616,6 +1648,7 @@ class RealSeparationBackend(SeparationBackend):
         cached = self._existing_check_cache
         if cached is None or cached[0] != key:
             raise RuntimeError("连接信息尚未通过能力检测，请重新检测。")
+        self._cancel_restore()
         if server_url:
             client = cached[1]
             if client is None:
@@ -1659,6 +1692,14 @@ class RealSeparationBackend(SeparationBackend):
 
     # ---- service lifecycle -------------------------------------------
     def start_service(self) -> None:
+        with self._lock:
+            if self._restore is not None:
+                self._restore.start_requested = True
+                self._set_state(ServiceState.SERVICE_STARTING)
+                return
+        self._start_service()
+
+    def _start_service(self, checked: RuntimeValidation | None = None) -> None:
         if self._external_url and self._client is not None:
             self.refresh()
             return
@@ -1676,7 +1717,7 @@ class RealSeparationBackend(SeparationBackend):
                 # Normal startup checks the manifest, versions, presence and
                 # sizes only. Full hashing of multi-GB Torch files is reserved
                 # for explicit diagnostics and failure recovery.
-                validation = validate_runtime(root, full=False)
+                validation = checked if checked is not None else validate_runtime(root, full=False)
                 if self._service_cancel.is_set():
                     raise InterruptedError("PyMSS 服务启动已取消。")
                 if validation.status is RuntimeStatus.DAMAGED:
@@ -1774,13 +1815,31 @@ class RealSeparationBackend(SeparationBackend):
         self._submit(self._stop_owned_service, success)
 
     def cancel_start(self) -> None:
+        with self._lock:
+            if self._restore is not None:
+                self._restore.start_requested = False
+                self._set_state(ServiceState.RUNTIME_CHECKING)
+                return
         self._service_cancel.set()
         self._submit(
             self._stop_owned_service,
             lambda _r: self._set_state(ServiceState.INSTALLED_STOPPED),
         )
 
+    def refresh_on_first_show(self) -> None:
+        # 托管安装建后端时已检查过，首次显示只需刷新外部服务或运行中的连接。
+        if not self._snap.install_dir or self._service_available():
+            self.refresh()
+
     def refresh(self, *, full: bool = False) -> None:
+        check = self._restore
+        if check is not None:
+            if full and not check.full:
+                self._begin_restore(
+                    check.install_dir, recover=check.recover, full=True,
+                    start_requested=check.start_requested,
+                )
+            return
         service_available = self._service_available()
         managed_service = (
             service_available
@@ -1912,6 +1971,7 @@ class RealSeparationBackend(SeparationBackend):
             ServiceState.MODEL_DOWNLOADING,
             ServiceState.MODEL_LOADING,
             ServiceState.RUNTIME_DOWNLOADING,
+            ServiceState.RUNTIME_CHECKING,
             ServiceState.RUNTIME_VERIFYING,
             ServiceState.SERVICE_STARTING,
             ServiceState.SERVICE_STOPPING,
@@ -2331,20 +2391,27 @@ class RealSeparationBackend(SeparationBackend):
             return ()
         return (SeparationStep(binding, (stem,), (label,), 0),)
 
-    def _external_stem_problem(self, task: TaskType) -> str:
+    def _external_stem_problem(
+        self, task: TaskType, registry: ExternalModelRegistry | None = None,
+    ) -> str:
         """外部绑定无法确定输出轨时的中文原因；正常时返回空串。"""
         binding = self._external_bindings().get(task)
-        if not binding or self._external_stem(task, binding):
+        if not binding:
             return ""
-        declared = "、".join(self._external_model_stems(binding)) or SourceMessage("未知")
+        stems = self._external_model_stems(binding, registry)
+        if choose_stem_for_task(task.value, stems):
+            return ""
+        declared = "、".join(stems) or SourceMessage("未知")
         return SourceMessage(
             "无法确定该外部模型上要保存哪条输出轨（模型声明的轨：{stems}）。请在设置的「模型与输出轨」里改用其他模型。",
             stems=declared,
         )
 
-    def _external_model_stems(self, binding: str) -> tuple[str, ...]:
+    def _external_model_stems(
+        self, binding: str, registry: ExternalModelRegistry | None = None,
+    ) -> tuple[str, ...]:
         """外部模型在自己配置里声明的输出轨（导入时记录进注册表）。"""
-        registry = self._registry()
+        registry = registry or self._registry()
         if registry is None:
             return ()
         try:
@@ -2757,6 +2824,7 @@ class RealSeparationBackend(SeparationBackend):
     # ---- host shutdown ------------------------------------------------
     def shutdown(self, timeout_ms: int = 5000) -> bool:
         self._health_timer.stop()
+        self._cancel_restore()
         self._install_cancel.set()
         self._task_cancel.set()
         self._service_cancel.set()
