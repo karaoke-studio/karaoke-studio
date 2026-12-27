@@ -36,6 +36,7 @@ from krok_helper.subtitle_render.settings.preferences import (
 )
 
 KYOKASHO = "UD デジタル 教科書体 N-B"
+FACTORY_FONT = "UD デジタル 教科書体 NK-B"
 
 
 # 标题自带配色并使用发光，这几项虽然沿用全局值，但不参与绘制。
@@ -52,8 +53,7 @@ def catalog(*families: str, authoritative: bool = True) -> N3FontCatalog:
 
 
 # 标题方案自带的字体也要在目录里，否则它会被另行替换并触发一次存盘。
-WINDOWS = catalog("Noto Sans JP", "Yu Gothic", KYOKASHO, "Comic Sans MS", "游明朝", "Arial")
-NO_NOTO = catalog("Yu Gothic", KYOKASHO, "游明朝", "Arial")
+WINDOWS = catalog(FACTORY_FONT, "Noto Sans JP", "Yu Gothic", KYOKASHO, "Comic Sans MS", "游明朝", "Arial")
 
 
 def reread(style: Style) -> Style:
@@ -89,7 +89,7 @@ def test_fresh_install_gets_factory_appearance():
     loaded = load_app_style_preferences({}, font_catalog=WINDOWS)
     assert loaded.changed
     assert appearance(loaded.style) == appearance(factory_style(WINDOWS))
-    assert loaded.style.font_family == "Noto Sans JP"
+    assert loaded.style.font_family == FACTORY_FONT
     after = loaded.style.karaoke_colors.after.text
     assert (after.mode, after.start_color, after.end_color) == ("gradient_vertical", "#FF7A99", "#F02E63")
     assert after.gradient_path.anchors[1][1] == "#FF4873"  # 勾勒渐变可以接着编辑
@@ -207,14 +207,15 @@ def test_replacing_the_factory_gradient_drops_its_route():
 
 
 @pytest.mark.parametrize("machine, expected", [
-    (WINDOWS, "Noto Sans JP"),
-    (NO_NOTO, "Yu Gothic"),
+    (WINDOWS, FACTORY_FONT),
+    (catalog("Yu Gothic", "Noto Sans JP", "游明朝"), "Noto Sans JP"),
+    (catalog("Yu Gothic", "游明朝", "Arial"), "Yu Gothic"),
     (catalog("MS Gothic", "游明朝", "SimSun"), "MS Gothic"),
     (catalog("Hiragino Sans", "Helvetica", authoritative=False), "Hiragino Sans"),
     (catalog("DejaVu Sans", "Noto Sans CJK JP", authoritative=False), "Noto Sans CJK JP"),
-    (catalog("DejaVu Sans", authoritative=False), "Noto Sans JP"),
+    (catalog("DejaVu Sans", authoritative=False), FACTORY_FONT),
 ])
-def test_factory_font_uses_an_installed_gothic(machine, expected):
+def test_factory_font_falls_back_to_an_installed_gothic(machine, expected):
     assert load_app_style_preferences({}, font_catalog=machine).style.font_family == expected
 
 
@@ -339,6 +340,8 @@ def test_property_panel_colors_every_role_except_a_solo_singer(qapp):
                      for name in panel._role_controller.names] for panel in panels)
     for panel in panels:
         panel.deleteLater()
+    assert {panel.subtitle_style.custom_style_schemes[name].font_family
+            for panel in panels for name in panel._role_controller.names} == {FACTORY_FONT}
     assert _rendered(solo[0]) == _rendered(style.karaoke_colors)
     assert added_by_hand[0].before.stroke.color != style.karaoke_colors.before.stroke.color
     outlines = [colors.before.stroke.color for colors in chorus]

@@ -529,7 +529,7 @@ def load_app_style_preferences(
     """Load app defaults while migrating legacy title and font settings."""
     catalog = font_catalog if font_catalog is not None else get_n3_font_catalog()
     loaded_style = migrate_legacy_app_title_default(style_from_dict(data.get("style")))
-    # 须在字体规范化之前：缺 Noto Sans JP 的电脑要先换成黑体，不能落到通用兜底。
+    # 须在字体规范化之前：缺出厂字体的电脑要先换成黑体，不能落到通用兜底。
     loaded_style, appearance_changed = adopt_factory_appearance(loaded_style, data, catalog)
     migrate_legacy_colors = data.get("glyph_gradient_defaults_migrated") is not True
     if migrate_legacy_colors:

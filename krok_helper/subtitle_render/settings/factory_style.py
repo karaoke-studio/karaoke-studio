@@ -36,9 +36,10 @@ FACTORY_APPEARANCE_KEY = "factory_appearance_version"
 FACTORY_APPEARANCE_VERSION = 1
 """设置里记录的出厂外观版本；与默认样式一起落盘，保证迁移只做一次。"""
 
-FACTORY_FONT_FAMILY = "Noto Sans JP"
+FACTORY_FONT_FAMILY = "UD デジタル 教科書体 NK-B"
 _FACTORY_FONT_CANDIDATES = (
     FACTORY_FONT_FAMILY,
+    "Noto Sans JP",
     # Windows
     "Yu Gothic",
     "Meiryo",
@@ -52,7 +53,7 @@ _FACTORY_FONT_CANDIDATES = (
     "Source Han Sans JP",
     "IPAexGothic",
 )
-"""缺少 Noto Sans JP 时依次尝试的黑体，避免落到通用兜底的明朝体或宋体。"""
+"""缺少 UD 教科书体时依次尝试的黑体，避免落到通用兜底的明朝体或宋体。"""
 
 _SUNG_TEXT = ("#FF7A99", "#FF4873", "#F02E63")
 _SUNG_OUTLINE = "#A81543"
