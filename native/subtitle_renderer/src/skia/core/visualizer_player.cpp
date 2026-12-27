@@ -332,13 +332,10 @@ void tape(SkCanvas& c, const CoverElement& cover, const SkImage* image, float tu
 } // namespace player
 
 void drawPlayerCover(SkCanvas& canvas, const CoverElement& cover, const AudioVisualizer& visualizer,
-                     int tMs, const SkRect& box, float alpha) {
+                     int tMs, const SkRect& box, float scale) {
     using namespace player;
     const float width = objectWidth(cover.shape);
-    const float scale = std::min(box.width() / width, box.height() / 400.f);
-    if (scale <= 0.f) return;
     SkAutoCanvasRestore save(&canvas, true);
-    if (alpha < 1.f) canvas.saveLayerAlphaf(&box, alpha);
     canvas.translate(box.centerX() - width * scale * .5f, box.centerY() - 200 * scale);
     canvas.scale(scale, scale);
     const int period = (cover.shape == Shape::Cassette || cover.shape == Shape::Reel) ? 2000 : 18000;

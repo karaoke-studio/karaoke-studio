@@ -58,6 +58,8 @@ struct CoverElement {
     float border = 0.f;
     SkColor4f borderColor{1, 1, 1, 1};
     float opacity = 1.f;
+    float brightness = 1.f, shadowStrength = 0.f;
+    float shadowBlur = 25.f, shadowOffset = 8.f; // in the artwork's 400-unit coordinates
 };
 
 struct TitleElement {

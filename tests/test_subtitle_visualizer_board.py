@@ -543,6 +543,60 @@ def test_cover_selector_uses_the_artwork_ratio_and_shows_the_picked_file(page, m
     assert board.config.cover_image == "" and settings.file.text() == "使用内置图案"
 
 
+def test_cover_adjustments_preview_and_commit_with_translated_controls(page, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.controls.inputs import CanvasSliderSpinBox
+
+    board = page.board
+    board.enabled.click()
+    board.select("cover")
+    section = board.settings["cover"]
+    sliders = {s.accessibleName(): s for s in section.findChildren(CanvasSliderSpinBox)}
+    brightness, strength = sliders["封面明度"], sliders["阴影强度"]
+    blur, offset = sliders["阴影模糊"], sliders["阴影偏移"]
+    assert [s.value() for s in (brightness, strength, blur, offset)] == [100, 0, 25, 8]
+    assert brightness.slider_range() == (0, 200)
+    assert all(s.slider_range() == (0, 100) for s in (strength, blur, offset))
+    assert brightness.isVisible() and strength.isVisible() and not blur.isVisible()
+    section.more.button.click()
+    assert blur.isVisible() and offset.isVisible()
+    page.edits.clear()
+    strength.dragged.emit(40)
+    assert board.stage.canvas.parts["cover"].shadow_strength == .4 and not page.edits
+    for slider, value in zip((strength, brightness, blur, offset), (55, 85, 32, 17)):
+        slider.setValue(value)
+    cover = board.elements.cover
+    assert len(page.edits) == 4
+    assert (cover.brightness, cover.opacity, cover.shadow_strength, cover.shadow_blur, cover.shadow_offset) == (
+        .85, 1., .55, 32, 17)
+    for language, label in (("en_US", "Shadow strength"), ("ja_JP", "影の濃さ"), ("zh_CN", "阴影强度")):
+        catalog = None if language == "zh_CN" else localization.load_catalog(language)
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        localization.refresh_bound_text(page.panel)
+        assert strength.accessibleName() == label
+        assert board.elements.cover == cover and len(page.edits) == 4
+
+
+def test_cover_clip_keeps_shadow_in_frame_and_rotates_cutouts():
+    from krok_helper.subtitle_render.domain.audio_visualizer import new_visualizer_config
+    from krok_helper.subtitle_render.domain.models import Style
+    from krok_helper.subtitle_render.frontend.properties.visualizer.clips import cover_period
+
+    config = new_visualizer_config()
+    part = replace(config.elements.cover, shape="circle", x=.3, y=.4, width=.45, height=.8, spin=True,
+                   brightness=.85, shadow_strength=.6, shadow_blur=35, shadow_offset=60)
+    config = replace(config, elements=replace(config.elements, cover=part), cover_image="art.png")
+    key, build = element_clip(config, "cover", Style(), (1920, 1080), 640, 200_000)
+    clip = build()
+    shown = clip.audio_visualizer["elements"]["cover"]
+    assert (shown["x"], shown["y"]) == (.3, .4)
+    assert (shown["brightness"], shown["shadow_strength"], shown["shadow_blur"], shown["shadow_offset"]) == (
+        .85, .6, 35, 60)
+    assert cover_period(part) == 18_000 and len(clip.times_ms) > 1
+    changed = replace(config, elements=replace(config.elements, cover=replace(part, shadow_blur=30)))
+    assert element_clip(changed, "cover", Style(), (1920, 1080), 640, 200_000)[0] != key
+
+
 def test_transport_toggle_keeps_the_track_at_the_same_height_and_position(page):
     board = page.board
     board.enabled.click()
@@ -1087,6 +1141,17 @@ def test_saved_players_validate_data_and_reflow_presets(tmp_path):
     config = AudioVisualizerConfig(elements=player_elements("sleeve", 16 / 9))
     item = PlayerStyle.capture("One", config, 16 / 9)
     other = PlayerStyle.capture("Two", config, 16 / 9)
+    legacy = item.row()
+    for key in ("brightness", "shadow_strength", "shadow_blur", "shadow_offset"):
+        del legacy["elements"]["cover"][key]
+    assert PlayerStyle.parse(legacy) == item
+    legacy["elements"]["cover"]["unknown"] = 1
+    with pytest.raises(ValueError):
+        PlayerStyle.parse(legacy)
+    adjusted = replace(item, elements=replace(item.elements, cover=replace(
+        item.elements.cover, brightness=.82, shadow_strength=.76, shadow_offset=20, shadow_blur=35)))
+    imported = PlayerStyle.parse(adjusted.row())
+    assert imported == adjusted and imported.placed(9 / 16).cover.shadow_strength == .76
     first.update(item.name, item)
     second.update(other.name, other)
     assert first.load() == [item, other]

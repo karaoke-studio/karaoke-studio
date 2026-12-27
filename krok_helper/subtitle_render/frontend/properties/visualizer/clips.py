@@ -12,7 +12,7 @@ from ....domain.models import Style
 from ....domain.timing import TimingTrack
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, VISUALIZER_ELEMENTS, SpectrumElement, VisualizerElements,
-    SPINNING_COVERS, with_spectrum_style,
+    CoverElement, SPINNING_COVERS, with_spectrum_style,
 )
 from ....engine.value_signature import value_signature
 from ....native.skia_thumbnails import ThumbnailClip, thumbnail_style
@@ -36,9 +36,16 @@ def loop_time(elapsed_ms: float, period: int = LOOP_MS) -> float:
 
 
 def cover_period(part) -> int:
-    if part.spin and part.shape in ("sleeve", "vinyl", "disc"):
+    if part.spin and part.shape in ("circle", "sleeve", "vinyl", "disc"):
         return 18_000
     return LOOP_MS
+
+
+def shadow_margin(cover: CoverElement, height: float) -> float:
+    """Allow four blur sigmas plus the downward shift in the artwork's 400-unit coordinates."""
+    if not cover.shadow_strength:
+        return 0.
+    return height * (2 * cover.shadow_blur + cover.shadow_offset) / 400
 
 
 def picture_width(pixels: float, *, moving: bool) -> int:
@@ -56,6 +63,11 @@ def centered(part, size):
     angle = radians(getattr(part, "rotation", 0))
     across = abs(width * cos(angle)) + abs(height * sin(angle))
     down = abs(width * sin(angle)) + abs(height * cos(angle))
+    if isinstance(part, CoverElement):
+        # A clipped shadow cannot be recovered when the canvas moves the cached picture.
+        margin = shadow_margin(part, height)
+        across += 2 * margin
+        down += 2 * margin
     return replace(part, x=.5, y=.5) if across <= size[0] and down <= size[1] else part
 
 
@@ -75,7 +87,7 @@ def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, p
     look = thumbnail_style(style if texts else Style())
     if name == ELEMENT_SPECTRUM:
         times, end = tuple(range(LOOP_START_MS, LOOP_START_MS + LOOP_MS, FRAME_MS)), LOOP_START_MS + LOOP_MS
-    elif name == ELEMENT_COVER and part.spin and part.shape in SPINNING_COVERS and part.shape != "circle":
+    elif name == ELEMENT_COVER and part.spin and part.shape in SPINNING_COVERS:
         # The record takes nine spectrum loops to turn once. Bound the working set
         # even on high-DPI portrait screens. The tape moves one turn per loop.
         period = cover_period(part)

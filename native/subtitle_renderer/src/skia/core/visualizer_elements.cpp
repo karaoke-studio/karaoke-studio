@@ -1,15 +1,19 @@
 #include "visualizer_elements.h"
 #include "visualizer_kit.h"
+#include "visualizer_player_art.h"
 
 #include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathTypes.h"
 #include "include/core/SkRRect.h"
 #include "include/core/SkSamplingOptions.h"
+#include "include/effects/SkColorMatrix.h"
 #include "include/effects/SkGradient.h"
+#include "include/effects/SkImageFilters.h"
 
 #include <algorithm>
 #include <cmath>
@@ -483,20 +487,44 @@ void drawCoverElement(SkCanvas& canvas, const CoverElement& cover, const AudioVi
                       float width, float height, float alpha) {
     const SkRect box = frameRect(cover.box, width, height);
     using Shape = CoverElement::Shape;
-    if (cover.shape != Shape::Circle && cover.shape != Shape::Rounded && cover.shape != Shape::Square) {
-        drawPlayerCover(canvas, cover, visualizer, tMs, box, alpha);
+    const bool playerArt = cover.shape != Shape::Circle && cover.shape != Shape::Rounded && cover.shape != Shape::Square;
+    if (!playerArt && !visualizer.cover) return;
+    const float unit = std::min(box.width() / player::objectWidth(cover.shape), box.height() / 400.f);
+    if (unit <= 0.f || alpha <= 0.f) return;
+
+    SkAutoCanvasRestore restore(&canvas, true);
+    if (cover.shadowStrength > 0.f || cover.brightness != 1.f) {
+        // The finished artwork (including the rim, cutouts and moving parts) casts one shadow.
+        // Keep the layer outside local rotations so the shadow always falls down the screen.
+        SkPaint layer;
+        if (cover.shadowStrength > 0.f) {
+            const float sigma = .5f * cover.shadowBlur * unit;
+            layer.setImageFilter(SkImageFilters::DropShadow(0.f, cover.shadowOffset * unit, sigma, sigma,
+                                                            SkColor4f{0, 0, 0, cover.shadowStrength}, nullptr, nullptr));
+        }
+        if (cover.brightness != 1.f) {
+            SkColorMatrix gain;
+            gain.setScale(cover.brightness, cover.brightness, cover.brightness);
+            layer.setColorFilter(SkColorFilters::Matrix(gain));
+        }
+        layer.setAlphaf(alpha);
+        // Edge strokes, e.g. the fan's outer arc, can extend past the nominal artwork box.
+        // Only bound the input. Skia expands the output for the offset and blur.
+        const float pad = 4.f * unit + 2.f;
+        canvas.saveLayer(box.makeOutset(pad, pad), &layer);
+        alpha = 1.f;
+    } else if (alpha < 1.f && (playerArt || cover.border > 0.f)) {
+        canvas.saveLayerAlphaf(playerArt ? &box : nullptr, alpha);
+        alpha = 1.f;
+    }
+    if (playerArt) {
+        drawPlayerCover(canvas, cover, visualizer, tMs, box, unit);
         return;
     }
-    if (!visualizer.cover) return;
     const float r = std::min(box.width(), box.height()) * .5f;
     if (r <= 1.f) return;
     const SkImage& image = *visualizer.cover;
     const bool circle = cover.shape == CoverElement::Shape::Circle;
-    SkAutoCanvasRestore restore(&canvas, true);
-    if (alpha < 1.f && cover.border > 0.f) {
-        canvas.saveLayerAlphaf(nullptr, alpha);
-        alpha = 1.f;
-    }
     canvas.translate(box.centerX(), box.centerY());
     if (circle && cover.spin) canvas.rotate(std::fmod(float(tMs - visualizer.startMs) / 1000.f / kSpinSeconds, 1.f) * 360.f);
     const float corner = circle ? r : cover.shape == CoverElement::Shape::Rounded ? r * .18f : 0.f;

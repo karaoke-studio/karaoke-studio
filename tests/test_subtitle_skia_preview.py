@@ -779,6 +779,7 @@ style = Style(font_family='DejaVu Sans' if sys.platform == 'linux' else 'Arial',
 track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 400), TimingChar('B', 700)],
     end_ms=1000, display_start_override_ms=0, display_end_override_ms=2000)])
 effect_styles = {
+    'cover-shadow': {},
     'cute-slow': {},
     'cute-fast': {},
     'cute-pudding-slow': {},
@@ -952,6 +953,22 @@ if effect:
                         rubies=[reading] if with_reading else [])
     else:
         track.rubies.append(RubyAnnotation(kanji='AB', reading='ab', pos_start_ms=400, pos_end_ms=1000))
+visualizer = None
+if effect == 'cover-shadow':
+    from krok_helper.subtitle_render.domain.audio_visualizer import new_visualizer_config
+    from krok_helper.subtitle_render.engine.visualizer.preview_sample import preview_features
+    from krok_helper.subtitle_render.engine.visualizer.scene import VisualizerScene
+    config = new_visualizer_config()
+    parts = config.elements
+    cover = replace(parts.cover, x=.5, y=.47, width=.56, height=.68, brightness=.73,
+                    shadow_strength=.85, shadow_blur=35, shadow_offset=32)
+    parts = replace(parts, cover=cover, spectrum=replace(parts.spectrum, enabled=False),
+                    progress=replace(parts.progress, enabled=False), title=replace(parts.title, enabled=False))
+    config = replace(config, enabled=True, elements=parts)
+    features = preview_features(config, cache_dir=Path(sys.argv[-1]))
+    visualizer = VisualizerScene(config, features, 0, 2000).to_ir()
+    track = TimingTrack()
+    panel.set_audio_visualizer(visualizer)
 extra_tracks = []
 if effect == 'vertical-multi-sweep':
     secondary = replace(track.lines[0], wipe_reverse=True)
@@ -1041,7 +1058,8 @@ if '--compare-export' in sys.argv:
 
     job = RenderJob(track, style, work / 'unused', work / '字幕', width=640, height=360,
                     fps=60, duration_ms=2000, include_audio=False, gpu_export_enabled=True,
-                    output_format=OUTPUT_FORMAT_PNG_TRANSPARENT, extra_tracks=tuple(extra_tracks))
+                    output_format=OUTPUT_FORMAT_PNG_TRANSPARENT, extra_tracks=tuple(extra_tracks),
+                    audio_visualizer_ir=visualizer)
     pipe = SimpleNamespace(stdin=SimpleNamespace(write=write_frame))
     _write_frames_skia(pipe, job, 120, binary, None, None)
     assert frame_index == 120 and pipe_frames.keys() == indices.keys()
@@ -1050,18 +1068,20 @@ if '--compare-export' in sys.argv:
     selection = SkiaSelection.from_environment()
     with ExitStack() as stack:
         process = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
-        process.configure(track, style, width=640, height=360, fps=60, duration_ms=2000, extra_tracks=extra_tracks)
+        process.configure(track, style, width=640, height=360, fps=60, duration_ms=2000, extra_tracks=extra_tracks,
+                          audio_visualizer=visualizer)
         preview_reference = process
         if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle',
-                                        'cute-slow', 'cute-fast', 'cute-pudding-slow', 'cute-pudding-fast'}:
+                                        'cute-slow', 'cute-fast', 'cute-pudding-slow', 'cute-pudding-fast', 'cover-shadow'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
             preview_reference.configure(track, style, width=640, height=360, fps=60,
-                                        duration_ms=2000, dpr=quick._target[2], extra_tracks=extra_tracks)
+                                        duration_ms=2000, dpr=quick._target[2], extra_tracks=extra_tracks,
+                                        audio_visualizer=visualizer)
         def render_png(renderer, time_ms, path):
             request = {'cmd': 'render_frame', 't_ms': int(time_ms), 'output_path': str(path)}
             renderer._send(request)
@@ -1088,7 +1108,7 @@ if '--compare-export' in sys.argv:
             translucent = ((effect == 'faded-scanline-particles' and index == 105)
                            or (effect == 'mist-dust' and index == 105)
                            or (effect == 'dust-mist' and index == 10))
-            alpha = 32 if translucent else 128
+            alpha = 32 if translucent or effect == 'cover-shadow' else 128
             left, right = expected[..., 3] >= alpha, preview[..., 3] >= alpha
             area = expected[..., 3] > 0
             union = left | right
@@ -1209,7 +1229,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
-                                     'directional_blur', 'starburst', 'starburst-twinkle'],
+                                     'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'],
                          ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -1221,7 +1241,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                               'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                               'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                               'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
-                              'directional_blur', 'starburst', 'starburst-twinkle'])
+                              'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'])
 def test_floating_preview_matches_offscreen_and_export_pipe(qml_dir, tmp_path, effects):
     if effects and effects.startswith('vertical-'):
         from skia_text_fixture import make_font

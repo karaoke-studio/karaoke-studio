@@ -24,6 +24,7 @@ from krok_helper.subtitle_render.domain.background import MOTION_KINDS, SCENERY_
 from krok_helper.subtitle_render.domain.models import Style, TimingTrack
 from krok_helper.subtitle_render.domain.player_scenes import PLAYER_SCENES, player_elements, player_scene_of
 from krok_helper.subtitle_render.domain.visualizer_elements import (
+    COVER_SHAPES,
     PLAYER_COVERS,
     SPINNING_COVERS,
     cover_aspect,
@@ -129,7 +130,8 @@ def test_every_element_setting_survives_saving() -> None:
         spectrum=SpectrumElement(False, 0.1, 0.9, 0.3, 0.2, 45.0, "dot", "ring", "in", 33, 0.7, 0.2, 1.5, 0.1,
                                  "left", 100.0, 900.0, 0.8, "tall", "#010203", "#040506", 0.5, 0.4, 0.3, "#070809"),
         progress=ProgressElement(False, 0.2, 0.3, 0.6, 0.1, "star", "remaining", 0.6, "#0A0B0C", "#0D0E0F", 0.7, True),
-        cover=CoverElement(True, 0.4, 0.5, 0.2, 0.3, "rounded", False, 0.6, "#101112", 0.8),
+        cover=CoverElement(True, 0.4, 0.5, 0.2, 0.3, "rounded", False, 0.6, "#101112", 0.8,
+                           brightness=1.2, shadow_strength=.6, shadow_blur=37, shadow_offset=20),
         title=TitleElement(False, 0.6, 0.7, 0.5, 0.2, "right", "合唱", (("合唱", None), ()), 0.9, scene_style=look),
         follow_background=False,
     )
@@ -156,6 +158,14 @@ def test_damaged_element_settings_fall_back_one_by_one() -> None:
     assert spectrum.thickness == 0.8 and spectrum.high_hz == 2 * spectrum.low_hz == 10_000
     assert elements.title.align == "center" and elements.title.y == 0.0
     assert elements_from_dict(None) == plain and elements_from_dict([1]) == plain
+
+
+def test_old_cover_and_out_of_range_adjustments() -> None:
+    legacy = {"enabled": True, "shape": "sleeve", "opacity": .65}
+    before = CoverElement(enabled=True, shape="sleeve", opacity=.65)
+    assert elements_from_dict({"cover": legacy}).cover == before
+    adjusted = dict(legacy, brightness=3, shadow_strength=-1, shadow_blur=float("inf"), shadow_offset=101)
+    assert elements_from_dict({"cover": adjusted}).cover == replace(before, brightness=2., shadow_offset=100)
 
 
 def test_song_name_is_filled_in_when_the_elements_first_show_it() -> None:
@@ -544,6 +554,58 @@ def test_player_can_stop_the_record_and_fade_every_layer_together(render, tmp_pa
     if shape != "cassette":
         assert np.array_equal(early, late)
     assert 126 <= _alpha(early).max() <= 129
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("shape", COVER_SHAPES)
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_shadow_follows_the_rendered_cover_silhouette(render, tmp_path, cover_file, shape, target):
+    # An unblurred shadow should reproduce the whole silhouette, including rims and moving parts.
+    # At a height of 120px, 60 design units move it down by exactly 18px.
+    cover = CoverElement(enabled=True, x=.5, y=.5, height=120 / HEIGHT, width=120 * cover_aspect(shape) / WIDTH,
+                         shape=shape, border=.3, shadow_blur=0, shadow_offset=60)
+
+    def frame(part):
+        ir = _ir(tmp_path, replace(NOTHING, cover=part), cover_image=cover_file)
+        return render(ir, [1600], target)[0].astype(float)
+
+    art = frame(cover)
+    shaded = frame(replace(cover, brightness=.5, shadow_strength=.8))
+    a = _alpha(art)
+    expected = a + .8 * np.roll(a, 18, axis=0) * (1 - a / 255)
+    assert (expected > a + 100).sum() > 100
+    # Allow for subpixel antialiasing when rendering into a bounded layer.
+    assert np.abs(_alpha(shaded) - expected)[expected > 0].mean() < 1
+    assert np.count_nonzero((_alpha(shaded) > 100) != (expected > 100)) < 50
+    opaque = a == 255
+    assert np.abs(shaded[opaque, :3] - art[opaque, :3] * .5).mean() < 1
+
+
+@pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_shadow_uses_image_alpha_and_fades_with_the_cover(render, tmp_path, qapp, target):
+    from PyQt6.QtGui import QColor, QImage
+
+    # A transparent gap through the middle of the picture must remain open.
+    image = QImage(120, 120, QImage.Format.Format_RGBA8888)
+    image.fill(QColor("#407090"))
+    for x in range(40, 80):
+        for y in range(120):
+            image.setPixelColor(x, y, QColor("transparent"))
+    path = tmp_path / "gap.png"
+    assert image.save(str(path))
+    cover = CoverElement(enabled=True, x=.5, y=.5, width=120 / WIDTH, height=120 / HEIGHT, shape="square",
+                         brightness=1.5, shadow_strength=.8, shadow_blur=20, shadow_offset=40)
+    ir = _ir(tmp_path, replace(NOTHING, cover=cover), cover_image=str(path))
+    fading, full = render(ir, [175, 1600], target)
+    assert tuple(full[135, 200]) == pytest.approx((96, 168, 216, 255), abs=1)
+    assert _alpha(full)[:, 240].max() <= 1
+    assert 180 < _alpha(full)[201, 200] <= 205
+    assert 5 < _alpha(full)[211, 200] < 60
+    assert np.abs(_alpha(fading) - .5 * _alpha(full)).max() <= 1
+    ir["elements"]["cover"]["opacity"] = .5
+    half = render(ir, [1600], target)[0]
+    assert np.array_equal(half, fading)
 
 
 @pytest.mark.real_skia

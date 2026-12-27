@@ -19,7 +19,7 @@ from ..controls.media_samples import MotionSample
 from ..text import bind, t
 from ..titles import placement
 from ..titles.canvas import SNAP, TitlePicture
-from .clips import LOOP_MS, LOOP_START_MS, cover_period, loop_time
+from .clips import LOOP_MS, LOOP_START_MS, cover_period, loop_time, shadow_margin
 
 DRAWN = ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE
 """先画的在下面，与成片相同。"""
@@ -132,7 +132,8 @@ class ElementCanvas(TitlePicture):
         cover = self.pictures.get(ELEMENT_COVER)
         if cover is not None and len(cover.loop.images) > 1 and self._on(ELEMENT_COVER):
             area = self._to_screen(self.frame(ELEMENT_COVER).bounds())
-            self.update(area.adjusted(-2, -2, 2, 2).toAlignedRect())
+            pad = 2 + shadow_margin(self.parts[ELEMENT_COVER], area.height())
+            self.update(area.adjusted(-pad, -pad, pad, pad).toAlignedRect())
 
     def _on(self, name: str) -> bool:
         return name in self.parts and self.parts[name].enabled

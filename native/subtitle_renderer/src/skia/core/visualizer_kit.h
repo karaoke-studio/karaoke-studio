@@ -318,7 +318,7 @@ void drawCube(SkCanvas& canvas, SkPoint center, float side, float yaw, float pit
 
 // Record sleeves, vinyl, tape and instant prints, with optional custom artwork.
 void drawPlayerCover(SkCanvas& canvas, const CoverElement& cover, const AudioVisualizer& visualizer,
-                     int tMs, const SkRect& box, float alpha);
+                     int tMs, const SkRect& box, float scale);
 
 // The spectrum, progress bar, cover and song name the user has placed on the picture.
 void drawElements(SkCanvas& canvas, const AudioVisualizer& visualizer, int tMs, float width, float height, float alpha);

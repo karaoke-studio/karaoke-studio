@@ -379,6 +379,10 @@ std::shared_ptr<const VisualizerElements> visualizerElements(const QJsonObject& 
         cover.border = decimal(from, "border", 0.0, 0.0, 1.0);
         cover.borderColor = color(from.value("border_color"));
         cover.opacity = decimal(from, "opacity", 1.0, 0.0, 1.0);
+        cover.brightness = decimal(from, "brightness", 1.0, 0.0, 2.0);
+        cover.shadowStrength = decimal(from, "shadow_strength", 0.0, 0.0, 1.0);
+        cover.shadowBlur = decimal(from, "shadow_blur", 25.0, 0.0, 100.0);
+        cover.shadowOffset = decimal(from, "shadow_offset", 8.0, 0.0, 100.0);
         result->cover = cover;
     }
     if (object.contains("title")) {

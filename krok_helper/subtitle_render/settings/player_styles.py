@@ -65,6 +65,13 @@ class PlayerStyle(NamedStyle):
                                        info_font=row.get("info_font"), info_bold=row.get("info_bold"))
         item = cls.capture(row.get("name"), config, row.get("aspect"))
         fields = item.row()
+        # Older v1 players predate the four cover adjustments. Keep the rest of the schema strict.
+        parts = row.get("elements")
+        cover = parts.get("cover") if isinstance(parts, dict) else None
+        effects = ("brightness", "shadow_strength", "shadow_blur", "shadow_offset")
+        if isinstance(cover, dict) and not any(key in cover for key in effects):
+            for key in effects:
+                del fields["elements"]["cover"][key]
         if not _same_values({k: v for k, v in row.items() if k not in ("format", "version")}, fields):
             raise ValueError("fields")
         return item

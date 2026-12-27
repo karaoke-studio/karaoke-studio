@@ -171,6 +171,11 @@ class CoverElement:
     border: float = _number(0.0, 0.0, 1.0)
     border_color: str = _color("#FFFFFF")
     opacity: float = _number(1.0, 0.05, 1.0)
+    brightness: float = _number(1.0, 0.0, 2.0)
+    shadow_strength: float = _number(0.0, 0.0, 1.0)
+    shadow_blur: int = _number(25, 0, 100)
+    shadow_offset: int = _number(8, 0, 100)
+    """投影模糊半径和向下偏移量以封面高度 400 为基准，随封面等比缩放。"""
 
 
 @dataclass(frozen=True)
