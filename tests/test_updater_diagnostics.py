@@ -317,7 +317,7 @@ def test_directory_handle_scan_finds_open_directory(tmp_path: Path) -> None:
     )
     try:
         result = lock_diag.diagnose_directory_handles(
-            [tmp_path], handle_limit=500_000, time_limit=5.0
+            [tmp_path], handle_limit=5_000_000, time_limit=30.0  # A busy desktop has 700k+ handles.
         )
     finally:
         kernel32.CloseHandle(handle)

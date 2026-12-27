@@ -384,12 +384,16 @@ def test_export_mp4_rolls_keep_picture_and_audio_timeline(binary, supported_proj
         assert abs(np.argmax(spectrum) * AUDIO_RATE / len(window) - frequency) <= 10
 
 
-def test_parallel_export_workers_match_one_worker_byte_for_byte(binary, supported_project, export_target):
+def test_parallel_export_workers_match_one_worker_byte_for_byte(binary, supported_project, export_target, monkeypatch):
+    from krok_helper.subtitle_render.engine.export import native_export
     from krok_helper.subtitle_render.engine.export.native_export import iter_native_rgba_frames_at_times
     from krok_helper.subtitle_render.engine.text.font_preparation import prepare_fonts
     track, style = supported_project
     prepare_fonts(track, style, [])
     times = [frame_timestamp(index, 60) for index in range(84)]
+    # 其他程序占满内存或显存时导出会减少线程；这里要的是三个线程都开起来。
+    monkeypatch.setattr(native_export, 'available_memory_bytes', lambda: None)
+    monkeypatch.setattr(native_export, 'video_memory_reader', lambda *_args: None)
 
     def frames(threads):
         logs = []

@@ -33,6 +33,32 @@ import pytest
 
 _PINNED_QAPP = None
 
+# Windows 自带字体。同一族的粗体、斜体要一起给，否则按字重取字形的用例会落到别的族。
+_OFFSCREEN_FONT_FILES = (
+    "arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf",
+    "times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf",
+    "segoeuil.ttf", "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf", "segoeuib.ttf", "seguibl.ttf",
+    "seguili.ttf", "seguisli.ttf", "segoeuii.ttf", "seguisbi.ttf", "segoeuiz.ttf", "seguibli.ttf",
+    "YuGothR.ttc", "YuGothM.ttc", "YuGothB.ttc", "meiryo.ttc", "meiryob.ttc",
+    "msgothic.ttc", "msyh.ttc", "msyhbd.ttc", "malgun.ttf", "malgunbd.ttf", "seguisym.ttf", "seguiemj.ttf",
+)
+
+
+def _load_offscreen_fonts() -> None:
+    """Qt 的 offscreen 平台在 Windows 上一款字体都没有，文字宽度和字体解析全部失真。
+
+    已经有字体（真实平台，或用 ``QT_QPA_FONTDIR`` 指定了目录）时什么都不做。
+    """
+    from PyQt6.QtGui import QFontDatabase
+
+    if os.name != "nt" or QFontDatabase.families():
+        return
+    folder = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts")
+    for name in _OFFSCREEN_FONT_FILES:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            QFontDatabase.addApplicationFont(path)
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _pinned_qapp():
@@ -40,6 +66,7 @@ def _pinned_qapp():
     from PyQt6.QtWidgets import QApplication
 
     _PINNED_QAPP = QApplication.instance() or QApplication([])
+    _load_offscreen_fonts()
     yield _PINNED_QAPP
 
 

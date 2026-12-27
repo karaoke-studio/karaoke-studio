@@ -196,7 +196,8 @@ def test_larger_window_borrows_the_page_canvas_and_edits_the_project(qtbot):
 
     stage.expand.click()
     editor = panel._layout_editor
-    qtbot.waitExposed(editor)
+    editor.resize(1320, 830)  # Its size on a normal screen; the offscreen one is only 800 × 800.
+    qtbot.wait(20)
     assert board.window() is editor and board.isVisible()
     assert canvas.selection == {1} and panel._layout_inspector.page is panel._layout_row_group
     assert canvas.width() > on_page.width() and canvas.height() > on_page.height()

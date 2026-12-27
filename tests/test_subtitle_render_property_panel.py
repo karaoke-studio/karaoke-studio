@@ -6613,12 +6613,12 @@ def test_property_panel_animation_controls_emit_style(qapp):
     assert [
         panel._karaoke_anim_combo.itemText(index)
         for index in range(panel._karaoke_anim_combo.count())
-    ] == ["无", "无 Wipe", "utopia", "整字放大"]
+    ] == ["无", "无 Wipe", "utopia", "整字放大", "布丁弹字"]
     assert [
         panel._reverse_karaoke_anim_combo.itemText(index)
         for index in range(panel._reverse_karaoke_anim_combo.count())
     ] == [
-        "跟随唱字特效", "Wipe", "无 Wipe", "Utopia", "整字放大"
+        "跟随唱字特效", "Wipe", "无 Wipe", "Utopia", "整字放大", "布丁弹字"
     ]
     # 扫字线是独立总开关：关闭时参数灰显。
     assert not panel._scanline_mode_combo.isEnabled()

@@ -204,8 +204,9 @@ def test_full_filter_stack_renders_last_filter(binary, target):
     chain = tuple(PostFilterEntry(kind) for kind in POST_FILTER_PIPELINE_ORDER)
     look = style_from_dict(style_to_dict(stacked(style, *chain)))
     assert look.post_filters == chain
-    full, = frames(binary, (track, look), target, (900,))
-    shorter, = frames(binary, (track, stacked(look, *chain[:-1])), target, (900,))
+    # CPU 上二十多个滤镜叠在一起，一帧就要四五秒。
+    full, = frames(binary, (track, look), target, (900,), timeout_s=60)
+    shorter, = frames(binary, (track, stacked(look, *chain[:-1])), target, (900,), timeout_s=60)
     assert full[..., 3].any() and not np.array_equal(full, shorter)
 
 

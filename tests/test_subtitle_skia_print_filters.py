@@ -59,8 +59,8 @@ def source(kind=None, **changes):
     return track, style
 
 
-def frames(binary, src, target='raster', times=(500,), dpr=1):
-    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+def frames(binary, src, target='raster', times=(500,), dpr=1, *, timeout_s=5.0):
+    with SkiaRendererProcess(binary, selection=selection(target), response_timeout_s=timeout_s) as process:
         configure(process, upper_ir(binary, src, dpr))
         return collect(process, times)[0]
 

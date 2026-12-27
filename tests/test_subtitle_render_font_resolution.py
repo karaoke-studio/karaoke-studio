@@ -352,10 +352,15 @@ def test_italic_synthesis_prediction_matches_engine_styles():
     Noto Sans SC 无斜体 face ⇒ 返回 'Oblique' 系合成名；Segoe UI/Meiryo
     有真实斜体 face ⇒ 返回清单内名字。
     """
+    import pytest
+    from PyQt6.QtGui import QGuiApplication
+
     from krok_helper.subtitle_render.engine.text.font_weight import (
         build_weight_font,
     )
 
+    if QGuiApplication.platformName() != "windows":
+        pytest.skip("只有 Windows 字体引擎会报出合成斜体的 style 名")
     checks = (
         ("MS Gothic", 400),
         ("Yu Gothic", 400),
@@ -384,8 +389,6 @@ def test_italic_synthesis_prediction_matches_engine_styles():
         )
         seen += 1
     if seen == 0:
-        import pytest
-
         pytest.skip("no probe fonts installed")
 
 

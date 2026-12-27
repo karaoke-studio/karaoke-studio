@@ -136,7 +136,8 @@ def test_opaque_ruby_outline_closes_narrow_counter(
         state = KaraokeColorState(text=PaintFill(color='#FFFFFF'), stroke=PaintFill(color='#0000FF'),
                                   stroke2=PaintFill(color='#FF0000'), shadow=PaintFill(color='#00000000'))
         style = replace(sample()[1], font_family=family, font_family_latin=family, font_size_px=40,
-                        stroke_width_px=0, stroke2_enabled=False, decoration_kind='none',
+                        # 注音配色跟随主文字时，外描边的开关也跟主文字走；主文字自己的宽度仍是 0。
+                        stroke_width_px=0, stroke2_enabled=True, stroke2_width_px=0, decoration_kind='none',
                         ruby_font_size_px=100, ruby_stroke_width_px=22, ruby_stroke2_enabled=True,
                         ruby_stroke2_width_px=6, ruby_colors_follow_main=True, karaoke_anim=singing,
                         line_y_position='center', karaoke_colors=KaraokeColors(before=state, after=state))
