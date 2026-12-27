@@ -242,6 +242,10 @@ class VisualizerBoard(QWidget):
         self._show()
         self.edited.emit(self.config)
 
+    def activate(self) -> None:
+        """Turn the visualizer on with the current settings (used by the empty-state shortcut)."""
+        self._edit(enabled=True)
+
     def _change(self, name: str, values: dict[str, Any], final: bool) -> None:
         if final:
             self._trial = None

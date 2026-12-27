@@ -4069,7 +4069,7 @@ def test_drop_panel_accepts_correct_extensions(qapp, monkeypatch, tmp_path):
         win._preview_panel._empty_actions.itemAt(i).widget().text()
         for i in range(win._preview_panel._empty_actions.count())
     ]
-    assert actions == ["视频", "图片 / GIF", "图片序列", "纯色"]
+    assert actions == ["视频", "图片 / GIF", "图片序列", "纯色", "音频可视化"]
 
 
 def test_preview_workspace_background_actions_reach_coordinator(qapp, monkeypatch):
@@ -4079,6 +4079,7 @@ def test_preview_workspace_background_actions_reach_coordinator(qapp, monkeypatc
         "_browse_background_image": "image",
         "_browse_background_sequence": "sequence",
         "_choose_solid_background": "solid",
+        "_choose_audio_visualizer": "visualizer",
     }
     for method_name, call_name in handlers.items():
         monkeypatch.setattr(
@@ -4098,13 +4099,70 @@ def test_preview_workspace_background_actions_reach_coordinator(qapp, monkeypatc
             "image",
             "sequence",
             "solid",
+            "visualizer",
             "video",
             "image",
             "sequence",
             "solid",
+            "visualizer",
         ]
     finally:
         win.close()
+
+
+def test_empty_state_audio_visualizer_action_opens_and_enables_the_visualizer(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.background import BackgroundSource
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+
+    win = _make_window(qapp, monkeypatch)
+    try:
+        assert win._background_source is None
+        assert win._project_document.audio_visualizer is None
+        button = next(
+            win._preview_panel._empty_actions.itemAt(index).widget()
+            for index in range(win._preview_panel._empty_actions.count())
+            if win._preview_panel._empty_actions.itemAt(index).widget().text() == "音频可视化"
+        )
+
+        button.click()
+
+        assert win._background_source == BackgroundSource()
+        assert win._preview_panel.is_populated()
+        assert win._video_settings_panel.is_populated()
+        panel = win._property_panel
+        assert panel.currentIndex() == property_page_index("background")
+        assert panel._background_views.current() == "visualizer"
+        config = win._project_document.audio_visualizer
+        assert config is not None and config.enabled
+        assert panel._visualizer_board.config == config
+    finally:
+        win.close()
+
+
+def test_drop_panel_empty_actions_wrap_inside_a_narrow_panel(qapp):
+    from krok_helper.subtitle_render.frontend.widgets.drop_panel import DropPanel
+
+    panel = DropPanel(extensions=set(), empty_title="拖入背景素材", empty_hint="提示")
+    try:
+        for text in ("视频", "图片 / GIF", "图片序列", "纯色", "音频可视化"):
+            panel.add_empty_action(text, lambda: None)
+        panel.resize(280, 360)
+        panel.show()
+        qapp.processEvents()
+        rects = [
+            panel._empty_actions.itemAt(index).widget().geometry()
+            for index in range(panel._empty_actions.count())
+        ]
+        assert len({rect.top() for rect in rects}) > 1
+        assert all(panel._empty_page.rect().contains(rect) for rect in rects)
+        assert not any(
+            rects[first].intersects(rects[second])
+            for first in range(len(rects))
+            for second in range(first + 1, len(rects))
+        )
+    finally:
+        panel.close()
+        panel.deleteLater()
 
 
 def test_recovery_restore_defers_assembly_until_main_loop(

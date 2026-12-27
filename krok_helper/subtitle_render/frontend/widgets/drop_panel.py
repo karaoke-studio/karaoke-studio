@@ -17,12 +17,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional
 
-from PyQt6.QtCore import QCoreApplication, QEvent, QRectF, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
-    QHBoxLayout,
     QLabel,
+    QLayout,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -34,6 +34,83 @@ from krok_helper.localization import refresh_bound_text
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed, themed_container
 from krok_helper.ui_motion import FeedbackMotion
 from .text import caption
+
+
+class _CenteredFlowLayout(QLayout):
+    """Lay buttons out in centered rows, wrapping when the panel is narrow."""
+
+    def __init__(self, parent: QWidget | None = None, *, h_spacing: int = 6, v_spacing: int = 6) -> None:
+        super().__init__(parent)
+        self._items = []
+        self._h_spacing = h_spacing
+        self._v_spacing = v_spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:  # noqa: N802 - Qt API
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):  # noqa: N802 - Qt API
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):  # noqa: N802 - Qt API
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):  # noqa: N802 - Qt API
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt API
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt API
+        return self._arrange(QRect(0, 0, width, 0), move=False)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802 - Qt API
+        super().setGeometry(rect)
+        self._arrange(rect, move=True)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:  # noqa: N802 - Qt API
+        width = max((item.sizeHint().width() for item in self._items), default=0)
+        margins = self.contentsMargins()
+        return QSize(width + margins.left() + margins.right(),
+                     max((item.sizeHint().height() for item in self._items), default=0)
+                     + margins.top() + margins.bottom())
+
+    def _arrange(self, rect: QRect, *, move: bool) -> int:
+        margins = self.contentsMargins()
+        left = rect.x() + margins.left()
+        top = rect.y() + margins.top()
+        available = max(0, rect.width() - margins.left() - margins.right())
+        rows: list[list] = []
+        row: list = []
+        used = 0
+        for item in self._items:
+            size = item.sizeHint()
+            needed = size.width() if not row else used + self._h_spacing + size.width()
+            if row and needed > available:
+                rows.append(row)
+                row, used = [], 0
+                needed = size.width()
+            row.append((item, size))
+            used = needed
+        if row:
+            rows.append(row)
+        y = top
+        for entries in rows:
+            total = sum(size.width() for _, size in entries) + self._h_spacing * (len(entries) - 1)
+            x = left + max(0, (available - total) // 2)
+            row_height = max(size.height() for _, size in entries)
+            for item, size in entries:
+                if move:
+                    item.setGeometry(QRect(QPoint(x, y), size))
+                x += size.width() + self._h_spacing
+            y += row_height + self._v_spacing
+        return y - top - (self._v_spacing if rows else 0) + margins.bottom()
 
 
 class _DropIcon(QWidget):
@@ -162,9 +239,7 @@ class DropPanel(QFrame):
         )
         empty_layout.addWidget(self._hint_label)
 
-        self._empty_actions = QHBoxLayout()
-        self._empty_actions.setSpacing(6)
-        self._empty_actions.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_actions = _CenteredFlowLayout(h_spacing=6, v_spacing=6)
         empty_layout.addLayout(self._empty_actions)
         empty_layout.addStretch(1)
 

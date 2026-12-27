@@ -56,6 +56,7 @@ class PreviewWorkspaceView(QWidget):
     backgroundImageRequested = Signal()
     backgroundSequenceRequested = Signal()
     solidBackgroundRequested = Signal()
+    audioVisualizerRequested = Signal()
 
     def __init__(
         self,
@@ -108,7 +109,7 @@ class PreviewWorkspaceView(QWidget):
             empty_title="拖入背景素材",
             empty_hint=(
                 "拖入视频、图片、GIF、Yurika 工程（.yurika）或 N3 项目（.n3proj）；"
-                "图片序列与纯色请用下方按钮，也可在「背景/音频」卡片中选择"
+                "图片序列、纯色与音频可视化请用下方按钮，也可在「背景/音频」卡片中选择"
             ),
             empty_icon=FIF.MOVIE,
         )
@@ -196,6 +197,7 @@ class PreviewWorkspaceView(QWidget):
             self.backgroundSequenceRequested.emit,
         )
         panel.add_empty_action("纯色", self.solidBackgroundRequested.emit)
+        panel.add_empty_action("音频可视化", self.audioVisualizerRequested.emit)
 
 
 

@@ -3448,6 +3448,12 @@ class PropertyPanel(QWidget):
         """回填工程的音频可视化设置（程序侧同步，不发信号）。"""
         self._visualizer_board.set_config(config)
 
+    def show_audio_visualizer(self) -> None:
+        """Open 「背景/音频」 directly on the visualizer and turn it on."""
+        self.setCurrentIndex(property_page_index("background"))
+        self._background_views.show_view("visualizer")
+        self._visualizer_board.activate()
+
     def follow_visualizer_background(self) -> None:
         """用户换了背景：跟随背景的可视化颜色跟着换。"""
         self._visualizer_board.background_changed()

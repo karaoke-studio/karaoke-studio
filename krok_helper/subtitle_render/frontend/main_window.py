@@ -4261,6 +4261,7 @@ class SubtitleRenderWindow(QWidget):
             self._browse_background_sequence
         )
         page.solidBackgroundRequested.connect(self._choose_solid_background)
+        page.audioVisualizerRequested.connect(self._choose_audio_visualizer)
 
         controls = page.controls
         # Compatibility aliases keep the coordinator stable while the view
@@ -5570,6 +5571,14 @@ class SubtitleRenderWindow(QWidget):
         if color.isValid():
             # 背景只收不透明色：name() 丢掉调色板滑条上的 alpha 是有意的。
             self.set_solid_background(color.name())
+
+    def _choose_audio_visualizer(self) -> None:
+        """空态快捷入口：以默认背景进入「背景/音频」页并开启音频可视化。"""
+        if self._background_source is None:
+            self._set_non_video_background(BackgroundSource())
+        else:
+            self._video_settings_panel.set_populated(True)
+        self._property_panel.show_audio_visualizer()
 
     def _on_panel_audio_visualizer_changed(self, config) -> None:
         previous = self._project_document.audio_visualizer
