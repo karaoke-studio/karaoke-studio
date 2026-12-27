@@ -105,7 +105,8 @@ class _PropertyNavigationItem(SegmentedItem):
         self.setFont(font)
         self.setFixedHeight(28 if compact else 32)
         self.setMinimumWidth(self.sizeHint().width())
-        bind(self.setToolTip, text)
+        if not compact:
+            bind(self.setToolTip, text)
         bind(self.setAccessibleName, text)
 
     def sizeHint(self):  # noqa: N802
