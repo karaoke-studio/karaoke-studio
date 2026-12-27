@@ -154,6 +154,9 @@ class EffectStage(QWidget):
         if effect == self._effect:
             return
         self._effect = effect
+        # 角色页一次编辑三个阶段，完整播放样句，保留演出轨原有的循环和独奏选择。
+        self.loop_button.setVisible(bool(effect))
+        self.solo_button.setVisible(bool(effect))
         if self._shown is not None and self.loop_button.isChecked():
             self._ms = self._shown.scene.timeline.span(effect)[0]
             self._loading = True

@@ -77,7 +77,8 @@ std::vector<FxParticle> burstParticlesAt(
 
     if (burst.kind == "scanline") return particles::scanline(frame);
     if (burst.kind == "petal" || burst.kind == "feather" || burst.kind == "snow" || burst.kind == "snow_solid") return particles::falling(frame);
-    if (burst.kind == "sparkle" || burst.kind == "twinkle" || burst.kind == "twinkle_classic" || burst.kind == "assemble" || burst.kind == "dissolve" || burst.kind == "note" || burst.kind == "heart") return particles::decoration(frame);
+    if (burst.kind == "sparkle" || burst.kind == "twinkle" || burst.kind == "twinkle_classic" || burst.kind == "assemble" || burst.kind == "dissolve" || burst.kind == "note" || burst.kind == "heart"
+        || burst.kind == "bubble" || burst.kind == "sprinkle") return particles::decoration(frame);
     return particles::energy(frame);
 }
 

@@ -23,6 +23,7 @@ from krok_helper.subtitle_render.engine.layout.display.schedule import (
     single_line_display_windows,
 )
 from krok_helper.subtitle_render.engine.layout.line.style import (
+    has_line_transition,
     line_end_ms,
     line_start_ms,
     style_for_line,
@@ -116,7 +117,7 @@ def timeline_display_for_style(
             effective = style_for_line(style, item.line)
             exit_ms = (
                 max(int(item.takeover_exit_ms or 0), 0)
-                if effective.exit_anim != "none" else 0
+                if has_line_transition(effective, item.line, "exit") else 0
             )
             exit_start = hide - exit_ms
             start = max(line_start_ms(item.line), exit_start)

@@ -68,7 +68,7 @@ def skia_qml_import_dir(binary: Path) -> Path:
 # (removed/renamed fields, changed meaning, frame/IPC/metrics layout) bump this
 # single version on both sides. New enum values and optional fields do not: an
 # outdated sidecar rejects an unknown value with error_code "skia_unknown_value".
-SKIA_PROTOCOL = 49
+SKIA_PROTOCOL = 50
 
 
 class SkiaSidecarProcess(SidecarProcess):

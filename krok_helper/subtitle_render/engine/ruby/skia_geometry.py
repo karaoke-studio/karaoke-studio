@@ -187,7 +187,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
             lefts = [cell['origin_x'] - pen for cell, pen in zip(local.cells, main.offsets, strict=True)]
         initial_lefts = char_left_positions(main.widths, 0, False, appearance.letter_spacing_px,
                                            n3_no_backtracking=appearance.layout_semantics == 'n3_1074')
-        initial_ranges = [(x, x+w) for x, w in zip(initial_lefts, main.widths, strict=True)]
+        initial_ranges = [main.text_range(i, x) for i, x in enumerate(initial_lefts)]
         if not appearance.right_to_left:
             trims = [_target_trims(target, track, authored, clock, initial_ranges, prefix)
                      for target in line_targets]
@@ -196,7 +196,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
             local = local_line_geometry(main, appearance, char_gaps=gaps if line_targets else None)
             lefts = char_left_positions(main.widths, 0, False, appearance.letter_spacing_px, char_gaps=gaps,
                                         n3_no_backtracking=appearance.layout_semantics == 'n3_1074')
-        ranges = [(x, x + w) for x, w in zip(lefts, main.widths, strict=True)]
+        ranges = [main.text_range(i, x) for i, x in enumerate(lefts)]
         ascent = _main_box_ascent(line, appearance, main, line_targets)
         has_lower = any(t.lower for t in line_targets)
         rubies = []

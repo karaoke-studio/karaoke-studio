@@ -10,6 +10,7 @@ from krok_helper.subtitle_render.domain.models import Style, style_for_track
 from krok_helper.subtitle_render.domain.timing import (
     TimingLine, TimingTrack, line_visible_chars, timing_line_start_ms,
 )
+from krok_helper.subtitle_render.engine.role_effects import role_effects_for_line
 from krok_helper.subtitle_render.engine.layout.display.section_edges import (
     apply_section_edge_animation, section_edge_line_flags,
 )
@@ -100,6 +101,14 @@ def line_lyric(style: Style, track: TimingTrack, row: int, effects: LineEffects)
         first_page, last_page = section_edge_line_flags(track, style) or ((), ())
     look = apply_section_edge_animation(look_style_for_line(style, source), row in first_page, row in last_page)
     look = style_with_line_effects(look, effects)
+    # 舞台把行设置并入样式后会清空行上的覆盖标记。先按成片的优先级处理对应角色。
+    if effects.animation is not None:
+        schemes = dict(look.custom_style_schemes)
+        for name in {char.role_label for char in source.chars}:
+            scheme = schemes.get(name)
+            if scheme and scheme.role_effects is not None:
+                schemes[name] = replace(scheme, role_effects=role_effects_for_line(scheme.role_effects, effects.animation))
+        look = replace(look, custom_style_schemes=schemes)
     # 音量柱和指示灯只挂在段首或单独打开的行上，其余的行成片里也看不到。
     volume = row in signal_heads if effects.volume is None else effects.volume
     lit = row in signal_heads if effects.lit is None else effects.lit

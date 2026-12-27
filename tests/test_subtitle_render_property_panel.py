@@ -2463,6 +2463,49 @@ def test_role_remap_cleans_title_guides_and_out_of_range_label_cells():
     assert remap_title_char_role_labels(remapped, {"角色方案A": None}) is None
 
 
+def test_role_effects_edit_only_the_previewed_role_and_undo_by_control(qapp, tmp_path, qtbot):
+    """同一角色的连续强度微调合并撤销，切换角色和预览不写回工程。"""
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+
+    win, _primary, _chorus = _role_reference_window(_FontMigrationSettingsProvider, tmp_path, "甲")
+    qtbot.addWidget(win)
+    panel = win._property_panel
+    panel.set_roles(["甲", "乙"])
+    panel.set_current_scheme_key("custom:乙")
+    panel.setCurrentIndex(property_page_index("effects"))
+    before = dict(win._style.custom_style_schemes)
+    win._undo_stack.clear()
+    board = panel._effect_board
+    board.set_scope("role")
+    editor = board.roles
+    assert editor.role.currentData() == "乙"
+    editor.role.setCurrentIndex(editor.role.findData("甲"))
+    assert panel.current_scheme_key() == "custom:乙"
+    assert not win._undo_stack
+    board.track.set_current("sing")
+    editor.modes["sing"].setCurrentItem("own")
+    editor.combos["sing"].setCurrentIndex(editor.combos["sing"].findData("bounce"))
+    editor.motion["sing"].accent.setValue(115)
+    for value in (110, 120, 135):
+        editor.motion["sing"].strength.setValue(value)
+    expected = RoleEffects(sing="bounce", sing_strength_pct=135, run_accent_pct=115)
+    assert win._style.custom_style_schemes == {**before, "甲": replace(before["甲"], role_effects=expected)}
+    sample, _height = board.stage_lyric()
+    assert {char.role_label for char in sample.line.chars} == {"甲"}
+    assert sample.style.custom_style_schemes["甲"].role_effects == expected
+    win._undo_edit()
+    assert editor.motion["sing"].strength.value() == 100
+    assert editor.motion["sing"].accent.value() == 115
+    assert editor.combos["sing"].currentData() == "bounce"
+    win._redo_edit()
+    assert editor.motion["sing"].strength.value() == 135
+    editor.follow.click()
+    assert win._style.custom_style_schemes["甲"].role_effects is None
+    win._undo_edit()
+    assert win._style.custom_style_schemes["甲"].role_effects == expected
+    assert editor.modes["sing"].currentRouteKey() == "own"
+
 def test_role_rename_and_its_references_undo_as_one_step(qapp, tmp_path):
     win, _primary, _chorus = _role_reference_window(
         _FontMigrationSettingsProvider, tmp_path, "角色方案A"
@@ -9376,6 +9419,29 @@ def test_style_preset_save_normalizes_scheme_to_reference_height(qapp):
     assert saved.scheme.stroke_width_px == 9
 
 
+def test_role_preset_copies_appearance_without_project_effects(qapp, qtbot):
+    """跨工程复用外观时不带走图片，新建和覆盖已有角色分别采用各自的动效。"""
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+
+    effects = RoleEffects(particle="heart", image_path="/project/heart.png")
+    source = SubtitleStyleScheme(font_size_px=60, role_effects=effects)
+    dialog = StylePresetManagerDialog(presets={}, current_scheme=source, target_label="甲")
+    qtbot.addWidget(dialog)
+    assert dialog.add_preset("甲")
+    saved = dialog.preset_schemes()["甲"]
+    assert saved.scheme.font_size_px == 60 and saved.scheme.role_effects is None
+    assert source.role_effects == effects
+
+    controller = RoleSchemeController()
+    controller.replace(["甲"])
+    style, _ = controller.ensure_style_schemes(Style(), {"id": saved}, lambda _: SubtitleStyleScheme())
+    assert style.custom_style_schemes["甲"].font_size_px == 60
+    assert style.custom_style_schemes["甲"].role_effects is None
+    own = RoleEffects(sing="bounce")
+    style = replace(style, **controller.effect_changes(style, "甲", own))
+    change = controller.apply_scheme_changes(style, "甲", source)
+    assert change["custom_style_schemes"]["甲"].role_effects == own
+
 def test_style_preset_apply_rescales_to_project_output_height(qapp):
     dialog = StylePresetManagerDialog(
         presets={
@@ -11581,6 +11647,54 @@ def test_property_panel_layout_rename_uses_fluent_input(qapp, monkeypatch):
         "placeholder": "",
     }
     assert panel.subtitle_style.layouts[current - 1].name == "主歌词布局"
+
+
+def test_role_emboldening_retains_fractional_widths_across_font_slots(qapp):
+    """四个字体槽按角色独立加粗，保存和换分辨率时保留小数。"""
+    panel = PropertyPanel()
+    panel.set_style(Style(font_reference_height=1080))
+    panel.set_roles(["主唱", "和声"])
+    panel.set_current_scheme_key("custom:主唱")
+    before = panel.subtitle_style.custom_style_schemes["主唱"]
+    widths = dict(font_embolden_px=1.8, latin_font_embolden_px=1.2,
+                  ruby_font_embolden_px=0.3, ruby_latin_font_embolden_px=0.5)
+    controls = panel._font_embolden_controls
+    for key, value in widths.items():
+        if key in panel._font_embolden_follow_checks:
+            panel._font_embolden_follow_checks[key].setChecked(False)
+        controls[key].setValue(value)
+
+    panel.set_current_scheme_key("custom:和声")
+    assert all(controls[key].value() == 0 for key in widths)
+    assert panel.subtitle_style.custom_style_schemes["主唱"] == replace(before, **widths)
+    restored = style_from_dict(style_to_dict(panel.subtitle_style))
+    panel.set_style(rescale_font_sizes(restored, 2160))
+    panel.set_current_scheme_key("custom:主唱")
+    for key, value in widths.items():
+        assert controls[key].value() == pytest.approx(2 * value)
+
+
+def test_font_emboldening_follows_live_sizes_and_keeps_explicit_zero(qapp):
+    """跟随注音使用当前实际字号，显式关闭在工程重开后仍然生效。"""
+    panel = PropertyPanel()
+    panel.set_style(Style(font_size_px=100, ruby_font_size_pct=40, ruby_latin_font_size_px=30))
+    controls = panel._font_embolden_controls
+    checks = panel._font_embolden_follow_checks
+    controls["font_embolden_px"].setValue(2)
+    assert controls["latin_font_embolden_px"].value() == 2
+    assert controls["ruby_font_embolden_px"].value() == .8
+    assert controls["ruby_latin_font_embolden_px"].value() == .6
+
+    checks["ruby_font_embolden_px"].setChecked(False)
+    assert controls["ruby_font_embolden_px"].value() == .8
+    controls["ruby_font_embolden_px"].setValue(0)
+    panel.set_style(style_from_dict(style_to_dict(panel.subtitle_style)))
+    controls["font_embolden_px"].setValue(3)
+    assert controls["ruby_font_embolden_px"].isEnabled()
+    assert controls["ruby_latin_font_embolden_px"].value() == 0
+    checks["ruby_font_embolden_px"].setChecked(True)
+    assert controls["ruby_font_embolden_px"].value() == 1.2
+    assert controls["ruby_latin_font_embolden_px"].value() == .9
 
 
 def test_ruby_font_tab_edits_write_ruby_fields(qapp):

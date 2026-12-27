@@ -60,6 +60,8 @@ private:
         int bodyPaintIndex = -1;
         float strokeFlashStrength = 1.f;
         krok::subtitle::native::RgbaColor strokeFlashColor;
+        std::optional<bool> roleNoWipe;
+        float wipeFeather = 0.f;
     };
     struct Line {
         std::vector<Cell> cells;
@@ -82,6 +84,7 @@ private:
         bool hasStrokeFlash = false;
         std::optional<CharacterMotion> characterMotion;
         LineAnimation animation;
+        bool splitEntry = false, splitExit = false;
         SkRect puddingInk = SkRect::MakeEmpty(); // 正文字面包络（含导唱图像），注音随同这条底边变换。
         sk_sp<SkShader> beforeGradient, afterGradient;
         sk_sp<SkShader> beforeOutlineGradient, afterOutlineGradient, beforeOuterGradient, afterOuterGradient;
@@ -121,6 +124,7 @@ private:
         std::optional<ShapeSignal> shapeSignal;
         std::optional<VolumeSignal> volumeSignal;
         std::vector<SingParticleBurst> particles;
+        std::vector<RoleEffect> roleEffects;
         ParticleVisibility particleVisibility;
         float starEdge = 0;
         float inkStart = 0, inkTop = 0; // The band appears after the front enters body ink.

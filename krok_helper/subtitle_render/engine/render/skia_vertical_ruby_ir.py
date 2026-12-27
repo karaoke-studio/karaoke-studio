@@ -2,6 +2,7 @@
 import hashlib
 
 from krok_helper.messages import SourceMessage
+from ..text.font_slots import write_font_embolden
 from ..layout.line.skia_vertical import (
     vertical_cells, vertical_glyph_rotates, vertical_glyph_shift, vertical_line_box,
 )
@@ -87,6 +88,8 @@ def vertical_ruby_layout(prepared, *, width, height, dpr, singing_tracks):
             units = _reading_units(ruby.readings[reading_index], clock, ruby_column, top + first * height_per_cell,
                                    (end - first) * height_per_cell, len(measured.runs),
                                    ruby_font_size(target.style), wipe_pad, singing_scale=singing_scale)
+            for unit in units:
+                write_font_embolden(unit, target.style, unit.get('glyph_text', unit['text']), ruby=True)
             group = {'style_cell': first, 'units': units}
             if outlines:
                 group['outlines'] = outlines

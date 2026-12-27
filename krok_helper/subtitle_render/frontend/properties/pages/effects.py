@@ -15,7 +15,9 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
-from krok_helper.subtitle_render.domain.effect_catalog import animation_selection, effect_options
+from krok_helper.subtitle_render.domain.effect_catalog import (
+    REVERSE_SING_OPTIONS, SING_OPTIONS, animation_selection, effect_options,
+)
 from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS, default_post_filter,
 )
@@ -29,9 +31,7 @@ from krok_helper.subtitle_render.domain.models import (
     ZOOM_PULSE_PEAK_PCT_MAX,
     ZOOM_PULSE_PEAK_PCT_MIN,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
-    ZoomPulseCurveComboBox,
-)
+from .cell_effects import zoom_curve_combo
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
     directional_blur_angle_label,
     install_scanline_blend_hover,
@@ -73,6 +73,10 @@ from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack imp
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..text import add_choice, bind, caption
+from .sing_particles import (
+    FX_PARTICLE_COLOR_MODE_OPTIONS, FX_PARTICLE_LAYER_OPTIONS, ParticleExtras,
+    PARTICLE_TARGET_FIELDS, SCANLINE_PARTICLE_COLOR_MODE_OPTIONS,
+)
 
 
 ENTRY_ANIMATION_OPTIONS = effect_options("entry")
@@ -87,22 +91,6 @@ FX_PARTICLE_OPTIONS = (
 
 FX_SING_OPTIONS = effect_options("sing_fx")
 
-FX_PARTICLE_COLOR_MODE_OPTIONS = (
-    ("自带颜色", "sakura"),
-    ("自选颜色", "color"),
-    ("跟随歌词 · 唱前唱后混合", "follow_mix"),
-    ("跟随歌词 · 唱前颜色", "follow_before"),
-    ("跟随歌词 · 唱后颜色", "follow_after"),
-    ("借用角色颜色", "role"),
-)
-
-FX_PARTICLE_LAYER_OPTIONS = (
-    ("仅实色", "solid"),
-    ("+描边", "stroke"),
-    ("+装饰", "decor"),
-    ("全有", "all"),
-)
-
 SCANLINE_EFFECT_OPTIONS = effect_options("scanline_effect")
 
 SCANLINE_SHAPE_OPTIONS = (
@@ -113,54 +101,6 @@ SCANLINE_SHAPE_OPTIONS = (
     ("引路星", "guiding_star"),
     ("自定义图片", "image"),
 )
-
-PARTICLE_TARGET_FIELDS: dict[str, dict[str, str | None]] = {
-    "anim": {
-        "mode": "anim_fx_color_mode",
-        "color": "anim_fx_color",
-        "color2": "anim_fx_color2",
-        "layers": "anim_fx_color_layers",
-        "role": "anim_fx_role_name",
-        "size": "anim_fx_size_em",
-        "count": None,
-        "speed": "anim_fx_speed_pct",
-        "life_mode": None,
-        "life_min": None,
-        "life_max": None,
-    },
-    "sing": {
-        "mode": "fx_particle_color_mode",
-        "color": "fx_particle_color",
-        "color2": "fx_particle_color2",
-        "layers": "fx_particle_color_layers",
-        "role": "fx_particle_role_name",
-        "size": "fx_particle_size_em",
-        "count": "fx_particle_count",
-        "speed": "fx_particle_speed_pct",
-        "life_mode": "fx_particle_life_mode",
-        "life_min": "fx_particle_life_min_ms",
-        "life_max": "fx_particle_life_max_ms",
-    },
-    "scanline": {
-        "mode": "scanline_effect_color_mode",
-        "color": "scanline_effect_color",
-        "color2": "scanline_effect_color2",
-        "layers": "scanline_effect_color_layers",
-        "role": "scanline_effect_role_name",
-        "size": "scanline_effect_size_pct",
-        "count": "scanline_effect_count",
-        "speed": "scanline_effect_speed_pct",
-        "life_mode": "scanline_effect_life_mode",
-        "life_min": "scanline_effect_life_min_ms",
-        "life_max": "scanline_effect_life_max_ms",
-    },
-}
-
-SCANLINE_PARTICLE_COLOR_MODE_OPTIONS = (
-    ("自带颜色", "theme"),
-    ("自带颜色 · 同唱字粒子", "sakura"),
-) + FX_PARTICLE_COLOR_MODE_OPTIONS[1:]
-
 
 class EffectsPropertyPageBuilder:
     """Build effect controls while leaving style transitions with the host."""
@@ -515,13 +455,7 @@ class EffectsPropertyPageBuilder:
             style_provider=lambda: getattr(host, "_style", None),
         )
         compact_property_control(host._karaoke_anim_combo)
-        for label, value in (
-            ("无", "none"),
-            ("无 Wipe", "no_wipe"),
-            ("utopia", "utopia"),
-            ("整字放大", "zoom_pulse"),
-            ("布丁弹字", "pudding_sing"),
-        ):
+        for label, value in SING_OPTIONS:
             add_choice(host._karaoke_anim_combo, label, value)
         bind(host._karaoke_anim_combo.setToolTip, "正在唱的字使用的动画。整字放大会在唱字期间放大，唱完后缩回。"
             "扫字线是单独的特效，可以和这里的任意动画叠加。")
@@ -540,14 +474,7 @@ class EffectsPropertyPageBuilder:
             ),
         )
         compact_property_control(host._reverse_karaoke_anim_combo)
-        for label, value in (
-            ("跟随唱字特效", "inherit"),
-            ("Wipe", "none"),
-            ("无 Wipe", "no_wipe"),
-            ("Utopia", "utopia"),
-            ("整字放大", "zoom_pulse"),
-            ("布丁弹字", "pudding_sing"),
-        ):
+        for label, value in REVERSE_SING_OPTIONS:
             add_choice(host._reverse_karaoke_anim_combo, label, value)
         bind(host._reverse_karaoke_anim_combo.setToolTip, "只对标记为反向唱字的行生效。扫字线是否用于这些行，在扫字线的「应用范围」里选择。")
         host._reverse_karaoke_anim_combo.currentIndexChanged.connect(
@@ -656,20 +583,7 @@ class EffectsPropertyPageBuilder:
         )
         bind(host._scanline_effect_combo.setToolTip, "沿锋面放出的装饰粒子，换到下一个字后继续拖尾。")
         yield
-        host._zoom_pulse_curve_combo = ZoomPulseCurveComboBox(section)
-        compact_property_control(host._zoom_pulse_curve_combo)
-        for label, value in (
-            ("0级（线性）", 0),
-            ("1级（匀速·默认）", 1),
-            ("2级（稍快）", 2),
-            ("3级（较快）", 3),
-            ("4级（快）", 4),
-            ("5级（极快）", 5),
-        ):
-            add_choice(host._zoom_pulse_curve_combo, label, value)
-        bind(host._zoom_pulse_curve_combo.setToolTip, "整字放大速度等级：0=线性（匀速放大缩小）；1~5 为缓出/缓入曲线阶数，"
-            "等级越高放大越快贴近峰值、在峰值附近停留越久（默认 1，"
-            "画面与 0 级相同；觉得放大拖沓可调高）")
+        host._zoom_pulse_curve_combo = zoom_curve_combo(section)
         host._zoom_pulse_curve_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 zoom_pulse_curve_level=host._zoom_pulse_curve_combo.currentData()
@@ -769,6 +683,127 @@ class EffectsPropertyPageBuilder:
         bind(host._fx_sing_combo.setToolTip, "唱字装饰粒子：唱到哪个字就在那个字上生效——星光闪烁=按伪随机"
             "位置冒星、音符飘出=自字框升起、涟漪光环=每字两圈细环扩散"
             "（随机位置/大小/时机）")
+        self.make_particle_controls(section)
+
+        yield
+        host._section_edge_check = ToggleSwitch(section)
+        bind(host._section_edge_check.setToolTip, "每段第一页的入场、最后一页的退场换成另外的动画")
+        host._section_edge_check.toggled.connect(host._on_section_edge_toggled)
+        host._section_head_anim_combo = self._animation_combo(
+            section,
+            ENTRY_ANIMATION_OPTIONS,
+            "section_head_anim",
+            groups=ENTRY_ANIMATION_GROUPS,
+        )
+        bind(host._section_head_anim_combo.setToolTip, "段首页各行替换全局入场动画；单页段两侧都替换")
+        host._section_tail_anim_combo = self._animation_combo(
+            section,
+            EXIT_ANIMATION_OPTIONS,
+            "section_tail_anim",
+            groups=EXIT_ANIMATION_GROUPS,
+        )
+        bind(host._section_tail_anim_combo.setToolTip, "段尾页各行替换全局退场动画；单页段两侧都替换")
+        host._section_edge_both_check = caption(CheckBox("同时设置出入场", section))
+        bind(host._section_edge_both_check.setToolTip, "开启后段首页与段尾页同时替换入场和退场动画；默认各页只替换自己一侧")
+        host._section_edge_both_check.toggled.connect(
+            host._on_section_edge_both_toggled
+        )
+        for control in (host._section_head_anim_combo, host._section_tail_anim_combo, host._section_edge_both_check):
+            control.setEnabled(False)
+        def sync_animation_directions(*_):
+            """全局和段首段尾的菜单样片读取本阶段方向，并立即响应横竖排切换。"""
+            vertical = getattr(getattr(host, "_style", None), "vertical", False)
+            directions = {name: combo.currentData() for name, combo in host._animation_direction_combos.items()}
+            for combo in (host._entry_anim_combo, host._exit_anim_combo,
+                          host._section_head_anim_combo, host._section_tail_anim_combo):
+                combo.set_preview_directions(directions, vertical)
+
+        for combo in host._animation_direction_combos.values():
+            combo.currentIndexChanged.connect(sync_animation_directions)
+        host._sync_animation_directions = sync_animation_directions
+        sync_animation_directions()
+        host._scanline_scope_row = QWidget(host._scanline_section)
+        scope_layout = QHBoxLayout(host._scanline_scope_row)
+        scope_layout.setContentsMargins(0, 0, 0, 0)
+        scope_layout.setSpacing(8)
+        scope_layout.addWidget(host._scanline_scope_pill)
+        scope_layout.addStretch(1)
+        host._scanline_blend_row = QWidget(host._scanline_section)
+        blend_layout = QHBoxLayout(host._scanline_blend_row)
+        blend_layout.setContentsMargins(0, 0, 0, 0)
+        blend_layout.setSpacing(8)
+        blend_layout.addWidget(host._scanline_blend_pill)
+        blend_layout.addStretch(1)
+        yield
+        self._arrange_animation_sections()
+        return section
+
+    def _arrange_animation_sections(self) -> None:
+        """每个特效都按「样式、颜色、大小与位置、时间」的顺序排列设置。"""
+        host = self._host
+        edges = host._section_edge_group = EffectGroup("段首段尾", host._entry_section)
+        edges.add("单独设置", host._section_edge_check, wide=True)
+        host._section_head_field = edges.add("段首入场", host._section_head_anim_combo)
+        edges.add_widget(make_variant_field(host._section_head_anim_combo, "entry"))
+        host._section_tail_field = edges.add("段尾退场", host._section_tail_anim_combo)
+        edges.add_widget(make_variant_field(host._section_tail_anim_combo, "exit"))
+        edges.add(None, host._section_edge_both_check, wide=True)
+        host._edge_slots["entry"].addWidget(edges)
+
+        style = host._sing_section.group("样式")
+        style.add("唱字动画", host._karaoke_anim_combo)
+        style.add("反向唱字动画", host._reverse_karaoke_anim_combo)
+        style.add("走字边界羽化", host._wipe_feather_control)
+        host._zoom_group = host._sing_section.group("整字放大")
+        host._zoom_group.add("放大倍数", host._zoom_pulse_peak_control)
+        host._zoom_group.add("速度等级", host._zoom_pulse_curve_combo)
+        host._pudding_group = host._sing_section.group("布丁弹字")
+        host._pudding_group.add("弹性强度", host._pudding_strength_control)
+        host._pudding_group.add("回弹速度", host._pudding_speed_control)
+        host._sing_section.group("双道反光")
+        flash = host._sing_section.group("唱字闪光")
+        flash.add("启用", host._stroke_flash_check, wide=True)
+        host._stroke_flash_fields = (
+            flash.add("颜色", host._stroke_flash_color_btn), flash.add("强度", host._stroke_flash_strength))
+        particles = host._sing_section.group("粒子")
+        particles.add("唱字粒子", host._fx_sing_combo)
+        particles.add_widget(make_variant_field(host._fx_sing_combo, "sing_fx"))
+        host._fx_particle_extras = ParticleExtras(particles, host._update_style)
+        particles.add("附加粒子", host._fx_particle_extras)
+        host._particle_slots["sing"] = host._sing_section.slot()
+
+        scanline = host._scanline_section
+        style = scanline.group("样式")
+        style.add("扫字线形态", host._scanline_shape_combo)
+        style.add("应用范围", host._scanline_scope_row)
+        style.add("混合模式", host._scanline_blend_row)
+        self._fill_scanline_image_group(scanline.group("图片"))
+        color = scanline.group("颜色")
+        color.add("颜色来源", host._scanline_mode_combo)
+        color.add("颜色", host._scanline_color_btn)
+        color.add("亮度", host._scanline_brightness_spin)
+        color.add("角色", host._scanline_role_combo)
+        host._scanline_brightness_spin.hide()
+        host._scanline_role_combo.hide()
+        size = scanline.group("大小")
+        size.add("粗细", host._scanline_width_spin)
+        size.add("柔化半径", host._scanline_glow_spin)
+        particles = scanline.group("粒子")
+        particles.add("锋面粒子", host._scanline_effect_combo)
+        particles.add_widget(make_variant_field(host._scanline_effect_combo, "scanline_effect"))
+        host._particle_slots["scanline"] = scanline.slot()
+
+        # 三类粒子各存各的数值，共用这一份控件。
+        group = host._particle_group = EffectGroup("粒子参数", host._sing_section)
+        self.fill_particle_group(group)
+        host._particle_shared_note = caption(QLabel("入场和退场共用这些粒子设置", group))
+        host._particle_shared_note.setWordWrap(True)
+        themed(host._particle_shared_note, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
+        group.add_block(host._particle_shared_note)
+        host._particle_slots["sing"].addWidget(group)
+
+    def make_particle_controls(self, section: QWidget) -> None:
+        host = self._host
         host._fx_particle_mode_combo = WheelFocusedComboBox(section)
         compact_property_control(host._fx_particle_mode_combo)
         for label, value in FX_PARTICLE_COLOR_MODE_OPTIONS:
@@ -846,113 +881,8 @@ class EffectsPropertyPageBuilder:
         host._fx_color_slot.set_widgets(host._fx_color_btn, host._fx_color_btn2)
         host._fx_particle_role_combo.hide()
 
-        yield
-        host._section_edge_check = ToggleSwitch(section)
-        bind(host._section_edge_check.setToolTip, "每段第一页的入场、最后一页的退场换成另外的动画")
-        host._section_edge_check.toggled.connect(host._on_section_edge_toggled)
-        host._section_head_anim_combo = self._animation_combo(
-            section,
-            ENTRY_ANIMATION_OPTIONS,
-            "section_head_anim",
-            groups=ENTRY_ANIMATION_GROUPS,
-        )
-        bind(host._section_head_anim_combo.setToolTip, "段首页各行替换全局入场动画；单页段两侧都替换")
-        host._section_tail_anim_combo = self._animation_combo(
-            section,
-            EXIT_ANIMATION_OPTIONS,
-            "section_tail_anim",
-            groups=EXIT_ANIMATION_GROUPS,
-        )
-        bind(host._section_tail_anim_combo.setToolTip, "段尾页各行替换全局退场动画；单页段两侧都替换")
-        host._section_edge_both_check = caption(CheckBox("同时设置出入场", section))
-        bind(host._section_edge_both_check.setToolTip, "开启后段首页与段尾页同时替换入场和退场动画；默认各页只替换自己一侧")
-        host._section_edge_both_check.toggled.connect(
-            host._on_section_edge_both_toggled
-        )
-        for control in (host._section_head_anim_combo, host._section_tail_anim_combo, host._section_edge_both_check):
-            control.setEnabled(False)
-        def sync_animation_directions(*_):
-            """全局和段首段尾的菜单样片读取本阶段方向，并立即响应横竖排切换。"""
-            vertical = getattr(getattr(host, "_style", None), "vertical", False)
-            directions = {name: combo.currentData() for name, combo in host._animation_direction_combos.items()}
-            for combo in (host._entry_anim_combo, host._exit_anim_combo,
-                          host._section_head_anim_combo, host._section_tail_anim_combo):
-                combo.set_preview_directions(directions, vertical)
-
-        for combo in host._animation_direction_combos.values():
-            combo.currentIndexChanged.connect(sync_animation_directions)
-        host._sync_animation_directions = sync_animation_directions
-        sync_animation_directions()
-        host._scanline_scope_row = QWidget(host._scanline_section)
-        scope_layout = QHBoxLayout(host._scanline_scope_row)
-        scope_layout.setContentsMargins(0, 0, 0, 0)
-        scope_layout.setSpacing(8)
-        scope_layout.addWidget(host._scanline_scope_pill)
-        scope_layout.addStretch(1)
-        host._scanline_blend_row = QWidget(host._scanline_section)
-        blend_layout = QHBoxLayout(host._scanline_blend_row)
-        blend_layout.setContentsMargins(0, 0, 0, 0)
-        blend_layout.setSpacing(8)
-        blend_layout.addWidget(host._scanline_blend_pill)
-        blend_layout.addStretch(1)
-        yield
-        self._arrange_animation_sections()
-        return section
-
-    def _arrange_animation_sections(self) -> None:
-        """每个特效都按「样式、颜色、大小与位置、时间」的顺序排列设置。"""
+    def fill_particle_group(self, group: EffectGroup) -> None:
         host = self._host
-        edges = host._section_edge_group = EffectGroup("段首段尾", host._entry_section)
-        edges.add("单独设置", host._section_edge_check, wide=True)
-        host._section_head_field = edges.add("段首入场", host._section_head_anim_combo)
-        edges.add_widget(make_variant_field(host._section_head_anim_combo, "entry"))
-        host._section_tail_field = edges.add("段尾退场", host._section_tail_anim_combo)
-        edges.add_widget(make_variant_field(host._section_tail_anim_combo, "exit"))
-        edges.add(None, host._section_edge_both_check, wide=True)
-        host._edge_slots["entry"].addWidget(edges)
-
-        style = host._sing_section.group("样式")
-        style.add("唱字动画", host._karaoke_anim_combo)
-        style.add("反向唱字动画", host._reverse_karaoke_anim_combo)
-        style.add("走字边界羽化", host._wipe_feather_control)
-        host._zoom_group = host._sing_section.group("整字放大")
-        host._zoom_group.add("放大倍数", host._zoom_pulse_peak_control)
-        host._zoom_group.add("速度等级", host._zoom_pulse_curve_combo)
-        host._pudding_group = host._sing_section.group("布丁弹字")
-        host._pudding_group.add("弹性强度", host._pudding_strength_control)
-        host._pudding_group.add("回弹速度", host._pudding_speed_control)
-        flash = host._sing_section.group("唱字闪光")
-        flash.add("启用", host._stroke_flash_check, wide=True)
-        host._stroke_flash_fields = (
-            flash.add("颜色", host._stroke_flash_color_btn), flash.add("强度", host._stroke_flash_strength))
-        particles = host._sing_section.group("粒子")
-        particles.add("唱字粒子", host._fx_sing_combo)
-        particles.add_widget(make_variant_field(host._fx_sing_combo, "sing_fx"))
-        host._particle_slots["sing"] = host._sing_section.slot()
-
-        scanline = host._scanline_section
-        style = scanline.group("样式")
-        style.add("扫字线形态", host._scanline_shape_combo)
-        style.add("应用范围", host._scanline_scope_row)
-        style.add("混合模式", host._scanline_blend_row)
-        self._fill_scanline_image_group(scanline.group("图片"))
-        color = scanline.group("颜色")
-        color.add("颜色来源", host._scanline_mode_combo)
-        color.add("颜色", host._scanline_color_btn)
-        color.add("亮度", host._scanline_brightness_spin)
-        color.add("角色", host._scanline_role_combo)
-        host._scanline_brightness_spin.hide()
-        host._scanline_role_combo.hide()
-        size = scanline.group("大小")
-        size.add("粗细", host._scanline_width_spin)
-        size.add("柔化半径", host._scanline_glow_spin)
-        particles = scanline.group("粒子")
-        particles.add("锋面粒子", host._scanline_effect_combo)
-        particles.add_widget(make_variant_field(host._scanline_effect_combo, "scanline_effect"))
-        host._particle_slots["scanline"] = scanline.slot()
-
-        # 三类粒子各存各的数值，共用这一份控件。
-        group = host._particle_group = EffectGroup("粒子参数", host._sing_section)
         group.add("颜色来源", host._fx_particle_mode_combo)
         group.add("颜色", host._fx_color_slot)
         group.add("角色", host._fx_particle_role_combo)
@@ -963,16 +893,13 @@ class EffectsPropertyPageBuilder:
         host._fx_life_mode_field = group.add("寿命", host._fx_life_mode_combo)
         host._fx_life_min_field = group.add("最短寿命", host._fx_life_min_spin)
         host._fx_life_max_field = group.add("最长寿命", host._fx_life_max_spin)
-        host._particle_shared_note = caption(QLabel("入场和退场共用这些粒子设置", group))
-        host._particle_shared_note.setWordWrap(True)
-        themed(host._particle_shared_note, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
-        group.add_block(host._particle_shared_note)
-        host._particle_slots["sing"].addWidget(group)
 
     def make_effect_board(self) -> EffectBoard:
         """全部设置建好以后，装进演出轨下面的设置区。"""
         host = self._host
+        image, _layout = self._section_factory("图片装饰")
         host._effect_board = EffectBoard(host, {
+            "image": image,
             "post_filter": host._post_filter_section,
             "volume": host._volume_section,
             "lit": host._lit_section,

@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.domain.models import (
     LineHorizontalLayout,
     LineYPosition,
     LyricsLayout,
+    FONT_EMBOLDEN_FIELDS,
     N3_FONT_INHERITANCE_FIELDS,
     RUBY_DECORATION_OVERRIDE_FIELDS,
     SCANLINE_SHAPE_KINDS,
@@ -43,6 +44,7 @@ from krok_helper.subtitle_render.domain.models import (
     resolve_lit_bpm_timing,
     with_title_rows,
 )
+from krok_helper.subtitle_render.domain.role_effects import RoleEffects
 from krok_helper.subtitle_render.domain.title_rows import migrate_title_rows
 from krok_helper.subtitle_render.domain.timing import (
     EntryAnimation,
@@ -70,6 +72,7 @@ _BUILTIN_LAYOUT_PRESET_IDS = builtin_preset_layout_ids()
 
 SCHEME_FIELDS = frozenset(
     {
+        *FONT_EMBOLDEN_FIELDS,
         "font_family",
         "font_family_latin",
         "font_size_px",
@@ -163,6 +166,13 @@ SCHEME_FIELDS = frozenset(
 LAYOUT_OWNED_SCHEME_FIELDS: frozenset[str] = frozenset(
     LYRICS_LAYOUT_CHAR_FIELDS
 ) & SCHEME_FIELDS
+
+
+def copy_preset_appearance(
+    scheme: SubtitleStyleScheme, target: SubtitleStyleScheme | None = None,
+) -> SubtitleStyleScheme:
+    """预设只复制外观。动效和图片留在当前工程，覆盖已有角色时沿用它自己的动效。"""
+    return deepcopy(replace(scheme, role_effects=target.role_effects if target else None))
 
 
 def strip_layout_owned_fields(
@@ -857,6 +867,21 @@ class RoleSchemeController:
         self.add(resolved)
         return {"custom_style_schemes": schemes}, resolved
 
+    @staticmethod
+    def effect_changes(style: Style, name: str, effects: RoleEffects | None) -> dict[str, object]:
+        """特效页有自己的目标角色，不切换字体页的编辑对象，也不补齐其他样式。"""
+        scheme = style.custom_style_schemes[name]
+        schemes = dict(style.custom_style_schemes)
+        schemes[name] = replace(scheme, role_effects=effects)
+        return {"custom_style_schemes": schemes}
+
+    @staticmethod
+    def _preset_appearance(
+        style: Style, name: str, scheme: SubtitleStyleScheme,
+    ) -> SubtitleStyleScheme:
+        appearance = copy_preset_appearance(scheme, style.custom_style_schemes.get(name))
+        return materialize_independent_scheme(style, strip_layout_owned_fields(appearance))
+
     def import_preset_changes(
         self,
         style: Style,
@@ -882,15 +907,11 @@ class RoleSchemeController:
             if not name or name == reserved_name:
                 continue
             if name in role_names:
-                if name in overwrite:
-                    schemes[name] = materialize_independent_scheme(
-                        style, strip_layout_owned_fields(deepcopy(preset.scheme))
-                    )
-                continue
-            schemes[name] = materialize_independent_scheme(
-                style, strip_layout_owned_fields(deepcopy(preset.scheme))
-            )
-            role_names.append(name)
+                if name not in overwrite:
+                    continue
+            else:
+                role_names.append(name)
+            schemes[name] = self._preset_appearance(style, name, preset.scheme)
         self.replace(role_names)
         return {"custom_style_schemes": schemes}
 
@@ -902,9 +923,7 @@ class RoleSchemeController:
     ) -> dict[str, object]:
         """Replace one role's project scheme with a detached preset copy."""
         schemes = dict(style.custom_style_schemes)
-        schemes[name] = materialize_independent_scheme(
-            style, strip_layout_owned_fields(deepcopy(scheme))
-        )
+        schemes[name] = self._preset_appearance(style, name, scheme)
         self.add(name)
         return {"custom_style_schemes": schemes}
 

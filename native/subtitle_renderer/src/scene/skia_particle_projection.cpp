@@ -19,19 +19,38 @@ bool hasFadedScanlineSingingParticles(const protocol::RenderConfig& cfg, const p
         && (source.entryAnimation == "fade" || source.exitAnimation == "fade") && !source.fxBursts.empty()
         && std::ranges::all_of(source.fxBursts, [](const auto& burst) {
             return burst.kind == "twinkle" || burst.kind == "twinkle_classic" || burst.kind == "note"
-                || burst.kind == "heart" || burst.kind == "paw_stamp" || burst.kind == "snow_solid";
+                || burst.kind == "heart" || burst.kind == "paw_stamp" || burst.kind == "snow_solid"
+                || burst.kind == "bubble" || burst.kind == "sprinkle";
         });
 }
 
 void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::TimingLine& source,
                           const protocol::ResolvedStyle& style, int offset, int version, bool annotated,
-                          const QJsonArray& features, RenderScene& scene, TextLine& line) {
+                          const QJsonArray& features, const QJsonArray& roleEffects,
+                          RenderScene& scene, TextLine& line) {
     if (source.fxBursts.empty()) return;
     const auto animationKind = [version](const QString& animation, bool entry) {
         if (isSkiaEnergyTransition(animation) && version < 11) return QString{};
         if (version >= 10) return skiaParticleKindForTransition(animation, entry);
         return version >= 9 && isSkiaFallingParticle(animation) ? animation : QString{};
     };
+    // A particle burst indexes a clock. Map authored spans to those same clocks
+    // once so role and line transitions can share the existing layer checks.
+    struct Transitions { QString entry, exit; };
+    std::vector<Transitions> roles;
+    for (const auto& value : roleEffects) {
+        const auto span = value.toObject();
+        const auto phase = [&](const char* key, bool entering) {
+            return animationKind(span.value(key).toObject().value("effect").toString(), entering);
+        };
+        const Transitions effects{phase("entry", true), phase("exit", false)};
+        if (effects.entry.isEmpty() && effects.exit.isEmpty()) continue;
+        const int first = span.value("first").toInt(-1), last = span.value("last").toInt(-1);
+        const int size = int(source.chars.size());
+        if (first < 0 || last >= size || first > last) throw BackendError("Skia 角色粒子区间无效");
+        if (roles.empty()) roles.resize(size);
+        for (int i = first; i <= last; ++i) roles[source.wipeReverse ? size - 1 - i : i] = effects;
+    }
     const auto entry = animationKind(source.entryAnimation, true);
     const auto exit = animationKind(source.exitAnimation, false);
     const bool animated = !entry.isEmpty() || !exit.isEmpty();
@@ -76,8 +95,6 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
     const bool outlinedUnscaled = staticForwardSinging && features.contains("p07_unscaled_outlined_singing_particles")
         && protocol::decorationKindForState(style, false) == "none"
         && protocol::decorationKindForState(style, true) == "none";
-    const int entrySweep = isSkiaFallingParticle(entry) ? 1 : 0;
-    const int exitSweep = isSkiaFallingParticle(exit) ? -1 : 0;
     const bool verticalStars = features.contains("p07_vertical_sing_twinkle");
     const bool verticalShapes = features.contains("p07_vertical_sing_shapes");
     const bool verticalFalling = features.contains("p07_vertical_sing_falling");
@@ -157,13 +174,20 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
         return width == 0 || (std::isfinite(width) && width > 0 && width <= 2048 && supportedParticlePaint(paint));
     };
     for (const auto& fx : source.fxBursts) {
-        const bool symbol = version >= 3 && (fx.kind == "note" || fx.kind == "heart" || fx.kind == "paw_stamp");
+        const auto* role = fx.charIndex >= 0 && fx.charIndex < int(roles.size()) ? &roles[fx.charIndex] : nullptr;
+        const auto matches = [&](const QString& kind, bool entering) {
+            return !kind.isEmpty() && fx.sweep == (isSkiaFallingParticle(kind) ? (entering ? 1 : -1) : 0)
+                && isSkiaTransitionLayer(kind, fx.kind, entering);
+        };
+        const bool roleLayer = role && (matches(role->entry, true) || matches(role->exit, false));
+        const bool symbol = version >= 3 && (fx.kind == "note" || fx.kind == "heart" || fx.kind == "paw_stamp"
+            || fx.kind == "bubble" || fx.kind == "sprinkle");
         const bool ripple = version >= 4 && fx.kind == "ripple";
         const bool star = fx.kind == "twinkle" || (version >= 2 && fx.kind == "twinkle_classic")
-            || (version >= 10 && animated && fx.kind == "sparkle");
+            || (version >= 10 && (animated || roleLayer) && fx.kind == "sparkle");
         const bool assemblySprite = version >= 10 && animated && (fx.kind == "assemble" || fx.kind == "dissolve");
         // Ignition and strike impacts, and burnt-out ash, exist only as transition layers.
-        const bool impact = version >= 11 && animated
+        const bool impact = version >= 11 && (animated || roleLayer)
             && (fx.kind == "fireball" || fx.kind == "flash" || fx.kind == "shockwave" || fx.kind == "ash");
         const bool falling = version >= 5 && isSkiaFallingParticle(fx.kind);
         const bool lightning = version >= 6 && (fx.kind == "lightning" || fx.kind == "lightning_glow");
@@ -182,16 +206,15 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
             && spriteStroke(fx.stroke2WidthPx, fx.stroke2)
             && (!fx.hasDecor || ((glow || shadow) && supportedParticlePaint(fx.decor)));
         const int singingFlameSweep = fx.kind == "flame" || fx.kind == "flame_alt" ? 2 : 0;
-        const bool validSweep = animated
-            ? (!entry.isEmpty() && fx.sweep == entrySweep && isSkiaTransitionLayer(entry, fx.kind, true))
-                || (!exit.isEmpty() && fx.sweep == exitSweep && isSkiaTransitionLayer(exit, fx.kind, false))
+        const bool validSweep = roleLayer || (animated
+            ? matches(entry, true) || matches(exit, false)
                 || (petalWithFlame && flame && fx.sweep == singingFlameSweep)
                 || (energyStars && ((fx.kind == "twinkle" && fx.sweep == 1)
                                     || (fx.kind == "twinkle_classic" && fx.sweep == 0)))
                 || (petalWithBand && fx.kind == "scanline" && fx.sweep == 0)
                 // Singing particles keep their own sweep beside the transition layers.
                 || (flame ? fx.sweep == singingFlameSweep : (!falling || fx.sweep == 0))
-            : !falling || fx.sweep == 0;
+            : !falling || fx.sweep == 0);
         const bool back = ripple || fx.kind == "lightning_glow" || fx.kind == "flame_glow" || fx.kind == "smoke"
             || (impact && fx.kind == "shockwave");
         QString defaultSprite = QStringLiteral("star4");

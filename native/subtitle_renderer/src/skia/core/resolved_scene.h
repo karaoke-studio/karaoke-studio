@@ -19,6 +19,7 @@
 #include "static_shadow.h"
 #include "static_glow.h"
 #include "bitmap_guide.h"
+#include "role_effect.h"
 #include "line_band.h"
 #include "audio_visualizer.h"
 #include "singing_scale.h"
@@ -53,6 +54,8 @@ struct ResolvedCell {
     std::optional<SkPoint> affinePivot;
     std::array<bool, 2> glyphGlow{};
     GlowGradients glowGradients{};
+    std::optional<bool> roleNoWipe;
+    std::optional<float> roleFeather;
 };
 struct ResolvedRubyGroup {
     std::vector<ResolvedCell> cells;
@@ -79,7 +82,7 @@ struct ResolvedRubyGroup {
     float wipeFeather = 0.f;
     std::vector<StaticShadow> cellShadows;
     // Inclusive base-cell range. The reading retains its own wipe clock.
-    std::optional<std::pair<std::size_t, std::size_t>> puddingSpan;
+    std::optional<std::pair<std::size_t, std::size_t>> puddingSpan, roleSpan;
 };
 enum class ParticleEntryGlow { None, Standard, SampledSymbols };
 
@@ -135,6 +138,7 @@ struct ResolvedLine {
     std::optional<ShapeSignal> shapeSignal;
     std::optional<VolumeSignal> volumeSignal;
     std::vector<SingParticleBurst> particles;
+    std::vector<RoleEffect> roleEffects;
     ParticleVisibility particleVisibility;
     SkRect lineBand = SkRect::MakeEmpty();
     LineBandTransition lineBandTransition;

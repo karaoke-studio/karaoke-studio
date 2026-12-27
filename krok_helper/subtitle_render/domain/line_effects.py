@@ -6,12 +6,23 @@ from dataclasses import dataclass, replace
 from typing import Optional
 
 from .models import Style, style_with_line_animation
+from .role_effects import IMAGE_FIELDS, MOTION_FIELDS, WIPE_FIELDS
 from .timing import LineAnimationOverride, LinePostFilterOverride, TimingLine
 
 _FOLLOW = LineAnimationOverride(entry_anim="inherit", exit_anim="inherit")
 
 #: 能按行单独设置的特效，键与特效页的演出轨相同。行背景带只有全局设置。
-LINE_EFFECT_KEYS = ("post_filter", "entry", "volume", "lit", "sing", "scanline", "exit")
+LINE_EFFECT_KEYS = ("post_filter", "entry", "volume", "lit", "sing", "scanline", "exit", "image")
+
+#: 设置区恢复细节与多行比较使用同一组字段，首项是模式选择。
+LINE_OPTION_FIELDS = {
+    **{phase: (f"{phase}_anim", f"{phase}_duration_ms", f"wind_{phase}_direction",
+               f"burn_{phase}_direction", *MOTION_FIELDS[phase])
+       for phase in ("entry", "exit")},
+    "sing": ("karaoke_anim", "sing_fx", "karaoke_stroke_flash", *MOTION_FIELDS["sing"],
+             *WIPE_FIELDS, "sing_fx_extra", "particle_settings"),
+    "image": IMAGE_FIELDS,
+}
 
 
 @dataclass(frozen=True)
@@ -47,16 +58,17 @@ class LineEffects:
     def setting(self, effect: str) -> tuple:
         """一个特效在这一行的设置，用来比较几行是否相同；空元组表示跟随全局。"""
         chosen = self.choices()
-        if effect == "entry":
-            return () if chosen.entry_anim == "inherit" else (
-                chosen.entry_anim, chosen.entry_duration_ms, chosen.wind_entry_direction, chosen.burn_entry_direction)
-        if effect == "exit":
-            return () if chosen.exit_anim == "inherit" else (
-                chosen.exit_anim, chosen.exit_duration_ms, chosen.wind_exit_direction, chosen.burn_exit_direction)
-        if effect == "sing":
-            # 唱字动画、唱字粒子和唱字闪光可以各自跟随全局，全都跟随才算没有单独设置。
-            chosen = chosen.karaoke_anim, chosen.sing_fx, chosen.karaoke_stroke_flash
-            return () if chosen == ("inherit", "inherit", None) else chosen
+        if effect in LINE_OPTION_FIELDS:
+            if effect == "sing":
+                if (chosen.karaoke_anim == chosen.sing_fx == "inherit" and
+                        chosen.karaoke_stroke_flash is None and all(getattr(chosen, key) is None for key in WIPE_FIELDS)):
+                    return ()
+            elif effect == "image":
+                if chosen.image_path is None:
+                    return ()
+            elif getattr(chosen, f"{effect}_anim") == "inherit":
+                return ()
+            return tuple(getattr(chosen, name) for name in LINE_OPTION_FIELDS[effect])
         value = {
             "scanline": chosen.scanline_enabled,
             "post_filter": self.post_filter,
@@ -68,13 +80,20 @@ class LineEffects:
     def with_choices(self, **changes) -> "LineEffects":
         """改动入场、退场和唱字的选项；全部跟随全局时不留下空的逐行设置。"""
         chosen = replace(self.choices(), **changes)
-        # 跟随全局的一侧不再保留时长和方向，否则两行看起来一样却比较不相等。
+        # 恢复跟随时移除本项专属参数，保持同一行的其他覆盖项不变。
+        reset = []
         if chosen.entry_anim == "inherit":
-            chosen = replace(chosen, entry_duration_ms=_FOLLOW.entry_duration_ms,
-                             wind_entry_direction=None, burn_entry_direction=None)
+            reset.extend(LINE_OPTION_FIELDS["entry"][1:])
         if chosen.exit_anim == "inherit":
-            chosen = replace(chosen, exit_duration_ms=_FOLLOW.exit_duration_ms,
-                             wind_exit_direction=None, burn_exit_direction=None)
+            reset.extend(LINE_OPTION_FIELDS["exit"][1:])
+        if chosen.karaoke_anim == "inherit":
+            reset.extend(MOTION_FIELDS["sing"])
+        if chosen.sing_fx in ("inherit", "none"):
+            reset.extend(("sing_fx_extra", "particle_settings"))
+        if not chosen.image_path:
+            reset.extend(LINE_OPTION_FIELDS["image"][1:])
+        if reset:
+            chosen = replace(chosen, **{name: getattr(_FOLLOW, name) for name in reset})
         return replace(self, animation=None if chosen == _FOLLOW else chosen)
 
     def with_reverse(self, reverse: bool) -> "LineEffects":
@@ -99,4 +118,4 @@ def style_with_line_effects(style: Style, effects: LineEffects) -> Style:
     return replace(style_with_line_animation(style, line), **changes)
 
 
-__all__ = ["LINE_EFFECT_KEYS", "LineEffects", "style_with_line_effects"]
+__all__ = ["LINE_EFFECT_KEYS", "LINE_OPTION_FIELDS", "LineEffects", "style_with_line_effects"]

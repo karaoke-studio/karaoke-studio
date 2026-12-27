@@ -98,11 +98,17 @@ def title_style(title):
     state = _title_color(title)
     font_fields = ('font_family', 'font_family_latin', 'font_size_px', 'font_weight', 'italic',
                    'latin_font_size_px', 'latin_font_weight', 'latin_font_stretch_pct')
+    def title_font(appearance):
+        return {**{key: appearance[key] for key in font_fields},
+                'font_embolden_px': appearance.get('font_embolden_px', 0.0),
+                'latin_font_embolden_px': appearance.get('latin_font_embolden_px',
+                                                        appearance.get('font_embolden_px', 0.0))}
+
     decoration_fields = ('decoration_kind', 'glow_concentration_level', 'shadow_offset_x', 'shadow_offset_y')
     schemes = {}
     for label, appearance in roles.items():
         color = _title_color(appearance)
-        role_fonts = {key: appearance[key] for key in font_fields}
+        role_fonts = title_font(appearance)
         if role_fonts['font_family_latin'] is None:
             # A title role resolves its Latin glyphs against its own main face.
             role_fonts['font_family_latin'] = role_fonts['font_family']
@@ -119,7 +125,7 @@ def title_style(title):
                                             karaoke_colors=KaraokeColors(before=color, after=color))
     return Style(
         layout_semantics='n3_1074',
-        **{key: title[key] for key in font_fields}, letter_spacing_px=title['letter_spacing_px'],
+        **title_font(title), letter_spacing_px=title['letter_spacing_px'],
         # 布局域字符排版：Python 已在标题载荷里按引用布局解析；旧载荷缺键时
         # 回退 Style 默认值，保持既有渲染结果。
         space_width_percent=int(title.get('space_width_percent', Style.space_width_percent)),

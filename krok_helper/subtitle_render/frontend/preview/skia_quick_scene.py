@@ -55,7 +55,7 @@ class _SceneResult(QObject):
 
 class _PrepareScene(QRunnable):
     def __init__(self, revision, track, style, options, metrics_session, layout_cache, compiler=None,
-                 omission: OmissionState | None = None, *, worker=None, fonts=None, accepted=None):
+                 omission: OmissionState | SceneInputs | None = None, *, worker=None, fonts=None, accepted=None):
         super().__init__()
         self.omission = omission
         self.result = _SceneResult()
@@ -84,6 +84,9 @@ class _PrepareScene(QRunnable):
         return encode_preview_scene(ir)
 
     def _prepare_with_omission(self):
+        # Decode decoration assets on the preparation worker, away from the GUI.
+        if isinstance(self.omission, SceneInputs):
+            self.omission = OmissionState.start(self.omission)
         while True:
             inputs = self.omission.inputs
             try:
@@ -223,10 +226,10 @@ class SkiaQuickScene(QObject):
                     self._metrics_holder['layout_cache'] = SkiaLayoutCache()
                 omission = None
                 if self.omit_unsupported:
-                    omission = self._carried_omission or OmissionState.start(
-                        SceneInputs(track, style, tuple(options.get('extra_tracks') or ())))
+                    omission = self._carried_omission or SceneInputs(
+                        track, style, tuple(options.get('extra_tracks') or ()))
                 self._carried_omission = None
-                self._omission = omission
+                self._omission = None
                 worker = fonts = None
                 if self._isolate:
                     from krok_helper.subtitle_render.native.skia_preparation_worker import PreparationWorker, capture_fonts
@@ -280,6 +283,7 @@ class SkiaQuickScene(QObject):
             self.preparation_failed.emit(localized_processing_message(error))
             self._finish_request()
         else:
+            self._omission = task.omission
             self._submitted = (revision, getattr(task, 'resource_id', None), getattr(task, 'incremental', False))
             if not self._canvas.configure_scene(data, revision):
                 self.preparation_failed.emit(t("Skia 预览场景配置已失效"))

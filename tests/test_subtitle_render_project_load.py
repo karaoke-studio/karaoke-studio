@@ -8,12 +8,50 @@ from pathlib import Path
 
 import pytest
 
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme
+from krok_helper.subtitle_render.domain.role_effects import RoleEffects
 from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine, TimingTrack
 from krok_helper.subtitle_render.project.load import (
     ProjectLoadPlan,
     apply_track_project_data,
 )
+
+
+def test_project_role_effects_follow_moved_images_and_can_be_cleared(tmp_path):
+    from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
+    root = tmp_path / "原目录"
+    image = Path("素材") / "装饰.png"
+    (root / image).parent.mkdir(parents=True)
+    (root / image).write_bytes(b"image")
+    from krok_helper.subtitle_render.domain.timing import ParticleSettings
+    effects = RoleEffects(
+        entry="pop", exit="none", sing="bounce", entry_scope="run", particle="heart",
+        particle_settings=ParticleSettings(fx_particle_color="#aB4321", fx_particle_count=8),
+        entry_strength_pct=145, sing_strength_pct=60, wave_pct=35, run_accent_pct=110,
+        image_path=str(root / image), image_position="above", image_motion="swing", image_size_pct=90,
+    )
+    role = SubtitleStyleScheme(font_size_px=80, role_effects=effects)
+    style = Style(custom_style_schemes={"主唱": role, "和声": SubtitleStyleScheme()})
+    save_render_project(root / "song.yurika", SubtitleProjectDocument(style=style).to_project_data(
+        screen={}, selected_scheme_key="", output={},
+    ))
+
+    moved = tmp_path / "新目录"
+    root.rename(moved)
+    data = load_render_project(moved / "song.yurika")
+    style = ProjectLoadPlan.from_data(data).style
+    assert style.custom_style_schemes["主唱"].role_effects == replace(effects, image_path=str(moved / image))
+    assert style.custom_style_schemes["和声"].role_effects is None
+
+    document = SubtitleProjectDocument(style=style)
+    document.remember_project_data(data)
+    style.custom_style_schemes["主唱"] = replace(style.custom_style_schemes["主唱"], role_effects=None)
+    saved = document.to_project_data(screen={}, selected_scheme_key="", output={})
+    restored = ProjectLoadPlan.from_data(saved).style.custom_style_schemes["主唱"]
+    assert restored.role_effects is None
+    assert restored.font_size_px == 80
 
 
 def test_legacy_scanline_migration_preserves_all_animation_combinations():

@@ -10,13 +10,14 @@ from qfluentwidgets import CheckBox
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
+    WheelFocusedDoubleSpinBox,
     WheelFocusedFontComboBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     compact_property_control,
     property_field,
 )
-from krok_helper.subtitle_render.domain.models import RUBY_FONT_SIZE_PCT_MAX
+from krok_helper.subtitle_render.domain.models import MAX_FONT_EMBOLDEN_PX, RUBY_FONT_SIZE_PCT_MAX
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from ..text import bind, caption
 
@@ -266,6 +267,33 @@ class RoleFontSettingsPageBuilder:
         row_layout.setColumnStretch(0, 1)
         row_layout.setColumnStretch(1, 1)
         layout.addWidget(row)
+
+        embolden_field = f"{attr_prefix}font_embolden_px"
+        embolden = WheelFocusedDoubleSpinBox(page)
+        embolden.setDecimals(1)
+        embolden.setRange(0.0, MAX_FONT_EMBOLDEN_PX)
+        embolden.setSingleStep(0.1)
+        embolden.setSuffix(" px")
+        embolden.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        compact_property_control(embolden)
+        bind(embolden.setToolTip, "加粗文字笔画，字重和描边宽度保持不变。设为 0 保留原字形。")
+        embolden.valueChanged.connect(lambda value: host._update_style(**{embolden_field: value}))
+        host._font_embolden_controls[embolden_field] = embolden
+        layout.addWidget(property_field("笔画加粗", embolden))
+        embolden_label = {
+            ("main", "latin"): "笔画加粗跟随主文字日文",
+            ("ruby", "japanese"): "笔画加粗按字号跟随主文字",
+            ("ruby", "latin"): "笔画加粗按字号跟随注音日文",
+        }.get(slot)
+        if embolden_label is not None:
+            follow = caption(CheckBox(embolden_label, page))
+            follow.setChecked(True)
+            embolden.setEnabled(False)
+            follow.toggled.connect(
+                lambda checked: host._on_font_embolden_follow_toggled(embolden_field, checked)
+            )
+            host._font_embolden_follow_checks[embolden_field] = follow
+            layout.addWidget(follow)
 
         if subject == "ruby":
             # 比例模式：注音字号 = 主字号 × 百分比，角色换主字号时注音连同

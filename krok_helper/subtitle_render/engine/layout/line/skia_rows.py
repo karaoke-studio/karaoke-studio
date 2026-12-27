@@ -8,6 +8,7 @@ import math
 import hashlib
 
 from krok_helper.messages import SourceMessage
+from ...role_effects import role_runs
 from ...style.style_semantics import style_for_role_in_layout
 from ...text.font_slots import font_style_for_cell, main_script_stroke_style, is_n3_latin_text
 from ...ruby.style_semantics import ruby_font_size, ruby_stroke_width
@@ -48,9 +49,16 @@ def source_row_frames(track, style, styles, measured, *, resolve_frames=None):
         != (style.font_family, style.font_size_px, style.font_weight, style.italic)
         or int(style.latin_font_stretch_pct) != 100)
     enabled, boxes, seen, defaults = set(), {}, set(), {}
+    above = {}
     for line, appearance, metrics in zip(track.lines, styles, measured, strict=True):
         layout = int(line.layout_index or 0)
         defaults.setdefault(layout, (appearance, metrics.baseline_metrics))
+        for run in role_runs(line, appearance):
+            if run.effect.image_path and run.effect.image_position == 'above':
+                # Like ruby, the highest image in a layout reserves the same
+                # ascent on every page. Include clearance for the floating pose.
+                height = math.ceil(run.image_size * 1.24 + run.image_gap)
+                above[layout] = max(above.get(layout, 0), height)
         if appearance.lower_ruby_enabled:
             enabled.add(layout)
         for index, (char, cell) in enumerate(zip(line.chars, metrics.cells, strict=True)):
@@ -86,6 +94,6 @@ def source_row_frames(track, style, styles, measured, *, resolve_frames=None):
         used = [resolved[i] for i in offsets]
         identities = sorted({b.reference_identity for b in used if b.reference_identity})
         identity = hashlib.sha256(repr(identities).encode()).hexdigest() if identities else ''
-        frames[layout] = RowFrame(max(b.ascent for b in used), max(b.descent for b in used),
+        frames[layout] = RowFrame(max(b.ascent for b in used) + above.get(layout, 0), max(b.descent for b in used),
                                   max(b.ruby_extra for b in used), identity)
     return tuple(frames.get(int(line.layout_index or 0)) for line in track.lines)

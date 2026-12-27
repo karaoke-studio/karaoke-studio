@@ -94,7 +94,7 @@ SkMatrix readingDrip(const ResolvedCell& cell, const SkMatrix& pose) {
 PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe, bool vertical,
                                      std::optional<std::size_t> glowOffset)
     : cells_(group.cells), shadow_(group.shadow), cellShadows_(group.cellShadows),
-      glowOffset_(glowOffset), fadeOwner_(group.fadeOwner), puddingSpan_(group.puddingSpan),
+      glowOffset_(glowOffset), fadeOwner_(group.fadeOwner), puddingSpan_(group.puddingSpan), roleSpan_(group.roleSpan),
       utopiaExitOwner_(group.utopiaExitOwner),
       noWipe_(noWipe), vertical_(vertical), rightToLeft_(group.rightToLeft),
       spinPivot_(group.spinPivot), affine_(group.affine), lower_(group.lower),
@@ -108,6 +108,9 @@ PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe
       cellPaints_(group.cellPaints),
       wipeFeather_(std::isfinite(group.wipeFeather) ? std::max(group.wipeFeather, 0.f) : 0.f) {
     if (cells_.empty() || cells_.size() > 4096) throw std::runtime_error("Skia 注音组单元数量无效");
+    // Ink is resolved once from the reading's style owner, never per mora.
+    noWipe_ = cells_.front().roleNoWipe.value_or(noWipe_);
+    wipeFeather_ = cells_.front().roleFeather.value_or(wipeFeather_);
     if (!cellShadows_.empty() && cellShadows_.size() != cells_.size())
         throw std::runtime_error("Skia 注音阴影单元数量无效");
     int previousEnd = -172800000;

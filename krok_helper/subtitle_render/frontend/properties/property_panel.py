@@ -97,7 +97,7 @@ from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
     band_spec,
 )
-from krok_helper.subtitle_render.engine.fx.particles import CUSTOM_LIFE_SING_KINDS
+from .pages.sing_particles import ParticleControls
 from krok_helper.subtitle_render.engine.fx.scanline_image_asset import (
     scanline_image_available,
 )
@@ -163,9 +163,7 @@ from krok_helper.subtitle_render.frontend.properties.pages.background import (
 )
 from krok_helper.subtitle_render.frontend.properties.pages.effects import (
     EffectsPropertyPageBuilder,
-    FX_PARTICLE_COLOR_MODE_OPTIONS,
     PARTICLE_TARGET_FIELDS,
-    SCANLINE_PARTICLE_COLOR_MODE_OPTIONS,
 )
 from krok_helper.subtitle_render.frontend.properties.layout_edit import (
     offsets,
@@ -223,9 +221,10 @@ from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     ruby_stroke2_width_value,
 )
 from krok_helper.subtitle_render.domain.models import (
+    FONT_EMBOLDEN_FIELDS,
+    effective_font_embolden_px,
     N3_FONT_INHERITANCE_FIELDS,
     PRESET_REFERENCE_HEIGHT,
-    clamp_particle_speed_pct,
     ensure_page_layout_defaults,
     StylePreset,
     SubtitleStyleScheme,
@@ -389,6 +388,7 @@ _FONT_WEIGHT_LABELS = {
     900: "黑体",
 }
 _FONT_CARD_FIELDS: tuple[str, ...] = (
+    *FONT_EMBOLDEN_FIELDS,
     # 主文字·日文
     "font_family",
     "font_size_px",
@@ -436,6 +436,7 @@ _FONT_CARD_FIELDS: tuple[str, ...] = (
 # _sync_subtitle_scheme_controls 按这三组拆分；_update_style 只同步实际
 # 受影响的组，改字号不再连带刷配色/填充，改颜色不再连带刷字体下拉。
 _FONT_SYNC_FIELDS = frozenset({
+    *FONT_EMBOLDEN_FIELDS,
     "font_family", "font_family_latin",
     "font_size_px", "latin_font_size_px",
     "latin_font_stretch_pct",
@@ -837,7 +838,7 @@ def retranslate_properties(panel: QWidget) -> None:
         nav.refresh_caption_widths()
 
 
-class PropertyPanel(QWidget):
+class PropertyPanel(ParticleControls, QWidget):
     """字体 / 布局 / 特效 / 标题属性面板。"""
 
     _PAGE_SPECS = PROPERTY_PAGE_SPECS
@@ -1725,11 +1726,7 @@ class PropertyPanel(QWidget):
                 0,
                 self._karaoke_anim_combo.findData(
                     timing.karaoke_anim
-                    if timing.karaoke_anim
-                    in {
-                        "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
-                        "zoom_pulse", "zoom_pulse_scanline", "pudding_sing"
-                    }
+                    if self._karaoke_anim_combo.findData(timing.karaoke_anim) >= 0
                     else effective_karaoke_animation(self._style)
                 ),
             )
@@ -2041,6 +2038,16 @@ class PropertyPanel(QWidget):
             self._update_ruby_font_override(**changes)
         else:
             self._update_style(**changes)
+
+    def _on_font_embolden_follow_toggled(self, field_name: str, checked: bool) -> None:
+        if self._syncing:
+            return
+        if checked:
+            changes = self._scheme_local_inheritance_changes(field_name)
+            self._update_style(**changes, **{field_name: None})
+        else:
+            value = effective_font_embolden_px(self._merged_scheme_style(), field_name)
+            self._update_style(**{field_name: value})
 
     def _on_font_italic_state_changed(self, field_name: str, state: int) -> None:
         """三态斜体勾选框：半选 = 跟随上一级字体槽（写 ``None``）。"""
@@ -2375,268 +2382,6 @@ class PropertyPanel(QWidget):
             *self._scanline_image_layer_checks.values(),
         ):
             control.setEnabled(enabled)
-
-    def _sync_fx_particle_controls(self) -> None:
-        """按正在编辑的特效回显粒子颜色/尺寸/数量。
-
-        三类目标字段彻底解耦：入退场 ``anim_fx_*``、唱字装饰
-        ``fx_particle_*``、扫字线粒子 ``scanline_effect_*``。颜色模式决定
-        第三列显示双色槽还是来源下拉；取色层级只对来源配色四档启用；
-        入退场粒子数量固定，编辑入退场时不显示数量。
-        """
-
-        target = self._fx_target if self._fx_target in PARTICLE_TARGET_FIELDS else "sing"
-        fields = PARTICLE_TARGET_FIELDS[target]
-        scanline_target = target == "scanline"
-        default_mode = "theme" if scanline_target else "color"
-        mode = str(getattr(self._style, fields["mode"], default_mode) or default_mode)
-        valid_modes = (
-            {"theme", "color", "sakura", "follow_mix", "follow_before",
-             "follow_after", "role"}
-            if scanline_target
-            else {"color", "sakura", "follow_mix", "follow_before",
-                  "follow_after", "role"}
-        )
-        if mode not in valid_modes:
-            mode = default_mode
-        options = (
-            SCANLINE_PARTICLE_COLOR_MODE_OPTIONS
-            if scanline_target
-            else FX_PARTICLE_COLOR_MODE_OPTIONS
-        )
-        was_syncing = self._syncing
-        self._syncing = True
-        try:
-            combo = self._fx_particle_mode_combo
-            combo.blockSignals(True)
-            try:
-                if [
-                    combo.itemData(index) for index in range(combo.count())
-                ] != [value for _label, value in options]:
-                    combo.clear()
-                    for label, value in options:
-                        add_choice(combo, label, value)
-                combo.setCurrentIndex(max(0, combo.findData(mode)))
-            finally:
-                combo.blockSignals(False)
-
-            layers = str(
-                getattr(self._style, fields["layers"], "solid") or "solid"
-            )
-            layers_combo = self._fx_particle_layers_combo
-            layers_combo.blockSignals(True)
-            try:
-                layers_combo.setCurrentIndex(
-                    max(0, layers_combo.findData(layers))
-                )
-            finally:
-                layers_combo.blockSignals(False)
-
-            size_field = fields["size"]
-            if scanline_target:
-                self._fx_size_spin.setRange(5, 200)
-                size_value = int(
-                    getattr(self._style, size_field, 30)
-                )
-            else:
-                self._fx_size_spin.setRange(5, 200)
-                size_value = int(
-                    round(
-                        float(getattr(self._style, size_field, 0.40)) * 100.0
-                    )
-                )
-            self._fx_size_spin.blockSignals(True)
-            self._fx_size_spin.setValue(min(max(size_value, 5), 200))
-            self._fx_size_spin.blockSignals(False)
-
-            count_field = fields["count"]
-            self._fx_count_spin.blockSignals(True)
-            try:
-                if count_field is None:
-                    # 入退场的粒子数量固定，没有可调的内容。
-                    self._fx_count_spin.setVisible(False)
-                else:
-                    self._fx_count_spin.setVisible(True)
-                    self._fx_count_spin.setEnabled(True)
-                    if scanline_target:
-                        self._fx_count_spin.setRange(1, 32)
-                        count_value = int(
-                            getattr(self._style, count_field, 4)
-                        )
-                    else:
-                        self._fx_count_spin.setRange(2, 64)
-                        count_value = int(
-                            getattr(self._style, count_field, 14)
-                        )
-                    self._fx_count_spin.setValue(count_value)
-            finally:
-                self._fx_count_spin.blockSignals(False)
-
-            # 速度调整：三类目标各自独立（-1000~1000，0 = 原速），滑条与
-            # 输入框共用同一个值，回显期间屏蔽信号防止写回样式。
-            speed_field = fields.get("speed")
-            if speed_field and hasattr(self, "_fx_speed_control"):
-                speed_control = self._fx_speed_control
-                speed_control.blockSignals(True)
-                try:
-                    speed_control.setValue(
-                        clamp_particle_speed_pct(
-                            getattr(self._style, str(speed_field), 0)
-                        )
-                    )
-                finally:
-                    speed_control.blockSignals(False)
-
-            life_mode_field = fields.get("life_mode")
-            life_mode = str(getattr(self._style, life_mode_field, "auto")) if life_mode_field else "auto"
-            life_combo = self._fx_life_mode_combo
-            life_combo.blockSignals(True)
-            try:
-                life_combo.setCurrentIndex(max(0, life_combo.findData(life_mode)))
-            finally:
-                life_combo.blockSignals(False)
-            for slot, spin in (("life_min", self._fx_life_min_spin), ("life_max", self._fx_life_max_spin)):
-                field = fields.get(slot)
-                spin.blockSignals(True)
-                try:
-                    spin.setValue(int(getattr(self._style, field, 600 if slot == "life_min" else 1200)) if field else 600)
-                finally:
-                    spin.blockSignals(False)
-            self._sync_fx_life_fields()
-
-            color1 = str(
-                getattr(self._style, fields["color"], "#FFFFFF") or "#FFFFFF"
-            )
-            color2 = str(
-                getattr(self._style, fields["color2"], "#FFFFFF") or "#FFFFFF"
-            )
-            self._fx_color_btn.set_color(color1)
-            self._fx_color_btn2.set_color(color2)
-
-            follow = mode in {
-                "sakura", "follow_mix", "follow_before", "follow_after",
-            }
-            role = mode == "role"
-            theme = mode == "theme"
-            self._fx_color_slot.setVisible(mode == "color")
-            self._fx_particle_role_combo.setVisible(role)
-            self._fx_particle_layers_combo.setVisible(
-                mode in {"follow_before", "follow_after", "follow_mix", "role"}
-            )
-            if role:
-                self._refresh_fx_particle_role_combo()
-            else:
-                self._fx_particle_role_combo.blockSignals(True)
-                try:
-                    self._fx_particle_role_combo.hide()
-                finally:
-                    self._fx_particle_role_combo.blockSignals(False)
-            self._fx_particle_mode_combo.setEnabled(True)
-            self._fx_size_spin.setEnabled(True)
-            self._fx_color_slot.setEnabled(True)
-            self._fx_particle_layers_combo.setEnabled(
-                mode in {"follow_before", "follow_after", "follow_mix", "role"}
-            )
-        finally:
-            self._syncing = was_syncing
-
-    def _sync_fx_life_fields(self) -> None:
-        """入退场粒子跟随动画时长；火焰、闪电等唱字粒子的寿命也是固定的，都不显示寿命。"""
-        target = self._fx_target
-        kind = self._style.sing_fx
-        adjustable = target == "scanline" or (
-            target == "sing" and (kind == "none" or kind in CUSTOM_LIFE_SING_KINDS)
-        )
-        mode = self._fx_life_mode_combo.currentData()
-        self._fx_life_mode_field.setVisible(adjustable)
-        self._fx_life_min_field.setVisible(adjustable and mode != "auto")
-        bind(self._fx_life_min_field.label.setText, "最短寿命" if mode == "range" else "固定值")
-        self._fx_life_max_field.setVisible(adjustable and mode == "range")
-
-    def _on_fx_target_changed(self, target: str) -> None:
-        """换到当前特效的粒子参数（不写样式）。"""
-
-        if target not in PARTICLE_TARGET_FIELDS or target == self._fx_target:
-            return
-        self._fx_target = target
-        self._sync_fx_particle_controls()
-
-    def _fx_field(self, slot: str) -> str:
-        fields = PARTICLE_TARGET_FIELDS.get(self._fx_target, {})
-        field = fields.get(slot)
-        if not field:
-            raise KeyError(f"未知粒子目标字段: {self._fx_target}/{slot}")
-        return str(field)
-
-    def _on_fx_color_mode_changed(self, mode: object) -> None:
-        if self._syncing or mode is None:
-            return
-        self._update_style(**{self._fx_field("mode"): str(mode)})
-
-    def _on_fx_role_name_changed(self, name: object) -> None:
-        if self._syncing:
-            return
-        self._update_style(**{self._fx_field("role"): name})
-
-    def _on_fx_layers_changed(self, layers: object) -> None:
-        if self._syncing or layers is None:
-            return
-        self._update_style(**{self._fx_field("layers"): str(layers)})
-
-    def _on_fx_size_changed(self, value: int) -> None:
-        if self._syncing:
-            return
-        field = self._fx_field("size")
-        if self._fx_target == "scanline":
-            self._update_style(**{field: int(value)})
-        else:
-            self._update_style(**{field: float(value) / 100.0})
-
-    def _on_fx_count_changed(self, value: int) -> None:
-        if self._syncing:
-            return
-        field = PARTICLE_TARGET_FIELDS.get(self._fx_target, {}).get("count")
-        if field is None:
-            return
-        self._update_style(**{str(field): int(value)})
-
-    def _on_fx_speed_changed(self, value: int) -> None:
-        if self._syncing:
-            return
-        field = PARTICLE_TARGET_FIELDS.get(self._fx_target, {}).get("speed")
-        if not field:
-            return
-        self._update_style(
-            **{str(field): clamp_particle_speed_pct(value)}
-        )
-
-    def _on_fx_life_mode_changed(self, mode: object) -> None:
-        if self._syncing or mode not in {"auto", "fixed", "range"} or self._fx_target == "anim":
-            return
-        self._update_style(**{self._fx_field("life_mode"): str(mode)})
-
-    def _on_fx_life_value_changed(self, slot: str, value: int) -> None:
-        if self._syncing or self._fx_target == "anim":
-            return
-        value = max(50, min(10000, int(value)))
-        changes = {self._fx_field(f"life_{slot}"): value}
-        other_slot = "max" if slot == "min" else "min"
-        other_field = self._fx_field(f"life_{other_slot}")
-        other = int(getattr(self._style, other_field))
-        if (slot == "min" and value > other) or (slot == "max" and value < other):
-            changes[other_field] = value
-        self._update_style(**changes)
-
-    def _refresh_fx_particle_role_combo(self) -> None:
-        """粒子颜色「复用配色方案」的来源下拉（当前目标独立引用）。"""
-        if hasattr(self, "_fx_particle_role_combo"):
-            name_field = PARTICLE_TARGET_FIELDS.get(
-                self._fx_target, {}
-            ).get("role", "fx_particle_role_name")
-            self._refresh_role_source_combo(
-                self._fx_particle_role_combo,
-                str(getattr(self._style, str(name_field), None) or ""),
-            )
 
     def _refresh_scanline_role_combo(self) -> None:
         """按当前方案表重建扫字线/指示灯/音量柱/粒子颜色的「配色来源」下拉。
@@ -6833,6 +6578,13 @@ class PropertyPanel(QWidget):
             self._syncing = was_syncing
 
     def _sync_scheme_font_controls(self) -> None:
+        merged = self._merged_scheme_style()
+        for field_name, spin in self._font_embolden_controls.items():
+            if check := self._font_embolden_follow_checks.get(field_name):
+                follows = getattr(merged, field_name) is None
+                check.setChecked(follows)
+                spin.setEnabled(not follows)
+            spin.setValue(effective_font_embolden_px(merged, field_name))
         self._font_combo.setCurrentFont(QFont(str(self._scheme_value("font_family"))))
         latin_family = self._scheme_value("font_family_latin")
         if latin_family is None:
@@ -7524,6 +7276,7 @@ class PropertyPanel(QWidget):
         }.intersection(changes):
             self._sync_scanline_controls()
         if {
+            "sing_fx", "sing_fx_extra",
             "fx_particle_color_mode",
             "fx_particle_color",
             "fx_particle_color2",
@@ -7588,6 +7341,10 @@ class PropertyPanel(QWidget):
                 self._sync_character_layout_controls()
             self.styleChanged.emit(self._style)
             return
+        if "sing_fx" in changes and "sing_fx_extra" not in changes:
+            from krok_helper.subtitle_render.domain.timing import extra_singing_particles
+
+            changes["sing_fx_extra"] = extra_singing_particles(self._style.sing_fx_extra, changes["sing_fx"])
         if changes.get("lower_ruby_follow_upper") is False and not self._style.lower_ruby_style:
             from krok_helper.subtitle_render.engine.ruby.lower import lower_style_snapshot
             changes["lower_ruby_style"] = lower_style_snapshot(self._style)

@@ -31,11 +31,29 @@ def _resource_fields(data: dict) -> list[tuple[dict, str, int | None]]:
     visualizer = data.get("audio_visualizer")
     if isinstance(visualizer, dict):
         fields.append((visualizer, "cover_image", None))
+    style = data.get("style")
+    if isinstance(style, dict):
+        fields.append((style, "image_path", None))
+        for key in ("custom_style_schemes", "singer_style_overrides"):
+            schemes = style.get(key)
+            if not isinstance(schemes, dict):
+                continue
+            for scheme in schemes.values():
+                effects = scheme.get("role_effects") if isinstance(scheme, dict) else None
+                if isinstance(effects, dict):
+                    fields.append((effects, "image_path", None))
+    def line_images(source: dict) -> None:
+        rows = source.get("line_animation_overrides")
+        if isinstance(rows, list):
+            fields.extend((row, "image_path", None) for row in rows if isinstance(row, dict))
+
+    line_images(data)
     extras = data.get("extra_subtitle_sources")
     if isinstance(extras, list):
         for item in extras:
             if isinstance(item, dict):
                 fields.append((item, "path", None))
+                line_images(item)
     return fields
 
 

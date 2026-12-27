@@ -23,6 +23,35 @@ from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
 from krok_helper.subtitle_render.engine.fx.particles import (CHAR_TIME_OFFSETS_MS, FALL_LINE_PHASES, FX_SPRITES, burst_particles_at, line_has_fx_particles, line_particle_tail_end_ms, particle_speed_factor, plan_line_bursts, scaled_particle_duration_ms)
 
 
+def test_particle_combinations_round_trip_in_all_scopes_and_follow_role_renames():
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme, remap_particle_role_reference
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.domain.timing import ParticleSettings, TimingLine, TimingTrack, remap_track_role_labels
+    from krok_helper.subtitle_render.serialization.timing import (
+        line_animation_override_from_dict, line_animation_override_to_dict,
+    )
+
+    settings = ParticleSettings(fx_particle_size_em=.28, fx_particle_color_mode="role",
+                                fx_particle_role_name="副歌", fx_particle_speed_pct=-350)
+    role = RoleEffects(particle="heart", sing_fx_extra=("sprinkle",), particle_settings=settings)
+    style = Style(sing_fx="twinkle", sing_fx_extra=("note", "bubble"),
+                  custom_style_schemes={"主唱": SubtitleStyleScheme(role_effects=role)})
+    line = LineAnimationOverride(sing_fx="petal", sing_fx_extra=("snow",), particle_settings=settings)
+    restored = style_from_dict(style_to_dict(style))
+    assert restored.sing_fx_extra == ("note", "bubble")
+    assert restored.custom_style_schemes["主唱"].role_effects == role
+    override = line_animation_override_from_dict(line_animation_override_to_dict(line))
+    assert override == line
+
+    track = TimingTrack(lines=[TimingLine(chars=[], end_ms=300, animation_override=override)])
+    for old, new in (("副歌", "和声"), ("和声", None)):
+        restored = remap_particle_role_reference(restored, {old: new})
+        assert remap_track_role_labels(track, {old: new})
+        for item in (restored.custom_style_schemes["主唱"].role_effects, track.lines[0].animation_override):
+            assert item.particle_settings.fx_particle_role_name == new
+            assert item.particle_settings.fx_particle_color_mode == ("role" if new else "color")
+
+
 @pytest.mark.parametrize("kind", [
     "twinkle", "twinkle_classic", "note", "heart",
     "petal", "feather", "snow", "snow_solid",

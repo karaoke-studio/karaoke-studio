@@ -2,7 +2,7 @@
 from collections import OrderedDict
 from dataclasses import fields, replace
 
-from krok_helper.subtitle_render.domain.models import LYRICS_LAYOUT_FIELDS, Style, SubtitleStyleScheme
+from krok_helper.subtitle_render.domain.models import FONT_EMBOLDEN_FIELDS, LYRICS_LAYOUT_FIELDS, Style, SubtitleStyleScheme
 from ..layout_context import _LAYOUT_PASS, current_roll_shift_ms
 from ..line.style import entry_animation_ms, exit_animation_ms
 from ..display.skia_collision import SkiaCollisionGeometry
@@ -20,7 +20,7 @@ from .orchestrator import _rebind_plan_line_styles
 # allowlist: new or unknown fields must invalidate geometry until reviewed.
 # In particular, stroke widths, font slots, ruby spacing and signal dimensions
 # remain inputs (inline volume columns reserve space in the Skia layout).
-_DRAW_FIELDS = frozenset('''
+_DRAW_FIELDS = frozenset(FONT_EMBOLDEN_FIELDS) | frozenset('''
     base_color fill_color fill_gradient_enabled fill_gradient_start_color
     fill_gradient_end_color fill_gradient_angle_deg stroke_color shadow_color
     karaoke_colors ruby_color ruby_karaoke_colors
@@ -45,7 +45,7 @@ _DRAW_FIELDS = frozenset('''
     post_filter_enabled post_filters
     wind_entry_direction wind_exit_direction burn_entry_direction burn_exit_direction
     zoom_pulse_curve_level zoom_pulse_peak_pct pudding_strength_pct pudding_speed_pct
-    entry_fx exit_fx sing_fx fx_particle_size_em fx_particle_count fx_particle_speed_pct
+    entry_fx exit_fx sing_fx sing_fx_extra fx_particle_size_em fx_particle_count fx_particle_speed_pct
     fx_particle_life_mode fx_particle_life_min_ms fx_particle_life_max_ms
     scanline_effect_life_mode scanline_effect_life_min_ms scanline_effect_life_max_ms
     fx_particle_color fx_particle_color2 fx_particle_color_layers fx_particle_color_mode
@@ -140,7 +140,7 @@ class SkiaLayoutCache:
                                    exit_anim=override.exit_anim if override.exit_anim in ('none', 'inherit') else 'anim',
                                    wind_entry_direction=None, wind_exit_direction=None,
                                    burn_entry_direction=None, burn_exit_direction=None,
-                                   karaoke_anim='inherit', sing_fx='inherit',
+                                   karaoke_anim='inherit', sing_fx='inherit', sing_fx_extra=(), particle_settings=None,
                                    karaoke_stroke_flash=None, scanline_enabled=None)
             # 后期只在绘制时生效；缓存命中后由 get() 用当前 track 和行样式重新绑定。
             if override is not None or line.post_filter_override is not None:

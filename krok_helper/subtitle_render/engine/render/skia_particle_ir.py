@@ -1,6 +1,7 @@
 """Canonical anchors and capabilities for the singing-particle planner."""
 from krok_helper.messages import SourceMessage
 from ..guide.semantics import guide_symbol_is_bitmap
+from ..role_effects import role_transition_runs
 from ..layout.line.skia_geometry import write_horizontal_pivots
 from ..style.style_semantics import uses_authored_decoration
 from .skia_line_animation_ir import ordinary_line_animation
@@ -21,7 +22,7 @@ _FLAME_SINGING_SWEEPS = {'flame': 2, 'flame_alt': 2, 'flame_glow': 0, 'smoke': 0
 _ENERGY_PARTICLES = {'lightning', 'lightning_glow'} | _FLAME_SINGING_SWEEPS.keys()
 _BACK_PARTICLES = {'ripple', 'lightning_glow', 'flame_glow', 'smoke', 'shockwave'}
 _SINGING_STARS = {('twinkle', 1), ('twinkle_classic', 0)}
-_VERTICAL_SHAPES = {(kind, 0) for kind in ('note', 'heart', 'paw_stamp', 'ripple')}
+_VERTICAL_SHAPES = {(kind, 0) for kind in ('note', 'heart', 'paw_stamp', 'bubble', 'sprinkle', 'ripple')}
 _VERTICAL_FALLING = {(kind, 0) for kind in FALLING_PARTICLES}
 _VERTICAL_LIGHTNING = {(kind, 0) for kind in ('lightning', 'lightning_glow')}
 _VERTICAL_FLAME = set(_FLAME_SINGING_SWEEPS.items())
@@ -35,9 +36,9 @@ _VERTICAL_PARTICLE_FEATURES = (
     (_VERTICAL_SCANLINE, 'p07_vertical_scanline_particles'),
 )
 _VERTICAL_PARTICLE_MODES = set().union(*(modes for modes, _ in _VERTICAL_PARTICLE_FEATURES))
-_PARTICLES = ({'paw_stamp', 'twinkle', 'twinkle_classic', 'scanline', 'fireball', 'flash', 'shockwave', 'ash'}
+_PARTICLES = ({'paw_stamp', 'bubble', 'sprinkle', 'twinkle', 'twinkle_classic', 'scanline', 'fireball', 'flash', 'shockwave', 'ash'}
               | set(PARTICLE_TRANSITIONS.values()) | _ENERGY_PARTICLES)
-_PAINTED_SPRITES = ({'paw_stamp', 'twinkle', 'twinkle_classic', 'scanline', 'note', 'heart', 'sparkle', 'assemble', 'dissolve',
+_PAINTED_SPRITES = ({'paw_stamp', 'bubble', 'sprinkle', 'twinkle', 'twinkle_classic', 'scanline', 'note', 'heart', 'sparkle', 'assemble', 'dissolve',
                      'fireball', 'flash', 'ash'} | FALLING_PARTICLES)
 _SPRITE_PAINT_MODES = {'solid', 'gradient_vertical', 'material'}
 _LOCAL_SPRITE_PAINT_MODES = _SPRITE_PAINT_MODES | {'gradient_horizontal', 'gradient_radial', 'split_vertical', 'image'}
@@ -73,7 +74,7 @@ def faded_band_singing_particles(line, style):
             and style.scanline_geometry_shape == 'band' and style.scanline_mode != 'role'
             and not (style.vertical or style.right_to_left or line.get('wipe_reverse')
                      or line.get('zoom_pulse') or line.get('stroke_flash'))
-            and all(burst['kind'] in {'twinkle', 'twinkle_classic', 'note', 'heart', 'paw_stamp', 'snow_solid'} for burst in bursts))
+            and all(burst['kind'] in {'twinkle', 'twinkle_classic', 'note', 'heart', 'paw_stamp', 'bubble', 'sprinkle', 'snow_solid'} for burst in bursts))
 
 
 def _sprite_layer_modes(paint):
@@ -143,7 +144,11 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
         band = bool(source.get('scanline'))
         entry, exit_ = source.get('entry_anim'), source.get('exit_anim')
         entry_kind, exit_kind = PARTICLE_TRANSITIONS.get(entry), PARTICLE_TRANSITIONS.get(exit_)
-        animated = bool(entry_kind or exit_kind)
+        transitions = {entry_kind, exit_kind}
+        for run in role_transition_runs(item):
+            transitions.update(PARTICLE_TRANSITIONS.get(key) for key in (run.effect.entry, run.effect.exit))
+        transitions.discard(None)
+        animated = bool(transitions)
         readings = final.get('ruby_groups', ())
         annotated = bool(readings)
         ruby_particles |= annotated
@@ -294,8 +299,8 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
             elif band:
                 version = max(version, 8)
         if animated:
-            falling_only = all(not kind or kind in FALLING_PARTICLES for kind in (entry_kind, exit_kind))
-            if {entry_kind, exit_kind} & ENERGY_TRANSITIONS:
+            falling_only = transitions <= FALLING_PARTICLES
+            if transitions & ENERGY_TRANSITIONS:
                 version = max(version, 11)
             else:
                 version = max(version, 9 if falling_only else 10)

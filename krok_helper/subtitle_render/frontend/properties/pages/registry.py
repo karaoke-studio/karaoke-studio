@@ -65,7 +65,8 @@ def _build_timing_page(host: Any, scroll_page: Callable, _section_pair: Callable
 
 def _build_effects_page(host: Any, scroll_page: Callable, _section_pair: Callable) -> Any:
     scroll, layout = scroll_page()
-    layout.addWidget(host._make_effect_preset_bar())
+    presets = host._make_effect_preset_bar()
+    layout.addWidget(presets)
     for make_section in (
         host._make_animation_section, host._make_post_filter_section,
         host._make_volume_section, host._make_lit_section, host._make_line_band_section,
@@ -73,7 +74,10 @@ def _build_effects_page(host: Any, scroll_page: Callable, _section_pair: Callabl
         yield from section_steps(make_section())
         yield
     # 各特效的先后与上下关系由演出轨表示，这里一次装齐。
-    layout.addWidget(host._make_effect_board())
+    board = host._make_effect_board()
+    # 全局特效预设不含角色动效，编辑角色时隐藏保存和应用入口。
+    board.scope_bar.scopeChanged.connect(lambda scope: presets.setVisible(scope != "role"))
+    layout.addWidget(board)
     layout.addStretch(1)
     return scroll
 

@@ -37,12 +37,22 @@ public:
         bool active() const { return entering() || leaving(); }
     };
 
+    // Both the glyph pass and a separately drawn line band sample this clock.
+    struct Timing {
+        int entryMs = 0, exitMs = 0;
+        bool starReturn = false;
+        bool longEntry() const { return entryMs >= 1000; }
+        void clip(int lead, int tail);
+        Frame at(int elapsed, int remaining, bool handoff = false) const;
+        float bandOpacity(int elapsed, int remaining) const;
+    };
+
     CharacterMotion(const ResolvedLine& line, float starEdge);
     Frame at(int timeMs) const;
     bool handoff() const { return guide_ && longEntry(); }
-    bool takesGuide() const { return starReturn_ && guide_; }
+    bool takesGuide() const { return timing_.starReturn && guide_; }
     static constexpr float returnTrailSpan = .105f;
-    int exitStart() const { return endMs_ - exitMs_; }
+    int exitStart() const { return endMs_ - timing_.exitMs; }
     SkPoint guideRest() const { return pagePoint(returnPath(0.f)); }
     float guideEdge(float edge, float progress) const;
     float bandOpacity(int timeMs) const;
@@ -74,7 +84,7 @@ private:
     void prepareStars(const ResolvedLine&, int done);
     std::optional<SkColor> dropColor(float time) const;
     std::optional<SkColor> returnColor(float progress) const;
-    bool longEntry() const { return entryMs_ >= 1000; }
+    bool longEntry() const { return timing_.longEntry(); }
     static void sparkle(SkCanvas&, SkPoint, float radius, float opacity, std::optional<SkColor> color = {});
     static float returnEase(float u);
     static float returnBandOpacity(float progress);
@@ -107,8 +117,8 @@ private:
     std::optional<SkColor> entryStarColor_, returnStarColor_;
     float em_, first_ = 0, last_ = 0, top_ = 0, bottom_ = 0, restingY_ = 0;
     float textEdge_ = 0.f;
-    bool starReturn_ = false;
-    int startMs_, endMs_, singMs_ = 0, entryMs_ = 0, exitMs_ = 0;
+    Timing timing_;
+    int startMs_, endMs_, singMs_ = 0;
     bool guide_, stacked_, lower_, vertical_, reverse_;
 };
 }

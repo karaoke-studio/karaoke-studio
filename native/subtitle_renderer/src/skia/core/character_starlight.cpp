@@ -81,8 +81,8 @@ void CharacterMotion::prepareStars(const ResolvedLine& line, int done) {
         const auto center = glyph.ink.isEmpty()
             ? SkPoint{(cell.left + cell.right) * .5f, (cell.top + cell.bottom) * .5f} : glyph.ink.center();
         const float alongCenter = along(vertical_ ? center.y() : center.x());
-        if (starReturn_) glyph.cue = passTime(alongCenter);
-        if (!entryMs_ || glyph.ink.isEmpty()) continue;
+        if (timing_.starReturn) glyph.cue = passTime(alongCenter);
+        if (!timing_.entryMs || glyph.ink.isEmpty()) continue;
         top_ = std::min(top_, glyph.bounds.top());
         // Invert the star's ease once. Wide characters take proportionally
         // longer to cross, but no animation clock is added to the lyric.
@@ -114,7 +114,7 @@ std::optional<SkColor> CharacterMotion::returnColor(float progress) const {
 }
 
 float CharacterMotion::guideEdge(float edge, float progress) const {
-    if (!stacked_ || lower_ || !entryMs_) return edge;
+    if (!stacked_ || lower_ || !timing_.entryMs) return edge;
     return edge + (vertical_ ? 1.f : -1.f) * .073f * em_ * std::sin(pi * unit(progress));
 }
 
@@ -461,7 +461,7 @@ void CharacterMotion::drawReturn(SkCanvas& canvas, float t) const {
     const float scale = (1.f + .35f * charge + .48f * flash) * alpha;
     canvas.translate(head.x(), head.y());
     canvas.scale(scale, scale);
-    star_.withStarColor(color).drawStar(canvas, exitStart() + int(exitMs_ * t), {0, 0}, alpha, false, false);
+    star_.withStarColor(color).drawStar(canvas, exitStart() + int(timing_.exitMs * t), {0, 0}, alpha, false, false);
     sparkle(canvas, {0, 0}, em_ * (.185f * strength + .087f * flash), alpha * .73f, color);
 }
 } // namespace subtitle::skia

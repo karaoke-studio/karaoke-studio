@@ -16,8 +16,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
+from krok_helper.subtitle_render.domain.effect_catalog import CELL_TRANSITIONS
 from krok_helper.subtitle_render.engine.layout.line.style import line_end_ms, line_start_ms
 from krok_helper.subtitle_render.engine.fx.particles import plan_line_bursts
+from krok_helper.subtitle_render.engine.role_effects import role_particle_styles, role_transition_runs
 from krok_helper.subtitle_render.engine.layout.plan.model import TrackLayoutPlan
 from krok_helper.subtitle_render.engine.layout.display.signal import (
     lit_signal_head_context,
@@ -37,6 +39,7 @@ from krok_helper.subtitle_render.domain.models import (
     effective_karaoke_animation,
     effective_karaoke_scanline,
     effective_karaoke_zoom_pulse,
+    normalize_font_embolden_px,
     title_overlay_to_dict,
 )
 from krok_helper.subtitle_render.serialization.timing import guide_symbol_to_dict
@@ -460,6 +463,11 @@ def title_overlay_to_ir(
 ) -> dict[str, Any]:
     """Serialize a resolved title without inheriting Latin metrics from lyrics."""
     payload = title_overlay_to_dict(title)
+    if scheme is not None:
+        for field in ("font_embolden_px", "latin_font_embolden_px"):
+            value = getattr(scheme, field)
+            if value is not None:
+                payload[field] = normalize_font_embolden_px(value * title.scale_pct / 100)
     # 导唱符不随外观载荷下发：role_styles 里的解析结果会原样带着 base 的
     # 符号字典（含体积可观的矢量轮廓），而 sidecar 只在主载荷消费 IR 形态
     # （render_ir._title_guide_to_ir），这里先剥掉原始形态。
@@ -718,9 +726,9 @@ def timing_line_to_ir(
         ),
         "display_end_ms": int(display_end_ms) if display_end_ms is not None else None,
         "center_override": bool(center_override),
-        "entry_anim": str(entry_anim),
+        "entry_anim": "none" if entry_anim in CELL_TRANSITIONS else str(entry_anim),
         "entry_duration_ms": max(int(entry_duration_ms), 0),
-        "exit_anim": str(exit_anim),
+        "exit_anim": "none" if exit_anim in CELL_TRANSITIONS else str(exit_anim),
         "exit_duration_ms": max(int(exit_duration_ms), 0),
         "karaoke_anim": str(karaoke_anim),
         # 扫字线叠加开关（仅显式档位为 True）；参数（粗细/颜色/发光）走 style IR。
@@ -991,6 +999,8 @@ def track_to_ir(
                                 != bool(render_lines[index].wipe_reverse)
                             )
                         ),
+                        singing_styles=role_particle_styles(render_lines[index], animation_styles[index]),
+                        transition_runs=role_transition_runs(layout_plan.lines[index]),
                         vertical_scanline_particles=vertical_scanline_particles,
                     )
                     if style is not None

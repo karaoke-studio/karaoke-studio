@@ -1,4 +1,3 @@
-#include "../../skia/core/stroke_flash.h"
 #include "resolved_ruby.h"
 #include "image_fill_cache.h"
 #include "resolved_role_paints.h"
@@ -614,11 +613,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             auto glyph = glyphs.cell(cell, drawingText, int(shiftedStart), int(shiftedEnd),
                 before, after, wipePad);
             // 使用每个读音自己的最终起唱时间，描边尺寸随注音字体缩放。
-            if (line.strokeFlashEnabled) {
-                glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.rubyFontSize, innerWidth);
-                glyph.strokeFlashColor = line.strokeFlashColor;
-                glyph.strokeFlashStrength = line.strokeFlashStrength;
-            }
+            applyCellInk(glyph, object, line, paint.rubyFontSize, innerWidth, glyphs.dpr);
             if (affineComposition) {
                 const float x = float(pivotCoordinate(cell.value("affine_pivot_x")) * glyphs.dpr);
                 glyph.pivot.layoutLeft = glyph.pivot.layoutRight = x;
@@ -690,8 +685,10 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                 }
                 if (std::abs(top.toDouble() - inkMin) > 1e-4 || std::abs(bottom.toDouble() - inkMax) > 1e-4)
                     throw BackendError("Skia 竖排注音走字范围与墨迹不一致");
-                glyph.top = float(top.toDouble() * glyphs.dpr);
-                glyph.bottom = float(bottom.toDouble() * glyphs.dpr);
+                // Vertical readings wipe over ink. Keep the original metrics for overlap checks.
+                const double pad = cell.value("font_embolden_px").toDouble() * .5;
+                glyph.top = float((top.toDouble() - pad) * glyphs.dpr);
+                glyph.bottom = float((bottom.toDouble() + pad) * glyphs.dpr);
                 inkTop = std::min(inkTop, top.toDouble());
                 inkBottom = std::max(inkBottom, bottom.toDouble());
             } else if (cell.contains("wipe_top") || cell.contains("wipe_bottom") || cell.contains("vertical_rotation_pivot")) {
@@ -897,12 +894,14 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                           std::move(outlineGradients), std::move(outerOutlineGradients), std::move(scanlineGradients),
                           dripComposition});
         groups.back().cellShadows = std::move(cellShadows);
-        if (object.contains("pudding_span")) {
-            const auto span = object.value("pudding_span").toArray();
-            if (span.size() != 2) throw BackendError("Skia 布丁弹字注音范围无效");
+        const auto ownerSpan = [&](const char* key) {
+            const auto span = object.value(QLatin1String(key)).toArray();
+            if (span.size() != 2) throw BackendError("Skia 注音归属范围无效");
             const auto first = integer(span[0], 0, int(line.chars.size()) - 1);
-            groups.back().puddingSpan = std::pair{first, integer(span[1], int(first), int(line.chars.size()) - 1)};
-        }
+            return std::pair{first, integer(span[1], int(first), int(line.chars.size()) - 1)};
+        };
+        if (object.contains("pudding_span")) groups.back().puddingSpan = ownerSpan("pudding_span");
+        if (object.contains("role_span")) groups.back().roleSpan = ownerSpan("role_span");
         if (materialFill) {
             groups.back().fillMaterials = {makeRubyMat(beforeFill, ink, sharedFillBounds),
                                            makeRubyMat(afterFill, ink, sharedFillBounds)};
