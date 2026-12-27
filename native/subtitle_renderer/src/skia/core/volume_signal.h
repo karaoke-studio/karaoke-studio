@@ -2,6 +2,7 @@
 
 #include "../../effects/signal_state.h"
 #include "image_fill.h"
+#include "role_effect.h"
 #include "static_glow.h"
 #include "surface_material.h"
 #include "include/core/SkRRect.h"
@@ -33,6 +34,16 @@ struct VolumeSignal {
     bool decorated = false;
     std::array<Palette, 2> palette;
     std::vector<Bar> bars;
+    struct Motion {
+        RoleEffect effect;
+        SkRect bounds;
+    };
+    std::shared_ptr<const Motion> motion;
+    SkRect bounds() const {
+        auto box = SkRect::MakeEmpty();
+        for (const auto& bar : bars) box.join(bar.rect.rect());
+        return box;
+    }
 
     enum class Pass { Full, Contour };
     void drawTransitionHalo(SkCanvas&, int time, const SignalTransition&) const;

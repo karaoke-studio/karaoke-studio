@@ -920,3 +920,35 @@ def test_raster_role_ruby_follow_main_uses_role_main_not_global(roles):
     assert np.min(np.max(np.abs(ruby_pixels.astype(int) - expected_role), axis=-1)) <= 4
     assert np.min(np.max(np.abs(ruby_pixels.astype(int) - forbidden_global), axis=-1)) > 40
     assert np.min(np.max(np.abs(ruby_pixels.astype(int) - forbidden_global_main), axis=-1)) > 40
+
+def test_cell_motion_per_phase_matches_across_scopes_and_keeps_other_role_choices(binary, project):
+    """同一段既能按组入场、逐字唱、整行退场，也能只替换某一行的入场。"""
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
+
+    track, base = project
+    base = replace(base, letter_spacing_px=22, entry_lead_ms=400, exit_fade_ms=400)
+    line = TimingLine(chars=[TimingChar('字', t, role_label='lead') for t in (500, 1050, 1550)],
+                      end_ms=1980, display_start_override_ms=0, display_end_override_ms=2500)
+    params = dict(entry_scope='run', sing_scope='cell', exit_scope='line',
+                  entry_strength_pct=122, sing_strength_pct=110, exit_strength_pct=95)
+    global_style = replace(base, entry_anim='float', exit_anim='pop', karaoke_anim='bounce', **params)
+    fx = RoleEffects(entry='drop', sing='bounce', exit='pop', **params)
+    role_style = replace(base, custom_style_schemes={'lead': SubtitleStyleScheme(role_effects=fx)})
+    override = LineAnimationOverride(entry_anim='float', entry_duration_ms=400, entry_scope='run',
+                                     entry_strength_pct=122, exit_anim='inherit')
+    times = [135, 661, 1214, 2350]
+    with SkiaRendererProcess(binary, selection=selection('raster')) as renderer:
+        def sample(style, generation, change=None):
+            source = replace(track, lines=[replace(line, animation_override=change)])
+            renderer.configure(source, style, width=640, height=360, fps=60)
+            return collect(renderer, times, generation=generation)[0]
+
+        full = sample(global_style, 1)
+        role = sample(role_style, 2)
+        edited = sample(role_style, 3, override)
+        plain = sample(base, 4)
+    assert not np.array_equal(role[0], full[0])
+    assert np.array_equal(role[1:], full[1:])
+    assert np.array_equal(edited, full)
+    assert all(not np.array_equal(a, b) for a, b in zip(edited, plain, strict=True))

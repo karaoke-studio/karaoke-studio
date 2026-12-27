@@ -7,8 +7,7 @@
 namespace subtitle::skia {
 namespace {
 CharacterPivot volumePivot(const VolumeSignal& signal) {
-    SkRect bounds = signal.bars.front().rect.rect();
-    for (const auto& bar : signal.bars) bounds.join(bar.rect.rect());
+    const auto bounds = signal.bounds();
     return {bounds.centerX(), bounds.centerX(), bounds.centerY()};
 }
 }

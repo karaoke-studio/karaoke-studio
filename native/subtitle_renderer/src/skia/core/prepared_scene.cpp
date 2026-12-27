@@ -1,4 +1,5 @@
 #include "core/prepared_scene.h"
+#include "wipe_front.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
 #include "include/core/SkFont.h"
@@ -66,13 +67,34 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
         line.title = source.title;
         line.titlePlacement = source.titlePlacement;
         line.roleBodyPaints = source.roleBodyPaints;
+        if (!source.roleEffects.empty() && source.roleEffects.size() != source.cells.size())
+            throw std::runtime_error("Skia 角色动效单元数量无效");
+        line.roleEffects = source.roleEffects;
         line.noWipe = source.noWipe;
         line.wipeRightToLeft = source.wipeRightToLeft;
         line.vertical = source.vertical;
         line.animation = source.animation;
+        // Split a phase only when a cell or a separately coloured volume group owns it.
+        const auto overrides = [&](auto phase) {
+            const auto owns = [phase](const auto& fx) { return (fx.*phase).effect != "inherit"; };
+            return (source.volumeSignal && source.volumeSignal->motion && owns(source.volumeSignal->motion->effect))
+                || std::ranges::any_of(line.roleEffects, owns);
+        };
+        const auto& anim = line.animation;
+        line.splitEntry = (anim.inMs > 0 || anim.puddingInMs > 0) && overrides(&RoleEffect::entry);
+        line.splitExit = (anim.outMs > 0 || anim.puddingOutMs > 0) && overrides(&RoleEffect::exit);
         line.lineBand = source.lineBand;
         lineBand_.validateEffectBounds(line.lineBand);
         line.lineBandTransition = source.lineBandTransition;
+        auto& bandMotion = line.lineBandTransition.character;
+        if (bandMotion.entryMs || bandMotion.exitMs) {
+            int first = line.endMs, last = line.startMs;
+            for (const auto& cell : source.cells) {
+                first = std::min(first, wipeStart(cell));
+                last = std::max(last, wipeEnd(cell));
+            }
+            bandMotion.clip(first - line.startMs, line.endMs - last);
+        }
         line.beforeGradient = source.beforeGradient;
         line.afterGradient = source.afterGradient;
         line.beforeOutlineGradient = source.beforeOutlineGradient;
@@ -224,18 +246,24 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             }
             line.roleGlows.push_back({std::move(layers), group.cells});
         }
-        if (line.utopiaTransition.leave) {
+        const bool roleUtopiaExit = std::ranges::any_of(line.roleEffects, [](const RoleEffect& role) {
+            return role.exit.effect == "utopia" && role.exit.durationMs > 0;
+        });
+        if (line.utopiaTransition.leave || roleUtopiaExit) {
             line.followingDone.resize(line.cells.size());
             const Cell* next = nullptr;
             for (std::size_t cursor = line.cells.size(); cursor > 0; --cursor) {
                 const auto& cell = line.cells[cursor - 1];
+                const int duration = roleUtopiaExit && line.roleEffects[cursor - 1].exit.effect == "utopia"
+                    ? line.roleEffects[cursor - 1].exit.durationMs : 750;
                 line.followingDone[cursor - 1] = next ? std::max(next->endMs, cell.endMs)
-                    : cell.endMs + std::max(line.utopiaTransition.tailMs - 750, 0);
+                    : cell.endMs + std::max(line.utopiaTransition.tailMs - duration, 0);
                 if (!cell.path.isEmpty() || cell.bitmap) next = &cell;
             }
             for (const auto& group : source.rubyGroups) {
-                if (!group.utopiaExitSpan) continue;
-                const auto [first, last] = *group.utopiaExitSpan;
+                const auto span = roleUtopiaExit && !group.utopiaExitSpan ? group.roleSpan : group.utopiaExitSpan;
+                if (!span) continue;
+                const auto [first, last] = *span;
                 if (last >= line.followingDone.size() || last <= first) continue;
                 for (auto index = first; index < last; ++index) line.followingDone[index] = line.followingDone[last];
             }
@@ -564,7 +592,7 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
     if (ink.isEmpty()) return;
     const float em = std::max(4.f, effect.fontPx);
     // 自定义灯柱、图片和粒子可伸出正文框，这些组合沿用画布级捕获；常规歌词只截字面区域。
-    const bool fullLine = noiseLevel < 64 || line.shapeSignal || line.volumeSignal || !line.particles.empty()
+    const bool fullLine = !line.roleEffects.empty() || noiseLevel < 64 || line.shapeSignal || line.volumeSignal || !line.particles.empty()
         || line.scanline.shape || line.singingScale.active || line.utopiaTransition.active()
         || line.characterGeometry.inWindow(time, line.startMs, line.endMs)
         || line.characterFade.side(time, line.startMs, line.endMs) != 0;
@@ -582,7 +610,7 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
         if (!contracts && !region.intersect(visible)) return;
     }
     // 预算跟随原始行/文档分辨率，视口平移或裁剪不会改变随机网格密度。
-    const bool needsWideBudget = line.shapeSignal || line.volumeSignal || !line.particles.empty() || line.scanline.shape
+    const bool needsWideBudget = !line.roleEffects.empty() || line.shapeSignal || line.volumeSignal || !line.particles.empty() || line.scanline.shape
         || line.singingScale.active || line.utopiaTransition.active() || line.characterGeometry.active()
         || line.characterFade.active() || line.noise.entryMs > 0 || line.noise.exitMs > 0;
     const float area = needsWideBudget ? frame.width() * frame.height() : ink.width() * ink.height();

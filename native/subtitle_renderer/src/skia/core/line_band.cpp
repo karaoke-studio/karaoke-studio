@@ -13,7 +13,8 @@ float LineBandTransition::opacityAt(int timeMs, int startMs, int endMs) const {
         const float p = std::clamp(float(remaining) / duration, 0.f, 1.f);
         return p * p * (3.f - 2.f * p);
     };
-    return ease(timeMs - startMs, inMs) * ease(endMs - timeMs, outMs);
+    return ease(timeMs - startMs, inMs) * ease(endMs - timeMs, outMs)
+        * character.bandOpacity(timeMs - startMs, endMs - timeMs);
 }
 
 namespace {

@@ -46,8 +46,9 @@ struct LineAnimation {
         return {entry, (1.f - entry) * inDx, (1.f - entry) * inDy};
     }
 
-    State at(int time, int start, int end) const {
-        const auto entry = entryAt(time, start);
+    State at(int time, int start, int end, bool includeEntry = true, bool includeExit = true) const {
+        const auto entry = includeEntry ? entryAt(time, start) : State{1.f, 0.f, 0.f};
+        if (!includeExit) return entry;
         float exit = 1.f;
         if (outMs > 0) {
             const float remaining = std::clamp(float(end - time) / float(outMs), 0.f, 1.f);

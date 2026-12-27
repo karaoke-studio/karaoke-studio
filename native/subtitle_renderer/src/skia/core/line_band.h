@@ -1,5 +1,6 @@
 #pragma once
 
+#include "character_motion.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkRect.h"
@@ -12,6 +13,7 @@ class SkCanvas;
 namespace subtitle::skia {
 struct LineBandTransition {
     int inMs = 0, outMs = 0;
+    CharacterMotion::Timing character;
 
     float opacityAt(int timeMs, int startMs, int endMs) const;
 };

@@ -6,6 +6,7 @@
 #include "resolved_particles.h"
 #include "resolved_ruby.h"
 #include "resolved_role_paints.h"
+#include "resolved_role_effects.h"
 #include "resolved_signal.h"
 #include "image_fill_cache.h"
 #include "scene_input.h"
@@ -47,6 +48,15 @@ namespace {
         || duration < 0 || duration > 172800000 || duration != std::floor(duration))
         throw BackendError("Skia 字幕视觉动画类型或时长无效");
     if (character) {
+        if (spec.value("band_only").toBool()) {
+            auto& timing = line.lineBandTransition.character;
+            if (entering) timing.entryMs = int(duration);
+            else {
+                timing.exitMs = int(duration);
+                timing.starReturn = id == "star_return";
+            }
+            return {};
+        }
         auto& motion = line.characterMotion;
         if (entering) {
             motion.entry = id;
@@ -328,7 +338,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false,
                                                       line.endMs, prepared);
         const bool hasCharacterMotion = prepared.characterMotion.active();
-        if (hasCharacterMotion) {
+        if (hasCharacterMotion || source.contains("role_effects")) {
             prepared.characterMotion.fontPx = style.fontSize;
             prepared.characterMotion.stacked = original.value("page_line_count").toInt() > 1;
             prepared.characterMotion.lowerLane = original.value("layout_lane").toInt(line.lane) > 0;
@@ -350,8 +360,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                         || kind == (entry ? "slide_in" : "slide_out")) return 0;
                     return value > 0 ? value : 600;
                 };
-                prepared.lineBandTransition = {duration(line.entryAnimation, true, line.entryDurationMs),
-                                               duration(line.exitAnimation, false, line.exitDurationMs)};
+                prepared.lineBandTransition.inMs = duration(line.entryAnimation, true, line.entryDurationMs);
+                prepared.lineBandTransition.outMs = duration(line.exitAnimation, false, line.exitDurationMs);
             }
         } else if (source.contains("line_band_rect")) {
             throw BackendError("Skia 行背景带缺少能力声明");
@@ -680,8 +690,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (!style.vertical)
             for (const auto& window : line.placementWindows)
                 prepared.translations.push_back({window.startMs, window.endMs, window.offsetX, window.offsetY});
-        const TextStyle* firstVisiblePaint = nullptr;
-        const TextStyle* firstImagePaint = nullptr;
+        int firstVisible = -1, firstImage = -1;
         for (int j = 0; j < cells.size(); ++j) {
             const auto cell = cells[j].toObject();
             const int clock = line.wipeReverse ? cells.size()-1-j : j;
@@ -767,8 +776,10 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 glyph.pivot = {pivot("layout_left"), pivot("layout_right"), pivot("pivot_y"), glyph.left, glyph.right};
                 if (glyph.pivot.layoutRight < glyph.pivot.layoutLeft)
                     throw BackendError("Skia 逐字变换的版面单元轴心无效");
-                if (utopia) glyph.pivot.baseline = verticalSinging ? glyph.pivot.centerY : pivot("baseline_y");
-                if ((transforms || utopia) && (glyph.outline || glyph.outerOutline)) {
+                const bool rolePivots = source.contains("role_effects");
+                if (utopia || rolePivots)
+                    glyph.pivot.baseline = verticalSinging ? glyph.pivot.centerY : pivot("baseline_y");
+                if ((transforms || utopia || rolePivots) && (glyph.outline || glyph.outerOutline)) {
                     const auto ink = glyph.path.computeTightBounds();
                     glyph.pivot.inkLeft = ink.fLeft;
                     glyph.pivot.inkRight = ink.fRight;
@@ -802,12 +813,14 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             // unless the line has nothing else to follow.
             const bool undecoratedImage = bitmap && bitmap->noDecor;
             if (!glyph.path.isEmpty() || glyph.bitmap) {
-                if (!firstVisiblePaint && !undecoratedImage) firstVisiblePaint = &paint;
-                if (!firstImagePaint) firstImagePaint = &paint;
+                if (firstVisible < 0 && !undecoratedImage) firstVisible = j;
+                if (firstImage < 0) firstImage = j;
             }
             prepared.cells.push_back(std::move(glyph));
         }
-        if (!firstVisiblePaint) firstVisiblePaint = firstImagePaint;
+        if (firstVisible < 0) firstVisible = firstImage;
+        const auto* firstVisiblePaint = firstVisible < 0 ? nullptr
+            : line.chars[firstVisible].styleIndex >= 0 ? &projected.charStyles[line.chars[firstVisible].styleIndex] : &style;
         const auto* lampPaint = style.litAppearanceMode == "role" && projected.litDecorStyle
             ? &*projected.litDecorStyle : firstVisiblePaint;
         const auto* volumePaint = style.volumeAppearanceMode == "role" && projected.volumeDecorStyle
@@ -1175,6 +1188,11 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 for (auto& index : group.cells) index = last - index;
             std::reverse(prepared.cellShadows.begin(), prepared.cellShadows.end());
         }
+        // Automatic motion and paint must resolve to the same visible cell.
+        const bool automaticVolume = style.volumeAppearanceMode == "auto"
+            || (style.volumeAppearanceMode == "role" && !projected.volumeDecorStyle);
+        resolveRoleEffects(source, prepared, glyphs.dpr, line.wipeReverse,
+                           sourceChars, automaticVolume ? firstVisible : -1);
         attachGlassShapes(prepared);
         prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
                            roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);

@@ -38,6 +38,8 @@ from krok_helper.subtitle_render.engine.guide.skia_bitmap import (
 )
 from krok_helper.subtitle_render.engine.guide.semantics import guide_symbol_is_bitmap
 from .skia_lower_ir import lower_sources
+from ..role_effects import split_transition
+from .skia_role_effects_ir import write_role_effects
 from .skia_line_band_ir import write_line_band
 from .skia_line_animation_ir import (
     declare_line_animations, is_noise_animation, ordinary_line_animation, project_vertical_line_animations,
@@ -368,12 +370,23 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     visual_transitions = {}
     scramble_lines = set()
     character_motion_lines = set()
+    split_phases = {}
     for item in prepared[0].plan.lines:
         index = item.track_index
         source = ir['track']['lines'][index]
         for phase in ('entry', 'exit'):
             anim_key, duration_key = f'{phase}_anim', f'{phase}_duration_ms'
             kind = source[anim_key]
+            # 星光和烛光按角色区间生成。普通整行动画保留原时钟，渲染时只排除单独设置的字。
+            if kind in CHARACTER_MOTION_ANIMS and split_transition(item.render_line, item.layout_style, phase):
+                split_phases.setdefault(index, set()).add(phase)
+                # 角色只接管文字，背景带仍按整行原有的星光或烛光曲线淡入淡出。
+                if style.line_band_enabled and style.line_band_image:
+                    visual_transitions[index, f'visual_{phase}'] = {
+                        'kind': kind, 'duration_ms': source[duration_key], 'band_only': True,
+                    }
+                source[anim_key], source[duration_key] = 'none', 0
+                continue
             if kind == 'pudding_bounce':
                 # 交给完整行组做变换，逐字填色、注音、粒子仍走各自原始时钟。
                 visual_transitions[index, f'pudding_{phase}_ms'] = source[duration_key]
@@ -1174,6 +1187,9 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             write_horizontal_pivots(final['cells'], measured.lines[index])
     for item in plan.lines:
         look = item.animation_style
+        final = ir['skia_layout']['lines'][item.track_index]
+        write_role_effects(final, item, measured.lines[item.track_index],
+                           split_phases=split_phases.get(item.track_index, ()))
         if look.karaoke_anim == 'pudding_sing':
             strength = clamp_pudding_strength_pct(look.pudding_strength_pct)
             if strength:

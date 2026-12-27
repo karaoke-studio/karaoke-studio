@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
+from krok_helper.subtitle_render.domain.effect_catalog import CELL_TRANSITIONS
 from krok_helper.subtitle_render.engine.layout.line.style import line_end_ms, line_start_ms
 from krok_helper.subtitle_render.engine.fx.particles import plan_line_bursts
 from krok_helper.subtitle_render.engine.layout.plan.model import TrackLayoutPlan
@@ -718,9 +719,9 @@ def timing_line_to_ir(
         ),
         "display_end_ms": int(display_end_ms) if display_end_ms is not None else None,
         "center_override": bool(center_override),
-        "entry_anim": str(entry_anim),
+        "entry_anim": "none" if entry_anim in CELL_TRANSITIONS else str(entry_anim),
         "entry_duration_ms": max(int(entry_duration_ms), 0),
-        "exit_anim": str(exit_anim),
+        "exit_anim": "none" if exit_anim in CELL_TRANSITIONS else str(exit_anim),
         "exit_duration_ms": max(int(exit_duration_ms), 0),
         "karaoke_anim": str(karaoke_anim),
         # 扫字线叠加开关（仅显式档位为 True）；参数（粗细/颜色/发光）走 style IR。

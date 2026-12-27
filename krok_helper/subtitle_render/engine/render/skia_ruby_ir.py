@@ -8,6 +8,7 @@ from krok_helper.subtitle_render.engine.layout.line.skia_geometry import positio
 from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_wipe_timing, wipe_points_to_ir
 from krok_helper.subtitle_render.engine.ruby.timing import is_utopia_group_marker
 from krok_helper.subtitle_render.engine.ruby.skia_overlap import prepare_overlap_wipes
+from ..role_effects import role_runs
 from .skia_lower_ir import lower_appearance
 from .skia_ruby_paint_ir import ruby_decoration_kinds, ruby_outlines
 from ..guide.skia_bitmap import uses_inline_bitmap_guides
@@ -67,6 +68,7 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
             cell['wipe_end_position'] = overlap[0][index]
             if curve is not None:
                 cell['wipe_points'] = wipe_points_to_ir(curve)
+        has_roles = any(role_runs(item.render_line, item.layout_style))
         groups = []
         for group_index, (group, clock) in enumerate(zip(local.rubies, timing.readings, strict=True)):
             if clock.glyph_units != group.glyph_units:
@@ -105,6 +107,8 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
                 if unit_projection:
                     units[-1]['glyph_text'] = clock.glyph_units[unit_index]
             serialized = {'style_cell': style_cell, 'units': units}
+            if has_roles:
+                serialized['role_span'] = [indices[0], indices[-1]]
             if singing and item.animation_style.karaoke_anim == 'pudding_sing' and not group.target.lower:
                 # A whole reading follows the current base character, including
                 # when a single character has several shorter reading clocks.

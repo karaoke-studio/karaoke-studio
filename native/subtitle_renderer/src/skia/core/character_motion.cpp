@@ -59,9 +59,8 @@ CharacterMotion::CharacterMotion(const ResolvedLine& line, float starEdge)
     }
     if (ink.isEmpty()) return;
     const auto& motion = line.characterMotion;
-    entryMs_ = std::clamp(singMs_ - startMs_, 0, motion.entryMs);
-    exitMs_ = std::clamp(endMs_ - done, 0, motion.exitMs);
-    starReturn_ = exitMs_ > 0 && motion.exit == "star_return";
+    timing_ = {motion.entryMs, motion.exitMs, motion.exit == "star_return"};
+    timing_.clip(singMs_ - startMs_, endMs_ - done);
 
     const auto& head = line.cells.front();
     const auto& tail = line.cells.back();
@@ -76,9 +75,9 @@ CharacterMotion::CharacterMotion(const ResolvedLine& line, float starEdge)
         auto& owner = glyphs_.at(*group.fadeOwner);
         for (const auto& cell : group.cells) owner.bounds.join(cell.path.getBounds());
     }
-    if (entryMs_ || starReturn_) prepareStars(line, done);
-    if (exitMs_ && motion.exit == "candle_out") prepareCandles(line);
-    if (exitMs_) {
+    if (timing_.entryMs || timing_.starReturn) prepareStars(line, done);
+    if (timing_.exitMs && motion.exit == "candle_out") prepareCandles(line);
+    if (timing_.exitMs) {
         // Map positions on the writing axis to exit cues once. A short
         // blend at each cell boundary keeps shared outlines and halos seamless.
         std::vector<SkColor4f> times;
@@ -109,26 +108,38 @@ CharacterMotion::CharacterMotion(const ResolvedLine& line, float starEdge)
     }
 }
 
-CharacterMotion::Frame CharacterMotion::at(int timeMs) const {
-    if (timeMs < startMs_ || timeMs >= endMs_) return {};
-    if (entryMs_ && timeMs < singMs_) {
-        // Keep letter timing independent of whether the star returns to guide the wipe.
-        const float t = float(timeMs - startMs_) / entryMs_;
-        if (t >= 1.f && !handoff()) return {};
+void CharacterMotion::Timing::clip(int lead, int tail) {
+    entryMs = std::clamp(lead, 0, entryMs);
+    exitMs = std::clamp(tail, 0, exitMs);
+    starReturn = starReturn && exitMs > 0;
+}
+
+CharacterMotion::Frame CharacterMotion::Timing::at(int elapsed, int remaining, bool handoff) const {
+    if (elapsed < 0 || remaining <= 0) return {};
+    if (entryMs && (elapsed < entryMs || handoff)) {
+        const float t = float(elapsed) / entryMs;
         return {std::min(t, 1.f) * (longEntry() ? 1.8f : 1.62f), -1.f};
     }
-    if (exitMs_ && timeMs >= exitStart()) {
-        const float progress = float(timeMs - exitStart()) / exitMs_;
-        return {-1.f, starReturn_ ? progress : 2.25f * progress};
+    if (exitMs && remaining <= exitMs) {
+        const float progress = float(exitMs - remaining) / exitMs;
+        return {-1.f, starReturn ? progress : 2.25f * progress};
     }
     return {};
 }
 
-float CharacterMotion::bandOpacity(int timeMs) const {
-    const auto frame = at(timeMs);
+CharacterMotion::Frame CharacterMotion::at(int timeMs) const {
+    return timing_.at(timeMs - startMs_, endMs_ - timeMs, timeMs < singMs_ && handoff());
+}
+
+float CharacterMotion::Timing::bandOpacity(int elapsed, int remaining) const {
+    const auto frame = at(elapsed, remaining);
     if (frame.entering()) return ease(0.f, .65f, frame.entry);
-    if (frame.leaving()) return starReturn_ ? returnBandOpacity(frame.exit) : 1.f - ease(.35f, 1.55f, frame.exit);
+    if (frame.leaving()) return starReturn ? returnBandOpacity(frame.exit) : 1.f - ease(.35f, 1.55f, frame.exit);
     return 1.f;
+}
+
+float CharacterMotion::bandOpacity(int timeMs) const {
+    return timing_.bandOpacity(timeMs - startMs_, endMs_ - timeMs);
 }
 
 CharacterTransformState CharacterMotion::Glyph::transform(float opacity, float dx, float dy, float rotation,
@@ -148,7 +159,7 @@ CharacterTransformState CharacterMotion::Glyph::transform(float opacity, float d
 
 CharacterTransformState CharacterMotion::pose(Frame frame, std::size_t index) const {
     if (frame.entering()) return dropPose(frame, index);
-    return starReturn_ ? returnPose(frame, index) : candlePose(frame, glyphs_[index]);
+    return timing_.starReturn ? returnPose(frame, index) : candlePose(frame, glyphs_[index]);
 }
 
 sk_sp<SkImageFilter> CharacterMotion::exitTint(Frame frame) const {
@@ -189,7 +200,7 @@ sk_sp<SkImageFilter> CharacterMotion::exitTint(Frame frame) const {
     }();
     SkRuntimeShaderBuilder filter(effect);
     filter.child("cues") = exitCues_;
-    filter.uniform("clock") = starReturn_ ? returnTintClock(frame) : candleTintClock(frame);
+    filter.uniform("clock") = timing_.starReturn ? returnTintClock(frame) : candleTintClock(frame);
     return SkImageFilters::RuntimeShader(filter, 0.f, "ink", nullptr);
 }
 
@@ -198,12 +209,12 @@ void CharacterMotion::drawBehind(SkCanvas& canvas, Frame frame, std::size_t inde
     const auto& cell = glyphs_[index];
     if (cell.ink.isEmpty()) return;
     if (frame.entering()) drawDropThread(canvas, frame, index, pose);
-    else if (starReturn_) drawReturnGlow(canvas, frame, cell, pose);
+    else if (timing_.starReturn) drawReturnGlow(canvas, frame, cell, pose);
     else drawCandleGlow(canvas, frame, cell);
 }
 
 void CharacterMotion::drawExit(SkCanvas& canvas, Frame frame) const {
-    if (starReturn_) drawReturn(canvas, frame.exit);
+    if (timing_.starReturn) drawReturn(canvas, frame.exit);
     else drawCandles(canvas, frame);
 }
 } // namespace subtitle::skia
