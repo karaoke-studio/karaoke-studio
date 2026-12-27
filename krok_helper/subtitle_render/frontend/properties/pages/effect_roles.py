@@ -20,7 +20,7 @@ from krok_helper.subtitle_render.domain.role_effects import (
     IMAGE_FIELDS, MOTION_FIELDS, MOTION_PHASES, ROLE_GROUP_FIELDS, SING_PARAMETERS, RoleEffects,
 )
 from krok_helper.subtitle_render.domain.timing import extra_singing_particles
-from krok_helper.subtitle_render.settings.effect_presets import has_role_effects
+from krok_helper.subtitle_render.settings.effect_presets import role_effect_blocks
 from ..controls.effect_fields import EffectSection
 from ..controls.effect_preview import make_effect_preview_combo
 from ..controls.effect_track import SLOTS, EffectState
@@ -87,7 +87,7 @@ class RoleEffectEditor(QWidget):
 
     def can_save_preset(self) -> bool:
         scheme = self._host._style.custom_style_schemes.get(self.name)
-        return scheme is not None and has_role_effects(scheme.role_effects)
+        return scheme is not None and bool(role_effect_blocks(scheme.role_effects))
 
     def apply_preset(self, effects: RoleEffects) -> None:
         self._kept.clear()

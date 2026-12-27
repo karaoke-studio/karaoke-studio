@@ -421,14 +421,14 @@ def test_panel_saves_then_applies_a_preset_as_one_style_change(qapp, info_bars, 
         panel.deleteLater()
 
 
-def test_role_preset_replaces_only_the_target_effects_and_rebinds_its_own_colour(qapp, info_bars, monkeypatch):
-    """分色角色和特效页的目标可以不同。套用要保留目标外观，清掉未保存的旧动作。"""
+def test_role_preset_updates_only_selected_blocks_and_rebinds_its_own_colour(qapp, info_bars, monkeypatch):
+    """未勾选的分块保留目标角色的设置，明确关闭和零值仍随预设生效。"""
     from krok_helper.subtitle_render.domain.role_effects import RoleEffects
     from krok_helper.subtitle_render.domain.timing import ParticleSettings
 
     particle = ParticleSettings(fx_particle_color_mode="role", fx_particle_role_name="甲")
     source = RoleEffects(sing="lift", exit="none", wave_pct=0, particle="heart", particle_settings=particle)
-    target = RoleEffects(entry="drop", exit="float", wave_pct=75)
+    target = RoleEffects(entry="drop", sing="bounce", exit="float", wave_pct=75)
     panel = PropertyPanel()
     try:
         panel.set_style(Style(custom_style_schemes={
@@ -440,11 +440,12 @@ def test_role_preset_replaces_only_the_target_effects_and_rebinds_its_own_colour
         global_library, roles = InMemoryEffectPresetLibrary(), InMemoryEffectPresetLibrary()
         panel.set_effect_preset_library(global_library, role_library=roles)
         panel._effect_board.set_scope("role")
-        save = _FakeDialog(name="应援", group="", selected_blocks=["role"], overwrite_target=None)
+        save = _FakeDialog(name="应援", group="", selected_blocks=["exit", "wipe", "particle"], overwrite_target=None)
         monkeypatch.setattr(epd, "SaveEffectPresetDialog", save)
         panel._save_effect_preset()
         assert not global_library.load()
         preset, = roles.load()
+        assert "sing" not in preset.blocks["role"]
 
         combo = panel._effect_board.roles.role
         combo.setCurrentIndex(combo.findData("乙"))
@@ -453,7 +454,10 @@ def test_role_preset_replaces_only_the_target_effects_and_rebinds_its_own_colour
         emitted = []
         panel.styleChanged.connect(emitted.append)
         assert panel._apply_effect_preset(preset)
-        expected = replace(source, particle_settings=replace(particle, fx_particle_role_name="乙"))
+        expected = replace(
+            target, exit="none", wave_pct=0, particle="heart",
+            particle_settings=replace(particle, fx_particle_role_name="乙"),
+        )
         assert emitted == [replace(before, custom_style_schemes={
             **schemes, "乙": replace(schemes["乙"], role_effects=expected),
         })]

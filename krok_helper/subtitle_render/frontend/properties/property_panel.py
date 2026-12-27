@@ -5969,10 +5969,7 @@ class PropertyPanel(ParticleControls, QWidget):
         owner = parent or self
         library = self._role_effect_preset_library if role else self._effect_preset_library
         # 保存窗口允许继续编辑，快照与窗口打开时显示的角色一致。
-        snapshot = None
-        if role:
-            scheme = self._style.custom_style_schemes[role]
-            snapshot = capture_role_effects(scheme.role_effects, role)
+        snapshot = self._style.custom_style_schemes[role].role_effects if role else None
         dialog = SaveEffectPresetDialog(self._style, library.load(), role_name=role, parent=owner)
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -5982,7 +5979,10 @@ class PropertyPanel(ParticleControls, QWidget):
         finally:
             dialog.deleteLater()
         preset_id = target.preset_id if target is not None else new_effect_preset_id()
-        values = {"role": snapshot} if snapshot is not None else capture_effect_blocks(self._style, blocks)
+        if snapshot is not None:
+            values = {"role": capture_role_effects(snapshot, role, blocks)}
+        else:
+            values = capture_effect_blocks(self._style, blocks)
         asset_root = getattr(library, "asset_root", None)
         if asset_root is not None:
             try:
@@ -6031,10 +6031,11 @@ class PropertyPanel(ParticleControls, QWidget):
         if editor is None or not editor.name:
             return False
         schemes = self._style.custom_style_schemes
-        effects, missing = preset_role_effects(preset, editor.name, schemes)
+        current = schemes[editor.name].role_effects
+        effects, missing = preset_role_effects(preset, editor.name, schemes, current)
         if effects is None:
             return False
-        if effects == schemes[editor.name].role_effects:
+        if effects == current:
             InfoBar.info(title=t("没有变化"), content=t("当前角色已使用相同的特效。"), parent=owner, duration=2500)
             return False
         editor.apply_preset(effects)

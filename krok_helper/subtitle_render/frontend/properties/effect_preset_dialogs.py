@@ -34,7 +34,7 @@ from krok_helper.qfluent_compat import dialog_actions, dialog_layout
 from krok_helper.subtitle_render.domain.band_presets import band_preset, preset_id_for_image
 from krok_helper.subtitle_render.domain.effect_catalog import ROLE_SING_OPTIONS, effect_label
 from krok_helper.subtitle_render.domain.models import Style
-from krok_helper.subtitle_render.domain.role_effects import WIPE_FIELDS
+from krok_helper.subtitle_render.domain.role_effects import WIPE_FIELDS, RoleEffects
 from krok_helper.subtitle_render.domain.timing import post_filters_from_payload
 from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import post_filter_stack_label
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
@@ -52,6 +52,8 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     delete_effect_preset_rows,
     find_effect_preset,
     reorder_effect_preset_rows,
+    role_block_off,
+    role_effect_blocks,
     style_block_enabled,
     upsert_effect_preset_rows,
 )
@@ -79,6 +81,17 @@ EFFECT_BLOCK_CHIPS: dict[str, str] = {
     "lit": "指示灯",
 }
 """预设库行内的短标签。"""
+
+_ROLE_BLOCK_TITLES = {
+    "entry": "入场动画",
+    "sing": "唱字动画",
+    "exit": "退场动画",
+    "wipe": "走字",
+    "flash": "唱字闪光",
+    "particle": "唱字粒子",
+    "image": "图片装饰",
+}
+_ROLE_SING_LABELS = {key: label for label, key in ROLE_SING_OPTIONS}
 
 _KARAOKE_LABELS = {
     "none": "Wipe",
@@ -159,8 +172,31 @@ def effect_block_summary(block: str, values: Mapping[str, object]) -> str:
     return ""
 
 
+def _role_block_summary(block: str, fx: RoleEffects) -> str:
+    if role_block_off(fx, block):
+        return t("关")
+    if block in ("entry", "exit"):
+        action = getattr(fx, block)
+        duration = getattr(fx, f"{block}_duration_ms")
+        label = t(effect_label(block, action))
+        return label if duration is None else f"{label} · {duration} ms"
+    if block == "sing":
+        return t(_ROLE_SING_LABELS.get(fx.sing, fx.sing))
+    if block == "wipe":
+        options = (
+            ("走字波幅", fx.wave_pct, "%"), ("双道反光", fx.wipe_shine_pct, "%"),
+            ("走字边界羽化", fx.wipe_feather_px, " px"),
+        )
+        return " · ".join(f"{t(title)} {value}{unit}" for title, value, unit in options if value is not None)
+    if block == "flash":
+        return t("开")
+    if block == "particle":
+        return t("、").join(t(effect_label("sing_fx", key)) for key in (fx.particle, *fx.sing_fx_extra))
+    if block == "image":
+        return Path(fx.image_path or "").name
+    return ""
+
 def role_effect_summary(values: dict) -> str:
-    labels = {key: label for label, key in ROLE_SING_OPTIONS}
     parts = []
     for key, title in (("entry", "入场动画"), ("sing", "唱字动画"), ("exit", "退场动画")):
         value = values.get(key)
@@ -169,7 +205,7 @@ def role_effect_summary(values: dict) -> str:
         if value == "none":
             parts.append(t("{effect}：{value}", effect=t(title), value=t("关")))
         elif key == "sing":
-            parts.append(t(labels.get(value, value)))
+            parts.append(t(_ROLE_SING_LABELS.get(value, value)))
         else:
             parts.append(t(effect_label(key, value)))
     if any(key in values for key in (*WIPE_FIELDS, "wipe_feather_px")):
@@ -201,6 +237,7 @@ class _BlockChecklist(QFrame):
         summaries: Callable[[str], str],
         checked: Callable[[str], bool],
         notes: Callable[[str], str] = lambda _block: "",
+        titles: Mapping[str, str] = EFFECT_BLOCK_TITLES,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -217,15 +254,20 @@ class _BlockChecklist(QFrame):
         grid.setColumnStretch(1, 1)
         for row, block in enumerate(blocks):
             check = FluentCheckBox(self)
-            bind(check.setText, EFFECT_BLOCK_TITLES[block])
+            bind(check.setText, titles[block])
             check.setChecked(bool(checked(block)))
             summary = CaptionLabel(self)
+            summary.setTextFormat(Qt.TextFormat.PlainText)
             summary.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
             note = CaptionLabel(self)
             themed(note, lambda: f"color: {'#F5C46B' if getattr(palette(), 'is_dark', False) else '#8A5300'};")
             grid.addWidget(check, row, 0)
-            grid.addWidget(summary, row, 1)
-            grid.addWidget(note, row, 2, Qt.AlignmentFlag.AlignRight)
+            if block in _ROLE_BLOCK_TITLES:
+                check.toggled.connect(note.setVisible)
+            details = QHBoxLayout()
+            details.addWidget(summary, 1)
+            details.addWidget(note)
+            grid.addLayout(details, row, 1)
             self.checks[block] = check
             self._summary_labels[block] = summary
             self._note_labels[block] = note
@@ -242,7 +284,17 @@ class _BlockChecklist(QFrame):
 
     def retranslate(self) -> None:
         for block, label in self._summary_labels.items():
-            label.setText(self._summaries(block))
+            check = self.checks[block]
+            check.setMinimumWidth(check.sizeHint().width())
+            text = self._summaries(block)
+            if block in ("image", "particle", "wipe"):
+                mode = Qt.TextElideMode.ElideMiddle if block == "image" else Qt.TextElideMode.ElideRight
+                short = label.fontMetrics().elidedText(text, mode, 300)
+                label.setToolTip(text if short != text else "")
+                text = short
+            label.setText(text)
+            if block in _ROLE_BLOCK_TITLES:
+                label.setMinimumWidth(label.sizeHint().width())
             self._note_labels[block].setText(self._notes(block))
 
     def selected(self) -> list[str]:
@@ -271,7 +323,7 @@ class SaveEffectPresetDialog(PropertyDialog):
         hint = CaptionLabel(self)
         hint.setTextFormat(Qt.TextFormat.PlainText)
         if role_name:
-            bind(hint.setText, "保存角色“{name}”的独立设置，包括已关闭的特效。", name=role_name)
+            bind(hint.setText, "勾选角色“{name}”要保存的特效。应用预设时只修改勾选的项目。", name=role_name)
         else:
             bind(hint.setText, "勾选要保存的特效分块；应用预设时只会改动这些分块。")
         hint.setWordWrap(True)
@@ -307,8 +359,18 @@ class SaveEffectPresetDialog(PropertyDialog):
         )
         layout.addWidget(self._overwrite_label)
 
-        self._checklist = None
-        if not role_name:
+        if role_name:
+            fx = style.custom_style_schemes[role_name].role_effects or RoleEffects()
+            groups = role_effect_blocks(fx)
+            self._checklist = _BlockChecklist(
+                [block for block in _ROLE_BLOCK_TITLES if block in groups],
+                titles=_ROLE_BLOCK_TITLES,
+                summaries=lambda block: _role_block_summary(block, fx),
+                checked=lambda _block: True,
+                notes=lambda block: t("应用时会关闭") if role_block_off(fx, block) else "",
+                parent=self,
+            )
+        else:
             values = capture_effect_blocks(style, EFFECT_PRESET_BLOCKS)
             self._checklist = _BlockChecklist(
                 EFFECT_PRESET_BLOCKS,
@@ -319,7 +381,7 @@ class SaveEffectPresetDialog(PropertyDialog):
                 ),
                 parent=self,
             )
-            layout.addWidget(self._checklist)
+        layout.addWidget(self._checklist)
 
         button_row, self.ok_button, _cancel = fluent_button_row(
             self, ok_text=t("保存"), cancel_text=t("取消")
@@ -327,17 +389,15 @@ class SaveEffectPresetDialog(PropertyDialog):
         layout.addLayout(button_row)
         self.name_edit.textChanged.connect(self._refresh)
         self.group_combo.currentTextChanged.connect(self._refresh)
-        if self._checklist is not None:
-            for check in self._checklist.checks.values():
-                check.stateChanged.connect(self._refresh)
+        for check in self._checklist.checks.values():
+            check.stateChanged.connect(self._refresh)
         self._refresh()
         self.name_edit.setFocus()
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
         if event.type() == QEvent.Type.LanguageChange and hasattr(self, "_checklist"):
-            if self._checklist is not None:
-                self._checklist.retranslate()
+            self._checklist.retranslate()
             self._refresh()
 
     def name(self) -> str:
@@ -347,7 +407,7 @@ class SaveEffectPresetDialog(PropertyDialog):
         return self.group_combo.text().strip()
 
     def selected_blocks(self) -> list[str]:
-        return self._checklist.selected() if self._checklist is not None else ["role"]
+        return self._checklist.selected()
 
     def overwrite_target(self) -> Optional[EffectPreset]:
         return find_effect_preset(self._presets, self.name(), self.group()) if self.name() else None
@@ -571,7 +631,7 @@ class EffectPresetLibraryDialog(PropertyDialog):
             self.reject()
             return
         if self._role_library:
-            bind(self._target_label.setText, "应用后会替换角色“{name}”的全部特效，可一步撤销。", name=role_name)
+            bind(self._target_label.setText, "将预设应用到角色“{name}”时，其他特效保持不变。可一步撤销。", name=role_name)
             self._save_btn.setEnabled(can_save)
 
     # -- data ---------------------------------------------------------------

@@ -1,7 +1,7 @@
 """Effect preset library: block ownership, capture/apply and settings rows.
 
-角色特效预设独立保存角色覆盖项，应用时整套替换。全局特效预设按界面分块保存
-其中一部分，应用时只覆盖勾选块拥有的字段；每个字段恰好属于一个块
+角色特效预设只更新已保存的分块，其他特效沿用目标角色的设置。
+全局特效预设应用时只覆盖勾选块拥有的字段，每个字段恰好属于一个块
 （架构测试守护），块之外的字段（时间页的入退场保护时长等）不进预设。
 
 全局预设值直接存 :func:`style_to_dict` 的序列化结果：应用时叠加到当前工程
@@ -16,7 +16,7 @@ import shutil
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Mapping, Optional
+from typing import Callable, Iterable, Mapping, Optional
 from uuid import uuid4
 
 from krok_helper.subtitle_render.domain.band_presets import PRESET_SCHEME
@@ -553,28 +553,34 @@ def apply_effect_blocks(
 # ---------------------------------------------------------------------------
 # Role presets store only overrides. An explicit off value is different from inheritance.
 
-def _role_fields(fx: RoleEffects) -> Iterator[str]:
-    """保留明确关闭的效果和 0 值，跳过跟随全局的分组及其暂存参数。"""
-    for names in ROLE_GROUP_FIELDS.values():
-        mode = getattr(fx, names[0])
-        if mode is None or mode == "inherit":
-            continue
-        yield names[0]
-        if mode not in ("none", "", False):
-            yield from (key for key in names[1:] if getattr(fx, key) is not None)
-    yield from (key for key in (*WIPE_FIELDS, "wipe_feather_px") if getattr(fx, key) is not None)
-
-
-def has_role_effects(fx: RoleEffects | None) -> bool:
-    return fx is not None and any(_role_fields(fx))
-
-
-def capture_role_effects(fx: RoleEffects | None, role_name: str) -> dict:
-    """自引用配色在套用时指向目标角色。"""
+def role_effect_blocks(fx: RoleEffects | None) -> dict[str, tuple[str, ...]]:
+    """只列出角色独立设置的块，包括明确关闭的项。走字的三个参数各自跟随全局。"""
     if fx is None:
         return {}
+    groups = {
+        block: names for block, names in ROLE_GROUP_FIELDS.items()
+        if getattr(fx, names[0]) not in (None, "inherit")
+    }
+    wipe = tuple(key for key in (*WIPE_FIELDS, "wipe_feather_px") if getattr(fx, key) is not None)
+    if wipe:
+        groups["wipe"] = wipe
+    return groups
+
+def role_block_off(fx: RoleEffects, block: str) -> bool:
+    """动作、闪光、粒子和图片可以整项关闭。走字单独保留每个参数的零值。"""
+    fields = ROLE_GROUP_FIELDS.get(block)
+    return fields is not None and getattr(fx, fields[0]) in ("none", "", False)
+
+def capture_role_effects(fx: RoleEffects, role_name: str, blocks: Iterable[str]) -> dict:
+    """只保存勾选的项。关闭时不保存暂存参数，自引用配色在套用时指向目标角色。"""
+    fields = role_effect_blocks(fx)
     data = asdict(fx)
-    saved = {key: data[key] for key in _role_fields(fx)}
+    saved = {}
+    for block in blocks:
+        names = fields[block]
+        if role_block_off(fx, block):
+            names = names[:1]
+        saved.update((key, data[key]) for key in names if data[key] is not None)
     particles = saved.get("particle_settings")
     if (particles and particles["fx_particle_color_mode"] == "role"
             and particles["fx_particle_role_name"] == role_name):
@@ -584,24 +590,26 @@ def capture_role_effects(fx: RoleEffects | None, role_name: str) -> dict:
 
 
 def preset_role_effects(
-    preset: EffectPreset, role_name: str, available: Iterable[str],
+    preset: EffectPreset, role_name: str, available: Iterable[str], current: RoleEffects | None,
 ) -> tuple[RoleEffects | None, str | None]:
-    """以跟随全局为起点还原整套动效，并返回无法沿用的粒子配色来源名。"""
+    """按块替换目标角色的设置，返回无法沿用的粒子配色来源名。"""
     data = preset.blocks.get("role", {})
     fx = role_effects_from_dict(data)
-    if fx is None or not has_role_effects(fx):
+    groups = role_effect_blocks(fx)
+    if fx is None or not groups:
         return None, None
-    particle = fx.particle_settings
-    if not particle or particle.fx_particle_color_mode != "role":
-        return fx, None
-    name = particle.fx_particle_role_name
     missing = None
-    if data["particle_settings"].get("use_target_role") is True:
-        name = role_name
-    elif name != SCANLINE_GLOBAL_ROLE_KEY and name not in available:
-        missing, name = name, SCANLINE_GLOBAL_ROLE_KEY
-    return replace(fx, particle_settings=replace(particle, fx_particle_role_name=name)), missing
-
+    particle = fx.particle_settings
+    if "particle" in groups and particle and particle.fx_particle_color_mode == "role":
+        name = particle.fx_particle_role_name
+        if data["particle_settings"].get("use_target_role") is True:
+            name = role_name
+        elif name != SCANLINE_GLOBAL_ROLE_KEY and name not in available:
+            missing, name = name, SCANLINE_GLOBAL_ROLE_KEY
+        fx = replace(fx, particle_settings=replace(particle, fx_particle_role_name=name))
+    # 同一块内连同参数一起替换，避免沿用目标角色上一个动作的强度、时长或颜色。
+    changes = {key: getattr(fx, key) for names in groups.values() for key in names}
+    return replace(current or RoleEffects(), **changes), missing
 
 # ---------------------------------------------------------------------------
 # image assets
