@@ -2232,6 +2232,14 @@ class LyricsPanel(DropPanel):
         )
         return True
 
+    def current_lyric_row(self) -> int | None:
+        """多选时只取当前单元格所在的歌词行，忽略段落标记和已取消的选择。"""
+        item = self._table.currentItem()
+        if self._title_mode or item is None or not item.isSelected():
+            return None
+        row = self._presentation_rows[item.row()]
+        return row.track_line_index if row.kind == "lyric" else None
+
     def selected_lyric_rows(self) -> list[int]:
         """选中的歌词行号，按顺序排列；空行和标题文字不算。"""
         if self._track is None or self._title_mode:

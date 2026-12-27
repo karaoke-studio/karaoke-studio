@@ -610,6 +610,8 @@ class TimingLine:
     注音的 ``pos_*`` 无法判定它属于哪一行。手工构造的 track 留 ``None``，此时
     不做行归属否决，行为与历史一致。
     """
+    sug_line_id: tuple[str, str, str] | None = field(default=None, compare=False, kw_only=True)
+    """运行时定位用的 SUG 工程、编辑轴、原句 ID，分组过滤后仍指向原句。"""
     layout_index: int = 0
     """该行使用的布局（N3 ``LayoutIndex``）：0 = 默认布局（``Style`` 自身字段），
     k >= 1 = ``Style.layouts[k-1]``。由 UI 按页联动写入，随项目文件持久化

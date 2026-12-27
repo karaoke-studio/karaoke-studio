@@ -1507,6 +1507,49 @@ class KrokHelperQtApp(QMainWindow):
         self._sync_workflow_shortcut_scope()
         if module_changed and module_id == WORKFLOW_LYRICS_TIMING:
             self._notify_lyrics_timing_host_visibility(True)
+        if module_changed and {previous_module, module_id} == {
+            WORKFLOW_LYRICS_TIMING, WORKFLOW_SUBTITLE_RENDER
+        }:
+            try:
+                KrokHelperQtApp._sync_lyric_focus(self, module_id)
+            except Exception:
+                logging.getLogger(__name__).exception("切换页面时同步歌词焦点失败")
+
+    def _sync_lyric_focus(self, target: str) -> None:
+        timing = getattr(self, "lyrics_timing_page", None)
+        render = getattr(self, "subtitle_render_page", None)
+        store = getattr(timing, "_store", None)
+        project = getattr(store, "project", None)
+        saved = getattr(store, "save_path", None)
+        if render is None or project is None or not saved:
+            return
+        path = Path(saved)
+        if path.suffix.lower() != ".sug":
+            return
+
+        # 直接读取当前工程，避免切页时导出快照、提交编辑或重新解析文件。
+        if target == WORKFLOW_SUBTITLE_RENDER:
+            focus = timing.current_lyric_focus()
+            if focus is None:
+                return
+            axis, row = focus
+            if not 0 <= axis < len(project.tracks):
+                return
+            track = project.tracks[axis]
+            if 0 <= row < len(track.sentences):
+                render.jump_to_sug_line(path, (project.id, track.id, track.sentences[row].id))
+            return
+
+        identity = render.current_sug_focus(path)
+        if identity is None or identity[0] != project.id:
+            return
+        for axis, track in enumerate(project.tracks):
+            if track.id == identity[1]:
+                for row, sentence in enumerate(track.sentences):
+                    if sentence.id == identity[2]:
+                        timing.jump_to_lyric_line(axis, row)
+                        return
+                return
 
     def _notify_lyrics_timing_host_visibility(self, visible: bool) -> None:
         """Forward the host workflow visibility lifecycle to embedded SUG."""

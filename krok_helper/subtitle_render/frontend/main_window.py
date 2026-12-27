@@ -12380,6 +12380,40 @@ class SubtitleRenderWindow(QWidget):
         self._mark_project_dirty()
         return True
 
+    def _linked_sug_track(self, index: int, key: str) -> TimingTrack | None:
+        path = self._source_path_for_track_index(index)
+        if path is None or self._subtitle_source_key(path) != key:
+            return None
+        if index == 0:
+            return self._timing_track if self._watch_primary_subtitle_source else None
+        source = self._extra_sources[index - 1]
+        return None if source.snapshot else source.track
+
+    def current_sug_focus(self, path: Path) -> tuple[str, str, str] | None:
+        if self._title_source_active:
+            return None
+        track = self._linked_sug_track(self._active_source_index, self._subtitle_source_key(path))
+        row = self._lyrics_panel.current_lyric_row()
+        if track is None or row is None or not 0 <= row < len(track.lines):
+            return None
+        return track.lines[row].sug_line_id
+
+    def jump_to_sug_line(self, path: Path, identity: tuple[str, str, str]) -> bool:
+        """混合演唱的同一句可能出现在多个分组，优先保留当前分组。"""
+        key = self._subtitle_source_key(path)
+        indices = range(len(self._extra_sources) + 1)
+        for index in sorted(indices, key=lambda i: i != self._active_source_index):
+            track = self._linked_sug_track(index, key)
+            if track is None:
+                continue
+            for row, line in enumerate(track.lines):
+                if line.sug_line_id == identity:
+                    if not self._select_lyric_row(index, row):
+                        return False
+                    self._on_lyrics_row_clicked(row)
+                    return True
+        return False
+
     def _on_lyrics_row_clicked(self, row: int) -> None:
         """点击歌词列表某行 → 预览跳转、底部轨道选中该句块并带回视口，布局页翻到该页。"""
         if self._title_source_active:
@@ -12408,6 +12442,10 @@ class SubtitleRenderWindow(QWidget):
         track = self._track_by_index(track_index)
         if track is None or not 0 <= line_index < len(track.lines):
             return
+        self._select_lyric_row(track_index, line_index)
+        self._property_panel.follow_lyric_lines([track.lines[line_index]])
+
+    def _select_lyric_row(self, track_index: int, line_index: int) -> bool:
         if self._title_source_active or self._active_source_index != track_index:
             self._active_title_index = None
             self._active_source_index = max(
@@ -12415,8 +12453,7 @@ class SubtitleRenderWindow(QWidget):
             )
             self._refresh_source_ui()
             self._refresh_lyrics_panel_source()
-        self._lyrics_panel.select_row(line_index)
-        self._property_panel.follow_lyric_lines([track.lines[line_index]])
+        return self._lyrics_panel.select_row(line_index)
 
     @staticmethod
     def _layout_name_for_index(style: Style, index: object) -> Optional[str]:

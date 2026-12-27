@@ -450,6 +450,65 @@ def test_no_axis_groups_yields_single_unfiltered_axis() -> None:
     assert axes[0].track == timing_track_from_sug_project(project)
 
 
+def test_workflow_focus_follows_saved_sug_sentence_across_groups(qapp, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from krok_helper.gui_qt import KrokHelperQtApp, WORKFLOW_LYRICS_TIMING, WORKFLOW_SUBTITLE_RENDER
+    from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
+    from strange_uta_game.backend.domain.project import LyricTrack
+
+    path = tmp_path / "split.sug"
+    project = _split_project()
+    project.tracks.insert(0, LyricTrack(name="另一轴", sentences=[Sentence(singer_id="a")]))
+    SugProjectParser.save(project, str(path))
+    render = SubtitleRenderWindow(embedded=True)
+    assert render.load_or_reload_sug(path) is not None
+    timing = SimpleNamespace(
+        _store=SimpleNamespace(project=project, save_path=str(path)),
+        current_lyric_focus=Mock(return_value=(1, 2)),
+        jump_to_lyric_line=Mock(),
+    )
+    host = SimpleNamespace(
+        lyrics_timing_page=timing, subtitle_render_page=render,
+        active_module=WORKFLOW_LYRICS_TIMING,
+        module_pages={WORKFLOW_LYRICS_TIMING: timing, WORKFLOW_SUBTITLE_RENDER: render, "other": object()},
+        page_stack=Mock(), workflow_stepper=Mock(), _sync_page_stack_margins=Mock(),
+        _sync_workflow_shortcut_scope=Mock(), _notify_lyrics_timing_host_visibility=Mock(),
+    )
+
+    def switch(target):
+        KrokHelperQtApp._show_module(host, target)
+
+    switch(WORKFLOW_SUBTITLE_RENDER)
+    sentence = project.tracks[1].sentences[2]
+    assert render.current_sug_focus(path) == (project.id, project.tracks[1].id, sentence.id)
+    assert render._lyrics_panel.current_lyric_row() == 1
+    switch(WORKFLOW_SUBTITLE_RENDER)
+    timing.current_lyric_focus.assert_called_once()
+    project.tracks[1].sentences.insert(0, Sentence(singer_id="a"))
+    switch(WORKFLOW_LYRICS_TIMING)
+    timing.jump_to_lyric_line.assert_called_once_with(1, 3)
+
+    timing.jump_to_lyric_line.reset_mock()
+    timing.current_lyric_focus.return_value = (1, 1)
+    for saved in (None, tmp_path / "copy" / path.name):
+        timing._store.save_path = saved
+        switch(WORKFLOW_SUBTITLE_RENDER)
+        assert render.current_sug_focus(path)[2] == sentence.id
+        switch(WORKFLOW_LYRICS_TIMING)
+    timing._store.save_path = path
+    switch("other")
+    switch(WORKFLOW_SUBTITLE_RENDER)
+    assert render.current_sug_focus(path)[2] == sentence.id
+    project.id = "replacement"
+    switch(WORKFLOW_LYRICS_TIMING)
+    switch(WORKFLOW_SUBTITLE_RENDER)
+    assert render.current_sug_focus(path)[2] == sentence.id
+    timing.jump_to_lyric_line.assert_not_called()
+    render.close()
+
+
 def test_load_sug_axis_tracks_roundtrip_file(tmp_path: Path) -> None:
     sug_path = tmp_path / "split.sug"
     SugProjectParser.save(_split_project(), str(sug_path))

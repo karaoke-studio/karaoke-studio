@@ -440,6 +440,11 @@ def timing_track_from_sug_project(
                 line_end_ms=line_end_ms,
             )
         )
+        identity = (
+            getattr(project, "id", None),
+            getattr(project, "active_track_id", None),
+            getattr(sentence, "id", None),
+        )
         lines.append(
             TimingLine(
                 chars=line_chars,
@@ -447,6 +452,7 @@ def timing_track_from_sug_project(
                 singer_label=line_singer_label,
                 singer_id=line_singer_index,
                 is_blank=not line_chars,
+                sug_line_id=identity if line_chars and all(map(_valid_id, identity)) else None,
                 track_line_index=len(lines),
             )
         )

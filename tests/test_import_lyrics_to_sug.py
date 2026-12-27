@@ -753,6 +753,15 @@ def _exercise_handoff(folder, monkeypatch):
             *initial_ids, (project.id, project.tracks[-1].id, None)
         ]
         assert render._all_tracks()[-1].lines[0].chars[0].start_ms == 7920
+        # Each singer group contains only one row. Switch pages with different
+        # source axes and sentence indices in each direction.
+        render._on_timeline_line_selected(2, 0)
+        window._show_module(WORKFLOW_LYRICS_TIMING)
+        assert timing.current_lyric_focus() == (0, 2)
+        assert timing.jump_to_lyric_line(1, 1)
+        window._show_module(WORKFLOW_SUBTITLE_RENDER)
+        assert render._active_source_index == 4
+        assert render._lyrics_panel.current_lyric_row() == 0
         assert [answer for _, answer in choices] == [
             "原文和译文分轴", "保存并进入下一步", "仅当前预览", "追加为新轴", "保存并进入下一步"
         ]
