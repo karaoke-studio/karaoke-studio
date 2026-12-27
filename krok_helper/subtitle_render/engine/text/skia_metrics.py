@@ -8,6 +8,7 @@ import hashlib
 import json
 
 from krok_helper.messages import SourceMessage
+from ..role_effects import reserve_role_images
 from .skia_batch import TextMeasurementBatch
 from .font_slots import font_style_for_cell, main_script_stroke_style
 from .metric_snapshot import CellMetric, LineMetric, TextMetricSnapshot
@@ -30,6 +31,11 @@ class MeasuredLine:
     row_frame: RowFrame | None = None
     slot_metrics: tuple = ()
     ink_outline_radii: tuple[float, ...] = ()
+    role_padding: dict[int, tuple[int, int]] = field(default_factory=dict)
+
+    def text_range(self, index, left):
+        before, after = self.role_padding.get(index, (0, 0))
+        return left + before, left + self.widths[index] - after
 
 
 @dataclass(frozen=True)
@@ -102,6 +108,7 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
         geometry = [(cell['advance'], 0.0) if char.vector_glyph is not None
                     else cell_geometry(char.text, cell, selected, edge_size=edge)
                     for char, cell, (_, _, selected), edge in zip(line.chars, cells, references, edge_sizes, strict=True)]
+        padding = reserve_role_images(line, appearance, geometry)
         widths = tuple(g[0] for g in geometry)
         # Guide layout uses the GPU's fractional advance. The shared timeline
         # uses the existing integer guide width for both timing weights.
@@ -121,7 +128,7 @@ def measure_track(track, style, line_styles, *, resolve_font, measure) -> Measur
         lines.append(MeasuredLine(cells, tuple(r for r, _, _ in references), widths,
                                   tuple(g[1] for g in geometry), edge_sizes, measured[main]['font_metrics'],
                                   slot_metrics=tuple(measured[r]['font_metrics'] for r, _, _ in references),
-                                  ink_outline_radii=ink_outline_radii))
+                                  ink_outline_radii=ink_outline_radii, role_padding=padding))
         snapshots.append(LineMetric.capture(line, style,
             [CellMetric.from_payload(c.text, m) for c, m in zip(line.chars, cells, strict=True)], layout_widths=timing_widths))
     snapshot = TextMetricSnapshot(tuple(snapshots))

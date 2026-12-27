@@ -1,5 +1,5 @@
 #pragma once
-#include "include/core/SkRect.h"
+#include "bitmap_guide.h"
 #include "singing_scale.h"
 #include <memory>
 #include <optional>
@@ -22,7 +22,11 @@ struct RoleEffect {
     std::shared_ptr<const CharacterMotion> characterMotion;
     int runCount = 0, runEndMs = 0;
     SkRect runBounds = SkRect::MakeEmpty();
-    float wave = 0.f, shine = 0.f, em = 0.f;
+    float wave = 0.f, shine = 0.f, em = 0.f, imageStrength = 1.f;
     int runFirst = 0, runStartMs = 0;
+    std::string imageMotion = "float";
+    SkRect iconBox = SkRect::MakeEmpty();
+    sk_sp<SkImage> icon;
+    std::shared_ptr<const BitmapGuideAnimation> iconAnimation;
 };
 }

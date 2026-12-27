@@ -1187,7 +1187,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         // Automatic motion and paint must resolve to the same visible cell.
         const bool automaticVolume = style.volumeAppearanceMode == "auto"
             || (style.volumeAppearanceMode == "role" && !projected.volumeDecorStyle);
-        resolveRoleEffects(source, prepared, glyphs.dpr, line.wipeReverse,
+        resolveRoleEffects(source, prepared, imageCache, glyphs.dpr, line.wipeReverse,
                            sourceChars, automaticVolume ? firstVisible : -1);
         attachGlassShapes(prepared);
         prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,

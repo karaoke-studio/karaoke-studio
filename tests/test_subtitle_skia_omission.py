@@ -96,6 +96,43 @@ def test_unreadable_signal_image_is_reported_up_front(tmp_path, monkeypatch):
         f'指示灯图片超过 8192 像素，已画成圆形：{good}']
 
 
+def test_decoration_preflight_omits_only_unreadable_active_images(tmp_path):
+    """缺图不占位、不带回继承图，不影响同一行的其他角色或原工程。"""
+    from PyQt6.QtGui import QImage
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+
+    good = tmp_path / 'good.png'
+    image = QImage(12, 8, QImage.Format.Format_ARGB32)
+    image.fill(0xFFFF0000)
+    assert image.save(str(good))
+    bad = tmp_path / 'truncated.png'
+    bad.write_bytes(good.read_bytes()[:36])
+    absent = str(tmp_path / 'missing.png')
+    role = RoleEffects(image_path=str(bad), sing='lift')
+    style = Style(image_path=str(good), custom_style_schemes={
+        'lead': SubtitleStyleScheme(role_effects=role),
+        'unused': SubtitleStyleScheme(role_effects=RoleEffects(image_path='unused.png')),
+    })
+    track = _track()
+    track.lines[0].chars[0] = replace(track.lines[0].chars[0], role_label='lead')
+    extra = _track(animation_override=LineAnimationOverride(image_path=absent))
+    source = SceneInputs(track, style, (extra, extra))
+    state = OmissionState.start(source)
+    assert len(state.notices) == 2
+    assert state.inputs.style.image_path == str(good)
+    assert state.inputs.style.custom_style_schemes['lead'].role_effects == replace(role, image_path='')
+    assert all(t.lines[0].animation_override.image_path == '' for t in state.inputs.extras)
+    assert source.style.custom_style_schemes['lead'].role_effects == role
+    assert source.extras[0].lines[0].animation_override.image_path == absent
+
+    # Relinking the same path refreshes the file identity before the next preview.
+    assert image.save(str(bad))
+    assert image.save(absent)
+    restored = OmissionState.start(source)
+    assert not restored.notices and restored.inputs == source
+
+
 def test_run_with_omission_retries_only_scene_rejections():
     calls = []
 

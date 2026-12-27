@@ -1,8 +1,11 @@
 #include "resolved_role_effects.h"
+#include "image_fill_cache.h"
 #include "../render_backend.h"
 #include "../../protocol/json_value.h"
 #include "../../skia/core/resolved_scene.h"
+#include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
+#include <QtGui/QImageReader>
 #include <algorithm>
 #include <cmath>
 
@@ -73,6 +76,28 @@ void readTransitions(RoleEffect& fx, const QJsonObject& spec, double dpr) {
         "slide_out", "rise", "pudding_bounce",
         "sparkle", "ripple", "note", "heart", "flame", "feather", "lightning", "petal", "snow", "snow_solid",
     }, "角色退场");
+}
+
+void loadIcon(RoleEffect& effect, const QJsonObject& spec, SkiaImageFillCache& images, double dpr) {
+    const auto path = spec.value("image").toString();
+    if (path.isEmpty()) return;
+    effect.imageStrength = float(number(spec.value("image_strength"), 0, 2));
+    const auto box = spec.value("icon_box").toArray();
+    if (box.size() != 4) throw BackendError("Skia 角色图片位置无效");
+    const auto px = [&](int i) { return float(number(box[i], -1e6, 1e6) * dpr); };
+    effect.iconBox = SkRect::MakeLTRB(px(0), px(1), px(2), px(3));
+    if (effect.iconBox.isEmpty()) throw BackendError("Skia 角色图片尺寸无效");
+    effect.imageMotion = protocol::knownStringValue(spec, "image_motion", "float",
+                                                   {"float", "pop", "swing"}, "角色图片动作").toStdString();
+    // A file removed after preflight leaves a null icon. Keep the rest of the scene.
+    const QFileInfo info(path);
+    const auto modified = info.lastModified().toMSecsSinceEpoch();
+    if (QImageReader(path).imageCount() > 1) {
+        effect.iconAnimation = images.animatedGuide(path.toStdWString(), modified, info.size());
+        if (effect.iconAnimation) effect.icon = effect.iconAnimation->front().image;
+    } else {
+        effect.icon = images.staticImage(path.toStdWString(), modified, info.size());
+    }
 }
 
 // Keep the original star trajectory, candle cues and overlap with readings.
@@ -224,7 +249,7 @@ void resolveTransitions(ResolvedLine& line, const QJsonArray& chars, bool revers
 }
 
 void resolveRoleEffects(const QJsonObject& source, ResolvedLine& line,
-                        double dpr, bool reverse,
+                        SkiaImageFillCache& images, double dpr, bool reverse,
                         const QJsonArray& chars, int volumeOwner) {
     const auto runs = source.value("role_effects");
     const auto volume = source.value("volume_role_effects").toObject();
@@ -286,6 +311,7 @@ void resolveRoleEffects(const QJsonObject& source, ResolvedLine& line,
             sing.startMs = line.cells[sing.first].startMs;
             sing.endMs = line.cells[sing.last].endMs;
         }
+        loadIcon(line.roleEffects[first], spec, images, dpr);
     }
     resolveTransitions(line, chars, reverse, volumeOwner, volume, dpr);
 }

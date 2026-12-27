@@ -83,6 +83,12 @@ def local_line_geometry(measured, style, *, char_gaps=None, letter_spacings=None
                 boxes.append((left, left + measured.widths[index]))
         if boxes:
             visual_anchor = min(box[0] for box in boxes), max(box[1] for box in boxes)
+    if getattr(measured, 'role_padding', None) and not style.vertical:
+        anchor = visual_anchor or ((ink[0], ink[2]) if ink and style.layout_semantics == 'legacy' else (0, cursor))
+        for index in measured.role_padding:
+            left = cells[index]['origin_x'] - measured.offsets[index]
+            anchor = min(left, anchor[0]), max(left + measured.widths[index], anchor[1])
+        visual_anchor = anchor
     return LocalLineGeometry(tuple(cells), ink, cursor, visual_anchor)
 
 
@@ -101,10 +107,10 @@ def positioned_cells(local, position):
 
 def write_horizontal_pivots(cells, measured):
     """Project canonical cell spans and the font's vertical center in scene coordinates."""
-    for cell, offset, width, run in zip(
-            cells, measured.offsets, measured.widths, measured.slot_metrics, strict=True):
-        left = cell['origin_x'] - offset
-        cell.update(layout_left=left, layout_right=left + width,
+    for i, (cell, offset, run) in enumerate(zip(
+            cells, measured.offsets, measured.slot_metrics, strict=True)):
+        left, right = measured.text_range(i, cell['origin_x'] - offset)
+        cell.update(layout_left=left, layout_right=right,
                     pivot_y=cell['baseline_y'] + (float(run['descent']) - float(run['ascent'])) / 2)
 
 

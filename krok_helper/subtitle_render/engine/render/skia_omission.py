@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Callable, TypeVar
 
 from krok_helper.messages import SourceMessage
@@ -26,6 +27,7 @@ MAX_EXTRA_TRACKS = 15
 MAX_ROW_GRID = 32
 # Mirrors kMaxSide in native image_fill_cache.cpp: larger images are not decoded.
 MAX_IMAGE_SIDE = 8192
+MAX_IMAGE_BYTES = 256 << 20
 
 T = TypeVar("T")
 
@@ -223,6 +225,87 @@ def lit_image_notice(style) -> SourceMessage | None:
     return None
 
 
+@lru_cache(maxsize=256)
+def _decoration_issue(signature: tuple[str, int, int]) -> SourceMessage | None:
+    """Validate each file revision once, without keeping decoded frames in Python."""
+    from PyQt6.QtGui import QImageReader
+    from ..guide.metrics import GUIDE_ANIM_MAX_FRAMES
+
+    path = signature[0]
+    reader = QImageReader(path)
+    reader.setAutoTransform(False)
+    size = reader.size()
+    if size.isValid() and max(size.width(), size.height()) > MAX_IMAGE_SIDE:
+        return SourceMessage("装饰图片「{path}」的宽或高超过 {limit} 像素", path=path, limit=MAX_IMAGE_SIDE)
+    # Match the first loop decoded by SkiaImageFillCache. A valid header alone
+    # cannot distinguish a truncated image from an intact one.
+    count = min(GUIDE_ANIM_MAX_FRAMES, max(1, reader.imageCount()))
+    if size.isValid() and size.width() * size.height() * count * 4 > MAX_IMAGE_BYTES:
+        return SourceMessage("装饰图片「{path}」解码后超过 256 MiB", path=path)
+    for _ in range(count):
+        frame = reader.read()
+        if not size.isValid() and max(frame.width(), frame.height()) > MAX_IMAGE_SIDE:
+            return SourceMessage("装饰图片「{path}」的宽或高超过 {limit} 像素", path=path, limit=MAX_IMAGE_SIDE)
+        if frame.isNull() or (count > 1 and frame.size() != size):
+            return SourceMessage("无法读取装饰图片「{path}」，文件已损坏或格式不受支持", path=path)
+    return None
+
+
+def role_image_issue(path: str) -> SourceMessage | None:
+    """Shared validation for the decoration picker and Skia scene inputs."""
+    from .image_resource import image_file_signature
+
+    signature = image_file_signature(path) if os.path.isfile(path) else None
+    if signature is None:
+        return SourceMessage("找不到装饰图片「{path}」", path=path)
+    return _decoration_issue(signature)
+
+
+def _prepare_decorations(inputs: SceneInputs, notices: list[SourceMessage]) -> SceneInputs:
+    """Only active decorations can affect layout. Skip broken paths before measuring."""
+    from ..layout.layout_context import layout_pass
+    from ..layout.line.style import style_for_line
+    from ..role_effects import role_runs
+
+    style = inputs.style
+    tracks = (inputs.track, *inputs.extras)
+    if not (style.image_path or any(s.role_effects and s.role_effects.image_path
+                                    for s in style.custom_style_schemes.values())
+            or any(line.animation_override and line.animation_override.image_path
+                   for track in tracks for line in track.lines)):
+        return inputs
+    with layout_pass():
+        paths = dict.fromkeys(
+            run.effect.image_path
+            for track in tracks for line in track.lines
+            for run in role_runs(line, style_for_line(style, line))
+            if run.effect.image_path
+        )
+    missing = set()
+    for path in paths:
+        if (issue := role_image_issue(path)) is not None:
+            missing.add(path)
+            notices.append(SourceMessage("已省略装饰图片。{reason}", reason=issue))
+    if not missing:
+        return inputs
+
+    # Explicitly clear the image instead of reverting to an inherited one.
+    schemes = dict(style.custom_style_schemes)
+    for name, scheme in schemes.items():
+        fx = scheme.role_effects
+        if fx and fx.image_path in missing:
+            schemes[name] = replace(scheme, role_effects=replace(fx, image_path=""))
+    style = replace(style, custom_style_schemes=schemes,
+                    image_path="" if style.image_path in missing else style.image_path)
+
+    def line_image(line):
+        if line.animation_override and line.animation_override.image_path in missing:
+            return _override(line, image_path="")
+        return line
+
+    return _with_tracks(inputs, lambda track: _map_lines(track, line_image), style)
+
+
 def omission_summary(notices) -> SourceMessage | str:
     """One message for everything a configure left out; empty when nothing was."""
     return SourceMessage.join_parts("{left}；{right}", notices)
@@ -244,6 +327,7 @@ class OmissionState:
                 "Skia 最多绘制 {limit} 条附加轨道，已省略其余 {count} 条", limit=MAX_EXTRA_TRACKS, count=dropped))
         if (notice := lit_image_notice(inputs.style)) is not None:
             state.notices.append(notice)
+        state.inputs = _prepare_decorations(state.inputs, state.notices)
         return state
 
     def _try(self, key: str) -> bool:

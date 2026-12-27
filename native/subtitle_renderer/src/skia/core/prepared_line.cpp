@@ -2,6 +2,7 @@
 #include "character_halo.h"
 #include "character_wipe.h"
 #include "role_motion.h"
+#include "role_ornaments.h"
 #include "role_wipe.h"
 #include "signal_transition.h"
 #include "stroke_flash.h"
@@ -845,6 +846,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             else drawCell(index, layer, roles[paint], roleGlyph[paint]);
         });
     };
+    if (hasRoles && !historySample) {
+        for (std::size_t i = 0; i < line.roleEffects.size(); ++i) {
+            drawRoleOrnaments(canvas, line.roleEffects[i], states[i].transform, int(i), tMs,
+                              line.startMs, line.endMs);
+        }
+    }
     if (!historySample && !line.particles.empty())
         drawSingParticles(canvas, line.particles, tMs, false, line.vertical, sampledKind, quantizedKind);
     if (!historySample && (hasRoles || (geometry && line.characterGeometry.hasHalo()))) {

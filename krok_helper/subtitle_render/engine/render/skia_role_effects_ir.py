@@ -8,6 +8,27 @@ from ..role_effects import effects_for_role, role_duration_in_window, role_runs
 from ..style.style_semantics import style_for_role_in_layout
 
 
+def _icon_rect(run, cells, groups):
+    size = run.image_size
+    gap = run.image_gap
+    part = cells[run.first:run.last + 1]
+    left = min(c['wipe_left'] for c in part)
+    right = max(c['wipe_right'] for c in part)
+    top = min(c['baseline_y'] + c['metrics']['ink'][1] for c in part)
+    bottom = max(c['baseline_y'] + c['metrics']['ink'][3] for c in part)
+    if run.effect.image_position == 'above':
+        for group in groups:
+            if run.first <= group['style_cell'] <= run.last:
+                for unit in group['units']:
+                    top = min(top, unit['baseline_y'] + unit['metrics']['ink'][1])
+        x, y = (left + right - size) / 2, top - gap - size
+    else:
+        before = run.effect.image_position == 'before'
+        x = left - gap - size if before != run.look.right_to_left else right + gap
+        y = (top + bottom - size) / 2
+    return [x, y, x + size, y + size]
+
+
 def _parameter(fx, look, key):
     value = getattr(fx, key)
     return getattr(look, key) if value is None else value
@@ -102,7 +123,12 @@ def write_role_effects(final, item, measured, *, split_phases=(), height=1080):
             record['wave'] = fx.wave_pct / 100
         if fx.wipe_shine_pct:
             record['shine'] = fx.wipe_shine_pct / 100
-        if any(key in record for key in ('entry', 'sing', 'exit', 'wave', 'shine')):
+        if fx.image_path:
+            record['image'] = fx.image_path
+            record['image_motion'] = fx.image_motion
+            record['image_strength'] = fx.image_strength_pct / 100
+            record['icon_box'] = _icon_rect(run, cells, groups)
+        if any(key in record for key in ('entry', 'sing', 'exit', 'wave', 'shine', 'image')):
             effects.append(record)
     for group in groups:
         if ink := cells[group['style_cell']].get('role_ink'):
