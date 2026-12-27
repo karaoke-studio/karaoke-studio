@@ -221,6 +221,8 @@ from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     ruby_stroke2_width_value,
 )
 from krok_helper.subtitle_render.domain.models import (
+    FONT_EMBOLDEN_FIELDS,
+    effective_font_embolden_px,
     N3_FONT_INHERITANCE_FIELDS,
     PRESET_REFERENCE_HEIGHT,
     ensure_page_layout_defaults,
@@ -386,6 +388,7 @@ _FONT_WEIGHT_LABELS = {
     900: "黑体",
 }
 _FONT_CARD_FIELDS: tuple[str, ...] = (
+    *FONT_EMBOLDEN_FIELDS,
     # 主文字·日文
     "font_family",
     "font_size_px",
@@ -433,6 +436,7 @@ _FONT_CARD_FIELDS: tuple[str, ...] = (
 # _sync_subtitle_scheme_controls 按这三组拆分；_update_style 只同步实际
 # 受影响的组，改字号不再连带刷配色/填充，改颜色不再连带刷字体下拉。
 _FONT_SYNC_FIELDS = frozenset({
+    *FONT_EMBOLDEN_FIELDS,
     "font_family", "font_family_latin",
     "font_size_px", "latin_font_size_px",
     "latin_font_stretch_pct",
@@ -2038,6 +2042,16 @@ class PropertyPanel(ParticleControls, QWidget):
             self._update_ruby_font_override(**changes)
         else:
             self._update_style(**changes)
+
+    def _on_font_embolden_follow_toggled(self, field_name: str, checked: bool) -> None:
+        if self._syncing:
+            return
+        if checked:
+            changes = self._scheme_local_inheritance_changes(field_name)
+            self._update_style(**changes, **{field_name: None})
+        else:
+            value = effective_font_embolden_px(self._merged_scheme_style(), field_name)
+            self._update_style(**{field_name: value})
 
     def _on_font_italic_state_changed(self, field_name: str, state: int) -> None:
         """三态斜体勾选框：半选 = 跟随上一级字体槽（写 ``None``）。"""
@@ -6562,6 +6576,13 @@ class PropertyPanel(ParticleControls, QWidget):
             self._syncing = was_syncing
 
     def _sync_scheme_font_controls(self) -> None:
+        merged = self._merged_scheme_style()
+        for field_name, spin in self._font_embolden_controls.items():
+            if check := self._font_embolden_follow_checks.get(field_name):
+                follows = getattr(merged, field_name) is None
+                check.setChecked(follows)
+                spin.setEnabled(not follows)
+            spin.setValue(effective_font_embolden_px(merged, field_name))
         self._font_combo.setCurrentFont(QFont(str(self._scheme_value("font_family"))))
         latin_family = self._scheme_value("font_family_latin")
         if latin_family is None:

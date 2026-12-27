@@ -789,7 +789,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             }
             if (scramble && !vector && !bitmap && !glyph.path.isEmpty()) {
                 const int run = cell.value("run_index").toInt();
-                auto alphabet = glyphs.scrambleAlphabet(run, glyph);
+                const float embolden = float(cell.value("font_embolden_px").toDouble() * glyphs.dpr);
+                auto alphabet = glyphs.scrambleAlphabet(run, glyph, embolden);
                 if (!alphabet->empty()) {
                     // 横排半角符号和参考字幕一样靠单元起点对齐。窄字位只缩小，不撑宽标点。
                     const float em = glyphs.fonts[run].front()->shapingFont().getSize() * float(glyphs.dpr);

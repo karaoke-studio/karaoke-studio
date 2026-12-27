@@ -126,6 +126,8 @@ class RolePropertyPageBuilder:
         )
         host._font_tab_stack = DynamicStackedWidget(host._font_tab_panel)
         host._font_stroke_controls = {}
+        host._font_embolden_controls = {}
+        host._font_embolden_follow_checks = {}
         host._font_controls = {}
         host._font_size_follow_checks = {}
         host._font_weight_follow_checks = {}

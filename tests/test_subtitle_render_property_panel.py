@@ -11606,6 +11606,54 @@ def test_property_panel_layout_rename_uses_fluent_input(qapp, monkeypatch):
     assert panel.subtitle_style.layouts[current - 1].name == "主歌词布局"
 
 
+def test_role_emboldening_retains_fractional_widths_across_font_slots(qapp):
+    """四个字体槽按角色独立加粗，保存和换分辨率时保留小数。"""
+    panel = PropertyPanel()
+    panel.set_style(Style(font_reference_height=1080))
+    panel.set_roles(["主唱", "和声"])
+    panel.set_current_scheme_key("custom:主唱")
+    before = panel.subtitle_style.custom_style_schemes["主唱"]
+    widths = dict(font_embolden_px=1.8, latin_font_embolden_px=1.2,
+                  ruby_font_embolden_px=0.3, ruby_latin_font_embolden_px=0.5)
+    controls = panel._font_embolden_controls
+    for key, value in widths.items():
+        if key in panel._font_embolden_follow_checks:
+            panel._font_embolden_follow_checks[key].setChecked(False)
+        controls[key].setValue(value)
+
+    panel.set_current_scheme_key("custom:和声")
+    assert all(controls[key].value() == 0 for key in widths)
+    assert panel.subtitle_style.custom_style_schemes["主唱"] == replace(before, **widths)
+    restored = style_from_dict(style_to_dict(panel.subtitle_style))
+    panel.set_style(rescale_font_sizes(restored, 2160))
+    panel.set_current_scheme_key("custom:主唱")
+    for key, value in widths.items():
+        assert controls[key].value() == pytest.approx(2 * value)
+
+
+def test_font_emboldening_follows_live_sizes_and_keeps_explicit_zero(qapp):
+    """跟随注音使用当前实际字号，显式关闭在工程重开后仍然生效。"""
+    panel = PropertyPanel()
+    panel.set_style(Style(font_size_px=100, ruby_font_size_pct=40, ruby_latin_font_size_px=30))
+    controls = panel._font_embolden_controls
+    checks = panel._font_embolden_follow_checks
+    controls["font_embolden_px"].setValue(2)
+    assert controls["latin_font_embolden_px"].value() == 2
+    assert controls["ruby_font_embolden_px"].value() == .8
+    assert controls["ruby_latin_font_embolden_px"].value() == .6
+
+    checks["ruby_font_embolden_px"].setChecked(False)
+    assert controls["ruby_font_embolden_px"].value() == .8
+    controls["ruby_font_embolden_px"].setValue(0)
+    panel.set_style(style_from_dict(style_to_dict(panel.subtitle_style)))
+    controls["font_embolden_px"].setValue(3)
+    assert controls["ruby_font_embolden_px"].isEnabled()
+    assert controls["ruby_latin_font_embolden_px"].value() == 0
+    checks["ruby_font_embolden_px"].setChecked(True)
+    assert controls["ruby_font_embolden_px"].value() == 1.2
+    assert controls["ruby_latin_font_embolden_px"].value() == .9
+
+
 def test_ruby_font_tab_edits_write_ruby_fields(qapp):
     """注音字体页的描边尺寸写入注音字段（全局路径）。"""
     panel = PropertyPanel()

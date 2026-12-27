@@ -75,11 +75,11 @@ SkPath ResolvedGlyphContext::outline(const SkPath& path, float width, bool inclu
     return resources ? resources->outline(path, width, includeBody, build) : build();
 }
 std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> ResolvedGlyphContext::scrambleAlphabet(
-        int run, const ::subtitle::skia::ResolvedCell& cell) {
+        int run, const ::subtitle::skia::ResolvedCell& cell, float embolden) {
     const float stroke = cell.outline ? cell.outline->width : 0.f;
     const float outer = cell.outerOutline ? cell.outerOutline->width : 0.f;
     const bool fillStroke = cell.outline && !cell.outline->protectBody;
-    auto& cached = scrambleFonts[{run, stroke, outer, fillStroke}];
+    auto& cached = scrambleFonts[{run, stroke, outer, fillStroke, embolden}];
     if (cached) return cached;
     // ASCII 单字符直接读正文所用的精细轮廓和显式回退链。缺字不抽中 .notdef。
     auto alphabet = std::make_shared<::subtitle::skia::ScrambleAlphabet>();
@@ -92,6 +92,7 @@ std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> ResolvedGlyphContext::
             if (!shape.path || shape.path->isEmpty()) continue;
             const auto scale = SkMatrix::Scale(float(dpr) * font->horizontalScale(), float(dpr));
             auto body = transform(*shape.path, scale);
+            if (embolden > 0.f) body = outline(body, embolden, true);
             const auto ink = body.computeTightBounds();
             if (ink.isEmpty()) continue;
             alphabet->push_back({body, stroke ? outline(body, stroke, fillStroke) : SkPath{},
@@ -123,9 +124,16 @@ std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> ResolvedGlyphContext::
         && (std::abs(left - x - shaped.ink.left() + wipePad) > 1e-4
             || std::abs(right - x - shaped.ink.right() - wipePad) > 1e-4)))
         throw BackendError("Skia 最终走字边界与字形墨迹不一致");
-    auto path = transform(shaped.outline, SkMatrix::Translate(float(x), float(y)));
+    // Extra ink belongs to the glyph itself. Expand the unplaced path once
+    // so both outlines, shadows and animated poses see the same silhouette.
+    const double extra = cell.contains("font_embolden_px") ? finite(cell, "font_embolden_px") : 0.;
+    if (extra < 0 || extra > 120.) throw BackendError("Skia 笔画加粗宽度无效");
+    const bool expand = extra > 0. && !shaped.outline.isEmpty();
+    const auto body = expand ? outline(shaped.outline, float(extra), true) : shaped.outline;
+    auto path = transform(body, SkMatrix::Translate(float(x), float(y)));
     path = transform(path, SkMatrix::Scale(float(dpr), float(dpr)));
-    return {path, float(left*dpr), float(right*dpr), start, end, before, after};
+    const double pad = expand ? extra * .5 : 0.;
+    return {path, float((left - pad) * dpr), float((right + pad) * dpr), start, end, before, after};
 }
 SkPath vectorGlyphPath(const VectorGlyph& glyph, double size) {
     const float scale = std::max(float(size), 1.0f) / std::max(glyph.unitsPerEm, 1.0f);

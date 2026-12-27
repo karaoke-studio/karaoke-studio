@@ -6,7 +6,7 @@ import threading
 from dataclasses import replace
 
 from krok_helper.subtitle_render.domain.models import (
-    Style, SubtitleStyleScheme, effective_ruby_font_size_px,
+    Style, SubtitleStyleScheme, effective_font_embolden_px, effective_ruby_font_size_px,
     materialize_ruby_decoration_changes,
     subtitle_style_scheme_to_dict,
 )
@@ -97,6 +97,8 @@ def lower_style_snapshot(style: Style) -> dict:
         ruby_font_follow_main=False,
         ruby_font_size_px=effective_ruby_font_size_px(style),
         ruby_font_family=japanese.family(),
+        ruby_font_embolden_px=effective_font_embolden_px(style, "ruby_font_embolden_px"),
+        ruby_latin_font_embolden_px=effective_font_embolden_px(style, "ruby_latin_font_embolden_px"),
         ruby_font_weight=int(japanese.weight()),
         ruby_font_family_latin=latin.family(),
         ruby_latin_font_size_px=latin.pixelSize(),

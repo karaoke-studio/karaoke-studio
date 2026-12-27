@@ -39,6 +39,7 @@ from krok_helper.subtitle_render.domain.models import (
     effective_karaoke_animation,
     effective_karaoke_scanline,
     effective_karaoke_zoom_pulse,
+    normalize_font_embolden_px,
     title_overlay_to_dict,
 )
 from krok_helper.subtitle_render.serialization.timing import guide_symbol_to_dict
@@ -462,6 +463,11 @@ def title_overlay_to_ir(
 ) -> dict[str, Any]:
     """Serialize a resolved title without inheriting Latin metrics from lyrics."""
     payload = title_overlay_to_dict(title)
+    if scheme is not None:
+        for field in ("font_embolden_px", "latin_font_embolden_px"):
+            value = getattr(scheme, field)
+            if value is not None:
+                payload[field] = normalize_font_embolden_px(value * title.scale_pct / 100)
     # 导唱符不随外观载荷下发：role_styles 里的解析结果会原样带着 base 的
     # 符号字典（含体积可观的矢量轮廓），而 sidecar 只在主载荷消费 IR 形态
     # （render_ir._title_guide_to_ir），这里先剥掉原始形态。

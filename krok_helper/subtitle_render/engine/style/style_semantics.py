@@ -17,6 +17,7 @@ from krok_helper.subtitle_render.domain.models import (
     LYRICS_LAYOUT_CHAR_FIELDS,
     LYRICS_LAYOUT_FIELDS,
     LyricsLayout,
+    FONT_EMBOLDEN_FIELDS,
     N3_FONT_INHERITANCE_FIELDS,
     RUBY_DECORATION_OVERRIDE_FIELDS,
     SCANLINE_GLOBAL_ROLE_KEY,
@@ -26,6 +27,7 @@ from krok_helper.subtitle_render.domain.models import (
 
 
 SUBTITLE_SCHEME_STYLE_FIELDS: tuple[str, ...] = (
+    *FONT_EMBOLDEN_FIELDS,
     "font_family",
     "font_family_latin",
     "font_size_px",

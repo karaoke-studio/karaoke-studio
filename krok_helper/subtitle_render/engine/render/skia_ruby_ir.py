@@ -4,6 +4,7 @@ Source ownership, page placement and timing are resolved before this boundary.
 """
 from strange_uta_game.backend.domain.graphemes import split_graphemes
 from krok_helper.messages import SourceMessage
+from ..text.font_slots import write_font_embolden
 from krok_helper.subtitle_render.engine.layout.line.skia_geometry import positioned_cells
 from krok_helper.subtitle_render.engine.ruby.skia_timing import prepare_ruby_wipe_timing, wipe_points_to_ir
 from krok_helper.subtitle_render.engine.ruby.timing import is_utopia_group_marker
@@ -91,6 +92,7 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
                 units.append({**cell, 'run_index': cell['run_index']+run_offset, 'text': text,
                     'interval_ms': list(interval), 'baseline_y': cell['baseline_y']+position.baseline_y,
                     **{key: cell[key]+position.offset_x for key in ('origin_x', 'wipe_left', 'wipe_right')}})
+                write_font_embolden(units[-1], group.target.style, clock.glyph_units[unit_index], ruby=True)
                 units[-1]['wipe_end_position'] = overlap[1][group_index][unit_index]
                 ink = cell['metrics']['ink']
                 if wipe_pad and ink[2] > ink[0] and ink[3] > ink[1]:

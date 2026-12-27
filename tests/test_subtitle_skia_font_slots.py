@@ -9,7 +9,7 @@ from PyQt6.QtGui import QFontDatabase
 from test_subtitle_skia_resolved import application, binary, project, ir_for
 from test_subtitle_skia_protocol import collect, selection
 from skia_text_fixture import make_font
-from krok_helper.subtitle_render.domain.models import Style, TimingChar, TimingLine
+from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme, TimingChar, TimingLine
 from krok_helper.subtitle_render.engine.text.font_slots import font_style_for_cell
 from krok_helper.subtitle_render.engine.text.font_weight import clear_font_weight_cache
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
@@ -100,6 +100,28 @@ def test_mixed_fonts_draw_with_same_geometry_and_seek(binary,mixed,target,tmp_pa
             'cells':ir['skia_layout']['lines'][0]['cells'],
             'runs':[{k:v for k,v in r.items() if k!='font_ids'} for r in ir['skia_layout']['runs']],
             'intervals':ir['track']['lines'][0]['resolved_intervals']},sort_keys=True),encoding='utf-8')
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_role_emboldening_expands_only_selected_ink_without_reflow(binary, project, target):
+    track, style = project
+    line = TimingLine(chars=[TimingChar('字', 200, role_label='lead'),
+                             TimingChar('A', 700, role_label='lead'),
+                             TimingChar('字', 1200)], end_ms=1700)
+    track = replace(track, lines=[line])
+    style = replace(style, letter_spacing_px=32)
+    frames = []
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for generation, width in enumerate((0.0, 1.8, 0.0), 1):
+            role = SubtitleStyleScheme(font_embolden_px=width, latin_font_embolden_px=0)
+            look = replace(style, custom_style_schemes={'lead': role})
+            process.configure(track, look, width=640, height=360, fps=60)
+            batch, _ = collect(process, [450, 1450], generation=generation)
+            frames.append(batch)
+    for plain, bold, reset in zip(*frames, strict=True):
+        assert bold[:, :280, 3].sum() > plain[:, :280, 3].sum() > 0
+        assert np.array_equal(plain[:, 280:], bold[:, 280:])
+        assert np.array_equal(reset, plain)
 
 
 @pytest.mark.parametrize('value',[-1,.5,999,'0',None])

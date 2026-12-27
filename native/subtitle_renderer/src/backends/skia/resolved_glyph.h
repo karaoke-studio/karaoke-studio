@@ -29,8 +29,8 @@ struct ResolvedGlyphContext {
     SkPath transform(const SkPath&, const SkMatrix&) const;
     SkPath outline(const SkPath&, float width, bool includeBody = false) const;
     std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> scrambleAlphabet(
-        int run, const ::subtitle::skia::ResolvedCell&);
-    std::map<std::tuple<int, float, float, bool>,
+        int run, const ::subtitle::skia::ResolvedCell&, float embolden);
+    std::map<std::tuple<int, float, float, bool, float>,
              std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet>> scrambleFonts;
     ::subtitle::skia::ResolvedCell cell(const QJsonObject&, const QString& text, int startMs, int endMs,
                                      std::uint32_t before, std::uint32_t after, double wipePad = 0) const;

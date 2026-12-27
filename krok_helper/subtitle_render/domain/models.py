@@ -575,6 +575,21 @@ LYRICS_LAYOUT_FIELDS: tuple[str, ...] = (
 """布局对象可作用到 ``Style`` 上的全部字段（不含 ``name``）。"""
 
 
+FONT_EMBOLDEN_FIELDS = (
+    "font_embolden_px", "latin_font_embolden_px",
+    "ruby_font_embolden_px", "ruby_latin_font_embolden_px",
+)
+MAX_FONT_EMBOLDEN_PX = 120.0
+
+
+def normalize_font_embolden_px(value: object) -> float:
+    try:
+        width = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return min(MAX_FONT_EMBOLDEN_PX, max(0.0, width)) if math.isfinite(width) else 0.0
+
+
 @dataclass
 class SubtitleStyleScheme:
     """字幕 tab 的完整视觉方案；不包含位置、布局和显示时间。"""
@@ -676,6 +691,10 @@ class SubtitleStyleScheme:
     """N3 子字体槽的 ``None`` 属于方案内 fallback，不继承外部全局方案。"""
     role_effects: RoleEffects | None = None
     """未启用时跟随当前行的特效。"""
+    font_embolden_px: float | None = None
+    latin_font_embolden_px: float | None = None
+    ruby_font_embolden_px: float | None = None
+    ruby_latin_font_embolden_px: float | None = None
 
 
 N3_FONT_INHERITANCE_FIELDS: tuple[str, ...] = (
@@ -683,12 +702,14 @@ N3_FONT_INHERITANCE_FIELDS: tuple[str, ...] = (
     "latin_font_size_px",
     "latin_font_weight",
     "latin_italic",
+    "latin_font_embolden_px",
     "latin_stroke_width_px",
     "latin_stroke2_enabled",
     "latin_stroke2_width_px",
     "ruby_font_family",
     "ruby_font_weight",
     "ruby_italic",
+    "ruby_font_embolden_px",
     "ruby_stroke_width_px",
     "ruby_stroke2_enabled",
     "ruby_stroke2_width_px",
@@ -696,6 +717,7 @@ N3_FONT_INHERITANCE_FIELDS: tuple[str, ...] = (
     "ruby_latin_font_size_px",
     "ruby_latin_font_weight",
     "ruby_latin_italic",
+    "ruby_latin_font_embolden_px",
     "ruby_latin_stroke_width_px",
     "ruby_latin_stroke2_enabled",
     "ruby_latin_stroke2_width_px",
@@ -1064,6 +1086,12 @@ class Style:
     """
 
     font_weight: int = 400  # Qt 习惯 100-900
+    # 加粗量是笔画增加的总宽度。只扩展绘制轮廓，字体选择、单元宽度和时钟沿用原值。
+    # 子槽用 None 表示跟随，0 表示使用原字形。
+    font_embolden_px: float = field(default=0.0, kw_only=True)
+    latin_font_embolden_px: float | None = field(default=None, kw_only=True)
+    ruby_font_embolden_px: float | None = field(default=None, kw_only=True)
+    ruby_latin_font_embolden_px: float | None = field(default=None, kw_only=True)
     italic: bool = False
     """主文字·日文槽的斜体（四个字体槽的主组）。
 
@@ -2747,6 +2775,23 @@ def effective_ruby_font_size_px(style: Style) -> int:
     return max(int(style.ruby_font_size_px), 1)
 
 
+def effective_font_embolden_px(style: Style, field_name: str) -> float:
+    """英数跟随同组日文，注音按实际字号换算，显式 0 保持原字形。"""
+    value = getattr(style, field_name)
+    if value is not None:
+        return value
+    if field_name == "latin_font_embolden_px":
+        return style.font_embolden_px
+    ruby_size = effective_ruby_font_size_px(style)
+    width = style.ruby_font_embolden_px
+    if width is None:
+        width = style.font_embolden_px * ruby_size / max(style.font_size_px, 1)
+    if field_name == "ruby_latin_font_embolden_px":
+        latin_size = effective_ruby_latin_font_size_px(style) or ruby_size
+        width *= latin_size / ruby_size
+    return min(MAX_FONT_EMBOLDEN_PX, width)
+
+
 def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
     """把渲染器为 None 注音装饰槽推导的回退值物化成存储值。
 
@@ -3469,6 +3514,9 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "ruby_font_family_latin",
         }:
             changes[key] = str(value) if value else None
+        elif key in FONT_EMBOLDEN_FIELDS:
+            changes[key] = (None if value is None and key != "font_embolden_px"
+                            else normalize_font_embolden_px(value))
         elif key == "latin_font_stretch_pct":
             changes[key] = max(50, min(200, _int_value(value, 100)))
         elif key in {"ruby_font_size_pct", "ruby_latin_font_size_pct"}:
@@ -4082,6 +4130,13 @@ def style_with_output_signal_offsets(style: Style, output_height: int) -> Style:
     )
 
 
+def _scale_embolden(value: float | None, reference: int, target: int) -> float | None:
+    # Keep subpixel precision across screen changes and the preset reference height.
+    if value is None:
+        return None
+    return min(MAX_FONT_EMBOLDEN_PX, normalize_font_embolden_px(value) * target / reference)
+
+
 def rescale_scheme_font_sizes(
     scheme: SubtitleStyleScheme,
     reference_height: int,
@@ -4107,14 +4162,15 @@ def rescale_scheme_font_sizes(
     return replace(
         scheme,
         **{name: scaled(getattr(scheme, name)) for name in _FONT_VISUAL_SIZE_FIELDS},
+        **{name: _scale_embolden(getattr(scheme, name), reference, target) for name in FONT_EMBOLDEN_FIELDS},
     )
 
 
 def rescale_font_sizes(style: Style, new_height: int) -> Style:
     """Scale font visual pixel fields when the output height changes.
 
-    This mirrors N3's ``SizeAndRatio`` arithmetic: values are multiplied by
-    ``new_height / font_reference_height`` and truncated toward zero. Optional
+    Integer fields follow N3's ``SizeAndRatio`` truncation after multiplying by
+    ``new_height / font_reference_height``. Emboldening keeps fractional pixels. Optional
     overrides remain ``None`` so their inheritance semantics are preserved.
     Character/layout spacing is handled separately by ``rescale_layout_sizes``.
     Scanline pixel fields use a fixed ``SCANLINE_BASE_HEIGHT`` storage base and
@@ -4155,11 +4211,13 @@ def rescale_font_sizes(style: Style, new_height: int) -> Style:
     return replace(
         style,
         **changes,
+        **{name: _scale_embolden(getattr(style, name), reference, new_height) for name in FONT_EMBOLDEN_FIELDS},
         custom_style_schemes=custom_schemes,
         singer_style_overrides=singer_overrides,
         title_overlays=title_overlays,
         lower_ruby_style={
-            key: scaled(value) if key in _FONT_VISUAL_SIZE_FIELDS else value
+            key: _scale_embolden(value, reference, new_height) if key in FONT_EMBOLDEN_FIELDS
+            else scaled(value) if key in _FONT_VISUAL_SIZE_FIELDS else value
             for key, value in style.lower_ruby_style.items()
         },
         font_reference_height=new_height,
@@ -4377,6 +4435,8 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = karaoke_colors_from_dict(value)
         elif key == "role_effects":
             changes[key] = role_effects_from_dict(value)
+        elif key in FONT_EMBOLDEN_FIELDS:
+            changes[key] = normalize_font_embolden_px(value) if value is not None else None
         elif key in {"glow_concentration_level", "ruby_glow_concentration_level"}:
             changes[key] = (
                 normalize_glow_concentration_level(value) if value is not None else None

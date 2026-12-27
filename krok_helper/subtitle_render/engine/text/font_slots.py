@@ -1,7 +1,7 @@
 """Pure main/Latin slot semantics shared by Qt adapters and canonical text."""
 from dataclasses import replace
 import sys
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.models import Style, effective_font_embolden_px
 from krok_helper.subtitle_render.engine.layout.layout_context import cache_style_variant
 
 
@@ -36,6 +36,17 @@ def is_n3_latin_text(text: str) -> bool:
             or "\u00f8" <= char <= "\u00ff")
         for char in text
     )
+
+
+def write_font_embolden(cell: dict, style: Style, text: str, *, ruby: bool = False) -> None:
+    """Keep the font snapshot unchanged. Widths are logical pixels in the final scene."""
+    if ruby:
+        main, latin = "ruby_font_embolden_px", "ruby_latin_font_embolden_px"
+    else:
+        main, latin = "font_embolden_px", "latin_font_embolden_px"
+    width = effective_font_embolden_px(style, latin if is_n3_latin_text(text) else main)
+    if width:
+        cell['font_embolden_px'] = width
 
 
 def is_emoji_text(text: str) -> bool:

@@ -38,6 +38,7 @@ from krok_helper.subtitle_render.engine.guide.skia_bitmap import (
 )
 from krok_helper.subtitle_render.engine.guide.semantics import guide_symbol_is_bitmap
 from .skia_lower_ir import lower_sources
+from ..text.font_slots import write_font_embolden
 from ..role_effects import split_transition
 from .skia_role_effects_ir import write_role_effects
 from .skia_line_band_ir import write_line_band
@@ -1188,6 +1189,12 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     for item in plan.lines:
         look = item.animation_style
         final = ir['skia_layout']['lines'][item.track_index]
+        layout = item.layout_style
+        roles = {label: style_for_role_in_layout(layout, label) for label in _inline_role_labels(item)}
+        if any(s.font_embolden_px or s.latin_font_embolden_px for s in (layout, *roles.values())):
+            for char, cell in zip(item.render_line.chars, final['cells'], strict=True):
+                if char.vector_glyph is None:
+                    write_font_embolden(cell, roles.get(char.role_label, layout), char.text)
         write_role_effects(final, item, measured.lines[item.track_index],
                            split_phases=split_phases.get(item.track_index, ()), height=kwargs['height'])
         if look.karaoke_anim == 'pudding_sing':

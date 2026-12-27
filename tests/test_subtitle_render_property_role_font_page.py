@@ -12,6 +12,8 @@ class _Host:
     def __init__(self) -> None:
         self._font_controls = {}
         self._font_stroke_controls = {}
+        self._font_embolden_controls = {}
+        self._font_embolden_follow_checks = {}
         self._font_size_follow_checks = {}
         self._font_weight_follow_checks = {}
         self._font_italic_checks = {}

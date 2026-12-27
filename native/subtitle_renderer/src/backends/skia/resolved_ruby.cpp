@@ -685,8 +685,10 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                 }
                 if (std::abs(top.toDouble() - inkMin) > 1e-4 || std::abs(bottom.toDouble() - inkMax) > 1e-4)
                     throw BackendError("Skia 竖排注音走字范围与墨迹不一致");
-                glyph.top = float(top.toDouble() * glyphs.dpr);
-                glyph.bottom = float(bottom.toDouble() * glyphs.dpr);
+                // Vertical readings wipe over ink. Keep the original metrics for overlap checks.
+                const double pad = cell.value("font_embolden_px").toDouble() * .5;
+                glyph.top = float((top.toDouble() - pad) * glyphs.dpr);
+                glyph.bottom = float((bottom.toDouble() + pad) * glyphs.dpr);
                 inkTop = std::min(inkTop, top.toDouble());
                 inkBottom = std::max(inkBottom, bottom.toDouble());
             } else if (cell.contains("wipe_top") || cell.contains("wipe_bottom") || cell.contains("vertical_rotation_pivot")) {
