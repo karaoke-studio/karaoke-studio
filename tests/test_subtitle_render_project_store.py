@@ -50,6 +50,7 @@ from krok_helper.subtitle_render.settings.preferences import (  # noqa: E402
     APP_LOCAL_ONLY_OUTPUT_FIELDS,
     AppOutputPreferenceValues,
     AppPreferenceSaveInput,
+    EffectViewPreferences,
     app_default_style_to_dict,
     load_app_preferences,
     load_app_runtime_preferences,
@@ -709,6 +710,7 @@ def test_app_runtime_preferences_normalize_persisted_values():
             },
             "selected_scheme_key": "custom:标题",
             "preview_splitter_ratio": 2.0,
+            "effect_view": {"collapsed": "yes", "pinned": "false", "height": 20000},
             "auto_save": {"enabled": 0, "interval_minutes": "99"},
             "backup": {"history_count": "bad"},
         },
@@ -736,6 +738,7 @@ def test_app_runtime_preferences_normalize_persisted_values():
     }
     assert loaded.selected_scheme_key == "custom:标题"
     assert loaded.preview_splitter_ratio == 0.85
+    assert loaded.effect_view == EffectViewPreferences()
     assert loaded.auto_save_enabled is False
     assert loaded.auto_save_interval_minutes == 60
     assert loaded.project_backup_count == 5
@@ -749,6 +752,7 @@ def test_app_runtime_preferences_fall_back_for_malformed_sections():
             "guide_replacement": "bad",
             "selected_scheme_key": "",
             "preview_splitter_ratio": False,
+            "effect_view": [],
             "auto_save": "bad",
             "backup": 3,
         },
@@ -762,6 +766,7 @@ def test_app_runtime_preferences_fall_back_for_malformed_sections():
     assert loaded.guide_replacement == {}
     assert loaded.selected_scheme_key == "global"
     assert loaded.preview_splitter_ratio == 0.15
+    assert loaded.effect_view == EffectViewPreferences()
     assert loaded.auto_save_enabled is True
     assert loaded.auto_save_interval_minutes == 5
     assert loaded.project_backup_count == 5

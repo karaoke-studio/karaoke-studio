@@ -11,7 +11,10 @@ from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from qfluentwidgets import PushButton as FluentPushButton
+from qfluentwidgets import (
+    FluentIcon as FIF, PushButton as FluentPushButton, TransparentPushButton,
+    TransparentToggleToolButton, TransparentToolButton,
+)
 
 from krok_helper.subtitle_render.domain.effect_catalog import SING_OPTIONS, animation_selection, effect_label, effect_options
 from krok_helper.subtitle_render.domain.line_effects import LINE_OPTION_FIELDS, LineEffects, style_with_line_effects
@@ -21,6 +24,7 @@ from krok_helper.subtitle_render.domain.timing import (
     default_post_filter, extra_singing_particles, visual_direction_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
 from krok_helper.ui_kit import ElidedLabel
 from ..controls.effect_fields import EffectSection
 from ..controls.effect_preview import make_effect_preview_combo
@@ -33,7 +37,8 @@ from ..controls.grouped_animation_combo import (
 from ..controls.inputs import WheelFocusedComboBox
 from ..controls.layout import compact_property_control
 from ..controls.page_navigation import PropertyPageNavigation
-from ..text import add_choice, bind, caption, t
+from ..controls.roll_widgets import AdaptiveRow
+from ..text import add_choice, bind, caption, icon_tip, t
 from .cell_effects import ImageFields, MotionFields, ParticleFields, wipe_overrides
 from .post_filter_stack import PostFilterStackEditor, post_filter_stack_label
 from .timing import timing_spin
@@ -525,7 +530,7 @@ class EffectScopeBar(QWidget):
     scopeChanged = pyqtSignal(str)
     followRequested = pyqtSignal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, presets: tuple[QWidget, QLabel], parent: QWidget) -> None:
         super().__init__(parent)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -536,13 +541,38 @@ class EffectScopeBar(QWidget):
         self.pill.addItem("lines", "选中的行")
         self.pill.setCurrentItem("all")
         self.pill.currentItemChanged.connect(self.scopeChanged)
+        self.presets, self._preset_label = presets
+        self._view_state = None
+        tools = QWidget(self)
+        row = QHBoxLayout(tools)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        row.addStretch()
+        row.addWidget(self.presets)
+        self.overview = TransparentPushButton(FIF.LAYOUT, "", tools)
+        self.restore = TransparentPushButton(FIF.VIEW, "", tools)
+        bind(self.restore.setText, "展开预览")
+        self.pin = TransparentToggleToolButton(FIF.PIN, tools)
+        self.expand = TransparentToolButton(FIF.FULL_SCREEN, tools)
+        self.collapse = TransparentToolButton(FIF.HIDE, tools)
+        icon_tip(self.collapse, "收起特效预览")
+        for button in (self.overview, self.restore, self.pin, self.expand, self.collapse):
+            if button in (self.overview, self.restore):
+                button.setFixedHeight(30)
+            else:
+                button.setFixedSize(30, 30)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            row.addWidget(button)
+        header = AdaptiveRow(self, lambda: self.pill.width() + tools.sizeHint().width() + 6, spacing=6)
+        header.row.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignLeft)
+        header.row.addWidget(tools, 1)
+        root.addWidget(header)
         self.title = ElidedLabel(parent=self)
         themed(self.title, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
         self.follow_button = caption(FluentPushButton(self))
         bind(self.follow_button.setText, "全部跟随全局")
         bind(self.follow_button.setToolTip, "清除这些行单独设置的特效")
         self.follow_button.clicked.connect(self.followRequested)
-        root.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignLeft)
         summary = QHBoxLayout()
         summary.addWidget(self.title, 1)
         summary.addWidget(self.follow_button)
@@ -564,6 +594,31 @@ class EffectScopeBar(QWidget):
     def scope(self) -> str:
         return self.pill.currentRouteKey()
 
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._preset_label.setVisible(self.width() >= 560)
+        # 最窄时把空间留给「展开预览」等操作名。
+        icons = self.width() >= 380
+        if self.overview.property("hasIcon") != icons:
+            self.overview.setIcon(FIF.LAYOUT if icons else None)
+            self.restore.setIcon(FIF.VIEW if icons else None)
+
+    def sync_view(self, view: EffectViewPreferences, available: bool, beside: bool) -> None:
+        state = (view, available, beside)
+        if state == self._view_state:
+            return
+        self._view_state = state
+        self.overview.setVisible(available and not beside)
+        bind(self.overview.setText, "精简" if view.overview else "总览")
+        icon_tip(self.overview, "切换到精简特效栏" if view.overview else "显示完整特效演出轨")
+        self.restore.setVisible(available and view.collapsed)
+        for button in (self.pin, self.expand, self.collapse):
+            button.setVisible(available and not view.collapsed)
+        self.pin.setChecked(view.pinned)
+        icon_tip(self.pin, "取消特效预览吸顶" if view.pinned else "特效预览吸顶")
+        self.expand.setIcon(FIF.BACK_TO_WINDOW if view.height else FIF.FULL_SCREEN)
+        icon_tip(self.expand, "恢复自适应预览" if view.height else "放大特效预览")
+
     def set_lines(self, rows: tuple[int, ...], text: str) -> None:
         item = self.pill.items["lines"]
         source = "选中的 {count} 行" if rows else "选中的行"
@@ -582,6 +637,7 @@ class EffectScopeBar(QWidget):
     def sync_scope(self) -> None:
         lines = self.scope() == "lines"
         role = self.scope() == "role"
+        self.presets.setVisible(not lines and not role)
         self.title.setVisible(lines and self._has_lines)
         self.follow_button.setVisible(lines and self._has_lines)
         self.empty.setVisible((lines and not self._has_lines) or (role and not self.has_roles))

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QImage, QMouseEvent
-from PyQt6.QtTest import QTest
+from PyQt6.QtTest import QSignalSpy, QTest
 from PyQt6.QtWidgets import QApplication
 
 from krok_helper.subtitle_render.domain.line_effects import LineEffects
@@ -21,6 +21,7 @@ from krok_helper.subtitle_render.frontend.properties.controls import stage_feed 
 from krok_helper.subtitle_render.frontend.properties.controls.effect_stage import EffectStage
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import SkiaThumbnailService
 from krok_helper.subtitle_render.frontend.properties.controls.stage_lyrics import line_lyric, sample_lyric
+from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
 
 
 @pytest.fixture(scope="module")
@@ -524,6 +525,152 @@ def test_stage_holds_the_picture_and_says_loading_until_ready(qapp, fonts):
         widget._feed.close()
 
 
+@pytest.fixture
+def effects_panel(qapp, fonts, monkeypatch):
+    monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: True))
+    monkeypatch.setattr("krok_helper.subtitle_render.native.skia_thumbnails.SkiaThumbnailRenderer", _Renderer)
+    panel = pp.PropertyPanel()
+    panel.resize(920, 620)
+    panel.setCurrentIndex(pp.property_page_index("effects"))
+    panel.show()
+    qapp.processEvents()
+    yield panel
+    panel._effect_board.stage._feed.close()
+    panel.close()
+
+
+def test_effect_view_adapts_without_changing_selection_or_project(qapp, effects_panel):
+    panel = effects_panel
+    board = panel._effect_board
+    stage, track, jump, tools = board.stage, board.track, board.jump, board.scope_bar
+    view_changes, edits = QSignalSpy(panel.effectViewChanged), QSignalSpy(panel.styleChanged)
+    assert stage.height() == 150 and stage.width() == board.width()
+    assert stage.play_button.y() >= stage.progress.y()
+    assert track.isHidden() and jump.isVisible() and tools.overview.isVisible()
+    jump.chips["entry"].setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.keyClick(jump.chips["entry"], Qt.Key.Key_Right)
+    assert board.current() == "volume"
+    jump.chips["line_band"].click()
+    qapp.processEvents()
+    area = panel.widget(panel.currentIndex())
+    assert area.verticalScrollBar().value() == 0
+    assert board.sections["line_band"].mapTo(area.viewport(), QPoint()).y() < 280
+
+    panel.resize(1195, 620)
+    _wait(qapp, lambda: track.isVisible() and track.y() == stage.y())
+    assert jump.isHidden() and tools.overview.isHidden()
+    assert stage.geometry().right() < track.x() and stage.height() == track.height()
+    assert board.sections["line_band"].width() == board.width()
+    area.verticalScrollBar().setValue(area.verticalScrollBar().maximum())
+    assert track.mapTo(area.viewport(), QPoint()).y() == stage.mapTo(area.viewport(), QPoint()).y() == 0
+    assert jump.isHidden()
+    area.verticalScrollBar().setValue(0)
+    panel.resize(520, 620)
+    _wait(qapp, lambda: jump.isVisible() and track.isHidden())
+    assert stage.play_button.y() < stage.progress.y()
+    assert board.current() == track.current() == "line_band"
+    assert not len(view_changes) and not len(edits)
+
+
+def test_preview_controls_keep_manual_height_pin_and_overview(qapp, effects_panel):
+    panel = effects_panel
+    board = panel._effect_board
+    tools, stage = board.scope_bar, board.stage
+    edits = QSignalSpy(panel.styleChanged)
+    panel.select_effect("line_band")
+    area = panel.widget(panel.currentIndex())
+    scroll = area.verticalScrollBar()
+    tools.expand.click()
+    _wait(qapp, lambda: stage.height() == 214)
+    grip = stage._grip
+    QTest.mousePress(grip, Qt.MouseButton.LeftButton, pos=QPoint(50, 2))
+    QTest.mouseMove(grip, QPoint(50, 32))
+    QTest.mouseRelease(grip, Qt.MouseButton.LeftButton, pos=QPoint(50, 2))
+    _wait(qapp, lambda: stage.height() == 244)
+    tools.pin.click()
+    tools.overview.click()
+    panel.resize(1195, 620)
+    qapp.processEvents()
+    assert stage.width() == board.width() and board.track.y() > stage.geometry().bottom()
+    scroll.setValue(scroll.maximum())
+    assert stage.mapTo(area.viewport(), QPoint()).y() + stage.height() <= 0
+    assert board.jump.mapTo(area.viewport(), QPoint()).y() == 0
+    scroll.setValue(0)
+    tools.collapse.click()
+    qapp.processEvents()
+    assert stage.isHidden() and not stage._timer.isActive() and board._stage_slot.isHidden()
+    assert board.track.isVisible() and tools.restore.isVisible()
+    assert panel.effect_view == EffectViewPreferences(collapsed=True, pinned=False, overview=True, height=244)
+    tools.restore.click()
+    _wait(qapp, lambda: stage.isVisible() and stage.height() == 244)
+    assert not tools.pin.isChecked() and stage._timer.isActive()
+    QTest.mouseDClick(grip, Qt.MouseButton.LeftButton, pos=QPoint(50, 2))
+    _wait(qapp, lambda: stage.y() == board.track.y())
+    assert not panel.effect_view.height and panel.effect_view.overview
+    panel.resize(920, 620)
+    _wait(qapp, lambda: board.track.y() > stage.geometry().bottom())
+    tools.overview.click()
+    tools.pin.click()
+    assert panel.effect_view == EffectViewPreferences()
+    assert not len(edits)
+
+
+def test_compact_navigation_tracks_scope_selection_and_language(effects_panel, qapp, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.text import t
+
+    panel = effects_panel
+    board, tools = panel._effect_board, panel._effect_board.scope_bar
+    stage, jump = board.stage, board.jump
+    panel.set_style(Style(custom_style_schemes={"甲": SubtitleStyleScheme()}))
+    panel.set_roles(["甲"])
+    board.set_scope("role")
+    qapp.processEvents()
+    assert tools.presets.isHidden()
+    assert {key for key, chip in jump.chips.items() if chip.isVisible()} == {"entry", "sing", "exit", "image"}
+    jump.chips["sing"].click()
+    assert board.roles.sections["sing"].isVisible()
+    board.set_scope("lines")
+    assert tools.empty.isVisible() and not any(w.isVisible() for w in (stage, jump, tools.pin))
+    track = TimingTrack(lines=[TimingLine(chars=[TimingChar("字", i)], end_ms=i + 500) for i in (0, 1000)])
+    panel.set_effect_lines((0, 1), (LineEffects(), LineEffects()), track)
+    stage.picker.next.click()
+    assert not jump.chips["line_band"].isEnabled()
+    assert tools.presets.isHidden() and stage.isVisible()
+    tools.pin.click()
+    style_edits, line_edits = QSignalSpy(panel.styleChanged), QSignalSpy(panel.lineEffectsEdited)
+    view_changes = QSignalSpy(panel.effectViewChanged)
+    for locale in ("en_US", "ja_JP", "zh_CN"):
+        before = len(view_changes)
+        catalog = None if locale == "zh_CN" else localization.load_catalog(locale)
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        pp.retranslate_properties(panel)
+        for width in (320, 620, 920):
+            panel.resize(width, 700)
+            # 切换语言时选行文字和按钮会分别请求重新排版。
+            _wait(qapp, lambda: stage.picker.width() >= stage.picker.sizeHint().width()
+                  and jump.height() == board._nav_slot.height() == jump.height_for(board.width())
+                  and jump.geometry().bottom() < board.lines.sections["sing"].y())
+            assert tools.pin.toolTip() == tools.pin.accessibleName() == t("特效预览吸顶")
+            assert jump.chips["sing"].text() == t("唱字动画")
+            assert board.preview_row() == 1 and board.current() == "sing"
+            assert all(jump.rect().contains(chip.geometry()) and chip.width() > chip.text_width()
+                       for chip in jump.chips.values())
+        board.set_scope("all")
+        assert tools.presets.isVisible() and len(view_changes) == before
+        tools.collapse.click()
+        panel.resize(320, 700)
+        for overview in (False, True):
+            assert panel.effect_view.overview is overview
+            _wait(qapp, lambda: all(button.width() >= button.sizeHint().width()
+                                    for button in (tools.overview, tools.restore)))
+            tools.overview.click()
+        tools.restore.click()
+        board.set_scope("lines")
+        assert len(view_changes) == before + 4
+    assert not len(style_edits) and not len(line_edits)
+
+
 def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch):
     monkeypatch.setattr(SkiaThumbnailService, "enabled", staticmethod(lambda: True))
     monkeypatch.setattr("krok_helper.subtitle_render.native.skia_thumbnails.SkiaThumbnailRenderer", _Renderer)
@@ -562,7 +709,7 @@ def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch)
         _wait(qapp, lambda: not board.stage._settle.isActive())
         revision = board.stage._revision
         bar.setValue(top() + 20)
-        assert top() == 0 and board.stage.height() == board._stage_slot.height() - 20  # 边滚边收，不会突然跳变
+        assert top() == 0 and board.stage.height() == board._stage_slot.height() == 150
         bar.setValue(bar.maximum())
         assert pinned()
         bar.setValue(0)
@@ -570,6 +717,13 @@ def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch)
         assert board.stage.geometry() == board._stage_slot.geometry()
         _wait(qapp, lambda: not board.stage._settle.isActive())
         assert board.stage._revision == revision  # 只裁掉空白，不重新渲染
+        # 手动放大后纵向空间不足时逐渐裁掉空白，回到顶部恢复用户选的高度。
+        board._resize_preview(360)
+        qapp.processEvents()
+        bar.setValue(top() + 10)
+        assert top() == 0 and board.stage.height() == 350
+        bar.setValue(0)
+        assert board.stage.height() == panel.effect_view.height == 360
         # 很矮的窗口里不固定，留出地方看设置。
         panel.resize(520, 260)
         qapp.processEvents()
@@ -620,6 +774,7 @@ def test_effect_names_stay_in_reach_while_long_settings_scroll(qapp, fonts, monk
     monkeypatch.setattr("krok_helper.subtitle_render.native.skia_thumbnails.SkiaThumbnailRenderer", _Renderer)
     panel = pp.PropertyPanel()
     try:
+        panel.set_effect_view(EffectViewPreferences(overview=True))
         for width, height in ((520, 480), (620, 700)):
             panel.resize(width, height)
             panel.setCurrentIndex(pp.property_page_index("effects"))

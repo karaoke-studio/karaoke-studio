@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 from krok_helper.subtitle_render.frontend.main_window import (  # noqa: E402
     SubtitleRenderWindow,
 )
+from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences  # noqa: E402
 from krok_helper.subtitle_render.frontend.dialogs.guide_replacement import (  # noqa: E402
     last_bitmap_settings,
 )
@@ -129,6 +130,7 @@ def _polluted_payload(recent_project: str) -> dict:
         "guide_replacement": {"marker": "→", "non_prefix": True},
         "selected_scheme_key": "custom:标题",
         "preview_splitter_ratio": 0.7,
+        "effect_view": {"collapsed": True, "pinned": False, "height": 260, "overview": True},
         "auto_save": {"enabled": False, "interval_minutes": 30},
         "backup": {"history_count": 12},
         "output": {
@@ -195,6 +197,8 @@ def test_reset_restores_every_memory_category(
     assert window._selected_scheme_key == "global"
     assert window._property_panel.current_scheme_key() == "global"
     assert settings.data["preview_splitter_ratio"] == pytest.approx(0.4)
+    assert settings.data["effect_view"] == asdict(EffectViewPreferences())
+    assert window._property_panel.effect_view == EffectViewPreferences()
     assert settings.data["auto_save"] == {"enabled": True, "interval_minutes": 5}
     assert settings.data["backup"]["history_count"] == 5
     output = settings.data["output"]
@@ -224,6 +228,24 @@ def test_reset_restores_every_memory_category(
     # 预设库在内存与面板两侧都原样保留。
     assert set(window._style_presets) == {"preset-1"}
     assert set(window._property_panel.preset_schemes) == {"preset-1"}
+
+
+def test_effect_view_survives_restart_without_project_edits(make_window, settings):
+    window = make_window()
+    panel = window._property_panel
+    board = panel._effect_board
+    undo = list(window._undo_stack)
+    board.scope_bar.pin.click()
+    board.scope_bar.overview.click()
+    board._resize_preview(244)
+    board.scope_bar.collapse.click()
+    view = EffectViewPreferences(collapsed=True, pinned=False, overview=True, height=244)
+    assert panel.effect_view == view
+    assert window._undo_stack == undo and not window._project_session.dirty
+    window._flush_persisted_state_save()
+    assert settings.data["effect_view"] == asdict(view)
+    second = make_window()
+    assert second._property_panel.effect_view == view
 
 
 def test_reset_restores_layout_presets_to_factory(

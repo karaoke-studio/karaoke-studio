@@ -437,6 +437,7 @@ from krok_helper.subtitle_render.settings.property_controllers import (
 from krok_helper.subtitle_render.settings.preferences import (
     AppOutputPreferenceValues,
     AppPreferenceSaveInput,
+    EffectViewPreferences,
     LoadedAppPreferences,
     BUILTIN_SCHEME_STYLE_FIELDS as _BUILTIN_SCHEME_STYLE_FIELDS,
     DEFAULT_AUTO_SAVE_INTERVAL_MINUTES,
@@ -4275,6 +4276,8 @@ class SubtitleRenderWindow(QWidget):
         self._transport_bar = controls.transport_bar
         self._lyrics_panel = controls.lyrics_panel
         self._property_panel = controls.property_panel
+        self._property_panel.set_effect_view(self._effect_view)
+        self._property_panel.effectViewChanged.connect(self._on_effect_view_changed)
         self._property_panel.set_layout_order(self._layout_order)
         self._lyrics_panel.set_layout_order(self._layout_order)
         self._property_panel.set_roll_defaults(self._roll_defaults)
@@ -12834,6 +12837,9 @@ class SubtitleRenderWindow(QWidget):
             finally:
                 self._loading_project = was_loading_project
         self._preview_splitter_ratio = loaded.preview_splitter_ratio
+        self._effect_view = loaded.effect_view
+        if hasattr(self, "_property_panel"):
+            self._property_panel.set_effect_view(self._effect_view)
         self._auto_save_enabled = loaded.auto_save_enabled
         self._auto_save_interval_minutes = loaded.auto_save_interval_minutes
         self._project_backup_count = loaded.project_backup_count
@@ -13047,11 +13053,19 @@ class SubtitleRenderWindow(QWidget):
         self._screen_settings = loaded.screen
         self._selected_scheme_key = loaded.selected_scheme_key
         self._preview_splitter_ratio = loaded.preview_splitter_ratio
+        self._effect_view = loaded.effect_view
+        if hasattr(self, "_property_panel"):
+            self._property_panel.set_effect_view(self._effect_view)
         self._auto_save_enabled = loaded.auto_save_enabled
         self._auto_save_interval_minutes = loaded.auto_save_interval_minutes
         self._project_backup_count = loaded.project_backup_count
         if loaded.changed:
             self._save_persisted_state()
+
+    def _on_effect_view_changed(self, view: EffectViewPreferences) -> None:
+        self._effect_view = view
+        self._schedule_persisted_state_save()
+
     def _on_preview_splitter_moved(self, _pos: int, _index: int) -> None:
         sizes = self._preview_splitter.sizes()
         total = sum(sizes)
@@ -13136,6 +13150,7 @@ class SubtitleRenderWindow(QWidget):
             guide_replacement=last_bitmap_settings(),
             selected_scheme_key=self._selected_scheme_key,
             preview_splitter_ratio=self._preview_splitter_ratio,
+            effect_view=self._effect_view,
             auto_save_enabled=self._auto_save_enabled,
             auto_save_interval_minutes=self._auto_save_interval_minutes,
             project_backup_count=self._project_backup_count,

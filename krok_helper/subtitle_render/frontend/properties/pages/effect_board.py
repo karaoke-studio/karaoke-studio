@@ -5,15 +5,18 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSignalBlocker, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from krok_helper.subtitle_render.domain.models import TITLE_SCHEME_NAME
 from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, TimingTrack, visual_direction_field,
 )
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
 from ..controls.effect_fields import EffectSection
 from ..controls.effect_jump import EffectJumpBar
 from ..controls.effect_stage import EffectStage
@@ -29,8 +32,10 @@ from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_la
 # 入场和退场共用一组粒子设置，唱字和扫字线各有自己的一组。
 PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing": "sing", "scanline": "scanline"}
 _CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade"}
-_PINNED_SHARE = .36
-"""舞台停在顶端时占可视高度的比例。"""
+_SIDE_BY_SIDE_WIDTH = 1040
+"""按属性面板的可用宽度判断，给舞台和演出轨各留约 500 像素。"""
+_PREVIEW_HEIGHT = 150
+_LARGE_HEIGHT = EffectStage.height_for(_SIDE_BY_SIDE_WIDTH)
 _SETTINGS_ROOM = 120
 """连这点高度都留不出来时不固定，否则看不到设置。"""
 _PIN_GAP = 6
@@ -50,18 +55,26 @@ class EffectBoard(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
-        self.scope_bar = EffectScopeBar(self)
-        self.scope_bar.scopeChanged.connect(self._on_scope_changed)
-        root.addWidget(self.scope_bar)
-        # 设置较长时舞台跟着停在页面顶端，所以不交给布局，只在布局里占位。
+        bar = self.scope_bar = EffectScopeBar(host._make_effect_preset_bar(), self)
+        bar.scopeChanged.connect(self._on_scope_changed)
+        bar.overview.clicked.connect(lambda: self._change_view(overview=not host.effect_view.overview))
+        bar.collapse.clicked.connect(lambda: self._change_view(collapsed=True))
+        bar.restore.clicked.connect(lambda: self._change_view(collapsed=False))
+        bar.expand.clicked.connect(lambda: self._change_view(height=0 if host.effect_view.height else _LARGE_HEIGHT))
+        bar.pin.clicked.connect(lambda checked: self._change_view(pinned=checked))
+        root.addWidget(bar)
+        # 布局只负责占位，滚动时舞台和导航可在占位之外吸顶。
+        self._has_target = True
+        self._beside = False
         self._stage_slot = QWidget(self)
-        self._stage_slot.hide()
+        self._nav_slot = QWidget(self)
         root.addWidget(self._stage_slot)
+        root.addWidget(self._nav_slot)
+        self._seam = QFrame(self)
+        themed(self._seam, lambda: f"background: {palette().shell_bg};")
         self.stage: EffectStage | None = None
         self.track = EffectTrack(self)
-        root.addWidget(self.track)
         self.jump = EffectJumpBar(self.track, self)
-        self.jump.jumped.connect(self._reveal_later)
         self.jump.topRequested.connect(lambda: self._scroll_to(0))
         self._scroll_motion: QPropertyAnimation | None = None
         for section in sections.values():
@@ -118,9 +131,14 @@ class EffectBoard(QWidget):
         self._current = ""
         self._follows_scroll = False
         self.track.selected.connect(self.select)
+        for tile in self.track.tiles.values():
+            tile.clicked.connect(self._reveal_later)
         if SkiaThumbnailService.enabled():
-            self._add_stage(EffectStage(self))
+            stage = EffectStage(self)
+            stage.enable_resizing(self._resize_preview)
+            self._add_stage(stage)
         self.track.set_current("entry")
+        self.sync_view()
 
     # ------------------------------------------------------------------ 编辑范围
 
@@ -164,6 +182,7 @@ class EffectBoard(QWidget):
         self.scope_bar.sync_scope()
         self.track.set_role_scope(role)
         self.track.tiles["line_band"].setEnabled(not lines)
+        self.jump.sync()
         if self._current not in self.track.active_keys() or (lines and self._current == "line_band"):
             self.track.set_current("entry")
         if not role:
@@ -174,10 +193,8 @@ class EffectBoard(QWidget):
         self._show_section()
 
     def _show_track(self, visible: bool) -> None:
-        self.track.setVisible(visible)
-        if self.stage is not None:
-            self.stage.setVisible(visible)
-            self._stage_slot.setVisible(visible)
+        self._has_target = visible
+        self.sync_view()
 
     def _all_sections(self):
         yield from self.sections.values()
@@ -241,6 +258,7 @@ class EffectBoard(QWidget):
         shown["line_band"] = states["line_band"]._replace(value=t("跟随全局"), own=False)
         self.track.set_states(shown)
         bind(self.track.tiles["line_band"].setToolTip, "行背景带只能对全部歌词设置")
+        self.jump.sync()
         self.scope_bar.sync(self.lines.follows_all())
         self._sync_stage()
 
@@ -248,9 +266,37 @@ class EffectBoard(QWidget):
 
     def _add_stage(self, stage: EffectStage) -> None:
         self.stage = stage
-        self._stage_slot.show()
         stage.set_source(self.stage_lyric)
         stage.picker.picked.connect(self._on_stage_picked)
+
+    def _change_view(self, **changes) -> None:
+        view = replace(self._host.effect_view, **changes)
+        if view != self._host.effect_view:
+            self._host.set_effect_view(view)
+            self._host.effectViewChanged.emit(view)
+
+    def _resize_preview(self, height: int) -> None:
+        if height:
+            height = max(EffectViewPreferences.MIN_HEIGHT, min(height, EffectViewPreferences.MAX_HEIGHT))
+        self._change_view(height=height)
+
+    def sync_view(self) -> None:
+        """只记手动选择。自适应时，窄面板默认用特效名，宽面板直接并排显示演出轨。"""
+        view = self._host.effect_view
+        available = self.stage is not None and self._has_target
+        preview = available and not view.collapsed
+        self._beside = preview and not view.height and self.width() >= _SIDE_BY_SIDE_WIDTH
+        full = self.stage is None or self._beside or view.overview
+        self.scope_bar.sync_view(view, available, self._beside)
+        self._stage_slot.setVisible(preview)
+        self._stage_slot.setFixedHeight(view.height or (self.track.height() if self._beside else _PREVIEW_HEIGHT))
+        self._nav_slot.setVisible(self._has_target and not self._beside)
+        self._nav_slot.setFixedHeight(self.track.height() if full else self.jump.height_for(self.width()))
+        self._seam.setVisible(self._beside)
+        self.track.setVisible(self._has_target and full)
+        if self.stage is not None:
+            self.stage.setVisible(preview)
+        self._place_pinned()
 
     def _sync_stage(self, *_args) -> None:
         if self.stage is None:
@@ -307,37 +353,61 @@ class EffectBoard(QWidget):
             self._sample_role = str(new or "")
 
     def _place_pinned(self, *_args) -> None:
-        """向下滚动后，舞台停在顶端；演出轨也滚出去时，舞台下面换成一排特效名。"""
+        """吸顶只改变位置，不改变布局的占位。取消吸顶后仍可用特效名切换。"""
+        if not self._has_target:
+            self.jump.hide()
+            return
         area = self._scroll_area()
         room = area.viewport().height() if area is not None else 0
-        view_top = -self.mapTo(area.viewport(), QPoint(0, 0)).y() if area is not None else 0
-        bottom = view_top
-        if self.stage is not None:
-            slot = self._stage_slot
-            top, height = slot.y(), slot.height()
-            passed = view_top - top
-            smallest = min(self.stage.COMPACT_HEIGHT, height)
-            # 窗口不高时边滚边裁掉歌词上下的空白，大半高度仍留给设置。
-            if passed > 0 and room >= smallest + _SETTINGS_ROOM:
-                height = max(height - passed, min(max(smallest, round(room * _PINNED_SHARE)), height))
-                top = min(top + passed, self.height() - height)
-            self.stage.setGeometry(slot.x(), top, slot.width(), height)
+        view_top = -self.mapTo(area.viewport(), QPoint()).y() if area is not None else 0
+        width = self.width()
+        bar_height = self.jump.height_for(width)
+        edge = view_top
+        if self.stage is not None and not self._stage_slot.isHidden():
+            top, height = self._stage_slot.y(), self._stage_slot.height()
+            # 矮窗口优先留出设置区。滚动时逐渐裁掉多余空间，滚回去恢复所选高度。
+            limit = room - _SETTINGS_ROOM - (0 if self._beside else bar_height + _PIN_GAP)
+            minimum = height if self._beside else EffectViewPreferences.MIN_HEIGHT
+            if not self._beside and not self._host.effect_view.height:
+                limit = min(limit, max(minimum, round(room * .36)))
+            if self._host.effect_view.pinned and limit >= minimum and view_top > top:
+                height = max(height - (view_top - top), min(height, limit))
+                top = min(view_top, self.height() - height)
+                edge = top + height
+            stage_width = width
+            if self._beside:
+                gap = self.layout().spacing()
+                stage_width = round((width - gap) * .48)
+                self._seam.setGeometry(stage_width, top, gap, height)
+                self._seam.raise_()
+                self.track.setGeometry(stage_width + gap, top, width - stage_width - gap, height)
+                self.track.raise_()
+            self.stage.setGeometry(0, top, stage_width, height)
             self.stage.raise_()
-            if not self.stage.isHidden():
-                bottom = max(bottom, top + height)
-        gap = _PIN_GAP if bottom > view_top else 0
-        height = gap + self.jump.height_for(self.width())
-        # 入场到退场那两排滚到这一排要占的位置时就换过来，不等整个演出轨都滚走。
-        shown = (area is not None and not self.track.isHidden()
-                 and self.track.y() + self.track.tiles["image"].y() <= bottom + height
-                 and room >= bottom - view_top + height + _SETTINGS_ROOM / 2)
-        if shown:
-            self.jump.pin(min(bottom, self.height() - height), self.width(), gap)
-        self.jump.setVisible(shown)
+        if not self._beside and not self.track.isHidden():
+            self.track.setGeometry(self._nav_slot.geometry())
+        if self.track.isHidden():
+            # 精简栏本身就是主导航。取消预览吸顶时，等它滚到顶端才固定。
+            top = self._nav_slot.y()
+            if room >= bar_height + _SETTINGS_ROOM:
+                top = max(top, edge)
+        elif (not (self._beside and edge > view_top)
+              and self.track.y() + self.track.tiles["image"].y() <= edge + bar_height
+              and room >= edge - view_top + bar_height + _SETTINGS_ROOM / 2):
+            top = edge
+        else:
+            self.jump.hide()
+            return
+        gap = _PIN_GAP if top == edge and edge > view_top else 0
+        self.jump.top_button.setVisible(view_top > 0)
+        self.jump.pin(top, width, gap)
+        self.jump.show()
 
     def _reveal_later(self) -> None:
         """换特效后设置区长短变了，等排好再滚到它的开头。"""
-        QTimer.singleShot(0, self._reveal_section)
+        area = self._scroll_area()
+        if area is not None and area.verticalScrollBar().value() > 0:
+            QTimer.singleShot(0, self._reveal_section)
 
     def _reveal_section(self) -> None:
         area = self._scroll_area()
@@ -350,7 +420,8 @@ class EffectBoard(QWidget):
         for _ in range(3):  # 滚动后舞台会变矮、特效名会出现，顶端占的高度要重新算
             view_top = -self.mapTo(area.viewport(), QPoint(0, 0)).y()
             pinned = [widget.geometry().bottom() + 1 - view_top
-                      for widget in (self.stage, self.jump) if widget is not None and not widget.isHidden()]
+                      for widget in (self.stage, self.jump)
+                      if widget is not None and not widget.isHidden() and widget.y() >= view_top]
             area.verticalScrollBar().setValue(page_y - max(pinned, default=0) - self.layout().spacing())
 
     def _scroll_to(self, value: int) -> None:
@@ -380,8 +451,8 @@ class EffectBoard(QWidget):
             area.verticalScrollBar().valueChanged.connect(self._place_pinned)
             area.viewport().installEventFilter(self)
             self._stage_slot.installEventFilter(self)
-            self.track.installEventFilter(self)
-        self._place_pinned()
+            self._nav_slot.installEventFilter(self)
+        self.sync_view()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         # 除了占位的这一格，页面自己的可视区变高变矮也要重新算。
@@ -391,9 +462,7 @@ class EffectBoard(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if self.stage is not None:
-            self._stage_slot.setFixedHeight(self.stage.height_for(self.width()))
-        self._place_pinned()
+        self.sync_view()
 
     def current(self) -> str:
         return self._current

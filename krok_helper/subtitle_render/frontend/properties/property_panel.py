@@ -271,6 +271,7 @@ from krok_helper.subtitle_render.settings.factory_style import auto_role_colors
 from krok_helper.subtitle_render.settings.layout_presets import (
     layout_order_keys, merge_layout_order, ordered_layout_indices,
 )
+from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
 from krok_helper.subtitle_render.settings.property_controllers import (
     _BUILTIN_LAYOUT_PRESET_IDS,
     LayoutCatalogController,
@@ -826,6 +827,7 @@ def retranslate_properties(panel: QWidget) -> None:
     # Summaries include the newly translated choices. Preserve open disclosures and style values.
     if getattr(panel, "_effect_board", None) is not None:
         panel._effect_board.refresh()
+        panel._effect_board.sync_view()
     if getattr(panel, "_title_board", None) is not None:
         panel._title_board.refresh()
     for combo in panel.findChildren(WheelFocusedFontComboBox):
@@ -844,6 +846,7 @@ class PropertyPanel(ParticleControls, QWidget):
     _PAGE_SPECS = PROPERTY_PAGE_SPECS
 
     styleChanged = Signal(Style)
+    effectViewChanged = Signal(EffectViewPreferences)
     styleEditBoundary = Signal()
     lineEffectsEdited = Signal(object, str)
     """特效页改了选中的行：每行的新 ``LineEffects``，以及改动的控件名。"""
@@ -944,6 +947,7 @@ class PropertyPanel(ParticleControls, QWidget):
         # 粒子参数正在编辑哪一类：anim / sing / scanline，由演出轨选中的特效
         # 决定。三类粒子的颜色/尺寸/数量独立保存，这个值不写进样式。
         self._fx_target = "sing"
+        self.effect_view = EffectViewPreferences()
         # 字重下拉最近一次重建对应的（字体库代际, 字体族），按槽位。
         # 代际或字体族变化才整表 clear+重填；选项不变时只调整选中项。
         # 改字号/颜色等操作会高频走到这里，全部发生在 UI 线程。
@@ -3563,6 +3567,13 @@ class PropertyPanel(ParticleControls, QWidget):
     def _make_effect_board(self) -> QWidget:
         return self._effects_page_builder.make_effect_board()
 
+    def set_effect_view(self, view: EffectViewPreferences) -> None:
+        """启动、恢复默认偏好时特效页可能还在等待构建。"""
+        self.effect_view = view
+        board = getattr(self, "_effect_board", None)
+        if board is not None:
+            board.sync_view()
+
     def select_effect(self, key: str) -> None:
         """在特效页选中一个特效（键见 ``effect_track.SLOTS``）。"""
         self._effect_board.select(key)
@@ -5898,14 +5909,15 @@ class PropertyPanel(ParticleControls, QWidget):
         except Exception:  # noqa: BLE001 - only an informational note
             return {}
 
-    def _make_effect_preset_bar(self) -> QFrame:
+    def _make_effect_preset_bar(self) -> tuple[QFrame, QLabel]:
         """特效页顶部的预设条：与角色/布局导航同款的紧凑图标按钮。"""
         bar = QFrame(self)
         bar.setObjectName("SubtitleEffectPresetNavigation")
         row = QHBoxLayout(bar)
         row.setContentsMargins(10, 4, 6, 4)
         row.setSpacing(3)
-        row.addWidget(caption(FluentBodyLabel("特效预设", bar)), 1)
+        label = caption(FluentBodyLabel("全局预设", bar))
+        row.addWidget(label)
         self._effect_preset_library_btn = FluentTransparentToolButton(FIF.PALETTE, bar)
         icon_tip(self._effect_preset_library_btn, "特效预设库：浏览、整理并应用已保存的特效预设")
         self._effect_preset_library_btn.clicked.connect(
@@ -5930,7 +5942,7 @@ class PropertyPanel(ParticleControls, QWidget):
                 "}"
             ),
         )
-        return bar
+        return bar, label
 
     def _save_effect_preset(self, parent: Optional[QWidget] = None) -> Optional[str]:
         """Open the save dialog; returns the saved preset id."""

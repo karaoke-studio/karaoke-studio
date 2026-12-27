@@ -1,4 +1,4 @@
-"""演出轨滚出视野后，停在页面顶端的一排特效名：不用滚回去就能换特效。"""
+"""精简特效栏：在窄面板或完整演出轨滚出视野后，用一排名字切换特效。"""
 
 from __future__ import annotations
 
@@ -24,9 +24,17 @@ class _Chip(QAbstractButton):
     def __init__(self, tile: EffectTile, parent: QWidget) -> None:
         super().__init__(parent)
         self._tile = tile
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
         self.clicked.connect(tile.click)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        steps = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1, Qt.Key.Key_Up: -1, Qt.Key.Key_Down: 1}
+        if event.key() in steps:
+            self.parentWidget().step(self, steps[event.key()])
+        else:
+            super().keyPressEvent(event)
 
     def sync(self) -> None:
         tile = self._tile
@@ -60,8 +68,12 @@ class _Chip(QAbstractButton):
         if current:
             painter.setBrush(QColor(p.accent_primary))
             painter.drawRoundedRect(box, 6, 6)
-        elif self.underMouse():
-            painter.setBrush(QColor(p.secondary_button_hover_bg))
+        elif self.underMouse() or self._tile.is_own():
+            fill = QColor(p.secondary_button_hover_bg)
+            if self._tile.is_own():
+                fill = QColor(p.accent_primary)
+                fill.setAlpha(40 if self.underMouse() else 26)
+            painter.setBrush(fill)
             painter.drawRoundedRect(box, 6, 6)
         ink = QColor(p.on_accent if current else p.text_primary if self._tile.is_on() else p.text_secondary)
         width = min(self.text_width(), self.width() - _DOT_ROOM)
@@ -105,17 +117,14 @@ class _TopButton(QAbstractButton):
 
 
 class EffectJumpBar(QWidget):
-    """放不下时排成两行；点一个名称等于点演出轨上的那一格。"""
+    """按可用宽度折行，点一个名称等于点演出轨上的那一格。"""
 
-    jumped = pyqtSignal()
     topRequested = pyqtSignal()
 
     def __init__(self, track: EffectTrack, parent: QWidget) -> None:
         super().__init__(parent)
         bind(self.setAccessibleName, "切换特效")
         self.chips = {key: _Chip(tile, self) for key, tile in track.tiles.items()}
-        for chip in self.chips.values():
-            chip.clicked.connect(lambda: self.jumped.emit())
         self.top_button = _TopButton(self)
         self.top_button.clicked.connect(self.topRequested)
         self._gap = 0
@@ -126,18 +135,37 @@ class EffectJumpBar(QWidget):
             chip.sync()
         self._place()
 
+    def step(self, source: _Chip, step: int) -> None:
+        chips = [chip for chip in self.chips.values() if chip.isVisible() and chip.isEnabled()]
+        if source in chips:
+            target = chips[(chips.index(source) + step) % len(chips)]
+            target.setFocus()
+            target.click()
+
     def _rows(self, width: int) -> list[list[_Chip]]:
-        chips = [chip for chip in self.chips.values() if not chip.isHidden()]
         room = width - 2 * _MARGIN - _CHIP_HEIGHT - _GAP
-        needed = sum(chip.text_width() + _DOT_ROOM + 8 + _GAP for chip in chips)
-        middle = len(chips) // 2
-        return [chips] if needed <= room else [chips[:middle], chips[middle:]]
+        chips = [chip for chip in self.chips.values() if not chip.isHidden()]
+        widths = {chip: chip.text_width() + _DOT_ROOM + 6 + _GAP for chip in chips}
+        rows: list[list[_Chip]] = [[]]
+        used = 0
+        for chip in chips:
+            if used and used + widths[chip] > room + _GAP:
+                rows.append([])
+                used = 0
+            rows[-1].append(chip)
+            used += widths[chip]
+        if len(rows) > 1:
+            # 在不增加高度的前提下均分，避免最后一行只有一个特效。
+            size = len(chips) / len(rows)
+            balanced = [chips[round(i * size):round((i + 1) * size)] for i in range(len(rows))]
+            if all(sum(widths[chip] for chip in row) <= room + _GAP for row in balanced):
+                return balanced
+        return rows
 
     def pin(self, top: int, width: int, gap: int) -> None:
         """停在 ``top``；与上面舞台之间的空隙也由这里盖住，不露出滚过去的内容。"""
         self._gap = gap
         self.setGeometry(0, top, width, gap + self.height_for(width))
-        self._place()
         self.raise_()
 
     def height_for(self, width: int) -> int:
@@ -148,6 +176,8 @@ class EffectJumpBar(QWidget):
         room = self.width() - 2 * _MARGIN - _CHIP_HEIGHT - _GAP
         y = self._gap + _MARGIN
         for chips in self._rows(self.width()):
+            if not chips:
+                continue
             natural = [chip.text_width() + _DOT_ROOM for chip in chips]
             spare = room - sum(natural) - _GAP * (len(chips) - 1)
             padding = min(spare / len(chips), _MAX_PADDING)

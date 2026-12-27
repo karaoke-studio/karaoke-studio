@@ -9,7 +9,7 @@ depending on Qt widgets.
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -193,6 +193,31 @@ DISCARDED_BACKUP_RETENTION_DAYS = 7
 
 
 @dataclass(frozen=True)
+class EffectViewPreferences:
+    """特效页视图，独立于工程和渲染参数。高度为 0 时随可用宽度自动排布。"""
+
+    collapsed: bool = False
+    pinned: bool = True
+    overview: bool = False
+    height: int = 0
+
+    MIN_HEIGHT = 138
+    MAX_HEIGHT = 360
+
+    @classmethod
+    def from_data(cls, raw: object) -> EffectViewPreferences:
+        if not isinstance(raw, dict):
+            return cls()
+        height = raw.get("height")
+        return cls(
+            collapsed=raw.get("collapsed") is True,
+            pinned=raw.get("pinned") is not False,
+            overview=raw.get("overview") is True,
+            height=height if type(height) is int and cls.MIN_HEIGHT <= height <= cls.MAX_HEIGHT else 0,
+        )
+
+
+@dataclass(frozen=True)
 class LoadedAppStylePreferences:
     """Normalized reusable style defaults loaded from ``settings.json``."""
 
@@ -220,6 +245,7 @@ class LoadedAppRuntimePreferences:
     guide_replacement: dict
     selected_scheme_key: str
     preview_splitter_ratio: float
+    effect_view: EffectViewPreferences
     auto_save_enabled: bool
     auto_save_interval_minutes: int
     project_backup_count: int
@@ -245,6 +271,7 @@ class LoadedAppPreferences:
     screen: ScreenSettings
     selected_scheme_key: str
     preview_splitter_ratio: float
+    effect_view: EffectViewPreferences
     auto_save_enabled: bool
     auto_save_interval_minutes: int
     project_backup_count: int
@@ -326,6 +353,7 @@ class AppPreferenceSaveInput:
     """记忆的新建工程标题布局名；给出时覆盖 index 推导的名字（可指向仅在
     布局预设库中的布局），``None`` 时按 ``app_default_style`` 的标题 index
     推导（旧行为）。"""
+    effect_view: Optional[EffectViewPreferences] = None
 
 
 @dataclass(frozen=True)
@@ -386,6 +414,7 @@ def load_app_runtime_preferences(
         guide_replacement=_guide_replacement_memory(data.get("guide_replacement")),
         selected_scheme_key=selected_scheme_key,
         preview_splitter_ratio=preview_splitter_ratio,
+        effect_view=EffectViewPreferences.from_data(data.get("effect_view")),
         auto_save_enabled=bool(auto_save.get("enabled", True)),
         auto_save_interval_minutes=_bounded_int(
             auto_save.get("interval_minutes"),
@@ -462,6 +491,7 @@ def update_app_runtime_preferences(
     auto_save_interval_minutes: int,
     project_backup_count: int,
     guide_replacement: Optional[dict] = None,
+    effect_view: Optional[EffectViewPreferences] = None,
 ) -> dict:
     """Project current runtime preferences onto a preserved settings payload."""
 
@@ -483,6 +513,10 @@ def update_app_runtime_preferences(
         else "global"
     )
     data["preview_splitter_ratio"] = round(preview_splitter_ratio, 4)
+    if effect_view is not None:
+        data["effect_view"] = merge_app_setting_field(
+            data.get("effect_view"), asdict(effect_view), key="effect_view"
+        )
     data["auto_save"] = merge_app_setting_field(
         data.get("auto_save"),
         {
@@ -959,6 +993,7 @@ def prepare_app_preferences(
         auto_chorus_auto_apply=values.auto_chorus_auto_apply,
         selected_scheme_key=values.selected_scheme_key,
         preview_splitter_ratio=values.preview_splitter_ratio,
+        effect_view=values.effect_view,
         auto_save_enabled=values.auto_save_enabled,
         auto_save_interval_minutes=values.auto_save_interval_minutes,
         project_backup_count=values.project_backup_count,
@@ -1249,6 +1284,7 @@ def load_app_preferences(
         screen=screen,
         selected_scheme_key=runtime.selected_scheme_key,
         preview_splitter_ratio=runtime.preview_splitter_ratio,
+        effect_view=runtime.effect_view,
         auto_save_enabled=runtime.auto_save_enabled,
         auto_save_interval_minutes=runtime.auto_save_interval_minutes,
         project_backup_count=runtime.project_backup_count,

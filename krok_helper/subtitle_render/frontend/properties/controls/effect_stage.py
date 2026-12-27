@@ -8,7 +8,7 @@ from typing import Callable, Optional
 
 from PyQt6.QtCore import QCoreApplication, QRect, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QGridLayout, QLabel, QSizePolicy, QToolButton, QWidget
 from qfluentwidgets import FluentIcon, Theme
 
 from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
@@ -26,6 +26,38 @@ _BACKDROP = "#11141B"
 _MAX_PIXEL_WIDTH = 1080
 _SETTLE_MS = 30
 _WAIT_NOTICE_S = .2
+
+
+class _HeightGrip(QWidget):
+    """用屏幕坐标计算拖动距离，布局在拖动中从并排切到整行也不会跳。"""
+
+    def __init__(self, stage: QWidget, resize: Callable[[int], None]) -> None:
+        super().__init__(stage)
+        self._resize = resize
+        self._origin = None
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        icon_tip(self, "拖动调整预览高度，双击恢复自适应")
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._origin = event.globalPosition().y() - self.parentWidget().height()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._origin is not None:
+            self._resize(max(1, round(event.globalPosition().y() - self._origin)))
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._origin = None
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._origin = None
+            self._resize(0)
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ARG002
+        painter = QPainter(self)
+        painter.setPen(QPen(QColor("#8490A5"), 2, cap=Qt.PenCapStyle.RoundCap))
+        painter.drawLine(self.width() // 2 - 13, 3, self.width() // 2 + 13, 3)
 
 
 class EffectStage(QWidget):
@@ -67,10 +99,10 @@ class EffectStage(QWidget):
         self.play_button.setIconSize(QSize(14, 14))
         self.play_button.clicked.connect(self.toggle_playing)
         self.picker = StagePicker(self)
-        self.loop_button = self._option("循环特效", "只循环播放所选特效出现的那一段")
+        self.loop_button = self._option("循环特效", "只循环播放所选特效出现的那一段", FluentIcon.SYNC)
         self.loop_button.setChecked(True)
         self.loop_button.toggled.connect(self._send_position)
-        self.solo_button = self._option("只看这项", "暂时不显示其他特效，不改动工程")
+        self.solo_button = self._option("只看这项", "暂时不显示其他特效，不改动工程", FluentIcon.VIEW)
         self.solo_button.toggled.connect(self._refresh_scene)
         self.progress = StageProgress(self)
         self.progress.seeked.connect(self.seek)
@@ -78,20 +110,18 @@ class EffectStage(QWidget):
         self.notice.setObjectName("EffectStageNotice")
         self.notice.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.notice.hide()
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        root.addStretch(1)
-        row = QHBoxLayout()
-        root.addLayout(row)
-        root.addWidget(self.progress)
-        row.setContentsMargins(8, 0, 8, 4)
-        row.setSpacing(4)
-        row.addWidget(self.play_button, 0, Qt.AlignmentFlag.AlignBottom)
-        row.addWidget(self.picker, 0, Qt.AlignmentFlag.AlignBottom)
-        row.addStretch(1)
-        row.addWidget(self.loop_button, 0, Qt.AlignmentFlag.AlignBottom)
-        row.addWidget(self.solo_button, 0, Qt.AlignmentFlag.AlignBottom)
+        self._grip: _HeightGrip | None = None
+        self._inline = False
+        root = QGridLayout(self)
+        root.setContentsMargins(8, 0, 8, 0)
+        root.setSpacing(4)
+        root.setRowStretch(0, 1)
+        root.setColumnStretch(2, 1)
+        root.addWidget(self.play_button, 1, 0)
+        root.addWidget(self.picker, 1, 1, Qt.AlignmentFlag.AlignVCenter)
+        root.addWidget(self.loop_button, 1, 3)
+        root.addWidget(self.solo_button, 1, 4)
+        root.addWidget(self.progress, 2, 0, 1, 5)
         # 画面总是深色底，按钮不随界面明暗变化。
         themed(self, lambda: f"""
             QToolButton {{
@@ -115,13 +145,20 @@ class EffectStage(QWidget):
         stop = self._feed.stop
         self.destroyed.connect(lambda *_: stop())
 
-    def _option(self, title: str, tip: str) -> QToolButton:
+    def _option(self, title: str, tip: str, icon: FluentIcon) -> QToolButton:
         button = caption(QToolButton(self))
         bind(button.setText, title)
+        bind(button.setAccessibleName, title)
         bind(button.setToolTip, tip)
+        button.setIcon(icon.icon(Theme.DARK))
+        button.setIconSize(QSize(14, 14))
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         button.setCheckable(True)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         return button
+
+    def enable_resizing(self, resize: Callable[[int], None]) -> None:
+        self._grip = _HeightGrip(self, resize)
 
     # ------------------------------------------------------------------ 内容
 
@@ -341,6 +378,23 @@ class EffectStage(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if self._grip is not None:
+            self._grip.setGeometry(0, self.height() - 5, self.width(), 5)
+            grid = self.layout()
+            icons_only = self.width() < 450
+            grid.setHorizontalSpacing(2 if icons_only else 4)
+            style = Qt.ToolButtonStyle
+            for button in (self.loop_button, self.solo_button):
+                button.setToolButtonStyle(style.ToolButtonIconOnly if icons_only else style.ToolButtonTextOnly)
+            # 窄舞台让进度条独占一行，避免阶段名称和选行按钮挤在一起。
+            inline = self.width() >= 660
+            if inline != self._inline:
+                self._inline = inline
+                grid.removeWidget(self.progress)
+                if inline:
+                    grid.addWidget(self.progress, 1, 2)
+                else:
+                    grid.addWidget(self.progress, 2, 0, 1, 5)
         if self.isVisible():
             self._settle.start()
 
