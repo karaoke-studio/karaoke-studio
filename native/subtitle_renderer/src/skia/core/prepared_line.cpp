@@ -410,7 +410,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (tMs < wipeEnd(cell) && !posedFront) posedFront = index;
         }
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
-            && (state.rolePose || (hasRoles && line.roleEffects[index].wave > 0.f)
+            && (state.rolePose || (hasRoles && (line.roleEffects[index].wave > 0.f || line.roleEffects[index].shine > 0.f))
                 || cell.outline || cell.outerOutline || cell.bodyPaintIndex >= 0 || lineBodyShader
                 || transform.glowAlpha > 0 || !line.glow.empty() || !line.roleGlows.empty() || line.hasStrokeFlash))
             state.animatedInk = cell.path.makeTransform(transform.matrix);
@@ -549,11 +549,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             draw(sung);
         }
     };
+    // A single cursor carries the trailing stripe across adjacent sung letters.
+    const bool hasShine = hasRoles && std::ranges::any_of(line.roleEffects,
+        [](const auto& fx) { return fx.shine > 0.f; });
+    std::optional<float> shineCenter;
     float featherFront = 0.f;
     float featherLimit = 0.f;
     std::size_t featherSegFirst = 0;
     std::size_t featherSegLast = 0;
-    if (line.wipeFeather > 0.f && !line.cells.empty()) {
+    if ((line.wipeFeather > 0.f || hasShine) && !line.cells.empty()) {
         // Follow the cell whose own clock covers the sample. The Wiping phase
         // above keeps a finished cell "wiping" until its follower ends (paint
         // order only); a timed blank follower (a sung pause before a space)
@@ -571,6 +575,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             const bool animFront = !line.vertical
                 && (utopia || (line.transformedWipe && states[w].transform.transformed));
             featherFront = animFront ? transformedEdge(w) : states[w].edge;
+            if (hasShine && !line.cells[w].path.isEmpty()) {
+                const auto center = line.cells[w].path.getBounds().center();
+                shineCenter = line.vertical ? center.x() : center.y();
+            }
             featherSegFirst = w;
             while (featherSegFirst > 0
                    && wipeEnd(line.cells[featherSegFirst - 1]) >= wipeStart(line.cells[featherSegFirst]) - 1)
@@ -618,6 +626,21 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         // The outer vector silhouette and protected rings move with the glyph.
         const bool poseStroke = drawOutline && animatedInk && (stroke->protectBody || stroke->poseWithGlyph);
         const auto posedStroke = poseStroke ? std::optional(path.makeTransform(transform.matrix)) : std::nullopt;
+        const auto phasePaint = [&](bool sung) {
+            auto shader = animatedInk ? poseGlyphShader(shaders[sung], glyph[sung], &transform.matrix)
+                                      : shaders[sung];
+            if (!sung || drawOutline || !shineCenter || index < featherSegFirst || index > featherSegLast
+                || cell.roleNoWipe.value_or(line.noWipe))
+                return shader;
+            const auto& fx = line.roleEffects[index];
+            if (fx.shine <= 0.f) return shader;
+            const auto& box = (animatedInk ? *animatedInk : cell.path).getBounds();
+            if ((line.vertical ? box.bottom() : box.right()) < featherFront - fx.em ||
+                (line.vertical ? box.top() : box.left()) > featherFront + fx.em)
+                return shader;
+            return wipeShinePaint(shader ? shader : SkShaders::Color(cell.after), featherFront,
+                                  *shineCenter, fx.em, fx.shine, line.vertical, line.wipeRightToLeft);
+        };
         const auto draw = [&](bool sung, sk_sp<SkShader> split = nullptr) {
             if (drawOutline && stroke->protectBody) {
                 const auto& body = animatedInk ? *animatedInk : cell.path;
@@ -632,8 +655,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             }
             // The path already has the pose. The canvas applies it to the shader
             // only in the unbaked path below.
-            const auto shader = split ? std::move(split)
-                : animatedInk ? poseGlyphShader(shaders[sung], glyph[sung], &transform.matrix) : shaders[sung];
+            const auto shader = split ? std::move(split) : phasePaint(sung);
             paint.setShader(shader);
             paint.setColor(shader ? SK_ColorWHITE : drawOutline ? (sung ? stroke->after : stroke->before)
                                                                : (sung ? cell.after : cell.before));
@@ -703,8 +725,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             const auto& ink = animatedInk ? *animatedInk : cell.path;
             const auto center = ink.getBounds().center();
             const auto phaseShader = [&](bool sung, SkColor color) {
-                if (!shaders[sung]) return SkShaders::Color(color);
-                return poseGlyphShader(shaders[sung], glyph[sung], animatedInk ? &transform.matrix : nullptr);
+                auto shader = phasePaint(sung);
+                return shader ? shader : SkShaders::Color(color);
             };
             SkAutoCanvasRestore keep(&canvas, true);
             draw(false, roleWavePaint(phaseShader(false, drawOutline ? stroke->before : cell.before),
@@ -758,7 +780,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             const auto cut = localWipeEdge(matrix, clipEdge, line.vertical);
             auto split = hardWipePaint(path.getBounds(), cut, line.vertical, line.wipeRightToLeft,
                 shaders[0], drawOutline ? stroke->before : cell.before,
-                shaders[1], drawOutline ? stroke->after : cell.after);
+                phasePaint(true), drawOutline ? stroke->after : cell.after);
             draw(split.sung, std::move(split.shader));
             return;
         }
