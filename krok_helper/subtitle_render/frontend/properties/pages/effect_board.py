@@ -34,7 +34,6 @@ PARTICLE_TARGETS = {"entry": "anim", "exit": "anim", "sing": "sing", "scanline":
 _CHOICE_DEFAULTS = {"entry": "fade", "exit": "fade"}
 _SIDE_BY_SIDE_WIDTH = 1040
 """按属性面板的可用宽度判断，给舞台和演出轨各留约 500 像素。"""
-_PREVIEW_HEIGHT = 150
 _LARGE_HEIGHT = EffectStage.height_for(_SIDE_BY_SIDE_WIDTH)
 _SETTINGS_ROOM = 120
 """连这点高度都留不出来时不固定，否则看不到设置。"""
@@ -277,7 +276,7 @@ class EffectBoard(QWidget):
 
     def _resize_preview(self, height: int) -> None:
         if height:
-            height = max(EffectViewPreferences.MIN_HEIGHT, min(height, EffectViewPreferences.MAX_HEIGHT))
+            height = max(EffectStage.minimum_height_for(self.width()), min(height, EffectViewPreferences.MAX_HEIGHT))
         self._change_view(height=height)
 
     def sync_view(self) -> None:
@@ -289,7 +288,8 @@ class EffectBoard(QWidget):
         full = self.stage is None or self._beside or view.overview
         self.scope_bar.sync_view(view, available, self._beside)
         self._stage_slot.setVisible(preview)
-        self._stage_slot.setFixedHeight(view.height or (self.track.height() if self._beside else _PREVIEW_HEIGHT))
+        height = self.track.height() if self._beside else EffectStage.preview_height(self.width(), view.height)
+        self._stage_slot.setFixedHeight(height)
         self._nav_slot.setVisible(self._has_target and not self._beside)
         self._nav_slot.setFixedHeight(self.track.height() if full else self.jump.height_for(self.width()))
         self._seam.setVisible(self._beside)
@@ -367,7 +367,7 @@ class EffectBoard(QWidget):
             top, height = self._stage_slot.y(), self._stage_slot.height()
             # 矮窗口优先留出设置区。滚动时逐渐裁掉多余空间，滚回去恢复所选高度。
             limit = room - _SETTINGS_ROOM - (0 if self._beside else bar_height + _PIN_GAP)
-            minimum = height if self._beside else EffectViewPreferences.MIN_HEIGHT
+            minimum = height if self._beside else EffectStage.minimum_height_for(width)
             if not self._beside and not self._host.effect_view.height:
                 limit = min(limit, max(minimum, round(room * .36)))
             if self._host.effect_view.pinned and limit >= minimum and view_top > top:

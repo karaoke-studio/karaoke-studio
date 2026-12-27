@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import threading
 import time
-from types import SimpleNamespace
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -21,6 +20,7 @@ from krok_helper.subtitle_render.frontend.properties.controls import stage_feed 
 from krok_helper.subtitle_render.frontend.properties.controls.effect_stage import EffectStage
 from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import SkiaThumbnailService
 from krok_helper.subtitle_render.frontend.properties.controls.stage_lyrics import line_lyric, sample_lyric
+from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailRow
 from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
 
 
@@ -55,7 +55,7 @@ class _Renderer:
             assert self.gate.wait(8)
         if self.fail is not None:
             raise self.fail
-        return (SimpleNamespace(rect=(0, 0, self.row_width, 100)),) if self.row_width else ()
+        return (ThumbnailRow(0, (0, 490, self.row_width, 100), 0, 0),) if self.row_width else ()
 
     def frames_at(self, times):
         self.batches.append(list(times))
@@ -126,6 +126,7 @@ def test_long_line_is_scaled_down_to_fit(qapp, fonts):
         assert first.logical_size[0] < 3000 < fitted.logical_size[0] <= 3500
         assert fitted.pixel_size[0] == first.pixel_size[0]
         assert widget._shown.scene.clip is fitted and widget._shown.scene.timeline == widget._scene.timeline
+        assert widget._shown.lyric_bounds == pytest.approx((490 * fitted.dpr, 590 * fitted.dpr))
         widget.set_source(_source(Style(font_size_px=100, fx_particle_count=3)))
         _wait(qapp, lambda: widget._shown.revision == 2)
         assert len(renderer.opened) == 3 and renderer.opened[2].logical_size == fitted.logical_size
@@ -544,7 +545,7 @@ def test_effect_view_adapts_without_changing_selection_or_project(qapp, effects_
     board = panel._effect_board
     stage, track, jump, tools = board.stage, board.track, board.jump, board.scope_bar
     view_changes, edits = QSignalSpy(panel.effectViewChanged), QSignalSpy(panel.styleChanged)
-    assert stage.height() == 150 and stage.width() == board.width()
+    assert stage.height() == 120 and stage.width() == board.width()
     assert stage.play_button.y() >= stage.progress.y()
     assert track.isHidden() and jump.isVisible() and tools.overview.isVisible()
     jump.chips["entry"].setFocus(Qt.FocusReason.TabFocusReason)
@@ -554,7 +555,7 @@ def test_effect_view_adapts_without_changing_selection_or_project(qapp, effects_
     qapp.processEvents()
     area = panel.widget(panel.currentIndex())
     assert area.verticalScrollBar().value() == 0
-    assert board.sections["line_band"].mapTo(area.viewport(), QPoint()).y() < 280
+    assert board.sections["line_band"].mapTo(area.viewport(), QPoint()).y() < 240
 
     panel.resize(1195, 620)
     _wait(qapp, lambda: track.isVisible() and track.y() == stage.y())
@@ -567,9 +568,44 @@ def test_effect_view_adapts_without_changing_selection_or_project(qapp, effects_
     area.verticalScrollBar().setValue(0)
     panel.resize(520, 620)
     _wait(qapp, lambda: jump.isVisible() and track.isHidden())
-    assert stage.play_button.y() < stage.progress.y()
+    assert stage.height() == 150 and stage.play_button.y() < stage.progress.y()
     assert board.current() == track.current() == "line_band"
     assert not len(view_changes) and not len(edits)
+
+
+def test_inline_preview_centers_the_lyric_and_readings_without_following_particles(effects_panel):
+    stage = effects_panel._effect_board.stage
+    scene = _scene(Style(font_size_px=100))
+    row = ThumbnailRow(0, (0, 490, 800, 100), 0, 0, readings=((0, 440, 60, 40),))
+    bounds = scene.lyric_bounds(row)
+    assert bounds == pytest.approx((427.5 * scene.clip.dpr, 590 * scene.clip.dpr))
+
+    # 正文框在画布中间，上方有注音。紧凑舞台保留字号，裁帧范围的变化不移动文字。
+    canvas = (stage.width(), 400)
+    image = QImage(240, 70, QImage.Format.Format_RGBA8888)
+    line = stage._frame_rect((image, (100, 155)), canvas, (155, 225))
+    assert line.width() == image.width() and line.left() == 100
+    assert 0 < line.top() == pytest.approx(stage.play_button.y() - line.bottom())
+    assert stage.play_button.y() - line.bottom() < 14
+    particle = stage._frame_rect((image, (90, 109)), canvas, (155, 225))
+    assert particle.top() + 46 == line.top()
+    # 上下双层注音超高时才等比缩放，整行仍在播放控件之上。
+    tall = QImage(240, 110, QImage.Format.Format_RGBA8888)
+    both = stage._frame_rect((tall, (100, 145)), canvas, (145, 255))
+    assert 0 < both.top() < both.bottom() < stage.play_button.y()
+    assert both.width() / both.height() == pytest.approx(tall.width() / tall.height())
+
+
+def test_small_manual_preview_height_survives_wrapping_controls(qapp, effects_panel):
+    panel = effects_panel
+    stage = panel._effect_board.stage
+    view = EffectViewPreferences.from_data({"height": 128, "pinned": False})
+    assert view.height == 128
+    panel.set_effect_view(view)
+    for width, expected in ((920, 128), (520, 138), (920, 128)):
+        panel.resize(width, 620)
+        _wait(qapp, lambda: stage.height() == expected)
+        assert panel.effect_view == view
 
 
 def test_preview_controls_keep_manual_height_pin_and_overview(qapp, effects_panel):
@@ -692,8 +728,8 @@ def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch)
         def pinned():
             """停在顶端、整块都看得到，并且大半高度留给设置。"""
             view = area.viewport().height()
-            return top() == 0 and board.stage.COMPACT_HEIGHT <= board.stage.height() <= max(
-                view * .4, board.stage.COMPACT_HEIGHT)
+            minimum = board.stage.minimum_height_for(board.width())
+            return top() == 0 and minimum <= board.stage.height() <= max(view * .4, minimum)
 
         assert top() > 0
         # 常见的窗口高度都要固定住。
@@ -709,7 +745,7 @@ def test_stage_stays_on_top_while_long_settings_scroll(qapp, fonts, monkeypatch)
         _wait(qapp, lambda: not board.stage._settle.isActive())
         revision = board.stage._revision
         bar.setValue(top() + 20)
-        assert top() == 0 and board.stage.height() == board._stage_slot.height() == 150
+        assert top() == 0 and board.stage.height() == board._stage_slot.height() == 120
         bar.setValue(bar.maximum())
         assert pinned()
         bar.setValue(0)

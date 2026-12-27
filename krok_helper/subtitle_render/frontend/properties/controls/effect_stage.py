@@ -14,6 +14,7 @@ from qfluentwidgets import FluentIcon, Theme
 from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
+from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
 from ..text import bind, caption, icon_tip, t
 from .stage_feed import FRAME_STEP_MS, StageFeed, StageFrames, StageScene, stage_scene
 from .stage_lyrics import StageLyric
@@ -162,15 +163,29 @@ class EffectStage(QWidget):
 
     # ------------------------------------------------------------------ 内容
 
-    COMPACT_HEIGHT = 100 + StageProgress.HEIGHT
-    """裁掉上下空白后的最小高度，刚好放下带注音的一行。"""
+    INLINE_WIDTH = 660
+    """播放按钮和进度条能排成一行的最小宽度。"""
+
+    @classmethod
+    def minimum_height_for(cls, width: int) -> int:
+        return EffectViewPreferences.MIN_HEIGHT if width >= cls.INLINE_WIDTH else 100 + StageProgress.HEIGHT
+
+    @classmethod
+    def preview_height(cls, width: int, requested: int) -> int:
+        """单排控制栏省下的空间留给设置。变窄后只临时补足两排控件需要的高度。"""
+        minimum = cls.minimum_height_for(width)
+        if requested:
+            return max(requested, minimum)
+        return minimum if width >= cls.INLINE_WIDTH else 112 + StageProgress.HEIGHT
 
     @staticmethod
     def height_for(width: int) -> int:
         return min(max(round(width * .26), 112), 176) + StageProgress.HEIGHT
 
     def _picture_height(self) -> int:
-        """进度条以上的部分，歌词在这里居中。"""
+        """单排时进度条控件顶部也有留白，以实际播放按钮的上沿为界。"""
+        if self._inline:
+            return max(self.play_button.y(), 1)
         return max(self.height() - StageProgress.HEIGHT, 1)
 
     def set_source(self, source: Callable[[], tuple[StageLyric, int]]) -> None:
@@ -387,7 +402,7 @@ class EffectStage(QWidget):
             for button in (self.loop_button, self.solo_button):
                 button.setToolButtonStyle(style.ToolButtonIconOnly if icons_only else style.ToolButtonTextOnly)
             # 窄舞台让进度条独占一行，避免阶段名称和选行按钮挤在一起。
-            inline = self.width() >= 660
+            inline = self.width() >= self.INLINE_WIDTH
             if inline != self._inline:
                 self._inline = inline
                 grid.removeWidget(self.progress)
@@ -400,6 +415,21 @@ class EffectStage(QWidget):
 
     # ------------------------------------------------------------------ 绘制
 
+    def _frame_rect(self, frame, canvas, bounds) -> QRectF:
+        image, (left, top) = frame
+        width, height = canvas
+        scale = self.width() / width
+        center = height / 2
+        if self._inline and bounds is not None:
+            # 单排控件上方按整行居中。只有双层注音等内容超高时才等比缩小。
+            first, last = bounds
+            center = (first + last) / 2
+            room = max(self._picture_height() - 8, 1)
+            scale = min(scale, room / max(last - first, 1))
+        x = self.width() / 2 + (left - width / 2) * scale
+        y = self._picture_height() / 2 + (top - center) * scale
+        return QRectF(x, y, image.width() * scale, image.height() * scale)
+
     def paintEvent(self, event) -> None:  # noqa: N802, ARG002
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -410,7 +440,7 @@ class EffectStage(QWidget):
         painter.drawRoundedRect(box, 8, 8)
         frame = self._shown.frame(self._ms) if self._shown is not None else None
         if frame is not None:
-            self._drawn = frame, self._shown.scene.clip.pixel_size
+            self._drawn = frame, self._shown.scene.clip.pixel_size, self._shown.lyric_bounds
         if self._shown is None or self._drawn is None:
             if self._failed:
                 painter.setPen(QColor("#DCE3F0"))
@@ -420,11 +450,8 @@ class EffectStage(QWidget):
         clip.addRoundedRect(box.adjusted(.5, .5, -.5, -.5), 7.5, 7.5)
         painter.setClipPath(clip)
         # 跳到还没画好的位置时，先留着刚才那一帧。
-        (image, (left, top)), (width, height) = self._drawn
-        scale = self.width() / width
-        # 画布高度是成片高度，舞台只露出中间放着歌词的一条。
-        top = self._picture_height() / 2 + (top - height / 2) * scale
-        painter.drawImage(QRectF(left * scale, top, image.width() * scale, image.height() * scale), image)
+        frame, canvas, bounds = self._drawn
+        painter.drawImage(self._frame_rect(frame, canvas, bounds), frame[0])
         # 往下飘的粒子会经过进度条，压暗一点，阶段名称仍然看得清。
         painter.fillRect(QRectF(0, self._picture_height(), self.width(), StageProgress.HEIGHT), QColor(17, 20, 27, 190))
 

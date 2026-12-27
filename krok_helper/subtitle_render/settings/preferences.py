@@ -201,7 +201,7 @@ class EffectViewPreferences:
     overview: bool = False
     height: int = 0
 
-    MIN_HEIGHT = 138
+    MIN_HEIGHT = 120
     MAX_HEIGHT = 360
 
     @classmethod

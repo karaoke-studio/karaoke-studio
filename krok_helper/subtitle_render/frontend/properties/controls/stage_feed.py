@@ -23,7 +23,7 @@ from krok_helper.subtitle_render.domain.role_effects import role_effects_for_sol
 from krok_helper.subtitle_render.engine.layout.display.signal import signal_lead_in_ms
 from krok_helper.subtitle_render.engine.layout.line.style import entry_animation_ms, exit_animation_ms
 from krok_helper.subtitle_render.frontend.preview.preview_options import gpu_preview_enabled
-from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailClip, crop_loop, thumbnail_style
+from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailClip, ThumbnailRow, crop_loop, thumbnail_style
 from .stage_lyrics import StageLyric
 
 _log = logging.getLogger(__name__)
@@ -118,6 +118,23 @@ class StageScene:
         now = self.clip.logical_size[0]
         return self if abs(width - now) <= now * .02 else self.widened_to(width)
 
+    def lyric_bounds(self, row: ThumbnailRow) -> tuple[float, float]:
+        """正文、上下注音和指示灯在原始帧里的纵向范围。用排版结果，避免逐帧跟随动画移动。"""
+        _, y, _, height = row.rect
+        top, bottom = y, y + height
+        if row.readings:
+            # 有些布局已在正文框外留了注音空间，另一些布局的注音直接画在框外。
+            top -= row.extra
+            padding = self.font_size / 8  # 注音框是字形边界，另外给描边和光晕留空间。
+            for _, start, _, size in row.readings:
+                top = min(top, start - padding)
+                bottom = max(bottom, start + size + padding)
+        style = self.clip.style
+        if style.lit_enabled and style.lit_style != "volume":
+            base = y + style.lit_offset_y
+            top, bottom = min(top, base - style.lit_size), max(bottom, base)
+        return top * self.clip.dpr, bottom * self.clip.dpr
+
 
 def stage_scene(
     lyric: StageLyric, pixel_width: int, font_px: float, *, output_height: int, solo: str = "", canvas_width: int = 0,
@@ -177,6 +194,7 @@ class StageFrames:
     """画一帧平均要多久。"""
     capped: bool = False
     """内存放不下整段，只留着快要播的部分。"""
+    lyric_bounds: tuple[float, float] | None = None
 
     def frame(self, ms: float):
         times = self.scene.clip.times_ms
@@ -435,10 +453,12 @@ class StageFeed(QObject):
                         continue
                     if opened != frames.revision:
                         revision = frames.revision
-                        fitted = frames.scene.fitted_to(renderer.open(frames.scene.clip))
+                        rows = renderer.open(frames.scene.clip)
+                        fitted = frames.scene.fitted_to(rows)
                         if fitted is not frames.scene:
-                            renderer.open(fitted.clip)
+                            rows = renderer.open(fitted.clip)
                             frames.scene = fitted
+                        frames.lyric_bounds = fitted.lyric_bounds(rows[0]) if rows else None
                         opened = revision
                         with self._condition:  # 编译期间还在播放，从现在的位置开始画
                             times = self._next_times() if self._frames is frames else times
