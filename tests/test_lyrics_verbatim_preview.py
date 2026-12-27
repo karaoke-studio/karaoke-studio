@@ -18,7 +18,12 @@ from krok_helper.lyrics import (
     _convert_krc_text,
     _convert_yrc_text,
     _split_verbatim_units,
+    LYRICS_PREVIEW_UNTIMED,
+    LyricsSearchCandidate,
+    UTATEN_RUBY_MARKER,
+    build_lyrics_preview,
     parse_lrc_lines,
+    remove_lrc_timestamps,
 )
 
 GERMAN_LINE = "Wir im fernen Vaterland geboren"
@@ -92,3 +97,43 @@ def test_cjk_char_verbatim_import_keeps_every_character() -> None:
         if ch.timestamps
     ]
     assert axes == [("春", [1000]), ("日", [1500]), ("影", [1900])]
+
+
+@pytest.mark.parametrize(("timed", "untimed"), [
+    ("[00:12.34]沈むように\n[00:20]二人だけの", "沈むように\n二人だけの"),
+    ("[00:12.34]沈[00:12.60]む[00:12.90]\n[00:20.00]Hello [00:20.50]world[00:21.60]", "沈む\nHello world"),
+    ("[00:01.000]<00:01.000>原<00:01.300>一<00:01.700>", "原一"),
+    # 一行挂两个开头时间＝同一句唱两遍，按时间各写一次。
+    ("[00:12.00][01:12.00]サビ\n[00:18.00]次の行\n[01:18.00]最後", "サビ\n次の行\nサビ\n最後"),
+    ("[ti:Song]\n[00:05.00]\n[00:12.00]歌詞", "歌詞"),
+])
+def test_remove_lrc_timestamps(timed: str, untimed: str) -> None:
+    assert remove_lrc_timestamps(timed) == untimed
+
+
+def test_untimed_format_leaves_utaten_lyrics_alone() -> None:
+    marked = f"{UTATEN_RUBY_MARKER}\n[ti:夜]\n[ar:甲]\n{{沈||しず}}むように\n二人だけの{{空||そら}}"
+    candidate = LyricsSearchCandidate(
+        "utaten", "UtaTen", "1", "夜", "甲", "", None, plain_lyrics=marked, lyrics_loaded=True,
+    )
+
+    preview = build_lyrics_preview(candidate, LYRICS_PREVIEW_UNTIMED)
+
+    assert preview.text == marked
+    assert not preview.timestamps_removed
+
+
+def test_untimed_format_uses_word_timed_lyrics_when_there_are_no_line_lyrics() -> None:
+    candidate = LyricsSearchCandidate(
+        "qm", "QQ音乐", "1", "夜", "甲", "", None,
+        verbatim_lyrics="[00:01.00]沈[00:01.30]む[00:01.60]", lyrics_loaded=True,
+    )
+
+    assert build_lyrics_preview(candidate, LYRICS_PREVIEW_UNTIMED).text == "沈む"
+
+
+def test_untimed_lyrics_import_without_times() -> None:
+    sentences = _import_via_sug(remove_lrc_timestamps("[00:12.00]サビの歌詞\n[00:18.00]次の行"))
+
+    assert [sentence.text for sentence in sentences] == ["サビの歌詞", "次の行"]
+    assert not any(ch.timestamps for sentence in sentences for ch in sentence.characters)

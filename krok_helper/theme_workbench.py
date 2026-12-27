@@ -1348,6 +1348,9 @@ def _lyrics_qss(p: WorkbenchPalette) -> str:
         QPushButton#LyricsCopyButton:pressed {{
             background: {p.secondary_button_pressed_bg};
         }}
+        QPushButton#LyricsCopyButton:disabled {{
+            color: {p.text_hint};
+        }}
         QCheckBox#LyricsStripIntroCheck {{
             color: {p.check_label};
             spacing: 7px;

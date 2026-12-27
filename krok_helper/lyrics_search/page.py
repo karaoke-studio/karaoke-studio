@@ -51,6 +51,7 @@ from krok_helper.lyrics import (
     LYRICS_LANGUAGE_ORIGINAL,
     LYRICS_LANGUAGE_TRANSLATION,
     LYRICS_PREVIEW_LINE,
+    LYRICS_PREVIEW_UNTIMED,
     LYRICS_PREVIEW_VERBATIM,
     LyricsPreview,
     LyricsSearchBatch,
@@ -132,6 +133,7 @@ LYRICS_SOURCE_MAP = {label: provider_ids for label, provider_ids in LYRICS_SOURC
 LYRICS_PREVIEW_MODE_OPTIONS = [
     ("按行 LRC", LYRICS_PREVIEW_LINE),
     ("按字 LRC", LYRICS_PREVIEW_VERBATIM),
+    ("无时间戳", LYRICS_PREVIEW_UNTIMED),
 ]
 
 LYRICS_PREVIEW_MODE_MAP = {label: mode for label, mode in LYRICS_PREVIEW_MODE_OPTIONS}
@@ -1058,7 +1060,10 @@ class LyricsSearchPage(QWidget):
         button = getattr(self, "import_lyrics_to_timing_button", None)
         if button is None:
             return
-        button.setEnabled(bool(preview is not None and preview.text.strip()))
+        has_lyrics = bool(preview is not None and preview.text.strip())
+        button.setEnabled(has_lyrics)
+        # The preview also shows loading and error messages; those are not lyrics to copy.
+        self.copy_lyrics_button.setEnabled(has_lyrics)
 
     def _build_lyrics_preview_hint(self, candidate: LyricsSearchCandidate, preview: LyricsPreview) -> str:
         if candidate.provider_id == "utaten" and UTATEN_RUBY_MARKER in (preview.text or ""):
@@ -1066,6 +1071,8 @@ class LyricsSearchPage(QWidget):
                 "{provider} 提供带注音的无时间戳 LRC；"
                 "导入打轴后会按 ruby 块自动连词、不会重新注音。"
             ).format(provider=_t(candidate.provider_name))
+        if preview.timestamps_removed:
+            return _t("已去掉时间戳，复制和导入打轴都不带时间。")
         if preview.used_synced_lyrics and preview.used_estimated_char_timing:
             return _t(
                 "{provider} 提供了逐行同步歌词；当前“按字 LRC”是基于相邻行时间做的轻量估算，"

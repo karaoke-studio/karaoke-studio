@@ -196,3 +196,56 @@ def test_result_columns_fit_times_and_provider_after_font_change(page):
             table.itemDelegate().initStyleOption(option, table.model().index(0, column))
             assert option.fontMetrics.horizontalAdvance(option.text) + padding <= table.columnWidth(column)
         assert table.horizontalHeader().length() <= table.viewport().width()
+
+
+def _candidate(**lyrics):
+    from krok_helper.lyrics import LyricsSearchCandidate
+
+    return LyricsSearchCandidate("test", "test", "1", "Song", "Artist", "Album", 215,
+                                 **{"lyrics_loaded": True, **lyrics})
+
+
+def _choose_untimed(widget):
+    from krok_helper.lyrics import LYRICS_PREVIEW_UNTIMED
+
+    combo = widget.lyrics_preview_mode_combo
+    combo.setCurrentIndex(combo.findData(LYRICS_PREVIEW_UNTIMED))
+    assert widget._current_lyrics_preview_mode() == LYRICS_PREVIEW_UNTIMED
+
+
+def test_untimed_format_drives_preview_copy_and_import(page, monkeypatch):
+    widget, _app = page
+    copied = []
+    monkeypatch.setattr("krok_helper.lyrics_search.page.QApplication", SimpleNamespace(
+        clipboard=lambda: SimpleNamespace(setText=copied.append),
+    ))
+    monkeypatch.setattr("krok_helper.lyrics_search.page.show_fluent_tooltip", lambda *a, **kw: None)
+    monkeypatch.setattr("krok_helper.lyrics_search.page.save_app_settings", lambda settings: None)
+    widget.lyrics_selected_candidate = _candidate(
+        line_lyrics="[00:01.00]原一\n[00:03.00]原二",
+        translation_lyrics="[00:01.00]译一\n[00:03.00]译二",
+    )
+
+    _choose_untimed(widget)
+
+    assert widget.lyrics_preview_edit.toPlainText() == "原一\n原二"
+    widget._copy_current_lyrics_preview()
+    assert copied == ["原一\n原二"]
+    tracks = widget.tracks_for_timing()
+    assert (tracks.original, tracks.translation) == ("原一\n原二", "译一\n译二")
+    assert widget._host.settings.lyrics_preview_mode == "untimed"
+
+
+def test_copy_needs_lyrics_not_a_status_message(page):
+    widget, _app = page
+    assert not widget.copy_lyrics_button.isEnabled()
+    for lyrics, enabled in (
+        ({"lyrics_loaded": False}, False),
+        ({"load_error": "加载失败"}, False),
+        ({}, False),
+        ({"plain_lyrics": "歌词"}, True),
+    ):
+        widget.lyrics_selected_candidate = _candidate(**lyrics)
+        widget._refresh_lyrics_preview()
+        assert widget.lyrics_preview_edit.toPlainText()
+        assert widget.copy_lyrics_button.isEnabled() is enabled

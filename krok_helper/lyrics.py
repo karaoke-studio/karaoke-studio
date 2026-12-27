@@ -13,7 +13,7 @@ import re
 import time
 import unicodedata
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import Callable, Protocol
 from urllib.error import HTTPError, URLError
@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 LYRICS_PREVIEW_LINE = "line"
 LYRICS_PREVIEW_VERBATIM = "verbatim"
+LYRICS_PREVIEW_UNTIMED = "untimed"
 LYRICS_LANGUAGE_ORIGINAL = "original"
 LYRICS_LANGUAGE_TRANSLATION = "translation"
 DEFAULT_LYRICS_PROVIDER_IDS = ("qm", "kg", "ne", "lrclib")
@@ -35,6 +36,7 @@ DEFAULT_LYRICS_SEARCH_LIMIT = 25
 PROVIDER_PAGE_SIZE = 25
 
 _TIMESTAMP_PATTERN = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{2,3}))?\]")
+_LEADING_TIMESTAMPS_PATTERN = re.compile(rf"(?:{_TIMESTAMP_PATTERN.pattern}[ \t]*)+")
 _TOKEN_SPLIT_PATTERN = re.compile(r"[\s\-_/\\|,.;:!?()\[\]{}'\"`~]+")
 _LRC_METADATA_LINE_PATTERN = re.compile(r"^\[(?:ar|al|au|by|offset|ti|tool):.*\]$", re.IGNORECASE)
 _LRC_ANY_TIMESTAMP_PATTERN = re.compile(r"[\[<](\d{1,3}):(\d{2})(?:[.:](\d{2,3}))?[\]>]")
@@ -145,6 +147,7 @@ class LyricsPreview:
     text: str
     used_synced_lyrics: bool
     used_estimated_char_timing: bool
+    timestamps_removed: bool = False
 
 
 @dataclass(slots=True, frozen=True)
@@ -1290,6 +1293,17 @@ def build_lyrics_preview(
     strip_intro_lines: bool = True,
     language: str = LYRICS_LANGUAGE_ORIGINAL,
 ) -> LyricsPreview:
+    if preview_mode == LYRICS_PREVIEW_UNTIMED:
+        # Line lyrics first; a source with only word timing still has its text.
+        for mode in (LYRICS_PREVIEW_LINE, LYRICS_PREVIEW_VERBATIM):
+            timed = build_lyrics_preview(
+                candidate, mode, strip_intro_lines=strip_intro_lines, language=language
+            )
+            if timed.text:
+                break
+        text = remove_lrc_timestamps(timed.text)
+        return replace(timed, text=text, timestamps_removed=text != timed.text)
+
     def filtered(text: str) -> str:
         if not strip_intro_lines:
             return text.strip()
@@ -1360,6 +1374,36 @@ def parse_lrc_lines(text: str) -> list[ParsedLrcLine]:
         for match in matches:
             lines.append(ParsedLrcLine(start_ms=_parse_timestamp_match(match), text=lyric_text))
     return sorted(lines, key=lambda line: line.start_ms)
+
+
+def remove_lrc_timestamps(text: str) -> str:
+    """Return timed lyrics as bare lines; text without timestamps is returned unchanged.
+
+    One line may carry the start of several identical lines (a repeated chorus).
+    It is written out once per start, in playback order.
+    """
+    if not _LRC_ANY_TIMESTAMP_PATTERN.search(text):
+        return text
+    rows: list[tuple[int, str]] = []
+    repeated = False
+    previous_ms = 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        body = _LRC_TIMESTAMP_TOKEN_PATTERN.sub("", line).strip()
+        if not body or _LRC_METADATA_LINE_PATTERN.match(line):
+            continue
+        stamps = [_parse_timestamp_match(match) for match in _TIMESTAMP_PATTERN.finditer(line)]
+        # Word timing puts stamps between the words; only leading ones repeat the line.
+        leading = _LEADING_TIMESTAMPS_PATTERN.match(line)
+        if leading is None or _LRC_ANY_TIMESTAMP_PATTERN.search(line, leading.end()):
+            stamps = stamps[:1]
+        starts = list(dict.fromkeys(stamps)) or [previous_ms]
+        repeated = repeated or len(starts) > 1
+        rows.extend((start, body) for start in starts)
+        previous_ms = starts[0]
+    if repeated:
+        rows.sort(key=lambda row: row[0])
+    return "\n".join(body for _start, body in rows)
 
 
 def format_lrc_timestamp(milliseconds: int) -> str:

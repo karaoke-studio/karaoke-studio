@@ -228,6 +228,10 @@
       "Word LRC",
       "文字単位 LRC"
     ],
+    "无时间戳": [
+      "Untimed",
+      "タイムタグなし"
+    ],
     "歌曲": [
       "Song",
       "曲名"
@@ -403,6 +407,10 @@
     "{provider} 提供了逐行同步歌词；当前“按字 LRC”是基于相邻行时间做的轻量估算，方便先预览卡拉 OK 节奏。": [
       "{provider} provides line timing. Word timing is estimated from adjacent lines for this karaoke preview.",
       "{provider} は行ごとの時刻を提供しています。文字単位のプレビューでは前後の行の時刻からタイミングを推定しています。"
+    ],
+    "已去掉时间戳，复制和导入打轴都不带时间。": [
+      "Timestamps removed. Copied and imported lyrics carry no timing.",
+      "タイムタグを除いて表示しています。コピーや読み込みにも時刻は付きません。"
     ],
     "{provider} 提供了同步歌词，当前优先显示这个来源的字幕。": [
       "Showing the synchronized lyrics from {provider}.",
