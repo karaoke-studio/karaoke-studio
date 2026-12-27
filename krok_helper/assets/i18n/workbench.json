@@ -2,7 +2,8 @@
   "MediaTabs": {
     "波形对齐": ["Waveform alignment", "波形合わせ"],
     "音频分离": ["Separation", "音源分離"],
-    "音频合成": ["Audio merge", "音声結合"]
+    "音频合成": ["Audio merge", "音声結合"],
+    "升降调": ["Key change", "キー変更"]
   },
   "Dialogs": {
     "确定": ["OK", "OK"],

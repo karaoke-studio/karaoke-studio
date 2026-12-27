@@ -311,6 +311,10 @@
       "Audio merge",
       "音源合成"
     ],
+    "升降调": [
+      "Key change",
+      "キー変更"
+    ],
     "{label}项目保存失败：\n{error}": [
       "Could not save the {label} project:\n{error}",
       "{label}のプロジェクトを保存できませんでした：\n{error}"

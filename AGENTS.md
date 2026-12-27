@@ -54,7 +54,7 @@ UI 的核心是 [`WORKFLOW_STEPS`](krok_helper/workflow_bar.py) 定义的 **6 �
 | 步骤 | 模块 | 实现位置 |
 |---|---|---|
 | 1 | 视频下载 | [`krok_helper/video_download/`](krok_helper/video_download/)（yt-dlp 封装） |
-| 2 | 音视频处理（波形对齐 / 音频分离 / 音频合成） | [`krok_helper/audio_processing/`](krok_helper/audio_processing/)（容器页 + `separation/` 音频分离 + `merge/` 音频合成）、[`krok_helper/alignment/`](krok_helper/alignment/)（波形对齐页）+ [`audio_alignment.py`](krok_helper/audio_alignment.py)（对齐算法） |
+| 2 | 音视频处理（波形对齐 / 音频分离 / 音频合成 / 升降调） | [`krok_helper/audio_processing/`](krok_helper/audio_processing/)（容器页 + `separation/` 音频分离 + `merge/` 音频合成 + `pitch/` 升降调）、[`krok_helper/alignment/`](krok_helper/alignment/)（波形对齐页）+ [`audio_alignment.py`](krok_helper/audio_alignment.py)（对齐算法） |
 | 3 | 歌词检索 | [`krok_helper/lyrics_search/`](krok_helper/lyrics_search/)（页面）+ [`lyrics.py`](krok_helper/lyrics.py)（检索与转换逻辑） |
 | 4 | 歌词打轴 | [`krok_helper/lyrics_timing/`](krok_helper/lyrics_timing/) — **SUG submodule**（见 §4） |
 | 5 | 字幕视频生成 | [`krok_helper/subtitle_render/`](krok_helper/subtitle_render/)（见 §9） |

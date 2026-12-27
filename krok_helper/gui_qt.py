@@ -395,11 +395,13 @@ class KrokHelperQtApp(QMainWindow):
         self._report_startup(33, "正在清理预览临时文件")
         from krok_helper.app_paths import purge_legacy_temp_dirs
         from krok_helper.audio_processing.merge.page import purge_stale_preview_files
+        from krok_helper.audio_processing.pitch.page import purge_stale_pitch_previews
         from krok_helper.subtitle_render.frontend.preview.preview_media import (
             purge_preview_cache,
         )
 
         purge_stale_preview_files()
+        purge_stale_pitch_previews()
         purge_preview_cache()
         purge_legacy_temp_dirs()
         self._update_checker: UpdateChecker | None = None
@@ -665,6 +667,7 @@ class KrokHelperQtApp(QMainWindow):
             ("视频下载", "video_download_page"),
             ("音频分离", "audio_separation_page"),
             ("音频合成", "audio_merge_page"),
+            ("升降调", "audio_pitch_page"),
             ("字幕视频生成", "subtitle_render_page"),
         ):
             if attr_name == "publish_page" and not include_publish:
@@ -1181,6 +1184,8 @@ class KrokHelperQtApp(QMainWindow):
         if self.active_module == WORKFLOW_WAVEFORM_ALIGN:
             if idle_seconds < 2 or self.audio_merge_page.playback_active():
                 return False
+            if self.audio_pitch_page.playback_active():
+                return False
             if self.align_page.preview_active() or self.audio_separation_page.is_busy():
                 return False
         elif self.active_module == WORKFLOW_LYRICS_TIMING:
@@ -1250,12 +1255,19 @@ class KrokHelperQtApp(QMainWindow):
             self, self.settings, self._save_all_settings, parent=self.page_stack, defer_layout=True,
         ))
         yield
+        from krok_helper.audio_processing.pitch import PitchPage
+
+        self.audio_pitch_page = yield from self._prepare_page(PitchPage(
+            self, self.settings, self._save_all_settings, parent=self.page_stack, defer_layout=True,
+        ))
+        yield
         self.audio_processing_page = AudioProcessingPage(
             self.align_page,
             self.audio_separation_page,
             self.settings,
             parent=self.page_stack,
             merge_page=self.audio_merge_page,
+            pitch_page=self.audio_pitch_page,
         )
         self._install_page(WORKFLOW_WAVEFORM_ALIGN, self.audio_processing_page)
         if self._settings_loaded:
@@ -2077,7 +2089,7 @@ class KrokHelperQtApp(QMainWindow):
                 timing.switchTo(editor)
             for name in (
                 "video_download_page", "align_page", "audio_separation_page",
-                "audio_merge_page", "lyrics_page", "hires_page",
+                "audio_merge_page", "audio_pitch_page", "lyrics_page", "hires_page",
             ):
                 page = getattr(self, name, None)
                 if page is not None:
@@ -2181,7 +2193,7 @@ class KrokHelperQtApp(QMainWindow):
             self._on_subtitle_project_state_changed(self.subtitle_render_page.project_state())
         for name in (
             "video_download_page", "audio_processing_page", "align_page",
-            "audio_separation_page", "audio_merge_page", "lyrics_page",
+            "audio_separation_page", "audio_merge_page", "audio_pitch_page", "lyrics_page",
             "subtitle_render_page", "hires_page", "publish_page",
         ):
             page = getattr(self, name, None)
@@ -3387,14 +3399,15 @@ class KrokHelperQtApp(QMainWindow):
         return True
 
     def _shutdown_audio_merge(self) -> None:
-        """音频合成页受控收尾：停播放、清预览临时文件。"""
-        page = getattr(self, "audio_merge_page", None)
-        if page is None:
-            return
-        try:
-            page.shutdown()
-        except Exception:
-            logging.getLogger(__name__).warning("音频合成页收尾失败", exc_info=True)
+        """音频合成页与升降调页受控收尾：停播放、清预览临时文件。"""
+        for name in ("audio_merge_page", "audio_pitch_page"):
+            page = getattr(self, name, None)
+            if page is None:
+                continue
+            try:
+                page.shutdown()
+            except Exception:
+                logging.getLogger(__name__).warning("%s 收尾失败", name, exc_info=True)
 
     def _confirm_unsaved_projects(self, event, pages=None, *, purpose: str = "exit") -> bool:
         from krok_helper.subtitle_render.contracts import SubtitleProjectState

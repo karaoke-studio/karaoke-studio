@@ -3,7 +3,8 @@
 顶部 Pivot 主导航（与全局设置一致）+ QStackedWidget：
 - 「波形对齐」：挂载既有 align_page，内容与状态完全不动；
 - 「音频分离」：挂载 AudioSeparationPage；
-- 「音频合成」：挂载 MergePage（多段拼接 + 去静音 + 接缝淡化）。
+- 「音频合成」：挂载 MergePage（多段拼接 + 去静音 + 接缝淡化）；
+- 「升降调」：挂载 PitchPage（时长不变，按半音升降）。
 
 切换内部 Tab 不清空任何页面状态；最后使用的内部 Tab 持久化到
 ``settings.pymss["last_internal_tab"]``（需求文档 §3.7）。切换只更新内存，
@@ -21,10 +22,11 @@ from krok_helper.localization import tr
 TAB_ALIGNMENT = "alignment"
 TAB_SEPARATION = "separation"
 TAB_MERGE = "merge"
+TAB_PITCH = "pitch"
 
 
 class AudioProcessingPage(QWidget):
-    """第 2 步容器。构造时传入已构建好的子页面（merge 页可选）。"""
+    """第 2 步容器。构造时传入已构建好的子页面（merge / pitch 页可选）。"""
 
     def __init__(
         self,
@@ -33,12 +35,14 @@ class AudioProcessingPage(QWidget):
         settings,
         parent: QWidget | None = None,
         merge_page: QWidget | None = None,
+        pitch_page: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._settings = settings
         self.alignment_page = alignment_page
         self.separation_page = separation_page
         self.merge_page = merge_page
+        self.pitch_page = pitch_page
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -53,6 +57,8 @@ class AudioProcessingPage(QWidget):
         ]
         if merge_page is not None:
             tabs.append((TAB_MERGE, "音频合成", FIF.MUSIC))
+        if pitch_page is not None:
+            tabs.append((TAB_PITCH, "升降调", FIF.UNIT))
         self._tab_buttons = {}
         for route, title, icon in tabs:
             self._tab_buttons[title] = self._pivot.addItem(
@@ -73,6 +79,9 @@ class AudioProcessingPage(QWidget):
         if merge_page is not None:
             self._stack.addWidget(merge_page)
             self._pages[TAB_MERGE] = merge_page
+        if pitch_page is not None:
+            self._stack.addWidget(pitch_page)
+            self._pages[TAB_PITCH] = pitch_page
         layout.addWidget(self._stack, 1)
 
         initial = self._settings_ns().get("last_internal_tab", TAB_ALIGNMENT)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from string import Formatter
@@ -26,6 +27,24 @@ DEFAULT_OFF_NAME_TEMPLATE = "{video_name}_off"
 SUPPORTED_TEMPLATE_FIELDS = {"video_name", "audio_name"}
 WINDOWS_INVALID_FILENAME_CHARS = '<>:"/\\|?*'
 FORMATTER = Formatter()
+_KEY_SUFFIX = re.compile(r"(_[+-]\d{1,2}key)(?: \(\d+\))?$")
+
+
+def key_suffix(semitones: int) -> str:
+    """升降调音频的文件名后缀，例如 ``_+2key``。"""
+    return f"_{semitones:+d}key"
+
+
+def audio_key_suffix(audio_path: Path | None) -> str:
+    """音频文件名末尾的升降调后缀，没有则为空串。重名时追加的 `` (2)`` 不算在内。"""
+    match = _KEY_SUFFIX.search(audio_path.stem) if audio_path is not None else None
+    return match.group(1) if match else ""
+
+
+def _with_key_suffix(stem: str, audio_path: Path | None) -> str:
+    """让不同调的视频各有各的名字，否则后生成的会覆盖先生成的。"""
+    suffix = audio_key_suffix(audio_path)
+    return stem if suffix in stem else f"{stem}{suffix}"
 
 
 def format_duration(seconds: float) -> str:
@@ -631,8 +650,8 @@ def resolve_output_paths(
         raise ProcessingError(SourceMessage("至少需要生成原唱或伴奏中的一个输出文件。"))
     if output_name_mode == OUTPUT_NAME_MODE_FIXED:
         return (
-            output_dir / "on_vocal.mkv" if include_on else None,
-            output_dir / "off_vocal.mkv" if include_off else None,
+            output_dir / f"{_with_key_suffix('on_vocal', on_audio_path)}.mkv" if include_on else None,
+            output_dir / f"{_with_key_suffix('off_vocal', off_audio_path)}.mkv" if include_off else None,
         )
 
     if output_name_mode == OUTPUT_NAME_MODE_VIDEO_NAME:
@@ -647,12 +666,12 @@ def resolve_output_paths(
         if include_on:
             on_template = on_name_template or DEFAULT_ON_NAME_TEMPLATE
             on_stem = render_output_stem(on_template, video_path, SourceMessage("原唱"), on_audio_path)
-            on_output = output_dir / f"{on_stem}.mkv"
+            on_output = output_dir / f"{_with_key_suffix(on_stem, on_audio_path)}.mkv"
 
         if include_off:
             off_template = off_name_template or DEFAULT_OFF_NAME_TEMPLATE
             off_stem = render_output_stem(off_template, video_path, SourceMessage("伴奏"), off_audio_path)
-            off_output = output_dir / f"{off_stem}.mkv"
+            off_output = output_dir / f"{_with_key_suffix(off_stem, off_audio_path)}.mkv"
 
         return on_output, off_output
 
@@ -668,9 +687,9 @@ def resolve_off_output_paths(
 ) -> list[Path]:
     """一条伴奏对应一个输出文件。
 
-    只放一条时沿用原来的命名（模板 / 固定名），免得改变已有用户的输出习惯；放了多条
-    才需要区分，此时用 ``{video_name}_{伴奏文件名}``——伴奏文件名本身就说明了这是哪
-    一条，比在模板结果后面再堆一截更好认。
+    只放一条时沿用原来的命名（模板 / 固定名），免得改变已有用户的输出习惯，只有升降调
+    音频会带上调号；放了多条才需要区分，此时用 ``{video_name}_{伴奏文件名}``——伴奏
+    文件名本身就说明了这是哪一条，比在模板结果后面再堆一截更好认。
     """
     if not off_vocal_paths:
         return []
@@ -695,6 +714,7 @@ def resolve_off_output_paths(
             off_name_template=off_name_template,
             include_on=False,
             include_off=True,
+            off_audio_path=off_vocal_paths[0],
         )
         assert off_output is not None
         return [off_output]

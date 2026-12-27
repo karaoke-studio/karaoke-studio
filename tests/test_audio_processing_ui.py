@@ -92,6 +92,17 @@ class TestContainerPage:
         container.switch_tab(TAB_ALIGNMENT)
         assert container.current_tab() == "alignment"
 
+    def test_pitch_tab_registered_and_persisted(self) -> None:
+        from krok_helper.audio_processing.page import TAB_PITCH
+
+        settings = AppSettings()
+        pitch = QWidget()
+        container = AudioProcessingPage(QWidget(), QWidget(), settings, merge_page=QWidget(), pitch_page=pitch)
+        container.switch_tab(TAB_PITCH)
+        assert container.current_tab() == "pitch"
+        assert settings.pymss["last_internal_tab"] == "pitch"
+        assert container.pitch_page is pitch
+
     def test_merge_tab_ignored_without_merge_page(self) -> None:
         from krok_helper.audio_processing.page import TAB_MERGE
 

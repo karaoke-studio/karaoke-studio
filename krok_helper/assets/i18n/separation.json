@@ -384,6 +384,7 @@
     "将根据当前设备重新下载 PyMSS Runtime（CPU 约数百 MB；NVIDIA CUDA 约 3–4 GB），已下载且校验通过的模型会保留。是否继续？": ["Download a new PyMSS runtime for this device (several hundred MB for CPU, around 3–4 GB for NVIDIA CUDA)? Downloaded models that pass verification will be retained.", "PyMSS ランタイムを再取得しますか（CPU は数百 MB、NVIDIA CUDA は約 3～4 GB）？ 検証済みのモデルは保持されます。"],
     "只清除工作台中保存的安装路径与配置状态，不会删除磁盘上的任何文件。是否继续？": ["Clear the workbench's saved installation paths and setup state? Files on disk will be retained.", "ワークベンチに保存したパスと設定状態を消去しますか？ ディスク上のファイルは保持されます。"],
     "音频分离完成": ["Separation complete", "音声分離が完了しました"],
+    "升降调完成": ["Key change complete", "キー変更が完了しました"],
     "文件已保存到：\n{folder}\n\n": ["Files saved to:\n{folder}\n\n", "保存先：\n{folder}\n\n"],
     "{location}请选择要放进第 6 步 Hi-Res 混流的伴奏音频：": ["{location}Select the backing tracks to send to step 6 for Hi-Res muxing:", "{location}ステップ6の Hi-Res 多重化に渡す伴奏を選んでください："],
     "放入多条伴奏时，Hi-Res 会为每条各生成一个混流视频。": ["Hi-Res creates a separate video for each backing track.", "選んだ伴奏ごとに Hi-Res 動画を作成します。"],

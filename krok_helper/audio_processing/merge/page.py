@@ -359,6 +359,8 @@ class _MergeDropZone(DropHighlight, QFrame):
     filesDropped = pyqtSignal(list)
     dragActiveChanged = pyqtSignal(bool)
 
+    #: 文案的翻译上下文，子类换文案时一并覆盖。
+    _CONTEXT = "Merge"
     _EMPTY_LABEL = "点击选择文件，或拖拽多条音频到此处"
     _FORMAT_HINT = "支持 wav / flac / mp3 / m4a / aac / ape / alac，按顺序拼接"
 
@@ -381,7 +383,7 @@ class _MergeDropZone(DropHighlight, QFrame):
         self._label = BodyLabel(self._EMPTY_LABEL, self)
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._label)
-        self._hint = bound_widget(CaptionLabel(self._FORMAT_HINT, self), "Merge")
+        self._hint = bound_widget(CaptionLabel(self._FORMAT_HINT, self), self._CONTEXT)
         self._hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._hint)
         # 图标与文字不吃鼠标事件，避免划过时拖放区悬停态闪烁。
@@ -419,15 +421,15 @@ class _MergeDropZone(DropHighlight, QFrame):
         self._hint.setStyleSheet(f"color: {_palette().text_secondary}; {plain}")
         if dragging:
             self._icon.setIcon(FIF.DOWNLOAD.icon(color=QColor(accent)))
-            self._label.setText(tr("Merge", "松开即可载入"))
+            self._label.setText(tr(self._CONTEXT, "松开即可载入"))
             self._label.setStyleSheet(emphasis)
         elif self._filled:
             self._icon.setIcon(FIF.COMPLETED.icon(color=QColor(accent)))
-            self._label.setText(tr("Merge", "继续拖入可追加素材"))
+            self._label.setText(tr(self._CONTEXT, "继续拖入可追加素材"))
             self._label.setStyleSheet(emphasis)
         else:
             self._icon.setIcon(FIF.MUSIC.icon())
-            self._label.setText(tr("Merge", self._EMPTY_LABEL))
+            self._label.setText(tr(self._CONTEXT, self._EMPTY_LABEL))
             self._label.setStyleSheet(plain)
 
     def _apply_style(self) -> None:

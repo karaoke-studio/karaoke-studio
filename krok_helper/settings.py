@@ -203,6 +203,10 @@ class AppSettings:
     # （阈值、最短静音时长、保留余量）与输出目录/格式。
     audio_merge: dict = field(default_factory=dict)
 
+    # ── 「音视频处理」模块（升降调）的设置 namespace ──
+    # 升降调页以 dict 形式读写：保留人声音色、输出目录/格式。
+    audio_pitch: dict = field(default_factory=dict)
+
     # ── 「B 站投稿」模块（bilibili_publish）的设置 namespace ──
     # 保存上次选择的分区、钉住的常用标签、标题模板（含自动填入配置）与简介/动态模板。
     bilibili_publish: dict = field(default_factory=dict)
@@ -695,6 +699,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
         subtitle_render=_safe_dict(payload.get("subtitle_render")),
         pymss=_safe_dict(payload.get("pymss")),
         audio_merge=_safe_dict(payload.get("audio_merge")),
+        audio_pitch=_safe_dict(payload.get("audio_pitch")),
         bilibili_publish=_safe_dict(payload.get("bilibili_publish")),
         project_folder=_safe_dict(payload.get("project_folder")),
     )

@@ -87,13 +87,15 @@ Linux 手动安装推荐 `.tar.xz`，可保留可执行权限和符号链接。`
 | [![视频下载页的 LEVEL 示例链接、封面、清晰度和待下载列表](assets/shot-download.png)](assets/shot-download.png) | [![LEVEL 视频与原唱的波形对齐结果，红色视频音轨向右偏移 0.738 秒](assets/shot-align.png)](assets/shot-align.png) |
 
 <details>
-<summary>还缺伴奏，或需要把几段音频拼在一起？</summary>
+<summary>还缺伴奏、需要拼接音频，或想换个调？</summary>
 
 **音频分离**可以提取人声、伴奏，或分开主唱与和声。Windows 首次使用可按向导安装 PyMSS 和推荐模型，也能复用已有 PyMSS 或 MSST-WebUI 环境。macOS 和 Linux 使用外部环境，macOS 可连接已安装的 PyMSS Studio。分离完成后，可将伴奏直接送到第 6 步。
 
 [![Windows 音频分离向导，可安装 PyMSS 和推荐模型，也可使用已有环境](assets/shot-separation-setup.png)](assets/shot-separation-setup.png)
 
 **音频合成**按列表顺序拼接片段。先在波形上裁掉多余部分，再选择直拼、留出间隔或交叉淡化，试听接缝后导出 WAV 或 FLAC。
+
+**升降调**在不改变时长的前提下，把音频升高或降低最多 6 个半音，每个调各导出一个 WAV 或 FLAC。导出后可直接送到第 6 步，按不同的调分别生成视频。所用的 FFmpeg 须带 `rubberband` 滤镜。
 
 | 选择分离任务和输出格式 | 裁剪和拼接音频片段 |
 | --- | --- |

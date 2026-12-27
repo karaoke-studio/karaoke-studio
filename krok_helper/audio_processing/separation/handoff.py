@@ -69,18 +69,19 @@ class AccompanimentHandoffDialog(ModelessDialog):
         parent: QWidget | None = None,
         *,
         source_audio: Path | None = None,
+        title: str = "音频分离完成",
     ) -> None:
         super().__init__(parent)
         self._checks: list[tuple[CheckBox, Path]] = []
         self._source_audio = source_audio if source_audio and source_audio.is_file() else None
         self._source_check: CheckBox | None = None
 
-        bind(self.setWindowTitle, "音频分离完成")
+        bind(self.setWindowTitle, title)
         if parent is not None:
             self.setWindowIcon(parent.windowIcon())
 
         layout = dialog_layout(self)
-        layout.addWidget(caption(SubtitleLabel("音频分离完成", self)))
+        layout.addWidget(caption(SubtitleLabel(title, self)))
 
         # 两条伴奏几乎总在同一个目录，把目录提到说明里，勾选项只留文件名，
         # 免得每一项都拖一条长路径。

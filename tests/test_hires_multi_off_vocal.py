@@ -38,6 +38,23 @@ class TestOffVocalOutputNaming:
         )
         assert [path.name for path in outputs] == ["残酷な天使のテーゼ-伴奏.mkv"]
 
+    @pytest.mark.parametrize(
+        "mode, template, audio, expected",
+        [
+            (OUTPUT_NAME_MODE_FIXED, None, "s_伴奏_+2key.flac", "off_vocal_+2key.mkv"),
+            (OUTPUT_NAME_MODE_VIDEO_NAME, None, "s_伴奏_-3key.flac", "残酷な天使のテーゼ_off_-3key.mkv"),
+            (OUTPUT_NAME_MODE_VIDEO_NAME, None, "s_伴奏_-3key (2).flac", "残酷な天使のテーゼ_off_-3key.mkv"),
+            (OUTPUT_NAME_MODE_TEMPLATE, "{audio_name}", "s_+2key.flac", "s_+2key.mkv"),
+            (OUTPUT_NAME_MODE_FIXED, None, "+2key版_伴奏.flac", "off_vocal.mkv"),
+        ],
+    )
+    def test_a_key_changed_accompaniment_carries_its_key(
+        self, tmp_path, video, mode, template, audio, expected
+    ) -> None:
+        """先出原调、再单独放一条升降调伴奏时，不能把原调视频覆盖掉。"""
+        outputs = resolve_off_output_paths(video, tmp_path, mode, template, [tmp_path / audio])
+        assert [path.name for path in outputs] == [expected]
+
     def test_several_accompaniments_keep_the_naming_scheme_and_add_the_audio(
         self, tmp_path, video
     ) -> None:
