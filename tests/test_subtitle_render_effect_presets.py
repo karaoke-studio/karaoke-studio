@@ -259,7 +259,7 @@ def test_default_checked_blocks_follow_project_use():
     assert used == ["animation", "scanline", "particles"]
 
 
-def test_localize_images_copies_once_and_drops_stale_files(tmp_path):
+def test_overwriting_preset_keeps_images_used_by_existing_projects(tmp_path):
     image = tmp_path / "glow.png"
     image.write_bytes(b"png")
     assets = tmp_path / "assets"
@@ -284,14 +284,14 @@ def test_localize_images_copies_once_and_drops_stale_files(tmp_path):
     # 覆盖保存刚应用过的预设：源图就在预设目录里，必须原样保留。
     again = ep.localize_effect_images(localized, assets, "p1")
     assert again["lit"]["lit_image_path"] == str(copied) and copied.is_file()
-    # 不再引用图片时清掉旧文件。
+    # 同名换图或清空预设的图片时，已套用的工程仍应读到原来的内容。
+    image.write_bytes(b"new")
+    updated = ep.localize_effect_images(blocks, assets, "p1")
+    new_image = Path(updated["lit"]["lit_image_path"])
     cleared = ep.localize_effect_images(ep.capture_effect_blocks(Style(), ["lit"]), assets, "p1")
     assert cleared["lit"]["lit_image_path"] == ""
-    assert list((assets / "p1").iterdir()) == []
-
-    ep.remove_effect_preset_assets(assets, ["p1", "../evil"])
-    assert not (assets / "p1").exists()
-
+    assert copied.read_bytes() == b"png"
+    assert new_image.read_bytes() == b"new"
 
 # ---------------------------------------------------------------------------
 # dialogs and panel
@@ -518,12 +518,10 @@ def test_library_dialog_rename_group_reorder_delete(qapp, info_bars, monkeypatch
         )
     )
     applied: list[str] = []
-    removed: list[list[str]] = []
     dialog = epd.EffectPresetLibraryDialog(
         library,
         apply_preset=lambda preset: applied.append(preset.preset_id) or True,
         save_current=lambda _owner: None,
-        remove_assets=removed.append,
     )
     try:
         assert dialog.selected_ids() == ["a"]
@@ -551,7 +549,6 @@ def test_library_dialog_rename_group_reorder_delete(qapp, info_bars, monkeypatch
         monkeypatch.setattr(epd, "fluent_question", lambda *a, **k: True)
         dialog._on_delete()
         assert [preset.preset_id for preset in library.load()] == ["c"]
-        assert removed == [["a", "b"]]
 
         dialog._group_filter.setCurrentIndex(dialog._group_filter.findData("G"))
         dialog._filter_edit.setText("zzz")

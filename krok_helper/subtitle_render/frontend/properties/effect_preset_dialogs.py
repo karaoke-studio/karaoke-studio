@@ -482,7 +482,6 @@ class EffectPresetLibraryDialog(PropertyDialog):
         *,
         apply_preset: Callable[[EffectPreset], bool],
         save_current: Callable[[QWidget], Optional[str]],
-        remove_assets: Callable[[list[str]], None] = lambda _ids: None,
         role_name: str | None = None,
         can_save: bool = True,
         parent: Optional[QWidget] = None,
@@ -495,7 +494,6 @@ class EffectPresetLibraryDialog(PropertyDialog):
         self._library = library
         self._apply_preset = apply_preset
         self._save_current = save_current
-        self._remove_assets = remove_assets
         self._presets: list[EffectPreset] = []
         layout = dialog_layout(self)
         title = caption(SubtitleLabel(title_text, self))
@@ -804,4 +802,3 @@ class EffectPresetLibraryDialog(PropertyDialog):
         ):
             return
         self._commit(lambda rows: delete_effect_preset_rows(rows, ids))
-        self._remove_assets(ids)

@@ -265,7 +265,6 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     missing_preset_roles,
     new_effect_preset_id,
     preset_role_effects,
-    remove_effect_preset_assets,
     upsert_effect_preset_rows,
 )
 from krok_helper.subtitle_render.settings.factory_style import auto_role_colors
@@ -6102,18 +6101,12 @@ class PropertyPanel(ParticleControls, QWidget):
         if role == "":
             return
         library = self._role_effect_preset_library if role else self._effect_preset_library
-        asset_root = getattr(library, "asset_root", None)
         dialog = EffectPresetLibraryDialog(
             library,
             role_name=role,
             can_save=can_save,
             apply_preset=lambda preset: self._apply_effect_preset(preset, dialog),
             save_current=lambda owner: self._save_effect_preset(owner),
-            remove_assets=(
-                (lambda ids: remove_effect_preset_assets(asset_root, ids))
-                if not role and asset_root is not None
-                else (lambda _ids: None)
-            ),
             parent=self,
         )
         self._effect_board.presetTargetChanged.connect(dialog.set_target)

@@ -634,8 +634,8 @@ def localize_effect_images(
 ) -> dict[str, dict]:
     """Copy referenced image files into ``asset_root/preset_id``.
 
-    角色装饰图片复制失败时放弃保存。全局预设清理旧素材，缺图时
-    保留原路径，应用时再提示。
+    预设更新或删除后，工程仍会引用原图，因此只添加文件。
+    角色装饰图复制失败时放弃保存。全局预设缺图时保留原路径，应用时再提示。
     """
     result = deepcopy(blocks)
     target = Path(asset_root) / preset_id
@@ -644,7 +644,6 @@ def localize_effect_images(
         if path := role.get("image_path"):
             role["image_path"] = str(_copy_preset_image(Path(path), target))
         return result
-    kept: set[str] = set()
     for name in EFFECT_IMAGE_FIELDS:
         block = effect_block_of(name)
         values = result.get(block or "")
@@ -654,36 +653,9 @@ def localize_effect_images(
         if not isinstance(value, str) or not value.strip() or value.startswith(PRESET_SCHEME):
             continue
         source = Path(value)
-        try:
-            inside = source.resolve().parent == target.resolve()
-        except OSError:
-            inside = False
-        if inside:
-            kept.add(source.name)
-            continue
-        if not source.is_file():
-            continue
-        target.mkdir(parents=True, exist_ok=True)
-        destination = target / f"{name}_{source.name}"
-        shutil.copy2(source, destination)
-        kept.add(destination.name)
-        values[name] = str(destination)
-    if target.is_dir():
-        for stale in target.iterdir():
-            if stale.is_file() and stale.name not in kept:
-                try:
-                    stale.unlink()
-                except OSError:
-                    pass
+        if source.is_file():
+            values[name] = str(_copy_preset_image(source, target))
     return result
-
-
-def remove_effect_preset_assets(asset_root: Path, preset_ids: Iterable[str]) -> None:
-    for preset_id in preset_ids:
-        if not preset_id or any(part in preset_id for part in ("/", "\\", "..")):
-            continue
-        shutil.rmtree(Path(asset_root) / preset_id, ignore_errors=True)
-
 
 # ---------------------------------------------------------------------------
 # library ports
