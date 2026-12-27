@@ -795,6 +795,15 @@ def ruby_to_ir(ruby: RubyAnnotation) -> dict[str, Any]:
     }
 
 
+def _particle_cells(line: TimingLine, style: Style) -> dict[str, Any]:
+    """粒子按时间顺序发射。反向走字时，颜色和空格标记要跟随实际唱到的字。"""
+    cells = line.chars[::-1] if line.wipe_reverse else line.chars
+    return {
+        "char_visible": [not char.text.isspace() for char in cells],
+        "char_styles": [style_for_role(style, char.role_label) for char in cells],
+    }
+
+
 def track_to_ir(
     track: TimingTrack,
     style: Style | None = None,
@@ -972,19 +981,7 @@ def track_to_ir(
                             else None
                         ),
                         resolved_intervals[index],
-                        char_visible=[
-                            not str(getattr(ch, "text", "") or "").isspace()
-                            for ch in render_lines[index].chars
-                        ],
-                        # 「跟随字体」逐字取角色配色：与 CPU painter 同一解析
-                        # 式（行样式已并入歌手方案，字符 role_label 再叠加）。
-                        char_styles=[
-                            style_for_role(
-                                animation_styles[index],
-                                getattr(ch, "role_label", None),
-                            )
-                            for ch in render_lines[index].chars
-                        ],
+                        **_particle_cells(render_lines[index], animation_styles[index]),
                         # 扫字线特效的锋面方向：与 CPU painter 的 layout.rtl
                         # 同式（样式 RTL 与整行逆序镜像后才是实际走字方向）。
                         reverse=(
