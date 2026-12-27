@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from strange_uta_game.backend.application.track_output import group_singer_ids, output_sources
 from strange_uta_game.backend.domain.models import (
     RUBY_PAUSE_SENTINEL,
     get_ruby_pause_char,
@@ -232,6 +231,10 @@ def saved_sug_source_id(value: object) -> tuple[str, str, str | None]:
 
 def _sug_outputs(project: Any) -> dict[tuple[str, str, str | None], SugAxisSpec]:
     """Ordered, validated file and snapshot identities. Never consult the active editor."""
+    # Importing SUG's application package also loads its exporters and AI
+    # timing services, which the subtitle page must not pay for at startup.
+    from strange_uta_game.backend.application.track_output import group_singer_ids, output_sources
+
     tracks = project.tracks
     if (
         not tracks
