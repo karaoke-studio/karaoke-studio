@@ -528,6 +528,9 @@ class GradientPathDialog(PropertyDialog):
         root.addWidget(footer)
         self.preview = _GradientPreview(self)
         footer_layout.addWidget(self.preview)
+        # Keep this line in the layout even when it is empty. The surface fills
+        # the remaining height, so showing it mid-stroke would shrink the
+        # surface under the pointer and displace the points already drawn.
         self.status_label = CaptionLabel("", self)
         self.status_label.setWordWrap(True)
         footer_layout.addWidget(self.status_label)
@@ -757,7 +760,6 @@ class GradientPathDialog(PropertyDialog):
     def _insert_anchor(self, segment: int, fraction: float):
         if len(self._anchors) >= MAX_ANCHORS:
             bind(self.status_label.setText, "最多支持 {count} 个途经点。", count=MAX_ANCHORS - 2)
-            self.status_label.show()
             return
         self._refresh()
         a, b = self.wheel.points[segment:segment + 2]
@@ -877,7 +879,6 @@ class GradientPathDialog(PropertyDialog):
             bind(self.status_label.setText, "{message}", message=self._apply_error)
         elif not valid:
             bind(self.status_label.setText, "请输入有效的十六进制色号，如 #FF8800。")
-        self.status_label.setVisible(bool(self.status_label.text()))
         return valid
 
     def stops(self) -> list[tuple[float, str]]:

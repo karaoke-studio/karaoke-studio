@@ -1088,3 +1088,42 @@ def test_palette_linear_route_keeps_hdr_intensity_and_opacity(qapp):
         assert color[3] == pytest.approx(alpha)
     assert not dialog.wheel.surface_image().isNull()
     dialog.reject()
+
+
+@pytest.mark.parametrize("language", ["zh_CN", "en_US", "ja_JP"])
+@pytest.mark.parametrize("palette_mode", [False, True])
+@pytest.mark.parametrize("adjusting", [False, True])
+def test_surface_keeps_its_size_while_the_first_gesture_refreshes(qapp, monkeypatch, language, palette_mode, adjusting):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.gradient_path_dialog import GradientPathDialog
+    monkeypatch.setattr(localization, "_catalog", None if language == "zh_CN" else localization.load_catalog(language))
+    dialog = GradientPathDialog(_fill("#00FF00", "#0000FF"))
+    wheel = dialog.wheel
+    wheel.set_palette_mode(palette_mode)
+    if adjusting:
+        dialog.mode_switch.setCurrentItem("adjust")
+    dialog.show()
+    qapp.processEvents()
+    before = wheel.geometry()
+
+    def mouse(kind, position):
+        button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+        qapp.sendEvent(wheel, QMouseEvent(kind, position, wheel.mapToGlobal(position), button,
+                                          Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+
+    start = wheel.endpoint_position(0) if adjusting else wheel.surface_rect().center() + QPointF(-60, 40)
+    mouse(QEvent.Type.MouseButtonPress, start)
+    mouse(QEvent.Type.MouseMove, start + QPointF(12, 0))
+    drawn = [wheel.to_screen(point) for point in wheel.points]
+    assert dialog._timer.isActive()
+    dialog._refresh()  # The timer fires while the button is still held.
+    qapp.processEvents()
+    assert dialog.status_label.text()
+    assert wheel.geometry() == before
+    assert [wheel.to_screen(point) for point in wheel.points] == drawn
+    mouse(QEvent.Type.MouseButtonRelease, start + QPointF(12, 0))
+    dialog._undo()
+    qapp.processEvents()
+    assert not dialog.status_label.text()
+    assert wheel.geometry() == before
+    dialog.reject()
