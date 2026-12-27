@@ -53,15 +53,24 @@ void resolveSkiaParticleAnchors(const QJsonValue& box, const QJsonArray& feature
                                        : (anchor.pivot.layoutLeft + anchor.pivot.layoutRight) * .5f;
         float y = style.vertical ? (anchor.top + anchor.bottom) * .5f : anchor.pivot.centerY;
         const float height = style.vertical ? anchor.bottom - anchor.top : float(lineHeight * dpr);
-        if (burst.kind == "heart" && !style.vertical && !prepared.rubyGroups.empty()) {
+        const bool heart = burst.kind == "heart";
+        if (burst.kind == "bubble" || burst.kind == "sprinkle"
+            || (heart && !style.vertical && !prepared.rubyGroups.empty())) {
+            // 让上浮粒子在注音外起飞，避免遮住当前字的读音。
             const float gap = burst.sizePx * .35f;
-            const float offset = height * .24f - burst.sizePx * .64f;
-            for (const auto& group : prepared.rubyGroups) {
-                if (group.lower) continue;
-                for (const auto& ruby : group.cells) {
-                    const auto bounds = ruby.path.getBounds();
-                    if (bounds.right() > anchor.left - gap && bounds.left() < anchor.right + gap)
-                        y = std::min(y, bounds.top() + offset);
+            if (style.vertical) {
+                x = anchor.left - gap;
+            } else {
+                if (!heart) y = anchor.path.getBounds().top() - gap;
+                // 爱心使用音符的轨迹，起点本身就高于单元中心。
+                const float offset = heart ? height * .24f - burst.sizePx * .64f : -gap;
+                for (const auto& group : prepared.rubyGroups) {
+                    if (group.lower) continue;
+                    for (const auto& ruby : group.cells) {
+                        const auto bounds = ruby.path.getBounds();
+                        if (bounds.right() > anchor.left - gap && bounds.left() < anchor.right + gap)
+                            y = std::min(y, bounds.top() + offset);
+                    }
                 }
             }
         } else if (burst.kind == "paw_stamp") {

@@ -344,6 +344,9 @@ SCANLINE_EFFECT_META: dict[str, AnimationPreviewMeta] = {
 }
 
 SING_FX_META: dict[str, AnimationPreviewMeta] = {
+    "bubble": AnimationPreviewMeta("气泡", "气泡从文字或注音上方升起，轻轻摇摆后消失。"),
+    "sprinkle": AnimationPreviewMeta("糖粒", "细长的糖粒向两侧散开，旋转后落下。"),
+    "drip": AnimationPreviewMeta("液滴", "液滴沿字形下缘垂下，跟随文字移动。"),
     "paw_stamp": AnimationPreviewMeta(
         "猫爪点拍", "唱过的字旁留下短暂的爪印，快句自动减少落点。",
     ),

@@ -234,6 +234,9 @@ FX_SING_OPTIONS = (
     ("雪花飘动·镂空", "snow"),
     ("雪花飘动·实心", "snow_solid"),
     ("猫爪点拍", "paw_stamp"),
+    ("液滴", "drip"),
+    ("气泡", "bubble"),
+    ("糖粒", "sprinkle"),
 )
 
 SCANLINE_EFFECT_OPTIONS = (

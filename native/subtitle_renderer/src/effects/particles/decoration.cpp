@@ -141,6 +141,23 @@ std::vector<FxParticle> decoration(const Frame& frame) {
                     (1.0f - p) * (1.0f - p * 0.5f),
                 });
             }
+        } else if (burst.kind == "bubble" || burst.kind == "sprinkle") {
+            constexpr float pi = 3.14159265358979323846f;
+            const bool bubble = burst.kind == "bubble";
+            const float delay = i == 0 ? 0.f : life * .28f * fxUnitHash(index, 1u);
+            const float age = (tau - delay) / frame.particleLife(index, life - delay);
+            if (age <= 0.f || age >= 1.f) continue;
+            const float lane = (i + int(3 * fxUnitHash(seed, 6u))) % 3 - 1.f;
+            const float direction = lane * .76f + .44f * (fxUnitHash(index, 2u) - .5f);
+            const float fall = 1.f - age;
+            const float rise = (.52f + .5f * fxUnitHash(index, 3u)) * (1.f - fall * fall * fall);
+            const float dx = direction * (.17f + .54f * age)
+                + (bubble ? .1f * std::sin(2.f * pi * age + direction) : 0.f);
+            const float dy = (bubble ? 0.f : .52f * age * age) - rise;
+            const float envelope = std::sin(pi * age);
+            const float diameter = size * (.52f + .35f * fxUnitHash(index, 4u)) * std::sqrt(envelope);
+            out.push_back(FxParticle{originX + dx * travel, originY + dy * travel,
+                                      bubble ? 0.f : 330.f * age + 90.f * direction, diameter, envelope});
         } else if (burst.kind == "note" || burst.kind == "heart") {
             // 音符/爱心（镜像 particles.burst_particles_at，2026-10-22 按
             // 「粒子特效实现经验」强化随机性）：首颗粒子立即出生、其余

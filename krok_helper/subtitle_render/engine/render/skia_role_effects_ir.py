@@ -1,10 +1,11 @@
 """把已排好的角色区间交给预览和导出，沿用同一组单元下标和唱词时钟。"""
 
+from ..fx.particles import particle_paint_spec, particle_solid_color, particle_speed_factor
 from ..layout.line.skia_geometry import write_horizontal_pivots
 from ...domain.effect_catalog import CELL_SINGING, CELL_TRANSITIONS
 from ...domain.models import SCANLINE_GLOBAL_ROLE_KEY, scanline_px_for_output
 from ...domain.role_effects import SING_PARAMETERS
-from ..role_effects import effects_for_role, role_duration_in_window, role_runs
+from ..role_effects import effects_for_role, role_duration_in_window, role_runs, singing_particle_style
 from ..style.style_semantics import style_for_role_in_layout
 
 
@@ -27,6 +28,29 @@ def _icon_rect(run, cells, groups):
         x = left - gap - size if before != run.look.right_to_left else right + gap
         y = (top + bottom - size) / 2
     return [x, y, x + size, y + size]
+
+
+def _drop(look, run, overrides):
+    # 液滴的根部跟随字形轮廓，其余粒子由 plan_line_bursts 统一编排。
+    style = singing_particle_style(look, run.effect, overrides)
+    if style.sing_fx == 'none' or 'drip' not in (style.sing_fx, *style.sing_fx_extra):
+        return None
+    size = style.fx_particle_size_em * run.look.font_size_px
+    color = particle_solid_color(style, run.look)
+    paint = particle_paint_spec(style, run.look, size, include_strokes=False)
+    drop = {
+        'size': style.fx_particle_size_em, 'count': style.fx_particle_count,
+        'speed': particle_speed_factor(style.fx_particle_speed_pct), 'color': color,
+    }
+    if style.fx_particle_color_mode == 'color':
+        drop['color2'] = style.fx_particle_color2
+    if paint:
+        drop['fill'] = paint['fill']
+    if style.fx_particle_life_mode in ('fixed', 'range'):
+        lo = style.fx_particle_life_min_ms
+        hi = lo if style.fx_particle_life_mode == 'fixed' else style.fx_particle_life_max_ms
+        drop['life_ms'] = sorted((lo, hi))
+    return drop
 
 
 def _parameter(fx, look, key):
@@ -123,12 +147,15 @@ def write_role_effects(final, item, measured, *, split_phases=(), height=1080):
             record['wave'] = fx.wave_pct / 100
         if fx.wipe_shine_pct:
             record['shine'] = fx.wipe_shine_pct / 100
+        if drop := _drop(look, run, item.line.animation_override):
+            record['drip'] = drop
+            record['follow_color'] = True
         if fx.image_path:
             record['image'] = fx.image_path
             record['image_motion'] = fx.image_motion
             record['image_strength'] = fx.image_strength_pct / 100
             record['icon_box'] = _icon_rect(run, cells, groups)
-        if any(key in record for key in ('entry', 'sing', 'exit', 'wave', 'shine', 'image')):
+        if any(key in record for key in ('entry', 'sing', 'exit', 'wave', 'shine', 'drip', 'image')):
             effects.append(record)
     for group in groups:
         if ink := cells[group['style_cell']].get('role_ink'):

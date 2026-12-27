@@ -2,9 +2,13 @@
 #include "image_fill_cache.h"
 #include "../render_backend.h"
 #include "../../protocol/json_value.h"
+#include "../../protocol/render_config_parser.h"
+#include "../../scene/paint_projection.h"
+#include "core/subtitle_gradient.h"
 #include "../../skia/core/resolved_scene.h"
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
+#include <QtGui/QColor>
 #include <QtGui/QImageReader>
 #include <algorithm>
 #include <cmath>
@@ -76,6 +80,34 @@ void readTransitions(RoleEffect& fx, const QJsonObject& spec, double dpr) {
         "slide_out", "rise", "pudding_bounce",
         "sparkle", "ripple", "note", "heart", "flame", "feather", "lightning", "petal", "snow", "snow_solid",
     }, "角色退场");
+}
+
+void loadDrop(RoleEffect& fx, const QJsonObject& spec, SkiaImageFillCache& images, float dpr) {
+    if (!spec.contains("drip")) return;
+    const auto drop = spec.value("drip").toObject();
+    auto& data = fx.drip;
+    data.size = float(number(drop.value("size"), 0, 100)) / .4f;
+    data.density = float(number(drop.value("count"), 0, 10000)) / 14.f;
+    data.speed = float(number(drop.value("speed"), 0, 1000));
+    if (drop.contains("life_ms")) {
+        const auto life = drop.value("life_ms").toArray();
+        if (life.size() != 2) throw BackendError("Skia 液滴寿命范围无效");
+        data.lifeMinMs = integer(life[0], 10000);
+        data.lifeMaxMs = integer(life[1], 10000);
+    }
+    const auto primary = drop.value("color").toString();
+    const auto color = QColor::fromString(primary);
+    const auto color2 = QColor::fromString(drop.value("color2").toString(primary));
+    if (!color.isValid() || !color2.isValid()) throw BackendError("Skia 液滴颜色无效");
+    data.color = color.rgba();
+    data.color2 = color2.rgba();
+    if (drop.contains("fill")) {
+        const auto fill = protocol::paintFillSpec(drop.value("fill").toObject(), primary);
+        const auto paint = scene::projectPaint(fill, primary);
+        const float size = fx.em * data.size;
+        data.shader = paint.mode == "image" ? images.fill(paint, dpr).shaderAt(SkMatrix::I())
+            : ::subtitle::skia::lineGradient(paint, SkRect::MakeLTRB(-.14f * size, 0, .14f * size, .5f * size), 0);
+    }
 }
 
 void loadIcon(RoleEffect& effect, const QJsonObject& spec, SkiaImageFillCache& images, double dpr) {
@@ -295,6 +327,7 @@ void resolveRoleEffects(const QJsonObject& source, ResolvedLine& line,
         if (spec.contains("shine")) fx.shine = float(number(spec.value("shine"), 0, 2));
         fx.runFirst = first;
         fx.runStartMs = line.cells[first].startMs;
+        loadDrop(fx, spec, images, float(dpr));
         fx.runBounds = inkBounds(line, first, last);
         prepareRoleCharacterMotion(line, fx, first, last);
         fx.runCount = last - first + 1;

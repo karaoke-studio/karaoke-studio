@@ -70,7 +70,7 @@ def test_custom_particle_lifetime_survives_text_window_and_seek(binary, project,
 
 @pytest.mark.parametrize('target_kind,kind', [
     ('sing', kind) for kind in (
-        'twinkle', 'twinkle_classic', 'note', 'heart',
+        'twinkle', 'twinkle_classic', 'note', 'heart', 'bubble', 'sprinkle',
         'petal', 'feather', 'snow', 'snow_solid',
     )
 ] + [
@@ -90,6 +90,46 @@ def test_custom_lifetime_tail_renders_for_each_supported_effect(binary, project,
     gpu, raster = render_skia(binary, ir, [3300])
     assert np.count_nonzero(gpu[0][..., 3]) > 0
     assert_particle_region(gpu[0], raster[0], (target_kind, kind, 'lifetime_tail'))
+
+
+def test_role_particle_combinations_and_line_override_precedence(binary, project):
+    """角色可独立设置粒子组合、渐变和寿命，逐行选择优先。"""
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.domain.timing import ParticleSettings
+
+    track, style = twinkle_source(project)
+    line, = track.lines
+    chars = [replace(c, role_label=label) for c, label in zip(line.chars, ("lead", "off", None, None), strict=True)]
+    track = replace(track, lines=[replace(line, chars=chars)])
+    fill = PaintFill(mode="gradient_vertical", start_color="#FF3344", end_color="#22CCDD")
+    colors = replace(style.karaoke_colors, after=replace(style.karaoke_colors.after, text=fill))
+    params = ParticleSettings(fx_particle_color_mode="follow_after", fx_particle_life_mode="fixed",
+                              fx_particle_life_min_ms=720)
+    lead = RoleEffects(particle="heart", sing_fx_extra=("sprinkle",), particle_settings=params)
+    style = replace(style, custom_style_schemes={
+        "lead": SubtitleStyleScheme(karaoke_colors=colors, role_effects=lead),
+        "off": SubtitleStyleScheme(role_effects=RoleEffects(particle="none")),
+    })
+    ir = ir_for(binary, (track, style))
+    source, = ir["track"]["lines"]
+    for index, kinds in enumerate(({"heart", "sprinkle"}, set(), {"twinkle"}, {"twinkle"})):
+        bursts = [b for b in source["fx_bursts"] if b["char_index"] == index]
+        assert {b["kind"] for b in bursts} == kinds
+        if index == 0:
+            for burst in bursts:
+                assert burst["start_ms"] == line.chars[index].start_ms
+                assert burst["life_min_ms"] == burst["life_max_ms"] == 720
+                assert ir["fx_paint_table"][burst["paint_id"]]["fill"]["mode"] == "gradient_vertical"
+
+    # 只覆盖选中行的粒子时，整行使用同一个组合，不携带角色的“关”或专属参数。
+    override = LineAnimationOverride(sing_fx="bubble", sing_fx_extra=("note",))
+    line, = track.lines
+    scene = ir_for(binary, (replace(track, lines=[replace(line, animation_override=override)]), style))
+    bursts = scene["track"]["lines"][0]["fx_bursts"]
+    for index in range(len(chars)):
+        assert {b["kind"] for b in bursts if b["char_index"] == index} == {"bubble", "note"}
+    assert all("life_min_ms" not in b for b in bursts)
 
 
 def test_range_lifetime_varies_particles_and_replays_after_seek(binary, project):

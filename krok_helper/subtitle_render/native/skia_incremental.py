@@ -205,6 +205,11 @@ class SkiaSceneCompiler:
         for source in all_sources:
             animation_sensitive |= any(feature in source.get('required_features', ())
                 for feature in ('p06_ruby_role_glow', 'p07_role_singing_glow'))
+            # A particle follows its role's sung colour at scene preparation.
+            # A palette-only patch would leave that resolved colour stale.
+            if any(fx.get("follow_color") for row in source['skia_layout'].get('lines', ())
+                   for fx in row.get('role_effects', ())):
+                color_supported = False
             if source['style'].get('line_band_enabled'):
                 color_supported = False
             for line in source['track']['lines']:

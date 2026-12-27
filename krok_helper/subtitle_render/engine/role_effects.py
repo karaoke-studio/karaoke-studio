@@ -160,3 +160,36 @@ def reserve_role_images(line, style, geometry):
         geometry[index] = width + size, offset + left
         padding[index] = (left, size - left)
     return padding
+
+
+def singing_particle_style(style: Style, fx: RoleEffects | None, overrides: LineAnimationOverride | None) -> Style:
+    """只替换唱字粒子。逐行明确指定时优先，旧工程未设参数沿用全局参数。"""
+    if overrides is not None and overrides.sing_fx != 'inherit':
+        primary, options = overrides.sing_fx, overrides
+    elif fx is not None and fx.particle != 'inherit':
+        primary, options = fx.particle, fx
+    else:
+        return style
+    changes = dict(sing_fx=primary, sing_fx_extra=options.sing_fx_extra)
+    if options.particle_settings is not None:
+        return options.particle_settings.apply(style, **changes)
+    return replace(style, **changes)
+
+
+def role_particle_styles(line: TimingLine, style: Style) -> dict[int, Style]:
+    """按已有角色区间建立正文覆盖。行级覆盖已并入行样式，导唱符沿用行样式。"""
+    if line.animation_override and line.animation_override.sing_fx != 'inherit':
+        return {}
+    result = {}
+    looks = {}
+    for run in role_runs(line, style):
+        if run.effect.particle != 'inherit':
+            key = run.effect, run.look.font_size_px
+            if key not in looks:
+                look = singing_particle_style(style, run.effect, None)
+                looks[key] = replace(look, font_size_px=run.look.font_size_px)
+            result.update(dict.fromkeys(range(run.first, run.last + 1), looks[key]))
+    # 反向走字只调换时钟，角色的粒子设置仍属于原来的字。
+    if line.wipe_reverse:
+        return {len(line.chars) - 1 - index: look for index, look in result.items()}
+    return result

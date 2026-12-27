@@ -157,6 +157,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 || (burst.kind == "twinkle_classic" && burst.sweep == 0);
             const bool verticalShape = burst.sweep == 0
                 && (burst.kind == "note" || burst.kind == "heart" || burst.kind == "paw_stamp" || burst.kind == "ripple"
+                    || burst.kind == "bubble" || burst.kind == "sprinkle"
                     || burst.kind == "petal" || burst.kind == "feather" || burst.kind == "snow"
                     || burst.kind == "snow_solid" || burst.kind == "lightning" || burst.kind == "lightning_glow");
             const bool verticalFlame = (burst.sweep == 2 && (burst.kind == "flame" || burst.kind == "flame_alt"))

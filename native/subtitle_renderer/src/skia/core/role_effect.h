@@ -1,6 +1,8 @@
 #pragma once
 #include "bitmap_guide.h"
 #include "singing_scale.h"
+#include "include/core/SkColor.h"
+#include "include/core/SkShader.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,12 +18,20 @@ struct CellMotion {
     SkRect bounds = SkRect::MakeEmpty();
 };
 
+struct AttachedDrop {
+    float size = 0.f, density = 0.f, speed = 1.f;
+    int lifeMinMs = 0, lifeMaxMs = 0;
+    SkColor color = SK_ColorWHITE, color2 = SK_ColorWHITE;
+    sk_sp<SkShader> shader;
+};
+
 struct RoleEffect {
     CellMotion entry, sing, exit;
     SingingScale singingScale;
     std::shared_ptr<const CharacterMotion> characterMotion;
     int runCount = 0, runEndMs = 0;
     SkRect runBounds = SkRect::MakeEmpty();
+    AttachedDrop drip;
     float wave = 0.f, shine = 0.f, em = 0.f, imageStrength = 1.f;
     int runFirst = 0, runStartMs = 0;
     std::string imageMotion = "float";

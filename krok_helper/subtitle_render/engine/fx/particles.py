@@ -39,6 +39,7 @@ from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS,
     EXIT_ASSEMBLE_ANIMS,
     EXIT_PARTICLE_ANIMS,
+    extra_singing_particles,
 )
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, PaintFill
 from krok_helper.subtitle_render.engine.fx.metrics import (
@@ -1902,6 +1903,14 @@ FX_SPRITES: dict[str, dict[str, object]] = {
     "snow": _sprite_ir(_snow_commands()),
     "snow_solid": _sprite_ir(_snow_solid_commands()),
     "heart": _sprite_ir(_heart_commands()),
+    "bubble": _sprite_ir(
+        _circle_commands(0, 0, 490) + _circle_commands(0, 0, 402, flip=True)
+        + _circle_commands(-161, -184, 80) + _circle_commands(-239, -54, 37)
+    ),
+    "sprinkle": _sprite_ir([
+        ["M", -170, -270], ["C", -170, -496, 170, -496, 170, -270],
+        ["L", 170, 270], ["C", 170, 496, -170, 496, -170, 270], ["Z"],
+    ]),
     "paw_stamp": _sprite_ir(_paw_commands()),
     "smoke": _sprite_ir(_smoke_commands()),
     "flame": _sprite_ir(_flame_commands()),
@@ -1933,6 +1942,8 @@ _SPRITE_FOR_KIND = {
     "snow_solid": "snow_solid",
     "heart": "heart",
     "paw_stamp": "paw_stamp",
+    "bubble": "bubble",
+    "sprinkle": "sprinkle",
     "flame": "flame",
     "flame_tall": "flame_tall",
     "flame_wide": "flame_wide",
@@ -2137,7 +2148,7 @@ def _apply_particle_speed(
 
 
 CUSTOM_LIFE_SING_KINDS = frozenset({
-    "twinkle", "twinkle_classic", "note", "heart",
+    "twinkle", "twinkle_classic", "note", "heart", "bubble", "sprinkle",
     "petal", "feather", "snow", "snow_solid",
 })
 
@@ -2188,6 +2199,7 @@ def plan_line_bursts(
     *,
     char_visible: list[bool] | None = None,
     char_styles: list[Style | None] | None = None,
+    singing_styles: dict[int, Style] | None = None,
     reverse: bool = False,
     vertical_scanline_particles: bool = False,
 ) -> list[dict[str, object]]:
@@ -2232,9 +2244,8 @@ def plan_line_bursts(
     # 当前 burst 归属的粒子设置对象（入退场 / 唱字 / 扫字线）：规划期内部
     # 标记，供函数末尾按各自的「粒子速度调整」统一缩放时间窗。
     scope = "anim"
-    count = max(2, min(64, int(style.fx_particle_count)))
+    singing_style = style
     font_px = max(float(getattr(style, "font_size_px", 0.0) or 0.0), 1.0)
-    size = font_px * max(0.05, min(2.0, float(getattr(style, "fx_particle_size_em", 0.40))))
     seed_base = ((int(line_index) & 0xFFFF) * 0x9E37) & 0xFFFFFFFF
     char_count = len(char_windows)
     stagger = (
@@ -2285,7 +2296,7 @@ def plan_line_bursts(
         ``fx_particle_*``。轨迹/尺寸参数仍由调用方传入。
         """
 
-        active_style = color_style or (entry_style if anim else style)
+        active_style = color_style or (entry_style if anim else singing_style)
         char_style = _char_style(char_index)
         variants = _cached_particle_variants(
             active_style,
@@ -3473,25 +3484,9 @@ def plan_line_bursts(
                 "front": True, "sweep": 0,
             }, _burst_paint(char_index, anim_size * 0.75, anim=True))
 
-    # 唱字装饰粒子：默认唯一吃粒子旋钮（尺寸/数量/颜色）的档位。
-    scope = "sing"
-    if style.sing_fx == "paw_stamp":
-        stamp_size = size * .72
-        for ordinal, (char_index, end) in enumerate(paw_stamp_events(char_windows, char_visible, count)):
-            paints = _burst_paint(char_index, stamp_size, anim=False)
-            _variant_bursts({
-                "kind": "paw_stamp", "sprite": "paw_stamp", "anchor": "char", "char_index": char_index,
-                "start_ms": end, "end_ms": end + PAW_STAMP_LIFE_MS, "count": 1,
-                "seed": seed_base + ordinal, "size_px": stamp_size, "travel_px": 0.0,
-                "front": True, "sweep": 0,
-            }, paints, variant_salt=ordinal)
-    elif style.sing_fx == "ripple":
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+    def _emit_singing(kind: str, char_index: int, start_ms: int, end_ms: int, size: float, count: int) -> None:
+        duration = end_ms - start_ms
+        if kind == "ripple":
             ring_px = size * 3.6
             _variant_bursts({
                 "kind": "ripple", "anchor": "char",
@@ -3503,15 +3498,19 @@ def plan_line_bursts(
                 "size_px": ring_px, "travel_px": 0.0, "front": False,
                 "sweep": 0,
             }, _burst_paint(char_index, ring_px, anim=False, ring=True))
-    elif style.sing_fx == "petal":
-        # 花瓣飘动：唱到的字上花瓣轻摆缓沉（数量吃粒子旋钮，默认 4/字），
-        # 窗口不受唱字窗约束、自然播完（与星光/音符同口径）。
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+        elif kind in ("bubble", "sprinkle"):
+            _variant_bursts({
+                "kind": kind, "anchor": "char", "char_index": char_index,
+                "start_ms": int(start_ms), "end_ms": int(start_ms) + 600,
+                "count": max(1, round(count * 3 / 14)),
+                "seed": (seed_base + (51 if kind == "bubble" else 71) + char_index * FALL_CHAR_SEED_SALT)
+                        & 0xFFFFFFFF,
+                "size_px": size, "travel_px": size * 1.8,
+                "front": True, "sweep": 0,
+            }, _burst_paint(char_index, size, anim=False), variant_salt=char_index)
+        elif kind == "petal":
+            # 花瓣飘动：唱到的字上花瓣轻摆缓沉（数量吃粒子旋钮，默认 4/字），
+            # 窗口不受唱字窗约束、自然播完（与星光/音符同口径）。
             per_char = fall_sing_per_char(count, duration)
             _variant_bursts({
                 "kind": "petal", "anchor": "char",
@@ -3524,15 +3523,9 @@ def plan_line_bursts(
                 "size_px": size, "travel_px": 0.0,
                 "front": True, "sweep": 0,
             }, _burst_paint(char_index, size, anim=False, petal=True))
-    elif style.sing_fx == "feather":
-        # 羽毛飘动（唱字）：唱到的字上羽毛缓摆缓沉（数量吃粒子旋钮，
-        # 默认 4/字），窗口不受唱字窗约束、自然播完（与花瓣同口径）。
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+        elif kind == "feather":
+            # 羽毛飘动（唱字）：唱到的字上羽毛缓摆缓沉（数量吃粒子旋钮，
+            # 默认 4/字），窗口不受唱字窗约束、自然播完（与花瓣同口径）。
             per_char = fall_sing_per_char(count, duration)
             _variant_bursts({
                 "kind": "feather", "anchor": "char",
@@ -3547,38 +3540,26 @@ def plan_line_bursts(
             }, _burst_paint(
                 char_index, size, anim=False, feather=True
             ))
-    elif style.sing_fx == "lightning":
-        # 闪电闪烁（唱字）：自字窗起点连劈一阵（窗口最长 1.2s），数量
-        # 吃粒子旋钮；核心 bolt 前置、暗色辉光垫后，结束后自然熄灭。
-        per_char = max(3, min(10, count // 3))
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+        elif kind == "lightning":
+            # 闪电闪烁（唱字）：自字窗起点连劈一阵（窗口最长 1.2s），数量
+            # 吃粒子旋钮；核心 bolt 前置、暗色辉光垫后，结束后自然熄灭。
+            per_char = max(3, min(10, count // 3))
             _emit_lightning_bursts(
                 char_index,
                 int(start_ms),
                 size=size * LIGHTNING_SIZE_SCALE,
                 count=per_char,
                 window_ms=min(max(duration, 360), 1200),
-                color_style=style,
+                color_style=singing_style,
                 seed_offset=24,
             )
-    elif style.sing_fx in SNOW_KINDS:
-        # 雪花飘动：唱到的字上自 ruby 锚出生的雪花匀速缓沉穿过字框
-        #（数量吃粒子旋钮，默认 4/字；尺寸随下落由大变小——轨迹口径），
-        # 窗口不受唱字窗约束、自然播完（与花瓣同口径）。
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+        elif kind in SNOW_KINDS:
+            # 雪花飘动：唱到的字上自 ruby 锚出生的雪花匀速缓沉穿过字框
+            #（数量吃粒子旋钮，默认 4/字；尺寸随下落由大变小——轨迹口径），
+            # 窗口不受唱字窗约束、自然播完（与花瓣同口径）。
             per_char = fall_sing_per_char(count, duration)
             _variant_bursts({
-                "kind": style.sing_fx, "anchor": "char",
+                "kind": kind, "anchor": "char",
                 "char_index": int(char_index),
                 "start_ms": int(start_ms),
                 "end_ms": int(start_ms) + SNOW_LIFE_MS,
@@ -3588,21 +3569,15 @@ def plan_line_bursts(
                 "size_px": size, "travel_px": 0.0,
                 "front": True, "sweep": 0,
             }, _burst_paint(char_index, size, anim=False, snow=True))
-    elif style.sing_fx == "flame":
-        # 火焰燃烧（唱字，v3）：字窗内**持续喷发**——按字长每 ~280ms 一簇
-        # （长音最多 8 簇），每簇四层色阶 + 背光 + 余烬；总颗数吃粒子旋钮
-        # 且随簇数抬升（长音不能只喷字头一次）。窗口自然播完。
-        # 2026-10-22 按 AE 火焰预置的多系统口径继续加厚（只动走字，出入场
-        # 不变）：追加烟层、飞散火星、唱字专用火粒运动学，并让火团沿擦字
-        # 方向（左→右）扫过整字。
-        # 同日用户口径：走字火焰整体比原长火焰小 40%，否则遮住走字。
-        flame_sing_size = size * 1.2 * FLAME_SING_SIZE_SCALE
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+        elif kind == "flame":
+            # 火焰燃烧（唱字，v3）：字窗内**持续喷发**——按字长每 ~280ms 一簇
+            # （长音最多 8 簇），每簇四层色阶 + 背光 + 余烬；总颗数吃粒子旋钮
+            # 且随簇数抬升（长音不能只喷字头一次）。窗口自然播完。
+            # 2026-10-22 按 AE 火焰预置的多系统口径继续加厚（只动走字，出入场
+            # 不变）：追加烟层、飞散火星、唱字专用火粒运动学，并让火团沿擦字
+            # 方向（左→右）扫过整字。
+            # 同日用户口径：走字火焰整体比原长火焰小 40%，否则遮住走字。
+            flame_sing_size = size * 1.2 * FLAME_SING_SIZE_SCALE
             puffs = max(
                 1,
                 min(
@@ -3620,48 +3595,33 @@ def plan_line_bursts(
                 count=sing_total,
                 puffs=puffs,
                 puff_ms=puff_ms,
-                color_style=style,
+                color_style=singing_style,
                 seed_offset=7,
                 with_smoke=True,
                 sing_mode=True,
                 emit_span=0.9,
             )
-    elif style.sing_fx in ("note", "heart"):
-        # 唱字音符/爱心：默认每字 3 颗、按造型预设拆条发射（多 sprite 预设，
-        # 经验 §3.5）；窗口延伸到轨迹自然播完，换字后余韵继续。
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+        elif kind in ("note", "heart"):
+            # 唱字音符/爱心：默认每字 3 颗、按造型预设拆条发射（多 sprite 预设，
+            # 经验 §3.5）；窗口延伸到轨迹自然播完，换字后余韵继续。
             _emit_note_family(
-                style.sing_fx, char_index, int(start_ms),
+                kind, char_index, int(start_ms),
                 int(start_ms) + SING_NOTE_TOTAL_MS,
                 count=max(1, round(count * 3 / 14)), size=size, travel=size * 1.8,
                 anim=False, seed_offset=5,
             )
-    elif style.sing_fx in ("twinkle", "twinkle_classic"):
-        # 唱字星光并入出入场星光运动学后，密度对齐出入场观感（默认 7/字）；
-        # 「旧版」档（twinkle_classic）保留 2026-10 运动学改造前的原地闪烁
-        # 观感，颗数沿用旧口径（默认 3/字）。
-        if style.sing_fx == "twinkle":
-            per_char = max(1, count // 2)
-        else:
-            per_char = max(1, count // 4)
-        total = SING_TWINKLE_TOTAL_MS
-        for char_index, (start_ms, end_ms) in enumerate(char_windows):
-            duration = int(end_ms) - int(start_ms)
-            if duration <= 0:
-                continue
-            if char_visible is not None and not char_visible[char_index]:
-                continue
+        elif kind in ("twinkle", "twinkle_classic"):
+            # 唱字星光并入出入场星光运动学后，密度对齐出入场观感（默认 7/字）；
+            # 「旧版」档（twinkle_classic）保留 2026-10 运动学改造前的原地闪烁
+            # 观感，颗数沿用旧口径（默认 3/字）。
+            per_char = max(1, count // (2 if kind == "twinkle" else 4))
+            total = SING_TWINKLE_TOTAL_MS
             seed = (seed_base + 5 + char_index) & 0xFFFFFFFF
             _variant_bursts({
                 # 叠加在正在唱的那个字上（用户口径）：锚点=该字符自身
                 # 中心；发射时刻=该字符唱字窗起点，窗口延伸到轨迹自然
                 # 播完（换字后余韵继续，不硬截断）。
-                "kind": style.sing_fx, "anchor": "char",
+                "kind": kind, "anchor": "char",
                 "char_index": int(char_index),
                 "start_ms": int(start_ms),
                 "end_ms": int(start_ms) + total,
@@ -3671,8 +3631,56 @@ def plan_line_bursts(
                 # 唱字星光自字左向右小扫过（出入场同款波向运动学）；
                 # 旧版档原地闪烁（sweep=0，无扫过）。
                 "size_px": size, "travel_px": size * 1.8, "front": True,
-                "sweep": 1 if style.sing_fx == "twinkle" else 0,
+                "sweep": 1 if kind == "twinkle" else 0,
             }, _burst_paint(char_index, size, anim=False))
+
+    # 入退场、每种唱字方案和扫字线各自缩放时间，发射时间始终使用原始单元时钟。
+    def _finish_batch(first: int, look: Style) -> None:
+        if first < len(bursts):
+            batch = bursts[first:]
+            _apply_particle_speed(batch, look)
+            _apply_particle_lifetime(batch, look)
+
+    _finish_batch(0, style)
+    scope = "sing"
+    # 同一方案只做一次参数解析。角色可以在同一行内多次出现，种子仍用原字符下标。
+    groups: dict[int, tuple[Style, list[int]]] = {}
+    for index, (start, end) in enumerate(char_windows):
+        if end <= start or (char_visible is not None and not char_visible[index]):
+            continue
+        look = singing_styles.get(index, style) if singing_styles else style
+        if look.sing_fx != "none":
+            groups.setdefault(id(look), (look, []))[1].append(index)
+    for singing_style, indices in groups.values():
+        first = len(bursts)
+        count = max(2, min(64, int(singing_style.fx_particle_count)))
+        size = max(float(singing_style.font_size_px), 1.0) * max(0.05, min(2.0, float(singing_style.fx_particle_size_em)))
+        primary = singing_style.sing_fx
+        extras = extra_singing_particles(singing_style.sing_fx_extra, primary)
+        for kind in (primary, *extras):
+            if kind == "drip":
+                # 液滴附着字形轮廓，与文字共同变形。
+                continue
+            if kind == "paw_stamp":
+                visible = [False] * len(char_windows)
+                for index in indices:
+                    visible[index] = True
+                stamp_size = size * .72
+                for ordinal, (char_index, end) in enumerate(paw_stamp_events(char_windows, visible, count)):
+                    paints = _burst_paint(char_index, stamp_size, anim=False)
+                    _variant_bursts({
+                        "kind": "paw_stamp", "sprite": "paw_stamp", "anchor": "char", "char_index": char_index,
+                        "start_ms": end, "end_ms": end + PAW_STAMP_LIFE_MS, "count": 1,
+                        "seed": seed_base + ordinal, "size_px": stamp_size, "travel_px": 0.0,
+                        "front": True, "sweep": 0,
+                    }, paints, variant_salt=ordinal)
+                continue
+            for index in indices:
+                start, end = char_windows[index]
+                _emit_singing(kind, index, start, end, size, count)
+        _finish_batch(first, singing_style)
+
+    first = len(bursts)
     # 扫字线特效（2026-10）：沿走字锋面发射装饰粒子。只认显式扫字线档位；
     # 竖排与唱字装饰粒子一样不走这条通道（GPU 侧扫字线本身也只做横排）。
     scope = "scanline"
@@ -3735,10 +3743,7 @@ def plan_line_bursts(
                 # RTL 行锋面自右向左，粒子出生点镜像。
                 "reverse": bool(reverse),
             }, paints, variant_salt=char_index)
-    # 三类目标的「粒子速度调整」在规划末端统一生效：三类 burst 都已按
-    # scope 标记归属，缩放后时间窗随 IR 一起下发，CPU/GPU 同口径。
-    _apply_particle_speed(bursts, style)
-    _apply_particle_lifetime(bursts, style)
+    _finish_batch(first, style)
     return bursts
 
 
@@ -4101,6 +4106,23 @@ def burst_particles_at(
                 size * (0.75 + 0.25 * (1.0 - eased)),
                 (1.0 - p) * (1.0 - p * 0.5),
             ))
+        elif kind in ("bubble", "sprinkle"):
+            bubble = kind == "bubble"
+            delay = 0.0 if i == 0 else life * .28 * fx_unit_hash(seed + i, 1)
+            age = (tau - delay) / particle_life(seed + i, life - delay)
+            if not 0 < age < 1:
+                continue
+            lane = (i + int(3 * fx_unit_hash(seed, 6))) % 3 - 1
+            direction = lane * .76 + .44 * (fx_unit_hash(seed + i, 2) - .5)
+            rise = (.52 + .5 * fx_unit_hash(seed + i, 3)) * (1 - (1 - age) ** 3)
+            dx = direction * (.17 + .54 * age)
+            if bubble:
+                dx += .1 * math.sin(2 * math.pi * age + direction)
+            dy = (0 if bubble else .52 * age * age) - rise
+            envelope = math.sin(math.pi * age)
+            diameter = size * (.52 + .35 * fx_unit_hash(seed + i, 4)) * math.sqrt(envelope)
+            out.append(ParticleDraw(origin_x + dx * travel, origin_y + dy * travel,
+                                    0 if bubble else 330 * age + 90 * direction, diameter, envelope))
         elif kind in ("note", "heart"):
             # 音符/爱心（爱心与音符共用运动学，2026-10 用户口径）：出生点
             # 在字框顶部随机横移，上升带随机摆动。2026-10-22 按「粒子特效

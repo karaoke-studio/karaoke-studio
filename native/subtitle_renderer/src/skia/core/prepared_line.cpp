@@ -848,8 +848,9 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     };
     if (hasRoles && !historySample) {
         for (std::size_t i = 0; i < line.roleEffects.size(); ++i) {
-            drawRoleOrnaments(canvas, line.roleEffects[i], states[i].transform, int(i), tMs,
-                              line.startMs, line.endMs);
+            const auto& cell = paintCells[i];
+            drawRoleOrnaments(canvas, line.roleEffects[i], cell.path, states[i].transform, int(i), tMs,
+                              wipeStart(cell), wipeEnd(cell), line.startMs, line.endMs);
         }
     }
     if (!historySample && !line.particles.empty())
