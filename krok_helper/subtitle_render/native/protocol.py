@@ -19,7 +19,7 @@ from typing import Any, Optional
 from krok_helper.subtitle_render.domain.effect_catalog import CELL_TRANSITIONS
 from krok_helper.subtitle_render.engine.layout.line.style import line_end_ms, line_start_ms
 from krok_helper.subtitle_render.engine.fx.particles import plan_line_bursts
-from krok_helper.subtitle_render.engine.role_effects import role_particle_styles
+from krok_helper.subtitle_render.engine.role_effects import role_particle_styles, role_transition_runs
 from krok_helper.subtitle_render.engine.layout.plan.model import TrackLayoutPlan
 from krok_helper.subtitle_render.engine.layout.display.signal import (
     lit_signal_head_context,
@@ -994,6 +994,7 @@ def track_to_ir(
                             )
                         ),
                         singing_styles=role_particle_styles(render_lines[index], animation_styles[index]),
+                        transition_runs=role_transition_runs(layout_plan.lines[index]),
                         vertical_scanline_particles=vertical_scanline_particles,
                     )
                     if style is not None

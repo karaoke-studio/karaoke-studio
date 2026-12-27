@@ -1189,6 +1189,16 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             || (style.volumeAppearanceMode == "role" && !projected.volumeDecorStyle);
         resolveRoleEffects(source, prepared, imageCache, glyphs.dpr, line.wipeReverse,
                            sourceChars, automaticVolume ? firstVisible : -1);
+        // Falling entry particles can predate the text, and an exit burst may
+        // continue after the last glyph. Include explicit role phases as well.
+        for (const auto& role : prepared.roleEffects) {
+            if (role.entry.durationMs > 0)
+                prepared.particleVisibility.entryLeadMs = std::max(prepared.particleVisibility.entryLeadMs,
+                    effects::fallEntryLeadMs(role.entry.effect));
+            if (role.exit.durationMs > 0 && !prepared.particleVisibility.exitTail)
+                prepared.particleVisibility.exitTail =
+                    !scene::skiaParticleKindForTransition(QString::fromStdString(role.exit.effect), false).isEmpty();
+        }
         attachGlassShapes(prepared);
         prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
                            roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);

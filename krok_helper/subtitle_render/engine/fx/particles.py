@@ -25,6 +25,10 @@ from __future__ import annotations
 import math
 from collections import OrderedDict
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..role_effects import RoleTransitionRun
 
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import (
@@ -2200,6 +2204,7 @@ def plan_line_bursts(
     char_visible: list[bool] | None = None,
     char_styles: list[Style | None] | None = None,
     singing_styles: dict[int, Style] | None = None,
+    transition_runs: tuple[RoleTransitionRun, ...] = (),
     reverse: bool = False,
     vertical_scanline_particles: bool = False,
 ) -> list[dict[str, object]]:
@@ -2240,12 +2245,60 @@ def plan_line_bursts(
     ``reverse``：整行走字方向（RTL/镜像行）——仅扫字线特效消费，用来把
     粒子出生点从字框左缘映射到右缘（见 ``style.scanline_effect``）。
     """
+    # 保留行级粒子的原有错峰和种子；只有显式覆盖的角色重新编排，
+    # 因此编辑另一角色时，未覆盖的粒子不会重新分配或提前出现。
+    entry_mask: set[int] = set()
+    exit_mask: set[int] = set()
+    particles = []
+    for run in transition_runs:
+        fx = run.effect
+        indices = range(run.first, run.last + 1)
+        if fx.entry != "inherit":
+            entry_mask.update(indices)
+        if fx.exit != "inherit":
+            exit_mask.update(indices)
+        if not ((fx.entry in ENTRY_PARTICLE_ANIMS and fx.entry_duration_ms)
+                or (fx.exit in EXIT_PARTICLE_ANIMS and fx.exit_duration_ms)):
+            continue
+        particles.extend(_plan_burst_batch(
+            style, line_index, display_start_ms, display_end_ms, line_end_ms,
+            char_windows[run.first:run.last + 1], char_visible=run.visible,
+            char_styles=[run.look] * len(indices), transition=run,
+        ))
+    common = _plan_burst_batch(
+        style, line_index, display_start_ms, display_end_ms, line_end_ms, char_windows,
+        char_visible=char_visible, char_styles=char_styles, singing_styles=singing_styles,
+        reverse=reverse, vertical_scanline_particles=vertical_scanline_particles,
+        entry_mask=entry_mask, exit_mask=exit_mask,
+    )
+    return particles + common if particles else common
+
+
+def _plan_burst_batch(
+    style: Style,
+    line_index: int,
+    display_start_ms: int | None,
+    display_end_ms: int | None,
+    line_end_ms: int | None,
+    char_windows: list[tuple[int, int]],
+    *,
+    char_visible: list[bool] | tuple[bool, ...] | None,
+    char_styles: list[Style | None] | None,
+    singing_styles: dict[int, Style] | None = None,
+    transition: RoleTransitionRun | None = None,
+    entry_mask: set[int] | None = None,
+    exit_mask: set[int] | None = None,
+    reverse: bool = False,
+    vertical_scanline_particles: bool = False,
+) -> list[dict[str, object]]:
+    """编排整行或一个连续角色的入退场；唱字和扫字线只编排一次。"""
     bursts: list[dict[str, object]] = []
     # 当前 burst 归属的粒子设置对象（入退场 / 唱字 / 扫字线）：规划期内部
     # 标记，供函数末尾按各自的「粒子速度调整」统一缩放时间窗。
     scope = "anim"
     singing_style = style
-    font_px = max(float(getattr(style, "font_size_px", 0.0) or 0.0), 1.0)
+    visible_style = transition.look if transition else style
+    font_px = max(float(getattr(visible_style, "font_size_px", 0.0) or 0.0), 1.0)
     seed_base = ((int(line_index) & 0xFFFF) * 0x9E37) & 0xFFFFFFFF
     char_count = len(char_windows)
     stagger = (
@@ -2338,6 +2391,8 @@ def plan_line_bursts(
         序）确定性轮换保留哪个变体——第二种颜色/图片跨字符仍会出现，
         而不是固定丢弃（salt=0 保持首变体，兼容非逐字调用方）。"""
 
+        if masked and fields["char_index"] in masked:
+            return
         total = int(fields["count"])
         for variant, paint in enumerate(paints):
             burst = {**fields, **paint, "scope": scope}
@@ -2936,12 +2991,16 @@ def plan_line_bursts(
         return total / 600.0
 
     # 旧语义：时长 0 = 无动画（粒子同样不发）。
-    entry_active = int(getattr(style, "entry_lead_ms", 0) or 0) > 0
-    exit_active = int(getattr(style, "exit_fade_ms", 0) or 0) > 0
-    entry_scale = _duration_scale(
-        int(getattr(style, "entry_lead_ms", 0) or 0)
-    )
-    exit_scale = _duration_scale(int(getattr(style, "exit_fade_ms", 0) or 0))
+    if transition is None:
+        entry_ms = int(getattr(style, "entry_lead_ms", 0) or 0)
+        exit_ms = int(getattr(style, "exit_fade_ms", 0) or 0)
+    else:
+        entry_ms = transition.effect.entry_duration_ms or 0
+        exit_ms = transition.effect.exit_duration_ms or 0
+    entry_active = entry_ms > 0
+    exit_active = exit_ms > 0
+    entry_scale = _duration_scale(entry_ms)
+    exit_scale = _duration_scale(exit_ms)
 
     def _char_ripples(
         base_ms: int,
@@ -3060,7 +3119,8 @@ def plan_line_bursts(
             }, _burst_paint(char_index, anim_size, anim=True),
                 variant_salt=char_index)
 
-    entry_anim = str(getattr(style, "entry_anim", "none") or "none")
+    masked = entry_mask
+    entry_anim = transition.effect.entry if transition else str(getattr(style, "entry_anim", "none") or "none")
     if entry_anim == "sparkle" and entry_active and display_start_ms is not None:
         # 星光入场：逐字符 burst（外观/角色归属与其余粒子同构），整行
         # 左→右扫过由逐字错峰实现（总时长 SPARKLE_SWEEP_MS 等比）。
@@ -3095,9 +3155,7 @@ def plan_line_bursts(
         # 动画时长」；逐字错峰与文字 char-state 同构（duration×7/12），
         # 文字全部出现后再保留 260ms 让火快速熄灭。
         flame_size = font_px * 0.42
-        flame_duration = min(
-            max(int(getattr(style, "entry_lead_ms", 0) or 0), 120), 3000
-        )
+        flame_duration = min(max(entry_ms, 120), 3000)
         flame_stagger = (
             (flame_duration * 7 // 12) // max(char_count - 1, 1)
             if char_count > 1
@@ -3231,7 +3289,8 @@ def plan_line_bursts(
                 "front": True, "sweep": 1,
             }, _burst_paint(char_index, anim_size, anim=True, snow=True))
 
-    exit_anim = str(getattr(style, "exit_anim", "none") or "none")
+    masked = exit_mask
+    exit_anim = transition.effect.exit if transition else str(getattr(style, "exit_anim", "none") or "none")
     if exit_anim == "sparkle" and exit_active and display_end_ms is not None:
         exit_start = max(
             int(line_end_ms) if line_end_ms is not None else 0,
@@ -3277,9 +3336,7 @@ def plan_line_bursts(
         # 动画时长」，逐字错峰与文字 char-state 同构；文字全部消失后
         # 只保留 260ms 短尾，火焰快速熄灭（不再续播 1s+）。
         flame_size = font_px * 0.42
-        flame_duration = min(
-            max(int(getattr(style, "exit_fade_ms", 0) or 0), 120), 3000
-        )
+        flame_duration = min(max(exit_ms, 120), 3000)
         flame_stagger = (
             (flame_duration * 7 // 12) // max(char_count - 1, 1)
             if char_count > 1
@@ -3440,6 +3497,7 @@ def plan_line_bursts(
                 "front": True, "sweep": -1,
             }, _burst_paint(char_index, anim_size, anim=True, snow=True))
 
+    masked = None
     # 粒子拼接/消散：像素风方块粒子，同出入场动画档（默认固定档）。
     per_char_assemble = max(4, ANIM_PARTICLE_COUNT // 2)
     if entry_anim == "assemble_in" and entry_active and display_start_ms is not None:
@@ -3642,6 +3700,11 @@ def plan_line_bursts(
             _apply_particle_lifetime(batch, look)
 
     _finish_batch(0, style)
+    if transition is not None:
+        # 局部时钟按区间计算。发往 Skia 时将锚点放回整行对应的字。
+        for burst in bursts:
+            burst["char_index"] += transition.first
+        return bursts
     scope = "sing"
     # 同一方案只做一次参数解析。角色可以在同一行内多次出现，种子仍用原字符下标。
     groups: dict[int, tuple[Style, list[int]]] = {}

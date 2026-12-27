@@ -193,3 +193,34 @@ def role_particle_styles(line: TimingLine, style: Style) -> dict[int, Style]:
     if line.wipe_reverse:
         return {len(line.chars) - 1 - index: look for index, look in result.items()}
     return result
+
+
+@dataclass(frozen=True)
+class RoleTransitionRun(RoleRun):
+    """可见性与区间下标都按同一份唱字时钟排列。"""
+    visible: tuple[bool, ...]
+
+
+def role_transition_runs(item) -> tuple[RoleTransitionRun, ...]:
+    """入退场粒子沿用文字动作的实际时长，按唱字时钟编号。"""
+    from ..domain.timing import ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS
+
+    line, style = item.render_line, item.layout_style
+    if not style.custom_style_schemes:
+        return ()
+    runs = []
+    for run in role_runs(line, style, include_guides=True):
+        fx = run.effect
+        # 非粒子动作和显式“关”也会接管所在角色，屏蔽该阶段的行级粒子。
+        if not ((fx.entry != "inherit" and (fx.entry in ENTRY_PARTICLE_ANIMS or style.entry_anim in ENTRY_PARTICLE_ANIMS))
+                or (fx.exit != "inherit" and (fx.exit in EXIT_PARTICLE_ANIMS or style.exit_anim in EXIT_PARTICLE_ANIMS))):
+            continue
+        first, last = run.first, run.last
+        visible = tuple(not ch.text.isspace() for ch in line.chars[first:last + 1])
+        if line.wipe_reverse:
+            first, last = len(line.chars) - 1 - last, len(line.chars) - 1 - first
+            visible = visible[::-1]
+        effect = replace(fx, entry_duration_ms=role_duration_in_window(item, fx, "entry"),
+                         exit_duration_ms=role_duration_in_window(item, fx, "exit"))
+        runs.append(RoleTransitionRun(first, last, run.look, effect, visible))
+    return tuple(runs)

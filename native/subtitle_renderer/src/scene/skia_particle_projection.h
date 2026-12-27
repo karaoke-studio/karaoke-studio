@@ -9,6 +9,6 @@ bool hasFadedScanlineSingingParticles(const protocol::RenderConfig&, const proto
                                      const protocol::ResolvedStyle&, const QJsonArray& features);
 void projectSkiaParticles(const protocol::RenderConfig&, const protocol::TimingLine&,
                           const protocol::ResolvedStyle&, int timingOffset, int version, bool annotated,
-                          const QJsonArray& features,
+                          const QJsonArray& features, const QJsonArray& roleEffects,
                           RenderScene&, TextLine&);
 }

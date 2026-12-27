@@ -1,6 +1,7 @@
 """Canonical anchors and capabilities for the singing-particle planner."""
 from krok_helper.messages import SourceMessage
 from ..guide.semantics import guide_symbol_is_bitmap
+from ..role_effects import role_transition_runs
 from ..layout.line.skia_geometry import write_horizontal_pivots
 from ..style.style_semantics import uses_authored_decoration
 from .skia_line_animation_ir import ordinary_line_animation
@@ -143,7 +144,11 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
         band = bool(source.get('scanline'))
         entry, exit_ = source.get('entry_anim'), source.get('exit_anim')
         entry_kind, exit_kind = PARTICLE_TRANSITIONS.get(entry), PARTICLE_TRANSITIONS.get(exit_)
-        animated = bool(entry_kind or exit_kind)
+        transitions = {entry_kind, exit_kind}
+        for run in role_transition_runs(item):
+            transitions.update(PARTICLE_TRANSITIONS.get(key) for key in (run.effect.entry, run.effect.exit))
+        transitions.discard(None)
+        animated = bool(transitions)
         readings = final.get('ruby_groups', ())
         annotated = bool(readings)
         ruby_particles |= annotated
@@ -294,8 +299,8 @@ def write_particle_anchors(ir, plan, measured, composed_lines=()) -> int:
             elif band:
                 version = max(version, 8)
         if animated:
-            falling_only = all(not kind or kind in FALLING_PARTICLES for kind in (entry_kind, exit_kind))
-            if {entry_kind, exit_kind} & ENERGY_TRANSITIONS:
+            falling_only = transitions <= FALLING_PARTICLES
+            if transitions & ENERGY_TRANSITIONS:
                 version = max(version, 11)
             else:
                 version = max(version, 9 if falling_only else 10)
