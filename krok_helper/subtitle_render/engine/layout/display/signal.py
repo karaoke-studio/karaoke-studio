@@ -128,6 +128,7 @@ def volume_signal_head_context(
     heads = _apply_head_overrides(base, track, "volume_head_override")
     if cache is not None:
         cache[key] = heads
+        _LAYOUT_PASS.volume_hosts.update(id(track.lines[i]) for i in heads if 0 <= i < len(track.lines))
         _LAYOUT_PASS.tracks.append(track)
     return heads
 

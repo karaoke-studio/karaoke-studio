@@ -23,7 +23,7 @@ import math
 import unicodedata
 import uuid
 from copy import deepcopy
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from difflib import SequenceMatcher
 from typing import Iterable, Literal, Optional, get_args
 from uuid import uuid4
@@ -42,6 +42,10 @@ from krok_helper.subtitle_render.domain.paint import (
     KaraokeColorState,
     PaintFill,
     _paint_fill,
+)
+from krok_helper.subtitle_render.domain.effect_catalog import CELL_SINGING, CELL_TRANSITIONS
+from krok_helper.subtitle_render.domain.role_effects import (
+    CELL_FIELDS, RoleEffects, cell_values, line_cell_changes, role_effects_from_dict,
 )
 from krok_helper.subtitle_render.domain.title_rows import (
     TitleRowStyle,
@@ -89,6 +93,13 @@ from krok_helper.subtitle_render.domain.timing import (
     LineBreakKind,
     RubyAnnotation,
     SING_FX_KINDS,
+    PARTICLE_FIELDS,
+    PARTICLE_SPEED_PCT_MIN,
+    PARTICLE_SPEED_PCT_MAX,
+    PARTICLE_SPEED_PCT_DEFAULT,
+    clamp_particle_speed_pct,
+    extra_singing_particles,
+    particle_setting,
     SingFx,
     SubtitleLoadingSettings,
     SubtitleSource,
@@ -663,6 +674,8 @@ class SubtitleStyleScheme:
     ruby_karaoke_colors: Optional[KaraokeColors] = None
     n3_font_inheritance: bool = False
     """N3 子字体槽的 ``None`` 属于方案内 fallback，不继承外部全局方案。"""
+    role_effects: RoleEffects | None = None
+    """未启用时跟随当前行的特效。"""
 
 
 N3_FONT_INHERITANCE_FIELDS: tuple[str, ...] = (
@@ -1361,6 +1374,21 @@ class Style:
     """段落结束行为：``hold`` 维持现状（按 N3 TopLong 挂到段末）；``clear`` 段末即
     清屏，字幕不拖进间奏。"""
 
+    entry_scope: str = "cell"
+    entry_strength_pct: int = 100
+    sing_scope: str = "cell"
+    sing_strength_pct: int = 100
+    run_accent_pct: int = 0
+    exit_scope: str = "cell"
+    exit_strength_pct: int = 100
+    wave_pct: int = 0
+    wipe_shine_pct: int = 0
+    image_path: str = ""
+    image_motion: str = "float"
+    image_position: str = "before"
+    image_size_pct: int = 85
+    image_strength_pct: int = 100
+
     entry_anim: EntryAnimation = "fade"
     """入场动画：none / fade / slide_in / rise / char_fade / char_drip / spin_flip / utopia
     / tracking_in（字距收拢）/ wave_in（波浪上浮）。"""
@@ -1587,6 +1615,7 @@ class Style:
     """唱字装饰粒子：none / twinkle（星光闪烁）/ note（音符飘出）/
     petal（花瓣飘动）。每个字的唱字窗口内发射。"""
 
+    sing_fx_extra: tuple[str, ...] = field(default=(), kw_only=True)
     fx_particle_size_em: float = 0.40
     """粒子尺寸（相对主字号比例，0.40 = 40% 字号）：星光/音符 sprite 的目标
     边长；涟漪按其 2.6 倍扩散。相对字号缩放，避免不同分辨率/字号下过小或过大。"""
@@ -2063,6 +2092,8 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
     # 滤镜有自己的继承开关。只改滤镜的行仍会使用全局出入场、唱字和段首尾规则。
     effect = line.post_filter_override
     paint: dict[str, object] = {"scanline_enabled": scanline_active}
+    if override is not None:
+        paint.update(line_cell_changes(override))
     if override is not None and override.karaoke_stroke_flash is not None:
         paint["karaoke_stroke_flash"] = override.karaoke_stroke_flash
     if effect is not None:
@@ -2071,7 +2102,10 @@ def style_with_line_animation(style: Style, line: TimingLine) -> Style:
     if override is not None and override.sing_fx != "inherit":
         # 唱字装饰粒子与唱字动画同语义：inherit 留全局档，其余档写进行样式。
         # sing_fx 不属于 StyleTimingConfig（非时间字段），flat 字段直接替换。
-        merged = replace(merged, sing_fx=override.sing_fx)
+        particle_changes = dict(sing_fx=override.sing_fx, sing_fx_extra=override.sing_fx_extra)
+        if override.particle_settings is not None:
+            particle_changes.update(vars(override.particle_settings))
+        merged = replace(merged, **particle_changes)
     return merged
 
 
@@ -2095,7 +2129,7 @@ def effective_karaoke_animation(style: Style) -> Literal["none", "no_wipe", "uto
         or timing.karaoke_anim == "zoom_pulse_scanline"
     ):
         return "utopia"
-    if timing.karaoke_anim == "none":
+    if timing.karaoke_anim == "none" or timing.karaoke_anim in CELL_SINGING:
         return "none"
     if timing.karaoke_anim == "no_wipe":
         return "no_wipe"
@@ -2140,33 +2174,12 @@ PARTICLE_COLOR_TARGETS = ("anim", "sing", "scanline")
 （``fx_particle_*``）；``scanline`` 扫字线粒子特效（``scanline_effect_*``）。
 """
 
-PARTICLE_SPEED_PCT_MIN = -1000
-PARTICLE_SPEED_PCT_MAX = 1000
-PARTICLE_SPEED_PCT_DEFAULT = 0
-"""「粒子速度调整」百分比的输入范围与默认值（0 = 原速）。
-
-速度倍率走**对数轴**：``factor = 10 ** (pct / 1000)``——0% = 1×，负值减速
-（-1000% = 0.1×），正值加速（+1000% = 10×）。滑块等距移动即速度等比变化，
-0% 恰在滑条正中。三类粒子设置对象各自独立：``anim_fx_speed_pct`` /
-``fx_particle_speed_pct`` / ``scanline_effect_speed_pct``。
-"""
-
 PARTICLE_SPEED_STYLE_FIELDS: dict[str, str] = {
     "anim": "anim_fx_speed_pct",
     "sing": "fx_particle_speed_pct",
     "scanline": "scanline_effect_speed_pct",
 }
 """粒子速度目标 → Style 字段名（与 :data:`PARTICLE_COLOR_TARGETS` 同序）。"""
-
-
-def clamp_particle_speed_pct(value: object) -> int:
-    """把粒子速度百分比钳成 [-1000, 1000] 的整数（非法值回落 0 = 原速）。"""
-
-    try:
-        pct = int(round(float(value)))
-    except (TypeError, ValueError):
-        return PARTICLE_SPEED_PCT_DEFAULT
-    return max(PARTICLE_SPEED_PCT_MIN, min(PARTICLE_SPEED_PCT_MAX, pct))
 
 
 PUDDING_STRENGTH_MAX = 400
@@ -2943,7 +2956,9 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             continue
         if key not in style_fields:
             continue
-        if key == "lower_ruby_style":
+        if key in CELL_FIELDS:
+            changes.update(cell_values({key: value}))
+        elif key == "lower_ruby_style":
             changes[key] = dict(value) if isinstance(value, dict) else {}
         elif key in {"lower_ruby_enabled", "lower_ruby_follow_upper"}:
             changes[key] = _bool_value(value)
@@ -3247,7 +3262,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note",
-                    *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
+                    *CELL_TRANSITIONS, *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                     "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
                 }
                 else defaults.entry_anim
@@ -3258,7 +3273,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple",
-                    *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
+                    *CELL_TRANSITIONS, *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                     "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
                 }
                 else defaults.exit_anim
@@ -3274,56 +3289,10 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 value if isinstance(value, str) and value in SING_FX_KINDS
                 else defaults.sing_fx
             )
-        elif key == "fx_particle_color":
-            changes[key] = (
-                value
-                if isinstance(value, str)
-                and value.startswith("#")
-                and len(value) in {7, 9}
-                and all(
-                    character in "0123456789abcdefABCDEF"
-                    for character in value[1:]
-                )
-                else defaults.fx_particle_color
-            )
-        elif key == "fx_particle_color2":
-            changes[key] = (
-                value
-                if isinstance(value, str)
-                and value.startswith("#")
-                and len(value) in {7, 9}
-                and all(
-                    character in "0123456789abcdefABCDEF"
-                    for character in value[1:]
-                )
-                else defaults.fx_particle_color2
-            )
-        elif key == "fx_particle_size_em":
-            try:
-                em_value = float(value)
-            except (TypeError, ValueError):
-                em_value = 0.40
-            changes[key] = max(0.05, min(2.0, em_value))
-        elif key == "fx_particle_count":
-            changes[key] = max(2, min(64, _int_value(value, 14)))
-        elif key == "fx_particle_color_mode":
-            changes[key] = (
-                value
-                if value in {
-                    "color", "sakura", "follow_mix", "follow_before", "follow_after",
-                    "role",
-                }
-                else defaults.fx_particle_color_mode
-            )
-        elif key == "fx_particle_role_name":
-            parsed_role_name = str(value).strip() if value else ""
-            changes[key] = parsed_role_name or None
-        elif key == "fx_particle_color_layers":
-            changes[key] = (
-                value
-                if value in {"solid", "stroke", "decor", "all"}
-                else defaults.fx_particle_color_layers
-            )
+        elif key == "sing_fx_extra":
+            changes[key] = extra_singing_particles(value, payload.get("sing_fx", "none"))
+        elif key in PARTICLE_FIELDS:
+            changes[key] = particle_setting(key, value)
         elif key in {"anim_fx_color", "anim_fx_color2",
                      "scanline_effect_color", "scanline_effect_color2"}:
             changes[key] = (
@@ -3377,16 +3346,14 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 else defaults.scanline_effect_color_layers
             )
         elif key in {
-            "fx_particle_speed_pct",
             "anim_fx_speed_pct",
             "scanline_effect_speed_pct",
         }:
             # 三类粒子速度调整：百分比统一钳到 [-1000, 1000]，0 = 原速。
             changes[key] = clamp_particle_speed_pct(value)
-        elif key in {"fx_particle_life_mode", "scanline_effect_life_mode"}:
+        elif key == "scanline_effect_life_mode":
             changes[key] = value if value in {"auto", "fixed", "range"} else "auto"
         elif key in {
-            "fx_particle_life_min_ms", "fx_particle_life_max_ms",
             "scanline_effect_life_min_ms", "scanline_effect_life_max_ms",
         }:
             changes[key] = max(50, min(10000, _int_value(value, 600)))
@@ -3407,7 +3374,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 value
                 if value in {
                     "inherit", "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
-                    "zoom_pulse", "zoom_pulse_scanline", "pudding_sing"
+                    "zoom_pulse", "zoom_pulse_scanline", "pudding_sing", *CELL_SINGING
                 }
                 else getattr(defaults, key)
             )
@@ -3480,7 +3447,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
-                    *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
+                    *CELL_TRANSITIONS, *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                 }
                 else defaults.section_head_anim
             )
@@ -3492,7 +3459,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                 if value in {
                     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
                     "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning",
-                    *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
+                    *CELL_TRANSITIONS, *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
                 }
                 else defaults.section_tail_anim
             )
@@ -4390,6 +4357,9 @@ def subtitle_style_scheme_to_dict(scheme: SubtitleStyleScheme) -> dict:
         value = getattr(scheme, item.name)
         if item.name in {"karaoke_colors", "ruby_karaoke_colors"}:
             data[item.name] = karaoke_colors_to_dict(value) if value is not None else None
+        elif item.name == "role_effects":
+            # 显式写入 None，避免合并原工程的扩展字段时恢复已清除的动效。
+            data[item.name] = asdict(value) if value is not None else None
         else:
             data[item.name] = value
     return data
@@ -4405,6 +4375,8 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             continue
         if key in {"karaoke_colors", "ruby_karaoke_colors"}:
             changes[key] = karaoke_colors_from_dict(value)
+        elif key == "role_effects":
+            changes[key] = role_effects_from_dict(value)
         elif key in {"glow_concentration_level", "ruby_glow_concentration_level"}:
             changes[key] = (
                 normalize_glow_concentration_level(value) if value is not None else None
@@ -4940,6 +4912,16 @@ def remap_particle_role_reference(
             changes[mode_field] = fallback_mode
         else:
             changes[name_field] = target
+    schemes = {}
+    for label, scheme in style.custom_style_schemes.items():
+        fx = scheme.role_effects
+        if fx is None or fx.particle_settings is None:
+            continue
+        settings = fx.particle_settings.remap_role(mapping)
+        if settings != fx.particle_settings:
+            schemes[label] = replace(scheme, role_effects=replace(fx, particle_settings=settings))
+    if schemes:
+        changes["custom_style_schemes"] = {**style.custom_style_schemes, **schemes}
     if not changes:
         return None
     return replace(style, **changes)

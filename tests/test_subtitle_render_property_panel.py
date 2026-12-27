@@ -9376,6 +9376,29 @@ def test_style_preset_save_normalizes_scheme_to_reference_height(qapp):
     assert saved.scheme.stroke_width_px == 9
 
 
+def test_role_preset_copies_appearance_without_project_effects(qapp, qtbot):
+    """跨工程复用外观时不带走图片，新建和覆盖已有角色分别采用各自的动效。"""
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+
+    effects = RoleEffects(particle="heart", image_path="/project/heart.png")
+    source = SubtitleStyleScheme(font_size_px=60, role_effects=effects)
+    dialog = StylePresetManagerDialog(presets={}, current_scheme=source, target_label="甲")
+    qtbot.addWidget(dialog)
+    assert dialog.add_preset("甲")
+    saved = dialog.preset_schemes()["甲"]
+    assert saved.scheme.font_size_px == 60 and saved.scheme.role_effects is None
+    assert source.role_effects == effects
+
+    controller = RoleSchemeController()
+    controller.replace(["甲"])
+    style, _ = controller.ensure_style_schemes(Style(), {"id": saved}, lambda _: SubtitleStyleScheme())
+    assert style.custom_style_schemes["甲"].font_size_px == 60
+    assert style.custom_style_schemes["甲"].role_effects is None
+    own = RoleEffects(sing="bounce")
+    style = replace(style, **controller.effect_changes(style, "甲", own))
+    change = controller.apply_scheme_changes(style, "甲", source)
+    assert change["custom_style_schemes"]["甲"].role_effects == own
+
 def test_style_preset_apply_rescales_to_project_output_height(qapp):
     dialog = StylePresetManagerDialog(
         presets={

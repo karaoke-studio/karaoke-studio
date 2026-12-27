@@ -5,12 +5,16 @@ from __future__ import annotations
 import math
 from typing import Optional
 
+from krok_helper.subtitle_render.domain.effect_catalog import CELL_SINGING, CELL_TRANSITIONS
+from krok_helper.subtitle_render.domain.role_effects import cell_values, line_cell_changes
 from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS,
     VISUAL_EXIT_LABELS,
     ENTRY_CHARACTER_MOTION_LABELS,
     EXIT_CHARACTER_MOTION_LABELS,
     SING_FX_KINDS,
+    ParticleSettings,
+    extra_singing_particles,
     normalized_wind_direction,
     GuideSymbol,
     LineAnimationOverride,
@@ -183,6 +187,9 @@ def line_animation_override_to_dict(
     }
     # inherit 不落盘：它不带信息，而且没用这个功能的项目重新保存后文件不该平白多
     # 出一个键（读回时缺键本来就按 inherit 处理）。
+    for key, value in line_cell_changes(override).items():
+        if value != getattr(LineAnimationOverride, key):
+            data[key] = value
     if override.karaoke_anim != "inherit":
         karaoke = override.karaoke_anim
         legacy_scanline = karaoke in {
@@ -201,6 +208,10 @@ def line_animation_override_to_dict(
             data[name] = normalized_wind_direction(direction, default)
     if override.sing_fx != "inherit":
         data["sing_fx"] = override.sing_fx
+        if override.sing_fx_extra:
+            data["sing_fx_extra"] = list(override.sing_fx_extra)
+        if override.particle_settings is not None:
+            data["particle_settings"] = dict(vars(override.particle_settings))
     if override.karaoke_stroke_flash is not None:
         data["karaoke_stroke_flash"] = override.karaoke_stroke_flash
     # 新格式在改了唱字动画时显式落盘（含 None），以区分「显式继承」与
@@ -230,12 +241,12 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
     if exit_ == "spectrum_rebuild":
         exit_ = "fade"
     valid_entry = {
-        *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
+        *CELL_TRANSITIONS, *ENTRY_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
         "inherit", "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
         "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
     valid_exit = {
-        *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
+        *CELL_TRANSITIONS, *EXIT_CHARACTER_MOTION_LABELS, *VISUAL_EXIT_LABELS,
         "inherit", "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
         "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid", "flame", "feather", "lightning", "random_zoom",
     }
@@ -251,7 +262,7 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
     karaoke = value.get("karaoke_anim")
     if karaoke not in {
         "inherit", "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
-        "zoom_pulse", "zoom_pulse_scanline", "pudding_sing"
+        "zoom_pulse", "zoom_pulse_scanline", "pudding_sing", *CELL_SINGING
     }:
         # 旧项目没有这一项，按继承处理——渲染结果与加这个字段之前一致。
         karaoke = "inherit"
@@ -297,9 +308,12 @@ def line_animation_override_from_dict(value: object) -> Optional[LineAnimationOv
         },
         karaoke_anim=karaoke,
         sing_fx=sing_fx,
+        sing_fx_extra=extra_singing_particles(value.get("sing_fx_extra"), sing_fx),
+        particle_settings=ParticleSettings.from_dict(value.get("particle_settings")),
         karaoke_stroke_flash=stroke_flash,
         scanline_enabled=scanline_override,
         scanline_legacy=bool(not has_scanline_field and karaoke != "inherit"),
+        **cell_values(value),
     )
 
 

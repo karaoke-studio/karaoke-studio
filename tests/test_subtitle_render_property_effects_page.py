@@ -128,7 +128,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
-        char_count = 9 if expected_groups == ENTRY_ANIMATION_GROUPS else 10
+        char_count = 12 if expected_groups == ENTRY_ANIMATION_GROUPS else 13
         counts = {"basic": 3, "char": char_count, "dissolve": 16, "signal": 8, "light": 8, "particle": 6}
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
@@ -147,6 +147,9 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
             if group.key == "basic":
                 assert "布丁回弹" in visible
             if group.key == "char":
+                phase_options = {"弹性下落", "轻盈上浮", "弹性放大"} if expected_groups == ENTRY_ANIMATION_GROUPS else {
+                    "下坠", "上浮", "弹性收缩"}
+                assert phase_options <= visible
                 assert "随机缩放" in visible
                 assert "数据解码" not in visible
             if group.key == "dissolve":
@@ -538,6 +541,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
             "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust",
             "bell_echo", *(("star_drop",) if slide == "slide_in" else ("candle_out", "star_return")),
+            "drop", "float", "pop",
         ]
         assert combo.itemText(combo.findData("noise")) == "噪点溶解"
         assert combo.itemText(combo.findData("pudding_bounce")) == "布丁回弹"

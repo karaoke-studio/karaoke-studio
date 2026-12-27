@@ -59,6 +59,7 @@ from krok_helper.subtitle_render.domain.models import (
     SubtitleStyleScheme,
     rescale_scheme_font_sizes,
 )
+from krok_helper.subtitle_render.settings.property_controllers import copy_preset_appearance
 from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_button_row,
     fluent_choice,
@@ -311,7 +312,7 @@ def role_preset_scheme(
 ) -> SubtitleStyleScheme:
     """Detach a role scheme and store it at the library's reference height."""
     return rescale_scheme_font_sizes(
-        deepcopy(scheme), target_height, PRESET_REFERENCE_HEIGHT
+        copy_preset_appearance(scheme), target_height, PRESET_REFERENCE_HEIGHT
     )
 
 
@@ -1146,11 +1147,7 @@ class StylePresetManagerDialog(PropertyDialog):
             group=group,
             # 预设库统一存基准高度的值：库是跨项目共享的，记录像素对应的
             # 高度后，应用到任意输出高度的项目都能等比还原。
-            scheme=rescale_scheme_font_sizes(
-                deepcopy(self._current_scheme),
-                self._target_height,
-                PRESET_REFERENCE_HEIGHT,
-            ),
+            scheme=role_preset_scheme(self._current_scheme, self._target_height),
             preset_id=preset_id,
             reference_height=PRESET_REFERENCE_HEIGHT,
         )

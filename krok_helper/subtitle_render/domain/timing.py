@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
-from dataclasses import dataclass, field, replace
-from typing import Literal, Optional
+from dataclasses import dataclass, field, fields, replace
+from typing import Literal, Optional, get_args
 
 
 LineBreakKind = Literal["none", "page", "paragraph"]
 EntryAnimation = Literal[
+    "drop", "float", "pop",
     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "star_drop",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
@@ -21,6 +23,7 @@ EntryAnimation = Literal[
     "flame", "feather", "lightning", "random_zoom",
 ]
 ExitAnimation = Literal[
+    "drop", "float", "pop",
     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "candle_out", "star_return",
     "wind_dissolve", "burn_erosion", "digital_dissolve", "crystal_shatter", "crt",
@@ -146,21 +149,16 @@ ExitFx = Literal["none", "sparkle", "ripple"]
 # 闪烁、对称铺满字框），与新版扫过+漂移运动学并存供用户选择。
 SingFx = Literal[
     "none", "twinkle", "twinkle_classic", "note", "heart", "paw_stamp", "ripple", "petal", "snow",
-    "snow_solid", "flame", "feather", "lightning"
+    "snow_solid", "flame", "feather", "lightning", "bubble", "sprinkle", "drip"
 ]
 # 逐行唱字装饰粒子覆盖比全局多一档「跟随全局」，语义与 KaraokeAnimation 的 inherit 对齐。
-LineSingFx = Literal[
-    "inherit", "none", "twinkle", "twinkle_classic", "note", "heart", "paw_stamp", "ripple", "petal",
-    "snow", "snow_solid", "flame", "feather", "lightning"
-]
+LineSingFx = Literal["inherit", SingFx]
 # 入退场 fx 字段保留作工程兼容（UI 已并入入退场动画档，规划器不再消费）。
 ENTRY_FX_KINDS: frozenset[str] = frozenset({"none", "sparkle", "ripple"})
 EXIT_FX_KINDS: frozenset[str] = frozenset({"none", "sparkle", "ripple"})
-SING_FX_KINDS: frozenset[str] = frozenset(
-    {"none", "twinkle", "twinkle_classic", "note", "heart", "paw_stamp", "ripple", "petal", "snow",
-    "snow_solid", "flame", "feather", "lightning"}
-)
+SING_FX_KINDS: frozenset[str] = frozenset(get_args(SingFx))
 KaraokeAnimation = Literal[
+    "bounce", "lift", "swing",
     "inherit", "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
     "zoom_pulse", "zoom_pulse_scanline", "pudding_sing"
 ]
@@ -170,6 +168,106 @@ Wipe / Utopia / 整字放大之上叠加的锋面高亮：唱字动画本体仍�
 ``Style.scanline_*`` 参数在走字锋面处附加高亮发光。整字放大（``zoom_pulse``）
 按 ``utopia`` 本体渲染，但缩放曲线换成「唱字期间缓出放大、唱字结束后缓入缩回」
 并改用字符中心原点。布丁弹字（``pudding_sing``）以字底中心为支点，压扁后回弹。"""
+
+
+PARTICLE_SPEED_PCT_MIN = -1000
+PARTICLE_SPEED_PCT_MAX = 1000
+PARTICLE_SPEED_PCT_DEFAULT = 0
+"""「粒子速度调整」百分比的输入范围与默认值（0 = 原速）。
+
+速度倍率走**对数轴**：``factor = 10 ** (pct / 1000)``——0% = 1×，负值减速
+（-1000% = 0.1×），正值加速（+1000% = 10×）。滑块等距移动即速度等比变化，
+0% 恰在滑条正中。三类粒子设置对象各自独立：``anim_fx_speed_pct`` /
+``fx_particle_speed_pct`` / ``scanline_effect_speed_pct``。
+"""
+
+def clamp_particle_speed_pct(value: object) -> int:
+    """把粒子速度百分比钳成 [-1000, 1000] 的整数（非法值回落 0 = 原速）。"""
+
+    try:
+        pct = int(round(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return PARTICLE_SPEED_PCT_DEFAULT
+    return max(PARTICLE_SPEED_PCT_MIN, min(PARTICLE_SPEED_PCT_MAX, pct))
+
+
+def extra_singing_particles(values: object, primary: str) -> tuple[str, ...]:
+    """附加种类沿用唱字粒子目录，按选择次序绘制，每种只画一次。"""
+    if primary in ("none", "inherit") or not isinstance(values, (tuple, list)):
+        return ()
+    return tuple(dict.fromkeys(
+        kind for kind in values
+        if isinstance(kind, str) and kind in SING_FX_KINDS and kind not in ("none", primary)
+    ))
+
+
+@dataclass(frozen=True)
+class ParticleSettings:
+    """角色和逐行可独立设置的唱字粒子参数，字段与全局样式共用。"""
+
+    fx_particle_size_em: float = 0.40
+    fx_particle_count: int = 14
+    fx_particle_speed_pct: int = 0
+    fx_particle_life_mode: str = "auto"
+    fx_particle_life_min_ms: int = 600
+    fx_particle_life_max_ms: int = 1200
+    fx_particle_color: str = "#FFFFFF"
+    fx_particle_color2: str = "#FFFFFF"
+    fx_particle_color_mode: str = "color"
+    fx_particle_role_name: Optional[str] = None
+    fx_particle_color_layers: str = "solid"
+
+    @classmethod
+    def from_style(cls, style) -> ParticleSettings:
+        return cls(**{name: getattr(style, name) for name in PARTICLE_FIELDS})
+
+    def apply(self, style, **changes):
+        return replace(style, **vars(self), **changes)
+
+    def remap_role(self, mapping: dict[str, Optional[str]]) -> ParticleSettings:
+        name = self.fx_particle_role_name
+        if not name or name not in mapping:
+            return self
+        if mapping[name] is None:
+            return replace(self, fx_particle_role_name=None, fx_particle_color_mode="color")
+        return replace(self, fx_particle_role_name=mapping[name])
+
+    @classmethod
+    def from_dict(cls, payload: object) -> Optional[ParticleSettings]:
+        if not isinstance(payload, dict):
+            return None
+        return cls(**{key: particle_setting(key, value) for key, value in payload.items()
+                      if key in PARTICLE_FIELDS})
+
+
+PARTICLE_FIELDS = frozenset(item.name for item in fields(ParticleSettings))
+_PARTICLE_CHOICES = {
+    "fx_particle_life_mode": ("auto", "fixed", "range"),
+    "fx_particle_color_mode": ("color", "sakura", "follow_mix", "follow_before", "follow_after", "role"),
+    "fx_particle_color_layers": ("solid", "stroke", "decor", "all"),
+}
+
+
+def particle_setting(key: str, value: object):
+    """三个编辑范围共用数值上下限、填充和颜色校验。"""
+    default = getattr(ParticleSettings, key)
+    if key in _PARTICLE_CHOICES:
+        return value if value in _PARTICLE_CHOICES[key] else default
+    if key in ("fx_particle_color", "fx_particle_color2"):
+        return value if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", value) else default
+    if key == "fx_particle_role_name":
+        return (value.strip() or None) if isinstance(value, str) else None
+    if key == "fx_particle_speed_pct":
+        return clamp_particle_speed_pct(value)
+    try:
+        if key == "fx_particle_size_em":
+            number = float(value)
+            return max(0.05, min(2.0, number)) if math.isfinite(number) else default
+        if key == "fx_particle_count":
+            return max(2, min(64, int(value)))
+        return max(50, min(10000, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 @dataclass(frozen=True)
@@ -305,8 +403,9 @@ class LineAnimationOverride:
     """唱字动画。``inherit`` 沿用全局推导（与 Style 同义），让次字幕这类行能单独
     关掉或打开唱字特效，而不必跟着主字幕走。"""
     sing_fx: LineSingFx = "inherit"
-    """唱字装饰粒子（星光闪烁 / 音符飘出 / 涟漪光环）。``inherit`` 沿用全局
-    ``Style.sing_fx``；粒子参数（尺寸/数量/颜色）仍只看全局，逐行只切档位。"""
+    """显式指定时覆盖全局和角色；未设置独立参数时沿用全局参数。"""
+    sing_fx_extra: tuple[str, ...] = field(default=(), kw_only=True)
+    particle_settings: Optional[ParticleSettings] = field(default=None, kw_only=True)
 
     karaoke_stroke_flash: Optional[bool] = None
     """唱字闪光：``None`` 跟随全局，布尔值仅覆盖本行。"""
@@ -322,6 +421,21 @@ class LineAnimationOverride:
     wind_entry_direction: Optional[str] = None
     burn_entry_direction: Optional[str] = None
     burn_exit_direction: Optional[str] = None
+
+    entry_scope: str = "cell"
+    entry_strength_pct: int = 100
+    sing_scope: str = "cell"
+    sing_strength_pct: int = 100
+    run_accent_pct: int = 0
+    exit_scope: str = "cell"
+    exit_strength_pct: int = 100
+    wave_pct: int | None = None
+    wipe_shine_pct: int | None = None
+    image_path: str | None = None
+    image_motion: str = "float"
+    image_position: str = "before"
+    image_size_pct: int = 85
+    image_strength_pct: int = 100
 
 
 # 与逐行滤镜一起定义目录，让工程读取器和界面使用同一套稳定 ID。
@@ -1060,6 +1174,12 @@ def remap_track_role_labels(
 
     changed = False
     for line in track.lines:
+        override = line.animation_override
+        if override and override.particle_settings is not None:
+            settings = override.particle_settings.remap_role(mapping)
+            if settings != override.particle_settings:
+                line.animation_override = replace(override, particle_settings=settings)
+                changed = True
         for char in line.chars:
             label = char.role_label
             if label in mapping:

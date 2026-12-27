@@ -20,6 +20,7 @@ from typing import Callable, Iterable, Mapping, Optional
 from uuid import uuid4
 
 from krok_helper.subtitle_render.domain.band_presets import PRESET_SCHEME
+from krok_helper.subtitle_render.domain.role_effects import MOTION_FIELDS, WIPE_FIELDS
 from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS,
     EXIT_PARTICLE_ANIMS,
@@ -67,11 +68,16 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "zoom_pulse_peak_pct",
         "pudding_strength_pct",
         "pudding_speed_pct",
+        *MOTION_FIELDS["entry"],
+        *MOTION_FIELDS["sing"],
+        *MOTION_FIELDS["exit"],
+        *WIPE_FIELDS,
         "wipe_feather_px",
         "karaoke_stroke_flash",
         "stroke_flash_strength_pct",
         "stroke_flash_color",
         "sing_fx",
+        "sing_fx_extra",
         "fx_apply_to_entry_exit",
         "section_edge_anim_enabled",
         "section_edge_both_animations",
@@ -519,6 +525,8 @@ def apply_effect_blocks(
     owned: list[str] = []
     for block in wanted:
         values = preset.blocks[block]
+        if "sing_fx" in values and "sing_fx_extra" not in values:
+            data["sing_fx_extra"] = ()
         moved = [name for name in _MOVED_BLOCK_FIELDS.get(block, ()) if name in values]
         names = (*EFFECT_BLOCK_FIELDS[block], *moved)
         owned.extend(names)

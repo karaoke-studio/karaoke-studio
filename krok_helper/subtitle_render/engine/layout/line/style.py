@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Callable
+from typing import Callable, Literal
 
+from krok_helper.subtitle_render.domain.effect_catalog import supports_role_override
+from krok_helper.subtitle_render.engine.guide.semantics import render_line_with_guide_symbols
+from krok_helper.subtitle_render.engine.role_effects import role_duration_ms
 from krok_helper.subtitle_render.engine.layout.layout_context import _LAYOUT_PASS
 from krok_helper.subtitle_render.engine.layout.display.section_edges import (
     apply_section_edge_animation,
@@ -13,6 +16,7 @@ from krok_helper.subtitle_render.engine.layout.display.section_edges import (
 from krok_helper.subtitle_render.engine.style.style_semantics import style_scheme_changes
 from krok_helper.subtitle_render.domain.models import (
     LYRICS_LAYOUT_FIELDS,
+    SCANLINE_GLOBAL_ROLE_KEY,
     Style,
     style_with_line_animation,
 )
@@ -93,13 +97,50 @@ def force_top_bottom_resolver(
     return lambda line: layout_style_for_line(style, line).force_top_bottom_n3
 
 
+def line_transition_ms(look: Style, line: TimingLine, phase: Literal["entry", "exit"]) -> int:
+    """按最长的生效时长为一整行留位，各角色依然按自己的速度播放。"""
+    kind = look.entry_anim if phase == "entry" else look.exit_anim
+    duration = max(int(look.entry_lead_ms if phase == "entry" else look.exit_fade_ms), 0)
+    inherited = 0 if kind == "none" else duration
+    if look.vertical or not look.custom_style_schemes:
+        return inherited
+    override = line.animation_override
+    if override and getattr(override, f"{phase}_anim") != "inherit":
+        return inherited
+    rendered = render_line_with_guide_symbols(line) if line.guide_symbol or line.inline_guide_symbols else line
+    names = {char.role_label for char in rendered.chars if char.text.strip()}
+    # 指定的音量柱配色角色可能不在正文里，只有实际挂载柱组的行需要为它留时间。
+    hosts = getattr(_LAYOUT_PASS, "volume_hosts", None)
+    if look.volume_enabled and (line.volume_head_override or (hosts and id(line) in hosts)):
+        if look.volume_appearance_mode == "role":
+            name = (look.volume_role_name or "").strip()
+            if name in look.custom_style_schemes or name == SCANLINE_GLOBAL_ROLE_KEY:
+                names.add(name)
+        elif look.volume_appearance_mode == "custom":
+            names.add(None)
+    if not names:
+        return inherited
+    # 在整行上合成的转场始终需要自己的窗口。
+    longest = 0 if supports_role_override(phase, kind) else inherited
+    for name in names:
+        scheme = look.custom_style_schemes.get(name) if name else None
+        fx = scheme.role_effects if scheme else None
+        if fx is None or getattr(fx, phase) == "inherit":
+            longest = max(longest, inherited)
+        else:
+            longest = max(longest, role_duration_ms(look, fx, phase))
+    return longest
+
+
+def has_line_transition(look: Style, line: TimingLine, phase: Literal["entry", "exit"]) -> bool:
+    return line_transition_ms(look, line, phase) > 0
+
+
 def auto_entry_reserve_ms(style: Style, line: TimingLine) -> int:
     """Return the automatic pre-wipe reserve for this line's entry animation."""
 
     line_style = style_for_line(style, line)
-    duration = max(int(line_style.entry_lead_ms), 0)
-    if line_style.entry_anim == "none" or duration <= 0:
-        return 0
+    duration = entry_animation_ms(style, line)
     return min(duration, max(int(line_style.entry_anim_protect_ms), 0))
 
 
@@ -111,9 +152,7 @@ def auto_exit_reserve_ms(style: Style, line: TimingLine) -> int:
     """Keep a short automatic exit visible; explicit shorter values win."""
 
     line_style = style_for_line(style, line)
-    duration = max(int(line_style.exit_fade_ms), 0)
-    if line_style.exit_anim == "none" or duration <= 0:
-        return 0
+    duration = exit_animation_ms(style, line)
     return min(duration, max(int(line_style.exit_anim_protect_ms), 0))
 
 
@@ -122,10 +161,7 @@ def auto_exit_reserve_resolver(style: Style) -> Callable[[TimingLine], int]:
 
 
 def entry_animation_ms(style: Style, line: TimingLine) -> int:
-    line_style = style_for_line(style, line)
-    if line_style.entry_anim == "none":
-        return 0
-    return max(int(line_style.entry_lead_ms), 0)
+    return line_transition_ms(style_for_line(style, line), line, "entry")
 
 
 def entry_animation_resolver(style: Style) -> Callable[[TimingLine], int]:
@@ -133,10 +169,7 @@ def entry_animation_resolver(style: Style) -> Callable[[TimingLine], int]:
 
 
 def exit_animation_ms(style: Style, line: TimingLine) -> int:
-    line_style = style_for_line(style, line)
-    if line_style.exit_anim == "none":
-        return 0
-    return max(int(line_style.exit_fade_ms), 0)
+    return line_transition_ms(style_for_line(style, line), line, "exit")
 
 
 def exit_animation_resolver(style: Style) -> Callable[[TimingLine], int]:
@@ -155,21 +188,8 @@ def style_for_line(style: Style, line: TimingLine) -> Style:
         line.singer_id,
         # 绘制样式缓存按滤镜整组区分，相邻行即使布局相同也能独立控制参数。
         line.post_filter_override,
-        None
-        if override is None
-        else (
-            override.entry_anim,
-            int(override.entry_duration_ms),
-            override.exit_anim,
-            int(override.exit_duration_ms),
-            override.karaoke_anim,
-            override.sing_fx,
-            override.karaoke_stroke_flash,
-            override.scanline_enabled,
-            # 同一动画可在不同歌词行指定独立的入场和退场方向。
-            override.wind_entry_direction, override.wind_exit_direction,
-            override.burn_entry_direction, override.burn_exit_direction,
-        ),
+        # LineAnimationOverride 是冻结值对象，包含各阶段参数和图片覆盖。
+        override,
         # 反向走字可独立覆盖唱字特效；其余条件相同的正向/反向行不能共用样式缓存。
         bool(line.wipe_reverse),
         # 段首页/段尾页标记：同一 layout/歌手/覆盖组合下，处于段边缘页与
@@ -246,6 +266,7 @@ def style_for_line_display_window(
 
 
 __all__ = [
+    "has_line_transition",
     "auto_entry_reserve_ms",
     "auto_entry_reserve_resolver",
     "auto_exit_reserve_ms",

@@ -10,6 +10,7 @@ from krok_helper.subtitle_render.engine.layout.layout_context import (
 from typing import Protocol
 
 from krok_helper.subtitle_render.engine.layout.line.style import (
+    line_transition_ms,
     line_end_ms,
     line_start_ms,
     style_for_line_display_window,
@@ -57,10 +58,11 @@ def display_line_static_collision_window(
     )
     start = int(display_line.display_start_ms)
     end = int(display_line.display_end_ms)
-    if line_style.entry_anim != "none":
-        start += max(int(line_style.entry_lead_ms), 0)
-    if line_style.exit_anim != "none":
-        end -= max(int(line_style.exit_fade_ms), 0)
+    line = display_line.line
+    entry = line_transition_ms(line_style, line, "entry")
+    exit_ms = line_transition_ms(line_style, line, "exit")
+    start += min(entry, max(line_start_ms(line) - start, 0))
+    end -= min(exit_ms, max(end - line_end_ms(line), 0))
     return start, max(start, end)
 
 

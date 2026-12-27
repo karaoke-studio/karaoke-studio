@@ -4,6 +4,14 @@ from dataclasses import dataclass
 from .timing import ENTRY_CHARACTER_MOTION_LABELS, EXIT_CHARACTER_MOTION_LABELS, VISUAL_EXIT_LABELS
 
 
+# 逐字动作既可用于整行，也可限制在某个角色的字上。
+CELL_ENTRY_OPTIONS = (("弹性下落", "drop"), ("轻盈上浮", "float"), ("弹性放大", "pop"))
+CELL_EXIT_OPTIONS = (("下坠", "drop"), ("上浮", "float"), ("弹性收缩", "pop"))
+CELL_SING_OPTIONS = (("回弹", "bounce"), ("上跳", "lift"), ("摇摆", "swing"))
+CELL_TRANSITIONS = frozenset(key for _, key in (*CELL_ENTRY_OPTIONS, *CELL_EXIT_OPTIONS))
+CELL_SINGING = frozenset(key for _, key in CELL_SING_OPTIONS)
+
+
 def animation_selection(field: str, value: str, duration_field: str, current_ms: int) -> dict[str, str | int]:
     """只在手动选择时给乱码重组留出逐字还原时间。保留自定义时长及工程原值。"""
     changes: dict[str, str | int] = {field: value}
@@ -77,6 +85,7 @@ ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "wave_in",
             "stretch_in",
             "random_zoom",
+            *(key for _, key in CELL_ENTRY_OPTIONS),
             *ENTRY_CHARACTER_MOTION_LABELS,
         ),
     ),
@@ -121,6 +130,7 @@ EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
             "converge_out",
             "stretch_out",
             "random_zoom",
+            *(key for _, key in CELL_EXIT_OPTIONS),
             *EXIT_CHARACTER_MOTION_LABELS,
         ),
     ),
@@ -175,6 +185,7 @@ ENTRY_ANIMATION_OPTIONS = (
     ("随机缩放", "random_zoom"),
     *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
     *((label, key) for key, label in ENTRY_CHARACTER_MOTION_LABELS.items()),
+    *CELL_ENTRY_OPTIONS,
 )
 
 EXIT_ANIMATION_OPTIONS = (
@@ -206,6 +217,7 @@ EXIT_ANIMATION_OPTIONS = (
     ("随机缩放", "random_zoom"),
     *((label, key) for key, label in VISUAL_EXIT_LABELS.items()),
     *((label, key) for key, label in EXIT_CHARACTER_MOTION_LABELS.items()),
+    *CELL_EXIT_OPTIONS,
 )
 
 FX_SING_OPTIONS = (
@@ -290,3 +302,38 @@ def effect_label(scope: str, key: str) -> str:
 def effect_options(scope: str) -> tuple[tuple[str, str], ...]:
     """保留历史底层索引及效果 ID；下拉展开时才把同族变体折叠。"""
     return tuple((label, key) for key, (label, _family) in _CATALOG[scope].items())
+
+
+def _role_transitions(scope: str, groups: tuple[AnimationGroupSpec, ...]) -> tuple[tuple[str, str], ...]:
+    """能对连续角色区间单独绘制的动作，沿用整行菜单的名称、变体和顺序。"""
+    keys = {key for group in groups if group.key in ("char", "particle") for key in group.values}
+    keys.add("fade")
+    return tuple(option for option in effect_options(scope) if option[1] in keys)
+
+
+ROLE_ENTRY_OPTIONS = _role_transitions("entry", ENTRY_ANIMATION_GROUPS)
+ROLE_EXIT_OPTIONS = _role_transitions("exit", EXIT_ANIMATION_GROUPS)
+# 三处使用同一批唱字动画。角色用「关」还原普通走字，反向菜单保留既有的 Wipe 名称。
+ROLE_SING_OPTIONS = (
+    ("无 Wipe", "no_wipe"), ("Utopia", "utopia"), ("整字放大", "zoom_pulse"),
+    ("布丁弹字", "pudding_sing"), *CELL_SING_OPTIONS,
+)
+SING_OPTIONS = (("无", "none"), *(
+    ("utopia" if key == "utopia" else label, key) for label, key in ROLE_SING_OPTIONS
+))
+REVERSE_SING_OPTIONS = (("跟随唱字特效", "inherit"), ("Wipe", "none"), *ROLE_SING_OPTIONS)
+
+
+# 当一部分文字改用自己的动作时，这些整行变换可以分发给仍在跟随的文字。
+SPLIT_TRANSITIONS = frozenset((
+    "fade", "slide_in", "slide_out", "rise", "pudding_bounce", "star_drop", "star_return", "candle_out",
+))
+_ROLE_TRANSITIONS = {
+    "entry": frozenset(key for _, key in ROLE_ENTRY_OPTIONS) | SPLIT_TRANSITIONS,
+    "exit": frozenset(key for _, key in ROLE_EXIT_OPTIONS) | SPLIT_TRANSITIONS,
+}
+
+
+def supports_role_override(phase: str, effect: str) -> bool:
+    """角色可以替换或关闭的入退场。整行后期合成仍同时作用于所有角色。"""
+    return effect in ("none", "inherit") or effect in _ROLE_TRANSITIONS[phase]
