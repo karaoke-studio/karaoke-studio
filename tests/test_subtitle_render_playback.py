@@ -459,3 +459,174 @@ def test_interlaced_media_forwards_flag_to_preview_proxy_preparation(
 
     assert prepared_calls == [(media, "high", True), (media, "low", True)]
     assert prep_calls == [(media, "high", True), (media, "low", True)]
+
+
+def test_set_sources_mutes_video_and_plays_independent_audio(
+    make_controller, monkeypatch, tmp_path
+):
+    ctrl = make_controller()
+    video = tmp_path / "background.mp4"
+    video.write_bytes(b"video")
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"audio")
+    monkeypatch.setattr(
+        playback.preview_media,
+        "prepared_qt_playback_source",
+        lambda path, quality="high", **_kwargs: Path(path),
+    )
+    monkeypatch.setattr(
+        playback.preview_media,
+        "qt_playback_preparation",
+        lambda *_args, **_kwargs: None,
+    )
+
+    ctrl.set_sources(video_path=video, audio_path=audio)
+
+    assert Path(ctrl.media_player.source().toLocalFile()) == video
+    assert ctrl._audio_out.isMuted() is True  # noqa: SLF001
+    assert ctrl._dual_audio_player is not None  # noqa: SLF001
+    assert Path(ctrl._dual_audio_player.source().toLocalFile()) == audio  # noqa: SLF001
+    ctrl.set_volume(0.35)
+    assert ctrl._dual_audio_out.volume() == pytest.approx(0.35)  # noqa: SLF001
+    assert ctrl._audio_out.isMuted() is True  # noqa: SLF001
+
+    ctrl.set_sources(video_path=video, audio_path=video)
+
+    assert ctrl._dual_audio_player is None  # noqa: SLF001
+    assert ctrl._audio_out.isMuted() is False  # noqa: SLF001
+    assert Path(ctrl.media_player.source().toLocalFile()) == video
+
+
+class _DualFakePlayer:
+    """Lightweight media player used to check the two-source clock contract."""
+
+    def __init__(
+        self,
+        *,
+        real=None,
+        duration: int = 0,
+        position: int = 0,
+        state=QMediaPlayer.PlaybackState.StoppedState,
+        status=QMediaPlayer.MediaStatus.LoadedMedia,
+    ) -> None:
+        self._real = real
+        self._duration = duration
+        self._position = position
+        self._state = state
+        self._status = status
+        self.seeks: list[int] = []
+        self.plays = 0
+        self.pauses = 0
+
+    def duration(self) -> int:
+        return self._duration
+
+    def position(self) -> int:
+        return self._position
+
+    def playbackState(self):
+        return self._state
+
+    def mediaStatus(self):
+        return self._status
+
+    def play(self) -> None:
+        self.plays += 1
+        self._state = QMediaPlayer.PlaybackState.PlayingState
+
+    def pause(self) -> None:
+        self.pauses += 1
+        self._state = QMediaPlayer.PlaybackState.PausedState
+
+    def stop(self) -> None:
+        self._state = QMediaPlayer.PlaybackState.StoppedState
+        self._position = 0
+        if self._real is not None:
+            self._real.stop()
+
+    def setPosition(self, ms: int) -> None:
+        self.seeks.append(int(ms))
+        self._position = int(ms)
+
+    def setSource(self, url) -> None:
+        if self._real is not None:
+            self._real.setSource(url)
+
+    def setAudioOutput(self, output) -> None:
+        if self._real is not None:
+            self._real.setAudioOutput(output)
+
+    def deleteLater(self) -> None:
+        if self._real is not None:
+            self._real.deleteLater()
+
+
+def test_dual_audio_clock_continues_video_after_audio_ends(make_controller):
+    ctrl = make_controller()
+    video = _DualFakePlayer(
+        real=ctrl._player, duration=8_000, position=5_100,  # noqa: SLF001
+        state=QMediaPlayer.PlaybackState.PlayingState,
+    )
+    audio = _DualFakePlayer(
+        duration=5_000, position=5_000,
+        status=QMediaPlayer.MediaStatus.EndOfMedia,
+    )
+    ctrl._player = video  # noqa: SLF001
+    ctrl._dual_audio_player = audio  # noqa: SLF001
+    ctrl._has_media = True  # noqa: SLF001
+
+    assert ctrl.duration() == 8_000
+    assert ctrl.position() == 5_100
+    assert ctrl.is_playing() is True
+
+
+def test_dual_audio_drives_video_and_pauses_video_at_its_end(make_controller):
+    ctrl = make_controller()
+    video = _DualFakePlayer(
+        real=ctrl._player, duration=5_000, position=1_000,  # noqa: SLF001
+        state=QMediaPlayer.PlaybackState.PlayingState,
+    )
+    audio = _DualFakePlayer(
+        duration=8_000, position=1_000,
+        state=QMediaPlayer.PlaybackState.PlayingState,
+    )
+    ctrl._player = video  # noqa: SLF001
+    ctrl._dual_audio_player = audio  # noqa: SLF001
+    ctrl._has_media = True  # noqa: SLF001
+    emitted: list[int] = []
+    ctrl.positionChanged.connect(emitted.append)
+
+    audio._position = 1_500  # noqa: SLF001
+    ctrl._on_dual_audio_position_changed(1_500)  # noqa: SLF001
+    assert video.seeks[-1] == 1_500 and video.position() == 1_500
+    assert emitted == [1_500]
+
+    audio._position = 6_000  # noqa: SLF001
+    ctrl._on_dual_audio_position_changed(6_000)  # noqa: SLF001
+    assert video.playbackState() == QMediaPlayer.PlaybackState.PausedState
+    assert ctrl.position() == 6_000
+    assert ctrl.duration() == 8_000
+    assert ctrl.is_playing() is True
+
+
+def test_dual_audio_transport_controls_both_players(make_controller):
+    ctrl = make_controller()
+    video = _DualFakePlayer(real=ctrl._player, duration=8_000, position=1_000)  # noqa: SLF001
+    audio = _DualFakePlayer(duration=8_000, position=1_000)
+    ctrl._player = video  # noqa: SLF001
+    ctrl._dual_audio_player = audio  # noqa: SLF001
+    ctrl._has_media = True  # noqa: SLF001
+
+    ctrl.play()
+    assert video.plays == 1 and audio.plays == 1
+    assert ctrl.is_playing() is True
+
+    ctrl.pause()
+    assert video.playbackState() == QMediaPlayer.PlaybackState.PausedState
+    assert audio.playbackState() == QMediaPlayer.PlaybackState.PausedState
+
+    ctrl.seek(2_345)
+    assert video.position() == audio.position() == 2_345
+
+    ctrl.stop()
+    assert video.position() == audio.position() == 0

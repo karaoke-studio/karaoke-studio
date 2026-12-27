@@ -675,9 +675,10 @@ def test_unimplemented_presets_and_missing_audio_are_refused(tmp_path, monkeypat
                                  decoder=lambda _p, _sr: np.zeros(10, dtype=np.float32))
 
 
-def test_visualizer_follows_the_embedded_track_of_a_video_background(tmp_path) -> None:
+def test_visualizer_prefers_independent_audio_over_a_video_background(tmp_path) -> None:
     video, song = tmp_path / "bg.mp4", tmp_path / "song.wav"
     assert visualizer_audio_path(BackgroundSource(kind="video", path=str(video)), video, None) == video
+    assert visualizer_audio_path(BackgroundSource(kind="video", path=str(video)), video, song) == song
     assert visualizer_audio_path(BackgroundSource(kind="solid"), None, song) == song
     assert visualizer_audio_path(BackgroundSource(kind="image", path="a.png"), None, song) == song
     assert visualizer_audio_path(BackgroundSource(kind="solid"), None, None) is None

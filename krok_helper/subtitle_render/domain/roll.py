@@ -409,8 +409,8 @@ def build_roll_timeline(
 ) -> RollTimelinePlan:
     """按需求口径推导整体时间线。
 
-    - 主段长度：视频背景 = 视频时长（后黑接在原背景视频后）；非视频背景
-      = max(字幕轴, 独立音频) 的内容长度（图片/纯色素材本身没有终点）。
+    - 主段长度：视频背景 = max(视频时长, 独立音频时长)（后黑接在主背景内容后）；
+      非视频背景 = max(字幕轴, 独立音频) 的内容长度（图片/纯色素材本身没有终点）。
     - 整体时长 = max(字幕轴候选, 前黑 + 主段 + 后黑)。字幕轴候选随
       「自动偏移」开关变化：开启 → 前黑 + 字幕轴（歌词整体后移）；关闭
       → 字幕轴（歌词保持原时间，不再无条件加前黑）。
@@ -432,7 +432,7 @@ def build_roll_timeline(
         if media_end is not None and int(media_end) > content_end:
             content_end = int(media_end)
     if background_kind == "video" and main_media_end_ms is not None and int(main_media_end_ms) > 0:
-        main_ms = int(main_media_end_ms)
+        main_ms = max(int(main_media_end_ms), int(main_audio_end_ms or 0))
     else:
         main_ms = content_end
     main_start = pre_ms

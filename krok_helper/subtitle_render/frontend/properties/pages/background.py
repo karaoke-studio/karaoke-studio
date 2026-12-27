@@ -239,12 +239,24 @@ class BackgroundPropertyPageBuilder:
     def set_audio(self, path) -> None:
         self._audio_path = path
         video = self._source.kind == "video"
-        self.browse_audio.setVisible(not video)
-        self.remove_audio.setVisible(not video and bool(path))
-        bind(self.browse_audio.setText, "更换…" if path else "添加音频…")
+        independent = bool(path) and (
+            not video
+            or not self._source.path
+            or Path(path) != Path(self._source.path)
+        )
+        self.browse_audio.setVisible(True)
+        self.remove_audio.setVisible(independent)
+        bind(self.browse_audio.setText, "更换…" if independent else "添加音频…")
         if video:
-            bind(self.audio_name.setText, "使用视频自带的声音" if path else "视频没有音轨")
-            bind(self.audio_name.setToolTip, "使用视频自带的声音" if path else "视频没有音轨")
+            if independent:
+                bind(self.audio_name.setText, "{name}", name=Path(path).name)
+                bind(self.audio_name.setToolTip, "{name}", name=str(path))
+            elif path:
+                bind(self.audio_name.setText, "使用视频自带的声音")
+                bind(self.audio_name.setToolTip, "使用视频自带的声音")
+            else:
+                bind(self.audio_name.setText, "视频没有音轨")
+                bind(self.audio_name.setToolTip, "视频没有音轨")
         elif path:
             bind(self.audio_name.setText, "{name}", name=Path(path).name)
             bind(self.audio_name.setToolTip, "{name}", name=str(path))
@@ -259,7 +271,7 @@ class BackgroundPropertyPageBuilder:
         self._video_info, self._audio_info, self._ffmpeg_dir = video, audio, ffmpeg_dir
 
     def focus_audio(self) -> None:
-        target = self.change if self._source.kind == "video" else self.browse_audio
+        target = self.browse_audio
         target.setFocus(Qt.FocusReason.OtherFocusReason)
         area = target.parentWidget()
         while area is not None and not isinstance(area, QScrollArea):

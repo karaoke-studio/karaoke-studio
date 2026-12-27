@@ -2809,17 +2809,19 @@ def test_build_render_job_uses_independent_audio_with_static_background(
     assert job.duration_ms == 5000
 
 
-def test_video_background_rejects_independent_audio(qapp, monkeypatch, tmp_path):
+def test_video_background_accepts_independent_audio(qapp, monkeypatch, tmp_path):
     win = _make_window(qapp, monkeypatch)
     video = tmp_path / "bg.mp4"
+    video.write_bytes(b"video")
     audio = tmp_path / "song.wav"
+    audio.write_bytes(b"audio")
     video_info = MediaInfo(
         path=video, duration=5.0, video_streams=1, audio_streams=1,
         subtitle_streams=0, sample_rate=48000, channels=2,
         video_width=320, video_height=180, video_fps=60.0,
     )
     audio_info = MediaInfo(
-        path=audio, duration=5.0, video_streams=0, audio_streams=1,
+        path=audio, duration=7.0, video_streams=0, audio_streams=1,
         subtitle_streams=0, sample_rate=48000, channels=2,
     )
     monkeypatch.setattr(
@@ -2827,17 +2829,34 @@ def test_video_background_rejects_independent_audio(qapp, monkeypatch, tmp_path)
     )
 
     win.load_video(video)
-    assert win.load_audio(audio) is None
-    assert win._audio_path == video
-    assert all(not action.isEnabled() for action in win._audio_menu_actions)
+    assert win.load_audio(audio) is audio_info
+    assert win._video_path == video
+    assert win.video_info is video_info
+    assert win._audio_path == audio
+    assert win.audio_info is audio_info
+    assert all(action.isEnabled() for action in win._audio_menu_actions)
+
+    lrc = tmp_path / "lyrics.lrc"
+    lrc.write_text("[00:00:00]a[00:01:00]\n", encoding="utf-8")
+    win.load_from_lrc(lrc)
+    win._export_dir_edit.setText(str(tmp_path))
+    win._export_name_edit.setText("out")
+    job = win._build_render_job()
+    assert job.background_video_path == video
+    assert job.background_source.kind == "video"
+    assert job.audio_path == audio
+    assert job.main_background_has_audio is True
+    assert job.duration_ms == 7000
 
 
-def test_switching_to_video_clears_existing_independent_audio(
+def test_switching_to_video_keeps_existing_independent_audio(
     qapp, monkeypatch, tmp_path
 ):
     win = _make_window(qapp, monkeypatch)
     audio = tmp_path / "song.wav"
+    audio.write_bytes(b"audio")
     video = tmp_path / "silent.mp4"
+    video.write_bytes(b"video")
     audio_info = MediaInfo(
         path=audio, duration=5.0, video_streams=0, audio_streams=1,
         subtitle_streams=0, sample_rate=48000, channels=2,
@@ -2854,6 +2873,63 @@ def test_switching_to_video_clears_existing_independent_audio(
     assert win.load_audio(audio) is audio_info
     win.load_video(video)
 
+    assert win._video_path == video
+    assert win.video_info is video_info
+    assert win._audio_path == audio
+    assert win.audio_info is audio_info
+
+
+def test_clearing_independent_audio_restores_embedded_video_audio(
+    qapp, monkeypatch, tmp_path
+):
+    win = _make_window(qapp, monkeypatch)
+    video = tmp_path / "bg.mp4"
+    video.write_bytes(b"video")
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"audio")
+    video_info = MediaInfo(
+        path=video, duration=5.0, video_streams=1, audio_streams=1,
+        subtitle_streams=0, sample_rate=48000, channels=2,
+        video_width=320, video_height=180, video_fps=60.0,
+    )
+    audio_info = MediaInfo(
+        path=audio, duration=7.0, video_streams=0, audio_streams=1,
+        subtitle_streams=0, sample_rate=48000, channels=2,
+    )
+    win.load_video(video, info=video_info)
+    assert win._audio_path == video
+    assert win.load_audio(audio, info=audio_info) is audio_info
+
+    win._clear_audio()
+
+    assert win._video_path == video
+    assert win._audio_path == video
+    assert win.audio_info is video_info
+
+
+def test_clearing_independent_audio_on_silent_video_leaves_it_muted(
+    qapp, monkeypatch, tmp_path
+):
+    win = _make_window(qapp, monkeypatch)
+    video = tmp_path / "silent.mp4"
+    video.write_bytes(b"video")
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"audio")
+    video_info = MediaInfo(
+        path=video, duration=5.0, video_streams=1, audio_streams=0,
+        subtitle_streams=0, video_width=320, video_height=180, video_fps=60.0,
+    )
+    audio_info = MediaInfo(
+        path=audio, duration=5.0, video_streams=0, audio_streams=1,
+        subtitle_streams=0, sample_rate=48000, channels=2,
+    )
+    win.load_video(video, info=video_info)
+    win.load_audio(audio, info=audio_info)
+    assert win._audio_path == audio
+
+    win._clear_audio()
+
+    assert win._video_path == video
     assert win._audio_path is None
     assert win._audio_info is None
 

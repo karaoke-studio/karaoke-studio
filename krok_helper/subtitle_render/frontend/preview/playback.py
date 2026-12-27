@@ -38,6 +38,9 @@ from krok_helper.qt_audio import follow_default_audio_output
 from krok_helper.subtitle_render.frontend.preview import preview_media
 
 
+_VIDEO_AUDIO_SYNC_TOLERANCE_MS = 120
+
+
 def unified_player_enabled() -> bool:
     """单播放器统一接线总开关（默认开，=0 回退旧三播放器路径）。
 
@@ -76,9 +79,13 @@ class PlaybackController(QObject):
         follow_default_audio_output(self._audio_out)
         self._player.setAudioOutput(self._audio_out)
         self._has_media = False
+        self._volume = 1.0
         self._media_path: Optional[Path] = None
         self._media_interlaced = False
         self._active_playback_path: Optional[Path] = None
+        self._dual_audio_player: Optional[QMediaPlayer] = None
+        self._dual_audio_out: Optional[QAudioOutput] = None
+        self._dual_audio_path: Optional[Path] = None
         self._preview_quality = "high"
         self._source_restore: Optional[tuple[int, bool]] = None
         self._proxy_preparation: Optional[
@@ -95,6 +102,10 @@ class PlaybackController(QObject):
     # ------------------------------------------------------------------ media
     def set_media(self, path: Optional[Path], *, interlaced: bool = False) -> None:
         """设 source 为承载音频的文件；非法 / None → 清空。切源后回到 0。"""
+        self._clear_dual_audio()
+        self._set_media(path, interlaced=interlaced)
+
+    def _set_media(self, path: Optional[Path], *, interlaced: bool = False) -> None:
         if self._media_path != path:
             preview_media.unprotect_preview_source(self._media_path)
             preview_media.protect_preview_source(path)
@@ -126,6 +137,39 @@ class PlaybackController(QObject):
         self._has_media = True
         if playback_path is None:
             self._start_proxy_preparation(media_path, self._preview_quality)
+
+    def set_sources(
+        self,
+        *,
+        video_path: Optional[Path] = None,
+        audio_path: Optional[Path] = None,
+        video_interlaced: bool = False,
+    ) -> None:
+        """Set the picture source and audible source together.
+
+        A separate audio file overrides a video background's embedded audio:
+        the video player stays muted for the picture, while the audio player is
+        the audible clock and the video follows it.
+        """
+        video = Path(video_path) if video_path is not None else None
+        audio = Path(audio_path) if audio_path is not None else None
+        independent = (
+            video is not None
+            and audio is not None
+            and audio != video
+            and _is_real_media_file(audio)
+        )
+        if not independent:
+            chosen = video if video is not None else audio
+            self.set_media(
+                chosen,
+                interlaced=video_interlaced if video is not None else False,
+            )
+            return
+        self._clear_dual_audio()
+        self._set_media(video, interlaced=video_interlaced)
+        self._audio_out.setMuted(True)
+        self._set_dual_audio(audio)
 
     def set_preview_quality(self, quality: object) -> None:
         """Select the cached 1080p/540p video source used only for preview."""
@@ -173,21 +217,38 @@ class PlaybackController(QObject):
         self._player.setVideoSink(sink)
 
     def set_volume(self, volume: float) -> None:
-        self._audio_out.setVolume(max(0.0, min(1.0, float(volume))))
+        self._volume = max(0.0, min(1.0, float(volume)))
+        self._audio_out.setVolume(self._volume)
+        if self._dual_audio_out is not None:
+            self._dual_audio_out.setVolume(self._volume)
 
     # ------------------------------------------------------------------ transport
     def play(self) -> None:
         if self._has_media:
             if self._source_restore is not None:
                 self._source_restore = (self._source_restore[0], True)
+            audio = self._dual_audio_player
+            if audio is not None:
+                position = self.position()
+                if self._has_remaining_media(self._player, position):
+                    self._player.play()
+                if self._has_remaining_media(audio, position):
+                    audio.play()
+                return
             self._player.play()
 
     def pause(self) -> None:
+        audio = self._dual_audio_player
         if self._source_restore is not None:
             self._source_restore = (self._source_restore[0], False)
+        if audio is not None:
+            audio.pause()
         self._player.pause()
 
     def stop(self) -> None:
+        audio = self._dual_audio_player
+        if audio is not None:
+            audio.stop()
         self._player.stop()
         # 停止是用户的明确意图：丢弃挂起的换源恢复，否则 position()/is_playing()
         # 会冻结在旧目标上，且恢复补位还会在下一个 LoadedMedia 把刚停下的
@@ -197,20 +258,42 @@ class PlaybackController(QObject):
     def is_playing(self) -> bool:
         if self._source_restore is not None and self._source_restore[1]:
             return True
-        return self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        if self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            return True
+        audio = self._dual_audio_player
+        return (
+            audio is not None
+            and audio.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        )
 
     def seek(self, ms: int) -> None:
         target = max(0, int(ms))
         if self._source_restore is not None:
             self._source_restore = (target, self._source_restore[1])
         self._player.setPosition(target)
+        audio = self._dual_audio_player
+        if audio is not None:
+            audio.setPosition(target)
 
     def position(self) -> int:
         if self._source_restore is not None:
             return self._source_restore[0]
+        audio = self._dual_audio_player
+        if audio is not None:
+            if self._dual_audio_finished():
+                return int(self._player.position())
+            return int(audio.position())
         return int(self._player.position())
 
     def duration(self) -> int:
+        duration = int(self._player.duration())
+        audio = self._dual_audio_player
+        if audio is not None:
+            duration = max(duration, int(audio.duration()))
+        return duration
+
+    def video_duration(self) -> int:
+        """Duration of the picture source (the complete media when not overridden)."""
         return int(self._player.duration())
 
     @property
@@ -221,6 +304,7 @@ class PlaybackController(QObject):
     def shutdown(self) -> None:
         """Release media decoding and any preview transcode before host exit."""
         self._cancel_proxy_preparation()
+        self._clear_dual_audio()
         self._player.stop()
         self._player.setSource(QUrl())
         self._player.setAudioOutput(None)
@@ -232,6 +316,129 @@ class PlaybackController(QObject):
         if self._proxy_process is not None:
             self._proxy_process.deleteLater()
             self._proxy_process = None
+
+    def _set_dual_audio(self, path: Path) -> None:
+        player = self._dual_audio_player
+        if player is None:
+            player = QMediaPlayer(self)
+            output = QAudioOutput(self)
+            follow_default_audio_output(output)
+            output.setVolume(self._volume)
+            player.setAudioOutput(output)
+            player.positionChanged.connect(self._on_dual_audio_position_changed)
+            player.playbackStateChanged.connect(self._on_dual_audio_state_changed)
+            player.durationChanged.connect(self._on_dual_audio_duration_changed)
+            self._dual_audio_player = player
+            self._dual_audio_out = output
+        previous = self._dual_audio_path
+        if previous != path:
+            preview_media.unprotect_preview_source(previous)
+            preview_media.protect_preview_source(path)
+        self._dual_audio_path = Path(path)
+        player.setSource(QUrl.fromLocalFile(str(path)))
+        player.setPosition(0)
+
+    def _clear_dual_audio(self) -> None:
+        player = self._dual_audio_player
+        if player is None:
+            return
+        self._dual_audio_player = None
+        self._dual_audio_out = None
+        preview_media.unprotect_preview_source(self._dual_audio_path)
+        self._dual_audio_path = None
+        for signal_name, slot in (
+            ("positionChanged", self._on_dual_audio_position_changed),
+            ("playbackStateChanged", self._on_dual_audio_state_changed),
+            ("durationChanged", self._on_dual_audio_duration_changed),
+        ):
+            signal = getattr(player, signal_name, None)
+            if signal is not None:
+                try:
+                    signal.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass
+        try:
+            player.stop()
+            player.setSource(QUrl())
+            player.setAudioOutput(None)
+        except (RuntimeError, TypeError):
+            pass
+        player.deleteLater()
+        self._audio_out.setMuted(False)
+
+    @staticmethod
+    def _has_remaining_media(player, position_ms: int) -> bool:
+        duration = int(player.duration())
+        return duration <= 0 or int(position_ms) < duration - 1
+
+    def _dual_audio_finished(self) -> bool:
+        audio = self._dual_audio_player
+        if audio is None:
+            return False
+        try:
+            if audio.mediaStatus() == QMediaPlayer.MediaStatus.EndOfMedia:
+                return True
+            duration = int(audio.duration())
+            position = int(audio.position())
+            playing = (
+                audio.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+            )
+            return duration > 0 and not playing and position >= duration - 1
+        except (AttributeError, RuntimeError, TypeError):
+            return False
+
+    def _sync_dual_video(self, position_ms: int, *, force: bool = False) -> None:
+        audio = self._dual_audio_player
+        if audio is None:
+            return
+        if (
+            audio.playbackState() != QMediaPlayer.PlaybackState.PlayingState
+            and not force
+        ):
+            return
+        video = self._player
+        try:
+            video_duration = int(video.duration())
+            if video_duration > 0 and position_ms >= video_duration - 1:
+                if video.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                    video.pause()
+                return
+            current = int(video.position())
+            if (
+                force
+                or abs(current - position_ms) > _VIDEO_AUDIO_SYNC_TOLERANCE_MS
+            ):
+                video.setPosition(max(int(position_ms), 0))
+            if video.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
+                video.play()
+        except (AttributeError, RuntimeError, TypeError):
+            pass
+
+    def _effective_playing(self) -> bool:
+        if self._source_restore is not None and self._source_restore[1]:
+            return True
+        if self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            return True
+        audio = self._dual_audio_player
+        return (
+            audio is not None
+            and audio.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        )
+
+    def _on_dual_audio_position_changed(self, ms: int) -> None:
+        self._sync_dual_video(int(ms))
+        self.positionChanged.emit(int(ms))
+
+    def _on_dual_audio_state_changed(self, state) -> None:
+        if (
+            state == QMediaPlayer.PlaybackState.PlayingState
+            and self._dual_audio_player is not None
+        ):
+            self._sync_dual_video(self.position(), force=True)
+        self.playbackStateChanged.emit(self._effective_playing())
+
+    def _on_dual_audio_duration_changed(self, _ms: int) -> None:
+        self.durationChanged.emit(self.duration())
 
     def _set_player_source(
         self,
@@ -399,6 +606,8 @@ class PlaybackController(QObject):
             ):
                 # 已到/过恢复点（resume 时还需真正在播）：恢复完成。
                 self._source_restore = None
+        if self._dual_audio_player is not None:
+            return
         self.positionChanged.emit(int(ms))
 
     def _on_media_status_changed(self, status) -> None:
@@ -486,4 +695,8 @@ class PlaybackController(QObject):
             and state != QMediaPlayer.PlaybackState.PlayingState
         ):
             return
-        self.playbackStateChanged.emit(state == QMediaPlayer.PlaybackState.PlayingState)
+        playing = state == QMediaPlayer.PlaybackState.PlayingState
+        audio = self._dual_audio_player
+        if audio is not None and audio.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            playing = True
+        self.playbackStateChanged.emit(playing)

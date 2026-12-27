@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QWidget
 from krok_helper.subtitle_render.frontend.properties.pages.background import (
     BackgroundPropertyPageBuilder,
 )
+from krok_helper.subtitle_render.domain.background import BackgroundSource
 
 
 class _Host:
@@ -144,6 +145,17 @@ def test_background_source_builder_preserves_material_and_audio_contracts(qapp) 
     builder.set_audio("my song.flac")
     assert not builder.remove_audio.isHidden()
     assert builder.audio_name.toolTip() == "my song.flac"
+
+    builder.set_background(BackgroundSource(kind="video", path="clip.mp4"))
+    builder.set_audio("clip.mp4")
+    assert not builder.browse_audio.isHidden() and builder.remove_audio.isHidden()
+    assert builder.audio_name.toolTip() == "使用视频自带的声音"
+    builder.set_audio("separate.wav")
+    assert not builder.browse_audio.isHidden() and not builder.remove_audio.isHidden()
+    assert builder.audio_name.toolTip() == "separate.wav"
+    builder.set_audio(None)
+    assert not builder.browse_audio.isHidden() and builder.remove_audio.isHidden()
+    assert builder.audio_name.toolTip() == "视频没有音轨"
 
 
 def test_background_source_builder_routes_fit_and_solid_color_signals(qapp) -> None:

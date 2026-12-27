@@ -165,11 +165,11 @@ def visualizer_audio_path(
     background_video_path: Optional[Path],
     audio_path: Optional[Path],
 ) -> Optional[Path]:
-    """可视化跟随的音频：视频背景用视频内嵌音轨，其他背景用独立音频。"""
-    if background_source is not None and background_source.kind == "video":
-        return background_video_path or (Path(background_source.path) if background_source.path else None)
+    """可视化跟随的音频：独立音频优先，否则视频背景用内嵌音轨。"""
     if audio_path is not None:
         return audio_path
+    if background_source is not None and background_source.kind == "video":
+        return background_video_path or (Path(background_source.path) if background_source.path else None)
     return background_video_path if background_source is None else None
 
 

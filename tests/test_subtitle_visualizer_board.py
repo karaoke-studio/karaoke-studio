@@ -775,7 +775,7 @@ def test_missing_audio_is_said_and_leads_to_the_audio_setting(page) -> None:
     page.panel.set_background_state(BackgroundSource(kind="video", path="silent.mp4"))
     page.panel.set_audio_state(None)
     assert "没有音轨" in board.audio_hint.text()
-    assert board.audio_button.text() == "查看背景"
+    assert board.audio_button.text() == "添加音频…"
     board.audio_button.click()
     assert page.panel._background_views.current() == "media"
 
@@ -880,8 +880,12 @@ def test_media_page_uses_the_actual_source_and_keeps_names_when_translated(page,
     panel.set_background_state(BackgroundSource(kind="video", path=str(movie)))
     panel.set_audio_state(movie)
     assert media.details.toolTip() == "1920 × 1080   ·   60 fps   ·   4:53"
-    assert media.browse_audio.isHidden() and media.remove_audio.isHidden()
+    assert not media.browse_audio.isHidden() and media.remove_audio.isHidden()
+    assert media.audio_name.toolTip() == "使用视频自带的声音"
     assert not page.board.no_audio.isVisible()
+    panel.set_audio_state(Path("添加音频.wav"))
+    assert media.browse_audio.isVisible() and media.remove_audio.isVisible()
+    assert media.audio_name.toolTip() == "添加音频.wav"
     panel.set_media_info(None, None, None)
     panel.set_background_state(BackgroundSource(kind="image", path="上移.png"))
     panel.set_audio_state(Path("添加音频.wav"))

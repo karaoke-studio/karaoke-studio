@@ -238,6 +238,28 @@ def test_timeline_post_attaches_after_video_even_when_track_longer():
     assert plan.content_end_ms == 201_000
 
 
+def test_timeline_video_background_contains_longer_independent_audio():
+    plan = build_roll_timeline(
+        _video_config(1000), _post(2000),
+        track_end_ms=5_000,
+        main_media_end_ms=60_000, main_audio_end_ms=90_000,
+        background_kind="video",
+    )
+    assert plan.main_end_ms == 91_000
+    assert plan.total_ms == 93_000
+
+
+def test_timeline_shorter_independent_audio_keeps_video_length():
+    plan = build_roll_timeline(
+        _video_config(1000), _post(2000),
+        track_end_ms=5_000,
+        main_media_end_ms=60_000, main_audio_end_ms=30_000,
+        background_kind="video",
+    )
+    assert plan.main_end_ms == 61_000
+    assert plan.total_ms == 63_000
+
+
 def test_timeline_non_video_background_uses_content_end_for_post():
     plan = build_roll_timeline(
         None, _post(5000),

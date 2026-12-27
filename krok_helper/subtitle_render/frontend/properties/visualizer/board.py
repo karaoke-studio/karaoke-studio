@@ -207,9 +207,9 @@ class VisualizerBoard(QWidget):
     def set_audio(self, available: bool, *, video: bool = False) -> None:
         self._has_audio = available
         if not available:
-            bind(self.audio_hint.setText, "视频没有音轨，请换用带声音的视频或关闭可视化。" if video
+            bind(self.audio_hint.setText, "视频没有音轨，请添加独立音频或关闭可视化。" if video
                  else "请先添加音频，或在导出前关闭可视化。")
-            bind(self.audio_button.setText, "查看背景" if video else "添加音频…")
+            bind(self.audio_button.setText, "添加音频…")
         self.no_audio.setVisible(self.config.enabled and not available)
 
     def set_output_size(self, size) -> None:

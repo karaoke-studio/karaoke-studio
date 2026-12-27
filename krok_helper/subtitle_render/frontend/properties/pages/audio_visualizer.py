@@ -546,7 +546,7 @@ class AudioVisualizerEditor:
         bind(self._enabled.setToolTip, "启用音频可视化")
 
         hint = caption(CaptionLabel(
-            "跟随视频内嵌音轨或独立音频绘制，位于字幕之下；开启后不加载字幕也可以导出。"
+            "跟随当前音频绘制（独立音频优先于视频内嵌音轨），位于字幕之下；开启后不加载字幕也可以导出。"
         ))
         hint.setWordWrap(True)
         themed(hint, lambda: f"color: {palette().text_secondary};")

@@ -234,8 +234,6 @@ def validate_render_job(job: RenderJob) -> None:
     background = resolved_background(job)
     if format_needs_background(job.output_format):
         # 透明格式（PNG 序列/QuickTime 动画）不带背景，背景相关校验一并跳过。
-        if background.kind == "video" and job.audio_path is not None:
-            raise ProcessingError(SourceMessage("视频背景不支持独立音频，请使用视频内嵌音轨。"))
         if background.kind in {"video", "image", "image_sequence"}:
             if not background.path:
                 raise ProcessingError(SourceMessage("请先选择背景素材。"))

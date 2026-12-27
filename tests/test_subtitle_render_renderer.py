@@ -191,13 +191,17 @@ def test_build_render_command_uses_independent_audio(tmp_path):
     assert "1:a:0?" not in command
 
 
-def test_render_job_rejects_independent_audio_with_video_background(tmp_path):
+def test_render_job_uses_independent_audio_with_video_background(tmp_path):
     audio = tmp_path / "song.wav"
     audio.write_bytes(b"fake")
     job = replace(_job(tmp_path), audio_path=audio)
 
-    with pytest.raises(ProcessingError, match="视频背景不支持独立音频"):
-        build_render_command("ffmpeg", job)
+    validate_render_job(job)
+    command = build_render_command("ffmpeg", job)
+
+    assert command[command.index(str(audio)) - 1] == "-i"
+    assert "2:a:0?" in command
+    assert "1:a:0?" not in command
 
 
 def test_build_render_command_rejects_odd_dimensions(tmp_path):

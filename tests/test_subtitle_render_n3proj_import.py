@@ -403,7 +403,7 @@ def test_import_maps_n3_auto_output_name_to_yurika_suffix(tmp_path):
     )
 
 
-def test_video_background_ignores_independent_sound_path(tmp_path):
+def test_video_background_keeps_independent_sound_path(tmp_path):
     payload = _project_payload(tmp_path)
     audio = tmp_path / "song.wav"
     audio.write_bytes(b"fake")
@@ -412,8 +412,9 @@ def test_video_background_ignores_independent_sound_path(tmp_path):
 
     result = load_n3proj(_write_n3proj(tmp_path, payload))
 
-    assert result.project_data["audio_path"] is None
-    assert any("视频背景不使用独立音频" in warning for warning in result.warnings)
+    assert result.project_data["video_path"] == str(tmp_path / "demo.mp4")
+    assert result.project_data["audio_path"] == str(audio)
+    assert not any("视频背景不使用独立音频" in warning for warning in result.warnings)
 
 
 def test_import_decor_kind_none_as_explicit_no_decoration(tmp_path):

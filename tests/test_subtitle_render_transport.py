@@ -1215,6 +1215,63 @@ class _FakeController:
         return self._pos
 
 
+def test_transport_set_playback_sources_passes_both_sources_to_controller(qapp, tmp_path):
+    class Controller:
+        def __init__(self) -> None:
+            self.sources = None
+            self.playing = False
+
+        def has_media(self) -> bool:
+            return True
+
+        def set_sources(self, **sources) -> None:
+            self.sources = sources
+
+        def set_media(self, _path) -> None:
+            raise AssertionError("set_playback_sources should use set_sources")
+
+        def play(self) -> None:
+            self.playing = True
+
+        def pause(self) -> None:
+            self.playing = False
+
+        def is_playing(self) -> bool:
+            return self.playing
+
+    bar = _bar(qapp)
+    controller = Controller()
+    bar.attach_playback_controller(controller)
+    video = tmp_path / "background.mp4"
+    audio = tmp_path / "song.wav"
+
+    bar.set_playback_sources(
+        video_path=video,
+        audio_path=audio,
+        video_interlaced=True,
+    )
+
+    assert controller.sources == {
+        "video_path": video,
+        "audio_path": audio,
+        "video_interlaced": True,
+    }
+
+
+def test_transport_without_controller_uses_independent_audio_over_video(qapp, tmp_path):
+    bar = _bar(qapp)
+    video = tmp_path / "background.mp4"
+    video.write_bytes(b"video")
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"audio")
+
+    bar.set_playback_sources(video_path=video, audio_path=audio)
+
+    assert bar._has_audio is True
+    assert bar._player is not None
+    assert Path(bar._player.source().toLocalFile()) == audio
+
+
 def test_transport_play_pause_delegate_to_controller(qapp):
     bar = _bar(qapp)
     ctrl = _FakeController()

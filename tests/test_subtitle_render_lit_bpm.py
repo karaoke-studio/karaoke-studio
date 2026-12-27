@@ -204,7 +204,7 @@ def test_enabling_bpm_preserves_an_already_chosen_candidate(qtbot, tasks):
     assert len(tasks) == 1
 
 
-def test_video_audio_takes_priority_and_image_uses_independent_audio(monkeypatch):
+def test_independent_audio_takes_priority_and_video_uses_embedded_as_fallback(monkeypatch):
     from krok_helper.subtitle_render.frontend import main_window
 
     monkeypatch.setattr(main_window, "find_tool", lambda *_args: "ffmpeg")
@@ -213,8 +213,11 @@ def test_video_audio_takes_priority_and_image_uses_independent_audio(monkeypatch
         _audio_path=Path("separate.wav"), _project_document=object(),
         _resolve_ffmpeg_dir=lambda: None,
     )
+    assert main_window.SubtitleRenderWindow._lit_bpm_source(owner)[0] == Path("separate.wav")
+    owner._audio_path = Path("movie.mp4")
     assert main_window.SubtitleRenderWindow._lit_bpm_source(owner)[0] == Path("movie.mp4")
     owner._background_source = BackgroundSource(kind="image", path="cover.png")
+    owner._audio_path = Path("separate.wav")
     assert main_window.SubtitleRenderWindow._lit_bpm_source(owner)[0] == Path("separate.wav")
     owner._audio_path = None
     assert main_window.SubtitleRenderWindow._lit_bpm_source(owner) is None

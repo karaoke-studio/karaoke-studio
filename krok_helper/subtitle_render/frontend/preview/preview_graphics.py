@@ -1332,7 +1332,11 @@ class PreviewGraphicsView(QGraphicsView):
 
     def _sync_video_position(self, *, force: bool = False) -> None:
         player = self._external_player or self._video_player
-        duration = int(getattr(player, "duration", lambda: 0)())
+        video_duration = getattr(player, "video_duration", None)
+        if callable(video_duration):
+            duration = int(video_duration())
+        else:
+            duration = int(getattr(player, "duration", lambda: 0)())
         offset = (
             self._roll_plan.pre_ms
             if self._roll_plan is not None and self._roll_plan.active

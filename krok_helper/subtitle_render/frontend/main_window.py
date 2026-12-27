@@ -5476,13 +5476,22 @@ class SubtitleRenderWindow(QWidget):
         )
 
     def _clear_audio(self) -> None:
-        """移除独立音频（仅图片/图片序列/纯色背景配过时有效）。"""
+        """移除独立音频；视频背景有内嵌音轨时恢复使用视频原声。"""
         if self._audio_path is None and self._audio_info is None:
             self._sync_background_panel_state()
             return
         self._audio_path = None
         self._audio_info = None
-        self._transport_bar.set_audio_source(None)
+        if (
+            self._background_source is not None
+            and self._background_source.kind == "video"
+            and self._video_path is not None
+            and self._video_info is not None
+            and self._video_info.audio_streams > 0
+        ):
+            self._audio_path = self._video_path
+            self._audio_info = self._video_info
+        self._sync_playback_sources()
         self._refresh_transport_duration()
         self._sync_audio_action_enabled()
         self._sync_background_panel_state()
@@ -5520,10 +5529,12 @@ class SubtitleRenderWindow(QWidget):
 
     def _lit_bpm_source(self):
         source = self._background_source
+        audio = self._audio_path
         if source is not None and source.kind == "video":
-            path = Path(source.path) if source.path else None
+            video = Path(source.path) if source.path else None
+            path = audio if audio is not None and audio != video else video
         else:
-            path = self._audio_path
+            path = audio
         if path is None:
             return None
         return (
@@ -7266,12 +7277,9 @@ class SubtitleRenderWindow(QWidget):
             fluent_warning(self, render_text("背景视频不可用"), render_text("该文件不含视频流：\n{path}", path=path))
             return None
         old_video = self._video_path
-        had_independent_audio = (
+        kept_independent_audio = (
             self._audio_path is not None and self._audio_path != old_video
         )
-        if had_independent_audio:
-            self._audio_path = None
-            self._audio_info = None
         self._video_path = path
         self._video_info = info
         if not self._loading_project:
@@ -7295,36 +7303,17 @@ class SubtitleRenderWindow(QWidget):
         # re-applied when the preview window is shown again.
         self._preview_window_controller.forget_position()
         self._request_preview_window()
-        # 视频自带音频 → 喂给 TransportBar 走 QMediaPlayer 播放
-        if info.audio_streams > 0:
-            self._audio_path = path
-            self._audio_info = info
-        elif self._audio_path == old_video:
-            self._audio_path = None
-            self._audio_info = None
-        if self._playback is not None:
-            # 单播放器：视频（无论是否含音频）整体交给共享 controller（同时出视频 + 音频）。
-            if info.is_interlaced:
-                self._transport_bar.set_audio_source(path, interlaced=True)
+        if not kept_independent_audio:
+            # 没有独立音频时沿用视频自带音轨；静音视频则回到无声。
+            if info.audio_streams > 0:
+                self._audio_path = path
+                self._audio_info = info
             else:
-                self._transport_bar.set_audio_source(path)
-        elif info.audio_streams > 0:
-            if info.is_interlaced:
-                self._transport_bar.set_audio_source(path, interlaced=True)
-            else:
-                self._transport_bar.set_audio_source(path)
-        else:
-            self._transport_bar.set_audio_source(None)
+                self._audio_path = None
+                self._audio_info = None
+        self._sync_playback_sources()
         self._sync_audio_action_enabled()
         self._sync_background_panel_state()
-        if had_independent_audio:
-            InfoBar.warning(
-                title=render_text("已移除独立音频"),
-                content=render_text("视频背景只使用内嵌音轨，避免双时钟造成音画不同步。"),
-                parent=self,
-                position=InfoBarPosition.BOTTOM_RIGHT,
-                duration=3500,
-            )
         self._refresh_transport_duration()
         self._mark_project_dirty()
         return info
@@ -7439,12 +7428,13 @@ class SubtitleRenderWindow(QWidget):
             source = replace(source, motion=previous.motion,
                              color=source.color if source.kind == "solid" else previous.color)
         old_video = self._video_path
+        old_background = self._background_source
+        old_was_video = old_background is not None and old_background.kind == "video"
         self._video_path = None
         self._video_info = None
         if self._audio_path == old_video:
             self._audio_path = None
             self._audio_info = None
-            self._transport_bar.set_audio_source(None)
         self._background_source = source
         # As with video backgrounds, resolve export state from the model before
         # preview-window work so the two pages cannot diverge on a UI failure.
@@ -7455,6 +7445,8 @@ class SubtitleRenderWindow(QWidget):
             )
         self._preview_panel.set_background_source(source)
         self._video_settings_panel.set_populated(True)
+        if old_was_video:
+            self._sync_playback_sources()
         self._sync_audio_action_enabled()
         self._sync_background_panel_state()
         if source.path:
@@ -7512,19 +7504,12 @@ class SubtitleRenderWindow(QWidget):
         *,
         generation: Optional[int] = None,
     ) -> Optional[MediaInfo]:
-        """为图片/图片序列/纯色背景加载独立音轨。
+        """加载独立音轨；用于非视频背景，或覆盖视频背景的音轨。
 
-        视频背景严格使用内嵌音轨，避免预览形成两个媒体时钟。
+        视频背景使用独立音频时画面保持播放但静音，只播放这段新音频。
         ``info`` 传入预探测结果时跳过内部 ffprobe（工作流交接的后台
         探测路径）；为 ``None`` 时同步探测并维持原有的错误弹窗行为。
         """
-        if self._background_source is not None and self._background_source.kind == "video":
-            fluent_warning(
-                self,
-                render_text("无法添加独立音频"),
-                render_text("视频背景只使用视频内嵌音轨，以避免双时钟造成音画不同步。"),
-            )
-            return None
         if info is None:
             try:
                 info = self._probe(path, render_text("音频"))
@@ -7544,7 +7529,7 @@ class SubtitleRenderWindow(QWidget):
         self._audio_info = info
         # New audio resets the transport to 0; drop the old resume point.
         self._preview_window_controller.forget_position()
-        self._transport_bar.set_audio_source(path)
+        self._sync_playback_sources()
         self._refresh_transport_duration()
         self._sync_background_panel_state()
         self._mark_project_dirty()
@@ -7598,12 +7583,24 @@ class SubtitleRenderWindow(QWidget):
             self.load_audio(worker.media_path, info=info)
 
     def _sync_audio_action_enabled(self) -> None:
-        enabled = not (
-            self._background_source is not None
-            and self._background_source.kind == "video"
-        )
         for action in self._audio_menu_actions:
-            action.setEnabled(enabled)
+            action.setEnabled(True)
+
+    def _sync_playback_sources(self) -> None:
+        """把当前背景画面与可听音频交给播放条（独立音频优先于视频内嵌音轨）。"""
+        background = self._background_source
+        video_path = (
+            self._video_path
+            if background is not None and background.kind == "video"
+            else None
+        )
+        self._transport_bar.set_playback_sources(
+            video_path=video_path,
+            audio_path=self._audio_path,
+            video_interlaced=bool(
+                self._video_info is not None and self._video_info.is_interlaced
+            ),
+        )
 
     @property
     def timing_track(self) -> Optional[TimingTrack]:

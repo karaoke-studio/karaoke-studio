@@ -644,6 +644,37 @@ class TransportBar(QWidget):
         if was_playing:
             self.play()
 
+    def set_playback_sources(
+        self,
+        *,
+        video_path: Optional[Path],
+        audio_path: Optional[Path],
+        video_interlaced: bool = False,
+    ) -> None:
+        """同步背景画面与可听音源：独立音频存在时只播放它，视频静音跟随。"""
+        audible = (
+            audio_path
+            if audio_path is not None and audio_path != video_path
+            else video_path
+        )
+        was_playing = self.is_playing()
+        self.pause()
+        if self._controller is not None and hasattr(self._controller, "set_sources"):
+            self._controller.set_sources(
+                video_path=video_path,
+                audio_path=audio_path,
+                video_interlaced=video_interlaced,
+            )
+            if was_playing and self._controller.has_media():
+                self.play()
+            return
+        interlaced = bool(
+            audible == video_path and video_path is not None and video_interlaced
+        )
+        self.set_audio_source(audible, interlaced=interlaced)
+        if was_playing and audible is not None:
+            self.play()
+
     def play(self) -> None:
         """开始播放。有音频用 ``QMediaPlayer``；无音频走视觉 tick。"""
         self.playbackStarting.emit()

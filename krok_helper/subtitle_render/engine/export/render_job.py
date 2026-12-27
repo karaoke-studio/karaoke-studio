@@ -115,9 +115,9 @@ class RenderJob:
     main_media_end_ms: int | None = None
     """主背景素材时长（视频背景 = 视频时长；决定后黑接续点）。"""
     main_audio_end_ms: int | None = None
-    """主背景独立音频时长（非视频背景参与内容长度）。"""
+    """主背景独立音频时长（独立音频作为可听音源参与内容长度）。"""
     main_background_has_audio: bool = False
-    """主背景视频是否内嵌音轨（前黑/后黑混音图需要；探针事实）。"""
+    """主背景视频是否内嵌音轨（独立音频未覆盖时供混音图使用；探针事实）。"""
     main_background_interlaced: bool = False
     """主背景视频是否为隔行扫描（field_order 为 tt/bb/tb/bt；探针事实）。"""
     main_background_source_fps: float | None = None
