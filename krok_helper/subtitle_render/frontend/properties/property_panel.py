@@ -268,6 +268,7 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     remove_effect_preset_assets,
     upsert_effect_preset_rows,
 )
+from krok_helper.subtitle_render.settings.factory_style import auto_role_colors
 from krok_helper.subtitle_render.settings.layout_presets import (
     layout_order_keys, merge_layout_order, ordered_layout_indices,
 )
@@ -1922,10 +1923,10 @@ class PropertyPanel(QWidget):
         reconciled.extend(name for name in scheme_keys if name not in seen)
         self._role_controller.replace(reconciled)
 
-    def _sync_role_registry(self, previous: list[str]) -> None:
+    def _sync_role_registry(self, previous: list[str], *, sole_role: Optional[str] = None) -> None:
         """Refresh role-backed controls and publish one model change."""
         scheme_names_before = set(self._style.custom_style_schemes)
-        self._ensure_role_schemes()
+        self._ensure_role_schemes(sole_role)
         self._reconcile_registry_with_schemes()
         current_key = self._current_scheme_key()
         schemes_changed = set(self._style.custom_style_schemes) != scheme_names_before
@@ -1944,15 +1945,18 @@ class PropertyPanel(QWidget):
         if self._role_controller.names != previous:
             self.rolesChanged.emit(self._role_controller.names)
 
-    def merge_roles(self, role_names: list[str]) -> None:
-        """Add newly discovered roles without dropping earlier project roles."""
+    def merge_roles(self, role_names: list[str], *, sole_role: Optional[str] = None) -> None:
+        """Add newly discovered roles without dropping earlier project roles.
+
+        ``sole_role`` 是唱完整首歌的唯一角色：不需要和别人区分，沿用默认配色。
+        """
         previous = self._role_controller.names
         # 先按方案表剪掉已失去方案的旧注册项，再并入本次出现的名字：传入的
         # 名字是「出现的角色」，要补建方案；旧项没了方案说明外部已删，不能
         # 借 _ensure_role_schemes 复活。
         self._reconcile_registry_with_schemes()
         self._role_controller.merge(role_names)
-        self._sync_role_registry(previous)
+        self._sync_role_registry(previous, sole_role=sole_role)
 
     # ------------------------------------------------------------------ layout
 
@@ -6422,7 +6426,7 @@ class PropertyPanel(QWidget):
                 duration=2500,
             )
 
-    def _ensure_role_schemes(self) -> None:
+    def _ensure_role_schemes(self, sole_role: Optional[str] = None) -> None:
         # 自动建方案以面板当前选中的方案为基底（选中角色 A 时新角色继承 A，
         # 符合"照着正在编辑的样式建新角色"的直觉）；唯一例外是「标题」——
         # 它描述标题外观而非歌词角色，且加载/交接流程常停在标题页（第 4→5
@@ -6433,10 +6437,11 @@ class PropertyPanel(QWidget):
             self._style,
             None if current_name == TITLE_SCHEME_NAME else current_name,
         )
+        only_role = self._role_controller.names == [sole_role]
         self._style, changed = self._role_controller.ensure_style_schemes(
             self._style,
             self._preset_schemes,
-            lambda index: _auto_role_scheme(base_scheme, index),
+            lambda index: _auto_role_scheme(base_scheme, index, only_role=only_role),
         )
         if changed:
             self._sync_font_preview()
@@ -7778,10 +7783,16 @@ def _solid_fill(color: str) -> PaintFill:
     )
 
 
-def _auto_role_scheme(base: SubtitleStyleScheme, index: int) -> SubtitleStyleScheme:
+def _auto_role_scheme(
+    base: SubtitleStyleScheme, index: int, *, only_role: bool = False
+) -> SubtitleStyleScheme:
     color = _AUTO_ROLE_COLORS[index % len(_AUTO_ROLE_COLORS)]
     colors = deepcopy(base.karaoke_colors) if base.karaoke_colors is not None else KaraokeColors()
-    colors = _apply_legacy_color_to_matrix(colors, "fill_color", color) or colors
+    colors = (
+        auto_role_colors(colors, index, only_role=only_role)
+        or _apply_legacy_color_to_matrix(colors, "fill_color", color)
+        or colors
+    )
     ruby_updates: dict[str, object] = {}
     if base.ruby_colors_follow_main is not False:
         # 跟随模式下新建角色不能残留基底的 ruby_karaoke_colors，

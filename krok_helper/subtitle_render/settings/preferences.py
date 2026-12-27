@@ -64,6 +64,11 @@ from krok_helper.subtitle_render.n3.font_catalog import (
 from krok_helper.subtitle_render.serialization.timing import (
     subtitle_loading_settings_from_dict,
 )
+from krok_helper.subtitle_render.settings.factory_style import (
+    FACTORY_APPEARANCE_KEY,
+    FACTORY_APPEARANCE_VERSION,
+    adopt_factory_appearance,
+)
 from krok_helper.subtitle_render.settings.screen import (
     ScreenSettings,
     screen_settings_from_dict,
@@ -522,14 +527,14 @@ def load_app_style_preferences(
     font_catalog: Optional[Any] = None,
 ) -> LoadedAppStylePreferences:
     """Load app defaults while migrating legacy title and font settings."""
+    catalog = font_catalog if font_catalog is not None else get_n3_font_catalog()
     loaded_style = migrate_legacy_app_title_default(style_from_dict(data.get("style")))
+    # 须在字体规范化之前：缺 Noto Sans JP 的电脑要先换成黑体，不能落到通用兜底。
+    loaded_style, appearance_changed = adopt_factory_appearance(loaded_style, data, catalog)
     migrate_legacy_colors = data.get("glyph_gradient_defaults_migrated") is not True
     if migrate_legacy_colors:
         _materialize_legacy_app_gradient_colors(loaded_style)
-    normalized_style, changed = normalize_style_font_families(
-        loaded_style,
-        font_catalog if font_catalog is not None else get_n3_font_catalog(),
-    )
+    normalized_style, changed = normalize_style_font_families(loaded_style, catalog)
     title_scheme = normalized_style.custom_style_schemes.get(
         TITLE_SCHEME_NAME,
         Style().custom_style_schemes[TITLE_SCHEME_NAME],
@@ -633,7 +638,7 @@ def load_app_style_preferences(
     return LoadedAppStylePreferences(
         style=app_default_style,
         layout_assignment=layout_assignment,
-        changed=changed or migrate_legacy_colors,
+        changed=changed or migrate_legacy_colors or appearance_changed,
         title_layout_name=(
             remembered_title_layout
             if isinstance(remembered_title_layout, str) and remembered_title_layout
@@ -834,6 +839,7 @@ def prepare_app_preferences(
     )
     # 标记与默认样式一起落盘，之后保存的手动选择在下次启动时直接沿用。
     data["glyph_gradient_defaults_migrated"] = True
+    data[FACTORY_APPEARANCE_KEY] = FACTORY_APPEARANCE_VERSION
     default_title = (app_default_style.title_overlays or [TitleOverlay()])[0]
     new_project_defaults = (
         dict(data.get("new_project_defaults"))

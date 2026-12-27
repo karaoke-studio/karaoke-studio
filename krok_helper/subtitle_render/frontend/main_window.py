@@ -419,6 +419,7 @@ from krok_helper.subtitle_render.n3.font_catalog import (
     get_n3_font_catalog,
     normalize_style_font_families,
 )
+from krok_helper.subtitle_render.settings.factory_style import factory_style
 from krok_helper.subtitle_render.settings.layout_presets import (
     DANGLING_TITLE_LAYOUT_INDEX,
     LayoutPreset,
@@ -3626,7 +3627,7 @@ class SubtitleRenderWindow(QWidget):
                 materialize_independent_styles,
             )
             self._style = materialize_independent_styles(
-                ensure_page_layout_defaults(Style())
+                ensure_page_layout_defaults(factory_style(get_n3_font_catalog()))
             )
             self._property_panel.set_style(self._style)
             self._property_panel.mark_style_relayout_full()
@@ -6300,7 +6301,9 @@ class SubtitleRenderWindow(QWidget):
             self._lyrics_panel.set_track(track, yield_cb=self._pump_load_events)
         if not self._loading_project:
             self._apply_imported_role_preset_choices(track.role_options)
-            self._property_panel.merge_roles(self._content_role_options())
+            self._property_panel.merge_roles(
+                self._content_role_options(), sole_role=track.sole_role
+            )
             self._lyrics_panel.set_role_options(self._merged_role_options())
         self._property_panel.set_current_scheme_key(self._selected_scheme_key)
         self._selected_scheme_key = self._property_panel.current_scheme_key()

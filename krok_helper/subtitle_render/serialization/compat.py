@@ -35,6 +35,10 @@ def merge_extensible_value(
             # Replacing a grouped slot with a whole file must not revive it.
             for key in ("source_line_group", "sug_source_id", "sug_axis_singer_ids", "display_timing"):
                 merged.pop(key, None)
+        if "gradient_stops" in current:
+            # The editable route belongs to the current stops; a paint written
+            # without one must not inherit the route of the gradient it replaced.
+            merged.pop("gradient_path", None)
         for key, current_value in current.items():
             source_value = source.get(key)
             if isinstance(current_value, (dict, list)) and isinstance(

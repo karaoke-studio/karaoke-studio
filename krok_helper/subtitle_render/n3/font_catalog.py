@@ -869,6 +869,12 @@ def _n3_default_family(catalog: N3FontCatalog, fallback: str) -> str:
     return catalog.families[0] if catalog.families else fallback
 
 
+def n3_default_font_families(catalog: N3FontCatalog) -> set[str]:
+    """缺字体时 :func:`_n3_default_family` 可能选中的、本机已装的字体名。"""
+    names = {catalog.canonicalize(name) for name in _N3_DEFAULT_FONT_CANDIDATES}
+    return names - {None} or set(catalog.families[:1])
+
+
 def _canonicalize_family_with_weight(
     catalog: N3FontCatalog, name: str, weight: int | None
 ) -> str | None:

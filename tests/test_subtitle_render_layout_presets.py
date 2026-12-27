@@ -31,7 +31,7 @@ from krok_helper.subtitle_render.settings.preferences import (
 )
 
 # 非权威字体目录：跳过字体规范化，让 ``changed`` 只反映布局预设库的迁移。
-_PASSTHROUGH_CATALOG = SimpleNamespace(authoritative=False)
+_PASSTHROUGH_CATALOG = SimpleNamespace(authoritative=False, families=(), canonicalize=lambda name: None)
 
 
 def _custom_layout(name: str, rows: int = 2) -> LyricsLayout:
@@ -262,13 +262,14 @@ def test_load_app_preferences_migrates_legacy_library_once() -> None:
 
 def test_load_app_preferences_keeps_persisted_presets_without_migration() -> None:
     # 不带 style 键：changed 只反映布局预设逻辑（带 style 的标题投影本就会
-    # 置 changed，与迁移无关）。渐变默认色迁移闸门也已置，避免它单独置 changed。
+    # 置 changed，与迁移无关）。渐变默认色与出厂外观的迁移闸门也已置，避免它们单独置 changed。
     data = {
         "layout_presets": layout_presets_to_dict(
             [LayoutPreset(layout=_custom_layout("存量"), default_load=False)]
         ),
         "layout_presets_migrated": True,
         "glyph_gradient_defaults_migrated": True,
+        "factory_appearance_version": 1,
     }
 
     loaded = load_app_preferences(

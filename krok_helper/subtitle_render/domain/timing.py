@@ -923,6 +923,17 @@ class TimingTrack:
         return options
 
     @property
+    def sole_role(self) -> Optional[str]:
+        """全部可见歌词都属于同一个角色时返回它；有未标角色的字就返回 ``None``。"""
+        labels = {
+            ch.role_label or None
+            for line in self.lines
+            for ch in line_visible_chars(line)
+            if ch.text.strip()
+        }
+        return labels.pop() if len(labels) == 1 and len(self.role_options) == 1 else None
+
+    @property
     def role_options(self) -> list[str]:
         """字幕里出现过的「角色 / 配色」标签，按首次出现顺序去重。
 

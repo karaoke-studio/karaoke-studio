@@ -1404,13 +1404,16 @@ class KrokHelperQtApp(QMainWindow):
             from krok_helper.subtitle_render.engine.text.font_preparation import (
                 iter_prepare_fonts,
             )
-            from krok_helper.subtitle_render.domain.models import Style
-            from krok_helper.subtitle_render.n3.font_catalog import n3_font_families
+            from krok_helper.subtitle_render.n3.font_catalog import (
+                get_n3_font_catalog,
+                n3_font_families,
+            )
+            from krok_helper.subtitle_render.settings.factory_style import factory_style
 
             # Registration must finish first: fontDatabaseChanged invalidates
             # these caches. Keep all Qt font work on the GUI thread.
             n3_font_families()
-            for _ in iter_prepare_fonts(None, Style(), []):
+            for _ in iter_prepare_fonts(None, factory_style(get_n3_font_catalog()), []):
                 self._report_startup(66, "正在预热字幕字体")
                 yield
         except Exception:
