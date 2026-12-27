@@ -97,7 +97,7 @@ from krok_helper.subtitle_render.engine.render.band_assets import (
     band_artwork,
     band_spec,
 )
-from .pages.sing_particles import ParticleControls
+from .pages.sing_particles import PARTICLE_TARGET_FIELDS, ParticleControls
 from krok_helper.subtitle_render.engine.fx.scanline_image_asset import (
     scanline_image_available,
 )
@@ -163,7 +163,6 @@ from krok_helper.subtitle_render.frontend.properties.pages.background import (
 )
 from krok_helper.subtitle_render.frontend.properties.pages.effects import (
     EffectsPropertyPageBuilder,
-    PARTICLE_TARGET_FIELDS,
 )
 from krok_helper.subtitle_render.frontend.properties.layout_edit import (
     offsets,

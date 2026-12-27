@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable
+
 from PyQt6.QtCore import QSignalBlocker, Qt
-from PyQt6.QtWidgets import QGridLayout
+from PyQt6.QtWidgets import QGridLayout, QWidget
 from qfluentwidgets import CheckBox, PushButton
 
 from krok_helper.subtitle_render.domain.effect_catalog import effect_options
 from krok_helper.subtitle_render.domain.models import (
+    PARTICLE_SPEED_PCT_MAX, PARTICLE_SPEED_PCT_MIN,
     SCANLINE_GLOBAL_ROLE_KEY, TITLE_SCHEME_NAME, Style, clamp_particle_speed_pct,
 )
 from krok_helper.subtitle_render.domain.timing import extra_singing_particles
 from krok_helper.subtitle_render.engine.fx.particles import CUSTOM_LIFE_SING_KINDS
 from ..color_controls import ColorButton, _select_color, editing_color, selected_color_value
 from ..controls.effect_fields import EffectGroup
-from ..controls.layout import compact_property_control
+from ..controls.inputs import CanvasSliderSpinBox, ParticleSpeedSpinBox, WheelFocusedComboBox
+from ..controls.layout import ResponsiveControlPair, compact_property_control
 from ..text import PropertyPopover, add_choice, bind, t
+from .timing import timing_spin
 
 
 FX_PARTICLE_COLOR_MODE_OPTIONS = (
@@ -139,6 +144,100 @@ class ParticleExtras(PushButton):
         else:
             bind(self.setText, "选择组合…")
         self._sync_checks()
+
+
+def make_particle_controls(
+    host: Any, section: QWidget, *, spin_factory: Callable[..., Any] = timing_spin,
+) -> None:
+    host._fx_particle_mode_combo = WheelFocusedComboBox(section)
+    compact_property_control(host._fx_particle_mode_combo)
+    for label, value in FX_PARTICLE_COLOR_MODE_OPTIONS:
+        add_choice(host._fx_particle_mode_combo, label, value)
+    bind(host._fx_particle_mode_combo.setToolTip, "自带颜色：每种粒子原本的两种颜色；自选颜色：两种颜色随机混合，选成相同就是单色；"
+        "跟随歌词：使用所在行唱前、唱后的颜色；借用角色颜色：使用所选角色的颜色。")
+    host._fx_particle_mode_combo.currentIndexChanged.connect(
+        lambda _index: host._on_fx_color_mode_changed(
+            host._fx_particle_mode_combo.currentData()
+        )
+    )
+    host._fx_particle_role_combo = WheelFocusedComboBox(section)
+    compact_property_control(host._fx_particle_role_combo)
+    bind(host._fx_particle_role_combo.setToolTip, "使用所选角色的颜色；在「角色」里修改后，这里同步变化。")
+    host._fx_particle_role_combo.currentIndexChanged.connect(
+        lambda _index: host._on_fx_role_name_changed(
+            host._fx_particle_role_combo.currentData()
+        )
+    )
+    host._fx_particle_layers_combo = WheelFocusedComboBox(section)
+    compact_property_control(host._fx_particle_layers_combo)
+    for label, value in FX_PARTICLE_LAYER_OPTIONS:
+        add_choice(host._fx_particle_layers_combo, label, value)
+    bind(host._fx_particle_layers_combo.setToolTip, "从歌词或角色取色时用到哪些部分：仅实色只取文字填充；另外两项分别加上描边、阴影或发光；"
+        "全有则都加上。")
+    host._fx_particle_layers_combo.currentIndexChanged.connect(
+        lambda _index: host._on_fx_layers_changed(
+            host._fx_particle_layers_combo.currentData()
+        )
+    )
+    host._fx_size_spin = spin_factory(5, 200, suffix=" %")
+    bind(host._fx_size_spin.setToolTip, "粒子大小占主文字字号的百分比。")
+    host._fx_size_spin.valueChanged.connect(
+        lambda value: host._on_fx_size_changed(value)
+    )
+    host._fx_count_spin = spin_factory(1, 64, suffix=" 个")
+    bind(host._fx_count_spin.setToolTip, "每个字放出多少粒子。")
+    host._fx_count_spin.valueChanged.connect(
+        lambda value: host._on_fx_count_changed(value)
+    )
+    # 滑条按存储的百分比等距，对应的倍数按等比变化；输入框直接显示倍数。
+    host._fx_speed_control = CanvasSliderSpinBox(ParticleSpeedSpinBox())
+    host._fx_speed_control.set_slider_range(
+        PARTICLE_SPEED_PCT_MIN, PARTICLE_SPEED_PCT_MAX
+    )
+    bind(host._fx_speed_control.setToolTip, "粒子运动的快慢，×1 为原速。只影响粒子自身，逐字的先后和入场提前量仍按歌词时间。")
+    host._fx_speed_control.valueChanged.connect(host._on_fx_speed_changed)
+    host._fx_life_mode_combo = WheelFocusedComboBox(section)
+    compact_property_control(host._fx_life_mode_combo)
+    for label, value in (("使用原有效果", "auto"), ("固定值", "fixed"), ("区间值", "range")):
+        add_choice(host._fx_life_mode_combo, label, value)
+    bind(host._fx_life_mode_combo.setToolTip, "粒子从出现到消失的时间。「使用原有效果」按粒子种类自动决定。")
+    host._fx_life_mode_combo.currentIndexChanged.connect(
+        lambda _index: host._on_fx_life_mode_changed(host._fx_life_mode_combo.currentData())
+    )
+    host._fx_life_min_spin = spin_factory(50, 10000, suffix=" ms")
+    host._fx_life_max_spin = spin_factory(50, 10000, suffix=" ms")
+    bind(host._fx_life_min_spin.setToolTip, "固定值模式为每颗粒子的寿命；区间值模式为最短寿命。")
+    bind(host._fx_life_max_spin.setToolTip, "区间值模式下每颗粒子在最短和最长寿命之间稳定随机取值。")
+    host._fx_life_min_spin.valueChanged.connect(lambda value: host._on_fx_life_value_changed("min", value))
+    host._fx_life_max_spin.valueChanged.connect(lambda value: host._on_fx_life_value_changed("max", value))
+    host._fx_color_btn = host._fx_color_button(
+        "color", getattr(host._style, "fx_particle_color", "#FFFFFF")
+    )
+    bind(host._fx_color_btn.setToolTip, "粒子的第一种颜色，与第二种颜色随机混合。")
+    host._fx_color_btn2 = host._fx_color_button(
+        "color2",
+        getattr(host._style, "fx_particle_color2", "#FFFFFF"),
+    )
+    bind(host._fx_color_btn2.setToolTip, "粒子的第二种颜色，与第一种颜色随机混合。")
+    # 双色槽容器：两颗颜色按钮并排，共占参数行的「颜色/来源」列位。
+    # 窄窗下自动改竖排——两颗颜色按钮并排要 344px，会把特效页网格的
+    # 最小宽度顶到 539px，360px 窄窗就再也降不到 1 列（响应式失效）。
+    host._fx_color_slot = ResponsiveControlPair(section)
+    host._fx_color_slot.set_widgets(host._fx_color_btn, host._fx_color_btn2)
+    host._fx_particle_role_combo.hide()
+
+
+def fill_particle_group(host: Any, group: EffectGroup) -> None:
+    group.add("颜色来源", host._fx_particle_mode_combo)
+    group.add("颜色", host._fx_color_slot)
+    group.add("角色", host._fx_particle_role_combo)
+    group.add("取色层级", host._fx_particle_layers_combo)
+    group.add("大小", host._fx_size_spin)
+    group.add("数量", host._fx_count_spin)
+    group.add("速度", host._fx_speed_control)
+    host._fx_life_mode_field = group.add("寿命", host._fx_life_mode_combo)
+    host._fx_life_min_field = group.add("最短寿命", host._fx_life_min_spin)
+    host._fx_life_max_field = group.add("最长寿命", host._fx_life_max_spin)
 
 
 class ParticleControls:
@@ -414,8 +513,6 @@ class SingParticleEditor(ParticleControls, EffectGroup):
     """角色和逐行选项只修改唱字参数。编辑界面始终回显解析后的 Style。"""
 
     def __init__(self, parent, on_change, *, host):
-        from .effects import EffectsPropertyPageBuilder
-
         super().__init__("粒子参数", parent)
         self._host = host
         self._style = Style()
@@ -424,9 +521,8 @@ class SingParticleEditor(ParticleControls, EffectGroup):
         self._change = on_change
         self._fx_particle_extras = ParticleExtras(self, self._update_style)
         self.add("附加粒子", self._fx_particle_extras)
-        builder = EffectsPropertyPageBuilder(self)
-        builder.make_particle_controls(self)
-        builder.fill_particle_group(self)
+        make_particle_controls(self, self)
+        fill_particle_group(self, self)
         self._syncing = False
         self.title.hide()
         self.stack_title(True)
