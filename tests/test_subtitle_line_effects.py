@@ -274,6 +274,66 @@ def test_each_effect_switches_between_following_and_its_own_setting(panel):
     assert lines.values == (PLAIN.with_choices(entry_anim="rise").with_reverse(True),)
 
 
+def test_motion_and_particle_overrides_are_independent_across_scopes(panel):
+    """全局、角色、行共用动作目录，各阶段和粒子参数独立写回。"""
+    panel.set_roles(["主唱"])
+    panel.select_effect("entry")
+    board = panel._effect_board
+    choose(panel._entry_anim_combo, "drop")
+    choose(board.motion["entry"].scope, "run")
+    board.motion["entry"].strength.setValue(135)
+    board.set_scope("role")
+    board.select("sing")
+    editor = board.roles
+    editor.set_mode("sing", "own")
+    choose(editor.combos["sing"], "lift")
+    editor.motion["sing"].strength.setValue(140)
+    editor.set_mode("flash", "own")
+    strength = editor.parameters["stroke_flash_strength_pct"]
+    strength.follow.click()
+    strength.control.setValue(75)
+    editor.set_mode("particle", "own")
+    choose(editor.combos["particle"], "heart")
+    editor.particles.editor._fx_count_spin.setValue(5)
+    role = panel.subtitle_style.custom_style_schemes["主唱"].role_effects
+    assert (role.sing, role.sing_scope, role.sing_strength_pct) == ("lift", "cell", 140)
+    assert (role.particle, role.particle_settings.fx_particle_count) == ("heart", 5)
+    assert role.karaoke_stroke_flash and role.stroke_flash_strength_pct == 75
+    assert not panel.subtitle_style.karaoke_stroke_flash
+    assert role.entry == "inherit"
+    assert panel.subtitle_style.fx_particle_count == Style().fx_particle_count
+    board.select("entry")
+    editor.set_mode("entry", "own")
+    choose(editor.combos["entry"], "char_fade")
+    duration = editor.parameters["entry_duration_ms"]
+    duration.follow.click()
+    duration.control.setValue(720)
+    role = panel.subtitle_style.custom_style_schemes["主唱"].role_effects
+    assert (role.entry, role.entry_duration_ms, role.sing) == ("char_fade", 720, "lift")
+
+    lines = Lines(panel, PLAIN)
+    lines.pick("entry", "own")
+    assert (lines.animation.entry_anim, lines.animation.entry_scope, lines.animation.entry_strength_pct) == (
+        "drop", "run", 135)
+    choose(lines.editor.motion["entry"].scope, "line")
+    before = lines.values
+    lines.pick("sing", "own")
+    assert lines.values == before
+    choose(lines.editor.combos["sing_fx"], "bubble")
+    assert lines.animation.karaoke_anim == "inherit"
+    choose(lines.editor.combos["karaoke_anim"], "swing")
+    lines.editor.particles.editor._fx_count_spin.setValue(8)
+    assert lines.animation.particle_settings.fx_particle_count == 8
+    assert lines.animation.karaoke_anim == "swing"
+    lines.pick("sing", "follow")
+    assert lines.animation.entry_scope == "line"
+    assert lines.animation.particle_settings is None
+    lines.pick("entry", "follow")
+    assert lines.animation is None
+    assert panel.subtitle_style.custom_style_schemes["主唱"].role_effects == role
+    assert panel.subtitle_style.entry_scope == "run"
+
+
 def test_custom_setting_starts_from_the_global_value_and_remembers_details(panel):
     panel.set_style(Style(entry_anim="petal", entry_lead_ms=640))
     lines = Lines(panel, PLAIN)
@@ -312,7 +372,12 @@ def test_mixed_lines_change_only_the_chosen_effect(panel):
     assert [line.choices().entry_anim for line in lines.values] == ["rise", "rise"]
     assert lines.values[0] == first
     assert lines.values[1] == second.with_choices(entry_anim="rise", entry_duration_ms=500)
-    lines.open("sing")
+    before = lines.values
+    lines.pick("sing", "own")
+    assert lines.values == before
+    lines.editor.wave.follow.click()
+    lines.editor.wave.slider.setValue(65)
+    assert lines.values == tuple(line.with_choices(wave_pct=65) for line in before)
     QTest.mouseClick(lines.editor.direction_pill.widget("forward"), Qt.MouseButton.LeftButton)
     assert [line.wipe_reverse for line in lines.values] == [False, False]
     assert (lines.values[0].lit, lines.values[1].volume) == (False, True)

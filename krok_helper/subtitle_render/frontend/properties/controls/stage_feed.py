@@ -19,7 +19,9 @@ from typing import Callable, Hashable, Optional
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage
 
+from krok_helper.subtitle_render.domain.role_effects import role_effects_for_solo
 from krok_helper.subtitle_render.engine.layout.display.signal import signal_lead_in_ms
+from krok_helper.subtitle_render.engine.layout.line.style import entry_animation_ms, exit_animation_ms
 from krok_helper.subtitle_render.frontend.preview.preview_options import gpu_preview_enabled
 from krok_helper.subtitle_render.native.skia_thumbnails import ThumbnailClip, crop_loop, thumbnail_style
 from .stage_lyrics import StageLyric
@@ -48,7 +50,9 @@ _EFFECT_OFF = {
     "exit": {"exit_anim": "none", "exit_fx": "none"},
     "volume": {"volume_enabled": False},
     "lit": {"lit_enabled": False},
-    "sing": {"karaoke_anim": "none", "wipe_feather_px": 0, "sing_fx": "none", "karaoke_stroke_flash": False},
+    "sing": {"karaoke_anim": "none", "wipe_feather_px": 0, "wave_pct": 0, "wipe_shine_pct": 0,
+             "sing_fx": "none", "sing_fx_extra": (), "karaoke_stroke_flash": False},
+    "image": {"image_path": ""},
     "scanline": {"scanline_enabled": False},
     "post_filter": {"post_filter_enabled": False},
     "line_band": {"line_band_enabled": False},
@@ -132,10 +136,17 @@ def stage_scene(
         for key, off in _EFFECT_OFF.items():
             if key != solo:
                 overrides.update(off)
+        schemes = dict(style.custom_style_schemes)
+        for name in {char.role_label for char in lyric.line.chars}:
+            scheme = schemes.get(name)
+            if scheme and (fx := scheme.role_effects) is not None:
+                only = role_effects_for_solo(fx, solo)
+                schemes[name] = replace(scheme, role_effects=only)
+        overrides["custom_style_schemes"] = schemes
     look = thumbnail_style(style, **overrides)
 
-    entry = max(int(look.entry_lead_ms), 0) if look.entry_anim != "none" else 0
-    fade = max(int(look.exit_fade_ms), 0) if look.exit_anim != "none" else 0
+    entry = entry_animation_ms(look, lyric.line)
+    fade = exit_animation_ms(look, lyric.line)
     shown = 1000
     ready = shown + max(entry, 300)
     countdown = signal_lead_in_ms(look, volume_duration_override_ms=lyric.line.volume_duration_override_ms)

@@ -2463,6 +2463,49 @@ def test_role_remap_cleans_title_guides_and_out_of_range_label_cells():
     assert remap_title_char_role_labels(remapped, {"角色方案A": None}) is None
 
 
+def test_role_effects_edit_only_the_previewed_role_and_undo_by_control(qapp, tmp_path, qtbot):
+    """同一角色的连续强度微调合并撤销，切换角色和预览不写回工程。"""
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+
+    win, _primary, _chorus = _role_reference_window(_FontMigrationSettingsProvider, tmp_path, "甲")
+    qtbot.addWidget(win)
+    panel = win._property_panel
+    panel.set_roles(["甲", "乙"])
+    panel.set_current_scheme_key("custom:乙")
+    panel.setCurrentIndex(property_page_index("effects"))
+    before = dict(win._style.custom_style_schemes)
+    win._undo_stack.clear()
+    board = panel._effect_board
+    board.set_scope("role")
+    editor = board.roles
+    assert editor.role.currentData() == "乙"
+    editor.role.setCurrentIndex(editor.role.findData("甲"))
+    assert panel.current_scheme_key() == "custom:乙"
+    assert not win._undo_stack
+    board.track.set_current("sing")
+    editor.modes["sing"].setCurrentItem("own")
+    editor.combos["sing"].setCurrentIndex(editor.combos["sing"].findData("bounce"))
+    editor.motion["sing"].accent.setValue(115)
+    for value in (110, 120, 135):
+        editor.motion["sing"].strength.setValue(value)
+    expected = RoleEffects(sing="bounce", sing_strength_pct=135, run_accent_pct=115)
+    assert win._style.custom_style_schemes == {**before, "甲": replace(before["甲"], role_effects=expected)}
+    sample, _height = board.stage_lyric()
+    assert {char.role_label for char in sample.line.chars} == {"甲"}
+    assert sample.style.custom_style_schemes["甲"].role_effects == expected
+    win._undo_edit()
+    assert editor.motion["sing"].strength.value() == 100
+    assert editor.motion["sing"].accent.value() == 115
+    assert editor.combos["sing"].currentData() == "bounce"
+    win._redo_edit()
+    assert editor.motion["sing"].strength.value() == 135
+    editor.follow.click()
+    assert win._style.custom_style_schemes["甲"].role_effects is None
+    win._undo_edit()
+    assert win._style.custom_style_schemes["甲"].role_effects == expected
+    assert editor.modes["sing"].currentRouteKey() == "own"
+
 def test_role_rename_and_its_references_undo_as_one_step(qapp, tmp_path):
     win, _primary, _chorus = _role_reference_window(
         _FontMigrationSettingsProvider, tmp_path, "角色方案A"

@@ -75,12 +75,19 @@ from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 # ------------------------------------------------------------------ metadata
 
+_CELL_SING_META = {
+    "bounce": AnimationPreviewMeta("回弹", "唱到时文字轻轻弹起，落回原位。"),
+    "lift": AnimationPreviewMeta("上跳", "唱到时文字向上跳起，放大后回落。"),
+    "swing": AnimationPreviewMeta("摇摆", "唱到时文字向上弹起，交替向左右倾斜。"),
+}
+
 _PUDDING_SING = AnimationPreviewMeta(
     "布丁弹字",
     "唱到的字先压扁再回弹，快句轻弹，长音弹一下就停稳。",
 )
 
 KARAOKE_ANIM_META: dict[str, AnimationPreviewMeta] = {
+    **_CELL_SING_META,
     "pudding_sing": _PUDDING_SING,
     "none": AnimationPreviewMeta(
         "无（标准 Wipe）",
@@ -101,6 +108,7 @@ KARAOKE_ANIM_META: dict[str, AnimationPreviewMeta] = {
 }
 
 REVERSE_KARAOKE_ANIM_META: dict[str, AnimationPreviewMeta] = {
+    **_CELL_SING_META,
     "pudding_sing": _PUDDING_SING,
     "inherit": AnimationPreviewMeta(
         "跟随唱字特效",

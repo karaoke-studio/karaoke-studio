@@ -1,6 +1,6 @@
 """特效页主体：舞台播放一行歌词，演出轨选择特效，下面只显示选中特效的设置。
 
-顶部可以切换编辑范围：全部歌词改全局样式，选中的行只改歌词列表里选中的那几行。
+顶部可以切换编辑范围，修改全局样式、一个角色或歌词列表里选中的行。
 """
 
 from __future__ import annotations
@@ -21,7 +21,9 @@ from ..controls.effect_track import EffectState, EffectTrack
 from ..controls.skia_thumbnail_service import SkiaThumbnailService
 from ..controls.stage_lyrics import StageLyric, has_lyric, line_lyric, line_text, sample_lyric
 from ..text import bind, t
+from .cell_effects import ImageFields, MotionFields, WipeShineField, wave_field
 from .effect_lines import EffectScopeBar, LineEffectEditor
+from .effect_roles import RoleEffectEditor
 from .post_filter_stack import POST_FILTER_TRIGGER_OPTIONS, post_filter_stack_label
 
 # 入场和退场共用一组粒子设置，唱字和扫字线各有自己的一组。
@@ -89,10 +91,23 @@ class EffectBoard(QWidget):
             control.valueChanged.connect(self.refresh)
         host._post_filter_stack.filtersChanged.connect(self.refresh)
 
+        self.motion = {
+            key: MotionFields(sections[key].groups["样式"], key, host._update_style)
+            for key in ("entry", "sing", "exit")
+        }
+        self.wave = wave_field(sections["sing"].groups["样式"], host._update_style)
+        self.shine = WipeShineField(sections["sing"].groups["双道反光"], host._update_style)
+        self.image = ImageFields(sections["image"].group("样式"), host._update_style, lambda: host._project_generation)
+
         self.lines = LineEffectEditor(host, self)
         self.lines.changed.connect(self._refresh_lines)
         self.lines.edited.connect(host.lineEffectsEdited)
         self.scope_bar.followRequested.connect(self.lines.follow_all)
+
+        self.roles: RoleEffectEditor | None = None
+        host.rolesChanged.connect(self._refresh_roles)
+        host.roleOrderChanged.connect(self._refresh_roles)
+        host.styleChanged.connect(self._on_style_changed)
 
         self._track: TimingTrack | None = None
         # 只影响舞台看什么，不写进工程：样句用哪个角色，选中多行时看哪一行。
@@ -113,7 +128,7 @@ class EffectBoard(QWidget):
         return self.scope_bar.scope()
 
     def set_scope(self, scope: str) -> None:
-        """``all`` 改全部歌词，``lines`` 只改选中的行。"""
+        """``all`` 改全部歌词，``role`` 改指定角色，``lines`` 改选中的行。"""
         self.scope_bar.pill.setCurrentItem(scope)
 
     def set_lines(self, rows: tuple, effects: tuple, track: TimingTrack | None = None) -> None:
@@ -124,7 +139,7 @@ class EffectBoard(QWidget):
         shown = bool(self.lines.rows)
         self.lines.set_lines(rows, effects)
         self.refresh_lyrics()
-        if shown != bool(rows):
+        if self.scope() == "lines" and shown != bool(rows):
             self._on_scope_changed()
 
     def refresh_lyrics(self) -> None:
@@ -139,28 +154,47 @@ class EffectBoard(QWidget):
 
     def _on_scope_changed(self, *_args) -> None:
         lines = self.scope() == "lines"
+        role = self.scope() == "role"
+        if role and self.roles is None:
+            self.roles = RoleEffectEditor(self._host, self)
+            self.roles.targetChanged.connect(self._refresh_roles)
+            self.layout().insertWidget(1, self.roles)
+        if self.roles is not None and not role:
+            self.roles.hide()
         self.scope_bar.sync_scope()
-        band = self.track.tiles["line_band"]
-        band.setEnabled(not lines)
-        if lines and self._current == "line_band":
+        self.track.set_role_scope(role)
+        self.track.tiles["line_band"].setEnabled(not lines)
+        if self._current not in self.track.active_keys() or (lines and self._current == "line_band"):
             self.track.set_current("entry")
-        empty = lines and not self.lines.rows
-        self.track.setVisible(not empty)
+        if not role:
+            self._show_track(not lines or bool(self.lines.rows))
         if self.stage is not None:
-            self.stage.setVisible(not empty)
-            self._stage_slot.setVisible(not empty)
+            self.stage.set_effect(self._current)
         self.refresh()
         self._show_section()
 
+    def _show_track(self, visible: bool) -> None:
+        self.track.setVisible(visible)
+        if self.stage is not None:
+            self.stage.setVisible(visible)
+            self._stage_slot.setVisible(visible)
+
+    def _all_sections(self):
+        yield from self.sections.values()
+        yield from self.lines.sections.values()
+        if self.roles is not None:
+            yield from self.roles.sections.values()
+
     def _show_section(self) -> None:
         """只显示正在编辑的那一块。"""
-        lines = self.scope() == "lines"
         shown = None
-        if not lines:
+        if self.scope() == "all":
             shown = self.sections.get(self._current)
         elif self._editing_lines():
             shown = self.lines.sections.get(self._current)
-        for section in (*self.sections.values(), *self.lines.sections.values()):
+        elif self.scope() == "role" and self.roles.name:
+            shown = self.roles.sections.get(self._current)
+        for section in self._all_sections():
             if section is not shown:
                 section.hide()
         if shown is not None:
@@ -169,6 +203,31 @@ class EffectBoard(QWidget):
                 shown.resize(self.width(), shown.height())
                 shown.arrange()
             shown.show()
+
+    def _on_style_changed(self, *_args) -> None:
+        if self.scope() == "role":
+            self._refresh_roles()
+        else:
+            self._sync_cell_fields()
+            self.track.set_states(self.lines.states() if self._editing_lines() else self._states())
+            self.jump.sync()
+            self._sync_stage()
+
+    def _refresh_roles(self, *_args) -> None:
+        if self.scope() != "role" or self.roles is None:
+            return
+        names = [name for name in self._sample_roles() if name in self._host._style.custom_style_schemes]
+        states = self._states()
+        self.roles.refresh(names, self._current, states[self._current])
+        self.roles.setVisible(bool(names))
+        self.scope_bar.has_roles = bool(names)
+        self.scope_bar.sync_scope()
+        self._show_track(bool(names))
+        if names:
+            self.track.set_states(self.roles.states(states))
+        self._show_section()
+        self.jump.sync()
+        self._sync_stage()
 
     def _refresh_lines(self) -> None:
         if not self._editing_lines() or not self._current:
@@ -192,7 +251,6 @@ class EffectBoard(QWidget):
         self._stage_slot.show()
         stage.set_source(self.stage_lyric)
         stage.picker.picked.connect(self._on_stage_picked)
-        self._host.styleChanged.connect(self._sync_stage)
 
     def _sync_stage(self, *_args) -> None:
         if self.stage is None:
@@ -200,7 +258,7 @@ class EffectBoard(QWidget):
         rows = self.preview_rows()
         if rows:
             self.stage.picker.show_lines([(row, line_text(self._track, row)) for row in rows], self.preview_row())
-        elif self._editing_lines():
+        elif self._editing_lines() or self.scope() == "role":
             self.stage.picker.hide()
         else:
             self.stage.picker.show_styles(self._sample_roles(), self._sample_role)
@@ -232,7 +290,8 @@ class EffectBoard(QWidget):
             return line_lyric(self._host._style, self._track, row, effects), height
         if self._editing_lines():  # 选中的都是空行
             return sample_lyric(self.lines.style(), reverse=self.lines.effects[0].wipe_reverse), height
-        return sample_lyric(self._host._style, self._sample_role), height
+        role = self.roles.name if self.scope() == "role" else self._sample_role
+        return sample_lyric(self._host._style, role), height
 
     def _on_stage_picked(self, choice) -> None:
         if self._editing_lines():
@@ -242,6 +301,8 @@ class EffectBoard(QWidget):
         self._sync_stage()
 
     def _on_role_remapped(self, old: str, new: object) -> None:
+        if self.roles is not None and self.roles.name == old:
+            self.roles.name = str(new or "")
         if self._sample_role == old:
             self._sample_role = str(new or "")
 
@@ -268,7 +329,7 @@ class EffectBoard(QWidget):
         height = gap + self.jump.height_for(self.width())
         # 入场到退场那两排滚到这一排要占的位置时就换过来，不等整个演出轨都滚走。
         shown = (area is not None and not self.track.isHidden()
-                 and self.track.y() + self.track.tiles["line_band"].y() <= bottom + height
+                 and self.track.y() + self.track.tiles["image"].y() <= bottom + height
                  and room >= bottom - view_top + height + _SETTINGS_ROOM / 2)
         if shown:
             self.jump.pin(min(bottom, self.height() - height), self.width(), gap)
@@ -280,8 +341,7 @@ class EffectBoard(QWidget):
 
     def _reveal_section(self) -> None:
         area = self._scroll_area()
-        section = next((section for section in (*self.sections.values(), *self.lines.sections.values())
-                        if not section.isHidden()), None)
+        section = next((section for section in self._all_sections() if not section.isHidden()), None)
         if area is None or section is None:
             return
         self.layout().activate()
@@ -340,7 +400,7 @@ class EffectBoard(QWidget):
 
     def select(self, key: str) -> None:
         """切换正在编辑的特效。"""
-        if key == self._current:
+        if key not in self.track.active_keys() or key == self._current:
             return
         self._current = key
         self.track.set_current(key)
@@ -361,12 +421,18 @@ class EffectBoard(QWidget):
 
     def refresh(self, *_args) -> None:
         """工程回填会屏蔽控件信号，回填结束后由属性面板再调用一次。"""
+        if self.scope() == "role":
+            self._refresh_roles()
+            self._place_pinned()
+            return
+        self._sync_cell_fields()
         counts = self._line_counts()
         self._sync_choice_switches()
         self._place_edges()
         self._place_directions()
-        self._place_particles(counts)
-        self._sync_sing(counts)
+        needed = self._inherited_parameters(counts)
+        self._place_particles(needed)
+        self._sync_sing(needed)
         if self._editing_lines():
             self._refresh_lines()
         else:
@@ -378,6 +444,18 @@ class EffectBoard(QWidget):
             count = counts.get(key, 0)
             # 逐行设置优先于这里的值，先说清楚哪些行不会跟着变。
             bind(section.note.setText, "{count} 行歌词单独设置" if count else "", count=count)
+
+    def _sync_cell_fields(self) -> None:
+        host = self._host
+        style = host._style
+        for key, combo in self._choices.items():
+            edge = getattr(style, "section_head_anim" if key == "entry" else "section_tail_anim")
+            self.motion[key].refresh(style, combo.currentData(), edge if style.section_edge_anim_enabled else None)
+        self.motion["sing"].refresh(style, host._karaoke_anim_combo.currentData(),
+                                    host._reverse_karaoke_anim_combo.currentData())
+        self.wave.refresh(style.wave_pct)
+        self.shine.refresh(style.wipe_shine_pct, target=host._project_generation)
+        self.image.refresh(style)
 
     def _line_counts(self) -> dict[str, int]:
         counter = getattr(self._host, "_effect_override_counts", None)
@@ -431,7 +509,28 @@ class EffectBoard(QWidget):
                     target.add_widget(field)
                 field.setVisible(name == main or (name == edge and self._current == key))
 
-    def _place_particles(self, counts: dict[str, int]) -> None:
+    def _inherited_parameters(self, counts: dict[str, int]) -> set[str]:
+        """即使全局没开该动画，也能编辑角色或单行正在使用的全局参数。"""
+        needed = {key for key, count in counts.items() if count}
+        for scheme in self._host._style.custom_style_schemes.values():
+            fx = scheme.role_effects
+            if fx is None:
+                continue
+            if fx.entry in ENTRY_PARTICLE_ANIMS:
+                needed.add("entry")
+            if fx.exit in EXIT_PARTICLE_ANIMS:
+                needed.add("exit")
+            if fx.particle not in ("inherit", "none") and fx.particle_settings is None:
+                needed.add("sing_fx")
+            if fx.sing == "zoom_pulse" and (fx.zoom_pulse_peak_pct is None or fx.zoom_pulse_curve_level is None):
+                needed.add("zoom_pulse")
+            if fx.sing == "pudding_sing" and (fx.pudding_strength_pct is None or fx.pudding_speed_pct is None):
+                needed.add("pudding_sing")
+            if fx.karaoke_stroke_flash and (fx.stroke_flash_color is None or fx.stroke_flash_strength_pct is None):
+                needed.add("flash")
+        return needed
+
+    def _place_particles(self, inherited: set[str]) -> None:
         host = self._host
         separate = host._section_edge_check.isChecked()
 
@@ -442,11 +541,10 @@ class EffectBoard(QWidget):
             separate and uses(host._section_head_anim_combo, ENTRY_PARTICLE_ANIMS))
         exit_ = uses(host._exit_anim_combo, EXIT_PARTICLE_ANIMS) or (
             separate and uses(host._section_tail_anim_combo, EXIT_PARTICLE_ANIMS))
-        # 逐行只能选样式，颜色和大小仍取这里的值，所以有行单独设置时也要能找到。
         needed = {
-            "entry": entry or bool(counts.get("entry")),
-            "exit": exit_ or bool(counts.get("exit")),
-            "sing": host._fx_sing_combo.currentData() not in _NONE or bool(counts.get("sing_fx")),
+            "entry": entry or "entry" in inherited,
+            "exit": exit_ or "exit" in inherited,
+            "sing": host._fx_sing_combo.currentData() not in _NONE or "sing_fx" in inherited,
             "scanline": host._scanline_effect_combo.currentData() not in _NONE,
         }
         if self._current not in needed:
@@ -457,14 +555,13 @@ class EffectBoard(QWidget):
         host._particle_shared_note.setVisible(PARTICLE_TARGETS[self._current] == "anim")
         host._sync_fx_life_fields()
 
-    def _sync_sing(self, counts: dict[str, int]) -> None:
-        """只显示当前动画使用的参数，逐行设置仍使用全局强度。"""
+    def _sync_sing(self, inherited: set[str]) -> None:
         host = self._host
-        modes = (host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData())
-        host._zoom_group.setVisible("zoom_pulse" in modes or bool(counts.get("zoom_pulse")))
-        host._pudding_group.setVisible("pudding_sing" in modes or bool(counts.get("pudding_sing")))
+        modes = inherited | {host._karaoke_anim_combo.currentData(), host._reverse_karaoke_anim_combo.currentData()}
+        host._zoom_group.setVisible("zoom_pulse" in modes)
+        host._pudding_group.setVisible("pudding_sing" in modes)
         for field in host._stroke_flash_fields:
-            field.setVisible(host._stroke_flash_check.isChecked() or bool(counts.get("flash")))
+            field.setVisible(host._stroke_flash_check.isChecked() or "flash" in inherited)
 
     @staticmethod
     def _move(widget: QWidget, slot: QVBoxLayout) -> None:
@@ -489,6 +586,10 @@ class EffectBoard(QWidget):
             sing.append(f"{t('唱字闪光')} {host._stroke_flash_strength.value()}%")
         if host._fx_sing_combo.currentData() not in _NONE:
             sing.append(host._fx_sing_combo.currentText())
+        if host._style.wave_pct:
+            sing.append(f"{t('走字波幅')} {host._style.wave_pct}%")
+        if host._style.wipe_shine_pct:
+            sing.append(f"{t('双道反光')} {host._style.wipe_shine_pct}%")
         if len(sing) > 1 and host._karaoke_anim_combo.currentData() in _NONE:
             sing.pop(0)  # 有别的内容时不必再写「无」
         scanline = host._scanline_shape_combo.currentText()
@@ -496,6 +597,7 @@ class EffectBoard(QWidget):
             scanline += " · " + host._scanline_effect_combo.currentText()
         return {
             "post_filter": self._post_filter_state(),
+            "image": EffectState(bool(host._style.image_path), self.image.motion.currentText() if host._style.image_path else ""),
             "volume": switched(host._volume_enabled_switch,
                                t("{count} 根柱", count=host._volume_column_count_spin.value())),
             "lit": switched(host._lit_enabled_switch, t(

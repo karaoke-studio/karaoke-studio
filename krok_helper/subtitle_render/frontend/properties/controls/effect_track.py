@@ -43,7 +43,15 @@ SLOTS: dict[str, _Slot] = {
     "sing": _Slot("唱字动画", 1, 2, (2, 2.5)),
     "scanline": _Slot("扫字线", 1, 2, (2.5, 3)),
     "exit": _Slot("退场", 1, 2, (3, 4)),
-    "line_band": _Slot("行背景带", 3, 1, (0, 4)),
+    "image": _Slot("图片装饰", 3, 1, (0, 2)),
+    "line_band": _Slot("行背景带", 3, 1, (2, 4)),
+}
+
+_ROLE_SLOTS = {
+    "entry": _Slot("入场", 0, 2, (0, 1.25)),
+    "sing": _Slot("唱字动画", 0, 2, (1.25, 2.75)),
+    "exit": _Slot("退场", 0, 2, (2.75, 4)),
+    "image": _Slot("图片装饰", 2, 1, (0, 4)),
 }
 
 _MARGIN = 10
@@ -208,6 +216,7 @@ class EffectTrack(QFrame):
             f"QFrame#EffectTrack {{ background: {palette().card_bg}; "
             f"border: 1px solid {palette().card_border}; border-radius: 8px; }}"
         ))
+        self._slots = SLOTS
         self._spans = {key: slot.span for key, slot in SLOTS.items()}
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
@@ -221,6 +230,21 @@ class EffectTrack(QFrame):
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         return QSize(260, self.height())
 
+    def active_keys(self):
+        return self._slots.keys()
+
+    def set_role_scope(self, role: bool) -> None:
+        slots = _ROLE_SLOTS if role else SLOTS
+        if self._slots is slots:
+            return
+        self._slots = slots
+        self._spans = {key: slot.span for key, slot in slots.items()}
+        rows = _ROWS[1:] if role else _ROWS
+        self.setFixedHeight(sum(rows) + _GAP * (len(rows) - 1) + 2 * _MARGIN)
+        for key, tile in self.tiles.items():
+            tile.setVisible(key in slots)
+        self._place()
+
     def set_current(self, key: str) -> None:
         self.tiles[key].setChecked(True)
 
@@ -231,19 +255,20 @@ class EffectTrack(QFrame):
         moved = False
         for key, state in states.items():
             self.tiles[key].set_state(state.on, state.value, state.own)
-            span = state.span or SLOTS[key].span
+            span = state.span or self._slots[key].span
             moved |= span != self._spans[key]
             self._spans[key] = span
         if moved:
             self._place()
 
     def _place(self) -> None:
-        for key, slot in SLOTS.items():
+        rows = _ROWS if self._slots is SLOTS else _ROWS[1:]
+        for key, slot in self._slots.items():
             start, end = self._spans[key]
             left = round(phase_x(self.width(), start)) + (_GAP // 2 if start else 0)
             right = round(phase_x(self.width(), end)) - (_GAP // 2 if end < len(PHASES) else 0)
-            top = _MARGIN + sum(_ROWS[:slot.row]) + _GAP * slot.row
-            height = sum(_ROWS[slot.row:slot.row + slot.rows]) + _GAP * (slot.rows - 1)
+            top = _MARGIN + sum(rows[:slot.row]) + _GAP * slot.row
+            height = sum(rows[slot.row:slot.row + slot.rows]) + _GAP * (slot.rows - 1)
             self.tiles[key].setGeometry(left, top, max(1, right - left), height)
 
     def resizeEvent(self, event) -> None:  # noqa: N802

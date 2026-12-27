@@ -237,6 +237,9 @@ class AnimationPreviewMeta:
 
 
 ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "drop": AnimationPreviewMeta("弹性下落", "文字从上方落下，轻弹一下后停稳。"),
+    "float": AnimationPreviewMeta("轻盈上浮", "文字从下方轻轻摆动着浮入。"),
+    "pop": AnimationPreviewMeta("弹性放大", "文字从小放大，略微弹过原大小后回落。"),
     "star_drop": AnimationPreviewMeta(
         ENTRY_CHARACTER_MOTION_LABELS["star_drop"], "星星掠过，字和注音依次垂落，可衔接「引路星」。", 3200),
     "bell_echo": AnimationPreviewMeta("平安夜钟声", "两道金色光环从字后荡开，歌词轻摆后停稳。", 2800),
@@ -297,6 +300,9 @@ ENTRY_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
 }
 
 EXIT_ANIMATION_META: dict[str, AnimationPreviewMeta] = {
+    "drop": AnimationPreviewMeta("下坠", "文字纵向拉长，向下坠落并淡出。"),
+    "float": AnimationPreviewMeta("上浮", "文字倾斜着向上飘远，逐渐消失。"),
+    "pop": AnimationPreviewMeta("弹性收缩", "文字先轻轻跳起，再旋转缩小至消失。"),
     "candle_out": AnimationPreviewMeta(
         EXIT_CHARACTER_MOTION_LABELS["candle_out"], "唱完后，烛光沿走字方向逐字点亮、熄灭，留下一缕轻烟。", 4100),
     "star_return": AnimationPreviewMeta(

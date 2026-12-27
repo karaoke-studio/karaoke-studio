@@ -31,6 +31,7 @@ class _Chip(QAbstractButton):
     def sync(self) -> None:
         tile = self._tile
         self.setText(tile.title())
+        self.setVisible(not tile.isHidden())
         self.setEnabled(tile.isEnabled())
         self.setToolTip(tile.toolTip())
         self.setAccessibleName(tile.accessibleName())
@@ -126,7 +127,7 @@ class EffectJumpBar(QWidget):
         self._place()
 
     def _rows(self, width: int) -> list[list[_Chip]]:
-        chips = list(self.chips.values())
+        chips = [chip for chip in self.chips.values() if not chip.isHidden()]
         room = width - 2 * _MARGIN - _CHIP_HEIGHT - _GAP
         needed = sum(chip.text_width() + _DOT_ROOM + 8 + _GAP for chip in chips)
         middle = len(chips) // 2

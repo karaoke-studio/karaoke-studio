@@ -13,11 +13,12 @@ from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import PushButton as FluentPushButton
 
-from krok_helper.subtitle_render.domain.effect_catalog import animation_selection, effect_label, effect_options
-from krok_helper.subtitle_render.domain.line_effects import LineEffects, style_with_line_effects
+from krok_helper.subtitle_render.domain.effect_catalog import SING_OPTIONS, animation_selection, effect_label, effect_options
+from krok_helper.subtitle_render.domain.line_effects import LINE_OPTION_FIELDS, LineEffects, style_with_line_effects
+from krok_helper.subtitle_render.domain.role_effects import IMAGE_FIELDS, MOTION_FIELDS
 from krok_helper.subtitle_render.domain.timing import (
-    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, WIND_DIRECTION_LABELS, LinePostFilterOverride,
-    default_post_filter, visual_direction_field,
+    ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, WIND_DIRECTION_LABELS, LinePostFilterOverride, ParticleSettings,
+    default_post_filter, extra_singing_particles, visual_direction_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.ui_kit import ElidedLabel
@@ -33,18 +34,15 @@ from ..controls.inputs import WheelFocusedComboBox
 from ..controls.layout import compact_property_control
 from ..controls.page_navigation import PropertyPageNavigation
 from ..text import add_choice, bind, caption, t
+from .cell_effects import ImageFields, MotionFields, ParticleFields, wipe_overrides
 from .post_filter_stack import PostFilterStackEditor, post_filter_stack_label
 from .timing import timing_spin
 
-_KARAOKE_OPTIONS = (
-    ("无", "none"), ("无 Wipe", "no_wipe"), ("utopia", "utopia"),
-    ("整字放大", "zoom_pulse"), ("布丁弹字", "pudding_sing"),
-)
 _SING_FIELDS = ("karaoke_anim", "sing_fx", "karaoke_stroke_flash")
 _FOLLOW, _OFF, _ON, _OWN = "follow", "off", "on", "own"
 _MODE_LABELS = {_FOLLOW: "跟随全局", _OFF: "关", _ON: "开", _OWN: "单独设置"}
 _MODES = {
-    **dict.fromkeys(("entry", "exit", "post_filter"), (_FOLLOW, _OFF, _OWN)),
+    **dict.fromkeys(("entry", "exit", "post_filter", "image"), (_FOLLOW, _OFF, _OWN)),
     **dict.fromkeys(("volume", "lit", "scanline"), (_FOLLOW, _OFF, _ON)),
     "sing": (_FOLLOW, _OWN),
 }
@@ -76,12 +74,15 @@ class LineEffectEditor(QObject):
         self.sections: dict[str, EffectSection] = {}
         self.modes: dict[str, PropertyPageNavigation] = {}
         self.combos: dict[str, WheelFocusedComboBox] = {}
+        self.motion: dict[str, MotionFields] = {}
         self.durations: dict[str, QWidget] = {}
         self.directions: dict[str, WheelFocusedComboBox] = {}
         self._notes: dict[str, QLabel] = {}
         self._own_groups: dict[str, list[QWidget]] = {}
         # 改成跟随或关闭以后再切回来，恢复刚才的细节。
         self._kept: dict[str, Any] = {}
+        # 展开唱字设置只改变界面。直到选定具体项目，选中行仍沿用原有的角色和全局设置。
+        self._editing_sing = False
         self._syncing = False
         self._pending = ""
         self._write_timer = QTimer(self)
@@ -96,6 +97,7 @@ class LineEffectEditor(QObject):
             self._kept.clear()
         elif self._pending or effects == self.effects:
             return
+        self._editing_sing = False
         self.rows, self.effects = rows, effects
         self.changed.emit()
 
@@ -125,6 +127,10 @@ class LineEffectEditor(QObject):
     def _choose(self, control: str, *, live: bool = False, **changes) -> None:
         self._edit(lambda line: line.with_choices(**changes), control, live=live)
 
+    def _edit_fields(self, **changes) -> None:
+        field = next(iter(changes))
+        self._choose(field, live=field.endswith("_pct") or field == "particle_settings", **changes)
+
     def _setting(self, key: str) -> Optional[tuple]:
         """这几行共同的设置；不一致时返回 ``None``。"""
         settings = {line.setting(key) for line in self.effects}
@@ -132,6 +138,8 @@ class LineEffectEditor(QObject):
 
     def mode(self, key: str) -> str:
         """当前方式；几行不一致时为空。"""
+        if key == "sing" and self._editing_sing:
+            return _OWN
         setting = self._setting(key)
         if setting is None:
             return ""
@@ -142,6 +150,8 @@ class LineEffectEditor(QObject):
         if not setting:
             return _FOLLOW
         value = setting[0]
+        if key == "image":
+            return _OWN if value else _OFF
         if _ON in _MODES[key]:
             return _ON if value else _OFF
         off = not value.filters if key == "post_filter" else key != "sing" and value == "none"
@@ -150,12 +160,24 @@ class LineEffectEditor(QObject):
     def set_mode(self, key: str, mode: str) -> None:
         if self._syncing or not mode:
             return
+        if key == "sing":
+            self._editing_sing = mode == _OWN
+            if self._editing_sing or self._setting("sing") == ():
+                self.changed.emit()
+                return
+        if (key == "image" and mode == _OWN and key not in self._kept and not self._host._style.image_path
+                and not any(line.choices().image_path for line in self.effects)):
+            if not self.image.choose():
+                self.changed.emit()
+            return
         if mode == _OWN:
             change = self._apply_details(key, self._kept.get(key) or self._initial_details(key))
         elif key in ("entry", "exit"):
             # 只关掉动画时时长留着，以后换成别的动画还是原来的长度。
             changes = {_anim(key): "inherit" if mode == _FOLLOW else "none"}
             change = lambda line: line.with_choices(**changes)  # noqa: E731
+        elif key == "image":
+            change = lambda line: line.with_choices(image_path=None if mode == _FOLLOW else "")  # noqa: E731
         elif key == "post_filter":
             value = None if mode == _FOLLOW else LinePostFilterOverride()
             change = lambda line: replace(line, post_filter=value)  # noqa: E731
@@ -164,7 +186,7 @@ class LineEffectEditor(QObject):
             change = lambda line: replace(line, **switched)  # noqa: E731
         elif key == "sing":
             change = lambda line: line.with_choices(  # noqa: E731
-                karaoke_anim="inherit", sing_fx="inherit", karaoke_stroke_flash=None)
+                karaoke_anim="inherit", sing_fx="inherit", karaoke_stroke_flash=None, wave_pct=None, wipe_shine_pct=None)
         else:
             enabled = {_FOLLOW: None, _OFF: False, _ON: True}[mode]
             change = lambda line: line.with_choices(scanline_enabled=enabled)  # noqa: E731
@@ -175,12 +197,7 @@ class LineEffectEditor(QObject):
         """单独设置时要整组保存的内容。"""
         if key == "post_filter":
             return line.post_filter
-        names = {
-            "entry": ("entry_anim", "entry_duration_ms", "wind_entry_direction", "burn_entry_direction"),
-            "exit": ("exit_anim", "exit_duration_ms", "wind_exit_direction", "burn_exit_direction"),
-            "sing": _SING_FIELDS,
-        }[key]
-        return {name: getattr(line.choices(), name) for name in names}
+        return {name: getattr(line.choices(), name) for name in LINE_OPTION_FIELDS[key]}
 
     @staticmethod
     def _apply_details(key: str, details: Any) -> Callable[[LineEffects], LineEffects]:
@@ -196,16 +213,15 @@ class LineEffectEditor(QObject):
         style = self._host._style
         if key == "post_filter":
             return LinePostFilterOverride(filters=tuple(style.post_filters) or (default_post_filter(),))
-        if key == "sing":
-            # 粒子和闪光先继续跟随全局，需要时再单独选。
-            value = style.karaoke_anim
-            return {"karaoke_anim": value if value in dict(map(reversed, _KARAOKE_OPTIONS)) else "none",
-                    "sing_fx": "inherit", "karaoke_stroke_flash": None}
+        if key == "image":
+            return {name: getattr(style, name) for name in IMAGE_FIELDS}
+        motion = {name: getattr(style, name) for name in MOTION_FIELDS[key]}
         kind = getattr(style, _anim(key))
         duration = style.entry_lead_ms if key == "entry" else style.exit_fade_ms
-        return {_anim(key): kind if kind != "none" else "fade", _duration(key): max(int(duration), 0) or 300}
+        return {_anim(key): kind if kind != "none" else "fade", _duration(key): max(int(duration), 0) or 300, **motion}
 
     def follow_all(self) -> None:
+        self._editing_sing = False
         self._kept.clear()
         self._edit(LineEffects.following, "follow_all")
 
@@ -235,7 +251,7 @@ class LineEffectEditor(QObject):
             themed(note, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
             group.add_block(note)
             {"entry": self._build_motion, "exit": self._build_motion, "sing": self._build_sing,
-             "post_filter": self._build_post_filter,
+             "post_filter": self._build_post_filter, "image": self._build_image,
              }.get(key, lambda _key, _section: None)(key, section)
         return section
 
@@ -268,6 +284,7 @@ class LineEffectEditor(QObject):
         style = self._own_group(key, section, "样式")
         style.add("入场动画" if entry else "退场动画", combo)
         style.add_widget(make_variant_field(combo, key))
+        self.motion[key] = MotionFields(style, key, self._edit_fields)
         for kind in DIRECTION_PREVIEW_PROPERTIES:
             name = visual_direction_field(kind, entry)
             picker = WheelFocusedComboBox(section)
@@ -284,14 +301,16 @@ class LineEffectEditor(QObject):
             lambda value: self._choose(f"{key}.duration", live=True, **{_duration(key): value}))
         self._own_group(key, section, "时间").add("入场时长" if entry else "退场时长", spin)
 
+    def _build_image(self, key: str, section: EffectSection) -> None:
+        self.image = ImageFields(self._own_group(key, section, "样式"), self._edit_fields,
+                                 lambda: (self._host._project_generation, self.rows))
+
     def _build_sing(self, key: str, section: EffectSection) -> None:
         style = self._own_group(key, section, "样式")
-        for field, title, options in (
-            ("karaoke_anim", "唱字动画", _KARAOKE_OPTIONS), ("sing_fx", "唱字粒子", effect_options("sing_fx")),
-        ):
-            combo = self._sing_combo(field, section, options)
-            style.add(title, combo)
-        style.add_widget(make_variant_field(combo, "sing_fx"))
+        style.add("唱字动画", self._sing_combo("karaoke_anim", section, SING_OPTIONS))
+        self.motion[key] = MotionFields(style, key, self._edit_fields)
+        wipe = self._own_group(key, section, "走字")
+        self.wave, self.shine = wipe_overrides(wipe, self._edit_fields)
         flash = self.combos["karaoke_stroke_flash"] = WheelFocusedComboBox(section)
         compact_property_control(flash)
         for label, value in (("跟随全局", None), ("关", False), ("开", True)):
@@ -299,11 +318,25 @@ class LineEffectEditor(QObject):
         flash.currentIndexChanged.connect(
             lambda _index: self._choose("sing.flash", karaoke_stroke_flash=flash.currentData()))
         style.add("唱字闪光", flash)
+        particles = self._own_group(key, section, "粒子")
+        combo = self._sing_combo("sing_fx", section, effect_options("sing_fx"))
+        particles.add("唱字粒子", combo)
+        particles.add_widget(make_variant_field(combo, "sing_fx"))
+        self.particles = ParticleFields(particles, self._edit_fields, self._host,
+                                        edit_parameters=self._edit_particle_parameters)
         self.direction_pill = self._pill((("forward", "正向"), ("reverse", "反向")))
         bind(self.direction_pill.setToolTip, "反向时按时间戳倒着走字：横排从右往左，竖排从下往上。")
         self.direction_pill.currentItemChanged.connect(
             lambda way: self._edit(lambda line: line.with_reverse(way == "reverse"), "sing.reverse"))
         section.group("走字方向").add(None, self.direction_pill, wide=True)
+
+    def _edit_particle_parameters(self, **changes) -> None:
+        """多选时只统一改过的粒子参数，保留每行自己的其余值。"""
+        def update(line: LineEffects) -> LineEffects:
+            params = line.choices().particle_settings or ParticleSettings.from_style(self._host._style)
+            return line.with_choices(particle_settings=replace(params, **changes))
+
+        self._edit(update, "particle_settings", live=True)
 
     def _sing_combo(self, field: str, section: EffectSection, options) -> WheelFocusedComboBox:
         """唱字动画和唱字粒子各选各的，都可以单独留着跟随全局。"""
@@ -313,8 +346,16 @@ class LineEffectEditor(QObject):
         compact_property_control(combo)
         for label, value in (("跟随全局", "inherit"), *options):
             add_choice(combo, label, value)
-        combo.currentIndexChanged.connect(
-            lambda _index: self._choose(f"sing.{field}", **{field: combo.currentData()}))
+        def select(_index: int) -> None:
+            value = combo.currentData()
+            if field == "sing_fx":
+                self._edit(lambda line: line.with_choices(
+                    sing_fx=value, sing_fx_extra=extra_singing_particles(line.choices().sing_fx_extra, value)),
+                    "sing.sing_fx")
+            else:
+                self._choose(f"sing.{field}", **{field: value})
+
+        combo.currentIndexChanged.connect(select)
         self.combos[field] = combo
         return combo
 
@@ -357,16 +398,32 @@ class LineEffectEditor(QObject):
 
     def _fill(self, key: str) -> None:
         first = self.effects[0]
-        self._kept[key] = self._details(key, first)
+        if key != "sing":
+            self._kept[key] = self._details(key, first)
         if key == "post_filter":
             if self.stack.filters() != first.post_filter.filters:
                 self.stack.set_filters(first.post_filter.filters)
             return
         chosen = first.choices()
-        if key == "sing":
-            for field in _SING_FIELDS:
-                self.combos[field].setCurrentIndex(max(0, self.combos[field].findData(getattr(chosen, field))))
+        if key == "image":
+            self.image.refresh(chosen)
             return
+        if key == "sing":
+            self._editing_sing = True
+            for field in _SING_FIELDS:
+                combo = self.combos[field]
+                value = getattr(chosen, field)
+                if any(getattr(line.choices(), field) != value for line in self.effects[1:]):
+                    combo.setCurrentIndex(-1)
+                    combo.setPlaceholderText(t("各行不同"))
+                else:
+                    combo.setCurrentIndex(combo.findData(value))
+            self.motion[key].refresh(chosen, self.combos["karaoke_anim"].currentData())
+            self.wave.refresh(chosen.wave_pct, self._host._style.wave_pct)
+            self.shine.refresh(chosen.wipe_shine_pct, self._host._style.wipe_shine_pct)
+            self.particles.refresh(self._host._style, chosen, self.combos["sing_fx"].currentData() or "inherit")
+            return
+        self.motion[key].refresh(chosen, getattr(chosen, _anim(key)))
         combo = self.combos[key]
         combo.setCurrentIndex(max(0, combo.findData(getattr(chosen, _anim(key)))))
         self.durations[key].setValue(max(int(getattr(chosen, _duration(key))), 0))
@@ -384,7 +441,9 @@ class LineEffectEditor(QObject):
         label = self._notes[key]
         style = self._host._style
         source, fields = "", {}
-        if not mode:
+        if key == "sing" and self._setting(key) is None:
+            source = "各行设置不同。数值显示第一行的设置，只统一你修改的项目。"
+        elif not mode:
             source, fields = "所选 {count} 行的设置不一样，选一种方式就会统一。", {"count": len(self.effects)}
         elif key in ("volume", "lit") and mode == _FOLLOW:
             source = "跟随全局时，只在每段的第一行出现。"
@@ -401,7 +460,6 @@ class LineEffectEditor(QObject):
     def _uses_particles(self, key: str) -> bool:
         chosen = self.effects[0].choices()
         return {
-            "sing": chosen.sing_fx not in ("inherit", "none"),
             "entry": chosen.entry_anim in ENTRY_PARTICLE_ANIMS,
             "exit": chosen.exit_anim in EXIT_PARTICLE_ANIMS,
         }.get(key, False)
@@ -417,6 +475,7 @@ class LineEffectEditor(QObject):
             "lit": style.lit_enabled,
             "sing": True,
             "scanline": style.scanline_enabled,
+            "image": bool(style.image_path),
         }
         states = {}
         for key, active in on.items():
@@ -437,15 +496,23 @@ class LineEffectEditor(QObject):
         value = setting[0]
         if key in ("entry", "exit"):
             return "" if value == "none" else t(effect_label(key, value))
+        if key == "image":
+            return t({"before": "文字前", "after": "文字后", "above": "文字上方"}[setting[2]]) if value else ""
         if key == "sing":
-            _value, particles, flash = setting
-            parts = [t(label) for label, kind in _KARAOKE_OPTIONS if kind == value]
+            _value, particles, flash = setting[:3]
+            parts = [t(label) for label, kind in SING_OPTIONS if kind == value]
             if flash is not None:
                 parts.append(t("唱字闪光") if flash else t("{effect}：{value}", effect=t("唱字闪光"), value=t("关")))
             if particles != "inherit":
                 parts.append(t("无唱字粒子") if particles == "none" else t(effect_label("sing_fx", particles)))
             if value == "none" and (flash or particles not in ("inherit", "none")):
                 parts.pop(0)  # 有别的内容时不必再写「无」
+            wave = setting[LINE_OPTION_FIELDS["sing"].index("wave_pct")]
+            if wave is not None:
+                parts.append(f"{t('走字波幅')} {wave}%")
+            shine = setting[LINE_OPTION_FIELDS["sing"].index("wipe_shine_pct")]
+            if shine is not None:
+                parts.append(f"{t('双道反光')} {shine}%")
             return "\n".join(parts)
         if key == "post_filter":
             return post_filter_stack_label(value.filters)
@@ -453,7 +520,7 @@ class LineEffectEditor(QObject):
 
 
 class EffectScopeBar(QWidget):
-    """特效页顶部：改全部歌词，还是只改选中的行。"""
+    """特效页顶部的编辑范围和逐行选择摘要。"""
 
     scopeChanged = pyqtSignal(str)
     followRequested = pyqtSignal()
@@ -463,10 +530,9 @@ class EffectScopeBar(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(6)
-        top = QHBoxLayout()
-        top.setSpacing(10)
         self.pill = PropertyPageNavigation(self, compact=True)
         self.pill.addItem("all", "全部歌词")
+        self.pill.addItem("role", "指定角色")
         self.pill.addItem("lines", "选中的行")
         self.pill.setCurrentItem("all")
         self.pill.currentItemChanged.connect(self.scopeChanged)
@@ -476,21 +542,22 @@ class EffectScopeBar(QWidget):
         bind(self.follow_button.setText, "全部跟随全局")
         bind(self.follow_button.setToolTip, "清除这些行单独设置的特效")
         self.follow_button.clicked.connect(self.followRequested)
-        top.addWidget(self.pill)
-        top.addWidget(self.title, 1)
-        top.addWidget(self.follow_button)
-        root.addLayout(top)
+        root.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignLeft)
+        summary = QHBoxLayout()
+        summary.addWidget(self.title, 1)
+        summary.addWidget(self.follow_button)
+        root.addLayout(summary)
 
         self.empty = QLabel(self)
         self.empty.setWordWrap(True)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setMinimumHeight(120)
-        bind(self.empty.setText, "先在歌词列表里选中一行或多行，这里的改动只作用于它们。")
         themed(self.empty, lambda: (
             f"color: {palette().text_secondary}; font-size: 10pt; padding: 12px; "
             f"border: 1px dashed {palette().input_border}; border-radius: 8px;"
         ))
         root.addWidget(self.empty)
+        self.has_roles = False
         self.set_lines((), "")
         self.sync(True)
 
@@ -514,8 +581,13 @@ class EffectScopeBar(QWidget):
 
     def sync_scope(self) -> None:
         lines = self.scope() == "lines"
+        role = self.scope() == "role"
+        self.title.setVisible(lines and self._has_lines)
         self.follow_button.setVisible(lines and self._has_lines)
-        self.empty.setVisible(lines and not self._has_lines)
+        self.empty.setVisible((lines and not self._has_lines) or (role and not self.has_roles))
+        if not self.empty.isHidden():
+            bind(self.empty.setText, "先在「角色」页新建角色，或导入带有演唱者的歌词。" if role else
+                 "先在歌词列表里选中一行或多行，这里的改动只作用于它们。")
 
     def sync(self, follows_all: bool) -> None:
         self.follow_button.setEnabled(not follows_all)

@@ -1726,11 +1726,7 @@ class PropertyPanel(ParticleControls, QWidget):
                 0,
                 self._karaoke_anim_combo.findData(
                     timing.karaoke_anim
-                    if timing.karaoke_anim
-                    in {
-                        "none", "no_wipe", "utopia", "scanline", "utopia_scanline",
-                        "zoom_pulse", "zoom_pulse_scanline", "pudding_sing"
-                    }
+                    if self._karaoke_anim_combo.findData(timing.karaoke_anim) >= 0
                     else effective_karaoke_animation(self._style)
                 ),
             )

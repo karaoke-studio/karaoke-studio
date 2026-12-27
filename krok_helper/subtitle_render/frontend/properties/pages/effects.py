@@ -15,7 +15,9 @@ from qfluentwidgets import (
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction
 from krok_helper.subtitle_render.domain.band_presets import BAND_PRESETS
-from krok_helper.subtitle_render.domain.effect_catalog import animation_selection, effect_options
+from krok_helper.subtitle_render.domain.effect_catalog import (
+    REVERSE_SING_OPTIONS, SING_OPTIONS, animation_selection, effect_options,
+)
 from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS, default_post_filter,
 )
@@ -29,9 +31,7 @@ from krok_helper.subtitle_render.domain.models import (
     ZOOM_PULSE_PEAK_PCT_MAX,
     ZOOM_PULSE_PEAK_PCT_MIN,
 )
-from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
-    ZoomPulseCurveComboBox,
-)
+from .cell_effects import zoom_curve_combo
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
     directional_blur_angle_label,
     install_scanline_blend_hover,
@@ -455,13 +455,7 @@ class EffectsPropertyPageBuilder:
             style_provider=lambda: getattr(host, "_style", None),
         )
         compact_property_control(host._karaoke_anim_combo)
-        for label, value in (
-            ("无", "none"),
-            ("无 Wipe", "no_wipe"),
-            ("utopia", "utopia"),
-            ("整字放大", "zoom_pulse"),
-            ("布丁弹字", "pudding_sing"),
-        ):
+        for label, value in SING_OPTIONS:
             add_choice(host._karaoke_anim_combo, label, value)
         bind(host._karaoke_anim_combo.setToolTip, "正在唱的字使用的动画。整字放大会在唱字期间放大，唱完后缩回。"
             "扫字线是单独的特效，可以和这里的任意动画叠加。")
@@ -480,14 +474,7 @@ class EffectsPropertyPageBuilder:
             ),
         )
         compact_property_control(host._reverse_karaoke_anim_combo)
-        for label, value in (
-            ("跟随唱字特效", "inherit"),
-            ("Wipe", "none"),
-            ("无 Wipe", "no_wipe"),
-            ("Utopia", "utopia"),
-            ("整字放大", "zoom_pulse"),
-            ("布丁弹字", "pudding_sing"),
-        ):
+        for label, value in REVERSE_SING_OPTIONS:
             add_choice(host._reverse_karaoke_anim_combo, label, value)
         bind(host._reverse_karaoke_anim_combo.setToolTip, "只对标记为反向唱字的行生效。扫字线是否用于这些行，在扫字线的「应用范围」里选择。")
         host._reverse_karaoke_anim_combo.currentIndexChanged.connect(
@@ -596,20 +583,7 @@ class EffectsPropertyPageBuilder:
         )
         bind(host._scanline_effect_combo.setToolTip, "沿锋面放出的装饰粒子，换到下一个字后继续拖尾。")
         yield
-        host._zoom_pulse_curve_combo = ZoomPulseCurveComboBox(section)
-        compact_property_control(host._zoom_pulse_curve_combo)
-        for label, value in (
-            ("0级（线性）", 0),
-            ("1级（匀速·默认）", 1),
-            ("2级（稍快）", 2),
-            ("3级（较快）", 3),
-            ("4级（快）", 4),
-            ("5级（极快）", 5),
-        ):
-            add_choice(host._zoom_pulse_curve_combo, label, value)
-        bind(host._zoom_pulse_curve_combo.setToolTip, "整字放大速度等级：0=线性（匀速放大缩小）；1~5 为缓出/缓入曲线阶数，"
-            "等级越高放大越快贴近峰值、在峰值附近停留越久（默认 1，"
-            "画面与 0 级相同；觉得放大拖沓可调高）")
+        host._zoom_pulse_curve_combo = zoom_curve_combo(section)
         host._zoom_pulse_curve_combo.currentIndexChanged.connect(
             lambda _index: host._update_style(
                 zoom_pulse_curve_level=host._zoom_pulse_curve_combo.currentData()
@@ -786,6 +760,7 @@ class EffectsPropertyPageBuilder:
         host._pudding_group = host._sing_section.group("布丁弹字")
         host._pudding_group.add("弹性强度", host._pudding_strength_control)
         host._pudding_group.add("回弹速度", host._pudding_speed_control)
+        host._sing_section.group("双道反光")
         flash = host._sing_section.group("唱字闪光")
         flash.add("启用", host._stroke_flash_check, wide=True)
         host._stroke_flash_fields = (
@@ -922,7 +897,9 @@ class EffectsPropertyPageBuilder:
     def make_effect_board(self) -> EffectBoard:
         """全部设置建好以后，装进演出轨下面的设置区。"""
         host = self._host
+        image, _layout = self._section_factory("图片装饰")
         host._effect_board = EffectBoard(host, {
+            "image": image,
             "post_filter": host._post_filter_section,
             "volume": host._volume_section,
             "lit": host._lit_section,

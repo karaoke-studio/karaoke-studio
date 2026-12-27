@@ -556,14 +556,14 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
         host._karaoke_anim_combo.itemData(index)
         for index in range(host._karaoke_anim_combo.count())
     ] == [
-        "none", "no_wipe", "utopia", "zoom_pulse", "pudding_sing"
+        "none", "no_wipe", "utopia", "zoom_pulse", "pudding_sing", "bounce", "lift", "swing"
     ]
     assert [
         host._reverse_karaoke_anim_combo.itemData(index)
         for index in range(host._reverse_karaoke_anim_combo.count())
     ] == [
         "inherit", "none", "no_wipe", "utopia",
-        "zoom_pulse", "pudding_sing"
+        "zoom_pulse", "pudding_sing", "bounce", "lift", "swing"
     ]
     assert [
         host._scanline_mode_combo.itemData(index)

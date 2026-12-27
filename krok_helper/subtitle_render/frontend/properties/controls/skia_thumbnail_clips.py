@@ -91,7 +91,7 @@ def animation_clip(
                                    display_end_ms=origin + ANIMATION_PREVIEW_SING_DURATION_MS + 500)
         overrides.update(entry_anim=anim_key, entry_lead_ms=duration, exit_anim="none")
         clip_end = track.lines[0].display_end_override_ms
-    clip_style = thumbnail_style(style, **overrides)
+    clip_style = thumbnail_style(style, image_path="", wave_pct=0, wipe_shine_pct=0, sing_fx="none", sing_fx_extra=(), **overrides)
     logical, dpr = thumbnail_logical_size(clip_style, pixel_size, font_px=THUMBNAIL_FONT_PX)
     return ThumbnailClip(track=track, style=clip_style, logical_size=logical, dpr=dpr,
                          times_ms=loop.times(), duration_ms=clip_end + 1000)
@@ -177,7 +177,8 @@ def sung_lyric_clip(
     track = sample_lyric_track(_SING_BASE_MS + lead_ms, display_start_ms=_SING_BASE_MS, display_end_ms=end + 1000)
     if reverse:
         track = replace(track, lines=[replace(track.lines[0], wipe_reverse=True)])
-    clip_style = thumbnail_style(style, entry_anim="none", exit_anim="none", **overrides)
+    clip_style = thumbnail_style(style, entry_anim="none", exit_anim="none",
+                                 image_path="", wave_pct=0, wipe_shine_pct=0, sing_fx_extra=(), **overrides)
     logical, dpr = thumbnail_logical_size(clip_style, pixel_size, font_px=font_px)
     times = tuple(sorted({*range(_SING_BASE_MS, end, SING_FRAME_STEP_MS), end}))
     return ThumbnailClip(track=track, style=clip_style, logical_size=logical, dpr=dpr,
@@ -224,7 +225,8 @@ def lit_clip(style, category: str, key: str, pixel_size: tuple[int, int], *, fon
     overrides = {"lit_enabled": True, "signals_duration_ms": first - lit_time_at(0.08),
                  "lit_time_offset_ms": 0, "lit_waiting_time_ms": 0}
     overrides["lit_style" if category == "lit_style" else "lit_transition_mode"] = key
-    clip_style = thumbnail_style(style, entry_anim="none", exit_anim="none", **overrides)
+    clip_style = thumbnail_style(style, entry_anim="none", exit_anim="none",
+                                 image_path="", wave_pct=0, wipe_shine_pct=0, sing_fx_extra=(), **overrides)
     logical, dpr = thumbnail_logical_size(clip_style, pixel_size, font_px=font_px)
     end = lit_time_at(1.0)
     return ThumbnailClip(track=track, style=clip_style, logical_size=logical, dpr=dpr,

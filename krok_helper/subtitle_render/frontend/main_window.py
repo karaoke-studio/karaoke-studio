@@ -13158,8 +13158,12 @@ class SubtitleRenderWindow(QWidget):
                     counts["animation"] += 1
                     counts["entry"] += override.entry_anim != "inherit"
                     counts["exit"] += override.exit_anim != "inherit"
-                    counts["sing"] += (override.karaoke_anim, override.sing_fx, override.karaoke_stroke_flash) != (
-                        "inherit", "inherit", None)
+                    counts["sing"] += (
+                        override.karaoke_anim != "inherit" or override.sing_fx != "inherit"
+                        or override.karaoke_stroke_flash is not None or override.wave_pct is not None
+                        or override.wipe_shine_pct is not None)
+                    if override.image_path is not None:
+                        counts["image"] = counts.get("image", 0) + 1
                     counts["karaoke_anim"] += override.karaoke_anim != "inherit"
                     if override.karaoke_anim in ("pudding_sing", "zoom_pulse"):
                         counts[override.karaoke_anim] = counts.get(override.karaoke_anim, 0) + 1
