@@ -1189,7 +1189,7 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         look = item.animation_style
         final = ir['skia_layout']['lines'][item.track_index]
         write_role_effects(final, item, measured.lines[item.track_index],
-                           split_phases=split_phases.get(item.track_index, ()))
+                           split_phases=split_phases.get(item.track_index, ()), height=kwargs['height'])
         if look.karaoke_anim == 'pudding_sing':
             strength = clamp_pudding_strength_pct(look.pudding_strength_pct)
             if strength:

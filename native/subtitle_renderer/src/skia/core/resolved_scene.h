@@ -54,6 +54,8 @@ struct ResolvedCell {
     std::optional<SkPoint> affinePivot;
     std::array<bool, 2> glyphGlow{};
     GlowGradients glowGradients{};
+    std::optional<bool> roleNoWipe;
+    std::optional<float> roleFeather;
 };
 struct ResolvedRubyGroup {
     std::vector<ResolvedCell> cells;

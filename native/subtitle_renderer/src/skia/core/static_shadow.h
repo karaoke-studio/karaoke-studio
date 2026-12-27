@@ -125,7 +125,7 @@ enum class ShadowPhase { Before, Wiping, After };
 template <class Cell> ShadowPhase horizontalShadowPhase(const Cell& cell, int time, bool noWipe) {
     if (time >= wipeEnd(cell)) return ShadowPhase::After;
     if (time <= wipeStart(cell)) return ShadowPhase::Before;
-    return noWipe ? ShadowPhase::Before : ShadowPhase::Wiping;
+    return cell.roleNoWipe.value_or(noWipe) ? ShadowPhase::Before : ShadowPhase::Wiping;
 }
 
 inline SkRect horizontalShadowClip(float edge, bool sung, bool reverse) {

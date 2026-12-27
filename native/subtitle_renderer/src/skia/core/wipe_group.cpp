@@ -108,6 +108,9 @@ PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe
       cellPaints_(group.cellPaints),
       wipeFeather_(std::isfinite(group.wipeFeather) ? std::max(group.wipeFeather, 0.f) : 0.f) {
     if (cells_.empty() || cells_.size() > 4096) throw std::runtime_error("Skia 注音组单元数量无效");
+    // Ink is resolved once from the reading's style owner, never per mora.
+    noWipe_ = cells_.front().roleNoWipe.value_or(noWipe_);
+    wipeFeather_ = cells_.front().roleFeather.value_or(wipeFeather_);
     if (!cellShadows_.empty() && cellShadows_.size() != cells_.size())
         throw std::runtime_error("Skia 注音阴影单元数量无效");
     int previousEnd = -172800000;

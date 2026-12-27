@@ -232,7 +232,9 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                                   cell.before, cell.after, cell.wipePoints, cell.adjustedWipeEnd,
                                   cell.top, cell.bottom, cell.outline, cell.outerOutline, cell.pivot, cell.strokeFlashWidth,
                                   cell.bitmap ? std::make_shared<const PreparedBitmapGuide>(*cell.bitmap, bitmapHaloCache)
-                                              : nullptr, cell.bodyPaintIndex, cell.strokeFlashStrength, cell.strokeFlashColor});
+                                              : nullptr, cell.bodyPaintIndex, cell.strokeFlashStrength, cell.strokeFlashColor,
+                                  cell.roleNoWipe, cell.roleFeather.value_or(source.wipeFeather)});
+            line.wipeFeather = std::max(line.wipeFeather, line.cells.back().wipeFeather);
         }
         for (const auto& group : source.roleGlows) {
             auto layers = PreparedGlow::prepare(group.glow);

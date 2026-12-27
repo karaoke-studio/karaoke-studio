@@ -1,4 +1,7 @@
 #include "resolved_glyph.h"
+#include "core/stroke_flash.h"
+#include "../../model/text_line.h"
+#include "../../scene/paint_projection.h"
 #include "../render_backend.h"
 #include "../../scene/skia_text_projection.h"
 #include "../../scene/skia_resource_cache.h"
@@ -44,6 +47,26 @@ void same(const QJsonValue& expected, const QJsonValue& actual, const QString& k
     if (!valid) throw BackendError("Skia 最终 IR 的字体度量或 cluster 快照已失配");
 }
 }
+void applyCellInk(::subtitle::skia::ResolvedCell& glyph, const QJsonObject& owner, const TextLine& line,
+                  float fontSize, float strokeWidth, double dpr) {
+    auto enabled = line.strokeFlashEnabled;
+    glyph.strokeFlashColor = line.strokeFlashColor;
+    glyph.strokeFlashStrength = line.strokeFlashStrength;
+    if (owner.contains("role_ink")) {
+        const auto ink = owner.value("role_ink").toObject();
+        if (ink.contains("no_wipe")) glyph.roleNoWipe = ink.value("no_wipe").toBool();
+        if (ink.contains("feather_px"))
+            glyph.roleFeather = float(std::max(0., finite(ink, "feather_px")) * dpr);
+        if (ink.contains("flash_pct")) {
+            glyph.strokeFlashStrength = float(std::clamp(finite(ink, "flash_pct"), 0., 100.) / 100.);
+            enabled = glyph.strokeFlashStrength > 0.f;
+            if (enabled) glyph.strokeFlashColor = scene::projectColor(ink.value("flash_color").toString(), "#FFFFFF");
+        }
+    }
+    if (enabled && !glyph.path.isEmpty())
+        glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(fontSize, strokeWidth);
+}
+
 SkPath ResolvedGlyphContext::transform(const SkPath& path, const SkMatrix& matrix) const {
     return resources ? resources->transform(path, matrix) : path.makeTransform(matrix);
 }

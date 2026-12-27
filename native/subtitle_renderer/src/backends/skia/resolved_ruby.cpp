@@ -1,4 +1,3 @@
-#include "../../skia/core/stroke_flash.h"
 #include "resolved_ruby.h"
 #include "image_fill_cache.h"
 #include "resolved_role_paints.h"
@@ -614,11 +613,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             auto glyph = glyphs.cell(cell, drawingText, int(shiftedStart), int(shiftedEnd),
                 before, after, wipePad);
             // 使用每个读音自己的最终起唱时间，描边尺寸随注音字体缩放。
-            if (line.strokeFlashEnabled) {
-                glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.rubyFontSize, innerWidth);
-                glyph.strokeFlashColor = line.strokeFlashColor;
-                glyph.strokeFlashStrength = line.strokeFlashStrength;
-            }
+            applyCellInk(glyph, object, line, paint.rubyFontSize, innerWidth, glyphs.dpr);
             if (affineComposition) {
                 const float x = float(pivotCoordinate(cell.value("affine_pivot_x")) * glyphs.dpr);
                 glyph.pivot.layoutLeft = glyph.pivot.layoutRight = x;

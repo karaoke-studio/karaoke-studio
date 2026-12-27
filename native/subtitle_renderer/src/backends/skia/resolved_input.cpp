@@ -17,7 +17,6 @@
 #include "../../scene/skia_ir_contract.h"
 #include "../../scene/skia_text_projection.h"
 #include "../../protocol/json_value.h"
-#include "../../skia/core/stroke_flash.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkMatrix.h"
 #include <QtCore/QJsonArray>
@@ -804,10 +803,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                                                         style.vertical ? glyph.bottom - glyph.top : 0.f});
                 }
             }
-            glyph.strokeFlashColor = line.strokeFlashColor;
-            glyph.strokeFlashStrength = line.strokeFlashStrength;
-            if (line.strokeFlashEnabled && !glyph.path.isEmpty())
-                glyph.strokeFlashWidth = ::subtitle::skia::strokeFlashBaseWidth(paint.fontSize, paint.strokeWidth);
+            applyCellInk(glyph, cell, line, paint.fontSize, paint.strokeWidth, glyphs.dpr);
             // Signals follow the first cell that wears the text style. A
             // NoDecor image carries no text decoration, so it is skipped
             // unless the line has nothing else to follow.

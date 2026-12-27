@@ -242,7 +242,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const auto progressAt = [&](const Cell& cell, int time) {
         if (line.wipeRightToLeft && time <= (cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs))
             return 0.f;
-        if (line.noWipe) {
+        if (cell.roleNoWipe.value_or(line.noWipe)) {
             // The existing GPU's Before phase wins at the initial sample,
             // including a zero-duration cell. Switch on the next sample.
             const int start = cell.wipePoints.empty() ? cell.startMs : cell.wipePoints.front().timeMs;
@@ -446,7 +446,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             if (states[index].phase == Phase::Wiping) paintCell(index, Phase::Wiping);
     };
     const auto posedEdge = [&](const Cell& cell, const CharacterTransformState& transform, int time, bool singing) {
-        const bool useCellProgress = line.noWipe || (singing && time <= wipeEnd(cell));
+        const bool useCellProgress = cell.roleNoWipe.value_or(line.noWipe) || (singing && time <= wipeEnd(cell));
         const float ratio = transform.utopiaExit ? 1.f
             : useCellProgress ? progressAt(cell, time)
             : transformedWipeRatio(cell.wipePoints, cell.adjustedWipeEnd, wipeStart(cell), wipeEnd(cell), time);
@@ -549,11 +549,10 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         }
     };
     float featherFront = 0.f;
-    float featherHalf = 0.f;
+    float featherLimit = 0.f;
     std::size_t featherSegFirst = 0;
     std::size_t featherSegLast = 0;
-    if (line.wipeFeather > 0.f && !line.noWipe && !line.cells.empty()) {
-        const float requestedHalf = line.wipeFeather * 0.5f;
+    if (line.wipeFeather > 0.f && !line.cells.empty()) {
         // Follow the cell whose own clock covers the sample. The Wiping phase
         // above keeps a finished cell "wiping" until its follower ends (paint
         // order only); a timed blank follower (a sung pause before a space)
@@ -566,7 +565,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 break;
             }
         }
-        if (activeIdx) {
+        if (activeIdx && !line.cells[*activeIdx].roleNoWipe.value_or(line.noWipe)) {
             const std::size_t w = *activeIdx;
             const bool animFront = !line.vertical
                 && (utopia || (line.transformedWipe && states[w].transform.transformed));
@@ -587,7 +586,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             }
             const float distStart = line.wipeRightToLeft ? (segMax - featherFront) : (featherFront - segMin);
             const float distEnd = line.wipeRightToLeft ? (featherFront - segMin) : (segMax - featherFront);
-            featherHalf = std::clamp(std::min({requestedHalf, distStart, distEnd}), 0.f, requestedHalf);
+            featherLimit = std::max(0.f, std::min(distStart, distEnd));
         }
     }
     using PhaseFlags = std::array<bool, 2>;
@@ -688,7 +687,12 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             canvas.concat(transform.matrix); // Clips stay in line space.
             drawPosedGlyphPath(canvas, path, paint);
         };
-        const bool feather = featherHalf > 0.25f && index >= featherSegFirst && index <= featherSegLast;
+        const bool whole = cell.roleNoWipe.value_or(line.noWipe);
+        // Only the front is shared. Adjacent glyphs keep their own soft edge
+        // even where their outlines overlap at a role boundary.
+        const float featherHalf = std::min(featherLimit, cell.wipeFeather * .5f);
+        const bool feather = !whole && featherHalf > 0.25f
+            && index >= featherSegFirst && index <= featherSegLast;
         if (feather) {
             SkRect cellBox = posedStroke ? posedStroke->computeTightBounds()
                 : (animatedInk ? animatedInk->computeTightBounds() : path.computeTightBounds());

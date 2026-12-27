@@ -13,6 +13,9 @@
 
 namespace krok::subtitle::native {
 namespace scene { class SkiaResourceCache; }
+struct TextLine;
+void applyCellInk(::subtitle::skia::ResolvedCell&, const QJsonObject& owner, const TextLine&,
+                  float fontSize, float strokeWidth, double dpr);
 // The existing GPU's M/L/C/Q/Z geometry at max(size, 1) / unitsPerEm (winding, y-down).
 SkPath vectorGlyphPath(const VectorGlyph& glyph, double size);
 struct ResolvedGlyphContext {

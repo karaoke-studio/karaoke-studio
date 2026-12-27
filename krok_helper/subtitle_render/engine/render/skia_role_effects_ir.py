@@ -2,7 +2,7 @@
 
 from ..layout.line.skia_geometry import write_horizontal_pivots
 from ...domain.effect_catalog import CELL_SINGING, CELL_TRANSITIONS
-from ...domain.models import SCANLINE_GLOBAL_ROLE_KEY
+from ...domain.models import SCANLINE_GLOBAL_ROLE_KEY, scanline_px_for_output
 from ...domain.role_effects import SING_PARAMETERS
 from ..role_effects import effects_for_role, role_duration_in_window, role_runs
 from ..style.style_semantics import style_for_role_in_layout
@@ -11,6 +11,20 @@ from ..style.style_semantics import style_for_role_in_layout
 def _parameter(fx, look, key):
     value = getattr(fx, key)
     return getattr(look, key) if value is None else value
+
+
+def _role_ink(fx, look, height):
+    """正文与整组注音使用同一份角色走字设置。未覆盖的项仍由行提供。"""
+    ink = {}
+    if fx.sing != 'inherit':
+        ink['no_wipe'] = fx.sing == 'no_wipe'
+    if fx.wipe_feather_px is not None:
+        ink['feather_px'] = scanline_px_for_output(fx.wipe_feather_px, height)
+    if fx.karaoke_stroke_flash is not None:
+        ink['flash_pct'] = _parameter(fx, look, 'stroke_flash_strength_pct') if fx.karaoke_stroke_flash else 0
+        if ink['flash_pct']:
+            ink['flash_color'] = _parameter(fx, look, 'stroke_flash_color')
+    return ink
 
 
 def _write_motion(record, item, fx, split_phases, *, singing_run=None):
@@ -62,9 +76,10 @@ def _write_volume_motion(final, item, split_phases):
     final['volume_role_effects'] = record
 
 
-def write_role_effects(final, item, measured, *, split_phases=()):
+def write_role_effects(final, item, measured, *, split_phases=(), height=1080):
     cells = final['cells']
     look = item.animation_style
+    groups = final.get('ruby_groups', ())
     effects = []
     use_body = False
     _write_volume_motion(final, item, split_phases)
@@ -72,6 +87,9 @@ def write_role_effects(final, item, measured, *, split_phases=()):
     for run in role_runs(item.render_line, item.layout_style, include_inherited=bool(split_phases), include_guides=True):
         fx = run.effect
         guide = chars[run.first].vector_glyph is not None
+        if not guide and (ink := _role_ink(fx, look, height)):
+            for i in range(run.first, run.last + 1):
+                cells[i]['role_ink'] = ink
         record = {'first': run.first, 'last': run.last, 'em': run.look.font_size_px}
         _write_motion(record, item, fx, split_phases, singing_run=None if guide else run)
         if any(record.get(phase, {}).get('scope') == 'line' for phase in ('entry', 'sing', 'exit')):
@@ -82,6 +100,9 @@ def write_role_effects(final, item, measured, *, split_phases=()):
             continue
         if any(key in record for key in ('entry', 'sing', 'exit')):
             effects.append(record)
+    for group in groups:
+        if ink := cells[group['style_cell']].get('role_ink'):
+            group['role_ink'] = ink
     if effects:
         if not look.vertical and cells and 'layout_left' not in cells[0]:
             write_horizontal_pivots(cells, measured)
