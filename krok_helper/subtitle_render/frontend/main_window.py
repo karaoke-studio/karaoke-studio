@@ -509,6 +509,8 @@ from krok_helper.subtitle_render.project.session import (
 from krok_helper.subtitle_render.settings.effect_presets import (
     EFFECT_PRESET_ASSET_DIRNAME,
     EFFECT_PRESETS_SETTINGS_KEY,
+    ROLE_EFFECT_PRESET_ASSET_DIRNAME,
+    ROLE_EFFECT_PRESETS_SETTINGS_KEY,
     SettingsEffectPresetLibrary,
 )
 from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
@@ -4429,7 +4431,12 @@ class SubtitleRenderWindow(QWidget):
             SettingsEffectPresetLibrary(
                 self._settings_store,
                 get_settings_path().parent / EFFECT_PRESET_ASSET_DIRNAME,
-            )
+            ),
+            role_library=SettingsEffectPresetLibrary(
+                self._settings_store,
+                get_settings_path().parent / ROLE_EFFECT_PRESET_ASSET_DIRNAME,
+                key=ROLE_EFFECT_PRESETS_SETTINGS_KEY,
+            ),
         )
         self._property_panel.set_effect_override_counter(self._effect_override_counts)
         self._property_panel.lineEffectsEdited.connect(self._on_line_effects_edited)
@@ -12706,6 +12713,7 @@ class SubtitleRenderWindow(QWidget):
             # 预设库是多实例共享的内容库，与最近打开列表一样不随偏好重置走。
             if key in {
                 _RECENT_PROJECTS_SETTINGS_KEY, "style_presets", EFFECT_PRESETS_SETTINGS_KEY,
+                ROLE_EFFECT_PRESETS_SETTINGS_KEY,
                 TITLE_TEMPLATES_SETTINGS_KEY, SPECTRUM_STYLES_SETTINGS_KEY, PLAYER_STYLES_SETTINGS_KEY,
             }
         }

@@ -45,6 +45,7 @@ class EffectBoard(QWidget):
     """只搬动控件和切换显示，参数仍由属性面板原来的入口写入。"""
 
     currentChanged = pyqtSignal(str)
+    presetTargetChanged = pyqtSignal(object, bool)
 
     def __init__(self, host: Any, sections: dict[str, EffectSection], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -55,6 +56,7 @@ class EffectBoard(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
         bar = self.scope_bar = EffectScopeBar(host._make_effect_preset_bar(), self)
+        self.presetTargetChanged.connect(host._sync_effect_preset_bar)
         bar.scopeChanged.connect(self._on_scope_changed)
         bar.overview.clicked.connect(lambda: self._change_view(overview=not host.effect_view.overview))
         bar.collapse.clicked.connect(lambda: self._change_view(collapsed=True))
@@ -117,6 +119,7 @@ class EffectBoard(QWidget):
         self.scope_bar.followRequested.connect(self.lines.follow_all)
 
         self.roles: RoleEffectEditor | None = None
+        self.preset_target: tuple[str | None, bool] = (None, True)
         host.rolesChanged.connect(self._refresh_roles)
         host.roleOrderChanged.connect(self._refresh_roles)
         host.styleChanged.connect(self._on_style_changed)
@@ -185,6 +188,7 @@ class EffectBoard(QWidget):
         if self._current not in self.track.active_keys() or (lines and self._current == "line_band"):
             self.track.set_current("entry")
         if not role:
+            self._set_preset_target(None, True)
             self._show_track(not lines or bool(self.lines.rows))
         if self.stage is not None:
             self.stage.set_effect(self._current)
@@ -229,12 +233,19 @@ class EffectBoard(QWidget):
             self.jump.sync()
             self._sync_stage()
 
+    def _set_preset_target(self, role: str | None, can_save: bool) -> None:
+        # None 是原有的全局预设，空名字表示当前还没有角色。
+        if self.preset_target != (role, can_save):
+            self.preset_target = (role, can_save)
+            self.presetTargetChanged.emit(role, can_save)
+
     def _refresh_roles(self, *_args) -> None:
         if self.scope() != "role" or self.roles is None:
             return
         names = [name for name in self._sample_roles() if name in self._host._style.custom_style_schemes]
         states = self._states()
         self.roles.refresh(names, self._current, states[self._current])
+        self._set_preset_target(self.roles.name, self.roles.can_save_preset())
         self.roles.setVisible(bool(names))
         self.scope_bar.has_roles = bool(names)
         self.scope_bar.sync_scope()

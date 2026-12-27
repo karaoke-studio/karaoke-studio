@@ -1,10 +1,10 @@
 """Effect preset library: block ownership, capture/apply and settings rows.
 
-特效页的参数都是 ``Style`` 上的平铺工程级字段。特效预设按界面分块保存
-其中一部分，应用时只覆盖勾选块拥有的字段；每个字段恰好属于一个块
+角色特效预设只更新已保存的分块，其他特效沿用目标角色的设置。
+全局特效预设应用时只覆盖勾选块拥有的字段，每个字段恰好属于一个块
 （架构测试守护），块之外的字段（时间页的入退场保护时长等）不进预设。
 
-预设值直接存 :func:`style_to_dict` 的序列化结果：应用时叠加到当前工程
+全局预设值直接存 :func:`style_to_dict` 的序列化结果：应用时叠加到当前工程
 的序列化样式上再整体 :func:`style_from_dict`，旧值随样式读取迁移一起
 兼容。像素字段不做高度换算——扫字线宽度与信号偏移本来就以 1080 为
 基准存储，其余特效像素字段工程内也不随输出高度缩放，原样复用。
@@ -14,13 +14,15 @@ from __future__ import annotations
 
 import shutil
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Optional
 from uuid import uuid4
 
 from krok_helper.subtitle_render.domain.band_presets import PRESET_SCHEME
-from krok_helper.subtitle_render.domain.role_effects import MOTION_FIELDS, WIPE_FIELDS
+from krok_helper.subtitle_render.domain.role_effects import (
+    MOTION_FIELDS, ROLE_GROUP_FIELDS, WIPE_FIELDS, RoleEffects, role_effects_from_dict,
+)
 from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS,
     EXIT_PARTICLE_ANIMS,
@@ -35,6 +37,9 @@ from krok_helper.subtitle_render.domain.models import (
 
 EFFECT_PRESETS_SETTINGS_KEY = "effect_presets"
 """字幕渲染设置命名空间里保存特效预设库的键（多实例共享，偏好重置保留）。"""
+
+ROLE_EFFECT_PRESETS_SETTINGS_KEY = "role_effect_presets"
+ROLE_EFFECT_PRESET_ASSET_DIRNAME = "role_effect_preset_assets"
 
 EFFECT_PRESET_ASSET_DIRNAME = "effect_preset_assets"
 """特效预设引用的图片复制到设置目录下的这个子目录，按预设 id 分文件夹。"""
@@ -546,8 +551,89 @@ def apply_effect_blocks(
 
 
 # ---------------------------------------------------------------------------
+# Role presets store only overrides. An explicit off value is different from inheritance.
+
+def role_effect_blocks(fx: RoleEffects | None) -> dict[str, tuple[str, ...]]:
+    """只列出角色独立设置的块，包括明确关闭的项。走字的三个参数各自跟随全局。"""
+    if fx is None:
+        return {}
+    groups = {
+        block: names for block, names in ROLE_GROUP_FIELDS.items()
+        if getattr(fx, names[0]) not in (None, "inherit")
+    }
+    wipe = tuple(key for key in (*WIPE_FIELDS, "wipe_feather_px") if getattr(fx, key) is not None)
+    if wipe:
+        groups["wipe"] = wipe
+    return groups
+
+def role_block_off(fx: RoleEffects, block: str) -> bool:
+    """动作、闪光、粒子和图片可以整项关闭。走字单独保留每个参数的零值。"""
+    fields = ROLE_GROUP_FIELDS.get(block)
+    return fields is not None and getattr(fx, fields[0]) in ("none", "", False)
+
+def capture_role_effects(fx: RoleEffects, role_name: str, blocks: Iterable[str]) -> dict:
+    """只保存勾选的项。关闭时不保存暂存参数，自引用配色在套用时指向目标角色。"""
+    fields = role_effect_blocks(fx)
+    data = asdict(fx)
+    saved = {}
+    for block in blocks:
+        names = fields[block]
+        if role_block_off(fx, block):
+            names = names[:1]
+        saved.update((key, data[key]) for key in names if data[key] is not None)
+    particles = saved.get("particle_settings")
+    if (particles and particles["fx_particle_color_mode"] == "role"
+            and particles["fx_particle_role_name"] == role_name):
+        particles.pop("fx_particle_role_name")
+        particles["use_target_role"] = True
+    return saved
+
+
+def preset_role_effects(
+    preset: EffectPreset, role_name: str, available: Iterable[str], current: RoleEffects | None,
+) -> tuple[RoleEffects | None, str | None]:
+    """按块替换目标角色的设置，返回无法沿用的粒子配色来源名。"""
+    data = preset.blocks.get("role", {})
+    fx = role_effects_from_dict(data)
+    groups = role_effect_blocks(fx)
+    if fx is None or not groups:
+        return None, None
+    missing = None
+    particle = fx.particle_settings
+    if "particle" in groups and particle and particle.fx_particle_color_mode == "role":
+        name = particle.fx_particle_role_name
+        if data["particle_settings"].get("use_target_role") is True:
+            name = role_name
+        elif name != SCANLINE_GLOBAL_ROLE_KEY and name not in available:
+            missing, name = name, SCANLINE_GLOBAL_ROLE_KEY
+        fx = replace(fx, particle_settings=replace(particle, fx_particle_role_name=name))
+    # 同一块内连同参数一起替换，避免沿用目标角色上一个动作的强度、时长或颜色。
+    changes = {key: getattr(fx, key) for names in groups.values() for key in names}
+    return replace(current or RoleEffects(), **changes), missing
+
+# ---------------------------------------------------------------------------
 # image assets
 
+
+def _copy_preset_image(source: Path, directory: Path) -> Path:
+    """已套用的工程直接引用这份图片。重存时保留原文件，换图时另存。"""
+    with source.open("rb") as reader:
+        if source.resolve().parent == directory.resolve():
+            return source
+        directory.mkdir(parents=True, exist_ok=True)
+        destination = directory / source.name
+        try:
+            output = destination.open("xb")
+        except FileExistsError:
+            destination = directory / f"{uuid4().hex}{source.suffix}"
+            output = destination.open("xb")
+        try:
+            with output:
+                shutil.copyfileobj(reader, output)
+        except OSError:
+            destination.unlink(missing_ok=True)
+            raise
+    return destination
 
 def localize_effect_images(
     blocks: dict[str, dict],
@@ -556,13 +642,16 @@ def localize_effect_images(
 ) -> dict[str, dict]:
     """Copy referenced image files into ``asset_root/preset_id``.
 
-    返回改写路径后的块副本。已经位于该预设目录里的文件原样保留（覆盖
-    保存一个刚应用过的预设时，源图就在这里）；目录内不再被引用的旧文件
-    删除。找不到的源文件保留原路径，应用时再提示。
+    预设更新或删除后，工程仍会引用原图，因此只添加文件。
+    角色装饰图复制失败时放弃保存。全局预设缺图时保留原路径，应用时再提示。
     """
     result = deepcopy(blocks)
     target = Path(asset_root) / preset_id
-    kept: set[str] = set()
+    if "role" in result:
+        role = result["role"]
+        if path := role.get("image_path"):
+            role["image_path"] = str(_copy_preset_image(Path(path), target))
+        return result
     for name in EFFECT_IMAGE_FIELDS:
         block = effect_block_of(name)
         values = result.get(block or "")
@@ -572,36 +661,9 @@ def localize_effect_images(
         if not isinstance(value, str) or not value.strip() or value.startswith(PRESET_SCHEME):
             continue
         source = Path(value)
-        try:
-            inside = source.resolve().parent == target.resolve()
-        except OSError:
-            inside = False
-        if inside:
-            kept.add(source.name)
-            continue
-        if not source.is_file():
-            continue
-        target.mkdir(parents=True, exist_ok=True)
-        destination = target / f"{name}_{source.name}"
-        shutil.copy2(source, destination)
-        kept.add(destination.name)
-        values[name] = str(destination)
-    if target.is_dir():
-        for stale in target.iterdir():
-            if stale.is_file() and stale.name not in kept:
-                try:
-                    stale.unlink()
-                except OSError:
-                    pass
+        if source.is_file():
+            values[name] = str(_copy_preset_image(source, target))
     return result
-
-
-def remove_effect_preset_assets(asset_root: Path, preset_ids: Iterable[str]) -> None:
-    for preset_id in preset_ids:
-        if not preset_id or any(part in preset_id for part in ("/", "\\", "..")):
-            continue
-        shutil.rmtree(Path(asset_root) / preset_id, ignore_errors=True)
-
 
 # ---------------------------------------------------------------------------
 # library ports
@@ -629,8 +691,11 @@ class SettingsEffectPresetLibrary:
     多个实例同时打开预设库时只提交各自的那一步，不会整库互相覆盖。
     """
 
-    def __init__(self, settings_store, asset_root: Optional[Path]) -> None:
+    def __init__(
+        self, settings_store, asset_root: Optional[Path], *, key: str = EFFECT_PRESETS_SETTINGS_KEY,
+    ) -> None:
         self._settings = settings_store
+        self._key = key
         self.asset_root = asset_root
 
     def load(self) -> list[EffectPreset]:
@@ -638,10 +703,10 @@ class SettingsEffectPresetLibrary:
             data = self._settings.load()
         except Exception:
             return []
-        return effect_presets_from_rows(data.get(EFFECT_PRESETS_SETTINGS_KEY))
+        return effect_presets_from_rows(data.get(self._key))
 
     def update(self, op: Callable[[object], list[dict]]) -> list[EffectPreset]:
         rows = self._settings.update_field(
-            EFFECT_PRESETS_SETTINGS_KEY, lambda current: _valid_rows(op(current))
+            self._key, lambda current: _valid_rows(op(current))
         )
         return effect_presets_from_rows(rows)

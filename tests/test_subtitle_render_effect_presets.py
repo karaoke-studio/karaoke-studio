@@ -259,7 +259,7 @@ def test_default_checked_blocks_follow_project_use():
     assert used == ["animation", "scanline", "particles"]
 
 
-def test_localize_images_copies_once_and_drops_stale_files(tmp_path):
+def test_overwriting_preset_keeps_images_used_by_existing_projects(tmp_path):
     image = tmp_path / "glow.png"
     image.write_bytes(b"png")
     assets = tmp_path / "assets"
@@ -284,14 +284,14 @@ def test_localize_images_copies_once_and_drops_stale_files(tmp_path):
     # 覆盖保存刚应用过的预设：源图就在预设目录里，必须原样保留。
     again = ep.localize_effect_images(localized, assets, "p1")
     assert again["lit"]["lit_image_path"] == str(copied) and copied.is_file()
-    # 不再引用图片时清掉旧文件。
+    # 同名换图或清空预设的图片时，已套用的工程仍应读到原来的内容。
+    image.write_bytes(b"new")
+    updated = ep.localize_effect_images(blocks, assets, "p1")
+    new_image = Path(updated["lit"]["lit_image_path"])
     cleared = ep.localize_effect_images(ep.capture_effect_blocks(Style(), ["lit"]), assets, "p1")
     assert cleared["lit"]["lit_image_path"] == ""
-    assert list((assets / "p1").iterdir()) == []
-
-    ep.remove_effect_preset_assets(assets, ["p1", "../evil"])
-    assert not (assets / "p1").exists()
-
+    assert copied.read_bytes() == b"png"
+    assert new_image.read_bytes() == b"new"
 
 # ---------------------------------------------------------------------------
 # dialogs and panel
@@ -421,6 +421,50 @@ def test_panel_saves_then_applies_a_preset_as_one_style_change(qapp, info_bars, 
         panel.deleteLater()
 
 
+def test_role_preset_updates_only_selected_blocks_and_rebinds_its_own_colour(qapp, info_bars, monkeypatch):
+    """未勾选的分块保留目标角色的设置，明确关闭和零值仍随预设生效。"""
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.domain.timing import ParticleSettings
+
+    particle = ParticleSettings(fx_particle_color_mode="role", fx_particle_role_name="甲")
+    source = RoleEffects(sing="lift", exit="none", wave_pct=0, particle="heart", particle_settings=particle)
+    target = RoleEffects(entry="drop", sing="bounce", exit="float", wave_pct=75)
+    panel = PropertyPanel()
+    try:
+        panel.set_style(Style(custom_style_schemes={
+            "甲": SubtitleStyleScheme(font_size_px=48, role_effects=source),
+            "乙": SubtitleStyleScheme(font_size_px=70, role_effects=target),
+        }))
+        panel.set_roles(["甲", "乙"])
+        panel.set_current_scheme_key("custom:甲")
+        global_library, roles = InMemoryEffectPresetLibrary(), InMemoryEffectPresetLibrary()
+        panel.set_effect_preset_library(global_library, role_library=roles)
+        panel._effect_board.set_scope("role")
+        save = _FakeDialog(name="应援", group="", selected_blocks=["exit", "wipe", "particle"], overwrite_target=None)
+        monkeypatch.setattr(epd, "SaveEffectPresetDialog", save)
+        panel._save_effect_preset()
+        assert not global_library.load()
+        preset, = roles.load()
+        assert "sing" not in preset.blocks["role"]
+
+        combo = panel._effect_board.roles.role
+        combo.setCurrentIndex(combo.findData("乙"))
+        before = panel.subtitle_style
+        schemes = before.custom_style_schemes
+        emitted = []
+        panel.styleChanged.connect(emitted.append)
+        assert panel._apply_effect_preset(preset)
+        expected = replace(
+            target, exit="none", wave_pct=0, particle="heart",
+            particle_settings=replace(particle, fx_particle_role_name="乙"),
+        )
+        assert emitted == [replace(before, custom_style_schemes={
+            **schemes, "乙": replace(schemes["乙"], role_effects=expected),
+        })]
+    finally:
+        panel.deleteLater()
+
+
 def test_preset_updates_effect_controls_before_editing_back_to_previous_values(
     qapp, info_bars, monkeypatch
 ):
@@ -478,12 +522,10 @@ def test_library_dialog_rename_group_reorder_delete(qapp, info_bars, monkeypatch
         )
     )
     applied: list[str] = []
-    removed: list[list[str]] = []
     dialog = epd.EffectPresetLibraryDialog(
         library,
         apply_preset=lambda preset: applied.append(preset.preset_id) or True,
         save_current=lambda _owner: None,
-        remove_assets=removed.append,
     )
     try:
         assert dialog.selected_ids() == ["a"]
@@ -511,7 +553,6 @@ def test_library_dialog_rename_group_reorder_delete(qapp, info_bars, monkeypatch
         monkeypatch.setattr(epd, "fluent_question", lambda *a, **k: True)
         dialog._on_delete()
         assert [preset.preset_id for preset in library.load()] == ["c"]
-        assert removed == [["a", "b"]]
 
         dialog._group_filter.setCurrentIndex(dialog._group_filter.findData("G"))
         dialog._filter_edit.setText("zzz")
