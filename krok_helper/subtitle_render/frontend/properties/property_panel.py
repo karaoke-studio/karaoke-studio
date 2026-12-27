@@ -266,7 +266,6 @@ from krok_helper.subtitle_render.settings.effect_presets import (
     new_effect_preset_id,
     preset_role_effects,
     remove_effect_preset_assets,
-    store_role_image,
     upsert_effect_preset_rows,
 )
 from krok_helper.subtitle_render.settings.factory_style import auto_role_colors
@@ -5988,10 +5987,7 @@ class PropertyPanel(ParticleControls, QWidget):
         asset_root = getattr(library, "asset_root", None)
         if asset_root is not None:
             try:
-                if snapshot is not None:
-                    values["role"] = store_role_image(snapshot, asset_root)
-                else:
-                    values = localize_effect_images(values, asset_root, preset_id)
+                values = localize_effect_images(values, asset_root, preset_id)
             except OSError:
                 logging.getLogger(__name__).warning("复制特效预设图片失败", exc_info=True)
                 if role:

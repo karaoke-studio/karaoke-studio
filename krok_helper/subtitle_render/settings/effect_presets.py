@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
@@ -40,7 +39,7 @@ EFFECT_PRESETS_SETTINGS_KEY = "effect_presets"
 """字幕渲染设置命名空间里保存特效预设库的键（多实例共享，偏好重置保留）。"""
 
 ROLE_EFFECT_PRESETS_SETTINGS_KEY = "role_effect_presets"
-ROLE_EFFECT_PRESET_ASSET_DIRNAME = "role_effect_images"
+ROLE_EFFECT_PRESET_ASSET_DIRNAME = "role_effect_preset_assets"
 
 EFFECT_PRESET_ASSET_DIRNAME = "effect_preset_assets"
 """特效预设引用的图片复制到设置目录下的这个子目录，按预设 id 分文件夹。"""
@@ -604,28 +603,29 @@ def preset_role_effects(
     return replace(fx, particle_settings=replace(particle, fx_particle_role_name=name)), missing
 
 
-def store_role_image(values: dict, asset_root: Path) -> dict:
-    """已应用的工程直接引用素材，按内容复用文件，覆盖或删除预设不回收旧图。"""
-    if not values.get("image_path"):
-        return values
-    source = Path(values["image_path"])
-    asset_root.mkdir(parents=True, exist_ok=True)
-    with source.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    target = asset_root / (digest + source.suffix.lower())
-    if not target.is_file():
-        temp = asset_root / f".{uuid4().hex}.tmp"
-        try:
-            shutil.copyfile(source, temp)
-            temp.replace(target)
-        finally:
-            temp.unlink(missing_ok=True)
-    return {**values, "image_path": str(target)}
-
-
 # ---------------------------------------------------------------------------
 # image assets
 
+
+def _copy_preset_image(source: Path, directory: Path) -> Path:
+    """已套用的工程直接引用这份图片。重存时保留原文件，换图时另存。"""
+    with source.open("rb") as reader:
+        if source.resolve().parent == directory.resolve():
+            return source
+        directory.mkdir(parents=True, exist_ok=True)
+        destination = directory / source.name
+        try:
+            output = destination.open("xb")
+        except FileExistsError:
+            destination = directory / f"{uuid4().hex}{source.suffix}"
+            output = destination.open("xb")
+        try:
+            with output:
+                shutil.copyfileobj(reader, output)
+        except OSError:
+            destination.unlink(missing_ok=True)
+            raise
+    return destination
 
 def localize_effect_images(
     blocks: dict[str, dict],
@@ -634,12 +634,16 @@ def localize_effect_images(
 ) -> dict[str, dict]:
     """Copy referenced image files into ``asset_root/preset_id``.
 
-    返回改写路径后的块副本。已经位于该预设目录里的文件原样保留（覆盖
-    保存一个刚应用过的预设时，源图就在这里）；目录内不再被引用的旧文件
-    删除。找不到的源文件保留原路径，应用时再提示。
+    角色装饰图片复制失败时放弃保存。全局预设清理旧素材，缺图时
+    保留原路径，应用时再提示。
     """
     result = deepcopy(blocks)
     target = Path(asset_root) / preset_id
+    if "role" in result:
+        role = result["role"]
+        if path := role.get("image_path"):
+            role["image_path"] = str(_copy_preset_image(Path(path), target))
+        return result
     kept: set[str] = set()
     for name in EFFECT_IMAGE_FIELDS:
         block = effect_block_of(name)
