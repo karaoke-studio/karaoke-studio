@@ -1,6 +1,7 @@
 #pragma once
 #include "include/core/SkPath.h"
 #include "resolved_scene.h"
+#include "singing_fire.h"
 #include "wipe_group.h"
 #include "character_motion.h"
 #include <memory>
@@ -125,6 +126,7 @@ private:
         std::optional<ShapeSignal> shapeSignal;
         std::optional<VolumeSignal> volumeSignal;
         std::vector<SingParticleBurst> particles;
+        std::vector<SingingFire> fire;
         std::vector<RoleEffect> roleEffects;
         ParticleVisibility particleVisibility;
         float starEdge = 0;

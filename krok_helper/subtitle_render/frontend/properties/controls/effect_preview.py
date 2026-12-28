@@ -380,7 +380,7 @@ SING_FX_META: dict[str, AnimationPreviewMeta] = {
     ),
     "flame": AnimationPreviewMeta(
         "火焰燃烧",
-        "火焰沿唱到的字缘升起，火星飘散后渐渐熄灭。",
+        "唱到的笔画亮起火光，火舌沿边缘升起，唱过后逐渐熄灭。",
     ),
     "ripple": AnimationPreviewMeta(
         "涟漪光环",

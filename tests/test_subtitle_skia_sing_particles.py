@@ -1617,12 +1617,12 @@ def energy_source(project, kind, speed=0):
 
 
 @pytest.mark.parametrize('kind', ['lightning', 'flame'])
-def test_singing_energy_stays_above_the_ink_through_a_held_note(binary, project, kind):
+def test_singing_energy_follows_the_ink_through_a_held_note(binary, project, kind):
     track, base = clock_source(project, 'one')
     line, = track.lines
     track = replace(track, lines=[replace(line, wipe_reverse=False, end_ms=1200)])
     base = replace(base, sing_fx='none', stroke_width_px=0, stroke2_enabled=False)
-    times = [280, 590, 930]  # First strike, middle and last third of a 1000 ms note.
+    times = [280, 590, 930, 2600]  # Early, middle, late and after cooling.
     plain = ir_for(binary, (track, base))
     active = ir_for(binary, (track, replace(base, sing_fx=kind)))
     for target in ('gpu', 'raster'):
@@ -1633,11 +1633,53 @@ def test_singing_energy_stays_above_the_ink_through_a_held_note(binary, project,
             frames, _ = collect(process, times, generation=2)
         for t, before, after in zip(times, baseline, frames, strict=True):
             ink = before[..., 3] == 255
+            if t == 2600:
+                np.testing.assert_array_equal(after[ink], before[ink])
+                continue
             top = np.where(ink)[0].min()
             assert np.count_nonzero(after[:top, :, 3] > 40) > 15, (kind, t)
-            # Only a few flying embers may cross solid strokes.
-            changed = np.any(before[ink] != after[ink], axis=1)
-            assert changed.mean() < .03, (kind, t)
+            changed = np.any(before != after, axis=2)
+            if kind == 'lightning':
+                assert changed[ink].mean() < .03, (kind, t)
+                continue
+            # The fixture wipes red to green. Only the sung strokes should
+            # heat up. A few foreground sparks can fly over the other half.
+            sung = ink & (before[..., 1] == 255)
+            unsung = ink & (before[..., 0] == 255)
+            assert sung.any() and unsung.any()
+            assert (after[sung, 0] > 100).mean() > .95, (kind, t)
+            assert changed[unsung].sum() < .03 * ink.sum(), (kind, t)
+            assert np.all(after[ink, 3] == 255)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_singing_flame_keeps_burning_between_puffs_and_cools_to_original_ink(binary, project, reverse):
+    track, style = clock_source(project, 'one')
+    line, = track.lines
+    track = replace(track, lines=[replace(line, wipe_reverse=reverse, end_ms=8200, display_end_override_ms=11000)])
+    style = replace(style, stroke_width_px=0, stroke2_enabled=False, fx_particle_speed_pct=200)
+    plain = ir_for(binary, (track, replace(style, sing_fx='none')))
+    fire = ir_for(binary, (track, replace(style, sing_fx='flame')))
+    bodies = [b for b in fire['track']['lines'][0]['fx_bursts']
+              if b['kind'] == 'flame' and b['sing_energy_layer'] == 0]
+    gap_start = bodies[-2]['end_ms']
+    gap_end = bodies[-1]['start_ms']
+    assert gap_end - gap_start > 150
+    times = [gap_start + 10, gap_start + 120, 10500, gap_start + 10]
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, plain)
+            baseline, _ = collect(process, times)
+            configure(process, fire)
+            burning, _ = collect(process, times, generation=2)
+        ink = (baseline[0][..., 3] == 255) & (baseline[0][..., 1] == 255)
+        assert ink.any()
+        assert (burning[0][ink, 0] > 100).mean() > .95
+        assert (burning[1][ink, 0] > 100).mean() > .95
+        # Heat moves within strokes even when no new particles are emitted.
+        assert np.any(burning[0][ink] != burning[1][ink], axis=1).mean() > .25
+        np.testing.assert_array_equal(burning[2], baseline[2])
+        np.testing.assert_array_equal(burning[3], burning[0])
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

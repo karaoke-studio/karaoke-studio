@@ -1819,7 +1819,7 @@
     "旧版原地闪烁样式：字框内随机位置出生，原位放大再熄灭、不漂移。": ["Classic stationary twinkle: sparks appear at random points within each character, expand in place and fade.", "従来の定位置点滅です。文字内のランダムな位置に光が現れ、その場で大きくなり消えます。"],
     "唱到每个字时自字框升起轻盈摇曳的音符并渐隐。": ["Musical notes sway upward from each sung character and fade.", "歌唱に合わせて文字から音符が揺れながら上昇し、消えていきます。"],
     "唱到每个字时自字框飘起粉红爱心，轻柔摆动上升。": ["Pink hearts float gently up from each sung character.", "歌唱に合わせてピンクのハートが文字から揺れながら上昇します。"],
-    "火焰沿唱到的字缘升起，火星飘散后渐渐熄灭。": ["Flames rise along each sung character as sparks drift away and fade.", "歌唱に合わせて文字の縁から炎が立ち上り、火の粉が舞いながら消えていきます。"],
+    "唱到的笔画亮起火光，火舌沿边缘升起，唱过后逐渐熄灭。": ["Strokes glow as you sing. Flames rise from their edges and fade as the song moves on.", "歌に合わせて文字が輝き、線の縁から炎が立ち上ります。歌い終えた部分の炎は徐々に消えていきます。"],
     "唱到每个字时向外荡开双圈细腻水波圆环并扩散淡出。": ["Two fine ripple rings spread from each sung character and fade.", "歌唱に合わせて二重の細い波紋が文字から広がり、消えていきます。"],
     "唱到每个字时有樱花花瓣迎风旋落飘过字形。": ["Cherry petals spin in the wind across each sung character.", "歌唱に合わせて桜の花びらが風に舞い、文字の前を通ります。"],
     "唱到每个字时有洁白羽毛随风斜飘滑落。": ["White feathers drift diagonally down past each sung character.", "歌唱に合わせて白い羽根が風に乗って斜めに舞い落ちます。"],

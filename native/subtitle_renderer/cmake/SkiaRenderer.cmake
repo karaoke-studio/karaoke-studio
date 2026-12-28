@@ -59,6 +59,7 @@ add_library(subtitle_skia_core STATIC src/skia/core/validation_scene.cpp src/ski
             src/skia/core/visualizer_song_info.cpp
             src/skia/core/prepared_line.cpp src/skia/core/role_ornaments.cpp
             src/skia/core/singing_energy.cpp
+            src/skia/core/singing_fire.cpp
             src/skia/core/noise_transition.cpp src/skia/core/visual_exit.cpp
             src/skia/core/bell_echo.cpp src/skia/core/character_motion.cpp
             src/skia/core/character_starlight.cpp src/skia/core/character_candle.cpp
