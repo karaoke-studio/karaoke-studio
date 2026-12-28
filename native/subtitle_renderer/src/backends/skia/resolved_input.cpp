@@ -748,15 +748,9 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 const auto beforeOutline = argb(paint.beforeStrokePaint.color);
                 const auto afterOutline = argb(paint.afterStrokePaint.color);
                 const bool expandedOuter = vector && !bodyAlpha && !strokeAlpha;
-                if (strokeWidth > 0)
-                    glyph.outline = ::subtitle::skia::SolidOutline{
-                        glyphs.outline(glyph.path, strokeWidth, !bodyAlpha),
-                        beforeOutline, afterOutline, bodyAlpha, strokeWidth};
-                if (stroke2Width > 0)
-                    glyph.outerOutline = ::subtitle::skia::SolidOutline{
-                        glyphs.outline(glyph.path, strokeWidth + stroke2Width, expandedOuter),
-                        argb(paint.beforeStroke2Paint.color), argb(paint.afterStroke2Paint.color),
-                        bodyAlpha || strokeAlpha, strokeWidth + stroke2Width, expandedOuter};
+                glyphs.setOutlines(glyph, cell, strokeWidth, stroke2Width, beforeOutline, afterOutline,
+                                   argb(paint.beforeStroke2Paint.color), argb(paint.afterStroke2Paint.color),
+                                   bodyAlpha, bodyAlpha || strokeAlpha, expandedOuter);
             }
             glyph.wipePoints = resolvedSkiaWipePoints(cell, ir, line.chars[clock].startMs - int(interval[0].toDouble()), totalPoints);
             if (const auto end = resolvedSkiaWipeEnd(cell, ir)) {

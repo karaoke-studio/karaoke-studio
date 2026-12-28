@@ -11,6 +11,7 @@ namespace subtitle::skia {
 struct ScrambleGlyph {
     SkPath body, stroke, outer;
     SkRect ink;
+    SkPath thin, thinOuter;
 };
 using ScrambleAlphabet = std::vector<ScrambleGlyph>;
 
@@ -49,6 +50,10 @@ struct TextScramble {
             cell.path = glyph.body.makeTransform(place);
             if (cell.outline) cell.outline->path = glyph.stroke.makeTransform(place);
             if (cell.outerOutline) cell.outerOutline->path = glyph.outer.makeTransform(place);
+            if (cell.outline && cell.outline->narrow)
+                cell.outline->narrow->path = glyph.thin.makeTransform(place);
+            if (cell.outerOutline && cell.outerOutline->narrow)
+                cell.outerOutline->narrow->path = glyph.thinOuter.makeTransform(place);
         }
         return letters[fixed].index;
     }

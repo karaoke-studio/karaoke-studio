@@ -2,14 +2,16 @@
 from collections import OrderedDict
 from dataclasses import fields, replace
 
-from krok_helper.subtitle_render.domain.models import FONT_EMBOLDEN_FIELDS, LYRICS_LAYOUT_FIELDS, Style, SubtitleStyleScheme
+from krok_helper.subtitle_render.domain.models import (
+    FONT_EMBOLDEN_FIELDS, LYRICS_LAYOUT_FIELDS, STROKE_BEFORE_FIELDS, Style, SubtitleStyleScheme,
+)
 from ..layout_context import _LAYOUT_PASS, current_roll_shift_ms
 from ..line.style import entry_animation_ms, exit_animation_ms
 from ..display.skia_collision import SkiaCollisionGeometry
 from ...ruby.skia_metrics import needs_zoom_reference
 from ...ruby.skia_geometry import ruby_geometry_identity
 from ...ruby.style_semantics import ruby_style_for_target_indices, ruby_script_stroke_style
-from ...ruby.lower_semantics import lower_style
+from ...ruby.lower_semantics import lower_layout_style
 from ...ruby.selection import effective_ruby_for_target
 from ...text.skia_metrics import rebind_measured_track
 from ...value_signature import value_signature
@@ -57,6 +59,7 @@ _DRAW_FIELDS = frozenset(FONT_EMBOLDEN_FIELDS) | frozenset('''
 # These dimensions affect measurement, but never select a different physical
 # face. Keep ruby_font_size_px: its default value participates in inheritance.
 _FONT_NEUTRAL_FIELDS = frozenset(LYRICS_LAYOUT_FIELDS) | {
+    *STROKE_BEFORE_FIELDS,
     'ruby_colors_follow_main', 'font_size_px', 'latin_font_size_px', 'stroke_width_px', 'stroke2_enabled',
     'stroke2_width_px', 'latin_stroke_width_px', 'latin_stroke2_enabled',
     'latin_stroke2_width_px', 'ruby_stroke_width_px', 'ruby_stroke2_enabled',
@@ -103,7 +106,7 @@ def _target(target, current, authored, rendered, intervals, rubies):
     appearance = ruby_style_for_target_indices(current, rendered, target.indices)
     effective = target.effective
     if target.lower:
-        appearance = lower_style(appearance)
+        appearance = lower_layout_style(appearance)
         effective = replace(effective, render_style=appearance)
     else:
         prefix = len(rendered.chars) - len(authored.chars)

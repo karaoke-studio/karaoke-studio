@@ -10,7 +10,7 @@
 namespace subtitle::skia {
 namespace {
 template <class Color>
-void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, int layer, Color&& color,
+void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, int layer, bool sung, Color&& color,
                     float opacity = 1.f, sk_sp<SkShader> shader = {}) {
     const auto paint = [&](const SkPath& path, std::uint32_t before, std::uint32_t after) {
         brush.setShader(shader);
@@ -23,19 +23,19 @@ void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, 
         return;
     }
     const auto& stroke = layer == 0 ? cell.outerOutline : cell.outline;
-    if (!stroke) return;
+    if (!stroke || stroke->phaseWidth(sung) <= 0) return;
     SkAutoCanvasRestore restore(&canvas, stroke->protectBody);
     if (stroke->protectBody) {
         canvas.clipPath(cell.path, SkClipOp::kDifference, true);
-        if (layer == 0 && cell.outline) canvas.clipPath(cell.outline->path, SkClipOp::kDifference, true);
+        if (layer == 0 && cell.outline) canvas.clipPath(cell.outline->phasePath(sung), SkClipOp::kDifference, true);
     }
-    paint(stroke->path, stroke->before, stroke->after);
+    paint(stroke->phasePath(sung), stroke->before, stroke->after);
 }
 
 void paintRubyCell(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, bool after, float opacity,
                    const std::array<sk_sp<SkShader>, 3>& shaders) {
     for (int layer = 0; layer < 3; ++layer)
-        paintRubyLayer(canvas, brush, cell, layer, [=](auto before, auto sung) { return after ? sung : before; },
+        paintRubyLayer(canvas, brush, cell, layer, after, [=](auto before, auto sung) { return after ? sung : before; },
                        opacity, shaders[layer]);
 }
 
@@ -47,9 +47,13 @@ std::optional<ResolvedCell> posedUnit(const ResolvedCell& cell, const CharacterT
     for (auto* layer : {&visual.outline, &visual.outerOutline}) {
         if (*layer) {
             auto& outline = **layer;
-            outline.path = outline.protectBody ? outline.path.makeTransform(transform.matrix)
-                                               : prepareOutlinePath(visual.path, outline.width,
-                                                                    layer == &visual.outline);
+            const auto pose = [&](const SkPath& path, float width) {
+                return outline.protectBody ? path.makeTransform(transform.matrix)
+                                           : prepareOutlinePath(visual.path, width, layer == &visual.outline);
+            };
+            outline.path = pose(outline.path, outline.width);
+            if (auto& thin = outline.narrow; thin && thin->width > 0)
+                thin->path = pose(thin->path, thin->width);
         }
     }
     return visual;
@@ -128,6 +132,7 @@ PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe
             || cell.wipePoints.back().timeMs != cell.endMs || !std::isfinite(cell.wipePoints.back().position)
             || cell.wipePoints.back().position < 0 || cell.wipePoints.back().position > 1))
             throw std::runtime_error("Skia 注音组重叠终点无效");
+        phaseOutlines_ |= hasPhaseOutlines(cell);
         previousEnd = cell.endMs;
         bounds_.join(cell.path.getBounds());
     }
@@ -389,7 +394,7 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
             if (edge + band.halfWidth <= inkStart - pad || edge - band.halfWidth >= inkEnd + pad)
                 continue;
             band.drawSlices(canvas, edge, [&](SkCanvas& target, int layer, bool after, float opacity) {
-                paintRubyLayer(target, brush, cell, layer,
+                paintRubyLayer(target, brush, cell, layer, after,
                     [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
                     opacity, scanlineGradients_[layer][after]);
             }, bandAlpha);
@@ -401,7 +406,7 @@ void PreparedWipeGroup::drawScanline(SkCanvas& canvas, const ScanlineBand& band,
     for (const auto& cell : cells_) {
         if (cell.path.isEmpty() || !ScanlineBand::sweeping(cell, timeMs)) continue;
         band.drawSlices(canvas, front, [&](SkCanvas& target, int layer, bool after, float opacity) {
-            paintRubyLayer(target, brush, cell, layer,
+            paintRubyLayer(target, brush, cell, layer, after,
                 [&](auto before, auto sung) { return band.paint.shade(before, sung, after); },
                 opacity, scanlineGradients_[layer][after]);
         }, bandAlpha);
@@ -502,7 +507,7 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
         }
     }
     const auto matrix = canvas.getTotalMatrix();
-    if (revealed && pose.isIdentity() && !scale.active && matrix.isTranslate() && opacity == 1.f) {
+    if (!phaseOutlines_ && revealed && pose.isIdentity() && !scale.active && matrix.isTranslate() && opacity == 1.f) {
         const auto cut = localWipeEdge(matrix, edge, vertical_);
         const auto first = layerShaders(canvas, false, timeMs);
         const auto last = layerShaders(canvas, true, timeMs);
@@ -513,7 +518,7 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
             const auto split = [&](int layer, const auto& part) {
                 auto splitPaint = hardWipePaint(part.path.getBounds(), cut, vertical_, rightToLeft_,
                     beforePaint[layer], part.before, afterPaint[layer], part.after);
-                paintRubyLayer(canvas, paint, cell, layer, [&](auto a, auto b) { return splitPaint.sung ? b : a; },
+                paintRubyLayer(canvas, paint, cell, layer, splitPaint.sung, [&](auto a, auto b) { return splitPaint.sung ? b : a; },
                                opacity, std::move(splitPaint.shader));
             };
             if (cell.outerOutline) split(0, *cell.outerOutline);

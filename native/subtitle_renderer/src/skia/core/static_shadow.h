@@ -58,7 +58,7 @@ inline SkRect softShadowLayerBounds(const ShadowState& state, const SkRect& silh
 template <class Cell> SkRect shadowSilhouetteBounds(const Cell& cell) {
     SkRect bounds = cell.path.getBounds();
     if (cell.outerOutline) bounds.join(cell.outerOutline->path.getBounds());
-    else if (cell.outline) bounds.join(cell.outline->path.getBounds());
+    if (cell.outline) bounds.join(cell.outline->path.getBounds());
     return bounds;
 }
 
@@ -156,8 +156,8 @@ struct StaticShadow {
     // offsets, or a one-sided shadow, must keep their own blur footprint.
     template <class Paint>
     void drawPhases(SkCanvas& canvas, const SkRect& bounds, SkVector offset,
-                    bool needsBefore, bool needsAfter, Paint&& paint) const {
-        if (uniformPaint()) {
+                    bool needsBefore, bool needsAfter, bool differentOutlines, Paint&& paint) const {
+        if (!differentOutlines && uniformPaint()) {
             if (before.visible()) paint(false, true, false);
             return;
         }
@@ -199,7 +199,8 @@ struct StaticShadow {
         const bool started = reverse ? edge < ink.bottom() : edge > ink.top();
         const auto paintGroup = [&](const StaticShadow& shadow, std::span<const Cell> group) {
             SkRect phaseBounds[2] = {SkRect::MakeEmpty(), SkRect::MakeEmpty()};
-            const bool splitCells = !vertical && !shadow.uniformPaint();
+            const bool splitOutline = std::ranges::any_of(group, [](const auto& cell) { return hasPhaseOutlines(cell); });
+            const bool splitCells = !vertical && (splitOutline || !shadow.uniformPaint());
             for (const auto& cell : group) {
                 const auto bounds = shadowSilhouetteBounds(cell);
                 if (!splitCells) {
@@ -216,7 +217,7 @@ struct StaticShadow {
             if (bounds.isEmpty()) return;
             const bool needsBefore = vertical ? !complete : !phaseBounds[0].isEmpty();
             const bool needsAfter = vertical ? started || complete : !phaseBounds[1].isEmpty();
-            shadow.drawPhases(canvas, bounds, {shadow.before.x, shadow.before.y}, needsBefore, needsAfter,
+            shadow.drawPhases(canvas, bounds, {shadow.before.x, shadow.before.y}, needsBefore, needsAfter, splitOutline,
                               [&](bool sung, bool uniform, bool sharedBlur) {
                 const auto& state = sung ? shadow.after : shadow.before;
                 SkAutoCanvasRestore restore(&canvas, true);
@@ -232,8 +233,8 @@ struct StaticShadow {
                     SkAutoCanvasRestore side(&canvas, wiping);
                     if (wiping) clipViewportWipe(canvas, horizontalShadowClip(
                         wipeCoordinate(cell, time, reverse), sung, reverse), 0.f);
-                    if (cell.outerOutline) canvas.drawPath(cell.outerOutline->path, brush);
-                    else if (cell.outline) canvas.drawPath(cell.outline->path, brush);
+                    if (const auto* outline = silhouetteOutline(cell, sung))
+                        canvas.drawPath(outline->phasePath(sung), brush);
                     canvas.drawPath(cell.path, brush);
                 };
                 const auto drawCells = [&](const SkPaint* commonBrush) {
@@ -289,11 +290,10 @@ struct StaticShadow {
             if (width > 0) {
                 // A posed outline is stroked at full width around the posed glyph.
                 if (pose.transform.transformed) bounds.outset(width, width);
-                else if (cell.outerOutline) bounds.join(cell.outerOutline->path.getBounds());
-                else if (cell.outline) bounds.join(cell.outline->path.getBounds());
+                else bounds.join(shadowSilhouetteBounds(cell));
             }
             const auto origin = pose.transform.matrix.mapVector({shadow.before.x, shadow.before.y});
-            shadow.drawPhases(canvas, bounds, origin, pose.before || pose.edge.has_value(), !pose.before,
+            shadow.drawPhases(canvas, bounds, origin, pose.before || pose.edge.has_value(), !pose.before, hasPhaseOutlines(cell),
                               [&](bool sung, bool uniform, bool sharedBlur) {
                 const auto& state = sung ? shadow.after : shadow.before;
                 const auto offset = pose.transform.matrix.mapVector({state.x, state.y});
@@ -308,13 +308,12 @@ struct StaticShadow {
                 drawShadowState(canvas, state, time, pose.transform.opacity, bounds, [&](const SkPaint& paint) {
                     SkAutoCanvasRestore side(&canvas, !vertical && wiping);
                     if (!vertical && wiping) clipViewportWipe(canvas, horizontalShadowClip(*pose.edge, sung, reverse), 0.f);
-                    if (width > 0) {
+                    if (const auto* outline = silhouetteOutline(cell, sung)) {
                         if (pose.transform.transformed) {
                             // The fixed stroke replaces the shadow brush's stroke width.
                             // Restore the spread on both sides of the moving outline.
-                            drawFixedOutline(canvas, path, paint, width + 2.f * state.spread);
-                        } else if (cell.outerOutline) canvas.drawPath(cell.outerOutline->path, paint);
-                        else if (cell.outline) canvas.drawPath(cell.outline->path, paint);
+                            drawFixedOutline(canvas, path, paint, outline->phaseWidth(sung) + 2.f * state.spread);
+                        } else canvas.drawPath(outline->phasePath(sung), paint);
                     }
                     canvas.drawPath(path, paint);
                 }, pose.transform.transformed ? &pose.transform.matrix : nullptr, sharedBlur);

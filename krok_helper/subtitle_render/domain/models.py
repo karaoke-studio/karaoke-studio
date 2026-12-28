@@ -575,6 +575,42 @@ LYRICS_LAYOUT_FIELDS: tuple[str, ...] = (
 """布局对象可作用到 ``Style`` 上的全部字段（不含 ``name``）。"""
 
 
+# A missing main before width links that layer to the sung width. When
+# detached, child slots follow the same inheritance rules within each phase.
+STROKE_WIDTH_SLOTS = {
+    layer: {
+        f"{prefix}{layer}_width_px": f"{prefix}{layer}_before_width_px"
+        for prefix in ("", "latin_", "ruby_", "ruby_latin_")
+    }
+    for layer in ("stroke", "stroke2")
+}
+STROKE_BEFORE_FIELDS = tuple(
+    name for slots in STROKE_WIDTH_SLOTS.values() for name in slots.values()
+)
+
+
+def stroke_width_synced(style, layer: str) -> bool:
+    return getattr(style, f"{layer}_before_width_px") is None
+
+
+def before_stroke_style(style: "Style") -> "Style":
+    """Resolve the unsung widths before applying script and ruby inheritance."""
+    changes = {
+        after: getattr(style, before)
+        for layer, slots in STROKE_WIDTH_SLOTS.items()
+        if not stroke_width_synced(style, layer)
+        for after, before in slots.items()
+    }
+    return replace(style, **changes) if changes else style
+
+
+def _before_width(name: str, value: object) -> int | None:
+    if value is None:
+        return None
+    width = max(0, _int_value(value, 0))
+    return None if not width and "latin_" in name else width
+
+
 FONT_EMBOLDEN_FIELDS = (
     "font_embolden_px", "latin_font_embolden_px",
     "ruby_font_embolden_px", "ruby_latin_font_embolden_px",
@@ -602,6 +638,14 @@ class SubtitleStyleScheme:
     latin_font_size_px: Optional[int] = None
     latin_font_weight: Optional[int] = None
     latin_font_stretch_pct: Optional[int] = None
+    stroke_before_width_px: Optional[int] = None
+    stroke2_before_width_px: Optional[int] = None
+    latin_stroke_before_width_px: Optional[int] = None
+    latin_stroke2_before_width_px: Optional[int] = None
+    ruby_stroke_before_width_px: Optional[int] = None
+    ruby_stroke2_before_width_px: Optional[int] = None
+    ruby_latin_stroke_before_width_px: Optional[int] = None
+    ruby_latin_stroke2_before_width_px: Optional[int] = None
     latin_stroke_width_px: Optional[int] = None
     latin_stroke2_enabled: Optional[bool] = None
     latin_stroke2_width_px: Optional[int] = None
@@ -1056,6 +1100,14 @@ class Style:
     latin_font_weight: Optional[int] = None
     latin_font_stretch_pct: int = 100
     """Latin glyph width percentage; 100 preserves the font's natural width."""
+    stroke_before_width_px: Optional[int] = None
+    stroke2_before_width_px: Optional[int] = None
+    latin_stroke_before_width_px: Optional[int] = None
+    latin_stroke2_before_width_px: Optional[int] = None
+    ruby_stroke_before_width_px: Optional[int] = None
+    ruby_stroke2_before_width_px: Optional[int] = None
+    ruby_latin_stroke_before_width_px: Optional[int] = None
+    ruby_latin_stroke2_before_width_px: Optional[int] = None
     latin_stroke_width_px: Optional[int] = None
     latin_stroke2_enabled: Optional[bool] = None
     latin_stroke2_width_px: Optional[int] = None
@@ -2045,7 +2097,9 @@ class Style:
                 if appearance is not None
                 else getattr(self, name)
             )
-            values[name] = deepcopy(getattr(self, name) if value is None else value)
+            if value is None and name not in STROKE_BEFORE_FIELDS:
+                value = getattr(self, name)
+            values[name] = deepcopy(value)
         values.update(changes)
         return replace(self, **values)
 
@@ -3514,6 +3568,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "ruby_font_family_latin",
         }:
             changes[key] = str(value) if value else None
+        elif key in STROKE_BEFORE_FIELDS:
+            changes[key] = _before_width(key, value)
         elif key in FONT_EMBOLDEN_FIELDS:
             changes[key] = (None if value is None and key != "font_embolden_px"
                             else normalize_font_embolden_px(value))
@@ -3967,6 +4023,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
 
 
 _FONT_VISUAL_SIZE_FIELDS: tuple[str, ...] = (
+    *STROKE_BEFORE_FIELDS,
     "font_size_px",
     "latin_font_size_px",
     "stroke_width_px",
@@ -4435,6 +4492,8 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = karaoke_colors_from_dict(value)
         elif key == "role_effects":
             changes[key] = role_effects_from_dict(value)
+        elif key in STROKE_BEFORE_FIELDS:
+            changes[key] = _before_width(key, value)
         elif key in FONT_EMBOLDEN_FIELDS:
             changes[key] = normalize_font_embolden_px(value) if value is not None else None
         elif key in {"glow_concentration_level", "ruby_glow_concentration_level"}:

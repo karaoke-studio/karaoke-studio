@@ -18,6 +18,7 @@ from krok_helper.subtitle_render.domain.models import (
     LYRICS_LAYOUT_FIELDS,
     LyricsLayout,
     FONT_EMBOLDEN_FIELDS,
+    STROKE_BEFORE_FIELDS,
     N3_FONT_INHERITANCE_FIELDS,
     RUBY_DECORATION_OVERRIDE_FIELDS,
     SCANLINE_GLOBAL_ROLE_KEY,
@@ -28,6 +29,7 @@ from krok_helper.subtitle_render.domain.models import (
 
 SUBTITLE_SCHEME_STYLE_FIELDS: tuple[str, ...] = (
     *FONT_EMBOLDEN_FIELDS,
+    *STROKE_BEFORE_FIELDS,
     "font_family",
     "font_family_latin",
     "font_size_px",
@@ -114,7 +116,7 @@ def style_scheme_changes(scheme: SubtitleStyleScheme) -> dict[str, object]:
     return {
         field: value
         for field in SUBTITLE_SCHEME_STYLE_FIELDS
-        if (value := getattr(scheme, field)) is not None
+        if (value := getattr(scheme, field)) is not None or field in STROKE_BEFORE_FIELDS
     }
 
 

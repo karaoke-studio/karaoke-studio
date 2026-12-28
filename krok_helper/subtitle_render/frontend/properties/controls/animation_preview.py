@@ -45,7 +45,7 @@ from qfluentwidgets.components.widgets.menu import MenuAnimationType
 
 from .menu_category_tabs import MenuCategoryTabs
 
-from krok_helper.subtitle_render.domain.models import Style
+from krok_helper.subtitle_render.domain.models import Style, before_stroke_style
 from krok_helper.subtitle_render.domain.timing import ENTRY_CHARACTER_MOTION_LABELS, EXIT_CHARACTER_MOTION_LABELS
 from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
 from krok_helper.subtitle_render.engine.render.fill_brushes import (
@@ -945,6 +945,7 @@ class _PreviewTextAppearance:
     after_glow_px: float
     before_shadow: tuple[float, float]
     after_shadow: tuple[float, float]
+    before_strokes: tuple[float, float] | None = None
 
 
 def preview_char_spacing(
@@ -955,6 +956,9 @@ def preview_char_spacing(
     """Compute subtle per-character tracking so stroked preview glyphs do not overlap."""
     if appearance is not None:
         outer = appearance.stroke1_px + appearance.stroke2_px * 2.0
+        if appearance.before_strokes:
+            first, second = appearance.before_strokes
+            outer = max(outer, first + 2.0 * second)
     else:
         outer = max(float(stroke_px), 0.0)
     # Bold CJK kanji fill nearly their full advance width, so adjacent strokes
@@ -985,17 +989,16 @@ def _resolve_preview_text_appearance(
     base_font = max(float(getattr(style, "font_size_px", 56) or 56), 16.0)
     scale = preview_font_px / base_font
 
-    raw_s1 = max(float(getattr(style, "stroke_width_px", 0) or 0), 0.0)
-    stroke1_px = min(max(raw_s1 * scale * 2.0, 1.0), 4.5) if raw_s1 > 0 else 0.0
+    def strokes(look):
+        first = look.stroke_width_px or 0
+        second = (look.stroke2_width_px or 0) if look.stroke2_enabled else 0
+        return (
+            min(max(first * scale * 2.0, 1.0), 4.5) if first > 0 else 0.0,
+            min(max(second * scale * 2.0, 0.8), 3.6) if second > 0 else 0.0,
+        )
 
-    stroke2_enabled = bool(getattr(style, "stroke2_enabled", False))
-    raw_s2 = max(float(getattr(style, "stroke2_width_px", 0) or 0), 0.0)
-    stroke2_px = (
-        min(max(raw_s2 * scale * 2.0, 0.8), 3.6)
-        if stroke2_enabled and raw_s2 > 0
-        else 0.0
-    )
-
+    stroke1_px, stroke2_px = strokes(style)
+    before = before_stroke_style(style)
     before_decor = decoration_kind_for_state(style, after=False)
     after_decor = decoration_kind_for_state(style, after=True)
     raw_gb = max(float(getattr(style, "glow_before_radius_px", 0) or 0), 0.0)
@@ -1029,6 +1032,7 @@ def _resolve_preview_text_appearance(
     )
     return _PreviewTextAppearance(
         colors=colors,
+        before_strokes=strokes(before) if before is not style else None,
         stroke1_px=stroke1_px,
         stroke2_px=stroke2_px,
         before_decor=before_decor,
@@ -1061,8 +1065,9 @@ def paint_styled_karaoke_glyph(
     """
     if path.isEmpty():
         return
-    s1 = appearance.stroke1_px
-    s2 = appearance.stroke2_px
+    s1, s2 = appearance.stroke1_px, appearance.stroke2_px
+    if not after and appearance.before_strokes:
+        s1, s2 = appearance.before_strokes
     outer_base = s1 + s2 * 2.0
 
     if override_fill_color is not None:
@@ -1236,6 +1241,8 @@ def resolve_preview_ruby_appearance(
     base = _resolve_preview_text_appearance(style, preview_font_px=ruby_font_px)
     return _PreviewTextAppearance(
         colors=base.colors,
+        before_strokes=(min(base.before_strokes[0], 1.7), min(base.before_strokes[1], 1.1))
+        if base.before_strokes else None,
         stroke1_px=min(base.stroke1_px, 1.7),
         stroke2_px=min(base.stroke2_px, 1.1),
         before_decor=base.before_decor,

@@ -469,6 +469,32 @@ def test_wind_and_burn_directions_survive_language_change(qapp, monkeypatch):
         panel.deleteLater()
 
 
+def test_stroke_sync_labels_follow_language_without_changing_role(qapp, monkeypatch):
+    _use_catalog(monkeypatch, "zh_CN")
+    panel = PropertyPanel()
+    panel.show()
+    try:
+        editor = panel._role_editor
+        editor._pick(1, "main", "stroke2")
+        toggle = editor.stroke_sync["stroke2"]
+        toggle.click()
+        writes = []
+        panel.styleChanged.connect(writes.append)
+        for language in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, language)
+            retranslate_properties(panel)
+            qapp.processEvents()
+            assert toggle.isVisible() and not toggle.isChecked()
+            assert toggle.text() == t("同步宽度")
+            assert toggle.accessibleName() == t("同步描边 2 宽度")
+            assert editor.quick.rect().contains(toggle.geometry())
+            assert panel._current_color_state_key() == "before"
+        assert not writes
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_change(qapp, monkeypatch):
     _use_catalog(monkeypatch, "zh_CN")
     panel = PropertyPanel()

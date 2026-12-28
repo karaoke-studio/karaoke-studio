@@ -18,6 +18,7 @@ from krok_helper.subtitle_render.domain.models import (
     LineYPosition,
     LyricsLayout,
     FONT_EMBOLDEN_FIELDS,
+    STROKE_BEFORE_FIELDS,
     N3_FONT_INHERITANCE_FIELDS,
     RUBY_DECORATION_OVERRIDE_FIELDS,
     SCANLINE_SHAPE_KINDS,
@@ -73,6 +74,7 @@ _BUILTIN_LAYOUT_PRESET_IDS = builtin_preset_layout_ids()
 SCHEME_FIELDS = frozenset(
     {
         *FONT_EMBOLDEN_FIELDS,
+        *STROKE_BEFORE_FIELDS,
         "font_family",
         "font_family_latin",
         "font_size_px",
@@ -212,7 +214,7 @@ class PropertyStyleController:
             ):
                 return None
             if scheme is not None:
-                if field_name in RUBY_DECORATION_OVERRIDE_FIELDS:
+                if field_name in RUBY_DECORATION_OVERRIDE_FIELDS or field_name in STROKE_BEFORE_FIELDS:
                     return getattr(scheme, field_name)
                 if field_name == "ruby_karaoke_colors":
                     return None if scheme.ruby_colors_follow_main else scheme.ruby_karaoke_colors
@@ -312,7 +314,7 @@ class PropertyStyleController:
             value = getattr(scheme, field)
             if value is not None:
                 changes[field] = value
-            elif scheme.n3_font_inheritance and field in N3_FONT_INHERITANCE_FIELDS:
+            elif field in STROKE_BEFORE_FIELDS or (scheme.n3_font_inheritance and field in N3_FONT_INHERITANCE_FIELDS):
                 changes[field] = None
         if scheme.ruby_colors_follow_main is True:
             changes["ruby_karaoke_colors"] = None

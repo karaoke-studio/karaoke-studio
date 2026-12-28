@@ -2,6 +2,7 @@
 
 #include "include/core/SkPath.h"
 #include <cstdint>
+#include <optional>
 
 class SkCanvas;
 class SkPaint;
@@ -13,7 +14,34 @@ struct SolidOutline {
     bool protectBody;
     float width = 0;
     bool poseWithGlyph = false;
+
+    // Keep the widest path for bounds. Only differing phases need a second
+    // path. A zero width is a missing layer, never a Skia hairline.
+    struct Narrow {
+        SkPath path;
+        float width;
+        bool sung;
+    };
+    std::optional<Narrow> narrow;
+    const SkPath& phasePath(bool sung) const {
+        return narrow && narrow->sung == sung ? narrow->path : path;
+    }
+    float phaseWidth(bool sung) const {
+        return narrow && narrow->sung == sung ? narrow->width : width;
+    }
 };
+
+template<class Cell>
+bool hasPhaseOutlines(const Cell& cell) {
+    return (cell.outline && cell.outline->narrow) || (cell.outerOutline && cell.outerOutline->narrow);
+}
+
+template<class Cell>
+const SolidOutline* silhouetteOutline(const Cell& cell, bool sung) {
+    if (cell.outerOutline && cell.outerOutline->phaseWidth(sung) > 0) return &*cell.outerOutline;
+    if (cell.outline && cell.outline->phaseWidth(sung) > 0) return &*cell.outline;
+    return nullptr;
+}
 
 SkPath prepareOutlinePath(const SkPath& body, float width, bool includeBody = false);
 void drawFixedOutline(SkCanvas&, const SkPath&, const SkPaint&, float width);

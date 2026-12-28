@@ -51,7 +51,7 @@ from .skia_scanline_ir import (
     declare_vertical_scanline_viewport, reverse_singing_scale, scanline_features,
     suppress_inactive_scanline_bands, transformed_cell_band, write_scanline_schema,
 )
-from .skia_outline_ir import declare_outline_layers
+from .skia_outline_ir import declare_outline_layers, outline_layout_style, write_phase_outlines
 from .skia_title_ir import build_title_sources, position_title_row, title_row_baselines, title_row_boxes
 from .skia_particle_ir import (
     ENERGY_TRANSITIONS, FALLING_PARTICLES, PARTICLE_TRANSITIONS,
@@ -335,6 +335,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
             style = replace(style, lower_ruby_enabled=False, right_to_left=False)
+    authored_style = style
+    style = outline_layout_style(style)
     prepared = []
     # An animated title is placed like a title and drawn like a lyric line.
     static_title = title is not None and not title.get('timed')
@@ -1195,6 +1197,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
             for char, cell in zip(item.render_line.chars, final['cells'], strict=True):
                 if char.vector_glyph is None:
                     write_font_embolden(cell, roles.get(char.role_label, layout), char.text)
+        if style is not authored_style:
+            write_phase_outlines(final, item.render_line, style_for_line(authored_style, item.line))
         write_role_effects(final, item, measured.lines[item.track_index],
                            split_phases=split_phases.get(item.track_index, ()), height=kwargs['height'])
         if look.karaoke_anim == 'pudding_sing':

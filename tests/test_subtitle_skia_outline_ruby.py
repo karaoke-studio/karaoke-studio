@@ -215,6 +215,49 @@ def test_outlined_lower_ruby_replays_all_three_bands(binary, source, target, out
     assert np.array_equal(frames[1], frames[-1])
 
 
+def test_detached_lower_ruby_outline_can_change_width_on_its_own(binary, source):
+    track, style, resolve = source
+    lower = dict(stroke_before_width_px=0, ruby_latin_stroke_before_width_px=6,
+                 ruby_latin_stroke_width_px=1, ruby_latin_stroke2_enabled=False)
+    style = replace(style, lower_ruby_follow_upper=False, lower_ruby_style=lower)
+    ir = lower_ir(binary, (track, style, resolve), dpr=1.5)
+    line = ir["skia_layout"]["lines"][0]
+    assert all("phase_outlines" not in cell for cell in line["cells"])
+    lower_groups = [group for group in line["ruby_groups"] if group.get("lower")]
+    assert lower_groups and lower_groups[0]["phase_outlines"] == [[6, 0], [1, 0]]
+    with SkiaRendererProcess(binary, selection=selection("raster")) as process:
+        configure(process, ir)
+        frames, _ = collect(process, [199, 450, 1900, 450])
+    assert np.array_equal(frames[1], frames[-1])
+    assert np.count_nonzero(frames[0][..., 3]) > np.count_nonzero(frames[2][..., 3])
+
+
+@pytest.mark.parametrize("before,after,lower_before,expected", [
+    (4, 12, 2, [[1, 0], [6, 0]]),
+    (12, 4, None, [[2, 0], [2, 0]]),
+])
+def test_independent_lower_width_inherits_the_target_role(binary, source, before, after, lower_before, expected):
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+
+    track, style, resolve = source
+    line = track.lines[0]
+    track = replace(track, lines=[replace(line, chars=[replace(c, role_label="A") for c in line.chars])])
+    role = SubtitleStyleScheme(stroke_width_px=after, stroke_before_width_px=before,
+                               n3_font_inheritance=True, stroke2_enabled=False)
+    lower = dict(stroke_before_width_px=lower_before, ruby_stroke_width_px=None, ruby_latin_stroke_width_px=None)
+    style = replace(style, stroke_width_px=3, ruby_stroke_width_px=None, custom_style_schemes={"A": role},
+                    lower_ruby_follow_upper=False, lower_ruby_style=lower)
+    ir = lower_ir(binary, (track, style, resolve))
+    groups = ir["skia_layout"]["lines"][0]["ruby_groups"]
+    reading = next(group for group in groups if group.get("lower"))
+    assert reading["outlines"]["stroke"]["width"] == 6
+    assert reading["phase_outlines"] == expected
+    with SkiaRendererProcess(binary, selection=selection("raster")) as process:
+        configure(process, ir)
+        frames, _ = collect(process, [199, 450, 1900, 450])
+    assert np.array_equal(frames[1], frames[-1])
+
+
 def annotated_paint(style, layers, translucent=False):
     alpha = 'A0' if translucent else 'FF'
     colors_ = colors(f'#{alpha}FF0000', f'#{alpha}00FF00')

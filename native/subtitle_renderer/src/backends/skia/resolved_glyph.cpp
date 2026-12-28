@@ -74,12 +74,51 @@ SkPath ResolvedGlyphContext::outline(const SkPath& path, float width, bool inclu
     const auto build = [&] { return ::subtitle::skia::prepareOutlinePath(path, width, includeBody); };
     return resources ? resources->outline(path, width, includeBody, build) : build();
 }
+void ResolvedGlyphContext::setOutlines(
+        ::subtitle::skia::ResolvedCell& glyph, const QJsonObject& owner, float inner, float outer,
+        std::uint32_t before, std::uint32_t after, std::uint32_t before2, std::uint32_t after2,
+        bool protectBody, bool protectInner, bool expandOuter) const {
+    using ::subtitle::skia::SolidOutline;
+    float widths[2][2] = {{inner, outer}, {inner, outer}};
+    if (owner.contains("phase_outlines")) {
+        const auto phases = owner.value("phase_outlines").toArray();
+        if (phases.size() != 2) throw BackendError("Skia 描边宽度格式无效");
+        for (int i = 0; i < 2; ++i) {
+            const auto pair = phases[i].toArray();
+            if (pair.size() != 2) throw BackendError("Skia 描边宽度格式无效");
+            for (int layer = 0; layer < 2; ++layer) {
+                const double px = pair[layer].toDouble(-1) * dpr;
+                if (!std::isfinite(px) || px < 0 || px > (layer ? outer : inner) + 1e-3)
+                    throw BackendError("Skia 描边宽度超出布局范围");
+                widths[i][layer] = float(px);
+            }
+        }
+    }
+    const auto build = [&](float a, float b, bool fill, std::uint32_t unsung, std::uint32_t sung,
+                           bool protect, bool pose) -> std::optional<SolidOutline> {
+        const float wide = std::max(a, b);
+        if (wide <= 0) return std::nullopt;
+        SolidOutline result{outline(glyph.path, wide, fill), unsung, sung, protect, wide, pose, {}};
+        if (a != b) {
+            const float thin = std::min(a, b);
+            result.narrow = SolidOutline::Narrow{thin > 0 ? outline(glyph.path, thin, fill) : SkPath{},
+                                                 thin, b < a};
+        }
+        return result;
+    };
+    glyph.outline = build(widths[0][0], widths[1][0], !protectBody, before, after, protectBody, false);
+    const auto total = [&](int i) { return widths[i][1] > 0 ? widths[i][0] + widths[i][1] : 0.f; };
+    glyph.outerOutline = build(total(0), total(1), expandOuter, before2, after2, protectInner, expandOuter);
+}
+
 std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> ResolvedGlyphContext::scrambleAlphabet(
         int run, const ::subtitle::skia::ResolvedCell& cell, float embolden) {
     const float stroke = cell.outline ? cell.outline->width : 0.f;
     const float outer = cell.outerOutline ? cell.outerOutline->width : 0.f;
     const bool fillStroke = cell.outline && !cell.outline->protectBody;
-    auto& cached = scrambleFonts[{run, stroke, outer, fillStroke, embolden}];
+    const float thin = cell.outline && cell.outline->narrow ? cell.outline->narrow->width : 0.f;
+    const float thinOuter = cell.outerOutline && cell.outerOutline->narrow ? cell.outerOutline->narrow->width : 0.f;
+    auto& cached = scrambleFonts[{run, stroke, outer, fillStroke, embolden, thin, thinOuter}];
     if (cached) return cached;
     // ASCII 单字符直接读正文所用的精细轮廓和显式回退链。缺字不抽中 .notdef。
     auto alphabet = std::make_shared<::subtitle::skia::ScrambleAlphabet>();
@@ -96,7 +135,9 @@ std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> ResolvedGlyphContext::
             const auto ink = body.computeTightBounds();
             if (ink.isEmpty()) continue;
             alphabet->push_back({body, stroke ? outline(body, stroke, fillStroke) : SkPath{},
-                                 outer ? outline(body, outer) : SkPath{}, ink});
+                                 outer ? outline(body, outer) : SkPath{}, ink,
+                                 thin ? outline(body, thin, fillStroke) : SkPath{},
+                                 thinOuter ? outline(body, thinOuter) : SkPath{}});
             break;
         }
     }

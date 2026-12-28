@@ -16,6 +16,16 @@
 
 namespace subtitle::skia {
 namespace {
+template<class Cell>
+std::optional<std::array<float, 2>> glowOutlines(const Cell& cell) {
+    if (!hasPhaseOutlines(cell)) return {};
+    const auto width = [&](bool sung) {
+        auto* outline = silhouetteOutline(cell, sung);
+        return outline ? outline->phaseWidth(sung) : 0.f;
+    };
+    return std::array{width(false), width(true)};
+}
+
 void includeGlyphInk(SkRect& bounds, const ResolvedCell& cell) {
     if (cell.bitmap) bounds.join(cell.bitmap->box);
     else bounds.join(cell.path.computeTightBounds());
@@ -228,7 +238,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             if (needsPaintBounds) includeCellPaint(line.paintBounds, cell);
             if (needsTransitionInk) includeGlyphInk(line.transitionInk, cell);
             for (auto& glow : line.glow)
-                glow.appendCell(cell.path, glowPeak(cell.pivot));
+                glow.appendCell(cell.path, glowPeak(cell.pivot), {}, {}, {}, glowOutlines(cell));
             line.cells.push_back({cell.path, cell.left, cell.right, cell.startMs, cell.endMs,
                                   cell.before, cell.after, cell.wipePoints, cell.adjustedWipeEnd,
                                   cell.top, cell.bottom, cell.outline, cell.outerOutline, cell.pivot, cell.strokeFlashWidth,
@@ -245,7 +255,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 const auto peak = line.singingScale.peakMatrix(cell.pivot);
                 for (auto& layer : layers)
                     layer.appendCell(cell.path, peak, source.cells[index].glowGradients, group.images,
-                                     source.cells[index].glyphGlow);
+                                     source.cells[index].glyphGlow, glowOutlines(cell));
             }
             line.roleGlows.push_back({std::move(layers), group.cells});
         }
@@ -309,7 +319,8 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 for (auto& layer : preparedGlow.phases)
                     for (const auto& cell : group.cells)
                         layer.appendCell(cell.path, line.singingScale.puddingStrength > 0.f && !rubyUtopiaEntry
-                            ? SkMatrix::I() : glowPeak(cell.pivot), cell.glowGradients, group.glowImages, cell.glyphGlow);
+                            ? SkMatrix::I() : glowPeak(cell.pivot), cell.glowGradients, group.glowImages, cell.glyphGlow,
+                            glowOutlines(cell));
             }
             if (group.utopiaExitOwner && (!line.utopiaTransition.leave || *group.utopiaExitOwner >= line.followingDone.size()))
                 throw std::runtime_error("Skia 上注音 Utopia 退场归属无效");

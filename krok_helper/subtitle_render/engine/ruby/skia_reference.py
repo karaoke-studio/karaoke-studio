@@ -8,7 +8,7 @@ from krok_helper.messages import SourceMessage
 from ..text.skia_batch import TextMeasurementBatch
 from ..text.metric_snapshot import CellMetric
 from ..layout.line.skia_rows import RowFrame, fixed_row_frame
-from .lower_semantics import lower_style
+from .lower_semantics import lower_layout_style
 from .style_semantics import font_style_for_ruby_cell, ruby_script_stroke_style, ruby_stroke_width, ruby_stroke2_width
 
 
@@ -94,7 +94,7 @@ def measure_references(pairs, *, resolve_font, measure):
 
 def measure_annotated_rows(requests, *, resolve_font, measure):
     """Enclose stable upper/lower reference ink in each used source font box."""
-    active = [(style, ruby_script_stroke_style(lower_style(style), 'a'))
+    active = [(style, ruby_script_stroke_style(lower_layout_style(style), 'a'))
               for style, _metrics in requests if style.lower_ruby_enabled]
     references = iter(measure_references(active, resolve_font=resolve_font, measure=measure))
     frames = []
@@ -102,7 +102,7 @@ def measure_annotated_rows(requests, *, resolve_font, measure):
         frame = fixed_row_frame(style, metrics)
         if style.lower_ruby_enabled:
             reference = next(references)
-            lower = ruby_script_stroke_style(lower_style(style), 'a')
+            lower = ruby_script_stroke_style(lower_layout_style(style), 'a')
             # Outline drawing remains gated. Preserve the reference box rule
             # here so the spatial envelope has one owner when it is enabled.
             upper_edge = math.ceil((ruby_stroke_width(style)+ruby_stroke2_width(style))/2)

@@ -22,6 +22,122 @@ def panel(qtbot):
     return widget
 
 
+def test_role_stroke_sync_is_independent_and_round_trips(panel, tmp_path):
+    from krok_helper.subtitle_render.domain.models import (
+        SubtitleStyleScheme, rescale_scheme_font_sizes, style_to_dict,
+    )
+    from krok_helper.subtitle_render.project.load import ProjectLoadPlan
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
+    editor = panel._role_editor
+    style = Style(stroke_before_width_px=19, custom_style_schemes={
+        "A": SubtitleStyleScheme(stroke_width_px=8, stroke2_width_px=6, stroke2_enabled=True,
+                                 ruby_stroke_width_px=None, ruby_stroke2_width_px=None,
+                                 font_size_px=100, ruby_font_size_pct=50, n3_font_inheritance=True),
+    })
+    panel.set_style(style)
+    panel.set_roles(["A"])
+    panel.set_current_scheme_key("custom:A")
+    first, second = (editor.stroke_sync[layer] for layer in ("stroke", "stroke2"))
+    inner, outer = panel._stroke_width_spin, panel._stroke2_width_spin
+    editor._pick(1, "main", "stroke")
+    assert first.isVisible() and first.isChecked() and second.isChecked()
+    assert inner.value() == 8
+    first.click()
+    assert editor._affected("stroke") == [(1, "main")]
+    assert editor._affected("stroke2") == [(0, "main"), (1, "main")]
+    assert (inner.value(), outer.value()) == (8, 6)
+    inner.setValue(0)
+    outer.setValue(4)
+    editor._pick(0, "main", "stroke2")
+    assert (inner.value(), outer.value()) == (8, 4)
+    assert second.isVisible() and second.isChecked() and not first.isChecked()
+    second.click()
+    outer.setValue(10)
+    editor._pick(1, "ruby", "stroke2")
+    assert panel._ruby_stroke_width_spin.value() == 0
+    assert panel._ruby_stroke2_width_spin.value() == 2
+    panel._ruby_stroke2_width_spin.setValue(3)
+    editor._pick(0, "ruby", "stroke2")
+    assert panel._ruby_stroke2_width_spin.value() == 5
+    editor._pick(1, "main", "stroke")
+    assert (inner.value(), outer.value()) == (0, 4)
+    assert panel.subtitle_style.stroke_before_width_px == 19
+    project = tmp_path / "widths.yurika"
+    save_render_project(project, {"style": style_to_dict(panel.subtitle_style)})
+    saved = ProjectLoadPlan.from_data(load_render_project(project)).style
+    restored = saved.custom_style_schemes["A"]
+    assert (restored.stroke_before_width_px, restored.stroke2_before_width_px) == (0, 4)
+    assert restored.ruby_stroke2_before_width_px == 3
+    assert restored.ruby_stroke2_width_px is None
+    doubled = rescale_scheme_font_sizes(restored, 1080, 2160)
+    assert (doubled.stroke_before_width_px, doubled.stroke2_before_width_px) == (0, 8)
+    assert doubled.ruby_stroke2_before_width_px == 6
+    panel.set_style(saved)
+    panel.set_current_scheme_key("custom:A")
+    editor._pick(1, "main", "stroke2")
+    second.click()
+    editor._pick(0, "main", "stroke")
+    assert (inner.value(), outer.value()) == (8, 4)
+    first.click()
+    editor._pick(1, "main", "stroke")
+    assert (inner.value(), outer.value()) == (8, 4)
+    assert first.isChecked() and second.isChecked()
+    role = panel.subtitle_style.custom_style_schemes["A"]
+    assert role.stroke_before_width_px is None and role.stroke2_before_width_px is None
+    assert role.ruby_stroke2_width_px == 3
+
+
+def test_old_role_widths_start_linked_and_latin_can_follow_each_phase(panel):
+    from krok_helper.subtitle_render.domain.models import style_from_dict
+
+    panel.set_style(style_from_dict({"stroke_width_px": 8, "stroke2_width_px": 4,
+                                     "stroke2_enabled": True}, legacy_project=True))
+    editor = panel._role_editor
+    editor._pick(0, "main", "stroke")
+    assert all(button.isChecked() for button in editor.stroke_sync.values())
+    editor.stroke_sync["stroke"].click()
+    editor._pick(1, "main", "stroke")
+    panel._stroke_width_spin.setValue(14)
+    editor.script._buttons["latin"].click()
+    assert panel._latin_stroke_width_spin.text() == "↳ 14"
+    panel._latin_stroke_width_spin.setValue(7)
+    editor._pick(0, "main", "stroke")
+    assert panel._latin_stroke_width_spin.text() == "↳ 8"
+    editor._pick(1, "main", "stroke")
+    assert panel._latin_stroke_width_spin.value() == 7
+    panel._latin_stroke_width_spin.setValue(0)
+    assert panel._latin_stroke_width_spin.text() == "↳ 14"
+    assert panel.subtitle_style.latin_stroke_before_width_px is None
+
+
+def test_title_uses_unsung_outline_widths():
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme, TitleOverlay
+    from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_overlay
+
+    role = SubtitleStyleScheme(stroke_width_px=8, stroke_before_width_px=0,
+                               stroke2_enabled=True, stroke2_width_px=5, stroke2_before_width_px=11)
+    title = resolve_title_overlay(Style(custom_style_schemes={"A": role}), TitleOverlay(scheme_name="A"))
+    assert (title.stroke_width_px, title.stroke2_width_px) == (0, 11)
+
+
+@pytest.mark.real_skia
+@pytest.mark.usefixtures("binary")
+def test_role_sample_targets_only_visible_outlines_in_each_phase(panel, qtbot):
+    panel.set_style(Style(stroke_width_px=14, stroke_before_width_px=0, stroke2_enabled=True,
+                          stroke2_width_px=0, stroke2_before_width_px=12, ruby_stroke_width_px=None,
+                          ruby_stroke2_width_px=None, ruby_stroke2_enabled=True, decoration_kind="none"))
+    canvas = panel._role_editor.canvas
+    sample = canvas.sample(0)
+    canvas._request()
+    qtbot.waitUntil(lambda: not sample.busy and bool(sample.masks), timeout=15000)
+    for subject in ("main", "ruby"):
+        assert (PHASES["before"], subject, "stroke") not in sample.masks
+        assert (PHASES["before"], subject, "stroke2") in sample.masks
+        assert (PHASES["after"], subject, "stroke") in sample.masks
+        assert (PHASES["after"], subject, "stroke2") not in sample.masks
+
+
 def test_all_paint_targets_and_font_views_are_non_mutating(panel):
     e = panel._role_editor
     panel.set_style(Style(ruby_colors_follow_main=True, stroke2_enabled=False))

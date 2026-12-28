@@ -695,16 +695,8 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                 throw BackendError("Skia 横排注音单元不能携带竖排范围");
             }
             if (!glyph.path.isEmpty()) {
-                using namespace ::subtitle::skia;
-                // An opaque reading closes narrow counters like the main text does,
-                // so the outer outline cannot show through the inner one.
-                if (primary.width)
-                    glyph.outline = SolidOutline{glyphs.outline(glyph.path, innerWidth, !protectFill), primary.before,
-                                                primary.after, protectFill, innerWidth};
-                if (secondary.width)
-                    glyph.outerOutline = SolidOutline{glyphs.outline(glyph.path, outerWidth), secondary.before,
-                                                     secondary.after,
-                                                     protectFill || protectPrimary, outerWidth};
+                glyphs.setOutlines(glyph, object, innerWidth, secondaryWidth, primary.before, primary.after,
+                                   secondary.before, secondary.after, protectFill, protectFill || protectPrimary);
             }
             if (const auto end = resolvedSkiaWipeEnd(cell, ir)) {
                 glyph.wipePoints = {{int(shiftedStart), 0.f}, {int(shiftedEnd), *end}};

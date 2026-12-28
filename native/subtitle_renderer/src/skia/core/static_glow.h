@@ -73,7 +73,8 @@ public:
     static std::vector<PreparedGlow> prepare(const StaticGlow&);
     void prepareBytePasses();
     void appendCell(const SkPath&, const SkMatrix& peak = SkMatrix::I(), const GlowGradients& gradients = {},
-                    const GlowImages& images = {}, std::array<bool, 2> glyphSpace = {});
+                    const GlowImages& images = {}, std::array<bool, 2> glyphSpace = {},
+                    std::optional<std::array<float, 2>> outlineWidths = {});
     bool visible(bool after) const;
     SkRect sourceBounds() const;
     Source createSource(SkCanvas&, const SkRect& transitionBounds = SkRect::MakeEmpty(),
@@ -96,7 +97,7 @@ public:
 
 private:
     PreparedGlow(const StaticGlow&, const GlowState&, std::optional<bool> phase);
-    SkPaint strokePaint() const;
+    SkPaint strokePaint(float width) const;
     Source makeSource(SkCanvas&, const SkRect&, SkColorType format, bool raster = false) const;
     std::uint32_t before_, after_;
     int radius_;
@@ -106,7 +107,13 @@ private:
     bool extendedColor_ = false;
     std::vector<sk_sp<SkImageFilter>> filters_;
     std::vector<sk_sp<SkImageFilter>> byteFilters_;
-    struct Cell { SkPath path; GlowGradients gradients; GlowImages images; std::array<bool, 2> glyphSpace; };
+    struct Cell {
+        std::array<SkPath, 2> paths;
+        std::array<float, 2> widths;
+        GlowGradients gradients;
+        GlowImages images;
+        std::array<bool, 2> glyphSpace;
+    };
     std::vector<Cell> cells_;
     std::array<bool, 2> hasGradient_{};
     SkRect ink_ = SkRect::MakeEmpty();

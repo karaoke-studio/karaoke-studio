@@ -221,6 +221,10 @@ from krok_helper.subtitle_render.engine.ruby.style_semantics import (
 )
 from krok_helper.subtitle_render.domain.models import (
     FONT_EMBOLDEN_FIELDS,
+    STROKE_BEFORE_FIELDS,
+    STROKE_WIDTH_SLOTS,
+    before_stroke_style,
+    stroke_width_synced,
     effective_font_embolden_px,
     N3_FONT_INHERITANCE_FIELDS,
     PRESET_REFERENCE_HEIGHT,
@@ -390,6 +394,7 @@ _FONT_WEIGHT_LABELS = {
 }
 _FONT_CARD_FIELDS: tuple[str, ...] = (
     *FONT_EMBOLDEN_FIELDS,
+    *STROKE_BEFORE_FIELDS,
     # 主文字·日文
     "font_family",
     "font_size_px",
@@ -2082,12 +2087,38 @@ class PropertyPanel(ParticleControls, QWidget):
         else:
             self._update_style(**changes)
 
+    def _on_stroke_sync_toggled(self, layer: str, checked: bool) -> None:
+        if self._syncing:
+            return
+        merged = self._merged_scheme_style()
+        if checked == stroke_width_synced(merged, layer):
+            return
+        slots = STROKE_WIDTH_SLOTS[layer]
+        if not checked:
+            # Copy raw slots, including "follow" and "proportional", without
+            # pinning their current pixel values.
+            changes = {before: getattr(merged, after) for after, before in slots.items()}
+        else:
+            changes = dict.fromkeys(slots.values())
+            if self._current_color_state_key() == "before":
+                widths = {after: getattr(merged, before) for after, before in slots.items()}
+                changes.update(self._scheme_local_inheritance_changes(
+                    *(name for name, value in widths.items() if value is None)
+                ))
+                changes.update(widths)
+        self._update_style(**changes)
+
     def _on_font_stroke_width_changed(
         self, field_name: str, value: int, *, inherit_zero: bool = False
     ) -> None:
         if self._syncing:
             return
         resolved: Optional[int] = None if inherit_zero and value == 0 else int(value)
+        if self._current_color_state_key() == "before":
+            layer = "stroke2" if "stroke2" in field_name else "stroke"
+            if not stroke_width_synced(self._merged_scheme_style(), layer):
+                self._update_style(**{STROKE_WIDTH_SLOTS[layer][field_name]: resolved})
+                return
         changes: dict[str, object] = {field_name: resolved}
         if resolved is None:
             changes.update(self._scheme_local_inheritance_changes(field_name))
@@ -2530,6 +2561,7 @@ class PropertyPanel(ParticleControls, QWidget):
             widths = (prefix + "stroke_width_px", prefix + "stroke2_width_px")
             changes = self._scheme_local_inheritance_changes(*widths)
             changes.update(dict.fromkeys(widths))
+            changes.update(dict.fromkeys(prefix + f"{layer}_before_width_px" for layer in STROKE_WIDTH_SLOTS))
             changes[pct_field] = self._ruby_size_pct_for(merged, size)
             self._update_style(**changes)
         else:
@@ -5561,6 +5593,8 @@ class PropertyPanel(ParticleControls, QWidget):
                 line_text = "".join(chars)
                 found = True
         style = style_for_role(self._style, role)
+        if self._current_color_state_key() == "before":
+            style = before_stroke_style(style)
         if self._current_color_subject_key() == "ruby":
             from krok_helper.subtitle_render.engine.ruby.style_semantics import (
                 font_style_for_ruby_cell, ruby_stroke2_width,
@@ -6742,13 +6776,16 @@ class PropertyPanel(ParticleControls, QWidget):
     def _sync_font_stroke_controls(self) -> None:
         if not hasattr(self, "_font_stroke_controls"):
             return
-        main_width = int(self._scheme_value("stroke_width_px"))
-        main_enabled = bool(self._scheme_value("stroke2_enabled"))
-        main_width2 = int(self._scheme_value("stroke2_width_px"))
+        merged = self._merged_scheme_style()
+        if self._current_color_state_key() == "before":
+            merged = before_stroke_style(merged)
+        main_width = merged.stroke_width_px
+        main_enabled = merged.stroke2_enabled
+        main_width2 = merged.stroke2_width_px
 
-        latin_width_value = self._scheme_value("latin_stroke_width_px")
-        latin_enabled_value = self._scheme_value("latin_stroke2_enabled")
-        latin_width2_value = self._scheme_value("latin_stroke2_width_px")
+        latin_width_value = merged.latin_stroke_width_px
+        latin_enabled_value = merged.latin_stroke2_enabled
+        latin_width2_value = merged.latin_stroke2_width_px
         latin_width = 0 if latin_width_value is None else int(latin_width_value)
         latin_enabled = (
             False if latin_enabled_value is None else bool(latin_enabled_value)
@@ -6757,13 +6794,12 @@ class PropertyPanel(ParticleControls, QWidget):
             0 if latin_width2_value is None else int(latin_width2_value)
         )
 
-        merged = self._merged_scheme_style()
         ruby_width = ruby_stroke_width(merged)
         ruby_enabled = ruby_stroke2_enabled(merged)
         ruby_width2 = ruby_stroke2_width_value(merged)
-        ruby_latin_width_value = self._scheme_value("ruby_latin_stroke_width_px")
-        ruby_latin_enabled_value = self._scheme_value("ruby_latin_stroke2_enabled")
-        ruby_latin_width2_value = self._scheme_value("ruby_latin_stroke2_width_px")
+        ruby_latin_width_value = merged.ruby_latin_stroke_width_px
+        ruby_latin_enabled_value = merged.ruby_latin_stroke2_enabled
+        ruby_latin_width2_value = merged.ruby_latin_stroke2_width_px
         values = {
             ("main", "japanese"): (main_width, main_enabled, main_width2),
             ("main", "latin"): (latin_width, latin_enabled, latin_width2),

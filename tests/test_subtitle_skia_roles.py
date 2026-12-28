@@ -28,6 +28,70 @@ def colors(before,after):
                          after=KaraokeColorState(text=PaintFill(color=after)))
 
 
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+@pytest.mark.parametrize("before,after", [((0, 0), (10, 6)), ((6, 10), (0, 0)), ((2, 12), (10, 4))])
+def test_role_outline_widths_follow_the_wipe_and_seek(binary, application, target, before, after):
+    from test_subtitle_skia_protocol import sample
+
+    track, style = sample()
+    track = replace(track, lines=[TimingLine(chars=[TimingChar("H", 1000, role_label="A")], end_ms=2000)])
+    ink = KaraokeColorState(text=PaintFill(color="#FFFFFF"), stroke=PaintFill(color="#FF0000"),
+                            stroke2=PaintFill(color="#0000FF"))
+    role = SubtitleStyleScheme(
+        stroke_width_px=after[0], stroke2_width_px=after[1], stroke2_enabled=True,
+        stroke_before_width_px=before[0], stroke2_before_width_px=before[1],
+        karaoke_colors=KaraokeColors(before=ink, after=ink),
+    )
+    # A global Latin override for the unsung phase must not displace the
+    # legacy role's own inherited Latin widths.
+    style = replace(style, custom_style_schemes={"A": role}, font_size_px=96,
+                    stroke_width_px=1, latin_stroke_width_px=None,
+                    stroke_before_width_px=2, latin_stroke_before_width_px=3)
+    ir = ir_for(binary, (track, style))
+    assert ir["skia_layout"]["lines"][0]["cells"][0]["phase_outlines"] == [list(before), list(after)]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, fps=60)
+        (first, middle, last, replay), _ = collect(process, [750, 1500, 2250, 1500])
+    assert np.array_equal(middle, replay)
+    # Both halves of the very same glyph must match their respective static
+    # phase, including the case where the total extent stays constant.
+    _, x = np.nonzero((first[..., 3] > 128) | (last[..., 3] > 128))
+    center = (int(x.min()) + int(x.max())) // 2
+    assert np.array_equal(middle[:, :center - 5], last[:, :center - 5])
+    assert np.array_equal(middle[:, center + 5:], first[:, center + 5:])
+    for channel, layer in ((0, 0), (2, 1)):
+        def area(frame):
+            return np.count_nonzero((frame[..., channel] > 220) & (frame[..., 1] < 25) & (frame[..., 3] > 127))
+        assert (area(first) > area(last)) == (before[layer] > after[layer])
+        assert min(area(first), area(last)) < area(middle) < max(area(first), area(last))
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_role_ruby_outline_phase_inheritance_and_independent_latin(binary, application, target):
+    from test_subtitle_skia_protocol import sample
+
+    track, style = sample()
+    track = replace(track, lines=[TimingLine(chars=[TimingChar("H", 1000, role_label="A")], end_ms=2000)],
+                    rubies=[RubyAnnotation(kanji="H", reading="H", pos_start_ms=1000, pos_end_ms=2000)])
+    role = SubtitleStyleScheme(
+        n3_font_inheritance=True, font_size_px=96, ruby_font_size_pct=50,
+        stroke_width_px=8, stroke2_enabled=True, stroke2_width_px=4,
+        stroke_before_width_px=0, stroke2_before_width_px=0,
+        ruby_latin_stroke_width_px=11, ruby_latin_stroke2_before_width_px=3,
+    )
+    style = replace(style, custom_style_schemes={"A": role})
+    ir = ir_for(binary, (track, style), dpr=1.5)
+    line = ir["skia_layout"]["lines"][0]
+    assert line["cells"][0]["phase_outlines"] == [[0, 0], [8, 4]]
+    assert line["ruby_groups"][0]["phase_outlines"] == [[0, 3], [11, 2]]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, fps=60, dpr=1.5)
+        frames, _ = collect(process, [750, 1500, 2250])
+    top = min(np.nonzero(frame[..., 3] > 128)[0].min() for frame in frames)
+    areas = [np.count_nonzero(frame[top:top + 45, :, 3] > 128) for frame in frames]
+    assert 0 < areas[0] < areas[1] < areas[2]
+
+
 def role_outline_palette():
     return KaraokeColors(
         before=KaraokeColorState(text=PaintFill(color='#F4E7C0'), stroke=PaintFill(color='#48207C'),

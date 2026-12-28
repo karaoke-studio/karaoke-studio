@@ -17,8 +17,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import FluentIcon as FIF
-from qfluentwidgets import LineEdit, PushButton, ToolButton, setCustomStyleSheet
+from qfluentwidgets import CheckBox, LineEdit, PushButton, ToolButton, setCustomStyleSheet
 
+from krok_helper.subtitle_render.domain.models import before_stroke_style, stroke_width_synced
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     font_style_for_ruby_cell,
     ruby_latin_inherited_widths,
@@ -343,11 +344,11 @@ class RoleEditor(QWidget):
                 button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._scope = {}
         for first, _enabled, second in host._font_stroke_controls.values():
-            self._watch(first, "geometry")
-            self._watch(second, "geometry")
+            self._watch(first, "stroke")
+            self._watch(second, "stroke2")
         for spin in (self.quick_size, self.ruby_pixels, *(c[1] for c in host._ruby_font_size_ratio_controls.values())):
             self._watch(spin, "size")
-        self._watch(self.ruby_size_row, "geometry")
+        self._watch(self.ruby_size_row, "both")
         self._ruby_rows = (self.ruby_size_row, host._ruby_color_actions_row)
         host._ruby_color_actions_row.installEventFilter(self)
         self._watch(host._glow_strength_field, "all")
@@ -461,6 +462,14 @@ class RoleEditor(QWidget):
             self.buttons["stroke"].add_value(first)
             row.addWidget(enabled)
             self.buttons["stroke2"].add_value(second)
+        self.stroke_sync = {}
+        for layer, label in (("stroke", "同步描边 1 宽度"), ("stroke2", "同步描边 2 宽度")):
+            sync = caption(CheckBox("同步宽度", self.quick))
+            bind(sync.setAccessibleName, label)
+            bind(sync.setToolTip, "同步本角色这一层描边的走字前后宽度。重新勾选时，主文字和注音都沿用当前一侧的宽度。")
+            sync.toggled.connect(lambda on, key=layer: host._on_stroke_sync_toggled(key, on))
+            row.addWidget(sync)
+            self.stroke_sync[layer] = sync
         self.font_summary = _FontLabel(self.quick)
         self.font_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.font_summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -626,8 +635,10 @@ class RoleEditor(QWidget):
                 ):
                     affected.append((1, "ruby"))
             return affected
-        if scope == "geometry":
-            return [(0, c.subject), (1, c.subject)]
+        if scope in self.stroke_sync:
+            if stroke_width_synced(c.role_style, scope):
+                return [(0, c.subject), (1, c.subject)]
+            return [(c.column, c.subject)]
         both = scope in ("both", "all") or (
             scope == "decoration" and c.role_style.decoration_before_sync
         )
@@ -694,7 +705,8 @@ class RoleEditor(QWidget):
             self.slider.setValue(value)
         self.size_label.setText(f"{value}% · {pixels} px" if ratio else f"{value} px")
         h = self.host
-        latin_widths = ruby_latin_inherited_widths(c.role_style)
+        selected = before_stroke_style(c.role_style) if c.phase == "before" else c.role_style
+        latin_widths = ruby_latin_inherited_widths(selected)
         for subject, spin in (("main", h._font_latin_size_spin), ("ruby", h._ruby_font_latin_size_spin)):
             spin.setSpecialValueText(
                 t("随日文 {value} px", value=font_pixels(c.role_style, subject, "japanese"))
@@ -779,7 +791,11 @@ class RoleEditor(QWidget):
             button.setChecked(layer == key)
             button.update()
         self._show_details()
-        self.quick.setVisible(layer in ("text", "stroke2"))
+        self.quick.setVisible(layer in ("text", "stroke", "stroke2"))
+        for key, sync in self.stroke_sync.items():
+            with QSignalBlocker(sync):
+                sync.setChecked(stroke_width_synced(c.role_style, key))
+            sync.setVisible(layer == key)
         self.font_summary.setText(font.font_family)
         self.font_summary.setToolTip(self.font_summary.text())
         self.font_summary.setVisible(layer == "text")
@@ -811,6 +827,8 @@ class RoleEditor(QWidget):
             for edit, text in zip(self.edits, self.canvas.texts[script]):
                 edit.setText(text)
         phase = h._current_color_state_key()
+        if phase != self.canvas.phase:
+            h._sync_subtitle_scheme_controls({"stroke"})
         self.color_target.setText(
             color_label(phase, h._current_color_subject_key(), h._current_color_layer_key())
         )

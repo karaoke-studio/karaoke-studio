@@ -117,33 +117,43 @@ std::vector<PreparedGlow> PreparedGlow::prepare(const StaticGlow& spec) {
     return layers;
 }
 
-SkPaint PreparedGlow::strokePaint() const {
+SkPaint PreparedGlow::strokePaint(float width) const {
     SkPaint stroke;
     stroke.setStyle(SkPaint::kStroke_Style);
     // Glyphs use round joins, but geometric lamps retain their pointed tips.
     stroke.setStrokeJoin(join_);
     if (join_ == SkPaint::kMiter_Join) stroke.setStrokeMiter(10.f);
-    stroke.setStrokeWidth(strokeWidth_);
+    stroke.setStrokeWidth(width);
     return stroke;
 }
 
 void PreparedGlow::appendCell(const SkPath& path, const SkMatrix& peak, const GlowGradients& gradients,
-                              const GlowImages& images, std::array<bool, 2> glyphSpace) {
+                              const GlowImages& images, std::array<bool, 2> glyphSpace,
+                              std::optional<std::array<float, 2>> outlineWidths) {
     if (path.isEmpty()) {
         cells_.emplace_back();
         return;
     }
-    bool fill = false;
-    auto outline = skpathutils::FillPathWithPaint(path, strokePaint(), &fill);
-    if (!fill || !outline.isFinite()) throw std::runtime_error("Skia 字幕光晕轮廓无效");
-    const auto bounds = outline.computeTightBounds();
+    // The two masks may still share a blur pass. Only their source paths
+    // depend on which outline touches the halo in this phase.
+    const auto build = [&](float width) {
+        bool fill = false;
+        auto outline = skpathutils::FillPathWithPaint(path, strokePaint(width), &fill);
+        if (!fill || !outline.isFinite()) throw std::runtime_error("Skia 字幕光晕轮廓无效");
+        return outline;
+    };
+    const float a = outlineWidths ? (*outlineWidths)[0] + radius_ : strokeWidth_;
+    const float b = outlineWidths ? (*outlineWidths)[1] + radius_ : strokeWidth_;
+    auto before = build(a);
+    auto after = a == b ? before : build(b);
+    const auto bounds = (a >= b ? before : after).computeTightBounds();
     ink_.join(bounds);
     // Singing scales monotonically between identity and its peak. A scaled
     // outline bounds the fixed-width stroke of the scaled glyph from outside.
     if (!peak.isIdentity()) ink_.join(peak.mapRect(bounds));
     for (std::size_t phase = 0; phase < gradients.size(); ++phase)
         hasGradient_[phase] |= bool(gradients[phase]) || bool(images[phase]);
-    cells_.push_back({std::move(outline), gradients, images, glyphSpace});
+    cells_.push_back({{std::move(before), std::move(after)}, {a, b}, gradients, images, glyphSpace});
 }
 
 SkRect PreparedGlow::sourceBounds() const {
@@ -198,7 +208,7 @@ void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std
                             const SkPath* posed, float opacity, bool vertical, bool reverse, bool sampleCoverage,
                             const SkMatrix* pose) const {
     const auto& cell = cells_[index];
-    const auto& path = posed ? *posed : cell.path;
+    const auto& path = posed ? *posed : cell.paths[after];
     if (!visible(after) || path.isEmpty() || opacity <= 0) return;
     if (edge && !posed) {
         const auto bounds = path.getBounds();
@@ -218,7 +228,7 @@ void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std
         // Split the blur source at pixel boundaries to keep the shared edge covered.
         clipViewportWipe(canvas, clip, 0.f);
     }
-    auto paint = posed ? strokePaint() : SkPaint{};
+    auto paint = posed ? strokePaint(cell.widths[after]) : SkPaint{};
     paint.setAntiAlias(true);
     auto shader = cellShader(cell, after);
     if (shader && pose && cell.glyphSpace[after]) shader = shader->makeWithLocalMatrix(*pose);
@@ -226,7 +236,7 @@ void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std
     if (opacity < 1.f) paint.setAlphaf(paint.getAlphaf() * opacity);
     if (sampleCoverage && posed && !shader) {
         paint.setStyle(SkPaint::kFill_Style);
-        drawSamplePatternPath(canvas, prepareOutlinePath(*posed, strokeWidth_), paint, true);
+        drawSamplePatternPath(canvas, prepareOutlinePath(*posed, cell.widths[after]), paint, true);
     } else {
         paint.setShader(std::move(shader));
         canvas.drawPath(path, paint);
@@ -235,7 +245,7 @@ void PreparedGlow::drawCell(SkCanvas& canvas, std::size_t index, bool after, std
 
 void PreparedGlow::drawCellWithShader(SkCanvas& canvas, std::size_t index, bool after,
                                      const sk_sp<SkShader>& shader, float opacity) const {
-    const auto& path = cells_[index].path;
+    const auto& path = cells_[index].paths[after];
     if (!shader || (phase_ && *phase_ != after) || path.isEmpty()) return;
     SkPaint paint;
     paint.setAntiAlias(true);
@@ -389,10 +399,12 @@ void PreparedGlow::compositeCanonical(SkCanvas& canvas, const Source& mask) cons
 
 void PreparedGlow::compositeTransformedCell(SkCanvas& canvas, std::size_t index, bool after,
                                             std::optional<float> edge, const SkMatrix& transform, float opacity) const {
-    const auto& path = cells_[index].path;
+    const auto& path = cells_[index].paths[after];
     if (!visible(after) || opacity <= 0 || path.isEmpty()) return;
     const float margin = 3.f * radius_ + 2.f;
-    const auto bounds = path.getBounds().makeOutset(margin, margin);
+    auto bounds = path.getBounds();
+    if (edge && after && visible(false)) bounds.join(cells_[index].paths[0].getBounds());
+    bounds.outset(margin, margin);
     // A drip shears an opaque, unscaled glyph. Use the same floating-point
     // blur before the shear so dark glow edges agree on both devices.
     const bool opaqueShear = opacity == 1.f && transform.getScaleX() == 1.f && transform.getSkewY() != 0.f;

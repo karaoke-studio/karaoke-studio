@@ -20,6 +20,7 @@ from krok_helper.subtitle_render.domain.models import (
     TITLE_TIMING_FIELDS,
     LyricsLayout,
     Style,
+    before_stroke_style,
     TitleOverlay,
     migrate_title_char_role_labels,
     migrate_title_guide_symbols,
@@ -156,7 +157,7 @@ def resolve_title_overlay(
         scheme_name = TITLE_SCHEME_NAME
     changes: dict[str, object] = title_timing_changes(style, title)
     if scheme_name in style.custom_style_schemes:
-        merged = style_for_role(style, scheme_name)
+        merged = before_stroke_style(style_for_role(style, scheme_name))
         colors = effective_karaoke_colors(merged).before
         changes.update(
             font_family=merged.font_family,
@@ -272,7 +273,7 @@ def resolve_title_role_overlay(
     """Resolve a title character role into its static title appearance."""
     if not role_label or role_label not in style.custom_style_schemes:
         return base
-    merged = style_for_role(style, role_label)
+    merged = before_stroke_style(style_for_role(style, role_label))
     colors = effective_karaoke_colors(merged).before
     layout_source = title_layout(style, base)
     role = replace(

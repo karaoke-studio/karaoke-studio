@@ -43,16 +43,19 @@ def font_pixels(style, subject, script):
 def marked_style(style: Style, part: str) -> Style:
     """Use Skia itself to separate touching outlines, even when paints match.
 
-    The two times in the ink pass encode main and ruby respectively. Outline
-    geometry is independent of singing phase. Effects have phase-specific
-    geometry, so use a separate pass per subject with both time samples.
+    When outlines differ, each subject needs both time samples. Otherwise
+    share a single ink pass between the main text and the reading.
     """
     black, red, green, blue = (PaintFill(color=c) for c in ("#000000", "#FF0000", "#00FF00", "#0000FF"))
     off = KaraokeColorState(black, black, black, black, black)
     ink = KaraokeColorState(red, green, blue, black, black)
     effects = KaraokeColorState(black, black, black, red, green)
-    if part == "ink":
-        main, ruby = KaraokeColors(ink, off), KaraokeColors(off, ink)
+    if part.startswith("ink"):
+        if part == "ink":
+            main, ruby = KaraokeColors(ink, off), KaraokeColors(off, ink)
+        else:
+            main = KaraokeColors(ink, ink) if part == "ink_main" else KaraokeColors(off, off)
+            ruby = KaraokeColors(ink, ink) if part == "ink_ruby" else KaraokeColors(off, off)
         style = replace(
             style,
             decoration_kind="none",
@@ -141,7 +144,9 @@ class RoleSample:
             return
         self.key = key
         self.clip = clip
-        self.pending = [] if wipe else (["ink"] if fonts else ["ink", "main", "ruby"])
+        separate = style.stroke_before_width_px is not None or style.stroke2_before_width_px is not None
+        ink = ["ink_main", "ink_ruby"] if separate else ["ink"]
+        self.pending = [] if wipe else ink + ([] if fonts else ["main", "ruby"])
         self.index.clear()
         if wipe:
             clip = replace(clip, times_ms=tuple(range(1000, 2001, 50)))
@@ -191,8 +196,8 @@ class RoleSample:
             return
         for i, frame in enumerate(loop.images):
             rgb = _rgba(frame)[y - dy : y - dy + h, x - dx : x - dx + w]
-            subject = ("main", "ruby")[i] if part == "ink" else part
-            layers = LAYERS[:3] if part == "ink" else LAYERS[3:]
+            subject = ("main", "ruby")[i] if part == "ink" else part.removeprefix("ink_")
+            layers = LAYERS[:3] if part.startswith("ink") else LAYERS[3:]
             for channel, layer in enumerate(layers):
                 values = rgb[:, :, channel]
                 ys, xs = np.nonzero(values > 12)
@@ -202,12 +207,11 @@ class RoleSample:
                 rect = QRectF(a + x, b + y, c - a, d - b)
                 others = (rgb[b:d, a:c, other] for other in range(3) if other != channel)
                 mask = LayerMask(values[b:d, a:c].copy(), rect, np.maximum(*others))
-                if part == "ink":
+                if part.startswith("ink"):
                     self.boxes[subject] = self.boxes.get(subject, QRectF()).united(rect)
-                    for time in PHASES.values():
-                        self.masks[time, subject, layer] = mask
-                else:
-                    self.masks[loop.times[i], subject, layer] = mask
+                times = PHASES.values() if part == "ink" else (loop.times[i],)
+                for time in times:
+                    self.masks[time, subject, layer] = mask
 
     def candidates(self, time, px, py, tolerance):
         """Prefer coverage under the pointer. Adjacent layers stay accessible."""

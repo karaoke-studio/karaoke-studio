@@ -626,7 +626,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const bool after = !atFront && progress == 1;
         // The outer vector silhouette and protected rings move with the glyph.
         const bool poseStroke = drawOutline && animatedInk && (stroke->protectBody || stroke->poseWithGlyph);
-        const auto posedStroke = poseStroke ? std::optional(path.makeTransform(transform.matrix)) : std::nullopt;
+        const bool separatePaths = drawOutline && (stroke->narrow ||
+            (layer == Layer::OuterOutline && stroke->protectBody && cell.outline && cell.outline->narrow));
         const auto phasePaint = [&](bool sung) {
             auto shader = animatedInk ? poseGlyphShader(shaders[sung], glyph[sung], &transform.matrix)
                                       : shaders[sung];
@@ -643,14 +644,18 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                                   *shineCenter, fx.em, fx.shine, line.vertical, line.wipeRightToLeft);
         };
         const auto draw = [&](bool sung, sk_sp<SkShader> split = nullptr) {
+            const float width = drawOutline ? stroke->phaseWidth(sung) : 0.f;
+            if (drawOutline && width <= 0) return;
+            const auto& inkPath = drawOutline ? stroke->phasePath(sung) : cell.path;
+            const auto posedStroke = poseStroke ? std::optional(inkPath.makeTransform(transform.matrix)) : std::nullopt;
             if (drawOutline && stroke->protectBody) {
                 const auto& body = animatedInk ? *animatedInk : cell.path;
                 canvas.clipPath(body, SkClipOp::kDifference, true);
-                if (layer == Layer::OuterOutline && cell.outline) {
-                    auto inner = cell.outline->path;
+                if (layer == Layer::OuterOutline && cell.outline && cell.outline->phaseWidth(sung) > 0) {
+                    auto inner = cell.outline->phasePath(sung);
                     if (animatedInk)
                         inner = poseStroke ? inner.makeTransform(transform.matrix)
-                                              : prepareOutlinePath(body, cell.outline->width);
+                                              : prepareOutlinePath(body, cell.outline->phaseWidth(sung));
                     canvas.clipPath(inner, SkClipOp::kDifference, true);
                 }
             }
@@ -677,7 +682,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 const float fixed = std::floor(opacity * opacitySteps) / opacitySteps;
                 SkPaint fade;
                 fade.setColorFilter(byteOpacityFilter(fixed * 255.f));
-                drawSupersampledSolidPath(canvas, path, paint, fade);
+                drawSupersampledSolidPath(canvas, inkPath, paint, fade);
                 return;
             }
             if (opacity < 1.f) paint.setAlphaf(paint.getAlphaf() * opacity);
@@ -685,7 +690,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             // contributes more than one rounded alpha step.
             if ((rubyExitFade || (fadeBeforeSpin && opacity * 255.f >= 1.5f))
                 && opacity < .125f && !transform.transformed && !shader) {
-                drawSamplePatternPath(canvas, path, paint, true);
+                drawSamplePatternPath(canvas, inkPath, paint, true);
                 return;
             }
             // Near the start of a spin, a one-byte change in edge coverage
@@ -694,22 +699,22 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 && (rubyUtopiaEntry || (entrySpin && drawOutline)
                     || (lineSpins && cell.outerOutline && cell.outerOutline->poseWithGlyph))) {
                 const auto posed = posedStroke ? *posedStroke
-                    : drawOutline ? prepareOutlinePath(*animatedInk, stroke->width) : *animatedInk;
+                    : drawOutline ? prepareOutlinePath(*animatedInk, width) : *animatedInk;
                 drawSamplePatternPath(canvas, posed, paint, true);
                 return;
             }
             if (animatedInk) {
                 if (posedStroke) canvas.drawPath(*posedStroke, paint);
-                else if (drawOutline) drawFixedOutline(canvas, *animatedInk, paint, stroke->width);
+                else if (drawOutline) drawFixedOutline(canvas, *animatedInk, paint, width);
                 else drawPosedGlyphPath(canvas, *animatedInk, paint);
                 return;
             }
             if (!transform.transformed) {
-                canvas.drawPath(path, paint);
+                canvas.drawPath(inkPath, paint);
                 return;
             }
             canvas.concat(transform.matrix); // Clips stay in line space.
-            drawPosedGlyphPath(canvas, path, paint);
+            drawPosedGlyphPath(canvas, inkPath, paint);
         };
         const bool whole = cell.roleNoWipe.value_or(line.noWipe);
         // Only the front is shared. Adjacent glyphs keep their own soft edge
@@ -730,17 +735,34 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 return shader ? shader : SkShaders::Color(color);
             };
             SkAutoCanvasRestore keep(&canvas, true);
-            draw(false, roleWavePaint(phaseShader(false, drawOutline ? stroke->before : cell.before),
-                                      phaseShader(true, drawOutline ? stroke->after : cell.after),
-                                      clipEdge, line.vertical ? center.x() : center.y(), role.em, wave,
-                                      tMs, line.vertical, line.wipeRightToLeft, feather ? featherHalf : 0.f));
+            const auto wavePaint = [&](sk_sp<SkShader> a, sk_sp<SkShader> b) {
+                return roleWavePaint(std::move(a), std::move(b), clipEdge, line.vertical ? center.x() : center.y(),
+                                     role.em, wave, tMs, line.vertical, line.wipeRightToLeft, feather ? featherHalf : 0.f);
+            };
+            auto left = phaseShader(false, drawOutline ? stroke->before : cell.before);
+            auto right = phaseShader(true, drawOutline ? stroke->after : cell.after);
+            if (!separatePaths) {
+                draw(false, wavePaint(left, right));
+            } else {
+                // A single split shader cannot change the geometry. Composite the
+                // two complementary wave masks in premultiplied colour.
+                auto clear = SkShaders::Color(SK_ColorTRANSPARENT);
+                canvas.saveLayer(nullptr, nullptr);
+                canvas.save();
+                draw(false, wavePaint(left, clear));
+                canvas.restore();
+                SkPaint plus;
+                plus.setBlendMode(SkBlendMode::kPlus);
+                canvas.saveLayer(nullptr, &plus);
+                draw(true, wavePaint(clear, right));
+            }
             return;
         }
         if (feather) {
-            SkRect cellBox = posedStroke ? posedStroke->computeTightBounds()
+            SkRect cellBox = poseStroke ? path.makeTransform(transform.matrix).computeTightBounds()
                 : (animatedInk ? animatedInk->computeTightBounds() : path.computeTightBounds());
             if (!cellBox.isEmpty()) {
-                const float extraPad = (drawOutline && animatedInk && !posedStroke) ? (stroke->width + 4.f) : 4.f;
+                const float extraPad = (drawOutline && animatedInk && !poseStroke) ? (stroke->width + 4.f) : 4.f;
                 cellBox.outset(extraPad, extraPad);
                 const float boxLo = line.vertical ? cellBox.top() : cellBox.left();
                 const float boxHi = line.vertical ? cellBox.bottom() : cellBox.right();
@@ -776,7 +798,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         // Most frames have just one active glyph. Rasterize each of its
         // layers once, with no offscreen surface and no moving path clip.
         const auto matrix = canvas.getTotalMatrix();
-        if (!before && !after && !transform.transformed && opacity == 1.f && matrix.isTranslate()) {
+        if (!separatePaths && !before && !after && !transform.transformed && opacity == 1.f && matrix.isTranslate()) {
             SkAutoCanvasRestore restore(&canvas, drawOutline && stroke->protectBody);
             const auto cut = localWipeEdge(matrix, clipEdge, line.vertical);
             auto split = hardWipePaint(path.getBounds(), cut, line.vertical, line.wipeRightToLeft,
@@ -1398,11 +1420,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 // Band alpha, blend mode and the cell's opacity apply to the composed stack.
                 const float opacity = slice;
                 const auto& stroke = layer == 0 ? cell.outerOutline : cell.outline;
-                if (opacity <= 0 || (layer < 2 && !stroke)) return;
+                if (opacity <= 0 || (layer < 2 && (!stroke || stroke->phaseWidth(after) <= 0))) return;
                 SkAutoCanvasRestore keep(&target, true);
                 if (layer < 2 && stroke->protectBody) {
                     target.clipPath(cell.path, SkClipOp::kDifference, true);
-                    if (layer == 0 && cell.outline) target.clipPath(cell.outline->path, SkClipOp::kDifference, true);
+                    if (layer == 0 && cell.outline) target.clipPath(cell.outline->phasePath(after), SkClipOp::kDifference, true);
                 }
                 const auto shader = scanlineShader(cell, state, layer, after);
                 paint.setShader(shader);
@@ -1412,15 +1434,15 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 paint.setAlphaf(paint.getAlphaf() * opacity);
                 // The same posed outline as the body pass: fixed width around the posed glyph.
                 if (state.animatedInk) {
-                    if (layer < 2) drawFixedOutline(target, *state.animatedInk, paint, stroke->width);
+                    if (layer < 2) drawFixedOutline(target, *state.animatedInk, paint, stroke->phaseWidth(after));
                     else drawPosedGlyphPath(target, *state.animatedInk, paint);
                     paint.setBlender(nullptr);
                     return;
                 }
                 if (state.transform.transformed) {
                     target.concat(state.transform.matrix);
-                    drawPosedGlyphPath(target, layer < 2 ? stroke->path : cell.path, paint);
-                } else target.drawPath(layer < 2 ? stroke->path : cell.path, paint);
+                    drawPosedGlyphPath(target, layer < 2 ? stroke->phasePath(after) : cell.path, paint);
+                } else target.drawPath(layer < 2 ? stroke->phasePath(after) : cell.path, paint);
                 paint.setBlender(nullptr);
             });
     } else line.scanline.draw(canvas, line.cells, tMs, line.inkStart, line.inkTop,
@@ -1447,20 +1469,20 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         };
         for (const bool outer : {true, false}) {
             const auto& stroke = outer ? cell.outerOutline : cell.outline;
-            if (!stroke) continue;
+            if (!stroke || stroke->phaseWidth(sung) <= 0) continue;
             SkAutoCanvasRestore keep(&target, true);
             if (stroke->protectBody) {
                 target.clipPath(body, SkClipOp::kDifference, true);
                 if (outer && cell.outline) {
-                    const auto inner = state.animatedInk ? cell.outline->path.makeTransform(state.transform.matrix)
-                                                         : cell.outline->path;
+                    const auto inner = state.animatedInk ? cell.outline->phasePath(sung).makeTransform(state.transform.matrix)
+                                                         : cell.outline->phasePath(sung);
                     target.clipPath(inner, SkClipOp::kDifference, true);
                 }
             }
             setPaint(outer ? 0 : 1, stroke->before, stroke->after);
-            if (!state.animatedInk) target.drawPath(stroke->path, paint);
-            else if (stroke->protectBody) target.drawPath(stroke->path.makeTransform(state.transform.matrix), paint);
-            else drawFixedOutline(target, body, paint, stroke->width);
+            if (!state.animatedInk) target.drawPath(stroke->phasePath(sung), paint);
+            else if (stroke->protectBody) target.drawPath(stroke->phasePath(sung).makeTransform(state.transform.matrix), paint);
+            else drawFixedOutline(target, body, paint, stroke->phaseWidth(sung));
         }
         setPaint(2, cell.before, cell.after);
         if (state.transform.transformed) drawPosedGlyphPath(target, body, paint);

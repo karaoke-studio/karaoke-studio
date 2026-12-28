@@ -12,7 +12,7 @@ from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingLine
 from krok_helper.subtitle_render.engine.ruby.selection import (
     effective_ruby_for_target, ruby_target_indices,
 )
-from krok_helper.subtitle_render.engine.ruby.style_semantics import ruby_style_for_target_indices
+from krok_helper.subtitle_render.engine.ruby.style_semantics import ruby_style_for_target_indices, stroke_width_envelope
 from krok_helper.subtitle_render.engine.ruby.timing import ruby_visual_units_and_intervals
 from strange_uta_game.backend.infrastructure.parsers.romaji import (
     RomajiOptions, is_self_romanizable_kana, romanize_sentence_in_place,
@@ -27,7 +27,7 @@ class LowerRuby(RubyAnnotation):
 LOWER_APPEARANCE_FIELDS = frozenset(
     item.name for item in fields(SubtitleStyleScheme)
     if item.name.startswith("ruby_") and item.name != "ruby_gap_px"
-)
+) | {"stroke_before_width_px", "stroke2_before_width_px"}  # per-layer links for the standalone editor
 
 
 def _timed_parts(parts: list[str], original: list[str]) -> list[str]:
@@ -86,6 +86,16 @@ def lower_style(style: Style) -> Style:
     return replace(style, **{key: getattr(parsed, key) for key in payload}, **changes)
 
 
+def lower_layout_style(style: Style) -> Style:
+    """Reserve independent lower outlines after resolving the target's role."""
+    lower = lower_style(style)
+    if style.lower_ruby_follow_upper or not style.lower_ruby_style:
+        return lower
+    if lower.stroke_before_width_px is None and lower.stroke2_before_width_px is None:
+        return lower
+    return replace(lower, **stroke_width_envelope(lower))
+
+
 def _romanized(
     ruby: RubyAnnotation, indices: list[int], line: TimingLine, style: Style,
     converted: list[str],
@@ -125,7 +135,7 @@ def _romanized(
         pos_start_ms=ruby.pos_start_ms, pos_end_ms=ruby.pos_end_ms,
         target_line_index=line.track_line_index,
         target_char_start=min(indices), target_char_end=max(indices) + 1,
-        render_style=lower_style(upper_style),
+        render_style=lower_layout_style(upper_style),
     )
 
 

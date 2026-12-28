@@ -28,9 +28,12 @@ struct ResolvedGlyphContext {
     scene::SkiaResourceCache* resources = nullptr;
     SkPath transform(const SkPath&, const SkMatrix&) const;
     SkPath outline(const SkPath&, float width, bool includeBody = false) const;
+    void setOutlines(::subtitle::skia::ResolvedCell&, const QJsonObject& owner, float inner, float outer,
+                     std::uint32_t before, std::uint32_t after, std::uint32_t before2, std::uint32_t after2,
+                     bool protectBody, bool protectInner, bool expandOuter = false) const;
     std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> scrambleAlphabet(
         int run, const ::subtitle::skia::ResolvedCell&, float embolden);
-    std::map<std::tuple<int, float, float, bool, float>,
+    std::map<std::tuple<int, float, float, bool, float, float, float>,
              std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet>> scrambleFonts;
     ::subtitle::skia::ResolvedCell cell(const QJsonObject&, const QString& text, int startMs, int endMs,
                                      std::uint32_t before, std::uint32_t after, double wipePad = 0) const;

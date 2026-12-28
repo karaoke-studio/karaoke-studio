@@ -56,6 +56,7 @@ private:
     std::optional<std::pair<std::size_t, std::size_t>> puddingSpan_, roleSpan_;
     std::optional<std::size_t> utopiaExitOwner_;
     SkRect bounds_;
+    bool phaseOutlines_ = false;
     bool noWipe_ = false;
     bool vertical_ = false;
     bool rightToLeft_ = false;

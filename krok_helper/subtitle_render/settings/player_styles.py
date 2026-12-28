@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from math import isfinite
 
 from ..domain.audio_visualizer import AudioVisualizerConfig
-from ..domain.models import TITLE_SCHEME_NAME
+from ..domain.models import TITLE_SCHEME_NAME, before_stroke_style
 from ..domain.player_scenes import PLAYER_SCENES, player_elements, player_scene_of
 from ..domain.player_title import title_appearance
 from ..domain.visualizer_elements import VisualizerElements, elements_from_dict, elements_to_dict
@@ -18,7 +18,7 @@ _HIDDEN_SCENES = "hidden_player_scenes"
 def _appearance(style, role):
     from ..engine.style.style_semantics import effective_karaoke_colors, style_for_role
 
-    merged = style_for_role(style, role or TITLE_SCHEME_NAME)
+    merged = before_stroke_style(style_for_role(style, role or TITLE_SCHEME_NAME))
     return title_appearance(merged, effective_karaoke_colors(merged).before)
 
 

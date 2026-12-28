@@ -1,7 +1,7 @@
 """Pure ruby font-slot, outline and role inheritance; no font discovery."""
 from dataclasses import replace
 from krok_helper.subtitle_render.domain.models import (
-    Style, effective_ruby_font_size_px, effective_ruby_latin_font_size_px,
+    STROKE_WIDTH_SLOTS, Style, before_stroke_style, effective_ruby_font_size_px, effective_ruby_latin_font_size_px,
 )
 from krok_helper.subtitle_render.domain.timing import TimingLine
 from krok_helper.subtitle_render.engine.layout.layout_context import cache_style_variant
@@ -135,6 +135,43 @@ def ruby_latin_inherited_widths(style: Style) -> tuple[int, int]:
         scaled_px(style.latin_stroke_width_px or style.stroke_width_px, scale),
         scaled_px(style.latin_stroke2_width_px or style.stroke2_width_px, scale),
     )
+
+
+def _stroke_widths(style: Style) -> dict[str, int]:
+    """Resolve each script in its own phase, before masking disabled outer strokes."""
+    latin = ruby_latin_inherited_widths(style)
+    return {
+        "stroke_width_px": style.stroke_width_px,
+        "stroke2_width_px": style.stroke2_width_px,
+        "latin_stroke_width_px": style.latin_stroke_width_px or style.stroke_width_px,
+        "latin_stroke2_width_px": style.latin_stroke2_width_px or style.stroke2_width_px,
+        "ruby_stroke_width_px": ruby_stroke_width(style),
+        "ruby_stroke2_width_px": ruby_stroke2_width_value(style),
+        "ruby_latin_stroke_width_px": style.ruby_latin_stroke_width_px or latin[0],
+        "ruby_latin_stroke2_width_px": style.ruby_latin_stroke2_width_px or latin[1],
+    }
+
+
+def phase_stroke_widths(style: Style) -> tuple[dict[str, int], dict[str, int]]:
+    unsung = before_stroke_style(style)
+    after = _stroke_widths(style)
+    before = after if unsung is style else _stroke_widths(unsung)
+    return before, after
+
+
+def stroke_width_envelope(style: Style, *, inherited_from=None) -> dict[str, int | None]:
+    before, after = phase_stroke_widths(style)
+    widths = {}
+    for slots in STROKE_WIDTH_SLOTS.values():
+        for name, unsung in slots.items():
+            # Following both phases also follows the parent's maximum. Keep
+            # that link unless an inherited global override would take over.
+            follow = getattr(style, name) is None and getattr(style, unsung) is None
+            if follow and (inherited_from is None or inherited_from[name] is None):
+                widths[name] = None
+            else:
+                widths[name] = max(before[name], after[name])
+    return widths
 
 
 def ruby_script_stroke_style(style: Style, reading: str) -> Style:
