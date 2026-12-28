@@ -309,17 +309,19 @@ def test_iridescent_dust_sweep_cloud_and_last_stars(binary, target, direction):
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
 @pytest.mark.parametrize("vertical", (False, True))
-def test_feather_burst_opens_from_the_middle_then_drifts_beyond_the_ink(binary, target, vertical):
+@pytest.mark.parametrize("kind", ("feather_burst", "petal_burst"))
+def test_glyph_burst_opens_from_the_middle_then_drifts_beyond_the_ink(binary, target, vertical, kind):
     _, base = sample()
     track, style = annotated_lyric(base.font_family, "HHHHH", [(2, "hi")])
-    # 唱前唱后用不同的纯色，避免把渐变画笔边缘的取整差异算作羽毛的位移。
+    # 唱前唱后用不同的纯色，避免把渐变画笔边缘的取整差异算作粒子的位移。
     sung_fill = replace(style.karaoke_colors.after, text=PaintFill(color="#FFFF8877"))
     style = replace(style, font_size_px=50, ruby_font_size_px=20, ruby_gap_px=4, vertical=vertical,
                     karaoke_colors=replace(style.karaoke_colors, after=sung_fill),
                     viewport_offset_x=-180 if vertical else 0, scanline_enabled=False,
-                    entry_anim="feather_burst", exit_anim="feather_burst", entry_lead_ms=250, exit_fade_ms=600)
-    # 两端时长不同。消散进度 20%、60% 的帧应落在同一组羽毛上，保留当时的走字颜色。
-    times = (0, 100, 200, 250, 1500, 3900, 4020, 4260, 4400, 4500, 4260)
+                    entry_anim=kind, exit_anim=kind, entry_lead_ms=250, exit_fade_ms=600)
+    # 羽毛先亮再散。对齐两端时长不同的相同进度，检查笔画剥离和远处飘散两个阶段。
+    close_ms, open_ms = (175, 4080) if kind == "feather_burst" else (200, 4020)
+    times = (0, 100, close_ms, 250, 1500, 3900, open_ms, 4260, 4400, 4500, 4260)
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         configure(process, upper_ir(binary, (track, style), 1))
         frames, _ = collect(process, times)
@@ -335,7 +337,7 @@ def test_feather_burst_opens_from_the_middle_then_drifts_beyond_the_ink(binary, 
         assert np.array_equal(a[..., 3], b[..., 3])
         assert not np.array_equal(a, b)
 
-    # 先从中间剥开，两头仍是原笔画。散开后字面两侧都有羽毛，末尾只留渐暗的长羽。
+    # 先从中间剥开，两头仍是原笔画。散开后字面两侧都有粒子，末尾渐暗。
     ink = sung[..., 3] > 128
     along, across = (0, 1) if vertical else (1, 0)
     positions = np.nonzero(ink)[along]
@@ -348,6 +350,39 @@ def test_feather_burst_opens_from_the_middle_then_drifts_beyond_the_ink(binary, 
     flight = np.nonzero(flying[..., 3] > 48)[across]
     assert flight.min() < original_span.min() - 5 and flight.max() > original_span.max() + 5
     assert 0 < dim[..., 3].sum() < flying[..., 3].sum()
+    if kind == "petal_burst":
+        # 唱前和唱后都应有粉色的花瓣。花瓣和羽毛不能共用同一套着色。
+        for frame in (forming, flying):
+            r, g, b, a = frame.astype(int).transpose(2, 0, 1)
+            assert ((r > g + 25) & (b > g + 10) & (a > 80)).sum() > 30
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("color", ("#FFFFFFFF", "#FF304A70"))
+def test_feather_burst_lights_the_whole_line_before_release_and_after_landing(binary, target, color):
+    track, style = mirror_source()
+    fills = replace(style.karaoke_colors.before, text=PaintFill(color=color))
+    style = replace(style, karaoke_colors=replace(style.karaoke_colors, before=fills, after=fills),
+                    entry_anim="feather_burst", exit_anim="feather_burst",
+                    entry_lead_ms=250, exit_fade_ms=600)
+    # 按完整 → 亮峰 → 逐渐消散的顺序，将两端各自的 0%、6%、12%、20%、60% 对齐。
+    times = (250, 235, 220, 200, 100, 3900, 3936, 3972, 4020, 4260)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        frames, _ = collect(process, times)
+    for arrival, leaving in zip(frames[:5], frames[5:], strict=True):
+        assert np.array_equal(arrival, leaving)
+    still, rising, peak, breaking, flying = frames[:5]
+    ink = still[..., 3] > 240
+    empty = still[..., 3] == 0
+    assert ink.any() and (peak[..., 3][ink] > 235).all()
+    # 白字也能看到贴着笔画的光晕，暗色字还应提亮字面。峰值后散开，不改变常驻帧。
+    halo = [f[..., 3][empty].sum() for f in (rising, peak, breaking)]
+    assert 0 < halo[0] < halo[1] and halo[2] < halo[1]
+    assert not peak[:10].any() and not peak[-10:].any()
+    if color != "#FFFFFFFF":
+        assert peak[ink, :3].mean() > still[ink, :3].mean() + 80
+    assert flying[..., 3][ink].mean() < 100
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

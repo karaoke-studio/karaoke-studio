@@ -19,6 +19,7 @@ EntryAnimation = Literal[
     "space_fold", "water_refraction", "mirror_flip",
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
+    "petal_burst",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -31,6 +32,7 @@ ExitAnimation = Literal[
     "space_fold", "water_refraction", "mirror_flip",
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
+    "petal_burst",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -68,6 +70,7 @@ VISUAL_EXIT_LABELS = {
     "iridescent_dust": "幻彩星尘",
     "bell_echo": "平安夜钟声",
     "feather_burst": "羽毛爆散",
+    "petal_burst": "花瓣爆散",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",

@@ -13,9 +13,9 @@ CELL_SINGING = frozenset(key for _, key in CELL_SING_OPTIONS)
 
 
 def animation_selection(field: str, value: str, duration_field: str, current_ms: int) -> dict[str, str | int]:
-    """手动选中时为逐字还原或羽毛翻飞留出时间。加载工程时不改写时长。"""
+    """手动选中时为逐字还原和笔画爆散留出时间。加载工程时不改写时长。"""
     changes: dict[str, str | int] = {field: value}
-    if value in ("text_scramble", "feather_burst") and current_ms == 300:
+    if value in ("text_scramble", "feather_burst", "petal_burst") and current_ms == 300:
         changes[duration_field] = 1000
     return changes
 

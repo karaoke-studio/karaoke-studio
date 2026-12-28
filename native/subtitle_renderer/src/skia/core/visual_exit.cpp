@@ -476,6 +476,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "stardust") return VisualExitKind::Stardust;
     if (id == "bell_echo") return VisualExitKind::BellEcho;
     if (id == "feather_burst") return VisualExitKind::FeatherBurst;
+    if (id == "petal_burst") return VisualExitKind::PetalBurst;
     if (id == "iridescent_dust") return VisualExitKind::IridescentDust;
     return VisualExitKind::None;
 }
@@ -498,10 +499,13 @@ float VisualExit::exitProgress(int timeMs, int displayEndMs) const {
 
 void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
                            float progress, bool vertical, bool reverse, float gridBudgetArea,
-                           std::span<const SkRect> cells, std::span<const FeatherSeed> feathers) const {
+                           std::span<const SkRect> cells, std::span<const BurstSeed> seeds) const {
     const float em = std::max(4.f, fontPx);
     switch (kind) {
-    case VisualExitKind::FeatherBurst: drawFeatherBurst(canvas, source, ink, progress, em, vertical, feathers); break;
+    case VisualExitKind::FeatherBurst:
+    case VisualExitKind::PetalBurst:
+        drawGlyphBurst(canvas, source, ink, progress, em, vertical, seeds);
+        break;
     case VisualExitKind::BellEcho: drawBellEcho(canvas, source, ink, progress, em, vertical); break;
     case VisualExitKind::WaterMist:
     case VisualExitKind::Stardust:
