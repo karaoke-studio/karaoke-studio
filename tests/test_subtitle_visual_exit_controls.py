@@ -121,6 +121,7 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
 @pytest.mark.parametrize("effect", (
     "text_scramble", "feather_burst", "petal_burst",
     "butterfly_flight", "dandelion_drift", "bubble_pop",
+    "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
 ))
 def test_animation_selection_and_saved_duration(qapp, effect):
     panel = PropertyPanel()

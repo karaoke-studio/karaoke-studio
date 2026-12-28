@@ -270,6 +270,10 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("butterfly_flight", "蝶群纷飞", "蝶群纷飞"),
     ("dandelion_drift", "蒲公英飘散", "蒲公英飘散"),
     ("bubble_pop", "泡沫幻灭", "泡沫幻灭"),
+    ("firefly_dance", "流萤夜舞", "流萤夜舞"),
+    ("paper_crane", "千纸鹤", "千纸鹤"),
+    ("gold_leaf", "金箔飞散", "金箔飞散"),
+    ("light_threads", "光丝抽离", "光丝抽离"),
     ("bell_echo", "平安夜钟声", "平安夜钟声"),
 ])
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):

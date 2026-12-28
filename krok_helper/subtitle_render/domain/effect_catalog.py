@@ -14,6 +14,7 @@ CELL_SINGING = frozenset(key for _, key in CELL_SING_OPTIONS)
 _LONG_ANIMATIONS = frozenset((
     "text_scramble", "feather_burst", "petal_burst",
     "butterfly_flight", "dandelion_drift", "bubble_pop",
+    "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
 ))
 
 

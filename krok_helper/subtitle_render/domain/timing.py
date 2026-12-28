@@ -20,6 +20,7 @@ EntryAnimation = Literal[
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
     "petal_burst", "butterfly_flight", "dandelion_drift", "bubble_pop",
+    "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -33,6 +34,7 @@ ExitAnimation = Literal[
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
     "petal_burst", "butterfly_flight", "dandelion_drift", "bubble_pop",
+    "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -74,6 +76,10 @@ VISUAL_EXIT_LABELS = {
     "butterfly_flight": "蝶群纷飞",
     "dandelion_drift": "蒲公英飘散",
     "bubble_pop": "泡沫幻灭",
+    "firefly_dance": "流萤夜舞",
+    "paper_crane": "千纸鹤",
+    "gold_leaf": "金箔飞散",
+    "light_threads": "光丝抽离",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",

@@ -22,13 +22,17 @@ inline constexpr char common[] = R"(
 // 正片的变形沿着粒子离开笔画的同一条时间线进行。
 inline constexpr char releaseInk[] = R"(
     uniform float2 center, axis;
-    uniform float delay, sweep;
-    uniform int mode;
+    uniform float delay, sweep, flash;
+    uniform int mode, along;
+    half4 pulse(half4 ink) {
+        ink.rgb = mix(ink.rgb, half3(ink.a), half(flash * 0.88));
+        return ink;
+    }
     half4 main(float2 pos) {
         float2 q = (pos - center) / em;
-        float along = clamp(dot(pos - center, axis), -1.0, 1.0);
-        float t = p - delay - sweep * (mode == 1 ? along : abs(along));
-        if (t <= 0.0) return content.eval(pos);
+        float loc = clamp(dot(pos - center, axis), -1.0, 1.0);
+        float t = p - delay - sweep * (along != 0 ? loc : abs(loc));
+        if (t <= 0.0) return pulse(content.eval(pos));
         float2 offset;
         float3 color;
         float wave;
@@ -41,15 +45,38 @@ inline constexpr char releaseInk[] = R"(
             wave = sin(q.y * 21.0 + q.x * 9.0 + 1.6 * sin(6.0 * q.x));
             offset = float2(0.062 + 0.026 * wave, -0.057 - 0.023 * wave);
             color = float3(1.0, 0.93, 0.68);
-        } else {
+        } else if (mode == 2) {
             float2 cell = fract(q * 3.5 + 0.18 * sin(q.yx * 9.0)) - 0.5;
             wave = 1.0 - 2.0 * smoothstep(0.13, 0.49, length(cell));
             offset = 0.27 * cell * (0.7 + 0.3 * wave) - float2(0.0, 0.053);
             color = mix(float3(0.97, 0.71, 1.0), float3(0.53, 0.94, 1.0), 0.5 + 0.5 * wave);
+        } else if (mode == 3) {
+            wave = sin(dot(q, float2(27.0, 31.0)) + 3.0 * sin(13.0 * q.x)) * cos(24.0 * q.y - t * 18.0);
+            offset = float2(0.047 * wave, -0.11 - 0.069 * wave);
+            color = mix(float3(0.56, 1.0, 0.58), float3(1.0, 0.94, 0.27), 0.5 + 0.5 * wave);
+        } else if (mode == 4) {
+            float2 fold = fract(float2(q.x + q.y, q.y - q.x) * 2.2) - 0.5;
+            wave = 1.0 - 4.0 * max(abs(fold.x), abs(fold.y));
+            offset = float2(fold.x - fold.y, fold.x + fold.y) * 0.13 - float2(0.0, 0.06);
+            color = mix(float3(1.0, 0.50, 0.44), float3(1.0, 0.96, 0.84), smoothstep(-0.7, 0.25, wave));
+        } else if (mode == 5) {
+            float2 facet = floor((q + 0.021 * sin(q.yx * 54.0)) * 8.0);
+            wave = sin(dot(facet, float2(21.3, 7.9)) + 19.0 * t);
+            offset = float2(wave * 0.13, -0.037 + 0.127 * cos(facet.x * 10.7 + facet.y));
+            float shine = exp(-sq((t - 0.062) * 35.0 + wave));
+            color = mix(float3(0.98, 0.62 + 0.18 * wave, 0.12), float3(1.0, 1.0, 0.82), shine);
+        } else {
+            bool portrait = axis.y != 0.0;
+            float2 w = portrait ? q.yx : q;
+            float curl = sin(2.1 * w.x + 3.9 * w.y - 8.0 * t);
+            wave = sin(57.0 * w.y + 3.6 * curl + w.x);
+            offset = float2(0.145 + 0.073 * wave, -0.047 + 0.071 * curl);
+            if (portrait) offset = offset.yx;
+            color = mix(float3(0.55, 0.96, 1.0), float3(0.90, 0.63, 1.0), 0.5 + 0.5 * wave);
         }
         float lift = smoothstep(0.045, 0.20, t + 0.037 * wave);
-        half4 ink = content.eval(pos - em * offset * lift);
-        return tint(ink, color, 0.87 * smoothstep(0.0, 0.13, t), 1.0 - lift);
+        half4 ink = pulse(content.eval(pos - em * offset * lift));
+        return tint(ink, color, 0.87 * smoothstep(0.0, mode == 5 ? 0.05 : 0.13, t), 1.0 - lift);
     }
 )";
 
@@ -156,6 +183,90 @@ inline constexpr char bubble[] = R"(
         float3 color = mix(spectral, float3(refracted.rgb), 0.39 * float(refracted.a) * (1.0 - rim));
         color = mix(color, float3(1.0), min(1.0, glint + arc * 0.72));
         return tint(ink, color, 0.92, alpha);
+    }
+)";
+
+// 黄绿色腹灯的白芯、近晕、远晕。近景有半透明的两翼，暗部仍透出后面的光点。
+inline constexpr char firefly[] = R"(
+    half4 main(float2 tex) {
+        half4 ink = content.eval(origin(tex));
+        float2 q = localPoint(tex);
+        float r = dot(q, q);
+        float3 light = tex.y < 0.0 ? float3(0.51, 1.0, 0.39) : float3(0.99, 0.92, 0.19);
+        float a = (0.31 * exp(-4.8 * r) + 0.51 * exp(-28.0 * r)) * (1.0 - smoothstep(0.60, 0.98, r));
+        if (tex.x < 0.0) {
+            float2 s = float2(q.x, abs(q.y));
+            float spread = 0.17 + 0.07 * sin(61.0 * p + origin(tex).x);
+            float wing = fill(ellipse(float2(s.x + 0.97 * s.y, s.y), float2(0.26, spread), float2(0.06, 0.128)));
+            float head = fill(ellipse(q, float2(0.167, 0.0), float2(0.083, 0.058)));
+            a += wing * 0.4 + head * 0.4;
+            light = mix(light, float3(0.93, 1.0, 0.86), 0.58 * wing);
+            light = mix(light, float3(0.15, 0.34, 0.14), 0.8 * head);
+        }
+        float hot = exp(-91.0 * r);
+        float core = 1.0 - smoothstep(0.004, 0.020, r);
+        return tint(ink, mix(light, float3(1.0, 1.0, 0.84), max(core, hot)), 0.96, a + 0.56 * hot + core);
+    }
+)";
+
+// 三角形内的折线和和纸纤维随纸面运动。折背朱红，纸边点缀少量金色。
+inline constexpr char paper[] = R"(
+    half4 main(float2 tex) {
+        half4 ink = content.eval(origin(tex));
+        float2 uv = localPoint(tex);
+        float edge = min(min(uv.x, uv.y), 1.0 - uv.x - uv.y);
+        float pulp = sin(uv.x * 137.0 + sin(uv.y * 52.0)) * cos(uv.y * 178.0);
+        float3 base = tex.x < 0.0 ? float3(0.99, 0.255, 0.19) : float3(1.0, 0.969, 0.903);
+        float3 gold = float3(1.0, 0.74, 0.29);
+        float fleck = smoothstep(0.91, 0.99, pulp) * smoothstep(0.38, 0.74, uv.y);
+        base = mix(base, gold, tex.y < 0.0 ? 0.93 : fleck);
+        base += 0.026 * pulp + 0.065 * uv.y;
+        base = mix(base, float3(1.0, 0.90, 0.61), 0.51 * (1.0 - smoothstep(0.0, 0.028, edge)));
+        return tint(ink, base, 0.96, 1.0);
+    }
+)";
+
+// 不规则切口和细皱褶打散镜面高光，大箔片翻到反光角度时才出现十字闪光。
+inline constexpr char foil[] = R"(
+    half4 main(float2 tex) {
+        half4 ink = content.eval(origin(tex));
+        float2 q = localPoint(tex);
+        if (tex.x < 0.0) {
+            float2 d = abs(q);
+            float star = (1.0 - smoothstep(0.002, 0.028, d.x * d.y)) * (1.0 - smoothstep(0.0, 1.0, length(q)));
+            return tint(ink, float3(1.0, 1.0, 0.87), 0.99, star);
+        }
+        float grain = sin(q.x * 12.7 + 1.7 * sin(q.y * 8.5)) * cos(10.0 * q.y + q.x);
+        if (tex.y < 0.0) q.x = -q.x;
+        float cut = max(max(abs(q.x + 0.17 * q.y), abs(q.y - 0.06 * q.x)), dot(q, float2(0.74, -0.71)));
+        cut = max(cut, -dot(q, float2(0.95, 0.47))) + 0.026 * grain;
+        float phase = 0.07 * origin(tex).x + 0.16 * origin(tex).y + 13.0 * p;
+        float band = 0.50 + 0.50 * sin(3.3 * q.x + 2.52 * abs(q.y) + phase + 0.38 * grain);
+        float3 base = mix(float3(0.94, 0.52, 0.048), float3(1.0, 0.87, 0.41), band);
+        base = mix(base, float3(1.0, 1.0, 0.85), smoothstep(0.86, 1.0, band));
+        base += 0.042 * grain + 0.15 * smoothstep(0.65, 0.84, cut);
+        return tint(ink, base, 0.97, 1.0 - smoothstep(0.78, 0.94, cut));
+    }
+)";
+
+// 主丝带里有细的伴丝。亮点沿丝滑动，丝尾逐渐变细，直接在透明字幕层上合成。
+inline constexpr char thread[] = R"(
+    half4 main(float2 tex) {
+        half4 ink = content.eval(origin(tex));
+        float2 q = localPoint(tex);
+        float s = q.x * 0.5 + 0.5;
+        float v = q.y;
+        float wave = sin(8.7 * s - 12.0 * p + 0.14 * origin(tex).x);
+        float fade = smoothstep(0.0, 0.19, s) * (1.0 - smoothstep(0.86, 1.0, s));
+        float3 silk = tex.y < 0.0 ? float3(0.82, 0.55, 1.0) : float3(0.39, 0.90, 1.0);
+        float core = exp(-52.0 * sq(v - 0.12 * wave));
+        float halo = 0.39 * exp(-4.8 * sq(v));
+        float fine = exp(-100.0 * sq(v + 0.36 * wave + 0.19));
+        fine += 0.75 * exp(-123.0 * sq(v - 0.33 - 0.23 * wave));
+        float gleam = exp(-sq(7.0 * (s - p * 1.62 + 0.32)));
+        float3 color = mix(silk, float3(1.0, 0.97, 1.0), 0.42 * core + 0.50 * gleam);
+        float a = halo + 0.67 * core + fine * (tex.x < 0.0 ? 0.54 : 0.12) + 0.39 * gleam * halo;
+        return tint(ink, color, 0.92, a * fade);
     }
 )";
 

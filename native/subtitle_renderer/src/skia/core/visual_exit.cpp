@@ -480,6 +480,10 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "butterfly_flight") return VisualExitKind::ButterflyFlight;
     if (id == "dandelion_drift") return VisualExitKind::DandelionDrift;
     if (id == "bubble_pop") return VisualExitKind::BubblePop;
+    if (id == "firefly_dance") return VisualExitKind::FireflyDance;
+    if (id == "paper_crane") return VisualExitKind::PaperCrane;
+    if (id == "gold_leaf") return VisualExitKind::GoldLeaf;
+    if (id == "light_threads") return VisualExitKind::LightThreads;
     if (id == "iridescent_dust") return VisualExitKind::IridescentDust;
     return VisualExitKind::None;
 }
@@ -508,6 +512,10 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::ButterflyFlight:
     case VisualExitKind::DandelionDrift:
     case VisualExitKind::BubblePop:
+    case VisualExitKind::FireflyDance:
+    case VisualExitKind::PaperCrane:
+    case VisualExitKind::GoldLeaf:
+    case VisualExitKind::LightThreads:
         drawGlyphMorph(canvas, source, ink, progress, em, vertical, seeds);
         break;
     case VisualExitKind::FeatherBurst:

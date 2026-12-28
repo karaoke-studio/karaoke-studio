@@ -14,13 +14,16 @@ struct BurstSeed {
     SkPoint offset;  // 相对字面左上角，随页面与视口一起移动。
     float length;
     std::uint8_t rank;  // 字内的序号。主形、伴随的小形和细粒共享一批笔画采样点。
+    bool small;  // 振假名和字面较小的字符只用细小的伴随粒子。
+    SkVector toCenter;  // 从采样笔画回到该字中心的偏移。
 };
 enum class VisualExitKind {
     None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Scramble, Pixelate, DimensionSlash,
     BlackHole, SpaceFold, WaterRefraction, MirrorFlip,
     LensFocus, LongExposure, Backlight, PrismDispersion, FilmBurn, Eclipse, InkBleed, PaperTear, NeonTube,
     WaterMist, Stardust, IridescentDust, BellEcho, FeatherBurst, PetalBurst,
-    ButterflyFlight, DandelionDrift, BubblePop
+    ButterflyFlight, DandelionDrift, BubblePop,
+    FireflyDance, PaperCrane, GoldLeaf, LightThreads
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -39,7 +42,9 @@ struct VisualExit {
     bool usesBurstSeeds() const {
         return kind == VisualExitKind::FeatherBurst || kind == VisualExitKind::PetalBurst
             || kind == VisualExitKind::ButterflyFlight || kind == VisualExitKind::DandelionDrift
-            || kind == VisualExitKind::BubblePop;
+            || kind == VisualExitKind::BubblePop || kind == VisualExitKind::FireflyDance
+            || kind == VisualExitKind::PaperCrane || kind == VisualExitKind::GoldLeaf
+            || kind == VisualExitKind::LightThreads;
     }
     bool usesGlyphBounds() const {
         return kind == VisualExitKind::FilmBurn || kind == VisualExitKind::Eclipse
@@ -72,6 +77,8 @@ struct VisualExit {
                    std::span<const SkRect> cells = {}, std::span<const BurstSeed> seeds = {}) const;
 
 private:
+    static void drawInkGlow(SkCanvas&, const SkImage&, float em, float flash,
+                            std::uint32_t outer, std::uint32_t inner);
     void drawGlyphMorph(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical,
                         std::span<const BurstSeed>) const;
     void drawGlyphBurst(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical,

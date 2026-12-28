@@ -482,6 +482,7 @@ def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, tar
     font_size = 18 if kind in (
         'water_mist', 'stardust', 'iridescent_dust', 'feather_burst', 'petal_burst',
         'butterfly_flight', 'dandelion_drift', 'bubble_pop',
+        'firefly_dance', 'paper_crane', 'gold_leaf', 'light_threads',
     ) else 50
     track, style = motion_project(project, entry=kind if phase == 'entry' else 'none',
                                   exit=kind if phase == 'exit' else 'none', font_size=font_size)

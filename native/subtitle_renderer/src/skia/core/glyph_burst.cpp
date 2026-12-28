@@ -27,19 +27,6 @@ float ease(float a, float b, float x) {
     return t * t * (3.f - 2.f * t);
 }
 
-// 用当前字面的透明度铺两层柔光。纯白字也能看到提亮，空白处不会整屏闪白。
-void featherGlow(SkCanvas& canvas, const SkImage& source, float em, float flash) {
-    const auto halo = [&](float radius, SkColor tint) {
-        SkPaint paint;
-        paint.setAlphaf(flash);
-        paint.setColorFilter(SkColorFilters::Blend(tint, SkBlendMode::kSrcIn));
-        paint.setImageFilter(SkImageFilters::Blur(radius, radius, SkTileMode::kDecal, nullptr));
-        canvas.drawImage(&source, 0.f, 0.f, SkSamplingOptions(), &paint);
-    };
-    halo(.15f * em, 0xff7bbaff);
-    halo(.035f * em, 0xffdcf4ff);
-}
-
 // 笔画的剥离纹理和粒子的起飞共用从行中向两端传播的时钟。
 void liftInk(SkCanvas& canvas, sk_sp<SkShader> content, const SkRect& bounds, SkV2 center,
              SkV2 axis, float p, float em, bool petals, float flash) {
@@ -172,6 +159,20 @@ const sk_sp<SkRuntimeEffect>& petalShader() {
 }
 } // namespace
 
+// 用当前字面的透明度铺两层柔光。纯白字也能看到提亮，空白处不会整屏闪白。
+void VisualExit::drawInkGlow(SkCanvas& canvas, const SkImage& source, float em, float flash,
+                             std::uint32_t outer, std::uint32_t inner) {
+    const auto halo = [&](float radius, SkColor tint) {
+        SkPaint paint;
+        paint.setAlphaf(flash);
+        paint.setColorFilter(SkColorFilters::Blend(tint, SkBlendMode::kSrcIn));
+        paint.setImageFilter(SkImageFilters::Blur(radius, radius, SkTileMode::kDecal, nullptr));
+        canvas.drawImage(&source, 0.f, 0.f, SkSamplingOptions(), &paint);
+    };
+    halo(.15f * em, outer);
+    halo(.035f * em, inner);
+}
+
 // 笔画变形动画共用同一批落在真实笔画上的起点。每个字只在准备场景时扫描一次小尺寸字模。
 // 当前帧的贴图、走字配色和透明度在合成时直接采样，不回读 GPU。
 std::vector<BurstSeed> VisualExit::prepareBurstSeeds(const ResolvedLine& line, const SkRect& ink, float em) {
@@ -189,7 +190,7 @@ std::vector<BurstSeed> VisualExit::prepareBurstSeeds(const ResolvedLine& line, c
     const auto stride = (cells + budget - 1) / budget;
     const int perCell = int(budget / ((cells + stride - 1) / stride));
     std::size_t index = 0;
-    const auto append = [&](const ResolvedCell& cell) {
+    const auto append = [&](const ResolvedCell& cell, bool reading) {
         if (index++ % stride) return;
         const auto box = cell.bitmap ? cell.bitmap->box : cell.path.computeTightBounds();
         if (box.isEmpty()) return;
@@ -214,13 +215,15 @@ std::vector<BurstSeed> VisualExit::prepareBurstSeeds(const ResolvedLine& line, c
             const float size = fxUnitHash(key, 41);
             const float length = i == 0 ? .87f + .32f * size : i == 1 ? .56f + .25f * size
                 : i < 2 + count / 7 ? .23f + .30f * size : .047f + .15f * size * size;
-            seeds.push_back({{box.left() - ink.left() + pt.x() * box.width() / side,
-                              box.top() - ink.top() + pt.y() * box.height() / side}, scale * length, std::uint8_t(i)});
+            const SkVector local{pt.x() * box.width() / side, pt.y() * box.height() / side};
+            seeds.push_back({{box.left() - ink.left() + local.x(), box.top() - ink.top() + local.y()},
+                             scale * length, std::uint8_t(i), reading || scale < .52f,
+                             SkVector{.5f * box.width(), .5f * box.height()} - local});
         }
     };
-    for (const auto& cell : line.cells) append(cell);
+    for (const auto& cell : line.cells) append(cell, false);
     for (const auto& group : line.rubyGroups)
-        for (const auto& cell : group.cells) append(cell);
+        for (const auto& cell : group.cells) append(cell, true);
     return seeds;
 }
 
@@ -230,7 +233,7 @@ void VisualExit::drawGlyphBurst(SkCanvas& canvas, const SkImage& source, const S
     const bool petals = kind == VisualExitKind::PetalBurst;
     constexpr float peak = .12f;
     const float flash = petals ? 0.f : ease(0.f, peak, progress) * (1.f - ease(peak, .27f, progress));
-    if (flash > 0.f) featherGlow(canvas, source, em, flash);
+    if (flash > 0.f) drawInkGlow(canvas, source, em, flash, 0xff7bbaff, 0xffdcf4ff);
     const float p = petals ? progress : std::max(0.f, (progress - peak) / (1.f - peak));
     const SkV2 center{ink.centerX(), ink.centerY()};
     const float rate = 2.f * sweep / std::max(1.f, vertical ? ink.height() : ink.width());

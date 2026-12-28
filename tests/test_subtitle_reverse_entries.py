@@ -359,11 +359,12 @@ def test_glyph_burst_opens_from_the_middle_then_drifts_beyond_the_ink(binary, ta
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
 @pytest.mark.parametrize("color", ("#FFFFFFFF", "#FF304A70"))
-def test_feather_burst_lights_the_whole_line_before_release_and_after_landing(binary, target, color):
+@pytest.mark.parametrize("kind", ("feather_burst", "firefly_dance", "paper_crane", "gold_leaf", "light_threads"))
+def test_burst_lights_the_whole_line_before_release_and_after_landing(binary, target, color, kind):
     track, style = mirror_source()
     fills = replace(style.karaoke_colors.before, text=PaintFill(color=color))
     style = replace(style, karaoke_colors=replace(style.karaoke_colors, before=fills, after=fills),
-                    entry_anim="feather_burst", exit_anim="feather_burst",
+                    entry_anim=kind, exit_anim=kind,
                     entry_lead_ms=250, exit_fade_ms=600)
     # 按完整 → 亮峰 → 逐渐消散的顺序，将两端各自的 0%、6%、12%、20%、60% 对齐。
     times = (250, 235, 220, 200, 100, 3900, 3936, 3972, 4020, 4260)
@@ -387,7 +388,10 @@ def test_feather_burst_lights_the_whole_line_before_release_and_after_landing(bi
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
 @pytest.mark.parametrize("vertical", (False, True))
-@pytest.mark.parametrize("kind", ("butterfly_flight", "dandelion_drift", "bubble_pop"))
+@pytest.mark.parametrize("kind", (
+    "butterfly_flight", "dandelion_drift", "bubble_pop",
+    "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
+))
 def test_glyph_morph_follows_ink_and_retraces_its_motion(binary, target, vertical, kind):
     _, base = sample()
     track, style = annotated_lyric(base.font_family, "HHHHH", [(2, "hi")])
@@ -426,12 +430,30 @@ def test_glyph_morph_follows_ink_and_retraces_its_motion(binary, target, vertica
         assert ((a > 12) & (a < 156)).sum() > (a > 180).sum() > 100
         assert (frames[10][..., 3] > 180).sum() < (a > 180).sum() / 3
         assert y.mean() < sy.mean() - 10
+    elif kind == "firefly_dance":
+        assert ((g > r + 16) & (g > b + 20) & (a > 40)).sum() > 60
+        assert ((a > 10) & (a < 150)).sum() > (a > 185).sum()
+        assert y.mean() < sy.mean() - 10
+    elif kind == "paper_crane":
+        # 白纸和朱红折背同时存在，纸鹤在笔画上方展开。
+        assert ((r > 180) & (g > 180) & (b > 155) & (a > 158)).sum() > 50
+        assert ((r > g + 38) & (b < g + 20) & (a > 90)).sum() > 40
+        assert y.min() < sy.min() - 8
+    elif kind == "gold_leaf":
+        assert ((r > b + 50) & (g > b + 10) & (a > 90)).sum() > 120
+        assert y.max() > sy.max() + 10
+    elif kind == "light_threads":
+        assert ((b > r + 30) & (a > 90)).sum() > 100
+        assert ((a > 10) & (a < 150)).sum() > (a > 185).sum()
+        # 光丝从行首沿书写方向抽出，竖排时转向纵轴。
+        assert (y.mean() - sy.mean() if vertical else x.mean() - sx.mean()) > 18
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_glyph_morph_can_mix_arrivals_and_departures(binary, target):
     track, style = mirror_source()
-    choices = ("butterfly_flight", "bubble_pop", "dandelion_drift", "feather_burst", "petal_burst")
+    choices = ("butterfly_flight", "bubble_pop", "dandelion_drift", "feather_burst", "petal_burst",
+               "firefly_dance", "paper_crane", "gold_leaf", "light_threads")
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         previous = None
         for gen, entering in enumerate((*choices, choices[0]), 1):

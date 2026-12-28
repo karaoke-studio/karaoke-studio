@@ -129,7 +129,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
         char_count = 12 if expected_groups == ENTRY_ANIMATION_GROUPS else 13
-        counts = {"basic": 3, "char": char_count, "dissolve": 21, "signal": 8, "light": 8, "particle": 6}
+        counts = {"basic": 3, "char": char_count, "dissolve": 25, "signal": 8, "light": 8, "particle": 6}
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
@@ -158,6 +158,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
                 assert {"墨水晕染", "撕纸"} <= visible
                 assert {"水波凝聚", "星尘消散", "幻彩星尘", "羽毛爆散", "花瓣爆散"} <= visible
                 assert {"蝶群纷飞", "蒲公英飘散", "泡沫幻灭"} <= visible
+                assert {"流萤夜舞", "千纸鹤", "金箔飞散", "光丝抽离"} <= visible
                 assert "CRT 开关机" not in visible
                 assert "数据解码" not in visible
             if group.key == "signal":
@@ -543,6 +544,7 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust",
             "bell_echo", "feather_burst", "petal_burst",
             "butterfly_flight", "dandelion_drift", "bubble_pop",
+            "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
             *(("star_drop",) if slide == "slide_in" else ("candle_out", "star_return")),
             "drop", "float", "pop",
         ]

@@ -37,6 +37,8 @@ struct Timing {
     int mode;
     float delay, sweep;
     const sk_sp<SkRuntimeEffect>& program;
+    bool along = false;
+    SkColor glow = SK_ColorTRANSPARENT;
 };
 
 Timing timingFor(VisualExitKind kind) {
@@ -47,11 +49,27 @@ Timing timingFor(VisualExitKind kind) {
     }
     case VisualExitKind::DandelionDrift: {
         static const auto program = compile(morph::dandelion);
-        return {1, .17f, .16f, program};
+        return {1, .17f, .16f, program, true};
     }
     case VisualExitKind::BubblePop: {
         static const auto program = compile(morph::bubble);
         return {2, .012f, .11f, program};
+    }
+    case VisualExitKind::FireflyDance: {
+        static const auto program = compile(morph::firefly);
+        return {3, .01f, .135f, program, false, 0xffa0f576};
+    }
+    case VisualExitKind::PaperCrane: {
+        static const auto program = compile(morph::paper);
+        return {4, .10f, .096f, program, true, 0xffffaca0};
+    }
+    case VisualExitKind::GoldLeaf: {
+        static const auto program = compile(morph::foil);
+        return {5, .13f, .128f, program, true, 0xffffaf40};
+    }
+    case VisualExitKind::LightThreads: {
+        static const auto program = compile(morph::thread);
+        return {6, .125f, .12f, program, true, 0xffa18eff};
     }
     default: throw std::logic_error("Unknown glyph morph");
     }
@@ -65,21 +83,31 @@ struct Mark {
 };
 
 // 纹理坐标的整数部分定位原笔画，小数部分沿曲面连续插值，一次提交整行。
-// 每个采样点最多 28 个顶点（蝴蝶双翼各 12 个，身体 4 个），2048 个点可用 16 位索引。
+// 折纸的三角面使用重心坐标，光丝、翅膀等使用成对的截面。
 struct Mesh {
     std::vector<SkPoint> points, tex;
     std::vector<SkColor> colors;
     std::vector<std::uint16_t> indices;
 
-    void section(const Mark& mark, SkPoint center, SkVector half, float u, bool first, float light = 1.f) {
+    void vertex(const Mark& mark, SkPoint point, float u, float v, float light) {
         const auto a = unsigned(255.f * std::clamp(mark.opacity, 0.f, 1.f));
         const auto c = unsigned(255.f * std::clamp(light, 0.f, 1.f));
-        for (float side : {-1.f, 1.f}) {
-            points.push_back(center + half * side);
-            tex.push_back({(mark.part ? -1.f : 1.f) * (std::floor(mark.sample.x()) + .5f + .40f * u),
-                           (mark.alternate ? -1.f : 1.f) * (std::floor(mark.sample.y()) + .5f + .40f * side)});
-            colors.push_back(SkColorSetARGB(a, c, c, c));
-        }
+        points.push_back(point);
+        tex.push_back({(mark.part ? -1.f : 1.f) * (std::floor(mark.sample.x()) + .5f + .40f * u),
+                       (mark.alternate ? -1.f : 1.f) * (std::floor(mark.sample.y()) + .5f + .40f * v)});
+        colors.push_back(SkColorSetARGB(a, c, c, c));
+    }
+
+    void fold(const Mark& mark, SkPoint a, SkPoint b, SkPoint c, float light) {
+        const auto first = points.size();
+        vertex(mark, a, 0, 0, light * .91f);
+        vertex(mark, b, 1, 0, light);
+        vertex(mark, c, 0, 1, light * 1.09f);
+        for (int k : {0, 1, 2}) indices.push_back(std::uint16_t(first + k));
+    }
+
+    void section(const Mark& mark, SkPoint center, SkVector half, float u, bool first, float light = 1.f) {
+        for (float side : {-1.f, 1.f}) vertex(mark, center + half * side, u, side, light);
         if (!first)
             for (int k : {4, 2, 3, 3, 2, 1}) indices.push_back(std::uint16_t(points.size() - k));
     }
@@ -109,7 +137,7 @@ struct Flight {
     int rank;
     SkPoint start;
     float t, em, size, phase, lateral;
-    bool lingering;
+    bool lingering, small, vertical;
 
     float random(unsigned salt) const { return fxUnitHash(index, salt); }
     float fade(float end) const { return ease(0.f, .10f, t) * (1.f - ease(end, 1.f, t)); }
@@ -204,8 +232,180 @@ void bubble(const Flight& f, Mesh& figures, Mesh& trail) {
     }
 }
 
+// 萤火沿各自的环形气流上升。余光也取自同一条轨迹，任意跳帧都无需保留历史帧。
+void firefly(const Flight& f, Mesh& figures) {
+    if (f.rank >= (f.small ? 3 : 21)) return;
+    const float t = f.t;
+    const float loop = 5.1f + 4.5f * f.random(61);
+    const float dx = 1.07f * f.lateral + 2.5f * (f.random(62) - .5f);
+    const float dy = -.40f - 2.33f * f.random(63);
+    const float span = f.em * (f.small ? .49f : 1.f);
+    const auto position = [&](float u) {
+        const float a = f.phase + u * loop;
+        const float radius = (.14f + .36f * f.random(64)) * ease(0.f, .36f, u);
+        return f.start + SkVector{u * dx + radius * std::sin(a),
+                                  u * dy + .73f * radius * std::cos(a)} * span;
+    };
+    const auto center = position(t);
+    const auto tangent = position(t + .012f) - center;
+    const auto axis = direction(std::atan2(tangent.y(), tangent.x()));
+    const float breath = .5f + .5f * std::cos(f.phase + t * (10.f + 6.f * f.random(65)));
+    const bool close = f.rank < 4 && !f.small;
+    const float size = std::max(4.5f, (.25f * f.size + (close ? .21f : .066f) * span)
+                                * (.79f + .32f * breath));
+    const float alpha = f.fade(.68f) * (.40f + .60f * breath);
+    const bool lime = f.random(66) < .44f;
+    if (close) {
+        for (int i = 3; i >= 1; --i) {
+            const float u = t - .018f * i;
+            if (u <= 0.f) continue;
+            const float r = size * (.59f - .11f * i);
+            figures.quad({f.start, alpha * (.43f - .1f * i), false, lime}, position(u), {r, 0}, {0, r});
+        }
+    }
+    figures.quad({f.start, alpha, close, lime}, center, axis * size, normal(axis) * size);
+}
+
+// 纸鹤由折面组成。首尾从菱形纸坯中伸出，双翼绕背脊转动，前后翼按视角分别投影。
+void crane(const Flight& f, Mesh& figures, Mesh& trail, SkVector toCenter, bool high) {
+    const float t = f.t;
+    const bool bird = !f.small && f.rank == 0;
+    if (!bird && f.rank > (f.small ? 2 : 10)) return;
+    const float side = (f.vertical ? high : f.lateral < 0.f) ? -1.f : 1.f;
+    const float glide = t * (1.26f - .26f * t);
+    const float beat = f.phase + tau * (1.24f + .88f * f.random(62)) * t;
+    const float reach = f.em * (f.small ? .37f : 1.f);
+    // 从各自的笔画起飞后按字心排开。横排相邻两只错开高度，竖排沿两侧飞走。
+    const float rise = (high && !f.vertical ? 2.05f : .84f) + .49f * f.random(63);
+    const float drift = bird ? .93f + 1.15f * std::abs(f.lateral) + .34f * f.random(64) : .38f + 2.f * f.random(64);
+    auto center = f.start + SkVector{side * drift * glide, -rise * glide + .16f * std::sin(beat) * t} * reach;
+    if (bird) center += toCenter * (.82f * ease(0.f, .4f, t));
+    const float alpha = f.fade(.62f);
+    const float open = ease(0.f, .24f, t);
+    const bool red = f.random(65) < .38f;
+    const Mark paper{f.start, alpha, red};
+    if (!bird) {
+        if (f.rank > (f.small ? 0 : 3)) {
+            f.spark(trail, center, std::max(2.f, f.size * .18f), .71f * alpha, true);
+            return;
+        }
+        const auto x = direction(beat) * (f.size * .22f);
+        const auto y = normal(x) * (.59f * std::sin(beat * .66f));
+        figures.fold(paper, center - x, center + x, center + y, 1.f);
+        figures.fold(paper, center - x, center + x, center - y, .72f);
+        return;
+    }
+    const float width = f.size * (.27f + .90f * open);
+    const auto axis = direction(-side * (.12f + .18f * std::sin(beat * .49f)));
+    const auto forward = axis * (side * width);
+    const auto down = normal(axis) * width;
+    const auto at = [&](float x, float y) { return center + forward * x + down * y; };
+    const auto tail = at(-.24f - .35f * open, -.04f - .33f * open);
+    const auto crest = at(.17f + .20f * open, -.08f - .29f * open);
+    const auto chin = at(.19f + .19f * open, -.025f - .27f * open);
+    const auto bill = at(.25f + .26f * open, -.045f - .18f * open);
+    const auto back = at(-.19f, -.02f), breast = at(.20f, -.025f);
+    const auto top = at(-.021f, -.15f), keel = at(.017f, .105f);
+    const auto hinge = at(-.02f, .027f);
+    const Mark reverse{f.start, alpha, !red};
+    const auto wing = [&](float sign) {
+        const float theta = .39f + .71f * std::sin(beat);
+        const float reachY = -.61f * std::sin(theta) + sign * .40f * std::cos(theta);
+        const auto tip = at(-.04f + open * (-.15f + sign * .22f), (.22f + .78f * open) * reachY);
+        const auto ridge = at(-.029f + sign * .05f, .04f + .24f * open * reachY);
+        const float light = .89f + sign * .09f * std::cos(theta);
+        figures.fold(paper, back, tip, ridge, light * .80f);
+        figures.fold(paper, ridge, tip, breast, light);
+        figures.fold(reverse, back, ridge, hinge, .90f);
+        figures.fold(paper, hinge, ridge, breast, light * .73f);
+    };
+    wing(-1.f);
+    figures.fold(paper, tail, back, keel, .86f);
+    figures.fold(reverse, tail, back, at(-.071f, -.042f), .94f);
+    figures.fold(paper, keel, crest, breast, .88f);
+    figures.fold(paper, breast, crest, chin, 1.f);
+    figures.fold({f.start, alpha, red, true}, chin, crest, bill, 1.f);
+    figures.fold(paper, back, top, hinge, .89f);
+    figures.fold(paper, hinge, top, breast, 1.f);
+    figures.fold(paper, keel, back, hinge, .63f);
+    figures.fold(reverse, keel, hinge, breast, .83f);
+    wing(1.f);
+}
+
+// 先迸开，再受重力下落。绕两条轴翻转时，投影的宽窄和反光取自同一个倾角。
+void gold(const Flight& f, Mesh& figures, Mesh& trail) {
+    if (f.small && f.rank > 4) return;
+    const float t = f.t;
+    const float roll = f.phase + (7.f + 7.f * f.random(62)) * t;
+    const float push = 1.f - std::pow(1.f - t, 3.f);
+    const float side = .46f * f.lateral + 2.43f * (f.random(61) - .5f);
+    const float x = side * push + .38f * t + .23f * t * std::sin(roll);
+    const float y = (.43f - 1.96f * f.random(63)) * push + 2.41f * t * t + .13f * t * std::cos(roll);
+    const float reach = f.em * (f.small ? .51f : 1.f);
+    const auto center = f.start + SkVector{x, y} * reach;
+    const float alpha = f.fade(.56f + .18f * f.random(64));
+    const float cosTilt = std::cos(roll);
+    const float glint = std::pow(std::abs(std::cos(roll - .39f)), 16.f);
+    const float width = std::max(1.9f, (.035f * reach + .143f * f.size) * (.44f + .56f * ease(0.f, .12f, t)));
+    if (f.rank > 21 || (f.small && f.rank > 1)) {
+        f.spark(trail, center, width * 1.25f, alpha * (.42f + .55f * glint), true);
+        return;
+    }
+    const auto axis = direction(f.phase + (f.random(65) - .50f) * (9.f * t) + .52f * std::sin(roll));
+    const auto bend = normal(axis);
+    const float shine = .60f + .22f * std::abs(cosTilt) + .18f * glint;
+    const float height = width * (.49f + .63f * f.random(66)) * (.17f + .83f * std::abs(cosTilt));
+    const Mark foil{f.start, alpha, false, f.random(67) < .5f};
+    for (int i = -1; i <= 1; ++i) {
+        const auto pt = center + axis * (width * i) + bend * (i == 0 ? width * .24f * std::sin(roll) : 0.f);
+        figures.section(foil, pt, bend * height, float(i), i == -1, shine + .14f * i * std::sin(roll));
+    }
+    if (f.rank < 7 && glint > .03f) {
+        const float r = 1.82f * width;
+        figures.quad({f.start, glint * alpha, true}, center + axis * (.38f * width), {r, 0}, {0, r});
+    }
+}
+
+// 丝头随风向前，丝尾较晚离开笔画。每个截面用轨迹的法向量，弯折时也保持细丝的宽度。
+void threads(const Flight& f, Mesh& figures, Mesh& trail) {
+    if (f.rank >= (f.small ? 3 : 16)) return;
+    const float t = f.t;
+    const float span = f.em * (f.small ? .52f : 1.f);
+    const float drift = 2.55f + 1.55f * f.random(61);
+    const float lift = 1.62f * (f.random(62) - .74f);
+    const float phase = 2.7f * f.lateral - 4.5f * t + .47f * std::sin(f.phase);
+    const float curl = .44f + .43f * f.random(63);
+    const auto orient = [&](float x, float y) { return f.vertical ? SkVector{-y, x} : SkVector{x, y}; };
+    const auto path = [&](float u) {
+        return f.start + orient(drift * u, u * (lift + curl * std::sin(5.9f * u + phase))
+                                     + .14f * u * std::sin(13.f * u + f.phase)) * span;
+    };
+    const float head = t * (1.63f - .63f * t);
+    const float alpha = f.fade(.55f);
+    const auto tip = path(head);
+    if (f.rank >= (f.small ? 1 : 7)) {
+        f.spark(trail, tip, std::max(2.6f, .063f * span), alpha * .86f);
+        return;
+    }
+    const float tail = std::max(0.f, head - (.33f + .32f * f.random(64)) * (1.f - ease(.44f, 1.f, t)));
+    const float width = std::max(2.8f, span * .042f + .092f * f.size);
+    const Mark silk{f.start, alpha * (f.rank == 0 ? .92f : .73f), f.rank == 0 && !f.small, f.random(65) < .48f};
+    constexpr int segments = 19;
+    for (int i = 0; i <= segments; ++i) {
+        const float s = float(i) / segments;
+        const float u = tail + (head - tail) * s;
+        const float a = 5.9f * u + phase, b = 13.f * u + f.phase;
+        const float slope = lift + curl * (std::sin(a) + 5.9f * u * std::cos(a))
+                          + .14f * (std::sin(b) + 13.f * u * std::cos(b));
+        const float radius = width * (.36f + .64f * std::sin(3.14159f * s));
+        const auto across = orient(-slope, drift) * (radius / std::sqrt(slope * slope + drift * drift));
+        figures.section(silk, path(u), across, 2.f * s - 1.f, i == 0);
+    }
+    f.spark(trail, tip, width * .85f, alpha);
+}
+
 void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& content, const Timing& timing,
-              SkV2 center, SkV2 axis, float p, float em) {
+              SkV2 center, SkV2 axis, float p, float em, float flash) {
     if (p > timing.delay + timing.sweep + .24f) return;
     static const auto program = compile(morph::releaseInk);
     SkRuntimeShaderBuilder shader(program);
@@ -213,6 +413,8 @@ void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& co
     shader.uniform("p") = p;
     shader.uniform("em") = em;
     shader.uniform("mode") = timing.mode;
+    shader.uniform("along") = int(timing.along);
+    shader.uniform("flash") = flash;
     shader.uniform("delay") = timing.delay;
     shader.uniform("sweep") = timing.sweep;
     shader.uniform("axis") = axis;
@@ -226,34 +428,53 @@ void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& co
 void VisualExit::drawGlyphMorph(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
                                 bool vertical, std::span<const BurstSeed> seeds) const {
     const auto timing = timingFor(kind);
+    float flash = 0.f;
+    if (timing.glow) {
+        constexpr float peak = .12f;
+        flash = ease(0.f, peak, p) * (1.f - ease(peak, .285f, p));
+        if (flash > 0.f) drawInkGlow(canvas, source, em, .74f * flash, timing.glow, 0xfffffaea);
+        p = std::max(0.f, (p - peak) / (1.f - peak));
+    }
     const SkV2 center{ink.centerX(), ink.centerY()};
     const float scale = 2.f / std::max(1.f, vertical ? ink.height() : ink.width());
     const SkV2 axis = vertical ? SkV2{0.f, scale} : SkV2{scale, 0.f};
     auto content = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal, SkSamplingOptions(SkFilterMode::kLinear));
-    dissolve(canvas, source, content, timing, center, axis, p, em);
+    dissolve(canvas, source, content, timing, center, axis, p, em, flash);
+    if (p <= 0.f) return;
 
     Mesh figures, trail;
     // 最大的一只蝴蝶在其余蝶群散去后多停留一拍，回拖时不会换位置。
     const auto last = kind == VisualExitKind::ButterflyFlight
         ? std::ranges::max_element(seeds, {}, &BurstSeed::length) : seeds.end();
+    bool high = false;
     for (unsigned i = 0; i < seeds.size(); ++i) {
         const auto& seed = seeds[i];
+        if (!seed.rank && !seed.small) high = !high;
         const auto start = SkPoint{ink.left(), ink.top()} + seed.offset;
         if (start.x() < 0 || start.y() < 0 || start.x() >= source.width() || start.y() >= source.height()) continue;
         const float lateral = std::clamp((start.x() - center.x) * axis.x + (start.y() - center.y) * axis.y, -1.f, 1.f);
-        const float delay = timing.delay + timing.sweep * (kind == VisualExitKind::DandelionDrift ? lateral : std::abs(lateral));
+        const float delay = timing.delay + timing.sweep * (timing.along ? lateral : std::abs(lateral));
         const float born = delay + .034f + .072f * fxUnitHash(i, 50);
         const bool lingering = last != seeds.end() && &seed == &*last;
         const float end = kind == VisualExitKind::ButterflyFlight
             ? (lingering ? 1.f : .72f + .20f * fxUnitHash(i, 51))
             : (seed.rank == 0 ? .91f + .09f * fxUnitHash(i, 51) : .69f + .28f * fxUnitHash(i, 51));
         if (p <= born || p >= end) continue;
+        // 极长的行可能有数千个主形。每个采样点最多添加 64 个顶点，在 16 位索引溢出前分批。
+        if (figures.points.size() > 65536 - 64) {
+            figures.draw(canvas, timing.program, content, p, em);
+            figures = {};
+        }
         const Flight f{i, seed.rank, start, (p - born) / (end - born), em, em * seed.length,
-                       tau * fxUnitHash(i, 52), lateral, lingering};
+                       tau * fxUnitHash(i, 52), lateral, lingering, seed.small, vertical};
         switch (kind) {
         case VisualExitKind::ButterflyFlight: butterfly(f, figures, trail); break;
         case VisualExitKind::DandelionDrift: dandelion(f, figures, trail); break;
         case VisualExitKind::BubblePop: bubble(f, figures, trail); break;
+        case VisualExitKind::FireflyDance: firefly(f, figures); break;
+        case VisualExitKind::PaperCrane: crane(f, figures, trail, seed.toCenter, high); break;
+        case VisualExitKind::GoldLeaf: gold(f, figures, trail); break;
+        case VisualExitKind::LightThreads: threads(f, figures, trail); break;
         default: break;
         }
     }
