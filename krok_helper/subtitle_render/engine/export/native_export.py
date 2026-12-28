@@ -668,6 +668,9 @@ def iter_native_rgba_frames_at_times(
                         # mapping across the range and detach before closing
                         # the sidecar on an interrupted export.
                         current.reader = SharedFrameRingReader.from_event(event)
+                        # range_done releases the ring's name, and a one-frame
+                        # range reads it before borrowing its only frame.
+                        current.reader.attach()
                     if borrow_rgba:
                         # The owner emits in order, with one slot per frame.
                         # Consume the view before resuming.
