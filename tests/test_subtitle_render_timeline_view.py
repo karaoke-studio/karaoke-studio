@@ -94,7 +94,7 @@ def test_volume_prefix_matches_window_and_handle_without_moving_lyrics(qapp):
     windows = single_line_display_windows(track, style)
     assert windows[0][0] == 300
     view.set_display_windows([windows])
-    view._selected = (0, 0)
+    assert view.select_line(0, 0)
     block, tail = view._lanes[0].blocks
     assert block.start_ms == block.volume_cell.start_ms == 500
     assert block.volume_cell.end_ms == block.cells[0].start_ms == 1000
@@ -406,14 +406,16 @@ def test_build_lanes_uses_the_renderer_measured_utopia_windows(qapp) -> None:
     assert [(c.start_ms, c.end_ms) for c in cells] == [(1000, 1900), (1900, 2500), (2500, 3000)]
 
 
-def _mouse_event(widget, kind, x: float, y: float) -> QMouseEvent:
+def _mouse_event(
+    widget, kind, x: float, y: float, modifiers=Qt.KeyboardModifier.NoModifier
+) -> QMouseEvent:
     return QMouseEvent(
         kind,
         QPointF(x, y),
         widget.mapToGlobal(QPoint(int(x), int(y))).toPointF(),
         Qt.MouseButton.LeftButton,
         Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
+        modifiers,
     )
 
 
@@ -849,6 +851,134 @@ def test_click_block_selects_and_click_empty_deselects(qapp) -> None:
     _click(widget, widget._x_for_ms(8000), rect.center().y())  # 空白处
     assert widget._selected is None
     assert widget._handle_rects() is None
+
+
+def test_each_track_keeps_one_selection_and_its_own_handle_strip(qapp) -> None:
+    from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
+        TimelineDisplay, TimelineRow,
+    )
+
+    view = TrackTimelineView()
+    view.resize(900, 120)
+    tracks = [("主字幕", _make_track()), ("和声", _make_track())]
+    view.set_tracks(tracks)
+    view.set_duration(10_000)
+    rows = {0: TimelineRow(0, 2, "default", ""), 2: TimelineRow(1, 2, "default", "")}
+    display = TimelineDisplay({0: (500, 3200), 2: (3500, 6000)}, rows)
+    view.set_display_windows([display, display])
+    (_, first), (lane, second) = view._lane_geometry()
+    _click(view, view._x_for_ms(1650), first.center().y())
+    _click(view, view._x_for_ms(4400), second.center().y())
+    lead, tail, _, main = view._handle_rects(0)
+    extra_lead, _, _, extra = view._handle_rects(1)
+    assert (main.line_index, extra.line_index) == (0, 2)
+    badge = view._row_badge_rect(lane.blocks[0], second)
+    assert first.bottom() < lead.top() < tail.bottom() < badge.top()
+    assert second.bottom() < extra_lead.top() < extra_lead.bottom() < view._zoombar_rect().top()
+    view.grab()
+
+    # 从歌词列表改选副轨，不动主轨。两句时间完全相同时仍能各自操作。
+    assert view.select_line(1, 0)
+    view.refresh_tracks()
+    view.set_display_windows([display, display])
+    assert view._handle_rects(0)[0] == lead
+    assert view._handle_rects(1)[0].left() == lead.left()
+    _click(view, view._x_for_ms(8000), first.center().y())
+    assert view._handle_rects(0) is None
+    assert view._handle_rects(1)[3].line_index == 0
+    view.set_tracks(tracks)
+    assert view._handle_rects(1) is None
+
+
+@pytest.mark.parametrize("lane, entry", [(0, True), (1, False)])
+def test_selected_handles_snap_to_matching_edge_on_other_track(qapp, lane, entry):
+    view = TrackTimelineView()
+    view.resize(1084, 200)
+    tracks = [_make_track(), _make_track()]
+    view.set_tracks([("主字幕", tracks[0]), ("和声", tracks[1])])
+    view.set_duration(10_000)
+    view.set_timing_display_offset(1000)
+    windows = [{0: (503, 3000)}, {0: (701, 3400)}]
+    view.set_display_windows(windows)
+    assert view.select_line(lane, 0)
+    assert view.select_line(1 - lane, 0)
+    edits = []
+    view.displayWindowEdited.connect(lambda *edit: edits.append(edit))
+    side = 0 if entry else 1
+    handle = view._handle_rects(lane)[side]
+    y = handle.center().y()
+    _click(view, handle.center().x(), y)
+    target = windows[1 - lane][0][side]
+    x = view._x_for_ms(target + 1000)
+    _move(view, x + 4, y)
+    assert view._drag_badge_content()[2] == target + 1000
+    assert view._snap_guide == (1 - lane, target + 1000)
+    assert view._line_override_values(lane, 0)[side] == target
+    assert view._line_override_values(1 - lane, 0) == (None, None)
+    assert edits == []
+    view.grab()
+
+    _move(view, x + 12, y)
+    assert view._snap_guide is None
+    assert view._line_override_values(lane, 0)[side] == target + 120
+    view.mouseMoveEvent(_mouse_event(
+        view, QMouseEvent.Type.MouseMove, x + 4, y, Qt.KeyboardModifier.AltModifier
+    ))
+    assert view._line_override_values(lane, 0)[side] == target + 40
+    _move(view, x - 3, y)
+    _release(view, x - 3, y)
+    assert view._snap_guide is None
+    new = (target, None) if entry else (None, target)
+    assert edits == [(lane, 0, (None, None), new)]
+    assert view._line_override_values(1 - lane, 0) == (None, None)
+    assert view._handle_rects(1 - lane) is not None
+
+
+def test_margin_snap_uses_visible_matching_edge_and_screen_distance(qapp):
+    view = TrackTimelineView()
+    view.resize(1084, 200)
+    view.set_tracks([("主字幕", _make_track()), ("和声", _make_track())])
+    view.set_duration(10_000)
+    view.set_display_windows([{0: (500, 3200), 2: (3700, 5900)}, {2: (3400, 5400)}])
+    assert view.select_line(0, 0)
+    assert view.select_line(1, 2)
+    lead = view._handle_rects(1)[0]
+    y = lead.center().y()
+    _click(view, lead.center().x(), y)
+    for ms in (3220, 3730):
+        # 主轨选中句的退场、未选中句的入场都不能吸附副轨入场。
+        _move(view, view._x_for_ms(ms), y)
+        assert view._line_override_values(1, 2) == (ms, None)
+    _move(view, view._x_for_ms(550), y)
+    assert view._line_override_values(1, 2) == (500, None)
+    view._set_view(0, 5000)
+    _move(view, view._x_for_ms(550), y)
+    assert view._line_override_values(1, 2) == (550, None)
+    _release(view, view._x_for_ms(550), y)
+
+
+def test_handle_hover_and_manual_input_follow_the_clicked_track(qapp, monkeypatch):
+    view = TrackTimelineView()
+    view.resize(960, 180)
+    view.set_tracks([("主字幕", _make_track()), ("和声", _make_track())])
+    view.set_display_windows([{0: (500, 3200)}, {0: (600, 3500)}])
+    assert view.select_line(0, 0)
+    assert view.select_line(1, 0)
+    tips = []
+    monkeypatch.setattr(
+        "krok_helper.subtitle_render.frontend.editor.timeline_view.show_fluent_tooltip",
+        lambda text, **_kwargs: tips.append(text),
+    )
+    point = view._handle_rects(0)[0].center()
+    _move(view, point.x(), point.y())
+    assert "00:00.500" in tips[-1]
+    _double_click(view, point.x(), point.y())
+    assert view._margin_edit.text() == "500"
+    view._margin_edit.setText("401")
+    view._commit_margin_editor()
+    # 手动输入的 599 ms 与副轨相差 1 ms，保留精确输入。
+    assert view._line_override_values(0, 0) == (599, None)
+    assert view._line_override_values(1, 0) == (None, None)
 
 
 def test_short_handle_paints_at_exact_time_but_keeps_wide_hit_target(qapp) -> None:
