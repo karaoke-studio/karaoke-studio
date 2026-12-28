@@ -13273,6 +13273,7 @@ def test_raising_glow_width_switches_that_side_to_glow(qapp):
 
     assert emitted[-1].glow_before_radius_px == 12
     assert emitted[-1].decoration_kind_before == "both"
+    assert (emitted[-1].shadow_before_offset_x, emitted[-1].shadow_before_offset_y) == (0, 0)
 
     # 调回 0 只是关闭这一侧，不把类型改回去。
     panel._glow_radius_spin.setValue(0)

@@ -557,6 +557,71 @@ def test_shadow_and_glow_pull_their_settings_out_below_the_row(panel):
     assert editor.details.isHidden()
 
 
+@pytest.mark.parametrize("subject", ["main", "ruby"])
+def test_glow_controls_preserve_zero_shadow_offsets_for_role(panel, subject):
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+
+    panel.set_style(Style(custom_style_schemes={"A": SubtitleStyleScheme(
+        decoration_kind="shadow", glow_before_radius_px=0, glow_after_radius_px=0,
+    )}))
+    panel.set_roles(["A"])
+    panel.set_current_scheme_key("custom:A")
+    editor = panel._role_editor
+    editor._pick(1, subject, "shadow")
+    assert panel._shadow_enabled_check.isChecked() and panel._decoration_sync_check.isChecked()
+    panel._shadow_x_spin.setValue(0)
+    panel._shadow_y_spin.setValue(0)
+
+    def check_offsets():
+        role = panel.subtitle_style.custom_style_schemes["A"]
+        prefix = "ruby_" if subject == "ruby" else ""
+        for field in ("shadow_offset_x", "shadow_offset_y", "shadow_before_offset_x", "shadow_before_offset_y"):
+            assert getattr(role, prefix + field) == 0
+        assert editor.buttons["shadow"].summary == "0, 0"
+
+    check_offsets()
+    editor.buttons["glow"].click()
+    panel._glow_enabled_check.click()
+    assert panel._glow_before_radius_spin.value() == panel._glow_after_radius_spin.value() == 2
+    check_offsets()
+    panel._glow_before_radius_spin.setValue(9)
+    check_offsets()
+    panel._glow_enabled_check.click()
+    check_offsets()
+
+
+@pytest.mark.parametrize("column,subject", [(1, "main"), (0, "ruby")])
+def test_shadow_controls_preserve_zero_glow_widths_when_unsynced(panel, column, subject):
+    panel.set_style(Style(
+        decoration_before_sync=False, decoration_kind="glow", decoration_kind_before="glow",
+        glow_before_radius_px=0, glow_after_radius_px=0, shadow_offset_x=0, shadow_offset_y=0,
+    ))
+    editor = panel._role_editor
+    editor._pick(column, subject, "shadow")
+    panel._shadow_enabled_check.click()
+    assert panel._shadow_x_spin.value() == panel._shadow_y_spin.value() == 5
+    assert panel._glow_enabled_check.isChecked()
+    assert panel._glow_before_radius_spin.value() == panel._glow_after_radius_spin.value() == 0
+    panel._shadow_x_spin.setValue(-4)
+    panel._shadow_enabled_check.click()
+    style = panel.subtitle_style
+    assert style.glow_before_radius_px == style.glow_after_radius_px == 0
+    assert style.ruby_glow_before_radius_px is None and style.ruby_glow_after_radius_px is None
+
+
+def test_synced_glow_switch_does_not_seed_shadow_on_the_other_side(panel):
+    panel.set_style(Style(
+        decoration_before_sync=True, decoration_kind="shadow", decoration_kind_before="none",
+        shadow_offset_x=0, shadow_offset_y=0, shadow_before_offset_x=0, shadow_before_offset_y=0,
+    ))
+    panel._role_editor._pick(0, "main", "glow")
+    panel._glow_enabled_check.click()
+    style = panel.subtitle_style
+    assert style.decoration_kind == style.decoration_kind_before == "both"
+    assert style.shadow_before_offset_x == style.shadow_before_offset_y == 0
+    assert style.shadow_offset_x == style.shadow_offset_y == 0
+
+
 def test_opened_settings_scroll_into_view_in_a_short_panel(panel, qtbot):
     from PyQt6.QtWidgets import QScrollArea
 

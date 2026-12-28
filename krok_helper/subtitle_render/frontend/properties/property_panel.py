@@ -2803,63 +2803,49 @@ class PropertyPanel(ParticleControls, QWidget):
                 routed[field] = value
         return routed
 
-    def _seed_visible_decoration(
-        self, routed: dict, source: dict
-    ) -> dict:
-        """切到发光/阴影时补上能画出东西的最小参数。
+    def _current_decoration_kind(self, *, after: bool) -> str:
+        """读取本侧开关状态，保留参数为 0 但仍勾选的图层。"""
+        field = "decoration_kind" if after else "decoration_kind_before"
+        if self._current_color_subject_key() == "ruby":
+            values = self._effective_ruby_decoration_values(after=after)
+            return str(values[_RUBY_DECORATION_SLOTS[field]])
+        return str(self._scheme_value(field) or self._scheme_value("decoration_kind"))
 
-        N3 导入 / 手工改到 0 的方案里常常是「装饰类型 = 阴影，位移 0/0」或
-        「发光宽 = 0」——等于没有装饰。用户在装饰类型里 无 → 阴影 → 发光
-        来回切，画面一动不动，看起来像控件坏了。这里只在收到装饰类型变更、
-        且该侧参数**全为 0**（本来就画不出任何东西）时补出厂默认值；任何
-        非 0 的既有值一律不动，用户手动把参数调回 0 也不受影响。
-        """
+    def _seed_visible_decoration(self, routed: dict, toggled_layer: str | None) -> dict:
+        """仅给本次从关闭到开启、参数全为 0 的图层补可见的默认值。"""
         seed: dict[str, object] = {}
         ruby_subject = self._current_color_subject_key() == "ruby"
 
         def current(field: str, *, after: bool) -> int:
-            """该编辑主体当前的生效值（注音独立槽位与主文字分开读）。"""
             if ruby_subject:
-                ruby_field = _RUBY_DECORATION_SLOTS.get(field, field)
-                return int(self._effective_ruby_decoration_values(after=after).get(ruby_field) or 0)
+                values = self._effective_ruby_decoration_values(after=after)
+                return int(values[_RUBY_DECORATION_SLOTS[field]] or 0)
             value = self._scheme_value(field)
             if value is None and field.startswith("shadow_before_offset_"):
                 value = self._scheme_value(field.replace("shadow_before_", "shadow_"))
             return int(value or 0)
 
-        for kind_field, state in (
-            ("decoration_kind", "after"),
-            ("decoration_kind_before", "before"),
-        ):
-            if routed.get(kind_field) not in {"glow", "shadow", "both"}:
+        for kind_field, after in (("decoration_kind", True), ("decoration_kind_before", False)):
+            if kind_field not in routed:
                 continue
-            if routed[kind_field] in {"glow", "both"}:
-                radius_field = (
-                    "glow_before_radius_px"
-                    if state == "before"
-                    else "glow_after_radius_px"
+            previous = self._current_decoration_kind(after=after)
+            added = _decoration_layers(routed[kind_field]) - _decoration_layers(previous)
+            # 同步两侧时，旧方案两侧的开关可能不同。只为用户点击的图层补值。
+            if toggled_layer is not None:
+                added &= {toggled_layer}
+            if "glow" in added:
+                radius = "glow_after_radius_px" if after else "glow_before_radius_px"
+                if radius not in routed and current(radius, after=after) <= 0:
+                    seed[radius] = 2
+            if "shadow" in added:
+                x, y = (
+                    ("shadow_offset_x", "shadow_offset_y") if after
+                    else ("shadow_before_offset_x", "shadow_before_offset_y")
                 )
-                if (radius_field not in routed and radius_field not in source
-                    and max(current(radius_field, after=state == "after"), 0) <= 0):
-                    seed[radius_field] = 2
-            if routed[kind_field] in {"shadow", "both"}:
-                x_field, y_field = (
-                    ("shadow_before_offset_x", "shadow_before_offset_y")
-                    if state == "before"
-                    else ("shadow_offset_x", "shadow_offset_y")
-                )
-                if (x_field not in routed and y_field not in routed
-                    and not (abs(current(x_field, after=state == "after"))
-                             or abs(current(y_field, after=state == "after"))
-                             or current("shadow_blur_px", after=state == "after")
-                             or current("shadow_spread_px", after=state == "after"))):
-                    seed.setdefault(x_field, 5)
-                    seed.setdefault(y_field, 5)
-        if not seed:
-            return routed
-        merged = dict(routed)
-        merged.update(seed)
-        return merged
+                fields = (x, y, "shadow_blur_px", "shadow_spread_px")
+                if not any(field in routed or current(field, after=after) for field in fields):
+                    seed[x] = seed[y] = 5
+        return {**routed, **seed} if seed else routed
 
     def _implied_decoration_kind(self, routed: dict) -> dict:
         """调大某一侧的发光/阴影参数时，把该侧的装饰类型一并切过去。
@@ -2873,18 +2859,15 @@ class PropertyPanel(ParticleControls, QWidget):
         已经显式改类型的调用不会被覆盖。
         """
         implied = dict(routed)
+
         def add_layer(kind_field: str, layer: str) -> None:
-            if self._current_color_subject_key() == "ruby":
-                ruby_field = _RUBY_DECORATION_SLOTS[kind_field]
-                current = self._effective_ruby_decoration_values(
-                    after=kind_field == "decoration_kind"
-                )[ruby_field]
-            else:
-                current = self._scheme_value(kind_field) or self._scheme_value("decoration_kind")
-            current = str(implied.get(kind_field) or current or "none")
-            layers = ({"shadow", "glow"} if current == "both" else {current}) & {"shadow", "glow"}
+            current = implied.get(kind_field) or self._current_decoration_kind(
+                after=kind_field == "decoration_kind"
+            )
+            layers = _decoration_layers(current)
             layers.add(layer)
             implied[kind_field] = "both" if len(layers) == 2 else layer
+
         for radius_field, kind_field in (
             ("glow_before_radius_px", "decoration_kind_before"),
             ("glow_after_radius_px", "decoration_kind"),
@@ -2911,27 +2894,24 @@ class PropertyPanel(ParticleControls, QWidget):
     def _toggle_decoration_layer(self, layer: str, enabled: bool) -> None:
         if self._syncing:
             return
-        after = self._current_color_state_key() == "after"
-        if self._current_color_subject_key() == "ruby":
-            values = self._effective_ruby_decoration_values(after=after)
-            field = "ruby_decoration_kind" if after else "ruby_decoration_kind_before"
-            kind = str(values[field])
-        else:
-            field = "decoration_kind" if after else "decoration_kind_before"
-            kind = str(self._scheme_value(field) or self._scheme_value("decoration_kind"))
-        layers = ({"shadow", "glow"} if kind == "both" else {kind}) & {"shadow", "glow"}
+        kind = self._current_decoration_kind(after=self._current_color_state_key() == "after")
+        layers = _decoration_layers(kind)
         if enabled:
             layers.add(layer)
         else:
             layers.discard(layer)
         new_kind = "both" if len(layers) == 2 else next(iter(layers), "none")
-        self._update_shared_decoration(decoration_kind=new_kind)
+        self._update_shared_decoration(decoration_kind=new_kind, toggled_layer=layer)
 
-    def _update_shared_decoration(self, **changes) -> None:
+    def _update_shared_decoration(self, *, toggled_layer: str | None = None, **changes) -> None:
         """装饰和尺寸按当前对象单独编辑，保留未编辑的比例回退槽。"""
+        if self._syncing:
+            return
         routed = self._route_decoration_changes(changes)
+        # 参数编辑可以顺带启用对应图层，但只有显式开启时才需要补默认值。
+        if "decoration_kind" in changes:
+            routed = self._seed_visible_decoration(routed, toggled_layer)
         routed = self._implied_decoration_kind(routed)
-        routed = self._seed_visible_decoration(routed, changes)
         if self._current_color_subject_key() == "ruby":
             routed = {
                 _RUBY_DECORATION_SLOTS[field]: value
@@ -5198,24 +5178,7 @@ class PropertyPanel(ParticleControls, QWidget):
         layer = self._current_color_layer_key()
         is_decoration = layer in {"shadow", "glow"}
         after = self._current_color_state_key() == "after"
-        if self._current_color_subject_key() == "ruby":
-            values = self._effective_ruby_decoration_values(after=after)
-            decoration_kind = str(
-                values[
-                    "ruby_decoration_kind"
-                    if after
-                    else "ruby_decoration_kind_before"
-                ]
-            )
-        else:
-            kind = (
-                self._scheme_value("decoration_kind")
-                if after
-                else self._scheme_value("decoration_kind_before")
-            )
-            if kind is None:
-                kind = self._scheme_value("decoration_kind")
-            decoration_kind = str(kind)
+        decoration_kind = self._current_decoration_kind(after=after)
         is_shadow = decoration_kind in {"shadow", "both"}
         is_glow = decoration_kind in {"glow", "both"}
         self._decoration_type_field.setVisible(is_decoration)
@@ -7559,6 +7522,12 @@ class PropertyPanel(ParticleControls, QWidget):
         self._refresh_layout_stage()
         self._sync_font_preview()
         self.styleChanged.emit(self._style)
+
+
+def _decoration_layers(kind: str) -> set[str]:
+    if kind == "both":
+        return {"shadow", "glow"}
+    return {kind} if kind in {"shadow", "glow"} else set()
 
 
 def _fill_stack_index(mode: str) -> int:
