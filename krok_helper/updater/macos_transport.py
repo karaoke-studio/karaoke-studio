@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import logging
+import os
+import plistlib
+import subprocess
 import secrets
 import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,6 +29,7 @@ from krok_helper.updater.macos_feed import (
     ASSET_NAME, DELTA_ASSET_NAME, FEED_NAME, MAX_FEED_SIZE, MacDelta, MacFeed, macos_versions, parse_feed, render_feed,
 )
 from krok_helper.updater.macos_network import open_network_monitor
+from krok_helper.updater.macos_chain import Hop, reconstruct, verified_chain
 from krok_helper.updater.sources import build_release_urls
 
 if TYPE_CHECKING:
@@ -100,10 +106,127 @@ class PreparedMacUpdate:
     feed: MacFeed
     delta: MacDelta | None = None
     delta_archive: Path | None = None
+    # Preserve the original enclosure for one full retry after native rejection.
+    rebuilt: MacFeed | None = None
 
     def close(self) -> None:
         if self.temporary is not None:
             self.temporary.cleanup()
+
+
+def _download_patch(hop: Hop, path: Path, candidates, session, proxies, cancelled, progress, advance) -> bool:
+    delta = hop.delta
+    for source, url in candidates:
+        if cancelled():
+            raise UpdateCancelled()
+        progress(UpdateStatus("正在连接增量更新源（{source}）…", source=source))
+        result = http_client.download_range(
+            url, str(path), offset=delta.offset, length=delta.length,
+            resource_size=hop.container_length, session=session, proxies=proxies,
+            progress_cb=advance, cancel_check=cancelled, on_response=partial(_watch_network, progress=progress),
+        )
+        if cancelled():
+            raise UpdateCancelled()
+        if result.ok and path.stat().st_size == delta.length:
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() == delta.sha256:
+                    return True
+    path.unlink(missing_ok=True)
+    return False
+
+
+def _download_chain(steps: tuple[Hop, ...], directory: Path, settings: UpdaterSettings,
+                    cancelled, progress) -> list[Path]:
+    # Each request owns its session. Serialize progress writes to the Qt pipe.
+    lock = threading.Lock()
+    stop = threading.Event()
+    received = [0] * len(steps)
+    total = sum(step.delta.length for step in steps)
+
+    def report(message):
+        with lock:
+            progress(message)
+
+    def fetch(index):
+        if stop.is_set() or cancelled():
+            raise UpdateCancelled()
+        step = steps[index]
+        path = directory / f"{index}.delta"
+        urls = build_release_urls(settings.source_order, "v" + step.version, DELTA_ASSET_NAME)
+
+        def advance(done, _size):
+            with lock:
+                received[index] = max(done, received[index])
+                progress(UpdateStatus("正在下载增量包：{percent}%", percent=sum(received) * 100 // total))
+
+        session, proxies = requests_session_for_proxy(settings.proxy_mode, settings.proxy_manual_url)
+        try:
+            if not _download_patch(step, path, urls, session, proxies,
+                                   lambda: stop.is_set() or cancelled(), report, advance):
+                stop.set()
+                raise ValueError("Delta download failed")
+            return path
+        finally:
+            session.close()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        try:
+            return list(pool.map(fetch, range(len(steps))))
+        except UpdateCancelled:
+            if cancelled():
+                raise
+            raise ValueError("Delta download failed") from None
+
+
+def _prepare_delta(prepared: PreparedMacUpdate, current_build: str, bundle: Path | None,
+                   settings: UpdaterSettings, session, proxies, candidates, cancelled,
+                   progress) -> PreparedMacUpdate | None:
+    feed, archive = prepared.feed, prepared.archive
+    if feed.chain:
+        if bundle is None:
+            raise ValueError("Missing application bundle")
+        info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        chain = verified_chain(feed, info["SUPublicEDKey"])
+        steps = chain.plan(current_build, feed.length)
+        if not steps:
+            return None
+        if len(steps) > 1:
+            def applying(index, count):
+                if cancelled():
+                    raise UpdateCancelled()
+                progress(UpdateStatus("正在应用增量更新：{percent}%", percent=index * 100 // count))
+
+            with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+                work = Path(directory)
+                paths = _download_chain(steps, work, settings, cancelled, progress)
+                staged = work / ASSET_NAME
+                reconstruct(bundle, steps, paths, staged, applying)
+                if staged.stat().st_size != chain.archive_length:
+                    raise ValueError("Unexpected reconstructed archive length")
+                staged.replace(archive)
+            native = replace(feed, length=chain.archive_length, signature=chain.archive_signature,
+                             deltas=(), delta_container_length=0, chain="", chain_signature="")
+            return replace(prepared, rebuilt=native)
+        step = steps[0]
+    else:
+        # Legacy feeds can still offer an independently signed direct patch.
+        delta = next((d for d in feed.deltas if macos_versions(d.from_version)[1] == current_build), None)
+        if delta is None:
+            return None
+        step = Hop(feed.version, feed.delta_container_length, delta)
+
+    # Sparkle can apply a single hop without unpacking and repacking locally.
+    patch = archive.with_name("update.delta")
+    if candidates is None:
+        candidates = build_release_urls(settings.source_order, "v" + feed.version, DELTA_ASSET_NAME)
+
+    def advance(done, size):
+        progress(UpdateStatus("正在下载增量包：{percent}%", percent=min(100, done * 100 // size)))
+
+    if _download_patch(step, patch, candidates, session, proxies, cancelled, progress, advance):
+        return replace(prepared, delta=step.delta, delta_archive=patch)
+    progress(UpdateStatus("增量包下载不可用，正在改用完整包…"))
+    return None
 
 
 def prepare_update(
@@ -116,6 +239,7 @@ def prepare_update(
     feed_candidates: list[tuple[str, str]] | None = None,
     feed: MacFeed | None = None,
     current_build: str = "",
+    bundle: Path | None = None,
     delta_candidates: list[tuple[str, str]] | None = None,
 ) -> PreparedMacUpdate:
     release = result.release
@@ -155,28 +279,19 @@ def prepare_update(
         if feed is None:
             raise ValueError(UpdateStatus("无法获取 macOS 更新签名，请稍后重试。\n{details}", details=UpdateStatus.join_parts("{left}\n{right}", errors)))
 
-        delta = next((d for d in feed.deltas if macos_versions(d.from_version)[1] == current_build), None)
-        if delta is not None:
-            patch = archive.with_name("update.delta")
-            candidates = delta_candidates if delta_candidates is not None else build_release_urls(settings.source_order, release.tag, DELTA_ASSET_NAME)
-            for source, url in candidates:
-                check_cancel()
-                progress(UpdateStatus("正在连接增量更新源（{source}）…", source=source))
-                downloaded = http_client.download_range(
-                    url, str(patch), offset=delta.offset, length=delta.length,
-                    resource_size=feed.delta_container_length, session=session, proxies=proxies,
-                    progress_cb=lambda done, total: progress(UpdateStatus("正在下载增量包：{percent}%", percent=min(100, done * 100 // total))),
-                    cancel_check=cancelled, on_response=watch_response,
+        if current_build:
+            try:
+                delta = _prepare_delta(
+                    PreparedMacUpdate(temporary, archive, feed), current_build, bundle, settings,
+                    session, proxies, delta_candidates, cancelled, progress,
                 )
                 check_cancel()
-                if downloaded.ok:
-                    with patch.open("rb") as stream:
-                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                    check_cancel()
-                    if digest == delta.sha256:
-                        return PreparedMacUpdate(temporary, archive, feed, delta, patch)
-            patch.unlink(missing_ok=True)
-            progress(UpdateStatus("增量包下载不可用，正在改用完整包…"))
+                if delta is not None:
+                    return delta
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+                check_cancel()
+                logging.getLogger(__name__).warning("macOS delta failed: %s", type(exc).__name__)
+                progress(UpdateStatus("增量更新不可用，正在下载完整包…"))
 
         def download_progress(done, total):
             progress(UpdateStatus("正在下载更新包：{percent}%", percent=min(100, done * 100 // feed.length)))
@@ -234,6 +349,9 @@ def prepare_in_process(spec: dict, cache_dir: str, channel) -> None:
         proxy_manual_url=spec["proxy_url"],
     )
     try:
+        if hasattr(os, "setsid"):
+            # Cancellation must stop BinaryDelta before deleting its scratch directory.
+            os.setsid()
         prepared = prepare_update(
             result, settings, cancelled=lambda: False,
             progress=lambda status: channel.send(("progress", status)),
@@ -241,10 +359,12 @@ def prepare_in_process(spec: dict, cache_dir: str, channel) -> None:
             feed_candidates=spec["feeds"],
             feed=MacFeed.from_dict(spec["feed"]) if spec.get("feed") else None,
             current_build=spec.get("current_build", ""),
+            bundle=Path(spec["bundle"]) if spec.get("bundle") else None,
             delta_candidates=spec.get("delta_candidates"),
         )
         channel.send(("prepared", {
             "feed": asdict(prepared.feed),
+            "rebuilt": asdict(prepared.rebuilt) if prepared.rebuilt else None,
             "delta": asdict(prepared.delta) if prepared.delta else None,
             "delta_archive": prepared.delta_archive.name if prepared.delta_archive else None,
         }))
@@ -273,7 +393,8 @@ class LocalUpdateServer:
         self.feed_url = origin + feed_path
         self.archive_url = origin + archive_path
         self.delta_url = origin + delta_path if prepared.delta is not None else None
-        feed_data = render_feed(prepared.feed, delta=prepared.delta, delta_url=self.delta_url or "", include_index=False)
+        native_feed = prepared.rebuilt or prepared.feed
+        feed_data = render_feed(native_feed, delta=prepared.delta, delta_url=self.delta_url or "", include_index=False)
 
         class Handler(BaseHTTPRequestHandler):
             def do_HEAD(self):
@@ -297,7 +418,7 @@ class LocalUpdateServer:
                     self.send_error(503)
                     return
                 archive = prepared.delta_archive if is_delta else prepared.archive
-                length = len(feed_data) if is_feed else (prepared.delta.length if is_delta else prepared.feed.length)
+                length = len(feed_data) if is_feed else (prepared.delta.length if is_delta else native_feed.length)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/rss+xml" if is_feed else "application/octet-stream")
                 self.send_header("Content-Length", str(length))

@@ -29,7 +29,6 @@ from scripts.prepare_macos_updater import configure_bundle, sign_bundle
 
 CLIENT = '''
 from multiprocessing import freeze_support
-freeze_support()
 import json, plistlib, sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,18 +38,23 @@ from krok_helper.updater import macos_transport
 from krok_helper.updater.macos_controller import MacUpdateController
 from krok_helper.updater.settings import UpdaterSettings
 
-app = QApplication([])
 bundle = Path(sys.executable).parent.parent.parent
 metadata = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
 control = Path(metadata['LKSmokeControl'])
 config = json.loads(control.read_text())
+def fixture_urls(order, tag, name):
+    if name == macos_transport.FEED_NAME:
+        return [('github', config['origin'] + '/feed')]
+    return [('github', config['origin'] + '/deltas/' + tag)]
+macos_transport.build_release_urls = fixture_urls
+freeze_support()
+app = QApplication([])
 if metadata['CFBundleVersion'] == '1.0.1000':
     Path(config['marker']).write_text('restarted new version')
     raise SystemExit(0)
 parent = QWidget()
 parent.show()
 app.aboutToQuit.connect(lambda: print('Qt aboutToQuit', flush=True))
-macos_transport.build_release_urls = lambda *args: [('github', config['origin'] + ('/feed' if args[-1] == macos_transport.FEED_NAME else '/deltas'))]
 def preparing():
     Path(config['prepared']).write_text('installer ready')
 def verify_recovery():
@@ -63,7 +67,8 @@ def trace_status(text):
     print(text, flush=True)
     status(text)
     if config.get('expect_full_fallback') and '正在下载更新包' in text:
-        assert controller.full_attempted
+        if not config.get('chain'):
+            assert controller.full_attempted
         assert controller.native is controller.server is controller.prepared is None
     if config.get('cancel_fallback') and '正在下载更新包' in text:
         QTimer.singleShot(0, controller.cancel)
@@ -203,11 +208,25 @@ def run_workbench_exit_smoke() -> int:
     return result
 
 
+def wait_for_installer(identifier: str) -> None:
+    # Sparkle may leave the per-bundle agent alive after the rejected host
+    # exits. Starting the next case then resumes the failed installation.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        processes = subprocess.check_output(["ps", "-axo", "command="], text=True)
+        if not any(identifier in line and ("/Updater" in line or "/Autoupdate" in line)
+                   for line in processes.splitlines()):
+            return
+        time.sleep(0.25)
+    raise RuntimeError("The smoke app's Sparkle installer is still running")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk-dir", type=Path)
     parser.add_argument("--workbench-exit", action="store_true", help="手工验证完整工作台更新退出，需设置独立数据目录")
     parser.add_argument("--delta", choices=("valid", "tampered", "baseline"), help="验证原生单补丁或失败后完整包回退")
+    parser.add_argument("--chain", action="store_true", help="验证连续两份补丁和一次安装重启")
     parser.add_argument("--container", action="store_true", help="从合并 ZIP 截段下载补丁，验证完整客户端路径")
     parser.add_argument("--cancel-fallback", action="store_true", help="在完整包回退下载中取消，验证不安装且可正常退出")
     parser.add_argument("--full-download-seconds", type=float, default=0, help="模拟完整包持续慢速传输的最短秒数")
@@ -239,6 +258,8 @@ def main():
                    "--name", app_name, "--osx-bundle-identifier", "io.github.karaoke-studio.smoke." + uuid.uuid4().hex,
                    "--distpath", str(directory / "dist"), "--workpath", str(directory / "build"),
                    "--specpath", str(directory), "--paths", str(root), "--hidden-import", "objc",
+                   "--paths", str(root / "krok_helper/lyrics_timing/src"),
+                   "--add-data", f"{root}/krok_helper/assets/i18n:krok_helper/assets/i18n",
                    "--hidden-import", "Foundation", "--hidden-import", "AppKit", str(client)]
         with (directory / "build.log").open("w") as log:
             built = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
@@ -269,9 +290,11 @@ def main():
         full_download_seconds = 0
         container = directory / 'KaraokeStudio-macos-deltas.zip'
 
+        containers = {'/deltas/v1.0.1': container}
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path == '/deltas':
+                if self.path in containers:
+                    container = containers[self.path]
                     delta_requests.append(self.headers.get('Range'))
                     start, end = map(int, self.headers['Range'][6:].split('-'))
                     self.send_response(206)
@@ -339,6 +362,7 @@ def main():
             raise RuntimeError("Invalid signature was not safely rejected")
         print("PASS: invalid Ed25519 signature rejected; old app retained and host not terminated.", flush=True)
         error.unlink()
+        wait_for_installer(metadata["CFBundleIdentifier"])
         feed = valid_feed
         config = json.loads(control.read_text())
         config['reject_recovery'] = True
@@ -362,9 +386,43 @@ def main():
             raise RuntimeError("Recovery failure did not safely prevent installation")
         print("PASS: failed recovery rejected installation before host resource release.", flush=True)
         error.unlink()
+        wait_for_installer(metadata["CFBundleIdentifier"])
         config['reject_recovery'] = False
-        mode = args.delta or ('tampered' if args.cancel_fallback else 'valid' if args.container else None)
-        if mode:
+        mode = args.delta or ('tampered' if args.cancel_fallback else 'valid' if args.container or args.chain else None)
+        if args.chain:
+            from krok_helper.updater.macos_chain import Chain, Hop
+            from krok_helper.updater.macos_feed import MacDelta, render_feed
+            from scripts.build_macos_appcast import sign_file
+            from scripts.build_macos_deltas import extend_chain, pack_deltas, sign_chain
+            config['chain'] = True
+            middle = directory / 'middle' / old_app.name
+            subprocess.run(['ditto', str(new_app), str(middle)], check=True)
+            mid_plist = middle / 'Contents/Info.plist'
+            mid_plist.write_bytes(plistlib.dumps(dict(metadata, CFBundleVersion='1.0.1')))
+            subprocess.run(['codesign', '--force', '--sign', '-', str(middle)], check=True)
+            previous = Chain('1.0.0')
+            for src, dst, version in [(old_app, middle, '1.0.0.1'), (middle, new_app, '1.0.1')]:
+                patch = directory / f'{version}.delta'
+                subprocess.run([str(sdk / 'bin/BinaryDelta'), 'create', '--version', '4',
+                                str(src), str(dst), str(patch)], check=True)
+                row = MacDelta(previous.version, patch.stat().st_size, sign_file(patch, sdk, public, private),
+                               sha256=hashlib.sha256(patch.read_bytes()).hexdigest())
+                packed = directory / f'{version}.zip'
+                containers['/deltas/v' + version] = packed
+                row, = pack_deltas(packed, [(patch, row)])
+                previous = extend_chain(Chain(version), previous, Hop(version, packed.stat().st_size, row),
+                                        dst, directory, sdk, public, private)
+            if mode == 'tampered':
+                first = containers['/deltas/v1.0.0.1']
+                with first.open('r+b') as stream:
+                    stream.seek(previous.hops[0].delta.offset)
+                    stream.write(b'bad')
+            elif mode == 'baseline':
+                (old_app / 'Contents/Resources/changed-baseline').write_text('modified after delta creation')
+                subprocess.run(['codesign', '--force', '--sign', '-', str(old_app)], check=True)
+            final = parse_feed(valid_feed, tag='v1.0.1', version='1.0.1')
+            feed = render_feed(sign_chain(final, previous, directory, sdk, public, private))
+        elif mode:
             from dataclasses import asdict, replace
             from krok_helper.updater.macos_feed import MacDelta, render_feed
             from scripts.build_macos_deltas import pack_deltas
@@ -438,9 +496,13 @@ def main():
             if mode:
                 expected_requests = 0 if mode == 'valid' else 1
                 assert len(archive_requests) - initial_requests == expected_requests, archive_requests
-                if args.container:
-                    assert len(delta_requests) == 1 and delta_requests[0].startswith('bytes='), delta_requests
-                print(f"PASS: native delta {mode}; container={args.container}; full downloads={expected_requests}.", flush=True)
+                if args.chain:
+                    assert len(delta_requests) == 2, delta_requests
+                    print(f"PASS: two adjacent deltas ({mode}), full downloads={expected_requests}.", flush=True)
+                else:
+                    if args.container:
+                        assert len(delta_requests) == 1 and delta_requests[0].startswith('bytes='), delta_requests
+                    print(f"PASS: native delta {mode}; container={args.container}; full downloads={expected_requests}.", flush=True)
             print("PASS: signed cached update installed and relaunched; host prepared before termination (host exit 0).")
         finally:
             if process.poll() is None:

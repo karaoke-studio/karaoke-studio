@@ -51,6 +51,8 @@ def configure_bundle(app: Path, sdk: Path, public_key: str):
     frameworks = app / "Contents/Frameworks"
     frameworks.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ditto", str(sdk / "Sparkle.framework"), str(frameworks / "Sparkle.framework")], check=True)
+    helper = app / "Contents/MacOS/BinaryDelta"
+    shutil.copy2(sdk / "bin/BinaryDelta", helper)
     resources = app / "Contents/Resources"
     resources.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(sdk / "LICENSE", resources / "Sparkle-LICENSE.txt")
@@ -76,6 +78,7 @@ def disable_bundle_updates(app: Path):
     elif framework.exists():
         shutil.rmtree(framework)
     (app / "Contents/Resources/Sparkle-LICENSE.txt").unlink(missing_ok=True)
+    (app / "Contents/MacOS/BinaryDelta").unlink(missing_ok=True)
     plist = app / "Contents/Info.plist"
     metadata = plistlib.loads(plist.read_bytes())
     for key in ("SUPublicEDKey", "SUEnableAutomaticChecks", "SUAutomaticallyUpdate",

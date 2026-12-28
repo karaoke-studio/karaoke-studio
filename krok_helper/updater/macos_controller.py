@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import threading
 import multiprocessing as mp
 import tempfile
@@ -27,11 +29,13 @@ from krok_helper.updater.worker import CheckResult
 class _PrepareWorker(QThread):
     progress = pyqtSignal(object)
 
-    def __init__(self, result: CheckResult, settings: UpdaterSettings, parent: QObject, *, feed: MacFeed | None = None, current_build: str = ""):
+    def __init__(self, result: CheckResult, settings: UpdaterSettings, parent: QObject, *, feed: MacFeed | None = None,
+                 current_build: str = "", bundle: Path | None = None):
         super().__init__(parent)
         self.result, self.settings = result, settings
         self.feed = feed
         self.current_build = current_build
+        self.bundle = bundle
         self.cancel_event = threading.Event()
         self.prepared = None
         self.error = ""
@@ -61,6 +65,7 @@ class _PrepareWorker(QThread):
                 ),
                 "feed": asdict(self.feed) if self.feed else None,
                 "current_build": self.current_build,
+                "bundle": str(self.bundle) if self.bundle is not None else None,
                 "delta_candidates": macos_transport.build_release_urls(
                     self.settings.source_order, release.tag, macos_transport.DELTA_ASSET_NAME,
                 ),
@@ -86,6 +91,7 @@ class _PrepareWorker(QThread):
                                 temporary, Path(temporary.name) / ASSET_NAME, MacFeed.from_dict(value["feed"]),
                                 MacDelta(**value["delta"]) if value["delta"] else None,
                                 Path(temporary.name) / value["delta_archive"] if value["delta_archive"] else None,
+                                MacFeed.from_dict(value["rebuilt"]) if value.get("rebuilt") else None,
                             )
                             done = True
                             break
@@ -110,7 +116,13 @@ class _PrepareWorker(QThread):
             if self.process is not None:
                 if self.process.pid is not None:
                     if self.process.is_alive():
-                        self.process.terminate()
+                        try:
+                            if hasattr(os, "killpg") and os.getpgid(self.process.pid) == self.process.pid:
+                                os.killpg(self.process.pid, signal.SIGKILL)
+                            else:
+                                self.process.terminate()
+                        except ProcessLookupError:
+                            pass
                     self.process.join(timeout=0.5)
                     if self.process.is_alive():
                         self.process.kill()
@@ -158,7 +170,7 @@ class MacUpdateController(QObject):
         self.progress.show()
         plist = self.bundle / "Contents/Info.plist"
         current_build = plistlib.loads(plist.read_bytes()).get("CFBundleVersion", "") if plist.exists() else ""
-        self.worker = _PrepareWorker(result, settings, self, current_build=current_build)
+        self.worker = _PrepareWorker(result, settings, self, current_build=current_build, bundle=self.bundle)
         self.worker.progress.connect(self._update_status, Qt.ConnectionType.QueuedConnection)
         self.worker.finished.connect(self.download_finished)
         self.worker.start()
@@ -236,7 +248,8 @@ class MacUpdateController(QObject):
         # full request end this cycle. Download fully before creating another.
         if (error and not self.cancelled and not self.installing and not self.full_attempted
                 and self.native.retry_full
-                and self.prepared is not None and self.prepared.delta is not None):
+                and self.prepared is not None
+                and (self.prepared.delta is not None or self.prepared.rebuilt is not None)):
             self._request_full()
             return
         self.finish(error)

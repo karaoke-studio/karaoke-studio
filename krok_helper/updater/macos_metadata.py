@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import plistlib
 import sys
 from pathlib import Path
@@ -53,6 +54,9 @@ def verify_bundled_sparkle() -> None:
             raise ValueError(f"应用包缺少 Sparkle 辅助程序：{helper}")
     if not (bundle / "Contents/Resources/Sparkle-LICENSE.txt").is_file():
         raise ValueError("应用包缺少 Sparkle 许可文件。")
+    delta_tool = bundle / "Contents/MacOS/BinaryDelta"
+    if not delta_tool.is_file() or not os.access(delta_tool, os.X_OK):
+        raise ValueError(f"应用包缺少 Sparkle 辅助程序：{delta_tool.name}")
     import objc
     import AppKit  # noqa: F401 - Ensure the Cocoa bridge is also available in the frozen app.
 
