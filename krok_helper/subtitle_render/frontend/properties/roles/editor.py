@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import CheckBox, LineEdit, PushButton, ToolButton, setCustomStyleSheet
 
-from krok_helper.subtitle_render.domain.models import before_stroke_style, stroke_width_synced
+from krok_helper.subtitle_render.domain.models import before_stroke_style, stroke_synced
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     font_style_for_ruby_cell,
     ruby_latin_inherited_widths,
@@ -343,8 +343,9 @@ class RoleEditor(QWidget):
                 button.setStyleSheet("QPushButton#ColorPillCell { padding: 0 6px; }")
                 button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._scope = {}
-        for first, _enabled, second in host._font_stroke_controls.values():
+        for first, enabled, second in host._font_stroke_controls.values():
             self._watch(first, "stroke")
+            self._watch(enabled, "stroke2_enabled")
             self._watch(second, "stroke2")
         for spin in (self.quick_size, self.ruby_pixels, *(c[1] for c in host._ruby_font_size_ratio_controls.values())):
             self._watch(spin, "size")
@@ -462,7 +463,12 @@ class RoleEditor(QWidget):
             self.buttons["stroke"].add_value(first)
             row.addWidget(enabled)
             self.buttons["stroke2"].add_value(second)
-        self.stroke_sync = {}
+        enabled_sync = caption(CheckBox("同步启用状态", self.quick))
+        bind(enabled_sync.setAccessibleName, "同步描边 2 启用状态")
+        bind(enabled_sync.setToolTip, "同步本角色描边 2 的走字前后启用状态。重新勾选时沿用当前一侧的开关，不改变宽度。")
+        enabled_sync.toggled.connect(lambda on: host._on_stroke_sync_toggled("stroke2_enabled", on))
+        row.addWidget(enabled_sync)
+        self.stroke_sync = {"stroke2_enabled": enabled_sync}
         for layer, label in (("stroke", "同步描边 1 宽度"), ("stroke2", "同步描边 2 宽度")):
             sync = caption(CheckBox("同步宽度", self.quick))
             bind(sync.setAccessibleName, label)
@@ -636,7 +642,7 @@ class RoleEditor(QWidget):
                     affected.append((1, "ruby"))
             return affected
         if scope in self.stroke_sync:
-            if stroke_width_synced(c.role_style, scope):
+            if stroke_synced(c.role_style, scope):
                 return [(0, c.subject), (1, c.subject)]
             return [(c.column, c.subject)]
         both = scope in ("both", "all") or (
@@ -794,8 +800,8 @@ class RoleEditor(QWidget):
         self.quick.setVisible(layer in ("text", "stroke", "stroke2"))
         for key, sync in self.stroke_sync.items():
             with QSignalBlocker(sync):
-                sync.setChecked(stroke_width_synced(c.role_style, key))
-            sync.setVisible(layer == key)
+                sync.setChecked(stroke_synced(c.role_style, key))
+            sync.setVisible(layer == ("stroke2" if key == "stroke2_enabled" else key))
         self.font_summary.setText(font.font_family)
         self.font_summary.setToolTip(self.font_summary.text())
         self.font_summary.setVisible(layer == "text")

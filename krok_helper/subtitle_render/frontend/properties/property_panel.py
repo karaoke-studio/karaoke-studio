@@ -222,9 +222,10 @@ from krok_helper.subtitle_render.engine.ruby.style_semantics import (
 from krok_helper.subtitle_render.domain.models import (
     FONT_EMBOLDEN_FIELDS,
     STROKE_BEFORE_FIELDS,
+    STROKE_SYNC_SLOTS,
     STROKE_WIDTH_SLOTS,
     before_stroke_style,
-    stroke_width_synced,
+    stroke_synced,
     effective_font_embolden_px,
     N3_FONT_INHERITANCE_FIELDS,
     PRESET_REFERENCE_HEIGHT,
@@ -2087,40 +2088,40 @@ class PropertyPanel(ParticleControls, QWidget):
         else:
             self._update_style(**changes)
 
-    def _on_stroke_sync_toggled(self, layer: str, checked: bool) -> None:
+    def _on_stroke_sync_toggled(self, group: str, checked: bool) -> None:
         if self._syncing:
             return
         merged = self._merged_scheme_style()
-        if checked == stroke_width_synced(merged, layer):
+        if checked == stroke_synced(merged, group):
             return
-        slots = STROKE_WIDTH_SLOTS[layer]
+        slots = STROKE_SYNC_SLOTS[group]
         if not checked:
-            # Copy raw slots, including "follow" and "proportional", without
-            # pinning their current pixel values.
+            # Preserve "follow" and "proportional" rather than pinning their current values.
             changes = {before: getattr(merged, after) for after, before in slots.items()}
         else:
             changes = dict.fromkeys(slots.values())
             if self._current_color_state_key() == "before":
-                widths = {after: getattr(merged, before) for after, before in slots.items()}
+                values = {after: getattr(merged, before) for after, before in slots.items()}
                 changes.update(self._scheme_local_inheritance_changes(
-                    *(name for name, value in widths.items() if value is None)
+                    *(name for name, value in values.items() if value is None)
                 ))
-                changes.update(widths)
+                changes.update(values)
         self._update_style(**changes)
 
     def _on_font_stroke_width_changed(
         self, field_name: str, value: int, *, inherit_zero: bool = False
     ) -> None:
+        layer = "stroke2" if "stroke2" in field_name else "stroke"
+        self._set_stroke_value(layer, field_name, None if inherit_zero and value == 0 else int(value))
+
+    def _set_stroke_value(self, group: str, field_name: str, value: int | bool | None) -> None:
         if self._syncing:
             return
-        resolved: Optional[int] = None if inherit_zero and value == 0 else int(value)
-        if self._current_color_state_key() == "before":
-            layer = "stroke2" if "stroke2" in field_name else "stroke"
-            if not stroke_width_synced(self._merged_scheme_style(), layer):
-                self._update_style(**{STROKE_WIDTH_SLOTS[layer][field_name]: resolved})
-                return
-        changes: dict[str, object] = {field_name: resolved}
-        if resolved is None:
+        if self._current_color_state_key() == "before" and not stroke_synced(self._merged_scheme_style(), group):
+            self._update_style(**{STROKE_SYNC_SLOTS[group][field_name]: value})
+            return
+        changes: dict[str, object] = {field_name: value}
+        if value is None:
             changes.update(self._scheme_local_inheritance_changes(field_name))
         self._update_style(**changes)
 
@@ -2216,7 +2217,7 @@ class PropertyPanel(ParticleControls, QWidget):
         self, field_name: str, width_spin: FluentSpinBox, checked: bool
     ) -> None:
         width_spin.setEnabled(checked)
-        self._update_style(**{field_name: checked})
+        self._set_stroke_value("stroke2_enabled", field_name, checked)
 
     def _on_font_stroke2_state_changed(
         self, field_name: str, width_spin: FluentSpinBox, state: int
@@ -2225,10 +2226,7 @@ class PropertyPanel(ParticleControls, QWidget):
         inherited = check_state == Qt.CheckState.PartiallyChecked
         checked = check_state == Qt.CheckState.Checked
         width_spin.setEnabled(inherited or checked)
-        changes: dict[str, object] = {field_name: None if inherited else checked}
-        if inherited:
-            changes.update(self._scheme_local_inheritance_changes(field_name))
-        self._update_style(**changes)
+        self._set_stroke_value("stroke2_enabled", field_name, None if inherited else checked)
 
     def _on_section_edge_toggled(self, checked: bool) -> None:
         # 先落样式再同步：同步读的是 self._style 的新值（set_style 回显期间

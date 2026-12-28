@@ -477,6 +477,7 @@ def test_stroke_sync_labels_follow_language_without_changing_role(qapp, monkeypa
         editor = panel._role_editor
         editor._pick(1, "main", "stroke2")
         toggle = editor.stroke_sync["stroke2"]
+        switch = editor.stroke_sync["stroke2_enabled"]
         toggle.click()
         writes = []
         panel.styleChanged.connect(writes.append)
@@ -487,6 +488,11 @@ def test_stroke_sync_labels_follow_language_without_changing_role(qapp, monkeypa
             assert toggle.isVisible() and not toggle.isChecked()
             assert toggle.text() == t("同步宽度")
             assert toggle.accessibleName() == t("同步描边 2 宽度")
+            assert switch.isVisible() and switch.isChecked()
+            assert switch.text() == t("同步启用状态")
+            assert switch.accessibleName() == t("同步描边 2 启用状态")
+            assert editor.quick.rect().contains(switch.geometry())
+            assert not switch.geometry().intersects(toggle.geometry())
             assert editor.quick.rect().contains(toggle.geometry())
             assert panel._current_color_state_key() == "before"
         assert not writes

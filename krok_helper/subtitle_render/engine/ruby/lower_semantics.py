@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, fields, replace
 from collections.abc import Callable
 
 from krok_helper.subtitle_render.domain.models import (
-    Style, SubtitleStyleScheme, subtitle_style_scheme_from_dict,
+    Style, SubtitleStyleScheme, has_phase_strokes, subtitle_style_scheme_from_dict,
 )
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation, TimingLine
 from krok_helper.subtitle_render.engine.ruby.selection import (
@@ -27,7 +27,7 @@ class LowerRuby(RubyAnnotation):
 LOWER_APPEARANCE_FIELDS = frozenset(
     item.name for item in fields(SubtitleStyleScheme)
     if item.name.startswith("ruby_") and item.name != "ruby_gap_px"
-) | {"stroke_before_width_px", "stroke2_before_width_px"}  # per-layer links for the standalone editor
+) | {"stroke_before_width_px", "stroke2_before_width_px", "stroke2_before_enabled"}
 
 
 def _timed_parts(parts: list[str], original: list[str]) -> list[str]:
@@ -91,7 +91,7 @@ def lower_layout_style(style: Style) -> Style:
     lower = lower_style(style)
     if style.lower_ruby_follow_upper or not style.lower_ruby_style:
         return lower
-    if lower.stroke_before_width_px is None and lower.stroke2_before_width_px is None:
+    if not has_phase_strokes(lower):
         return lower
     return replace(lower, **stroke_width_envelope(lower))
 

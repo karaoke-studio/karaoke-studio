@@ -88,6 +88,104 @@ def test_role_stroke_sync_is_independent_and_round_trips(panel, tmp_path):
     assert role.ruby_stroke2_width_px == 3
 
 
+def test_role_stroke2_switch_and_width_sync_are_independent(panel, tmp_path):
+    from krok_helper.subtitle_render.domain.models import (
+        SubtitleStyleScheme, rescale_scheme_font_sizes, style_to_dict,
+    )
+    from krok_helper.subtitle_render.project.load import ProjectLoadPlan
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
+    panel.set_style(Style(stroke2_before_enabled=False, custom_style_schemes={
+        "A": SubtitleStyleScheme(stroke2_enabled=True, stroke2_width_px=6),
+    }))
+    panel.set_roles(["A"])
+    panel.set_current_scheme_key("custom:A")
+    editor = panel._role_editor
+    switch = panel._stroke2_enabled_check
+    width = panel._stroke2_width_spin
+    sync = editor.stroke_sync["stroke2_enabled"]
+    sync_width = editor.stroke_sync["stroke2"]
+    editor._pick(1, "main", "stroke")
+    assert not sync.isVisible()
+    editor._pick(1, "main", "stroke2")
+    assert sync.isVisible() and sync.isChecked() and sync_width.isChecked()
+    sync.click()
+    assert switch.isChecked() and sync_width.isChecked()
+    switch.click()
+    assert not width.isEnabled() and width.value() == 6
+    assert editor._affected("stroke2_enabled") == [(1, "main")]
+    assert editor._affected("stroke2") == [(0, "main"), (1, "main")]
+    editor._pick(0, "main", "stroke2")
+    assert switch.isChecked() and width.isEnabled()
+    width.setValue(8)
+    sync_width.click()
+    width.setValue(11)
+    editor._pick(1, "main", "stroke2")
+    assert not switch.isChecked() and width.value() == 8
+    assert not sync.isChecked() and not sync_width.isChecked()
+
+    project = tmp_path / "switches.yurika"
+    save_render_project(project, {"style": style_to_dict(panel.subtitle_style)})
+    saved = ProjectLoadPlan.from_data(load_render_project(project)).style
+    role = saved.custom_style_schemes["A"]
+    assert role.stroke2_before_enabled is False and role.stroke2_enabled is True
+    doubled = rescale_scheme_font_sizes(role, 1080, 2160)
+    assert doubled.stroke2_before_enabled is False and doubled.stroke2_enabled is True
+    assert (doubled.stroke2_before_width_px, doubled.stroke2_width_px) == (16, 22)
+    panel.set_style(saved)
+    panel.set_current_scheme_key("custom:A")
+    editor._pick(1, "main", "stroke2")
+    sync.click()
+    editor._pick(0, "main", "stroke2")
+    assert sync.isChecked() and not switch.isChecked() and width.value() == 11
+    switch.click()
+    sync.click()
+    editor._pick(1, "main", "stroke2")
+    assert switch.isChecked() and width.value() == 8
+    switch.click()
+    editor._pick(0, "main", "stroke2")
+    sync_width.click()
+    editor._pick(1, "main", "stroke2")
+    assert not switch.isChecked() and not sync.isChecked() and width.value() == 11
+    editor._pick(0, "main", "stroke2")
+    sync.click()
+    editor._pick(1, "main", "stroke2")
+    assert switch.isChecked() and sync.isChecked() and sync_width.isChecked()
+    restored = panel.subtitle_style.custom_style_schemes["A"]
+    assert restored.stroke2_before_enabled is None and restored.stroke2_before_width_px is None
+    assert panel.subtitle_style.stroke2_before_enabled is False
+
+
+def test_stroke2_switch_preserves_script_and_ruby_inheritance(panel):
+    panel.set_style(Style(stroke2_enabled=True, latin_stroke2_enabled=None, ruby_colors_follow_main=True))
+    editor = panel._role_editor
+    editor._pick(1, "main", "stroke2")
+    editor.stroke_sync["stroke2_enabled"].click()
+    panel._stroke2_enabled_check.click()
+    editor.script._buttons["latin"].click()
+    latin = panel._latin_stroke2_enabled_check
+    assert latin.checkState() == Qt.CheckState.PartiallyChecked
+    latin.setCheckState(Qt.CheckState.Checked)
+    assert panel.subtitle_style.latin_stroke2_before_enabled is True
+    editor._pick(0, "main", "stroke2")
+    assert latin.checkState() == Qt.CheckState.PartiallyChecked
+    editor._pick(1, "ruby", "stroke2")
+    assert not panel._ruby_latin_stroke2_enabled_check.isEnabled()
+    panel._ruby_colors_follow_main_check.click()
+    style = panel.subtitle_style
+    assert style.ruby_stroke2_before_enabled is False and style.ruby_stroke2_enabled is True
+    assert style.ruby_latin_stroke2_before_enabled is True
+    panel._ruby_latin_stroke2_enabled_check.setCheckState(Qt.CheckState.PartiallyChecked)
+    assert panel.subtitle_style.ruby_latin_stroke2_before_enabled is None
+    editor._pick(0, "ruby", "stroke2")
+    assert panel._ruby_latin_stroke2_enabled_check.checkState() == Qt.CheckState.Checked
+    editor._pick(1, "ruby", "stroke2")
+    editor.stroke_sync["stroke2_enabled"].click()
+    assert panel.subtitle_style.ruby_latin_stroke2_enabled is None
+    assert panel.subtitle_style.ruby_stroke2_enabled is False
+    assert panel.subtitle_style.latin_stroke2_enabled is True
+
+
 def test_old_role_widths_start_linked_and_latin_can_follow_each_phase(panel):
     from krok_helper.subtitle_render.domain.models import style_from_dict
 
@@ -116,7 +214,8 @@ def test_title_uses_unsung_outline_widths():
     from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_overlay
 
     role = SubtitleStyleScheme(stroke_width_px=8, stroke_before_width_px=0,
-                               stroke2_enabled=True, stroke2_width_px=5, stroke2_before_width_px=11)
+                               stroke2_enabled=False, stroke2_before_enabled=True,
+                               stroke2_width_px=5, stroke2_before_width_px=11)
     title = resolve_title_overlay(Style(custom_style_schemes={"A": role}), TitleOverlay(scheme_name="A"))
     assert (title.stroke_width_px, title.stroke2_width_px) == (0, 11)
 
@@ -135,6 +234,20 @@ def test_role_sample_targets_only_visible_outlines_in_each_phase(panel, qtbot):
         assert (PHASES["before"], subject, "stroke") not in sample.masks
         assert (PHASES["before"], subject, "stroke2") in sample.masks
         assert (PHASES["after"], subject, "stroke") in sample.masks
+        assert (PHASES["after"], subject, "stroke2") not in sample.masks
+
+
+@pytest.mark.real_skia
+@pytest.mark.usefixtures("binary")
+def test_role_sample_stroke2_switch_alone_controls_its_hit_area(panel, qtbot):
+    panel.set_style(Style(stroke2_enabled=False, stroke2_before_enabled=True, stroke2_width_px=12,
+                          ruby_stroke2_width_px=None, ruby_colors_follow_main=True, decoration_kind="none"))
+    canvas = panel._role_editor.canvas
+    sample = canvas.sample(0)
+    canvas._request()
+    qtbot.waitUntil(lambda: not sample.busy and bool(sample.masks), timeout=15000)
+    for subject in ("main", "ruby"):
+        assert (PHASES["before"], subject, "stroke2") in sample.masks
         assert (PHASES["after"], subject, "stroke2") not in sample.masks
 
 

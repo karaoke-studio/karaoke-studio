@@ -11,6 +11,7 @@ from PyQt6.QtGui import QImage
 
 from krok_helper.subtitle_render.domain.models import (
     Style,
+    has_phase_strokes,
     effective_ruby_font_size_px,
     effective_ruby_latin_font_size_px,
 )
@@ -144,8 +145,7 @@ class RoleSample:
             return
         self.key = key
         self.clip = clip
-        separate = style.stroke_before_width_px is not None or style.stroke2_before_width_px is not None
-        ink = ["ink_main", "ink_ruby"] if separate else ["ink"]
+        ink = ["ink_main", "ink_ruby"] if has_phase_strokes(style) else ["ink"]
         self.pending = [] if wipe else ink + ([] if fonts else ["main", "ruby"])
         self.index.clear()
         if wipe:

@@ -575,33 +575,48 @@ LYRICS_LAYOUT_FIELDS: tuple[str, ...] = (
 """布局对象可作用到 ``Style`` 上的全部字段（不含 ``name``）。"""
 
 
-# A missing main before width links that layer to the sung width. When
-# detached, child slots follow the same inheritance rules within each phase.
+# A missing main before value links that property to the sung phase.
+# Detached child slots retain their own inheritance within each phase.
+_STROKE_PREFIXES = ("", "latin_", "ruby_", "ruby_latin_")
 STROKE_WIDTH_SLOTS = {
     layer: {
         f"{prefix}{layer}_width_px": f"{prefix}{layer}_before_width_px"
-        for prefix in ("", "latin_", "ruby_", "ruby_latin_")
+        for prefix in _STROKE_PREFIXES
     }
     for layer in ("stroke", "stroke2")
 }
-STROKE_BEFORE_FIELDS = tuple(
+STROKE2_SWITCH_SLOTS = {
+    f"{prefix}stroke2_enabled": f"{prefix}stroke2_before_enabled"
+    for prefix in _STROKE_PREFIXES
+}
+STROKE_SYNC_SLOTS = {**STROKE_WIDTH_SLOTS, "stroke2_enabled": STROKE2_SWITCH_SLOTS}
+STROKE_BEFORE_WIDTH_FIELDS = tuple(
     name for slots in STROKE_WIDTH_SLOTS.values() for name in slots.values()
 )
+STROKE_BEFORE_FIELDS = (*STROKE_BEFORE_WIDTH_FIELDS, *STROKE2_SWITCH_SLOTS.values())
 
 
-def stroke_width_synced(style, layer: str) -> bool:
-    return getattr(style, f"{layer}_before_width_px") is None
+def stroke_synced(style, group: str) -> bool:
+    field = "stroke2_before_enabled" if group == "stroke2_enabled" else f"{group}_before_width_px"
+    return getattr(style, field) is None
+
+
+def has_phase_strokes(style) -> bool:
+    return (style.stroke_before_width_px is not None or style.stroke2_before_width_px is not None
+            or style.stroke2_before_enabled is not None)
 
 
 def before_stroke_style(style: "Style") -> "Style":
-    """Resolve the unsung widths before applying script and ruby inheritance."""
+    """Resolve the unsung values before applying script and ruby inheritance."""
+    if not has_phase_strokes(style):
+        return style
     changes = {
         after: getattr(style, before)
-        for layer, slots in STROKE_WIDTH_SLOTS.items()
-        if not stroke_width_synced(style, layer)
+        for group, slots in STROKE_SYNC_SLOTS.items()
+        if not stroke_synced(style, group)
         for after, before in slots.items()
     }
-    return replace(style, **changes) if changes else style
+    return replace(style, **changes)
 
 
 def _before_width(name: str, value: object) -> int | None:
@@ -646,6 +661,10 @@ class SubtitleStyleScheme:
     ruby_stroke2_before_width_px: Optional[int] = None
     ruby_latin_stroke_before_width_px: Optional[int] = None
     ruby_latin_stroke2_before_width_px: Optional[int] = None
+    stroke2_before_enabled: Optional[bool] = None
+    latin_stroke2_before_enabled: Optional[bool] = None
+    ruby_stroke2_before_enabled: Optional[bool] = None
+    ruby_latin_stroke2_before_enabled: Optional[bool] = None
     latin_stroke_width_px: Optional[int] = None
     latin_stroke2_enabled: Optional[bool] = None
     latin_stroke2_width_px: Optional[int] = None
@@ -1108,6 +1127,10 @@ class Style:
     ruby_stroke2_before_width_px: Optional[int] = None
     ruby_latin_stroke_before_width_px: Optional[int] = None
     ruby_latin_stroke2_before_width_px: Optional[int] = None
+    stroke2_before_enabled: Optional[bool] = None
+    latin_stroke2_before_enabled: Optional[bool] = None
+    ruby_stroke2_before_enabled: Optional[bool] = None
+    ruby_latin_stroke2_before_enabled: Optional[bool] = None
     latin_stroke_width_px: Optional[int] = None
     latin_stroke2_enabled: Optional[bool] = None
     latin_stroke2_width_px: Optional[int] = None
@@ -3568,8 +3591,10 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "ruby_font_family_latin",
         }:
             changes[key] = str(value) if value else None
-        elif key in STROKE_BEFORE_FIELDS:
+        elif key in STROKE_BEFORE_WIDTH_FIELDS:
             changes[key] = _before_width(key, value)
+        elif key in STROKE2_SWITCH_SLOTS.values():
+            changes[key] = None if value is None else _bool_value(value)
         elif key in FONT_EMBOLDEN_FIELDS:
             changes[key] = (None if value is None and key != "font_embolden_px"
                             else normalize_font_embolden_px(value))
@@ -4023,7 +4048,7 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
 
 
 _FONT_VISUAL_SIZE_FIELDS: tuple[str, ...] = (
-    *STROKE_BEFORE_FIELDS,
+    *STROKE_BEFORE_WIDTH_FIELDS,
     "font_size_px",
     "latin_font_size_px",
     "stroke_width_px",
@@ -4492,8 +4517,10 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = karaoke_colors_from_dict(value)
         elif key == "role_effects":
             changes[key] = role_effects_from_dict(value)
-        elif key in STROKE_BEFORE_FIELDS:
+        elif key in STROKE_BEFORE_WIDTH_FIELDS:
             changes[key] = _before_width(key, value)
+        elif key in STROKE2_SWITCH_SLOTS.values():
+            changes[key] = None if value is None else _bool_value(value)
         elif key in FONT_EMBOLDEN_FIELDS:
             changes[key] = normalize_font_embolden_px(value) if value is not None else None
         elif key in {"glow_concentration_level", "ruby_glow_concentration_level"}:
