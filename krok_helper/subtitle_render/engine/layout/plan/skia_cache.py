@@ -4,7 +4,7 @@ from dataclasses import fields, replace
 
 from krok_helper.subtitle_render.domain.models import (
     FONT_EMBOLDEN_FIELDS, LYRICS_LAYOUT_FIELDS, STROKE_BEFORE_FIELDS, STROKE_BEFORE_BLUR_FIELDS,
-    STROKE_BLUR_FIELDS, Style, SubtitleStyleScheme,
+    SHADOW_BEFORE_FIELDS, STROKE_BLUR_FIELDS, Style, SubtitleStyleScheme,
 )
 from ..layout_context import _LAYOUT_PASS, current_roll_shift_ms
 from ..line.style import entry_animation_ms, exit_animation_ms
@@ -23,7 +23,9 @@ from .orchestrator import _rebind_plan_line_styles
 # allowlist: new or unknown fields must invalidate geometry until reviewed.
 # In particular, stroke widths, font slots, ruby spacing and signal dimensions
 # remain inputs (inline volume columns reserve space in the Skia layout).
-_DRAW_FIELDS = frozenset((*FONT_EMBOLDEN_FIELDS, *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS)) | frozenset('''
+_DRAW_FIELDS = frozenset((
+    *FONT_EMBOLDEN_FIELDS, *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS, *SHADOW_BEFORE_FIELDS,
+)) | frozenset('''
     base_color fill_color fill_gradient_enabled fill_gradient_start_color
     fill_gradient_end_color fill_gradient_angle_deg stroke_color shadow_color
     karaoke_colors ruby_color ruby_karaoke_colors

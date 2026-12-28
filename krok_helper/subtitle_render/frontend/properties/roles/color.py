@@ -268,6 +268,20 @@ class RoleColorPropertyPageBuilder:
         decoration_type_layout.addWidget(
             host._decoration_sync_check, 0, Qt.AlignmentFlag.AlignVCenter
         )
+        host._shadow_size_sync = {}
+        for group, label, name, tip in (
+            ("shadow_blur", "同步柔化", "同步阴影柔化",
+             "同步走字前后的阴影柔化。重新勾选时，主文字和注音都沿用当前一侧的柔化值。"),
+            ("shadow_spread", "同步扩张", "同步阴影扩张",
+             "同步走字前后的阴影扩张。重新勾选时，主文字和注音都沿用当前一侧的扩张值。"),
+        ):
+            check = caption(CheckBox(label, host._decoration_type_row))
+            bind(check.setAccessibleName, name)
+            bind(check.setToolTip, tip)
+            check.setChecked(True)
+            check.toggled.connect(lambda on, key=group: host._on_layer_sync_toggled(key, on))
+            decoration_type_layout.addWidget(check)
+            host._shadow_size_sync[group] = check
         # The role editor pulls these settings out below the layer row, which
         # already names them.
         if visual:

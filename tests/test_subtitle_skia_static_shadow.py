@@ -52,6 +52,49 @@ def test_shadow_does_not_dim_or_double_during_wipe(binary, project, target, vert
         assert frames[3][..., 0].any() and frames[3][..., 2].any()
 
 
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+@pytest.mark.parametrize("named,vertical,unsung", [
+    (False, False, {"shadow_before_blur_px": 0}),
+    (True, False, {"shadow_before_spread_px": 0}),
+    (True, False, {"shadow_before_blur_px": 2, "shadow_before_spread_px": 12}),
+    (False, True, {"shadow_before_blur_px": 2, "shadow_before_spread_px": 12}),
+])
+def test_independent_shadow_sizes_match_each_side_of_the_wipe(binary, application, target, named, vertical, unsung):
+    from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
+    from test_subtitle_skia_protocol import sample
+
+    track, base = sample()
+    char = TimingChar("H", 1000, role_label="A" if named else None)
+    track = replace(track, lines=[TimingLine(chars=[char], end_ms=2000)])
+    ink = KaraokeColorState(text=PaintFill(color="#00000000"), shadow=PaintFill(color="#FF0000"))
+    base = replace(base, vertical=vertical, line_y_position="center", font_size_px=96,
+                   shadow_before_blur_px=29 if named else None, shadow_before_spread_px=22 if named else None)
+    common = dict(decoration_kind="shadow", decoration_before_sync=True, shadow_offset_x=0, shadow_offset_y=0,
+                  karaoke_colors=KaraokeColors(before=ink, after=ink), shadow_blur_px=18, shadow_spread_px=6)
+
+    def look(settings):
+        values = {**common, **settings}
+        if named:
+            return replace(base, custom_style_schemes={"A": SubtitleStyleScheme(**values)})
+        return replace(base, **values)
+
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def frames(style, generation, times):
+            process.configure(track, style, width=640, height=360, dpr=1.5, fps=60)
+            return collect(process, times, generation=generation)[0]
+
+        first, midway, last, replay = frames(look(unsung), 1, [750, 1500, 2250, 1500])
+        fixed = {key.replace("_before_", "_"): value for key, value in unsung.items()}
+        before, = frames(look(fixed), 2, [750])
+        synced = frames(look({}), 3, [750, 1500, 2250])
+    assert np.array_equal(first, before)
+    assert all(np.array_equal(frame, last) for frame in synced)
+    assert np.array_equal(midway, replay)
+    assert np.count_nonzero(first != midway) > 100 and np.count_nonzero(midway != last) > 100
+    assert np.count_nonzero(first != last) > 200
+
+
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_shadow_material_animates_on_stationary_text(binary, project, target):
     from krok_helper.subtitle_render.domain.paint import KaraokeColors

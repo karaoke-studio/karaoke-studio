@@ -106,6 +106,8 @@ void applyResolvedStyle(
     target.shadowOffsetY = static_cast<float>(source.shadowOffsetY * scale);
     target.shadowBlur = static_cast<float>(source.shadowBlurPx * scale);
     target.shadowSpread = static_cast<float>(source.shadowSpreadPx * scale);
+    target.shadowBeforeBlur = static_cast<float>(source.shadowBeforeBlurPx.value_or(source.shadowBlurPx) * scale);
+    target.shadowBeforeSpread = static_cast<float>(source.shadowBeforeSpreadPx.value_or(source.shadowSpreadPx) * scale);
     target.shadowBeforeOffsetX = static_cast<float>(beforeShadowX * scale);
     target.shadowBeforeOffsetY = static_cast<float>(beforeShadowY * scale);
     // 扫字线参数：随布局缩放；颜色走纯色画刷（projectColor 的 paint/fallback 同源）。
@@ -415,6 +417,13 @@ void applyResolvedStyle(
     target.rubyShadowSpread = static_cast<float>(
         source.rubyShadowSpreadPx.value_or(scaledFromMain(source.shadowSpreadPx)) * scale
     );
+    // When unlinked, an empty ruby slot scales from the main value on its own side.
+    target.rubyShadowBeforeBlur = source.shadowBeforeBlurPx
+        ? static_cast<float>(source.rubyShadowBeforeBlurPx.value_or(scaledFromMain(*source.shadowBeforeBlurPx)) * scale)
+        : target.rubyShadowBlur;
+    target.rubyShadowBeforeSpread = source.shadowBeforeSpreadPx
+        ? static_cast<float>(source.rubyShadowBeforeSpreadPx.value_or(scaledFromMain(*source.shadowBeforeSpreadPx)) * scale)
+        : target.rubyShadowSpread;
     target.rubyShadowBeforeOffsetX = static_cast<float>(rubyShadowOffsetXForState(source, false) * scale);
     target.rubyShadowBeforeOffsetY = static_cast<float>(rubyShadowOffsetYForState(source, false) * scale);
     target.litEnabled = source.litEnabled;

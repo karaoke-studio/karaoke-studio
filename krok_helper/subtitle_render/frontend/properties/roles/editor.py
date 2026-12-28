@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import CheckBox, LineEdit, PushButton, ToolButton, setCustomStyleSheet
 
-from krok_helper.subtitle_render.domain.models import before_stroke_style, stroke_synced
+from krok_helper.subtitle_render.domain.models import LAYER_SYNC_SLOTS, before_stroke_style, layer_synced
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     font_style_for_ruby_cell,
     ruby_latin_inherited_widths,
@@ -362,8 +362,8 @@ class RoleEditor(QWidget):
         self._watch(host._glow_concentration_field, "decoration")
         self._watch(host._glow_radius_field, "before")
         self._watch(host._glow_after_radius_field, "after")
-        self._watch(host._shadow_blur_field, "both")
-        self._watch(host._shadow_spread_field, "both")
+        self._watch(host._shadow_blur_field, "shadow_blur")
+        self._watch(host._shadow_spread_field, "shadow_spread")
         self._watch(self.slider_row, "size")
         self._watch(host._font_size_spin, "size")
         self._watch(host._ruby_font_size_spin, "size")
@@ -469,14 +469,14 @@ class RoleEditor(QWidget):
         enabled_sync = caption(CheckBox("同步启用状态", self.quick))
         bind(enabled_sync.setAccessibleName, "同步描边 2 启用状态")
         bind(enabled_sync.setToolTip, "同步本角色描边 2 的走字前后启用状态。重新勾选时沿用当前一侧的开关，不改变宽度。")
-        enabled_sync.toggled.connect(lambda on: host._on_stroke_sync_toggled("stroke2_enabled", on))
+        enabled_sync.toggled.connect(lambda on: host._on_layer_sync_toggled("stroke2_enabled", on))
         row.addWidget(enabled_sync)
         self.stroke_sync = {"stroke2_enabled": enabled_sync}
         for layer, label in (("stroke", "同步描边 1 宽度"), ("stroke2", "同步描边 2 宽度")):
             sync = caption(CheckBox("同步宽度", self.quick))
             bind(sync.setAccessibleName, label)
             bind(sync.setToolTip, "同步本角色这一层描边的走字前后宽度。重新勾选时，主文字和注音都沿用当前一侧的宽度。")
-            sync.toggled.connect(lambda on, key=layer: host._on_stroke_sync_toggled(key, on))
+            sync.toggled.connect(lambda on, key=layer: host._on_layer_sync_toggled(key, on))
             row.addWidget(sync)
             self.stroke_sync[layer] = sync
         self.font_summary = _FontLabel(self.quick)
@@ -512,7 +512,7 @@ class RoleEditor(QWidget):
             sync = caption(CheckBox("同步柔化", self.blur_row))
             bind(sync.setAccessibleName, sync_name)
             bind(sync.setToolTip, "同步本角色这一层描边的走字前后柔化。重新勾选时，主文字和注音都沿用当前一侧的柔化值。")
-            sync.toggled.connect(lambda on, key=group: host._on_stroke_sync_toggled(key, on))
+            sync.toggled.connect(lambda on, key=group: host._on_layer_sync_toggled(key, on))
             blur.addWidget(sync)
             self.stroke_sync[group] = sync
         self.follow_blur = _tool(self.blur_row, FIF.SYNC, "恢复按主文字字号比例柔化注音描边",
@@ -677,8 +677,8 @@ class RoleEditor(QWidget):
                 ):
                     affected.append((1, "ruby"))
             return affected
-        if scope in self.stroke_sync:
-            if stroke_synced(c.role_style, scope):
+        if scope in LAYER_SYNC_SLOTS:
+            if layer_synced(c.role_style, scope):
                 return [(0, c.subject), (1, c.subject)]
             return [(c.column, c.subject)]
         both = scope in ("both", "all") or (
@@ -836,7 +836,7 @@ class RoleEditor(QWidget):
         self.quick.setVisible(layer in ("text", "stroke", "stroke2"))
         for key, sync in self.stroke_sync.items():
             with QSignalBlocker(sync):
-                sync.setChecked(stroke_synced(c.role_style, key))
+                sync.setChecked(layer_synced(c.role_style, key))
             sync.setVisible(layer == key.removesuffix("_enabled").removesuffix("_blur"))
         self.blur_row.setVisible(layer in self.stroke_blur)
         for key, spin in self.stroke_blur.items():

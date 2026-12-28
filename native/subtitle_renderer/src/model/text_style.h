@@ -123,6 +123,8 @@ struct TextStyle {
     float shadowOffsetY = 5.0f;
     float shadowBlur = 0.0f;
     float shadowSpread = 0.0f;
+    float shadowBeforeBlur = 0.0f;
+    float shadowBeforeSpread = 0.0f;
     float shadowBeforeOffsetX = 5.0f;
     float shadowBeforeOffsetY = 5.0f;
     std::wstring rubyFontFamily;
@@ -178,6 +180,8 @@ struct TextStyle {
     float rubyShadowOffsetY = 1.0f;
     float rubyShadowBlur = 0.0f;
     float rubyShadowSpread = 0.0f;
+    float rubyShadowBeforeBlur = 0.0f;
+    float rubyShadowBeforeSpread = 0.0f;
     float rubyShadowBeforeOffsetX = 0.0f;
     float rubyShadowBeforeOffsetY = 1.0f;
 

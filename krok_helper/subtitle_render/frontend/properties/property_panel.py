@@ -223,10 +223,12 @@ from krok_helper.subtitle_render.domain.models import (
     FONT_EMBOLDEN_FIELDS,
     STROKE_BEFORE_FIELDS,
     STROKE_BLUR_FIELDS,
-    STROKE_SYNC_SLOTS,
+    LAYER_SYNC_SLOTS,
+    SHADOW_SYNC_SLOTS,
+    shadow_size_px,
     STROKE_WIDTH_SLOTS,
     before_stroke_style,
-    stroke_synced,
+    layer_synced,
     effective_font_embolden_px,
     N3_FONT_INHERITANCE_FIELDS,
     PRESET_REFERENCE_HEIGHT,
@@ -342,6 +344,8 @@ _RUBY_DECORATION_SLOTS = {
     "shadow_before_offset_y": "ruby_shadow_before_offset_y",
     "shadow_blur_px": "ruby_shadow_blur_px",
     "shadow_spread_px": "ruby_shadow_spread_px",
+    "shadow_before_blur_px": "ruby_shadow_before_blur_px",
+    "shadow_before_spread_px": "ruby_shadow_before_spread_px",
 }
 #: 主文字装饰字段 → 对应的走字前槽位（用于「同步」路由）。
 _DECORATION_BEFORE_SLOTS = {
@@ -2090,13 +2094,13 @@ class PropertyPanel(ParticleControls, QWidget):
         else:
             self._update_style(**changes)
 
-    def _on_stroke_sync_toggled(self, group: str, checked: bool) -> None:
+    def _on_layer_sync_toggled(self, group: str, checked: bool) -> None:
         if self._syncing:
             return
         merged = self._merged_scheme_style()
-        if checked == stroke_synced(merged, group):
+        if checked == layer_synced(merged, group):
             return
-        slots = STROKE_SYNC_SLOTS[group]
+        slots = LAYER_SYNC_SLOTS[group]
         if not checked:
             # Preserve "follow" and "proportional" rather than pinning their current values.
             changes = {before: getattr(merged, after) for after, before in slots.items()}
@@ -2119,8 +2123,8 @@ class PropertyPanel(ParticleControls, QWidget):
     def _set_stroke_value(self, group: str, field_name: str, value: int | bool | None) -> None:
         if self._syncing:
             return
-        if self._current_color_state_key() == "before" and not stroke_synced(self._merged_scheme_style(), group):
-            self._update_style(**{STROKE_SYNC_SLOTS[group][field_name]: value})
+        if self._current_color_state_key() == "before" and not layer_synced(self._merged_scheme_style(), group):
+            self._update_style(**{LAYER_SYNC_SLOTS[group][field_name]: value})
             return
         changes: dict[str, object] = {field_name: value}
         if value is None:
@@ -2783,14 +2787,19 @@ class PropertyPanel(ParticleControls, QWidget):
     def _route_decoration_changes(self, changes: dict) -> dict:
         """按当前走字前后把装饰编辑路由到对应槽位。
 
-        「同步」开启时前后共用一组值：任一侧编辑都同时写入走字前与走字后
-        槽（以走字前为源再复制到走字后）。关闭时只写当前状态槽。发光宽度
-        本来就是前后独立槽，不做同步。
+        「同步」控制装饰开关、阴影偏移和发光浓度。阴影柔化、扩张各有一个
+        同步开关。发光宽度始终分走字前后编辑。
         """
         state_before = self._current_color_state_key() == "before"
         synced = self._decoration_sync_enabled()
         routed: dict[str, object] = {}
         for field, value in changes.items():
+            group = field.removesuffix("_px")
+            if group in SHADOW_SYNC_SLOTS:
+                if state_before and not layer_synced(self._merged_scheme_style(), group):
+                    field = SHADOW_SYNC_SLOTS[group][field]
+                routed[field] = value
+                continue
             before_field = _DECORATION_BEFORE_SLOTS.get(field)
             if before_field is None:
                 routed[field] = value
@@ -2814,12 +2823,16 @@ class PropertyPanel(ParticleControls, QWidget):
     def _seed_visible_decoration(self, routed: dict, toggled_layer: str | None) -> dict:
         """仅给本次从关闭到开启、参数全为 0 的图层补可见的默认值。"""
         seed: dict[str, object] = {}
+        empty_shadows: list[tuple[str, str]] = []
         ruby_subject = self._current_color_subject_key() == "ruby"
 
         def current(field: str, *, after: bool) -> int:
             if ruby_subject:
                 values = self._effective_ruby_decoration_values(after=after)
                 return int(values[_RUBY_DECORATION_SLOTS[field]] or 0)
+            group = field.removesuffix("_px")
+            if group in SHADOW_SYNC_SLOTS:
+                return shadow_size_px(self._merged_scheme_style(), group, after=after)
             value = self._scheme_value(field)
             if value is None and field.startswith("shadow_before_offset_"):
                 value = self._scheme_value(field.replace("shadow_before_", "shadow_"))
@@ -2844,7 +2857,11 @@ class PropertyPanel(ParticleControls, QWidget):
                 )
                 fields = (x, y, "shadow_blur_px", "shadow_spread_px")
                 if not any(field in routed or current(field, after=after) for field in fields):
-                    seed[x] = seed[y] = 5
+                    empty_shadows.append((x, y))
+        # 偏移同步时，只有两侧的阴影参数都为零才补默认偏移。
+        if len(empty_shadows) == 2 or not self._decoration_sync_enabled():
+            for x, y in empty_shadows:
+                seed[x] = seed[y] = 5
         return {**routed, **seed} if seed else routed
 
     def _implied_decoration_kind(self, routed: dict) -> dict:
@@ -4940,12 +4957,11 @@ class PropertyPanel(ParticleControls, QWidget):
             return deepcopy(value)
         return self._current_karaoke_colors()
 
-    def _effective_ruby_decoration_values(self, *, after: bool) -> dict[str, object]:
-        """注音装饰的生效值：覆盖槽有值取槽值，否则按渲染回退物化。"""
-        merged = style_for_role(self._style, self._current_custom_scheme_name())
-        defaults: dict[str, object] = dict(
-            materialize_ruby_decoration_changes(merged)
-        )
+    def _effective_ruby_decoration_values(self, *, after: bool, merged: Style | None = None) -> dict[str, object]:
+        """取当前侧的注音装饰值，未设的尺寸按该侧主文字字号比例换算。"""
+        if merged is None:
+            merged = self._merged_scheme_style()
+        defaults = materialize_ruby_decoration_changes(merged)
         fields = (
             (
                 "ruby_decoration_kind",
@@ -4954,8 +4970,6 @@ class PropertyPanel(ParticleControls, QWidget):
                 "ruby_glow_concentration_level",
                 "ruby_shadow_offset_x",
                 "ruby_shadow_offset_y",
-                "ruby_shadow_blur_px",
-                "ruby_shadow_spread_px",
             )
             if after
             else (
@@ -4965,8 +4979,6 @@ class PropertyPanel(ParticleControls, QWidget):
                 "ruby_glow_before_concentration_level",
                 "ruby_shadow_before_offset_x",
                 "ruby_shadow_before_offset_y",
-                "ruby_shadow_blur_px",
-                "ruby_shadow_spread_px",
             )
         )
         values: dict[str, object] = {}
@@ -4975,6 +4987,10 @@ class PropertyPanel(ParticleControls, QWidget):
             if value is None:
                 value = defaults.get(field_name)
             values[field_name] = value
+        for group, slots in SHADOW_SYNC_SLOTS.items():
+            key = "ruby_" + group + "_px"
+            source = key if after or layer_synced(merged, group) else slots[key]
+            values[key] = defaults.get(source, getattr(merged, source))
         return values
 
     def _effective_ruby_decoration(self) -> dict[str, object]:
@@ -5190,6 +5206,8 @@ class PropertyPanel(ParticleControls, QWidget):
         self._shadow_y_field.setVisible(layer == "shadow" and is_shadow)
         self._shadow_blur_field.setVisible(layer == "shadow" and is_shadow)
         self._shadow_spread_field.setVisible(layer == "shadow" and is_shadow)
+        for check in self._shadow_size_sync.values():
+            check.setVisible(layer == "shadow" and is_shadow)
         self._glow_controls_row.setVisible(layer == "glow" and is_glow)
         self._glow_radius_field.setVisible(layer == "glow" and is_glow)
         self._glow_after_radius_field.setVisible(layer == "glow" and is_glow)
@@ -5205,8 +5223,9 @@ class PropertyPanel(ParticleControls, QWidget):
         was_syncing = self._syncing
         self._syncing = True
         try:
+            merged = self._merged_scheme_style()
             if self._current_color_subject_key() == "ruby":
-                values = self._effective_ruby_decoration_values(after=after)
+                values = self._effective_ruby_decoration_values(after=after, merged=merged)
                 if after:
                     kind = str(values["ruby_decoration_kind"])
                     shadow_x = int(values["ruby_shadow_offset_x"])
@@ -5228,8 +5247,8 @@ class PropertyPanel(ParticleControls, QWidget):
                 shadow_blur = int(values["ruby_shadow_blur_px"])
                 shadow_spread = int(values["ruby_shadow_spread_px"])
             else:
-                shadow_blur = int(self._scheme_value("shadow_blur_px") or 0)
-                shadow_spread = int(self._scheme_value("shadow_spread_px") or 0)
+                shadow_blur = shadow_size_px(merged, "shadow_blur", after=after)
+                shadow_spread = shadow_size_px(merged, "shadow_spread", after=after)
                 kind_after = str(self._scheme_value("decoration_kind"))
                 if after:
                     kind = kind_after
@@ -5276,6 +5295,9 @@ class PropertyPanel(ParticleControls, QWidget):
             self._glow_radius_spin.setValue(glow_before)
             self._shadow_blur_spin.setValue(shadow_blur)
             self._shadow_spread_spin.setValue(shadow_spread)
+            for group, check in self._shadow_size_sync.items():
+                with QSignalBlocker(check):
+                    check.setChecked(layer_synced(merged, group))
             self._glow_after_radius_spin.setValue(glow_after)
             self._glow_concentration_combo.setCurrentIndex(
                 max(

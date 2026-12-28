@@ -281,6 +281,121 @@ def test_outline_softness_sync_and_inheritance_round_trip(panel, tmp_path):
     assert not editor.blur_row.isVisible()
 
 
+def test_shadow_size_sync_round_trip_is_independent_of_offsets_and_glow(panel, tmp_path):
+    from krok_helper.subtitle_render.domain.models import (
+        SubtitleStyleScheme, rescale_scheme_font_sizes, style_from_dict, style_to_dict,
+    )
+    from krok_helper.subtitle_render.project.load import ProjectLoadPlan
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
+    editor = panel._role_editor
+    panel.set_style(style_from_dict({"shadow_blur_px": 3, "shadow_spread_px": 4}, legacy_project=True))
+    editor._pick(1, "main", "shadow")
+    blur, spread = panel._shadow_blur_spin, panel._shadow_spread_spin
+    link_blur, link_spread = (panel._shadow_size_sync[g] for g in ("shadow_blur", "shadow_spread"))
+    assert not panel._decoration_sync_check.isChecked()
+    assert link_blur.isChecked() and link_spread.isChecked()
+    blur.setValue(6)
+    spread.setValue(10)
+    editor._pick(0, "main", "shadow")
+    assert (blur.value(), spread.value()) == (6, 10)
+
+    role = SubtitleStyleScheme(font_size_px=100, ruby_font_size_pct=50, decoration_kind="shadow",
+                               shadow_blur_px=2, shadow_spread_px=6, shadow_offset_x=3, shadow_offset_y=4)
+    panel.set_style(Style(shadow_before_blur_px=40, shadow_before_spread_px=30, custom_style_schemes={"A": role}))
+    panel.set_roles(["A"])
+    panel.set_current_scheme_key("custom:A")
+    editor._pick(1, "main", "shadow")
+    assert link_blur.isChecked() and link_spread.isChecked()
+    assert panel._decoration_sync_check.isChecked()
+    link_blur.click()
+    assert (blur.value(), spread.value()) == (2, 6)
+    blur.setValue(0)
+    spread.setValue(8)
+    assert editor._affected("shadow_blur") == [(1, "main")]
+    assert editor._affected("shadow_spread") == [(0, "main"), (1, "main")]
+    editor._pick(0, "main", "shadow")
+    assert (blur.value(), spread.value()) == (2, 8)
+    blur.setValue(20)
+    link_spread.click()
+    spread.setValue(12)
+    editor._pick(1, "main", "shadow")
+    assert (blur.value(), spread.value()) == (0, 8)
+    panel._decoration_sync_check.click()
+    panel._shadow_x_spin.setValue(-7)
+    editor.buttons["glow"].click()
+    assert not link_blur.isVisible() and not link_spread.isVisible()
+    panel._glow_enabled_check.click()
+    editor._pick(0, "ruby", "shadow")
+    assert (blur.value(), spread.value()) == (10, 6)
+    blur.setValue(1)
+    spread.setValue(9)
+    editor._pick(1, "ruby", "shadow")
+    assert (blur.value(), spread.value()) == (0, 4)
+    spread.setValue(0)
+
+    path = tmp_path / "shadow.yurika"
+    save_render_project(path, {"style": style_to_dict(panel.subtitle_style)})
+    reopened = ProjectLoadPlan.from_data(load_render_project(path)).style
+    saved = reopened.custom_style_schemes["A"]
+    assert (saved.shadow_before_blur_px, saved.shadow_blur_px) == (0, 20)
+    assert (saved.shadow_before_spread_px, saved.shadow_spread_px) == (8, 12)
+    assert (saved.ruby_shadow_before_blur_px, saved.ruby_shadow_blur_px) == (None, 1)
+    assert (saved.ruby_shadow_before_spread_px, saved.ruby_shadow_spread_px) == (0, 9)
+    assert (saved.shadow_before_offset_x, saved.shadow_offset_x) == (-7, 3)
+    assert (saved.decoration_kind_before, saved.decoration_kind) == ("both", "shadow")
+    scaled = rescale_scheme_font_sizes(saved, 1080, 2160)
+    assert (scaled.shadow_before_spread_px, scaled.shadow_blur_px, scaled.ruby_shadow_spread_px) == (16, 40, 18)
+    panel.set_style(reopened)
+    panel.set_current_scheme_key("custom:A")
+    editor._pick(1, "ruby", "shadow")
+    assert not link_blur.isChecked() and not link_spread.isChecked()
+    link_spread.click()
+    editor._pick(0, "ruby", "shadow")
+    assert (blur.value(), spread.value()) == (1, 0)
+    link_blur.click()
+    editor._pick(1, "main", "shadow")
+    assert (blur.value(), spread.value()) == (20, 8)
+    assert not panel._decoration_sync_check.isChecked()
+    assert link_blur.isChecked() and link_spread.isChecked()
+    assert panel.subtitle_style.shadow_before_blur_px == 40
+    assert panel.subtitle_style.shadow_before_spread_px == 30
+
+
+def test_shadow_activation_uses_sizes_from_the_selected_phase(panel):
+    panel.set_style(Style(
+        decoration_kind="none", shadow_offset_x=0, shadow_offset_y=0, decoration_before_sync=False,
+        shadow_before_blur_px=10, shadow_blur_px=0, shadow_before_spread_px=0, shadow_spread_px=0,
+    ))
+    editor = panel._role_editor
+    editor._pick(1, "main", "shadow")
+    panel._shadow_enabled_check.click()
+    assert panel._shadow_x_spin.value() == panel._shadow_y_spin.value() == 0
+    editor._pick(0, "main", "shadow")
+    panel._shadow_enabled_check.click()
+    assert panel._shadow_x_spin.value() == panel._shadow_y_spin.value() == 5
+
+
+@pytest.mark.parametrize("subject", ["main", "ruby"])
+@pytest.mark.parametrize("sizes,expected", [
+    ({"shadow_before_blur_px": 0, "shadow_blur_px": 10}, 0),
+    ({"shadow_before_spread_px": 8, "shadow_spread_px": 0}, 0),
+    ({"shadow_before_blur_px": 0, "shadow_before_spread_px": 0}, 5),
+])
+def test_synced_shadow_offsets_only_seed_when_both_phases_are_empty(panel, subject, sizes, expected):
+    panel.set_style(Style(
+        decoration_kind="none", decoration_before_sync=True,
+        shadow_offset_x=0, shadow_offset_y=0, shadow_before_offset_x=0, shadow_before_offset_y=0,
+        **sizes,
+    ))
+    editor = panel._role_editor
+    editor._pick(1, subject, "shadow")
+    panel._shadow_enabled_check.click()
+    for column in (1, 0):
+        editor._pick(column, subject, "shadow")
+        assert panel._shadow_x_spin.value() == panel._shadow_y_spin.value() == expected
+
+
 def test_title_uses_unsung_outline_widths():
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme, TitleOverlay
     from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_overlay
@@ -288,10 +403,12 @@ def test_title_uses_unsung_outline_widths():
     role = SubtitleStyleScheme(stroke_width_px=8, stroke_before_width_px=0,
                                stroke2_enabled=False, stroke2_before_enabled=True,
                                stroke2_width_px=5, stroke2_before_width_px=11,
-                               stroke2_before_blur_px=8, stroke2_blur_px=4)
+                               stroke2_before_blur_px=8, stroke2_blur_px=4,
+                               shadow_before_blur_px=0, shadow_blur_px=9, shadow_before_spread_px=5)
     title = resolve_title_overlay(Style(custom_style_schemes={"A": role}), TitleOverlay(scheme_name="A"))
     assert (title.stroke_width_px, title.stroke2_width_px) == (0, 11)
     assert title.stroke2_blur_px == 8
+    assert (title.shadow_blur_px, title.shadow_spread_px) == (0, 5)
 
 
 @pytest.mark.real_skia

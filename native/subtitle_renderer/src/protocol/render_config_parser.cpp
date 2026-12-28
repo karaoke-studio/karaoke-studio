@@ -657,8 +657,21 @@ std::optional<krok::subtitle::native::BitmapGuide> parseBitmapGuide(
     return guide;
 }
 
+void readBeforeShadowSizes(ResolvedStyle &cfg, const QJsonObject &style) {
+    // Each scheme owns the links. A missing value must clear a parent's override.
+    const auto size = [&](const QString &key) -> std::optional<int> {
+        if (!hasNonNull(style, key)) return std::nullopt;
+        return std::clamp(intValue(style, key, 0), 0, 1024);
+    };
+    cfg.shadowBeforeBlurPx = size(QStringLiteral("shadow_before_blur_px"));
+    cfg.shadowBeforeSpreadPx = size(QStringLiteral("shadow_before_spread_px"));
+    cfg.rubyShadowBeforeBlurPx = size(QStringLiteral("ruby_shadow_before_blur_px"));
+    cfg.rubyShadowBeforeSpreadPx = size(QStringLiteral("ruby_shadow_before_spread_px"));
+}
+
 void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
     applySignalStyleOverrides(cfg, style);
+    readBeforeShadowSizes(cfg, style);
     // N3 / 方案内字体继承：该方案里未设定的子字体槽必须在本方案内跟随主文字，
     // 不能沿用全局默认（例如出厂全局自带 ruby_stroke_width_px=10 / stroke2=true）。
     // 与 Python ``style_for_role`` 的 ``N3_FONT_INHERITANCE_FIELDS`` 保持逐项同构。
@@ -1288,6 +1301,7 @@ ResolvedStyle resolvedStyleFromTitle(
     );
     cfg.shadowBlurPx = std::clamp(intValue(title, QStringLiteral("shadow_blur_px"), 0), 0, 1024);
     cfg.shadowSpreadPx = std::clamp(intValue(title, QStringLiteral("shadow_spread_px"), 0), 0, 1024);
+    readBeforeShadowSizes(cfg, title);
     cfg.shadowBeforeOffsetX = cfg.shadowOffsetX;
     cfg.shadowBeforeOffsetY = cfg.shadowOffsetY;
     cfg.hasMainKaraokeColors = true;
@@ -1314,6 +1328,7 @@ void applyScreenSection(RenderConfig &cfg, const QJsonObject &screen) {
 void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
     ResolvedStyle &base = cfg.baseStyle;
     applySignalStyleOverrides(base, style);
+    readBeforeShadowSizes(base, style);
     // 行背景带：全局装饰层，几何/端点/染色都在这里读；缺 key 沿用缺省值
     // （旧 IR 不发行背景带字段时整段关闭）。
     {

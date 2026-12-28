@@ -349,6 +349,11 @@ struct ResolvedStyle {
     int shadowSpreadPx = 0;
     std::optional<int> rubyShadowBlurPx;
     std::optional<int> rubyShadowSpreadPx;
+    // A missing main before value links just this dimension for text and ruby.
+    std::optional<int> shadowBeforeBlurPx;
+    std::optional<int> shadowBeforeSpreadPx;
+    std::optional<int> rubyShadowBeforeBlurPx;
+    std::optional<int> rubyShadowBeforeSpreadPx;
     std::optional<int> shadowBeforeOffsetX;
     std::optional<int> shadowBeforeOffsetY;
     std::optional<int> rubyShadowOffsetX;

@@ -48,7 +48,9 @@ void supportedStyle(const TextStyle& s, bool canonical, const SkiaPaintCapabilit
                     || (paint.mode == "image" && caps.bodyShadowImages))
                 && std::isfinite(s.shadowOffsetXForState(after)) && std::isfinite(s.shadowOffsetYForState(after))
                 && std::isfinite(s.shadowBlur) && s.shadowBlur >= 0.f
-                && std::isfinite(s.shadowSpread) && s.shadowSpread >= 0.f;
+                && std::isfinite(s.shadowSpread) && s.shadowSpread >= 0.f
+                && std::isfinite(s.shadowBeforeBlur) && s.shadowBeforeBlur >= 0.f
+                && std::isfinite(s.shadowBeforeSpread) && s.shadowBeforeSpread >= 0.f;
         };
         if (kind == "shadow") return shadow();
         // Ganesh's pinned blur image filter clamps larger sigmas.
@@ -186,8 +188,8 @@ SkMatrix skiaViewport(const RenderScene& scene) {
         auto state = ::subtitle::skia::ShadowState{kind == "shadow" || kind == "both",
             style.shadowOffsetXForState(after), style.shadowOffsetYForState(after),
             (paint.mode == "solid" || isMaterialMode(paint.mode)) ? argb(paint.color) : 0u};
-        state.blur = style.shadowBlur;
-        state.spread = style.shadowSpread;
+        state.blur = after ? style.shadowBlur : style.shadowBeforeBlur;
+        state.spread = after ? style.shadowSpread : style.shadowBeforeSpread;
         return state;
     };
     return {state(false), state(true), style.strokeWidth, style.stroke2Width};

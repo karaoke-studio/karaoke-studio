@@ -78,7 +78,8 @@ def test_shadow_and_glow_coexist_with_independent_color_and_soft_zero_offset(bin
     assert not np.array_equal(frames[0], frames[2])
 
 
-def test_soft_shadow_and_glow_match_gpu_raster(binary, project):
+@pytest.mark.parametrize('before', [{}, {'shadow_before_blur_px': 2, 'shadow_before_spread_px': 9}])
+def test_soft_shadow_and_glow_match_gpu_raster(binary, project, before):
     track, base = shadow_source(project, 'transparent')
     palette = replace(base.karaoke_colors,
         before=replace(base.karaoke_colors.before, glow=PaintFill(color='#C020E050')),
@@ -87,9 +88,10 @@ def test_soft_shadow_and_glow_match_gpu_raster(binary, project):
                     decoration_kind_before='both', glow_before_radius_px=10,
                     glow_after_radius_px=10, shadow_offset_x=0, shadow_offset_y=0,
                     shadow_before_offset_x=0, shadow_before_offset_y=0,
-                    shadow_blur_px=12, shadow_spread_px=3)
-    gpu, raster = render_skia(binary, ir_for(binary, (track, style)), (750,))
-    assert_glow_parity((750,), None, gpu, raster, 'soft_shadow_and_glow')
+                    shadow_blur_px=12, shadow_spread_px=3, **before)
+    times = (199, 750, 1800)
+    gpu, raster = render_skia(binary, ir_for(binary, (track, style)), times)
+    assert_glow_parity(times, None, gpu, raster, 'soft_shadow_and_glow')
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
@@ -101,14 +103,17 @@ def test_ruby_ratio_matches_explicit_geometry_while_following_paints(binary, rea
                     decoration_kind='both', decoration_kind_before='both', decoration_before_sync=False,
                     shadow_offset_x=-14, shadow_offset_y=8, shadow_before_offset_x=12,
                     shadow_before_offset_y=-10, shadow_blur_px=8, shadow_spread_px=4,
+                    shadow_before_blur_px=0, shadow_before_spread_px=8,
                     glow_before_radius_px=8, glow_after_radius_px=12,
                     ruby_stroke_width_px=None, stroke_width_px=8)
     fixed = replace(style, ruby_font_size_pct=0, ruby_font_size_px=30, ruby_stroke_width_px=4,
                     ruby_shadow_offset_x=-7, ruby_shadow_offset_y=4,
                     ruby_shadow_before_offset_x=6, ruby_shadow_before_offset_y=-5,
                     ruby_shadow_blur_px=4, ruby_shadow_spread_px=2,
+                    ruby_shadow_before_blur_px=0, ruby_shadow_before_spread_px=4,
                     ruby_glow_before_radius_px=4, ruby_glow_after_radius_px=6)
-    variants = [style, fixed, replace(fixed, ruby_shadow_offset_x=10, ruby_shadow_before_offset_x=-8)]
+    variants = [style, fixed, replace(fixed, ruby_shadow_offset_x=10, ruby_shadow_before_offset_x=-8),
+                replace(fixed, ruby_shadow_before_blur_px=12, ruby_shadow_before_spread_px=0)]
     if named:
         track = replace(track, lines=[
             replace(line, chars=[replace(cell, role_label='lead') for cell in line.chars])
@@ -120,6 +125,11 @@ def test_ruby_ratio_matches_explicit_geometry_while_following_paints(binary, rea
                 ruby_colors_follow_main=True, ruby_font_size_pct=variant.ruby_font_size_pct,
                 ruby_font_size_px=variant.ruby_font_size_px, ruby_shadow_offset_x=variant.ruby_shadow_offset_x,
                 ruby_shadow_before_offset_x=variant.ruby_shadow_before_offset_x,
+                shadow_before_blur_px=variant.shadow_before_blur_px,
+                shadow_before_spread_px=variant.shadow_before_spread_px,
+                ruby_shadow_before_blur_px=variant.ruby_shadow_before_blur_px,
+                ruby_shadow_before_spread_px=variant.ruby_shadow_before_spread_px,
+                ruby_shadow_blur_px=variant.ruby_shadow_blur_px, ruby_shadow_spread_px=variant.ruby_shadow_spread_px,
             )
             return replace(style, ruby_shadow_offset_x=18, ruby_shadow_before_offset_x=16,
                            custom_style_schemes={'lead': scheme})
@@ -132,6 +142,7 @@ def test_ruby_ratio_matches_explicit_geometry_while_following_paints(binary, rea
             results.append(frames)
     assert np.array_equal(results[0], results[1])
     assert not np.array_equal(results[1], results[2])
+    assert not np.array_equal(results[1][0], results[3][0])
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

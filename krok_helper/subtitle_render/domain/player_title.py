@@ -16,7 +16,8 @@ _FIELDS = (
     "stroke_width_px", "stroke2_enabled", "stroke2_width_px", "latin_stroke_width_px",
     "latin_stroke2_enabled", "latin_stroke2_width_px", "decoration_kind", "decoration_kind_before",
     "shadow_offset_x", "shadow_offset_y", "shadow_before_offset_x", "shadow_before_offset_y",
-    "shadow_blur_px", "shadow_spread_px", "glow_radius_px", "glow_before_radius_px",
+    "shadow_blur_px", "shadow_spread_px", "shadow_before_blur_px", "shadow_before_spread_px",
+    "glow_radius_px", "glow_before_radius_px",
     "glow_concentration_level", "glow_before_concentration_level", "glow_strength",
 )
 

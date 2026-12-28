@@ -19,7 +19,7 @@ from krok_helper.subtitle_render.domain.paint import (
     _paint_fill,
 )
 from krok_helper.subtitle_render.domain.models import (
-    STROKE_BEFORE_FIELDS,
+    LAYER_BEFORE_FIELDS,
     normalize_glow_concentration_level,
 )
 from krok_helper.subtitle_render.n3.font_fallback import resolve_n3_font_slots
@@ -368,8 +368,8 @@ def convert_n3_font_scheme(
         "font_size_px": kanji.char_size,
         "font_weight": kanji.weight,
         "italic": False,
-        # N3 shares outline widths and switches between singing phases.
-        **dict.fromkeys(STROKE_BEFORE_FIELDS),
+        # N3 shares outline and shadow settings between singing phases.
+        **dict.fromkeys(LAYER_BEFORE_FIELDS),
         "stroke_width_px": kanji.edge_size,
         "stroke2_enabled": kanji.use_edge2,
         "stroke2_width_px": kanji.edge2_size,

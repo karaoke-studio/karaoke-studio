@@ -888,6 +888,7 @@ effect_styles['vertical-decorated-particles'] = dict(
 effect_styles['vertical-no-wipe-particles'] = dict(effect_styles['vertical-notes'], karaoke_anim='no_wipe')
 effect_styles['shadow-material'] = dict(
     effect_styles['shadow-motion'], shadow_blur_px=2, shadow_spread_px=1,
+    shadow_before_blur_px=9, shadow_before_spread_px=4,
     karaoke_colors=KaraokeColors(
         before=KaraokeColorState(shadow=PaintFill(mode='material', material_kind='flowing_ice', color='#88AAFF')),
         after=KaraokeColorState(shadow=PaintFill(mode='material', material_kind='satin', color='#FFAA88'))))

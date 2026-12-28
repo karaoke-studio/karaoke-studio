@@ -21,6 +21,7 @@ from krok_helper.subtitle_render.domain.models import (
     LyricsLayout,
     Style,
     before_stroke_style,
+    shadow_size_px,
     TitleOverlay,
     migrate_title_char_role_labels,
     migrate_title_guide_symbols,
@@ -187,8 +188,8 @@ def resolve_title_overlay(
             ),
             shadow=colors.shadow,
             glow=colors.glow,
-            shadow_blur_px=int(merged.shadow_blur_px),
-            shadow_spread_px=int(merged.shadow_spread_px),
+            shadow_blur_px=shadow_size_px(merged, "shadow_blur", after=False),
+            shadow_spread_px=shadow_size_px(merged, "shadow_spread", after=False),
             shadow_offset_x=int(
                 merged.shadow_before_offset_x
                 if merged.shadow_before_offset_x is not None
@@ -312,8 +313,8 @@ def resolve_title_role_overlay(
         ),
         shadow=colors.shadow,
         glow=colors.glow,
-        shadow_blur_px=int(merged.shadow_blur_px),
-        shadow_spread_px=int(merged.shadow_spread_px),
+        shadow_blur_px=shadow_size_px(merged, "shadow_blur", after=False),
+        shadow_spread_px=shadow_size_px(merged, "shadow_spread", after=False),
         shadow_offset_x=int(
             merged.shadow_before_offset_x
             if merged.shadow_before_offset_x is not None

@@ -385,8 +385,8 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             const bool imagePaint = decor.mode == "image";
             ::subtitle::skia::ShadowState state{true, x, y,
                 (imagePaint || decor.mode == "solid" || isMaterialMode(decor.mode)) ? argb(decor.color) : 0u};
-            state.blur = paint.rubyShadowBlur;
-            state.spread = paint.rubyShadowSpread;
+            state.blur = after ? paint.rubyShadowBlur : paint.rubyShadowBeforeBlur;
+            state.spread = after ? paint.rubyShadowSpread : paint.rubyShadowBeforeSpread;
             if (imagePaint) state.image = imageCache.fill(decor, scene.layoutReferenceScale);
             return state;
         };

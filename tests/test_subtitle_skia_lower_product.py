@@ -219,7 +219,9 @@ def test_lower_shadow_keeps_its_own_wipe_phase_and_offset(binary, independent, t
 def test_lower_shadow_and_glow_coexist_in_same_phase(binary, independent, target):
     track, style, resolve = independent
     style = lower_shadow_style(style, 'after')
-    lower = {**style.lower_ruby_style, 'ruby_decoration_kind': 'both',
+    lower = {**style.lower_ruby_style, 'ruby_decoration_kind': 'both', 'ruby_decoration_kind_before': 'both',
+             'shadow_before_blur_px': 6, 'shadow_before_spread_px': 10,
+             'ruby_shadow_before_blur_px': 0, 'ruby_shadow_before_spread_px': 5,
              'ruby_shadow_blur_px': 4, 'ruby_shadow_spread_px': 2}
     lower['ruby_karaoke_colors'] = {
         **lower['ruby_karaoke_colors'],
@@ -228,6 +230,8 @@ def test_lower_shadow_and_glow_coexist_in_same_phase(binary, independent, target
     style = replace(style, lower_ruby_style=lower)
     ir = ir_for(binary, (track, style, resolve))
     groups = [g for g in ir['skia_layout']['lines'][0]['ruby_groups'] if g.get('lower')]
+    assert groups and all(g['lower_shadow']['before']['blur'] == 0 for g in groups)
+    assert all(g['lower_shadow']['before']['spread'] == 5 for g in groups)
     assert all(g['lower_shadow']['after']['blur'] == 4 for g in groups)
     assert all(g['lower_shadow']['after']['spread'] == 2 for g in groups)
     assert all(g['lower_shadow']['after']['color'] == [0, 255, 255, 255] for g in groups)

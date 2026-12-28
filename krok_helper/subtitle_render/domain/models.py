@@ -607,10 +607,21 @@ STROKE_BEFORE_WIDTH_FIELDS = tuple(
 )
 STROKE_BEFORE_FIELDS = (*STROKE_BEFORE_WIDTH_FIELDS, *STROKE2_SWITCH_SLOTS.values(), *STROKE_BEFORE_BLUR_FIELDS)
 
+SHADOW_SYNC_SLOTS = {
+    f"shadow_{size}": {
+        f"{prefix}shadow_{size}_px": f"{prefix}shadow_before_{size}_px"
+        for prefix in ("", "ruby_")
+    }
+    for size in ("blur", "spread")
+}
+SHADOW_BEFORE_FIELDS = tuple(name for slots in SHADOW_SYNC_SLOTS.values() for name in slots.values())
+LAYER_SYNC_SLOTS = {**STROKE_SYNC_SLOTS, **SHADOW_SYNC_SLOTS}
+LAYER_BEFORE_FIELDS = (*STROKE_BEFORE_FIELDS, *SHADOW_BEFORE_FIELDS)
 
-def stroke_synced(style, group: str) -> bool:
+
+def layer_synced(style, group: str) -> bool:
     # The main slot is first in each group. A saved zero is an independent value.
-    main = next(iter(STROKE_SYNC_SLOTS[group].values()))
+    main = next(iter(LAYER_SYNC_SLOTS[group].values()))
     return getattr(style, main) is None
 
 
@@ -631,7 +642,7 @@ def before_stroke_style(style: "Style") -> "Style":
     changes = {
         after: getattr(style, before)
         for group, slots in STROKE_SYNC_SLOTS.items()
-        if not stroke_synced(style, group)
+        if not layer_synced(style, group)
         for after, before in slots.items()
     }
     return replace(style, **changes)
@@ -729,9 +740,12 @@ class SubtitleStyleScheme:
     shadow_offset_y: Optional[int] = None
     shadow_before_offset_x: Optional[int] = None
     shadow_before_offset_y: Optional[int] = None
+    """走字前阴影偏移。未设时跟随走字后偏移。"""
     shadow_blur_px: Optional[int] = None
     shadow_spread_px: Optional[int] = None
-    """走字前阴影偏移；``None`` = 跟随 ``shadow_offset_x/y``。"""
+    shadow_before_blur_px: Optional[int] = None
+    shadow_before_spread_px: Optional[int] = None
+    """走字前阴影柔化和扩张。两项未设时各自跟随走字后值。"""
     ruby_font_size_px: Optional[int] = None
     ruby_font_size_pct: Optional[int] = None
     """注音字号占主字号的百分比；``0`` = 用 ``ruby_font_size_px``，``None`` 继承。
@@ -770,6 +784,8 @@ class SubtitleStyleScheme:
     ruby_shadow_before_offset_y: Optional[int] = None
     ruby_shadow_blur_px: Optional[int] = None
     ruby_shadow_spread_px: Optional[int] = None
+    ruby_shadow_before_blur_px: Optional[int] = None
+    ruby_shadow_before_spread_px: Optional[int] = None
     karaoke_colors: Optional[KaraokeColors] = None
     ruby_colors_follow_main: Optional[bool] = None
     """注音配色是否实时跟随本角色方案的主文字配色。"""
@@ -1263,9 +1279,12 @@ class Style:
     shadow_offset_y: int = 5
     shadow_before_offset_x: Optional[int] = None
     shadow_before_offset_y: Optional[int] = None
+    """走字前阴影偏移；``None`` = 跟随 ``shadow_offset_x/y``。"""
     shadow_blur_px: int = 0
     shadow_spread_px: int = 0
-    """走字前阴影偏移；``None`` = 跟随 ``shadow_offset_x/y``。"""
+    shadow_before_blur_px: Optional[int] = None
+    shadow_before_spread_px: Optional[int] = None
+    """柔化、扩张各自用 None 表示同步，独立于装饰类型和偏移的同步开关。"""
     karaoke_colors: Optional[KaraokeColors] = None
 
     singer_style_overrides: dict[int, SubtitleStyleScheme] = field(default_factory=dict)
@@ -1348,6 +1367,8 @@ class Style:
     ruby_shadow_before_offset_y: Optional[int] = None
     ruby_shadow_blur_px: Optional[int] = None
     ruby_shadow_spread_px: Optional[int] = None
+    ruby_shadow_before_blur_px: Optional[int] = None
+    ruby_shadow_before_spread_px: Optional[int] = None
     ruby_colors_follow_main: bool = True
     """注音整套配色默认实时跟随主文字；角色方案可独立覆盖。"""
     ruby_horizontal_gradient_with_main: bool = True
@@ -2156,7 +2177,7 @@ class Style:
                 if appearance is not None
                 else getattr(self, name)
             )
-            if value is None and name not in STROKE_BEFORE_FIELDS:
+            if value is None and name not in LAYER_BEFORE_FIELDS:
                 value = getattr(self, name)
             values[name] = deepcopy(value)
         values.update(changes)
@@ -2907,6 +2928,20 @@ def effective_font_embolden_px(style: Style, field_name: str) -> float:
     return min(MAX_FONT_EMBOLDEN_PX, width)
 
 
+def shadow_size_px(style: Style, group: str, *, after: bool, ruby: bool = False) -> int:
+    """Resolve a phase’s shadow size, scaling unset ruby values from the same phase."""
+    key = group + "_px"
+    if not after and not layer_synced(style, group):
+        key = SHADOW_SYNC_SLOTS[group][key]
+    main = getattr(style, key)
+    if not ruby:
+        return main
+    override = getattr(style, "ruby_" + key)
+    if override is not None:
+        return override
+    return _ruby_materialize_px(main, effective_ruby_font_size_px(style) / max(int(style.font_size_px), 1))
+
+
 def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
     """把渲染器为 None 注音装饰槽推导的回退值物化成存储值。
 
@@ -2965,10 +3000,12 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
             if style.ruby_shadow_offset_y is not None
             else _ruby_materialize_signed_px(main_before_shadow_y, scale)
         )
-    if style.ruby_shadow_blur_px is None:
-        changes["ruby_shadow_blur_px"] = _ruby_materialize_px(style.shadow_blur_px, scale)
-    if style.ruby_shadow_spread_px is None:
-        changes["ruby_shadow_spread_px"] = _ruby_materialize_px(style.shadow_spread_px, scale)
+    for group, slots in SHADOW_SYNC_SLOTS.items():
+        key = "ruby_" + group + "_px"
+        if getattr(style, key) is None:
+            changes[key] = shadow_size_px(style, group, after=True, ruby=True)
+        if not layer_synced(style, group) and getattr(style, slots[key]) is None:
+            changes[slots[key]] = shadow_size_px(style, group, after=False, ruby=True)
     legacy_glow = (
         max(int(style.ruby_glow_radius_px), 0)
         if style.ruby_glow_radius_px is not None
@@ -3629,7 +3666,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "ruby_font_family_latin",
         }:
             changes[key] = str(value) if value else None
-        elif key in STROKE_BLUR_FIELDS or key in STROKE_BEFORE_BLUR_FIELDS:
+        elif key in STROKE_BLUR_FIELDS or key in STROKE_BEFORE_BLUR_FIELDS or key in SHADOW_BEFORE_FIELDS:
             changes[key] = (getattr(defaults, key) if value is None else max(0, min(1024, _int_value(value, 0))))
         elif key in STROKE_BEFORE_WIDTH_FIELDS:
             changes[key] = _before_width(key, value)
@@ -4091,6 +4128,7 @@ _FONT_VISUAL_SIZE_FIELDS: tuple[str, ...] = (
     *STROKE_BEFORE_WIDTH_FIELDS,
     *STROKE_BLUR_FIELDS,
     *STROKE_BEFORE_BLUR_FIELDS,
+    *SHADOW_BEFORE_FIELDS,
     "font_size_px",
     "latin_font_size_px",
     "stroke_width_px",
@@ -4561,7 +4599,7 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = karaoke_colors_from_dict(value)
         elif key == "role_effects":
             changes[key] = role_effects_from_dict(value)
-        elif key in STROKE_BLUR_FIELDS or key in STROKE_BEFORE_BLUR_FIELDS:
+        elif key in STROKE_BLUR_FIELDS or key in STROKE_BEFORE_BLUR_FIELDS or key in SHADOW_BEFORE_FIELDS:
             changes[key] = None if value is None else max(0, min(1024, _int_value(value, 0)))
         elif key in STROKE_BEFORE_WIDTH_FIELDS:
             changes[key] = _before_width(key, value)

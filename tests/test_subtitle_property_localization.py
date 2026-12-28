@@ -510,6 +510,35 @@ def test_stroke_sync_labels_follow_language_without_changing_role(qapp, monkeypa
         panel.deleteLater()
 
 
+def test_shadow_sync_labels_fit_and_follow_language_without_edits(qapp, monkeypatch):
+    _use_catalog(monkeypatch, "zh_CN")
+    panel = PropertyPanel()
+    panel.resize(950, 740)
+    panel.show()
+    try:
+        panel._role_editor._pick(1, "main", "shadow")
+        blur, spread = (panel._shadow_size_sync[key] for key in ("shadow_blur", "shadow_spread"))
+        blur.click()
+        writes = []
+        panel.styleChanged.connect(writes.append)
+        for language in ("en_US", "ja_JP", "zh_CN"):
+            _use_catalog(monkeypatch, language)
+            retranslate_properties(panel)
+            qapp.processEvents()
+            assert blur.text() == t("同步柔化") and blur.accessibleName() == t("同步阴影柔化")
+            assert spread.text() == t("同步扩张") and spread.accessibleName() == t("同步阴影扩张")
+            assert not blur.isChecked() and spread.isChecked()
+            controls = [panel._shadow_enabled_check, panel._decoration_sync_check, blur, spread]
+            for check in controls:
+                assert check.isVisible() and panel._decoration_type_row.rect().contains(check.geometry())
+                assert check.width() >= check.sizeHint().width()
+            assert all(a.geometry().right() < b.geometry().left() for a, b in zip(controls, controls[1:]))
+        assert not writes
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_change(qapp, monkeypatch):
     _use_catalog(monkeypatch, "zh_CN")
     panel = PropertyPanel()
