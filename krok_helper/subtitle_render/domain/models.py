@@ -391,7 +391,8 @@ class TitleOverlay:
     decoration_kind: DecorationKind = "glow"
     glow_radius_px: int = 2
     glow_concentration_level: int = 0
-    """-1 disables glow; NicoKaraMaker3 ``BlurLevel`` 0/1/2 = low/medium/high."""
+    """-1 disables glow."""
+    glow_strength: float = GLOW_STRENGTH_DEFAULT
     shadow: PaintFill = field(default_factory=lambda: _paint_fill("#FFFFFF"))
     glow: Optional[PaintFill] = None
     shadow_offset_x: int = 5
@@ -615,11 +616,30 @@ SHADOW_SYNC_SLOTS = {
     for size in ("blur", "spread")
 }
 SHADOW_BEFORE_FIELDS = tuple(name for slots in SHADOW_SYNC_SLOTS.values() for name in slots.values())
-LAYER_SYNC_SLOTS = {**STROKE_SYNC_SLOTS, **SHADOW_SYNC_SLOTS}
-LAYER_BEFORE_FIELDS = (*STROKE_BEFORE_FIELDS, *SHADOW_BEFORE_FIELDS)
+GLOW_SYNC_SLOTS = {
+    "glow_concentration": {
+        "glow_concentration_level": "glow_before_concentration_level",
+        "ruby_glow_concentration_level": "ruby_glow_before_concentration_level",
+    },
+    "glow_strength": {"glow_strength": "glow_before_strength"},
+}
+GLOW_BEFORE_FIELDS = (
+    "glow_concentration_sync",
+    *(name for slots in GLOW_SYNC_SLOTS.values() for name in slots.values()),
+)
+LAYER_SYNC_SLOTS = {**STROKE_SYNC_SLOTS, **SHADOW_SYNC_SLOTS, **GLOW_SYNC_SLOTS}
+LAYER_BEFORE_FIELDS = (*STROKE_BEFORE_FIELDS, *SHADOW_BEFORE_FIELDS, *GLOW_BEFORE_FIELDS)
 
 
 def layer_synced(style, group: str) -> bool:
+    if group == "glow_concentration":
+        if style.glow_concentration_sync is not None:
+            return style.glow_concentration_sync
+        # Old projects and N3 presets often store identical levels in both slots.
+        return all(
+            glow_level_for_phase(style, after=False, ruby=ruby) == glow_level_for_phase(style, after=True, ruby=ruby)
+            for ruby in (False, True)
+        )
     # The main slot is first in each group. A saved zero is an independent value.
     main = next(iter(LAYER_SYNC_SLOTS[group].values()))
     return getattr(style, main) is None
@@ -733,6 +753,8 @@ class SubtitleStyleScheme:
     glow_concentration_level: Optional[int] = None
     glow_before_concentration_level: Optional[int] = None
     """走字前发光浓度；``None`` = 跟随 ``glow_concentration_level``。"""
+    glow_concentration_sync: Optional[bool] = None
+    glow_before_strength: Optional[float] = None
     glow_strength: Optional[float] = None
     """发光强度倍数（仅 Skia 后端）；``None`` 继承全局 ``Style`` 设置。"""
     shadow_color: Optional[str] = None
@@ -971,6 +993,7 @@ def title_scheme_from_overlay(title: "TitleOverlay") -> SubtitleStyleScheme:
         glow_before_radius_px=title.glow_radius_px,
         glow_after_radius_px=title.glow_radius_px,
         glow_concentration_level=title.glow_concentration_level,
+        glow_strength=title.glow_strength,
         shadow_offset_x=title.shadow_offset_x,
         shadow_offset_y=title.shadow_offset_y,
         stroke_blur_px=title.stroke_blur_px,
@@ -1254,7 +1277,7 @@ class Style:
     decoration_kind_before: Optional[DecorationKind] = None
     """走字前装饰类型；``None`` = 跟随 ``decoration_kind``（旧工程/未设置）。"""
     decoration_before_sync: bool = True
-    """颜色卡「装饰 · 同步」开关：开启时前后共用装饰类型/浓度/阴影 X/Y。
+    """颜色卡「装饰 · 同步」开关：开启时前后共用装饰类型和阴影 X/Y。
 
     打开时以走字前当前值为源复制到走字后，之后任一侧编辑同步两侧；
     发光宽度不参与同步。旧工程加载时置 False。
@@ -1266,8 +1289,12 @@ class Style:
     """-1 disables glow; NicoKaraMaker3 ``BlurLevel`` 0/1/2 = low/medium/high."""
     glow_before_concentration_level: Optional[int] = None
     """走字前发光浓度；``None`` = 跟随 ``glow_concentration_level``。"""
+    glow_concentration_sync: Optional[bool] = None
+    """新编辑显式记录同步状态，旧工程按主文字和注音的实际浓度判断。"""
+    glow_before_strength: Optional[float] = None
+    """走字前发光强度。未设时与走字后同步。"""
     glow_strength: float = GLOW_STRENGTH_DEFAULT
-    """发光强度倍数（0–10），走字前后与注音共用，仅 Skia 后端生效。
+    """发光强度倍数（0–10），同一侧主文字与注音共用。
 
     ×1.0 = 原样，×0 = 不发光。大于 1 时增强靠近文字的光晕并让核心逐渐
     发白（类似 UE 自发光的过曝），小于 1 时把光晕调淡；外圈淡光基本
@@ -2618,6 +2645,29 @@ def normalize_glow_concentration_level(value: object, fallback: int = 0) -> int:
         return max(-1, min(2, int(fallback)))
 
 
+def glow_level_for_phase(style: Style, *, after: bool, ruby: bool = False) -> int:
+    """Read the concentration independently of the shadow and decoration switches."""
+    if style.glow_concentration_sync:
+        after = True
+    level = style.glow_concentration_level
+    if not after and style.glow_before_concentration_level is not None:
+        level = style.glow_before_concentration_level
+    if ruby:
+        override = style.ruby_glow_concentration_level if after else style.ruby_glow_before_concentration_level
+        # Before independent sync, a single explicit ruby level applied to both sides.
+        if override is None and style.glow_concentration_sync is None:
+            override = style.ruby_glow_concentration_level
+        if override is not None:
+            level = override
+    return normalize_glow_concentration_level(level)
+
+
+def glow_strength_for_phase(style: Style, *, after: bool) -> float:
+    if not after and style.glow_before_strength is not None:
+        return normalize_glow_strength(style.glow_before_strength)
+    return normalize_glow_strength(style.glow_strength)
+
+
 def style_for_track(style: Style, track: object) -> Style:
     """Resolve the per-track display timing into an effective style.
 
@@ -2956,11 +3006,6 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
     """
     scale = effective_ruby_font_size_px(style) / max(int(style.font_size_px), 1)
     main_before_kind = style.decoration_kind_before or style.decoration_kind
-    main_before_concentration = (
-        style.glow_before_concentration_level
-        if style.glow_before_concentration_level is not None
-        else style.glow_concentration_level
-    )
     main_before_shadow_x = (
         style.shadow_before_offset_x
         if style.shadow_before_offset_x is not None
@@ -3030,17 +3075,9 @@ def materialize_ruby_decoration_changes(style: Style) -> dict[str, object]:
             else _ruby_materialize_px(max(int(style.glow_after_radius_px), 0), scale)
         )
     if style.ruby_glow_concentration_level is None:
-        changes["ruby_glow_concentration_level"] = normalize_glow_concentration_level(
-            style.glow_concentration_level
-        )
+        changes["ruby_glow_concentration_level"] = glow_level_for_phase(style, after=True, ruby=True)
     if style.ruby_glow_before_concentration_level is None:
-        changes["ruby_glow_before_concentration_level"] = (
-            normalize_glow_concentration_level(
-                style.ruby_glow_concentration_level
-            )
-            if style.ruby_glow_concentration_level is not None
-            else normalize_glow_concentration_level(main_before_concentration)
-        )
+        changes["ruby_glow_before_concentration_level"] = glow_level_for_phase(style, after=False, ruby=True)
     return changes
 
 
@@ -3202,6 +3239,10 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             changes[key] = normalize_glow_concentration_level(value)
         elif key == "glow_strength":
             changes[key] = normalize_glow_strength(value)
+        elif key == "glow_before_strength":
+            changes[key] = normalize_glow_strength(value) if value is not None else None
+        elif key == "glow_concentration_sync":
+            changes[key] = bool(value) if value is not None else None
         elif key in {
             "glow_before_concentration_level",
             "ruby_glow_concentration_level",
@@ -4611,7 +4652,7 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = (
                 normalize_glow_concentration_level(value) if value is not None else None
             )
-        elif key == "glow_strength":
+        elif key in {"glow_strength", "glow_before_strength"}:
             changes[key] = (
                 normalize_glow_strength(value) if value is not None else None
             )
@@ -4659,6 +4700,7 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             "ruby_colors_follow_main",
             "ruby_horizontal_gradient_with_main",
             "decoration_before_sync",
+            "glow_concentration_sync",
             "latin_italic",
             "ruby_italic",
             "ruby_latin_italic",
@@ -4753,6 +4795,8 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         payload["row_styles"] = rows
     if title.glow is not None:
         payload["glow"] = paint_fill_to_dict(title.glow)
+    if title.glow_strength != GLOW_STRENGTH_DEFAULT:
+        payload["glow_strength"] = title.glow_strength
     if title.stroke_blur_px:
         payload["stroke_blur_px"] = title.stroke_blur_px
     if title.stroke2_blur_px:
@@ -4859,6 +4903,7 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
         stroke2_blur_px=max(0, min(1024, _int_value(payload.get("stroke2_blur_px"), 0))),
         decoration_kind=decoration,  # type: ignore[arg-type]
         glow_radius_px=_int_value(payload.get("glow_radius_px"), defaults.glow_radius_px),
+        glow_strength=normalize_glow_strength(payload.get("glow_strength")),
         glow_concentration_level=normalize_glow_concentration_level(
             payload.get("glow_concentration_level"), defaults.glow_concentration_level
         ),

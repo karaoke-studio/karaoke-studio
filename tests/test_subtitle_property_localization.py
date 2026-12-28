@@ -510,25 +510,32 @@ def test_stroke_sync_labels_follow_language_without_changing_role(qapp, monkeypa
         panel.deleteLater()
 
 
-def test_shadow_sync_labels_fit_and_follow_language_without_edits(qapp, monkeypatch):
+@pytest.mark.parametrize("layer,labels", [
+    ("shadow", ("同步柔化", "同步扩张", "同步阴影柔化", "同步阴影扩张")),
+    ("glow", ("同步浓度", "同步强度", "同步发光浓度", "同步发光强度")),
+])
+def test_shadow_sync_labels_fit_and_follow_language_without_edits(qapp, monkeypatch, layer, labels):
     _use_catalog(monkeypatch, "zh_CN")
     panel = PropertyPanel()
     panel.resize(950, 740)
     panel.show()
     try:
-        panel._role_editor._pick(1, "main", "shadow")
-        blur, spread = (panel._shadow_size_sync[key] for key in ("shadow_blur", "shadow_spread"))
-        blur.click()
+        panel.set_style(Style(decoration_kind="both"))
+        panel._role_editor._pick(1, "main", layer)
+        checks = panel._glow_sync if layer == "glow" else panel._shadow_size_sync
+        first, second = checks.values()
+        first.click()
         writes = []
         panel.styleChanged.connect(writes.append)
         for language in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, language)
             retranslate_properties(panel)
             qapp.processEvents()
-            assert blur.text() == t("同步柔化") and blur.accessibleName() == t("同步阴影柔化")
-            assert spread.text() == t("同步扩张") and spread.accessibleName() == t("同步阴影扩张")
-            assert not blur.isChecked() and spread.isChecked()
-            controls = [panel._shadow_enabled_check, panel._decoration_sync_check, blur, spread]
+            assert first.text() == t(labels[0]) and first.accessibleName() == t(labels[2])
+            assert second.text() == t(labels[1]) and second.accessibleName() == t(labels[3])
+            assert not first.isChecked() and second.isChecked()
+            enabled = panel._glow_enabled_check if layer == "glow" else panel._shadow_enabled_check
+            controls = [enabled, panel._decoration_sync_check, first, second]
             for check in controls:
                 assert check.isVisible() and panel._decoration_type_row.rect().contains(check.geometry())
                 assert check.width() >= check.sizeHint().width()

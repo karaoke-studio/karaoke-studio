@@ -67,7 +67,6 @@ SUBTITLE_SCHEME_STYLE_FIELDS: tuple[str, ...] = (
     "glow_before_radius_px",
     "glow_after_radius_px",
     "glow_concentration_level",
-    "glow_before_concentration_level",
     "glow_strength",
     "shadow_color",
     "shadow_offset_x",
@@ -100,7 +99,6 @@ SUBTITLE_SCHEME_STYLE_FIELDS: tuple[str, ...] = (
     "ruby_glow_before_radius_px",
     "ruby_glow_after_radius_px",
     "ruby_glow_concentration_level",
-    "ruby_glow_before_concentration_level",
     "ruby_shadow_offset_x",
     "ruby_shadow_offset_y",
     "ruby_shadow_before_offset_x",
@@ -192,7 +190,6 @@ def materialize_independent_scheme(
     # the global before state.
     for before, after in (
         ("decoration_kind_before", "decoration_kind"),
-        ("glow_before_concentration_level", "glow_concentration_level"),
         ("shadow_before_offset_x", "shadow_offset_x"),
         ("shadow_before_offset_y", "shadow_offset_y"),
     ):

@@ -92,10 +92,8 @@ void applyResolvedStyle(
     target.glowAfterRadius = static_cast<float>(source.glowAfterRadiusPx * scale);
     target.glowConcentrationLevel = source.glowConcentrationLevel;
     target.glowStrength = static_cast<float>(source.glowStrength);
-    target.glowBeforeConcentrationLevel =
-        source.glowBeforeConcentrationLevel.value_or(
-            source.glowConcentrationLevel
-        );
+    target.glowBeforeStrength = static_cast<float>(source.glowBeforeStrength.value_or(source.glowStrength));
+    target.glowBeforeConcentrationLevel = glowConcentrationForState(source, false);
     const int beforeShadowX = source.shadowBeforeOffsetX.value_or(
         source.shadowOffsetX
     );
@@ -398,17 +396,8 @@ void applyResolvedStyle(
         source.rubyGlowAfterRadiusPx.value_or(scaledFromMain(source.glowAfterRadiusPx))
         * scale
     );
-    target.rubyGlowConcentrationLevel = source.rubyGlowConcentrationLevel.value_or(
-        source.glowConcentrationLevel
-    );
-    target.rubyGlowBeforeConcentrationLevel =
-        source.rubyGlowBeforeConcentrationLevel.value_or(
-            source.rubyGlowConcentrationLevel.value_or(
-                source.glowBeforeConcentrationLevel.value_or(
-                    source.glowConcentrationLevel
-                )
-            )
-        );
+    target.rubyGlowConcentrationLevel = rubyGlowConcentrationForState(source, true);
+    target.rubyGlowBeforeConcentrationLevel = rubyGlowConcentrationForState(source, false);
     target.rubyShadowOffsetX = static_cast<float>(rubyShadowOffsetXForState(source, true) * scale);
     target.rubyShadowOffsetY = static_cast<float>(rubyShadowOffsetYForState(source, true) * scale);
     target.rubyShadowBlur = static_cast<float>(

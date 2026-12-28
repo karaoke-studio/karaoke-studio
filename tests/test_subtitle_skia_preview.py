@@ -795,7 +795,9 @@ effect_styles = {
     'linear-color': dict(karaoke_colors=KaraokeColors(
         before=KaraokeColorState(text=PaintFill(color='linear(4,0.05,0.05,1)'), shadow=PaintFill(color='linear(4,0.05,0.05,1)')),
         after=KaraokeColorState(text=PaintFill(color='linear(0.05,4,0.05,1)'), shadow=PaintFill(color='linear(0.05,4,0.05,1)'))),
-        decoration_kind='glow', decoration_kind_before='glow', glow_before_radius_px=8, glow_after_radius_px=8),
+        decoration_kind='glow', decoration_kind_before='glow', glow_before_radius_px=8, glow_after_radius_px=8,
+        glow_concentration_sync=False, glow_before_concentration_level=0, glow_concentration_level=2,
+        glow_before_strength=0.5, glow_strength=1.8),
     'particle-scanline': dict(entry_anim='petal', entry_lead_ms=600, karaoke_anim='utopia_scanline',
                               sing_fx='flame', scanline_effect='star', ruby_decoration_kind='none'),
     'faded-scanline-particles': dict(entry_anim='fade', exit_anim='fade', entry_lead_ms=600, exit_fade_ms=600,

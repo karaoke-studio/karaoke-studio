@@ -225,6 +225,8 @@ from krok_helper.subtitle_render.domain.models import (
     STROKE_BLUR_FIELDS,
     LAYER_SYNC_SLOTS,
     SHADOW_SYNC_SLOTS,
+    glow_level_for_phase,
+    glow_strength_for_phase,
     shadow_size_px,
     STROKE_WIDTH_SLOTS,
     before_stroke_style,
@@ -350,7 +352,6 @@ _RUBY_DECORATION_SLOTS = {
 #: 主文字装饰字段 → 对应的走字前槽位（用于「同步」路由）。
 _DECORATION_BEFORE_SLOTS = {
     "decoration_kind": "decoration_kind_before",
-    "glow_concentration_level": "glow_before_concentration_level",
     "shadow_offset_x": "shadow_before_offset_x",
     "shadow_offset_y": "shadow_before_offset_y",
 }
@@ -2108,10 +2109,16 @@ class PropertyPanel(ParticleControls, QWidget):
             changes = dict.fromkeys(slots.values())
             if self._current_color_state_key() == "before":
                 values = {after: getattr(merged, before) for after, before in slots.items()}
+                if group == "glow_concentration":
+                    values["glow_concentration_level"] = glow_level_for_phase(merged, after=False)
+                    if merged.glow_concentration_sync is None and merged.ruby_glow_before_concentration_level is None:
+                        values["ruby_glow_concentration_level"] = merged.ruby_glow_concentration_level
                 changes.update(self._scheme_local_inheritance_changes(
                     *(name for name, value in values.items() if value is None)
                 ))
                 changes.update(values)
+        if group == "glow_concentration":
+            changes["glow_concentration_sync"] = checked
         self._update_style(**changes)
 
     def _on_font_stroke_width_changed(
@@ -2787,8 +2794,8 @@ class PropertyPanel(ParticleControls, QWidget):
     def _route_decoration_changes(self, changes: dict) -> dict:
         """按当前走字前后把装饰编辑路由到对应槽位。
 
-        「同步」控制装饰开关、阴影偏移和发光浓度。阴影柔化、扩张各有一个
-        同步开关。发光宽度始终分走字前后编辑。
+        「同步」只控制装饰开关和阴影偏移。阴影柔化、扩张和发光浓度、强度
+        分别同步。发光宽度始终分走字前后编辑。
         """
         state_before = self._current_color_state_key() == "before"
         synced = self._decoration_sync_enabled()
@@ -2937,11 +2944,34 @@ class PropertyPanel(ParticleControls, QWidget):
             }
         self._update_style(**routed)
 
-    def _update_glow_strength(self, value: float) -> None:
-        """发光强度是主文字槽位，走字前后与注音共用，不经注音路由。"""
+    def _update_glow_concentration(self, value: int) -> None:
         if self._syncing:
             return
-        self._update_style(glow_strength=round(float(value), 2))
+        merged = self._merged_scheme_style()
+        synced = layer_synced(merged, "glow_concentration")
+        changes = {"glow_concentration_sync": synced}
+        if synced:
+            # Clear duplicate before values written by older versions and N3.
+            changes.update(glow_before_concentration_level=None, ruby_glow_before_concentration_level=None)
+        elif merged.glow_concentration_sync is None:
+            # Keep the other side of legacy roles with only one explicit override.
+            changes["glow_before_concentration_level"] = glow_level_for_phase(merged, after=False)
+            if merged.ruby_glow_before_concentration_level is None:
+                changes["ruby_glow_before_concentration_level"] = merged.ruby_glow_concentration_level
+        field = "glow_concentration_level"
+        if not synced and self._current_color_state_key() == "before":
+            field = "glow_before_concentration_level"
+        if self._current_color_subject_key() == "ruby":
+            field = _RUBY_DECORATION_SLOTS[field]
+        changes[field] = value
+        self._update_style(**changes)
+
+    def _update_glow_strength(self, value: float) -> None:
+        if self._syncing:
+            return
+        before = self._current_color_state_key() == "before"
+        independent = before and not layer_synced(self._merged_scheme_style(), "glow_strength")
+        self._update_style(**{"glow_before_strength" if independent else "glow_strength": round(value, 2)})
 
     def _on_decoration_sync_toggled(self, checked: bool) -> None:
         if self._syncing:
@@ -5208,6 +5238,8 @@ class PropertyPanel(ParticleControls, QWidget):
         self._shadow_spread_field.setVisible(layer == "shadow" and is_shadow)
         for check in self._shadow_size_sync.values():
             check.setVisible(layer == "shadow" and is_shadow)
+        for check in self._glow_sync.values():
+            check.setVisible(layer == "glow" and is_glow)
         self._glow_controls_row.setVisible(layer == "glow" and is_glow)
         self._glow_radius_field.setVisible(layer == "glow" and is_glow)
         self._glow_after_radius_field.setVisible(layer == "glow" and is_glow)
@@ -5224,7 +5256,9 @@ class PropertyPanel(ParticleControls, QWidget):
         self._syncing = True
         try:
             merged = self._merged_scheme_style()
-            if self._current_color_subject_key() == "ruby":
+            ruby = self._current_color_subject_key() == "ruby"
+            concentration = glow_level_for_phase(merged, after=after, ruby=ruby)
+            if ruby:
                 values = self._effective_ruby_decoration_values(after=after, merged=merged)
                 if after:
                     kind = str(values["ruby_decoration_kind"])
@@ -5232,18 +5266,12 @@ class PropertyPanel(ParticleControls, QWidget):
                     shadow_y = int(values["ruby_shadow_offset_y"])
                     glow_before = int(values["ruby_glow_before_radius_px"])
                     glow_after = int(values["ruby_glow_after_radius_px"])
-                    concentration = int(
-                        values["ruby_glow_concentration_level"]
-                    )
                 else:
                     kind = str(values["ruby_decoration_kind_before"])
                     shadow_x = int(values["ruby_shadow_before_offset_x"])
                     shadow_y = int(values["ruby_shadow_before_offset_y"])
                     glow_before = int(values["ruby_glow_before_radius_px"])
                     glow_after = int(values["ruby_glow_after_radius_px"])
-                    concentration = int(
-                        values["ruby_glow_before_concentration_level"]
-                    )
                 shadow_blur = int(values["ruby_shadow_blur_px"])
                 shadow_spread = int(values["ruby_shadow_spread_px"])
             else:
@@ -5254,9 +5282,6 @@ class PropertyPanel(ParticleControls, QWidget):
                     kind = kind_after
                     shadow_x = int(self._scheme_value("shadow_offset_x"))
                     shadow_y = int(self._scheme_value("shadow_offset_y"))
-                    concentration = int(
-                        self._scheme_value("glow_concentration_level")
-                    )
                 else:
                     kind_before = self._scheme_value("decoration_kind_before")
                     kind = (
@@ -5276,14 +5301,6 @@ class PropertyPanel(ParticleControls, QWidget):
                         if before_y is not None
                         else self._scheme_value("shadow_offset_y")
                     )
-                    before_concentration = self._scheme_value(
-                        "glow_before_concentration_level"
-                    )
-                    concentration = int(
-                        before_concentration
-                        if before_concentration is not None
-                        else self._scheme_value("glow_concentration_level")
-                    )
                 glow_before = int(self._scheme_value("glow_before_radius_px"))
                 glow_after = int(self._scheme_value("glow_after_radius_px"))
             self._shadow_enabled_check.setChecked(kind in {"shadow", "both"})
@@ -5295,7 +5312,7 @@ class PropertyPanel(ParticleControls, QWidget):
             self._glow_radius_spin.setValue(glow_before)
             self._shadow_blur_spin.setValue(shadow_blur)
             self._shadow_spread_spin.setValue(shadow_spread)
-            for group, check in self._shadow_size_sync.items():
+            for group, check in (self._shadow_size_sync | self._glow_sync).items():
                 with QSignalBlocker(check):
                     check.setChecked(layer_synced(merged, group))
             self._glow_after_radius_spin.setValue(glow_after)
@@ -5305,9 +5322,7 @@ class PropertyPanel(ParticleControls, QWidget):
                     self._glow_concentration_combo.findData(concentration),
                 )
             )
-            self._glow_strength_spin.setValue(
-                float(self._scheme_value("glow_strength"))
-            )
+            self._glow_strength_spin.setValue(glow_strength_for_phase(merged, after=after))
             self._shadow_x_spin.setValue(shadow_x)
             self._shadow_y_spin.setValue(shadow_y)
             if hasattr(self, "_decoration_sync_check"):

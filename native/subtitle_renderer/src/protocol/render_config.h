@@ -341,8 +341,9 @@ struct ResolvedStyle {
     int glowAfterRadiusPx = 10;
     int glowConcentrationLevel = 0;
     std::optional<int> glowBeforeConcentrationLevel;
-    // Skia-only glow strength multiplier (0-10); D2D ignores it.
+    // Main text and ruby share one strength per karaoke phase.
     double glowStrength = 1.0;
+    std::optional<double> glowBeforeStrength;
     int shadowOffsetX = 0;
     int shadowOffsetY = 1;
     int shadowBlurPx = 0;
@@ -530,12 +531,8 @@ inline QString decorationKindForState(const ResolvedStyle &style, bool after) {
 inline int rubyGlowConcentrationForState(const ResolvedStyle &style, bool after);
 
 inline int glowConcentrationForState(const ResolvedStyle &style, bool after) {
-    if (after || style.decorationBeforeSync) {
-        return style.glowConcentrationLevel;
-    }
-    return style.glowBeforeConcentrationLevel.value_or(
-        style.glowConcentrationLevel
-    );
+    return after ? style.glowConcentrationLevel
+                 : style.glowBeforeConcentrationLevel.value_or(style.glowConcentrationLevel);
 }
 
 inline int shadowOffsetXForState(const ResolvedStyle &style, bool after) {
@@ -592,15 +589,12 @@ inline int rubyGlowRadiusForState(const ResolvedStyle &style, bool after) {
     if (value.has_value()) {
         return std::max(*value, 0);
     }
-    return scaledRubyPixels(style, glowRadiusForState(style, after));
+    return scaledRubyPixels(style, after ? style.glowAfterRadiusPx : style.glowBeforeRadiusPx);
 }
 
 inline QString rubyDecorationKindForState(const ResolvedStyle &style, bool after) {
-    if (!after && style.decorationBeforeSync) {
-        after = true;
-    }
     QString kind;
-    if (after) {
+    if (after || style.decorationBeforeSync) {
         kind = style.rubyDecorationKind;
     } else if (!style.rubyDecorationKindBefore.isEmpty()) {
         kind = style.rubyDecorationKindBefore;
@@ -619,20 +613,8 @@ inline QString rubyDecorationKindForState(const ResolvedStyle &style, bool after
 }
 
 inline int rubyGlowConcentrationForState(const ResolvedStyle &style, bool after) {
-    if (!after && style.decorationBeforeSync) {
-        after = true;
-    }
-    if (after) {
-        return style.rubyGlowConcentrationLevel.value_or(
-            style.glowConcentrationLevel
-        );
-    }
-    if (style.rubyGlowBeforeConcentrationLevel.has_value()) {
-        return *style.rubyGlowBeforeConcentrationLevel;
-    }
-    return style.rubyGlowConcentrationLevel.value_or(
-        glowConcentrationForState(style, false)
-    );
+    const auto &level = after ? style.rubyGlowConcentrationLevel : style.rubyGlowBeforeConcentrationLevel;
+    return level.value_or(glowConcentrationForState(style, after));
 }
 
 inline int rubyShadowOffsetXForState(const ResolvedStyle &style, bool after) {

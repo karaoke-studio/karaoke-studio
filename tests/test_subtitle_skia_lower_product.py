@@ -221,6 +221,9 @@ def test_lower_shadow_and_glow_coexist_in_same_phase(binary, independent, target
     style = lower_shadow_style(style, 'after')
     lower = {**style.lower_ruby_style, 'ruby_decoration_kind': 'both', 'ruby_decoration_kind_before': 'both',
              'shadow_before_blur_px': 6, 'shadow_before_spread_px': 10,
+             'glow_concentration_sync': False, 'ruby_glow_before_radius_px': 8, 'ruby_glow_after_radius_px': 8,
+             'ruby_glow_before_concentration_level': 0, 'ruby_glow_concentration_level': 2,
+             'glow_before_strength': 0.5, 'glow_strength': 3.0,
              'ruby_shadow_before_blur_px': 0, 'ruby_shadow_before_spread_px': 5,
              'ruby_shadow_blur_px': 4, 'ruby_shadow_spread_px': 2}
     lower['ruby_karaoke_colors'] = {
@@ -236,6 +239,9 @@ def test_lower_shadow_and_glow_coexist_in_same_phase(binary, independent, target
     assert all(g['lower_shadow']['after']['spread'] == 2 for g in groups)
     assert all(g['lower_shadow']['after']['color'] == [0, 255, 255, 255] for g in groups)
     assert all(g['lower_glow']['after']['color'] == [255, 0, 255, 255] for g in groups)
+    for phase, level, gain in [('before', 0, 0.5), ('after', 2, 3.0)]:
+        assert all(g['lower_glow'][phase]['concentration'] == level and
+                   g['lower_glow'][phase]['strength'] == gain for g in groups)
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         configure(process, ir)
         frames, _ = collect(process, [1900, 1900])

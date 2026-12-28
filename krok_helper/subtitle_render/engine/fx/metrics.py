@@ -5,27 +5,13 @@ from __future__ import annotations
 from krok_helper.subtitle_render.domain.models import (
     DecorationKind,
     Style,
-    normalize_glow_concentration_level,
+    glow_level_for_phase,
 )
 from krok_helper.subtitle_render.engine.ruby import ruby_scale, scaled_px
 
 
 def glow_concentration_level(style: Style, *, after: bool = True) -> int:
-    """Return the glow concentration for one karaoke state.
-
-    ``after=False`` reads the before-state override; ``None`` keeps the old
-    shared value (and therefore the legacy appearance).  The editor's
-    "同步" switch forces the before state onto the after value.
-    """
-    if after or style.decoration_before_sync:
-        value = style.glow_concentration_level
-    else:
-        value = (
-            style.glow_before_concentration_level
-            if style.glow_before_concentration_level is not None
-            else style.glow_concentration_level
-        )
-    return normalize_glow_concentration_level(value)
+    return glow_level_for_phase(style, after=after)
 
 
 def shadow_offset_x(style: Style, *, after: bool) -> int:
@@ -98,7 +84,9 @@ def _ruby_glow_width(style: Style, *, after: bool) -> int:
         value = style.ruby_glow_after_radius_px
     if value is not None:
         return max(int(value), 0)
-    return scaled_glow_radius(style, ruby_scale(style), after=after)
+    # An explicit ruby concentration can keep its glow when the main level is off.
+    radius = style.glow_after_radius_px if after else style.glow_before_radius_px
+    return scaled_px(max(0, int(radius)), ruby_scale(style))
 
 
 def ruby_glow_radius(style: Style, *, after: bool) -> int:
@@ -108,15 +96,7 @@ def ruby_glow_radius(style: Style, *, after: bool) -> int:
 
 
 def ruby_glow_concentration_level(style: Style, *, after: bool = True) -> int:
-    if after or style.decoration_before_sync:
-        value = style.ruby_glow_concentration_level
-    else:
-        value = style.ruby_glow_before_concentration_level
-        if value is None:
-            value = style.ruby_glow_concentration_level
-    if value is None:
-        return glow_concentration_level(style, after=after)
-    return normalize_glow_concentration_level(value)
+    return glow_level_for_phase(style, after=after, ruby=True)
 
 
 def scaled_glow_radius(style: Style, scale: float, *, after: bool) -> int:

@@ -179,11 +179,12 @@ def test_title_shadow_and_glow_use_independent_paints(binary, project, target):
                          fill=PaintFill(color='#00000000'), shadow=PaintFill(color='#E0E03020'),
                          glow=PaintFill(color='#C020E050'), shadow_offset_x=0,
                          shadow_offset_y=0, shadow_blur_px=10, shadow_spread_px=3,
-                         glow_radius_px=9)
+                         glow_radius_px=9, glow_strength=2.0)
     style = replace(base, title_overlays=[title], custom_style_schemes={})
     ir = ir_for(binary, (track, style))
     title_style_ir = ir['skia_titles'][0]['source']['style']
     assert title_style_ir['shadow_blur_px'] == 10
+    assert title_style_ir['glow_strength'] == 2.0
     assert title_style_ir['karaoke_colors']['before']['glow']['color'] == '#C020E050'
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         frames = []
@@ -642,6 +643,76 @@ def test_p00_glow_matches_gpu_raster(binary, application, case_id, tmp_path):
     assert_glow_parity(case.timestamps_ms, refs, gpu_frames, raster_frames, case.case_id, check_p00_edges=True)
 
 
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('named,vertical,levels,gains', [
+    (False, False, (0, 2), (1.0, 1.0)),
+    (True, False, (1, 1), (0.0, 2.5)),
+    (True, False, (2, -1), (1.5, 0.5)),
+    (False, True, (-1, 2), (0.5, 2.0)),
+])
+def test_independent_glow_phases_match_fixed_paints(binary, application, target, named, vertical, levels, gains):
+    from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine
+    from krok_helper.subtitle_render.domain.paint import KaraokeColors, KaraokeColorState
+    from test_subtitle_skia_protocol import sample
+
+    track, base = sample()
+    char = TimingChar('H', 1000, role_label='A' if named else None)
+    track = replace(track, lines=[TimingLine(chars=[char], end_ms=2000)])
+    ink = KaraokeColorState(text=PaintFill(color='#405060'), shadow=PaintFill(color='#408010'),
+                            glow=PaintFill(color='#FF4030'))
+    base = replace(base, vertical=vertical, line_y_position='center', font_size_px=96,
+                   glow_before_concentration_level=-1, glow_before_strength=9.0)
+
+    def look(level, gain, split=False):
+        values = dict(decoration_kind='both', decoration_before_sync=True,
+                      karaoke_colors=KaraokeColors(before=ink, after=ink), shadow_offset_x=4, shadow_offset_y=3,
+                      glow_before_radius_px=10, glow_after_radius_px=10, glow_strength=gain,
+                      glow_concentration_level=level, glow_concentration_sync=not (split and levels[0] != levels[1]),
+                      glow_before_concentration_level=levels[0] if split and levels[0] != levels[1] else None,
+                      glow_before_strength=gains[0] if split and gains[0] != gains[1] else None)
+        if named:
+            return replace(base, custom_style_schemes={'A': SubtitleStyleScheme(**values)})
+        return replace(base, **values)
+
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def render(style, generation, times):
+            process.configure(track, style, width=640, height=360, dpr=1.5, fps=60)
+            return collect(process, times, generation=generation)[0]
+
+        first, midway, last, replay = render(look(levels[1], gains[1], True), 1, [750, 1500, 2250, 1500])
+        before, = render(look(levels[0], gains[0]), 2, [750])
+        after = render(look(levels[1], gains[1]), 3, [750, 1500, 2250])
+    assert np.array_equal(first, before)
+    assert np.array_equal(after[0], last) and np.array_equal(after[2], last)
+    assert np.array_equal(midway, replay)
+    # Compare the same wipe time. Raster anti-aliasing varies along the moving clip.
+    assert np.count_nonzero(midway[..., 3] != after[1][..., 3]) > 100
+    assert np.count_nonzero(first[..., 3] != midway[..., 3]) > 100
+    assert np.count_nonzero(first[..., 3] != last[..., 3]) > 200
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_ruby_glow_uses_its_own_levels_and_per_phase_strength(binary, reading, target):
+    track, style = glowing_ruby(reading, 'two_groups')
+    style = replace(style, decoration_before_sync=True, decoration_kind='none',
+                    ruby_decoration_kind='glow', glow_concentration_sync=False,
+                    glow_before_concentration_level=-1, glow_concentration_level=1,
+                    ruby_glow_before_concentration_level=2, ruby_glow_concentration_level=0,
+                    glow_before_strength=0.5, glow_strength=2.5)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def render(look, generation):
+            configure(process, upper_ir(binary, (track, look), 1))
+            return collect(process, [299, 550, 2300], generation=generation)[0]
+
+        original = render(style, 1)
+        no_before = render(replace(style, glow_before_strength=0), 2)
+        no_after = render(replace(style, ruby_glow_concentration_level=-1), 3)
+        disabled = render(replace(style, ruby_decoration_kind='none'), 4)
+    assert np.array_equal(original[0], no_after[0]) and np.array_equal(original[2], no_before[2])
+    assert np.array_equal(no_before[0], disabled[0]) and np.array_equal(no_after[2], disabled[2])
+    assert all(np.count_nonzero(a != b) > 100 for a, b in zip(original, disabled))
+
+
 def _opaque_glow(project, strength):
     track, style = glow_source(project, 'three_passes')
     colors = style.karaoke_colors
@@ -700,10 +771,14 @@ def test_glow_strength_below_one_dims_and_zero_removes_the_glow(binary, project,
     assert np.array_equal(frames[0.0][0], unlit[0])
 
 
-@pytest.mark.parametrize('strength', [3.0, 10.0])
-def test_glow_strength_matches_between_gpu_and_raster(binary, project, strength):
+@pytest.mark.parametrize('strength,before', [(3.0, None), (10.0, None), (3.0, 0.5)])
+def test_glow_strength_matches_between_gpu_and_raster(binary, project, strength, before):
     times = [0, 750, 2200]
-    ir = ir_for(binary, _opaque_glow(project, strength), dpr=1.5)
+    track, style = _opaque_glow(project, strength)
+    if before is not None:
+        style = replace(style, decoration_before_sync=True, glow_concentration_sync=False,
+                        glow_before_concentration_level=0, glow_before_strength=before)
+    ir = ir_for(binary, (track, style), dpr=1.5)
     draws = []
     for target in ('gpu', 'raster'):
         with SkiaRendererProcess(binary, selection=selection(target)) as process:

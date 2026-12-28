@@ -31,7 +31,7 @@ _DRAW_FIELDS = frozenset((
     karaoke_colors ruby_color ruby_karaoke_colors
     ruby_horizontal_gradient_with_main decoration_kind decoration_kind_before
     decoration_before_sync glow_radius_px glow_before_radius_px glow_after_radius_px
-    glow_concentration_level glow_before_concentration_level glow_strength
+    glow_concentration_level glow_before_concentration_level glow_concentration_sync glow_strength glow_before_strength
     shadow_offset_x shadow_offset_y shadow_before_offset_x shadow_before_offset_y
     shadow_blur_px shadow_spread_px ruby_decoration_kind ruby_decoration_kind_before
     ruby_glow_radius_px ruby_glow_before_radius_px ruby_glow_after_radius_px

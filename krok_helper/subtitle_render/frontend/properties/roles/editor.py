@@ -355,11 +355,11 @@ class RoleEditor(QWidget):
         self._watch(self.ruby_size_row, "both")
         self._ruby_rows = (self.ruby_size_row, host._ruby_color_actions_row)
         host._ruby_color_actions_row.installEventFilter(self)
-        self._watch(host._glow_strength_field, "all")
+        self._watch(host._glow_strength_field, "glow_strength")
         self._watch(host._fill_editor_stack, "fill")
         self._watch(host._shadow_x_field, "decoration")
         self._watch(host._shadow_y_field, "decoration")
-        self._watch(host._glow_concentration_field, "decoration")
+        self._watch(host._glow_concentration_field, "glow_concentration")
         self._watch(host._glow_radius_field, "before")
         self._watch(host._glow_after_radius_field, "after")
         self._watch(host._shadow_blur_field, "shadow_blur")
@@ -678,9 +678,9 @@ class RoleEditor(QWidget):
                     affected.append((1, "ruby"))
             return affected
         if scope in LAYER_SYNC_SLOTS:
-            if layer_synced(c.role_style, scope):
-                return [(0, c.subject), (1, c.subject)]
-            return [(c.column, c.subject)]
+            columns = (0, 1) if layer_synced(c.role_style, scope) else (c.column,)
+            subjects = ("main", "ruby") if scope == "glow_strength" else (c.subject,)
+            return [(col, subject) for col in columns for subject in subjects]
         both = scope in ("both", "all") or (
             scope == "decoration" and c.role_style.decoration_before_sync
         )

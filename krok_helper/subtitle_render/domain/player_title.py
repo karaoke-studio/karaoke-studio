@@ -18,7 +18,7 @@ _FIELDS = (
     "shadow_offset_x", "shadow_offset_y", "shadow_before_offset_x", "shadow_before_offset_y",
     "shadow_blur_px", "shadow_spread_px", "shadow_before_blur_px", "shadow_before_spread_px",
     "glow_radius_px", "glow_before_radius_px",
-    "glow_concentration_level", "glow_before_concentration_level", "glow_strength",
+    "glow_concentration_level", "glow_before_concentration_level", "glow_strength", "glow_before_strength",
 )
 
 
@@ -56,7 +56,7 @@ def clean_player_title(data):
             elif name.endswith(("enabled", "italic")):
                 if type(value) is not bool:
                     return None
-            elif name == "glow_strength":
+            elif name in ("glow_strength", "glow_before_strength"):
                 if type(value) not in (int, float) or not isfinite(value) or not 0 <= value <= 100:
                     return None
             elif type(value) is not int or not -4096 <= value <= 4096:

@@ -21,6 +21,8 @@ from krok_helper.subtitle_render.domain.models import (
     LyricsLayout,
     Style,
     before_stroke_style,
+    glow_level_for_phase,
+    glow_strength_for_phase,
     shadow_size_px,
     TitleOverlay,
     migrate_title_char_role_labels,
@@ -181,11 +183,8 @@ def resolve_title_overlay(
                 merged.decoration_kind_before or merged.decoration_kind
             ),
             glow_radius_px=int(merged.glow_before_radius_px),
-            glow_concentration_level=int(
-                merged.glow_before_concentration_level
-                if merged.glow_before_concentration_level is not None
-                else merged.glow_concentration_level
-            ),
+            glow_concentration_level=glow_level_for_phase(merged, after=False),
+            glow_strength=glow_strength_for_phase(merged, after=False),
             shadow=colors.shadow,
             glow=colors.glow,
             shadow_blur_px=shadow_size_px(merged, "shadow_blur", after=False),
@@ -306,11 +305,8 @@ def resolve_title_role_overlay(
             merged.decoration_kind_before or merged.decoration_kind
         ),
         glow_radius_px=int(merged.glow_before_radius_px),
-        glow_concentration_level=int(
-            merged.glow_before_concentration_level
-            if merged.glow_before_concentration_level is not None
-            else merged.glow_concentration_level
-        ),
+        glow_concentration_level=glow_level_for_phase(merged, after=False),
+        glow_strength=glow_strength_for_phase(merged, after=False),
         shadow=colors.shadow,
         glow=colors.glow,
         shadow_blur_px=shadow_size_px(merged, "shadow_blur", after=False),

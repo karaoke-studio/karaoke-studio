@@ -254,8 +254,7 @@ class RoleColorPropertyPageBuilder:
         )
         host._decoration_sync_check = caption(CheckBox("同步", section))
         host._decoration_sync_check.setChecked(True)
-        bind(host._decoration_sync_check.setToolTip, "勾选时，走字前的装饰类型、发光浓度、阴影 X/Y 与走字后保持一致；"
-            "发光宽度始终前后独立。旧工程默认不勾选。")
+        bind(host._decoration_sync_check.setToolTip, "同步走字前后的阴影和发光开关、阴影 X/Y。发光宽度始终前后独立。")
         host._decoration_sync_check.toggled.connect(
             host._on_decoration_sync_toggled
         )
@@ -269,11 +268,16 @@ class RoleColorPropertyPageBuilder:
             host._decoration_sync_check, 0, Qt.AlignmentFlag.AlignVCenter
         )
         host._shadow_size_sync = {}
+        host._glow_sync = {}
         for group, label, name, tip in (
             ("shadow_blur", "同步柔化", "同步阴影柔化",
              "同步走字前后的阴影柔化。重新勾选时，主文字和注音都沿用当前一侧的柔化值。"),
             ("shadow_spread", "同步扩张", "同步阴影扩张",
              "同步走字前后的阴影扩张。重新勾选时，主文字和注音都沿用当前一侧的扩张值。"),
+            ("glow_concentration", "同步浓度", "同步发光浓度",
+             "同步走字前后的发光浓度。重新勾选时，主文字和注音都沿用当前一侧的浓度。"),
+            ("glow_strength", "同步强度", "同步发光强度",
+             "同步走字前后的发光强度。重新勾选时沿用当前一侧的强度。"),
         ):
             check = caption(CheckBox(label, host._decoration_type_row))
             bind(check.setAccessibleName, name)
@@ -281,7 +285,8 @@ class RoleColorPropertyPageBuilder:
             check.setChecked(True)
             check.toggled.connect(lambda on, key=group: host._on_layer_sync_toggled(key, on))
             decoration_type_layout.addWidget(check)
-            host._shadow_size_sync[group] = check
+            group_checks = host._glow_sync if group.startswith("glow_") else host._shadow_size_sync
+            group_checks[group] = check
         # The role editor pulls these settings out below the layer row, which
         # already names them.
         if visual:
@@ -378,23 +383,17 @@ class RoleColorPropertyPageBuilder:
         for label, value in [("无", -1), ("低", 0), ("中", 1), ("高", 2)]:
             add_choice(host._glow_concentration_combo, label, value)
         host._glow_concentration_combo.currentIndexChanged.connect(
-            lambda _index: host._update_shared_decoration(
-                glow_concentration_level=int(
-                    host._glow_concentration_combo.currentData() or 0
-                )
-            )
+            lambda _index: host._update_glow_concentration(int(host._glow_concentration_combo.currentData() or 0))
         )
         host._glow_concentration_field = property_field(
             "发光浓度", host._glow_concentration_combo
         )
 
-        # 发光强度只有 Skia 后端会绘制；非 Skia 时由面板隐藏该字段。
         host._glow_strength_spin = self._double_spin_factory(
             GLOW_STRENGTH_MIN, GLOW_STRENGTH_MAX, decimals=1
         )
         host._glow_strength_spin.setPrefix("×")
-        bind(host._glow_strength_spin.setToolTip, "×1.0 为原样；调高时靠近文字的光晕更亮、核心逐渐发白，调低时变淡，"
-            "×0 不发光。光晕范围不随之扩大。走字前后与注音共用。")
+        bind(host._glow_strength_spin.setToolTip, "×1.0 为原样，×0 不发光。调高会让光晕核心更亮，不改变范围。同一侧的主文字和注音共用强度。")
         host._glow_strength_spin.valueChanged.connect(
             lambda value: host._update_glow_strength(value)
         )

@@ -112,7 +112,6 @@ SCHEME_FIELDS = frozenset(
         "glow_before_radius_px",
         "glow_after_radius_px",
         "glow_concentration_level",
-        "glow_before_concentration_level",
         "glow_strength",
         "shadow_color",
         "shadow_offset_x",
@@ -145,7 +144,6 @@ SCHEME_FIELDS = frozenset(
         "ruby_glow_before_radius_px",
         "ruby_glow_after_radius_px",
         "ruby_glow_concentration_level",
-        "ruby_glow_before_concentration_level",
         "ruby_shadow_offset_x",
         "ruby_shadow_offset_y",
         "ruby_shadow_before_offset_x",
@@ -467,10 +465,9 @@ def normalize_style_changes(changes: dict[str, object]) -> dict[str, object]:
                 if normalized[field_name] is None
                 else normalize_glow_concentration_level(normalized[field_name])
             )
-    if normalized.get("glow_strength") is not None:
-        normalized["glow_strength"] = normalize_glow_strength(
-            normalized["glow_strength"]
-        )
+    for field_name in ("glow_strength", "glow_before_strength"):
+        if normalized.get(field_name) is not None:
+            normalized[field_name] = normalize_glow_strength(normalized[field_name])
     if "entry_anim" in normalized:
         normalized["entry_anim"] = normalize_entry_animation(
             normalized["entry_anim"]

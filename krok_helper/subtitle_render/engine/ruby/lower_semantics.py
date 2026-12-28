@@ -31,6 +31,7 @@ LOWER_APPEARANCE_FIELDS = frozenset(
     "stroke_before_width_px", "stroke2_before_width_px", "stroke2_before_enabled",
     "stroke_before_blur_px", "stroke2_before_blur_px",
     "shadow_before_blur_px", "shadow_before_spread_px",
+    "glow_concentration_sync", "glow_before_concentration_level", "glow_strength", "glow_before_strength",
 }
 
 

@@ -861,6 +861,7 @@ def _edited_window_fades(
 # 只列这些，其余一律当几何字段——将来 Style 加了新字段而忘了归类，判定会保守地
 # 认为「不是纯上色」，从而照常重算，不会漏掉该更新的东西。
 _PAINT_ONLY_STYLE_FIELDS: frozenset[str] = frozenset({
+    "glow_concentration_sync", "glow_before_strength",
     *SHADOW_BEFORE_FIELDS, *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS,
     "base_color", "fill_color", "fill_gradient_enabled", "fill_gradient_start_color",
     "fill_gradient_end_color", "fill_gradient_angle_deg", "stroke_color", "shadow_color",
@@ -926,7 +927,7 @@ _PAINT_ONLY_SCHEME_FIELDS: frozenset[str] = frozenset({
     "shadow_before_offset_x", "shadow_before_offset_y",
     "glow_radius_px", "glow_before_radius_px", "glow_after_radius_px",
     "glow_concentration_level", "glow_before_concentration_level",
-    "glow_strength",
+    "glow_concentration_sync", "glow_strength", "glow_before_strength",
     "ruby_decoration_kind", "ruby_shadow_offset_x", "ruby_shadow_offset_y",
     "ruby_shadow_blur_px", "ruby_shadow_spread_px",
     "ruby_decoration_kind_before", "ruby_shadow_before_offset_x",

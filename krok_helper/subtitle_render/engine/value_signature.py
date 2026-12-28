@@ -23,6 +23,7 @@ _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FIELDS = frozenset({
     "hidden_builtin_layout_ids",
 })
 _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FIELDS | frozenset({
+    "glow_concentration_sync", "glow_before_strength",
     *SHADOW_BEFORE_FIELDS, *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS,
     "base_color",
     "fill_color",
@@ -233,7 +234,7 @@ _LYRIC_LAYOUT_EXCLUDED_SCHEME_FIELDS = frozenset({
     "glow_after_radius_px",
     "glow_concentration_level",
     "glow_before_concentration_level",
-    "glow_strength",
+    "glow_concentration_sync", "glow_strength", "glow_before_strength",
     "ruby_decoration_kind",
     "ruby_decoration_kind_before",
     "ruby_shadow_offset_x",

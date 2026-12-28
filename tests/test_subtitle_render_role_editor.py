@@ -396,6 +396,118 @@ def test_synced_shadow_offsets_only_seed_when_both_phases_are_empty(panel, subje
         assert panel._shadow_x_spin.value() == panel._shadow_y_spin.value() == expected
 
 
+def test_glow_links_are_independent_per_role_and_survive_reopen(panel, tmp_path):
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme, style_to_dict
+    from krok_helper.subtitle_render.project.load import ProjectLoadPlan
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
+    role = SubtitleStyleScheme(
+        decoration_kind="both", glow_concentration_level=1, glow_strength=1.5,
+        glow_before_radius_px=8, glow_after_radius_px=11, shadow_offset_x=0, shadow_offset_y=0,
+        shadow_before_blur_px=5, shadow_blur_px=0, shadow_before_spread_px=0, shadow_spread_px=4,
+    )
+    panel.set_style(Style(glow_before_strength=8, glow_concentration_sync=False, glow_before_concentration_level=-1,
+                          custom_style_schemes={"A": role}))
+    panel.set_roles(["A"])
+    panel.set_current_scheme_key("custom:A")
+    editor = panel._role_editor
+    density, gain = (panel._glow_sync[key] for key in ("glow_concentration", "glow_strength"))
+    combo, spin = panel._glow_concentration_combo, panel._glow_strength_spin
+
+    def select(column, subject="main"):
+        editor._pick(column, subject, "glow")
+        return combo.currentData(), spin.value()
+
+    assert select(1) == (1, 1.5)
+    assert density.isChecked() and gain.isChecked() and panel._decoration_sync_check.isChecked()
+    density.click()
+    combo.setCurrentIndex(combo.findData(0))
+    spin.setValue(0.5)
+    assert editor._affected("glow_concentration") == [(1, "main")]
+    assert editor._affected("glow_strength") == [(0, "main"), (0, "ruby"), (1, "main"), (1, "ruby")]
+    assert select(0) == (1, 0.5)
+    gain.click()
+    spin.setValue(3)
+    combo.setCurrentIndex(combo.findData(2))
+    assert select(0, "ruby") == (2, 3)
+    combo.setCurrentIndex(combo.findData(-1))
+    spin.setValue(0)
+    assert editor._affected("glow_strength") == [(0, "main"), (0, "ruby")]
+    assert select(1, "ruby") == (0, 0.5)
+    combo.setCurrentIndex(combo.findData(1))
+    assert select(1) == (0, 0.5)
+    panel._decoration_sync_check.click()
+    panel._decoration_sync_check.click()
+    assert select(0) == (2, 0)
+    assert select(0, "ruby") == (-1, 0)
+    editor.buttons["shadow"].click()
+    assert not density.isVisible() and not gain.isVisible()
+
+    path = tmp_path / "glow.yurika"
+    save_render_project(path, {"style": style_to_dict(panel.subtitle_style)})
+    reopened = ProjectLoadPlan.from_data(load_render_project(path)).style
+    saved = reopened.custom_style_schemes["A"]
+    assert (saved.glow_before_radius_px, saved.glow_after_radius_px) == (8, 11)
+    assert (saved.glow_before_strength, saved.glow_strength) == (0.5, 0)
+    assert (saved.shadow_before_blur_px, saved.shadow_blur_px) == (5, 0)
+    assert (saved.shadow_before_spread_px, saved.shadow_spread_px) == (0, 4)
+    assert saved.shadow_offset_x == saved.shadow_offset_y == 0
+    panel.set_style(reopened)
+    panel.set_current_scheme_key("custom:A")
+    assert select(1, "ruby") == (1, 0.5)
+    assert not density.isChecked() and not gain.isChecked()
+    density.click()
+    assert select(0, "ruby") == (1, 0)
+    assert select(0) == (0, 0)
+    gain.click()
+    assert select(1) == (0, 0)
+    assert select(1, "ruby") == (1, 0)
+    assert density.isChecked() and gain.isChecked()
+    assert panel.subtitle_style.glow_before_strength == 8
+
+
+def test_glow_sync_preserves_equal_detached_values_and_legacy_ruby_levels(panel):
+    from krok_helper.subtitle_render.domain.models import style_from_dict, style_to_dict
+
+    editor = panel._role_editor
+    density, gain = (panel._glow_sync[key] for key in ("glow_concentration", "glow_strength"))
+    combo, spin = panel._glow_concentration_combo, panel._glow_strength_spin
+    legacy = dict(decoration_kind="glow", glow_concentration_level=2, glow_before_concentration_level=2)
+    panel.set_style(style_from_dict(legacy, legacy_project=True))
+    editor._pick(1, "main", "glow")
+    assert not panel._decoration_sync_check.isChecked()
+    assert density.isChecked() and gain.isChecked()
+    combo.setCurrentIndex(combo.findData(0))
+    assert panel.subtitle_style.glow_concentration_level == 0
+    density.click()
+    gain.click()
+    panel.set_style(style_from_dict(style_to_dict(panel.subtitle_style)))
+    editor._pick(0, "main", "glow")
+    assert not density.isChecked() and not gain.isChecked()
+    combo.setCurrentIndex(combo.findData(2))
+    spin.setValue(4)
+    editor._pick(1, "main", "glow")
+    assert (combo.currentData(), spin.value()) == (0, 1)
+    spin.setValue(0)
+    gain.click()
+    editor._pick(0, "main", "glow")
+    assert (combo.currentData(), spin.value()) == (2, 0)
+    density.click()
+    editor._pick(1, "main", "glow")
+    assert (combo.currentData(), spin.value()) == (2, 0)
+
+    panel.set_style(style_from_dict(dict(legacy, ruby_glow_before_concentration_level=0,
+                                         ruby_glow_concentration_level=1), legacy_project=True))
+    editor._pick(1, "ruby", "glow")
+    assert not density.isChecked() and gain.isChecked()
+    assert combo.currentData() == 0
+    editor._pick(0, "ruby", "glow")
+    assert combo.currentData() == 1
+    combo.setCurrentIndex(combo.findData(0))
+    assert not density.isChecked()
+    assert panel.subtitle_style.glow_concentration_sync is False
+
+
 def test_title_uses_unsung_outline_widths():
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme, TitleOverlay
     from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_overlay
@@ -404,11 +516,13 @@ def test_title_uses_unsung_outline_widths():
                                stroke2_enabled=False, stroke2_before_enabled=True,
                                stroke2_width_px=5, stroke2_before_width_px=11,
                                stroke2_before_blur_px=8, stroke2_blur_px=4,
-                               shadow_before_blur_px=0, shadow_blur_px=9, shadow_before_spread_px=5)
+                               shadow_before_blur_px=0, shadow_blur_px=9, shadow_before_spread_px=5,
+                               glow_before_strength=0, glow_strength=3, glow_before_concentration_level=2)
     title = resolve_title_overlay(Style(custom_style_schemes={"A": role}), TitleOverlay(scheme_name="A"))
     assert (title.stroke_width_px, title.stroke2_width_px) == (0, 11)
     assert title.stroke2_blur_px == 8
     assert (title.shadow_blur_px, title.shadow_spread_px) == (0, 5)
+    assert (title.glow_concentration_level, title.glow_strength) == (2, 0)
 
 
 @pytest.mark.real_skia

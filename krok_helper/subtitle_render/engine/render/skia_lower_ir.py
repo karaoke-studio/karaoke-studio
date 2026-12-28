@@ -2,7 +2,7 @@
 from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.gradient_path import rgba
 from krok_helper.subtitle_render.domain.color import linear_rgba
-from krok_helper.subtitle_render.domain.models import normalize_glow_strength, shadow_size_px
+from krok_helper.subtitle_render.domain.models import glow_strength_for_phase, shadow_size_px
 from krok_helper.subtitle_render.engine.ruby.style_semantics import ruby_stroke_width, ruby_stroke2_width
 from krok_helper.subtitle_render.engine.style.style_semantics import effective_ruby_karaoke_colors
 from krok_helper.subtitle_render.native.protocol import ruby_to_ir
@@ -165,7 +165,7 @@ def lower_appearance(style, *, legacy_vertical_gradient=False):
             color = list(rgba(layer.color))
             glow[phase] = {'radius': radius, 'color': color,
                            'concentration': ruby_glow_concentration_level(style, after=sung),
-                           'strength': normalize_glow_strength(style.glow_strength)}
+                           'strength': glow_strength_for_phase(style, after=sung)}
             if layer.mode == 'image':
                 glow_images[phase] = _image_payload(layer)
             elif layer.mode in _GRADIENT_MODES:

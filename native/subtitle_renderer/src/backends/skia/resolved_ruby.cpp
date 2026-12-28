@@ -398,7 +398,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
             const auto& decor = after ? paint.rubyAfterGlowPaint : paint.rubyBeforeGlowPaint;
             const float radius = after ? paint.rubyGlowAfterRadius : paint.rubyGlowBeforeRadius;
             return {int(std::lround(radius)), paint.rubyGlowConcentrationForState(after), argb(decor.color),
-                    paint.glowStrength, bool(decor.color.linear)
+                    paint.glowStrengthForState(after), bool(decor.color.linear)
                         || std::ranges::any_of(decor.stops, [](const auto& stop) { return bool(stop.color.linear); })};
         };
         ::subtitle::skia::StaticGlow glow{

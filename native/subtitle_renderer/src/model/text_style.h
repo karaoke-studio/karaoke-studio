@@ -119,6 +119,7 @@ struct TextStyle {
     int glowBeforeConcentrationLevel = 0;
     // Skia-only glow strength multiplier (0-10), shared by main text and ruby.
     float glowStrength = 1.0f;
+    float glowBeforeStrength = 1.0f;
     float shadowOffsetX = 5.0f;
     float shadowOffsetY = 5.0f;
     float shadowBlur = 0.0f;
@@ -186,31 +187,21 @@ struct TextStyle {
     float rubyShadowBeforeOffsetY = 1.0f;
 
     std::string decorationKindForState(bool after) const {
-        if (!after && decorationBeforeSync) {
-            after = true;
-        }
-        if (after) {
-            if ((decorationKind == "glow" || decorationKind == "both")
-                && (glowConcentrationLevel < 0 || glowAfterRadius <= 0.0f)) {
-                return decorationKind == "both" ? "shadow" : "none";
-            }
-            return decorationKind;
-        }
-        const std::string kind = decorationKindBefore.empty()
-            ? decorationKind
-            : decorationKindBefore;
+        const auto &kind = after || decorationBeforeSync || decorationKindBefore.empty()
+            ? decorationKind : decorationKindBefore;
         if ((kind == "glow" || kind == "both")
-            && (glowBeforeConcentrationLevel < 0
-                || glowBeforeRadius <= 0.0f)) {
+            && (glowConcentrationForState(after) < 0 || (after ? glowAfterRadius : glowBeforeRadius) <= 0.0f)) {
             return kind == "both" ? "shadow" : "none";
         }
         return kind;
     }
 
     int glowConcentrationForState(bool after) const {
-        return (after || decorationBeforeSync)
-            ? glowConcentrationLevel
-            : glowBeforeConcentrationLevel;
+        return after ? glowConcentrationLevel : glowBeforeConcentrationLevel;
+    }
+
+    float glowStrengthForState(bool after) const {
+        return after ? glowStrength : glowBeforeStrength;
     }
 
     float shadowOffsetXForState(bool after) const {
@@ -226,21 +217,11 @@ struct TextStyle {
     }
 
     std::string rubyDecorationKindForState(bool after) const {
-        if (!after && decorationBeforeSync) {
-            after = true;
-        }
-        std::string kind;
-        if (after) {
-            kind = rubyDecorationKind.empty()
-                ? decorationKindForState(true)
-                : rubyDecorationKind;
-        } else if (!rubyDecorationKindBefore.empty()) {
-            kind = rubyDecorationKindBefore;
-        } else if (!rubyDecorationKind.empty()) {
-            kind = rubyDecorationKind;
-        } else {
-            kind = decorationKindForState(false);
-        }
+        const auto &main = after || decorationBeforeSync || decorationKindBefore.empty()
+            ? decorationKind : decorationKindBefore;
+        const auto &ruby = after || decorationBeforeSync || rubyDecorationKindBefore.empty()
+            ? rubyDecorationKind : rubyDecorationKindBefore;
+        const auto &kind = ruby.empty() ? main : ruby;
         if ((kind == "glow" || kind == "both")
             && (rubyGlowConcentrationForState(after) < 0
                 || (after ? rubyGlowAfterRadius : rubyGlowBeforeRadius) <= 0.0f)) {
@@ -250,9 +231,7 @@ struct TextStyle {
     }
 
     int rubyGlowConcentrationForState(bool after) const {
-        return (after || decorationBeforeSync)
-            ? rubyGlowConcentrationLevel
-            : rubyGlowBeforeConcentrationLevel;
+        return after ? rubyGlowConcentrationLevel : rubyGlowBeforeConcentrationLevel;
     }
 
     float rubyShadowOffsetXForState(bool after) const {

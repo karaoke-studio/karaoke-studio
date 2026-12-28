@@ -183,7 +183,7 @@ std::optional<::subtitle::skia::VolumeSignal> resolveVolumeSignal(
                 if (radius > 256) throw BackendError("Skia 音量柱的光晕半径超限");
                 if (radius > 0 && !supportedBrush(glowPaint)) throw BackendError("Skia 音量柱光晕画笔不受支持");
                 (after ? glow.after : glow.before) = {int(radius), palette.glowConcentrationForState(after), argb(glowPaint.color),
-                                                      palette.glowStrength};
+                                                      palette.glowStrengthForState(after)};
             }
         }
         glow.outlineWidth = signal.strokeWidth + signal.outerWidth;

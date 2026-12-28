@@ -320,8 +320,7 @@ bool hasNonNull(const QJsonObject &object, const QString &key) {
 }
 
 // Skia-only glow multiplier; non-finite or missing values keep the fallback.
-double glowStrengthValue(const QJsonObject &style, double fallback) {
-    const QJsonValue value = style.value(QStringLiteral("glow_strength"));
+double glowStrengthValue(const QJsonValue &value, double fallback) {
     const double parsed = value.isDouble() ? value.toDouble() : fallback;
     return std::isfinite(parsed) ? std::clamp(parsed, 0.0, 10.0) : fallback;
 }
@@ -669,6 +668,25 @@ void readBeforeShadowSizes(ResolvedStyle &cfg, const QJsonObject &style) {
     cfg.rubyShadowBeforeSpreadPx = size(QStringLiteral("ruby_shadow_before_spread_px"));
 }
 
+void readGlowPhases(ResolvedStyle &cfg, const QJsonObject &style) {
+    cfg.glowStrength = glowStrengthValue(style.value(QStringLiteral("glow_strength")), cfg.glowStrength);
+    const auto strength = style.value(QStringLiteral("glow_before_strength"));
+    cfg.glowBeforeStrength.reset();
+    if (strength.isDouble()) cfg.glowBeforeStrength = glowStrengthValue(strength, cfg.glowStrength);
+
+    // A role owns its phase links, including when its parent has separate levels.
+    const auto sync = style.value(QStringLiteral("glow_concentration_sync"));
+    const auto beforeLevel = [&](const QString &key) -> std::optional<int> {
+        if (sync.toBool() || !hasNonNull(style, key)) return std::nullopt;
+        return std::clamp(intValue(style, key, 0), -1, 2);
+    };
+    cfg.glowBeforeConcentrationLevel = beforeLevel(QStringLiteral("glow_before_concentration_level"));
+    cfg.rubyGlowBeforeConcentrationLevel = beforeLevel(QStringLiteral("ruby_glow_before_concentration_level"));
+    // Older projects used a single ruby override when the before value was absent.
+    if (!cfg.rubyGlowBeforeConcentrationLevel && sync.toBool(true))
+        cfg.rubyGlowBeforeConcentrationLevel = cfg.rubyGlowConcentrationLevel;
+}
+
 void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
     applySignalStyleOverrides(cfg, style);
     readBeforeShadowSizes(cfg, style);
@@ -874,20 +892,6 @@ void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
             2
         );
     }
-    if (hasNonNull(style, QStringLiteral("glow_before_concentration_level"))) {
-        cfg.glowBeforeConcentrationLevel = std::clamp(
-            intValue(
-                style,
-                QStringLiteral("glow_before_concentration_level"),
-                0
-            ),
-            -1,
-            2
-        );
-    }
-    if (hasNonNull(style, QStringLiteral("glow_strength"))) {
-        cfg.glowStrength = glowStrengthValue(style, cfg.glowStrength);
-    }
     if (hasNonNull(style, QStringLiteral("shadow_offset_x"))) {
         cfg.shadowOffsetX = intValue(style, QStringLiteral("shadow_offset_x"), cfg.shadowOffsetX);
     }
@@ -1054,17 +1058,7 @@ void applyScalarStyleOverrides(ResolvedStyle &cfg, const QJsonObject &style) {
             2
         );
     }
-    if (hasNonNull(style, QStringLiteral("ruby_glow_before_concentration_level"))) {
-        cfg.rubyGlowBeforeConcentrationLevel = std::clamp(
-            intValue(
-                style,
-                QStringLiteral("ruby_glow_before_concentration_level"),
-                0
-            ),
-            -1,
-            2
-        );
-    }
+    readGlowPhases(cfg, style);
     if (hasNonNull(style, QStringLiteral("ruby_shadow_offset_x"))) {
         cfg.rubyShadowOffsetX = intValue(
             style, QStringLiteral("ruby_shadow_offset_x"), cfg.shadowOffsetX
@@ -1104,7 +1098,6 @@ ResolvedStyle styleWithOverrides(const ResolvedStyle &base, const QJsonObject &s
         cfg.rubyGlowBeforeRadiusPx.reset();
         cfg.rubyGlowAfterRadiusPx.reset();
         cfg.rubyGlowConcentrationLevel.reset();
-        cfg.rubyGlowBeforeConcentrationLevel.reset();
         cfg.rubyShadowOffsetX.reset();
         cfg.rubyShadowOffsetY.reset();
         cfg.rubyShadowBeforeOffsetX.reset();
@@ -1289,10 +1282,12 @@ ResolvedStyle resolvedStyleFromTitle(
             QStringLiteral("glow_concentration_level"),
             cfg.glowConcentrationLevel
         ),
-        0,
+        -1,
         2
     );
     cfg.glowBeforeConcentrationLevel = cfg.glowConcentrationLevel;
+    cfg.glowStrength = glowStrengthValue(title.value(QStringLiteral("glow_strength")), cfg.glowStrength);
+    cfg.glowBeforeStrength.reset();
     cfg.shadowOffsetX = intValue(
         title, QStringLiteral("shadow_offset_x"), cfg.shadowOffsetX
     );
@@ -1621,18 +1616,6 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
         -1,
         2
     );
-    if (style.value(QStringLiteral("glow_before_concentration_level")).isDouble()) {
-        base.glowBeforeConcentrationLevel = std::clamp(
-            intValue(
-                style,
-                QStringLiteral("glow_before_concentration_level"),
-                base.glowConcentrationLevel
-            ),
-            -1,
-            2
-        );
-    }
-    base.glowStrength = glowStrengthValue(style, base.glowStrength);
     base.shadowOffsetX = intValue(style, QStringLiteral("shadow_offset_x"), base.shadowOffsetX);
     base.shadowOffsetY = intValue(style, QStringLiteral("shadow_offset_y"), base.shadowOffsetY);
     base.shadowBlurPx = std::clamp(intValue(style, QStringLiteral("shadow_blur_px"), base.shadowBlurPx), 0, 1024);
@@ -1789,17 +1772,7 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
             intValue(style, QStringLiteral("ruby_glow_concentration_level"), 0), -1, 2
         );
     }
-    if (style.value(QStringLiteral("ruby_glow_before_concentration_level")).isDouble()) {
-        base.rubyGlowBeforeConcentrationLevel = std::clamp(
-            intValue(
-                style,
-                QStringLiteral("ruby_glow_before_concentration_level"),
-                0
-            ),
-            -1,
-            2
-        );
-    }
+    readGlowPhases(base, style);
     cfg.lineYMarginPx = intValue(style, QStringLiteral("line_y_margin_px"), cfg.lineYMarginPx);
     cfg.layoutSemantics = stringValue(
         style, QStringLiteral("layout_semantics"), cfg.layoutSemantics

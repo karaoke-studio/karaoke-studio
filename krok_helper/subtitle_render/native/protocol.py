@@ -466,7 +466,9 @@ def title_overlay_to_ir(
     if scheme is not None:
         for field in ("font_embolden_px", "latin_font_embolden_px"):
             value = getattr(scheme, field)
-            if value is not None:
+            # A frozen role may explicitly store the title's default zero. Latin zero
+            # still matters because it can override a nonzero main value.
+            if value is not None and (value != 0 or field == "latin_font_embolden_px"):
                 payload[field] = normalize_font_embolden_px(value * title.scale_pct / 100)
     # 导唱符不随外观载荷下发：role_styles 里的解析结果会原样带着 base 的
     # 符号字典（含体积可观的矢量轮廓），而 sidecar 只在主载荷消费 IR 形态
