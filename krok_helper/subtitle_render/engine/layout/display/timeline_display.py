@@ -21,6 +21,7 @@ from krok_helper.subtitle_render.engine.layout.display.schedule import (
     DisplayLinesResolver,
     display_windows_from_items,
     single_line_display_windows,
+    uses_page_schedule,
 )
 from krok_helper.subtitle_render.engine.layout.line.style import (
     has_line_transition,
@@ -81,7 +82,7 @@ def timeline_display_for_style(
     ForceBottom) for colors. No pagination or row assignment happens in the UI.
     """
     style = style_for_track(style, track)
-    if not style.dual_line_layout:
+    if not uses_page_schedule(track, style):
         windows = single_line_display_windows(track, style)
         return TimelineDisplay(
             windows,

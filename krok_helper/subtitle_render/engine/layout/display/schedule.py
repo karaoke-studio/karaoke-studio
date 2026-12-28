@@ -13,12 +13,15 @@ from krok_helper.subtitle_render.engine.layout.line.style import (
     line_transition_ms,
     line_end_ms,
     line_start_ms,
+    style_for_line,
     style_for_line_display_window,
 )
 from krok_helper.subtitle_render.engine.layout.display.signal import (
     signal_host_lead_map,
     volume_prefixes,
 )
+from krok_helper.subtitle_render.engine.guide.semantics import render_line_with_guide_symbols
+from krok_helper.subtitle_render.engine.role_effects import role_runs
 from krok_helper.subtitle_render.engine.layout.page.placement import (
     LineVisualBand,
     bands_share_layout_axis,
@@ -100,6 +103,21 @@ class DisplayScheduleResolvers:
 
     display_lines: DisplayLinesResolver
 
+
+def uses_page_schedule(track: TimingTrack, style: Style) -> bool:
+    """旧单行模式下，带装饰的单行分页也需要按页避让。"""
+    if style.dual_line_layout:
+        return True
+    if style.vertical or style.allow_inter_page_line_overlap or track.page_plan is None:
+        return False
+    pages = [page for section in track.page_plan.sections for page in section.pages]
+    if len(pages) < 2 or any(page.line_count != 1 for page in pages):
+        return False
+    return any(
+        run.effect.image_path
+        for line in track.lines if not line.is_blank
+        for run in role_runs(render_line_with_guide_symbols(line), style_for_line(style, line))
+    )
 
 def single_line_display_windows(
     track: TimingTrack,
@@ -240,7 +258,7 @@ def resolve_display_windows(
 ) -> DisplayWindows:
     """Project either dual-line resolution or single-line authored windows."""
 
-    if not style.dual_line_layout:
+    if not uses_page_schedule(track, style):
         return single_line_display_windows(track, style)
     items = resolvers.display_lines(
         track,
@@ -261,7 +279,7 @@ def resolve_display_schedule(
 ) -> DisplaySchedule:
     """Project line lanes and windows without knowing the render backend."""
 
-    if not style.dual_line_layout:
+    if not uses_page_schedule(track, style):
         return single_line_display_schedule(track, style)
     items = resolvers.display_lines(
         track,
@@ -283,7 +301,7 @@ def resolve_visible_display_lines(
 ) -> list[DisplayLine]:
     """Return visible display lines through one single/dual-line boundary."""
 
-    if not style.dual_line_layout:
+    if not uses_page_schedule(track, style):
         display_line = single_visible_display_line(track, t_ms, style)
         return [] if display_line is None else [display_line]
     return [
@@ -509,4 +527,5 @@ __all__ = [
     "single_line_display_schedule",
     "single_line_display_windows",
     "single_visible_display_line",
+    "uses_page_schedule",
 ]

@@ -5,11 +5,12 @@ from krok_helper.messages import SourceMessage
 from .resolver import CollisionLineGeometry, build_measured_collision_bands
 from .schedule import collision_time_window_name, display_line_collision_time_window
 from .signal import volume_signal_head_context
-from ..line.skia_geometry import local_line_geometry, line_position, collision_bounds
+from ..line.skia_geometry import local_line_geometry, line_position, collision_bounds, role_image_rect
 from ..line.skia_vertical import vertical_line_box
 from ..page.pagination import line_center_override
 from ..page.skia_smart_horizontal import SmartHorizontalPages
 from ..plan.page_offsets import MeasuredPageLine
+from ...role_effects import role_runs
 from ...render_progress import report_display_measure_progress, report_render_progress
 from ...guide.semantics import render_line_with_guide_symbols
 from ...ruby.skia_geometry import ruby_line_position
@@ -122,6 +123,14 @@ class SkiaCollisionGeometry:
         left, right = self._horizontal_anchor(i)
         return position.offset_x + left, position.offset_x + right
 
+    def _image_rects(self, index, local):
+        line = render_line_with_guide_symbols(self.track.lines[index])
+        groups = self.ruby.lines[index].rubies if self.ruby is not None else ()
+        for run in role_runs(line, self.styles[index]):
+            if run.effect.image_path:
+                readings = ((group.target.style_cell(line), group.cells) for group in groups)
+                yield role_image_rect(run, local.cells, readings)
+
     def geometry(self, item, width, height):
         i = self.indices[id(item.line)]
         key = (width, height, i, item.lane, item.page_line_count)
@@ -147,7 +156,7 @@ class SkiaCollisionGeometry:
             position = self.position(placement, width, height)
             if self.ruby is not None:
                 local = replace(local, ink=self.ruby.lines[i].placement_ink)
-            bounds = collision_bounds(local, position)
+            bounds = collision_bounds(local, position, images=self._image_rects(i, local))
             self.cache[key] = None if bounds is None else CollisionLineGeometry(
                 bounds[1], bounds[3], bounds[0], bounds[2], position.baseline_y, float(style.line_gap_px))
         return self.cache[key]

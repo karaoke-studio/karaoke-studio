@@ -12,6 +12,9 @@ class RubySpacingSpan:
     last: int
     lower: bool
     key: object
+    # 单元格参与整行排版，首尾装饰和不属于注音目标的文字不计入读音可用宽度。
+    trim_left: float = 0
+    trim_right: float = 0
 
 
 def _measure_span(char_widths, style, gaps, span, draw_bounds):
@@ -19,7 +22,8 @@ def _measure_span(char_widths, style, gaps, span, draw_bounds):
         char_widths, 0, False, int(style.letter_spacing_px), char_gaps=gaps,
         n3_no_backtracking=style.layout_semantics == 'n3_1074',
     )
-    left, right = lefts[span.first], lefts[span.last] + char_widths[span.last]
+    left = lefts[span.first] + span.trim_left
+    right = lefts[span.last] + char_widths[span.last] - span.trim_right
     target_width = float(max(right - left, 1))
     ruby_left, ruby_right = draw_bounds(span, float(left), target_width)
     if not all(math.isfinite(v) for v in (ruby_left, ruby_right)) or ruby_right < ruby_left:

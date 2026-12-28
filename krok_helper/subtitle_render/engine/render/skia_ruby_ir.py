@@ -79,7 +79,7 @@ def prepared_ruby_layout(prepared, *, width, height, dpr=1, lower_source_indices
             if not clock.units:
                 continue
             indices = group.target.indices
-            style_cell = next((i for i in indices if item.render_line.chars[i].role_label), indices[0])
+            style_cell = group.target.style_cell(item.render_line)
             # Upper outline gradients span the reading's own ink on any line.
             outlines, gradients = ruby_outlines(group.target.style)
             if not group.target.lower:

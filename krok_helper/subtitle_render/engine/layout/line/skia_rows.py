@@ -55,6 +55,7 @@ def source_row_frames(track, style, styles, measured, *, resolve_frames=None):
         defaults.setdefault(layout, (appearance, metrics.baseline_metrics))
         for run in role_runs(line, appearance):
             if run.effect.image_path and run.effect.image_position == 'above':
+                enabled.add(layout)
                 # Like ruby, the highest image in a layout reserves the same
                 # ascent on every page. Include clearance for the floating pose.
                 height = math.ceil(run.image_size * 1.24 + run.image_gap)

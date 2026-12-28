@@ -114,11 +114,35 @@ def write_horizontal_pivots(cells, measured):
                     pivot_y=cell['baseline_y'] + (float(run['descent']) - float(run['ascent'])) / 2)
 
 
-def collision_bounds(local, position):
+def role_image_rect(run, cells, readings):
+    """Static image slot in local (baseline zero) or placed line coordinates."""
+    size = run.image_size
+    gap = run.image_gap
+    part = cells[run.first:run.last + 1]
+    left = min(c['wipe_left'] for c in part)
+    right = max(c['wipe_right'] for c in part)
+    top = min(c.get('baseline_y', 0) + c['metrics']['ink'][1] for c in part)
+    bottom = max(c.get('baseline_y', 0) + c['metrics']['ink'][3] for c in part)
+    if run.effect.image_position == 'above':
+        for owner, units in readings:
+            if run.first <= owner <= run.last:
+                for unit in units:
+                    top = min(top, unit['baseline_y'] + unit['metrics']['ink'][1])
+        x, y = (left + right - size) / 2, top - gap - size
+    else:
+        before = run.effect.image_position == 'before'
+        x = left - gap - size if before != run.look.right_to_left else right + gap
+        y = (top + bottom - size) / 2
+    return [x, y, x + size, y + size]
+
+
+def collision_bounds(local, position, *, images=()):
+    """Reserve the static image slots without changing text anchors or following animation."""
     if local.ink is None:
         return None
     left, top, right, bottom = local.ink
-    # The shared collision policy consumes a conservative integer main-ink box,
-    # excluding strokes, ruby, decoration and animation trajectories.
+    for x0, y0, x1, y1 in images:
+        left, top = min(left, x0), min(top, y0)
+        right, bottom = max(right, x1), max(bottom, y1)
     return (math.floor(left + position.offset_x), math.floor(top + position.baseline_y),
             math.ceil(right + position.offset_x), math.ceil(bottom + position.baseline_y))

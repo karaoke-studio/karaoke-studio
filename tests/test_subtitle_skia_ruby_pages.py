@@ -152,6 +152,12 @@ def test_adjacent_reading_interference_enters_main_ink_and_page_width(binary, pa
     assert prepared.plan.lines[0].resolved_intervals == plain.plan.lines[0].resolved_intervals
     assert prepared.geometry.locals[0].cells[1]['origin_x'] > plain.geometry.locals[0].cells[1]['origin_x']
 
+    # An icon outside the two adjacent readings must not consume their clearance.
+    for side in ('before', 'after'):
+        decorated = prepare(binary, track, replace(style, image_path='icon.png', image_position=side))
+        assert decorated.geometry.ruby.lines[0].gaps == prepared.geometry.ruby.lines[0].gaps
+        assert decorated.plan.lines[0].resolved_intervals == prepared.plan.lines[0].resolved_intervals
+
 
 @pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
 def test_shared_page_lift_uses_prepared_positions_without_changing_main_clock(binary, pages, semantics):

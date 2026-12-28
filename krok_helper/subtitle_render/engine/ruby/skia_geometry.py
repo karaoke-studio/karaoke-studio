@@ -32,6 +32,9 @@ class RubyTarget:
     style: Style
     lower: bool = False
 
+    def style_cell(self, line):
+        return next((i for i in self.indices if line.chars[i].role_label), self.indices[0])
+
 
 @dataclass(frozen=True)
 class RubyGeometry:
@@ -119,7 +122,7 @@ def _target_span(target, track, authored, clock, ranges, prefix):
                                clock[prefix:], ranges[prefix:])
 
 
-def _target_trims(target, track, authored, clock, initial_ranges, prefix):
+def _target_trims(target, track, authored, clock, initial_ranges, prefix, lefts, widths):
     """Distances from the target's outer cell edges to its drawn span.
 
     A ruby on part of an authored cell (``1`` inside ``1,``) is centred over
@@ -130,7 +133,9 @@ def _target_trims(target, track, authored, clock, initial_ranges, prefix):
     if span is None:
         return 0, 0
     first, last = min(target.indices), max(target.indices)
-    return span[0] - initial_ranges[first][0], initial_ranges[last][1] - span[1]
+    # initial_ranges already excludes the icon. Measure the insets from the
+    # full layout cells used by the spacing solver, including icon padding.
+    return span[0] - lefts[first], lefts[last] + widths[last] - span[1]
 
 
 def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, measure, rendered_lines=None):
@@ -189,7 +194,7 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
                                            n3_no_backtracking=appearance.layout_semantics == 'n3_1074')
         initial_ranges = [main.text_range(i, x) for i, x in enumerate(initial_lefts)]
         if not appearance.right_to_left:
-            trims = [_target_trims(target, track, authored, clock, initial_ranges, prefix)
+            trims = [_target_trims(target, track, authored, clock, initial_ranges, prefix, initial_lefts, main.widths)
                      for target in line_targets]
             gaps, left_overflow, right_overflow = resolve_line_spacing(main, appearance, line_targets,
                                                                        reading_metrics, trims)
