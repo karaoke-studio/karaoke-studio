@@ -1075,6 +1075,9 @@ if '--compare-export' in sys.argv:
         'vertical-motion-notes': {12: 200, 33: 550, 95: 1583},
         'vertical-motion-sweep-particles': {12: 200, 33: 550, 95: 1583},
     }.get(effect, {12: 200, 33: 550, 81: 1350})
+    if effect in {'paper-crane', 'glass-chime', 'gold-leaf', 'firefly-dance', 'light-threads', 'senko-hanabi'}:
+        # 与羽毛一样，额外比较接近完整字面时的入场和退场光效。
+        indices.update({21: 350, 88: 1467})
     if vertical_scanline:
         indices = {23: 383, 33: 550, 48: 800, 81: 1350}
     if vertical_motion:

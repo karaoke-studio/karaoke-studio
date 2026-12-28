@@ -229,12 +229,12 @@ std::vector<BurstSeed> VisualExit::prepareBurstSeeds(const ResolvedLine& line, c
 
 void VisualExit::drawGlyphBurst(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float progress, float em,
                                 bool vertical, std::span<const BurstSeed> seeds) const {
-    // 退场先让完整笔画亮起，峰值过后才开始剥离。入场按原时钟反向经过亮峰，不延长窗口。
+    // 保留羽毛的起落柔光。光晕在羽枝剥开时收掉，字面只轻微提亮，保留原来的描边色。
     const bool petals = kind == VisualExitKind::PetalBurst;
-    constexpr float peak = .12f;
-    const float flash = petals ? 0.f : ease(0.f, peak, progress) * (1.f - ease(peak, .27f, progress));
-    if (flash > 0.f) drawInkGlow(canvas, source, em, flash, 0xff7bbaff, 0xffdcf4ff);
-    const float p = petals ? progress : std::max(0.f, (progress - peak) / (1.f - peak));
+    constexpr float release = .12f;
+    const float flash = petals ? 0.f : .32f * ease(0.f, .15f, progress) * (1.f - ease(.15f, .31f, progress));
+    if (flash > 0.f) drawInkGlow(canvas, source, em, flash, 0xff8ac3f5, 0xffdcf4ff);
+    const float p = petals ? progress : std::max(0.f, (progress - release) / (1.f - release));
     const SkV2 center{ink.centerX(), ink.centerY()};
     const float rate = 2.f * sweep / std::max(1.f, vertical ? ink.height() : ink.width());
     const SkV2 axis = vertical ? SkV2{0.f, rate} : SkV2{rate, 0.f};

@@ -73,16 +73,17 @@ void spark(SkCanvas& canvas, unsigned key, SkPoint root, float t, float size) {
 
 void VisualExit::drawSparklers(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
                                std::span<const BurstSeed> seeds) const {
-    const float hot = ease(0.f, .15f, p) * (1.f - ease(.15f, .36f, p));
-    if (hot > 0) drawInkGlow(canvas, source, em, hot, 0xffff520a, 0xffffce5c);
+    // 笔画慢慢染上琥珀色，亮芯留给各自点燃的火种。余温与第一波火枝交叠。
+    const float hot = ease(0.f, .18f, p) * (1.f - ease(.18f, .39f, p));
+    if (hot > 0) drawInkGlow(canvas, source, em, .24f * hot, 0xffff520a, 0xffffad39);
     if (p < .39f) {
         SkPaint paint;
         paint.setAlphaf(1.f - ease(.13f, .39f, p));
-        paint.setColorFilter(SkColorFilters::Blend(SkColorSetARGB(unsigned(209 * hot), 255, 226, 129),
+        paint.setColorFilter(SkColorFilters::Blend(SkColorSetARGB(unsigned(155 * hot), 255, 178, 69),
                                                    SkBlendMode::kSrcATop));
         canvas.drawImage(&source, 0.f, 0.f, SkSamplingOptions(), &paint);
     }
-    if (p <= .07f) return;
+    if (p <= .035f) return;
     const SkPoint corner{ink.left(), ink.top()};
     // 最后只留靠近行中心的一粒。注音与标点散成细星，不各自挂一盏火。
     const BurstSeed* last = nullptr;
@@ -111,11 +112,11 @@ void VisualExit::drawSparklers(SkCanvas& canvas, const SkImage& source, const Sk
         const bool linger = &seed == last;
         const float end = linger ? 1.f : .52f + .27f * fxUnitHash(i, 93);
         if (p >= end) continue;
-        const float birth = .07f + .14f * fxUnitHash(i, 94);
+        const float birth = .035f + .16f * fxUnitHash(i, 94);
         if (p <= birth) continue;
         const float t = (p - birth) / (end - birth);
         const float drop = std::max(0.f, (t - .78f) / .22f);
-        const float heat = ease(0.f, .14f, t) * (1.f - ease(.76f, 1.f, t));
+        const float heat = ease(0.f, .17f, t) * (1.f - ease(.76f, 1.f, t));
         const auto at = start + seed.toCenter * ease(0.f, .22f, t)
             + SkVector{.03f * std::sin(63.f * t + i), .39f * ease(0.f, .32f, t) + .07f*t
                        + (linger ? 1.03f : .43f) * drop*drop} * em;
@@ -126,7 +127,8 @@ void VisualExit::drawSparklers(SkCanvas& canvas, const SkImage& source, const Sk
             const float age = (t - fxUnitHash(key, 99) * (.95f - life)) / life;
             if (age > 0.f && age < 1.f) spark(canvas, key, at, age, size * (1.12f - .55f*t));
         }
-        ember(canvas, at, (.29f + .048f * std::sin(56.f*t + i)) * size, heat);
+        const float radius = .29f + .048f * std::sin(56.f*t + i);
+        ember(canvas, at, std::lerp(.12f, radius, ease(0.f, .22f, t)) * size, heat);
     }
 }
 } // namespace subtitle::skia

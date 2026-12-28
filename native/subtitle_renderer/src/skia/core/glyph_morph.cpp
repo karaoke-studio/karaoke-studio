@@ -38,7 +38,6 @@ struct Timing {
     float delay, sweep;
     const sk_sp<SkRuntimeEffect>& program;
     bool along = false;
-    SkColor glow = SK_ColorTRANSPARENT;
 };
 
 Timing timingFor(VisualExitKind kind) {
@@ -57,23 +56,23 @@ Timing timingFor(VisualExitKind kind) {
     }
     case VisualExitKind::FireflyDance: {
         static const auto program = compile(morph::firefly);
-        return {3, .01f, .135f, program, false, 0xffa0f576};
+        return {3, 0.f, .16f, program};
     }
     case VisualExitKind::PaperCrane: {
         static const auto program = compile(morph::paper);
-        return {4, .10f, .096f, program, true, 0xffffaca0};
+        return {4, .125f, .125f, program, true};
     }
     case VisualExitKind::GoldLeaf: {
         static const auto program = compile(morph::foil);
-        return {5, .13f, .128f, program, true, 0xffffaf40};
+        return {5, .14f, .14f, program, true};
     }
     case VisualExitKind::LightThreads: {
         static const auto program = compile(morph::thread);
-        return {6, .125f, .12f, program, true, 0xffa18eff};
+        return {6, .155f, .155f, program, true};
     }
     case VisualExitKind::GlassChime: {
         static const auto program = compile(morph::glass);
-        return {7, .012f, .145f, program, false, 0xff79dcea};
+        return {7, 0.f, .18f, program};
     }
     default: throw std::logic_error("Unknown glyph morph");
     }
@@ -236,7 +235,7 @@ void bubble(const Flight& f, Mesh& figures, Mesh& trail) {
     }
 }
 
-// 萤火沿各自的环形气流上升。余光也取自同一条轨迹，任意跳帧都无需保留历史帧。
+// 先在笔画上逐点亮起，稍停后才升空。余光取自同一条轨迹，任意跳帧无需保存历史。
 void firefly(const Flight& f, Mesh& figures) {
     if (f.rank >= (f.small ? 3 : 21)) return;
     const float t = f.t;
@@ -244,7 +243,9 @@ void firefly(const Flight& f, Mesh& figures) {
     const float dx = 1.07f * f.lateral + 2.5f * (f.random(62) - .5f);
     const float dy = -.40f - 2.33f * f.random(63);
     const float span = f.em * (f.small ? .49f : 1.f);
-    const auto position = [&](float u) {
+    const float rest = .035f + .06f * f.random(67);
+    const auto position = [&](float age) {
+        const float u = age * ease(rest, rest + .22f, age);
         const float a = f.phase + u * loop;
         const float radius = (.14f + .36f * f.random(64)) * ease(0.f, .36f, u);
         return f.start + SkVector{u * dx + radius * std::sin(a),
@@ -255,51 +256,48 @@ void firefly(const Flight& f, Mesh& figures) {
     const auto axis = direction(std::atan2(tangent.y(), tangent.x()));
     const float breath = .5f + .5f * std::cos(f.phase + t * (10.f + 6.f * f.random(65)));
     const bool close = f.rank < 4 && !f.small;
+    const float opening = ease(rest, rest + .18f, t);
     const float size = std::max(4.5f, (.25f * f.size + (close ? .21f : .066f) * span)
-                                * (.79f + .32f * breath));
-    const float alpha = f.fade(.68f) * (.40f + .60f * breath);
+                                * (.79f + .32f * breath) * (.62f + .38f * opening));
+    const float alpha = f.fade(.68f) * std::lerp(.77f, .40f + .60f * breath, opening);
     const bool lime = f.random(66) < .44f;
-    if (close) {
+    if (close && opening > 0.f) {
         for (int i = 3; i >= 1; --i) {
             const float u = t - .018f * i;
             if (u <= 0.f) continue;
             const float r = size * (.59f - .11f * i);
-            figures.quad({f.start, alpha * (.43f - .1f * i), false, lime}, position(u), {r, 0}, {0, r});
+            figures.quad({f.start, alpha * opening * (.43f - .1f * i), false, lime}, position(u), {r, 0}, {0, r});
         }
     }
     figures.quad({f.start, alpha, close, lime}, center, axis * size, normal(axis) * size);
 }
 
 // 纸鹤由折面组成。首尾从菱形纸坯中伸出，双翼绕背脊转动，前后翼按视角分别投影。
-void crane(const Flight& f, Mesh& figures, Mesh& trail, SkVector toCenter, bool high) {
+void crane(const Flight& f, Mesh& figures, SkVector toCenter, bool high) {
     const float t = f.t;
     const bool bird = !f.small && f.rank == 0;
-    if (!bird && f.rank > (f.small ? 2 : 10)) return;
+    if (f.rank > (f.small ? 1 : 4)) return;
     const float side = (f.vertical ? high : f.lateral < 0.f) ? -1.f : 1.f;
-    const float glide = t * (1.26f - .26f * t);
+    const float glide = t * (1.26f - .26f * t) * ease(0.f, .26f, t);
     const float beat = f.phase + tau * (1.24f + .88f * f.random(62)) * t;
     const float reach = f.em * (f.small ? .37f : 1.f);
     // 从各自的笔画起飞后按字心排开。横排相邻两只错开高度，竖排沿两侧飞走。
     const float rise = (high && !f.vertical ? 2.05f : .84f) + .49f * f.random(63);
     const float drift = bird ? .93f + 1.15f * std::abs(f.lateral) + .34f * f.random(64) : .38f + 2.f * f.random(64);
     auto center = f.start + SkVector{side * drift * glide, -rise * glide + .16f * std::sin(beat) * t} * reach;
-    if (bird) center += toCenter * (.82f * ease(0.f, .4f, t));
+    if (bird) center += toCenter * ease(0.f, .17f, t);
     const float alpha = f.fade(.62f);
-    const float open = ease(0.f, .24f, t);
+    const float open = ease(.045f, .29f, t);
     const bool red = f.random(65) < .38f;
     const Mark paper{f.start, alpha, red};
     if (!bird) {
-        if (f.rank > (f.small ? 0 : 3)) {
-            f.spark(trail, center, std::max(2.f, f.size * .18f), .71f * alpha, true);
-            return;
-        }
         const auto x = direction(beat) * (f.size * .22f);
         const auto y = normal(x) * (.59f * std::sin(beat * .66f));
         figures.fold(paper, center - x, center + x, center + y, 1.f);
         figures.fold(paper, center - x, center + x, center - y, .72f);
         return;
     }
-    const float width = f.size * (.27f + .90f * open);
+    const float width = f.size * (.62f + .55f * ease(0.f, .22f, t));
     const auto axis = direction(-side * (.12f + .18f * std::sin(beat * .49f)));
     const auto forward = axis * (side * width);
     const auto down = normal(axis) * width;
@@ -340,7 +338,7 @@ void crane(const Flight& f, Mesh& figures, Mesh& trail, SkVector toCenter, bool 
 void gold(const Flight& f, Mesh& figures, Mesh& trail) {
     if (f.small && f.rank > 4) return;
     const float t = f.t;
-    const float roll = f.phase + (7.f + 7.f * f.random(62)) * t;
+    const float roll = f.phase + (5.f + 6.f * f.random(62)) * t;
     const float push = 1.f - std::pow(1.f - t, 3.f);
     const float side = .46f * f.lateral + 2.43f * (f.random(61) - .5f);
     const float x = side * push + .38f * t + .23f * t * std::sin(roll);
@@ -349,30 +347,39 @@ void gold(const Flight& f, Mesh& figures, Mesh& trail) {
     const auto center = f.start + SkVector{x, y} * reach;
     const float alpha = f.fade(.56f + .18f * f.random(64));
     const float cosTilt = std::cos(roll);
-    const float glint = std::pow(std::abs(std::cos(roll - .39f)), 16.f);
+    const float facing = std::abs(std::cos(roll - .39f));
+    const float glint = ease(.90f, 1.f, facing) * ease(.035f, .16f, t);
     const float width = std::max(1.9f, (.035f * reach + .143f * f.size) * (.44f + .56f * ease(0.f, .12f, t)));
     if (f.rank > 21 || (f.small && f.rank > 1)) {
-        f.spark(trail, center, width * 1.25f, alpha * (.42f + .55f * glint), true);
+        if (glint > 0.f) f.spark(trail, center, width * 1.25f, alpha * glint, true);
         return;
     }
     const auto axis = direction(f.phase + (f.random(65) - .50f) * (9.f * t) + .52f * std::sin(roll));
     const auto bend = normal(axis);
-    const float shine = .60f + .22f * std::abs(cosTilt) + .18f * glint;
+    const float shine = .64f + .23f * std::abs(cosTilt) + .13f * glint;
     const float height = width * (.49f + .63f * f.random(66)) * (.17f + .83f * std::abs(cosTilt));
     const Mark foil{f.start, alpha, false, f.random(67) < .5f};
     for (int i = -1; i <= 1; ++i) {
         const auto pt = center + axis * (width * i) + bend * (i == 0 ? width * .24f * std::sin(roll) : 0.f);
-        figures.section(foil, pt, bend * height, float(i), i == -1, shine + .14f * i * std::sin(roll));
+        const float facet = ease(.91f, 1.f, std::abs(std::cos(roll - .39f + .22f * i)));
+        figures.section(foil, pt, bend * height, float(i), i == -1, shine + .15f * facet);
     }
-    if (f.rank < 7 && glint > .03f) {
-        const float r = 1.82f * width;
-        figures.quad({f.start, glint * alpha, true}, center + axis * (.38f * width), {r, 0}, {0, r});
+    if (glint > 0.f) {
+        // 翻到迎光角度，反射带才横过箔面。亮斑随反射带一起滑动。
+        const float sweep = -std::sin(2.f * (roll - .39f));
+        const auto spot = center + axis * (width * .73f * sweep)
+                       + bend * (width * .24f * std::sin(roll) * (1.f - std::abs(.73f * sweep)));
+        figures.quad({f.start, glint * alpha, true, true}, spot, axis * (.34f * width), bend * (.76f * height));
+        if (f.rank < 5) {
+            const float r = 1.46f * width;
+            figures.quad({f.start, .83f * glint * alpha, true}, spot, {r, 0}, {0, r});
+        }
     }
 }
 
 // 丝头随风向前，丝尾较晚离开笔画。每个截面用轨迹的法向量，弯折时也保持细丝的宽度。
 void threads(const Flight& f, Mesh& figures, Mesh& trail) {
-    if (f.rank >= (f.small ? 3 : 16)) return;
+    if (f.rank >= (f.small ? 1 : 7)) return;
     const float t = f.t;
     const float span = f.em * (f.small ? .52f : 1.f);
     const float drift = 2.55f + 1.55f * f.random(61);
@@ -386,14 +393,13 @@ void threads(const Flight& f, Mesh& figures, Mesh& trail) {
     };
     const float head = t * (1.63f - .63f * t);
     const float alpha = f.fade(.55f);
-    const auto tip = path(head);
-    if (f.rank >= (f.small ? 1 : 7)) {
-        f.spark(trail, tip, std::max(2.6f, .063f * span), alpha * .86f);
-        return;
-    }
     const float tail = std::max(0.f, head - (.33f + .32f * f.random(64)) * (1.f - ease(.44f, 1.f, t)));
     const float width = std::max(2.8f, span * .042f + .092f * f.size);
-    const Mark silk{f.start, alpha * (f.rank == 0 ? .92f : .73f), f.rank == 0 && !f.small, f.random(65) < .48f};
+    // 每条丝的光点都在它自己的丝尾和丝头之间移动，入场原路滑回到笔画。
+    const float travel = ease(.01f, .56f + .27f * f.random(66), t);
+    const float gleam = .08f + .84f * travel;
+    const bool primary = f.rank == 0 && !f.small;
+    const bool lilac = f.random(65) < .48f;
     constexpr int segments = 19;
     for (int i = 0; i <= segments; ++i) {
         const float s = float(i) / segments;
@@ -403,27 +409,27 @@ void threads(const Flight& f, Mesh& figures, Mesh& trail) {
                           + .14f * (std::sin(b) + 13.f * u * std::cos(b));
         const float radius = width * (.36f + .64f * std::sin(3.14159f * s));
         const auto across = orient(-slope, drift) * (radius / std::sqrt(slope * slope + drift * drift));
-        figures.section(silk, path(u), across, 2.f * s - 1.f, i == 0);
+        const float light = 1.f - .24f * ease(0.f, .23f, std::abs(s - gleam));
+        const Mark silk{f.start, alpha * (primary ? .96f : .77f) * light, primary, lilac};
+        figures.section(silk, path(u), across, 2.f * s - 1.f, i == 0, light);
     }
-    f.spark(trail, tip, width * .85f, alpha);
+    const auto spot = path(std::lerp(tail, head, gleam));
+    f.spark(trail, spot, width * (primary ? 1.65f : 1.1f), alpha * .93f);
 }
 
 // 每字一只风铃。玻璃罩与纸签在同一个系结点连接，纸签比罩沿晚半拍跟风。
-void glassChime(const Flight& f, Mesh& figures, Mesh& trail, SkVector toCenter, bool high) {
+void glassChime(const Flight& f, Mesh& figures, SkVector toCenter, bool high) {
+    if (f.rank > (f.small ? 1 : 5)) return;
     const float t = f.t, a = f.phase + 8.45f*t;
     const float alpha = f.fade(f.rank ? .49f : .70f);
     const float drift = t * (1.62f - .62f*t);
     if (f.rank || f.small) {
         const auto pos = f.start + SkVector{(f.random(73) - .39f) * 3.1f * drift,
                                             (.91f - 3.4f * f.random(74)) * drift + .29f*t*t} * f.em;
-        if (f.rank > 5 || f.small) {
-            f.spark(trail, pos, std::max(1.8f, .43f * f.size), alpha * (.54f + .46f*std::sin(a * 2.2f)));
-        } else {
-            const auto axis = direction(f.phase + 5.1f*t);
-            const float size = f.em * (.052f + .091f * f.random(75));
-            const float spin = .08f + .51f*std::abs(std::sin(a));
-            figures.quad({f.start, alpha, true, true}, pos, axis * size, normal(axis) * (spin * size));
-        }
+        const auto axis = direction(f.phase + 5.1f*t);
+        const float size = f.em * (.052f + .091f * f.random(75)) * (f.small ? .5f : 1.f);
+        const float spin = .08f + .51f*std::abs(std::sin(a));
+        figures.quad({f.start, alpha, true, true}, pos, axis * size, normal(axis) * (spin * size));
         return;
     }
     const float r = std::clamp(f.size * .46f, .32f*f.em, .50f*f.em) * (.38f + .62f * ease(0.f, .24f, t));
@@ -437,11 +443,10 @@ void glassChime(const Flight& f, Mesh& figures, Mesh& trail, SkVector toCenter, 
     const float width = (.12f + .14f * std::abs(std::sin(a - .7f))) * r;
     figures.quad({f.start, alpha, true}, knot + normal(tail) * r, tail * width, normal(tail) * r);
     figures.quad({f.start, alpha, false, high}, center, axis * r, down * (.91f * r));
-    f.spark(trail, center - axis * (.54f*r) - down * (.28f*r), r * .56f, alpha);
 }
 
 void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& content, const Timing& timing,
-              SkV2 center, SkV2 axis, float p, float em, float flash) {
+              SkV2 center, SkV2 axis, float p, float em) {
     if (p > timing.delay + timing.sweep + .24f) return;
     static const auto program = compile(morph::releaseInk);
     SkRuntimeShaderBuilder shader(program);
@@ -450,7 +455,6 @@ void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& co
     shader.uniform("em") = em;
     shader.uniform("mode") = timing.mode;
     shader.uniform("along") = int(timing.along);
-    shader.uniform("flash") = flash;
     shader.uniform("delay") = timing.delay;
     shader.uniform("sweep") = timing.sweep;
     shader.uniform("axis") = axis;
@@ -464,18 +468,11 @@ void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& co
 void VisualExit::drawGlyphMorph(SkCanvas& canvas, const SkImage& source, const SkRect& ink, float p, float em,
                                 bool vertical, std::span<const BurstSeed> seeds) const {
     const auto timing = timingFor(kind);
-    float flash = 0.f;
-    if (timing.glow) {
-        constexpr float peak = .12f;
-        flash = ease(0.f, peak, p) * (1.f - ease(peak, .285f, p));
-        if (flash > 0.f) drawInkGlow(canvas, source, em, .74f * flash, timing.glow, 0xfffffaea);
-        p = std::max(0.f, (p - peak) / (1.f - peak));
-    }
     const SkV2 center{ink.centerX(), ink.centerY()};
     const float scale = 2.f / std::max(1.f, vertical ? ink.height() : ink.width());
     const SkV2 axis = vertical ? SkV2{0.f, scale} : SkV2{scale, 0.f};
     auto content = source.makeShader(SkTileMode::kDecal, SkTileMode::kDecal, SkSamplingOptions(SkFilterMode::kLinear));
-    dissolve(canvas, source, content, timing, center, axis, p, em, flash);
+    dissolve(canvas, source, content, timing, center, axis, p, em);
     if (p <= 0.f) return;
 
     Mesh figures, trail;
@@ -490,7 +487,11 @@ void VisualExit::drawGlyphMorph(SkCanvas& canvas, const SkImage& source, const S
         if (start.x() < 0 || start.y() < 0 || start.x() >= source.width() || start.y() >= source.height()) continue;
         const float lateral = std::clamp((start.x() - center.x) * axis.x + (start.y() - center.y) * axis.y, -1.f, 1.f);
         const float delay = timing.delay + timing.sweep * (timing.along ? lateral : std::abs(lateral));
-        const float born = delay + .034f + .072f * fxUnitHash(i, 50);
+        // 折面与字面边收边合。萤火先附着在原笔画上，各自错开点亮时间。
+        const float jitter = fxUnitHash(i, 50);
+        float born = delay + .034f + .072f * jitter;
+        if (kind == VisualExitKind::PaperCrane && seed.rank == 0) born = delay + .012f + .026f * jitter;
+        if (kind == VisualExitKind::FireflyDance) born = delay + .112f * jitter;
         const bool lingering = last != seeds.end() && &seed == &*last;
         const float end = kind == VisualExitKind::ButterflyFlight
             ? (lingering ? 1.f : .72f + .20f * fxUnitHash(i, 51))
@@ -508,10 +509,10 @@ void VisualExit::drawGlyphMorph(SkCanvas& canvas, const SkImage& source, const S
         case VisualExitKind::DandelionDrift: dandelion(f, figures, trail); break;
         case VisualExitKind::BubblePop: bubble(f, figures, trail); break;
         case VisualExitKind::FireflyDance: firefly(f, figures); break;
-        case VisualExitKind::PaperCrane: crane(f, figures, trail, seed.toCenter, high); break;
+        case VisualExitKind::PaperCrane: crane(f, figures, seed.toCenter, high); break;
         case VisualExitKind::GoldLeaf: gold(f, figures, trail); break;
         case VisualExitKind::LightThreads: threads(f, figures, trail); break;
-        case VisualExitKind::GlassChime: glassChime(f, figures, trail, seed.toCenter, high); break;
+        case VisualExitKind::GlassChime: glassChime(f, figures, seed.toCenter, high); break;
         default: break;
         }
     }

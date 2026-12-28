@@ -359,31 +359,45 @@ def test_glyph_burst_opens_from_the_middle_then_drifts_beyond_the_ink(binary, ta
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
 @pytest.mark.parametrize("color", ("#FFFFFFFF", "#FF304A70"))
-@pytest.mark.parametrize("kind", ("feather_burst", "firefly_dance", "paper_crane", "gold_leaf", "light_threads"))
-def test_burst_lights_the_whole_line_before_release_and_after_landing(binary, target, color, kind):
+@pytest.mark.parametrize("kind", (
+    "feather_burst", "paper_crane", "glass_chime", "gold_leaf", "firefly_dance", "light_threads", "senko_hanabi",
+))
+def test_morph_lighting_reverses_without_washing_out_the_line(binary, target, color, kind):
     track, style = mirror_source()
     fills = replace(style.karaoke_colors.before, text=PaintFill(color=color))
     style = replace(style, karaoke_colors=replace(style.karaoke_colors, before=fills, after=fills),
                     entry_anim=kind, exit_anim=kind,
                     entry_lead_ms=250, exit_fade_ms=600)
-    # 按完整 → 亮峰 → 逐渐消散的顺序，将两端各自的 0%、6%、12%、20%、60% 对齐。
-    times = (250, 235, 220, 200, 100, 3900, 3936, 3972, 4020, 4260)
+    # 250 ms 入场和 600 ms 退场按同一进度取样，覆盖旧的整行闪白点（12%）及其前后。
+    phases = (0, 6, 12, 16, 22, 60)
+    times = [250 - p * 250 // 100 for p in phases] + [3900 + p * 600 // 100 for p in phases]
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         configure(process, upper_ir(binary, (track, style), 1))
         frames, _ = collect(process, times)
-    for arrival, leaving in zip(frames[:5], frames[5:], strict=True):
+    for arrival, leaving in zip(frames[:len(phases)], frames[len(phases):], strict=True):
         assert np.array_equal(arrival, leaving)
-    still, rising, peak, breaking, flying = frames[:5]
+    still, early, opening, warm, breaking, flying = frames[:len(phases)]
     ink = still[..., 3] > 240
     empty = still[..., 3] == 0
-    assert ink.any() and (peak[..., 3][ink] > 235).all()
-    # 白字也能看到贴着笔画的光晕，暗色字还应提亮字面。峰值后散开，不改变常驻帧。
-    halo = [f[..., 3][empty].sum() for f in (rising, peak, breaking)]
-    assert 0 < halo[0] < halo[1] and halo[2] < halo[1]
-    assert not peak[:10].any() and not peak[-10:].any()
-    if color != "#FFFFFFFF":
-        assert peak[ink, :3].mean() > still[ink, :3].mean() + 80
-    assert flying[..., 3][ink].mean() < 100
+    assert ink.any() and flying[..., 3][ink].mean() < 100
+    # 笔画外的覆盖量相对完整字面归一化，白字也能检出整行光晕。
+    halo = [f[..., 3][empty].sum() / still[..., 3].sum() for f in (early, opening, warm, breaking)]
+    delta = opening[ink].astype(int) - still[ink]
+    if kind == "feather_burst":
+        assert (opening[ink, 3] > 235).all()
+        assert 0 < halo[0] < halo[1] < halo[2] < .35 and halo[3] < halo[2]
+        if color != "#FFFFFFFF":
+            assert 20 < delta[:, :3].mean() < 70
+    elif kind == "senko_hanabi":
+        # 点火时先染上暖色，蓝通道不会跟着红通道一起冲到白色。
+        red, green, blue = delta[:, :3].mean(axis=0)
+        assert red > green > blue and red - blue > 50
+        assert 0 < halo[0] < halo[1] < halo[2] < .30
+    else:
+        # 局部已开始折叠、反光或发亮，同时多数笔画仍保持原样。
+        unchanged = (np.abs(delta) <= 3).all(axis=1).mean()
+        assert .5 < unchanged < .95
+        assert max(halo[:2]) < .08
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
