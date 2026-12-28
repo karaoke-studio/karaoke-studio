@@ -274,7 +274,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("paper_crane", "千纸鹤", "千纸鹤"),
     ("gold_leaf", "金箔飞散", "金箔飞散"),
     ("light_threads", "光丝抽离", "光丝抽离"),
-    ("komorebi", "木漏れ日（树隙光）", "木漏れ日（树隙光）"),
+    ("komorebi", "树隙光", "树隙光"),
     ("train_windows", "列车掠影", "列车掠影"),
     ("moonbeam", "月光显影", "月光显影"),
     ("senko_hanabi", "线香花火", "线香花火"),
@@ -330,6 +330,8 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
                 if key == "eclipse":
                     # 「月食」在中文和日文中同形。
                     assert label == {"zh_CN": "月食", "ja_JP": "月食", "en_US": "Eclipse"}[locale]
+                elif key == "komorebi":
+                    assert label == {"zh_CN": "树隙光", "ja_JP": "木漏れ日", "en_US": "Dappled sunlight"}[locale]
                 else:
                     assert locale == "zh_CN" or label != source
                 assert combo.currentData() == key and combo.itemText(combo.findData(key)) == label

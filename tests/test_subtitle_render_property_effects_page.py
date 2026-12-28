@@ -173,7 +173,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
             if group.key == "light":
                 assert visible == {
                     "镜头对焦", "长曝光", "逆光显影", "棱镜色散", "胶片烧录", "月食", "霓虹灯管", "平安夜钟声",
-                    "木漏れ日（树隙光）", "列车掠影", "月光显影",
+                    "树隙光", "列车掠影", "月光显影",
                 }
             if group.key == "particle":
                 assert {"星光闪烁", "涟漪光环", "符号飘出", "飘舞", "星尘消散", "幻彩星尘"} <= visible

@@ -84,7 +84,7 @@ VISUAL_EXIT_LABELS = {
     "paper_crane": "千纸鹤",
     "gold_leaf": "金箔飞散",
     "light_threads": "光丝抽离",
-    "komorebi": "木漏れ日（树隙光）",
+    "komorebi": "树隙光",
     "train_windows": "列车掠影",
     "moonbeam": "月光显影",
     "senko_hanabi": "线香花火",
