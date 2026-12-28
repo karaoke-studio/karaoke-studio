@@ -1637,6 +1637,46 @@ def test_project_reopen_restores_axis_filters_from_snapshot(qapp, monkeypatch, t
     ]
 
 
+def test_hot_reload_preserves_project_singer_filters_on_ungrouped_sug(qapp, monkeypatch, tmp_path):
+    """同一条 SUG 轴在工程里按歌手拆分后，改轴仍应分别更新两份字幕并保留手工角色。"""
+    sug = tmp_path / "song.sug"
+    _save_grouped_sug(sug, [("a", "甲", 1000, 1400), ("b", "乙", 2000, 2400)], [])
+    win = _make_window(qapp, monkeypatch)
+    assert win._apply_project_data({
+        "subtitle_path": str(sug),
+        "subtitle_sug_axis_singer_ids": ["a"],
+        "subtitle_sug_axis_name": "主唱",
+        "char_role_texts": [["甲"]],
+        "char_role_labels": [["副歌"]],
+        "extra_subtitle_sources": [
+            {
+                "name": "耳语",
+                "path": str(sug),
+                "sug_axis_singer_ids": ["b"],
+                "char_role_texts": [["乙"]],
+                "char_role_labels": [["应答"]],
+            },
+        ],
+    })
+    questions = []
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: questions.append(args) or False)
+    monkeypatch.setattr(mw.InfoBar, "success", lambda **kwargs: None)
+
+    _save_grouped_sug(sug, [("a", "甲", 1300, 1700), ("b", "乙", 2300, 2700)], [])
+    _reload_and_wait(qapp, win, win._subtitle_source_key(sug))
+
+    assert not questions
+    assert [
+        [(ch.text, ch.start_ms, ch.role_label) for line in track.lines for ch in line.chars]
+        for track in win._all_tracks()
+    ] == [[("甲", 1300, "副歌")], [("乙", 2300, "应答")]]
+    saved = win._current_project_data()
+    assert saved["subtitle_sug_axis_name"] == "主唱"
+    assert saved["subtitle_sug_axis_singer_ids"] == ["a"]
+    extra, = saved["extra_subtitle_sources"]
+    assert extra["name"] == "耳语"
+    assert extra["sug_axis_singer_ids"] == ["b"]
+
 def test_project_reopen_legacy_snapshot_without_axis_name(qapp, monkeypatch, tmp_path):
     """旧工程快照只有轴过滤、没有分组名 key：重开不得显示「主字幕（None）」。"""
     sug = tmp_path / "grouped.sug"

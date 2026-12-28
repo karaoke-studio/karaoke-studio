@@ -328,6 +328,7 @@ from krok_helper.subtitle_render.frontend.project.recent_projects import (
     RecentProjectsController,
 )
 from krok_helper.subtitle_render.frontend.project.source_watch import (
+    SourceReadout,
     SourceReloadDisposition,
     SourceReloadPreparation,
     SubtitleSourceWatchRuntime,
@@ -482,7 +483,12 @@ from krok_helper.subtitle_render.project.store import (
     save_discarded_project_backup,
     save_recovery_project,
 )
-from krok_helper.subtitle_render.sources.loader import SubtitleSourceLoader, SugAxisTrack, SugSnapshot
+from krok_helper.subtitle_render.sources.loader import (
+    SubtitleSourceLoader,
+    SugAxisTrack,
+    SugReloadTracks,
+    SugSnapshot,
+)
 from krok_helper.subtitle_render.sources.line_groups import (
     SourceLineGroupChanged,
     detect_source_line_groups,
@@ -6796,28 +6802,37 @@ class SubtitleRenderWindow(QWidget):
             for path in paths
         )
 
-    def _start_sug_source_reload(
-        self, key: str, state: object, *, blocking: bool = False
-    ) -> bool | None:
-        """Read an externally changed ``.sug`` (all axes) off the GUI thread."""
-        primary_track = None
+    def _sug_reload_slots(self, key: str) -> dict[int, AxisSlotState]:
+        """主字幕用 -1，其他键为副字幕源下标。读取前和应用时分别取当前状态。"""
+        slots = {}
         if (
             self._watch_primary_subtitle_source
             and self._subtitle_path is not None
             and self._timing_track is not None
             and self._subtitle_source_key(self._subtitle_path) == key
         ):
-            primary_track = self._timing_track
-        owner_track = primary_track
-        if owner_track is None:
-            owner_track = next(
-                (
-                    source.track
-                    for source in self._extra_sources
-                    if self._subtitle_source_key(source.path) == key
-                ),
-                None,
+            slots[-1] = AxisSlotState(
+                track=self._timing_track,
+                baseline=self._primary_source_baseline,
+                name=self._project_document.subtitle_axis_name,
+                singer_ids=self._project_document.subtitle_axis_singer_ids,
             )
+        for index, source in enumerate(self._extra_sources):
+            if not source.snapshot and self._subtitle_source_key(source.path) == key:
+                slots[index] = AxisSlotState(
+                    track=source.track,
+                    baseline=source.source_baseline,
+                    name=source.name if source.sug_axis_singer_ids is not None else None,
+                    singer_ids=source.sug_axis_singer_ids,
+                )
+        return slots
+
+    def _start_sug_source_reload(
+        self, key: str, state: _WatchedSubtitleState, *, blocking: bool = False
+    ) -> bool | None:
+        """Read an externally changed ``.sug`` (all axes) off the GUI thread."""
+        slots = self._sug_reload_slots(key)
+        owner_track = next((slot.track for slot in slots.values()), None)
         compensation_ms = (
             _sug_software_compensation_ms()
             if self._sug_compensation_enabled_for_track(owner_track)
@@ -6827,13 +6842,9 @@ class SubtitleRenderWindow(QWidget):
         seen_digest = state.seen_digest
         force_parse = state.digest_pending or not seen_digest
         loader = self._subtitle_source_loader
-        # 同路径「整份」副源也引用这个 .sug：整份轨道和分轴一起在 worker 里解析，
-        # 应用阶段绝不再回 GUI 线程重读一遍文件。
-        needs_whole = any(
-            source.sug_axis_singer_ids is None and source.track.sug_source_id is None
-            and self._subtitle_source_key(source.path) == key
-            for source in self._extra_sources
-        )
+        # 旧工程没有 SUG 输出 ID，保存的是每个字幕源的歌手筛选条件。
+        # None 表示整份字幕，空集合仍然是有效的筛选条件。
+        singer_filters = {slot.singer_ids for slot in slots.values() if slot.source_id is None}
         generation = self._project_generation
         self._source_reload_inflight.add(key)
 
@@ -6841,17 +6852,10 @@ class SubtitleRenderWindow(QWidget):
             return read_sug_source(
                 path,
                 seen_digest,
-                lambda source_path: loader.load_sug_axes(
+                lambda source_path: loader.load_sug_reload_tracks(
                     source_path,
                     software_compensation_ms=compensation_ms,
-                ),
-                load_whole=(
-                    lambda source_path: loader.load_sug(
-                        source_path,
-                        software_compensation_ms=compensation_ms,
-                    )
-                    if needs_whole
-                    else None
+                    singer_filters=singer_filters,
                 ),
                 force_parse=force_parse,
             )
@@ -6876,7 +6880,7 @@ class SubtitleRenderWindow(QWidget):
                 # 文件监视器可继续重试，本次工作流交接需立即报告失败。
                 preparation = replace(preparation, disposition=SourceReloadDisposition.FAILED)
             self._apply_sug_axis_source_readout(
-                preparation, readout, compensation_ms, generation=generation
+                preparation, readout, generation=generation
             )
             return preparation is not None and preparation.disposition in (
                 SourceReloadDisposition.READY,
@@ -6930,8 +6934,7 @@ class SubtitleRenderWindow(QWidget):
     def _apply_sug_axis_source_readout(
         self,
         preparation: Optional[SourceReloadPreparation],
-        readout: object,
-        compensation_ms: int,
+        readout: SourceReadout,
         *,
         generation: Optional[int] = None,
     ) -> None:
@@ -6968,69 +6971,51 @@ class SubtitleRenderWindow(QWidget):
             return
         # UNCHANGED 只说明主轴解析相同：其他分组仍可能变化，交给协调计划的
         # no-op 判定统一处理。
-        axes = getattr(readout, "payload", None)
-        axes = axes if isinstance(axes, list) else []
-        if not axes:
-            return
-        whole_track = getattr(readout, "extra", None)
-        self._apply_sug_axis_reload(
-            preparation,
-            axes,
-            compensation_ms,
-            whole_track=whole_track if isinstance(whole_track, TimingTrack) else None,
-            generation=generation,
-        )
+        tracks = readout.payload
+        if isinstance(tracks, SugReloadTracks):
+            self._apply_sug_axis_reload(preparation, tracks, generation=generation)
 
     def _apply_sug_axis_reload(
         self,
-        preparation: Any,
-        axes: list[SugAxisTrack],
-        compensation_ms: int = 0,
+        preparation: SourceReloadPreparation,
+        tracks: SugReloadTracks,
         *,
-        whole_track: Optional[TimingTrack] = None,
         generation: Optional[int] = None,
     ) -> None:
         """按新解析的轴集合协调主槽位与轴副源（结构变化时整体重装）。"""
         if generation is None:
             generation = self._project_generation
-        key = preparation.key
-        path = preparation.path
-        primary_owned = bool(
-            self._watch_primary_subtitle_source
-            and self._subtitle_path is not None
-            and self._timing_track is not None
-            and self._subtitle_source_key(self._subtitle_path) == key
-        )
-        axis_extra_slots = [
-            (
-                index,
-                AxisSlotState(
-                    track=source.track,
-                    baseline=source.source_baseline,
-                    name=source.name if source.sug_axis_singer_ids is not None else None,
-                    singer_ids=source.sug_axis_singer_ids,
-                ),
-            )
-            for index, source in enumerate(self._extra_sources)
-            if (source.sug_axis_singer_ids is not None or source.track.sug_source_id is not None)
-            and self._subtitle_source_key(source.path) == key
-        ]
         if generation != self._project_generation:
             return
-        file_split = bool(axes[0].is_split)
-        primary_split = self._project_document.subtitle_axis_singer_ids is not None
+        key = preparation.key
+        path = preparation.path
+        axes = tracks.axes
+        file_split = axes[0].is_split
+        slots = self._sug_reload_slots(key)
+        # SUG 分组被删除时，已绑定输出 ID 的工程仍应跟随它变回单轴。
+        # 对于没有输出 ID 的旧工程，单轴上的歌手筛选由工程决定。
+        match_outputs = file_split or any(slot.source_id is not None for slot in slots.values())
+        # 读取期间若又挂接了同文件的新筛选，重新读取后一次性应用。
+        if any(
+            slot.source_id is None
+            and (not match_outputs or slot.singer_ids is None)
+            and slot.singer_ids not in tracks.by_filter
+            for slot in slots.values()
+        ):
+            self._queue_subtitle_source_reload(key)
+            return
 
-        primary_slot = (
-            AxisSlotState(
-                track=self._timing_track,
-                baseline=self._primary_source_baseline,
-                name=self._project_document.subtitle_axis_name,
-                singer_ids=self._project_document.subtitle_axis_singer_ids,
-            )
-            if primary_owned and self._timing_track is not None
-            else None
-        )
-        if file_split or axis_extra_slots or primary_split or (primary_slot and primary_slot.source_id):
+        primary_slot = slots.pop(-1, None)
+        primary_split = primary_slot is not None and primary_slot.singer_ids is not None
+        axis_extra_slots = []
+        plain_extra_slots = []
+        for index, slot in slots.items():
+            if slot.singer_ids is not None or slot.source_id is not None:
+                axis_extra_slots.append((index, slot))
+            else:
+                plain_extra_slots.append((index, slot))
+
+        if match_outputs:
             plan = plan_split_axis_reload(
                 primary=primary_slot,
                 primary_axis=axes[0],
@@ -7038,68 +7023,25 @@ class SubtitleRenderWindow(QWidget):
                 axes=axes,
                 style=self._style,
             )
-            plain_extra_slots = [
-                (
-                    index,
-                    AxisSlotState(
-                        track=source.track,
-                        baseline=source.source_baseline,
-                        name=None,
-                        singer_ids=None,
-                    ),
-                )
-                for index, source in enumerate(self._extra_sources)
-                if source.sug_axis_singer_ids is None and source.track.sug_source_id is None
-                and self._subtitle_source_key(source.path) == key
-            ]
+            primary_candidate = axes[0].track
             if plain_extra_slots:
-                # 同路径的整份（普通）.sug 副源：文件带分组时也要热重载，
-                # 否则分轴计划匹配不到它们，改动会被静默忽略。
-                if not file_split:
-                    whole_track = axes[0].track
-                if whole_track is None:
-                    # 兜底（直接调用本方法的路径）：仍然离线程，不在 GUI 解析。
-                    whole_track = self._run_project_io(
-                        lambda: self._subtitle_source_loader.load_sug(
-                            path,
-                            software_compensation_ms=compensation_ms,
-                        ),
-                        label=render_text("解析 SUG 字幕"),
-                    )
-                if generation != self._project_generation:
-                    return
                 plan = combine_axis_reload_plans(
                     plan,
                     plan_single_axis_reload(
                         primary=None,
-                        candidate=whole_track,
+                        candidates=tracks.by_filter,
                         extra_slots=plain_extra_slots,
                         style=self._style,
                     ),
                 )
         else:
-            state = self._source_watch_runtime.state(key)
-            plain_baseline = state.baseline if state is not None else None
-            plain_extra_slots = [
-                (
-                    index,
-                    AxisSlotState(
-                        track=source.track,
-                        baseline=plain_baseline,
-                        name=None,
-                        singer_ids=None,
-                    ),
-                )
-                for index, source in enumerate(self._extra_sources)
-                if source.sug_axis_singer_ids is None
-                and self._subtitle_source_key(source.path) == key
-            ]
             plan = plan_single_axis_reload(
                 primary=primary_slot,
-                candidate=axes[0].track,
-                extra_slots=plain_extra_slots,
+                candidates=tracks.by_filter,
+                extra_slots=list(slots.items()),
                 style=self._style,
             )
+            primary_candidate = tracks.by_filter[primary_slot.singer_ids] if primary_slot else None
 
         output_order = {
             axis.track.sug_source_id: i for i, axis in enumerate(axes)
@@ -7150,11 +7092,11 @@ class SubtitleRenderWindow(QWidget):
         # 各轴基线推进到本次接受的新解析（本地编辑已迁移进 merge 结果）；
         # 必须在移除失效副源之前做，删除会移动列表下标。
         if primary_slot is not None:
-            self._primary_source_baseline = deepcopy(axes[0].track)
+            self._primary_source_baseline = deepcopy(primary_candidate)
         # 用户在 .sug 里调整过分组（主分组换人、副组成员变化或改名）时，持久化
         # 的轴过滤与分组名同步成文件里的最新分组，工程保存/重开不会退回旧分组。
         # （未分轴时保持 None 语义，不能用空集合污染快照。）
-        if primary_owned:
+        if primary_slot is not None and match_outputs:
             self._project_document.subtitle_axis_singer_ids = axes[0].singer_ids if file_split else None
             self._project_document.subtitle_axis_name = axes[0].name if file_split else None
         for update in plan.extra_updates:
@@ -7227,7 +7169,7 @@ class SubtitleRenderWindow(QWidget):
             title=render_text("字幕源已更新"),
             content=(
                 render_text("「{name}」已重新分轴，共 {count} 个字幕源。", name=path.name, count=len(axes))
-                if primary_owned and file_split and not primary_split
+                if primary_slot is not None and file_split and not primary_split
                 else render_text("已自动载入 {name} 的最新时间轴。", name=path.name)
                 if plan.timing_only
                 else render_text("已自动载入 {name} 的最新内容。", name=path.name)

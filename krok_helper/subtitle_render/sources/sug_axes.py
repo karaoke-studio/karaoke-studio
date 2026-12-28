@@ -6,6 +6,7 @@ SUG 包含全部输出，作为主字幕加载时则由主槽位承接工程级�
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from krok_helper.subtitle_render.domain.models import Style
@@ -117,27 +118,26 @@ def _merge_if_changed(
 def plan_single_axis_reload(
     *,
     primary: AxisSlotState | None,
-    candidate: TimingTrack,
+    candidates: Mapping[frozenset[str] | None, TimingTrack],
     extra_slots: list[tuple[int, AxisSlotState]],
     style: Style | None = None,
 ) -> AxisReloadPlan:
-    """单轴重载：主槽位与所有共文件副槽位共用同一份完整解析。"""
-
+    """按工程保存的歌手范围分别合并单轴字幕。None 对应整份字幕。"""
     primary_merge = (
-        _merge_if_changed(primary, candidate, style)
+        _merge_if_changed(primary, candidates[primary.singer_ids], style)
         if primary is not None
         else None
     )
-    extra_updates = tuple(
-        update
-        for index, slot in extra_slots
-        if (merge := _merge_if_changed(slot, candidate, style)) is not None
-        for update in (AxisExtraUpdate(index=index, merge=merge, candidate=candidate),)
-    )
+    extra_updates = []
+    for index, slot in extra_slots:
+        track = candidates[slot.singer_ids]
+        merge = _merge_if_changed(slot, track, style)
+        if merge is not None:
+            extra_updates.append(AxisExtraUpdate(index, merge, track, singer_ids=slot.singer_ids))
     merges = _plan_merges(primary_merge, extra_updates)
     return AxisReloadPlan(
         primary_merge=primary_merge,
-        extra_updates=extra_updates,
+        extra_updates=tuple(extra_updates),
         conflicts=tuple(
             dict.fromkeys(conflict for merge in merges for conflict in merge.conflicts)
         ),

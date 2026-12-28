@@ -21,11 +21,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 import os
 from pathlib import Path
-from typing import Callable, Iterable, Mapping, Optional
+from typing import Callable, Iterable, Mapping, Optional, TypeVar
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal as Signal
 
 from krok_helper.subtitle_render.domain.timing import TimingTrack
+from krok_helper.subtitle_render.sources.loader import SugReloadTracks
 from krok_helper.subtitle_render.sources.reload import (
     PreparedTrackReload,
     plan_reloaded_tracks,
@@ -100,8 +101,6 @@ class SourceReadout:
     digest: str = ""
     candidate: Optional[TimingTrack] = None
     payload: object = None
-    #: Extra worker-parsed payload for the same file (``.sug`` whole-file track).
-    extra: object = None
     error: Optional[BaseException] = None
     missing: bool = False
 
@@ -115,14 +114,16 @@ class WatchSyncPlan:
     digests: Mapping[str, str] = field(default_factory=dict)
 
 
+_Payload = TypeVar("_Payload")
+
+
 def _read_payload(
     path: Path,
     seen_digest: str,
-    load_candidate: Callable[[Path], object],
+    load_candidate: Callable[[Path], _Payload],
     *,
-    candidate_of: Callable[[object], Optional[TimingTrack]],
+    candidate_of: Callable[[_Payload], Optional[TimingTrack]],
     force_parse: bool = False,
-    load_extra: Optional[Callable[[Path], object]] = None,
 ) -> SourceReadout:
     """Worker-safe read: existence, digest, stable parse.
 
@@ -144,7 +145,6 @@ def _read_payload(
         if digest == seen_digest and not force_parse:
             return SourceReadout(path=source_path, digest=digest)
         payload = load_candidate(source_path)
-        extra = load_extra(source_path) if load_extra is not None else None
         after = source_path.stat()
         if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
             raise OSError(t("字幕文件仍在写入"))
@@ -155,7 +155,6 @@ def _read_payload(
         digest=digest,
         candidate=candidate_of(payload),
         payload=payload,
-        extra=extra,
     )
 
 
@@ -179,28 +178,17 @@ def read_track_source(
 def read_sug_source(
     path: Path,
     seen_digest: str,
-    load_axes: Callable[[Path], list],
+    load_tracks: Callable[[Path], SugReloadTracks],
     *,
-    load_whole: Optional[Callable[[Path], TimingTrack]] = None,
     force_parse: bool = False,
 ) -> SourceReadout:
-    """Worker-safe read of a ``.sug`` including all axis groups.
-
-    ``load_whole`` optionally parses the same file as one whole track, so the
-    apply step never has to re-read/re-parse ``.sug`` on the GUI thread.
-    """
-
-    def candidate_of(payload: object) -> Optional[TimingTrack]:
-        axes = payload if isinstance(payload, list) else []
-        return axes[0].track if axes else None
-
+    """Read all SUG outputs and project-specific selections in one stable revision."""
     return _read_payload(
         path,
         seen_digest,
-        load_axes,
-        candidate_of=candidate_of,
+        load_tracks,
+        candidate_of=lambda payload: payload.axes[0].track if payload.axes else None,
         force_parse=force_parse,
-        load_extra=load_whole,
     )
 
 

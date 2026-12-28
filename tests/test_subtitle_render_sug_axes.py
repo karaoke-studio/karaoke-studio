@@ -718,7 +718,7 @@ def test_combine_axis_reload_plans_merges_disjoint_slots() -> None:
     changed_candidate.lines[0].chars[0].start_ms += 500
     plain_plan = plan_single_axis_reload(
         primary=None,
-        candidate=changed_candidate,
+        candidates={None: changed_candidate},
         extra_slots=[
             (
                 1,
@@ -750,7 +750,7 @@ def test_single_axis_reload_updates_primary_and_plain_extra() -> None:
 
     plan = plan_single_axis_reload(
         primary=AxisSlotState(track=current, baseline=deepcopy(axes[0].track)),
-        candidate=candidate,
+        candidates={None: candidate},
         extra_slots=[
             (
                 0,
