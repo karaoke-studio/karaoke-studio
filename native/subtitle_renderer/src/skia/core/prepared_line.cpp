@@ -214,7 +214,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         || line.images.body[0] || line.images.body[1];
     // Signals, particles and stroke flashes can extend outside the text paint bounds.
     const bool dynamicPaint = movingCells || line.volumeSignal || (line.shapeSignal && !decoratedLamp)
-        || !line.particles.empty() || !line.fire.empty() || line.hasStrokeFlash || line.scanline.shape.guidingStar()
+        || !line.particles.empty() || line.hasStrokeFlash || line.scanline.shape.guidingStar()
         || line.postFilters.lineBoil() != nullptr;
     // A glow composited into a layer is not cached: the blurred passes take
     // the layer's format, which the cache does not reproduce.
@@ -417,14 +417,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             state.animatedInk = cell.path.makeTransform(transform.matrix);
         if (state.rolePose && state.animatedInk && !line.glow.empty())
             posedGlowInk.join(state.animatedInk->getBounds());
-    }
-    std::vector<SingingFire::Frame> fire;
-    if (!historySample && !line.fire.empty()) {
-        fire.reserve(line.fire.size());
-        for (std::size_t i = 0; i < line.fire.size(); ++i) {
-            const bool whole = paintCells[i].roleNoWipe.value_or(line.noWipe);
-            fire.push_back(line.fire[i].at(tMs, states[i].edge, line.vertical, line.wipeRightToLeft, whole));
-        }
     }
     auto volumePose = signalPose;
     if (line.volumeSignal && line.volumeSignal->motion) {
@@ -636,7 +628,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const bool poseStroke = drawOutline && animatedInk && (stroke->protectBody || stroke->poseWithGlyph);
         const bool separatePaths = drawOutline && (stroke->narrow || stroke->blurPad > 0 ||
             (layer == Layer::OuterOutline && stroke->protectBody && cell.outline && cell.outline->narrow));
-        const auto basePaint = [&](bool sung) {
+        const auto phasePaint = [&](bool sung) {
             auto shader = animatedInk ? poseGlyphShader(shaders[sung], glyph[sung], &transform.matrix)
                                       : shaders[sung];
             if (!sung || drawOutline || !shineCenter || index < featherSegFirst || index > featherSegLast
@@ -650,14 +642,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 return shader;
             return wipeShinePaint(shader ? shader : SkShaders::Color(cell.after), featherFront,
                                   *shineCenter, fx.em, fx.shine, line.vertical, line.wipeRightToLeft);
-        };
-        const auto phasePaint = [&](bool sung) {
-            auto shader = basePaint(sung);
-            if (fire.empty() || !fire[index].heat || layer == Layer::OuterOutline
-                || (!sung && !cell.roleNoWipe.value_or(line.noWipe))) return shader;
-            const auto solid = drawOutline ? (sung ? stroke->after : stroke->before)
-                                           : (sung ? cell.after : cell.before);
-            return fire[index].tint(std::move(shader), solid, drawOutline, animatedInk ? &transform.matrix : nullptr);
         };
         const auto draw = [&](bool sung, sk_sp<SkShader> split = nullptr) {
             const float width = drawOutline ? stroke->phaseWidth(sung) : 0.f;
@@ -895,16 +879,6 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     }
     if (!historySample && !line.particles.empty())
         drawSingParticles(canvas, line.particles, tMs, false, line.vertical, sampledKind, quantizedKind);
-    for (std::size_t i = 0; i < fire.size(); ++i) {
-        const auto& transform = states[i].transform;
-        if (!fire[i].plume || transform.opacity <= 0.f) continue;
-        SkAutoCanvasRestore restore(&canvas, true);
-        if (transform.transformed) canvas.concat(transform.matrix);
-        SkPaint plume;
-        plume.setShader(fire[i].plume);
-        plume.setAlphaf(transform.opacity * titleOpacity);
-        canvas.drawRect(fire[i].bounds, plume);
-    }
     if (!historySample && (hasRoles || (geometry && line.characterGeometry.hasHalo()))) {
         for (std::size_t i = 0; i < line.cells.size(); ++i) {
             const auto& state = states[i];

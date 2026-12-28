@@ -247,7 +247,6 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                                   cell.roleNoWipe, cell.roleFeather.value_or(source.wipeFeather)});
             line.wipeFeather = std::max(line.wipeFeather, line.cells.back().wipeFeather);
         }
-        line.fire = SingingFire::prepare(source, line.particles);
         for (const auto& group : source.roleGlows) {
             auto layers = PreparedGlow::prepare(group.glow);
             for (auto index : group.cells) {
