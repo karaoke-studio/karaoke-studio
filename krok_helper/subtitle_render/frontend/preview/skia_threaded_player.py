@@ -383,7 +383,7 @@ class SkiaThreadedPlayer(QQuickView, SkiaQuickSurface):
         target = (self._width, self._height, dpr)
         if target != self._target:
             self._target = target
-            self.set_subtitle_texture_size(round(self._width*dpr), round(self._height*dpr))
+            self.set_subtitle_texture_size(*target)
             self._configure()
 
     def _configure(self):

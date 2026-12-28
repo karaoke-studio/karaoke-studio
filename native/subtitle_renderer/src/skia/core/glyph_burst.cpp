@@ -172,7 +172,7 @@ const sk_sp<SkRuntimeEffect>& petalShader() {
 }
 } // namespace
 
-// 两种爆散共用同一批落在真实笔画上的起点。每个字只在准备场景时扫描一次小尺寸字模。
+// 笔画变形动画共用同一批落在真实笔画上的起点。每个字只在准备场景时扫描一次小尺寸字模。
 // 当前帧的贴图、走字配色和透明度在合成时直接采样，不回读 GPU。
 std::vector<BurstSeed> VisualExit::prepareBurstSeeds(const ResolvedLine& line, const SkRect& ink, float em) {
     constexpr int side = 32;
@@ -215,7 +215,7 @@ std::vector<BurstSeed> VisualExit::prepareBurstSeeds(const ResolvedLine& line, c
             const float length = i == 0 ? .87f + .32f * size : i == 1 ? .56f + .25f * size
                 : i < 2 + count / 7 ? .23f + .30f * size : .047f + .15f * size * size;
             seeds.push_back({{box.left() - ink.left() + pt.x() * box.width() / side,
-                              box.top() - ink.top() + pt.y() * box.height() / side}, scale * length});
+                              box.top() - ink.top() + pt.y() * box.height() / side}, scale * length, std::uint8_t(i)});
         }
     };
     for (const auto& cell : line.cells) append(cell);

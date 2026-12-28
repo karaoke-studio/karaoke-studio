@@ -477,6 +477,10 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "bell_echo") return VisualExitKind::BellEcho;
     if (id == "feather_burst") return VisualExitKind::FeatherBurst;
     if (id == "petal_burst") return VisualExitKind::PetalBurst;
+    if (id == "butterfly_flight") return VisualExitKind::ButterflyFlight;
+    if (id == "dandelion_drift") return VisualExitKind::DandelionDrift;
+    if (id == "bubble_pop") return VisualExitKind::BubblePop;
+    if (id == "koi_swim") return VisualExitKind::KoiSwim;
     if (id == "iridescent_dust") return VisualExitKind::IridescentDust;
     return VisualExitKind::None;
 }
@@ -502,6 +506,12 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
                            std::span<const SkRect> cells, std::span<const BurstSeed> seeds) const {
     const float em = std::max(4.f, fontPx);
     switch (kind) {
+    case VisualExitKind::ButterflyFlight:
+    case VisualExitKind::DandelionDrift:
+    case VisualExitKind::BubblePop:
+    case VisualExitKind::KoiSwim:
+        drawGlyphMorph(canvas, source, ink, progress, em, vertical, seeds);
+        break;
     case VisualExitKind::FeatherBurst:
     case VisualExitKind::PetalBurst:
         drawGlyphBurst(canvas, source, ink, progress, em, vertical, seeds);

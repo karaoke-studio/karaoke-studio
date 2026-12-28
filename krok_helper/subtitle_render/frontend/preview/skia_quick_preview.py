@@ -80,7 +80,7 @@ class SkiaQuickPreview(QObject):
         if target != self._target:
             self._target = target
             self._canvas.set_output_size(width, height)
-            self._canvas.set_subtitle_texture_size(round(width * dpr), round(height * dpr))
+            self._canvas.set_subtitle_texture_size(width, height, dpr)
             if reconfigure:
                 self._reconfigure()
 

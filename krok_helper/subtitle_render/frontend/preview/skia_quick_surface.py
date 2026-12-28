@@ -40,10 +40,11 @@ class SkiaQuickSurface:
         self._root.setProperty('outputWidth', max(1, width))
         self._root.setProperty('outputHeight', max(1, height))
 
-    def set_subtitle_texture_size(self, width: int, height: int) -> None:
-        # QQuickRhiItem expects physical pixels for a fixed color buffer.
-        self.renderer.setProperty('fixedColorBufferWidth', max(1, width))
-        self.renderer.setProperty('fixedColorBufferHeight', max(1, height))
+    def set_subtitle_texture_size(self, width: int, height: int, dpr: float = 1.0) -> None:
+        # 与 RenderConfig::physicalWidth/Height 的 std::lround 一致。半像素若取偶数，
+        # 例如 792.5 被舍到 792，Qt 会把 793 像素的字幕再缩放一次，细绒和泡膜会发虚。
+        self.renderer.setProperty('fixedColorBufferWidth', max(1, int(width * dpr + 0.5)))
+        self.renderer.setProperty('fixedColorBufferHeight', max(1, int(height * dpr + 0.5)))
 
     def set_background_source(self, source: BackgroundSource) -> None:
         self._gif.clear()

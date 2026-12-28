@@ -1,5 +1,6 @@
 #pragma once
 #include "include/core/SkRect.h"
+#include <cstdint>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -12,12 +13,14 @@ struct ResolvedLine;
 struct BurstSeed {
     SkPoint offset;  // 相对字面左上角，随页面与视口一起移动。
     float length;
+    std::uint8_t rank;  // 字内的序号。主形、伴随的小形和细粒共享一批笔画采样点。
 };
 enum class VisualExitKind {
     None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Scramble, Pixelate, DimensionSlash,
     BlackHole, SpaceFold, WaterRefraction, MirrorFlip,
     LensFocus, LongExposure, Backlight, PrismDispersion, FilmBurn, Eclipse, InkBleed, PaperTear, NeonTube,
-    WaterMist, Stardust, IridescentDust, BellEcho, FeatherBurst, PetalBurst
+    WaterMist, Stardust, IridescentDust, BellEcho, FeatherBurst, PetalBurst,
+    ButterflyFlight, DandelionDrift, BubblePop, KoiSwim
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -34,7 +37,9 @@ struct VisualExit {
     float entryProgress(int timeMs, int displayStartMs) const;
     float exitProgress(int timeMs, int displayEndMs) const;
     bool usesBurstSeeds() const {
-        return kind == VisualExitKind::FeatherBurst || kind == VisualExitKind::PetalBurst;
+        return kind == VisualExitKind::FeatherBurst || kind == VisualExitKind::PetalBurst
+            || kind == VisualExitKind::ButterflyFlight || kind == VisualExitKind::DandelionDrift
+            || kind == VisualExitKind::BubblePop || kind == VisualExitKind::KoiSwim;
     }
     bool usesGlyphBounds() const {
         return kind == VisualExitKind::FilmBurn || kind == VisualExitKind::Eclipse
@@ -67,6 +72,8 @@ struct VisualExit {
                    std::span<const SkRect> cells = {}, std::span<const BurstSeed> seeds = {}) const;
 
 private:
+    void drawGlyphMorph(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical,
+                        std::span<const BurstSeed>) const;
     void drawGlyphBurst(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical,
                         std::span<const BurstSeed>) const;
     void drawBellEcho(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical) const;

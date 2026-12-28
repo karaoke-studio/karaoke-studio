@@ -11,11 +11,16 @@ CELL_SING_OPTIONS = (("回弹", "bounce"), ("上跳", "lift"), ("摇摆", "swing
 CELL_TRANSITIONS = frozenset(key for _, key in (*CELL_ENTRY_OPTIONS, *CELL_EXIT_OPTIONS))
 CELL_SINGING = frozenset(key for _, key in CELL_SING_OPTIONS)
 
+_LONG_ANIMATIONS = frozenset((
+    "text_scramble", "feather_burst", "petal_burst",
+    "butterfly_flight", "dandelion_drift", "bubble_pop", "koi_swim",
+))
+
 
 def animation_selection(field: str, value: str, duration_field: str, current_ms: int) -> dict[str, str | int]:
-    """手动选中时为逐字还原和笔画爆散留出时间。加载工程时不改写时长。"""
+    """手动选中时为逐字还原和笔画变形留出时间。加载工程时不改写时长。"""
     changes: dict[str, str | int] = {field: value}
-    if value in ("text_scramble", "feather_burst", "petal_burst") and current_ms == 300:
+    if value in _LONG_ANIMATIONS and current_ms == 300:
         changes[duration_field] = 1000
     return changes
 

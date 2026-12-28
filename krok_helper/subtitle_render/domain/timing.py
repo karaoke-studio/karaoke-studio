@@ -19,7 +19,7 @@ EntryAnimation = Literal[
     "space_fold", "water_refraction", "mirror_flip",
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
-    "petal_burst",
+    "petal_burst", "butterfly_flight", "dandelion_drift", "bubble_pop", "koi_swim",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -32,7 +32,7 @@ ExitAnimation = Literal[
     "space_fold", "water_refraction", "mirror_flip",
     "lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse",
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
-    "petal_burst",
+    "petal_burst", "butterfly_flight", "dandelion_drift", "bubble_pop", "koi_swim",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -71,6 +71,10 @@ VISUAL_EXIT_LABELS = {
     "bell_echo": "平安夜钟声",
     "feather_burst": "羽毛爆散",
     "petal_burst": "花瓣爆散",
+    "butterfly_flight": "蝶群纷飞",
+    "dandelion_drift": "蒲公英飘散",
+    "bubble_pop": "泡沫幻灭",
+    "koi_swim": "锦鲤游散",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",

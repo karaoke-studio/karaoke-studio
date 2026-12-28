@@ -28,6 +28,18 @@ def test_desktop_environment_preserves_explicit_linux_window_system(monkeypatch,
     assert os.environ["QT_QPA_PLATFORM"] == selection
 
 
+def test_quick_surface_rounds_half_pixels_like_the_skia_scene():
+    from PyQt6.QtCore import QObject
+    from krok_helper.subtitle_render.frontend.preview.skia_quick_surface import SkiaQuickSurface
+
+    canvas = SkiaQuickSurface()
+    canvas.renderer = QObject()
+    for w, h, expected in ((640, 360, (793, 446)), (360, 640, (446, 793))):
+        canvas.set_subtitle_texture_size(w, h, 1.23828125)
+        assert (canvas.renderer.property('fixedColorBufferWidth'),
+                canvas.renderer.property('fixedColorBufferHeight')) == expected
+
+
 LOAD_MODULE = r"""
 import sys
 from PyQt6.QtCore import QT_VERSION_STR, QUrl
@@ -815,6 +827,14 @@ effect_styles = {
                           decoration_kind='shadow', shadow_offset_x=6, shadow_offset_y=5),
     'iridescent-dust': dict(entry_anim='iridescent_dust', exit_anim='iridescent_dust',
                             entry_lead_ms=400, exit_fade_ms=600),
+    'butterfly-flight': dict(entry_anim='butterfly_flight', exit_anim='butterfly_flight',
+                             entry_lead_ms=400, exit_fade_ms=600),
+    'dandelion-drift': dict(entry_anim='dandelion_drift', exit_anim='dandelion_drift',
+                            entry_lead_ms=400, exit_fade_ms=600),
+    'bubble-pop': dict(entry_anim='bubble_pop', exit_anim='bubble_pop',
+                       entry_lead_ms=400, exit_fade_ms=600),
+    'koi-swim': dict(entry_anim='koi_swim', exit_anim='koi_swim',
+                     entry_lead_ms=400, exit_fade_ms=600),
     'petal-burst': dict(entry_anim='petal_burst', exit_anim='petal_burst',
                         entry_lead_ms=400, exit_fade_ms=600),
     'feather-burst': dict(entry_anim='feather_burst', exit_anim='feather_burst',
@@ -1025,6 +1045,10 @@ if '--compare-export' in sys.argv:
         'text-scramble': {3: 50, 14: 233, 48: 800, 92: 1533, 113: 1883},
         'iridescent-dust': {12: 200, 20: 333, 48: 800, 93: 1550, 102: 1700},
         'feather-burst': {12: 200, 21: 350, 48: 800, 88: 1467, 102: 1700},
+        'butterfly-flight': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
+        'dandelion-drift': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
+        'bubble-pop': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
+        'koi-swim': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
         'petal-burst': {12: 200, 20: 333, 48: 800, 93: 1550, 102: 1700},
         'particle-pair': {18: 300, 57: 950, 108: 1800},
         'faded-scanline-particles': {18: 300, 30: 500, 57: 950, 105: 1750},
@@ -1084,7 +1108,9 @@ if '--compare-export' in sys.argv:
         process.configure(track, style, width=640, height=360, fps=60, duration_ms=2000, extra_tracks=extra_tracks,
                           audio_visualizer=visualizer)
         preview_reference = process
-        if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst', 'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
+        if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
+                                        'butterfly-flight', 'dandelion-drift', 'bubble-pop', 'koi-swim',
+                                        'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle',
@@ -1231,7 +1257,9 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
     assert "Quick, offscreen GPU and export pipe compared" in result
 
 
-@pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst', 'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+@pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
+                                     'butterfly-flight', 'dandelion-drift', 'bubble-pop', 'koi-swim',
+                                     'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                                      'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                                      'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                                      'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',
@@ -1243,7 +1271,9 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
                                      'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'],
-                         ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst', 'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+                         ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
+                              'butterfly-flight', 'dandelion-drift', 'bubble-pop', 'koi-swim',
+                              'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                               'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',

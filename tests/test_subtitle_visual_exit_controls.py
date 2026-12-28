@@ -117,7 +117,10 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
             widget.deleteLater()
 
 
-@pytest.mark.parametrize("effect", ("text_scramble", "feather_burst", "petal_burst"))
+@pytest.mark.parametrize("effect", (
+    "text_scramble", "feather_burst", "petal_burst",
+    "butterfly_flight", "dandelion_drift", "bubble_pop", "koi_swim",
+))
 def test_animation_selection_and_saved_duration(qapp, effect):
     panel = PropertyPanel()
     try:
