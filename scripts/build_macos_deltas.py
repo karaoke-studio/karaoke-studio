@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
 import hashlib
@@ -24,9 +23,11 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from krok_helper.updater.macos_feed import (
-    ASSET_NAME, DELTA_ASSET_NAME, FEED_NAME, MAX_DELTAS, MacDelta,
+    ASSET_NAME, DELTA_ASSET_NAME, FEED_NAME, MAX_DELTAS, MacDelta, MacFeed,
     macos_versions, parse_feed, render_feed,
 )
+from krok_helper.updater.macos_chain import Chain, Hop, write_install_archive
+from krok_helper.updater_v2 import MAX_CHAIN_VERSIONS
 from scripts.build_macos_appcast import sign_file
 from scripts.update_macos_version import read_app_version
 
@@ -57,6 +58,26 @@ def select_baselines(releases: list[dict], version: str) -> list[dict]:
         if asset and any(a['name'] == FEED_NAME for a in assets):
             selected[key] = {'version': tag[1:], 'asset': asset}
     return [selected[key] for key in sorted(selected, reverse=True)[:MAX_DELTAS]]
+
+
+def sign_chain(feed: MacFeed, chain: Chain, work: Path, sdk: Path, public: str, private: str) -> MacFeed:
+    payload = work / 'chain.json'
+    encoded = chain.encode()
+    payload.write_bytes(encoded.encode())
+    return replace(feed, chain=encoded, chain_signature=sign_file(payload, sdk, public, private))
+
+
+def extend_chain(chain: Chain, previous: Chain, hop: Hop, target: Path, work: Path,
+                 sdk: Path, public: str, private: str) -> Chain:
+    hops = (*previous.hops, hop)[-(MAX_CHAIN_VERSIONS - 1):]
+    if len(hops) == 1:
+        return replace(chain, hops=hops)
+    # The client recreates this archive after applying multiple deltas.
+    # Sign it here only. It is never uploaded or signed by the client.
+    archive = work / 'install.zip'
+    write_install_archive(target, archive)
+    return replace(chain, hops=hops, archive_length=archive.stat().st_size,
+                   archive_signature=sign_file(archive, sdk, public, private))
 
 
 def fetch_releases() -> list[dict]:
