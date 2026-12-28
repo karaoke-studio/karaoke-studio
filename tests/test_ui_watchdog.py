@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -75,6 +77,58 @@ def test_thread_writes_hang_file_with_breadcrumbs(tmp_path: Path) -> None:
     assert "recent log records" in text
     assert "导出开始 project.yurika" in text
     assert "python thread stacks" in text
+
+
+def test_native_timeout_captures_a_stalled_watchdog(tmp_path: Path) -> None:
+    # The faulthandler timer is process-wide. Keep pytest's own timer intact.
+    script = """
+import ctypes
+import sys
+import time
+from pathlib import Path
+from krok_helper.logging_config import _enable_native_crash_log, get_native_crash_stream
+from krok_helper.ui_watchdog import UiWatchdog
+
+def hold_gil():
+    # PyDLL retains the GIL throughout a blocking native call.
+    if sys.platform == "win32":
+        ctypes.PyDLL("kernel32").Sleep(1000)
+    else:
+        ctypes.PyDLL(None).sleep(1)
+
+directory = Path(sys.argv[1])
+_enable_native_crash_log(directory)
+watchdog = UiWatchdog(directory, hard_timeout=0.3, check_interval=0.02,
+                      wall_gap=0.6, native_trace=get_native_crash_stream())
+watchdog.start()
+time.sleep(0.7)  # Missing UI heartbeat, but the Python monitor can still run.
+hold_gil()
+time.sleep(0.2)  # Let it rearm, then check that stop cancels the new timer.
+watchdog.stop()
+time.sleep(0.6)
+"""
+    subprocess.run([sys.executable, "-c", script, str(tmp_path)], check=True, timeout=20)
+
+    assert len(list(tmp_path.glob("hang-*.log"))) == 1
+    trace = (tmp_path / "native-crash.log").read_text(encoding="utf-8")
+    assert "main_thread=0x" in trace
+    assert trace.count("Timeout") == 1
+    assert "in hold_gil" in trace
+
+
+def test_unavailable_native_timer_does_not_disable_ui_dumps(tmp_path, monkeypatch) -> None:
+    def unavailable(*args, **kwargs):
+        raise OSError("cannot start timer")
+
+    monkeypatch.setattr(ui_watchdog.faulthandler, "dump_traceback_later", unavailable)
+    with (tmp_path / "trace").open("w") as stream:
+        watchdog = _watchdog(tmp_path, hard_timeout=0.1, check_interval=0.01, native_trace=stream)
+        watchdog.start()
+        try:
+            time.sleep(0.4)
+        finally:
+            watchdog.stop()
+    assert len(list(tmp_path.glob("hang-*.log"))) == 1
 
 
 def test_breadcrumbs_are_redacted_like_the_main_log(tmp_path: Path) -> None:

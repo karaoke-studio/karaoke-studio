@@ -176,6 +176,11 @@ def get_active_log_dir() -> Path:
     return get_log_dir()
 
 
+def get_native_crash_stream() -> TextIO | None:
+    """Borrow the process-lifetime faulthandler stream if logging enabled it."""
+    return _crash_stream
+
+
 def get_session_id() -> str:
     """Return the id shared by every log record written by this process run."""
 
@@ -293,7 +298,9 @@ def _enable_native_crash_log(log_dir: Path) -> None:
         _rotate_plain_file(crash_path)
         _crash_stream = crash_path.open("a", encoding="utf-8", buffering=1)
         _crash_stream.write(
-            f"\n===== session pid={os.getpid()} version={APP_VERSION} executable={sys.executable} =====\n"
+            f"\n===== session pid={os.getpid()} version={APP_VERSION} "
+            f"session={get_session_id()} main_thread=0x{threading.main_thread().ident:08x} "
+            f"executable={sys.executable} =====\n"
         )
         _crash_stream.flush()
         faulthandler.enable(file=_crash_stream, all_threads=True)

@@ -306,6 +306,26 @@ def test_crash_log_rotations_are_bundled(tmp_path: Path, monkeypatch) -> None:
     assert "native-crash.log.1" in report
 
 
+def test_native_timeout_stacks_are_redacted_only_in_bundle(tmp_path, monkeypatch):
+    log_dir, _ = _fixture(tmp_path, monkeypatch)
+    names = ("native-crash.log", "native-crash.log.1")
+    raw = (
+        f'Timeout (0:00:12)!\n  File "{Path.home() / "editor.py"}", line 32 in edit\n'
+        "https://example.test/?token=never-share\n"
+    )
+    for name in names:
+        (log_dir / name).write_text(raw, encoding="utf-8")
+
+    result = bundle.create_diagnostics_bundle(destination=tmp_path / "out")
+
+    with zipfile.ZipFile(result.path) as archive:
+        for name in names:
+            text = archive.read(name).decode("utf-8")
+            assert "Timeout" in text and "editor.py" in text
+            assert str(Path.home()) not in text and "never-share" not in text
+            assert (log_dir / name).read_text(encoding="utf-8") == raw
+
+
 def test_rotations_do_not_hide_missing_current_logs(tmp_path, monkeypatch):
     log_dir, _ = _fixture(tmp_path, monkeypatch)
     (log_dir / "lin-k-lyrics.log").unlink()

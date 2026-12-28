@@ -402,6 +402,11 @@ def _add_file(
         return None
 
 
+def _sanitize_native_log(text: str) -> str:
+    # faulthandler writes timeout and crash traces directly to the descriptor.
+    return _redact_sensitive_text(redact_local_paths(text))
+
+
 def _sanitize_updater_log(text: str) -> str:
     # 独立更新器的 FileHandler 不经过主程序的 _SafeFormatter。
     text = re.sub(r"(?i)((?:https?|socks[45]h?)://)[^/\s]+@", r"\1<redacted>@", text)
@@ -515,7 +520,10 @@ def _create_zip(
             # 日志如果出现，必须在 report.txt 里一眼能看到。
             included: list[tuple[str, int]] = []
             for arcname, source, tail in sources:
-                size = _add_file(archive, errors, notes, arcname, source, tail=tail)
+                size = _add_file(
+                    archive, errors, notes, arcname, source, tail=tail,
+                    sanitize=_sanitize_native_log if source in crash_files else None,
+                )
                 if size is not None:
                     included.append((arcname, size))
             _safe(

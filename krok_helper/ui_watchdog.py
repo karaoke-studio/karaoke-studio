@@ -11,9 +11,9 @@
 
 两个已知边界：
 
-* 快照本身要拿 GIL。UI 线程若卡在**持有 GIL 的 C 调用**里（个别 GPU/驱动接口
-  会这样做），看门狗线程既跑不到判定也 dump 不出来，这种情况不会有
-  ``hang-*.log``，只能靠 native 崩溃日志或用户描述定位。
+* 持有 GIL 的 C 调用卡住时，连看门狗线程也无法执行。GUI 开启原生崩溃日志后，
+  看门狗会定期重置 faulthandler 的原生计时器。看门狗自身停顿时，计时器直接
+  将 Python 线程栈写入 ``native-crash.log``。这类 Timeout 也可能来自系统挂起。
 * ``HARD_TIMEOUT_SECONDS`` 是"多久没心跳"而不是"多久没响应"。GUI 线程上合法
   的同步长任务（例如大工程初始化）超过阈值也会落一份卡死快照；它是诊断素材，
   不是断言，不要据此判定缺陷。
@@ -30,12 +30,13 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TextIO
 
 from krok_helper.config import APP_VERSION
 from krok_helper.logging_config import (
     _redact_sensitive_text,
     get_active_log_dir,
+    get_native_crash_stream,
     get_session_id,
     redact_local_paths,
 )
@@ -82,11 +83,13 @@ class UiWatchdog:
         check_interval: float = CHECK_INTERVAL_SECONDS,
         wall_gap: float = WALL_GAP_SECONDS,
         breadcrumb_limit: int = BREADCRUMB_LIMIT,
+        native_trace: TextIO | None = None,
     ) -> None:
         self._log_dir = Path(log_dir) if log_dir is not None else get_active_log_dir()
         self._hard_timeout = float(hard_timeout)
         self._check_interval = float(check_interval)
         self._wall_gap = float(wall_gap)
+        self._native_trace = native_trace
         self._beat = time.monotonic()
         self._wall = time.time()
         self._hard_hits = 0
@@ -179,10 +182,35 @@ class UiWatchdog:
         return age
 
     def _run(self) -> None:
-        while not self._stop_event.wait(self._check_interval):
-            age = self._evaluate(time.monotonic(), time.time())
-            if age is not None:
-                self._dump(age)
+        # Refresh from the monitor, not the UI. A normal UI stall still gets
+        # just the richer hang snapshot. If the monitor itself stops running,
+        # CPython can write the stacks without the GIL after 8–12 s by default.
+        stream = self._native_trace
+        refresh_interval = self._hard_timeout / 2
+        next_refresh = 0.0
+        armed = False
+        try:
+            while not self._stop_event.is_set():
+                now = time.monotonic()
+                if stream is not None and now >= next_refresh:
+                    try:
+                        faulthandler.dump_traceback_later(
+                            self._hard_timeout + refresh_interval, file=stream
+                        )
+                    except Exception:
+                        stream = None
+                        log.warning("无法启用看门狗停顿时的线程栈记录", exc_info=True)
+                    else:
+                        armed = True
+                        next_refresh = now + refresh_interval
+                if self._stop_event.wait(self._check_interval):
+                    break
+                age = self._evaluate(time.monotonic(), time.time())
+                if age is not None:
+                    self._dump(age)
+        finally:
+            if armed:
+                faulthandler.cancel_dump_traceback_later()
 
     def _dump(self, age: float) -> None:
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -254,7 +282,7 @@ def install_ui_watchdog(app, log_dir: Path | str | None = None) -> UiWatchdog:
 
     from PyQt6.QtCore import QTimer
 
-    watchdog = UiWatchdog(log_dir)
+    watchdog = UiWatchdog(log_dir, native_trace=get_native_crash_stream())
     handler = _BreadcrumbHandler(watchdog.breadcrumb)
     logging.getLogger().addHandler(handler)
     watchdog._handler = handler
