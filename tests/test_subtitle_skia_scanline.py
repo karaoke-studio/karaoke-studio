@@ -860,7 +860,11 @@ def test_faded_scanline_with_gradient_volume_on_a_track_without_ruby(binary, rea
     with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         configure(process, ir)
         frames, _ = collect(process, times)
-    assert frames[0][180:, :, 3].any() and not frames[0][:180, :, 3].any()
+        # Hearts above the main track's ruby can cross the midline before the side track enters.
+        configure(process, ir_for(binary, (track, style)))
+        main_only, _ = collect(process, times[:1], generation=2)
+    assert frames[0][180:, :, 3].any()
+    assert np.array_equal(frames[0], main_only[0])
     assert np.array_equal(frames[1], frames[-1])
     assert not np.array_equal(frames[2][:180], frames[3][:180])
     # Inspect the left-of-text bars on the secondary track during the line's fade-in.
