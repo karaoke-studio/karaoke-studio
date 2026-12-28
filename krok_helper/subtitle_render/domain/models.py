@@ -1575,6 +1575,7 @@ class Style:
     image_position: str = "before"
     image_size_pct: int = 85
     image_strength_pct: int = 100
+    image_scope: str = "run"
 
     entry_anim: EntryAnimation = "fade"
     """入场动画：none / fade / slide_in / rise / char_fade / char_drip / spin_flip / utopia

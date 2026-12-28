@@ -10,7 +10,7 @@ from krok_helper.subtitle_render.domain.models import Style, style_for_track
 from krok_helper.subtitle_render.domain.timing import (
     TimingLine, TimingTrack, line_visible_chars, timing_line_start_ms,
 )
-from krok_helper.subtitle_render.engine.role_effects import role_effects_for_line
+from krok_helper.subtitle_render.engine.role_effects import decoration_context_for_row, role_effects_for_line
 from krok_helper.subtitle_render.engine.layout.display.section_edges import (
     apply_section_edge_animation, section_edge_line_flags,
 )
@@ -118,6 +118,7 @@ def line_lyric(style: Style, track: TimingTrack, row: int, effects: LineEffects)
     )
     line = replace(
         source, track_line_index=0, layout_index=0, singer_id=None, wipe_reverse=effects.wipe_reverse,
+        decoration_context=decoration_context_for_row(track, look, row),
         animation_override=None, post_filter_override=None, volume_head_override=None, lit_head_override=None,
     )
     index = row if source.track_line_index is None else source.track_line_index

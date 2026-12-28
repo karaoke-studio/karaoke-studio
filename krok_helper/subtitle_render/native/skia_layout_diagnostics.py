@@ -22,6 +22,7 @@ from krok_helper.subtitle_render.engine.layout.line.skia_vertical import use_ver
 from krok_helper.subtitle_render.engine.layout.plan.skia_cache import SkiaLayoutCache
 from krok_helper.subtitle_render.engine.layout.plan.skia_plan import prepare_skia_layout
 from krok_helper.subtitle_render.engine.render.linear_paints import linear_paint_style
+from krok_helper.subtitle_render.engine.role_effects import with_decoration_context
 from .sidecar import NativeRendererError
 from .skia_font_preparation import SkiaFontPreparationCache, iter_prepare_skia_fallbacks
 from .skia_fonts import SkiaFontResolver
@@ -40,7 +41,9 @@ def skia_editor_source(track, style):
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
             style = replace(style, lower_ruby_enabled=False, right_to_left=False)
-    return track, snapshot_lower_romaji_options(style)
+    # Geometry indexes lines by identity. Add decoration context before the
+    # editor and layout preparation start sharing these lines.
+    return with_decoration_context(track, style), snapshot_lower_romaji_options(style)
 
 
 class SkiaEditorMetrics:

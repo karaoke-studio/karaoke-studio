@@ -464,6 +464,7 @@ class LineAnimationOverride:
     image_position: str = "before"
     image_size_pct: int = 85
     image_strength_pct: int = 100
+    image_scope: str = "run"
 
 
 # 与逐行滤镜一起定义目录，让工程读取器和界面使用同一套稳定 ID。
@@ -732,6 +733,13 @@ class LinePostFilterOverride:
         return not any(entry.enabled for entry in self.filters)
 
 
+@dataclass(frozen=True)
+class DecorationContext:
+    """渲染和单行试播使用的原轨上下文，不写入工程。空角色名代表未分色的正文。"""
+
+    section_head: bool
+    previous_role: str | None
+
 @dataclass
 class TimingLine:
     """一行歌词（可能为空行——保留用户排版意图）。"""
@@ -803,6 +811,7 @@ class TimingLine:
     独立控制形状灯组（两模块可在同一行分别覆盖）。"""
     post_filter_override: Optional[LinePostFilterOverride] = None
     """本行的画面后期；未指定时随全局滤镜和参数实时变化。"""
+    decoration_context: DecorationContext | None = field(default=None, kw_only=True, repr=False)
 
 
 @dataclass(frozen=True)

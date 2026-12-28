@@ -10,6 +10,7 @@ from ..display.section_edges import section_edge_context
 from ..display.skia_collision import SkiaCollisionGeometry
 from ..display.skia_schedule import display_lines
 from ..line.style import style_for_line
+from ...role_effects import with_decoration_context
 from ...ruby.skia_geometry import prepare_ruby_geometry
 from ...ruby.skia_vertical import PreparedVerticalReadings, prepare_vertical_readings
 from ..line.skia_vertical import validate_vertical_columns
@@ -32,6 +33,7 @@ class PreparedSkiaLayout:
 
 def prepare_skia_layout(track, style, *, measure, resolve_font, dpr=1, cache=None, **plan_kwargs):
     with layout_pass(), font_snapshot(resolve_font):
+        track = with_decoration_context(track, style)
         section_edge_context(track, style)
         styles = [style_for_line(style, line) for line in track.lines]
         validate_vertical_columns(style, styles)

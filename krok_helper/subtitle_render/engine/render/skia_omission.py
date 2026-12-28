@@ -265,7 +265,9 @@ def _prepare_decorations(inputs: SceneInputs, notices: list[SourceMessage]) -> S
     """Only active decorations can affect layout. Skip broken paths before measuring."""
     from ..layout.layout_context import layout_pass
     from ..layout.line.style import style_for_line
-    from ..role_effects import role_runs
+    from ...domain.models import style_for_track
+    from ..guide.semantics import render_line_with_guide_symbols
+    from ..role_effects import role_runs, with_decoration_context
 
     style = inputs.style
     tracks = (inputs.track, *inputs.extras)
@@ -274,13 +276,15 @@ def _prepare_decorations(inputs: SceneInputs, notices: list[SourceMessage]) -> S
             or any(line.animation_override and line.animation_override.image_path
                    for track in tracks for line in track.lines)):
         return inputs
+    def active_images(track):
+        look = style_for_track(style, track)
+        for line in with_decoration_context(track, look).lines:
+            for run in role_runs(render_line_with_guide_symbols(line), style_for_line(look, line)):
+                if run.effect.image_path:
+                    yield run.effect.image_path
+
     with layout_pass():
-        paths = dict.fromkeys(
-            run.effect.image_path
-            for track in tracks for line in track.lines
-            for run in role_runs(line, style_for_line(style, line))
-            if run.effect.image_path
-        )
+        paths = dict.fromkeys(path for track in tracks for path in active_images(track))
     missing = set()
     for path in paths:
         if (issue := role_image_issue(path)) is not None:
