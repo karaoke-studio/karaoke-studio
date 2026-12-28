@@ -106,6 +106,7 @@ private:
         VisualExit visualEntry, visualExit;
         TextScramble scramble;
         std::vector<SkRect> transitionCells; // 按书写顺序排列，相对整行绘制框。
+        std::vector<FeatherSeed> feathers;
         CharacterFade characterFade;
         CharacterGeometry characterGeometry;
         bool rubyGeometryComposition = false;

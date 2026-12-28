@@ -265,6 +265,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("water_mist", "水波凝聚", "水波凝聚"),
     ("stardust", "星尘消散", "星尘消散"),
     ("iridescent_dust", "幻彩星尘", "幻彩星尘"),
+    ("feather_burst", "羽毛爆散", "羽毛爆散"),
     ("bell_echo", "平安夜钟声", "平安夜钟声"),
 ])
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):

@@ -347,6 +347,10 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                     for (const auto& layer : group.phases) line.paintBounds.join(layer.sourceBounds());
         }
         if (!line.paintBounds.isEmpty()) line.paintBounds.outset(1.f, 1.f);
+        if (line.visualEntry.kind == VisualExitKind::FeatherBurst || line.visualExit.kind == VisualExitKind::FeatherBurst) {
+            const auto& burst = line.visualEntry.kind == VisualExitKind::FeatherBurst ? line.visualEntry : line.visualExit;
+            line.feathers = VisualExit::prepareFeathers(source, line.transitionInk, burst.fontPx);
+        }
         if (line.visualEntry.usesCellBounds() || line.visualExit.usesCellBounds()) {
             for (const auto& cell : source.cells) {
                 const auto box = cell.bitmap ? cell.bitmap->box : cell.path.getBounds();
@@ -611,7 +615,8 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
         || line.characterGeometry.inWindow(time, line.startMs, line.endMs)
         || line.characterFade.side(time, line.startMs, line.endMs) != 0;
     const SkRect frame = SkRect::MakeWH(float(width_), float(height_));
-    const SkRect visible = canvas.getLocalClipBounds().makeOutset(2.f * em, 2.f * em);
+    const float reach = (effect.kind == VisualExitKind::FeatherBurst ? 4.5f : 2.f) * em;
+    const SkRect visible = canvas.getLocalClipBounds().makeOutset(reach, reach);
     // 变换视口下可见的原始文字可能位于标准画布以外；取逆映射后的视口，给飞入的碎片留边。
     SkRect region = fullLine ? (viewport_.isIdentity() || noiseLevel < 64 ? frame : visible) : ink;
     if (!fullLine) {
@@ -651,7 +656,8 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
     if (effect.usesGlyphBounds() && !line.transitionInk.isEmpty())
         ink = line.transitionInk.makeOffset(pose.dx + placement.x(), pose.dy + placement.y());
     ink.offset(float(-capture.left()), float(-capture.top()));
-    effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area, line.transitionCells);
+    effect.composite(canvas, *image, ink, progress, line.vertical, line.wipeRightToLeft, area, line.transitionCells,
+                     line.feathers);
 }
 
 bool PreparedScene::hasContent(int tMs) const {

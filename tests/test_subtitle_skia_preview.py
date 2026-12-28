@@ -815,6 +815,8 @@ effect_styles = {
                           decoration_kind='shadow', shadow_offset_x=6, shadow_offset_y=5),
     'iridescent-dust': dict(entry_anim='iridescent_dust', exit_anim='iridescent_dust',
                             entry_lead_ms=400, exit_fade_ms=600),
+    'feather-burst': dict(entry_anim='feather_burst', exit_anim='feather_burst',
+                          entry_lead_ms=400, exit_fade_ms=600),
     'particle-pair': dict(entry_anim='petal', exit_anim='heart', entry_lead_ms=500, exit_fade_ms=600,
                           karaoke_anim='utopia', ruby_decoration_kind='none', stroke_width_px=4),
     'petal-sparkle': dict(entry_anim='petal', exit_anim='sparkle', entry_lead_ms=500, exit_fade_ms=600,
@@ -1002,7 +1004,7 @@ assert panel.current_subtitle_frame() is None
 if '--compare-export' in sys.argv:
     from types import SimpleNamespace
     import numpy as np
-    from PyQt6.QtCore import QSize, Qt
+    from PyQt6.QtCore import Qt
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_TRANSPARENT, RenderJob
     from krok_helper.subtitle_render.engine.renderer import _write_frames_skia
     from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess, SkiaSelection
@@ -1020,6 +1022,7 @@ if '--compare-export' in sys.argv:
         'dust-mist': {10: 167, 19: 317, 48: 800, 90: 1500, 102: 1700},
         'text-scramble': {3: 50, 14: 233, 48: 800, 92: 1533, 113: 1883},
         'iridescent-dust': {12: 200, 20: 333, 48: 800, 93: 1550, 102: 1700},
+        'feather-burst': {12: 200, 20: 333, 48: 800, 93: 1550, 102: 1700},
         'particle-pair': {18: 300, 57: 950, 108: 1800},
         'faded-scanline-particles': {18: 300, 30: 500, 57: 950, 105: 1750},
         'petal-sparkle': {18: 300, 57: 950, 108: 1800},
@@ -1040,7 +1043,11 @@ if '--compare-export' in sys.argv:
         transport.pause()
         transport.set_time(time_ms)
         wait_for(lambda: frames[-1] == time_ms)
-        grab = quick._canvas.renderer.grabToImage(QSize(640, 360))
+        # 先按实际预览纹理尺寸抓帧，再与离屏图一起缩到 640×360。按窗口尺寸抓取
+        # 会在非整数缩放下多插值一次，细小的羽枝等高频细节会被二次平滑。
+        item = quick._canvas.renderer
+        size = item.property('effectiveColorBufferSize')
+        grab = item.grabToImage(size / item.window().devicePixelRatio())
         assert grab is not None
         wait_for(lambda: not grab.image().isNull())
         image = grab.image().convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
@@ -1074,7 +1081,7 @@ if '--compare-export' in sys.argv:
         process.configure(track, style, width=640, height=360, fps=60, duration_ms=2000, extra_tracks=extra_tracks,
                           audio_visualizer=visualizer)
         preview_reference = process
-        if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
+        if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle',
@@ -1221,7 +1228,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
     assert "Quick, offscreen GPU and export pipe compared" in result
 
 
-@pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+@pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                                      'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                                      'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                                      'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',
@@ -1233,7 +1240,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
                                      'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'],
-                         ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+                         ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                               'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',

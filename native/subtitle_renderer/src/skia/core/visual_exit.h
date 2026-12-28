@@ -2,16 +2,22 @@
 #include "include/core/SkRect.h"
 #include <span>
 #include <string_view>
+#include <vector>
 
 class SkCanvas;
 class SkImage;
 
 namespace subtitle::skia {
+struct ResolvedLine;
+struct FeatherSeed {
+    SkPoint offset;  // 相对字面左上角，随页面与视口一起移动。
+    float length;
+};
 enum class VisualExitKind {
     None, Wind, Burn, Digital, Crystal, Crt, Glitch, Vhs, Hologram, Decode, Scramble, Pixelate, DimensionSlash,
     BlackHole, SpaceFold, WaterRefraction, MirrorFlip,
     LensFocus, LongExposure, Backlight, PrismDispersion, FilmBurn, Eclipse, InkBleed, PaperTear, NeonTube,
-    WaterMist, Stardust, IridescentDust, BellEcho
+    WaterMist, Stardust, IridescentDust, BellEcho, FeatherBurst
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -24,13 +30,15 @@ struct VisualExit {
     bool entering = false;
 
     static VisualExitKind fromId(std::string_view id);
+    static std::vector<FeatherSeed> prepareFeathers(const ResolvedLine&, const SkRect& ink, float em);
     float entryProgress(int timeMs, int displayStartMs) const;
     float exitProgress(int timeMs, int displayEndMs) const;
     bool usesGlyphBounds() const {
         return kind == VisualExitKind::FilmBurn || kind == VisualExitKind::Eclipse
             || kind == VisualExitKind::InkBleed || kind == VisualExitKind::PaperTear
             || kind == VisualExitKind::WaterMist || kind == VisualExitKind::Stardust
-            || kind == VisualExitKind::IridescentDust || kind == VisualExitKind::BellEcho;
+            || kind == VisualExitKind::IridescentDust || kind == VisualExitKind::BellEcho
+            || kind == VisualExitKind::FeatherBurst;
     }
     bool usesCellBounds() const {
         return kind == VisualExitKind::Decode || kind == VisualExitKind::NeonTube;
@@ -47,14 +55,17 @@ struct VisualExit {
             || kind == VisualExitKind::Eclipse || kind == VisualExitKind::InkBleed
             || kind == VisualExitKind::PaperTear || kind == VisualExitKind::NeonTube
             || kind == VisualExitKind::WaterMist || kind == VisualExitKind::Stardust
-            || kind == VisualExitKind::IridescentDust || kind == VisualExitKind::BellEcho;
+            || kind == VisualExitKind::IridescentDust || kind == VisualExitKind::BellEcho
+            || kind == VisualExitKind::FeatherBurst;
     }
     // source 与字形外框均使用截图局部坐标，碎屑始终取自当前笔画和注音的真实颜色。
     void composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
                    float progress, bool vertical, bool reverse, float gridBudgetArea,
-                   std::span<const SkRect> cells = {}) const;
+                   std::span<const SkRect> cells = {}, std::span<const FeatherSeed> feathers = {}) const;
 
 private:
+    void drawFeatherBurst(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical,
+                          std::span<const FeatherSeed>) const;
     void drawBellEcho(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical) const;
     void drawMistTransition(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,
                             bool vertical, bool reverse) const;

@@ -308,6 +308,49 @@ def test_iridescent_dust_sweep_cloud_and_last_stars(binary, target, direction):
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("vertical", (False, True))
+def test_feather_burst_opens_from_the_middle_then_drifts_beyond_the_ink(binary, target, vertical):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHH", [(2, "hi")])
+    # 唱前唱后用不同的纯色，避免把渐变画笔边缘的取整差异算作羽毛的位移。
+    sung_fill = replace(style.karaoke_colors.after, text=PaintFill(color="#FFFF8877"))
+    style = replace(style, font_size_px=50, ruby_font_size_px=20, ruby_gap_px=4, vertical=vertical,
+                    karaoke_colors=replace(style.karaoke_colors, after=sung_fill),
+                    viewport_offset_x=-180 if vertical else 0, scanline_enabled=False,
+                    entry_anim="feather_burst", exit_anim="feather_burst", entry_lead_ms=250, exit_fade_ms=600)
+    # 两端时长不同。消散进度 20%、60% 的帧应落在同一组羽毛上，保留当时的走字颜色。
+    times = (0, 100, 200, 250, 1500, 3900, 4020, 4260, 4400, 4500, 4260)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        frames, _ = collect(process, times)
+        plain = replace(style, entry_anim="none", exit_anim="none")
+        configure(process, upper_ir(binary, (track, plain), 1))
+        original, _ = collect(process, (250, 1500, 3900), generation=2)
+    empty, forming, closing, full, singing, sung, opening, flying, dim, off, replay = frames
+    assert not empty.any() and not off.any()
+    for actual, expected in zip((full, singing, sung), original, strict=True):
+        assert np.array_equal(actual, expected)
+    assert np.array_equal(flying, replay)
+    for a, b in ((forming, flying), (closing, opening)):
+        assert np.array_equal(a[..., 3], b[..., 3])
+        assert not np.array_equal(a, b)
+
+    # 先从中间剥开，两头仍是原笔画。散开后字面两侧都有羽毛，末尾只留渐暗的长羽。
+    ink = sung[..., 3] > 128
+    along, across = (0, 1) if vertical else (1, 0)
+    positions = np.nonzero(ink)[along]
+    u = (positions - positions.min()) / np.ptp(positions)
+    # 用字形的覆盖率测量剥离范围，避免半透明边缘 RGB 预乘取整的影响。
+    retained = sung[..., 3][ink] == opening[..., 3][ink]
+    assert retained[(u < .15) | (u > .85)].mean() > .80
+    assert retained[(u > .4) & (u < .6)].mean() < .15
+    original_span = np.nonzero(ink)[across]
+    flight = np.nonzero(flying[..., 3] > 48)[across]
+    assert flight.min() < original_span.min() - 5 and flight.max() > original_span.max() + 5
+    assert 0 < dim[..., 3].sum() < flying[..., 3].sum()
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_water_settles_then_a_ring_clears_the_middle_first(binary, target):
     _, base = sample()
     track, style = annotated_lyric(base.font_family, "HHHHHHH", [])

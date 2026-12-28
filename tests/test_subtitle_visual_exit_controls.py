@@ -117,14 +117,15 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
             widget.deleteLater()
 
 
-def test_text_scramble_selection_and_saved_duration(qapp):
+@pytest.mark.parametrize("effect", ("text_scramble", "feather_burst"))
+def test_animation_selection_and_saved_duration(qapp, effect):
     panel = PropertyPanel()
     try:
         panel.set_style(Style(exit_fade_ms=745))
         for combo in (panel._entry_anim_combo, panel._exit_anim_combo):
-            combo.setCurrentIndex(combo.findData("text_scramble"))
+            combo.setCurrentIndex(combo.findData(effect))
         restored = style_from_dict(style_to_dict(panel.subtitle_style))
-        assert restored.entry_anim == restored.exit_anim == "text_scramble"
+        assert restored.entry_anim == restored.exit_anim == effect
         assert restored.entry_lead_ms == panel._entry_lead_spin.value() == 1000
         assert restored.exit_fade_ms == panel._exit_fade_spin.value() == 745
         panel.set_style(replace(restored, entry_lead_ms=300))
@@ -138,9 +139,9 @@ def test_text_scramble_selection_and_saved_duration(qapp):
     try:
         for key in ("entry", "exit"):
             combo = editor.combos[key]
-            combo.setCurrentIndex(combo.findData("text_scramble"))
+            combo.setCurrentIndex(combo.findData(effect))
         saved = line_animation_override_from_dict(line_animation_override_to_dict(own()))
-        assert saved.entry_anim == saved.exit_anim == "text_scramble"
+        assert saved.entry_anim == saved.exit_anim == effect
         assert (saved.entry_duration_ms, saved.exit_duration_ms) == (1000, 680)
     finally:
         panel.close()
