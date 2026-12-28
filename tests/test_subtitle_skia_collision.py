@@ -85,7 +85,8 @@ def test_geometry_is_the_final_undecorated_main_ink_and_reuses_retimed_rows(bina
     assert len(geometry.cache)==2
 
 
-def test_cross_page_lift_includes_the_image_when_the_words_do_not_overlap(binary, grid):
+@pytest.mark.parametrize("paged", [True, False], ids=["pages", "legacy-single-row"])
+def test_cross_page_lift_includes_the_image_when_the_words_do_not_overlap(binary, grid, paged):
     """A fixed display window leaves only the incoming page free to move."""
     from krok_helper.subtitle_render.domain.models import LyricsLayout
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, TrackPage, TrackPagePlan, TrackSection
@@ -93,7 +94,7 @@ def test_cross_page_lift_includes_the_image_when_the_words_do_not_overlap(binary
     track, style = grid
     right = LyricsLayout(layout_id="right", line_alignments=["center"], line_offsets_x=[28],
                          line_y_position="center")
-    style = replace(style, line_alignments=["center"], line_offsets_x=[-28], line_y_position="center",
+    style = replace(style, dual_line_layout=paged, line_alignments=["center"], line_offsets_x=[-28], line_y_position="center",
                     layouts=[right], allow_inter_page_line_overlap=False, overlap_fallback_mode="lift")
     lines = [TimingLine(chars=[TimingChar("字", start)], end_ms=start + 500, layout_index=i,
                         display_start_override_ms=0, display_end_override_ms=3000)

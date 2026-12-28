@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Hashable, Protocol
 
+from krok_helper.subtitle_render.engine.layout.display.schedule import uses_page_schedule
 from krok_helper.subtitle_render.engine.layout.plan.model import LayoutOffsetWindow
 from krok_helper.subtitle_render.engine.layout.page.placement import (
     AxisOffsetWindow,
@@ -153,7 +154,7 @@ def resolve_page_offset_windows(
         # 「吃掉走字时长」不做页面平移避让（抬升画面）：残余冲突由时间
         # 守卫截短上一句或在渲染期顶掉解决；ForceBottom 行位上移不在此列。
         or style.overlap_fallback_mode == "displace"
-        or not style.dual_line_layout
+        or not uses_page_schedule(track, style)
     ):
         return {}
     cached = cached_page_offset_windows(logical_w, logical_h, track, style, metrics_identity=metrics_identity)

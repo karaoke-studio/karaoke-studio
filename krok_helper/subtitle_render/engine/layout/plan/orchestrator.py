@@ -8,6 +8,7 @@ from typing import Hashable, Protocol
 from krok_helper.subtitle_render.engine.layout.display.schedule import (
     display_schedule_from_items,
     single_line_display_schedule,
+    uses_page_schedule,
 )
 from krok_helper.subtitle_render.engine.guide import (
     render_line_with_guide_symbols,
@@ -217,7 +218,7 @@ def resolve_track_layout_plan(
         section_edge_context(track, style)
         display_style = display_style_for_signal_window(style)
         display_items: list[DisplayLine] = []
-        if display_style.dual_line_layout:
+        if uses_page_schedule(track, display_style):
             display_items = resolvers.display_lines(
                 track,
                 display_style,
