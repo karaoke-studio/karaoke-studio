@@ -1,13 +1,9 @@
 """Built-in presets for the per-line background strip (行背景带).
 
 The shipped assets live under ``assets/subtitle_render/band_presets``. Their
-metadata is kept here so the property panel, the QPainter renderer and the native
-IR serializer all read the same numbers.
+metadata is shared by the property panel and native IR serializer.
 
-静态预设是 PNG；动图预设（五线谱/星火/水泡）是**循环 animated WebP**——GIF 只有
-1 bit 透明，水泡那层 alpha≈70 的淡填充、星火的柔光只能靠点阵近似，还会撞上
-调色板/透明下标的老坑；WebP 是真 8 bit alpha，CPU 预览与 sidecar 都用
-``QImageReader`` 解码，两边像素一致。用户导入的素材仍然可以是 GIF/PNG。
+静态预设是 PNG，动图预设是带 8 bit alpha 的循环 WebP，按视频时间播放。
 """
 
 from __future__ import annotations
@@ -54,8 +50,11 @@ class BandPreset:
     default_tint_strength_pct: int = 100
     # 预设默认填充方式：花纹类用 cover（裁切），避免平铺让中段变密。
     default_fill_mode: str = "three_slice"
-    # 预设默认不透明度（五线谱/星火保持不透明，其余 50%）。
     default_opacity_pct: int = 50
+    # 字脚、两端有固定装饰的素材以正文为准，避免出现注音时整体放大。
+    include_ruby: bool = True
+    # 端景之间是一幅连续画面时，按行宽伸缩中段，避免截断后拼接。
+    default_mid_mode: str = ""
 
     @property
     def path(self) -> Path:
@@ -128,6 +127,27 @@ BAND_PRESETS: tuple[BandPreset, ...] = (
                default_opacity_pct=100),
     BandPreset("plain_round", "纯色圆角条", "plain_round.png",
                64, 64, 50, 50, 50, 50, tintable=True, default_tint="#2B3A55"),
+    BandPreset("water_echo", "水镜回声", "water_echo.webp",
+               96, 96, 0, 54, 96, 96, default_fill_mode="stretch",
+               default_opacity_pct=100, include_ruby=False),
+    BandPreset("aurora", "极光薄纱", "aurora.webp",
+               140, 140, 24, 36, 150, 150, default_fill_mode="stretch",
+               default_opacity_pct=100),
+    BandPreset("blossom", "花枝摇曳", "blossom.webp",
+               174, 174, 14, 22, 149, 149, default_opacity_pct=100, include_ruby=False,
+               default_mid_mode="stretch"),
+    BandPreset("ink_hills", "远山入画", "ink_hills.webp",
+               178, 178, 22, 24, 142, 142, default_opacity_pct=100, include_ruby=False,
+               default_mid_mode="stretch"),
+    BandPreset("last_train", "末班电车", "last_train.webp",
+               108, 108, 14, 31, 112, 112, default_fill_mode="stretch",
+               default_opacity_pct=100, include_ruby=False),
+    BandPreset("light_sticks", "应援灯海", "light_sticks.webp",
+               96, 96, 0, 46, 103, 103, default_fill_mode="stretch",
+               default_opacity_pct=100, include_ruby=False),
+    BandPreset("sun_dust", "逆光浮尘", "sun_dust.webp",
+               108, 108, 26, 26, 115, 115, default_fill_mode="stretch",
+               default_opacity_pct=100),
 )
 
 _BY_ID = {preset.preset_id: preset for preset in BAND_PRESETS}

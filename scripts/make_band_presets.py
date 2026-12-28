@@ -3,10 +3,10 @@
 
 产出：
   1. 预设素材 -> krok_helper/assets/subtitle_render/band_presets/
-     静态预设是 PNG；动图预设（五线谱/星火/水泡）是循环 animated WebP。
+     静态预设是 PNG；动图预设是循环 animated WebP。
   2. 评审用预览图（7 张）-> %TEMP%/lin-k-band-preview/
 
-依赖：Pillow + numpy（仅开发机需要，运行时不用）。
+依赖：Pillow + numpy + PyQt6。仅生成素材时使用，不参与运行时绘制。
 用法：
   python scripts/make_band_presets.py
   $env:BAND_PREVIEW_TAG="v11"; python scripts/make_band_presets.py
@@ -17,6 +17,7 @@ import math
 import os
 import pathlib
 import random
+import sys
 import tempfile
 from pathlib import Path
 
@@ -947,8 +948,12 @@ def check_animated_asset(path, total_ms=None, expect_translucent=False):
     if not frames:
         raise AssertionError("%s has no frames" % path)
     first = np.asarray(frames[0])
-    same = np.array_equal(first, np.asarray(frames[-1]))
+    # Lossless WebP may replace RGB beneath alpha=0 in a delta frame.
+    # Compare every alpha and every visible RGB component, including glows.
+    last = np.asarray(frames[-1])
     alpha = first[..., 3]
+    same = (np.array_equal(alpha, last[..., 3])
+            and np.array_equal(first[alpha != 0], last[alpha != 0]))
     translucent = bool(((alpha > 0) & (alpha < 255)).any())
     print("  loop-check %-36s frames=%3d first==last=%-5s alpha=%s total=%dms"
           % (path.name, len(frames), same,
@@ -972,7 +977,7 @@ def _require_non_empty_asset(image, name):
 
 
 def register(preset_id, label, builder, height_pct, tintable=False, default_tint=None,
-             feather_px=0.0, animated=False, frame_ms=None):
+             feather_px=0.0, animated=False, frame_ms=None, fill_mode="three_slice", mid_mode="repeat"):
     built = builder()
     clef_name = ""
     if animated:
@@ -1042,7 +1047,7 @@ def register(preset_id, label, builder, height_pct, tintable=False, default_tint
                         "static_name": static_name,
                         "dynamic_only_name": dynamic_only_name,
                         "no_notes_name": no_notes_name,
-                        "animated": True})
+                        "animated": True, "fill_mode": fill_mode, "mid_mode": mid_mode})
         return
     if len(built) == 5:
         image, L, R, lines, clef_layer = built
@@ -1115,7 +1120,7 @@ def three_slice(src, cap_l, cap_r, band_w, band_h, mid_mode="repeat"):
         if mid_mode == "repeat":
             tw = mid.width
             tiles = int(math.ceil((mid_w / s) / tw)) + 2
-            strip = new(tw * tiles)
+            strip = new(tw * tiles, src.height)
             for i in range(tiles):
                 strip.alpha_composite(mid, (i * tw, 0))
             strip = strip.resize((max(int(round(strip.width * s)), 1), band_h),
@@ -1200,8 +1205,11 @@ def sheet_gallery():
         d.text((pad, y + 34), "preset:%s   caps %d / %d   默认带高 %d%%" % (
             preset["id"], preset["cap_l"], preset["cap_r"], preset["height_pct"]),
             font=font(16), fill=(136, 152, 178, 255))
-        band = three_slice(asset(preset), preset["cap_l"], preset["cap_r"],
-                           band_w, band_h)
+        if preset.get("fill_mode") == "stretch":
+            band = asset(preset).resize((band_w, band_h), Image.LANCZOS)
+        else:
+            band = three_slice(asset(preset), preset["cap_l"], preset["cap_r"],
+                               band_w, band_h, preset.get("mid_mode", "repeat"))
         bx, by = (w - band_w) // 2, y + 74
         if preset["id"] in DARK_TEXT_PRESETS:
             draw_still(canvas, bx - 70, by - 14, band_w + 140, band_h + 28)
@@ -1243,9 +1251,10 @@ def sheet_detail():
     d.text((50, 36), "端点细节 2×", font=font(36, True), fill=(255, 255, 255, 255))
     for i, preset in enumerate(PRESETS):
         x = 50 + i * cell_w
-        cap = asset(preset).crop((0, 0, preset["cap_l"], H))
+        img = asset(preset)
+        cap = img.crop((0, 0, preset["cap_l"], img.height))
         scale = min(2.0, (cell_w - 46) / preset["cap_l"])
-        cap = cap.resize((int(preset["cap_l"] * scale), int(H * scale)), Image.LANCZOS)
+        cap = cap.resize((int(preset["cap_l"] * scale), int(img.height * scale)), Image.LANCZOS)
         if preset["id"] in DARK_TEXT_PRESETS:
             draw_still(canvas, x, 120, cap.width, cap.height)
         canvas.alpha_composite(cap, (x, 120))
@@ -1260,7 +1269,7 @@ def sheet_assets():
     items = []
     for preset in PRESETS:
         img = asset(preset)
-        items.append((preset, img.resize((int(img.width * scale), int(H * scale)),
+        items.append((preset, img.resize((int(img.width * scale), int(img.height * scale)),
                                          Image.LANCZOS)))
     total_w = sum(item[1].width for item in items) + gap * (len(items) - 1) + pad * 2
     h = 360
@@ -1408,6 +1417,20 @@ def seam_report(preset):
     return ratio
 
 
+def register_ambient_presets():
+    """独立循环的风景与光效。切片宽度和名称以产品预设表为准。"""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from krok_helper.subtitle_render.domain.band_presets import band_preset
+    from scripts.ambient_band_art import LOOPS, animation
+
+    for name, (draw, count, delay) in LOOPS.items():
+        spec = band_preset(name)
+        register(name, spec.label, lambda: (animation(draw, count), spec.cap_left_px, spec.cap_right_px),
+                 100 + spec.pad_top_px + spec.pad_bottom_px, animated=True, frame_ms=delay,
+                 fill_mode=spec.default_fill_mode, mid_mode=spec.default_mid_mode or "repeat")
+
+
 def main() -> None:
     """生成全部预设素材与评审图（直接运行本脚本时执行）。"""
     register("staff_scroll", "五线谱 · 卷轴", build_staff_scroll, 160, animated=True)
@@ -1415,6 +1438,7 @@ def main() -> None:
     register("diagonal", "斜纹缎带", build_diagonal, 100, True, "#3EC6E0", feather_px=4.0)
     register("bubbles", "水泡", build_bubbles, 125, animated=True)
     register("plain_round", "纯色圆角条", build_plain_round, 100, True, "#2B3A55", feather_px=4.0)
+    register_ambient_presets()
 
     sheet_assets()
     sheet_gallery()

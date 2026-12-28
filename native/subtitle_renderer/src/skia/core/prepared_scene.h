@@ -72,6 +72,7 @@ private:
         ResolvedLine::TitlePlacement titlePlacement;
         SkPoint translationAt(int timeMs) const;
         SkRect lineBand = SkRect::MakeEmpty();
+        sk_sp<SkShader> bandReflection;
         LineBandTransition lineBandTransition;
         std::vector<PreparedWipeGroup> rubyGroups;
         bool noWipe = false;

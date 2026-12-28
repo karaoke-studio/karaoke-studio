@@ -4,6 +4,7 @@
 #include "include/core/SkImage.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkRect.h"
+#include "include/core/SkShader.h"
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -11,6 +12,7 @@
 class SkCanvas;
 
 namespace subtitle::skia {
+struct ResolvedCell;
 struct LineBandTransition {
     int inMs = 0, outMs = 0;
     CharacterMotion::Timing character;
@@ -51,14 +53,17 @@ struct LineBandTexture {
     std::vector<Frame> animation;
     std::optional<Stroke> stroke;
     std::optional<Blur> shadow, glow;
+    bool waterEcho = false;
 
     void prepareMiddle();
     void validateEffectBounds(const SkRect&) const;
-    void draw(SkCanvas&, const SkRect& destination, float alpha, int timeMs) const;
+    sk_sp<SkShader> prepareReflection(const std::vector<ResolvedCell>&, const SkRect&) const;
+    void draw(SkCanvas&, const SkRect& destination, float alpha, int timeMs,
+              const sk_sp<SkShader>& reflection = {}) const;
 
 private:
-    void drawContent(SkCanvas&, const SkRect&, float alpha, int timeMs) const;
-    void drawDecorated(SkCanvas&, const SkRect&, float alpha, int timeMs) const;
+    void drawContent(SkCanvas&, const SkRect&, float alpha, int timeMs, const sk_sp<SkShader>&) const;
+    void drawDecorated(SkCanvas&, const SkRect&, float alpha, int timeMs, const sk_sp<SkShader>&) const;
     void drawLayer(SkCanvas&, const sk_sp<SkImage>&, const sk_sp<SkImage>& middle,
                    const SkRect& destination, float alpha) const;
 };

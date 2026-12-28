@@ -96,11 +96,17 @@ def write_line_band(ir, style, prepared, *, width, height):
                 if ink_top is not None:
                     top = min(top, _reading_ink_top(group, ink_top))
         y = at.baseline_y + style.line_band_offset_y_px
-        if (look.layout_semantics == 'legacy' and look.line_y_position == 'center'
+        if preset_id == 'water_echo':
+            # The waterline in the artwork is 2/3 of the way down. Pin that
+            # point to the ink bottom at the preset's padding, for any font
+            # size. User adjustments to padding and offset still apply below.
+            y += (bottom - top + preset.pad_top_px - 2 * preset.pad_bottom_px) / 3
+        elif ((not preset or preset.include_ruby)
+                and look.layout_semantics == 'legacy' and look.line_y_position == 'center'
                 and not look.dual_line_layout and measured.row_frame is None
                 and not any(group.target.lower for group in readings)):
-            # Direct2D centers the single-row band on the font box. The subtitle
-            # itself includes the style's upper reading allowance when centered.
+            # Keep legacy centering, except for artwork anchored to the main
+            # text (branches, mountains, train and glow sticks).
             y -= legacy_ruby_allowance(look) / 2
         final['line_band_rect'] = [at.offset_x + left - style.line_band_pad_left_px,
                                    y + top - style.line_band_pad_top_px,
@@ -110,6 +116,8 @@ def write_line_band(ir, style, prepared, *, width, height):
     sliced = style.line_band_fill_mode == 'three_slice'
     ir['skia_layout']['line_band_schema'] = 3 if sliced else 2 if fitted else 1
     ir['required_features'].append('p08_static_line_band')
+    if preset_id == 'water_echo':
+        ir['required_features'].append('p08_water_echo_line_band')
     if ruby is not None:
         ir['required_features'].append('p08_ruby_line_band')
         if 'p05_lower_ruby' in ir['required_features']:

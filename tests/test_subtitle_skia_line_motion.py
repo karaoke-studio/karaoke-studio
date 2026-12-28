@@ -307,6 +307,57 @@ def test_other_line_band_presets_match_actual_gpu(binary, application, tmp_path,
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('preset,period', [
+    ('water_echo', 2560), ('aurora', 4000), ('blossom', 4320), ('ink_hills', 4800),
+    ('last_train', 5760), ('light_sticks', 2880), ('sun_dust', 4800),
+])
+def test_ambient_band_uses_video_clock_only(binary, project, target, preset, period):
+    from krok_helper.subtitle_render.domain.band_presets import band_preset
+
+    track, style = motion_project(project, entry='none', exit='none')
+    line = replace(track.lines[0], display_start_override_ms=0, display_end_override_ms=10000)
+    track = replace(track, lines=[line])
+    spec = band_preset(preset)
+    style = replace(style, line_y_position='center', line_band_image=spec.image_spec,
+                    line_band_fill_mode=spec.default_fill_mode, line_band_mid_mode=spec.default_mid_mode or 'repeat',
+                    line_band_cap_left_px=spec.cap_left_px, line_band_cap_right_px=spec.cap_right_px,
+                    line_band_pad_top_px=spec.pad_top_px, line_band_pad_bottom_px=spec.pad_bottom_px,
+                    line_band_pad_left_px=spec.pad_left_px, line_band_pad_right_px=spec.pad_right_px,
+                    line_band_opacity_pct=spec.default_opacity_pct, line_band_include_ruby=spec.include_ruby)
+    no_band = ir_for(binary, (track, replace(style, line_band_enabled=False)))
+    active = replace(style, line_band_enabled=True)
+    ir = ir_for(binary, (track, active))
+    assert 'p08_animated_line_band' in ir['required_features']
+    assert ('p08_water_echo_line_band' in ir['required_features']) == (preset == 'water_echo')
+    # Retiming the lyrics changes the glyph fill but cannot move or recolour the band.
+    delayed = replace(line, chars=[replace(c, start_ms=c.start_ms+2500) for c in line.chars],
+                      end_ms=line.end_ms+2500)
+    later = ir_for(binary, (replace(track, lines=[delayed]), active))
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, no_band)
+        text, _ = collect(process, [960])
+        outside = text[0][..., 3] == 0
+        configure(process, ir)
+        frames, _ = collect(process, [960, 2300+period, 2300, 2670, 960], generation=2)
+        configure(process, later)
+        shifted, _ = collect(process, [960], generation=3)
+        assert np.array_equal(frames[0], frames[4]) and np.array_equal(frames[1], frames[2])
+        assert not np.array_equal(frames[2][outside], frames[3][outside])
+        assert not np.array_equal(frames[0], shifted[0])
+        assert np.array_equal(frames[0][outside], shifted[0][outside])
+        if preset == 'water_echo':
+            _, top, _, bottom = ir['skia_layout']['lines'][0]['line_band_rect']
+            waterline = top + (bottom-top) * 2/3
+            assert abs(waterline - (np.nonzero(~outside)[0].max()+1)) < 2
+            # Keep placement and the ripple texture identical, omit just the glyph reflection.
+            texture = copy.deepcopy(ir)
+            texture['required_features'].remove('p08_water_echo_line_band')
+            configure(process, texture)
+            plain, _ = collect(process, [960], generation=4)
+            assert np.count_nonzero(frames[0][outside] != plain[0][outside]) > 100
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
 @pytest.mark.parametrize('format', ['gif', 'webp'])
 def test_custom_line_band_sequence_preserves_transparency_and_seek(binary, project, tmp_path, target, format):
     path = tmp_path / f'band.{format}'

@@ -210,7 +210,8 @@ void LineBandTexture::validateEffectBounds(const SkRect& bounds) const {
     }
 }
 
-void LineBandTexture::drawDecorated(SkCanvas& canvas, const SkRect& bounds, float alpha, int timeMs) const {
+void LineBandTexture::drawDecorated(SkCanvas& canvas, const SkRect& bounds, float alpha, int timeMs,
+                                    const sk_sp<SkShader>& reflection) const {
     validateEffectBounds(bounds);
     const float scale = bounds.height() / image->height();
     auto visible = bounds;
@@ -229,7 +230,7 @@ void LineBandTexture::drawDecorated(SkCanvas& canvas, const SkRect& bounds, floa
     if (!surface) throw std::runtime_error("Skia 行背景带描边临时表面分配失败");
     auto& source = *surface->getCanvas();
     source.clear(SK_ColorTRANSPARENT);
-    drawContent(source, SkRect::MakeWH(bounds.width(), bounds.height()), 1.f, timeMs);
+    drawContent(source, SkRect::MakeWH(bounds.width(), bounds.height()), 1.f, timeMs, reflection);
     auto image = surface->makeImageSnapshot();
     if (!image) throw std::runtime_error("Skia 行背景带描边临时图像分配失败");
     const SkSamplingOptions linear(SkFilterMode::kLinear);

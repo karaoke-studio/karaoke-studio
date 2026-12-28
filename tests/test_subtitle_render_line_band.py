@@ -56,13 +56,13 @@ def _track() -> TimingTrack:
 
 
 # ------------------------------------------------------------------ presets
-def test_every_preset_resolves_to_an_existing_png():
+def test_every_preset_resolves_to_an_existing_asset():
     for preset in BAND_PRESETS:
         assert preset.preset_id
         assert preset.image_spec == "preset:" + preset.preset_id
         path = resolve_band_image(preset.image_spec)
         assert path is not None and path.is_file(), preset.preset_id
-        # 静态预设是 PNG，动图预设（星火/水泡/五线谱）是循环 animated WebP。
+        # 静态预设是 PNG，动图预设是循环 animated WebP。
         assert path.suffix.lower() in {".png", ".webp"}, preset.preset_id
 
 
@@ -149,7 +149,7 @@ def test_preset_middle_tiles_wrap_without_a_visible_seam():
     for preset in BAND_PRESETS:
         # 只有默认「三段式」的预设才靠中段平铺：花纹类预设默认「裁切（覆盖）」，
         # 整图等比覆盖不平铺，素材不需要自我循环（用户口径 2026-10-24）。
-        if preset.default_fill_mode != "three_slice":
+        if preset.default_fill_mode != "three_slice" or preset.default_mid_mode == "stretch":
             continue
         image = QImage(str(preset.path)).convertToFormat(
             QImage.Format.Format_RGBA8888

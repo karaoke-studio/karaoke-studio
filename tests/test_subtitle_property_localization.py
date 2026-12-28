@@ -344,6 +344,43 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
         panel.deleteLater()
 
 
+def test_ambient_band_choices_keep_their_assets_and_translate_in_place(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.band_presets import band_preset
+    from krok_helper.subtitle_render.domain.models import style_from_dict, style_to_dict
+
+    _use_catalog(monkeypatch, "zh_CN")
+    panel = PropertyPanel()
+    panel.set_style(Style())
+    emitted = []
+    panel.styleChanged.connect(emitted.append)
+    combo = panel._line_band_preset_combo
+    try:
+        for key in ("water_echo", "aurora", "blossom", "ink_hills", "last_train",
+                    "light_sticks", "sun_dust", "stars"):
+            spec = band_preset(key)
+            index = combo.findData(spec.image_spec)
+            assert index > 0
+            combo.setCurrentIndex(index)
+            style = emitted.pop()
+            assert style.line_band_enabled and style.line_band_image == spec.image_spec
+            assert style.line_band_include_ruby == spec.include_ruby
+            assert style.line_band_fill_mode == spec.default_fill_mode
+            if key in ("ink_hills", "blossom"):
+                assert style.line_band_mid_mode == "stretch"
+            panel.set_style(style_from_dict(style_to_dict(style)))
+            for lang in ("en_US", "ja_JP", "zh_CN"):
+                _use_catalog(monkeypatch, lang)
+                retranslate_properties(panel)
+                assert combo.currentData() == spec.image_spec
+                name = str(t(spec.label))
+                assert lang == "zh_CN" or name != spec.label
+                assert combo.itemText(index) == panel._line_band_image_label.text() == name
+            assert not emitted
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def test_line_singing_flash_override_survives_language_switch(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.line_effects import LineEffects
     from krok_helper.subtitle_render.domain.timing import LineAnimationOverride

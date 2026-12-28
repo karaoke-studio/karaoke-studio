@@ -837,6 +837,8 @@ def retranslate_properties(panel: QWidget) -> None:
     """Update registered captions without calling any editor's style or model setters."""
     _FONT_WEIGHT_ITEMS_CACHE.clear()  # The names are in the previous language.
     refresh_bound_text(panel)
+    if hasattr(panel, "_line_band_image_label"):
+        panel._sync_line_band_image_label()
     # Summaries include the newly translated choices. Preserve open disclosures and style values.
     if getattr(panel, "_effect_board", None) is not None:
         panel._effect_board.refresh()
@@ -4810,6 +4812,7 @@ class PropertyPanel(ParticleControls, QWidget):
             line_band_enabled=True,
             line_band_image=spec,
             line_band_fill_mode=preset.default_fill_mode,
+            line_band_mid_mode=preset.default_mid_mode or self._style.line_band_mid_mode,
             line_band_cap_left_px=preset.cap_left_px,
             line_band_cap_right_px=preset.cap_right_px,
             line_band_pad_top_px=preset.pad_top_px,
@@ -4821,7 +4824,7 @@ class PropertyPanel(ParticleControls, QWidget):
             line_band_opacity_pct=preset.default_opacity_pct,
             line_band_line_color=preset.default_line_color or "",
             line_band_clef_color=preset.default_clef_color or "",
-            line_band_include_ruby=True,
+            line_band_include_ruby=preset.include_ruby,
             # 中段动态音符开关不随选预设重置（2026-10 用户口径）：沿用当前
             # 值，关掉的用户重选五线谱不必每次再关一遍。
         )
@@ -6898,6 +6901,11 @@ class PropertyPanel(ParticleControls, QWidget):
             if callable(refresh):
                 refresh()
 
+    def _sync_line_band_image_label(self) -> None:
+        image = (self._style.line_band_image or "").strip()
+        preset = band_preset(preset_id_for_image(image) or "")
+        self._line_band_image_label.setText(t(preset.label) if preset else Path(image).name)
+
     def _sync_line_band_controls(self) -> None:
         """把行背景带的样式值回填到控件（调用方负责 _syncing 门）。"""
         if "effects" in self._pending_pages or not hasattr(self, "_line_band_enabled_switch"):
@@ -6908,10 +6916,7 @@ class PropertyPanel(ParticleControls, QWidget):
         preset = band_preset(preset_id_for_image(image) or "")
         index = self._line_band_preset_combo.findData(image) if preset else -1
         self._line_band_preset_combo.setCurrentIndex(max(0, index))
-        label = preset.label if preset is not None else ""
-        if not label and image:
-            label = Path(image).name
-        self._line_band_image_label.setText(label)
+        self._sync_line_band_image_label()
         # 两个音符开关只对带音符变体的预设（五线谱）显示；其余预设整行隐藏。
         supports_note_variants = (
             preset is not None and preset.has_note_variants

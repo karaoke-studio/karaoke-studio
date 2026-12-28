@@ -1,7 +1,11 @@
 #include "line_band.h"
+#include "resolved_scene.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkShader.h"
+#include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -34,12 +38,73 @@ void LineBandTexture::prepareMiddle() {
     if (!repeatedMiddle) throw std::runtime_error("Skia 行背景带无法准备平铺中段");
 }
 
-void LineBandTexture::draw(SkCanvas& canvas, const SkRect& destination, float alpha, int timeMs) const {
-    if (stroke || shadow || glow) drawDecorated(canvas, destination, alpha, timeMs);
-    else drawContent(canvas, destination, alpha, timeMs);
+// The waterline is at two thirds of the artwork. Record only the unlit main
+// glyphs in band-local coordinates, never the composited (wiping) text layer.
+sk_sp<SkShader> LineBandTexture::prepareReflection(const std::vector<ResolvedCell>& cells,
+                                                   const SkRect& bounds) const {
+    if (!waterEcho || bounds.isEmpty() || opacity <= 0.f) return {};
+    SkRect ink = SkRect::MakeEmpty();
+    for (const auto& cell : cells)
+        if (!cell.path.isEmpty()) ink.join(cell.path.computeTightBounds());
+    if (ink.isEmpty()) return {};
+    const float depth = bounds.height() / 3.f;
+    SkPictureRecorder recorder;
+    auto* layer = recorder.beginRecording(bounds.width(), depth);
+    layer->scale(1.f, -depth / ink.height());
+    layer->translate(-bounds.left(), -ink.bottom());
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    for (const auto& cell : cells) {
+        if (cell.path.isEmpty()) continue;
+        paint.setColor(cell.before);
+        layer->drawPath(cell.path, paint);
+    }
+    return recorder.finishRecordingAsPicture()->makeShader(
+        SkTileMode::kDecal, SkTileMode::kDecal, SkFilterMode::kLinear);
 }
 
-void LineBandTexture::drawContent(SkCanvas& canvas, const SkRect& destination, float alpha, int timeMs) const {
+namespace {
+void drawReflection(SkCanvas& canvas, const SkRect& bounds, float alpha, int timeMs,
+                    const sk_sp<SkShader>& reflection) {
+    static const auto program = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform shader letters;
+            uniform float depth;
+            uniform float phase;
+            half4 main(float2 p) {
+                float y = p.y / depth;
+                float ripple = sin(31.0*y + phase) + 0.52*sin(69.0*y - 2.0*phase);
+                float2 q = p + depth * float2((0.038 + 0.15*y)*ripple, 0.016*ripple);
+                float fade = (1.0-y) * (0.54 + 0.16*sin(104.0*y - phase));
+                return letters.eval(q) * half(fade);
+            }
+        )"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    const float depth = bounds.height() / 3.f;
+    SkRuntimeShaderBuilder wave(program);
+    wave.child("letters") = reflection;
+    wave.uniform("depth") = depth;
+    wave.uniform("phase") = float(timeMs % 2560) * (6.2831853f / 2560.f);
+    SkPaint paint;
+    paint.setShader(wave.makeShader());
+    paint.setAlphaf(alpha);
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.translate(bounds.left(), bounds.bottom() - depth);
+    canvas.drawRect(SkRect::MakeWH(bounds.width(), depth), paint);
+}
+}
+
+void LineBandTexture::draw(SkCanvas& canvas, const SkRect& destination, float alpha, int timeMs,
+                           const sk_sp<SkShader>& reflection) const {
+    if (stroke || shadow || glow) drawDecorated(canvas, destination, alpha, timeMs, reflection);
+    else drawContent(canvas, destination, alpha, timeMs, reflection);
+}
+
+void LineBandTexture::drawContent(SkCanvas& canvas, const SkRect& destination, float alpha, int timeMs,
+                                  const sk_sp<SkShader>& reflection) const {
+    if (reflection) drawReflection(canvas, destination, alpha, timeMs, reflection);
     if (animation.empty()) {
         drawLayer(canvas, image, repeatedMiddle, destination, alpha);
         return;

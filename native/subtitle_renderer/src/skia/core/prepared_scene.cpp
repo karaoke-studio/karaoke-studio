@@ -247,6 +247,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                                   cell.roleNoWipe, cell.roleFeather.value_or(source.wipeFeather)});
             line.wipeFeather = std::max(line.wipeFeather, line.cells.back().wipeFeather);
         }
+        line.bandReflection = lineBand_.prepareReflection(source.cells, line.lineBand);
         for (const auto& group : source.roleGlows) {
             auto layers = PreparedGlow::prepare(group.glow);
             for (auto index : group.cells) {
@@ -528,7 +529,7 @@ void PreparedScene::drawLineBands(SkCanvas& canvas, int timeMs) const {
                 target.scale(sx, sy);
                 target.translate(-centerX, -bottom);
             }
-            lineBand_.draw(target, layerBounds, fadeBand ? visibleAlpha : alpha, timeMs);
+            lineBand_.draw(target, layerBounds, fadeBand ? visibleAlpha : alpha, timeMs, line.bandReflection);
         };
         if (std::ranges::any_of(painted, [&](const auto& other) {
                 SkRect overlap;

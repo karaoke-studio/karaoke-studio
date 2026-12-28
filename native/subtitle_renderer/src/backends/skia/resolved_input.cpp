@@ -307,10 +307,12 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
     const auto particleSprites = resolveSkiaParticleSprites(projected);
     ::subtitle::skia::ResolvedSubtitleInput out{projected.width, projected.height, {}};
     out.viewport = skiaViewport(projected);
-    if (projected.lineBand.enabled)
+    if (projected.lineBand.enabled) {
         out.lineBand = sharedBand ? *sharedBand : resolveLineBandTexture(projected.lineBand, imageCache,
             features.contains("p08_animated_staff_line_band") || features.contains("p08_animated_line_band")
                 || features.contains("p08_line_band_image_sequence"));
+        out.lineBand.waterEcho = features.contains("p08_water_echo_line_band");
+    }
     std::size_t totalCells = 0, totalPoints = 0, totalGroups = 0;
     for (int index = 0; index < lines.size(); ++index) {
         const auto source = lines[index].toObject();
