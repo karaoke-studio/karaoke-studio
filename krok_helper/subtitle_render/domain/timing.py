@@ -21,6 +21,8 @@ EntryAnimation = Literal[
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
     "petal_burst", "butterfly_flight", "dandelion_drift", "bubble_pop",
     "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
+    "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
+    "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -35,6 +37,8 @@ ExitAnimation = Literal[
     "ink_bleed", "paper_tear", "neon_tube", "water_mist", "stardust", "iridescent_dust", "bell_echo", "feather_burst",
     "petal_burst", "butterfly_flight", "dandelion_drift", "bubble_pop",
     "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
+    "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
+    "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
     "sparkle", "ripple", "note", "heart", "petal", "snow", "snow_solid",
     "flame", "feather", "lightning", "random_zoom",
 ]
@@ -80,6 +84,17 @@ VISUAL_EXIT_LABELS = {
     "paper_crane": "千纸鹤",
     "gold_leaf": "金箔飞散",
     "light_threads": "光丝抽离",
+    "komorebi": "木漏れ日（树隙光）",
+    "train_windows": "列车掠影",
+    "moonbeam": "月光显影",
+    "senko_hanabi": "线香花火",
+    "sumi_flow": "水中墨流",
+    "glass_chime": "玻璃风铃",
+    "chime_sway": "风铃轻摇",
+    "tidal_wave": "潮汐起落",
+    "string_pluck": "琴弦拨动",
+    "split_flap": "车站翻牌",
+    "tape_warp": "磁带失真",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",

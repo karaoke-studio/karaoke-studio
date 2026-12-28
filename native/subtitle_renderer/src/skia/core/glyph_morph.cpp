@@ -71,6 +71,10 @@ Timing timingFor(VisualExitKind kind) {
         static const auto program = compile(morph::thread);
         return {6, .125f, .12f, program, true, 0xffa18eff};
     }
+    case VisualExitKind::GlassChime: {
+        static const auto program = compile(morph::glass);
+        return {7, .012f, .145f, program, false, 0xff79dcea};
+    }
     default: throw std::logic_error("Unknown glyph morph");
     }
 }
@@ -404,6 +408,38 @@ void threads(const Flight& f, Mesh& figures, Mesh& trail) {
     f.spark(trail, tip, width * .85f, alpha);
 }
 
+// 每字一只风铃。玻璃罩与纸签在同一个系结点连接，纸签比罩沿晚半拍跟风。
+void glassChime(const Flight& f, Mesh& figures, Mesh& trail, SkVector toCenter, bool high) {
+    const float t = f.t, a = f.phase + 8.45f*t;
+    const float alpha = f.fade(f.rank ? .49f : .70f);
+    const float drift = t * (1.62f - .62f*t);
+    if (f.rank || f.small) {
+        const auto pos = f.start + SkVector{(f.random(73) - .39f) * 3.1f * drift,
+                                            (.91f - 3.4f * f.random(74)) * drift + .29f*t*t} * f.em;
+        if (f.rank > 5 || f.small) {
+            f.spark(trail, pos, std::max(1.8f, .43f * f.size), alpha * (.54f + .46f*std::sin(a * 2.2f)));
+        } else {
+            const auto axis = direction(f.phase + 5.1f*t);
+            const float size = f.em * (.052f + .091f * f.random(75));
+            const float spin = .08f + .51f*std::abs(std::sin(a));
+            figures.quad({f.start, alpha, true, true}, pos, axis * size, normal(axis) * (spin * size));
+        }
+        return;
+    }
+    const float r = std::clamp(f.size * .46f, .32f*f.em, .50f*f.em) * (.38f + .62f * ease(0.f, .24f, t));
+    const auto axis = direction(.23f * std::sin(a));
+    const auto down = normal(axis);
+    const auto center = f.start + toCenter * ease(0.f, .19f, t)
+        + SkVector{.30f * std::sin(a) * ease(0.f, .27f, t) + (.43f + f.lateral) * drift,
+                    -(high ? 2.28f : .93f) * drift + .19f * std::sin(a * .84f) * t} * f.em;
+    const auto tail = direction(.56f*std::sin(a - .91f) - .19f);
+    const auto knot = center + down * (.43f * r);
+    const float width = (.12f + .14f * std::abs(std::sin(a - .7f))) * r;
+    figures.quad({f.start, alpha, true}, knot + normal(tail) * r, tail * width, normal(tail) * r);
+    figures.quad({f.start, alpha, false, high}, center, axis * r, down * (.91f * r));
+    f.spark(trail, center - axis * (.54f*r) - down * (.28f*r), r * .56f, alpha);
+}
+
 void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& content, const Timing& timing,
               SkV2 center, SkV2 axis, float p, float em, float flash) {
     if (p > timing.delay + timing.sweep + .24f) return;
@@ -475,6 +511,7 @@ void VisualExit::drawGlyphMorph(SkCanvas& canvas, const SkImage& source, const S
         case VisualExitKind::PaperCrane: crane(f, figures, trail, seed.toCenter, high); break;
         case VisualExitKind::GoldLeaf: gold(f, figures, trail); break;
         case VisualExitKind::LightThreads: threads(f, figures, trail); break;
+        case VisualExitKind::GlassChime: glassChime(f, figures, trail, seed.toCenter, high); break;
         default: break;
         }
     }

@@ -1,7 +1,11 @@
 """字幕动画选择目录：标签与样式可合并，项目字段始终使用原有渲染 ID。"""
 from dataclasses import dataclass
 
-from .timing import ENTRY_CHARACTER_MOTION_LABELS, EXIT_CHARACTER_MOTION_LABELS, VISUAL_EXIT_LABELS
+from .timing import (
+    CHARACTER_MOTION_ANIMS, ENTRY_CHARACTER_MOTION_LABELS, EXIT_CHARACTER_MOTION_LABELS,
+    ENTRY_GEO_ANIMS, EXIT_GEO_ANIMS, ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS,
+    ENTRY_STRETCH_ANIMS, EXIT_STRETCH_ANIMS, VISUAL_EXIT_LABELS,
+)
 
 
 # 逐字动作既可用于整行，也可限制在某个角色的字上。
@@ -15,11 +19,13 @@ _LONG_ANIMATIONS = frozenset((
     "text_scramble", "feather_burst", "petal_burst",
     "butterfly_flight", "dandelion_drift", "bubble_pop",
     "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
+    "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
+    "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
 ))
 
 
 def animation_selection(field: str, value: str, duration_field: str, current_ms: int) -> dict[str, str | int]:
-    """手动选中时为逐字还原和笔画变形留出时间。加载工程时不改写时长。"""
+    """手动选中时为需要完整动作的动画留出时间。加载工程时不改写时长。"""
     changes: dict[str, str | int] = {field: value}
     if value in _LONG_ANIMATIONS and current_ms == 300:
         changes[duration_field] = 1000
@@ -36,130 +42,48 @@ class AnimationGroupSpec:
     values: tuple[str, ...]
 
 
-# 电子屏幕、故障与像素信号类视觉特效。
-_SIGNAL_EFFECTS = (
-    "crt",
-    "signal_glitch",
-    "vhs_rewind",
-    "hologram",
-    "data_decode",
-    "text_scramble",
-    "digital_dissolve",
-    "pixel_rebuild",
-)
-_LIGHT_GROUP = AnimationGroupSpec(
-    key="light",
-    tab_label="光影",
-    header_label="光影特效",
-    values=("lens_focus", "long_exposure", "backlight", "prism_dispersion", "film_burn", "eclipse", "neon_tube", "bell_echo"),
-)
-# 其余整行视觉特效归入消散破碎。
-_DISSOLVE_VISUAL_EFFECTS = tuple(
-    key for key in VISUAL_EXIT_LABELS if key not in _SIGNAL_EFFECTS and key not in _LIGHT_GROUP.values
-)
-_PARTICLE_EFFECTS = (
-    "sparkle",
-    "ripple",
-    "note",
-    "heart",
-    "flame",
-    "feather",
-    "lightning",
-    "petal",
-    "snow",
-    "snow_solid",
-)
+# 同族变体只在弹出菜单占一行。这里按用户看到的动作归类，底层渲染 ID 和存档顺序保持独立。
+def _animation_groups(entering: bool) -> tuple[AnimationGroupSpec, ...]:
+    simple = CELL_ENTRY_OPTIONS if entering else CELL_EXIT_OPTIONS
+    motions = ENTRY_CHARACTER_MOTION_LABELS if entering else EXIT_CHARACTER_MOTION_LABELS
+    return (
+        AnimationGroupSpec("basic", "基础", "基础动画", (
+            "fade", "slide_in" if entering else "slide_out", "rise", "pudding_bounce", "char_fade",
+            "glow_in" if entering else "glow_out", *(key for _, key in simple),
+        )),
+        AnimationGroupSpec("char", "逐字", "逐字动态", (
+            "char_drip", "utopia", "tracking_in" if entering else "scatter_out",
+            "wave_in" if entering else "converge_out", "chime_sway", "tidal_wave", "string_pluck", *motions,
+        )),
+        AnimationGroupSpec("shape", "变形", "几何变形", (
+            "spin_flip", "stretch_in" if entering else "stretch_out", "random_zoom",
+            "dimension_slash", "black_hole", "space_fold", "water_refraction", "mirror_flip",
+        )),
+        AnimationGroupSpec("dissolve", "消散", "消散破碎", (
+            "noise", "assemble_in" if entering else "dissolve_out", "wind_dissolve", "burn_erosion",
+            "crystal_shatter", "paper_tear", "ink_bleed", "sumi_flow", "water_mist",
+        )),
+        AnimationGroupSpec("morph", "幻化", "笔画幻化", (
+            "feather_burst", "petal_burst", "butterfly_flight", "dandelion_drift", "bubble_pop",
+            "firefly_dance", "paper_crane", "gold_leaf", "light_threads", "senko_hanabi", "glass_chime",
+        )),
+        AnimationGroupSpec("signal", "信号", "数字信号", (
+            "crt", "signal_glitch", "vhs_rewind", "tape_warp", "hologram",
+            "split_flap", "data_decode", "text_scramble", "digital_dissolve", "pixel_rebuild",
+        )),
+        AnimationGroupSpec("light", "光影", "光影特效", (
+            "komorebi", "train_windows", "moonbeam", "lens_focus", "long_exposure", "backlight",
+            "prism_dispersion", "film_burn", "eclipse", "neon_tube", "bell_echo",
+        )),
+        AnimationGroupSpec("particle", "粒子", "装饰粒子", (
+            "sparkle", "ripple", "note", "heart", "flame", "feather", "lightning", "petal", "snow", "snow_solid",
+            "stardust", "iridescent_dust",
+        )),
+    )
 
 
-ENTRY_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
-    AnimationGroupSpec(
-        key="basic",
-        tab_label="基础",
-        header_label="基础整体",
-        values=("fade", "slide_in", "rise", "pudding_bounce"),
-    ),
-    AnimationGroupSpec(
-        key="char",
-        tab_label="逐字",
-        header_label="逐字动态",
-        values=(
-            "char_fade",
-            "char_drip",
-            "spin_flip",
-            "utopia",
-            "tracking_in",
-            "wave_in",
-            "stretch_in",
-            "random_zoom",
-            *(key for _, key in CELL_ENTRY_OPTIONS),
-            *ENTRY_CHARACTER_MOTION_LABELS,
-        ),
-    ),
-    AnimationGroupSpec(
-        key="dissolve",
-        tab_label="消散",
-        header_label="消散破碎",
-        values=("glow_in", "noise", "assemble_in", *_DISSOLVE_VISUAL_EFFECTS),
-    ),
-    AnimationGroupSpec(
-        key="signal",
-        tab_label="信号",
-        header_label="数字信号",
-        values=_SIGNAL_EFFECTS,
-    ),
-    _LIGHT_GROUP,
-    AnimationGroupSpec(
-        key="particle",
-        tab_label="粒子",
-        header_label="装饰粒子",
-        values=_PARTICLE_EFFECTS,
-    ),
-)
-
-EXIT_ANIMATION_GROUPS: tuple[AnimationGroupSpec, ...] = (
-    AnimationGroupSpec(
-        key="basic",
-        tab_label="基础",
-        header_label="基础整体",
-        values=("fade", "slide_out", "rise", "pudding_bounce"),
-    ),
-    AnimationGroupSpec(
-        key="char",
-        tab_label="逐字",
-        header_label="逐字动态",
-        values=(
-            "char_fade",
-            "char_drip",
-            "spin_flip",
-            "utopia",
-            "scatter_out",
-            "converge_out",
-            "stretch_out",
-            "random_zoom",
-            *(key for _, key in CELL_EXIT_OPTIONS),
-            *EXIT_CHARACTER_MOTION_LABELS,
-        ),
-    ),
-    AnimationGroupSpec(
-        key="dissolve",
-        tab_label="消散",
-        header_label="消散破碎",
-        values=("glow_out", "noise", "dissolve_out", *_DISSOLVE_VISUAL_EFFECTS),
-    ),
-    AnimationGroupSpec(
-        key="signal",
-        tab_label="信号",
-        header_label="数字信号",
-        values=_SIGNAL_EFFECTS,
-    ),
-    _LIGHT_GROUP,
-    AnimationGroupSpec(
-        key="particle",
-        tab_label="粒子",
-        header_label="装饰粒子",
-        values=_PARTICLE_EFFECTS,
-    ),
-)
+ENTRY_ANIMATION_GROUPS = _animation_groups(True)
+EXIT_ANIMATION_GROUPS = _animation_groups(False)
 
 
 ENTRY_ANIMATION_OPTIONS = (
@@ -313,15 +237,17 @@ def effect_options(scope: str) -> tuple[tuple[str, str], ...]:
     return tuple((label, key) for key, (label, _family) in _CATALOG[scope].items())
 
 
-def _role_transitions(scope: str, groups: tuple[AnimationGroupSpec, ...]) -> tuple[tuple[str, str], ...]:
-    """能对连续角色区间单独绘制的动作，沿用整行菜单的名称、变体和顺序。"""
-    keys = {key for group in groups if group.key in ("char", "particle") for key in group.values}
-    keys.add("fade")
+# 能按角色独立绘制的动作取决于渲染能力。菜单中的「逐字」和「粒子」也包含整行合成的效果。
+_ROLE_ACTIONS = CELL_TRANSITIONS | CHARACTER_MOTION_ANIMS | {"fade", "char_fade", "char_drip", "spin_flip", "utopia"}
+
+
+def _role_transitions(scope: str, extra: frozenset[str]) -> tuple[tuple[str, str], ...]:
+    keys = _ROLE_ACTIONS | extra
     return tuple(option for option in effect_options(scope) if option[1] in keys)
 
 
-ROLE_ENTRY_OPTIONS = _role_transitions("entry", ENTRY_ANIMATION_GROUPS)
-ROLE_EXIT_OPTIONS = _role_transitions("exit", EXIT_ANIMATION_GROUPS)
+ROLE_ENTRY_OPTIONS = _role_transitions("entry", ENTRY_GEO_ANIMS | ENTRY_STRETCH_ANIMS | ENTRY_PARTICLE_ANIMS)
+ROLE_EXIT_OPTIONS = _role_transitions("exit", EXIT_GEO_ANIMS | EXIT_STRETCH_ANIMS | EXIT_PARTICLE_ANIMS)
 # 三处使用同一批唱字动画。角色用「关」还原普通走字，反向菜单保留既有的 Wipe 名称。
 ROLE_SING_OPTIONS = (
     ("无 Wipe", "no_wipe"), ("Utopia", "utopia"), ("整字放大", "zoom_pulse"),

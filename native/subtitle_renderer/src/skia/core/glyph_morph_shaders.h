@@ -65,7 +65,7 @@ inline constexpr char releaseInk[] = R"(
             offset = float2(wave * 0.13, -0.037 + 0.127 * cos(facet.x * 10.7 + facet.y));
             float shine = exp(-sq((t - 0.062) * 35.0 + wave));
             color = mix(float3(0.98, 0.62 + 0.18 * wave, 0.12), float3(1.0, 1.0, 0.82), shine);
-        } else {
+        } else if (mode == 6) {
             bool portrait = axis.y != 0.0;
             float2 w = portrait ? q.yx : q;
             float curl = sin(2.1 * w.x + 3.9 * w.y - 8.0 * t);
@@ -73,6 +73,11 @@ inline constexpr char releaseInk[] = R"(
             offset = float2(0.145 + 0.073 * wave, -0.047 + 0.071 * curl);
             if (portrait) offset = offset.yx;
             color = mix(float3(0.55, 0.96, 1.0), float3(0.90, 0.63, 1.0), 0.5 + 0.5 * wave);
+        } else {
+            float2 lens = fract(2.45 * q + 0.12 * sin(q.yx * 8.0)) - 0.5;
+            wave = cos(12.0 * length(lens) + 13.0 * t);
+            offset = lens * (0.18 + wave * 0.12) + float2(0.0, -0.09);
+            color = mix(float3(0.23, 0.64, 0.94), float3(0.88, 1.0, 1.0), 0.5 + 0.5 * wave);
         }
         float lift = smoothstep(0.045, 0.20, t + 0.037 * wave);
         half4 ink = pulse(content.eval(pos - em * offset * lift));
@@ -267,6 +272,49 @@ inline constexpr char thread[] = R"(
         float3 color = mix(silk, float3(1.0, 0.97, 1.0), 0.42 * core + 0.50 * gleam);
         float a = halo + 0.67 * core + fine * (tex.x < 0.0 ? 0.54 : 0.12) + 0.39 * gleam * halo;
         return tint(ink, color, 0.92, a * fade);
+    }
+)";
+
+// 同一组四边形分别绘制碎片、纸签与半透明玻璃罩。罩口、釉花与高光随罩体一起转动。
+inline constexpr char glass[] = R"(
+    half4 main(float2 tex) {
+        float2 q = localPoint(tex);
+        half4 ink = content.eval(origin(tex));
+        float3 ice = float3(.29,.82,1.0);
+        float3 pearl = float3(.94,1.0,1.0);
+        if (tex.x < 0.0) {
+            if (tex.y < 0.0) {
+                float d = abs(q.x + .32*q.y) + 1.19*abs(q.y);
+                float shine = smoothstep(.21,.87,d) + .2*sin(17.0*p + q.x*8.0);
+                float3 hue = mix(ice, float3(1.0,.63,.84), smoothstep(.1,.58,q.x));
+                return tint(ink, mix(hue,pearl,shine), .87, fill(d)*(.28+.67*shine));
+            }
+            float thread = 1.0-smoothstep(.038,.11,abs(q.x));
+            float bead = fill(ellipse(q,float2(0.0,-.74),float2(.47,.13)));
+            float paper = fill(max(abs(q.x),abs(q.y-.385)*1.65));
+            float stripe = smoothstep(.44,.55,cos(q.y*17.0+q.x*1.7));
+            float3 dye = mix(float3(.11,.54,.82),float3(.57,.97,1.0),stripe);
+            float3 color = mix(float3(1.0,.76,.34),dye,paper);
+            return tint(ink,color,.91,max(max(thread,bead),paper*.86));
+        }
+        float2 u = float2(q.x/.92,(q.y-.04)/.95);
+        float radius = length(u);
+        float rim = ellipse(q,float2(0.0,.54),float2(.78,.146));
+        float bell = fill(radius) * (1.0-smoothstep(.51,.57,q.y));
+        float band = exp(-sq((rim-1.0)*6.7));
+        float shine = exp(-sq((radius-.924)*21.0));
+        float gleam = fill(ellipse(float2(q.x-.45*q.y,q.y),float2(-.41,-.39),float2(.10,.26)));
+        float2 petal = q-float2(.29,.053);
+        float flower = fill(length(petal) / (.212 + .052*cos(5.0*atan(petal.y,petal.x))));
+        float3 paint = tex.y < 0.0 ? float3(1.0,.30,.27) : float3(.32,.46,1.0);
+        paint = mix(float3(1.0,.85,.38),paint,smoothstep(.043,.067,length(petal)));
+        half4 refraction = content.eval(origin(tex)+q*em*(.21+.25*radius));
+        float3 color = mix(ice,pearl,.47*radius+.31*float(refraction.a));
+        color = mix(color,paint,flower);
+        color = mix(color,pearl,clamp(shine + gleam + .89*band,0.0,1.0));
+        float hook = fill(ellipse(q,float2(0.0,-.888),float2(.096,.115)));
+        float opacity = bell*(.23+.46*radius*radius+.64*shine+.95*gleam+.79*flower);
+        return tint(ink,color,.96,max(max(opacity,hook),.88*band+.23*fill(rim)));
     }
 )";
 

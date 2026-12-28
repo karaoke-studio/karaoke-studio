@@ -484,6 +484,17 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "paper_crane") return VisualExitKind::PaperCrane;
     if (id == "gold_leaf") return VisualExitKind::GoldLeaf;
     if (id == "light_threads") return VisualExitKind::LightThreads;
+    if (id == "komorebi") return VisualExitKind::Komorebi;
+    if (id == "train_windows") return VisualExitKind::TrainWindows;
+    if (id == "moonbeam") return VisualExitKind::Moonbeam;
+    if (id == "senko_hanabi") return VisualExitKind::SenkoHanabi;
+    if (id == "sumi_flow") return VisualExitKind::SumiFlow;
+    if (id == "glass_chime") return VisualExitKind::GlassChime;
+    if (id == "chime_sway") return VisualExitKind::ChimeSway;
+    if (id == "tidal_wave") return VisualExitKind::TidalWave;
+    if (id == "string_pluck") return VisualExitKind::StringPluck;
+    if (id == "split_flap") return VisualExitKind::SplitFlap;
+    if (id == "tape_warp") return VisualExitKind::TapeWarp;
     if (id == "iridescent_dust") return VisualExitKind::IridescentDust;
     return VisualExitKind::None;
 }
@@ -516,11 +527,21 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::PaperCrane:
     case VisualExitKind::GoldLeaf:
     case VisualExitKind::LightThreads:
+    case VisualExitKind::GlassChime:
         drawGlyphMorph(canvas, source, ink, progress, em, vertical, seeds);
         break;
     case VisualExitKind::FeatherBurst:
     case VisualExitKind::PetalBurst:
         drawGlyphBurst(canvas, source, ink, progress, em, vertical, seeds);
+        break;
+    case VisualExitKind::SenkoHanabi:
+        drawSparklers(canvas, source, ink, progress, em, seeds);
+        break;
+    case VisualExitKind::ChimeSway:
+    case VisualExitKind::TidalWave:
+    case VisualExitKind::StringPluck:
+    case VisualExitKind::SplitFlap:
+        drawKineticCells(canvas, source, ink, progress, em, reverse, cells);
         break;
     case VisualExitKind::BellEcho: drawBellEcho(canvas, source, ink, progress, em, vertical); break;
     case VisualExitKind::WaterMist:
@@ -548,6 +569,11 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::PrismDispersion:
     case VisualExitKind::FilmBurn:
     case VisualExitKind::Eclipse:
+    case VisualExitKind::Komorebi:
+    case VisualExitKind::TrainWindows:
+    case VisualExitKind::Moonbeam:
+    case VisualExitKind::SumiFlow:
+    case VisualExitKind::TapeWarp:
         drawLight(canvas, source, ink, progress, em, vertical, reverse);
         break;
     case VisualExitKind::InkBleed:

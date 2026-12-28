@@ -450,10 +450,51 @@ def test_glyph_morph_follows_ink_and_retraces_its_motion(binary, target, vertica
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_japanese_transitions_preserve_readings_and_live_wipe(binary, target):
+    """逐字相隔 110 ms，入场不能占用唱字时间，回看也应复现相同的注音和走字颜色。"""
+    from skia_cute_fixture import cute_lyric_sample
+
+    track, base = cute_lyric_sample(True)
+    style = replace(base, font_size_px=72, ruby_font_size_px=26, stroke_width_px=2, ruby_stroke_width_px=1,
+                    scanline_enabled=False, karaoke_anim="none", sing_fx="none", post_filter_enabled=False,
+                    post_filters=(), entry_anim="none", exit_anim="none", entry_lead_ms=400, exit_fade_ms=600)
+    kinds = (
+        "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
+        "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
+    )
+    held = (400, 750, 1100, 1400)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        plain, _ = collect(process, held)
+        assert not np.array_equal(plain[0], plain[1]) and not np.array_equal(plain[1], plain[-1])
+        transitions = []
+        for generation, kind in enumerate(kinds, 2):
+            animated = replace(style, entry_anim=kind, exit_anim=kind)
+            configure(process, upper_ir(binary, (track, animated), 1))
+            frames, _ = collect(process, (200, *held, 1700, 200), generation=generation)
+            for actual, expected in zip(frames[1:5], plain, strict=True):
+                assert np.array_equal(actual, expected), kind
+            entry, exit_ = frames[0], frames[-2]
+            assert np.array_equal(entry, frames[-1]), kind
+            assert entry.any() and not np.array_equal(entry, plain[0]), kind
+            assert exit_.any() and not np.array_equal(exit_, plain[-1]), kind
+            assert all(not np.array_equal(entry, other) for other in transitions), kind
+            if kind == "split_flap":
+                # 借用邻字时只有字面换位，翻叶的暗面不能跟着跑到整行左侧。
+                x = np.nonzero(plain[0][..., 3])[1]
+                margin = style.font_size_px // 3
+                for frame in (entry, exit_):
+                    cols = np.nonzero(frame[..., 3])[1]
+                    assert cols.min() >= x.min() - margin and cols.max() <= x.max() + margin
+            transitions.append(entry)
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_glyph_morph_can_mix_arrivals_and_departures(binary, target):
     track, style = mirror_source()
     choices = ("butterfly_flight", "bubble_pop", "dandelion_drift", "feather_burst", "petal_burst",
-               "firefly_dance", "paper_crane", "gold_leaf", "light_threads")
+               "firefly_dance", "paper_crane", "gold_leaf", "light_threads", "glass_chime", "senko_hanabi",
+               "chime_sway", "moonbeam", "split_flap", "sumi_flow")
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         previous = None
         for gen, entering in enumerate((*choices, choices[0]), 1):

@@ -721,7 +721,14 @@ def test_quick_canvas_composites_background_and_subtitles_under_widgets(qml_dir,
         assert lines["corner"] != "#000000", lines        # background, not a black hole, shows
 
 
-FLOATING_WINDOW = r"""
+LYRIC_TRANSITIONS = (
+    'firefly-dance', 'paper-crane', 'gold-leaf', 'light-threads', 'komorebi',
+    'train-windows', 'moonbeam', 'senko-hanabi', 'sumi-flow', 'glass-chime',
+    'chime-sway', 'tidal-wave', 'string-pluck', 'split-flap', 'tape-warp',
+)
+
+
+FLOATING_WINDOW = f'lyric_transitions = {LYRIC_TRANSITIONS!r}\n' + r"""
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -833,14 +840,8 @@ effect_styles = {
                             entry_lead_ms=400, exit_fade_ms=600),
     'bubble-pop': dict(entry_anim='bubble_pop', exit_anim='bubble_pop',
                        entry_lead_ms=400, exit_fade_ms=600),
-    'firefly-dance': dict(entry_anim='firefly_dance', exit_anim='firefly_dance',
-                          entry_lead_ms=400, exit_fade_ms=600),
-    'paper-crane': dict(entry_anim='paper_crane', exit_anim='paper_crane',
-                        entry_lead_ms=400, exit_fade_ms=600),
-    'gold-leaf': dict(entry_anim='gold_leaf', exit_anim='gold_leaf',
-                      entry_lead_ms=400, exit_fade_ms=600),
-    'light-threads': dict(entry_anim='light_threads', exit_anim='light_threads',
-                          entry_lead_ms=400, exit_fade_ms=600),
+    **{name: dict(entry_anim=name.replace('-', '_'), exit_anim=name.replace('-', '_'),
+                  entry_lead_ms=400, exit_fade_ms=600) for name in lyric_transitions},
     'petal-burst': dict(entry_anim='petal_burst', exit_anim='petal_burst',
                         entry_lead_ms=400, exit_fade_ms=600),
     'feather-burst': dict(entry_anim='feather_burst', exit_anim='feather_burst',
@@ -955,7 +956,7 @@ if effect:
     style = replace(style, **effect_styles[effect])
     if effect == 'particle-image-band':
         style = replace(style, scanline_image_path=str(Path(sys.argv[-1]) / 'scanline.gif'))
-    if effect.startswith('cute-') or effect in {'firefly-dance', 'paper-crane', 'gold-leaf', 'light-threads'}:
+    if effect.startswith('cute-') or effect in lyric_transitions:
         # 子进程从仓库根启动，加载两句有真实注音时间的共用验收歌词。
         sys.path.insert(0, str(Path.cwd() / 'tests'))
         from skia_cute_fixture import cute_lyric_sample
@@ -1061,10 +1062,7 @@ if '--compare-export' in sys.argv:
         'butterfly-flight': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
         'dandelion-drift': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
         'bubble-pop': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
-        'firefly-dance': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
-        'paper-crane': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
-        'gold-leaf': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
-        'light-threads': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
+        **{name: {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700} for name in lyric_transitions},
         'petal-burst': {12: 200, 20: 333, 48: 800, 93: 1550, 102: 1700},
         'particle-pair': {18: 300, 57: 950, 108: 1800},
         'faded-scanline-particles': {18: 300, 30: 500, 57: 950, 105: 1750},
@@ -1126,7 +1124,7 @@ if '--compare-export' in sys.argv:
         preview_reference = process
         if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
                                         'butterfly-flight', 'dandelion-drift', 'bubble-pop',
-                                        'firefly-dance', 'paper-crane', 'gold-leaf', 'light-threads',
+                                        *lyric_transitions,
                                         'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
@@ -1277,7 +1275,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
 
 @pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
                                      'butterfly-flight', 'dandelion-drift', 'bubble-pop',
-                                     'firefly-dance', 'paper-crane', 'gold-leaf', 'light-threads',
+                                     *LYRIC_TRANSITIONS,
                                      'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                                      'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                                      'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -1292,7 +1290,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'],
                          ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
                               'butterfly-flight', 'dandelion-drift', 'bubble-pop',
-                              'firefly-dance', 'paper-crane', 'gold-leaf', 'light-threads',
+                              *LYRIC_TRANSITIONS,
                               'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',

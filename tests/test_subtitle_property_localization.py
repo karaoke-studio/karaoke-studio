@@ -274,6 +274,17 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
     ("paper_crane", "千纸鹤", "千纸鹤"),
     ("gold_leaf", "金箔飞散", "金箔飞散"),
     ("light_threads", "光丝抽离", "光丝抽离"),
+    ("komorebi", "木漏れ日（树隙光）", "木漏れ日（树隙光）"),
+    ("train_windows", "列车掠影", "列车掠影"),
+    ("moonbeam", "月光显影", "月光显影"),
+    ("senko_hanabi", "线香花火", "线香花火"),
+    ("sumi_flow", "水中墨流", "水中墨流"),
+    ("glass_chime", "玻璃风铃", "玻璃风铃"),
+    ("chime_sway", "风铃轻摇", "风铃轻摇"),
+    ("tidal_wave", "潮汐起落", "潮汐起落"),
+    ("string_pluck", "琴弦拨动", "琴弦拨动"),
+    ("split_flap", "车站翻牌", "车站翻牌"),
+    ("tape_warp", "磁带失真", "磁带失真"),
     ("bell_echo", "平安夜钟声", "平安夜钟声"),
 ])
 def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other, entry_label, exit_label):
@@ -919,8 +930,11 @@ def test_animation_category_tabs_and_headers_localize_across_languages(qapp, mon
             ):
                 menu = combo.build_grouped_menu()
                 try:
+                    menu.exec(combo.mapToGlobal(combo.rect().bottomLeft()))
+                    qapp.processEvents()
                     buttons = menu.tab_strip.buttons()
                     assert list(buttons) == ["all", *(g.key for g in groups)]
+                    assert all(button.width() >= button.label_width() for button in buttons.values())
                     assert buttons["all"].text() == str(t("全部"))
                     for group in groups:
                         tab_text = buttons[group.key].text()

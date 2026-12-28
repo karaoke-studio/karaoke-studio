@@ -23,7 +23,9 @@ enum class VisualExitKind {
     LensFocus, LongExposure, Backlight, PrismDispersion, FilmBurn, Eclipse, InkBleed, PaperTear, NeonTube,
     WaterMist, Stardust, IridescentDust, BellEcho, FeatherBurst, PetalBurst,
     ButterflyFlight, DandelionDrift, BubblePop,
-    FireflyDance, PaperCrane, GoldLeaf, LightThreads
+    FireflyDance, PaperCrane, GoldLeaf, LightThreads,
+    Komorebi, TrainWindows, Moonbeam, SenkoHanabi, SumiFlow, GlassChime,
+    ChimeSway, TidalWave, StringPluck, SplitFlap, TapeWarp
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -44,32 +46,40 @@ struct VisualExit {
             || kind == VisualExitKind::ButterflyFlight || kind == VisualExitKind::DandelionDrift
             || kind == VisualExitKind::BubblePop || kind == VisualExitKind::FireflyDance
             || kind == VisualExitKind::PaperCrane || kind == VisualExitKind::GoldLeaf
-            || kind == VisualExitKind::LightThreads;
+            || kind == VisualExitKind::LightThreads || kind == VisualExitKind::SenkoHanabi
+            || kind == VisualExitKind::GlassChime;
+    }
+    bool usesAtmosphere() const {
+        return kind == VisualExitKind::Komorebi || kind == VisualExitKind::TrainWindows
+            || kind == VisualExitKind::Moonbeam || kind == VisualExitKind::SumiFlow
+            || kind == VisualExitKind::TapeWarp;
     }
     bool usesGlyphBounds() const {
         return kind == VisualExitKind::FilmBurn || kind == VisualExitKind::Eclipse
             || kind == VisualExitKind::InkBleed || kind == VisualExitKind::PaperTear
             || kind == VisualExitKind::WaterMist || kind == VisualExitKind::Stardust
             || kind == VisualExitKind::IridescentDust || kind == VisualExitKind::BellEcho
-            || usesBurstSeeds();
+            || usesAtmosphere() || usesBurstSeeds();
     }
     bool usesCellBounds() const {
-        return kind == VisualExitKind::Decode || kind == VisualExitKind::NeonTube;
+        return kind == VisualExitKind::Decode || kind == VisualExitKind::NeonTube
+            || kind == VisualExitKind::ChimeSway || kind == VisualExitKind::TidalWave
+            || kind == VisualExitKind::StringPluck || kind == VisualExitKind::SplitFlap;
     }
     bool fadesLineBand() const {
         return kind == VisualExitKind::Crt || kind == VisualExitKind::Glitch
             || kind == VisualExitKind::Vhs || kind == VisualExitKind::Hologram
-            || kind == VisualExitKind::Decode || kind == VisualExitKind::Scramble || kind == VisualExitKind::Pixelate
+            || usesCellBounds() || kind == VisualExitKind::Scramble || kind == VisualExitKind::Pixelate
             || kind == VisualExitKind::DimensionSlash || kind == VisualExitKind::BlackHole
             || kind == VisualExitKind::SpaceFold || kind == VisualExitKind::WaterRefraction
             || kind == VisualExitKind::MirrorFlip || kind == VisualExitKind::LensFocus
             || kind == VisualExitKind::LongExposure || kind == VisualExitKind::Backlight
             || kind == VisualExitKind::PrismDispersion || kind == VisualExitKind::FilmBurn
             || kind == VisualExitKind::Eclipse || kind == VisualExitKind::InkBleed
-            || kind == VisualExitKind::PaperTear || kind == VisualExitKind::NeonTube
+            || kind == VisualExitKind::PaperTear
             || kind == VisualExitKind::WaterMist || kind == VisualExitKind::Stardust
             || kind == VisualExitKind::IridescentDust || kind == VisualExitKind::BellEcho
-            || usesBurstSeeds();
+            || usesAtmosphere() || usesBurstSeeds();
     }
     // source 与字形外框均使用截图局部坐标，碎屑始终取自当前笔画和注音的真实颜色。
     void composite(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
@@ -77,6 +87,10 @@ struct VisualExit {
                    std::span<const SkRect> cells = {}, std::span<const BurstSeed> seeds = {}) const;
 
 private:
+    void drawSparklers(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,
+                       std::span<const BurstSeed>) const;
+    void drawKineticCells(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,
+                          bool reverse, std::span<const SkRect> cells) const;
     static void drawInkGlow(SkCanvas&, const SkImage&, float em, float flash,
                             std::uint32_t outer, std::uint32_t inner);
     void drawGlyphMorph(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em, bool vertical,

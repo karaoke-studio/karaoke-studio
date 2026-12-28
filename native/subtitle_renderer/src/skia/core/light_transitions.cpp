@@ -1,4 +1,5 @@
 #include "visual_exit.h"
+#include "lyric_atmosphere.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkImage.h"
@@ -362,6 +363,31 @@ void VisualExit::drawLight(SkCanvas& canvas, const SkImage& source, const SkRect
     case VisualExitKind::PrismDispersion: draw(dispersion(), .74f * em, fade(.65f), .052f * em * p * p); break;
     case VisualExitKind::FilmBurn: draw(film(), .2f * em, 1.f); break;
     case VisualExitKind::Eclipse: draw(eclipse(), .2f * em, 1.f); break;
+    case VisualExitKind::Komorebi: {
+        static const auto program = compileLight(atmosphere::leaves);
+        draw(program, .63f * em, 1.f);
+        break;
+    }
+    case VisualExitKind::TrainWindows: {
+        static const auto program = compileLight(atmosphere::train);
+        draw(program, 1.22f * em, fade(.91f));
+        break;
+    }
+    case VisualExitKind::Moonbeam: {
+        static const auto program = compileLight(atmosphere::moon);
+        draw(program, 1.34f * em, fade(.92f), .066f * em * smooth(.50f, .95f, p));
+        break;
+    }
+    case VisualExitKind::SumiFlow: {
+        static const auto program = compileLight(atmosphere::ink);
+        draw(program, 1.83f * em, 1.f, .012f * em * p);
+        break;
+    }
+    case VisualExitKind::TapeWarp: {
+        static const auto program = compileLight(atmosphere::tape);
+        draw(program, .95f * em, fade(.86f), .028f * em * smooth(.49f, .94f, p));
+        break;
+    }
     default: break;
     }
 }

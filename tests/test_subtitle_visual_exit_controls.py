@@ -122,6 +122,8 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
     "text_scramble", "feather_burst", "petal_burst",
     "butterfly_flight", "dandelion_drift", "bubble_pop",
     "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
+    "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
+    "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
 ))
 def test_animation_selection_and_saved_duration(qapp, effect):
     panel = PropertyPanel()

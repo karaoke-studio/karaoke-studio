@@ -128,8 +128,13 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
 
         menu = combo.build_grouped_menu()
         # 主菜单只列一次同族动画，另有独立的「无」。
-        char_count = 12 if expected_groups == ENTRY_ANIMATION_GROUPS else 13
-        counts = {"basic": 3, "char": char_count, "dissolve": 25, "signal": 8, "light": 8, "particle": 6}
+        keys = [key for group in expected_groups for key in group.values]
+        assert len(keys) == len(set(keys))
+        assert set(keys) == {combo.itemData(i) for i in range(combo.count())} - {"none"}
+        char_count = 8 if expected_groups == ENTRY_ANIMATION_GROUPS else 9
+        counts = {"basic": 8, "char": char_count, "shape": 8, "dissolve": 9,
+                  "morph": 11, "signal": 10, "light": 11, "particle": 8}
+        assert [group.key for group in expected_groups] == list(counts)
         expected_count = sum(counts.values()) + 1
         assert len(menu.visible_option_texts()) == expected_count
         assert menu.visible_row_count() == expected_count + len(expected_groups)
@@ -146,30 +151,32 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
             assert menu.visible_row_count() == counts[group.key]
             if group.key == "basic":
                 assert "布丁回弹" in visible
-            if group.key == "char":
                 phase_options = {"弹性下落", "轻盈上浮", "弹性放大"} if expected_groups == ENTRY_ANIMATION_GROUPS else {
                     "下坠", "上浮", "弹性收缩"}
                 assert phase_options <= visible
-                assert "随机缩放" in visible
-                assert "数据解码" not in visible
+            if group.key == "char":
+                assert {"风铃轻摇", "潮汐起落", "琴弦拨动"} <= visible
+            if group.key == "shape":
+                assert {"随机缩放", "次元斩", "黑洞引力", "空间折叠", "水面折射", "镜面翻转"} <= visible
             if group.key == "dissolve":
-                assert {"噪点溶解", "风化消散", "燃烧侵蚀", "冰晶破碎", "次元斩", "黑洞引力", "空间折叠"} <= visible
-                assert {"水面折射", "镜面翻转"} <= visible
-                assert {"墨水晕染", "撕纸"} <= visible
-                assert {"水波凝聚", "星尘消散", "幻彩星尘", "羽毛爆散", "花瓣爆散"} <= visible
-                assert {"蝶群纷飞", "蒲公英飘散", "泡沫幻灭"} <= visible
-                assert {"流萤夜舞", "千纸鹤", "金箔飞散", "光丝抽离"} <= visible
-                assert "CRT 开关机" not in visible
-                assert "数据解码" not in visible
+                assert {"噪点溶解", "风化消散", "燃烧侵蚀", "冰晶破碎", "墨水晕染", "撕纸", "水波凝聚", "水中墨流"} <= visible
+            if group.key == "morph":
+                assert visible == {
+                    "羽毛爆散", "花瓣爆散", "蝶群纷飞", "蒲公英飘散", "泡沫幻灭", "流萤夜舞", "千纸鹤", "金箔飞散",
+                    "光丝抽离", "线香花火", "玻璃风铃",
+                }
             if group.key == "signal":
-                assert {
-                    "CRT 开关机", "信号劫持", "VHS 倒带", "全息投影",
+                assert visible == {
+                    "CRT 开关机", "信号劫持", "VHS 倒带", "全息投影", "车站翻牌", "磁带失真",
                     "数据解码", "乱码重组", "数字解体", "像素重构",
-                } == visible
+                }
             if group.key == "light":
-                assert visible == {"镜头对焦", "长曝光", "逆光显影", "棱镜色散", "胶片烧录", "月食", "霓虹灯管", "平安夜钟声"}
+                assert visible == {
+                    "镜头对焦", "长曝光", "逆光显影", "棱镜色散", "胶片烧录", "月食", "霓虹灯管", "平安夜钟声",
+                    "木漏れ日（树隙光）", "列车掠影", "月光显影",
+                }
             if group.key == "particle":
-                assert {"星光闪烁", "涟漪光环", "符号飘出", "飘舞"} <= visible
+                assert {"星光闪烁", "涟漪光环", "符号飘出", "飘舞", "星尘消散", "幻彩星尘"} <= visible
 
         menu.set_category("all")
         assert len(menu.visible_option_texts()) == expected_count
@@ -188,6 +195,19 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
     entry_menu.close()
     entry_menu.deleteLater()
     qapp.processEvents()
+
+
+def test_animation_categories_preserve_independent_role_actions() -> None:
+    from krok_helper.subtitle_render.domain.effect_catalog import ROLE_ENTRY_OPTIONS, ROLE_EXIT_OPTIONS
+
+    common = {
+        "fade", "char_fade", "char_drip", "spin_flip", "utopia", "random_zoom", "drop", "float", "pop",
+        "sparkle", "ripple", "note", "heart", "flame", "feather", "lightning", "petal", "snow", "snow_solid",
+    }
+    assert {key for _, key in ROLE_ENTRY_OPTIONS} == common | {"tracking_in", "wave_in", "stretch_in", "star_drop"}
+    assert {key for _, key in ROLE_EXIT_OPTIONS} == common | {
+        "scatter_out", "converge_out", "stretch_out", "star_return", "candle_out",
+    }
 
 
 def test_animation_search_combines_category_and_variant_without_writing_until_enter(qapp) -> None:
@@ -225,7 +245,7 @@ def test_animation_search_combines_category_and_variant_without_writing_until_en
         assert menu._search.text() == "雪花"
         menu._search.clear()
         assert "飘舞" in menu.visible_option_texts()
-        assert menu.visible_row_count() == 6
+        assert menu.visible_row_count() == 8
         assert menu.row_animation_key(menu.view.currentRow()) == "heart"
         menu._search.setText("雪花")
         QTest.keyClick(menu._search, Qt.Key.Key_Down)
@@ -545,6 +565,8 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "bell_echo", "feather_burst", "petal_burst",
             "butterfly_flight", "dandelion_drift", "bubble_pop",
             "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
+            "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
+            "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
             *(("star_drop",) if slide == "slide_in" else ("candle_out", "star_return")),
             "drop", "float", "pop",
         ]
