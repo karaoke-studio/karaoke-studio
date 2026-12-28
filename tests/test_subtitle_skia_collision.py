@@ -85,6 +85,30 @@ def test_geometry_is_the_final_undecorated_main_ink_and_reuses_retimed_rows(bina
     assert len(geometry.cache)==2
 
 
+def test_cross_page_lift_includes_the_image_when_the_words_do_not_overlap(binary, grid):
+    """A fixed display window leaves only the incoming page free to move."""
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+    from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, TrackPage, TrackPagePlan, TrackSection
+
+    track, style = grid
+    right = LyricsLayout(layout_id="right", line_alignments=["center"], line_offsets_x=[28],
+                         line_y_position="center")
+    style = replace(style, line_alignments=["center"], line_offsets_x=[-28], line_y_position="center",
+                    layouts=[right], allow_inter_page_line_overlap=False, overlap_fallback_mode="lift")
+    lines = [TimingLine(chars=[TimingChar("字", start)], end_ms=start + 500, layout_index=i,
+                        display_start_override_ms=0, display_end_override_ms=3000)
+             for i, start in enumerate((500, 1500))]
+    plan = TrackPagePlan([TrackSection([TrackPage(1), TrackPage(1, "right")])])
+    track = replace(track, lines=lines, page_plan=plan)
+    plain = ir_for(binary, (track, style))
+    assert not any(w["offset_y"] for w in plain["track"]["lines"][1]["layout_offset_windows"])
+
+    lines[1].animation_override = LineAnimationOverride(image_path="icon.png", image_position="before")
+    decorated = ir_for(binary, (track, style))
+    incoming = decorated["track"]["lines"][1]
+    assert any(w["offset_y"] for w in incoming["layout_offset_windows"])
+    assert (incoming["display_start_ms"], incoming["display_end_ms"]) == (0, 3000)
+
 def test_display_and_page_offset_cache_namespaces_include_metrics(collisions):
     track,style=collisions
     style=replace(style,allow_inter_page_line_overlap=True,auto_fill_section_time=False)

@@ -1,33 +1,12 @@
 """把已排好的角色区间交给预览和导出，沿用同一组单元下标和唱词时钟。"""
 
 from ..fx.particles import particle_paint_spec, particle_solid_color, particle_speed_factor
-from ..layout.line.skia_geometry import write_horizontal_pivots
+from ..layout.line.skia_geometry import role_image_rect, write_horizontal_pivots
 from ...domain.effect_catalog import CELL_SINGING, CELL_TRANSITIONS
 from ...domain.models import SCANLINE_GLOBAL_ROLE_KEY, scanline_px_for_output
 from ...domain.role_effects import SING_PARAMETERS
 from ..role_effects import effects_for_role, role_duration_in_window, role_runs, singing_particle_style
 from ..style.style_semantics import style_for_role_in_layout
-
-
-def _icon_rect(run, cells, groups):
-    size = run.image_size
-    gap = run.image_gap
-    part = cells[run.first:run.last + 1]
-    left = min(c['wipe_left'] for c in part)
-    right = max(c['wipe_right'] for c in part)
-    top = min(c['baseline_y'] + c['metrics']['ink'][1] for c in part)
-    bottom = max(c['baseline_y'] + c['metrics']['ink'][3] for c in part)
-    if run.effect.image_position == 'above':
-        for group in groups:
-            if run.first <= group['style_cell'] <= run.last:
-                for unit in group['units']:
-                    top = min(top, unit['baseline_y'] + unit['metrics']['ink'][1])
-        x, y = (left + right - size) / 2, top - gap - size
-    else:
-        before = run.effect.image_position == 'before'
-        x = left - gap - size if before != run.look.right_to_left else right + gap
-        y = (top + bottom - size) / 2
-    return [x, y, x + size, y + size]
 
 
 def _drop(look, run, overrides):
@@ -154,7 +133,8 @@ def write_role_effects(final, item, measured, *, split_phases=(), height=1080):
             record['image'] = fx.image_path
             record['image_motion'] = fx.image_motion
             record['image_strength'] = fx.image_strength_pct / 100
-            record['icon_box'] = _icon_rect(run, cells, groups)
+            readings = ((group['style_cell'], group['units']) for group in groups)
+            record['icon_box'] = role_image_rect(run, cells, readings)
         if any(key in record for key in ('entry', 'sing', 'exit', 'wave', 'shine', 'drip', 'image')):
             effects.append(record)
     for group in groups:

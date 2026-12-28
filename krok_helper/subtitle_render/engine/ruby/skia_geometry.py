@@ -32,6 +32,9 @@ class RubyTarget:
     style: Style
     lower: bool = False
 
+    def style_cell(self, line):
+        return next((i for i in self.indices if line.chars[i].role_label), self.indices[0])
+
 
 @dataclass(frozen=True)
 class RubyGeometry:
