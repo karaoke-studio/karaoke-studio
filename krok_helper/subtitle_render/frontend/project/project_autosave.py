@@ -115,6 +115,9 @@ class ProjectAutoSaveRuntime(QObject):
         worker.failed.connect(self.failed)
         thread.finished.connect(worker.deleteLater)
         thread.finished.connect(self._finish)
+        # Clearing _thread alone leaves every completed QThread parented to
+        # this runtime for the lifetime of the workbench.
+        thread.finished.connect(thread.deleteLater)
         self._worker = worker
         self._thread = thread
         thread.start()

@@ -7,7 +7,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QEventLoop, QTimer  # noqa: E402
+from PyQt6.QtCore import QEvent, QEventLoop, QThread, QTimer  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 import pytest  # noqa: E402
 
@@ -66,6 +66,19 @@ def test_project_auto_save_runtime_forwards_success_and_clears_worker(
     assert saved == [(path, 2, 3, 10, True)]
     assert runtime.thread is None
     assert runtime.worker is None
+
+
+def test_repeated_recovery_saves_release_finished_threads(qapp, tmp_path: Path) -> None:
+    runtime = ProjectAutoSaveRuntime()
+    path = tmp_path / "song.recovery"
+    for snapshot_id in range(1, 11):
+        assert runtime.start(_request(path, snapshot_id))
+        assert runtime.wait(3_000)
+        qapp.processEvents()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    assert load_render_project(path)["value"] == 10
+    assert runtime.findChildren(QThread) == []
 
 
 def test_project_auto_save_runtime_coalesces_a_busy_follow_up(
