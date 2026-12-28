@@ -470,7 +470,7 @@ class GradientPathDialog(PropertyDialog):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 14)
-        root.setSpacing(8)
+        root.setSpacing(6)
         self.surface_switch = WorkspaceSwitcher(self)
         bind(self.surface_switch.setAccessibleName, "调色模式")
         for mode, label in (("wheel", "色盘"), ("palette", "调色板")):
@@ -492,7 +492,7 @@ class GradientPathDialog(PropertyDialog):
         root.addWidget(body, 1)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(root.spacing())
         self.point_editor = _PointColorEditor(t("选中点"), self)
         self.point_editor.colorChanged.connect(lambda color: self._set_anchor_color(self._selected, color))
         self.point_editor.entryChanged.connect(self._validate_color_entries)
@@ -524,15 +524,15 @@ class GradientPathDialog(PropertyDialog):
         footer = QWidget(self)
         footer_layout = QVBoxLayout(footer)
         footer_layout.setContentsMargins(0, 6, 0, 0)
-        footer_layout.setSpacing(8)
+        footer_layout.setSpacing(root.spacing())
         root.addWidget(footer)
         self.preview = _GradientPreview(self)
         footer_layout.addWidget(self.preview)
-        # Keep this line in the layout even when it is empty. The surface fills
-        # the remaining height, so showing it mid-stroke would shrink the
-        # surface under the pointer and displace the points already drawn.
+        # Empty and populated captions have different size hints. Reserve room
+        # for wrapped progress text so the surface stays still mid-stroke.
         self.status_label = CaptionLabel("", self)
         self.status_label.setWordWrap(True)
+        self.status_label.setMinimumHeight(2 * self.status_label.fontMetrics().height())
         footer_layout.addWidget(self.status_label)
         row, self.apply_button, self.close_button = fluent_button_row(
             self, ok_text=t("应用渐变"), cancel_text=t("关闭")

@@ -226,7 +226,10 @@ def test_small_dialog_shrinks_wheel_and_keeps_all_controls_visible_without_scrol
                    dialog.undo_button, dialog.reverse_button, dialog.preview, dialog.apply_button,
                    dialog.close_button, dialog.point_editor.hex_edit, dialog.point_editor.point_combo):
         assert widget.visibleRegion().boundingRect().height() == widget.height(), widget.accessibleName()
-    assert dialog.height() <= size[1]
+    # On Windows, ModelessDialog adds its title bar above the requested content height.
+    title_bar = dialog.layout().menuBar()
+    caption_height = title_bar.height() if title_bar and title_bar.isVisible() else 0
+    assert dialog.height() - caption_height <= size[1]
     dialog.reject()
 
 
