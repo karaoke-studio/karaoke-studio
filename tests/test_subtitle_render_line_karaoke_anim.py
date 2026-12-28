@@ -285,13 +285,17 @@ class TestSingFxPersistence:
 
 class TestSingFxCacheKey:
     def test_the_style_cache_distinguishes_the_particle_fx(self) -> None:
-        """缓存键是逐字段列举的；漏掉 sing_fx，只有它不同的两行会串味。"""
-        import inspect
+        """同一次排版里，仅粒子不同的两行不能复用对方的样式。"""
+        from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+        from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
 
-        from krok_helper.subtitle_render.engine.layout.line import style as line_style
-
-        source = inspect.getsource(line_style.style_for_line)
-        assert "override.sing_fx" in source
+        style = Style(sing_fx="note")
+        twinkle = TimingLine(animation_override=LineAnimationOverride(sing_fx="twinkle"))
+        ripple = TimingLine(animation_override=LineAnimationOverride(sing_fx="ripple"))
+        with layout_pass():
+            assert style_for_line(style, twinkle).sing_fx == "twinkle"
+            assert style_for_line(style, ripple).sing_fx == "ripple"
+            assert style_for_line(style, twinkle).sing_fx == "twinkle"
 
 
 class TestSingFxSummary:

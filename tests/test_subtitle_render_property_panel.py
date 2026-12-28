@@ -82,6 +82,7 @@ from krok_helper.subtitle_render.domain.models import (  # noqa: E402
     KaraokeColors,
     KaraokeColorState,
     DEFAULT_LAYOUT_BY_ROW_COUNT,
+    LAYER_BEFORE_FIELDS,
     LyricsLayout,
     PaintFill,
     StylePreset,
@@ -550,7 +551,11 @@ def test_property_style_controller_resolves_role_inheritance_and_legacy_colors()
     assert snapshot.n3_font_inheritance is False
     assert controller.changes_from_scheme(
         SubtitleStyleScheme(font_size_px=48, italic=None)
-    ) == {"font_size_px": 48, **dict.fromkeys(RUBY_DECORATION_OVERRIDE_FIELDS)}
+    ) == {
+        "font_size_px": 48,
+        **dict.fromkeys(RUBY_DECORATION_OVERRIDE_FIELDS),
+        **dict.fromkeys(LAYER_BEFORE_FIELDS),
+    }
 
 
 def test_changes_from_n3_scheme_clears_child_slots_for_follow_main():
@@ -608,10 +613,11 @@ def test_scheme_snapshot_and_apply_never_own_layout_character_typography():
             ruby_gap_px=0,
         )
     )
-    # 注音装饰的空槽要明确写成 None：按预设自己的主文字换算，不残留全局旧值。
+    # 清除全局残留的注音装饰和走字前分层设置，按预设自身的继承关系取值。
     assert changes == {
         "font_size_px": 48,
         **dict.fromkeys(RUBY_DECORATION_OVERRIDE_FIELDS),
+        **dict.fromkeys(LAYER_BEFORE_FIELDS),
     }
 
 
@@ -6656,12 +6662,12 @@ def test_property_panel_animation_controls_emit_style(qapp):
     assert [
         panel._karaoke_anim_combo.itemText(index)
         for index in range(panel._karaoke_anim_combo.count())
-    ] == ["无", "无 Wipe", "utopia", "整字放大", "布丁弹字"]
+    ] == ["无", "无 Wipe", "utopia", "整字放大", "布丁弹字", "回弹", "上跳", "摇摆"]
     assert [
         panel._reverse_karaoke_anim_combo.itemText(index)
         for index in range(panel._reverse_karaoke_anim_combo.count())
     ] == [
-        "跟随唱字特效", "Wipe", "无 Wipe", "Utopia", "整字放大", "布丁弹字"
+        "跟随唱字特效", "Wipe", "无 Wipe", "Utopia", "整字放大", "布丁弹字", "回弹", "上跳", "摇摆"
     ]
     # 扫字线是独立总开关：关闭时参数灰显。
     assert not panel._scanline_mode_combo.isEnabled()
@@ -10902,6 +10908,8 @@ def test_video_import_syncs_output_size_and_rescales_style(qapp, monkeypatch, tm
     provider = FakeSettingsProvider()
     win = mw.SubtitleRenderWindow(embedded=True, settings_provider=provider)
     win._set_export_fps_value(120)
+    initial_stroke = win._style.stroke_width_px
+    assert initial_stroke == 12
 
     video_4k = tmp_path / "4k.mp4"
     video_720p = tmp_path / "720p.mp4"
@@ -10914,7 +10922,7 @@ def test_video_import_syncs_output_size_and_rescales_style(qapp, monkeypatch, tm
     assert win._export_fps_value() == 120
     assert win._style.font_reference_height == 2160
     assert win._style.font_size_px == 200
-    assert win._style.stroke_width_px == 30
+    assert win._style.stroke_width_px == initial_stroke * 2
     assert win._style.layout_reference_height == 2160
     assert win._style.line_gap_px == 90
     assert win._preview_panel.canvas._output_width == 3840
@@ -10927,7 +10935,7 @@ def test_video_import_syncs_output_size_and_rescales_style(qapp, monkeypatch, tm
     assert win._export_fps_value() == 120
     assert win._style.font_reference_height == 720
     assert win._style.font_size_px == 66
-    assert win._style.stroke_width_px == 10
+    assert win._style.stroke_width_px == initial_stroke * 2 // 3
     assert win._style.layout_reference_height == 720
     assert win._style.line_gap_px == 30
     assert win._property_panel._layout_stage.canvas.output == (1280, 720)
