@@ -1221,6 +1221,62 @@ def test_post_filter_group_headers_and_hover_follow_the_catalog(qapp) -> None:
         qapp.processEvents()
 
 
+@pytest.mark.parametrize("adding", [False, True], ids=["change", "add"])
+@pytest.mark.parametrize("near_bottom", [False, True], ids=["down", "up"])
+def test_post_filter_menus_fit_and_scroll_like_animation_menus(qapp, monkeypatch, adding, near_bottom) -> None:
+    from PyQt6.QtCore import QRect
+    from qfluentwidgets.components.widgets import menu as fluent_menu
+    from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import PostFilterStackEditor
+
+    editor = PostFilterStackEditor()
+    editor.add_kind("bloom")
+    anchor = editor.add_button if adding else editor.kind_combo
+    menu = None
+    try:
+        editor.show()
+        qapp.processEvents()
+        pos = anchor.mapToGlobal(QPoint())
+        # 固定可用空间，覆盖同一个入口靠近屏幕顶端和底端的情况。
+        screen = QRect(pos.x() - 300, pos.y() - (700 if near_bottom else 80), 900, 800)
+        monkeypatch.setattr(fluent_menu, "getCurrentScreenGeometry", lambda: screen)
+        QTest.mouseClick(anchor, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        menu = qapp.activePopupWidget()
+        assert menu is not None and menu.isVisible()
+        view = menu.view
+        assert view.maxVisibleItems() == 12
+        assert view.viewport().height() // menu.itemHeight == 12
+        assert view.verticalScrollBar().maximum() > 0
+        assert screen.contains(menu.geometry())
+        if near_bottom:
+            assert menu.geometry().bottom() < pos.y() + anchor.height()
+        else:
+            assert menu.y() > pos.y()
+
+        full = menu.geometry()
+        tabs = menu.tab_strip
+        tab_pos = tabs.mapToGlobal(QPoint())
+        view.scrollToBottom()
+        qapp.processEvents()
+        assert view.viewport().rect().contains(view.visualItemRect(view.item(view.count() - 1)).center())
+        assert tabs.mapToGlobal(QPoint()) == tab_pos
+        QTest.mouseClick(tabs.buttons()["纹理与介质"], Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert tabs.mapToGlobal(QPoint()) == tab_pos
+        assert view.verticalScrollBar().value() == 0
+        if not near_bottom:
+            assert menu.height() < full.height()
+        QTest.mouseClick(tabs.buttons()["all"], Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert menu.geometry() == full
+    finally:
+        if menu is not None:
+            menu.close()
+        editor.close()
+        editor.deleteLater()
+        qapp.processEvents()
+
+
 def test_post_filter_popup_tabs_filter_without_changing_the_selected_effect(qapp) -> None:
     """从按钮打开下拉框，逐个点击固定表头，再从筛选结果选中工程滤镜。"""
     from PyQt6.QtCore import Qt

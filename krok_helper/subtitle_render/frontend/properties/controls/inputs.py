@@ -730,7 +730,94 @@ class _MenuSearchEdit(FluentLineEdit):
             super().keyPressEvent(event)
 
 
-class SearchableComboMenu(ComboBoxMenu):
+GROUPED_MENU_MAX_VISIBLE_ITEMS = 12
+
+
+class AnchoredComboMenu(ComboBoxMenu):
+    """按触发控件上下的可用空间展开，筛选时只计算可见行。"""
+
+    _FIRST_ITEM_ROW = 0
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent=parent)
+        self._exec_pos: Optional[QPoint] = None
+        self._ani_type = MenuAnimationType.DROP_DOWN
+
+    def exec_at(self, anchor: QWidget, *, align_left: bool = False) -> None:
+        x = 0
+        if not align_left:
+            x = (anchor.width() - self.width()) // 2 + self.layout().contentsMargins().left()
+        below = anchor.mapToGlobal(QPoint(x, anchor.height()))
+        above = anchor.mapToGlobal(QPoint(x, 0))
+        down = self.view.heightForAnimation(below, MenuAnimationType.DROP_DOWN)
+        up = self.view.heightForAnimation(above, MenuAnimationType.PULL_UP)
+        if down >= up:
+            self.exec(below, aniType=MenuAnimationType.DROP_DOWN)
+        else:
+            self.exec(above, aniType=MenuAnimationType.PULL_UP)
+
+    def exec(  # noqa: N802 - qfluentwidgets API
+        self,
+        pos: QPoint,
+        ani: bool = True,
+        aniType: MenuAnimationType = MenuAnimationType.DROP_DOWN,
+    ) -> None:
+        self._exec_pos = QPoint(pos)
+        self._ani_type = aniType
+        self.aniManager = MenuAnimationManager.make(self, aniType)
+        self._fit_view()
+        # 不播滑动动画：仅借用方向管理器计算终点。availableViewSize 与
+        # _endPosition 都随 DROP_DOWN / PULL_UP 变化（NONE 会按全屏高度
+        # 算尺寸、按下拉语义锚定，弹层又会高又窜位），动画本身不启动、
+        # 直接就位即可。
+        self.move(self.aniManager._endPosition(pos))
+        self.show()
+
+    def _fit_view(self) -> None:
+        """Resize to visible rows using the current popup's positioning manager."""
+        if self._exec_pos is None or self.aniManager is None:
+            return
+        view = self.view
+        margins = view.viewportMargins()
+        # 复用打开菜单时的管理器，避免每次输入都给窗口新增一个 QPropertyAnimation。
+        width_limit, height_limit = self.aniManager.availableViewSize(self._exec_pos)
+
+        content_width = rows_height = 0
+        for row in range(view.count()):
+            item = view.item(row)
+            if item.isHidden():
+                continue
+            size = item.sizeHint()
+            if row >= self._FIRST_ITEM_ROW:
+                content_width = max(content_width, size.width(), 1)
+            rows_height += max(1, size.height())
+        view_width = max(
+            min(width_limit, content_width + margins.left() + margins.right() + 2),
+            view.minimumWidth(),
+        )
+
+        if view.maxVisibleItems() > 0:
+            rows_height = min(rows_height, view.maxVisibleItems() * self.itemHeight)
+        view_height = min(height_limit, rows_height + margins.top() + margins.bottom() + 3)
+        view.setFixedSize(QSize(view_width, view_height))
+        self.adjustSize()
+
+    def _keep_anchored(self) -> None:
+        """Keep the open popup attached to its anchor after a filter resize."""
+        if not self.isVisible() or self._exec_pos is None or self.aniManager is None:
+            return
+        if self.aniManager.ani.state() == QPropertyAnimation.State.Running:
+            return
+        self.move(self.aniManager._endPosition(self._exec_pos))
+
+    def _resize_after_filter(self) -> None:
+        # 向上展开时保持分类栏原位，避免切换分类时按钮跟着列表高度移动。
+        if self._ani_type == MenuAnimationType.DROP_DOWN:
+            self._fit_view()
+            self._keep_anchored()
+
+
+class SearchableComboMenu(AnchoredComboMenu):
     """Pinned search with IME support, keyboard selection and outside-click dismissal.
 
     Row zero is reserved for the empty hint. Subclasses filter rows in place
@@ -745,8 +832,6 @@ class SearchableComboMenu(ComboBoxMenu):
 
     def __init__(self, parent: Optional[QWidget], *, placeholder: str, empty_hint: str) -> None:
         super().__init__(parent=parent)
-        self._exec_pos: Optional[QPoint] = None
-        self._ani_type = MenuAnimationType.DROP_DOWN
         self._search = _MenuSearchEdit(self, placeholder)
         # 挂在 view（而非 viewport）上：viewport 的子控件会随 contents scroll
         # 一起被挪动，只有 view 层的子控件才能钉死在 viewportMargins 预留的
@@ -814,20 +899,11 @@ class SearchableComboMenu(ComboBoxMenu):
         ani: bool = True,
         aniType: MenuAnimationType = MenuAnimationType.DROP_DOWN,
     ) -> None:
-        self._exec_pos = QPoint(pos)
-        self._ani_type = aniType
         # 菜单实例跨打开复用：上一次的筛选文字与隐藏行必须先复位，否则
         # 重开的列表带着旧过滤状态。clear 会经 textChanged 触发复位。
         if self._search.text():
             self._search.clear()
-        self.aniManager = MenuAnimationManager.make(self, aniType)
-        self._fit_view()
-        # 不播滑动动画：仅借用方向管理器计算终点。availableViewSize 与
-        # _endPosition 都随 DROP_DOWN / PULL_UP 变化（NONE 会按全屏高度
-        # 算尺寸、按下拉语义锚定，弹层又会高又窜位），动画本身不启动、
-        # 直接就位即可。
-        self.move(self.aniManager._endPosition(pos))
-        self.show()
+        super().exec(pos, ani, aniType)
         # 首次 show 之前 viewport 的 resize 事件是挂起的，此刻读到的几何
         # 还是布局前的旧值，show 后必须重新放置一次。
         self._place_search()
@@ -904,42 +980,7 @@ class SearchableComboMenu(ComboBoxMenu):
         ]
 
     def _fit_view(self) -> None:
-        """Resize to visible rows using the current popup's positioning manager."""
-        if self._exec_pos is None or self.aniManager is None:
-            return
-        view = self.view
-        margins = view.viewportMargins()
-        # 复用打开菜单时的管理器，避免每次输入都给窗口新增一个 QPropertyAnimation。
-        width_limit, height_limit = self.aniManager.availableViewSize(self._exec_pos)
-
-        content_width = 0
-        for row in range(self._FIRST_ITEM_ROW, view.count()):
-            item = view.item(row)
-            if not item.isHidden():
-                content_width = max(content_width, item.sizeHint().width(), 1)
-        view_width = max(
-            min(width_limit, content_width + margins.left() + margins.right() + 2),
-            view.minimumWidth(),
-        )
-
-        rows_height = 0
-        for row in range(view.count()):
-            item = view.item(row)
-            if not item.isHidden():
-                rows_height += max(1, item.sizeHint().height())
-        view_height = min(
-            height_limit, rows_height + margins.top() + margins.bottom() + 3
-        )
-        if view.maxVisibleItems() > 0:
-            view_height = min(
-                view_height,
-                view.maxVisibleItems() * self.itemHeight
-                + margins.top()
-                + margins.bottom()
-                + 3,
-            )
-        view.setFixedSize(QSize(view_width, view_height))
-        self.adjustSize()
+        super()._fit_view()
         self._place_search()
 
     def _place_search(self) -> None:
@@ -953,17 +994,6 @@ class SearchableComboMenu(ComboBoxMenu):
             max(viewport.width() - 2 * self._SEARCH_SIDE_INSET, 1),
             self._search.height(),
         )
-
-    def _keep_anchored(self) -> None:
-        """Keep the open popup attached to its anchor after a filter resize."""
-        if not self.isVisible() or self._exec_pos is None or self.aniManager is None:
-            return
-        if (
-            self.aniManager.ani.state()
-            == QPropertyAnimation.State.Running
-        ):
-            return
-        self.move(self.aniManager._endPosition(self._exec_pos))
 
 
 class _FilterableFontMenu(SearchableComboMenu):

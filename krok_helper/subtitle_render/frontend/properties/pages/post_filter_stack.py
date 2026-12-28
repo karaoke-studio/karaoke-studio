@@ -47,6 +47,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.effect_preview imp
     make_effect_preview_combo,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
+    GROUPED_MENU_MAX_VISIBLE_ITEMS,
     CanvasSliderSpinBox,
     WheelFocusedComboBox,
 )
@@ -112,6 +113,7 @@ def make_post_filter_combo(parent: QWidget, style_provider: Callable):
     """全局设置和选中行的设置使用同一目录、分类导航和悬停样片。"""
     combo = make_effect_preview_combo("post_filter", parent, style_provider=style_provider)
     compact_property_control(combo)
+    combo.setMaxVisibleItems(GROUPED_MENU_MAX_VISIBLE_ITEMS)
     tab_labels = dict(POST_FILTER_CATEGORY_TABS)
     for title, members in POST_FILTER_GROUPS:
         combo.add_group(title, members, tab_label=tab_labels[title])
@@ -525,7 +527,7 @@ class PostFilterStackEditor(QWidget):
         menu = self._picker.build_preview_menu()
         menu.view.setMinimumWidth(max(menu.view.minimumWidth(), self.add_button.width()))
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.exec(self.add_button.mapToGlobal(QPoint(0, self.add_button.height())))
+        menu.exec_at(self.add_button, align_left=True)
 
     # ---- 拖动排序 ---------------------------------------------------------
 

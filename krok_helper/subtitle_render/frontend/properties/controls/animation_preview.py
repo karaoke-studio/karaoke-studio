@@ -66,6 +66,7 @@ from krok_helper.subtitle_render.engine.style.style_semantics import (
     effective_karaoke_colors,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
+    AnchoredComboMenu,
     WheelFocusedComboBox,
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
@@ -2432,7 +2433,7 @@ class MenuGroupHeader(QWidget):
         painter.end()
 
 
-class HoverPreviewComboMenu(ComboBoxMenu):
+class HoverPreviewComboMenu(AnchoredComboMenu):
     """Generic Fluent dropdown menu with reliable Windows hover preview + cursor watchdog."""
 
     _PREVIEW_SHOW_DELAY_MS = 110
@@ -2503,6 +2504,7 @@ class HoverPreviewComboMenu(ComboBoxMenu):
             if current is not None and current.isHidden():
                 self.view.setCurrentRow(-1)
             self.view.verticalScrollBar().setValue(0)
+            self._resize_after_filter()
 
         self.tab_strip.categoryChanged.connect(filter_rows)
 
@@ -2722,11 +2724,6 @@ class HoverPreviewComboMenu(ComboBoxMenu):
         self.hide_preview()
         super().closeEvent(event)
 
-    def exec(self, pos, ani=True, aniType=MenuAnimationType.DROP_DOWN):  # noqa: A003
-        self.view.adjustSize(pos, MenuAnimationType.NONE)
-        self.adjustSize()
-        return super().exec(pos, False, MenuAnimationType.NONE)
-
 
 class HoverPreviewComboBox(EffectChoiceComboBox):
     """Combo box whose dropdown rows display live animated hover previews."""
@@ -2785,7 +2782,10 @@ class HoverPreviewComboBox(EffectChoiceComboBox):
         menu.view.setMinimumWidth(max(self.width(), self._min_menu_width))
         if self._group_tab_labels:
             menu.add_category_tabs(self._group_tab_labels, self._group_for_id)
-        menu.adjustSize()
+        if self.maxVisibleItems() > 0:
+            menu.setMaxVisibleItems(self.maxVisibleItems())
+        else:
+            menu.adjustSize()
         current = self.currentIndex()
         if current >= 0:
             default_action = menu.action_for_combo_index(current)
@@ -2800,20 +2800,7 @@ class HoverPreviewComboBox(EffectChoiceComboBox):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.closedSignal.connect(self._onDropMenuClosed)
         self.dropMenu = menu
-
-        x = -menu.width() // 2 + menu.layout().contentsMargins().left() + self.width() // 2
-        pd = self.mapToGlobal(QPoint(x, self.height()))
-        hd = menu.view.heightForAnimation(pd, MenuAnimationType.DROP_DOWN)
-        pu = self.mapToGlobal(QPoint(x, 0))
-        hu = menu.view.heightForAnimation(pu, MenuAnimationType.PULL_UP)
-
-        if hd >= hu:
-            menu.exec(pd, aniType=MenuAnimationType.DROP_DOWN)
-        else:
-            menu.view.adjustSize(pu, MenuAnimationType.NONE)
-            menu.adjustSize()
-            top_pos = QPoint(pu.x(), max(0, pu.y() - menu.height()))
-            menu.exec(top_pos, aniType=MenuAnimationType.PULL_UP)
+        menu.exec_at(self)
 
 
 _WIDGET_PREVIEW_HOVER_ATTR = "_krok_widget_preview_hover_filter"

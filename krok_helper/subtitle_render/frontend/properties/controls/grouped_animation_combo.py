@@ -30,7 +30,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.animation_preview 
     animation_preview_meta,
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
-from .inputs import SearchableComboMenu
+from .inputs import GROUPED_MENU_MAX_VISIBLE_ITEMS, SearchableComboMenu
 from .menu_category_tabs import MenuCategoryTabs
 from ..text import bind
 from krok_helper.localization import refresh_bound_text
@@ -122,7 +122,7 @@ class GroupedComboBoxMenu(SearchableComboMenu):
         )
         self.aboutToHide.connect(self.hide_preview)
 
-        self.setMaxVisibleItems(12)
+        self.setMaxVisibleItems(GROUPED_MENU_MAX_VISIBLE_ITEMS)
 
     @property
     def direction(self) -> str:
@@ -409,10 +409,7 @@ class GroupedComboBoxMenu(SearchableComboMenu):
         else:
             self.view.setCurrentRow(rows[0] if rows else -1)
             self.view.scrollToTop()
-        # 向上展开时保持搜索框和分类按钮在原位，避免输入中途移动。
-        if self._ani_type == MenuAnimationType.DROP_DOWN:
-            self._fit_view()
-            self._keep_anchored()
+        self._resize_after_filter()
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802
         super().changeEvent(event)
@@ -561,18 +558,7 @@ class GroupedAnimationComboBox(EffectChoiceComboBox):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.closedSignal.connect(self._onDropMenuClosed)
         self.dropMenu = menu
-
-        x = -menu.width() // 2 + menu.layout().contentsMargins().left() + self.width() // 2
-        pd = self.mapToGlobal(QPoint(x, self.height()))
-        hd = menu.view.heightForAnimation(pd, MenuAnimationType.DROP_DOWN)
-
-        pu = self.mapToGlobal(QPoint(x, 0))
-        hu = menu.view.heightForAnimation(pu, MenuAnimationType.PULL_UP)
-
-        if hd >= hu:
-            menu.exec(pd, aniType=MenuAnimationType.DROP_DOWN)
-        else:
-            menu.exec(pu, aniType=MenuAnimationType.PULL_UP)
+        menu.exec_at(self)
 
 
 __all__ = [
