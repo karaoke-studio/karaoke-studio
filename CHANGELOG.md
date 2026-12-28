@@ -14,6 +14,64 @@
 
 ---
 
+## [5.1.1] — 2026-12-29
+
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
+
+本版新增批量升降调和角色特效预设，在打轴和字幕视频生成之间切换时，还能接着编辑同一句歌词。打轴模块 StrangeUtaGame 已同步至 `830b5837`。
+
+### 新增功能
+
+- **音视频处理新增「升降调」**。导入音频或视频后，可先试听片段，选择是否保留人声音色，再勾选一个或多个调，最多升高或降低 6 个半音。每个调单独导出为与原曲等长的 WAV 或 FLAC，无需重新对轴。送到 Hi-Res 混流后，成片文件名会带上 `+2key` 等调号。此功能需要 FFmpeg 支持 rubberband 滤镜。[@凛夜](https://github.com/Myosotis11037)
+- **歌词检索新增「无时间戳」格式**。预览、复制、导入打轴都能去掉时间戳。原文和译文分轴导入时两条轴都生效，标了多个起始时间的副歌会按演唱顺序展开。[@凛夜](https://github.com/Myosotis11037)
+- **打轴与字幕视频生成双向定位**。两页使用同一份已保存的 `.sug` 工程时，切页会自动定位到正在编辑的歌词轴和句子。[@Xuan-cc](https://github.com/Xuan-cc)
+- **打轴预览可以显示演唱者**。行号旁会显示演唱者名称和配色色点，可在设置里开关、调整列宽并实时预览。[@Xuan-cc](https://github.com/Xuan-cc)
+- 导出歌词时可勾选「含全局偏移」，生成如 `歌曲(-100ms).lrc` 的文件名。[@Xuan-cc](https://github.com/Xuan-cc)
+- **多轨字幕可以对齐入退场时间**。每条轨道可各选一句，拖动句子下方虚线框的任一端，就能吸附到其他轨道所选句的入场或退场时间。按住 Alt（macOS 为 Option）可临时关闭吸附。[@凛夜](https://github.com/Myosotis11037)
+- **视频背景支持替换原声**。在「背景/音频」里加载独立音频后，保留视频画面，预览、导出和音频可视化都使用新音轨。空白工程也能直接进入音频可视化。[@Xuan-cc](https://github.com/Xuan-cc)
+- 音频可视化的封面可以调节明度，投影会跟随封面轮廓变化。[@凛夜](https://github.com/Myosotis11037)
+
+### 字幕特效
+
+- **按角色编排特效**。在演出轨上切换「全部歌词」「指定角色」和「选中的行」，可以单独设置入退场时长、唱字动作、走字、闪光、图片和粒子。只改其中一项，其余项目仍沿用原来的设置。[@StarFreedomX](https://github.com/StarFreedomX)
+- **角色特效可以存为预设**。保存时勾选要复用的项目，套用给其他角色时保留其余设置，支持一步撤销。覆盖或删除预设后，已使用其中图片的工程仍能正常显示。[@StarFreedomX](https://github.com/StarFreedomX)
+- **图片和动图可以跟着歌词走**。装饰可放在文字前后或上方，配合漂浮、弹跳和摇摆。显示范围可选「每次出现」「仅段首」「角色切换时」或「段首或角色切换时」。[@StarFreedomX](https://github.com/StarFreedomX)
+- **走字前后可分别调整描边、阴影和发光**。两层描边的宽度和柔化可逐层解除同步，第二层描边的开关也能单独设置。阴影柔化与扩张、发光浓度与强度都能分别同步。[@凛夜](https://github.com/Myosotis11037)
+- 正文、英数和注音可按角色微调笔画粗细。走字支持波浪边界和已唱文字内部的双道反光，各角色可单独设置整字变色、走字羽化和唱字闪光。[@StarFreedomX](https://github.com/StarFreedomX)
+- **新增「引路星」扫字线**。星星带着拖尾沿歌词移动，换人时平滑过渡到下一位角色的颜色。可搭配「星光垂落」入场和「星光回掠」退场，另有「平安夜钟声」入退场和「吹熄烛光」退场。[@StarFreedomX](https://github.com/StarFreedomX)
+- 新增弹性下落、轻盈上浮、回弹、上跳和摇摆等动作，可按单字、连续同角色的一段歌词或整行播放。唱字粒子可组合使用，新增液滴、气泡和糖粒。[@StarFreedomX](https://github.com/StarFreedomX)
+- **入退场动画重新分为 8 类**。新增羽毛爆散、花瓣爆散、蝶群纷飞、蒲公英飘散、泡沫幻灭、流萤夜舞、千纸鹤、金箔飞散、光丝抽离。横排歌词还可选树隙光、列车掠影、月光显影、线香花火、水中墨流、玻璃风铃、风铃轻摇、潮汐起落、琴弦拨动、车站翻牌和磁带失真。[@凛夜](https://github.com/Myosotis11037)
+- **新增 7 款行背景带**。水镜回声在歌词下方映出倒影，另有极光薄纱、花枝摇曳、远山入画、末班电车、应援灯海和逆光浮尘。动画按视频时间循环，调整歌词时间不会打断循环。[@凛夜](https://github.com/Myosotis11037)
+
+### 特性改变
+
+- 新版默认字幕优先使用 UD 教科书体 NK-B，走字时由浅蓝渐变转为粉色。自动创建的多个角色会用不同颜色的描边，开唱前就能认出谁唱哪句。已保存的工程和自定义的全局默认样式保持原样。[@凛夜](https://github.com/Myosotis11037)
+- 特效页会随窗口大小调整预览和演出轨的排列，记住收起、吸顶和高度设置。预览按正文和注音整体居中，「画面后期」菜单的高度和展开方向也与动画菜单一致。[@凛夜](https://github.com/Myosotis11037)
+- 唱字闪电和火焰会贴着字缘移动，火焰主体也会避开注音。[@凛夜](https://github.com/Myosotis11037)
+- 打轴预览换行、跟随播放和用鼠标滚轮浏览歌词时会平滑滚动。[@StarFreedomX](https://github.com/StarFreedomX)
+- 多轴工程加载更快，切轴和连续打轴更流畅。[@Xuan-cc](https://github.com/Xuan-cc)
+- 删除 AI 打轴的独立运行环境或已下载模型前会先确认，安装依赖时若阿里云镜像失败会自动重试清华镜像。[@Xuan-cc](https://github.com/Xuan-cc)
+- 爱心和音符粒子的数量可调，爱心会避开上方注音。星光粒子每字最少可设为 1 颗，旧工程使用较低密度时画面可能略有变化。[@StarFreedomX](https://github.com/StarFreedomX)
+
+### 修复项目
+
+- 修复 macOS 和 Linux 上字幕视频偶尔在最后一帧导出失败的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复 Windows 上工程名较长时可能无法保存的问题。备份失败时仍会保存当前工程，并单独提示备份结果。自动保存完成后会及时释放占用的资源。[@凛夜](https://github.com/Myosotis11037)
+- 打开字幕页时会推迟加载暂时用不到的打轴功能，缩短打开页面的等待时间。[@凛夜](https://github.com/Myosotis11037)
+- 新建作品文件夹时改为在后台检查音频分离环境，避免界面卡住。[@凛夜](https://github.com/Myosotis11037)
+- 修复删除词尾字后，前一个字错误地与下一个词连在一起的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复勾勒渐变时画布突然缩小、已画的点错位，以及切换阴影和发光时参数互相改写的问题。[@凛夜](https://github.com/Myosotis11037)
+- 开启自动罗马音后增删字幕，轨道会保留行位标签和颜色。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复反向走字时粒子取错角色配色、字形缩放时阴影外沿消失，以及「跟随歌词 · 提亮」扫字线出现深色竖线的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 鼠标悬停在字幕设置的滑条或分段按钮上时，不再重复弹出提示。[@StarFreedomX](https://github.com/StarFreedomX)
+- 图片装饰会为注音和相邻页面留出空间，走字变色仍以文字边界为准。[@StarFreedomX](https://github.com/StarFreedomX)
+- 按段首或角色切换显示图片时，时间轴和排版检查会按图片实际出现的行计算。[@凛夜](https://github.com/Myosotis11037)
+- macOS 开启台前调度时，点击程序坞图标能正常切回 Lin-K。更新下载中途更换网络后会重新连接，完整包可以续传。[@StarFreedomX](https://github.com/StarFreedomX)
+
+本版贡献者：凛夜（@Myosotis11037）、@StarFreedomX、@Xuan-cc
+
+---
+
 ## [5.1.0.1] — 2026-12-25
 
 <span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
