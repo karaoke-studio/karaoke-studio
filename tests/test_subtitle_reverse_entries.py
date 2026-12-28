@@ -387,7 +387,7 @@ def test_feather_burst_lights_the_whole_line_before_release_and_after_landing(bi
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
 @pytest.mark.parametrize("vertical", (False, True))
-@pytest.mark.parametrize("kind", ("butterfly_flight", "dandelion_drift", "bubble_pop", "koi_swim"))
+@pytest.mark.parametrize("kind", ("butterfly_flight", "dandelion_drift", "bubble_pop"))
 def test_glyph_morph_follows_ink_and_retraces_its_motion(binary, target, vertical, kind):
     _, base = sample()
     track, style = annotated_lyric(base.font_family, "HHHHH", [(2, "hi")])
@@ -426,18 +426,12 @@ def test_glyph_morph_follows_ink_and_retraces_its_motion(binary, target, vertica
         assert ((a > 12) & (a < 156)).sum() > (a > 180).sum() > 100
         assert (frames[10][..., 3] > 180).sum() < (a > 180).sum() / 3
         assert y.mean() < sy.mean() - 10
-    else:
-        # 锦鲤向文字两侧游开，能看到朱红斑纹和青色涟漪。
-        assert ((r > b + 90) & (g < b + 50) & (a > 128)).sum() > 50
-        assert ((b > r + 30) & (a > 90)).sum() > 15
-        seen, start = (x, sx) if vertical else (y, sy)
-        assert seen.min() < start.min() - 10 and seen.max() > start.max() + 10
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
 def test_glyph_morph_can_mix_arrivals_and_departures(binary, target):
     track, style = mirror_source()
-    choices = ("butterfly_flight", "bubble_pop", "dandelion_drift", "koi_swim", "feather_burst", "petal_burst")
+    choices = ("butterfly_flight", "bubble_pop", "dandelion_drift", "feather_burst", "petal_burst")
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
         previous = None
         for gen, entering in enumerate((*choices, choices[0]), 1):

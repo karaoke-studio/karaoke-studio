@@ -53,10 +53,6 @@ Timing timingFor(VisualExitKind kind) {
         static const auto program = compile(morph::bubble);
         return {2, .012f, .11f, program};
     }
-    case VisualExitKind::KoiSwim: {
-        static const auto program = compile(morph::koi);
-        return {3, .02f, .19f, program};
-    }
     default: throw std::logic_error("Unknown glyph morph");
     }
 }
@@ -69,7 +65,7 @@ struct Mark {
 };
 
 // 纹理坐标的整数部分定位原笔画，小数部分沿曲面连续插值，一次提交整行。
-// 每个采样点最多 30 个顶点（锦鲤的 15 对脊柱截面），2048 个点可用 16 位索引。
+// 每个采样点最多 28 个顶点（蝴蝶双翼各 12 个，身体 4 个），2048 个点可用 16 位索引。
 struct Mesh {
     std::vector<SkPoint> points, tex;
     std::vector<SkColor> colors;
@@ -109,7 +105,7 @@ struct Mesh {
 };
 
 struct Flight {
-    unsigned index, glyph;
+    unsigned index;
     int rank;
     SkPoint start;
     float t, em, size, phase, lateral;
@@ -200,56 +196,12 @@ void bubble(const Flight& f, Mesh& figures, Mesh& trail) {
         const float burst = (t - .84f) / .16f;
         const float live = ease(0.f, .21f, burst) * (1.f - ease(.28f, 1.f, burst));
         const float r = size * (1.f + .54f * burst);
-        trail.quad({f.start, live, true, true}, center, {r, 0.f}, {0.f, r});
+        trail.quad({f.start, live, true}, center, {r, 0.f}, {0.f, r});
         for (int j = 0; j < 5; ++j) {
             const auto drop = center + direction(f.phase + tau * j * .2f) * (size * (.80f + 1.14f * burst));
             f.spark(trail, drop, std::max(2.f, .14f * size), live);
         }
     }
-}
-
-void koi(const Flight& f, Mesh& figures, Mesh& trail, bool vertical) {
-    const float t = f.t;
-    const float side = f.lateral < 0.f ? -1.f : 1.f;
-    // 相邻文字的主鱼走相反的弧线，伴游的小鱼在内侧错开。
-    const float speed = side * (1.89f + .94f * std::abs(f.lateral) + .34f * f.random(42));
-    const float lane = (f.glyph + f.rank) % 2 ? -1.f : 1.f;
-    const float arc = lane * ((f.rank == 0 ? 1.49f : .29f) + .57f * f.random(44));
-    const float turn = 1.56f + 1.25f * f.random(45);
-    const float y = arc * (std::sin(turn * t) + .18f * t);
-    const float dy = arc * (turn * std::cos(turn * t) + .18f);
-    const auto center = f.start + (vertical ? SkVector{-y, speed * t} : SkVector{speed * t, y}) * f.em;
-    const auto heading = direction(std::atan2(dy, speed) + (vertical ? .25f * tau : 0.f));
-    const auto across = normal(heading);
-    const float alpha = f.fade(.68f);
-    if (f.rank > 1) {
-        const float lag = t * (1.1f + .62f * f.random(46));
-        const auto foam = center - heading * (f.em * lag) + across * (t * f.em * .31f * std::sin(f.phase));
-        f.spark(trail, foam, std::max(2.f, f.size * .29f), alpha * .69f);
-        return;
-    }
-
-    const float length = f.size * (.40f + 1.04f * ease(0.f, .24f, t));
-    const float beat = f.phase + tau * (1.73f + 1.08f * f.random(47)) * t;
-    const float scale = length * .244f;
-    const Mark fish{f.start, alpha, f.random(48) < .33f, f.random(49) < .38f};
-    // 沿弧线的切向游动。摆幅从头到尾逐渐增大，截面随局部脊柱旋转，斑纹不会滑动。
-    SkPoint tail = center;
-    for (int j = 0; j <= 14; ++j) {
-        const float u = float(j) / 14.f;
-        const float wave = beat - 5.3f * u;
-        const float amplitude = .014f + .174f * u * u;
-        const float offset = amplitude * std::sin(wave);
-        const float slope = .348f * u * std::sin(wave) - 5.3f * amplitude * std::cos(wave);
-        const auto spine = center + (heading * (.42f - u) + across * offset) * length;
-        const auto fin = (across + heading * (.51f * slope)) * (scale / std::sqrt(1.f + .26f * slope * slope));
-        figures.section(fish, spine, fin, 2.f * u - 1.f, j == 0);
-        if (j == 10) tail = spine;
-    }
-    const float ripple = f.em * (.18f + 1.14f * t);
-    trail.quad({f.start, alpha * (1.f - ease(.20f, .73f, t)) * .56f, true}, f.start,
-               {ripple, 0.f}, {0.f, ripple * .56f});
-    trail.quad({f.start, alpha * .55f, true}, tail, heading * (length * .45f), across * (length * .27f));
 }
 
 void dissolve(SkCanvas& canvas, const SkImage& source, const sk_sp<SkShader>& content, const Timing& timing,
@@ -284,10 +236,8 @@ void VisualExit::drawGlyphMorph(SkCanvas& canvas, const SkImage& source, const S
     // 最大的一只蝴蝶在其余蝶群散去后多停留一拍，回拖时不会换位置。
     const auto last = kind == VisualExitKind::ButterflyFlight
         ? std::ranges::max_element(seeds, {}, &BurstSeed::length) : seeds.end();
-    unsigned glyph = 0;
     for (unsigned i = 0; i < seeds.size(); ++i) {
         const auto& seed = seeds[i];
-        if (!seed.rank) ++glyph;
         const auto start = SkPoint{ink.left(), ink.top()} + seed.offset;
         if (start.x() < 0 || start.y() < 0 || start.x() >= source.width() || start.y() >= source.height()) continue;
         const float lateral = std::clamp((start.x() - center.x) * axis.x + (start.y() - center.y) * axis.y, -1.f, 1.f);
@@ -298,13 +248,12 @@ void VisualExit::drawGlyphMorph(SkCanvas& canvas, const SkImage& source, const S
             ? (lingering ? 1.f : .72f + .20f * fxUnitHash(i, 51))
             : (seed.rank == 0 ? .91f + .09f * fxUnitHash(i, 51) : .69f + .28f * fxUnitHash(i, 51));
         if (p <= born || p >= end) continue;
-        const Flight f{i, glyph, seed.rank, start, (p - born) / (end - born), em, em * seed.length,
+        const Flight f{i, seed.rank, start, (p - born) / (end - born), em, em * seed.length,
                        tau * fxUnitHash(i, 52), lateral, lingering};
         switch (kind) {
         case VisualExitKind::ButterflyFlight: butterfly(f, figures, trail); break;
         case VisualExitKind::DandelionDrift: dandelion(f, figures, trail); break;
         case VisualExitKind::BubblePop: bubble(f, figures, trail); break;
-        case VisualExitKind::KoiSwim: koi(f, figures, trail, vertical); break;
         default: break;
         }
     }

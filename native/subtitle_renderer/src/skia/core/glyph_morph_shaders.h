@@ -41,15 +41,11 @@ inline constexpr char releaseInk[] = R"(
             wave = sin(q.y * 21.0 + q.x * 9.0 + 1.6 * sin(6.0 * q.x));
             offset = float2(0.062 + 0.026 * wave, -0.057 - 0.023 * wave);
             color = float3(1.0, 0.93, 0.68);
-        } else if (mode == 2) {
+        } else {
             float2 cell = fract(q * 3.5 + 0.18 * sin(q.yx * 9.0)) - 0.5;
             wave = 1.0 - 2.0 * smoothstep(0.13, 0.49, length(cell));
             offset = 0.27 * cell * (0.7 + 0.3 * wave) - float2(0.0, 0.053);
             color = mix(float3(0.97, 0.71, 1.0), float3(0.53, 0.94, 1.0), 0.5 + 0.5 * wave);
-        } else {
-            wave = sin(24.0 * q.y - 20.0 * t + sin(7.0 * q.x));
-            offset = float2(0.15 * wave, 0.052 * cos(q.x * 10.0 + 16.0 * t));
-            color = mix(float3(0.45, 0.94, 0.98), float3(1.0, 0.59, 0.27), 0.5 + 0.5 * wave);
         }
         float lift = smoothstep(0.045, 0.20, t + 0.037 * wave);
         half4 ink = content.eval(pos - em * offset * lift);
@@ -163,50 +159,6 @@ inline constexpr char bubble[] = R"(
     }
 )";
 
-// 俯视锦鲤。横坐标沿脊柱从鼻尖到尾鳍，鳞片和斑纹固定在鱼身上。
-inline constexpr char koi[] = R"(
-    half4 main(float2 tex) {
-        half4 ink = content.eval(origin(tex));
-        float2 q = localPoint(tex);
-        float x = 0.5 + 0.5 * q.x;
-        float y = q.y;
-        float ay = abs(y);
-        float head = sqrt(max(0.0, 1.0 - sq(max(0.0, 0.165 - x) / 0.15)));
-        float waist = 1.0 - smoothstep(0.21, 0.72, x);
-        float width = head * (0.106 + 0.35 * waist) * (0.91 + 0.09 * smoothstep(0.10, 0.29, x));
-        float hull = (1.0 - smoothstep(width - 0.032, width + 0.029, ay))
-                   * smoothstep(0.013, 0.029, x) * (1.0 - smoothstep(0.695, 0.757, x));
-        float side = y < 0.0 ? -1.0 : 1.0;
-        float reach = 0.47 + 0.056 * sin(18.0 * p + side);
-        float fin = fill(ellipse(float2(x - 0.20 * ay, ay), float2(0.216, reach), float2(0.094, 0.343)));
-        fin = max(fin, 0.91 * fill(ellipse(float2(x - 0.31 * ay, ay), float2(0.42, 0.26), float2(0.048, 0.24))));
-        float f = clamp((x - 0.662) / 0.314, 0.0, 1.0);
-        float lobe = 0.08 + 0.52 * smoothstep(0.03, 0.93, f);
-        float cut = 0.828 + 0.213 * ay + 0.018 * sin(5.6 * ay);
-        float tail = (1.0 - smoothstep(lobe - 0.04, lobe + 0.04, ay)) * (1.0 - smoothstep(cut - 0.025, cut, x))
-                   * smoothstep(0.651, 0.695, x);
-        float rays = 0.5 + 0.5 * cos(x > 0.66 ? 55.0 * ay / (f + 0.135) : 138.0 * (x - 0.16 * ay));
-        float fins = max(fin, tail) * (0.53 + 0.28 * rays);
-        float3 finColor = mix(float3(1.0, 0.54, 0.16), float3(1.0, 0.99, 0.91), 0.42 + 0.30 * rays + 0.26 * ay);
-        float phase = tex.y < 0.0 ? 2.4 : 0.0;
-        float pigment = sin(x * 33.0 + y * 5.4 + phase) + 0.83 * cos(x * 45.0 - y * 9.0)
-                    + 0.37 * sin(y * 19.0 + x * 61.0) + 0.18 * sin(x * 90.0 + y * 23.0 + phase);
-        float cap = fill(ellipse(q, float2(-0.723, -0.034), float2(0.143, 0.224)));
-        float mask = max(smoothstep(0.03, 0.25, pigment) * smoothstep(0.14, 0.26, x), cap);
-        float3 flame = tex.x < 0.0 ? float3(1.0, 0.55, 0.045) : float3(1.0, 0.145, 0.052);
-        float3 scales = mix(float3(1.0, 0.98, 0.88), flame, mask);
-        float black = smoothstep(0.80, 1.13, sin(41.0 * x + y * 7.1) + 0.32 * cos(19.0 * y));
-        if (tex.y < 0.0) scales = mix(scales, float3(0.11, 0.10, 0.18), black * smoothstep(0.17, 0.26, x));
-        float eye = fill(ellipse(float2(x, ay), float2(0.113, 0.32), float2(0.017, 0.055)));
-        float shine = exp(-56.0 * sq(y + 0.13)) * (1.0 - smoothstep(0.34, 0.68, x));
-        scales *= 1.0 - 0.22 * smoothstep(0.0, max(width, 0.04), ay);
-        scales += 0.25 * shine + 0.047 * sin(207.0 * x + 1.6 * cos(31.0 * y)) * smoothstep(0.18, 0.28, x);
-        scales = mix(scales, float3(0.096, 0.064, 0.066), eye);
-        scales += 0.86 * fill(ellipse(float2(x, ay), float2(0.108, 0.302), float2(0.005, 0.021)));
-        return tint(ink, mix(finColor, scales, hull), 0.96, max(hull, fins));
-    }
-)";
-
 // 细粒、破泡的水珠及波纹作为同一层，先于主体绘制。
 inline constexpr char accent[] = R"(
     half4 main(float2 tex) {
@@ -215,7 +167,6 @@ inline constexpr char accent[] = R"(
         float r = length(q);
         if (tex.x < 0.0) {
             float ring = 1.0 - smoothstep(0.0, 0.049, abs(r - 0.87));
-            if (tex.y > 0.0) ring += 0.50 * (1.0 - smoothstep(0.0, 0.055, abs(r - 0.57)));
             float arc = 0.55 + 0.45 * sin(6.0 * q.x + 8.0 * q.y + p * 6.0);
             return tint(ink, float3(0.52, 0.96, 1.0), 0.82, ring * arc);
         }

@@ -20,7 +20,7 @@ enum class VisualExitKind {
     BlackHole, SpaceFold, WaterRefraction, MirrorFlip,
     LensFocus, LongExposure, Backlight, PrismDispersion, FilmBurn, Eclipse, InkBleed, PaperTear, NeonTube,
     WaterMist, Stardust, IridescentDust, BellEcho, FeatherBurst, PetalBurst,
-    ButterflyFlight, DandelionDrift, BubblePop, KoiSwim
+    ButterflyFlight, DandelionDrift, BubblePop
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -39,7 +39,7 @@ struct VisualExit {
     bool usesBurstSeeds() const {
         return kind == VisualExitKind::FeatherBurst || kind == VisualExitKind::PetalBurst
             || kind == VisualExitKind::ButterflyFlight || kind == VisualExitKind::DandelionDrift
-            || kind == VisualExitKind::BubblePop || kind == VisualExitKind::KoiSwim;
+            || kind == VisualExitKind::BubblePop;
     }
     bool usesGlyphBounds() const {
         return kind == VisualExitKind::FilmBurn || kind == VisualExitKind::Eclipse

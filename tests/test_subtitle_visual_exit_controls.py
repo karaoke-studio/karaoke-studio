@@ -23,8 +23,9 @@ def line_editor(style, override):
     return panel, editor, lambda: editor.effects[0].animation
 
 
-def test_removed_spectrum_falls_back_without_losing_other_animation_settings():
-    removed = "spectrum_rebuild"
+@pytest.mark.parametrize("removed", ("spectrum_rebuild", "koi_swim"))
+def test_removed_animation_falls_back_without_losing_other_animation_settings(removed):
+    assert removed not in VISUAL_EXIT_LABELS
     fields = ("entry_anim", "exit_anim", "section_head_anim", "section_tail_anim")
     saved = style_to_dict(style_from_dict(dict.fromkeys(fields, removed)))
     assert all(saved[field] == "fade" for field in fields)
@@ -119,7 +120,7 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
 
 @pytest.mark.parametrize("effect", (
     "text_scramble", "feather_burst", "petal_burst",
-    "butterfly_flight", "dandelion_drift", "bubble_pop", "koi_swim",
+    "butterfly_flight", "dandelion_drift", "bubble_pop",
 ))
 def test_animation_selection_and_saved_duration(qapp, effect):
     panel = PropertyPanel()

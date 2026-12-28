@@ -481,7 +481,7 @@ def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, tar
     # 水雾、星尘及笔画变形后的粒子可飘出字面数倍字号，缩小正文，给底图顶部留出纯底图采样区。
     font_size = 18 if kind in (
         'water_mist', 'stardust', 'iridescent_dust', 'feather_burst', 'petal_burst',
-        'butterfly_flight', 'dandelion_drift', 'bubble_pop', 'koi_swim',
+        'butterfly_flight', 'dandelion_drift', 'bubble_pop',
     ) else 50
     track, style = motion_project(project, entry=kind if phase == 'entry' else 'none',
                                   exit=kind if phase == 'exit' else 'none', font_size=font_size)

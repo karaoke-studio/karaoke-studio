@@ -833,8 +833,6 @@ effect_styles = {
                             entry_lead_ms=400, exit_fade_ms=600),
     'bubble-pop': dict(entry_anim='bubble_pop', exit_anim='bubble_pop',
                        entry_lead_ms=400, exit_fade_ms=600),
-    'koi-swim': dict(entry_anim='koi_swim', exit_anim='koi_swim',
-                     entry_lead_ms=400, exit_fade_ms=600),
     'petal-burst': dict(entry_anim='petal_burst', exit_anim='petal_burst',
                         entry_lead_ms=400, exit_fade_ms=600),
     'feather-burst': dict(entry_anim='feather_burst', exit_anim='feather_burst',
@@ -1048,7 +1046,6 @@ if '--compare-export' in sys.argv:
         'butterfly-flight': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
         'dandelion-drift': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
         'bubble-pop': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
-        'koi-swim': {12: 200, 19: 317, 48: 800, 93: 1550, 102: 1700},
         'petal-burst': {12: 200, 20: 333, 48: 800, 93: 1550, 102: 1700},
         'particle-pair': {18: 300, 57: 950, 108: 1800},
         'faded-scanline-particles': {18: 300, 30: 500, 57: 950, 105: 1750},
@@ -1109,7 +1106,7 @@ if '--compare-export' in sys.argv:
                           audio_visualizer=visualizer)
         preview_reference = process
         if vertical_effect or effect in {'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
-                                        'butterfly-flight', 'dandelion-drift', 'bubble-pop', 'koi-swim',
+                                        'butterfly-flight', 'dandelion-drift', 'bubble-pop',
                                         'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
                                         'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
@@ -1258,7 +1255,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
 
 
 @pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
-                                     'butterfly-flight', 'dandelion-drift', 'bubble-pop', 'koi-swim',
+                                     'butterfly-flight', 'dandelion-drift', 'bubble-pop',
                                      'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                                      'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                                      'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
@@ -1272,7 +1269,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
                                      'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'],
                          ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
-                              'butterfly-flight', 'dandelion-drift', 'bubble-pop', 'koi-swim',
+                              'butterfly-flight', 'dandelion-drift', 'bubble-pop',
                               'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
