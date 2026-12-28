@@ -196,7 +196,7 @@ git push origin vX.Y.Z[.N]
   CI 以 `--require-signature` 调用 `build_delta.py`：缺少 Sparkle 密钥会直接失败，
   不会发布没有 v2 签名清单的半成品 release。
 
-- **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 为最近 20 个旧版生成直达补丁；通过应用比对和独立签名验证的补丁合并为 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
+- **Build macOS**：跑 `scripts/build_macos.command` 后用 `ditto` 打包成 `KaraokeStudio-macos.zip`。Sparkle 公私钥均已配置时，再签署 ZIP、生成 `KaraokeStudio-macos-appcast.xml`，并调用 `scripts/build_macos_deltas.py` 接续上一版的补丁链。通过还原比对和独立验签的补丁打包成 `KaraokeStudio-macos-deltas.zip`，范围索引写入 appcast。无可用补丁时仅发布完整包和 appcast；缺任一密钥时发布不含 Sparkle 的普通包，仅支持手动安装。原有 ZIP 名保持不变。
 - **Publish Release**：推送版本标签或手动恢复指定标签的发布时，把各平台构建产物上传到 GitHub Release。
 
 GitHub 正式版发布成功后，「同步 GitHub 正式版到 CNB」自动接收同一标签。仅构建或 GitHub 发布失败时，CNB 作业会跳过。
@@ -325,10 +325,14 @@ python3 scripts/build_macos_appcast.py KaraokeStudio-macos.zip --sdk-dir build/s
 python3 scripts/build_macos_deltas.py KaraokeStudio-macos.zip --sdk-dir build/sparkle-2.9.6 --app "dist/macos/Lin-K Lyrics.app"
 ```
 
-增量生成默认两路并行，按版本号数值排序，只选正式旧版，不限主版本和次版本，
-第四段版本也计入 20 个基线。历史包必须通过 GitHub 资产大小和 SHA256 校验。
-某个基线下载、生成或应用验证失败时省略该补丁，并在构建日志中记录版本与失败类型；
-完整包继续可用。没有有效补丁时不生成空容器。完整包签名或公私钥配置错误仍会失败。
+核对构建日志中的补丁数量。首次切换时最多生成 3 份旧客户端直达补丁，之后每次发版
+少保留一个最老的来源版本，另生成一份相邻版本补丁。5.1.0 及更早的客户端跨主、次版本
+只能全量更新，构建时跳过这些无效来源。过渡结束后，每次只生成一份相邻补丁。
+
+保留链上各版本的发布附件。历史包须通过 GitHub 资产大小和 SHA256 校验，上一版的链
+须通过验签。若日志显示链中断，请核对上一版 appcast 和完整包是否可下载。
+个别补丁验证失败时会跳过该补丁，没有可用补丁时仍可发布完整包和 appcast。
+完整包签名或公私钥配置错误会中止构建。
 Release 工作流执行的是产物生成和校验，不运行整套 pytest 或交互安装测试。
 
 可选的本地手工验收（不随发版自动执行）：
@@ -338,6 +342,9 @@ Release 工作流执行的是产物生成和校验，不运行整套 pytest 或�
 python3 scripts/smoke_macos_updater.py --sdk-dir build/sparkle-2.9.6
 # 合并容器截段下载、原生验签、替换与重启：
 python3 scripts/smoke_macos_updater.py --sdk-dir build/sparkle-2.9.6 --container
+# 连续应用两份历史补丁，检查只安装并重启一次。再验证其中一份损坏时只下载一次完整包。
+python3 scripts/smoke_macos_updater.py --sdk-dir build/sparkle-2.9.6 --chain
+python3 scripts/smoke_macos_updater.py --sdk-dir build/sparkle-2.9.6 --chain --delta tampered
 # 篡改补丁或修改安装基线，验证只下载一次完整包并完成回退：
 python3 scripts/smoke_macos_updater.py --sdk-dir build/sparkle-2.9.6 --container --delta tampered
 python3 scripts/smoke_macos_updater.py --sdk-dir build/sparkle-2.9.6 --container --delta baseline

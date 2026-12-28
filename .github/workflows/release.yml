@@ -457,7 +457,7 @@ jobs:
           KROK_SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
         run: build/pkg-venv/bin/python scripts/build_macos_appcast.py KaraokeStudio-macos.zip --sdk-dir build/sparkle-2.9.6
 
-      - name: Build and verify macOS direct deltas
+      - name: Build and verify macOS chain and migration deltas
         if: env.KROK_SPARKLE_PUBLIC_ED_KEY != ''
         env:
           GH_TOKEN: ${{ github.token }}

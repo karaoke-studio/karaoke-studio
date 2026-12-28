@@ -19,21 +19,13 @@ def release(version, **overrides):
     return {'tag_name': 'v' + version, 'assets': [{'name': ASSET_NAME}, {'name': FEED_NAME}], **overrides}
 
 
-def test_selects_latest_twenty_using_numeric_four_component_versions():
+def test_migration_candidates_use_numeric_four_component_versions():
     releases = [release(f'4.3.{i}') for i in range(30)]
     releases += [release('4.3.29.2'), release('4.3.29.10'), release('4.4.0'),
                  release('3.3.99'), release('4.3.31'), release('4.3.29.11', prerelease=True),
                  release('4.3.29.12', draft=True), release('4.3.29.13', assets=[])]
     selected = builder.select_baselines(releases, '4.3.30')
-    assert len(selected) == 20
-    assert [r['version'] for r in selected[:4]] == ['4.3.29.10', '4.3.29.2', '4.3.29', '4.3.28']
-    assert selected[-1]['version'] == '4.3.12'
-    # The first release of a new minor or major version still gets deltas.
-    for version in ('4.5.0', '5.0.0'):
-        selected = builder.select_baselines(releases, version)
-        assert len(selected) == 20
-        assert [r['version'] for r in selected[:3]] == ['4.4.0', '4.3.31', '4.3.29.10']
-    assert [r['version'] for r in builder.select_baselines(releases, '4.3.2')] == ['4.3.1', '4.3.0', '3.3.99']
+    assert [r['version'] for r in selected] == ['4.3.29.10', '4.3.29.2', '4.3.29']
 
 
 @pytest.mark.parametrize('assets', [
@@ -47,11 +39,11 @@ def test_baseline_requires_both_macos_archive_and_signed_appcast(assets):
     assert [r['version'] for r in builder.select_baselines(history, '4.3.3')] == ['4.3.1']
 
 
-def test_manual_only_releases_do_not_consume_twenty_baseline_slots():
+def test_manual_only_releases_do_not_consume_migration_slots():
     history = [release(f'4.3.{i}') for i in range(25)]
     history += [release(f'4.3.{i}', assets=[{'name': ASSET_NAME}]) for i in range(25, 50)]
     selected = builder.select_baselines(history, '4.3.50')
-    assert [r['version'] for r in selected] == [f'4.3.{i}' for i in range(24, 4, -1)]
+    assert [r['version'] for r in selected] == ['4.3.24', '4.3.23', '4.3.22']
 
 
 def test_first_auto_update_release_keeps_full_feed_without_preparing_deltas(tmp_path, monkeypatch):
@@ -72,7 +64,9 @@ def test_first_auto_update_release_keeps_full_feed_without_preparing_deltas(tmp_
     monkeypatch.setattr(builder, 'extract', lambda *a: pytest.fail('No baseline should require unpacking'))
     monkeypatch.setattr(builder, 'build_delta', lambda *a, **kw: pytest.fail('Manual-only baselines must not be downloaded'))
     builder.main()
-    assert parse_feed((tmp_path / FEED_NAME).read_bytes(), tag='v4.3.3', version='4.3.3') == feed
+    parsed = parse_feed((tmp_path / FEED_NAME).read_bytes(), tag='v4.3.3', version='4.3.3')
+    assert parsed.signature == feed.signature and not parsed.deltas
+    assert json.loads(parsed.chain)['hops'] == []
     assert not (tmp_path / DELTA_ASSET_NAME).exists()
 
 
@@ -132,6 +126,7 @@ def test_only_successfully_verified_patches_enter_index(tmp_path, monkeypatch, r
         (target / 'Contents').mkdir(parents=True)
         (target / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleVersion': feed.build_version, 'SUPublicEDKey': 'test'}))
         argv += ['--app', str(target)]
+    monkeypatch.setattr(builder, 'previous_chain', lambda *args: None)
     original_inventory = builder.inventory
     original = original_inventory(target) if reuse_app else None
     monkeypatch.setattr(sys, 'argv', argv)
@@ -207,4 +202,75 @@ def test_history_failure_removes_stale_delta_index_and_retains_full_update(tmp_p
     builder.main()
     parsed = parse_feed((tmp_path / FEED_NAME).read_bytes(), tag='v4.3.3', version='4.3.3')
     assert parsed.signature == signature and not parsed.deltas
+    assert json.loads(parsed.chain)['hops'] == []
     assert not (tmp_path / DELTA_ASSET_NAME).exists()
+
+
+# TODO: Remove the legacy migration cases and keep the signed chain checks.
+@pytest.mark.parametrize('minor, counts', [(1, [3, 3, 2, 1]), (2, [2, 2, 1, 1])])
+def test_releases_retire_legacy_patches_and_reuse_signed_history(tmp_path, monkeypatch, minor, counts):
+    """Read back each published feed as the next CI job and an installed client would."""
+    pytest.importorskip('cryptography')
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from krok_helper.updater.macos_chain import verified_chain
+    from krok_helper.updater.macos_feed import macos_versions, parse_feed
+    from krok_helper.updater.sources import build_download_url
+
+    key = Ed25519PrivateKey.generate()
+    public = base64.b64encode(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
+    def sign(path, *_):
+        return base64.b64encode(key.sign(path.read_bytes())).decode()
+    def signed_feed(version):
+        return MacFeed(version, macos_versions(version)[1], 150, sign(archive),
+                       build_download_url('github', 'v' + version, ASSET_NAME))
+    def historical(version, path):
+        item = release(version)
+        item['assets'][1].update(browser_download_url=path.as_uri(), digest='sha256:' + builder.sha256(path))
+        return item
+    def patch(baseline, **options):
+        version = baseline['version']
+        dst = options['work'] / (version + '.delta')
+        dst.write_bytes(version.encode())
+        return dst, MacDelta(version, dst.stat().st_size, sign(dst), sha256=builder.sha256(dst))
+
+    archive = tmp_path / ASSET_NAME
+    archive.write_bytes(b'distribution')
+    app = tmp_path / 'Lin-K Lyrics.app'
+    (app / 'Contents').mkdir(parents=True)
+    feed_path = tmp_path / FEED_NAME
+    feed_path.write_bytes(render_feed(signed_feed('5.1.1')))
+    history = [release('5.1.0'), release('5.1.0.1')]
+    last = tmp_path / '5.1.1.xml'
+    feed_path.rename(last)
+    history.append(historical('5.1.1', last))
+    monkeypatch.setenv('KROK_SPARKLE_PUBLIC_ED_KEY', public)
+    monkeypatch.setenv('KROK_SPARKLE_PRIVATE_ED_KEY', 'unused')
+    monkeypatch.setattr(sys, 'argv', ['build_macos_deltas.py', str(archive), '--app', str(app), '--sdk-dir', str(tmp_path)])
+    monkeypatch.setattr(builder, 'fetch_releases', lambda: history)
+    monkeypatch.setattr(builder, 'sign_file', sign)
+    monkeypatch.setattr(builder, 'build_delta', patch)
+    versions = [f'5.{minor}.{n}' for n in range(2, 6)]
+    for i, version in enumerate(versions):
+        monkeypatch.setattr(builder, 'read_app_version', lambda: version)
+        feed_path.write_bytes(render_feed(signed_feed(version)))
+        (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({
+            'CFBundleVersion': macos_versions(version)[1], 'SUPublicEDKey': public}))
+        builder.main()
+        feed = parse_feed(feed_path.read_bytes(), tag='v' + version, version=version)
+        assert len(feed.deltas) == counts[i]
+        chain = verified_chain(feed, public)
+        assert [step.version for step in chain.hops] == versions[1:i+1]
+        expected = ['5.1.1', '5.1.0.1', '5.1.0'][:max(0, counts[0]-i)]
+        assert list(chain.legacy) == expected
+        adjacent = [versions[i - 1]] if i else []
+        assert [r.from_version for r in feed.deltas] == adjacent + expected
+        saved = tmp_path / (version + '.xml')
+        feed_path.rename(saved)
+        history.append(historical(version, saved))
+    assert len(chain.plan(macos_versions(versions[0])[1], feed.length)) == 3
+    assert len(chain.plan(macos_versions(versions[1])[1], feed.length)) == 2
+    assert not chain.plan(macos_versions('5.1.1')[1], feed.length)
+    assert not chain.plan(macos_versions(versions[1])[1], sum(h.delta.length for h in chain.hops[1:]))
+    with pytest.raises(ValueError):
+        verified_chain(replace(feed, chain=feed.chain + ' '), public)

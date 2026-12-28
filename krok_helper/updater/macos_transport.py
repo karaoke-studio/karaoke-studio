@@ -209,6 +209,7 @@ def _prepare_delta(prepared: PreparedMacUpdate, current_build: str, bundle: Path
             return replace(prepared, rebuilt=native)
         step = steps[0]
     else:
+        # TODO: Remove the fallback for direct-only feeds.
         # Legacy feeds can still offer an independently signed direct patch.
         delta = next((d for d in feed.deltas if macos_versions(d.from_version)[1] == current_build), None)
         if delta is None:

@@ -15,6 +15,7 @@ ASSET_NAME = "KaraokeStudio-macos.zip"
 FEED_NAME = "KaraokeStudio-macos-appcast.xml"
 DELTA_ASSET_NAME = "KaraokeStudio-macos-deltas.zip"
 DELTA_NS = "urn:lin-k-lyrics:macos-deltas:1"
+# TODO: Remove parsing and generation of the legacy direct patch indexes.
 # Clients up to 5.1.0 discard the whole "deltas" index if one baseline has another major or
 # minor version, so those baselines are listed in a second index that they do not read.
 DELTA_INDEXES = (f"{{{DELTA_NS}}}deltas", f"{{{DELTA_NS}}}crossDeltas")
