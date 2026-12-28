@@ -36,6 +36,9 @@ def _valid_dpr(dpr):
 def _main_endpoints(cells, measured, dpr, reverse, right_to_left):
     lefts = [c['origin_x']-offset for c, offset in zip(cells, measured.offsets, strict=True)]
     rights = [left+width for left, width in zip(lefts, measured.widths, strict=True)]
+    # The image advances the following text, but it never belongs to a wipe.
+    for i in getattr(measured, 'role_padding', ()):
+        lefts[i], rights[i] = measured.text_range(i, lefts[i])
     main = [1.]*len(lefts)
     for i in range(len(lefts)):
         following = i-1 if reverse else i+1
