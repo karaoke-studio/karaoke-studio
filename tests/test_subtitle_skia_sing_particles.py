@@ -679,7 +679,8 @@ def test_singing_particles_under_line_motion_match_gpu_raster(binary, project):
     assert_glow_parity(times, reference, gpu, raster, 'singing_particles_under_line_motion', check_p00_edges=True)
 
 
-@pytest.mark.parametrize('mutation', ['sprite', 'pivot', 'box', 'anchor', 'timing', 'legacy_classic', 'speed'])
+@pytest.mark.parametrize('mutation', ['sprite', 'pivot', 'box', 'anchor', 'timing', 'legacy_classic', 'speed',
+                                      'energy_layer'])
 def test_invalid_particle_ir_preserves_previous_scene(binary, project, mutation):
     ir = ir_for(binary, twinkle_source(project))
     bad = copy.deepcopy(ir)
@@ -706,6 +707,8 @@ def test_invalid_particle_ir_preserves_previous_scene(binary, project, mutation)
         burst['kind'] = 'twinkle_classic'
     elif mutation == 'speed':
         burst['time_scale'] = .05
+    elif mutation == 'energy_layer':
+        burst['sing_energy_layer'] = 0
     with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         configure(process, ir)
         before, _ = collect(process, [1820])
@@ -1611,6 +1614,30 @@ def test_singing_falling_matches_gpu_raster(binary, project, kind, speed, crop):
 def energy_source(project, kind, speed=0):
     track, style = star_tempo(project, kind, speed)
     return track, replace(style, fx_particle_size_em=.7, fx_particle_count=30)
+
+
+@pytest.mark.parametrize('kind', ['lightning', 'flame'])
+def test_singing_energy_stays_above_the_ink_through_a_held_note(binary, project, kind):
+    track, base = clock_source(project, 'one')
+    line, = track.lines
+    track = replace(track, lines=[replace(line, wipe_reverse=False, end_ms=1200)])
+    base = replace(base, sing_fx='none', stroke_width_px=0, stroke2_enabled=False)
+    times = [280, 590, 930]  # First strike, middle and last third of a 1000 ms note.
+    plain = ir_for(binary, (track, base))
+    active = ir_for(binary, (track, replace(base, sing_fx=kind)))
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, plain)
+            baseline, _ = collect(process, times)
+            configure(process, active)
+            frames, _ = collect(process, times, generation=2)
+        for t, before, after in zip(times, baseline, frames, strict=True):
+            ink = before[..., 3] == 255
+            top = np.where(ink)[0].min()
+            assert np.count_nonzero(after[:top, :, 3] > 40) > 15, (kind, t)
+            # Only a few flying embers may cross solid strokes.
+            changed = np.any(before[ink] != after[ink], axis=1)
+            assert changed.mean() < .03, (kind, t)
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

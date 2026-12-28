@@ -2381,6 +2381,7 @@ def _plan_burst_batch(
         paints: list[dict[str, object]],
         *,
         variant_salt: int = 0,
+        energy_layer: int | None = None,
     ) -> None:
         """按颜色变体发射 burst：单色一条原样下发；双色档拆两条同轨迹
         变体——数量对半（余数归第一条）、种子按变体序号偏移，保证两条
@@ -2396,6 +2397,9 @@ def _plan_burst_batch(
         total = int(fields["count"])
         for variant, paint in enumerate(paints):
             burst = {**fields, **paint, "scope": scope}
+            # 同名出入场可以和唱字在同一字窗重叠，必须在 scope 还在时区分。
+            if scope == "sing" and energy_layer is not None:
+                burst["sing_energy_layer"] = energy_layer + variant
             if len(paints) > 1:
                 if total <= 1:
                     if variant != variant_salt % len(paints):
@@ -2646,8 +2650,8 @@ def _plan_burst_batch(
 
         - ``with_smoke``：每簇追加一层烟（kind ``smoke``，暖灰半透明、
           慢升膨胀、垫在文字后）；
-        - ``sing_mode``：火粒 burst 标 ``sweep=2``，求值器切到唱字专用的
-          更碎寿命、更宽尺寸差与额外湍流；同时每簇追加一撮飞散火星；
+        - ``sing_mode``：火粒 burst 标 ``sweep=2``，每簇追加一撮飞散火星。
+          Skia 按 ``sing_energy_layer`` 区分唱字和出入场，唱字各色阶共用上升气流；
         - ``emit_span``：按簇把发射点沿字符横向拉开（-0.5~+0.5 × span ×
           box_w），让火跟着卡拉 OK 擦字方向扫过整字。``emit_x`` 随 burst
           下发，两条后端同口径。
@@ -2713,7 +2717,7 @@ def _plan_burst_batch(
                 char_index, puff_size, puff_travel,
                 color_style=color_style,
                 shape_salt=char_index * 7 + puff + int(seed_offset),
-            ))
+            ), energy_layer=0)
             if with_glow:
                 glow_end = _clip_end(start, FLAME_GLOW_LIFE_MS)
                 if glow_end is not None:
@@ -2736,7 +2740,7 @@ def _plan_burst_batch(
                                 % len(FLAME_SHAPE_PATTERN)
                             ] % len(FLAME_BODY_SHAPES)
                         ],
-                    }])
+                    }], energy_layer=0)
             if with_embers:
                 ember_start = start + 40
                 ember_end = _clip_end(ember_start, EMBER_LIFE_MS)
@@ -2750,7 +2754,7 @@ def _plan_burst_batch(
                         "size_px": ember_size,
                         "travel_px": size * 2.6,
                         "front": True, "sweep": 0, "emit_x": emit_x,
-                    }, [{"color": EMBER_A}, {"color": EMBER_B}])
+                    }, [{"color": EMBER_A}, {"color": EMBER_B}], energy_layer=0)
             if with_smoke:
                 # 烟在火团升起后出现（AE smoke 层比火晚一拍），慢升、膨胀。
                 smoke_start = start + int(FLAME_LIFE_MS * 0.30)
@@ -2765,7 +2769,7 @@ def _plan_burst_batch(
                         "size_px": size * 1.05,
                         "travel_px": size * 2.10,
                         "front": False, "sweep": 0, "emit_x": emit_x,
-                    }, [{"color": SMOKE_A}, {"color": SMOKE_B}])
+                    }, [{"color": SMOKE_A}, {"color": SMOKE_B}], energy_layer=0)
             if sing_mode:
                 # 火星（AE fire presets 的 sparks/debris）：自火团侧向飞散、
                 # 受重力下坠，比余烬更快更碎。
@@ -2780,7 +2784,7 @@ def _plan_burst_batch(
                         "size_px": size * 0.10,
                         "travel_px": size * 1.60,
                         "front": True, "sweep": 0, "emit_x": emit_x,
-                    }, [{"color": EMBER_A}, {"color": EMBER_B}])
+                    }, [{"color": EMBER_A}, {"color": EMBER_B}], energy_layer=0)
 
     def _emit_flame_impact(
         char_index: int,
@@ -2873,12 +2877,10 @@ def _plan_burst_batch(
         seed_offset: int,
         with_glow: bool = True,
     ) -> None:
-        """发射一组闪电（AE Advanced Lightning 语言）：核心 bolt 画在文字
-        前，同种子、同数量、放大 1.35× 的暗色 bolt 画在文字后当辉光。
+        """每组放电共用种子和时钟，背光尺寸是主电弧的 1.35 倍。
 
-        重击次数按三套 bolt 预设拆分（固定伪随机表选形），每套预设两条
-        同 seed 的核心/辉光 burst；核心与辉光的位置/旋转/时序逐颗重合，
-        只有尺寸与透明度不同，不会出现“辉光错位”。
+        出入场保留预设剪影和前后景层序。唱字时 Skia 用每组的色槽序号
+        错开放电，在字后绘制分叉电弧及其接触点的背光。
         """
         total = max(1, int(count))
         # 唱字/联动档的颜色默认是「单独颜色」的双白；白闪电会读成普通
@@ -2933,7 +2935,8 @@ def _plan_burst_batch(
                 "front": True, "sweep": 0,
                 "sprite": shape,
             }
-            _variant_bursts(core, paints)
+            # 唱字的三次放电各留一对色槽，主电弧和背光必须共用相位。
+            _variant_bursts(core, paints, energy_layer=2 * shape_index)
             if with_glow:
                 glow_size = group_size * LIGHTNING_GLOW_SIZE_SCALE
                 _variant_bursts({
@@ -2941,7 +2944,7 @@ def _plan_burst_batch(
                     "kind": "lightning_glow",
                     "size_px": glow_size,
                     "front": False,
-                }, paints)
+                }, paints, energy_layer=2 * shape_index)
 
     def _emit_lightning_impact(
         char_index: int,
@@ -3600,7 +3603,7 @@ def _plan_burst_batch(
             ))
         elif kind == "lightning":
             # 闪电闪烁（唱字）：自字窗起点连劈一阵（窗口最长 1.2s），数量
-            # 吃粒子旋钮；核心 bolt 前置、暗色辉光垫后，结束后自然熄灭。
+            # 吃粒子旋钮；三组电弧依次放电，结束后自然熄灭。
             per_char = max(3, min(10, count // 3))
             _emit_lightning_bursts(
                 char_index,

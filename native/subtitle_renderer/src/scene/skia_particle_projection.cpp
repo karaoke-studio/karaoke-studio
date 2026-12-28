@@ -259,6 +259,7 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
             || (version == 1 && (fx.timeScale != 1.0 || !oldWindow))
             || !std::isfinite(fx.timeScale) || fx.timeScale < .1 || fx.timeScale > 10
             || !emitWindowValid || !std::isfinite(fx.emitX) || std::abs(fx.emitX) > (flame ? .5 : 0.)
+            || fx.singEnergyLayer < -1 || fx.singEnergyLayer > (lightning ? 5 : flame ? 3 : -1)
             || fx.reverse != (scanline && source.wipeReverse) || fx.front == back
             || fx.count < 1 || fx.count > 256 || !std::isfinite(fx.sizePx) || fx.sizePx <= 0 || fx.sizePx > 4096
             || !std::isfinite(fx.travelPx) || fx.travelPx < 0 || fx.travelPx > 1e5
@@ -293,6 +294,7 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
         burst.sizePx = float(fx.sizePx * cfg.dpr);
         burst.travelPx = float(fx.travelPx * cfg.dpr);
         burst.emitX = float(fx.emitX);
+        burst.singEnergyLayer = fx.singEnergyLayer;
         burst.emitMs = fx.emitMs;
         burst.sweep = fx.sweep;
         burst.front = fx.front;

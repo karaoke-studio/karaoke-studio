@@ -2842,6 +2842,9 @@ def test_plan_lightning_entry_exit_sing():
     assert {b["end_ms"] for b in exit_core} == {4591, 4754, 4808}
 
     sing_core = [b for b in core if b["end_ms"] - b["start_ms"] != 520]
+    assert all("sing_energy_layer" not in b for b in entry_core + exit_core)
+    assert {b["sing_energy_layer"] for b in sing_core} == {0, 1, 2, 4}
+    assert [b.get("sing_energy_layer") for b in core] == [b.get("sing_energy_layer") for b in glow]
     assert {b["start_ms"] for b in sing_core} == {1200, 1600, 2000}
     lifetimes = {
         b["start_ms"]: b["end_ms"] - b["start_ms"] for b in sing_core
@@ -3373,6 +3376,9 @@ def test_flame_sing_adds_smoke_sparks_and_wipes_across_char():
         b for b in sing_bursts if b["kind"] in ("flame", "flame_alt")
     ]
     assert smoke and sparks and flames
+    assert all("sing_energy_layer" not in b for b in entry_bursts)
+    assert all("sing_energy_layer" in b for b in sing_bursts)
+    assert {b["sing_energy_layer"] for b in flames} == {0, 1, 2, 3}
     # 烟只在唱字档出现；出入场的 spark 仍是原有冲击火星（count=10）。
     assert not [b for b in entry_bursts if b["kind"] == "smoke"]
     entry_sparks = [b for b in entry_bursts if b["kind"] == "spark"]

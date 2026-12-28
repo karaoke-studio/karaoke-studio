@@ -93,6 +93,27 @@ void resolveSkiaParticleAnchors(const QJsonValue& box, const QJsonArray& feature
         }
         // Flame emitters travel along the wipe axis. Their plumes still rise on screen.
         auto localBurst = burst;
+        if (burst.singEnergyLayer >= 0) {
+            // The charge and the fire meet the ink, including on short Latin glyphs.
+            // Keep the body behind the lyrics. Only flying sparks cross the text.
+            localBurst.front = burst.kind == "spark" || burst.kind == "ember";
+            const auto ink = anchor.path.getBounds();
+            if (style.vertical) {
+                x = ink.isEmpty() ? anchor.left : ink.left();
+            } else {
+                y = ink.isEmpty() ? y - .35f * height : ink.top();
+                if (prepared.wipeRightToLeft) localBurst.emitX = -localBurst.emitX;
+                // Leave the upper reading legible, including a reading that spans several cells.
+                for (const auto& group : prepared.rubyGroups) {
+                    if (group.lower) continue;
+                    for (const auto& ruby : group.cells) {
+                        const auto bounds = ruby.path.getBounds();
+                        if (!bounds.isEmpty() && bounds.right() > anchor.left && bounds.left() < anchor.right)
+                            y = std::min(y, bounds.top());
+                    }
+                }
+            }
+        }
         const float verticalEmit = style.vertical ? localBurst.emitX * height * (line.wipeReverse ? -1.f : 1.f) : 0.f;
         if (style.vertical) localBurst.emitX = 0.f;
         const auto color = burst.color;

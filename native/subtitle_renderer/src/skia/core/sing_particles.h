@@ -43,6 +43,8 @@ struct ParticleVisibility {
     }
 };
 
+void drawSingingEnergy(SkCanvas& canvas, const SingParticleBurst& item, int tMs, bool vertical);
+
 inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBurst>& bursts, int tMs, bool front,
                               bool vertical,
                               std::string_view sampledKind, std::string_view quantizedKind) {
@@ -50,6 +52,11 @@ inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBu
     paint.setAntiAlias(true);
     for (const auto& item : bursts) {
         if (item.burst.front != front) continue;
+        if (item.burst.singEnergyLayer >= 0) {
+            if (tMs >= item.burst.startMs && tMs < item.burst.endMs)
+                drawSingingEnergy(canvas, item, tMs, vertical);
+            continue;
+        }
         paint.setColor(item.argb);
         const float colorAlpha = paint.getAlphaf();
         const bool flameBody = item.burst.kind == "flame";

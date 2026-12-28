@@ -380,7 +380,7 @@ SING_FX_META: dict[str, AnimationPreviewMeta] = {
     ),
     "flame": AnimationPreviewMeta(
         "火焰燃烧",
-        "唱到每个字时自字底燃起橙黄火舌与火星，向上升腾跃动。",
+        "火焰沿唱到的字缘升起，火星飘散后渐渐熄灭。",
     ),
     "ripple": AnimationPreviewMeta(
         "涟漪光环",
@@ -396,7 +396,7 @@ SING_FX_META: dict[str, AnimationPreviewMeta] = {
     ),
     "lightning": AnimationPreviewMeta(
         "闪电闪烁",
-        "唱到每个字时闪现蓝白电光闪电并迸发细碎火花。",
+        "分叉电弧在唱到的字边错落闪现，留下短暂的余光。",
     ),
     "snow": AnimationPreviewMeta(
         "雪花飘动·镂空",
