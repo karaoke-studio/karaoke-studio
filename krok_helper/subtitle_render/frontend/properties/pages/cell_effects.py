@@ -29,6 +29,11 @@ MOTION_OPTIONS = {"entry": CELL_ENTRY_OPTIONS, "exit": CELL_EXIT_OPTIONS, "sing"
 _SCOPE_OPTIONS = (("逐字", "cell"), ("连续同角色", "run"), ("整行", "line"))
 
 
+_IMAGE_SCOPES = (
+    ("每次出现", "run"), ("每行首次出现", "line"), ("仅段首", "section"),
+    ("角色切换时", "change"), ("段首或角色切换时", "section_change"),
+)
+
 def zoom_curve_combo(section: QWidget) -> ZoomPulseCurveComboBox:
     combo = ZoomPulseCurveComboBox(section)
     compact_property_control(combo)
@@ -211,6 +216,9 @@ class ImageFields:
         layout.addWidget(self.pick)
         layout.addWidget(self.clear)
         image.add_widget(row, wide=True)
+        self.scope = _choice(image, "显示范围", _IMAGE_SCOPES, lambda value: change(image_scope=value))
+        bind(self.scope.setToolTip, "「仅段首」只在每段第一行显示。「角色切换时」跨行和跨段判断，"
+             "「段首或角色切换时」在每段开头重新判断。")
         self.position = _choice(image, "位置", (("文字前", "before"), ("文字后", "after"), ("文字上方", "above")),
                                 lambda value: change(image_position=value))
         self.motion = _choice(image, "动效", (("漂浮", "float"), ("弹跳", "pop"), ("摇摆", "swing")),
@@ -239,9 +247,10 @@ class ImageFields:
         if path != self.path.text():
             self.path.setText(path)
             self.path.setToolTip(path)
-        for widget in (self.clear, self.position, self.motion, self.size, self.strength):
+        for widget in (self.clear, self.scope, self.position, self.motion, self.size, self.strength):
             widget.setVisible(bool(path))
-        for combo, value in ((self.position, source.image_position), (self.motion, source.image_motion)):
+        for combo, value in ((self.scope, source.image_scope), (self.position, source.image_position),
+                             (self.motion, source.image_motion)):
             with QSignalBlocker(combo):
                 combo.setCurrentIndex(combo.findData(value))
         for slider, value in ((self.size, source.image_size_pct), (self.strength, source.image_strength_pct)):

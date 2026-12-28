@@ -8,7 +8,9 @@ from itertools import groupby
 from ..domain.models import Style
 from ..domain.effect_catalog import CELL_SINGING, CELL_TRANSITIONS, SPLIT_TRANSITIONS
 from ..domain.role_effects import IMAGE_FIELDS, MOTION_FIELDS, MOTION_PHASES, WIPE_FIELDS, RoleEffects
-from ..domain.timing import LineAnimationOverride, TimingLine, timing_line_start_ms
+from ..domain.timing import DecorationContext, LineAnimationOverride, TimingLine, TimingTrack, timing_line_start_ms
+from .guide.semantics import render_line_with_guide_symbols
+from .layout.page.plan import section_head_line_indices
 from .style.style_semantics import style_for_role_in_layout
 
 
@@ -77,6 +79,53 @@ def effects_for_role(line: TimingLine, style: Style, name: str | None) -> RoleEf
     return _resolved_cells(style, _FOLLOW)
 
 
+def _needs_context(fx: Style | RoleEffects | LineAnimationOverride | None) -> bool:
+    return bool(fx and fx.image_path and fx.image_scope not in ("run", "line"))
+
+def _uses_context(style: Style) -> bool:
+    return _needs_context(style) or any(_needs_context(s.role_effects) for s in style.custom_style_schemes.values())
+
+def _last_role(line: TimingLine) -> str | None:
+    if not line.is_blank:
+        for char in reversed(render_line_with_guide_symbols(line).chars):
+            if char.vector_glyph is None and char.text.strip():
+                return char.role_label or line.singer_label or ""
+    return None
+
+def decoration_context_for_row(track: TimingTrack, style: Style, row: int) -> DecorationContext | None:
+    """特效舞台只截取一行，在截取前读取原轨的段首和上一句末尾的角色。"""
+    if not _uses_context(style):
+        return None
+    heads = section_head_line_indices(track, style, section_gap_ms=max(style.section_gap_ms, 0))
+    previous = None
+    for index in range(row - 1, -1, -1):
+        previous = _last_role(track.lines[index])
+        if previous is not None:
+            break
+    return DecorationContext(row in heads, previous)
+
+def with_decoration_context(track: TimingTrack, style: Style) -> TimingTrack:
+    """每条轨独立判断，保留单行试播传来的原轨上下文。"""
+    if not track.lines or style.vertical or track.lines[0].decoration_context is not None:
+        return track
+    if not _uses_context(style) and not any(_needs_context(line.animation_override) for line in track.lines):
+        return track
+    heads = section_head_line_indices(track, style, section_gap_ms=max(style.section_gap_ms, 0))
+    previous = None
+    lines = []
+    for index, line in enumerate(track.lines):
+        lines.append(replace(line, decoration_context=DecorationContext(index in heads, previous)))
+        if (last := _last_role(line)) is not None:
+            previous = last
+    return replace(track, lines=lines)
+
+def _image_owner(line: TimingLine, style: Style, name: str | None) -> str | None:
+    """角色自己设置的图按角色计数，全局图和逐行图在整行内各算一份。"""
+    if line.animation_override and line.animation_override.image_path is not None:
+        return None
+    scheme = style.custom_style_schemes.get(name) if name else None
+    return name if scheme and scheme.role_effects and scheme.role_effects.image_path else None
+
 def role_runs(line: TimingLine, style: Style, *, include_inherited: bool = False, include_guides: bool = False):
     """导唱符只参与入退场，单独分段以保留正文的唱字时钟、图片和粒子。"""
     if style.vertical:
@@ -90,18 +139,39 @@ def role_runs(line: TimingLine, style: Style, *, include_inherited: bool = False
         char = line.chars[index]
         return (char.vector_glyph is not None, char.role_label)
 
+    context = line.decoration_context
+    head = context is None or context.section_head
+    previous = context.previous_role if context else None
+    first = True
+    owners = set()
     for (guide, name), indices in groupby(range(len(line.chars)), key):
         if guide and not include_guides:
             continue
+        visible = [i for i in indices if line.chars[i].text.strip()]
+        if not visible:
+            continue
         fx = effects_for_role(line, style, name) if name else base
+        if not guide:
+            role = name or line.singer_label or ""
+            scope = fx.image_scope
+            if fx.image_path and scope != "run":
+                if scope == "line":
+                    owner = _image_owner(line, style, name)
+                    show = owner not in owners
+                    owners.add(owner)
+                elif scope == "section":
+                    show = head and first
+                else:
+                    show = role != previous or (scope == "section_change" and head and first)
+                if not show:
+                    fx = replace(fx, image_path="")
+            previous, first = role, False
         if (not include_inherited and fx.entry == fx.exit == fx.sing == fx.particle == "inherit"
                 and fx.karaoke_stroke_flash is None and fx.wipe_feather_px is None
                 and not fx.wave_pct and not fx.wipe_shine_pct and not fx.image_path and not drip):
             continue
-        visible = [i for i in indices if line.chars[i].text.strip()]
-        if visible:
-            look = style_for_role_in_layout(style, name) if name else style
-            yield RoleRun(visible[0], visible[-1], look, fx)
+        look = style_for_role_in_layout(style, name) if name else style
+        yield RoleRun(visible[0], visible[-1], look, fx)
 
 
 def role_duration_ms(style: Style, fx: RoleEffects, phase: str) -> int:

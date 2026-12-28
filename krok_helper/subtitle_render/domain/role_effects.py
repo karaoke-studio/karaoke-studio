@@ -33,6 +33,7 @@ class RoleEffects:
     image_position: str = "before"
     image_size_pct: int = 85
     image_strength_pct: int = 100
+    image_scope: str = "run"
     # None 跟随所在行实际生效的值；显式 0 允许关闭本角色的效果。
     entry_duration_ms: int | None = None
     exit_duration_ms: int | None = None
@@ -47,7 +48,7 @@ class RoleEffects:
 
 
 MOTION_PHASES = {"entry": "entry_anim", "sing": "karaoke_anim", "exit": "exit_anim"}
-IMAGE_FIELDS = ("image_path", "image_motion", "image_position", "image_size_pct", "image_strength_pct")
+IMAGE_FIELDS = ("image_path", "image_motion", "image_position", "image_size_pct", "image_strength_pct", "image_scope")
 MOTION_FIELDS = {
     phase: (f"{phase}_scope", f"{phase}_strength_pct") + (("run_accent_pct",) if phase == "sing" else ())
     for phase in MOTION_PHASES
@@ -95,6 +96,7 @@ _CELL_CHOICES = {
     **{f"{phase}_scope": _SCOPES for phase in MOTION_PHASES},
     "image_motion": ("float", "pop", "swing"),
     "image_position": ("before", "after", "above"),
+    "image_scope": ("run", "line", "section", "change", "section_change"),
 }
 
 

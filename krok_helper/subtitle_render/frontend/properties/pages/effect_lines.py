@@ -219,7 +219,11 @@ class LineEffectEditor(QObject):
         if key == "post_filter":
             return LinePostFilterOverride(filters=tuple(style.post_filters) or (default_post_filter(),))
         if key == "image":
-            return {name: getattr(style, name) for name in IMAGE_FIELDS}
+            values = {name: getattr(style, name) for name in IMAGE_FIELDS}
+            # 手动给某行加图时，即使全局只在段首或换人时显示，也能立即看到。
+            if style.image_scope not in ("run", "line"):
+                values["image_scope"] = "line"
+            return values
         motion = {name: getattr(style, name) for name in MOTION_FIELDS[key]}
         kind = getattr(style, _anim(key))
         duration = style.entry_lead_ms if key == "entry" else style.exit_fade_ms

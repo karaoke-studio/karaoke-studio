@@ -1122,3 +1122,34 @@ def test_cell_motion_per_phase_matches_across_scopes_and_keeps_other_role_choice
     assert np.array_equal(role[1:], full[1:])
     assert np.array_equal(edited, full)
     assert all(not np.array_equal(a, b) for a, b in zip(edited, plain, strict=True))
+
+@pytest.mark.parametrize("scope, expected", [
+    ("run", [[0], [0, 1, 2], [0], [0]]),
+    ("line", [[0], [0, 1], [0], [0]]),
+    ("section", [[0], [], [], [0]]),
+    ("change", [[0], [1, 2], [], []]),
+    ("section_change", [[0], [1, 2], [], [0]]),
+])
+def test_decoration_scope_across_handoffs_pages_and_sections(binary, project, tmp_path, scope, expected):
+    """A 连唱跨页、跨段，中间由 B 接唱再交还。翻页本身不触发段首或换人。"""
+    from PyQt6.QtGui import QImage
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+    from krok_helper.subtitle_render.domain.timing import TrackPage, TrackPagePlan, TrackSection
+
+    track, style = project
+    image = QImage(8, 8, QImage.Format.Format_ARGB32)
+    image.fill(0xFFFF8000)
+    path = str(tmp_path / "icon.png")
+    assert image.save(path)
+    role = SubtitleStyleScheme(role_effects=RoleEffects(image_path=path, image_scope=scope))
+    style = replace(style, dual_line_layout=True, line_alignments=["center", "center"],
+                    custom_style_schemes={"A": role, "B": role})
+    lines = [
+        TimingLine(chars=[TimingChar("a", row * 1500 + i * 300, role_label=name)
+                          for i, name in enumerate(roles)], end_ms=row * 1500 + 1000)
+        for row, roles in enumerate(("A", "ABA", "A", "A"))
+    ]
+    pages = TrackPagePlan([TrackSection([TrackPage(2), TrackPage(1)]), TrackSection([TrackPage(1)])])
+    ir = ir_for(binary, (replace(track, lines=lines, page_plan=pages), style))
+    assert [[run["first"] for run in line.get("role_effects", ()) if run.get("image")]
+            for line in ir["skia_layout"]["lines"]] == expected
