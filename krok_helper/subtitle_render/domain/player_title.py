@@ -12,6 +12,7 @@ from ..serialization.paint import karaoke_color_state_from_dict, karaoke_color_s
 _FIELDS = (
     "font_family", "font_family_latin", "font_size_px", "latin_font_size_px", "font_weight",
     "latin_font_weight", "latin_font_stretch_pct", "italic", "latin_italic", "letter_spacing_px",
+    "stroke_blur_px", "stroke2_blur_px",
     "stroke_width_px", "stroke2_enabled", "stroke2_width_px", "latin_stroke_width_px",
     "latin_stroke2_enabled", "latin_stroke2_width_px", "decoration_kind", "decoration_kind_before",
     "shadow_offset_x", "shadow_offset_y", "shadow_before_offset_x", "shadow_before_offset_y",

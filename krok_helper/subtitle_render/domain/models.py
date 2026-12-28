@@ -386,6 +386,8 @@ class TitleOverlay:
     stroke_width_px: int = 5
     stroke2: PaintFill = field(default_factory=lambda: _paint_fill("#FFFFFF"))
     stroke2_width_px: int = 0
+    stroke_blur_px: int = 0
+    stroke2_blur_px: int = 0
     decoration_kind: DecorationKind = "glow"
     glow_radius_px: int = 2
     glow_concentration_level: int = 0
@@ -589,19 +591,35 @@ STROKE2_SWITCH_SLOTS = {
     f"{prefix}stroke2_enabled": f"{prefix}stroke2_before_enabled"
     for prefix in _STROKE_PREFIXES
 }
-STROKE_SYNC_SLOTS = {**STROKE_WIDTH_SLOTS, "stroke2_enabled": STROKE2_SWITCH_SLOTS}
+STROKE_BLUR_SLOTS = {
+    f"{layer}_blur": {
+        f"{prefix}{layer}_blur_px": f"{prefix}{layer}_before_blur_px"
+        for prefix in ("", "ruby_")
+    }
+    for layer in ("stroke", "stroke2")
+}
+STROKE_GEOMETRY_SLOTS = {**STROKE_WIDTH_SLOTS, "stroke2_enabled": STROKE2_SWITCH_SLOTS}
+STROKE_SYNC_SLOTS = {**STROKE_GEOMETRY_SLOTS, **STROKE_BLUR_SLOTS}
+STROKE_BLUR_FIELDS = tuple(name for slots in STROKE_BLUR_SLOTS.values() for name in slots)
+STROKE_BEFORE_BLUR_FIELDS = tuple(name for slots in STROKE_BLUR_SLOTS.values() for name in slots.values())
 STROKE_BEFORE_WIDTH_FIELDS = tuple(
     name for slots in STROKE_WIDTH_SLOTS.values() for name in slots.values()
 )
-STROKE_BEFORE_FIELDS = (*STROKE_BEFORE_WIDTH_FIELDS, *STROKE2_SWITCH_SLOTS.values())
+STROKE_BEFORE_FIELDS = (*STROKE_BEFORE_WIDTH_FIELDS, *STROKE2_SWITCH_SLOTS.values(), *STROKE_BEFORE_BLUR_FIELDS)
 
 
 def stroke_synced(style, group: str) -> bool:
-    field = "stroke2_before_enabled" if group == "stroke2_enabled" else f"{group}_before_width_px"
-    return getattr(style, field) is None
+    # The main slot is first in each group. A saved zero is an independent value.
+    main = next(iter(STROKE_SYNC_SLOTS[group].values()))
+    return getattr(style, main) is None
 
 
 def has_phase_strokes(style) -> bool:
+    return (style.stroke_before_blur_px is not None or style.stroke2_before_blur_px is not None
+            or has_phase_stroke_geometry(style))
+
+
+def has_phase_stroke_geometry(style) -> bool:
     return (style.stroke_before_width_px is not None or style.stroke2_before_width_px is not None
             or style.stroke2_before_enabled is not None)
 
@@ -665,6 +683,12 @@ class SubtitleStyleScheme:
     latin_stroke2_before_enabled: Optional[bool] = None
     ruby_stroke2_before_enabled: Optional[bool] = None
     ruby_latin_stroke2_before_enabled: Optional[bool] = None
+    stroke_before_blur_px: Optional[int] = None
+    stroke2_before_blur_px: Optional[int] = None
+    ruby_stroke_before_blur_px: Optional[int] = None
+    ruby_stroke2_before_blur_px: Optional[int] = None
+    ruby_stroke_blur_px: Optional[int] = None
+    ruby_stroke2_blur_px: Optional[int] = None
     latin_stroke_width_px: Optional[int] = None
     latin_stroke2_enabled: Optional[bool] = None
     latin_stroke2_width_px: Optional[int] = None
@@ -684,6 +708,8 @@ class SubtitleStyleScheme:
     fill_gradient_angle_deg: Optional[int] = None
     stroke_color: Optional[str] = None
     stroke_width_px: Optional[int] = None
+    stroke_blur_px: Optional[int] = None
+    stroke2_blur_px: Optional[int] = None
     stroke2_enabled: Optional[bool] = None
     stroke2_width_px: Optional[int] = None
     decoration_kind: Optional[DecorationKind] = None
@@ -931,6 +957,8 @@ def title_scheme_from_overlay(title: "TitleOverlay") -> SubtitleStyleScheme:
         glow_concentration_level=title.glow_concentration_level,
         shadow_offset_x=title.shadow_offset_x,
         shadow_offset_y=title.shadow_offset_y,
+        stroke_blur_px=title.stroke_blur_px,
+        stroke2_blur_px=title.stroke2_blur_px,
         shadow_blur_px=title.shadow_blur_px,
         shadow_spread_px=title.shadow_spread_px,
         karaoke_colors=_title_karaoke_colors(
@@ -1131,6 +1159,12 @@ class Style:
     latin_stroke2_before_enabled: Optional[bool] = None
     ruby_stroke2_before_enabled: Optional[bool] = None
     ruby_latin_stroke2_before_enabled: Optional[bool] = None
+    stroke_before_blur_px: Optional[int] = None
+    stroke2_before_blur_px: Optional[int] = None
+    ruby_stroke_before_blur_px: Optional[int] = None
+    ruby_stroke2_before_blur_px: Optional[int] = None
+    ruby_stroke_blur_px: Optional[int] = None
+    ruby_stroke2_blur_px: Optional[int] = None
     latin_stroke_width_px: Optional[int] = None
     latin_stroke2_enabled: Optional[bool] = None
     latin_stroke2_width_px: Optional[int] = None
@@ -1195,6 +1229,8 @@ class Style:
 
     stroke_color: str = "#222222"
     stroke_width_px: int = 15
+    stroke_blur_px: int = 0
+    stroke2_blur_px: int = 0
     stroke2_enabled: bool = True
     stroke2_width_px: int = 5
 
@@ -2787,6 +2823,8 @@ def style_to_dict(style: Style) -> dict:
 
 
 RUBY_DECORATION_OVERRIDE_FIELDS: tuple[str, ...] = (
+    "ruby_stroke_blur_px",
+    "ruby_stroke2_blur_px",
     "ruby_decoration_kind",
     "ruby_decoration_kind_before",
     "ruby_glow_radius_px",
@@ -3591,6 +3629,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "ruby_font_family_latin",
         }:
             changes[key] = str(value) if value else None
+        elif key in STROKE_BLUR_FIELDS or key in STROKE_BEFORE_BLUR_FIELDS:
+            changes[key] = (getattr(defaults, key) if value is None else max(0, min(1024, _int_value(value, 0))))
         elif key in STROKE_BEFORE_WIDTH_FIELDS:
             changes[key] = _before_width(key, value)
         elif key in STROKE2_SWITCH_SLOTS.values():
@@ -4049,6 +4089,8 @@ def rescale_layout_sizes(style: Style, new_height: int) -> Style:
 
 _FONT_VISUAL_SIZE_FIELDS: tuple[str, ...] = (
     *STROKE_BEFORE_WIDTH_FIELDS,
+    *STROKE_BLUR_FIELDS,
+    *STROKE_BEFORE_BLUR_FIELDS,
     "font_size_px",
     "latin_font_size_px",
     "stroke_width_px",
@@ -4082,6 +4124,8 @@ _FONT_VISUAL_SIZE_FIELDS: tuple[str, ...] = (
 )
 
 _TITLE_FONT_VISUAL_SIZE_FIELDS: tuple[str, ...] = (
+    "stroke_blur_px",
+    "stroke2_blur_px",
     "font_size_px",
     "stroke_width_px",
     "stroke2_width_px",
@@ -4517,6 +4561,8 @@ def subtitle_style_scheme_from_dict(payload: object) -> SubtitleStyleScheme:
             changes[key] = karaoke_colors_from_dict(value)
         elif key == "role_effects":
             changes[key] = role_effects_from_dict(value)
+        elif key in STROKE_BLUR_FIELDS or key in STROKE_BEFORE_BLUR_FIELDS:
+            changes[key] = None if value is None else max(0, min(1024, _int_value(value, 0)))
         elif key in STROKE_BEFORE_WIDTH_FIELDS:
             changes[key] = _before_width(key, value)
         elif key in STROKE2_SWITCH_SLOTS.values():
@@ -4669,6 +4715,10 @@ def title_overlay_to_dict(title: TitleOverlay) -> dict:
         payload["row_styles"] = rows
     if title.glow is not None:
         payload["glow"] = paint_fill_to_dict(title.glow)
+    if title.stroke_blur_px:
+        payload["stroke_blur_px"] = title.stroke_blur_px
+    if title.stroke2_blur_px:
+        payload["stroke2_blur_px"] = title.stroke2_blur_px
     if title.shadow_blur_px:
         payload["shadow_blur_px"] = title.shadow_blur_px
     if title.shadow_spread_px:
@@ -4767,6 +4817,8 @@ def title_overlay_from_dict(payload: object) -> Optional[TitleOverlay]:
             payload.get("stroke2"), fallback=defaults.stroke2.color
         ),
         stroke2_width_px=_int_value(payload.get("stroke2_width_px"), defaults.stroke2_width_px),
+        stroke_blur_px=max(0, min(1024, _int_value(payload.get("stroke_blur_px"), 0))),
+        stroke2_blur_px=max(0, min(1024, _int_value(payload.get("stroke2_blur_px"), 0))),
         decoration_kind=decoration,  # type: ignore[arg-type]
         glow_radius_px=_int_value(payload.get("glow_radius_px"), defaults.glow_radius_px),
         glow_concentration_level=normalize_glow_concentration_level(

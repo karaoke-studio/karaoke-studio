@@ -29,7 +29,9 @@ void paintRubyLayer(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, 
         canvas.clipPath(cell.path, SkClipOp::kDifference, true);
         if (layer == 0 && cell.outline) canvas.clipPath(cell.outline->phasePath(sung), SkClipOp::kDifference, true);
     }
+    if (stroke->blur[sung]) brush.setMaskFilter(stroke->blur[sung]);
     paint(stroke->phasePath(sung), stroke->before, stroke->after);
+    if (stroke->blur[sung]) brush.setMaskFilter(nullptr);
 }
 
 void paintRubyCell(SkCanvas& canvas, SkPaint& brush, const ResolvedCell& cell, bool after, float opacity,
@@ -132,7 +134,8 @@ PreparedWipeGroup::PreparedWipeGroup(const ResolvedRubyGroup& group, bool noWipe
             || cell.wipePoints.back().timeMs != cell.endMs || !std::isfinite(cell.wipePoints.back().position)
             || cell.wipePoints.back().position < 0 || cell.wipePoints.back().position > 1))
             throw std::runtime_error("Skia 注音组重叠终点无效");
-        phaseOutlines_ |= hasPhaseOutlines(cell);
+        phaseOutlines_ |= hasPhaseOutlines(cell) || (cell.outline && cell.outline->blurPad > 0)
+            || (cell.outerOutline && cell.outerOutline->blurPad > 0);
         previousEnd = cell.endMs;
         bounds_.join(cell.path.getBounds());
     }
@@ -483,8 +486,8 @@ void PreparedWipeGroup::draw(SkCanvas& canvas, int timeMs, const SingingScale& s
         if (effHalf > 0.25f) {
             float outlinePad = 4.f;
             for (const auto& cell : cells_) {
-                if (cell.outline) outlinePad = std::max(outlinePad, cell.outline->width + 4.f);
-                if (cell.outerOutline) outlinePad = std::max(outlinePad, cell.outerOutline->width + 4.f);
+                if (cell.outline) outlinePad = std::max(outlinePad, cell.outline->width + cell.outline->blurPad + 4.f);
+                if (cell.outerOutline) outlinePad = std::max(outlinePad, cell.outerOutline->width + cell.outerOutline->blurPad + 4.f);
             }
             const SkRect layerBounds = bounds_.makeOutset(outlinePad, outlinePad);
             SkAutoCanvasRestore outerRestore(&canvas, false);

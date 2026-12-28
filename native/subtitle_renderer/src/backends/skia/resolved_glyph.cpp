@@ -109,6 +109,22 @@ void ResolvedGlyphContext::setOutlines(
     glyph.outline = build(widths[0][0], widths[1][0], !protectBody, before, after, protectBody, false);
     const auto total = [&](int i) { return widths[i][1] > 0 ? widths[i][0] + widths[i][1] : 0.f; };
     glyph.outerOutline = build(total(0), total(1), expandOuter, before2, after2, protectInner, expandOuter);
+    if (owner.contains("outline_blur")) {
+        const auto phases = owner.value("outline_blur").toArray();
+        if (phases.size() != 2) throw BackendError("Skia 描边柔化参数无效");
+        float radii[2][2];
+        for (int i = 0; i < 2; ++i) {
+            const auto pair = phases[i].toArray();
+            if (pair.size() != 2) throw BackendError("Skia 描边柔化参数无效");
+            for (int layer = 0; layer < 2; ++layer) {
+                const double px = pair[layer].toDouble(-1);
+                if (!std::isfinite(px) || px < 0 || px > 1024) throw BackendError("Skia 描边柔化参数无效");
+                radii[i][layer] = float(px * dpr);
+            }
+        }
+        if (glyph.outline) glyph.outline->setBlur(radii[0][0], radii[1][0]);
+        if (glyph.outerOutline) glyph.outerOutline->setBlur(radii[0][1], radii[1][1]);
+    }
 }
 
 std::shared_ptr<const ::subtitle::skia::ScrambleAlphabet> ResolvedGlyphContext::scrambleAlphabet(

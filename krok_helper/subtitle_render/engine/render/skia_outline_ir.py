@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 
-from ...domain.models import has_phase_strokes
+from ...domain.models import (
+    STROKE_BEFORE_BLUR_FIELDS, STROKE_BLUR_FIELDS, before_stroke_style, has_phase_stroke_geometry,
+)
 from ..layout.layout_context import cache_style_variant
 from ..ruby.lower_semantics import lower_style
-from ..ruby.style_semantics import phase_stroke_values, stroke_width_envelope
+from ..ruby.style_semantics import phase_stroke_values, stroke_blur, stroke_width_envelope
 from ..style.style_semantics import style_for_role_in_layout, style_scheme_changes
 from ..text.font_slots import is_n3_latin_text, main_script_stroke_style
 
@@ -19,7 +21,7 @@ def outline_layout_style(style):
     schemes = (*style.custom_style_schemes.values(), *style.singer_style_overrides.values())
     separate_lower = style.lower_ruby_enabled and not style.lower_ruby_follow_upper and bool(style.lower_ruby_style)
     lower = lower_style(style) if separate_lower else style
-    if not any(has_phase_strokes(s) for s in (style, lower, *schemes)):
+    if not any(has_phase_stroke_geometry(s) for s in (style, lower, *schemes)):
         return style
     base = stroke_width_envelope(style)
     roles = {}
@@ -34,12 +36,33 @@ def outline_layout_style(style):
     return replace(style, **base, custom_style_schemes=roles, singer_style_overrides=singers)
 
 
+def uses_outline_blur(style):
+    fields = (*STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS)
+    if style.lower_ruby_enabled and not style.lower_ruby_follow_upper and style.lower_ruby_style:
+        if any(style.lower_ruby_style.get(name) for name in fields):
+            return True
+    looks = (style, *style.custom_style_schemes.values(), *style.singer_style_overrides.values())
+    return any(getattr(look, name) for look in looks for name in fields)
+
+
+@cache_style_variant
+def _outline_blur(style, slot):
+    ruby, lower = slot
+    if lower:
+        style = lower_style(style)
+    phases = [[min(1024, stroke_blur(look, layer, ruby=ruby)) for layer in ("stroke", "stroke2")]
+              for look in (before_stroke_style(style), style)]
+    return phases if any(any(pair) for pair in phases) else None
+
+
 @cache_style_variant
 def _cell_outlines(style, slot):
     ruby, latin, lower = slot
     independent_lower = lower and not style.lower_ruby_follow_upper and bool(style.lower_ruby_style)
     if independent_lower:
         style = lower_style(style)
+    elif not has_phase_stroke_geometry(style):
+        return None
     before, after = phase_stroke_values(style)
     if before is after and not independent_lower:
         return None
@@ -52,10 +75,12 @@ def _cell_outlines(style, slot):
     return pair if independent_lower or pair[0] != pair[1] or before[enabled] != after[enabled] else None
 
 
-def write_phase_outlines(final, line, style):
-    """Emit [inner, outer increment] only when the layout widths do not suffice."""
+def write_phase_outlines(final, line, style, *, blur=False):
+    """Attach optional per-phase radii and widths to glyphs and reading groups."""
     def put(target, char, *, ruby=False, latin=False, lower=False):
         look = style_for_role_in_layout(style, char.role_label)
+        if blur and (radii := _outline_blur(look, (ruby, lower))):
+            target["outline_blur"] = radii
         pair = _cell_outlines(look, (ruby, latin, lower))
         if not pair:
             return

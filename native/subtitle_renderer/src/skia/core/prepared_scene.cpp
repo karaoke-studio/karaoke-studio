@@ -29,8 +29,8 @@ std::optional<std::array<float, 2>> glowOutlines(const Cell& cell) {
 void includeGlyphInk(SkRect& bounds, const ResolvedCell& cell) {
     if (cell.bitmap) bounds.join(cell.bitmap->box);
     else bounds.join(cell.path.computeTightBounds());
-    if (cell.outline) bounds.join(cell.outline->path.computeTightBounds());
-    if (cell.outerOutline) bounds.join(cell.outerOutline->path.computeTightBounds());
+    for (const auto* layer : {&cell.outline, &cell.outerOutline})
+        if (*layer) bounds.join((*layer)->path.computeTightBounds().makeOutset((*layer)->blurPad, (*layer)->blurPad));
 }
 
 void includeCellPaint(SkRect& bounds, const ResolvedCell& cell) {
@@ -47,8 +47,8 @@ void includeCellPaint(SkRect& bounds, const ResolvedCell& cell) {
                 if (state.visible()) bounds.join(bitmap->box.makeOffset(state.x, state.y));
         }
     }
-    if (cell.outline) bounds.join(cell.outline->path.getBounds());
-    if (cell.outerOutline) bounds.join(cell.outerOutline->path.getBounds());
+    for (const auto* layer : {&cell.outline, &cell.outerOutline})
+        if (*layer) bounds.join((*layer)->path.getBounds().makeOutset((*layer)->blurPad, (*layer)->blurPad));
 }
 void includeShadowPaint(SkRect& bounds, const StaticShadow& shadow) {
     if (bounds.isEmpty()) return;

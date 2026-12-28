@@ -222,6 +222,7 @@ from krok_helper.subtitle_render.engine.ruby.style_semantics import (
 from krok_helper.subtitle_render.domain.models import (
     FONT_EMBOLDEN_FIELDS,
     STROKE_BEFORE_FIELDS,
+    STROKE_BLUR_FIELDS,
     STROKE_SYNC_SLOTS,
     STROKE_WIDTH_SLOTS,
     before_stroke_style,
@@ -396,6 +397,7 @@ _FONT_WEIGHT_LABELS = {
 _FONT_CARD_FIELDS: tuple[str, ...] = (
     *FONT_EMBOLDEN_FIELDS,
     *STROKE_BEFORE_FIELDS,
+    *STROKE_BLUR_FIELDS,
     # 主文字·日文
     "font_family",
     "font_size_px",

@@ -1,5 +1,6 @@
 #include "solid_outline.h"
 #include "include/core/SkBitmap.h"
+#include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
@@ -175,6 +176,19 @@ SkPath simplifiedDenseBody(const SkPath& body) {
     flush();
     return out.detach();
 }
+}
+
+void SolidOutline::setBlur(float unsung, float sung) {
+    if (phaseWidth(false) <= 0) unsung = 0;
+    if (phaseWidth(true) <= 0) sung = 0;
+    const auto filter = [](float radius) -> sk_sp<SkMaskFilter> {
+        // Use the same three-sigma radius as soft shadows.
+        if (radius <= 0) return nullptr;
+        return SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, radius / 3.f);
+    };
+    blur[0] = filter(unsung);
+    blur[1] = sung == unsung ? blur[0] : filter(sung);
+    blurPad = std::ceil(std::max(unsung, sung));
 }
 
 SkPath prepareOutlinePath(const SkPath& sourceBody, float width, bool includeBody) {

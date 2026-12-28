@@ -23,6 +23,7 @@ from krok_helper.subtitle_render.domain.models import before_stroke_style, strok
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     font_style_for_ruby_cell,
     ruby_latin_inherited_widths,
+    stroke_blur,
 )
 from krok_helper.subtitle_render.engine.text.font_slots import (
     font_style_for_cell,
@@ -347,6 +348,8 @@ class RoleEditor(QWidget):
             self._watch(first, "stroke")
             self._watch(enabled, "stroke2_enabled")
             self._watch(second, "stroke2")
+        for layer, spin in self.stroke_blur.items():
+            self._watch(spin, layer + "_blur")
         for spin in (self.quick_size, self.ruby_pixels, *(c[1] for c in host._ruby_font_size_ratio_controls.values())):
             self._watch(spin, "size")
         self._watch(self.ruby_size_row, "both")
@@ -489,6 +492,39 @@ class RoleEditor(QWidget):
         self.open_font.clicked.connect(lambda: self.set_mode("font"))
         row.addWidget(self.open_font)
         host._color_tab_panel.content_layout.addWidget(self.quick)
+
+        self.blur_row = QWidget(self.quick.parentWidget())
+        blur = _row()
+        self.blur_row.setLayout(blur)
+        blur.addWidget(caption(QLabel("描边柔化", self.blur_row)))
+        self.stroke_blur = {}
+        for layer, name, sync_name in (
+            ("stroke", "描边 1 柔化", "同步描边 1 柔化"),
+            ("stroke2", "描边 2 柔化", "同步描边 2 柔化"),
+        ):
+            spin = timing_spin(0, 120, suffix=" px")
+            spin.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            bind(spin.setAccessibleName, name)
+            spin.valueChanged.connect(lambda value, key=layer: self._set_blur(key, value))
+            blur.addWidget(spin)
+            self.stroke_blur[layer] = spin
+            group = layer + "_blur"
+            sync = caption(CheckBox("同步柔化", self.blur_row))
+            bind(sync.setAccessibleName, sync_name)
+            bind(sync.setToolTip, "同步本角色这一层描边的走字前后柔化。重新勾选时，主文字和注音都沿用当前一侧的柔化值。")
+            sync.toggled.connect(lambda on, key=group: host._on_stroke_sync_toggled(key, on))
+            blur.addWidget(sync)
+            self.stroke_sync[group] = sync
+        self.follow_blur = _tool(self.blur_row, FIF.SYNC, "恢复按主文字字号比例柔化注音描边",
+                                 lambda: self._set_blur(host._current_color_layer_key(), None))
+        blur.addWidget(self.follow_blur)
+        blur.addStretch(1)
+        host._color_tab_panel.content_layout.addWidget(self.blur_row)
+
+    def _set_blur(self, layer, value):
+        group = layer + "_blur"
+        prefix = "ruby_" if self.canvas.subject == "ruby" else ""
+        self.host._set_stroke_value(group, prefix + group + "_px", value)
 
     @property
     def fonts(self):
@@ -801,7 +837,15 @@ class RoleEditor(QWidget):
         for key, sync in self.stroke_sync.items():
             with QSignalBlocker(sync):
                 sync.setChecked(stroke_synced(c.role_style, key))
-            sync.setVisible(layer == ("stroke2" if key == "stroke2_enabled" else key))
+            sync.setVisible(layer == key.removesuffix("_enabled").removesuffix("_blur"))
+        self.blur_row.setVisible(layer in self.stroke_blur)
+        for key, spin in self.stroke_blur.items():
+            with QSignalBlocker(spin):
+                spin.setValue(stroke_blur(selected, key, ruby=c.subject == "ruby"))
+            spin.setVisible(layer == key)
+        self.follow_blur.setVisible(c.subject == "ruby")
+        if layer in self.stroke_blur:
+            self.follow_blur.setEnabled(getattr(selected, "ruby_" + layer + "_blur_px") is not None)
         self.font_summary.setText(font.font_family)
         self.font_summary.setToolTip(self.font_summary.text())
         self.font_summary.setVisible(layer == "text")

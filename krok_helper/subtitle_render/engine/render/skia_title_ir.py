@@ -119,6 +119,8 @@ def title_style(title):
                                             glow_after_radius_px=appearance['glow_radius_px'],
                                             shadow_blur_px=appearance.get('shadow_blur_px', 0),
                                             shadow_spread_px=appearance.get('shadow_spread_px', 0),
+                                            stroke_blur_px=appearance.get('stroke_blur_px', 0),
+                                            stroke2_blur_px=appearance.get('stroke2_blur_px', 0),
                                             stroke_width_px=appearance['stroke_width_px'],
                                             stroke2_width_px=appearance['stroke2_width_px'],
                                             stroke2_enabled=appearance['stroke2_width_px'] > 0,
@@ -130,6 +132,7 @@ def title_style(title):
         # 回退 Style 默认值，保持既有渲染结果。
         space_width_percent=int(title.get('space_width_percent', Style.space_width_percent)),
         allow_biting=bool(title.get('allow_biting', Style.allow_biting)),
+        stroke_blur_px=title.get('stroke_blur_px', 0), stroke2_blur_px=title.get('stroke2_blur_px', 0),
         stroke_width_px=title['stroke_width_px'], stroke2_width_px=title['stroke2_width_px'],
         stroke2_enabled=title['stroke2_width_px'] > 0, decoration_kind=title['decoration_kind'],
         decoration_before_sync=True, glow_radius_px=title['glow_radius_px'],

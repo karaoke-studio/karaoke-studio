@@ -107,6 +107,7 @@ def test_stroke2_switch_wipes_like_a_zero_width_and_retains_hidden_width(binary,
     expected = (14, 0) if before_on else (0, 14)
     style = replace(style, custom_style_schemes={"A": role})
     line = ir_for(binary, (track, style))["skia_layout"]["lines"][0]
+    assert "outline_blur" not in line["cells"][0]
     assert line["cells"][0]["phase_outlines"] == [[4, w] for w in expected]
     assert line["ruby_groups"][0]["phase_outlines"] == [[2, w // 2] for w in expected]
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
@@ -130,14 +131,71 @@ def test_zero_width_and_disabled_stroke2_never_draw_a_residual_outline(binary, a
 
     track, style = sample()
     style = replace(style, stroke2_enabled=True, stroke2_before_enabled=False,
-                    stroke2_width_px=0, stroke2_before_width_px=17)
+                    stroke2_width_px=0, stroke2_before_width_px=17, stroke2_blur_px=120, stroke2_before_blur_px=32)
     with SkiaRendererProcess(binary, selection=selection("raster")) as process:
         process.configure(track, style, width=640, height=360, fps=60)
         frames, _ = collect(process, [750, 1500, 2250])
-        plain = replace(style, stroke2_before_enabled=None, stroke2_before_width_px=None)
+        plain = replace(style, stroke2_before_enabled=None, stroke2_before_width_px=None,
+                        stroke2_blur_px=0, stroke2_before_blur_px=None)
         process.configure(track, plain, width=640, height=360, fps=60)
         reference, _ = collect(process, [750, 1500, 2250], generation=2)
     assert np.array_equal(frames, reference)
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+@pytest.mark.parametrize("layer", ["stroke", "stroke2"])
+def test_outline_blur_follows_the_wipe_without_softening_the_fill(binary, application, target, layer):
+    from test_subtitle_skia_protocol import sample
+
+    track, style = sample()
+    track = replace(track, lines=[TimingLine(chars=[TimingChar("H", 1000, role_label="A")], end_ms=2000)])
+    ink = KaraokeColorState(text=PaintFill(color="#FFFFFF"), stroke=PaintFill(color="#FF0000"),
+                            stroke2=PaintFill(color="#0000FF"))
+    role = SubtitleStyleScheme(
+        font_size_px=96, stroke_width_px=12, stroke2_width_px=10, stroke2_enabled=layer == "stroke2",
+        karaoke_colors=KaraokeColors(before=ink, after=ink), **{layer + "_blur_px": 18, layer + "_before_blur_px": 0},
+    )
+    style = replace(style, custom_style_schemes={"A": role})
+    cell = ir_for(binary, (track, style))["skia_layout"]["lines"][0]["cells"][0]
+    assert cell["outline_blur"] == [[0, 0], [18, 0] if layer == "stroke" else [0, 18]]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, fps=60)
+        (first, middle, last, replay), _ = collect(process, [750, 1500, 2250, 1500])
+        synchronized = replace(role, **{layer + "_before_blur_px": None})
+        process.configure(track, replace(style, custom_style_schemes={"A": synchronized}), width=640, height=360, fps=60)
+        reference, _ = collect(process, [750, 1500, 2250], generation=2)
+    assert np.array_equal(middle, replay)
+    assert all(np.array_equal(frame, last) for frame in reference)
+    soft = [np.count_nonzero((frame[..., 3] > 8) & (frame[..., 3] < 235)) for frame in (first, middle, last)]
+    assert soft[0] < soft[1] < soft[2] and soft[2] > 2 * soft[0]
+    # At the moving edge the two masks must meet without a transparent seam.
+    _, x = np.nonzero(first[..., 3] > 128)
+    center = (int(x.min()) + int(x.max())) // 2
+    assert np.array_equal(middle[:, :center - 4], last[:, :center - 4])
+    assert np.array_equal(middle[:, center + 4:], first[:, center + 4:])
+    body = np.all(first == 255, axis=2)
+    assert body.sum() > 100 and np.all(last[body] == 255)
+
+
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_both_outline_blurs_and_ruby_switch_independently(binary, application, target):
+    from test_subtitle_skia_protocol import sample
+
+    track, style = sample()
+    track = replace(track, lines=[TimingLine(chars=[TimingChar("H", 1000)], end_ms=2000)],
+                    rubies=[RubyAnnotation(kanji="H", reading="H", pos_start_ms=1000, pos_end_ms=2000)])
+    style = replace(style, font_size_px=96, ruby_font_size_pct=50, stroke_width_px=8, stroke2_width_px=14,
+                    stroke2_enabled=True, stroke2_before_enabled=False, stroke_blur_px=0, stroke_before_blur_px=12,
+                    stroke2_blur_px=14, stroke2_before_blur_px=0, ruby_stroke_before_blur_px=3,
+                    ruby_stroke2_width_px=None, ruby_stroke_width_px=None, ruby_colors_follow_main=True)
+    line = ir_for(binary, (track, style), dpr=1.5)["skia_layout"]["lines"][0]
+    assert line["cells"][0]["outline_blur"] == [[12, 0], [0, 14]]
+    assert line["ruby_groups"][0]["outline_blur"] == [[3, 0], [0, 7]]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        process.configure(track, style, width=640, height=360, fps=60, dpr=1.5)
+        frames, _ = collect(process, [750, 1500, 2250, 1500])
+    assert np.array_equal(frames[1], frames[-1])
+    assert all(np.count_nonzero((f[..., 3] > 8) & (f[..., 3] < 235)) > 200 for f in frames)
 
 
 def role_outline_palette():

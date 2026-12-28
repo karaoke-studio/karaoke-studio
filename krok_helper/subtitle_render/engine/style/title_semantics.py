@@ -170,6 +170,8 @@ def resolve_title_overlay(
             fill=colors.text,
             stroke=colors.stroke,
             stroke_width_px=int(merged.stroke_width_px),
+            stroke_blur_px=int(merged.stroke_blur_px),
+            stroke2_blur_px=int(merged.stroke2_blur_px),
             stroke2=colors.stroke2,
             stroke2_width_px=(
                 int(merged.stroke2_width_px) if merged.stroke2_enabled else 0
@@ -210,6 +212,7 @@ def resolve_title_overlay(
 
 
 _SCALED_TITLE_FIELDS = (
+    "stroke_blur_px", "stroke2_blur_px",
     "font_size_px", "letter_spacing_px", "stroke_width_px", "stroke2_width_px", "glow_radius_px",
     "shadow_offset_x", "shadow_offset_y", "shadow_blur_px", "shadow_spread_px",
 )
@@ -292,6 +295,8 @@ def resolve_title_role_overlay(
         fill=colors.text,
         stroke=colors.stroke,
         stroke_width_px=int(merged.stroke_width_px),
+        stroke_blur_px=int(merged.stroke_blur_px),
+        stroke2_blur_px=int(merged.stroke2_blur_px),
         stroke2=colors.stroke2,
         stroke2_width_px=(
             int(merged.stroke2_width_px) if merged.stroke2_enabled else 0

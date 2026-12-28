@@ -217,7 +217,8 @@ def test_outlined_lower_ruby_replays_all_three_bands(binary, source, target, out
 
 def test_detached_lower_ruby_outline_can_change_width_on_its_own(binary, source):
     track, style, resolve = source
-    lower = dict(stroke_before_width_px=0, ruby_latin_stroke_before_width_px=6,
+    lower = dict(stroke_before_blur_px=0, ruby_stroke_before_blur_px=4, ruby_stroke_blur_px=0,
+                 stroke_before_width_px=0, ruby_latin_stroke_before_width_px=6,
                  ruby_latin_stroke_width_px=1, ruby_latin_stroke2_enabled=False)
     style = replace(style, lower_ruby_follow_upper=False, lower_ruby_style=lower)
     ir = lower_ir(binary, (track, style, resolve), dpr=1.5)
@@ -225,6 +226,8 @@ def test_detached_lower_ruby_outline_can_change_width_on_its_own(binary, source)
     assert all("phase_outlines" not in cell for cell in line["cells"])
     lower_groups = [group for group in line["ruby_groups"] if group.get("lower")]
     assert lower_groups and lower_groups[0]["phase_outlines"] == [[6, 0], [1, 0]]
+    assert lower_groups[0]["outline_blur"] == [[4, 0], [0, 0]]
+    assert all("outline_blur" not in cell for cell in line["cells"])
     with SkiaRendererProcess(binary, selection=selection("raster")) as process:
         configure(process, ir)
         frames, _ = collect(process, [199, 450, 1900, 450])

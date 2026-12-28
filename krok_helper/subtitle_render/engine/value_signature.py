@@ -6,6 +6,7 @@ from dataclasses import fields as dataclass_fields, is_dataclass
 from threading import get_ident, main_thread
 from typing import Hashable
 
+from krok_helper.subtitle_render.domain.models import STROKE_BLUR_FIELDS, STROKE_BEFORE_BLUR_FIELDS
 from krok_helper.subtitle_render.domain.timing import GuideSymbol
 from krok_helper.subtitle_render.engine.layout.layout_context import _LAYOUT_PASS
 from krok_helper.subtitle_render.engine.render_progress import yield_to_gui
@@ -20,6 +21,7 @@ _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FIELDS = frozenset({
     "hidden_builtin_layout_ids",
 })
 _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FIELDS | frozenset({
+    *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS,
     "base_color",
     "fill_color",
     "fill_gradient_enabled",
@@ -200,6 +202,7 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "line_band_edge_opacity_pct",
 })
 _LYRIC_LAYOUT_EXCLUDED_SCHEME_FIELDS = frozenset({
+    *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS,
     "base_color",
     "fill_color",
     "fill_gradient_enabled",

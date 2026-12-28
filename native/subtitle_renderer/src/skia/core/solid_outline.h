@@ -1,5 +1,6 @@
 #pragma once
 
+#include "include/core/SkMaskFilter.h"
 #include "include/core/SkPath.h"
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,10 @@ struct SolidOutline {
         bool sung;
     };
     std::optional<Narrow> narrow;
+    // Filter only path coverage. The fill, shader and wipe edge stay sharp.
+    sk_sp<SkMaskFilter> blur[2] = {};
+    float blurPad = 0;
+    void setBlur(float unsung, float sung);
     const SkPath& phasePath(bool sung) const {
         return narrow && narrow->sung == sung ? narrow->path : path;
     }

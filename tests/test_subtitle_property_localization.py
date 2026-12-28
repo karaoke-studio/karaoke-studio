@@ -478,6 +478,10 @@ def test_stroke_sync_labels_follow_language_without_changing_role(qapp, monkeypa
         editor._pick(1, "main", "stroke2")
         toggle = editor.stroke_sync["stroke2"]
         switch = editor.stroke_sync["stroke2_enabled"]
+        blur = editor.stroke_sync["stroke2_blur"]
+        spin = editor.stroke_blur["stroke2"]
+        blur.click()
+        spin.setValue(120)
         toggle.click()
         writes = []
         panel.styleChanged.connect(writes.append)
@@ -489,6 +493,11 @@ def test_stroke_sync_labels_follow_language_without_changing_role(qapp, monkeypa
             assert toggle.text() == t("同步宽度")
             assert toggle.accessibleName() == t("同步描边 2 宽度")
             assert switch.isVisible() and switch.isChecked()
+            assert blur.isVisible() and not blur.isChecked() and spin.value() == 120
+            assert blur.text() == t("同步柔化")
+            assert blur.accessibleName() == t("同步描边 2 柔化")
+            assert editor.blur_row.rect().contains(blur.geometry())
+            assert spin.geometry().right() < blur.geometry().left()
             assert switch.text() == t("同步启用状态")
             assert switch.accessibleName() == t("同步描边 2 启用状态")
             assert editor.quick.rect().contains(switch.geometry())

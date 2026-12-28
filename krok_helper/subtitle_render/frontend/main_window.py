@@ -385,6 +385,7 @@ from krok_helper.subtitle_render.serialization.timing import (
     subtitle_loading_settings_to_dict,
 )
 from krok_helper.subtitle_render.domain.models import (
+    STROKE_BLUR_FIELDS, STROKE_BEFORE_BLUR_FIELDS,
     assign_role_to_title_rows,
     DEFAULT_EXPORT_NAME_TEMPLATE,
     DEFAULT_OUTPUT_NAME_SUFFIX,
@@ -860,6 +861,7 @@ def _edited_window_fades(
 # 只列这些，其余一律当几何字段——将来 Style 加了新字段而忘了归类，判定会保守地
 # 认为「不是纯上色」，从而照常重算，不会漏掉该更新的东西。
 _PAINT_ONLY_STYLE_FIELDS: frozenset[str] = frozenset({
+    *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS,
     "base_color", "fill_color", "fill_gradient_enabled", "fill_gradient_start_color",
     "fill_gradient_end_color", "fill_gradient_angle_deg", "stroke_color", "shadow_color",
     "karaoke_colors", "ruby_color", "ruby_karaoke_colors",
@@ -911,6 +913,7 @@ _PAINT_ONLY_STYLE_FIELDS: frozenset[str] = frozenset({
     "decoration_before_sync",
 })
 _PAINT_ONLY_SCHEME_FIELDS: frozenset[str] = frozenset({
+    *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS,
     "base_color", "fill_color", "fill_gradient_enabled", "fill_gradient_start_color",
     "fill_gradient_end_color", "fill_gradient_angle_deg", "stroke_color", "shadow_color",
     "ruby_color", "karaoke_colors", "ruby_karaoke_colors",

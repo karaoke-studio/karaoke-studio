@@ -209,15 +209,89 @@ def test_old_role_widths_start_linked_and_latin_can_follow_each_phase(panel):
     assert panel.subtitle_style.latin_stroke_before_width_px is None
 
 
+def test_outline_softness_sync_and_inheritance_round_trip(panel, tmp_path):
+    from krok_helper.subtitle_render.domain.models import (
+        SubtitleStyleScheme, rescale_scheme_font_sizes, style_from_dict, style_to_dict,
+    )
+    from krok_helper.subtitle_render.project.load import ProjectLoadPlan
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
+    editor = panel._role_editor
+    panel.set_style(style_from_dict({"stroke_width_px": 5, "stroke2_enabled": True}, legacy_project=True))
+    editor._pick(1, "main", "stroke")
+    first, second = (editor.stroke_blur[layer] for layer in ("stroke", "stroke2"))
+    sync, sync2 = (editor.stroke_sync[group] for group in ("stroke_blur", "stroke2_blur"))
+    assert first.value() == second.value() == 0
+    assert sync.isChecked() and sync2.isChecked()
+    assert (first.minimum(), first.maximum()) == (0, 120)
+    panel.set_style(Style(stroke_before_blur_px=23, custom_style_schemes={
+        "A": SubtitleStyleScheme(font_size_px=100, ruby_font_size_pct=50, stroke2_enabled=True),
+    }))
+    panel.set_roles(["A"])
+    panel.set_current_scheme_key("custom:A")
+    editor._pick(1, "main", "stroke")
+    assert sync.isChecked() and sync.isVisible() and not sync2.isVisible()
+    first.setValue(10)
+    sync.click()
+    assert first.value() == 10
+    first.setValue(0)
+    editor._pick(0, "main", "stroke2")
+    assert first.value() == 10 and not sync.isVisible()
+    second.setValue(12)
+    editor._pick(1, "main", "stroke2")
+    assert second.value() == 12 and sync2.isChecked()
+    sync2.click()
+    second.setValue(18)
+    editor._pick(1, "ruby", "stroke2")
+    assert second.value() == 9
+    second.setValue(0)
+    editor._pick(0, "ruby", "stroke2")
+    assert second.value() == 6
+    second.setValue(4)
+    editor.follow_blur.click()
+    assert second.value() == 6
+    editor._pick(1, "ruby", "stroke2")
+    assert second.value() == 0
+    assert editor.stroke_sync["stroke2_enabled"].isChecked()
+    assert editor.stroke_sync["stroke2"].isChecked() and editor.stroke_sync["stroke"].isChecked()
+    assert panel.subtitle_style.stroke_before_blur_px == 23
+
+    path = tmp_path / "soft.yurika"
+    save_render_project(path, {"style": style_to_dict(panel.subtitle_style)})
+    reopened = ProjectLoadPlan.from_data(load_render_project(path)).style
+    role = reopened.custom_style_schemes["A"]
+    assert (role.stroke_before_blur_px, role.stroke_blur_px) == (0, 10)
+    assert (role.stroke2_before_blur_px, role.stroke2_blur_px) == (18, 12)
+    assert role.ruby_stroke2_before_blur_px == 0 and role.ruby_stroke2_blur_px is None
+    scaled = rescale_scheme_font_sizes(role, 1080, 2160)
+    assert (scaled.stroke2_before_blur_px, scaled.stroke2_blur_px) == (36, 24)
+    panel.set_style(reopened)
+    panel.set_current_scheme_key("custom:A")
+    editor._pick(1, "main", "stroke2")
+    sync2.click()
+    editor._pick(0, "main", "stroke2")
+    assert second.value() == 18 and sync2.isChecked() and not sync.isChecked()
+    editor._pick(0, "ruby", "stroke2")
+    assert second.value() == 0
+    editor._pick(0, "main", "stroke")
+    sync.click()
+    editor._pick(1, "main", "stroke")
+    assert first.value() == 10 and sync.isChecked()
+    editor._pick(0, "main", "text")
+    assert not editor.blur_row.isVisible()
+
+
 def test_title_uses_unsung_outline_widths():
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme, TitleOverlay
     from krok_helper.subtitle_render.engine.style.title_semantics import resolve_title_overlay
 
     role = SubtitleStyleScheme(stroke_width_px=8, stroke_before_width_px=0,
                                stroke2_enabled=False, stroke2_before_enabled=True,
-                               stroke2_width_px=5, stroke2_before_width_px=11)
+                               stroke2_width_px=5, stroke2_before_width_px=11,
+                               stroke2_before_blur_px=8, stroke2_blur_px=4)
     title = resolve_title_overlay(Style(custom_style_schemes={"A": role}), TitleOverlay(scheme_name="A"))
     assert (title.stroke_width_px, title.stroke2_width_px) == (0, 11)
+    assert title.stroke2_blur_px == 8
 
 
 @pytest.mark.real_skia

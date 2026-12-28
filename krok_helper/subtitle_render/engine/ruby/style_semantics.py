@@ -1,7 +1,7 @@
 """Pure ruby font-slot, outline and role inheritance; no font discovery."""
 from dataclasses import replace
 from krok_helper.subtitle_render.domain.models import (
-    STROKE2_SWITCH_SLOTS, STROKE_SYNC_SLOTS, Style, before_stroke_style,
+    STROKE2_SWITCH_SLOTS, STROKE_GEOMETRY_SLOTS, Style, before_stroke_style,
     effective_ruby_font_size_px, effective_ruby_latin_font_size_px,
 )
 from krok_helper.subtitle_render.domain.timing import TimingLine
@@ -91,6 +91,15 @@ def scaled_signed_px(value: int, scale: float) -> int:
     return sign * max(1, int(round(abs(value) * scale)))
 
 
+def stroke_blur(style: Style, layer: str, *, ruby: bool = False) -> int:
+    """Unspecified ruby softening scales with its font like shadow blur."""
+    width = getattr(style, f"{layer}_blur_px")
+    if not ruby:
+        return width
+    override = getattr(style, f"ruby_{layer}_blur_px")
+    return scaled_px(width, ruby_scale(style)) if override is None else override
+
+
 def ruby_stroke_width(style: Style) -> int:
     if style.ruby_stroke_width_px is not None:
         return max(int(style.ruby_stroke_width_px), 0)
@@ -174,7 +183,7 @@ def stroke_width_envelope(style: Style, *, inherited_from=None) -> dict[str, int
     """Reserve the largest widths and include each layer enabled in either phase."""
     before, after = phase_stroke_values(style)
     values = {}
-    for slots in STROKE_SYNC_SLOTS.values():
+    for slots in STROKE_GEOMETRY_SLOTS.values():
         for name, unsung in slots.items():
             # Following both phases also follows the parent's maximum. Keep
             # that link unless an inherited global override would take over.

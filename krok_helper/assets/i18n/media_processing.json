@@ -623,6 +623,7 @@
     "Skia 注音填充画笔模式无效": ["Skia: Invalid ruby fill brush mode.", "Skia：ルビの塗りブラシのモードが無効です。"],
     "Skia 注音字形文本不是来源单元的 NFC": ["Skia: Ruby glyph text does not match the NFC form of the source unit.", "Skia：ルビの字形テキストがソース単位の NFC 正規化形と一致しません。"],
     "Skia 注音实色必须为 RGBA 字节": ["Skia: A solid ruby color must use RGBA bytes.", "Skia：ルビの単色には RGBA バイト値が必要です。"],
+    "Skia 描边柔化参数无效": ["Skia: Invalid outline blur settings.", "Skia：縁取りのぼかし設定が無効です。"],
     "Skia 描边宽度格式无效": ["Skia: Invalid outline width format.", "Skia：縁取り幅の形式が無効です。"],
     "Skia 描边宽度超出布局范围": ["Skia: Outline width exceeds the layout bounds.", "Skia：縁取り幅がレイアウトの範囲を超えています。"],
     "Skia 注音描边格式无效": ["Skia: Invalid ruby outline format.", "Skia：ルビの縁取りの形式が無効です。"],
