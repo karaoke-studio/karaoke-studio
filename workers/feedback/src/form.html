@@ -31,6 +31,7 @@ small,.hint,footer { color:var(--muted); font-size:13px }
 form,fieldset,details[open] .extra { display:grid; gap:16px }
 .row { gap:16px; align-items:flex-start }
 .row > * { flex:1; min-width:0 }
+.subject { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr)) }
 label,summary { font-weight:600; font-size:14px }
 label { display:block }
 label small { font-weight:400; float:right }
@@ -172,7 +173,10 @@ footer { margin-top:16px; text-align:center }
         <label><span data-text="project"></span><select name="project"><option value="lin-k">Lin-K Lyrics</option><option value="sug">StrangeUtaGame (SUG)</option></select></label>
         <label><span data-text="type"></span><select name="type"><option value="bug" data-text="bug"></option><option value="feature" data-text="feature"></option></select></label>
       </div>
-      <label><span data-text="title"></span><small id="titleCount"></small><input name="title" required minlength="3" maxlength="120"></label>
+      <div class="row subject">
+        <label><span data-text="title"></span><small id="titleCount"></small><input name="title" required minlength="3" maxlength="120"></label>
+        <label><span data-text="nickname"></span><input name="publicNickname" maxlength="32" autocomplete="off" spellcheck="false" data-hint="nicknameHint"></label>
+      </div>
       <div class="md-details">
         <label for="description" data-text="description"></label>
         <small id="writingGuide" hidden></small>
@@ -228,7 +232,7 @@ footer { margin-top:16px; text-align:center }
         <div id="fileError" role="alert"></div>
       </div>
       <label id="private" class="check" hidden><input type="checkbox" id="attachmentConsent"><span data-text="privateConsent"></span></label>
-      <label class="check"><input type="checkbox" name="publicConsent" required><span data-text="consent"></span></label>
+      <label class="check"><input type="checkbox" name="publicConsent" required><span id="consentText" data-text="consent"></span></label>
     </fieldset>
     <div id="challenge" class="cf-turnstile" data-sitekey="%%SITEKEY%%" data-action="feedback" data-size="flexible"
       data-theme="auto" data-callback="verified" data-expired-callback="expired" data-error-callback="failed"></div>

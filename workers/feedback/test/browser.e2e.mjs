@@ -117,6 +117,47 @@ test('writing and file suggestions follow the draft type and language without be
   assert.equal(calls.length, 0);
 });
 
+test('public nickname renews consent, stays out of upload data and clears after submission', async t => {
+  const { page, calls } = await open(t);
+  const name = page.locator('[name=publicNickname]');
+  const consent = page.locator('[name=publicConsent]');
+  await page.goto(root + '/#project=sug&type=feature&title=Sample&description=Measure+the+example&publicNickname=ignore');
+  await page.reload();
+  await page.waitForFunction(() => window.turnstile);
+  assert.equal(await name.inputValue(), '');
+  await page.fill('#send [name=title]', 'Sample');
+  await page.fill('#description', 'Measure the example');
+  await consent.check();
+  await name.fill('１２３４５６７８');
+  assert(!await consent.isChecked());
+  await consent.check();
+  await page.click('#publish');
+  await page.waitForSelector('#notice[data-text=invalid_nickname]');
+  assert.equal(calls.length, 0);
+  await name.fill('  复查员  ');
+  assert(!await consent.isChecked());
+  await page.setInputFiles('#picker', zip);
+  await page.check('#attachmentConsent');
+  await consent.check();
+  for (const [index, lang] of ['zh', 'en', 'ja'].entries()) {
+    await page.selectOption('#language', lang);
+    assert.equal(await page.textContent('#consentText'), strings.nicknameConsent[index]);
+    assert.equal(await name.inputValue(), '  复查员  ');
+    assert(await consent.isChecked());
+  }
+  await page.click('#publish');
+  await page.waitForSelector('#result');
+  assert(!JSON.stringify(calls.find(c => c.path === endpoint).body).includes('复查员'));
+  const report = calls.find(c => c.path === '/v1/feedback').body;
+  assert.equal(report.publicNickname, '复查员');
+  assert(report.publicConsent);
+  assert(!await page.evaluate(() => JSON.stringify(localStorage).includes('复查员')));
+  await page.click('#newTab');
+  assert.equal(await name.inputValue(), '');
+  assert.equal(await page.textContent('#consentText'), strings.consent[2]);
+  assert(!await consent.isChecked());
+});
+
 test('browser uploads privately with distinct consent, keeps successful PUTs and retries the interrupted one', async t => {
   let fail = true;
   const { page, calls } = await open(t, async (route, call) => {
@@ -196,6 +237,7 @@ test('rejects invalid selections as a unit, resets private consent and preserves
   await page.waitForSelector('#result');
   assert.equal(calls.length, 2);
   assert.equal(calls[0].auth, undefined);
+  assert(!Object.hasOwn(calls[0].body, 'publicNickname'));
   assert.equal(parseSubmission(calls[0].body).turnstileToken, 'response');
   assert.equal(calls[1].path, '/v1/feedback/lin-k/17');
 });

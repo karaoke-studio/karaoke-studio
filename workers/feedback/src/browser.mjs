@@ -24,6 +24,12 @@ function updateHints() {
   byId('writingGuide').textContent = t(kind + 'Guide');
   byId('fileSuggestion').textContent = t(kind + 'Files');
 }
+const nickname = send.elements.publicNickname;
+function updateConsent() {
+  send.elements.publicConsent.checked = false;
+  label(byId('consentText'), nickname.value.trim() ? 'nicknameConsent' : 'consent');
+}
+nickname.oninput = updateConsent;
 function translate() {
   document.documentElement.lang = language.value === 'zh' ? 'zh-CN' : language.value;
   document.title = 'Lin-K · ' + t('center');
@@ -374,7 +380,7 @@ cancel.onclick = () => {
 };
 addEventListener('pagehide', stop);
 
-const safeToRetry = ['invalid_fields', 'invalid_link', 'too_large', 'rate_limited', 'consent_required', 'attachments_incomplete'];
+const safeToRetry = ['invalid_fields', 'invalid_nickname', 'invalid_link', 'too_large', 'rate_limited', 'consent_required', 'attachments_incomplete'];
 const uploadMessages = new Map([
   ['upload_claimed', 'submission_uncertain'], ['invalid_attachment', 'attachment_type'],
   ['attachment_length', 'attachment_mismatch'], ['attachment_storage', 'attachment_interrupted'],
@@ -384,6 +390,7 @@ send.onsubmit = async event => {
   event.preventDefault();
   if (active || checking) return;
   const report = { publicConsent: send.elements.publicConsent.checked };
+  if (nickname.value.trim()) report.publicNickname = nickname.value.trim();
   for (const key of ['project', 'type', 'title', 'description', 'version', 'platform', 'logs', 'attachmentUrl']) {
     report[key] = send.elements[key].value.trim();
   }
@@ -457,6 +464,7 @@ send.onsubmit = async event => {
   active = batch = null;
   remember(report.project + '/' + item.number);
   send.reset();
+  updateConsent();
   send.elements.project.value = report.project;
   send.querySelector('details').open = false;
   setFiles([]);

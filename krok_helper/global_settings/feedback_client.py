@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 from PyQt6.QtCore import QObject, QSettings, QThreadPool, pyqtSignal
@@ -18,6 +19,15 @@ PROJECTS = {"lin-k": "karaoke-studio", "sug": "StrangeUtaGame"}
 def validate(fields: dict) -> str:
     if fields["project"] not in PROJECTS or fields["type"] not in ("bug", "feature"):
         return "invalid_fields"
+    nickname = fields.get("publicNickname", "")
+    if nickname:
+        # Catch common accidental contact details before opening the browser.
+        normalized = unicodedata.normalize("NFKC", nickname)
+        if (re.search(r"[\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", nickname)
+                or len(nickname.encode("utf-16-le")) // 2 > 32
+                or re.fullmatch(r"\+?[0-9]{5,}", re.sub(r"[\s()-]", "", normalized))
+                or re.search(r"\S+@\S+\.\S+", normalized)):
+            return "invalid_nickname"
     limits = {"title": (3, 120), "description": (8, 6000), "logs": (0, 8000),
               "version": (0, 60), "platform": (0, 100), "attachmentUrl": (0, 1000)}
     for key, (minimum, maximum) in limits.items():

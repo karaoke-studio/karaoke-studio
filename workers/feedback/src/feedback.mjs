@@ -1,4 +1,4 @@
-import { issueMarkdown } from './markdown.mjs';
+import { issueMarkdown, ticks } from './markdown.mjs';
 
 // The caller never supplies a GitHub repository name, API path or token scope.
 export const projects = new Map([
@@ -16,6 +16,7 @@ export class Problem extends Error {
 
 const limits = {
   title: 120,
+  publicNickname: 32,
   description: 6000,
   version: 60,
   platform: 100,
@@ -56,18 +57,30 @@ export function parseSubmission(input, { withAttachments = false } = {}) {
     if (typeof raw !== 'string' || raw.length > limit ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(raw) ||
         /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(raw)) {
-      throw new Problem(400, 'invalid_fields');
+      throw new Problem(400, key === 'publicNickname' ? 'invalid_nickname' : 'invalid_fields');
     }
     values[key] = raw.replace(/\r\n?/g, '\n').trim();
   }
-  const { title, description, version, platform, logs, attachmentUrl, turnstileToken } = values;
+  const { title, publicNickname, description, version, platform, logs, attachmentUrl, turnstileToken } = values;
   if (title.length < 3 || description.length < 8 || [title, version, platform].some(t => /[\n\t]/.test(t))) {
     throw new Problem(400, 'invalid_fields');
   }
   if (!withAttachments && !turnstileToken) throw new Problem(403, 'verification_required');
   if (withAttachments && turnstileToken) throw new Problem(400, 'invalid_fields');
   const kind = input.type === 'bug' ? '问题反馈' : '功能建议';
-  const sections = [marker, '### ' + kind, issueMarkdown(redact(description))];
+  const sections = [marker, '### ' + kind];
+  if (publicNickname) {
+    // Keep self-reported display names separate from the bot's identity and user Markdown.
+    const normalized = publicNickname.normalize('NFKC');
+    if (/[\n\t\u2028\u2029\p{Cs}]/u.test(publicNickname) || redact(normalized) !== normalized ||
+        /\S+@\S+\.\S+/.test(normalized) ||
+        /^\+?\d{5,}$/.test(normalized.replace(/[\s()-]/g, ''))) {
+      throw new Problem(400, 'invalid_nickname');
+    }
+    const mark = ticks(publicNickname, 1);
+    sections.push('**QQ 群昵称（自填）** ' + mark + ' ' + publicNickname.replaceAll('@', '＠') + ' ' + mark);
+  }
+  sections.push(issueMarkdown(redact(description)));
   const info = [version && '软件版本  ' + version, platform && '运行环境  ' + platform].filter(Boolean);
   if (info.length) sections.push('### 环境', textBlock(redact(info.join('\n'))));
   if (logs) sections.push('### 诊断日志', textBlock(redact(logs)));

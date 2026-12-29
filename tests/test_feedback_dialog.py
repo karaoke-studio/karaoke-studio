@@ -72,11 +72,13 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
     assert isinstance(d.consent, CheckBox)
     assert d.project.currentData() == "lin-k" and d.kind.currentData() == "bug"
     assert d.submit.isVisible() and d.search.isHidden()
+    d.nickname.setText("凛 K 🎵")
     _fill(d)
     d.project.setCurrentIndex(1)
     d.kind.setCurrentIndex(1)
     hints = (d.title.placeholderText, d.description.placeholderText, d.writing_guide.text,
-             d.attachments.zone.suggestion.text, d.logs.placeholderText)
+             d.attachments.zone.suggestion.text, d.logs.placeholderText, d.nickname.placeholderText,
+             d.nickname.accessibleName, d.consent.text)
     sources = [hint() for hint in hints]
     d.expand.click()
     d.platform.setText("我的系统")
@@ -99,6 +101,7 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
         assert d.description.accessibleDescription() == d.writing_guide.text()
         assert d.writing_guide.height() >= d.writing_guide.heightForWidth(d.writing_guide.width())
         assert d.title.text() == "更新后的问题"
+        assert d.nickname.text() == "凛 K 🎵"
         assert d.description.toPlainText() == "打开工程后遇到了问题。"
         assert d.consent.isChecked()
         assert d.platform.text() == "我的系统"
@@ -112,11 +115,42 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
     assert d.title.text() == "更新后的问题"
 
 
+def test_public_nickname_requires_fresh_consent_and_clears_on_success(dialog, monkeypatch, tmp_path):
+    d = dialog
+    _fill(d)
+    assert "publicNickname" not in d._fields() and "会公开" in d.nickname.accessibleName()
+    sent = []
+    monkeypatch.setattr(d.verification, "start", lambda: d.verification.verified.emit("token"))
+    monkeypatch.setattr(d.client, "request", lambda *a, **kw: sent.append(kw))
+    d.nickname.setText("自填昵称")
+    assert not d.consent.isChecked() and "群昵称" in d.consent.text()
+    d.submit.click()
+    assert not sent
+    d.consent.setChecked(True)
+    d.nickname.setText("  另一个昵称  ")
+    assert not d.consent.isChecked()
+    d.consent.setChecked(True)
+    d.submit.click()
+    assert sent[0]["report"]["publicNickname"] == "另一个昵称"
+    assert not d.nickname.isEnabled()
+    d.client.finished.emit({"error": "network"})
+    assert d.nickname.text().strip() == "另一个昵称"
+    d.submit.click()
+    d.client.finished.emit({"number": 27})
+    assert not d.nickname.text() and "publicNickname" not in d._fields()
+    assert "群昵称" not in d.consent.text()
+    assert b"publicNickname" not in (tmp_path / "feedback.ini").read_bytes()
+    assert client.receipts() == ["lin-k/27"]
+
+
 @pytest.mark.parametrize(("key", "value"), [
     ("title", "字"), ("logs", "x" * 8001), ("description", "😀" * 3001),
     ("description", "-----BEGIN RSA PRIVATE KEY-----"),
     ("attachmentUrl", "https://user:pass@files.example/demo"),
     ("attachmentUrl", "file:///tmp/video.mp4"), ("publicConsent", False),
+    ("publicNickname", "昵称\n换行"), ("publicNickname", "😀" * 17),
+    ("publicNickname", "１２３４５６７"), ("publicNickname", "+86 131-0000-0000"),
+    ("publicNickname", "someone@example.test"),
 ])
 def test_invalid_input_never_opens_browser(dialog, key, value, monkeypatch):
     _fill(dialog)

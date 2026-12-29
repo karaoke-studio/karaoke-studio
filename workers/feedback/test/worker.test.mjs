@@ -185,6 +185,31 @@ test('only accepts explicit public, bounded JSON for the two projects', async ()
   assert.equal(calls.length, 0);
 });
 
+test('a public nickname is optional, clearly self-reported and isolated from Markdown', async () => {
+  const original = parseSubmission(form).issue;
+  assert.deepEqual(parseSubmission({ ...form, publicNickname: '   ' }).issue, original);
+  assert(!original.body.includes('群昵称'));
+  for (const project of ['lin-k', 'sug']) {
+    const { issue } = parseSubmission({ ...form, project, publicNickname: '  小白 `K` @bot  ' });
+    assert(issue.body.startsWith(marker));
+    assert(issue.body.includes('**QQ 群昵称（自填）** `` 小白 `K` ＠bot ``\n\n' + form.description));
+    assert(!issue.body.includes('@bot') && !issue.title.includes('小白'));
+  }
+  const { post, calls } = setup();
+  for (const publicNickname of [true, {}, '😀'.repeat(17), 'a\nb', 'a\u2028b', 'a\u202eb',
+    '１２３４５６', '+86 180-0000-0000', 'someone@example.test', 'token=private']) {
+    const response = await post({ publicNickname });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: 'invalid_nickname' });
+  }
+  assert.equal((await post({ publicNickname: 'name', publicConsent: false })).status, 400);
+  assert.equal(calls.length, 0);
+  const response = await post({ publicNickname: '小明🎵' });
+  assert.equal(response.status, 201);
+  assert(JSON.parse(calls.at(-1).body).body.includes('小明🎵'));
+  assert(!(await response.text()).includes('小明'));
+});
+
 test('redacts common secrets and user paths, while keeping images and mentions inert', () => {
   const { issue } = parseSubmission({ ...form, title: '请 @someone 帮忙',
     description: 'x@y.example\n\n![x](https://host.test) @everyone',

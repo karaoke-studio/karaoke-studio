@@ -18,14 +18,34 @@ export const strings = {
   title: ['标题', 'Title', 'タイトル'],
   titleLimit: ['3 至 120 字', '3–120 characters', '3～120 文字'],
   bugTitle: [
-    '例如，重开工程后首句歌词晚了半秒',
-    'e.g. First line starts 0.5 s late',
-    '例）最初の歌詞が 0.5 秒遅れる',
+    '例如，预览时歌词晚了半秒',
+    'e.g. Lyrics start 0.5 s late',
+    '例）歌詞が 0.5 秒遅れる',
   ],
   featureTitle: [
     '例如，给需要复查的歌词加标记',
     'e.g. Flag lines for review',
     '例）確認したい歌詞に印を付けたい',
+  ],
+  nickname: [
+    'QQ 群昵称（选填，会公开）',
+    'QQ nickname (optional, public)',
+    'QQ グループの表示名（任意・公開）',
+  ],
+  nicknameHint: [
+    '方便联系，勿填 QQ 号',
+    'Omit your QQ number',
+    'QQ 番号は不要です',
+  ],
+  nicknameConsent: [
+    '我已移除敏感信息，同意在 GitHub 公开群昵称、反馈正文、日志和链接。',
+    'I removed private data and agree to publish my QQ nickname, text, logs and links.',
+    '機密情報を除き、QQ 表示名・本文・ログ・リンクの GitHub 公開に同意します。',
+  ],
+  invalid_nickname: [
+    '群昵称最多 32 字。请勿填写 QQ 号、手机号或邮箱。',
+    'Use a nickname of up to 32 characters. Leave out account numbers, phone numbers and email addresses.',
+    '表示名は 32 文字以内で、QQ 番号・電話番号・メールアドレスは入力しないでください。',
   ],
   description: ['详细描述', 'Details', '詳細'],
   heading: ['小标题', 'Heading', '見出し'],
