@@ -10,9 +10,9 @@
 <style nonce="%%NONCE%%">
 * { box-sizing: border-box }
 [hidden] { display: none !important }
-:root { color-scheme: light; --red:#b0364c; --line:#dedde2; --muted:#646571; --tint:#fff1f2 }
-body { margin:0; background:#f7f7f9; color:#25242b; font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif }
-header { border-bottom:1px solid var(--line); background:white }
+:root { color-scheme: light; --red:#b0364c; --line:#dedde2; --muted:#646571; --tint:#fff1f2; --surface:#fff; --back:#f7f7f9; --ink:#25242b; --ok:#157251 }
+body { margin:0; background:var(--back); color:var(--ink); font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif }
+header { border-bottom:1px solid var(--line); background:var(--surface) }
 nav,main { width:min(100% - 32px,680px); margin:auto }
 nav,.brand,.tabs,.row,.check { display:flex; align-items:center }
 nav { justify-content:space-between; min-height:66px }
@@ -27,14 +27,14 @@ h1 { font-size:26px; margin:0; letter-spacing:-.6px }
 h2 { font-size:19px; margin:6px 0 }
 p { margin:4px 0 14px }
 small,.hint,footer { color:var(--muted); font-size:13px }
-.card { background:white; border-radius:16px; padding:24px; border:1px solid #e7e5e9; box-shadow:0 3px 14px #24203005 }
-form,details[open] .extra { display:grid; gap:16px }
+.card { background:var(--surface); border-radius:16px; padding:24px; border:1px solid var(--line); box-shadow:0 3px 14px #24203005 }
+form,fieldset,details[open] .extra { display:grid; gap:16px }
 .row { gap:16px; align-items:flex-start }
 .row > * { flex:1; min-width:0 }
 label,summary { font-weight:600; font-size:14px }
 label { display:block }
 label small { font-weight:400; float:right }
-button,input,textarea,select { font:inherit; color:inherit; border-radius:8px; border:1px solid var(--line); background:white }
+button,input,textarea,select { font:inherit; color:inherit; border-radius:8px; border:1px solid var(--line); background:var(--surface) }
 input:not([type=checkbox]),select,textarea { display:block; width:100%; padding:9px 12px; margin-top:5px; font-weight:400; font-size:16px }
 textarea { resize:vertical; min-height:110px }
 :focus-visible { outline:3px solid #e994a6; outline-offset:2px }
@@ -44,12 +44,43 @@ summary { cursor:pointer; color:var(--red) }
 .check { font-weight:400; align-items:flex-start; gap:8px; cursor:pointer }
 .check input { width:17px; height:17px; accent-color:var(--red); flex:none; margin:3px 0 0 }
 button { padding:10px 18px; cursor:pointer; font-weight:600 }
-button.primary { color:white; background:var(--red); border-color:var(--red) }
+button.primary { color:white; background:#b0364c; border-color:#b0364c }
 button:hover:not(:disabled) { filter:brightness(.94) }
-button:disabled { opacity:.62; cursor:wait }
+button:disabled { opacity:.62; cursor:default }
 #challenge { min-height:65px }
 #language { float:right; width:auto; margin:0 0 4px 10px; font-size:14px; padding:6px 8px }
-#notice { color:#993045; margin-top:12px; font-weight:550 }
+#notice { margin:12px 0; color:var(--red); font-weight:550; overflow-wrap:anywhere }
+#notice:empty { display:none }
+#notice[data-text=sent],#notice[data-text=sentPending],.done { color:var(--ok) }
+fieldset { border:0; margin:0; padding:0; min-width:0 }
+form > *,fieldset > * { min-width:0 }
+#fill,#clear { font-weight:550; font-size:13px; padding:5px 10px; color:var(--red); justify-self:start }
+#drop { border:1px dashed #a7a5b0; border-radius:10px; padding:14px; background:var(--back) }
+#drop,.bar,.file,.actions { display:flex; align-items:center; gap:12px }
+#drop.active { border-color:var(--red); background:var(--tint); outline:2px solid var(--red) }
+#drop svg { flex:none; color:var(--red); width:24px; height:24px }
+#drop strong { font-size:14px; font-weight:600 }
+#drop small { display:block; margin-top:2px; line-height:1.5 }
+#browse { padding:7px 13px; font-size:14px; white-space:nowrap; margin-left:auto; color:var(--red) }
+#files { margin:0; padding:0; list-style:none }
+.file { margin-top:5px; padding:5px 6px 5px 12px; background:var(--back); border-radius:8px; font-size:14px }
+.file bdi { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.file button { padding:0; width:32px; height:32px; background:transparent; border-color:transparent; font-size:20px; line-height:1; color:var(--muted) }
+.file button:hover { background:var(--tint); color:var(--red) }
+.file small { font-variant-numeric:tabular-nums }
+.bar { justify-content:space-between; flex-wrap:wrap; font-size:14px }
+#receipts { padding-bottom:16px; border-bottom:1px solid var(--line) }
+#recent { flex:1; min-width:110px; width:auto; margin:0; font-size:14px }
+#phase { font-size:14px; font-weight:550 }
+progress { display:block; width:100%; height:8px; accent-color:var(--red); margin-top:8px }
+.actions > .primary { flex:1 }
+#fileError { color:var(--red); font-size:14px; margin-top:6px }
+#fileError:empty { display:none }
+@media(prefers-color-scheme:dark) {
+  :root { color-scheme:dark; --red:#ff9bad; --back:#1b1b20; --ink:#f2f1f5; --surface:#25252b; --muted:#bdbdc8; --line:#42424a; --tint:#462831; --ok:#6dddb4 }
+  .logo { background:#b0364c }
+  ::placeholder { color:#aaa9b3 }
+}
 #result { margin-top:18px; overflow-wrap:anywhere }
 #state { color:var(--red); background:var(--tint); padding:3px 9px; border-radius:6px; font-size:13px }
 article { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
@@ -60,6 +91,14 @@ footer { margin-top:16px; text-align:center }
   main { padding-top:18px }
   .card { padding:16px }
   .tabs { gap:12px; font-size:14px }
+  #drop { flex-wrap:wrap; gap:8px; padding:12px }
+  #drop svg { display:none }
+  #browse { width:100% }
+  .file { gap:6px; flex-wrap:wrap }
+  .file bdi { flex-basis:100% }
+  .file button { margin-left:auto }
+  .actions { flex-wrap:wrap }
+  .actions button { padding:9px 12px }
   .row { flex-direction:column; gap:12px }
   .row > * { width:100% }
   .brand { gap:7px; font-size:16px }
@@ -81,33 +120,62 @@ footer { margin-top:16px; text-align:center }
   <h1 data-text="report"></h1>
   <p class="hint" data-text="summary"></p>
   <form class="card" id="send" method="post">
-    <div class="row">
-      <label><span data-text="project"></span><select name="project"><option value="lin-k">Lin-K Lyrics</option><option value="sug">StrangeUtaGame (SUG)</option></select></label>
-      <label><span data-text="type"></span><select name="type"><option value="bug" data-text="bug"></option><option value="feature" data-text="feature"></option></select></label>
-    </div>
-    <label><span data-text="title"></span><small data-text="titleLimit"></small><input name="title" required minlength="3" maxlength="120" data-hint="titleHint"></label>
-    <label><span data-text="description"></span><small data-text="detailsLimit"></small><textarea name="description" required minlength="8" maxlength="6000" rows="5"></textarea></label>
-    <details><summary data-text="extra"></summary>
-      <div class="extra">
-        <div class="row">
-          <label><span data-text="version"></span><input name="version" maxlength="60" data-hint="versionHint"></label>
-          <label><span data-text="platform"></span><input name="platform" maxlength="100" data-hint="platformHint"></label>
-        </div>
-        <label><span data-text="logs"></span><small data-text="logsLimit"></small><textarea name="logs" maxlength="8000" rows="4" data-hint="logsHint"></textarea></label>
-        <label><span data-text="link"></span><input name="attachmentUrl" type="url" pattern="https://.+" maxlength="1000" placeholder="https://"></label>
-        <small data-text="linkHelp"></small>
+    <fieldset id="fields">
+      <div class="row">
+        <label><span data-text="project"></span><select name="project"><option value="lin-k">Lin-K Lyrics</option><option value="sug">StrangeUtaGame (SUG)</option></select></label>
+        <label><span data-text="type"></span><select name="type"><option value="bug" data-text="bug"></option><option value="feature" data-text="feature"></option></select></label>
       </div>
-    </details>
-    <label class="check"><input type="checkbox" name="publicConsent" required><span data-text="consent"></span></label>
+      <label><span data-text="title"></span><small id="titleCount"></small><input name="title" required minlength="3" maxlength="120" data-hint="titleHint"></label>
+      <label><span data-text="description"></span><small id="descriptionCount"></small><textarea name="description" required minlength="8" maxlength="6000" rows="5"></textarea></label>
+      <details><summary data-text="extra"></summary>
+        <div class="extra">
+          <div class="row">
+            <label><span data-text="version"></span><input name="version" maxlength="60" data-hint="versionHint"></label>
+            <label><span data-text="platform"></span><input name="platform" maxlength="100" data-hint="platformHint"></label>
+          </div>
+          <button type="button" id="fill" data-text="fill"></button>
+          <label><span data-text="logs"></span><small id="logsCount"></small><textarea name="logs" maxlength="8000" rows="4" data-hint="logsHint"></textarea></label>
+          <label><span data-text="link"></span><input name="attachmentUrl" type="url" pattern="https://.+" maxlength="1000" placeholder="https://"></label>
+          <small data-text="linkHelp"></small>
+        </div>
+      </details>
+      <div>
+        <div id="drop">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 10 11 19a5.5 5.5 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 1 1-3-3l8-8"/>
+          </svg>
+          <div><strong data-text="privateFiles"></strong><strong id="summary"></strong><small data-text="limits"></small></div>
+          <input hidden type="file" multiple id="picker" accept=".png,.jpg,.jpeg,.gif,.webp,.zip,.mp4">
+          <button type="button" id="browse" data-text="browse"></button>
+        </div>
+        <ul id="files"></ul>
+        <div id="fileError" role="alert"></div>
+      </div>
+      <label id="private" class="check" hidden><input type="checkbox" id="attachmentConsent"><span data-text="privateConsent"></span></label>
+      <label class="check"><input type="checkbox" name="publicConsent" required><span data-text="consent"></span></label>
+    </fieldset>
     <div id="challenge" class="cf-turnstile" data-sitekey="%%SITEKEY%%" data-action="feedback" data-size="flexible"
-      data-theme="light" data-callback="verified" data-expired-callback="expired" data-error-callback="failed"></div>
-    <button type="submit" class="primary" data-text="submit"></button>
+      data-theme="auto" data-callback="verified" data-expired-callback="expired" data-error-callback="failed"></div>
+    <div id="progress" hidden>
+      <div id="phase" role="status"></div>
+      <progress id="meter" max="100" aria-labelledby="phase"></progress>
+    </div>
+    <div class="actions">
+      <button type="button" id="cancel" hidden data-text="cancel"></button>
+      <button type="submit" class="primary" id="publish" data-text="submit"></button>
+    </div>
   </form>
+  <div role="status" id="notice" tabindex="-1"></div>
 </section>
 <section id="lookup" hidden>
   <h1 data-text="statusTitle"></h1>
   <p class="hint" data-text="lookupHint"></p>
   <form class="card" id="query">
+    <div class="bar" id="receipts" hidden>
+      <label for="recent" data-text="recent"></label>
+      <select id="recent"><option value="" data-text="selectReceipt"></option></select>
+      <button type="button" id="clear" data-text="clear"></button>
+    </div>
     <div class="row">
       <label><span data-text="project"></span><select name="project"><option value="lin-k">Lin-K Lyrics</option><option value="sug">StrangeUtaGame (SUG)</option></select></label>
       <label><span data-text="number"></span><input name="number" type="text" required inputmode="numeric" pattern="[1-9][0-9]{0,8}" maxlength="9" data-hint="digits"></label>
@@ -120,166 +188,12 @@ footer { margin-top:16px; text-align:center }
     <div id="comments"></div><button id="more" hidden data-text="more"></button>
   </section>
 </section>
-<div role="status" id="notice" tabindex="-1"></div>
 <footer>Lin-K Lyrics &amp; StrangeUtaGame</footer>
 </main>
 
 <script nonce="%%NONCE%%">
-'use strict';
-const byId = id => document.getElementById(id);
-const send = byId('send'), query = byId('query');
-if (matchMedia('(max-width: 359px)').matches) byId('challenge').dataset.size = 'compact';
 const strings = /* UI_STRINGS */ {};
-const language = byId('language');
-const preferred = navigator.language.split('-')[0];
-language.value = ['zh','ja','en'].includes(preferred) ? preferred : 'en';
-function t(key) {
-  return (Object.hasOwn(strings, key) ? strings[key] : strings.unavailable)[language.selectedIndex];
-}
-function label(el, key, number) {
-  el.dataset.text = key;
-  el.dataset.number = number ?? '';
-  el.textContent = key ? t(key).replace('{n}', el.dataset.number) : '';
-}
-function updateHint() {
-  send.elements.description.placeholder = t(send.elements.type.value === 'bug' ? 'bugHint' : 'featureHint');
-}
-function translate() {
-  document.documentElement.lang = language.value === 'zh' ? 'zh-CN' : language.value;
-  document.title = 'Lin-K · ' + t('center');
-  language.setAttribute('aria-label', t('language'));
-  document.querySelectorAll('[data-text]').forEach(el => label(el, el.dataset.text, el.dataset.number));
-  document.querySelectorAll('[data-hint]').forEach(el => el.placeholder = t(el.dataset.hint));
-  updateHint();
-}
-language.onchange = translate;
-send.elements.type.onchange = updateHint;
-function notify(key, number) {
-  label(byId('notice'), key, number);
-  if (key) byId('notice').focus({preventScroll:false});
-}
-let challengeError = '';
-function verified() {
-  challengeError = '';
-  if (['widgetError', 'verification_failed', 'verification_required'].includes(byId('notice').dataset.text)) notify('');
-}
-function expired() { challengeError = 'verification_failed'; }
-function failed() { challengeError = 'widgetError'; }
-function renderTab() {
-  const search = location.hash === '#status';
-  byId('compose').hidden = search;
-  byId('lookup').hidden = !search;
-  byId(search ? 'statusTab' : 'newTab').setAttribute('aria-current', 'page');
-  byId(search ? 'newTab' : 'statusTab').removeAttribute('aria-current');
-  notify('');
-}
-// Shared draft links stay in the URL fragment. Consent and submission always require user action.
-const draft = new URLSearchParams(location.hash.slice(1));
-for (const name of ['project', 'type', 'title', 'description']) {
-  const field = send.elements.namedItem(name);
-  const value = draft.get(name);
-  if (value && (field.matches('select') ? [...field.options].some(o => o.value === value) : value.length <= field.maxLength)) {
-    field.value = value;
-  }
-}
-if (draft.has('project')) history.replaceState(null, '', '#new');
-addEventListener('hashchange', renderTab);
-translate();
-renderTab();
-
-async function request(path, init) {
-  const response = await fetch(path, init);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'unavailable');
-  return data;
-}
-let current = '';
-async function showFeedback(project, number, page = 1, submitted = false) {
-  const key = project + '/' + number;
-  const result = byId('result'), comments = byId('comments'), more = byId('more');
-  current = key;
-  if (page === 1) {
-    result.hidden = true;
-    comments.replaceChildren();
-  }
-  more.disabled = true;
-  query.querySelector('button').disabled = true;
-  try {
-    const item = await request('/v1/feedback/' + key + '?page=' + page);
-    if (current !== key) return;
-    label(byId('state'), item.state === 'closed' ? 'closed' : 'open');
-    byId('subject').textContent = '#' + item.number + '  ' + item.title;
-    byId('github').href = item.url;
-    if (page === 1 && !item.comments.length) {
-      const empty = document.createElement('span');
-      label(empty, 'noReplies');
-      comments.append(empty);
-    }
-    for (const reply of item.comments) {
-      const article = document.createElement('article');
-      const meta = document.createElement('small'), body = document.createElement('p');
-      if (reply.maintainer) {
-        const member = document.createElement('span');
-        label(member, 'member');
-        meta.append(member, ' · ');
-      }
-      meta.append(reply.author + ' · ' + new Date(reply.createdAt).toLocaleString());
-      body.textContent = reply.body;
-      article.append(meta, body);
-      comments.append(article);
-    }
-    more.hidden = !item.nextPage;
-    more.onclick = () => showFeedback(project, number, item.nextPage);
-    result.hidden = false;
-  } catch (error) {
-    if (current !== key) return;
-    if (submitted) notify('sentPending', number);
-    else notify(error instanceof TypeError || error instanceof SyntaxError ? 'network' : error.message);
-  } finally {
-    more.disabled = false;
-    query.querySelector('button').disabled = false;
-  }
-}
-query.onsubmit = event => {
-  event.preventDefault();
-  notify('');
-  showFeedback(query.elements.project.value, query.elements.number.value);
-};
-send.onsubmit = async event => {
-  event.preventDefault();
-  const button = send.querySelector('button');
-  if (button.disabled) return;
-  const data = new FormData(send);
-  const turnstileToken = data.get('cf-turnstile-response');
-  if (!turnstileToken) {
-    notify(challengeError || (window.turnstile ? 'verification_required' : 'widgetError'));
-    return;
-  }
-  data.delete('cf-turnstile-response');
-  const report = {...Object.fromEntries(data), publicConsent: data.has('publicConsent'), turnstileToken};
-  button.disabled = true;
-  label(button, 'sending');
-  notify('');
-  try {
-    const item = await request('/v1/feedback', {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(report)
-    });
-    send.reset();
-    updateHint();
-    query.elements.project.value = report.project;
-    query.elements.number.value = item.number;
-    history.replaceState(null, '', '#status');
-    renderTab();
-    notify('sent', item.number);
-    await showFeedback(report.project, item.number, 1, true);
-  } catch (error) {
-    notify(error instanceof TypeError || error instanceof SyntaxError ? 'submission_uncertain' : error.message);
-  } finally {
-    button.disabled = false;
-    label(button, 'submit');
-    if (window.turnstile) turnstile.reset();
-  }
-};
+/* BROWSER */
 </script>
 <script nonce="%%NONCE%%" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </body>

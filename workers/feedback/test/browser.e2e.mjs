@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { after, before, test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { BufferSource, Input, MP4 } from 'mediabunny';
+import { chromium } from 'playwright-core';
+import { parseUpload } from '../src/attachment-files.mjs';
+import { parseSubmission } from '../src/feedback.mjs';
+import { createWorker } from '../src/worker.mjs';
+
+const root = 'https://feedback.lin-k.top';
+const endpoint = '/v1/feedback/attachments';
+const token = '123.' + 'a'.repeat(64);
+const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
+const worker = createWorker({
+  page: read('src/form.html'), browser: read('dist/browser.bundle.txt'), video: read('dist/video.bundle.txt'),
+});
+const zip = { name: 'confidential.zip', mimeType: 'application/zip', buffer: Buffer.from('PK\x03\x04local sample zip') };
+let browser;
+before(async () => { browser = await chromium.launch({ channel: process.env.FEEDBACK_BROWSER || 'chrome' }); });
+after(async () => { await browser?.close(); });
+
+// Fulfil every request in-process, including the challenge. Never hit production.
+async function open(t, intercept, options = {}) {
+  const page = await browser.newPage({ locale: 'zh-CN', ...options });
+  const errors = [], calls = [];
+  page.setDefaultTimeout(7000);
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    const method = req.method(), path = url.pathname;
+    if (url.hostname === 'challenges.cloudflare.com') {
+      return route.fulfill({ contentType: 'text/javascript', body: `
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'cf-turnstile-response';
+        document.getElementById('challenge').append(input);
+        window.turnstile = { reset() { input.value = 'response'; verified(input.value); } };
+        window.turnstile.reset();` });
+    }
+    if (url.origin !== root) {
+      errors.push(url.origin);
+      return route.abort();
+    }
+    if (path === '/' || path === '/feedback-video.js') {
+      const res = await worker.fetch(new Request(req.url()), { TURNSTILE_SITE_KEY: 'test-site-key' });
+      return route.fulfill({ headers: Object.fromEntries(res.headers), body: await res.text() });
+    }
+    const body = method === 'POST' ? req.postDataJSON() : req.postDataBuffer();
+    const auth = req.headers().authorization;
+    const call = { path, method, body, auth, type: req.headers()['content-type'] };
+    calls.push(call);
+    if (intercept && await intercept(route, call)) return;
+    if (method === 'GET') {
+      const nextPage = url.search === '?page=1' ? 2 : null;
+      return route.fulfill({ json: {
+        number: 17, title: 'Local <test>', state: 'open', url: 'https://github.com/example/example/issues/17',
+        comments: [{ author: 'helper', body: '<em>reply</em>', maintainer: true, createdAt: '2026-01-01' }],
+        nextPage,
+      } });
+    }
+    if (method === 'DELETE') return route.fulfill({ json: { cancelled: true } });
+    if (method === 'PUT') return route.fulfill({ json: { uploaded: true, index: Number(path.at(-1)) } });
+    const json = path === endpoint ? { uploadToken: token, expiresAt: Date.now() + 1_800_000 } : { number: 17 };
+    return route.fulfill({ status: 201, json });
+  });
+  await page.goto(root + '/#project=sug&type=feature&title=Sample&description=Measure+the+example');
+  await page.waitForFunction(() => window.turnstile);
+  await page.check('[name=publicConsent]');
+  return { page, calls };
+}
+
+test('browser uploads privately with distinct consent, keeps successful PUTs and retries the interrupted one', async t => {
+  let fail = true;
+  const { page, calls } = await open(t, async (route, call) => {
+    if (call.path === endpoint + '/1' && fail) {
+      fail = false;
+      await route.fulfill({ status: 502, json: { error: 'attachment_interrupted' } });
+      return true;
+    }
+  });
+  await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['GIF89a0123456789'], '<a>.gif'));
+    document.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer }));
+  });
+  await page.waitForSelector('#files li');
+  assert.equal(await page.textContent('.file bdi'), '<a>.gif');
+  await page.setInputFiles('#picker', zip);
+  await page.waitForSelector('#files li:nth-child(2)');
+  await page.click('#publish');
+  assert.equal(calls.length, 0);
+  await page.check('#attachmentConsent');
+  await page.click('#publish');
+  await page.waitForSelector('#publish[data-text="retryUpload"]');
+  assert.equal(await page.locator('.done').count(), 1);
+  await page.selectOption('#language', 'ja');
+  assert.equal(await page.textContent('#publish'), 'アップロードを再試行');
+  await page.click('#publish');
+  await page.waitForSelector('#result');
+  assert.deepEqual(calls.map(c => c.path), [endpoint, endpoint + '/0', endpoint + '/1', endpoint + '/1',
+    '/v1/feedback', '/v1/feedback/sug/17']);
+  const manifest = parseUpload(calls[0].body);
+  assert.equal(manifest.project, 'sug');
+  assert.equal(manifest.turnstileToken, 'response');
+  for (const [i, put] of [calls[1], calls[3]].entries()) {
+    assert.equal(put.auth, 'Bearer ' + token);
+    assert.deepEqual(manifest.files[i], {
+      type: put.type, size: put.body.length, sha256: createHash('sha256').update(put.body).digest('hex'),
+    });
+  }
+  const post = calls[4];
+  assert.equal(post.auth, 'Bearer ' + token);
+  assert(!Object.hasOwn(post.body, 'turnstileToken'));
+  assert.equal(parseSubmission(post.body, { withAttachments: true }).project.name, 'SUG');
+  assert(!JSON.stringify(post.body).includes('confidential'));
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), '{"lin-k.feedback.recent":"sug/17"}');
+  assert.equal(await page.textContent('#comments p'), '<em>reply</em>');
+  await page.click('#more');
+  await page.waitForSelector('#comments article:nth-child(2)');
+  await page.reload();
+  await page.selectOption('#recent', 'sug/17');
+  await page.waitForSelector('#result');
+  await page.click('#clear');
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
+});
+
+test('rejects invalid selections as a unit, resets private consent and preserves a mobile draft across languages', async t => {
+  const { page, calls } = await open(t, null, { viewport: { width: 320, height: 710 }, colorScheme: 'dark' });
+  await page.setInputFiles('#picker', zip);
+  await page.check('#attachmentConsent');
+  await page.setInputFiles('#picker', [ { ...zip, name: 'valid.zip' }, { ...zip, name: 'fake.mp4' } ]);
+  await page.waitForSelector('#fileError[data-text="attachment_type"]');
+  assert.equal(await page.locator('.file').count(), 1);
+  await page.selectOption('#send [name=project]', 'lin-k');
+  assert.equal(await page.isChecked('#attachmentConsent'), false);
+  await page.click('summary');
+  await page.click('#fill');
+  assert(await page.inputValue('[name=platform]'));
+  assert.equal(await page.inputValue('[name=version]'), '');
+  for (const lang of ['ja', 'en', 'zh']) {
+    await page.selectOption('#language', lang);
+    assert.equal(await page.inputValue('[name=description]'), 'Measure the example');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.click('.file button');
+  assert.equal(await page.isVisible('#private'), false);
+  await page.click('#publish');
+  await page.waitForSelector('#result');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].auth, undefined);
+  assert.equal(parseSubmission(calls[0].body).turnstileToken, 'response');
+  assert.equal(calls[1].path, '/v1/feedback/lin-k/17');
+});
+
+for (const pause of ['POST', 'PUT']) {
+  test('cancel during ' + pause + ' removes the private draft without posting an issue', async t => {
+    let resume;
+    const gate = new Promise(resolve => { resume = resolve; });
+    const { page, calls } = await open(t, async (_route, call) => {
+      if (call.method === pause) await gate;
+    });
+    await page.setInputFiles('#picker', zip);
+    await page.check('#attachmentConsent');
+    const started = page.waitForRequest(req => req.method() === pause);
+    await page.click('#publish');
+    await started;
+    const deleted = page.waitForRequest(req => req.method() === 'DELETE');
+    await page.click('#cancel');
+    resume();
+    assert.equal((await deleted).headers().authorization, 'Bearer ' + token);
+    assert.equal(await page.inputValue('[name=title]'), 'Sample');
+    assert.equal(await page.locator('.file').count(), 1);
+    assert.equal(await page.isEnabled('#publish'), true);
+    assert(!calls.some(c => c.path === '/v1/feedback'));
+  });
+}
+
+test('a definite rejection can reuse the ticket, an ambiguous final POST is never repeated', async t => {
+  let count = 0;
+  const { page, calls } = await open(t, async (route, call) => {
+    if (call.path === '/v1/feedback') {
+      if (++count === 1) await route.fulfill({ status: 429, json: { error: 'rate_limited' } });
+      else await route.abort();
+      return true;
+    }
+  });
+  await page.setInputFiles('#picker', zip);
+  await page.check('#attachmentConsent');
+  await page.click('#publish');
+  await page.waitForSelector('#publish[data-text="retrySubmit"]');
+  await page.click('#publish');
+  await page.waitForSelector('#notice[data-text="submission_uncertain"]');
+  assert.equal(await page.isChecked('[name=publicConsent]'), false);
+  assert.deepEqual(calls.map(c => c.path), [endpoint, endpoint + '/0', '/v1/feedback', '/v1/feedback']);
+});
+
+test('cancel while waiting for a fresh challenge ignores a late verification', async t => {
+  const { page, calls } = await open(t);
+  await page.evaluate(() => { document.querySelector('[name=cf-turnstile-response]').value = ''; });
+  await page.click('#publish');
+  await page.waitForSelector('#phase[data-text=verifying]');
+  await page.click('#cancel');
+  await page.evaluate(() => window.verified('later'));
+  assert.equal(calls.length, 0);
+  assert.equal(await page.inputValue('[name=title]'), 'Sample');
+});
+
+test('oversized MP4 is compressed in-browser, retaining video and audio. A smaller MP4 is sent byte-for-byte', async t => {
+  const source = spawnSync('ffmpeg', [
+    '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30',
+    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '2', '-c:v', 'libx264', '-c:a', 'aac',
+    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+  ], { windowsHide: true });
+  if (source.error?.code === 'ENOENT') return t.skip('FFmpeg is needed to generate the MP4 sample');
+  assert.equal(source.status, 0, source.stderr?.toString());
+  const { page, calls } = await open(t);
+  await page.evaluate(base64 => {
+    const source = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    // A legal MP4 free-space box exercises the size threshold with a short clip.
+    const padding = new Uint8Array(50 * 1024 * 1024);
+    new DataView(padding.buffer).setUint32(0, padding.length);
+    padding.set([102, 114, 101, 101], 4);
+    const items = new DataTransfer();
+    items.items.add(new File([source, padding], 'large.mp4'));
+    items.items.add(new File([source], 'small.mp4'));
+    document.dispatchEvent(new DragEvent('drop', { dataTransfer: items }));
+  }, source.stdout.toString('base64'));
+  await page.check('#attachmentConsent');
+  await page.click('#publish');
+  await page.waitForSelector('#notice:not(:empty)', { timeout: 30000 });
+  assert.equal(await page.getAttribute('#notice', 'data-text'), 'sent', await page.textContent('#notice'));
+  const [large, small] = calls.filter(c => c.method === 'PUT');
+  assert(large.body.length <= 50 * 1024 * 1024);
+  assert.deepEqual(small.body, source.stdout);
+  const input = new Input({ source: new BufferSource(large.body), formats: [MP4] });
+  try {
+    assert.equal(await (await input.getPrimaryVideoTrack()).getCodec(), 'avc');
+    assert.equal(await (await input.getPrimaryAudioTrack()).getCodec(), 'aac');
+    assert(await input.computeDuration() >= 1.95);
+  } finally { input.dispose(); }
+});

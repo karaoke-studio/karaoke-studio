@@ -1,0 +1,16 @@
+{
+  "name": "lin-k-feedback",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/browser.mjs src/video.mjs --bundle --platform=browser --target=es2022 --minify --outdir=dist --out-extension:.js=.bundle.txt",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "npm run build && node --test test/browser.e2e.mjs"
+  },
+  "dependencies": {
+    "mediabunny": "1.66.8"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1"
+  }
+}

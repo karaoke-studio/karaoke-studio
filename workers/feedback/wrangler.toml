@@ -8,6 +8,10 @@ keep_vars = true
 workers_dev = true
 preview_urls = false
 
+# Install the pinned browser dependencies with npm ci before the first build.
+[build]
+command = "npm run build"
+
 [triggers]
 crons = ["17 * * * *"]
 
@@ -20,7 +24,7 @@ invocation_logs = true
 
 [[rules]]
 type = "Text"
-globs = ["**/*.html"]
+globs = ["**/*.html", "**/*.bundle.txt"]
 fallthrough = true
 
 # Per Cloudflare location. Count all API calls separately from verified submissions.

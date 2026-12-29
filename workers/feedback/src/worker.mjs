@@ -19,7 +19,7 @@ function json(data, status = 200) {
   });
 }
 
-function render(page, env) {
+function render(page, env, allowVideo = false) {
   if (!/^[\w-]{10,128}$/.test(env.TURNSTILE_SITE_KEY || '')) throw new Problem(503, 'not_configured');
   const nonce = crypto.randomUUID().replaceAll('-', '');
   const html = page.replaceAll('%%NONCE%%', nonce).replaceAll('%%SITEKEY%%', env.TURNSTILE_SITE_KEY)
@@ -33,6 +33,7 @@ function render(page, env) {
         "frame-ancestors 'none'", "frame-src https://challenges.cloudflare.com",
         `script-src 'nonce-${nonce}' https://challenges.cloudflare.com`, `style-src 'nonce-${nonce}'`,
         "img-src 'self' data:",
+        ...(allowVideo ? ["worker-src 'self'"] : []),
       ].join('; '),
     },
   });
@@ -86,7 +87,8 @@ async function limit(binding, key) {
   if (!(await binding.limit({ key })).success) throw new Problem(429, 'rate_limited');
 }
 
-export function createWorker({ page, verification }, send = fetch) {
+export function createWorker({ page, verification, browser = '', video }, send = fetch) {
+  const form = page?.replace('/* BROWSER */', () => browser);
   const github = createGitHub(send);
   const attachments = createAttachments(send);
   return {
@@ -98,10 +100,17 @@ export function createWorker({ page, verification }, send = fetch) {
         const url = new URL(request.url);
         const path = url.pathname;
         if (url.origin !== 'https://' + hostname) return json({ error: 'not_found' }, 404);
-        if (path === '/' || path === '/verify' || path === '/health') {
+        if (path === '/' || path === '/verify' || path === '/health' || path === '/feedback-video.js') {
           if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'method' }, 405);
           if (path === '/health') return json({ service: 'lin-k-feedback', version: 1 });
-          return render(path === '/' ? page : verification, env);
+          if (path === '/feedback-video.js') {
+            return new Response(video, { headers: {
+              ...headers, 'Content-Type': 'text/javascript; charset=utf-8',
+              'Content-Security-Policy': "default-src 'none'",
+              'Cross-Origin-Resource-Policy': 'same-origin',
+            } });
+          }
+          return path === '/' ? render(form, env, true) : render(verification, env);
         }
         const detail = /^\/v1\/feedback\/(lin-k|sug)\/([1-9]\d{0,8})$/.exec(path);
         const batch = path === '/v1/feedback/attachments';

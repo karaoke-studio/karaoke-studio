@@ -90,6 +90,7 @@ test('form has a fresh CSP nonce, no server credentials, and a health check with
   const b = await request('/');
   const html = await a.text();
   const csp = a.headers.get('Content-Security-Policy');
+  assert(csp.includes("worker-src 'self'"));
   assert(csp.includes("'nonce-" + html.match(/nonce="(.+?)"/)[1] + "'"));
   assert.notEqual(csp, b.headers.get('Content-Security-Policy'));
   assert.match(html, /data-sitekey="sitekey-for-unit-tests"/);
@@ -100,6 +101,25 @@ test('form has a fresh CSP nonce, no server credentials, and a health check with
   assert.equal((await request('/v1/feedback/sug/1?page=1&x=y', { method: 'PUT' })).status, 405);
   assert.equal((await request('/v1/feedback/sug/1?page=-1')).status, 400);
   assert.equal(calls.length, 0);
+});
+
+test('video compression script is read-only and isolated from the network and desktop verification', async () => {
+  const worker = createWorker({ page: template, verification, browser: 'window.ready = true;', video: 'self.ready = true;' });
+  const request = (path, method) => worker.fetch(new Request('https://feedback.lin-k.top' + path, { method }),
+    { TURNSTILE_SITE_KEY: 'test-site-key' });
+  const asset = await request('/feedback-video.js');
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('Content-Type'), /^text\/javascript/);
+  assert.equal(asset.headers.get('Content-Security-Policy'), "default-src 'none'");
+  assert.equal(asset.headers.get('Cross-Origin-Resource-Policy'), 'same-origin');
+  assert.equal(await asset.text(), 'self.ready = true;');
+  assert.equal((await request('/feedback-video.js', 'POST')).status, 405);
+  const page = await (await request('/')).text();
+  assert.match(page, /window\.ready = true/);
+  assert.doesNotMatch(page, /self\.ready = true/);
+  const verify = await request('/verify');
+  assert(!verify.headers.get('Content-Security-Policy').includes('worker-src'));
+  assert.doesNotMatch(await verify.text(), /\.ready = true/);
 });
 
 test('all page labels and hints have Chinese, English and Japanese translations with matching placeholders', () => {

@@ -1,14 +1,5 @@
 import { Problem, projects } from './feedback.mjs';
-
-const MiB = 1024 * 1024;
-const formats = new Map([
-  ['image/png', { ext: 'png', magic: /^\x89PNG\r\n\x1a\n/ }],
-  ['image/jpeg', { ext: 'jpg', magic: /^\xff\xd8\xff/ }],
-  ['image/gif', { ext: 'gif', magic: /^GIF8[79]a/ }],
-  ['image/webp', { ext: 'webp', magic: /^RIFF[\s\S]{4}WEBP/ }],
-  ['application/zip', { ext: 'zip', magic: /^PK(?:\x03\x04|\x05\x06)/ }],
-  ['video/mp4', { ext: 'mp4', magic: /^[\s\S]{4}ftyp(?:iso[0-9m]|mp4[12v]|avc1|M4V |MSNV|dash|hvc1)/ }],
-]);
+import { formats, maxFiles, maxFileSize, maxTotal } from './file-policy.mjs';
 
 // The client retains file names and paths. Only an ordered manifest is sent.
 export function parseUpload(input) {
@@ -19,7 +10,7 @@ export function parseUpload(input) {
   if (typeof turnstileToken !== 'string' || !/^[!-~]{1,2048}$/.test(turnstileToken)) {
     throw new Problem(403, 'verification_required');
   }
-  if (!Array.isArray(files) || !files.length || files.length > 5) throw new Problem(400, 'attachment_count');
+  if (!Array.isArray(files) || !files.length || files.length > maxFiles) throw new Problem(400, 'attachment_count');
   let total = 0;
   for (const file of files) {
     if (!file || Object.keys(file).some(k => !['type', 'size', 'sha256'].includes(k)) ||
@@ -29,7 +20,7 @@ export function parseUpload(input) {
     }
     if (!formats.has(file.type)) throw new Problem(415, 'attachment_type');
     total += file.size;
-    if (file.size > (file.type.startsWith('image/') ? 10 : 50) * MiB || total > 80 * MiB) {
+    if (file.size > maxFileSize(file.type) || total > maxTotal) {
       throw new Problem(413, 'attachment_too_large');
     }
   }
