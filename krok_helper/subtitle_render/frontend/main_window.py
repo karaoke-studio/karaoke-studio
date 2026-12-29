@@ -9394,20 +9394,6 @@ class SubtitleRenderWindow(QWidget):
             return self._extra_sources[track_index - 1].sug_axis_singer_ids
         return None
 
-    def _sug_axis_baseline_for_track_index(
-        self, track_index: int
-    ) -> Optional[TimingTrack]:
-        """分轴槽位的合并基线用各自的轴基线；普通槽位返回 ``None`` 走 watch 基线。"""
-        if track_index == 0:
-            if self._project_document.subtitle_axis_singer_ids is not None:
-                return self._primary_source_baseline
-            return None
-        if 1 <= track_index <= len(self._extra_sources):
-            source = self._extra_sources[track_index - 1]
-            if source.sug_axis_singer_ids is not None:
-                return source.source_baseline
-        return None
-
     def _set_track_by_index(self, track_index: int, track: TimingTrack) -> bool:
         return self._project_document.replace_track(track_index, track)
 
@@ -9563,7 +9549,14 @@ class SubtitleRenderWindow(QWidget):
                 ),
                 label=render_text("解析字幕文件"),
             )
-            baseline = self._sug_axis_baseline_for_track_index(track_index)
+            # 同一个 SUG 可同时被筛选源和整份源引用。与热重载一样，按槽位迁移编辑。
+            baseline = None
+            if path.suffix.lower() == ".sug":
+                baseline = (
+                    self._primary_source_baseline
+                    if track_index == 0
+                    else self._extra_sources[track_index - 1].source_baseline
+                )
             if baseline is None:
                 state = self._source_watch_runtime.state(
                     self._subtitle_source_key(path)
@@ -9672,18 +9665,13 @@ class SubtitleRenderWindow(QWidget):
             path = self._source_path_for_track_index(index)
             if path is None or parsed is None:
                 continue
-            # 分轴槽位推进各自的轴基线（watch key 按路径共享，写进去会串轴）；
-            # 普通槽位沿用共享 watch 基线。
+            # 整份 SUG 副源也要推进自己的基线，才能在下次热重载时匹配新增行。
             if index == 0:
                 self._primary_source_baseline = deepcopy(parsed)
-                if self._project_document.subtitle_axis_singer_ids is None:
-                    self._set_subtitle_source_baseline(path, parsed)
-            else:
-                source = self._extra_sources[index - 1]
-                if source.sug_axis_singer_ids is not None:
-                    source.source_baseline = deepcopy(parsed)
-                else:
-                    self._set_subtitle_source_baseline(path, parsed)
+            elif path.suffix.lower() == ".sug":
+                self._extra_sources[index - 1].source_baseline = deepcopy(parsed)
+            if self._sug_axis_filter_for_track_index(index) is None:
+                self._set_subtitle_source_baseline(path, parsed)
         after = tuple(
             deepcopy(self._track_by_index(index)) for index in indices
         )
