@@ -1,0 +1,32 @@
+name = "lin-k-feedback"
+main = "src/index.mjs"
+compatibility_date = "2026-12-29"
+compatibility_flags = ["nodejs_compat"]
+# The dashboard owns the hostname, client ID and secrets. Deploy using
+# wrangler versions upload / versions deploy to leave existing triggers alone.
+keep_vars = true
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
+# Per Cloudflare location. Count all API calls separately from verified submissions.
+[[ratelimits]]
+name = "REQUEST_LIMIT"
+namespace_id = "67101"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "SUBMIT_LIMIT"
+namespace_id = "67102"
+simple = { limit = 3, period = 60 }

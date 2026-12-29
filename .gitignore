@@ -18,6 +18,7 @@ ENV/
 .bench/
 
 # Tooling caches
+.wrangler/
 .cache/
 .mypy_cache/
 .pytest_cache/
