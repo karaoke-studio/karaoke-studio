@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import (
     ComboBox as FluentComboBox,
@@ -13,7 +15,9 @@ from qfluentwidgets import (
     RadioButton,
 )
 
-from krok_helper.subtitle_render.frontend.properties.controls.inputs import NoWheelSpinBox
+from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
+    CanvasSliderSpinBox, NoWheelSpinBox, WheelFocusedSpinBox,
+)
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     SideBySide, compact_property_control, property_field,
 )
@@ -24,7 +28,9 @@ from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
 from krok_helper.subtitle_render.frontend.properties.controls.widgets import PillSelector
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
 from krok_helper.ui_kit import ElidedLabel
-from ....domain.background import BackgroundSource
+from ....domain.background import (
+    IMAGE_OFFSET_LIMIT, IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
+)
 from ..controls.effect_fields import EffectSection
 from ..controls.media_samples import AudioSample, BackgroundSample, duration_label, source_details
 from ..controls.widgets import style_pills
@@ -161,6 +167,8 @@ class BackgroundPropertyPageBuilder:
             lambda: host._begin_screen_color_pick(host._solid_color_btn, host._apply_solid_color))
         host._solid_color_btn.colorEntered.connect(host._apply_solid_color)
         detail.addWidget(host._solid_color_btn)
+        self.edit_motion = small_button("背景动效…", self._focus_motion, section)
+        detail.addWidget(self.edit_motion, 0, Qt.AlignmentFlag.AlignLeft)
 
         host._image_fit_group = QWidget(section)
         fits = QHBoxLayout(host._image_fit_group)
@@ -169,7 +177,7 @@ class BackgroundPropertyPageBuilder:
         host._image_fit_cover_radio = caption(RadioButton("铺满画面", host._image_fit_group))
         host._image_fit_contain_radio = caption(RadioButton("完整显示", host._image_fit_group))
         bind(host._image_fit_cover_radio.setToolTip, "等比放大铺满画面并居中裁掉超出部分（旧工程默认观感）。")
-        bind(host._image_fit_contain_radio.setToolTip, "等比缩小完整放入画面，不足处补纯黑边，与视频背景和导出一致。")
+        bind(host._image_fit_contain_radio.setToolTip, "等比缩放使图片完整放入画面，空白处显示背景底色。")
         for radio, mode in ((host._image_fit_cover_radio, "cover"), (host._image_fit_contain_radio, "contain")):
             radio.toggled.connect(lambda on, fit=mode: on and not host._syncing and host.imageFitChanged.emit(fit))
             fits.addWidget(radio)
@@ -178,9 +186,62 @@ class BackgroundPropertyPageBuilder:
         row.addLayout(detail, 1)
         section.content_layout.addLayout(row)
         section.content_layout.addWidget(host._image_fit_group)
+        self._make_image_controls(section)
 
         self.set_background(self._source)
         return section
+
+    def _make_image_controls(self, section: EffectSection) -> None:
+        host = self._host
+        self.image_group = section.group("图片设置")
+        self.placement_controls = {}
+        for key, label, low, high, suffix in (
+            ("scale_pct", "整体缩放", IMAGE_SCALE_MIN, IMAGE_SCALE_MAX, " %"),
+            ("opacity_pct", "不透明度", 0, 100, " %"),
+            ("offset_x_px", "水平偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px"),
+            ("offset_y_px", "垂直偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px"),
+        ):
+            spin = WheelFocusedSpinBox(section)
+            spin.setRange(low, high)
+            spin.setSuffix(suffix)
+            spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            compact_property_control(spin)
+            control = CanvasSliderSpinBox(spin)
+            control.set_slider_range(low, high)
+            control.dragged.connect(lambda value, name=key: self._change_placement(preview=True, **{name: value}))
+            control.valueChanged.connect(lambda value, name=key: self._change_placement(**{name: value}))
+            self.placement_controls[key] = control
+            self.image_group.add(label, control)
+        button = host._image_base_color_btn = self._color_button_factory("#000000", section)
+        button.clicked.connect(lambda: host._choose_image_base_color())
+        button.screenPickRequested.connect(lambda: host._begin_screen_color_pick(button, self.apply_image_color))
+        button.colorEntered.connect(self.apply_image_color)
+        self.image_group.add("背景底色", button)
+        self.reset_image = small_button("恢复默认", self._reset_image, section)
+        self.image_group.add(None, self.reset_image)
+        self.set_output_size(1920, 1080)
+
+    def set_output_size(self, width, height):
+        self.sample.set_output(width, height)
+        for name, extent in (("offset_x_px", width), ("offset_y_px", height)):
+            self.placement_controls[name].set_slider_range(-extent, extent)
+
+    def _change_placement(self, *, preview=False, **changes):
+        if self._source.kind in ("image", "image_sequence") and not self._host._syncing:
+            placement = replace(self._source.image_placement, **changes)
+            if preview:
+                self._host.backgroundPreviewRequested.emit(replace(self._source, image_placement=placement))
+            else:
+                self._host.imagePlacementChanged.emit(placement)
+
+    def apply_image_color(self, color):
+        value = QColor(color)
+        if value.isValid():
+            self._change_placement(base_color=value.name())
+
+    def _reset_image(self):
+        self._host._image_fit_cover_radio.setChecked(True)
+        self._host.imagePlacementChanged.emit(ImagePlacement())
 
     def make_audio_section(self) -> QFrame:
         host = self._host
@@ -214,6 +275,7 @@ class BackgroundPropertyPageBuilder:
         host._background_kind_pill.set_current(source.kind)
         solid, image = source.kind == "solid", source.kind in ("image", "image_sequence")
         self.change.setVisible(not solid)
+        self.edit_motion.setVisible(not solid)
         self.clear.setVisible(not solid or source.color.upper() != "#000000" or source.motion.active)
         host._solid_color_btn.setVisible(solid)
         if solid:
@@ -225,6 +287,12 @@ class BackgroundPropertyPageBuilder:
             bind(self.name.setText, "{name}", name=Path(source.path).name if source.path else "")
             bind(self.name.setToolTip, "{name}", name=source.path or "")
         host._image_fit_group.setVisible(image)
+        self.image_group.setVisible(image)
+        for key, control in self.placement_controls.items():
+            with QSignalBlocker(control):
+                control.setValue(getattr(source.image_placement, key))
+        if host._image_base_color_btn.color != source.image_placement.base_color:
+            host._image_base_color_btn.set_color(source.image_placement.base_color)
         first, second = host._image_fit_cover_radio, host._image_fit_contain_radio
         first.setEnabled(image)
         second.setEnabled(image)
@@ -271,7 +339,14 @@ class BackgroundPropertyPageBuilder:
         self._video_info, self._audio_info, self._ffmpeg_dir = video, audio, ffmpeg_dir
 
     def focus_audio(self) -> None:
-        target = self.browse_audio
+        self._focus_control(self.browse_audio)
+
+    def _focus_motion(self) -> None:
+        self._host._background_views.show_view("visualizer")
+        self._focus_control(self._host._visualizer_board.backdrop.motion)
+
+    @staticmethod
+    def _focus_control(target: QWidget) -> None:
         target.setFocus(Qt.FocusReason.OtherFocusReason)
         area = target.parentWidget()
         while area is not None and not isinstance(area, QScrollArea):

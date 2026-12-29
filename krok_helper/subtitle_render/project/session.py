@@ -342,6 +342,8 @@ class SubtitleProjectDocument:
                     video_offset_ms=background.video_offset_ms,
                     image_fit=background.image_fit,
                     motion=background.motion,
+                    media_motion=background.media_motion,
+                    image_placement=background.image_placement,
                 )
                 if background is not None
                 else None

@@ -1,4 +1,4 @@
-"""纯色背景的风格和动效。设置属于背景素材，与播放器和频谱预设无关。"""
+"""背景素材的动效与纯色背景的风格。"""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -45,7 +45,7 @@ class BackdropControls(QWidget):
 
         self.options = QWidget(card)
         layout.addWidget(self.options)
-        options = QGridLayout(self.options)
+        self._grid = options = QGridLayout(self.options)
         options.setContentsMargins(0, 0, 0, 0)
         options.setHorizontalSpacing(10)
         options.setVerticalSpacing(8)
@@ -56,12 +56,17 @@ class BackdropControls(QWidget):
             for category, items in groups.items():
                 combo.add_group(category, items, tab_label=category)
         bind(self.scenery.setToolTip, "只改变纯色背景的风格，保留播放器和动效。")
-        bind(self.motion.setToolTip, "动效叠在背景和歌词之间，可与任意背景风格搭配。")
+        bind(self.motion.setToolTip, "动效叠在背景素材上方、歌词和音频可视化下方。")
         for column, (label, combo) in enumerate((("背景风格", self.scenery), ("动效", self.motion))):
             bind(combo.setAccessibleName, label)
             compact_property_control(combo)
             combo.currentIndexChanged.connect(self._change_motion)
-            options.addWidget(property_field(label, combo), 0, column)
+            field = property_field(label, combo)
+            options.addWidget(field, 0, column)
+            if combo is self.scenery:
+                self._scenery_field = field
+            else:
+                self._motion_field = field
             options.setColumnStretch(column, 1)
         self.density, self.speed = MediaNumber(card), MediaNumber(card)
         self._rates = []
@@ -102,9 +107,11 @@ class BackdropControls(QWidget):
         popover.set_header_and_summary(label, t("搭配动效  {name}", name=self.motion.currentText()))
 
     def _preview_motion(self, popover, key, label) -> None:
-        motion = replace(self._source.motion, kind=key)
+        motion = replace(self._source.selected_motion, kind=key)
         popover.canvas.set_source(self._source.with_motion(motion))
-        popover.set_header_and_summary(label, t("搭配背景  {name}", name=self.scenery.currentText()))
+        summary = (t("搭配背景  {name}", name=self.scenery.currentText()) if self._source.kind == "solid"
+                   else t("叠加在当前背景素材上"))
+        popover.set_header_and_summary(label, summary)
 
     @property
     def allows_preset_background(self) -> bool:
@@ -113,16 +120,17 @@ class BackdropControls(QWidget):
     def set_source(self, source: BackgroundSource) -> None:
         self._source = source
         solid = source.kind == "solid"
-        self.options.setVisible(solid)
+        self._scenery_field.setVisible(solid)
+        self._grid.addWidget(self._motion_field, 0, 1 if solid else 0, 1, 1 if solid else 2)
         self.notice.setVisible(not solid)
         if source.kind == "video":
-            bind(self.hint.setText, "背景风格和动效仅适用于纯色。切换会移除背景视频及其音轨。")
+            bind(self.hint.setText, "背景风格仅适用于纯色。切换会移除背景视频及其音轨。")
         elif not solid:
-            bind(self.hint.setText, "背景风格和动效仅适用于纯色背景。")
-        motion = source.motion
+            bind(self.hint.setText, "背景风格仅适用于纯色背景。")
+        motion = source.selected_motion
         with (QSignalBlocker(self.scenery), QSignalBlocker(self.motion),
               QSignalBlocker(self.density), QSignalBlocker(self.speed)):
-            self.scenery.setCurrentIndex(self.scenery.findData(motion.scenery))
+            self.scenery.setCurrentIndex(self.scenery.findData(source.motion.scenery))
             self.motion.setCurrentIndex(self.motion.findData(motion.kind))
             self.density.setValue(motion.density)
             self.speed.setValue(motion.speed)
@@ -133,8 +141,7 @@ class BackdropControls(QWidget):
             field.setVisible(self.motion.currentData() != "none")
 
     def _change_motion(self, _value) -> None:
-        if self._source.kind != "solid":
-            return
         self._show_rates()
+        scenery = self.scenery.currentData() if self._source.kind == "solid" else "none"
         self.changed.emit(BackgroundMotion(self.motion.currentData(), self.density.value(),
-                                           self.speed.value(), self.scenery.currentData()))
+                                           self.speed.value(), scenery))

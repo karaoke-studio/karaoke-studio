@@ -739,22 +739,30 @@ def test_free_placement_only_requests_player_elements(page, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["video", "image", "image_sequence"])
-def test_background_design_only_for_solid_color(page, kind):
+def test_media_allows_motion_and_keeps_scenery_for_solid_color(page, kind):
     from krok_helper.subtitle_render.domain.background import BackgroundMotion
 
     panel, board = page.panel, page.board
     assert not hasattr(panel._background_page_builder, "scenery")
     panel.set_background_state(BackgroundSource(kind=kind, motion=BackgroundMotion("bokeh", scenery="paper")))
     card = board.backdrop
-    assert not card.options.isVisible() and card.switch.isVisible()
+    assert card.options.isVisible() and card.switch.isVisible()
+    assert not card.scenery.isVisible() and card.motion.isVisible()
+    assert card.motion.currentData() == "none" and not card.density.isVisible()
     changes, choices = [], []
     panel.backgroundMotionChanged.connect(changes.append)
     panel.backgroundBrowseRequested.connect(choices.append)
     card.motion.setCurrentIndex(card.motion.findData("rain"))
+    assert card.density.isVisible() and card.speed.isVisible()
+    card.density.setValue(125)
+    card.speed.setValue(75)
+    assert changes[-1] == BackgroundMotion("rain", 125, 75)
+    changes.clear()
     card.switch.click()
     assert choices == ["solid"] and not changes
     panel.set_background_state(BackgroundSource(motion=BackgroundMotion("bokeh", scenery="paper")))
     assert card.options.isVisible() and not card.notice.isVisible()
+    assert card.scenery.isVisible()
     assert card.motion.currentData() == "bokeh" and card.scenery.currentData() == "paper"
     assert not changes and not page.edits
 

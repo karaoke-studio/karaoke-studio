@@ -211,7 +211,7 @@ def test_roll_graph_sequence_main_background_resamples_with_round_up(tmp_path):
 
     # 主段（图片序列，cover 分支）链带 round=up，且全图仅此一处。
     assert (
-        "crop=320:180,setsar=1,fps=30:round=up,format=yuv420p" in graph
+        "format=rgb24,setsar=1,fps=30:round=up,format=yuv420p" in graph
     )
     assert graph.count("fps=30:round=up") == 1
     # 前黑段（视频）保持 plain 重采样。
@@ -382,7 +382,7 @@ def test_roll_still_images_decode_once_and_hold(tmp_path):
     # MP4 converts the held frame to BT.709 once; the final normalization passes it through.
     conversion = "scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,"
     assert f"[2:v:0f]{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
-    assert f"crop=320:180,setsar=1,{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
+    assert f"format=rgb24,setsar=1,{conversion}loop=loop=-1:size=1,setpts=N,fps=30," in graph
     assert graph.count("loop=loop=-1:size=1") == 2
 
 

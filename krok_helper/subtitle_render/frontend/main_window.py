@@ -103,7 +103,9 @@ from krok_helper.settings import (
 from krok_helper.subtitle_render.domain.background import (
     BackgroundMotion,
     BackgroundSource,
+    ImagePlacement,
     background_sequence_frame_path,
+    count_image_sequence_frames,
     infer_image_sequence_pattern,
     normalize_sequence_fps,
 )
@@ -4484,6 +4486,8 @@ class SubtitleRenderWindow(QWidget):
             self._on_panel_solid_color
         )
         self._property_panel.backgroundMotionChanged.connect(self._on_panel_background_motion)
+        self._property_panel.imagePlacementChanged.connect(self._on_panel_image_placement)
+        self._property_panel.backgroundPreviewRequested.connect(self._preview_panel.set_background_source)
         self._property_panel.imageFitChanged.connect(
             self._on_panel_image_fit_changed
         )
@@ -4960,13 +4964,18 @@ class SubtitleRenderWindow(QWidget):
             self.set_solid_background(qcolor.name())
 
     def _on_panel_image_fit_changed(self, fit: str) -> None:
-        """图片缩放策略（铺满/黑边）：只改图片类背景，预览即时生效。"""
+        """只改图片类背景的适配方式，预览即时生效。"""
         source = self._background_source
         if source is None or source.kind not in {"image", "image_sequence"}:
             return
         if fit not in {"cover", "contain"} or source.image_fit == fit:
             return
         self._apply_background_options(replace(source, image_fit=fit))
+
+    def _on_panel_image_placement(self, placement: ImagePlacement) -> None:
+        source = self._background_source
+        if source and source.kind in {"image", "image_sequence"} and source.image_placement != placement:
+            self._apply_background_options(replace(source, image_placement=placement))
 
     def _apply_background_options(self, updated: BackgroundSource) -> None:
         self._background_source = updated
@@ -7247,7 +7256,8 @@ class SubtitleRenderWindow(QWidget):
             self._sync_output_size_to_video(info)
         previous = self._background_source
         base = previous if previous and not self._loading_project else BackgroundSource()
-        self._background_source = BackgroundSource(kind="video", path=str(path), color=base.color, motion=base.motion)
+        self._background_source = BackgroundSource(kind="video", path=str(path), color=base.color,
+                                                   motion=base.motion, media_motion=base.media_motion)
         # Export state belongs to the loaded media model, not to the floating
         # preview window.  Keep it in sync before touching preview widgets: a
         # preview show/layout failure must not leave the export page pointing
@@ -7329,6 +7339,8 @@ class SubtitleRenderWindow(QWidget):
         first_path = background_sequence_frame_path(source, 0) or Path(first_frame)
         try:
             image = self._decode_background_image_offline(Path(first_path))
+            if image is not None:
+                source = self._with_sequence_length(source)
         except ProjectTaskCanceled:
             if self._io_scope is not None:
                 raise
@@ -7339,6 +7351,13 @@ class SubtitleRenderWindow(QWidget):
         self._preview_panel.seed_background_image(Path(first_path), image)
         self._set_non_video_background(source)
         return True
+
+    def _with_sequence_length(self, source: BackgroundSource) -> BackgroundSource:
+        count = self._run_project_io(
+            lambda: count_image_sequence_frames(source.path, source.sequence_start_number, limit=None),
+            label=render_text("读取背景图片"),
+        )
+        return replace(source, sequence_frame_count=count)
 
     def _decode_background_image_offline(self, path: Path) -> Optional[QImage]:
         """Decode one background frame on a worker thread (``None`` = unreadable)."""
@@ -7386,7 +7405,7 @@ class SubtitleRenderWindow(QWidget):
     def _set_non_video_background(self, source: BackgroundSource, *, keep_motion: bool = True) -> None:
         if keep_motion and not self._loading_project and self._background_source is not None:
             previous = self._background_source
-            source = replace(source, motion=previous.motion,
+            source = replace(source, motion=previous.motion, media_motion=previous.media_motion,
                              color=source.color if source.kind == "solid" else previous.color)
         old_video = self._video_path
         old_background = self._background_source
@@ -7435,6 +7454,8 @@ class SubtitleRenderWindow(QWidget):
             video_offset_ms=int(payload.get("video_offset_ms") or 0),
             image_fit=raw_fit if raw_fit in {"cover", "contain"} else "cover",
             motion=BackgroundMotion.from_dict(payload.get("motion")),
+            media_motion=replace(BackgroundMotion.from_dict(payload.get("media_motion")), scenery="none"),
+            image_placement=ImagePlacement.from_dict(payload.get("image_placement")),
         )
         if kind == "video" and path is not None:
             if self._run_project_io(
@@ -7454,6 +7475,8 @@ class SubtitleRenderWindow(QWidget):
                 self._assert_assembly_generation(generation)
                 self._set_non_video_background(source, keep_motion=False)
         elif kind == "image_sequence" and path is not None:
+            source = self._with_sequence_length(source)
+            self._assert_assembly_generation(generation)
             self._set_non_video_background(source, keep_motion=False)
         elif kind == "solid":
             self._set_non_video_background(source, keep_motion=False)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -7,12 +8,50 @@ import pytest
 
 from krok_helper.subtitle_render.domain.background import (
     IMAGE_SEQUENCE_FPS_PRESETS,
+    BackgroundMotion,
     BackgroundSource,
+    ImagePlacement,
     background_sequence_frame_index,
     background_sequence_frame_path,
     infer_image_sequence_pattern,
     normalize_sequence_fps,
 )
+
+
+def test_image_placement_fits_before_zoom_and_offset():
+    placement = ImagePlacement(scale_pct=75, offset_x_px=5, offset_y_px=-7)
+    assert placement.rect(320, 180, 400, 300, cover=True) == (45, -7, 240, 180)
+    assert placement.rect(320, 180, 400, 300, cover=False) == (75, 15, 180, 135)
+    assert ImagePlacement.from_dict(None) == ImagePlacement()
+    assert ImagePlacement.from_dict({"scale_pct": 0, "opacity_pct": -2, "offset_x_px": "invalid",
+                                     "base_color": "not-a-color"}) == ImagePlacement(10, 0)
+    assert ImagePlacement.from_dict({"scale_pct": 400}).scale_pct == 300
+
+
+def test_media_options_survive_project_save_and_do_not_reappear_after_reset():
+    from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
+
+    solid = BackgroundMotion("snow", scenery="alpine")
+    image = BackgroundSource(kind="image", path="photo.png", motion=solid)
+    doc = SubtitleProjectDocument(background_source=image)
+    options = dict(screen={}, selected_scheme_key="", output={})
+    old = doc.to_project_data(**options)["background"]
+    assert "media_motion" not in old and "image_placement" not in old
+    assert image.active_motion is None
+    design = image.with_motion(BackgroundMotion("maple", 70, 125, "cosmos"))
+    assert design.active_motion == BackgroundMotion("maple", 70, 125)
+    assert replace(design, kind="solid").active_motion == solid
+    doc.background_source = replace(design, image_placement=ImagePlacement(165, 0, -20, 10, "#132435"))
+    saved = doc.to_project_data(**options)
+    assert BackgroundMotion.from_dict(saved["background"]["media_motion"]) == design.active_motion
+    assert ImagePlacement.from_dict(saved["background"]["image_placement"]) == doc.background_source.image_placement
+    doc.remember_project_data(saved)
+    doc.background_source = replace(image, image_placement=ImagePlacement(opacity_pct=20))
+    changed = doc.to_project_data(**options)["background"]
+    assert changed["image_placement"] == {"opacity_pct": 20}
+    assert "media_motion" not in changed
+    doc.background_source = image
+    assert doc.to_project_data(**options)["background"] == old
 
 
 def test_background_sequence_contract_resolves_frame_number(tmp_path: Path) -> None:
@@ -24,6 +63,9 @@ def test_background_sequence_contract_resolves_frame_number(tmp_path: Path) -> N
     )
 
     assert background_sequence_frame_path(source, 500) == tmp_path / "frame_0031.png"
+    loop = replace(source, sequence_frame_count=3)
+    assert background_sequence_frame_path(loop, 500) == tmp_path / "frame_0001.png"
+    assert background_sequence_frame_path(loop, 517) == tmp_path / "frame_0002.png"
 
 
 @pytest.mark.parametrize(

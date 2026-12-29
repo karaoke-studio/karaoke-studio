@@ -744,7 +744,7 @@ class TitleBoard(QWidget):
             canvas.set_background(*background)
 
     def _show_background(self, at: int) -> None:
-        background = self._behind.at(at - self.context.lead_in_ms)
+        background = self._behind.at(at - self.context.lead_in_ms, self._size)
         if background is not None:  # Keep the last frame while the next one is decoded.
             self._set_background(*background)
 

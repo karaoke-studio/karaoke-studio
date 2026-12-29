@@ -464,9 +464,11 @@ def normalize_preview_media_quality(value: object) -> str:
 
 def decode_background_image(path: Path):
     """Decode one background frame (worker-thread safe; ``QImage`` is a value type)."""
-    from PyQt6.QtGui import QImage
+    from PyQt6.QtGui import QImage, QImageReader
 
-    image = QImage(str(path))
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    image = reader.read()
     if image.isNull():
         return image
     return image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)

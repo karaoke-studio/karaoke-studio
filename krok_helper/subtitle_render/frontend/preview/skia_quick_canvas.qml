@@ -11,7 +11,9 @@ Rectangle {
     property string backgroundKind: "solid"
     property color backgroundColor: "black"
     property url backgroundImage
-    property bool containImage: false
+    readonly property size imageSize: picture.sourceSize
+    property rect imageRect: Qt.rect(0, 0, outputWidth, outputHeight)
+    property real imageOpacity: 1
     signal scenePrepared(var revision, bool accepted, string error)
     signal frameSubmitted(var revision, var generation, int timeMs)
     signal graphicsReported(string backend, bool accepted, bool hardware)
@@ -41,15 +43,20 @@ Rectangle {
 
         Rectangle {
             anchors.fill: parent
-            visible: root.backgroundKind === "solid"
+            visible: root.backgroundKind !== "video"
             color: root.backgroundColor
         }
 
         Image {
-            anchors.fill: parent
+            id: picture
+            x: root.imageRect.x
+            y: root.imageRect.y
+            width: root.imageRect.width
+            height: root.imageRect.height
+            opacity: root.imageOpacity
             visible: root.backgroundKind === "image" || root.backgroundKind === "image_sequence" || root.backgroundKind === "gif"
             source: root.backgroundImage
-            fillMode: root.containImage ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+            fillMode: Image.Stretch
             autoTransform: true
             asynchronous: root.backgroundKind !== "gif"
             cache: root.backgroundKind === "image"

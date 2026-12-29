@@ -39,9 +39,9 @@ ELEMENTS_PRESET = "elements"
 def with_background_motion(scene: dict | None, source: BackgroundSource | None, *,
                            start_ms: int = 0, end_ms: int = 86_400_000) -> dict | None:
     """Attach the media effect to the bottom Skia layer, even without audio or lyrics."""
-    if source is None or not source.active_motion:
+    motion = source.active_motion if source is not None else None
+    if motion is None:
         return scene
-    motion = source.motion
     base = scene if scene is not None else {
         "schema": IR_SCHEMA, "preset": ELEMENTS_PRESET, "elements": {}, "start_ms": 0, "end_ms": 0,
     }

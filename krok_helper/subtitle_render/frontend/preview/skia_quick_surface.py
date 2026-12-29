@@ -1,7 +1,7 @@
 """Shared scene bindings for widget and native-window Skia canvases."""
 from pathlib import Path
 
-from PyQt6.QtCore import QByteArray, Qt, QUrl
+from PyQt6.QtCore import QByteArray, QRectF, Qt, QUrl
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtQuick import QQuickImageProvider, QQuickItem
 
@@ -35,10 +35,23 @@ class SkiaQuickSurface:
         self.engine().addImageProvider('lin-k-gif', self._gif_provider)
         self._background = BackgroundSource()
         self._time_ms = 0
+        self._root.imageSizeChanged.connect(self._position_image)
 
     def set_output_size(self, width: int, height: int) -> None:
         self._root.setProperty('outputWidth', max(1, width))
         self._root.setProperty('outputHeight', max(1, height))
+        self._position_image()
+
+    def _position_image(self):
+        size = self._root.property('imageSize')
+        if size.isEmpty():
+            return
+        source = self._background
+        rect = source.image_placement.rect(
+            self._root.property('outputWidth'), self._root.property('outputHeight'),
+            size.width(), size.height(), cover=source.image_fit == 'cover',
+        )
+        self._root.setProperty('imageRect', QRectF(*rect))
 
     def set_subtitle_texture_size(self, width: int, height: int, dpr: float = 1.0) -> None:
         # 与 RenderConfig::physicalWidth/Height 的 std::lround 一致。半像素若取偶数，
@@ -47,14 +60,16 @@ class SkiaQuickSurface:
         self.renderer.setProperty('fixedColorBufferHeight', max(1, int(height * dpr + 0.5)))
 
     def set_background_source(self, source: BackgroundSource) -> None:
-        self._gif.clear()
-        self._gif_provider.frame = QImage()
+        if (source.kind, source.path) != (self._background.kind, self._background.path):
+            self._gif.clear()
+            self._gif_provider.frame = QImage()
         self._background = source
         self._root.setProperty('backgroundKind', 'gif' if source.is_gif else source.kind)
-        color = QColor(source.color)
+        color = QColor(source.color if source.kind == 'solid' else source.image_placement.base_color)
         self._root.setProperty('backgroundColor', color if color.isValid() else QColor(Qt.GlobalColor.black))
-        self._root.setProperty('containImage', source.image_fit == 'contain')
+        self._root.setProperty('imageOpacity', source.image_placement.opacity)
         self._refresh_image()
+        self._position_image()
 
     def _refresh_image(self) -> None:
         source = self._background

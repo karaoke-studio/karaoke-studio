@@ -5,8 +5,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
-from PyQt6.QtGui import QImage, QImageReader
+from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QRect, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QImage, QImageReader, QPainter
 
 from krok_helper.errors import MissingMediaToolError
 from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE, find_tool
@@ -173,6 +173,27 @@ class VideoStill(QObject):
             self.blockSignals(blocked)
 
 
+def image_sample(source, image, output):
+    """A bounded preview of the same picture rectangle used for the main canvas."""
+    placement = source.image_placement
+    cover = source.image_fit == "cover"
+    if image is None or image.isNull():
+        return placement.base_color, image, cover
+    width, height = output
+    ratio = min(1.0, 1280 / max(width, height))
+    frame = QImage(max(1, round(width * ratio)), max(1, round(height * ratio)), QImage.Format.Format_RGB32)
+    frame.fill(QColor(placement.base_color))
+    painter = QPainter(frame)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.scale(frame.width() / width, frame.height() / height)
+        painter.setOpacity(placement.opacity)
+        painter.drawImage(QRect(*placement.rect(width, height, image.width(), image.height(), cover=cover)), image)
+    finally:
+        painter.end()
+    return placement.base_color, frame, False
+
+
 class BackgroundStill(QObject):
     """What the background of the project shows at one moment, for canvases that draw on top of it."""
 
@@ -188,15 +209,16 @@ class BackgroundStill(QObject):
         self._video = VideoStill(LayoutSource(), self, keep=5)
         self._video.finished.connect(lambda ok: ok and self.ready.emit())
         self._images = {}
+        self._sample = None
 
     def set_source(self, source, ffmpeg_dir=None):
-        if self.source != source:
+        if self.source is None or source is None or (self.source.kind, self.source.path) != (source.kind, source.path):
             self._gif.clear()
         self.source = source
         video = Path(source.path) if source is not None and source.kind == "video" and source.path else None
         self._video.set_source(LayoutSource(video=video, ffmpeg_dir=ffmpeg_dir))
 
-    def at(self, ms):
+    def at(self, ms, output=(1920, 1080)):
         """``(color, image, cover)``, or ``None`` while the video frame is decoded."""
         source = self.source
         if source is None or ms < 0:
@@ -208,9 +230,15 @@ class BackgroundStill(QObject):
             return None if image is None else ("black", image, False)
         if source.is_gif:
             image = self._gif.at(source.path, ms)
-            return None if image is None else ("black", image, source.image_fit == "cover")
-        path = Path(source.path) if source.kind == "image" else background_sequence_frame_path(source, ms)
-        return "black", self._still(path), source.image_fit == "cover"
+            if image is None:
+                return None
+        else:
+            path = Path(source.path) if source.kind == "image" else background_sequence_frame_path(source, ms)
+            image = self._still(path)
+        key = image.cacheKey() if image is not None else None, source.image_fit, source.image_placement, output
+        if self._sample is None or key != self._sample[0]:
+            self._sample = key, image_sample(source, image, output)
+        return self._sample[1]
 
     def _still(self, path):
         try:

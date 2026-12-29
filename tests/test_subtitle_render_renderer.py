@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from krok_helper.errors import ExportCancelled, ProcessingError  # noqa: E402
 from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE  # noqa: E402
+from krok_helper.subtitle_render.domain.background import ImagePlacement  # noqa: E402
 from krok_helper.subtitle_render.engine import renderer  # noqa: E402
 import numpy as np  # noqa: E402
 from PyQt6.QtGui import QImage  # noqa: E402
@@ -294,13 +295,14 @@ def test_roll_background_graph_deinterlaces_interlaced_main_and_roll_video(tmp_p
 def test_background_filter_image_fit_cover_and_contain(tmp_path):
     cover = _filter_graph(build_render_command("ffmpeg", _image_job(tmp_path, "cover")))
     assert "force_original_aspect_ratio=increase" in cover
-    assert "crop=320:180" in cover
+    assert "drawbox=color=#000000:t=fill" in cover
 
     contain = _filter_graph(
         build_render_command("ffmpeg", _image_job(tmp_path, "contain"))
     )
     assert "force_original_aspect_ratio=decrease" in contain
-    assert "pad=320:180" in contain
+    for graph in (cover, contain):
+        assert "overlay=x=floor((W-w)/2)+0:y=floor((H-h)/2)+0:format=rgb" in graph
 
 
 def test_build_render_command_supports_solid_background(tmp_path):
@@ -341,7 +343,7 @@ def test_build_render_command_supports_static_image_and_audio(tmp_path):
     ]
     assert "-loop" not in command
     filter_graph = command[command.index("-filter_complex") + 1]
-    assert "crop=320:180,setsar=1,scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,loop=loop=-1:size=1,setpts=N,fps=60,trim=" in filter_graph
+    assert "format=rgb24,setsar=1,scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,loop=loop=-1:size=1,setpts=N,fps=60,trim=" in filter_graph
     assert "2:a:0?" in command
 
 
@@ -388,6 +390,51 @@ def test_static_image_background_decoded_once_matches_legacy_frames(tmp_path, fi
 
     assert len(current) == math.ceil(duration * fps - 1e-9)
     assert current == legacy
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+@pytest.mark.parametrize("fit,placement,pattern", [
+    ("contain", ImagePlacement(67, 52, 31, -9, "#294385"), "portrait"),
+    ("cover", ImagePlacement(71, 100, -70, 65, "#294385"), "portrait"),
+    ("contain", ImagePlacement(165, 73, -32, 81, "#294385"), "portrait"),
+    ("cover", ImagePlacement(300, 0, 0, 0, "#294385"), "portrait"),
+    ("contain", ImagePlacement(10, 100, 400, -40, "#294385"), "portrait"),
+    ("cover", ImagePlacement(), "portrait"),
+    ("contain", ImagePlacement(), "portrait"),
+    ("contain", ImagePlacement(opacity_pct=68, base_color="#204060"), "transparent-edge"),
+])
+def test_adjusted_image_preview_matches_ffmpeg_composite(tmp_path, fit, placement, pattern):
+    import subprocess
+    from PyQt6.QtGui import QColor
+    from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_COMPOSITED
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import image_sample
+
+    job = _image_job(tmp_path, fit)
+    if pattern == "transparent-edge":
+        # A hard edge next to invisible red must not acquire a halo when magnified.
+        image = QImage(12, 12, QImage.Format.Format_RGBA8888)
+        image.fill(QColor("#00ff0000"))
+        for i in range(6):
+            for j in range(12):
+                image.setPixelColor(i, j, QColor("#0000ff"))
+    else:
+        image = QImage(117, 193, QImage.Format.Format_RGBA8888)
+        image.fill(QColor("#8098eeca"))
+    assert image.save(job.background_source.path)
+    source = replace(job.background_source, image_placement=placement)
+    job = replace(job, background_source=source, output_format=OUTPUT_FORMAT_PNG_COMPOSITED)
+    _, preview, _ = image_sample(source, image, (job.width, job.height))
+    preview = preview.convertToFormat(QImage.Format.Format_RGB888)
+    expected = np.frombuffer(preview.constBits().asstring(preview.sizeInBytes()), np.uint8).astype(int)
+    graph = background_scale_chain(job, 0.1).rstrip(";")
+    result = subprocess.run(
+        [shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=black:s=16x16:d=1",
+         *background_input_args(source, job, 0.1), "-filter_complex", graph, "-map", "[bg]",
+         "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+        capture_output=True, check=True, timeout=15,
+    )
+    actual = np.frombuffer(result.stdout, np.uint8)
+    assert np.abs(actual - expected).max() <= 2
 
 
 def test_build_render_command_supports_image_sequence(tmp_path):

@@ -904,8 +904,11 @@ class PropertyPanel(ParticleControls, QWidget):
     backgroundSolidColorChanged = Signal(str)
     """纯色背景色变化（色值输入 / 取色 / 选色对话框）；参数为 #RRGGBB。"""
     imageFitChanged = Signal(str)
+    """图片适配方式变化，参数为 cover（铺满）或 contain（完整显示）。"""
+    imagePlacementChanged = Signal(object)
+    backgroundPreviewRequested = Signal(object)
+    """滑块拖动中仅更新预览，松手后再写入工程。"""
     backgroundMotionChanged = Signal(object)
-    """图片缩放策略变化；参数为 cover（铺满）/ contain（黑边）。"""
     audioBrowseRequested = Signal()
     audioClearRequested = Signal()
     audioVisualizerChanged = Signal(object)
@@ -1656,7 +1659,7 @@ class PropertyPanel(ParticleControls, QWidget):
             self._title_board.set_output_size((width, height))
         if self._visualizer_board is not None:
             self._visualizer_board.set_output_size((width, height))
-            self._background_page_builder.sample.set_output(width, height)
+            self._background_page_builder.set_output_size(width, height)
 
     def set_n3_template_lyrics_directory(self, path: Optional[Path]) -> None:
         """Set the project lyrics directory used for delayed bitmap lookup."""
@@ -3322,6 +3325,11 @@ class PropertyPanel(ParticleControls, QWidget):
         )
         if color.isValid():
             self._apply_solid_color(color)
+
+    def _choose_image_base_color(self) -> None:
+        color = _select_color(QColor(self._image_base_color_btn.color), self, t("选择背景底色"))
+        if color.isValid():
+            self._background_page_builder.apply_image_color(color)
 
     def _apply_solid_color(self, color: object) -> None:
         text = color if isinstance(color, str) else None

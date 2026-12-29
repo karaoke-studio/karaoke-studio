@@ -30,7 +30,7 @@ from krok_helper.subtitle_render.engine.export.encoder_select import (
     ENCODING_DEFAULT_VERSION,
     stored_quality,
 )
-from krok_helper.subtitle_render.domain.background import BackgroundMotion, normalize_sequence_fps
+from krok_helper.subtitle_render.domain.background import BackgroundMotion, ImagePlacement, normalize_sequence_fps
 from krok_helper.subtitle_render.domain.models import PROJECT_FILE_SUFFIX
 from krok_helper.subtitle_render.project.resource_paths import (
     resolve_resource_paths,
@@ -558,8 +558,11 @@ def background_payload(
     video_offset_ms: int = 0,
     image_fit: str = "cover",
     motion: BackgroundMotion = BackgroundMotion(),
+    media_motion: BackgroundMotion = BackgroundMotion(),
+    image_placement: ImagePlacement = ImagePlacement(),
 ) -> dict[str, object]:
     """组装可写入 ``.yurika`` 的背景源快照。"""
+    placement = image_placement.to_dict()
     return {
         "kind": kind if kind in {"video", "image", "image_sequence", "solid"} else "solid",
         "path": str(path) if path else None,
@@ -572,6 +575,9 @@ def background_payload(
         "image_fit": image_fit if image_fit in {"cover", "contain"} else "cover",
         **({"motion": {"kind": motion.kind, "density": motion.density, "speed": motion.speed,
                        "scenery": motion.scenery}} if motion.active else {}),
+        **({"media_motion": {"kind": media_motion.kind, "density": media_motion.density,
+                             "speed": media_motion.speed}} if media_motion.kind != "none" else {}),
+        **({"image_placement": placement} if placement else {}),
     }
 
 

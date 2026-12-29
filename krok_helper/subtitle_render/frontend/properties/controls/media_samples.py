@@ -23,13 +23,14 @@ class MotionSample(SkiaThumbnailSlot):
     PERIOD = 4000
 
     def set_source(self, source, size):
-        if source is None or not source.active_motion:
+        motion = source.active_motion if source is not None else None
+        if motion is None:
             self.clear()
             return
         aspect = size[0] / max(size[1], 1)
         width = max(1, min(480, round(320 * aspect)))
         pixels = width, max(1, round(width / aspect))
-        key = "background motion", source.motion, pixels
+        key = "background motion", motion, pixels
         if self.key == key:
             return
 
@@ -40,7 +41,7 @@ class MotionSample(SkiaThumbnailSlot):
             from ....native.skia_thumbnails import ThumbnailClip
 
             return ThumbnailClip(track=TimingTrack(), style=Style(), logical_size=pixels, dpr=1,
-                                 times_ms=(0,) if source.motion.kind == "none" else tuple(range(0, self.PERIOD, 80)),
+                                 times_ms=(0,) if motion.kind == "none" else tuple(range(0, self.PERIOD, 80)),
                                  duration_ms=self.PERIOD,
                                  audio_visualizer=with_background_motion(None, source))
 
@@ -66,7 +67,10 @@ class BackgroundSample(QWidget):
         bind(self.setAccessibleName, "背景预览")
 
     def set_output(self, width, height):
+        if self._output == QSizeF(width, height):
+            return
         self._output = QSizeF(width, height)
+        self._picture = ("black", None, False)
         if self.isVisible():
             self._read()
         self.update()
@@ -85,7 +89,7 @@ class BackgroundSample(QWidget):
             return
         source = self._frames.source
         self._motion.set_source(source, (self._output.width(), self._output.height()))
-        if source and (source.is_gif or (source.active_motion and source.motion.kind != "none")):
+        if source and (source.is_gif or source.selected_motion.kind != "none"):
             if not self._timer.isActive():
                 self._clock.start()
                 self._timer.start()
@@ -94,7 +98,7 @@ class BackgroundSample(QWidget):
             elif self._motion.ready and self._picture[1] is not None:
                 self.update()
                 return
-        picture = self._frames.at(self._moment)
+        picture = self._frames.at(self._moment, (int(self._output.width()), int(self._output.height())))
         if picture is not None:
             self._picture = picture
             self.update()

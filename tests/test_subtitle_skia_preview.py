@@ -561,6 +561,13 @@ if case == 'contain':
     source = BackgroundSource(kind='image', path=str(work / 'narrow.png'), image_fit='contain')
 elif case == 'solid':
     source = BackgroundSource(kind='solid', color='#204080')
+elif case == 'placed':
+    from krok_helper.subtitle_render.domain.background import ImagePlacement
+    image = QImage(480, 360, QImage.Format.Format_RGBA8888)
+    image.fill(QColor("#80b42878"))
+    assert image.save(str(work / 'photo.png'))
+    source = BackgroundSource(kind='image', path=str(work / 'photo.png'), image_fit='contain',
+                              image_placement=ImagePlacement(65, 50, 53, -35, '#123456'))
 elif case == 'gif':
     source = BackgroundSource(kind='image', path=str(work / 'loop.GIF'))
 elif case == 'sequence':
@@ -639,6 +646,10 @@ def report():
     print("orange", sum(1 for c in area if c.red() > 245 and 125 < c.green() < 145 and 25 < c.blue() < 45))
     print("blocker_red", sum(1 for c in reds if c.red() > 200 and c.green() < 60 and c.blue() < 60), len(reds))
     print("corner", px(3, 3).name())
+    if case == 'placed':
+        # 312 x 234 at (217, 28). Only the image uses the combined 25% alpha.
+        assert px(212, 40).name() == px(230, 24).name() == '#123456'
+        assert all(abs(a - b) <= 2 for a, b in zip(px(230, 40).getRgb()[:3], (59, 49, 95)))
     hit = QApplication.widgetAt(host.mapToGlobal(QPoint(W // 2, int(H * 0.25))))
     print("mouse_reaches_canvas", hit is canvas)
     if player:
@@ -697,7 +708,7 @@ def run_canvas(qml_dir, tmp_path, case):
     return lines
 
 
-@pytest.mark.parametrize("case", ["image", "crop", "contain", "solid", "sequence", "gif", "video"])
+@pytest.mark.parametrize("case", ["image", "crop", "contain", "placed", "solid", "sequence", "gif", "video"])
 def test_quick_canvas_composites_background_and_subtitles_under_widgets(qml_dir, tmp_path, case):
     if case == "gif":
         (tmp_path / "loop.GIF").write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
@@ -717,6 +728,8 @@ def test_quick_canvas_composites_background_and_subtitles_under_widgets(qml_dir,
         assert lines["corner"] == "#1c6834", lines
     elif case == "solid":
         assert lines["corner"] == "#204080", lines
+    elif case == "placed":
+        assert lines["corner"] == "#123456", lines
     elif case != "contain":
         assert lines["corner"] != "#000000", lines        # background, not a black hole, shows
 

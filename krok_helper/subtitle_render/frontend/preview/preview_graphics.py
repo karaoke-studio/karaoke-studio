@@ -35,6 +35,7 @@ from PyQt6.QtGui import (
     QPainter,
     QPen,
     QPixmap,
+    QTransform,
 )
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtMultimediaWidgets import QGraphicsVideoItem
@@ -58,6 +59,7 @@ from krok_helper.subtitle_render.frontend.preview.preview_quality import (
 from krok_helper.subtitle_render.frontend.preview.skia_async import SkiaAsyncSubtitleRenderer
 from krok_helper.subtitle_render.native.skia_backend import SkiaSelection
 from krok_helper.subtitle_render.frontend.preview.preview_media import (
+    decode_background_image,
     protect_preview_source,
     qt_playback_source,
     unprotect_preview_source,
@@ -284,8 +286,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._fit_video_item_to_scene()
 
         # 背景底矩形：画布最底层的着色层，与导出的图层顺序一一对应——
-        # solid 背景时填背景色本身，其余背景（视频/图片 contain 后四周、
-        # 无背景时）填纯黑（导出 pad=...:color=black 的预览对应物）。
+        # 图片底色与图片透明度分开，前后黑转场仍控制整个主段。
         # 不用场景底色承载纯色：实测 view 的 QSS background 会整体盖住
         # scene backgroundBrush，纯色永远显示不出来。
         self._letterbox_rect = QGraphicsRectItem()
@@ -905,13 +906,15 @@ class PreviewGraphicsView(QGraphicsView):
         self._video_item.setSize(QSizeF(self._output_w, self._output_h))
 
     def _update_letterbox_rect(self) -> None:
-        """同步背景底矩形：solid 填背景色，其余填纯黑（导出 pad black 的对应物）。"""
+        """同步主段底色。视频黑边与片头片尾的黑底独立。"""
         source = self._background_source
         color = QColor(0, 0, 0)
         if source.kind == "solid":
             solid = QColor(source.color)
             if solid.isValid():
                 color = solid
+        elif source.kind in {"image", "image_sequence"}:
+            color = QColor(source.image_placement.base_color)
         self._letterbox_rect.setBrush(QBrush(QColor(0, 0, 0)))
         self._main_backdrop.setBrush(QBrush(color))
         self._main_backdrop.setRect(QRectF(0, 0, self._output_w, self._output_h))
@@ -1107,20 +1110,22 @@ class PreviewGraphicsView(QGraphicsView):
 
     def set_background_source(self, source: BackgroundSource) -> None:
         old = self._background_source
-        if old.motion != source.motion and replace(old, motion=source.motion) == source:
+        if old != source and replace(old, motion=source.motion, media_motion=source.media_motion) == source:
             # Changing a particle setting must not rewind the video or restart GIF decoding.
             self._background_source = source
             self._subtitle_changed()
             return
-        self._gif.clear()
+        changed_media = (source.kind, source.path) != (old.kind, old.path)
+        if changed_media:
+            self._gif.clear()
+            # Slider drags can arrive faster than a single decode. Keep a pending
+            # frame for the same file and apply the latest placement when it lands.
+            self._background_image_generation += 1
+            self._background_image_inflight = None
         self._gif_key = None
         self._background_source = source
         if self.uses_skia_quick_preview:
             self._quick_preview.set_background(source)
-        # 缓存按路径键控且有条数上限：换背景不清空（seed 过的首帧得以复用）；
-        # 只作废上一来源的在途解码请求。
-        self._background_image_generation += 1
-        self._background_image_inflight = None
         self._video_item.setVisible(source.kind == "video")
         self._image_item.setVisible(source.kind in {"image", "image_sequence"})
         self._update_letterbox_rect()
@@ -1225,7 +1230,7 @@ class PreviewGraphicsView(QGraphicsView):
             if self._image_loader is not None:
                 # 首帧仍在后台解码：保留当前画面（切换来源时清空）。
                 return
-            pixmap = QPixmap(str(path)) if path is not None else QPixmap()
+            pixmap = QPixmap.fromImage(decode_background_image(path)) if path is not None else QPixmap()
             if path is not None and not pixmap.isNull():
                 self._background_pixmap_cache[path] = pixmap
                 while len(self._background_pixmap_cache) > 8:
@@ -1233,24 +1238,22 @@ class PreviewGraphicsView(QGraphicsView):
         if pixmap.isNull():
             self._image_item.setPixmap(QPixmap())
             return
-        # 铺满（cover）= 等比放大裁掉超出（旧工程观感）；黑边（contain）= 等比
-        # 完整放入、四周露出纯黑底（与导出 scale=decrease + pad black 一致）。
-        aspect = (
-            Qt.AspectRatioMode.KeepAspectRatioByExpanding
-            if source.image_fit == "cover"
-            else Qt.AspectRatioMode.KeepAspectRatio
+        placement = source.image_placement
+        x, y, w, h = placement.rect(
+            self._output_w, self._output_h, pixmap.width(), pixmap.height(), cover=source.image_fit == "cover",
         )
-        scaled = pixmap.scaled(
-            self._output_w,
-            self._output_h,
-            aspect,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self._image_item.setPixmap(scaled)
-        self._image_item.setPos(
-            (self._output_w - scaled.width()) / 2,
-            (self._output_h - scaled.height()) / 2,
-        )
+        self._image_item.setOpacity(placement.opacity)
+        self._image_item.setPos(x, y)
+        # A zoomed panorama can be many times wider than the canvas. Let the
+        # scene draw the visible part without allocating a full-size pixmap.
+        if placement.scale_pct != 100 or w * h > 2 * self._output_w * self._output_h:
+            self._image_item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+            self._image_item.setPixmap(pixmap)
+            self._image_item.setTransform(QTransform.fromScale(w / pixmap.width(), h / pixmap.height()))
+        else:
+            self._image_item.setTransform(QTransform())
+            self._image_item.setPixmap(pixmap.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                                     Qt.TransformationMode.SmoothTransformation))
 
     def set_playing(self, playing: bool) -> None:
         if playing:

@@ -2873,9 +2873,17 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
     assert win._background_source.is_gif and win._background_source.motion == source.motion
     canvas = win._preview_panel._canvas
     assert canvas._track is None and canvas._scene_visualizer() is None
-    assert page.options.isHidden() and not page.notice.isHidden()
-    win._on_panel_background_motion(BackgroundMotion("snow"))
+    assert not page.options.isHidden() and not page.notice.isHidden()
+    assert page.motion.currentData() == "none"
+    page.motion.setCurrentIndex(page.motion.findData("snow"))
+    page.speed.setValue(145)
     assert win._background_source.motion == source.motion
+    assert canvas._scene_visualizer()["background_motion"]["kind"] == "snow"
+    assert not canvas._scene_visualizer()["background_motion"]["landscape"]
+    controls = win._property_panel._background_page_builder.placement_controls
+    controls["opacity_pct"].setValue(45)
+    controls["scale_pct"].setValue(80)
+    edited = win._current_project_data()["background"]
     if not canvas.uses_skia_quick_preview:
         for ms, color in [(299, "#0000ff"), (300, "#ff0000"), (100, "#00ff00")]:
             canvas.set_time(ms)
@@ -2887,23 +2895,31 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
     payload = background_payload(kind="image", path=path, motion=source.motion, color=source.color)
     win._property_panel._background_page_builder.clear.click()
     assert win._background_source.motion.kind == "none"
+    win._load_background_payload(edited)
+    assert win._background_source.active_motion == BackgroundMotion("snow", speed=145)
+    assert controls["opacity_pct"].value() == 45 and controls["scale_pct"].value() == 80
+    assert canvas._background_source == win._background_source
+    assert page.motion.currentData() == "snow" and page.speed.value() == 145
     win._load_background_payload(payload)
+    assert controls["opacity_pct"].value() == controls["scale_pct"].value() == 100
     assert win._background_source.motion == source.motion and page.scenery.currentData() == "hanami"
-    assert page.motion.currentData() == "sakura"
-    assert page.speed.value() == 65 and page.density.value() == 150
+    assert page.motion.currentData() == "none"
     assert canvas._scene_visualizer() is None
     monkeypatch.setattr(mw, "_select_color", lambda *_: mw.QColor())
     page.switch.click()
-    assert win._background_source.is_gif and page.options.isHidden()
+    assert win._background_source.is_gif and not page.options.isHidden()
     monkeypatch.setattr(mw, "_select_color", lambda initial, *_: initial)
     page.switch.click()
     assert win._background_source == source and page.notice.isHidden()
+    assert page.speed.value() == 65 and page.density.value() == 150
     assert canvas._scene_visualizer()["background_motion"]["kind"] == "sakura"
     win._load_background_payload({"kind": "solid"})
     assert page.motion.currentData() == "none" and not page.speed.isVisibleTo(page)
 
 
 def test_load_background_sequence_keeps_fractional_fps(qapp, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.domain.background import background_sequence_frame_path
+
     win = _make_window(qapp, monkeypatch)
     image = tmp_path / "frame_0000.png"
     frame = QImage(64, 36, QImage.Format.Format_RGB32)
@@ -2912,6 +2928,14 @@ def test_load_background_sequence_keeps_fractional_fps(qapp, monkeypatch, tmp_pa
 
     assert win.load_background_sequence(image, 0.5) is True
     assert win._background_source.source_fps == 0.5
+    assert background_sequence_frame_path(win._background_source, 2000) == image
+    data = win._current_project_data()["background"]
+    assert "sequence_frame_count" not in data
+    second = tmp_path / "frame_0001.png"
+    assert frame.save(str(second))
+    win._load_background_payload(data)
+    assert background_sequence_frame_path(win._background_source, 2000) == second
+    assert background_sequence_frame_path(win._background_source, 4000) == image
 
     assert win.load_background_sequence(image, float(Fraction(1, 30))) is True
     assert win._background_source.source_fps == float(Fraction(1, 30))

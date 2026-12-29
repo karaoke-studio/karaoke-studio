@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from math import isfinite
 from pathlib import Path
 import re
@@ -72,6 +72,61 @@ class BackgroundMotion:
         return cls(kind, percent("density"), percent("speed"), scenery)
 
 
+IMAGE_SCALE_MIN = 10
+IMAGE_SCALE_MAX = 300
+IMAGE_OFFSET_LIMIT = 16384
+
+
+@dataclass(frozen=True)
+class ImagePlacement:
+    """Position a fitted image on the output canvas. Offsets are output pixels."""
+
+    scale_pct: int = 100
+    opacity_pct: int = 100
+    offset_x_px: int = 0
+    offset_y_px: int = 0
+    base_color: str = "#000000"
+
+    @classmethod
+    def from_dict(cls, value: object) -> ImagePlacement:
+        if not isinstance(value, dict):
+            return cls()
+
+        def number(key, low, high, default):
+            raw = value.get(key)
+            return max(low, min(high, raw)) if type(raw) is int else default
+
+        color = value.get("base_color")
+        return cls(
+            scale_pct=number("scale_pct", IMAGE_SCALE_MIN, IMAGE_SCALE_MAX, 100),
+            opacity_pct=number("opacity_pct", 0, 100, 100),
+            offset_x_px=number("offset_x_px", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, 0),
+            offset_y_px=number("offset_y_px", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, 0),
+            base_color=color if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#000000",
+        )
+
+    def to_dict(self) -> dict:
+        return {f.name: getattr(self, f.name) for f in fields(self) if getattr(self, f.name) != f.default}
+
+    @property
+    def opacity(self) -> float:
+        return self.opacity_pct / 100
+
+    def fit_size(self, width: int, height: int) -> tuple[int, int]:
+        """The same integer fit box for Qt and FFmpeg, before any cropping."""
+        return max(1, round(width * self.scale_pct / 100)), max(1, round(height * self.scale_pct / 100))
+
+    def rect(self, width: int, height: int, image_width: int, image_height: int, *,
+             cover: bool) -> tuple[int, int, int, int]:
+        """Fit, then zoom around the center and translate. Clip only at the canvas edge."""
+        fit = max if cover else min
+        box_w, box_h = self.fit_size(width, height)
+        # FFmpeg force_original_aspect_ratio rounds the fitted edge half up.
+        w = max(1, fit(box_w, int(box_h * image_width / image_height + 0.5)))
+        h = max(1, fit(box_h, int(box_w * image_height / image_width + 0.5)))
+        return (width - w) // 2 + self.offset_x_px, (height - h) // 2 + self.offset_y_px, w, h
+
+
 @dataclass
 class BackgroundSource:
     """Video, image, image-sequence, or solid subtitle background.
@@ -91,16 +146,27 @@ class BackgroundSource:
     video_offset_ms: int = 0
     image_fit: Literal["cover", "contain"] = "cover"
     motion: BackgroundMotion = BackgroundMotion()
+    media_motion: BackgroundMotion = BackgroundMotion()
+    image_placement: ImagePlacement = ImagePlacement()
+    sequence_frame_count: int = 0  # Derived on import and reload, never persisted.
+
+    @property
+    def selected_motion(self) -> BackgroundMotion:
+        # Old media projects can have a dormant solid design, including scenery.
+        if self.kind == "solid":
+            return self.motion
+        return replace(self.media_motion, scenery="none") if self.media_motion.scenery != "none" else self.media_motion
 
     @property
     def active_motion(self) -> BackgroundMotion | None:
-        """Keep the design in the project while another medium replaces the solid background."""
-        return self.motion if self.kind == "solid" and self.motion.active else None
+        motion = self.selected_motion
+        return motion if motion.active else None
 
     def with_motion(self, motion: BackgroundMotion) -> BackgroundSource:
         """Switch the recommended base colour with the scenery, keeping hand-picked tints."""
         if self.kind != "solid":
-            return self
+            motion = replace(motion, scenery="none")
+            return self if motion == self.media_motion else replace(self, media_motion=motion)
         color = self.color
         if self.motion.scenery != motion.scenery and color.lower() == SCENERY_COLORS.get(self.motion.scenery, "#000000"):
             color = SCENERY_COLORS.get(motion.scenery, "#000000")
@@ -143,9 +209,10 @@ def background_sequence_frame_path(
     """Resolve the current image-sequence frame from an ffmpeg number pattern."""
     if source.kind != "image_sequence" or not source.path:
         return None
-    index = background_sequence_frame_index(source, t_ms) + max(
-        int(source.sequence_start_number), 0
-    )
+    index = background_sequence_frame_index(source, t_ms)
+    if source.sequence_frame_count > 0:
+        index %= source.sequence_frame_count  # FFmpeg loops the main sequence with -stream_loop -1.
+    index += max(int(source.sequence_start_number), 0)
     raw = str(source.path)
     match = re.search(r"%0?(\d*)d", raw)
     if match:
@@ -156,7 +223,7 @@ def background_sequence_frame_path(
 
 
 def count_image_sequence_frames(
-    pattern: Path | str, start_number: int = 0, limit: int = 100_000
+    pattern: Path | str, start_number: int = 0, limit: int | None = 100_000
 ) -> int:
     """数出图片序列的实际帧数（``%0Nd`` 模式自起始编号起连续探到断号）。"""
 
@@ -169,7 +236,7 @@ def count_image_sequence_frames(
     suffix = path.name[match.end() :]
     count = 0
     index = max(int(start_number), 0)
-    while count < max(int(limit), 1):
+    while limit is None or count < max(int(limit), 1):
         stem = f"{index:0{width}d}" if width else str(index)
         if not (path.parent / f"{prefix}{stem}{suffix}").exists():
             break

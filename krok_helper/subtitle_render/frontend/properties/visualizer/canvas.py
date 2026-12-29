@@ -16,6 +16,7 @@ from ....domain.visualizer_elements import (
 )
 from ...preview.gif_frames import GifFrames
 from ..controls.media_samples import MotionSample
+from ..layout_preview import image_sample
 from ..text import bind, t
 from ..titles import placement
 from ..titles.canvas import SNAP, TitlePicture
@@ -91,6 +92,7 @@ class ElementCanvas(TitlePicture):
         self._gif = GifFrames(self, limit=800)
         self._gif.ready.connect(self._refresh_gif)
         self._gif_path = None
+        self._gif_key = None
         self._draft: dict[str, float] | None = None
         self._hover = ""
         self._scaled: tuple[tuple, QPixmap] | None = None
@@ -156,18 +158,23 @@ class ElementCanvas(TitlePicture):
         path = source.path if source and source.is_gif else None
         if path != self._gif_path:
             self._gif.clear()
+            self._gif_key = None
             self._gif_path = path
         if path:
-            self._gif_cover = source.image_fit == "cover"
+            self._gif_source = source
             self._gif_start = max(0, playhead) - LOOP_START_MS
             self._refresh_gif()
 
     def _refresh_gif(self):
         if self._gif_path and self.isVisible():
             image = self._gif.at(self._gif_path, self._gif_start + self.time_ms)
-            if image is not None and (self.image is None or self.image.cacheKey() != image.cacheKey()
-                                      or self.cover != self._gif_cover):
-                self.set_background("black", image, self._gif_cover)
+            if image is None:
+                return
+            source = self._gif_source
+            key = image.cacheKey(), source.image_fit, source.image_placement, self.output
+            if self._gif_key != key:
+                self._gif_key = key
+                self.set_background(*image_sample(source, image, self.output))
 
     def set_background(self, color, image=None, cover=False) -> None:
         self._scaled = None

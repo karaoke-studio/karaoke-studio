@@ -12092,6 +12092,38 @@ def test_main_window_background_page_image_fit_updates_source(qapp, monkeypatch)
     assert win._background_source.image_fit == "cover"
 
 
+def test_background_image_adjustments_keep_canvas_and_restore_defaults(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.background import ImagePlacement
+
+    win = _export_screen_window(monkeypatch)
+    panel = win._property_panel
+    page = panel._background_page_builder
+    original_size = panel.screen_size()
+    assert page.image_group.isHidden()
+    win._background_source = BackgroundSource(kind="image", path="art.png", image_fit="contain")
+    win._sync_background_panel_state()
+    assert not page.image_group.isHidden()
+    previews = []
+    panel.backgroundPreviewRequested.connect(previews.append)
+    page.placement_controls["scale_pct"].dragged.emit(120)
+    assert previews[-1].image_placement.scale_pct == 120
+    assert win._background_source.image_placement == ImagePlacement()
+    for key, value in (("scale_pct", 133), ("opacity_pct", 0), ("offset_x_px", 17), ("offset_y_px", -11)):
+        page.placement_controls[key].setValue(value)
+    panel._image_base_color_btn.colorEntered.emit("#125488")
+    assert win._background_source.image_placement == ImagePlacement(133, 0, 17, -11, "#125488")
+    assert panel.screen_size() == original_size
+    page.reset_image.click()
+    assert win._background_source == BackgroundSource(kind="image", path="art.png")
+    assert "image_placement" not in win._current_project_data()["background"]
+    panel.set_background_state(BackgroundSource(kind="video", path="movie.mp4"))
+    assert page.image_group.isHidden()
+    assert not page.edit_motion.isHidden()
+    page.edit_motion.click()
+    assert panel._background_views.current() == "visualizer"
+    assert not panel._visualizer_board.backdrop.motion.isHidden()
+
+
 def test_main_window_background_page_screen_size_bidirectional(qapp, monkeypatch):
     win = _export_screen_window(monkeypatch)
     panel = win._property_panel

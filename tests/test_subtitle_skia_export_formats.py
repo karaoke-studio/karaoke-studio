@@ -9,7 +9,7 @@ import pytest
 from PyQt6.QtGui import QColor, QFontDatabase, QImage
 
 from krok_helper.errors import ProcessingError
-from krok_helper.subtitle_render.domain.background import BackgroundSource
+from krok_helper.subtitle_render.domain.background import BackgroundMotion, BackgroundSource, ImagePlacement
 from krok_helper.subtitle_render.domain.frame_rate import frame_timestamp
 from krok_helper.subtitle_render.domain.models import TitleTimeWindow
 from krok_helper.subtitle_render.domain.paint import KaraokeColorState, KaraokeColors, PaintFill
@@ -382,6 +382,54 @@ def test_export_mp4_rolls_keep_picture_and_audio_timeline(binary, supported_proj
         spectrum = np.abs(np.fft.rfft(window * np.hanning(len(window))))
         assert np.sqrt(np.mean(window.astype(float) ** 2)) > 1500
         assert abs(np.argmax(spectrum) * AUDIO_RATE / len(window) - frequency) <= 10
+
+
+def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_project, export_target, tmp_path):
+    from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import image_sample
+
+    ffmpeg = export_ffmpeg(tmp_path)
+    track, style = supported_project
+    track = replace(track, lines=[replace(line, display_start_override_ms=500, display_end_override_ms=1200)
+                                  for line in track.lines])
+    image = QImage(480, 360, QImage.Format.Format_RGBA8888)
+    image.fill(QColor('#80B42878'))
+    source = BackgroundSource(kind='image', path=str(tmp_path / 'picture.png'), image_fit='contain',
+                              image_placement=ImagePlacement(65, 50, 27, -17, '#123456'),
+                              motion=BackgroundMotion('rain', scenery='cosmos'),
+                              media_motion=BackgroundMotion('sakura', 180, 125))
+    assert image.save(source.path)
+
+    def roll(color):
+        return RollSegmentConfig(enabled=True, source=BackgroundSource(kind='solid', color=color),
+                                 duration_ms=200, main_transition_ms=0, self_transition_ms=0, auto_offset_subtitles=False)
+
+    job = RenderJob(track, style, None, tmp_path / 'motion.mp4', width=WIDTH, height=HEIGHT,
+                    background_source=source, fps=60, main_audio_end_ms=1200, include_audio=False,
+                    gpu_export_enabled=export_target == 'gpu', pre_roll=roll('#D12331'), post_roll=roll('#2331D1'))
+    result, count = export(job, ffmpeg, export_target)
+    frames = decode_frames(ffmpeg, result)
+    assert len(frames) == count == 96
+    for segment, color in [(frames[:12], [209, 35, 49]), (frames[84:], [35, 49, 209])]:
+        assert np.abs(segment[..., :3] - color).max() <= 5
+
+    # Render the same Skia overlay at the preview playhead and composite it over the Qt image.
+    scene = with_background_motion(None, source, start_ms=200, end_ms=1400)
+    with SkiaRendererProcess(binary, selection=selection(export_target)) as process:
+        process.configure(track, style, width=WIDTH, height=HEIGHT, fps=60, duration_ms=1600, audio_visualizer=scene)
+        rgba, _ = collect(process, [frame_timestamp(i, 60) for i in range(12, 84)])
+    _, background, _ = image_sample(source, image, (WIDTH, HEIGHT))
+    background = background.convertToFormat(QImage.Format.Format_RGB888)
+    rgb = np.frombuffer(background.constBits().asstring(background.sizeInBytes()), np.uint8).reshape(HEIGHT, WIDTH, 3)
+    for actual, overlay in zip(frames[12:84], rgba, strict=True):
+        alpha = overlay[..., 3:4] / 255
+        reference = overlay[..., :3] * alpha + rgb * (1 - alpha)
+        error = np.abs(actual[..., :3] - reference)
+        # H.264 4:2:0 subsamples chroma. Compare full-resolution luma on tiny moving petals.
+        petals = alpha[:HEIGHT // 3, :, 0] > 0.5
+        luma = (actual[..., :3] - reference) @ [0.2126, 0.7152, 0.0722]
+        assert petals.any() and np.abs(luma[:HEIGHT // 3][petals]).mean() < 12
+        assert error.mean() < 5
 
 
 def test_parallel_export_workers_match_one_worker_byte_for_byte(binary, supported_project, export_target, monkeypatch):

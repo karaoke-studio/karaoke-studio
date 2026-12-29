@@ -504,7 +504,7 @@ class VisualizerBoard(QWidget):
         source = self._behind.source
         self.stage.canvas.set_media(source if self.stage.isVisible() else None, moment)
         # The gallery and automatic palette use a stable still, even while the board plays a GIF.
-        shown = self._behind.at(0 if source and source.is_gif else moment)
+        shown = self._behind.at(0 if source and source.is_gif else moment, self._size)
         if shown is None:
             return
         if not source or not source.is_gif or not self.stage.isVisible():
@@ -549,7 +549,7 @@ class VisualizerBoard(QWidget):
         if self._pixels is not None and self._pixels[0] == key:
             return self._pixels[1]
         for moment in COLOR_MOMENTS if moving else (0,):
-            shown = self._behind.at(moment)
+            shown = self._behind.at(moment, self._size)
             if shown is None:
                 return None
             color, image, cover = shown

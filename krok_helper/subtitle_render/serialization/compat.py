@@ -31,6 +31,14 @@ def merge_extensible_value(
             merged: dict[Any, Any] = {}
         else:
             merged = deepcopy(source)
+        if path == ("background",):
+            # Omitted defaults are resets, including switching an effect off.
+            for key in ("motion", "media_motion", "image_placement"):
+                if key not in current:
+                    merged.pop(key, None)
+        if path == ("background", "image_placement"):
+            for key in ("scale_pct", "opacity_pct", "offset_x_px", "offset_y_px", "base_color"):
+                merged.pop(key, None)
         if path == ("extra_subtitle_sources", "[]"):
             # A removed source selection is owned state, not a future extension.
             # Replacing a grouped slot with a whole file must not revive it.

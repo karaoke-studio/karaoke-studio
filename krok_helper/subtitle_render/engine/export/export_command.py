@@ -297,6 +297,32 @@ def still_background_hold(job: RenderJob, kind: str) -> str:
     return f"{first}{_MP4_BT709_CONVERSION},{still_image_hold_filter()}"
 
 
+def _main_background_scale(job: RenderJob, source: BackgroundSource) -> str:
+    """Prepare the main canvas once, before still-frame hold and roll transitions."""
+    size = f"{job.width}:{job.height}"
+    if source.kind in {"image", "image_sequence"}:
+        placement = source.image_placement
+        box_w, box_h = placement.fit_size(job.width, job.height)
+        fit = "increase" if source.image_fit == "cover" else "decrease"
+        color = QColor(placement.base_color).name()
+        alpha = f"colorchannelmixer=aa={placement.opacity}," if placement.opacity_pct != 100 else ""
+        # Derive the matte from the same timestamps as the foreground, even
+        # for variable-delay GIFs. RGB overlay keeps odd-pixel offsets exact.
+        # Premultiply before resampling, like Qt. Even at 100% opacity, RGB from
+        # transparent pixels must not bleed into adjacent nontransparent pixels.
+        return (
+            "split[matte_src][picture_src];"
+            f"[matte_src]scale={size}:flags=neighbor,format=rgb24,setsar=1,"
+            f"drawbox=color={color}:t=fill[matte];"
+            f"[picture_src]format=gbrap,{alpha}premultiply=inplace=1,"
+            f"scale={box_w}:{box_h}:force_original_aspect_ratio={fit}:flags=bilinear,format=gbrap,setsar=1[picture];"
+            f"[matte][picture]overlay=x=floor((W-w)/2)+{placement.offset_x_px}:"
+            f"y=floor((H-h)/2)+{placement.offset_y_px}:format=rgb:alpha=premultiplied:shortest=1,format=rgb24"
+        )
+    return (f"{_main_source_prefix(job, source)}scale={size}:force_original_aspect_ratio=decrease,"
+            f"pad={size}:(ow-iw)/2:(oh-ih)/2:color=black")
+
+
 def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
     """Build the background scaling chain with preview-equivalent semantics."""
 
@@ -306,21 +332,10 @@ def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
     # Extend a finished video with black frames rather than repeating its last
     # frame. Trim afterwards so longer videos keep the requested duration.
     tail = "tpad=stop_mode=add:stop=-1:color=black," if source.kind == "video" else ""
-    cover = source.kind in {"image", "image_sequence"} and source.image_fit == "cover"
     resample = background_resample_filter(job, "gif" if source.is_gif else source.kind)
-    deint = _main_source_prefix(job, source)
     hold = still_background_hold(job, source.kind) if source.kind == "solid" or _is_still_image(source) else ""
-    if cover:
-        return (
-            f"[1:v:0]scale={job.width}:{job.height}"
-            ":force_original_aspect_ratio=increase:force_divisible_by=2,"
-            f"crop={job.width}:{job.height},setsar=1,"
-            f"{hold}{resample},trim=duration={duration_seconds:.6f},"
-            "setpts=PTS-STARTPTS[bg];"
-        )
     return (
-        f"[1:v:0]{deint}scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
-        f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,"
+        f"[1:v:0]{_main_background_scale(job, source)},setsar=1,"
         f"{hold}{resample},{tail}trim=duration={duration_seconds:.6f},setpts=PTS-STARTPTS[bg];"
     )
 
@@ -544,16 +559,7 @@ def _roll_main_chain(
     """主段链：沿用主背景既有 cover/contain 语义 + 黑帧尾延长到主段长。"""
 
     source = resolved_background(job)
-    cover = source.kind in {"image", "image_sequence"} and source.image_fit == "cover"
-    deint = _main_source_prefix(job, source)
-    scale = (
-        f"scale={job.width}:{job.height}"
-        ":force_original_aspect_ratio=increase:force_divisible_by=2,"
-        f"crop={job.width}:{job.height}"
-        if cover
-        else f"{deint}scale={job.width}:{job.height}:force_original_aspect_ratio=decrease,"
-        f"pad={job.width}:{job.height}:(ow-iw)/2:(oh-ih)/2:color=black"
-    )
+    scale = _main_background_scale(job, source)
     hold = still_background_hold(job, source.kind) if source.kind == "solid" or _is_still_image(source) else ""
     resample = background_resample_filter(job, "gif" if source.is_gif else source.kind)
     chain = f"{scale},setsar=1,{hold}{resample},format=yuv420p"
