@@ -110,20 +110,9 @@ def test_synthetic_bold_expands_vector_geometry_and_keeps_empty_glyph_advances(b
 
 
 def test_synthetic_bold_preserves_single_point_space_in_title(binary, tmp_path):
-    from fontTools.pens.ttGlyphPen import TTGlyphPen
-    from fontTools.ttLib import TTFont
-    from skia_text_fixture import make_font
+    from skia_text_fixture import make_point_space_font
 
-    path = make_font(tmp_path / 'point-space.ttf')
-    with TTFont(path, recalcTimestamp=False) as font:
-        # SimSun encodes U+0020 as one point, rather than an empty glyph.
-        pen = TTGlyphPen(None)
-        pen.moveTo((0, 0))
-        pen.lineTo((0, 0))
-        pen.closePath()
-        font['glyf']['space'] = pen.glyph()
-        assert len(font['glyf']['space'].coordinates) == 1
-        font.save(path)
+    path = make_point_space_font(tmp_path / 'point-space.ttf')
 
     with SkiaTextMetricsProcess(binary) as process:
         plain, = run(process, path, [' '], size=50)

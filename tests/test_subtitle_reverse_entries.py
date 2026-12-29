@@ -718,6 +718,40 @@ def test_scramble_uses_caption_paints_and_an_independent_change_clock(binary, ta
     assert plain[0][:top, split:, 3].any() and not frames[4][:top, split:, 3].any()
 
 
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_scramble_skips_single_point_spaces_in_role_gradients(binary, tmp_path, target):
+    from skia_text_fixture import make_point_space_font
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
+    from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
+
+    font = make_point_space_font(tmp_path / "point-space.ttf")
+    track, style = annotated_lyric("LinK P05 字体", "字 \u3000字", [])
+    line, = track.lines
+    track = replace(track, lines=[replace(line, chars=[replace(c, role_label="A") for c in line.chars])])
+    # 单字渐变保留了蓝色的纯色设置，空格没有墨迹，不能变成蓝色的窄符号。
+    fill = PaintFill(mode="gradient_vertical", color="#00A6FF", start_color="#FFF0DF", end_color="#670515")
+    paint = replace(style.karaoke_colors.before, text=fill, stroke=PaintFill(color="#FFFFFF"))
+    role = SubtitleStyleScheme(karaoke_colors=replace(style.karaoke_colors, before=paint, after=paint))
+    style = replace(style, font_weight=400, custom_style_schemes={"A": role}, scanline_enabled=False,
+                    entry_anim="text_scramble", exit_anim="text_scramble", entry_lead_ms=250, exit_fade_ms=250)
+    with SkiaTextMetricsProcess(binary) as metrics:
+        scene = build_skia_render_ir(track, style, measure=metrics.measure,
+                                     resolve_font=lambda _: ({"path": str(font)}, {}), width=640, height=360, fps=60)
+    _, half_space, full_space, _ = scene["skia_layout"]["lines"][0]["cells"]
+    # 排除相邻符号伸入空格的描边。
+    gap = slice(round(half_space["layout_left"]) + style.stroke_width_px,
+                round(full_space["layout_right"]) - style.stroke_width_px)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, scene)
+        entering, locked, settled, held, leaving = collect(process, (20, 210, 250, 4290, 4480))[0]
+    for frame in (entering, leaving):
+        assert frame[..., 3].any() and not np.array_equal(frame, settled)
+        assert not frame[:, gap, 3].any()
+    # 只有两个字参与换码，250 ms 的窗口内到 200 ms 就应全部定格。
+    assert np.array_equal(locked, settled) and np.array_equal(held, settled)
+
+
 @pytest.mark.parametrize("layout", ("vertical", "rtl", "reverse"))
 def test_scramble_locks_cells_in_writing_order_before_singing(binary, layout):
     _, base = sample()

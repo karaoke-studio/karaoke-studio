@@ -39,6 +39,26 @@ def make_font(path: Path, *, a_width=600, family="LinK P05 字体", weight=400,
     return path
 
 
+def make_point_space_font(path: Path):
+    """SimSun encodes a space as a single point rather than an empty glyph."""
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import TTFont
+
+    make_font(path)
+    with TTFont(path, recalcTimestamp=False) as font:
+        pen = TTGlyphPen(None)
+        pen.moveTo((0, 0))
+        pen.lineTo((0, 0))
+        pen.closePath()
+        font['glyf']['space'] = pen.glyph()
+        assert len(font['glyf']['space'].coordinates) == 1
+        for cmap in font['cmap'].tables:
+            if cmap.isUnicode():
+                cmap.cmap[0x3000] = 'space'
+        font.save(path)
+    return path
+
+
 def make_variable_font(root: Path):
     from fontTools.designspaceLib import AxisDescriptor, DesignSpaceDocument, SourceDescriptor
     from fontTools.varLib import build

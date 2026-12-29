@@ -722,6 +722,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             const auto& bitmap = line.chars[j].bitmapGuide;
             if (bitmap && (vector || line.chars[j].text != L"￼"))
                 throw BackendError("Skia 图片导唱符来源无效");
+            const auto text = QString::fromStdWString(line.chars[j].text);
             auto glyph = bitmap
                 ? resolvedBitmapGuideCell(cell, *bitmap, imageCache, paint, glyphs.dpr, line.chars[clock].startMs,
                                           line.chars[clock].endMs, beforeColor, afterColor, wipePad,
@@ -730,7 +731,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 : vector
                 ? glyphs.vectorCell(cell, *vector, glyphId.toString(), paint.fontSize / glyphs.dpr, line.chars[clock].startMs,
                                     line.chars[clock].endMs, beforeColor, afterColor, wipePad)
-                : glyphs.cell(cell, QString::fromStdWString(line.chars[j].text), line.chars[clock].startMs,
+                : glyphs.cell(cell, text, line.chars[clock].startMs,
                               line.chars[clock].endMs, beforeColor, afterColor, wipePad);
             if (style.vertical) {
                 applyVerticalGeometry(glyph, cell, line.chars[j].text, verticalVersion, japaneseGlyphs,
@@ -783,7 +784,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             } else if (cell.contains("layout_right") || cell.contains("pivot_y")) {
                 throw BackendError("Skia 版面单元轴心缺少逐字特效能力声明");
             }
-            if (scramble && !vector && !bitmap && !glyph.path.isEmpty()) {
+            // 部分字体的空格有单点轮廓，SkPath::isEmpty() 仍为假。保留排版和时钟，只跳过换码。
+            if (scramble && !vector && !bitmap && !text.trimmed().isEmpty() && !glyph.path.getBounds().isEmpty()) {
                 const int run = cell.value("run_index").toInt();
                 const float embolden = float(cell.value("font_embolden_px").toDouble() * glyphs.dpr);
                 auto alphabet = glyphs.scrambleAlphabet(run, glyph, embolden);
