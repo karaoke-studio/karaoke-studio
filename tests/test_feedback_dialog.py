@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from http.client import HTTPConnection
 from urllib.parse import parse_qs, urlsplit
 
@@ -86,12 +87,27 @@ def test_invalid_input_never_opens_browser(dialog, key, value, monkeypatch):
     assert dialog.submit.isEnabled()
 
 
-def _callback(parsed, token, *, origin=None, path=None):
+def _return_headers(parsed):
+    host = f"127.0.0.1:{parsed['port'][0]}"
+    path = "/feedback/" + parsed["state"][0]
+    conn = HTTPConnection(host, timeout=3)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        assert response.status == 200
+        page = response.read().decode()
+        proof = re.search(r"'X-Lin-K-Callback':'([0-9a-f]+)'", page).group(1)
+        assert proof not in path and "%%" not in page
+        return {"Origin": "http://" + host, "X-Lin-K-Callback": proof}
+    finally:
+        conn.close()
+
+
+def _callback(parsed, token, headers, *, path=None):
     host = f"127.0.0.1:{parsed['port'][0]}"
     conn = HTTPConnection(host, timeout=3)
     try:
-        conn.request("POST", path or "/feedback/" + parsed["state"][0], body=token,
-                     headers={"Origin": origin or "http://" + host})
+        conn.request("POST", path or "/feedback/" + parsed["state"][0], body=token, headers=headers)
         response = conn.getresponse()
         response.read()
         return response.status
@@ -118,12 +134,15 @@ def test_once_only_loopback_native_submit_and_status(dialog, project, kind, monk
     params = parse_qs(url.fragment)
     assert set(params) == {"state", "port", "lang"}
     assert "private" not in urls[0] and "files.example" not in urls[0]
-    assert _callback(params, "wrong", origin="https://other.example") == 403
-    assert _callback(params, "wrong", path="/feedback/other") == 403
-    assert _callback(params, "bad token") == 400
-    assert _callback(params, "x" * 2049) == 400
-    assert _callback(params, "native-token") == 204
-    assert _callback(params, "native-token") == 409
+    headers = _return_headers(params)
+    assert headers["X-Lin-K-Callback"] not in urls[0]
+    assert _callback(params, "wrong", {**headers, "Origin": "https://other.example"}) == 403
+    assert _callback(params, "wrong", {"Origin": headers["Origin"]}) == 403
+    assert _callback(params, "wrong", headers, path="/feedback/other") == 403
+    assert _callback(params, "bad token", headers) == 400
+    assert _callback(params, "x" * 2049, headers) == 400
+    assert _callback(params, "native-token", headers) == 204
+    assert _callback(params, "native-token", headers) == 409
     qtbot.waitUntil(lambda: bool(requests))
     assert len(requests) == 1
     report = requests[0][1]["report"]
@@ -143,6 +162,28 @@ def test_once_only_loopback_native_submit_and_status(dialog, project, kind, monk
     assert urls[-1] == f"https://github.com/karaoke-studio/{client.PROJECTS[project]}/issues/23"
     dialog._clear_history()
     assert not client.receipts()
+
+
+def test_portless_origin_requires_proof_and_exact_same_origin_document(dialog, monkeypatch, qtbot):
+    urls, sent = [], []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: urls.append(url.toString()) or True)
+    monkeypatch.setattr(dialog.client, "request", lambda *a, **kw: sent.append(kw["report"]))
+    _fill(dialog)
+    dialog.submit.click()
+    params = parse_qs(urlsplit(urls[0]).fragment)
+    headers = _return_headers(params)
+    referer = headers["Origin"] + "/feedback/" + params["state"][0]
+    headers.update({"Origin": "http://127.0.0.1", "Sec-Fetch-Site": "same-origin", "Referer": referer})
+    for wrong in (
+        {"Sec-Fetch-Site": "same-site"}, {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": ""},
+        {"Origin": "http://127.0.0.1:1"}, {"Origin": "null"}, {"X-Lin-K-Callback": "stale"},
+        {"Referer": referer + "other"}, {"Referer": ""},
+    ):
+        assert _callback(params, "ignored", {**headers, **wrong}) == 403
+    assert not sent
+    assert _callback(params, "accepted", headers) == 204
+    qtbot.waitUntil(lambda: bool(sent))
+    assert [report["turnstileToken"] for report in sent] == ["accepted"]
 
 
 @pytest.mark.parametrize("action", ["cancel", "close", "timeout", "browser_error"])

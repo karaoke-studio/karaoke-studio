@@ -16,11 +16,14 @@ from krok_helper.localization import sug_languages, tr
 from .feedback_client import FEEDBACK_URL
 
 
-def _return_page(nonce: str) -> bytes:
-    messages = [
-        tr("Settings", "验证结果已返回 Lin-K。请关闭此页，在应用中查看提交结果。"),
-        tr("Settings", "验证已取消或超时，请返回 Lin-K 重试。"),
-    ]
+def _return_page(nonce: str, proof: str) -> bytes:
+    messages = {
+        204: tr("Settings", "验证结果已返回 Lin-K。请关闭此页，在应用中查看提交结果。"),
+        400: tr("Settings", "验证结果不完整，请返回 Lin-K 重新验证。"),
+        403: tr("Settings", "Lin-K 未能确认验证来源，请返回应用，取消验证后重试。"),
+        409: tr("Settings", "本次验证已处理，请回到 Lin-K 查看提交结果。"),
+        0: tr("Settings", "无法连接到 Lin-K。请回到应用检查提交结果，避免重复提交。"),
+    }
     # A fragment is not sent in HTTP requests. Remove it before handing off
     # the token via a same-origin POST, even if verification has been cancelled.
     html = """<!doctype html><meta charset="utf-8"><title>Lin-K Lyrics</title>
@@ -31,15 +34,19 @@ const messages = %%MESSAGES%%;
 const token = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 async function deliver() {
-  if (!token) return false;
-  const response = await fetch(location.pathname, {method:'POST', body:decodeURIComponent(token)});
-  return response.ok;
+  if (!token) return 400;
+  const response = await fetch(location.pathname, {
+    method:'POST', mode:'same-origin', credentials:'omit',
+    headers:{'X-Lin-K-Callback':'%%PROOF%%'}, body:decodeURIComponent(token)
+  });
+  return response.status;
 }
-deliver().catch(() => false).then(ok => {
-  document.querySelector('p').textContent = messages[ok ? 0 : 1];
+deliver().catch(() => 0).then(status => {
+  document.querySelector('p').textContent = messages[status] || messages[0];
 });
 </script>"""
-    return html.replace("%%NONCE%%", nonce).replace("%%MESSAGES%%", json.dumps(messages).replace("<", "\\u003c")).encode()
+    html = html.replace("%%NONCE%%", nonce).replace("%%PROOF%%", proof)
+    return html.replace("%%MESSAGES%%", json.dumps(messages).replace("<", "\\u003c")).encode()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -69,8 +76,25 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(404)
         self._reply(200, self.server.page)
 
+    def _from_return_page(self):
+        # Only the local page receives this per-attempt proof. It never appears
+        # in the verification URL or leaves the loopback interface.
+        if self.headers.get("X-Lin-K-Callback") != self.server.proof:
+            return False
+        site = self.headers.get("Sec-Fetch-Site")
+        if site not in (None, "same-origin"):
+            return False
+        expected = "http://" + self.server.host
+        origin = self.headers.get("Origin")
+        if origin == expected:
+            return True
+        # Some browser setups strip the port from Origin. Only accept this
+        # specific case if the browser confirms the exact local document.
+        return (origin == "http://127.0.0.1" and site == "same-origin"
+                and self.headers.get("Referer") == expected + self.path)
+
     def do_POST(self):
-        if not self._matches() or self.headers.get("Origin") != "http://" + self.server.host:
+        if not self._matches() or not self._from_return_page():
             return self._reply(403)
         length = self.headers.get("Content-Length", "")
         if not (length.isascii() and length.isdecimal() and len(length) <= 4 and 0 < int(length) <= 2048):
@@ -94,7 +118,8 @@ class _LoopbackServer(ThreadingHTTPServer):
         self.host = f"127.0.0.1:{self.server_port}"
         self.state = secrets.token_hex(24)
         self.nonce = secrets.token_hex(16)
-        self.page = _return_page(self.nonce)
+        self.proof = secrets.token_hex(24)
+        self.page = _return_page(self.nonce, self.proof)
         self.lock = threading.Lock()
         self.used = False
         self.received = received
