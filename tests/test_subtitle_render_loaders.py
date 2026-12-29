@@ -1342,6 +1342,53 @@ def test_manual_refresh_then_hot_reload_uses_advanced_baseline(
     assert win._timing_track.lines[0].chars[0].start_ms == 1500
 
 
+def test_plain_sug_extra_keeps_role_on_new_line_after_manual_then_hot_reload(
+    qapp, monkeypatch, tmp_path
+):
+    """旧工程整份副源手动刷新新增行，后续仅改时间时保留该行的手工角色。"""
+    main, extra = tmp_path / "main.sug", tmp_path / "extra.sug"
+    _save_timing_sug(main, [("主", 1000, 1500)])
+    _save_timing_sug(extra, [("甲", 2000, 2500)])
+    win = _make_window(qapp, monkeypatch)
+    win._source_watcher.blockSignals(True)  # 明确控制手动刷新与热重载的顺序。
+    assert win._apply_project_data({
+        "subtitle_path": str(main),
+        "extra_subtitle_sources": [{"name": "副歌", "path": str(extra)}],
+    })
+    assert _pump_until(qapp, lambda: not win._watch_sync_inflight)
+    questions = []
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: questions.append(args) or False)
+    monkeypatch.setattr(mw.InfoBar, "success", lambda **kwargs: None)
+
+    _save_timing_sug(extra, [("甲", 2000, 2500), ("乙", 3000, 3500)])
+    assert _refresh_single_source(win, 1)
+    win._extra_sources[0].track.lines[1].chars[0].role_label = "应答"
+
+    _save_timing_sug(extra, [("甲", 2000, 2500), ("乙", 3100, 3600)])
+    _reload_and_wait(qapp, win, win._subtitle_source_key(extra))
+    assert not questions
+    char = win._extra_sources[0].track.lines[1].chars[0]
+    assert (char.text, char.start_ms, char.role_label) == ("乙", 3100, "应答")
+
+
+def test_manual_refresh_whole_sug_extra_uses_own_baseline_with_filtered_primary(
+    qapp, monkeypatch, tmp_path
+):
+    """同一文件的主字幕只选了甲，整份副字幕中的乙也能迁移手工角色。"""
+    sug = tmp_path / "song.sug"
+    _save_grouped_sug(sug, [("a", "甲", 1000, 1400), ("b", "乙", 2000, 2400)], [])
+    win = _make_window(qapp, monkeypatch)
+    assert win._apply_project_data({
+        "subtitle_path": str(sug),
+        "subtitle_sug_axis_singer_ids": ["a"],
+        "extra_subtitle_sources": [{"name": "整份", "path": str(sug)}],
+    })
+    win._extra_sources[0].track.lines[1].chars[0].role_label = "应答"
+    assert _refresh_single_source(win, 1)
+    char = win._extra_sources[0].track.lines[1].chars[0]
+    assert (char.text, char.role_label) == ("乙", "应答")
+
+
 def test_hot_reload_updates_plain_extra_on_grouped_sug(qapp, monkeypatch, tmp_path):
     """同路径挂整份（普通）副源时，分组文件的变化也要热重载到它。"""
     from krok_helper.subtitle_render.project.session import ExtraSubtitleSource
@@ -1636,6 +1683,46 @@ def test_project_reopen_restores_axis_filters_from_snapshot(qapp, monkeypatch, t
         "主字幕（主轴）", "副轴", "标题 1"
     ]
 
+
+def test_hot_reload_preserves_project_singer_filters_on_ungrouped_sug(qapp, monkeypatch, tmp_path):
+    """同一条 SUG 轴在工程里按歌手拆分后，改轴仍应分别更新两份字幕并保留手工角色。"""
+    sug = tmp_path / "song.sug"
+    _save_grouped_sug(sug, [("a", "甲", 1000, 1400), ("b", "乙", 2000, 2400)], [])
+    win = _make_window(qapp, monkeypatch)
+    assert win._apply_project_data({
+        "subtitle_path": str(sug),
+        "subtitle_sug_axis_singer_ids": ["a"],
+        "subtitle_sug_axis_name": "主唱",
+        "char_role_texts": [["甲"]],
+        "char_role_labels": [["副歌"]],
+        "extra_subtitle_sources": [
+            {
+                "name": "耳语",
+                "path": str(sug),
+                "sug_axis_singer_ids": ["b"],
+                "char_role_texts": [["乙"]],
+                "char_role_labels": [["应答"]],
+            },
+        ],
+    })
+    questions = []
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: questions.append(args) or False)
+    monkeypatch.setattr(mw.InfoBar, "success", lambda **kwargs: None)
+
+    _save_grouped_sug(sug, [("a", "甲", 1300, 1700), ("b", "乙", 2300, 2700)], [])
+    _reload_and_wait(qapp, win, win._subtitle_source_key(sug))
+
+    assert not questions
+    assert [
+        [(ch.text, ch.start_ms, ch.role_label) for line in track.lines for ch in line.chars]
+        for track in win._all_tracks()
+    ] == [[("甲", 1300, "副歌")], [("乙", 2300, "应答")]]
+    saved = win._current_project_data()
+    assert saved["subtitle_sug_axis_name"] == "主唱"
+    assert saved["subtitle_sug_axis_singer_ids"] == ["a"]
+    extra, = saved["extra_subtitle_sources"]
+    assert extra["name"] == "耳语"
+    assert extra["sug_axis_singer_ids"] == ["b"]
 
 def test_project_reopen_legacy_snapshot_without_axis_name(qapp, monkeypatch, tmp_path):
     """旧工程快照只有轴过滤、没有分组名 key：重开不得显示「主字幕（None）」。"""
