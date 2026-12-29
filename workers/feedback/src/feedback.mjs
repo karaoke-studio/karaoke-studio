@@ -1,3 +1,5 @@
+import { issueMarkdown } from './markdown.mjs';
+
 // The caller never supplies a GitHub repository name, API path or token scope.
 export const projects = new Map([
   ['lin-k', { name: 'Lin-K', repo: 'karaoke-studio/karaoke-studio', id: 1209503555 }],
@@ -24,7 +26,7 @@ const limits = {
 const allowed = new Set([...Object.keys(limits), 'project', 'type', 'publicConsent']);
 
 // Best effort only. The user must explicitly approve publication of the report.
-function redact(text) {
+export function redact(text) {
   return text
     .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{12,}/g, '[已隐藏]')
     .replace(/\b(?:bearer|basic)\s+[\w.+=/-]+/gi, '[已隐藏]')
@@ -65,7 +67,7 @@ export function parseSubmission(input, { withAttachments = false } = {}) {
   if (!withAttachments && !turnstileToken) throw new Problem(403, 'verification_required');
   if (withAttachments && turnstileToken) throw new Problem(400, 'invalid_fields');
   const kind = input.type === 'bug' ? '问题反馈' : '功能建议';
-  const sections = [marker, '### ' + kind, textBlock(redact(description))];
+  const sections = [marker, '### ' + kind, issueMarkdown(redact(description))];
   const info = [version && '软件版本  ' + version, platform && '运行环境  ' + platform].filter(Boolean);
   if (info.length) sections.push('### 环境', textBlock(redact(info.join('\n'))));
   if (logs) sections.push('### 诊断日志', textBlock(redact(logs)));

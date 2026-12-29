@@ -6,8 +6,8 @@ from http.client import HTTPConnection
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices, QTextCursor
 from qfluentwidgets import CheckBox, LineEdit, PlainTextEdit
 
 from krok_helper import localization
@@ -242,6 +242,93 @@ def test_native_lookup_pages_and_untrusted_text(dialog, monkeypatch):
     assert dialog.replies.toPlainText().count("<script>") == 2
     dialog.number.setText("24")
     assert dialog.replies.isHidden() and dialog.github.isHidden()
+
+
+def test_native_markdown_undo_preview_and_language_changes(dialog, qtbot, monkeypatch, tmp_path):
+    md = dialog.markdown
+    edit = dialog.description
+    _fill(dialog)
+    sample = tmp_path / "demo.zip"
+    sample.write_bytes(b"PK\x03\x04sample01234")
+    dialog.attachments.add_files([sample])
+    dialog.attachment_consent.setChecked(True)
+    edit.setPlainText("😀 Lin-K demo")
+    cursor = edit.textCursor()
+    cursor.setPosition(3)
+    cursor.setPosition(8, QTextCursor.MoveMode.KeepAnchor)
+    edit.setTextCursor(cursor)
+    md.buttons["bold"].click()
+    assert edit.toPlainText() == "😀 **Lin-K** demo"
+    assert edit.textCursor().selectedText() == "Lin-K"
+    edit.undo()
+    assert edit.toPlainText() == "😀 Lin-K demo"
+    edit.redo()
+    assert edit.toPlainText() == "😀 **Lin-K** demo"
+    edit.setTextCursor(edit.document().find("Lin-K"))
+    md.toggle.click()
+    assert md.preview.isVisible()
+    assert md.preview.toPlainText() == "😀 Lin-K demo"
+    assert md.preview.document().find("Lin-K").charFormat().fontWeight() >= 600
+    assert dialog._fields()["description"] == "😀 **Lin-K** demo"
+    dialog.resize(600, 500)
+    for lang in ("en_US", "ja_JP", "zh_CN"):
+        monkeypatch.setattr(localization, "_catalog", localization.load_catalog(lang) if lang != "zh_CN" else None)
+        dialog.retranslate_ui()
+        qtbot.wait(30)
+        assert md.toggle.text() == localization.tr("Settings", "编辑")
+        assert md.buttons["link"].accessibleName() == localization.tr("Settings", "插入链接")
+        assert md.toggle.geometry().right() < md.width()
+        assert dialog.attachment_consent.isChecked() and dialog.attachments.files
+        assert not md.buttons["bold"].isEnabled() and md.preview.isVisible()
+    md.toggle.click()
+    assert edit.textCursor().selectedText() == "Lin-K"
+    md.buttons["bold"].click()
+    assert edit.toPlainText() == "😀 Lin-K demo"
+    edit.setPlainText("x" * 5999)
+    md.buttons["italic"].click()
+    assert len(edit.toPlainText()) == 5999
+    assert "6000" in dialog.notice.text()
+
+
+@pytest.mark.parametrize(("action", "expected"), [
+    ("heading", "### step"), ("quote", "> step"), ("bullet", "- step"),
+    ("task", "- [ ] step"), ("ordered", "1. step"), ("strike", "~~step~~"),
+    ("inlineCode", "`step`"), ("fence", "```\nstep\n```"), ("link", "[step](https://)"),
+])
+def test_native_markdown_tools(dialog, action, expected):
+    dialog.description.setPlainText("step")
+    dialog.description.selectAll()
+    dialog.markdown.buttons[action].click()
+    assert dialog.description.toPlainText() == expected
+
+
+def test_native_markdown_never_loads_html_images_or_unsafe_urls(dialog, monkeypatch):
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    source = ("### Heading\n\n**bold** ＠name @user\n\n"
+              "![local](file:///sensitive.png) ![photo](https://example.org/photo.png) "
+              "<script>test</script> [bad](javascript:alert) [safe](https://docs.example.org/demo)\n\n"
+              "api_key=private")
+    dialog.description.setPlainText(source)
+    dialog.markdown.toggle.click()
+    preview = dialog.markdown.preview
+    html = preview.toHtml()
+    assert "<h3" in html and "<img" not in html and "javascript:" not in html
+    assert "photo" in preview.toPlainText() and "<script>test</script>" in preview.toPlainText()
+    assert "private" not in preview.toPlainText() and "＠user" in preview.toPlainText()
+    assert "docs.example.org" in preview.toPlainText()
+    assert not opened
+    for url in ("file:///tmp/demo", "http://example.org", "javascript:alert", "https://127.0.0.1",
+                "https://user:pass@example.org/a", "https://docs.example.org/?token=secret"):
+        preview.anchorClicked.emit(QUrl(url))
+    assert not opened
+    preview.anchorClicked.emit(QUrl("https://docs.example.org/demo"))
+    assert opened == ["https://docs.example.org/demo"]
+    assert dialog.description.toPlainText() == source
+    dialog.replies.show_replies([("Author", "```\n**code**"), ("Other", "**done**\n\n![private](file:///test)")])
+    assert "**code**" in dialog.replies.toPlainText()
+    assert "<img" not in dialog.replies.toHtml()
+    assert dialog.replies.document().find("done").charFormat().fontWeight() >= 600
 
 
 def test_request_encoding_and_redirects(monkeypatch):

@@ -84,8 +84,48 @@ progress { display:block; width:100%; height:8px; accent-color:var(--red); margi
 #result { margin-top:18px; overflow-wrap:anywhere }
 #state { color:var(--red); background:var(--tint); padding:3px 9px; border-radius:6px; font-size:13px }
 article { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
-article p { white-space:pre-wrap }
+.md-heading,.toolbar,#tools { display:flex; align-items:center }
+.md-heading,.toolbar { justify-content:space-between }
+.toolbar { flex-wrap:wrap; gap:4px; background:var(--back); padding:5px; border-bottom:1px solid var(--line) }
+.toolbar button { display:grid; place-items:center; font-size:14px; min-width:32px; min-height:30px; padding:3px 6px; border:0; border-radius:5px; background:transparent }
+.toolbar button:hover:enabled { color:var(--red); background:var(--surface) }
+.toolbar svg { width:17px; height:17px; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; fill:none }
+#tools { flex:1 1 auto; gap:1px; flex-wrap:wrap; min-width:0 }
+#togglePreview { color:var(--red); padding-inline:10px; margin-left:auto; font-size:13px; background:var(--surface); border:1px solid var(--line) }
+.md-field { border:1px solid var(--line); border-radius:9px; overflow:hidden; margin:5px 0 2px }
+.md-field:focus-within { border-color:var(--red) }
+#description { border:0; margin:0; outline:none; border-radius:0 }
+#preview { padding:10px 14px; min-height:148px; max-height:400px; overflow:auto }
+#preview:empty::before { content:attr(data-empty); color:var(--muted); font-size:14px }
+.markdown { line-height:1.65; overflow-wrap:anywhere }
+.markdown > :first-child { margin-top:0 }
+.markdown > :last-child { margin-bottom:0 }
+.markdown :is(h1,h2,h3,h4,h5,h6) { font-size:1.1em; margin:.85em 0 .4em; line-height:1.4 }
+.markdown h1 { font-size:1.4em }
+.markdown h2 { font-size:1.25em }
+.markdown p,.markdown ul,.markdown ol { margin:.5em 0 }
+.markdown ul,.markdown ol { padding-left:1.5em }
+.markdown li.task { list-style:none }
+.task input { margin:0 .5em 0 -1.4em; vertical-align:middle }
+.markdown blockquote { margin:8px 0; padding:1px 12px; border-left:3px solid var(--red); color:var(--muted) }
+.markdown pre,.markdown code { font: .92em/1.55 ui-monospace,Consolas,monospace; background:var(--back); border-radius:5px; padding:2px 5px }
+.markdown pre { overflow:auto; padding:12px; margin:.65em 0 }
+.markdown pre code { font:inherit; padding:0 }
+.markdown table { display:block; width:max-content; max-width:100%; overflow:auto; border-collapse:collapse }
+.markdown :is(td,th) { border:1px solid var(--line); padding:5px 10px }
+.markdown th { background:var(--back) }
+.markdown .right { text-align:right }
+.markdown .center { text-align:center }
+.markdown .left { text-align:left }
+.markdown hr { border:0; border-top:1px solid var(--line) }
+article .markdown { margin-top:6px; overflow:auto }
 footer { margin-top:16px; text-align:center }
+@media(max-width:540px) {
+  .toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end }
+  #tools { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); max-width:288px }
+  #tools button { min-width:0; padding-inline:2px; min-height:34px }
+  #togglePreview { min-height:34px; padding-inline:7px }
+}
 @media(max-width:520px) {
   nav,main { width:calc(100% - 24px) }
   main { padding-top:18px }
@@ -126,7 +166,30 @@ footer { margin-top:16px; text-align:center }
         <label><span data-text="type"></span><select name="type"><option value="bug" data-text="bug"></option><option value="feature" data-text="feature"></option></select></label>
       </div>
       <label><span data-text="title"></span><small id="titleCount"></small><input name="title" required minlength="3" maxlength="120" data-hint="titleHint"></label>
-      <label><span data-text="description"></span><small id="descriptionCount"></small><textarea name="description" required minlength="8" maxlength="6000" rows="5"></textarea></label>
+      <div>
+        <div class="md-heading"><label for="description" data-text="description"></label><small id="descriptionCount"></small></div>
+        <div class="md-field">
+          <div class="toolbar">
+            <fieldset id="tools">
+              <button type="button" data-format="heading">H</button>
+              <button type="button" data-format="bold"><b>B</b></button>
+              <button type="button" data-format="italic"><i>I</i></button>
+              <button type="button" data-format="strike"><s>S</s></button>
+              <button type="button" data-format="quote"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3v14M7 5h10M7 10h8M7 15h6"/></svg></button>
+              <button type="button" data-format="bullet"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h.3M3 10h.3M3 15h.3M7 5h10M7 10h10M7 15h10"/></svg></button>
+              <button type="button" data-format="ordered"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 4l1.5-1v5M2 12c1-2 4-1 2.5 1L2 16h3M8 5h9M8 10h9M8 15h9"/></svg></button>
+              <button type="button" data-format="task"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="m6 10 3 3 5-6"/></svg></button>
+              <button type="button" data-format="inlineCode">&lt;/&gt;</button>
+              <button type="button" data-format="fence"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="1.5" y="3" width="17" height="14" rx="2"/><path d="m5 7 3 3-3 3m6 0h4"/></svg></button>
+              <button type="button" data-format="link"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m8 6 2-2a4.2 4.2 0 0 1 6 6l-2 2m-2 2-2 2a4.2 4.2 0 0 1-6-6l2-2m1 6 7-7"/></svg></button>
+            </fieldset>
+            <button type="button" id="togglePreview" aria-pressed="false" aria-controls="preview" data-text="preview"></button>
+          </div>
+          <textarea id="description" name="description" required minlength="8" maxlength="6000" rows="5" aria-describedby="mdHint"></textarea>
+          <div id="preview" class="markdown" hidden tabindex="0"></div>
+        </div>
+        <small id="mdHint" data-text="mdHint"></small>
+      </div>
       <details><summary data-text="extra"></summary>
         <div class="extra">
           <div class="row">

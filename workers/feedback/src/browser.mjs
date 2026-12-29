@@ -1,6 +1,7 @@
 import { Batch, request, selectFiles } from './browser-upload.mjs';
 import { maxFiles, MiB } from './file-policy.mjs';
 import { parseSubmission } from './feedback.mjs';
+import { initMarkdown, renderMarkdown } from './browser-markdown.mjs';
 
 const byId = id => document.getElementById(id);
 const send = byId('send'), query = byId('query');
@@ -25,6 +26,14 @@ function translate() {
   language.setAttribute('aria-label', t('language'));
   document.querySelectorAll('[data-text]').forEach(el => label(el, el.dataset.text, el.dataset.number));
   document.querySelectorAll('[data-hint]').forEach(el => el.placeholder = t(el.dataset.hint));
+  document.querySelectorAll('[data-format]').forEach(el => {
+    const key = el.dataset.format;
+    el.title = t(key === 'link' ? 'mdLink' : key);
+    el.setAttribute('aria-label', el.title);
+  });
+  byId('tools').setAttribute('aria-label', t('tools'));
+  byId('preview').setAttribute('aria-label', t('previewName'));
+  byId('preview').dataset.empty = t('emptyPreview');
   document.querySelector('nav').setAttribute('aria-label', t('center'));
   updateHint();
   updateCounts();
@@ -152,14 +161,15 @@ async function showFeedback(project, number, page = 1, submitted = false) {
     }
     for (const reply of item.comments) {
       const article = document.createElement('article');
-      const meta = document.createElement('small'), body = document.createElement('p');
+      const meta = document.createElement('small'), body = document.createElement('div');
       if (reply.maintainer) {
         const member = document.createElement('span');
         label(member, 'member');
         meta.append(member, ' · ');
       }
       meta.append(reply.author + ' · ' + new Date(reply.createdAt).toLocaleString());
-      body.textContent = reply.body;
+      body.className = 'markdown';
+      renderMarkdown(body, reply.body);
       article.append(meta, body);
       comments.append(article);
     }
@@ -456,5 +466,6 @@ send.onsubmit = async event => {
   await showFeedback(report.project, item.number, 1, true);
 };
 
+initMarkdown(send, t, label);
 translate();
 renderTab();

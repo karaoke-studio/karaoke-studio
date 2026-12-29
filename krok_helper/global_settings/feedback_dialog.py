@@ -61,6 +61,7 @@ from krok_helper.ui_motion import (
 
 from .feedback_attachments import AttachmentPicker
 from .feedback_client import PROJECTS, FeedbackClient, receipts, save_receipts, validate
+from .feedback_markdown import MarkdownEditor, MarkdownView
 from .feedback_upload import FeedbackUploader, UploadBatch
 from .feedback_verification import Verification
 from .feedback_video import VideoCompressor
@@ -144,7 +145,7 @@ def _edit(limit=None, hint=None, *, height=None):
     return edit
 
 
-def _field(label, control, *, limit=None):
+def _field(label, control, *, limit=None, body=None):
     column = QVBoxLayout()
     column.setSpacing(5)
     caption = StrongBodyLabel()
@@ -167,7 +168,7 @@ def _field(label, control, *, limit=None):
         control.textChanged.connect(update_count)
         update_count()
     column.addLayout(header)
-    column.addWidget(control, 1 if isinstance(control, PlainTextEdit) else 0)
+    column.addWidget(body if body is not None else control, 1 if isinstance(control, PlainTextEdit) else 0)
     return column
 
 
@@ -274,7 +275,11 @@ class FeedbackDialog(ModelessDialog):
         self.description.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.kind.currentIndexChanged.connect(self._description_hint)
         self._description_hint()
-        form.addLayout(_field("详细描述", self.description, limit=6000), 1)
+        self.markdown = MarkdownEditor(
+            self.description, lambda: self._message("添加格式后将超过 6000 字，请先缩短描述。", "error"),
+        )
+        self.markdown.toggle.clicked.connect(lambda: self.editor.ensureWidgetVisible(self.markdown, 0, 6))
+        form.addLayout(_field("详细描述", self.description, limit=6000, body=self.markdown), 1)
         self.attachments = AttachmentPicker()
         form.addWidget(self.attachments)
         self.attachments.rejected.connect(lambda code: self._message(_ERRORS[code], "error"))
@@ -343,9 +348,7 @@ class FeedbackDialog(ModelessDialog):
         self.subject.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.subject.hide()
         layout.addWidget(self.subject)
-        self.replies = PlainTextEdit()
-        self.replies.setReadOnly(True)
-        style_inset_edit(self.replies)
+        self.replies = MarkdownView()
         _bind(self.replies.setAccessibleName, "反馈回复")
         self.replies.hide()
         self.empty = _label("选择项目，输入提交成功时获得的反馈编号。", hint=True)
@@ -432,6 +435,12 @@ class FeedbackDialog(ModelessDialog):
 
     def _update_notice_theme(self):
         self.notice.set_role(self.notice.role)
+        if hasattr(self, "markdown") and not self.markdown.preview.isHidden():
+            scroll = self.markdown.preview.verticalScrollBar()
+            position = scroll.value()
+            self.markdown.preview.show_preview(self.description.toPlainText())
+            scroll.setValue(position)
+        self._show_replies()
 
     def _message(self, source, role=None, **fields):
         self.notice.set_role(role)
@@ -443,7 +452,7 @@ class FeedbackDialog(ModelessDialog):
         self.tabs.setEnabled(not phase)
         # Keep the scroll area usable while files are being sent.
         self.stack.setEnabled(phase != "read")
-        for control in (self.project, self.kind, self.title, self.description, self.expand,
+        for control in (self.project, self.kind, self.title, self.markdown, self.expand,
                         self.fill, self.extra, self.attachment_consent, self.consent):
             control.setEnabled(not phase)
         self.attachments.set_locked(bool(phase))
@@ -692,6 +701,7 @@ class FeedbackDialog(ModelessDialog):
         key = f"{project}/{number}"
         saved = save_receipts([key, *(item for item in receipts() if item != key)])
         self._refresh_receipts()
+        self.markdown.set_editing(True)
         for edit in (self.title, self.description, self.version, self.platform, self.logs, self.link):
             edit.clear()
         self.consent.setChecked(False)
@@ -741,14 +751,13 @@ class FeedbackDialog(ModelessDialog):
         for reply in self._comments:
             date = QDateTime.fromString(reply["createdAt"], Qt.DateFormat.ISODate).toLocalTime()
             member = "  ·  " + tr("Settings", "项目成员") if reply.get("maintainer") else ""
-            messages.append(f"{reply['author']}{member}  ·  {date.toString('yyyy-MM-dd HH:mm')}\n{reply['body']}")
-        position = self.replies.verticalScrollBar().value()
+            author = f"{reply['author']}{member}  ·  {date.toString('yyyy-MM-dd HH:mm')}"
+            messages.append((author, reply["body"]))
         self.empty.setVisible(not messages)
         self.replies.setVisible(bool(messages))
         if not messages:
             _bind(self.empty.setText, "暂时没有回复。")
-        self.replies.setPlainText("\n\n".join(messages))
-        self.replies.verticalScrollBar().setValue(position)
+        self.replies.show_replies(messages)
 
     def _open_issue(self):
         repo = PROJECTS[self.target.currentData()]

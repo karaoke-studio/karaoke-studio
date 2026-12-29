@@ -245,3 +245,67 @@ test('oversized MP4 is compressed in-browser, retaining video and audio. A small
     assert(await input.computeDuration() >= 1.95);
   } finally { input.dispose(); }
 });
+
+test('formatting and preview are local, reversible and preserve selected files and raw Markdown across languages', async t => {
+  const { page, calls } = await open(t);
+  await page.setInputFiles('#picker', zip);
+  await page.check('#attachmentConsent');
+  const editor = page.locator('#description');
+  await editor.fill('😀 Lin-K demo');
+  await editor.evaluate(el => el.setSelectionRange(3, 8));
+  await page.click('[data-format=bold]');
+  assert.equal(await editor.inputValue(), '😀 **Lin-K** demo');
+  await page.click('[data-format=bold]');
+  assert.equal(await editor.inputValue(), '😀 Lin-K demo');
+  await editor.fill('Step 1\nStep 2');
+  await editor.selectText();
+  await page.click('[data-format=ordered]');
+  assert.equal(await editor.inputValue(), '1. Step 1\n2. Step 2');
+  const raw = '### Steps\n\n**Lin-K** _test_ `demo.mp4`\n\n- [x] one\n- [ ] two\n\n' +
+    '![screenshot](https://example.org/img) [bad](javascript:alert) [safe](https://github.com/karaoke-studio) ' +
+    '<img src=x onerror="alert(1)"> @name\n\n~~~js\nconst n = 1;\n~~~';
+  await editor.fill(raw);
+  await page.click('#togglePreview');
+  await page.selectOption('#language', 'ja');
+  assert.equal(await page.textContent('#togglePreview'), '編集');
+  assert.equal(await page.textContent('#preview strong'), 'Lin-K');
+  assert.equal(await page.textContent('#preview h3'), 'Steps');
+  assert.equal(await page.locator('#preview input:disabled').count(), 2);
+  assert.equal(await page.locator('#preview img, #preview script').count(), 0);
+  assert.equal(await page.locator('#preview a').count(), 1);
+  assert.equal(await page.textContent('#preview pre code'), 'const n = 1;');
+  assert.match(await page.textContent('#preview'), /＠name/);
+  await page.click('#togglePreview');
+  assert.equal(await editor.inputValue(), raw);
+  assert.equal(await page.isChecked('#attachmentConsent'), true);
+  assert.equal(calls.length, 0);
+  await page.click('#togglePreview');
+  await page.click('#publish');
+  await page.waitForSelector('#result');
+  assert.equal(calls.find(c => c.path === '/v1/feedback').body.description, raw);
+  await page.click('#newTab');
+  assert.equal(await editor.isVisible(), true);
+  assert.equal(await editor.inputValue(), '');
+});
+
+test('Markdown replies render isolated lists, links and tables, with no active HTML or images', async t => {
+  const { page } = await open(t, async (route, call) => {
+    if (call.method !== 'GET') return;
+    const replies = ['```\n**literal**', '**fix**\n\n> Status\n\n| a | b |\n|---|---|\n| 1 | 2 |',
+      '![bad](https://example.org/test.png) <script>alert(1)</script> [not safe](file:///a) [help](https://docs.example.org/a)'];
+    await route.fulfill({ json: { number: 17, state: 'closed', title: 'Markdown', url: root,
+      comments: replies.map(body => ({ author: 'helper', maintainer: true, body, createdAt: '2026-01-01' })),
+    } });
+    return true;
+  });
+  await page.click('#statusTab');
+  await page.fill('[name=number]', '17');
+  await page.click('#query [type=submit]');
+  await page.waitForSelector('#result');
+  assert.equal(await page.textContent('article pre code'), '**literal**');
+  assert.equal(await page.textContent('article strong'), 'fix');
+  assert.equal(await page.locator('article table td').count(), 2);
+  assert.equal(await page.locator('article a').count(), 1);
+  assert.equal(await page.locator('article img, article script').count(), 0);
+  assert.match(await page.textContent('#comments'), /<script>alert\(1\)<\/script>/);
+});

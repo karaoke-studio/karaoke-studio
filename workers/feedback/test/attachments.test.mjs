@@ -204,12 +204,13 @@ test('single verification covers a batch, retries reuse the asset, only canonica
   assert.equal((await f.submit({ publicConsent: false })).status, 400);
   assert.equal((await f.submit({ turnstileToken: 'also' })).status, 400);
   assert.equal(f.posts.length, 0);
-  const result = await f.submit();
+  const result = await f.submit({ description: '**Repro**\n\n~~~txt\nunclosed' });
   assert.equal(result.status, 201);
   assert.equal((await result.json()).number, 17);
   assert.equal(f.releases[0].draft, false);
   assert.equal(f.verified, 1);
   const { body } = f.posts[0];
+  assert(body.includes('**Repro**\n\n```txt\nunclosed\n```\n\n### 私有附件'));
   for (const name of ['attachment-1.zip', 'attachment-2.mp4']) {
     assert(body.includes('https://github.com/karaoke-studio/feedback-attachments/releases/download/' +
       f.releases[0].tag_name + '/' + name));

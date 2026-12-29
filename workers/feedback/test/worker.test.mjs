@@ -185,15 +185,45 @@ test('only accepts explicit public, bounded JSON for the two projects', async ()
   assert.equal(calls.length, 0);
 });
 
-test('redacts common secrets and user paths; Markdown is displayed as plain text', () => {
+test('redacts common secrets and user paths, while keeping images and mentions inert', () => {
   const { issue } = parseSubmission({ ...form, title: '请 @someone 帮忙',
     description: 'x@y.example\n\n![x](https://host.test) @everyone',
     logs: 'C:\\Users\\Jane\\Desktop\\file.mp4\nAuthorization: Bearer private123\napi_key=hidden',
     attachmentUrl: 'https://files.example.org/example.zip' });
   assert.doesNotMatch(issue.title, /@/);
   assert.doesNotMatch(issue.body, /x@y|Jane|private123|hidden/);
-  assert.match(issue.body, /\n    !\[x\]/);
+  assert.match(issue.body, /x ＠everyone/);
+  assert.doesNotMatch(issue.body, /host\.test|@everyone|!\[x\]/);
   assert.match(issue.body, /    https:\/\/files.example.org\/example.zip/);
+});
+
+test('formats the public description, closes an unfinished fence and keeps diagnostics literal', () => {
+  const description = [
+    '### Steps', '1. **Start**', '2. _Open_ `demo.mp4`', '', '> ~~old~~', '',
+    '- [x] Done', '- [ ] Waiting', '', '| File | Size |', '| --- | --- |', '| demo | 1 |',
+    '', '[Manual](https://docs.example.org/guide)', '', '```js', 'const test = 1;',
+  ].join('\n');
+  const { issue } = parseSubmission({ ...form, description, version: '4.5.0', logs: '### debug\n**literal**' });
+  for (const part of ['### Steps', '1. **Start**', '2. *Open* `demo.mp4`', '> ~~old~~',
+    '- [x] Done\n- [ ] Waiting', '| demo | 1 |', '[Manual](<https://docs.example.org/guide>) (docs.example.org)',
+    '```js\nconst test = 1;\n```\n\n### 环境', '### 诊断日志\n\n    ### debug\n    **literal**']) {
+    assert(issue.body.includes(part), part);
+  }
+});
+
+test('public Markdown cannot publish embedded resources, hidden destinations or clickable unsafe links', () => {
+  const description = [
+    '![photo][ref] [good](https://github.com/karaoke-studio) [bad][badref]',
+    '[bad](javascript:alert) [local](file:///tmp) [loopback](https://127.0.0.1/)',
+    '[bad](http://example.org) [x](https://user:pass@example.org/file) [other](https://hidden.local)',
+    '![nested](https://private.example/pixel) @alice <img src="example">',
+    '', '[ref]: https://images.example/test', '[badref]: data:text/abc', '',
+    '~~~mermaid', 'test', '~~~',
+  ].join('\n');
+  const { issue } = parseSubmission({ ...form, description });
+  assert.match(issue.body, /github\.com\/karaoke-studio/);
+  assert.match(issue.body, /＠alice &lt;img src="example"&gt;/);
+  assert.doesNotMatch(issue.body, /@alice|!\[|<img|```mermaid|private\.example|images\.example|data:text|javascript:|file:\/\/|127\.0\.0\.1|http:\/\/example|hidden\.local|user:pass/);
 });
 
 test('fails closed on absent, invalid, expired, foreign or wrong-action challenge', async () => {
