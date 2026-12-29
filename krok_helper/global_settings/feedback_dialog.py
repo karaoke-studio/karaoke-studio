@@ -16,6 +16,7 @@ from PyQt6.QtGui import QDesktopServices, QRegularExpressionValidator
 from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -51,12 +52,18 @@ from krok_helper.ui_kit import CardWidget, StyledComboBox
 from krok_helper.ui_motion import (
     ActionButton,
     PrimaryActionButton,
+    TaskProgressBar,
     TaskStatusLabel,
     reveal_content,
 )
 
+from .feedback_attachments import AttachmentPicker
 from .feedback_client import PROJECTS, FeedbackClient, receipts, save_receipts, validate
+from .feedback_upload import FeedbackUploader, UploadBatch
 from .feedback_verification import Verification
+
+# These final POST errors are guaranteed to precede publication on the relay.
+_BEFORE_PUBLICATION = ("invalid_fields", "invalid_link", "too_large", "rate_limited", "consent_required")
 
 _ERRORS = {
     "invalid_fields": "标题需 3 至 120 字，描述需 8 至 6000 字，日志最多 8000 字。请移除密钥和异常字符。",
@@ -75,6 +82,18 @@ _ERRORS = {
     "not_found": "找不到反馈。请核对项目和编号，只能查询通过反馈中心提交的内容。",
     "submission_uncertain": "未能确认提交结果。请先检查项目的 Issues，避免重复提交。",
     "network": "查询失败，请检查网络后重试。",
+    "attachment_count": "每条反馈最多添加 5 个附件。",
+    "attachment_duplicate": "这个文件已在附件列表中。",
+    "attachment_type": "请选择有效的 PNG、JPEG、GIF、WebP、ZIP 或 MP4 文件。",
+    "attachment_too_large": "每张图片最多 10 MiB，每个 ZIP 或 MP4 最多 50 MiB，合计最多 80 MiB。",
+    "attachment_unreadable": "无法读取附件，请检查文件是否存在并可访问。",
+    "attachment_changed": "附件已更改，请移除后重新添加。",
+    "attachment_mismatch": "附件校验失败，请移除后重新添加。",
+    "attachment_conflict": "服务器仍在处理上一次上传，请稍后重试。",
+    "attachment_interrupted": "附件上传中断，请检查网络后重试。反馈尚未提交。",
+    "upload_expired": "上传已过期，请重新验证并上传附件。",
+    "invalid_upload": "上传会话已失效，请重新验证。",
+    "upload_claimed": "未能确认提交结果。请先检查项目的 Issues，避免重复提交。",
 }
 
 
@@ -113,6 +132,8 @@ def _edit(limit=None, hint=None, *, height=None):
         edit.setClearButtonEnabled(True)
     if hint:
         _bind(edit.setPlaceholderText, hint)
+    # A file dropped over a public text field must never insert its local path.
+    edit.setAcceptDrops(False)
     style_inset_edit(edit)
     return edit
 
@@ -140,7 +161,7 @@ def _field(label, control, *, limit=None):
         control.textChanged.connect(update_count)
         update_count()
     column.addLayout(header)
-    column.addWidget(control)
+    column.addWidget(control, 1 if isinstance(control, PlainTextEdit) else 0)
     return column
 
 
@@ -155,13 +176,18 @@ class FeedbackDialog(ModelessDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         _bind(self.setWindowTitle, "Lin-K · 反馈中心")
-        self.resize(720, min(660, self.screen().availableGeometry().height() - 90))
+        self.resize(740, min(752, self.screen().availableGeometry().height() - 90))
         self.setMinimumSize(600, 500)
+        self.setAcceptDrops(True)
         self.verification = Verification(self)
         self.verification.verified.connect(self._verified)
         self.verification.failed.connect(self._error)
-        self.finished.connect(self._cancel_verification)
-        QApplication.instance().aboutToQuit.connect(self.verification.cancel)
+        self.finished.connect(self._cancel)
+        QApplication.instance().aboutToQuit.connect(self._cancel)
+        self.uploader = FeedbackUploader(self)
+        self.uploader.progress.connect(self._upload_progress)
+        self.uploader.finished.connect(self._upload_finished)
+        self._batch: UploadBatch | None = None
         self.client = FeedbackClient(self)
         self.client.finished.connect(self._response)
         self._phase = ""
@@ -188,8 +214,13 @@ class FeedbackDialog(ModelessDialog):
         self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.notice.hide()
         outer.addWidget(self.notice)
+        self.progress = TaskProgressBar()
+        self.progress.setRange(0, 100)
+        _bind(self.progress.setAccessibleName, "附件上传进度")
+        self.progress.hide()
+        outer.addWidget(self.progress)
         self.submit = _button(FIF.SEND, "验证并提交", self._submit, primary=True)
-        self.cancel = _button(FIF.CANCEL, "取消验证", self._cancel_verification)
+        self.cancel = _button(FIF.CLOSE, "取消验证", self._cancel)
         self.cancel.hide()
         self.search = _button(FIF.SEARCH, "查询反馈", self._query, primary=True)
         close = ActionButton(self)
@@ -229,10 +260,16 @@ class FeedbackDialog(ModelessDialog):
         form.addLayout(row)
         self.title = _edit(120, "用一句话概括问题或建议")
         form.addLayout(_field("标题", self.title, limit=120))
-        self.description = _edit(height=112)
+        self.description = _edit(height=106)
+        self.description.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.kind.currentIndexChanged.connect(self._description_hint)
         self._description_hint()
         form.addLayout(_field("详细描述", self.description, limit=6000), 1)
+        self.attachments = AttachmentPicker()
+        form.addWidget(self.attachments)
+        self.attachments.rejected.connect(lambda code: self._message(_ERRORS[code], "error"))
+        self.attachments.changed.connect(self._selection_changed)
+        self.project.currentIndexChanged.connect(self._selection_changed)
         self.expand = _button(FIF.CHEVRON_RIGHT_MED, "版本、日志和附件链接（选填）", self._toggle_extra)
         self.expand.setIconSize(QSize(12, 12))
         disclosure = QHBoxLayout()
@@ -256,13 +293,18 @@ class FeedbackDialog(ModelessDialog):
         extra.addLayout(_field("错误日志", self.logs, limit=8000))
         self.link = _edit(1000, "https://")
         extra.addLayout(_field("公开分享链接", self.link))
-        extra.addWidget(_label("截图、ZIP 或 MP4 请先上传到自己的网盘。任何人都能看到这里填写的链接。", hint=True))
+        extra.addWidget(_label("这里填写的分享链接会在 Issue 中公开。", hint=True))
         form.addWidget(self.extra)
         self.extra.hide()
+        self.attachment_consent = CheckBox()
+        _bind(self.attachment_consent.setText, "同意将附件上传至 GitHub 私有仓库，仅授权维护者可访问，保留 30 天。")
+        panel_layout.addWidget(self.attachment_consent)
+        self.attachment_consent.hide()
         self.consent = CheckBox()
-        _bind(self.consent.setText, "我已移除个人信息和密钥，同意将以上内容公开到 GitHub。")
+        _bind(self.consent.setText, "我已移除敏感信息，同意在 GitHub 公开反馈文字、日志和分享链接。")
         panel_layout.addWidget(self.consent)
-        panel_layout.addWidget(_label("提交时会打开系统浏览器完成人机验证。验证通过后，应用将自动提交。", hint=True))
+        self.verify_hint = _label("提交时会打开系统浏览器完成人机验证。验证通过后，应用将自动提交。", hint=True)
+        panel_layout.addWidget(self.verify_hint)
 
     def _build_lookup(self):
         page = CardWidget(padding=(18, 16, 18, 16))
@@ -315,7 +357,31 @@ class FeedbackDialog(ModelessDialog):
         self.stack.setCurrentIndex(0 if key == "write" else 1)
         self.submit.setVisible(key == "write")
         self.search.setVisible(key == "status")
+        self.cancel.setVisible(key == "write" and self._batch is not None)
         self.notice.hide()
+
+    def _accept_files(self, event):
+        urls = event.mimeData().urls()
+        if (self._phase or self.stack.currentIndex() != 0 or not urls
+                or not event.possibleActions() & Qt.DropAction.CopyAction
+                or not all(url.isLocalFile() and url.toLocalFile() for url in urls)):
+            event.ignore()
+            return False
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        return True
+
+    def dragEnterEvent(self, event):
+        self.attachments.highlight(self._accept_files(event))
+
+    def dragLeaveEvent(self, event):
+        self.attachments.highlight(False)
+        event.accept()
+
+    def dropEvent(self, event):
+        self.attachments.highlight(False)
+        if self._accept_files(event):
+            self.attachments.add_files([url.toLocalFile() for url in event.mimeData().urls()])
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -365,10 +431,43 @@ class FeedbackDialog(ModelessDialog):
     def _busy(self, phase):
         self._phase = phase
         self.tabs.setEnabled(not phase)
-        self.stack.setEnabled(not phase)
+        # Keep the scroll area usable while files are being sent.
+        self.stack.setEnabled(phase != "read")
+        for control in (self.project, self.kind, self.title, self.description, self.expand,
+                        self.fill, self.extra, self.attachment_consent, self.consent):
+            control.setEnabled(not phase)
+        self.attachments.set_locked(bool(phase))
         self.submit.setEnabled(not phase)
         self.search.setEnabled(not phase)
-        self.cancel.setVisible(phase == "verify")
+        self.progress.setVisible(phase == "upload" or (phase == "submit" and self._batch is not None))
+        retry = not phase and self._batch is not None
+        self.verify_hint.setVisible(not phase and not (retry and self._batch.ticket))
+        self.cancel.setVisible(phase in ("verify", "upload") or (retry and self.stack.currentIndex() == 0))
+        _bind(self.cancel.setText, "取消验证" if phase == "verify" else "取消上传")
+        action = "验证并提交"
+        if retry:
+            action = "重试提交" if self._batch.completed == len(self._batch.files) else "重试上传"
+        _bind(self.submit.setText, action)
+        self.submit.setIcon(FIF.SYNC if retry else FIF.SEND)
+
+    def _selection_changed(self):
+        self.attachment_consent.setChecked(False)
+        self.attachment_consent.setVisible(bool(self.attachments.files))
+        if self._batch:
+            self._discard_upload()
+            self._busy("")
+        self.notice.hide()
+        if self.attachments.files:
+            QTimer.singleShot(0, self._reveal_files)
+
+    def _reveal_files(self):
+        self.editor.ensureWidgetVisible(self.attachments, 0, 6)
+
+    def _discard_upload(self):
+        batch, self._batch = self._batch, None
+        if batch:
+            self.uploader.cancel(batch)
+            self.attachments.show_status()
 
     def _error(self, code):
         self._pending = None
@@ -383,27 +482,98 @@ class FeedbackDialog(ModelessDialog):
         if error:
             self._error(error)
             return
+        if self.attachments.files and not self.attachment_consent.isChecked():
+            self._message("请先确认同意上传私有附件。", "error")
+            self.attachment_consent.setFocus()
+            return
         self._pending = fields
+        if self._batch:
+            if self._batch.ticket and not self._batch.expired():
+                if self._batch.completed == len(self._batch.files):
+                    self._send_report()
+                else:
+                    self._start_upload()
+                return
+            self._discard_upload()
         self._busy("verify")
         self._message("请在系统浏览器中完成验证。返回后将自动提交。")
         self.verification.start()
 
-    def _cancel_verification(self):
+    def _cancel(self):
         if self._phase == "verify":
             self.verification.cancel()
             self._pending = None
             self._busy("")
             self._message("已取消验证，反馈尚未提交。")
+        elif self._batch and self._phase != "submit":
+            self._discard_upload()
+            self._pending = None
+            self._busy(self._phase if self._phase == "read" else "")
+            if self.stack.currentIndex() == 0:
+                self._message("已取消上传，反馈尚未提交。所选文件已保留。")
 
     def _verified(self, token):
         if self._phase != "verify":
             return
+        if self.attachments.files:
+            self._batch = UploadBatch(self._pending["project"], self.attachments.files)
+            self._start_upload(token)
+        else:
+            self._send_report(token)
+        self.raise_()
+        self.activateWindow()
+
+    def _start_upload(self, token=""):
+        self._busy("upload")
+        self._last_progress = None
+        self.progress.setValue(0)
+        self._message("正在准备附件…", "processing")
+        QTimer.singleShot(0, self._reveal_files)
+        self.uploader.start(self._batch, token)
+
+    def _upload_progress(self, batch, index, sent):
+        if batch is not self._batch or self._phase != "upload":
+            return
+        total = sum(f.size for f in batch.files)
+        current = sum(f.size for f in batch.files[:index]) + sent
+        # Reserve 100% for the relay's last acknowledgement.
+        percent = min(99, current * 100 // total)
+        file_percent = sent * 100 // batch.files[index].size
+        if self._last_progress == (index, file_percent, percent):
+            return
+        self._last_progress = (index, file_percent, percent)
+        self.attachments.show_progress(index, file_percent)
+        self.progress.setValue(percent)
+        self._message("正在上传附件 {current} / {total}  ·  总进度 {percent}%", "processing",
+                      current=index + 1, total=len(batch.files), percent=percent)
+
+    def _upload_finished(self, batch, error):
+        # Cancel/close can arrive after the last PUT but before this queued signal.
+        if batch is not self._batch or self._phase != "upload":
+            return
+        if error or not batch.ticket or batch.completed != len(batch.files):
+            if error in ("invalid_upload", "upload_expired", "upload_claimed"):
+                self._batch = None
+                self.attachments.show_status()
+            elif error in ("attachment_changed", "attachment_mismatch"):
+                self._discard_upload()
+                self.attachments.show_status(failed=batch.current)
+            else:
+                self.attachments.show_status(batch.completed, failed=batch.current)
+            self._error(error if error in _ERRORS else "attachment_interrupted")
+            return
+        self.progress.setValue(100)
+        self.attachments.show_status(batch.completed)
+        self._send_report()
+
+    def _send_report(self, token=""):
         fields, self._pending = self._pending, None
         self._busy("submit")
         self._message("正在提交…")
-        self.client.request(fields["project"], report={**fields, "turnstileToken": token})
-        self.raise_()
-        self.activateWindow()
+        if self._batch:
+            self.client.request(fields["project"], report=fields, upload_token=self._batch.ticket)
+        else:
+            self.client.request(fields["project"], report={**fields, "turnstileToken": token})
 
     def _refresh_receipts(self):
         self.recent.clear()
@@ -472,6 +642,7 @@ class FeedbackDialog(ModelessDialog):
         for edit in (self.title, self.description, self.version, self.platform, self.logs, self.link):
             edit.clear()
         self.consent.setChecked(False)
+        self.attachments.clear()
         if not self.extra.isHidden():
             self._toggle_extra()
         self.editor.verticalScrollBar().setValue(0)
@@ -486,6 +657,10 @@ class FeedbackDialog(ModelessDialog):
 
     def _response(self, data):
         phase = self._phase
+        if phase == "submit" and self._batch and data.get("error") not in _BEFORE_PUBLICATION:
+            # Never DELETE or replay a possibly completed final POST.
+            self._batch = None
+            self.attachments.show_status()
         self._busy("")
         if data.get("error"):
             if phase == "read" and self._just_sent:

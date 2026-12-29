@@ -52,18 +52,29 @@ def save_receipts(keys: list[str]) -> bool:
     return store.status() == QSettings.Status.NoError
 
 
-def _request(project: str, number: int, page: int, report: dict | None) -> dict:
+def relay_session():
+    # Use the same network settings for verification tickets, files and feedback.
+    # Do not let requests replace bearer authorization with credentials from .netrc.
+    session, proxies = requests_session_for_current_settings()
+    session.trust_env = False
+    if proxies:
+        session.proxies.update(proxies)
+    return session
+
+
+def _request(project: str, number: int, page: int, report: dict | None, *, upload_token="") -> dict:
     # No redirects or automatic retries. A timed-out write could have succeeded.
     if project not in PROJECTS or not 1 <= page <= 9999:
         raise ValueError
-    session, _ = requests_session_for_current_settings()
-    with session:
-        session.trust_env = False
+    with relay_session() as session:
         options = {"timeout": (6, 25), "allow_redirects": False}
         endpoint = FEEDBACK_URL + "/v1/feedback"
         if report is not None:
+            headers = {"Content-Type": "application/json"}
+            if upload_token:
+                headers["Authorization"] = "Bearer " + upload_token
             response = session.post(endpoint, data=json.dumps(report, ensure_ascii=False).encode("utf-8"),
-                                    headers={"Content-Type": "application/json"}, **options)
+                                    headers=headers, **options)
         else:
             if not 1 <= number <= 999_999_999:
                 raise ValueError
@@ -89,10 +100,10 @@ def _request(project: str, number: int, page: int, report: dict | None) -> dict:
 class FeedbackClient(QObject):
     finished = pyqtSignal(object)
 
-    def request(self, project: str, number=0, page=1, *, report: dict | None = None):
+    def request(self, project: str, number=0, page=1, *, report: dict | None = None, upload_token=""):
         def run():
             try:
-                data = _request(project, number, page, report)
+                data = _request(project, number, page, report, upload_token=upload_token)
             except Exception:  # noqa: BLE001 - Always release the pending UI, even on proxy or decoding failures.
                 # Never include report data, credentials, or upstream errors in logs.
                 data = {"error": "submission_uncertain" if report is not None else "network"}
