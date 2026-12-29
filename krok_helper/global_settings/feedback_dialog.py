@@ -145,7 +145,7 @@ def _edit(limit=None, hint=None, *, height=None):
     return edit
 
 
-def _field(label, control, *, limit=None, body=None):
+def _field(label, control, *, limit=None, body=None, guide=None):
     column = QVBoxLayout()
     column.setSpacing(5)
     caption = StrongBodyLabel()
@@ -154,6 +154,9 @@ def _field(label, control, *, limit=None, body=None):
     caption.setBuddy(control)
     header = QHBoxLayout()
     header.addWidget(caption)
+    if guide is not None:
+        header.setSpacing(10)
+        header.addWidget(guide, 1)
     if limit:
         counter = CaptionLabel()
         style_description(counter)
@@ -164,6 +167,8 @@ def _field(label, control, *, limit=None, body=None):
             length = (control.document().characterCount() - 1 if isinstance(control, PlainTextEdit)
                       else len(control.text().encode("utf-16-le")) // 2)
             counter.setText(f"{length} / {limit}")
+            if guide is not None:
+                guide.setVisible(length > 0)
 
         control.textChanged.connect(update_count)
         update_count()
@@ -258,7 +263,7 @@ class FeedbackDialog(ModelessDialog):
         content.setAutoFillBackground(False)
         self.editor.viewport().setAutoFillBackground(False)
         form = QVBoxLayout(content)
-        form.setContentsMargins(2, 4, 12, 4)
+        form.setContentsMargins(2, 4, 10, 4)
         form.setSpacing(12)
         form.addWidget(_label("提交后将在所选项目的 GitHub 仓库中创建公开 Issue。无需 GitHub 账号。", hint=True))
         row = QHBoxLayout()
@@ -269,19 +274,21 @@ class FeedbackDialog(ModelessDialog):
         row.addLayout(_field("反馈项目", self.project), 1)
         row.addLayout(_field("反馈类型", self.kind), 1)
         form.addLayout(row)
-        self.title = _edit(120, "用一句话概括问题或建议")
+        self.title = _edit(120)
         form.addLayout(_field("标题", self.title, limit=120))
         self.description = _edit(height=106)
         self.description.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-        self.kind.currentIndexChanged.connect(self._description_hint)
-        self._description_hint()
+        self.writing_guide = _label(hint=True)
         self.markdown = MarkdownEditor(
             self.description, lambda: self._message("添加格式后将超过 6000 字，请先缩短描述。", "error"),
         )
         self.markdown.toggle.clicked.connect(lambda: self.editor.ensureWidgetVisible(self.markdown, 0, 6))
-        form.addLayout(_field("详细描述", self.description, limit=6000, body=self.markdown), 1)
+        form.addLayout(_field("详细描述", self.description, limit=6000, body=self.markdown,
+                              guide=self.writing_guide), 1)
         self.attachments = AttachmentPicker()
         form.addWidget(self.attachments)
+        self.kind.currentIndexChanged.connect(self._update_hints)
+        self._update_hints()
         self.attachments.rejected.connect(lambda code: self._message(_ERRORS[code], "error"))
         self.attachments.changed.connect(self._selection_changed)
         self.project.currentIndexChanged.connect(self._selection_changed)
@@ -303,7 +310,7 @@ class FeedbackDialog(ModelessDialog):
         environment.addLayout(_field("软件版本", self.version), 1)
         environment.addLayout(_field("系统环境", self.platform), 1)
         extra.addLayout(environment)
-        self.logs = _edit(height=90, hint="仅粘贴相关片段，先移除姓名、路径和密钥等敏感信息。")
+        self.logs = _edit(height=90, hint="日志会公开。请只粘贴相关报错，先移除姓名、路径和密钥等敏感信息。")
         self.logs.setMaximumHeight(120)
         extra.addLayout(_field("错误日志", self.logs, limit=8000))
         self.link = _edit(1000, "https://")
@@ -401,10 +408,30 @@ class FeedbackDialog(ModelessDialog):
         if not event.spontaneous():
             reveal_content(self.tabs, self.submit, self.search, duration=160, scale_from=0.975)
 
-    def _description_hint(self):
-        source = ("请描述操作步骤、实际结果和期望效果。" if self.kind.currentData() == "bug"
-                  else "你想完成什么操作？希望软件怎样帮助你？")
-        _bind(self.description.setPlaceholderText, source)
+    def _update_hints(self):
+        if self.kind.currentData() == "bug":
+            title = "例如，重开工程后首句歌词晚了半秒"
+            prompts = (
+                "1. 在哪个页面？请按顺序写下操作步骤。\n"
+                "2. 原本应该怎样？实际发生了什么？\n"
+                "3. 每次都会出现吗？如有报错，请隐去个人信息后贴出原文。"
+            )
+            guide = "操作步骤 · 预期与实际结果 · 出现频率"
+            files = "可附报错截图、操作录屏（MP4）或能复现问题的精简工程（ZIP）。"
+        else:
+            title = "例如，给需要复查的歌词加标记"
+            prompts = (
+                "1. 什么情况下会用到这个功能？\n"
+                "2. 现在怎么做？哪一步最不方便？\n"
+                "3. 希望怎么操作？请举例说明想要的效果。"
+            )
+            guide = "使用场景 · 目前的不便 · 期望效果"
+            files = "可附界面草图、标注过的截图或展示期望效果的短视频（MP4）。"
+        _bind(self.title.setPlaceholderText, title)
+        _bind(self.description.setPlaceholderText, prompts)
+        _bind(self.description.setAccessibleDescription, guide)
+        _bind(self.writing_guide.setText, guide)
+        self.attachments.set_suggestion(files)
 
     def _toggle_extra(self):
         opening = self.extra.isHidden()

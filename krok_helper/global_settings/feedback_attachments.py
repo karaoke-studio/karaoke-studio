@@ -45,10 +45,12 @@ class _DropZone(DropHighlight, QFrame):
         captions.setSpacing(3)
         self.heading = StrongBodyLabel()
         captions.addWidget(self.heading)
+        self.suggestion = CaptionLabel()
         self.hint = CaptionLabel()
-        self.hint.setWordWrap(True)
-        style_description(self.hint)
-        captions.addWidget(self.hint)
+        for label in (self.suggestion, self.hint):
+            label.setWordWrap(True)
+            style_description(label)
+            captions.addWidget(label)
         row.addLayout(captions, 1)
         self.browse = ActionButton(FIF.ADD, "")
         self.browse.setAutoDefault(False)
@@ -116,6 +118,10 @@ class AttachmentPicker(QWidget):
     def _refresh_status_colors(self):
         for row in self.rows:
             row.state.set_role(row.state.role)
+
+    def set_suggestion(self, source):
+        bind_text(self.zone.suggestion.setText, "Settings", source)
+        bind_text(self.zone.browse.setAccessibleDescription, "Settings", source)
 
     def _refresh_heading(self):
         if self.files:

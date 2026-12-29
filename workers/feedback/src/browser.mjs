@@ -17,8 +17,12 @@ function label(el, key, number) {
   el.dataset.number = number ?? '';
   el.textContent = key ? t(key).replace('{n}', el.dataset.number) : '';
 }
-function updateHint() {
-  send.elements.description.placeholder = t(send.elements.type.value === 'bug' ? 'bugHint' : 'featureHint');
+function updateHints() {
+  const kind = send.elements.type.value;
+  send.elements.title.placeholder = t(kind + 'Title');
+  send.elements.description.placeholder = t(kind + 'Hint');
+  byId('writingGuide').textContent = t(kind + 'Guide');
+  byId('fileSuggestion').textContent = t(kind + 'Files');
 }
 function translate() {
   document.documentElement.lang = language.value === 'zh' ? 'zh-CN' : language.value;
@@ -35,18 +39,19 @@ function translate() {
   byId('preview').setAttribute('aria-label', t('previewName'));
   byId('preview').dataset.empty = t('emptyPreview');
   document.querySelector('nav').setAttribute('aria-label', t('center'));
-  updateHint();
+  updateHints();
   updateCounts();
   updateRows();
 }
 language.onchange = translate;
-send.elements.type.onchange = updateHint;
+send.elements.type.onchange = updateHints;
 function notify(key, number) {
   label(byId('notice'), key, number);
   if (key) byId('notice').focus({preventScroll:false});
 }
 
 function updateCounts() {
+  byId('writingGuide').hidden = !send.elements.description.value;
   for (const name of ['title', 'description', 'logs']) {
     const field = send.elements[name];
     const count = byId(name + 'Count');
@@ -455,7 +460,7 @@ send.onsubmit = async event => {
   send.elements.project.value = report.project;
   send.querySelector('details').open = false;
   setFiles([]);
-  updateHint();
+  updateHints();
   updateCounts();
   resetChallenge();
   query.elements.project.value = report.project;

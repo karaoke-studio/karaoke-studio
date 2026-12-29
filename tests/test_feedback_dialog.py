@@ -32,6 +32,39 @@ def _fill(d):
     d.consent.setChecked(True)
 
 
+def test_feedback_guidance_tracks_type_without_editing_draft(dialog, tmp_path):
+    d = dialog
+    zone = d.attachments.zone
+    assert d.writing_guide.isHidden()
+    assert d.description.placeholderText().count("\n") == 2
+    assert "操作步骤" in d.description.placeholderText()
+    assert "录屏" in zone.suggestion.text() and "ZIP" in zone.suggestion.text()
+    assert "公开" in d.logs.placeholderText()
+    assert not any(d._fields()[key] for key in ("title", "description", "logs"))
+    bug_title = d.title.placeholderText()
+    _fill(d)
+    assert d.writing_guide.isVisible() and "出现频率" in d.writing_guide.text()
+    sample = tmp_path / "demo.zip"
+    sample.write_bytes(b"PK\x03\x04sample01234")
+    d.attachments.add_files([sample])
+    d.attachment_consent.setChecked(True)
+    d.markdown.toggle.click()
+    before = d._fields()
+    d.kind.setCurrentIndex(d.kind.findData("feature"))
+    assert d.title.placeholderText() != bug_title
+    assert "不方便" in d.description.placeholderText() and "期望效果" in d.writing_guide.text()
+    assert "草图" in zone.suggestion.text()
+    assert zone.browse.accessibleDescription() == zone.suggestion.text()
+    assert d._fields() == {**before, "type": "feature"}
+    assert d.markdown.preview.toPlainText() == before["description"]
+    assert d.attachment_consent.isChecked() and d.attachments.files[0].path == sample
+    d.markdown.toggle.click()
+    d.description.clear()
+    assert d.writing_guide.isHidden()
+    d.kind.setCurrentIndex(d.kind.findData("bug"))
+    assert d.title.placeholderText() == bug_title and "ZIP" in zone.suggestion.text()
+
+
 def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
     d = dialog
     assert isinstance(d.title, LineEdit)
@@ -39,10 +72,12 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
     assert isinstance(d.consent, CheckBox)
     assert d.project.currentData() == "lin-k" and d.kind.currentData() == "bug"
     assert d.submit.isVisible() and d.search.isHidden()
-    assert "操作步骤" in d.description.placeholderText()
     _fill(d)
     d.project.setCurrentIndex(1)
     d.kind.setCurrentIndex(1)
+    hints = (d.title.placeholderText, d.description.placeholderText, d.writing_guide.text,
+             d.attachments.zone.suggestion.text, d.logs.placeholderText)
+    sources = [hint() for hint in hints]
     d.expand.click()
     d.platform.setText("我的系统")
     d.fill.click()
@@ -57,6 +92,12 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
         qtbot.wait(30)
         assert d.kind.currentText() == localization.tr("Settings", "功能建议")
         assert d.kind.currentData() == "feature" and d.project.currentData() == "sug"
+        for hint, source in zip(hints, sources):
+            assert hint() == localization.tr("Settings", source)
+            if catalog is not None:
+                assert hint() != source
+        assert d.description.accessibleDescription() == d.writing_guide.text()
+        assert d.writing_guide.height() >= d.writing_guide.heightForWidth(d.writing_guide.width())
         assert d.title.text() == "更新后的问题"
         assert d.description.toPlainText() == "打开工程后遇到了问题。"
         assert d.consent.isChecked()

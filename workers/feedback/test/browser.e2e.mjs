@@ -7,6 +7,7 @@ import { BufferSource, Input, MP4 } from 'mediabunny';
 import { chromium } from 'playwright-core';
 import { parseUpload } from '../src/attachment-files.mjs';
 import { parseSubmission } from '../src/feedback.mjs';
+import { strings } from '../src/strings.mjs';
 import { createWorker } from '../src/worker.mjs';
 
 const root = 'https://feedback.lin-k.top';
@@ -74,6 +75,47 @@ async function open(t, intercept, options = {}) {
   await page.check('[name=publicConsent]');
   return { page, calls };
 }
+
+test('writing and file suggestions follow the draft type and language without becoming form data', async t => {
+  const { page, calls } = await open(t, null, { viewport: { width: 320, height: 710 } });
+  const guide = page.locator('#writingGuide');
+  const editor = page.locator('#description');
+  const title = page.locator('#send [name=title]');
+  const kind = page.locator('#send [name=type]');
+  // The shared draft opens as a feature request, even though the form defaults to bug reports.
+  assert.equal(await guide.textContent(), strings.featureGuide[0]);
+  assert(await guide.isVisible());
+  await title.fill('');
+  await editor.fill('');
+  assert(await guide.isHidden());
+  for (const type of ['feature', 'bug']) {
+    await kind.selectOption(type);
+    for (const [i, lang] of ['zh', 'en', 'ja'].entries()) {
+      await page.selectOption('#language', lang);
+      assert.equal(await title.getAttribute('placeholder'), strings[type + 'Title'][i]);
+      assert.equal(await editor.getAttribute('placeholder'), strings[type + 'Hint'][i]);
+      assert.equal(await guide.textContent(), strings[type + 'Guide'][i]);
+      assert.equal(await page.textContent('#fileSuggestion'), strings[type + 'Files'][i]);
+      assert(await editor.evaluate(el => el.scrollHeight <= el.clientHeight));
+      assert.equal(await title.inputValue(), '');
+      assert.equal(await editor.inputValue(), '');
+    }
+  }
+  await page.selectOption('#language', 'zh');
+  const top = await editor.evaluate(el => el.offsetTop);
+  await editor.fill('**User draft**');
+  assert(await guide.isVisible());
+  assert.equal(await editor.evaluate(el => el.offsetTop), top);
+  await page.setInputFiles('#picker', zip);
+  await page.check('#attachmentConsent');
+  await page.click('#togglePreview');
+  await kind.selectOption('feature');
+  assert.equal(await page.textContent('#preview'), 'User draft');
+  assert.equal(await editor.inputValue(), '**User draft**');
+  assert(await page.isChecked('#attachmentConsent'));
+  assert.equal(await page.locator('.file').count(), 1);
+  assert.equal(calls.length, 0);
+});
 
 test('browser uploads privately with distinct consent, keeps successful PUTs and retries the interrupted one', async t => {
   let fail = true;
@@ -286,6 +328,8 @@ test('formatting and preview are local, reversible and preserve selected files a
   await page.click('#newTab');
   assert.equal(await editor.isVisible(), true);
   assert.equal(await editor.inputValue(), '');
+  assert(await page.isHidden('#writingGuide'));
+  assert.equal(await page.textContent('#fileSuggestion'), strings.bugFiles[2]);
 });
 
 test('Markdown replies render isolated lists, links and tables, with no active HTML or images', async t => {

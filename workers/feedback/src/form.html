@@ -38,7 +38,7 @@ button,input,textarea,select { font:inherit; color:inherit; border-radius:8px; b
 input:not([type=checkbox]),select,textarea { display:block; width:100%; padding:9px 12px; margin-top:5px; font-weight:400; font-size:16px }
 textarea { resize:vertical; min-height:110px }
 :focus-visible { outline:3px solid #e994a6; outline-offset:2px }
-::placeholder { color:#888791; font-size:14px }
+::placeholder { color:#73727e; font-size:14px; opacity:1 }
 summary { cursor:pointer; color:var(--red) }
 .extra { padding:14px 0 2px }
 .check { font-weight:400; align-items:flex-start; gap:8px; cursor:pointer }
@@ -84,9 +84,11 @@ progress { display:block; width:100%; height:8px; accent-color:var(--red); margi
 #result { margin-top:18px; overflow-wrap:anywhere }
 #state { color:var(--red); background:var(--tint); padding:3px 9px; border-radius:6px; font-size:13px }
 article { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
-.md-heading,.toolbar,#tools { display:flex; align-items:center }
-.md-heading,.toolbar { justify-content:space-between }
-.toolbar { flex-wrap:wrap; gap:4px; background:var(--back); padding:5px; border-bottom:1px solid var(--line) }
+.md-details { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; column-gap:10px }
+#descriptionCount { grid-column:3 }
+.md-field,#mdHint { grid-column:1/-1 }
+.toolbar,#tools { display:flex; align-items:center }
+.toolbar { justify-content:space-between; flex-wrap:wrap; gap:4px; background:var(--back); padding:5px; border-bottom:1px solid var(--line) }
 .toolbar button { display:grid; place-items:center; font-size:14px; min-width:32px; min-height:30px; padding:3px 6px; border:0; border-radius:5px; background:transparent }
 .toolbar button:hover:enabled { color:var(--red); background:var(--surface) }
 .toolbar svg { width:17px; height:17px; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; fill:none }
@@ -120,6 +122,11 @@ article { margin-top:16px; padding-top:14px; border-top:1px solid var(--line) }
 .markdown hr { border:0; border-top:1px solid var(--line) }
 article .markdown { margin-top:6px; overflow:auto }
 footer { margin-top:16px; text-align:center }
+@media(max-width:600px) {
+  /* Keep the editor still when the first keystroke reveals the short guide. */
+  #writingGuide { grid-column:1/-1; grid-row:3 }
+}
+@media(max-width:420px) { #description { min-height:172px } }
 @media(max-width:540px) {
   .toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end }
   #tools { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); max-width:288px }
@@ -165,9 +172,11 @@ footer { margin-top:16px; text-align:center }
         <label><span data-text="project"></span><select name="project"><option value="lin-k">Lin-K Lyrics</option><option value="sug">StrangeUtaGame (SUG)</option></select></label>
         <label><span data-text="type"></span><select name="type"><option value="bug" data-text="bug"></option><option value="feature" data-text="feature"></option></select></label>
       </div>
-      <label><span data-text="title"></span><small id="titleCount"></small><input name="title" required minlength="3" maxlength="120" data-hint="titleHint"></label>
-      <div>
-        <div class="md-heading"><label for="description" data-text="description"></label><small id="descriptionCount"></small></div>
+      <label><span data-text="title"></span><small id="titleCount"></small><input name="title" required minlength="3" maxlength="120"></label>
+      <div class="md-details">
+        <label for="description" data-text="description"></label>
+        <small id="writingGuide" hidden></small>
+        <small id="descriptionCount"></small>
         <div class="md-field">
           <div class="toolbar">
             <fieldset id="tools">
@@ -185,7 +194,7 @@ footer { margin-top:16px; text-align:center }
             </fieldset>
             <button type="button" id="togglePreview" aria-pressed="false" aria-controls="preview" data-text="preview"></button>
           </div>
-          <textarea id="description" name="description" required minlength="8" maxlength="6000" rows="5" aria-describedby="mdHint"></textarea>
+          <textarea id="description" name="description" required minlength="8" maxlength="6000" rows="5" aria-describedby="writingGuide mdHint"></textarea>
           <div id="preview" class="markdown" hidden tabindex="0"></div>
         </div>
         <small id="mdHint" data-text="mdHint"></small>
@@ -207,9 +216,13 @@ footer { margin-top:16px; text-align:center }
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 10 11 19a5.5 5.5 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 1 1-3-3l8-8"/>
           </svg>
-          <div><strong data-text="privateFiles"></strong><strong id="summary"></strong><small data-text="limits"></small></div>
+          <div>
+            <strong data-text="privateFiles"></strong><strong id="summary"></strong>
+            <small id="fileSuggestion"></small>
+            <small id="fileLimits" data-text="limits"></small>
+          </div>
           <input hidden type="file" multiple id="picker" accept=".png,.jpg,.jpeg,.gif,.webp,.zip,.mp4">
-          <button type="button" id="browse" data-text="browse"></button>
+          <button type="button" id="browse" data-text="browse" aria-describedby="fileSuggestion fileLimits"></button>
         </div>
         <ul id="files"></ul>
         <div id="fileError" role="alert"></div>
