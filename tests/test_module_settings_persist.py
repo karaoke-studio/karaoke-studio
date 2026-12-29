@@ -41,6 +41,9 @@ SAVED_SETTINGS = {
     "align_export_use_video_audio": True,
     "on_name_template": "{video_name}_我的原唱",
     "off_name_template": "{video_name}_我的伴奏",
+    "multi_name_template": "{video_name}_我的多音轨",
+    "hires_multi_track": True,
+    "hires_default_track": 2,
     "output_name_mode": "template",
     "lyrics_language": "translation",
     "lyrics_strip_intro_lines": False,
@@ -121,6 +124,15 @@ def test_the_pages_load_what_was_saved(workbench, tmp_path: Path) -> None:
         SAVED_SETTINGS["align_audio_name_template"],
     )
     assert workbench.align_page.output_dir_settings() == ("custom", str(tmp_path))
+    controls = workbench.hires_page.track_controls
+    assert controls.multi
+    workbench.hires_page.add_off_vocal_paths([tmp_path / "1.wav", tmp_path / "2.wav"])
+    assert controls.default_combo.currentData() == tmp_path / "2.wav"
+    controls.default_combo.setCurrentIndex(0)
+    controls.mode.setCurrentIndex(0)
+    workbench._save_all_settings()
+    assert _on_disk()["hires_default_track"] == 1
+    assert _on_disk()["hires_multi_track"] is False
 
 
 # ── 修好之后仍然要能存 ──────────────────────────────────────

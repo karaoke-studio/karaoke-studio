@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -108,6 +109,25 @@ def _sample_aspect(value: object) -> float | None:
     return num / denom if num > 0 and denom > 0 else None
 
 
+def _video_duration(stream: dict) -> float | None:
+    """Matroska 通常只在流标签中记录 HH:MM:SS.nnnnnnnnn。"""
+    try:
+        seconds = float(stream.get("duration") or 0)
+        if seconds > 0 and math.isfinite(seconds):
+            return seconds
+    except (TypeError, ValueError, OverflowError):
+        pass
+    tags = stream.get("tags")
+    if not isinstance(tags, dict):
+        return None
+    try:
+        hours, minutes, tail = str(tags.get("DURATION", "")).split(":")
+        seconds = int(hours) * 3600 + int(minutes) * 60 + float(tail)
+    except (ValueError, OverflowError):
+        return None
+    return seconds if seconds > 0 and math.isfinite(seconds) else None
+
+
 def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     command = [
         ffprobe_path,
@@ -166,12 +186,19 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         duration = 0.0
 
     sample_rate = None
+    audio_bits_per_sample = None
     channels = None
     if audio_streams:
         first_audio = audio_streams[0]
         sample_rate = _to_int(first_audio.get("sample_rate"))
         channels = _to_int(first_audio.get("channels"))
+        for key in ("bits_per_raw_sample", "bits_per_sample"):
+            bits = _to_int(first_audio.get(key))
+            if bits and bits > 0:
+                audio_bits_per_sample = bits
+                break
 
+    video_duration = None
     video_width = None
     video_height = None
     video_sample_aspect = None
@@ -184,6 +211,7 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     video_color_transfer = None
     if video_streams:
         first_video = video_streams[0]
+        video_duration = _video_duration(first_video)
         width_raw = first_video.get("width")
         height_raw = first_video.get("height")
         if width_raw not in (None, "N/A", ""):
@@ -228,6 +256,8 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         subtitle_streams=len(subtitle_streams),
         sample_rate=sample_rate,
         channels=channels,
+        audio_bits_per_sample=audio_bits_per_sample,
+        video_duration=video_duration,
         video_width=video_width,
         video_height=video_height,
         video_sample_aspect=video_sample_aspect,

@@ -42,6 +42,7 @@ def hires_host(calls: list | None = None) -> SimpleNamespace:
     """满足 :class:`~krok_helper.hires.page.HiResHost` 的替身。"""
     log = calls if calls is not None else []
     return SimpleNamespace(
+        settings=AppSettings(),
         track_background_task=lambda task: (log.append(("task", task)), task)[1],
         resolve_ffmpeg_dir=lambda: None,
         resolve_output_name_mode=lambda: "fixed",

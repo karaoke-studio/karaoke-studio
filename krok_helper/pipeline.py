@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import math
 import os
 import re
 import subprocess
+from dataclasses import dataclass, replace
 from pathlib import Path
 from string import Formatter
 from tempfile import TemporaryDirectory
@@ -16,18 +18,36 @@ from krok_helper.models import MediaInfo
 from krok_helper.types import Logger
 
 
-DEFAULT_AUDIO_TITLE_TEMPLATE = "Hi-Res Audio (FLAC 32bit/{sample_rate}Hz)"
 OUTPUT_NAME_MODE_FIXED = "fixed"
 OUTPUT_NAME_MODE_TEMPLATE = "template"
 OUTPUT_NAME_MODE_VIDEO_NAME = "video_name"
 DEFAULT_ON_NAME_TEMPLATE = "{video_name}_on"
 DEFAULT_OFF_NAME_TEMPLATE = "{video_name}_off"
+DEFAULT_MULTI_NAME_TEMPLATE = "{video_name}_multi"
 #: 模板可用的占位符。``audio_name`` 是这一条音频自己的文件名（不含扩展名），
 #: 放多条伴奏时用它区分各自的输出。
 SUPPORTED_TEMPLATE_FIELDS = {"video_name", "audio_name"}
 WINDOWS_INVALID_FILENAME_CHARS = '<>:"/\\|?*'
 FORMATTER = Formatter()
 _KEY_SUFFIX = re.compile(r"(_[+-]\d{1,2}key)(?: \(\d+\))?$")
+
+
+@dataclass(frozen=True)
+class AudioTrack:
+    path: Path
+    title: str
+    is_default: bool = False
+
+
+def flac_track_title(name: str, info: MediaInfo) -> str:
+    """只使用最终编码文件里可核实的规格，s32 不代表 FLAC 一定是 32 位。"""
+    specs = []
+    if info.audio_bits_per_sample:
+        specs.append(f"{info.audio_bits_per_sample}bit")
+    if info.sample_rate:
+        specs.append(f"{info.sample_rate}Hz")
+    suffix = " " + "/".join(specs) if specs else ""
+    return f"{name} (FLAC{suffix})"
 
 
 def key_suffix(semitones: int) -> str:
@@ -237,43 +257,33 @@ def build_mux_command(
     output_path: Path,
     audio_title: str,
 ) -> list[str]:
-    return [
-        ffmpeg_path,
-        "-y",
-        "-hide_banner",
-        "-i",
-        str(video_path),
-        "-i",
-        str(audio_path),
-        "-map",
-        "0",
-        "-map",
-        "-0:a",
-        # MOV（相机 / 剪辑软件导出）几乎都带 tmcd 时间码 data 流，而 Matroska
-        # 只接受音视频 / 字幕 / 附件，不显式丢掉 data 流 ffmpeg 会在写 header 时
-        # 报 "Only audio, video, and subtitles are supported for Matroska" 失败。
-        "-map",
-        "-0:d",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "copy",
-        "-c:s",
-        "copy",
-        "-c:d",
-        "copy",
-        "-c:t",
-        "copy",
-        "-c:a",
-        "copy",
-        "-map_metadata",
-        "-1",
-        "-metadata:s:a:0",
-        f"title={audio_title}",
-        "-movflags",
-        "+faststart",
-        str(output_path),
-    ]
+    return build_tracks_mux_command(
+        ffmpeg_path, video_path, [AudioTrack(audio_path, audio_title)], output_path
+    )
+
+
+def build_tracks_mux_command(
+    ffmpeg_path: str,
+    video_path: Path,
+    tracks: Sequence[AudioTrack],
+    output_path: Path,
+) -> list[str]:
+    command = [ffmpeg_path, "-y", "-hide_banner", "-i", str(video_path)]
+    for track in tracks:
+        command.extend(["-i", str(track.path)])
+    # 复制视频、字幕和附件。MOV 的 tmcd 时间码属于 data，Matroska 不接受。
+    command.extend(["-map", "0", "-map", "-0:a", "-map", "-0:d"])
+    for index in range(1, len(tracks) + 1):
+        command.extend(["-map", f"{index}:a:0"])
+    # 只清除容器标签。未指定范围的 -map_metadata -1 在部分 FFmpeg 版本上
+    # 还会丢掉附件的 filename/mimetype，导致 Matroska 写入头部失败。
+    command.extend(["-c", "copy", "-map_metadata:g", "-1:g"])
+    for index, track in enumerate(tracks):
+        command.extend([f"-metadata:s:a:{index}", f"title={track.title}"])
+        if len(tracks) > 1:
+            command.extend([f"-disposition:a:{index}", "default" if track.is_default else "0"])
+    command.append(str(output_path))
+    return command
 
 
 def build_align_audio_command(
@@ -287,6 +297,7 @@ def build_align_audio_command(
     video_duration_ms: int,
     audio_duration_ms: int,
     video_has_audio: bool,
+    fit_video: bool = False,
     sample_rate: int = 48_000,
     pre_audio_path: Path | None = None,
     post_audio_path: Path | None = None,
@@ -397,7 +408,7 @@ def build_align_audio_command(
             f"atrim=start=0:end={target_s:.6f}[aout]"
         )
     else:
-        target_s = max(video_s, audio_s)
+        target_s = video_s if fit_video else max(video_s, audio_s)
         filters.append(
             "[1:a:0]"
             f"apad=whole_dur={target_s:.6f},"
@@ -439,6 +450,7 @@ def align_audio_for_video(
     *,
     pre_roll_ms: int,
     post_roll_ms: int,
+    fit_video: bool = False,
     pre_audio_path: Path | None = None,
     post_audio_path: Path | None = None,
     sample_rate_floor: int = 0,
@@ -462,6 +474,7 @@ def align_audio_for_video(
         video_duration_ms=int(round(video_info.duration * 1000)),
         audio_duration_ms=int(round(audio_info.duration * 1000)),
         video_has_audio=video_info.audio_streams > 0,
+        fit_video=fit_video,
         sample_rate=target_sample_rate,
         pre_audio_path=pre_audio_path,
         post_audio_path=post_audio_path,
@@ -506,7 +519,7 @@ def normalize_audio(
         int(sample_rate_floor or 0),
     )
     logger(SourceMessage(
-        "开始预处理 {label}: 统一为 Hi-Res FLAC 32bit / {target_sample_rate}Hz / 2ch",
+        "开始预处理 {label}，转换为立体声 FLAC（{target_sample_rate} Hz）。",
         label=label, target_sample_rate=target_sample_rate,
     ))
 
@@ -536,10 +549,9 @@ def mux_output(
     ffmpeg_path: str,
     logger: Logger,
     video_info: MediaInfo,
-    normalized_audio_path: Path,
+    tracks: Sequence[AudioTrack],
     output_path: Path,
     label: str,
-    sample_rate: int,
     *,
     should_cancel: Callable[[], bool] | None = None,
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
@@ -548,67 +560,55 @@ def mux_output(
         raise ExportCancelled(SourceMessage("生成已取消。"))
     logger(SourceMessage("开始封装 {label}: 写入标准化音频流", label=label))
 
-    command = build_mux_command(
-        ffmpeg_path=ffmpeg_path,
-        video_path=video_info.path,
-        audio_path=normalized_audio_path,
-        output_path=output_path,
-        audio_title=DEFAULT_AUDIO_TITLE_TEMPLATE.format(sample_rate=sample_rate),
-    )
+    # 在输出目录同一文件系统中完成封装。取消、失败时丢弃临时文件，保留已有成片。
     try:
-        run_command(command, logger, should_cancel=should_cancel, on_process_started=on_process_started)
+        with TemporaryDirectory(dir=output_path.parent, prefix=".krok-mux-") as staging:
+            staged = Path(staging) / "output.mkv"
+            command = build_tracks_mux_command(ffmpeg_path, video_info.path, tracks, staged)
+            run_command(command, logger, should_cancel=should_cancel, on_process_started=on_process_started)
+            if should_cancel is not None and should_cancel():
+                raise ExportCancelled(SourceMessage("生成已取消。"))
+            staged.replace(output_path)
     except ExportCancelled:
         raise
-    except ProcessingError as exc:
+    except (OSError, ProcessingError) as exc:
         raise ProcessingError(SourceMessage(
             "{label} 封装失败: {name}\n{exc}",
             label=label, name=output_path.name, exc=exception_message(exc),
         )) from exc
 
-    if should_cancel is not None and should_cancel():
-        raise ExportCancelled(SourceMessage("生成已取消。"))
     logger(SourceMessage("生成完成: {name}", name=output_path.name))
     return output_path
 
 
-def process_output(
+def prepare_audio_track(
     ffmpeg_path: str,
+    ffprobe_path: str,
     logger: Logger,
     video_info: MediaInfo,
     audio_info: MediaInfo,
-    output_path: Path,
     temp_audio_path: Path,
-    label: str,
+    track: AudioTrack,
     *,
-    pre_roll_ms: int = 0,
-    post_roll_ms: int = 0,
-    pre_audio_path: Path | None = None,
-    post_audio_path: Path | None = None,
-    sample_rate_floor: int = 0,
-    should_cancel: Callable[[], bool] | None = None,
-    on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
-) -> Path:
-    target_sample_rate = normalize_audio(
-        ffmpeg_path=ffmpeg_path,
-        logger=logger,
-        audio_info=audio_info,
-        output_path=temp_audio_path,
-        label=label,
+    fit_video: bool,
+    pre_roll_ms: int,
+    post_roll_ms: int,
+    pre_audio_path: Path | None,
+    post_audio_path: Path | None,
+    sample_rate_floor: int,
+    should_cancel: Callable[[], bool] | None,
+    on_process_started: Callable[[subprocess.Popen | None], None] | None,
+) -> AudioTrack:
+    normalize_audio(
+        ffmpeg_path, logger, audio_info, temp_audio_path, track.title,
         sample_rate_floor=sample_rate_floor,
         should_cancel=should_cancel,
         on_process_started=on_process_started,
     )
-    aligned_audio_path = temp_audio_path.with_name(
-        f"{temp_audio_path.stem}.aligned.flac"
-    )
+    aligned = temp_audio_path.with_suffix(".aligned.flac")
     align_audio_for_video(
-        ffmpeg_path,
-        logger,
-        video_info,
-        audio_info,
-        temp_audio_path,
-        aligned_audio_path,
-        label,
+        ffmpeg_path, logger, video_info, audio_info, temp_audio_path, aligned, track.title,
+        fit_video=fit_video,
         pre_roll_ms=pre_roll_ms,
         post_roll_ms=post_roll_ms,
         pre_audio_path=pre_audio_path,
@@ -617,17 +617,14 @@ def process_output(
         should_cancel=should_cancel,
         on_process_started=on_process_started,
     )
-    return mux_output(
-        ffmpeg_path=ffmpeg_path,
-        logger=logger,
-        video_info=video_info,
-        normalized_audio_path=aligned_audio_path,
-        output_path=output_path,
-        label=label,
-        sample_rate=target_sample_rate,
-        should_cancel=should_cancel,
-        on_process_started=on_process_started,
-    )
+    temp_audio_path.unlink()
+    if should_cancel is not None and should_cancel():
+        raise ExportCancelled(SourceMessage("生成已取消。"))
+    # 对齐（拼接片头片尾）会再次编码，探测这一步的产物才能得到实际位深。
+    info = probe_media(ffprobe_path, aligned)
+    title = flac_track_title(track.title if fit_video else "Hi-Res Audio", info)
+    logger(SourceMessage("音轨已就绪：{title}", title=title))
+    return AudioTrack(aligned, title, track.is_default)
 
 
 def resolve_output_dir(video_path: Path, output_dir: Path | None = None) -> Path:
@@ -782,6 +779,26 @@ def sanitize_output_stem(stem: str, label: str) -> str:
     return cleaned
 
 
+def suggested_track_titles(
+    vocal: Path | None, backing: Sequence[Path],
+) -> dict[Path, SourceMessage]:
+    """用源文件定位音轨，翻页、排序、改名时默认轨都跟着同一份音源。"""
+    titles = {}
+    if vocal is not None:
+        titles[vocal] = SourceMessage("原唱")
+    for index, path in enumerate(backing, 1):
+        titles[path] = (
+            SourceMessage("伴奏") if len(backing) == 1
+            else SourceMessage("伴奏 {index} · {name}", index=index, name=path.stem)
+        )
+    return titles
+
+
+def resolve_multi_output_path(video_path: Path, output_dir: Path, template: str) -> Path:
+    stem = render_name_template(template, SourceMessage("多音轨"), {"video_name": video_path.stem})
+    return output_dir / f"{stem}.mkv"
+
+
 def run_pipeline(
     video_path: Path,
     on_vocal_path: Path | None,
@@ -796,6 +813,8 @@ def run_pipeline(
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
     *,
     off_vocal_paths: Sequence[Path] | None = None,
+    multi_tracks: Sequence[AudioTrack] | None = None,
+    multi_name_template: str = DEFAULT_MULTI_NAME_TEMPLATE,
     pre_roll_ms: int = 0,
     post_roll_ms: int = 0,
     pre_audio_path: Path | None = None,
@@ -804,7 +823,8 @@ def run_pipeline(
     """把字幕视频和音频混流成 Hi-Res 视频。
 
     ``off_vocal_paths`` 可以给多条伴奏，每条各出一个视频；``off_vocal_path`` 是它的
-    单条写法，两者只能给一个。原唱始终最多一条。
+    单条写法，两者只能给一个。原唱始终最多一条。传入 multi_tracks 时，
+    按给定顺序将全部音源写入一个 MKV，各音源仍独立做预处理。
     """
     if off_vocal_paths is not None and off_vocal_path is not None:
         raise ProcessingError(SourceMessage("off_vocal_path 与 off_vocal_paths 只能提供一个。"))
@@ -813,6 +833,21 @@ def run_pipeline(
         if off_vocal_paths is not None
         else ([off_vocal_path] if off_vocal_path is not None else [])
     )
+    if multi_tracks is not None:
+        multi_tracks = tuple(multi_tracks)
+        sources = ([on_vocal_path] if on_vocal_path is not None else []) + off_paths
+        if len(multi_tracks) < 2:
+            raise ProcessingError(SourceMessage("多音轨导出至少需要两条音频。"))
+        if (
+            len(multi_tracks) != len(sources)
+            or len(set(sources)) != len(sources)
+            or {track.path for track in multi_tracks} != set(sources)
+        ):
+            raise ProcessingError(SourceMessage("音轨列表与所选音频不一致，请检查音轨设置。"))
+        if sum(track.is_default for track in multi_tracks) != 1:
+            raise ProcessingError(SourceMessage("请选择一条默认音轨。"))
+        if any(not track.title.strip() or "\0" in track.title for track in multi_tracks):
+            raise ProcessingError(SourceMessage("请填写有效的音轨名称。"))
     ffmpeg_path = find_tool("ffmpeg.exe", ffmpeg_dir)
     ffprobe_path = find_tool("ffprobe.exe", ffmpeg_dir)
 
@@ -832,6 +867,11 @@ def run_pipeline(
 
     if video_info.video_streams == 0:
         raise ProcessingError(SourceMessage("字幕视频里没有检测到视频流。"))
+    if multi_tracks is not None:
+        duration = video_info.video_duration or video_info.duration
+        if not math.isfinite(duration) or duration <= 0:
+            raise ProcessingError(SourceMessage("无法确定画面时长，不能对齐多条音轨。"))
+        video_info = replace(video_info, duration=duration)
     if on_vocal_info is not None and on_vocal_info.audio_streams == 0:
         raise ProcessingError(SourceMessage("原唱无损文件里没有检测到音频流。"))
     for info in off_vocal_infos:
@@ -884,52 +924,71 @@ def run_pipeline(
     for info in off_vocal_infos:
         log_audio_format_mismatch(logger, on_vocal_info, info)
 
-    if on_vocal_info is not None:
-        warn_duration_mismatch(logger, video_info, on_vocal_info, SourceMessage("原唱无损"))
-    for info in off_vocal_infos:
-        warn_duration_mismatch(logger, video_info, info, SourceMessage("伴奏无损"))
     if should_cancel is not None and should_cancel():
         raise ExportCancelled(SourceMessage("生成已取消。"))
 
     output_dir = resolve_output_dir(video_path, output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    on_output: Path | None = None
+    infos = {info.path: info for info in off_vocal_infos}
     if on_vocal_info is not None:
-        on_output, _ = resolve_output_paths(
-            video_path,
-            output_dir,
-            output_name_mode,
-            on_name_template=on_name_template,
-            include_on=True,
-            include_off=False,
-            on_audio_path=on_vocal_path,
+        infos[on_vocal_info.path] = on_vocal_info
+
+    # 一个任务对应一个输出文件。两种导出方式只在音轨分组和时间轴长度上有区别。
+    jobs: list[tuple[Path, str, tuple[AudioTrack, ...]]] = []
+    if multi_tracks is not None:
+        output = resolve_multi_output_path(video_path, output_dir, multi_name_template)
+        jobs.append((output, SourceMessage("多音轨"), multi_tracks))
+        main_duration = max(0, video_info.duration - (pre_roll_ms + post_roll_ms) / 1000)
+        for track in multi_tracks:
+            delta = infos[track.path].duration - main_duration
+            if delta >= 0.001:
+                logger(SourceMessage(
+                    "提示：{name} 超出视频主段，将裁去末尾 {seconds:.3f} 秒。",
+                    name=track.path.name, seconds=delta,
+                ))
+    else:
+        if on_vocal_info is not None:
+            warn_duration_mismatch(logger, video_info, on_vocal_info, SourceMessage("原唱无损"))
+            on_output, _ = resolve_output_paths(
+                video_path, output_dir, output_name_mode, on_name_template=on_name_template,
+                include_off=False, on_audio_path=on_vocal_path,
+            )
+            assert on_output is not None
+            jobs.append((on_output, SourceMessage("原唱"), (AudioTrack(on_vocal_info.path, "On Vocal"),)))
+        off_outputs = resolve_off_output_paths(
+            video_path, output_dir, output_name_mode, off_name_template, off_paths
         )
-    off_outputs = resolve_off_output_paths(
-        video_path, output_dir, output_name_mode, off_name_template, off_paths
-    )
-    logger(SourceMessage("输出命名模式: {output_name_mode}", output_name_mode=output_name_mode))
-    target_names = [path.name for path in ([on_output] if on_output else []) + off_outputs]
-    logger(SourceMessage("目标文件名: {names}", names=' / '.join(target_names)))
+        for index, (info, output) in enumerate(zip(off_vocal_infos, off_outputs), 1):
+            warn_duration_mismatch(logger, video_info, info, SourceMessage("伴奏无损"))
+            title = "Off Vocal" if len(off_outputs) == 1 else f"Off Vocal {index}"
+            jobs.append((output, SourceMessage("伴奏"), (AudioTrack(info.path, title),)))
+        logger(SourceMessage("输出命名模式: {output_name_mode}", output_name_mode=output_name_mode))
+
+    logger(SourceMessage("目标文件名: {names}", names=" / ".join(path.name for path, _, _ in jobs)))
     ensure_outputs_do_not_overwrite_inputs(
-        ([(on_output, SourceMessage("原唱"))] if on_output else [])
-        + [(path, SourceMessage("伴奏")) for path in off_outputs],
+        [(path, label) for path, label, _ in jobs],
         [video_path, on_vocal_path, *off_paths, pre_audio_path, post_audio_path],
     )
 
-    with TemporaryDirectory(prefix="krok-helper-") as temp_dir_raw:
-        temp_dir = Path(temp_dir_raw)
-        outputs: list[Path] = []
-
-        if on_vocal_info is not None and on_output is not None:
-            outputs.append(
-                process_output(
-                    ffmpeg_path,
-                    logger,
-                    video_info,
-                    on_vocal_info,
-                    on_output,
-                    temp_dir / "on_vocal.normalized.flac",
-                    "On Vocal",
+    outputs: list[Path] = []
+    for job_index, (output, label, tracks) in enumerate(jobs, 1):
+        if len(off_paths) > 1 and multi_tracks is None and tracks[0].path != on_vocal_path:
+            logger(SourceMessage(
+                "伴奏 {index}/{total}: {name}",
+                index=job_index - int(on_vocal_path is not None), total=len(off_paths), name=tracks[0].path.name,
+            ))
+        with TemporaryDirectory(prefix="krok-helper-") as temp_dir_raw:
+            prepared = []
+            for index, track in enumerate(tracks, 1):
+                if len(tracks) > 1:
+                    logger(SourceMessage(
+                        "正在处理音轨 {index}/{total}：{name}",
+                        index=index, total=len(tracks), name=track.title,
+                    ))
+                prepared.append(prepare_audio_track(
+                    ffmpeg_path, ffprobe_path, logger, video_info, infos[track.path],
+                    Path(temp_dir_raw) / f"track-{index}.flac", track,
+                    fit_video=multi_tracks is not None,
                     pre_roll_ms=pre_roll_ms,
                     post_roll_ms=post_roll_ms,
                     pre_audio_path=pre_audio_path,
@@ -937,33 +996,11 @@ def run_pipeline(
                     sample_rate_floor=roll_sample_rate_floor,
                     should_cancel=should_cancel,
                     on_process_started=on_process_started,
-                )
-            )
-
-        for index, (info, off_output) in enumerate(zip(off_vocal_infos, off_outputs)):
-            if len(off_outputs) > 1:
-                logger(SourceMessage(
-                    "伴奏 {index}/{total}: {name}",
-                    index=index + 1, total=len(off_outputs), name=info.path.name,
                 ))
-            outputs.append(
-                process_output(
-                    ffmpeg_path,
-                    logger,
-                    video_info,
-                    info,
-                    off_output,
-                    temp_dir / f"off_vocal.{index}.normalized.flac",
-                    "Off Vocal" if len(off_outputs) == 1 else f"Off Vocal {index + 1}",
-                    pre_roll_ms=pre_roll_ms,
-                    post_roll_ms=post_roll_ms,
-                    pre_audio_path=pre_audio_path,
-                    post_audio_path=post_audio_path,
-                    sample_rate_floor=roll_sample_rate_floor,
-                    should_cancel=should_cancel,
-                    on_process_started=on_process_started,
-                )
-            )
+            outputs.append(mux_output(
+                ffmpeg_path, logger, video_info, prepared, output, label,
+                should_cancel=should_cancel, on_process_started=on_process_started,
+            ))
 
     if should_cancel is not None and should_cancel():
         raise ExportCancelled(SourceMessage("生成已取消。"))

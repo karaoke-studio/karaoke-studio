@@ -18,7 +18,10 @@
 | `project`（位置参数） | 启动 GUI 并直接打开该工程，支持 `.sug` 与 `.yurika` |
 | `--video` | 字幕视频路径 |
 | `--on-audio` | 原唱无损音频路径 |
-| `--off-audio` | 伴奏无损音频路径 |
+| `--off-audio` | 伴奏音频路径，可重复指定 |
+| `--multi-track` | 将至少两条音频合并为一个 MKV。命令行不传此项时始终分别导出 |
+| `--default-track` | 多音轨默认播放的音轨编号，从 1 开始。原唱在前，伴奏按参数顺序排列，默认第 1 轨 |
+| `--multi-name-template` | 多音轨文件名模板，仅支持 `{video_name}`，默认 `{video_name}_multi` |
 | `--output-dir` | 输出目录，默认用字幕视频所在目录 |
 | `--ffmpeg-dir` | FFmpeg 所在目录（查找顺序见 §3） |
 | `--output-name-mode` | `fixed` / `template` / `video_name` |
@@ -62,7 +65,7 @@ python -m krok_helper `
   --off-name-template "{video_name}_inst_master"
 ```
 
-没显式传命名参数或 FFmpeg 目录时，命令行会先读本地保存的设置，读不到再用内置默认值。
+在第一个示例的命令末尾追加 `--multi-track --default-track 2`，会得到一个默认播放伴奏的双音轨 MKV。没显式传命名参数或 FFmpeg 目录时，命令行会先读本地保存的设置，读不到再用内置默认值。
 
 ---
 
@@ -78,13 +81,13 @@ python -m krok_helper `
 
 模板占位符只支持 `{video_name}` 与 `{audio_name}`，会自动剔除 Windows 非法文件名字符 `<>:"/\|?*`。
 
-**多条伴奏**（[`resolve_off_output_paths`](../krok_helper/pipeline.py)）：一条伴奏出一个视频。
+**分别导出多条伴奏**（[`resolve_off_output_paths`](../krok_helper/pipeline.py)）时，一条伴奏出一个视频。
 只放一条、且模板里没用到 `{audio_name}` 时，命名与单伴奏时代**完全一致**，不会打乱老用户的习惯；
 放了两条以上才会改用 `{video_name}_{伴奏文件名}` 来区分。
 
-音频侧固定规范化为 **FLAC 32-bit / 2 声道**，采样率低于 `MIN_HIRES_SAMPLE_RATE`（48 kHz）时提到
-48 kHz；音轨标题按 `Hi-Res Audio (FLAC 32bit/{sample_rate}Hz)` 写入。视频、字幕、附件等非音频轨
-原样保留，原始音轨丢弃，容器加 `+faststart`。视频与音频时长相差超过 2 秒会告警但继续处理。
+**多音轨导出**使用独立模板，按画面时长补静音或裁尾，片头片尾设置应用于每条音轨。分别导出时仍保留原有时长策略，视频与音频时长相差超过 2 秒会告警但继续处理。
+
+每条音频分别处理为立体声 FLAC，最低采样率为 48 kHz。音轨标题中的位深和采样率由 FFprobe 读取对齐后的 FLAC 得到，无法确认的规格会省略。保留视频、字幕和附件，丢弃原有音轨与数据流。
 
 ---
 

@@ -446,6 +446,11 @@
       "Failed to create diagnostic bundle: {error}",
       "診断パッケージの作成に失敗しました：{error}"
     ],
+    "分别导出": ["Separate files", "個別に出力"],
+    "多音轨导出": ["Multi-track export", "複数音声の出力"],
+    "多音轨": ["Multi-track", "複数音声"],
+    "多音轨模板": ["Multi-track template", "複数音声用テンプレート"],
+    "所有音轨写入同一个 MKV。模板只支持 {video_name}，留空恢复默认。": ["All tracks go into one MKV. Only {video_name} is supported. Leave blank to restore the default.", "すべての音声を1本の MKV にまとめます。使用できる変数は {video_name} のみです。空欄にすると既定値に戻ります。"],
     "输出命名": [
       "Output filenames",
       "出力ファイル名"

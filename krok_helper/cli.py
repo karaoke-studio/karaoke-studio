@@ -12,12 +12,14 @@ configure_utf8_stdio()
 
 from krok_helper.errors import ProcessingError
 from krok_helper.pipeline import (
+    AudioTrack,
     DEFAULT_OFF_NAME_TEMPLATE,
     DEFAULT_ON_NAME_TEMPLATE,
     OUTPUT_NAME_MODE_FIXED,
     OUTPUT_NAME_MODE_TEMPLATE,
     OUTPUT_NAME_MODE_VIDEO_NAME,
     run_pipeline,
+    suggested_track_titles,
 )
 from krok_helper.settings import load_app_settings
 from krok_helper.startup_trace import install_qt_message_capture, mark as trace
@@ -40,7 +42,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--video", type=Path, help="字幕视频路径")
     parser.add_argument("--on-audio", type=Path, help="原唱无损音频路径")
-    parser.add_argument("--off-audio", type=Path, help="伴奏无损音频路径")
+    parser.add_argument("--off-audio", type=Path, action="append", help="伴奏音频路径，可重复指定")
+    parser.add_argument("--multi-track", action="store_true", help="把所有音频按原唱、伴奏的顺序封装到同一个 MKV")
+    parser.add_argument("--default-track", type=int, help="多音轨模式下默认播放的音轨编号，从 1 开始")
+    parser.add_argument("--multi-name-template", help="多音轨文件名模板，仅支持 {video_name}")
     parser.add_argument("--output-dir", type=Path, help="输出目录，可选，默认使用字幕视频所在目录")
     parser.add_argument(
         "--ffmpeg-dir",
@@ -87,10 +92,27 @@ def run_cli(args: argparse.Namespace) -> int:
         log.info("CLI 处理: %s", message)
         print(message)
 
+    vocal = args.on_audio.expanduser() if args.on_audio else None
+    backing = [path.expanduser() for path in args.off_audio or ()]
+    # 命令行只显式启用多音轨，避免上一次图形界面的选择改变旧脚本的输出。
+    multi_tracks = None
+    if args.multi_track:
+        titles = suggested_track_titles(vocal, backing)
+        default = args.default_track if args.default_track is not None else 1
+        if not 1 <= default <= len(titles):
+            raise ProcessingError("默认音轨编号超出范围，请从 1 开始按输入顺序指定。")
+        multi_tracks = [
+            AudioTrack(path, title, index == default)
+            for index, (path, title) in enumerate(titles.items(), 1)
+        ]
+    elif args.default_track is not None or args.multi_name_template is not None:
+        raise ProcessingError("请同时指定 --multi-track 以启用多音轨导出。")
     outputs = run_pipeline(
         video_path=args.video.expanduser(),
-        on_vocal_path=args.on_audio.expanduser() if args.on_audio else None,
-        off_vocal_path=args.off_audio.expanduser() if args.off_audio else None,
+        on_vocal_path=vocal,
+        off_vocal_paths=backing,
+        multi_tracks=multi_tracks,
+        multi_name_template=args.multi_name_template or saved_settings.multi_name_template,
         output_dir=args.output_dir.expanduser() if args.output_dir else None,
         ffmpeg_dir=ffmpeg_dir,
         output_name_mode=output_name_mode,
@@ -140,6 +162,12 @@ def run_gui(args: argparse.Namespace) -> int:
     from krok_helper.localization import apply_language
     from krok_helper.ui_kit import workbench_ui_fonts
     startup_settings = load_app_settings()
+    if args.multi_track:
+        startup_settings.hires_multi_track = True
+    if args.default_track is not None:
+        startup_settings.hires_default_track = max(0, args.default_track - int(args.on_audio is not None))
+    if args.multi_name_template:
+        startup_settings.multi_name_template = args.multi_name_template
     apply_language(startup_settings.ui_language)
     workbench_ui_fonts().set_family(startup_settings.ui_font_family)
     from krok_helper.startup_splash import StartupSplashWindow
@@ -198,7 +226,7 @@ def run_gui(args: argparse.Namespace) -> int:
         if args.on_audio:
             window.set_on_vocal_path(args.on_audio.expanduser())
         if args.off_audio:
-            window.set_off_vocal_path(args.off_audio.expanduser())
+            window.add_off_vocal_paths([path.expanduser() for path in args.off_audio])
         if args.ffmpeg_dir:
             window.set_ffmpeg_dir(args.ffmpeg_dir.expanduser())
         if args.output_name_mode:

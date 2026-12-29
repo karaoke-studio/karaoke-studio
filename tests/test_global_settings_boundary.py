@@ -137,6 +137,37 @@ def test_page_settings_keep_actions_visible_while_scrolling(host, monkeypatch, c
     SettingsDialogs(host=host, parent=host).open_page_settings(context)
 
 
+def test_multi_track_template_is_editable_in_fixed_mode(host, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.global_settings import page as settings_page
+    from krok_helper.settings import load_app_settings
+
+    errors = []
+    monkeypatch.setattr(settings_page, "show_fluent_error", lambda dialog, text: errors.append(text))
+    monkeypatch.setattr(settings_page, "show_fluent_info", lambda *args: None)
+    dialogs = SettingsDialogs(host=host, parent=host)
+
+    def check(dialog):
+        edit = dialog.findChild(settings_page.QLineEdit, "MultiTrackTemplate")
+        assert edit.isEnabled() and edit.text() == "{video_name}_multi"
+        edit.setText("{audio_name}")
+        dialog.entry_widgets[1].click()
+        assert errors and "audio_name" in errors[0]
+        assert host.settings.multi_name_template == "{video_name}_multi"
+        edit.setText("{video_name}_原唱和伴奏.mkv")
+        for code in ("en_US", "ja_JP"):
+            monkeypatch.setattr(localization, "_catalog", localization.load_catalog(code))
+            dialogs.retranslate_ui()
+            assert edit.text() == "{video_name}_原唱和伴奏.mkv"
+        dialog.entry_widgets[1].click()
+        assert load_app_settings().multi_name_template == "{video_name}_原唱和伴奏"
+        assert host.settings.output_name_mode == "fixed"
+        return 0
+
+    monkeypatch.setattr(settings_page.ModelessDialog, "exec", check)
+    dialogs.open_page_settings("hires")
+
+
 def test_the_alignment_reach_through_has_not_grown() -> None:
     """对齐页那笔欠账只该变小。多一条就说明又隔空改了对齐页的东西。"""
     import re

@@ -64,6 +64,29 @@ def test_probe_media_extracts_video_dims_and_fps(monkeypatch, tmp_path):
     assert info.duration == pytest.approx(12.345)
 
 
+@pytest.mark.parametrize(("raw", "bits", "expected"), [
+    ("24", 0, 24), ("32", 24, 32), ("N/A", 16, 16), (0, 24, 24), (None, 0, None),
+])
+def test_audio_depth_uses_encoded_bits_not_sample_format(monkeypatch, tmp_path, raw, bits, expected):
+    _patch_ffprobe(monkeypatch, {"streams": [{
+        "codec_type": "audio", "sample_fmt": "s32", "bits_per_raw_sample": raw,
+        "bits_per_sample": bits,
+    }]})
+    assert ffmpeg_mod.probe_media("ffprobe", tmp_path / "track.flac").audio_bits_per_sample == expected
+
+
+@pytest.mark.parametrize("duration", ["1.25", "N/A", None])
+def test_video_duration_excludes_longer_old_audio(monkeypatch, tmp_path, duration):
+    _patch_ffprobe(monkeypatch, {
+        "format": {"duration": "3.50"},
+        "streams": [{"codec_type": "video", "duration": duration,
+                     "tags": {"DURATION": "00:00:01.250000000"}}],
+    })
+    info = ffmpeg_mod.probe_media("ffprobe", tmp_path / "v.mkv")
+    assert info.duration == 3.5
+    assert info.video_duration == 1.25
+
+
 def test_probe_media_falls_back_to_r_frame_rate(monkeypatch, tmp_path):
     _patch_ffprobe(
         monkeypatch,

@@ -51,6 +51,10 @@ class MediaInfo:
     # 主视频流的原色与传输特性（ffprobe color_primaries / color_transfer），取值规则同上。
     video_color_primaries: str | None = None
     video_color_transfer: str | None = None
+    # 首条音轨的实际位深。解码后的 sample_fmt 可能使用更宽的容器。
+    audio_bits_per_sample: int | None = None
+    # 容器可能因旧音轨较长而超出画面时长。
+    video_duration: float | None = None
 
     @property
     def display_size(self) -> tuple[int, int]:

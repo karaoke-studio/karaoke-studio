@@ -387,7 +387,7 @@
     "升降调完成": ["Key change complete", "キー変更が完了しました"],
     "文件已保存到：\n{folder}\n\n": ["Files saved to:\n{folder}\n\n", "保存先：\n{folder}\n\n"],
     "{location}请选择要放进第 6 步 Hi-Res 混流的伴奏音频：": ["{location}Select the backing tracks to send to step 6 for Hi-Res muxing:", "{location}ステップ6の Hi-Res 多重化に渡す伴奏を選んでください："],
-    "放入多条伴奏时，Hi-Res 会为每条各生成一个混流视频。": ["Hi-Res creates a separate video for each backing track.", "選んだ伴奏ごとに Hi-Res 動画を作成します。"],
+    "在 Hi-Res 中可分别导出，也可将多条音频写入同一个视频。": ["In Hi-Res, export separate videos or put multiple audio tracks in one video.", "Hi-Res では個別に出力するか、複数の音声を1本の動画にまとめられます。"],
     "这次用来分离的音频如果是最终想要使用原唱音频，也可以一并放入 Hi-Res 混流：": ["You can also send the original separation input to use as the vocal track in Hi-Res:", "分離に使用した元音源をボーカルトラックとして Hi-Res に渡すこともできます："],
     "原唱：{name}": ["Vocal track: {name}", "ボーカル：{name}"],
     "放入 Hi-Res 混流": ["Send to Hi-Res", "Hi-Res に送る"],

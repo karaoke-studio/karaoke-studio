@@ -61,6 +61,7 @@ from krok_helper.logging_config import get_active_log_dir
 from krok_helper.localization import LocalizedText, language_options, localized_processing_message, tr
 from krok_helper.media_tools_ui import MediaToolsController
 from krok_helper.pipeline import (
+    DEFAULT_MULTI_NAME_TEMPLATE,
     DEFAULT_OFF_NAME_TEMPLATE,
     DEFAULT_ON_NAME_TEMPLATE,
     OUTPUT_NAME_MODE_FIXED,
@@ -689,7 +690,7 @@ class SettingsDialogs(QObject):
             alignment_fragment = self._host.build_alignment_settings_fragment(dialog)
             shell.addWidget(alignment_fragment)
         else:
-            naming_title = StrongBodyLabel("输出命名")
+            naming_title = StrongBodyLabel("分别导出")
             naming_panel, naming_layout = settings_card(naming_title)
             mode_group = QButtonGroup(dialog)
             fixed_radio = QRadioButton("默认命名: on_vocal.mkv / off_vocal.mkv")
@@ -746,6 +747,23 @@ class SettingsDialogs(QObject):
             shell.addWidget(naming_panel)
             static_widgets.extend((naming_title, fixed_radio, template_radio, on_label,
                                    off_label, naming_help_1, naming_help_2))
+            multi_title = StrongBodyLabel("多音轨导出")
+            multi_panel, multi_layout = settings_card(multi_title)
+            multi_label = QLabel("多音轨模板")
+            multi_template_edit = QLineEdit(dialog)
+            multi_label.setBuddy(multi_template_edit)
+            multi_template_edit.setObjectName("MultiTrackTemplate")
+            style_inset_edit(multi_template_edit)
+            multi_template_edit.setText(self._host.settings.multi_name_template)
+            multi_template_edit.setPlaceholderText(DEFAULT_MULTI_NAME_TEMPLATE)
+            multi_help = QLabel("所有音轨写入同一个 MKV。模板只支持 {video_name}，留空恢复默认。")
+            multi_help.setWordWrap(True)
+            _wb_th(multi_help, lambda: f'font-size: 9pt; color: {_wb_pal().text_hint};')
+            multi_layout.addWidget(multi_label, 1, 0)
+            multi_layout.addWidget(multi_template_edit, 1, 1)
+            multi_layout.addWidget(multi_help, 2, 1)
+            shell.addWidget(multi_panel)
+            static_widgets.extend((multi_title, multi_label, multi_help))
 
         shell.addStretch(1)
         outer.addWidget(status_label)
@@ -770,6 +788,7 @@ class SettingsDialogs(QObject):
                     output_name_mode=mode,
                     on_template=on_template,
                     off_template=off_template,
+                    multi_template=multi_template_edit.text() if alignment_fragment is None else None,
                     ffmpeg_dir_text=self._host.ffmpeg_dir_text,
                 )
             except ProcessingError as exc:
@@ -1613,6 +1632,7 @@ class SettingsDialogs(QObject):
         on_template: str,
         off_template: str,
         ffmpeg_dir_text: str,
+        multi_template: str | None = None,
     ) -> Path:
         """校验对话框自己那几项，再连同各页的设置一起落盘。
 
@@ -1628,6 +1648,10 @@ class SettingsDialogs(QObject):
         if output_name_mode == OUTPUT_NAME_MODE_TEMPLATE:
             on_template = validate_output_name_template(on_template, _t("原唱"))
             off_template = validate_output_name_template(off_template, _t("伴奏"))
+        if multi_template is not None:
+            self._host.settings.multi_name_template = validate_output_name_template(
+                multi_template.strip() or DEFAULT_MULTI_NAME_TEMPLATE, _t("多音轨"), {"video_name"}
+            )
 
         self._host.output_name_mode_value = output_name_mode
         self._host.on_name_template_value = on_template

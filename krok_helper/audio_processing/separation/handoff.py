@@ -99,7 +99,7 @@ class AccompanimentHandoffDialog(ModelessDialog):
             self._checks.append((check, path))
 
         if len(candidates) > 1:
-            note = caption(BodyLabel("放入多条伴奏时，Hi-Res 会为每条各生成一个混流视频。", self))
+            note = caption(BodyLabel("在 Hi-Res 中可分别导出，也可将多条音频写入同一个视频。", self))
             note.setWordWrap(True)
             layout.addWidget(note)
 

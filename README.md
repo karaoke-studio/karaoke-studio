@@ -66,7 +66,7 @@ Linux 手动安装推荐 `.tar.xz`，可保留可执行权限和符号链接。`
 | 已打好轴的 `.sug`、Nicokara 逐字 `.lrc` 或 `.kra` | 在 [第 5 步 · 字幕视频生成](#编排字幕和标题) 导入字幕源，添加背景、设置角色与布局 |
 | `.yurika` 或 NicoKaraMaker3 的 `.n3proj` | 在 [第 5 步 → 文件管理](#编排字幕和标题) 中分别选「打开」或「导入 N3 项目」 |
 | 只有音频，想做播放器视频 | 在 [第 5 步 → 背景/音频](#音频可视化) 选纯色或图片背景，添加独立音频，开启音频可视化 |
-| 字幕视频和原唱或伴奏 | 在 [第 6 步 · Hi-Res 混流](#同一画面生成原唱和伴奏版) 复用画面，为每份音频分别生成 MKV |
+| 字幕视频和原唱或伴奏 | 在 [第 6 步 · Hi-Res 混流](#同一画面生成原唱和伴奏版) 分别导出，或合成一个可切换音轨的 MKV |
 
 ## 图解工作流
 
@@ -176,7 +176,7 @@ Linux 手动安装推荐 `.tar.xz`，可保留可执行权限和符号链接。`
 
 ### 同一画面生成原唱和伴奏版
 
-**第 6 步「Hi-Res 混流」** 会复制已有视频流，把每份音频分别处理为 FLAC 并封装进 MKV，省去重复渲染字幕的时间。可以只放原唱或只放伴奏，也可以添加多份伴奏。
+**第 6 步「Hi-Res 混流」** 会复制已有视频流，把每份音频分别处理为 FLAC 并封装进 MKV，省去重复渲染字幕的时间。默认「分别导出」，可以只放原唱或只放伴奏，也可以添加多份伴奏。
 
 本例把完整 MP4 命名为 `on_vocal.mp4`，放入「字幕视频」，再把原唱和伴奏拖到对应的音频卡。选择固定命名后会得到两个独立文件。
 
@@ -185,11 +185,13 @@ Linux 手动安装推荐 `.tar.xz`，可保留可执行权限和符号链接。`
 | 原唱音频 | `LEVEL.flac` | `on_vocal.mkv` |
 | 伴奏音频 | `ins_aligned.wav` | `off_vocal.mkv` |
 
+想在播放器里切换原唱和伴奏，放入至少两份音频，在「输出」里选择 **多音轨 MKV**。本例会生成 `on_vocal_multi.mkv`。在「音轨设置」里可以改名、调整顺序和选择默认音轨。工作台会记住导出方式和默认音轨偏好。「命名设置」里的多音轨模板独立生效。多音轨模式按画面时长补静音或裁去多余的尾音，导出前请先对齐各份音频。
+
 如果视频有额外的片头或片尾，在「视频内前黑时长」和「视频内后黑时长」填入相应秒数。多份伴奏可在「命名设置」里用 `{audio_name}` 区分。混流无法补回有损音源已丢失的细节，建议保留原始音频。
 
 ### 投稿到 B 站
 
-打开 **全局设置 → 界面 → 工作流模块 → 显示 B 站投稿模块**，顶部会出现第 7 步。可从混流页把两份成片送来作为 P1 原唱和 P2 伴奏，也可以直接添加本地视频。
+打开 **全局设置 → 界面 → 工作流模块 → 显示 B 站投稿模块**，顶部会出现第 7 步。可从混流页把分别导出的两份成片送来作为 P1 原唱和 P2 伴奏，也可以直接添加本地视频。一个多音轨 MKV 只会添加一个分 P。
 
 **已登录时，加入分 P 的文件会按顺序自动上传。** 请先确认账号和文件。上传期间可以填写标题、分区、标签和简介，分别调整首页推荐（4∶3）与个人空间（16∶9）的封面。检查无误后再点「投稿」。
 
@@ -247,7 +249,7 @@ Lin-K Lyrics is a desktop editor for karaoke videos. Time lyrics against a wavef
 2. **Download / Media** · Start with a local video or a YouTube or Bilibili link. Align the video to your recording, then check the first and last verses. Vocal separation is optional and requires its own runtime and models.
 3. **Lyrics / Timing** · Find lyrics or open an existing `.sug` project. Use separate tracks for the original, translation and romanization. Check syllable timing and singer assignments, save the project, then choose **Next step** on the timing editor’s export page.
 4. **Subtitles** · Load a timed `.sug`, Nicokara `.lrc` or `.kra` file, or reopen a `.yurika` video project. Video backgrounds use their embedded audio. For separate audio, choose a solid color, image, GIF or image sequence. Under **Background/audio → Audio visualizer**, arrange a player or pick a full-screen animation.
-5. **Export / Hi-Res** · Test a chorus with **Export clip…**. Export a full MP4 to continue to step 6, then add one or more synchronized audio files. Each produces a separate MKV with FLAC audio and the same video stream. For compositing, choose transparent MOV or a PNG sequence in step 5.
+5. **Export / Hi-Res** · Test a chorus with **Export clip…**. Export a full MP4 to continue to step 6, then add one or more synchronized audio files. Each produces a separate MKV by default. Choose **Multi-track MKV** to switch between two or more FLAC tracks in one file. For compositing, choose transparent MOV or a PNG sequence in step 5.
 
 Step 7 is optional. Enable **Show the Bilibili upload module** under **Settings → Interface → Workflow modules**. When signed in, adding a video starts its upload. Review the form before submitting.
 
@@ -261,7 +263,7 @@ Lin-K Lyrics は、波形を見ながら歌詞にタイミングを付け、歌�
 2. **全体設定 → ツール → FFmpeg ツール → 導入・確認** で FFmpeg を設定します。Linux では先にパッケージマネージャーでインストールしてください。
 3. **歌詞検索 → タイミング** で原文と訳文を別々のトラックに分け、ルビや歌い手を確認します。`.sug` で保存し、書き出し画面から次のステップへ進みます。
 4. **字幕作成** で背景や歌詞の配置を調整し、動画プロジェクトを `.yurika` で保存します。映像に合わせるときは動画内の音声を使います。別の音源を使うときは、単色や画像を背景にします。
-5. **区間を書き出す…** でサビを確認してから曲全体を MP4 に書き出します。**Hi-Res** で歌入りとカラオケの音源をそれぞれ指定すると、同じ映像を使った 2 本の MKV ができます。
+5. **区間を書き出す…** でサビを確認してから曲全体を MP4 に書き出します。**Hi-Res** で歌入りとカラオケの音源を指定すると、既定では 2 本の MKV ができます。**複数音声の MKV** を選ぶと、音声を切り替えられる 1 本の MKV にまとめられます。
 
 [LEVEL の操作画面](#图解工作流) · [不具合の報告](https://github.com/karaoke-studio/karaoke-studio/issues)
 

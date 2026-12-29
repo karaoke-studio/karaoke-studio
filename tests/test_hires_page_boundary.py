@@ -273,6 +273,98 @@ def test_removing_a_single_material_only_clears_its_card(page, tmp_path, zone_na
     assert not zone._remove_badge.isHidden()
 
 
+def test_multi_track_order_default_names_and_language_follow_the_sources(page, tmp_path, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.errors import ProcessingError
+
+    widget, _ = page
+    widget.resize(988, 665)
+    widget.show()
+    controls = widget.track_controls
+    assert not controls.multi and controls.default_combo.isHidden()
+    video, vocal, inst, harmony = (
+        tmp_path / name for name in ("字幕.mp4", "原唱.wav", "伴奏.flac", "和声+2.flac")
+    )
+    for path in (video, vocal, inst, harmony):
+        path.touch()
+    widget.set_video_path(video)
+    widget.set_on_vocal_path(vocal)
+    assert widget._validate_hires_inputs()["multi_tracks"] is None
+    controls.mode.setCurrentIndex(1)
+    with pytest.raises(ProcessingError, match="两条音频"):
+        widget._validate_hires_inputs()
+    widget.accept_separated_accompaniment([inst, harmony, inst])
+    assert widget.off_vocal_zone.paths == [inst, harmony]
+    assert controls.default_combo.currentData() == vocal
+    assert "同一个视频" in widget.off_vocal_zone.hint_label.text()
+    controls.default_combo.setCurrentIndex(2)
+    controls.edit_button.click()
+    editor = controls.editor
+    assert editor.isVisible()
+    assert editor.rows[harmony].radio.isChecked()
+    editor.rows[harmony].name.setText("上移")
+    editor.rows[harmony].up.click()
+    snapshot = widget._validate_hires_inputs()
+    assert [track.path for track in snapshot["multi_tracks"]] == [vocal, harmony, inst]
+    for language in ("en_US", "ja_JP", "zh_CN"):
+        catalog = None if language == "zh_CN" else localization.load_catalog(language)
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        widget.retranslate_ui()
+        QApplication.processEvents()
+        assert widget.minimumSizeHint().width() <= 988
+        assert editor.rows[harmony].name.text() == "上移"
+        assert editor.rows[harmony].up.toolTip() == localization.tr("HiRes", "上移")
+        assert editor.rows[vocal].name.placeholderText() == localization.tr("MediaProcessing", "原唱")
+        assert controls.default_combo.currentData() == harmony
+        assert [track.is_default for track in controls.tracks()] == [False, True, False]
+        assert [track.path for track in controls.tracks()] == [vocal, harmony, inst]
+    editor.rows[harmony].name.setText("新名称")
+    assert snapshot["multi_tracks"][1].title == "上移"
+    widget.off_vocal_zone._go_to(0, animate=False)
+    widget.off_vocal_zone._on_remove_clicked()
+    assert controls.default_combo.currentData() == harmony
+    assert [track.title for track in controls.tracks()] == ["原唱", "新名称"]
+    assert inst not in editor.rows
+    editor.rows[vocal].radio.click()
+    assert controls.default_combo.currentData() == vocal
+    controls.mode.setCurrentIndex(0)
+    assert controls.editor is None
+    assert widget._validate_hires_inputs()["multi_tracks"] is None
+    controls.mode.setCurrentIndex(1)
+    assert controls.tracks()[1].title == "新名称"
+    widget._clear_hires_inputs()
+    assert controls.tracks() == ()
+    widget.add_off_vocal_paths([inst, harmony])
+    assert controls.tracks()[0].is_default
+    assert controls.tracks()[1].title != "新名称"
+
+
+def test_multi_track_export_passes_one_frozen_job_to_the_worker(page, tmp_path, monkeypatch):
+    from krok_helper.hires import page as hires
+    widget, _ = page
+    video, inst, harmony = (tmp_path / name for name in ("字幕.mp4", "伴奏.wav", "和声.wav"))
+    for path in (video, inst, harmony):
+        path.touch()
+    widget.set_video_path(video, pre_roll_ms=700, post_roll_ms=1200)
+    widget.add_off_vocal_paths([inst, harmony])
+    widget.track_controls.mode.setCurrentIndex(1)
+    widget.track_controls.default_combo.setCurrentIndex(1)
+    widget._host.settings.multi_name_template = "{video_name}_双伴奏"
+    monkeypatch.setattr(hires.BackgroundTask, "start", lambda task: None)
+    received = {}
+    monkeypatch.setattr(hires, "run_pipeline", lambda **kwargs: received.update(kwargs))
+    widget.hires_start_button.click()
+    task = widget._task
+    assert task is not None
+    widget.track_controls.mode.setCurrentIndex(0)
+    widget.off_vocal_zone.remove_current()
+    task._runner(print)
+    assert received["off_vocal_paths"] == [inst, harmony]
+    assert received["pre_roll_ms"] == 700 and received["post_roll_ms"] == 1200
+    assert received["multi_name_template"] == "{video_name}_双伴奏"
+    assert [track.path for track in received["multi_tracks"] if track.is_default] == [harmony]
+
+
 def test_roll_timing_handoff_fills_seconds_fields(page) -> None:
     widget, _ = page
     widget.set_video_path(
