@@ -560,7 +560,7 @@ class SettingsDialogs(QObject):
         from krok_helper.global_settings.feedback_dialog import FeedbackDialog
 
         if self._feedback is None:
-            self._feedback = FeedbackDialog(self._parent)
+            self._feedback = FeedbackDialog(self._parent, ffmpeg_directory=lambda: self._host.ffmpeg_dir_text)
             self._language_changed.connect(self._feedback.retranslate_ui)
         self._feedback.show()
         self._feedback.raise_()

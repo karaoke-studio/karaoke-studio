@@ -8,6 +8,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Lock
 
 from PyQt6.QtCore import QObject, QThreadPool, pyqtSignal
@@ -17,6 +18,7 @@ from . import feedback_client as relay
 MIB = 1024 * 1024
 MAX_FILES = 5
 MAX_BYTES = 80 * MIB
+MAX_VIDEO_BYTES = 50 * MIB
 
 # Match the relay's signature checks before asking the user to verify.
 _FORMATS = {
@@ -41,8 +43,12 @@ class Attachment:
     size: int
     modified: int
 
+    @property
+    def needs_compression(self):
+        return self.mime == "video/mp4" and self.size > MAX_VIDEO_BYTES
+
     @classmethod
-    def inspect(cls, path: Path) -> Attachment:
+    def inspect(cls, path: Path, *, allow_large_video=False) -> Attachment:
         fmt = _FORMATS.get(path.suffix.lower())
         if not fmt:
             raise UploadError("attachment_type")
@@ -52,7 +58,8 @@ class Attachment:
                 raise UploadError("attachment_unreadable")
             with path.open("rb") as source:
                 stat = os.fstat(source.fileno())
-                if stat.st_size > (10 if mime.startswith("image/") else 50) * MIB:
+                if (stat.st_size > (10 * MIB if mime.startswith("image/") else MAX_VIDEO_BYTES)
+                        and not (allow_large_video and mime == "video/mp4")):
                     raise UploadError("attachment_too_large")
                 if stat.st_size < 12 or not re.match(signature, source.read(12), re.DOTALL):
                     raise UploadError("attachment_type")
@@ -95,9 +102,15 @@ class UploadBatch:
     current: int | None = None
     stopped: Event = field(default_factory=Event)
     lock: Lock = field(default_factory=Lock)
+    temporary: TemporaryDirectory | None = field(default=None, repr=False)
 
     def expired(self) -> bool:
         return bool(self.ticket) and time.time() * 1000 >= self.expires_at
+
+    def clear_copies(self):
+        if self.temporary is not None:
+            self.temporary.cleanup()
+            self.temporary = None
 
 
 class _Body:
@@ -135,6 +148,9 @@ def _request(session, method, suffix="", *, ticket="", **options):
 
 
 def _transfer(batch: UploadBatch, token: str, progress):
+    # Large originals may enter the picker but must never reach the network.
+    if any(f.needs_compression for f in batch.files) or sum(f.size for f in batch.files) > MAX_BYTES:
+        raise UploadError("attachment_too_large")
     with relay.relay_session() as session:
         if not batch.ticket:
             files = []
@@ -166,6 +182,7 @@ def _transfer(batch: UploadBatch, token: str, progress):
             if data.get("uploaded") is not True or type(data.get("index")) is not int or data["index"] != index:
                 raise UploadError("attachment_interrupted")
             batch.completed = index + 1
+        batch.clear_copies()
 
 
 class FeedbackUploader(QObject):
@@ -197,6 +214,7 @@ class FeedbackUploader(QObject):
             # A session POST may still be in flight. Wait off the UI thread so
             # even a late ticket is cancelled, without racing an active PUT.
             with batch.lock:
+                batch.clear_copies()
                 if not batch.ticket:
                     return
                 try:

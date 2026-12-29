@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -14,8 +15,14 @@ from PyQt6.QtWidgets import QApplication, QFileDialog
 
 from krok_helper import localization
 from krok_helper.global_settings import feedback_client as client
+from krok_helper.global_settings import feedback_video as video
 from krok_helper.global_settings.feedback_dialog import FeedbackDialog
-from krok_helper.global_settings.feedback_upload import MIB, Attachment, UploadError
+from krok_helper.global_settings.feedback_upload import (
+    MIB,
+    Attachment,
+    UploadBatch,
+    UploadError,
+)
 from krok_helper.ui_kit import ElidedLabel
 
 _TICKET = "321." + "d" * 64
@@ -397,3 +404,158 @@ def test_stop_while_streaming_does_not_read_the_rest(dialog, files, monkeypatch,
     assert len(chunks) == 1 and chunks[0] < len(_MP4)
     assert requests_seen == ["POST", "PUT", "DELETE"]
     assert dialog.submit.isEnabled() and dialog.attachments.rows[0].state.text() == "待上传"
+
+
+def _video(tmp_path, name, size=50 * MIB + 1):
+    path = _file(tmp_path, name, _MP4[:12])
+    with path.open("ab") as stream:
+        stream.truncate(size)
+    return path
+
+
+def test_large_video_is_compressed_before_verification_and_reused_for_retry(
+    dialog, tmp_path, monkeypatch, relay, qtbot
+):
+    source = _video(tmp_path, "录屏.MP4")
+    calls, replies = relay
+    replies.extend([
+        (201, _ticket()), (502, {"error": "attachment_interrupted"}), (200, {"uploaded": True, "index": 0}),
+        (201, {"number": 31}), (200, {"number": 31, "title": "测试", "state": "open", "comments": []}),
+    ])
+    folders, copies, checks = [], [], []
+    monkeypatch.setattr(dialog, "_ffmpeg_directory", lambda: str(tmp_path))
+    monkeypatch.setattr(video, "find_tool", lambda tool, folder: folders.append(folder) or tool)
+
+    def encode(ffmpeg, ffprobe, path, target, budget, stopped, progress):
+        assert path == source and budget == 50 * MIB and not checks and not calls
+        copies.append(target)
+        progress(45)
+        target.write_bytes(_MP4)
+
+    def verified():
+        checks.append(dialog.attachments.rows[0].file_size.text())
+        dialog.verification.verified.emit("verified")
+
+    monkeypatch.setattr(video, "_encode", encode)
+    monkeypatch.setattr(dialog.verification, "start", verified)
+    assert _drop(dialog, [QUrl.fromLocalFile(str(source))])
+    assert dialog.attachments.rows[0].state.text() == "待压缩"
+    dialog.attachment_consent.setChecked(True)
+    dialog.submit.click()
+    assert dialog._phase == "compress" and dialog.cancel.text() == "取消压缩"
+    qtbot.waitUntil(lambda: not dialog._phase)
+    assert folders == [tmp_path, tmp_path] and len(checks) == 1 and "→" in checks[0]
+    assert dialog.submit.text() == "重试上传" and copies[0].exists()
+    assert json.loads(calls[0][3])["files"] == [
+        {"type": "video/mp4", "size": len(_MP4), "sha256": hashlib.sha256(_MP4).hexdigest()}
+    ]
+    dialog.submit.click()
+    qtbot.waitUntil(lambda: not dialog._phase)
+    assert len(copies) == len(checks) == 1 and not copies[0].parent.exists()
+    assert [data for method, _, _, data in calls if method == "PUT"] == [_MP4, _MP4]
+    assert dialog.number.text() == "31" and source.stat().st_size == 50 * MIB + 1
+
+
+@pytest.mark.parametrize("phase", ["compress", "verify", "error"])
+def test_abandoned_compression_preserves_draft_and_removes_copies(
+    dialog, tmp_path, monkeypatch, qtbot, relay, phase
+):
+    source = _video(tmp_path, "clip.mp4")
+    copies, checks = [], []
+    monkeypatch.setattr(video, "find_tool", lambda tool, folder: tool)
+    monkeypatch.setattr(dialog.verification, "start", lambda: checks.append(True))
+
+    def encode(ffmpeg, ffprobe, path, target, budget, stopped, progress):
+        target.write_bytes(_MP4)
+        copies.append(target)
+        progress(34)
+        if phase == "compress":
+            stopped.wait(3)
+        if phase == "error":
+            raise UploadError("compression_limit")
+
+    monkeypatch.setattr(video, "_encode", encode)
+    dialog.attachments.add_files([source])
+    dialog.attachment_consent.setChecked(True)
+    dialog.submit.click()
+    if phase == "compress":
+        qtbot.waitUntil(lambda: dialog.progress.value() == 34)
+        assert "34%" in dialog.attachments.rows[0].state.text()
+        dialog.cancel.click()
+    elif phase == "verify":
+        qtbot.waitUntil(lambda: dialog._phase == "verify")
+        dialog.close()
+    else:
+        qtbot.waitUntil(lambda: dialog._phase == "")
+        assert "截取" in dialog.notice.text()
+    qtbot.waitUntil(lambda: not copies[0].parent.exists())
+    assert len(checks) == int(phase == "verify") and not relay[0]
+    assert dialog._batch is None and not dialog._phase and dialog.title.text()
+    assert dialog.attachments.files[0].path == source and source.stat().st_size == 50 * MIB + 1
+
+
+def test_video_budget_reserves_unchanged_files_and_shares_space(tmp_path, monkeypatch):
+    files = tuple(Attachment.inspect(_video(tmp_path, name, size), allow_large_video=True)
+                  for name, size in (("normal.mp4", 50 * MIB), ("one.mp4", 51 * MIB), ("two.mp4", 70 * MIB)))
+    batch = UploadBatch("lin-k", files)
+    budgets = []
+    monkeypatch.setattr(video, "find_tool", lambda tool, folder: tool)
+
+    def encode(ffmpeg, ffprobe, path, target, budget, stopped, progress):
+        budgets.append(budget)
+        target.write_bytes(_MP4)
+
+    monkeypatch.setattr(video, "_encode", encode)
+    try:
+        video._prepare(batch, None, lambda *_: None)
+        assert batch.files[0] is files[0]
+        assert budgets == [15 * MIB, 30 * MIB - len(_MP4)]
+        assert sum(f.size for f in batch.files) <= 80 * MIB
+    finally:
+        batch.clear_copies()
+
+
+def test_compression_preserves_native_rate_for_modest_reductions():
+    light = video._video_options(1.1, 9000)
+    medium = video._video_options(3, 9000)
+    heavy = video._video_options(8, 9000)
+    assert "-fpsmax" not in light and "trunc(iw/2)" in light[light.index("-vf") + 1]
+    assert medium[medium.index("-fpsmax") + 1] == "60"
+    assert heavy[heavy.index("-fpsmax") + 1] == "30"
+    quality = [int(options[options.index("-crf") + 1]) for options in (light, medium, heavy)]
+    assert quality[0] < quality[1] < quality[2]
+    # With the same size ratio, longer videos have fewer bits per second.
+    long = video._video_options(3, 1100)
+    assert long[long.index("-fpsmax") + 1] == "30"
+    assert "720" in long[long.index("-vf") + 1]
+
+
+@pytest.mark.parametrize("outcome", ["success", "oversized", "truncated"])
+def test_retry_tightens_video_budget_without_truncating(tmp_path, monkeypatch, outcome):
+    source = _video(tmp_path, "source.mp4")
+    target = tmp_path / "copy.mp4"
+    rates = []
+
+    def probe(tool, path):
+        duration = 20 if path == target and outcome == "truncated" else 60
+        return SimpleNamespace(duration=duration, video_streams=1, audio_streams=0)
+
+    def encode(command, logger, *, should_cancel):
+        assert "-fs" not in command and "-t" not in command and "-c:a" not in command
+        rates.append(int(command[command.index("-maxrate") + 1].removesuffix("k")))
+        size = 51 if len(rates) == 1 or outcome == "oversized" else 45
+        _video(tmp_path, target.name, size * MIB)
+        logger("out_time_us=30000000")
+
+    monkeypatch.setattr(video, "probe_media", probe)
+    monkeypatch.setattr(video, "run_command", encode)
+    progress = []
+    args = ("ffmpeg", "ffprobe", source, target, 50 * MIB, threading.Event(), progress.append)
+    if outcome == "success":
+        video._encode(*args)
+    else:
+        code = "compression_limit" if outcome == "oversized" else "compression_failed"
+        with pytest.raises(UploadError, match=code):
+            video._encode(*args)
+    assert len(rates) == 2 and rates[1] < rates[0]
+    assert progress == [50, 50]

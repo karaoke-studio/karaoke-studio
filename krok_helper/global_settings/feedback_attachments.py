@@ -45,11 +45,10 @@ class _DropZone(DropHighlight, QFrame):
         captions.setSpacing(3)
         self.heading = StrongBodyLabel()
         captions.addWidget(self.heading)
-        hint = CaptionLabel()
-        hint.setWordWrap(True)
-        style_description(hint)
-        bind_text(hint.setText, "Settings", "图片 ≤ 10 MiB，ZIP / MP4 ≤ 50 MiB，共 ≤ 80 MiB")
-        captions.addWidget(hint)
+        self.hint = CaptionLabel()
+        self.hint.setWordWrap(True)
+        style_description(self.hint)
+        captions.addWidget(self.hint)
         row.addLayout(captions, 1)
         self.browse = ActionButton(FIF.ADD, "")
         self.browse.setAutoDefault(False)
@@ -82,9 +81,9 @@ class _FileRow(QWidget):
         name.setToolTip(f"<span>{escape(file.path.name)}</span>")
         name.setAccessibleName(file.path.name)
         layout.addWidget(name, 1)
-        size = CaptionLabel(_size(file.size))
-        style_description(size)
-        layout.addWidget(size)
+        self.file_size = CaptionLabel(_size(file.size))
+        style_description(self.file_size)
+        layout.addWidget(self.file_size)
         self.state = TaskStatusLabel()
         layout.addWidget(self.state)
         self.remove = TransparentToolButton(FIF.CLOSE)
@@ -102,6 +101,7 @@ class AttachmentPicker(QWidget):
     def __init__(self):
         super().__init__()
         self.files: tuple[Attachment, ...] = ()
+        self.prepared: tuple[Attachment, ...] = ()
         self.rows: list[_FileRow] = []
         self._locked = False
         layout = QVBoxLayout(self)
@@ -120,10 +120,19 @@ class AttachmentPicker(QWidget):
     def _refresh_heading(self):
         if self.files:
             bind_text(self.zone.heading.setText, "Settings", "私有附件  {count} / 5  ·  {size}",
-                      count=len(self.files), size=_size(sum(f.size for f in self.files)))
+                      count=len(self.files), size=_size(sum(f.size for f in self.prepared or self.files)))
         else:
             bind_text(self.zone.heading.setText, "Settings", "拖入图片、ZIP 或 MP4，最多 5 个")
+        if self.video_indexes:
+            hint = "超限视频仅上传压缩副本，原视频不变。" if self.prepared else "提交时会在本机压缩超限视频，原视频不变。"
+        else:
+            hint = "图片 ≤ 10 MiB，ZIP ≤ 50 MiB，MP4 超过 50 MiB 自动压缩，共 ≤ 80 MiB"
+        bind_text(self.zone.hint.setText, "Settings", hint)
         self.zone.browse.setEnabled(not self._locked and len(self.files) < MAX_FILES)
+
+    @property
+    def video_indexes(self):
+        return [i for i, file in enumerate(self.files) if file.needs_compression]
 
     def highlight(self, active):
         self.zone._set_drop_active(active)
@@ -152,8 +161,10 @@ class AttachmentPicker(QWidget):
                 path = Path(path)
                 if any(path == f.path for f in files):
                     raise UploadError("attachment_duplicate")
-                files.append(Attachment.inspect(path))
-            if sum(f.size for f in files) > MAX_BYTES:
+                files.append(Attachment.inspect(path, allow_large_video=True))
+            # Only the files sent unchanged have a known upload size so far.
+            fixed = sum(f.size for f in files if not f.needs_compression)
+            if fixed > MAX_BYTES or (fixed == MAX_BYTES and any(f.needs_compression for f in files)):
                 raise UploadError("attachment_too_large")
         except UploadError as error:
             self.rejected.emit(str(error))
@@ -175,6 +186,7 @@ class AttachmentPicker(QWidget):
             row.deleteLater()
         self.rows.clear()
         self.files = files
+        self.prepared = ()
         for file in files:
             row = _FileRow(file)
             row.remove.clicked.connect(lambda _, f=file: self._remove(f))
@@ -184,12 +196,34 @@ class AttachmentPicker(QWidget):
         self.show_status()
         self.changed.emit()
 
+    def set_prepared(self, files=()):
+        self.prepared = files
+        for index in self.video_indexes:
+            text = _size(self.files[index].size)
+            if files:
+                text += " → " + _size(files[index].size)
+            self.rows[index].file_size.setText(text)
+        self._refresh_heading()
+        self.show_status()
+
+    def show_compression(self, index, percent):
+        label = self.rows[index].state
+        if percent == 100:
+            label.set_role("success")
+            bind_text(label.setText, "Settings", "已压缩")
+        else:
+            label.set_role("processing")
+            bind_text(label.setText, "Settings", "压缩中 {percent}%", percent=percent)
+
     def show_status(self, completed=0, *, failed=None):
         for index, row in enumerate(self.rows):
+            pending = self.files[index].needs_compression and not self.prepared
             if index < completed:
                 source, role = "已上传", "success"
             elif index == failed:
-                source, role = "上传失败", "error"
+                source, role = ("压缩失败" if pending else "上传失败"), "error"
+            elif pending:
+                source, role = "待压缩", None
             else:
                 source, role = "待上传", None
             bind_text(row.state.setText, "Settings", source)

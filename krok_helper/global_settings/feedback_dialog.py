@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PyQt6.QtCore import (
     QDateTime,
     QEvent,
@@ -61,6 +63,7 @@ from .feedback_attachments import AttachmentPicker
 from .feedback_client import PROJECTS, FeedbackClient, receipts, save_receipts, validate
 from .feedback_upload import FeedbackUploader, UploadBatch
 from .feedback_verification import Verification
+from .feedback_video import VideoCompressor
 
 # These final POST errors are guaranteed to precede publication on the relay.
 _BEFORE_PUBLICATION = ("invalid_fields", "invalid_link", "too_large", "rate_limited", "consent_required")
@@ -85,12 +88,15 @@ _ERRORS = {
     "attachment_count": "每条反馈最多添加 5 个附件。",
     "attachment_duplicate": "这个文件已在附件列表中。",
     "attachment_type": "请选择有效的 PNG、JPEG、GIF、WebP、ZIP 或 MP4 文件。",
-    "attachment_too_large": "每张图片最多 10 MiB，每个 ZIP 或 MP4 最多 50 MiB，合计最多 80 MiB。",
+    "attachment_too_large": "图片每张最多 10 MiB，ZIP 每个最多 50 MiB。含压缩后的视频共限 80 MiB。",
     "attachment_unreadable": "无法读取附件，请检查文件是否存在并可访问。",
     "attachment_changed": "附件已更改，请移除后重新添加。",
     "attachment_mismatch": "附件校验失败，请移除后重新添加。",
     "attachment_conflict": "服务器仍在处理上一次上传，请稍后重试。",
     "attachment_interrupted": "附件上传中断，请检查网络后重试。反馈尚未提交。",
+    "compression_tools": "压缩视频需要 FFmpeg 和 FFprobe，请在全局设置的工具页安装或配置。",
+    "compression_failed": "视频压缩失败，请检查文件、FFmpeg 和临时磁盘空间，或改用分享链接。",
+    "compression_limit": "视频太长或剩余空间不足，请截取关键片段、移除其他附件或改用分享链接。",
     "upload_expired": "上传已过期，请重新验证并上传附件。",
     "invalid_upload": "上传会话已失效，请重新验证。",
     "upload_claimed": "未能确认提交结果。请先检查项目的 Issues，避免重复提交。",
@@ -173,7 +179,7 @@ def _project():
 
 
 class FeedbackDialog(ModelessDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, ffmpeg_directory=None):
         super().__init__(parent)
         _bind(self.setWindowTitle, "Lin-K · 反馈中心")
         self.resize(740, min(752, self.screen().availableGeometry().height() - 90))
@@ -187,6 +193,10 @@ class FeedbackDialog(ModelessDialog):
         self.uploader = FeedbackUploader(self)
         self.uploader.progress.connect(self._upload_progress)
         self.uploader.finished.connect(self._upload_finished)
+        self._ffmpeg_directory = ffmpeg_directory
+        self.compressor = VideoCompressor(self)
+        self.compressor.progress.connect(self._compression_progress)
+        self.compressor.finished.connect(self._compression_finished)
         self._batch: UploadBatch | None = None
         self.client = FeedbackClient(self)
         self.client.finished.connect(self._response)
@@ -439,11 +449,12 @@ class FeedbackDialog(ModelessDialog):
         self.attachments.set_locked(bool(phase))
         self.submit.setEnabled(not phase)
         self.search.setEnabled(not phase)
-        self.progress.setVisible(phase == "upload" or (phase == "submit" and self._batch is not None))
+        self.progress.setVisible(phase in ("compress", "upload") or (phase == "submit" and self._batch is not None))
+        _bind(self.progress.setAccessibleName, "视频压缩进度" if phase == "compress" else "附件上传进度")
         retry = not phase and self._batch is not None
         self.verify_hint.setVisible(not phase and not (retry and self._batch.ticket))
-        self.cancel.setVisible(phase in ("verify", "upload") or (retry and self.stack.currentIndex() == 0))
-        _bind(self.cancel.setText, "取消验证" if phase == "verify" else "取消上传")
+        self.cancel.setVisible(phase in ("compress", "verify", "upload") or (retry and self.stack.currentIndex() == 0))
+        _bind(self.cancel.setText, {"compress": "取消压缩", "verify": "取消验证"}.get(phase, "取消上传"))
         action = "验证并提交"
         if retry:
             action = "重试提交" if self._batch.completed == len(self._batch.files) else "重试上传"
@@ -467,9 +478,11 @@ class FeedbackDialog(ModelessDialog):
         batch, self._batch = self._batch, None
         if batch:
             self.uploader.cancel(batch)
-            self.attachments.show_status()
+            self.attachments.set_prepared()
 
     def _error(self, code):
+        if self._phase == "verify":
+            self._discard_upload()
         self._pending = None
         self._busy("")
         self._message(_ERRORS.get(code, "反馈服务暂时不可用，请稍后重试。"), "error")
@@ -495,6 +508,40 @@ class FeedbackDialog(ModelessDialog):
                     self._start_upload()
                 return
             self._discard_upload()
+        if self.attachments.video_indexes:
+            self._batch = UploadBatch(fields["project"], self.attachments.files)
+            self._busy("compress")
+            self.progress.setValue(0)
+            self.attachments.show_status()
+            self._message("正在准备压缩视频…", "processing")
+            QTimer.singleShot(0, self._reveal_files)
+            folder = self._ffmpeg_directory().strip() if self._ffmpeg_directory else ""
+            self.compressor.start(self._batch, Path(folder).expanduser() if folder else None)
+            return
+        self._verify()
+
+    def _compression_progress(self, batch, index, percent):
+        if batch is not self._batch or self._phase != "compress":
+            return
+        indexes = self.attachments.video_indexes
+        position = indexes.index(index)
+        self.attachments.show_compression(index, percent)
+        self.progress.setValue((position * 100 + percent) // len(indexes))
+        self._message("正在本机压缩视频 {current} / {total}  ·  {percent}%", "processing",
+                      current=position + 1, total=len(indexes), percent=percent)
+
+    def _compression_finished(self, batch, error):
+        if batch is not self._batch or self._phase != "compress":
+            return
+        if error:
+            self._discard_upload()
+            self.attachments.show_status(failed=batch.current)
+            self._error(error)
+            return
+        self.attachments.set_prepared(batch.files)
+        self._verify()
+
+    def _verify(self):
         self._busy("verify")
         self._message("请在系统浏览器中完成验证。返回后将自动提交。")
         self.verification.start()
@@ -502,21 +549,26 @@ class FeedbackDialog(ModelessDialog):
     def _cancel(self):
         if self._phase == "verify":
             self.verification.cancel()
+            self._discard_upload()
             self._pending = None
             self._busy("")
             self._message("已取消验证，反馈尚未提交。")
         elif self._batch and self._phase != "submit":
+            compressing = self._phase == "compress"
             self._discard_upload()
             self._pending = None
             self._busy(self._phase if self._phase == "read" else "")
-            if self.stack.currentIndex() == 0:
+            if compressing:
+                self._message("已取消压缩，原视频和反馈草稿已保留。")
+            elif self.stack.currentIndex() == 0:
                 self._message("已取消上传，反馈尚未提交。所选文件已保留。")
 
     def _verified(self, token):
         if self._phase != "verify":
             return
         if self.attachments.files:
-            self._batch = UploadBatch(self._pending["project"], self.attachments.files)
+            if self._batch is None:
+                self._batch = UploadBatch(self._pending["project"], self.attachments.files)
             self._start_upload(token)
         else:
             self._send_report(token)
@@ -553,8 +605,9 @@ class FeedbackDialog(ModelessDialog):
             return
         if error or not batch.ticket or batch.completed != len(batch.files):
             if error in ("invalid_upload", "upload_expired", "upload_claimed"):
+                batch.clear_copies()
                 self._batch = None
-                self.attachments.show_status()
+                self.attachments.set_prepared()
             elif error in ("attachment_changed", "attachment_mismatch"):
                 self._discard_upload()
                 self.attachments.show_status(failed=batch.current)
@@ -660,7 +713,7 @@ class FeedbackDialog(ModelessDialog):
         if phase == "submit" and self._batch and data.get("error") not in _BEFORE_PUBLICATION:
             # Never DELETE or replay a possibly completed final POST.
             self._batch = None
-            self.attachments.show_status()
+            self.attachments.set_prepared()
         self._busy("")
         if data.get("error"):
             if phase == "read" and self._just_sent:
