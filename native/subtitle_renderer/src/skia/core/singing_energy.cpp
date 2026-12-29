@@ -96,7 +96,7 @@ void ribbon(SkPathBuilder& path, const std::array<SkPoint, N>& points, float wid
     path.close();
 }
 
-void lightning(SkCanvas& canvas, const SingParticleBurst& item, float p, bool vertical) {
+void lightning(SkCanvas& canvas, const SingParticleBurst& item, float p, bool vertical, float opacity) {
     const auto& b = item.burst;
     // Three groups along the syllable, with a shorter return stroke in the second colour.
     const int group = b.singEnergyLayer / 2;
@@ -115,7 +115,7 @@ void lightning(SkCanvas& canvas, const SingParticleBurst& item, float p, bool ve
         const float delay = start + .18f * i / b.count;
         const float age = (p - delay) / std::min(echo ? .25f : .388f, 1.f - delay);
         if (age <= 0.f || age >= 1.f) continue;
-        const float energy = ease(0.f, .07f, age) * (1.f - ease(.36f, 1.f, age))
+        const float energy = opacity * ease(0.f, .07f, age) * (1.f - ease(.36f, 1.f, age))
             * (.86f + .14f * std::cos(15.f * age)) * (echo ? .70f : 1.f);
         const float offset = (fxUnitHash(seed, 43) - .5f) * .58f;
         const SkPoint root = vertical ? SkPoint{item.originX + .055f*item.boxW, item.originY + offset * item.boxH}
@@ -227,13 +227,13 @@ SkPath flameOutline(float t) {
     return shape.detach();
 }
 
-void flame(SkCanvas& canvas, const SingParticleBurst& item, SkPoint base, float p, bool vertical) {
+void flame(SkCanvas& canvas, const SingParticleBurst& item, SkPoint base, float p, bool vertical, float opacity) {
     const auto& b = item.burst;
     const auto color = SkColor4f::FromColor(item.argb);
     const float phase = 6.2832f * fxUnitHash(unsigned(b.startMs), unsigned(b.charIndex));
     const float rise = ease(0.f, .115f, p);
     const float fade = 1.f - ease(.17f, .83f, p);
-    const float heat = ease(0.f, .066f, p) * fade;
+    const float heat = opacity * ease(0.f, .066f, p) * fade;
     if (heat <= 0.f) return;
     if (b.kind == "flame_glow") {
         bloom(canvas, base, b.sizePx * .82f, color, .58f * heat);
@@ -264,9 +264,10 @@ void flame(SkCanvas& canvas, const SingParticleBurst& item, SkPoint base, float 
                                                  base.x() + 1.42f*width, base.y() + .45f*height));
 }
 
-void embers(SkCanvas& canvas, const SingParticleBurst& item, SkPoint base, float p, bool vertical) {
+void embers(SkCanvas& canvas, const SingParticleBurst& item, SkPoint base, float p, bool vertical, float opacity) {
     const auto& b = item.burst;
-    const auto color = SkColor4f::FromColor(item.argb);
+    auto color = SkColor4f::FromColor(item.argb);
+    color.fA *= opacity;
     if (b.kind == "smoke") {
         const float drift = (.21f * std::sin(6.f*p + b.charIndex) - (vertical ? .44f : 0.f)) * b.travelPx;
         bloom(canvas, base + SkVector{drift, -(.46f + p)*b.travelPx},
@@ -305,20 +306,20 @@ void drawMoonLight(SkCanvas& canvas, SkPoint center, float size, SkColor tint, f
     }
 }
 
-void drawSingingEnergy(SkCanvas& canvas, const SingParticleBurst& item, int tMs, bool vertical) {
+void drawSingingEnergy(SkCanvas& canvas, const SingParticleBurst& item, int tMs, bool vertical, float opacity) {
     const auto& b = item.burst;
     // The planner has already applied particle speed to the interval.
     const float p = float(tMs - b.startMs) / float(b.endMs - b.startMs);
     if (b.kind == "lightning" || b.kind == "lightning_glow") {
-        lightning(canvas, item, p, vertical);
+        lightning(canvas, item, p, vertical, opacity);
         return;
     }
     // Draw the rising plumes in towards the centre as their bases cool.
     const float spread = .72f - .36f * ease(.04f, .52f, p);
     const SkPoint base{item.originX + spread * b.emitX * item.boxW, item.originY};
     if (b.kind == "flame" || b.kind == "flame_alt" || b.kind == "flame_glow")
-        flame(canvas, item, base, p, vertical);
+        flame(canvas, item, base, p, vertical, opacity);
     else
-        embers(canvas, item, base, p, vertical);
+        embers(canvas, item, base, p, vertical, opacity);
 }
 } // namespace subtitle::skia

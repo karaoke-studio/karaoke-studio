@@ -7392,6 +7392,7 @@ class PropertyPanel(ParticleControls, QWidget):
             "fx_particle_size_em",
             "fx_particle_count",
             "fx_particle_speed_pct",
+            "fx_particle_above_text",
             "fx_particle_life_mode",
             "fx_particle_life_min_ms",
             "fx_particle_life_max_ms",

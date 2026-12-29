@@ -104,7 +104,7 @@ def test_role_particle_combinations_and_line_override_precedence(binary, project
     track = replace(track, lines=[replace(line, chars=chars)])
     fill = PaintFill(mode="gradient_vertical", start_color="#FF3344", end_color="#22CCDD")
     colors = replace(style.karaoke_colors, after=replace(style.karaoke_colors.after, text=fill))
-    params = ParticleSettings(fx_particle_color_mode="follow_after", fx_particle_life_mode="fixed",
+    params = ParticleSettings(fx_particle_color_mode="follow_after", fx_particle_above_text=True, fx_particle_life_mode="fixed",
                               fx_particle_life_min_ms=720)
     lead = RoleEffects(particle="heart", sing_fx_extra=("sprinkle",), particle_settings=params)
     style = replace(style, custom_style_schemes={
@@ -116,6 +116,7 @@ def test_role_particle_combinations_and_line_override_precedence(binary, project
     for index, kinds in enumerate(({"heart", "sprinkle"}, set(), {"twinkle"}, {"twinkle"})):
         bursts = [b for b in source["fx_bursts"] if b["char_index"] == index]
         assert {b["kind"] for b in bursts} == kinds
+        assert all(b.get("above_text", False) == (index == 0) for b in bursts)
         if index == 0:
             for burst in bursts:
                 assert burst["start_ms"] == line.chars[index].start_ms
@@ -129,7 +130,7 @@ def test_role_particle_combinations_and_line_override_precedence(binary, project
     bursts = scene["track"]["lines"][0]["fx_bursts"]
     for index in range(len(chars)):
         assert {b["kind"] for b in bursts if b["char_index"] == index} == {"bubble", "note"}
-    assert all("life_min_ms" not in b for b in bursts)
+    assert all("life_min_ms" not in b and "above_text" not in b for b in bursts)
 
 
 def test_range_lifetime_varies_particles_and_replays_after_seek(binary, project):
@@ -437,6 +438,33 @@ def outlined_ruby_particles(reading, kind):
 
 
 @pytest.mark.parametrize('vertical', [False, True])
+@pytest.mark.parametrize('kind', [
+    'twinkle', 'twinkle_classic', 'note', 'heart', 'flame', 'ripple', 'petal', 'feather',
+    'lightning', 'snow', 'snow_solid', 'paw_stamp', 'drip', 'bubble', 'sprinkle',
+])
+def test_above_text_keeps_each_particle_outside_the_reading(binary, reading, kind, vertical):
+    track, style = outlined_ruby_particles(reading, kind)
+    style = replace(style, vertical=vertical, line_y_position='center', fx_particle_above_text=True,
+                    font_size_px=60, ruby_font_size_px=24, fx_particle_color_mode='sakura')
+    # 火焰的首簇可能早于唱字起点。检查所有发射窗之前的帧。
+    times = [100, 380, 510, 660, 810, 1010, 1220, 1450, 510]
+    plain = upper_ir(binary, (track, replace(style, sing_fx='none')), 1)
+    raised = upper_ir(binary, (track, style), 1)
+    assert raised['skia_layout']['lines'][0]['ruby_groups']
+    for frames, text in zip(render_skia(binary, raised, times), render_skia(binary, plain, times), strict=True):
+        assert np.array_equal(frames[0], text[0])
+        assert np.array_equal(frames[2], frames[-1])
+        peak = 0
+        for frame, clean in zip(frames, text, strict=True):
+            changed = np.any(frame != clean, axis=2)
+            if changed.any():
+                peak = max(peak, changed.sum())
+                axis = 1 if vertical else 0
+                assert np.nonzero(changed)[axis].max() < np.nonzero(clean[..., 3])[axis].min()
+        assert peak > 15
+
+
+@pytest.mark.parametrize('vertical', [False, True])
 def test_moon_jump_clears_text_and_readings_and_replays(binary, reading, vertical):
     track, style = outlined_ruby_particles(reading, 'moon_jump')
     style = replace(style, vertical=vertical, line_y_position='center', fx_particle_color_mode='sakura')
@@ -459,8 +487,9 @@ def test_moon_jump_clears_text_and_readings_and_replays(binary, reading, vertica
     assert_particle_region(gpu[2], raster[2], ('moon_jump', vertical))
 
 
-def test_moon_jump_from_second_line_never_covers_the_first(binary, project):
-    """让下行月牙的轨迹穿过上行，核对相交处始终由歌词盖住粒子。"""
+@pytest.mark.parametrize('kind', ['moon_jump', 'note', 'twinkle'])
+def test_particles_above_second_line_never_cover_the_first(binary, project, kind):
+    """让下行粒子的轨迹穿过上行，核对相交处始终由歌词盖住粒子。"""
     from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine
 
     track, style = twinkle_source(project)
@@ -469,19 +498,19 @@ def test_moon_jump_from_second_line_never_covers_the_first(binary, project):
     second = replace(first, chars=[TimingChar('字', 800)], end_ms=1700, track_line_index=1)
     track = replace(track, lines=[first, second])
     style = replace(style, dual_line_layout=True, line_alignments=['center', 'center'], line_gap_px=12,
-                    line_y_position='center', sing_fx='moon_jump')
+                    line_y_position='center', sing_fx=kind, fx_particle_above_text=kind != 'moon_jump')
     with SkiaRendererProcess(binary, selection=selection('raster')) as process:
         def capture(look, generation):
             configure(process, ir_for(binary, (track, look)))
-            return collect(process, [1060], generation=generation)[0][0]
+            return np.stack(collect(process, [920, 1000, 1060, 1140, 1220], generation=generation)[0])
 
         text = capture(replace(style, sing_fx='none'), 1)
-        moons = capture(replace(style, karaoke_colors=colors('#00000000', '#00000000')), 2)
+        particles = capture(replace(style, karaoke_colors=colors('#00000000', '#00000000')), 2)
         combined = capture(style, 3)
-    overlap = (text[..., 3] == 255) & (moons[..., 3] > 128)
+    overlap = (text[..., 3] == 255) & (particles[..., 3] > 128)
     assert overlap.sum() > 20
     assert np.array_equal(combined[overlap], text[overlap])
-    assert np.count_nonzero(blue_coverage(combined) > 35) > 20
+    assert any(np.count_nonzero(blue_coverage(frame) > 35) > 20 for frame in combined)
 
 
 def test_unknown_particle_kind_reports_an_outdated_sidecar(binary, project, monkeypatch):

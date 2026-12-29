@@ -43,7 +43,7 @@ struct ParticleVisibility {
     }
 };
 
-void drawSingingEnergy(SkCanvas& canvas, const SingParticleBurst& item, int tMs, bool vertical);
+void drawSingingEnergy(SkCanvas& canvas, const SingParticleBurst& item, int tMs, bool vertical, float opacity);
 void drawMoonLight(SkCanvas& canvas, SkPoint center, float size, SkColor tint, float opacity, float phase);
 
 inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBurst>& bursts, int tMs, bool front,
@@ -55,7 +55,7 @@ inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBu
         if (item.burst.front != front) continue;
         if (item.burst.singEnergyLayer >= 0) {
             if (tMs >= item.burst.startMs && tMs < item.burst.endMs)
-                drawSingingEnergy(canvas, item, tMs, vertical);
+                drawSingingEnergy(canvas, item, tMs, vertical, layerOpacity);
             continue;
         }
         paint.setColor(item.argb);
@@ -64,8 +64,9 @@ inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBu
         const bool flameCore = item.burst.kind == "flame_alt";
         const bool sampled = item.burst.kind == sampledKind;
         const bool quantized = item.burst.kind == quantizedKind;
-        // Both follow the column along Y. Moons leap left, away from the right-hand ruby.
-        const bool lateral = vertical && (item.burst.kind == "scanline" || item.burst.kind == "moon_jump");
+        // In vertical text the outer edge is on the left. Map travel, not the sprite,
+        // to the column axes so a note or a paw print still stands upright.
+        const bool lateral = vertical && (item.burst.kind == "scanline" || item.burst.aboveText);
         const float acrossSign = item.burst.kind == "scanline" ? -1.f : 1.f;
         const float originAlong = lateral ? item.originY : item.originX;
         const float originAcross = lateral ? acrossSign * item.originX : item.originY;

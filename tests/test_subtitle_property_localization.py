@@ -222,7 +222,7 @@ def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
 def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch, particle):
     _use_catalog(monkeypatch, "zh_CN")
     panel = PropertyPanel()
-    panel.set_style(Style(sing_fx=particle, fx_particle_life_mode="range",
+    panel.set_style(Style(sing_fx=particle, fx_particle_above_text=True, fx_particle_life_mode="range",
                           fx_particle_life_min_ms=350, fx_particle_life_max_ms=950))
     panel.select_effect("sing")
     writes = []
@@ -232,6 +232,9 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch, 
             _use_catalog(monkeypatch, locale)
             retranslate_properties(panel)
             assert panel._fx_sing_combo.currentData() == particle
+            assert panel._fx_above_check.isChecked()
+            assert panel._fx_above_check.text() == str(t("从文字上方出现"))
+            assert panel._fx_above_field.isHidden() == (particle == "moon_jump")
             if particle == "moon_jump":
                 assert panel._fx_sing_combo.currentText() == str(t("月牙跃起"))
             combo = panel._fx_life_mode_combo

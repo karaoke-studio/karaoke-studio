@@ -20,6 +20,7 @@ struct ParticleBurst {
     float emitX = 0.0f;
     // 唱字火焰的色阶或闪电的放电序号；出入场和旧载荷没有这个字段。
     int singEnergyLayer = -1;
+    bool aboveText = false;
     // 扫字线特效（kind="scanline"）的锋面发射窗口（ms）：出生时刻换算成
     // 锋面横向进度；窗口尾部剩余部分是粒子寿命。0 = 整个窗口都是发射窗
     //（旧 IR / 其余 kind 缺省，行为不变）。

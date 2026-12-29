@@ -127,6 +127,8 @@ private:
         std::optional<VolumeSignal> volumeSignal;
         std::vector<SingParticleBurst> particles;
         std::vector<SingParticleBurst> underlayParticles; // Below every lyric line, including adjacent rows.
+        float particleEdge = 0;
+        bool hasRaisedDrops = false;
         std::vector<RoleEffect> roleEffects;
         ParticleVisibility particleVisibility;
         float starEdge = 0;

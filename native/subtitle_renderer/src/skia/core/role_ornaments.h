@@ -12,4 +12,7 @@ struct RoleEffect;
 void drawRoleOrnaments(SkCanvas&, const RoleEffect&, const SkPath&, const CharacterTransformState&,
                        int index, int timeMs, int cellStartMs, int cellEndMs,
                        int displayStartMs, int displayEndMs);
+
+void drawRoleDrop(SkCanvas&, const RoleEffect&, const SkPath&, const CharacterTransformState&,
+                  int index, int timeMs, int cellStartMs, int cellEndMs, float edge, bool vertical);
 }

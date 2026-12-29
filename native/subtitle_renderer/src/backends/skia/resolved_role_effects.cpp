@@ -86,6 +86,7 @@ void loadDrop(RoleEffect& fx, const QJsonObject& spec, SkiaImageFillCache& image
     if (!spec.contains("drip")) return;
     const auto drop = spec.value("drip").toObject();
     auto& data = fx.drip;
+    data.aboveText = drop.value("above_text").toBool();
     data.size = float(number(drop.value("size"), 0, 100)) / .4f;
     data.density = float(number(drop.value("count"), 0, 10000)) / 14.f;
     data.speed = float(number(drop.value("speed"), 0, 1000));

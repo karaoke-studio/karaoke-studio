@@ -19,6 +19,7 @@ struct CellMotion {
 };
 
 struct AttachedDrop {
+    bool aboveText = false;
     float size = 0.f, density = 0.f, speed = 1.f;
     int lifeMinMs = 0, lifeMaxMs = 0;
     SkColor color = SK_ColorWHITE, color2 = SK_ColorWHITE;

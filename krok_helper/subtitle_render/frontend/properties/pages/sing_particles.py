@@ -149,6 +149,10 @@ class ParticleExtras(PushButton):
 def make_particle_controls(
     host: Any, section: QWidget, *, spin_factory: Callable[..., Any] = timing_spin,
 ) -> None:
+    host._fx_above_check = CheckBox(section)
+    bind(host._fx_above_check.setText, "从文字上方出现")
+    bind(host._fx_above_check.setToolTip, "唱字粒子和附加粒子从歌词及注音上方出现，竖排时从左侧出现。月牙始终在文字外侧。")
+    host._fx_above_check.toggled.connect(lambda checked: host._update_style(fx_particle_above_text=checked))
     host._fx_particle_mode_combo = WheelFocusedComboBox(section)
     compact_property_control(host._fx_particle_mode_combo)
     for label, value in FX_PARTICLE_COLOR_MODE_OPTIONS:
@@ -228,6 +232,7 @@ def make_particle_controls(
 
 
 def fill_particle_group(host: Any, group: EffectGroup) -> None:
+    host._fx_above_field = group.add(None, host._fx_above_check, wide=True)
     group.add("颜色来源", host._fx_particle_mode_combo)
     group.add("颜色", host._fx_color_slot)
     group.add("角色", host._fx_particle_role_combo)
@@ -254,6 +259,10 @@ class ParticleControls:
 
         self._fx_particle_extras.refresh(self._style)
         target = self._fx_target if self._fx_target in PARTICLE_TARGET_FIELDS else "sing"
+        moon_only = self._style.sing_fx == "moon_jump" and not self._style.sing_fx_extra
+        self._fx_above_field.setVisible(target == "sing" and not moon_only)
+        with QSignalBlocker(self._fx_above_check):
+            self._fx_above_check.setChecked(self._style.fx_particle_above_text)
         fields = PARTICLE_TARGET_FIELDS[target]
         scanline_target = target == "scanline"
         default_mode = "theme" if scanline_target else "color"

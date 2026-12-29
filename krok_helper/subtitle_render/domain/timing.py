@@ -233,6 +233,7 @@ def extra_singing_particles(values: object, primary: str) -> tuple[str, ...]:
 class ParticleSettings:
     """角色和逐行可独立设置的唱字粒子参数，字段与全局样式共用。"""
 
+    fx_particle_above_text: bool = field(default=False, kw_only=True)
     fx_particle_size_em: float = 0.40
     fx_particle_count: int = 14
     fx_particle_speed_pct: int = 0
@@ -279,6 +280,8 @@ _PARTICLE_CHOICES = {
 def particle_setting(key: str, value: object):
     """三个编辑范围共用数值上下限、填充和颜色校验。"""
     default = getattr(ParticleSettings, key)
+    if key == "fx_particle_above_text":
+        return value if isinstance(value, bool) else default
     if key in _PARTICLE_CHOICES:
         return value if value in _PARTICLE_CHOICES[key] else default
     if key in ("fx_particle_color", "fx_particle_color2"):

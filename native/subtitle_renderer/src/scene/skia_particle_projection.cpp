@@ -306,6 +306,7 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
         burst.travelPx = float(fx.travelPx * cfg.dpr);
         burst.emitX = float(fx.emitX);
         burst.singEnergyLayer = fx.singEnergyLayer;
+        burst.aboveText = fx.aboveText || fx.kind == "moon_jump";
         burst.emitMs = fx.emitMs;
         burst.sweep = fx.sweep;
         burst.front = fx.front;

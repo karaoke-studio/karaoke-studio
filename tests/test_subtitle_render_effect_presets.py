@@ -588,6 +588,13 @@ def test_main_window_counts_line_overrides_across_tracks():
     }
 
 
+def test_above_text_option_follows_the_particle_preset_only():
+    style = Style(sing_fx="note", fx_particle_above_text=True)
+    preset = _preset(**ep.capture_effect_blocks(style, ["animation", "particles"]))
+    assert ep.apply_effect_blocks(Style(), preset, ["particles"], ())["fx_particle_above_text"] is True
+    assert "fx_particle_above_text" not in ep.apply_effect_blocks(Style(), preset, ["animation"], ())
+
+
 def test_pudding_singing_preset_preserves_strength_and_speed():
     style = Style(karaoke_anim="pudding_sing", pudding_strength_pct=275, pudding_speed_pct=70)
     blocks = ep.capture_effect_blocks(style, ["animation"])

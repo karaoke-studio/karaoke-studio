@@ -51,7 +51,7 @@ _DRAW_FIELDS = frozenset((
     wind_entry_direction wind_exit_direction burn_entry_direction burn_exit_direction
     zoom_pulse_curve_level zoom_pulse_peak_pct pudding_strength_pct pudding_speed_pct
     entry_fx exit_fx sing_fx sing_fx_extra fx_particle_size_em fx_particle_count fx_particle_speed_pct
-    fx_particle_life_mode fx_particle_life_min_ms fx_particle_life_max_ms
+    fx_particle_above_text fx_particle_life_mode fx_particle_life_min_ms fx_particle_life_max_ms
     scanline_effect_life_mode scanline_effect_life_min_ms scanline_effect_life_max_ms
     fx_particle_color fx_particle_color2 fx_particle_color_layers fx_particle_color_mode
     fx_particle_role_name fx_apply_to_entry_exit anim_fx_size_em anim_fx_speed_pct

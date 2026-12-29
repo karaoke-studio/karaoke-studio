@@ -123,6 +123,24 @@ def test_particle_settings_follow_the_selected_effect(panel):
     assert board.sections["scanline"].isAncestorOf(group) and group.isVisible()
 
 
+def test_above_text_switch_only_edits_singing_particles(panel):
+    panel.set_style(Style(sing_fx="note", entry_anim="petal", exit_anim="petal",
+                          scanline_enabled=True, scanline_effect="snow"))
+    click_tile(panel, "sing")
+    switch = panel._fx_above_check
+    assert switch.isVisible() and not switch.isChecked()
+    # 宽面板里文字右侧的空白不属于复选框的点击区域。
+    QTest.mouseClick(switch, Qt.MouseButton.LeftButton, pos=QPoint(10, switch.height() // 2))
+    assert panel.subtitle_style.fx_particle_above_text
+    for other in ("entry", "exit", "scanline"):
+        click_tile(panel, other)
+        assert panel._particle_group.isVisible() and not switch.isVisible()
+    click_tile(panel, "sing")
+    assert switch.isVisible() and switch.isChecked()
+    panel.set_style(Style(sing_fx="moon_jump", sing_fx_extra=("petal",)))
+    assert switch.isVisible() and not switch.isChecked()
+
+
 def test_section_edges_and_direction_stay_with_their_effect(panel):
     """只有段尾用风化时，方向显示在段首段尾那一组，且写回退场方向。"""
     panel.set_style(style_from_dict({

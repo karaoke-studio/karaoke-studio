@@ -1,5 +1,6 @@
 #include "core/prepared_scene.h"
 #include "role_motion.h"
+#include "role_ornaments.h"
 #include "wipe_front.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
@@ -32,6 +33,29 @@ void includeGlyphInk(SkRect& bounds, const ResolvedCell& cell) {
     else bounds.join(cell.path.computeTightBounds());
     for (const auto* layer : {&cell.outline, &cell.outerOutline})
         if (*layer) bounds.join((*layer)->path.computeTightBounds().makeOutset((*layer)->blurPad, (*layer)->blurPad));
+}
+
+void placeAboveText(SingParticleBurst& item, float edge, bool vertical) {
+    const auto& burst = item.burst;
+    const auto& kind = burst.kind;
+    float& across = vertical ? item.boxW : item.boxH;
+    float& origin = vertical ? item.originX : item.originY;
+    if (kind == "moon_jump") {
+        origin = edge; // Its trajectory already includes the launch gap.
+    } else if (burst.singEnergyLayer >= 0) {
+        // All components of a flame or bolt share a root, even the tiny sparks.
+        origin = edge - across * (vertical ? .38f : .19f);
+    } else if (kind == "twinkle" || kind == "twinkle_classic" || kind == "petal"
+               || kind == "feather" || kind == "snow" || kind == "snow_solid") {
+        // These emit throughout a box and some fall through it. Give them a
+        // shorter box entirely above the reading, retaining the full cell width.
+        across *= .48f;
+        origin = edge - .65f * across - .58f * burst.sizePx;
+    } else {
+        // Notes and hearts already rise from above the centre of their box.
+        const bool lifted = kind == "note" || kind == "heart";
+        origin = edge - std::max(.64f * burst.sizePx - (lifted ? .24f * across : 0.f), 0.f);
+    }
 }
 
 void includeCellPaint(SkRect& bounds, const ResolvedCell& cell) {
@@ -183,7 +207,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 || (scanline && !band.enabled && !source.noWipe) || burst.reverse != (source.wipeRightToLeft && scanline))
                 throw std::runtime_error("Skia 字幕粒子未支持此布局或方向");
         }
-        const auto underlay = [](const auto& item) { return item.burst.kind == "moon_jump"; };
+        const auto underlay = [](const auto& item) { return item.burst.aboveText; };
         const auto count = std::ranges::count_if(source.particles, underlay);
         line.underlayParticles.reserve(count);
         line.particles.reserve(source.particles.size() - count);
@@ -421,20 +445,19 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             for (const auto& cell : line.cells) right = std::max(right, cell.pivot.layoutRight);
             line.characterMotionCenter = (left + right) * .5f;
         }
-        if (line.scanline.shape.guidingStar() || source.characterMotion.usesStar() || !line.underlayParticles.empty()) {
+        line.hasRaisedDrops = std::ranges::any_of(line.roleEffects, [](const auto& fx) { return fx.drip.aboveText; });
+        const bool hasUnderlay = !line.underlayParticles.empty() || line.hasRaisedDrops;
+        if (line.scanline.shape.guidingStar() || source.characterMotion.usesStar() || hasUnderlay) {
             // The star travels below the bottom reading or to the left of a vertical column.
             SkRect bounds = SkRect::MakeEmpty();
             for (const auto& cell : source.cells) includeGlyphInk(bounds, cell);
             for (const auto& group : source.rubyGroups)
                 for (const auto& cell : group.cells) includeGlyphInk(bounds, cell);
             line.starEdge = line.vertical ? bounds.left() : bounds.bottom();
-            // Use a common launch edge so a short glyph cannot send a moon through
-            // its taller neighbour, a spanning reading, or a second outline.
-            for (auto& item : line.underlayParticles) {
-                if (line.vertical) item.originX = bounds.left();
-                else item.originY = bounds.top();
-            }
-            if (!line.underlayParticles.empty()) underlayLines_.push_back(lines_.size());
+            // A shared edge also protects taller neighbours and spanning readings.
+            line.particleEdge = line.vertical ? bounds.left() : bounds.top();
+            for (auto& item : line.underlayParticles) placeAboveText(item, line.particleEdge, line.vertical);
+            if (hasUnderlay) underlayLines_.push_back(lines_.size());
         }
         if (source.characterMotion.active())
             line.characterMotion.emplace(source, line.starEdge);
@@ -704,13 +727,30 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
             SkAutoCanvasRestore restore(&canvas, true);
             canvas.translate(shift.x(), shift.y());
             float opacity = 1.f;
-            if (line.startMs <= tMs && tMs < line.endMs) {
+            const bool textVisible = line.startMs <= tMs && tMs < line.endMs;
+            if (textVisible) {
                 const auto motion = line.animation.at(tMs, line.startMs, line.endMs, !line.splitEntry, !line.splitExit);
                 const auto pose = lineMotionPose(motion, line.puddingInk, line.animation.puddingEm);
                 if (pose.transformed) canvas.concat(pose.matrix);
                 opacity = pose.opacity;
             }
-            drawSingParticles(canvas, line.underlayParticles, tMs, false, line.vertical, {}, {}, opacity);
+            if (opacity <= 0.f) continue;
+            // Oversized sprites, glow and custom strokes must not spill onto the text.
+            auto clip = canvas.getLocalClipBounds();
+            (line.vertical ? clip.fRight : clip.fBottom) = line.particleEdge - 1.f;
+            if (clip.isEmpty()) continue;
+            canvas.clipRect(clip);
+            if (line.hasRaisedDrops && textVisible) {
+                for (std::size_t i = 0; i < line.roleEffects.size(); ++i) {
+                    const auto& fx = line.roleEffects[i];
+                    if (!fx.drip.aboveText) continue;
+                    const auto& cell = line.cells[i];
+                    drawRoleDrop(canvas, fx, cell.path, {opacity}, int(i), tMs, wipeStart(cell), wipeEnd(cell),
+                                 line.particleEdge, line.vertical);
+                }
+            }
+            for (bool front : {false, true})
+                drawSingParticles(canvas, line.underlayParticles, tMs, front, line.vertical, {}, {}, opacity);
         }
     }
     for (const auto& line : lines_) {

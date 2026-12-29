@@ -2254,6 +2254,7 @@ static void applyLineStyleSection(
                     QStringLiteral("emit_x")
                 ).toDouble(0.0);
                 burst.singEnergyLayer = intValue(burstObject, QStringLiteral("sing_energy_layer"), -1);
+                burst.aboveText = burstObject.value(QStringLiteral("above_text")).toBool();
                 // 扫字线特效的锋面发射窗口（2026-10；旧 IR 缺省 0）。
                 burst.emitMs = intValue(
                     burstObject, QStringLiteral("emit_ms"), 0

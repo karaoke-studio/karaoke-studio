@@ -295,9 +295,12 @@ def test_motion_and_particle_overrides_are_independent_across_scopes(panel):
     editor.set_mode("particle", "own")
     choose(editor.combos["particle"], "heart")
     editor.particles.editor._fx_count_spin.setValue(5)
+    editor.particles.editor._fx_above_check.click()
     role = panel.subtitle_style.custom_style_schemes["主唱"].role_effects
     assert (role.sing, role.sing_scope, role.sing_strength_pct) == ("lift", "cell", 140)
     assert (role.particle, role.particle_settings.fx_particle_count) == ("heart", 5)
+    assert role.particle_settings.fx_particle_above_text
+    assert not panel.subtitle_style.fx_particle_above_text
     assert role.karaoke_stroke_flash and role.stroke_flash_strength_pct == 75
     assert not panel.subtitle_style.karaoke_stroke_flash
     assert role.entry == "inherit"
@@ -323,7 +326,9 @@ def test_motion_and_particle_overrides_are_independent_across_scopes(panel):
     assert lines.animation.karaoke_anim == "inherit"
     choose(lines.editor.combos["karaoke_anim"], "swing")
     lines.editor.particles.editor._fx_count_spin.setValue(8)
+    lines.editor.particles.editor._fx_above_check.click()
     assert lines.animation.particle_settings.fx_particle_count == 8
+    assert lines.animation.particle_settings.fx_particle_above_text
     assert lines.animation.karaoke_anim == "swing"
     lines.pick("sing", "follow")
     assert lines.animation.entry_scope == "line"

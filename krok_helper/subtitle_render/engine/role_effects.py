@@ -126,9 +126,10 @@ def _image_owner(line: TimingLine, style: Style, name: str | None) -> str | None
     scheme = style.custom_style_schemes.get(name) if name else None
     return name if scheme and scheme.role_effects and scheme.role_effects.image_path else None
 
-def role_runs(line: TimingLine, style: Style, *, include_inherited: bool = False, include_guides: bool = False):
+def role_runs(line: TimingLine, style: Style, *, include_inherited: bool = False, include_guides: bool = False,
+              include_vertical_particles: bool = False):
     """导唱符只参与入退场，单独分段以保留正文的唱字时钟、图片和粒子。"""
-    if style.vertical:
+    if style.vertical and not include_vertical_particles:
         return
     base = _resolved_cells(style, _FOLLOW)
     drip = style.sing_fx != "none" and "drip" in (style.sing_fx, *style.sing_fx_extra)
@@ -151,6 +152,13 @@ def role_runs(line: TimingLine, style: Style, *, include_inherited: bool = False
         if not visible:
             continue
         fx = effects_for_role(line, style, name) if name else base
+        if style.vertical:
+            # 竖排只为移到列外的粒子建立区间。保留原有的整列动画和导唱符处理。
+            raised = fx.particle_settings and fx.particle_settings.fx_particle_above_text
+            if guide or not (style.fx_particle_above_text or raised):
+                continue
+            fx = RoleEffects(particle=fx.particle, sing_fx_extra=fx.sing_fx_extra,
+                             particle_settings=fx.particle_settings)
         if not guide:
             role = name or line.singer_label or ""
             scope = fx.image_scope
@@ -252,7 +260,7 @@ def role_particle_styles(line: TimingLine, style: Style) -> dict[int, Style]:
         return {}
     result = {}
     looks = {}
-    for run in role_runs(line, style):
+    for run in role_runs(line, style, include_vertical_particles=True):
         if run.effect.particle != 'inherit':
             key = run.effect, run.look.font_size_px
             if key not in looks:

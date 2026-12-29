@@ -1804,6 +1804,8 @@ class Style:
     petal（花瓣飘动）。每个字的唱字窗口内发射。"""
 
     sing_fx_extra: tuple[str, ...] = field(default=(), kw_only=True)
+    fx_particle_above_text: bool = field(default=False, kw_only=True)
+    """唱字粒子从歌词及注音上方出现，竖排时移至整列左侧。"""
     fx_particle_size_em: float = 0.40
     """粒子尺寸（相对主字号比例，0.40 = 40% 字号）：星光/音符 sprite 的目标
     边长；涟漪按其 2.6 倍扩散。相对字号缩放，避免不同分辨率/字号下过小或过大。"""

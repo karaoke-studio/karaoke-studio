@@ -107,29 +107,60 @@ SkPoint dripRoot(const SkPath& glyph) {
     return root;
 }
 
-void drawDrip(SkCanvas& canvas, const RoleEffect& fx, const SkPath& glyph, const CharacterTransformState& pose,
-              SkColor4f color, int index, float age, float duration) {
+}
+
+void drawRoleDrop(SkCanvas& canvas, const RoleEffect& fx, const SkPath& glyph, const CharacterTransformState& pose,
+                  int index, int timeMs, int cellStartMs, int cellEndMs, float edge, bool vertical) {
+    const auto& drip = fx.drip;
+    if (timeMs <= cellStartMs || drip.size <= 0.f || drip.density <= 0.f || glyph.isEmpty()) return;
     // One drop per three letters at normal density. Keep short runs visible too.
     const float sequence = float(index - fx.runFirst) * .381966f;
-    if (sequence - std::floor(sequence) >= fx.drip.density / 3.f) return;
-    const float grow = smooth(age / std::clamp(duration, 145.f, 225.f));
+    if (sequence - std::floor(sequence) >= drip.density / 3.f) return;
+    const auto seed = std::uint32_t(index) + std::uint32_t(cellStartMs) * 31u;
+    auto color = SkColor4f::FromColor(fxUnitHash(seed, 1) < .5f ? drip.color : drip.color2);
+    color.fA *= pose.opacity;
+    const float elapsed = float(timeMs - cellStartMs);
+    if (drip.lifeMinMs > 0) {
+        const float life = std::lerp(float(drip.lifeMinMs), float(drip.lifeMaxMs), fxUnitHash(seed, 2));
+        if (elapsed >= life) return;
+        color.fA *= smooth((life - elapsed) / (.25f * life));
+    }
+    const float age = elapsed * drip.speed;
+    const float grow = smooth(age / std::clamp(float(cellEndMs - cellStartMs), 145.f, 225.f));
     const float ripple = std::sin(age * .0065f + float(index) * 2.4f);
-    const float r = std::min(.10f * fx.em, .48f * glyph.getBounds().width()) * std::sqrt(fx.drip.size * grow);
+    const auto box = glyph.getBounds();
+    const float radius = std::min(.10f * fx.em, .48f * box.width());
+    const float r = radius * std::sqrt(drip.size * grow);
     if (r < .4f) return;
-    const float h = fx.em * (.38f + .085f * ripple) * fx.drip.size * grow;
-    const auto root = dripRoot(glyph);
+    const float h = fx.em * (.38f + .085f * ripple) * drip.size * grow;
+    // Keep a fixed root for the entire growth cycle, leaving room for the tip and outline.
+    SkPoint root;
+    if (drip.aboveText) {
+        const float margin = 1.8f * radius * std::sqrt(drip.size) + .06f * fx.em;
+        const float length = .465f * fx.em * drip.size;
+        root = vertical ? SkPoint{edge - margin, box.centerY() - .5f * length}
+                        : SkPoint{box.centerX(), edge - margin - length};
+    } else {
+        root = dripRoot(glyph);
+    }
     SkAutoCanvasRestore restore(&canvas, true);
     if (pose.transformed) canvas.concat(pose.matrix);
     canvas.translate(root.x(), root.y() - .45f * r);
     SkPathBuilder drop;
-    drop.moveTo(-1.3f * r, 0)
-        .cubicTo(-.32f * r, h * .46f, -1.12f * r, h * .68f, -r, h)
-        .cubicTo(-.93f * r, h + 1.22f * r, .93f * r, h + 1.22f * r, r, h)
-        .cubicTo(1.12f * r, h * .68f, .32f * r, h * .46f, 1.3f * r, 0);
-    outlined(canvas, drop.detach(), color, .45f * r, fx.drip.shader);
+    if (drip.aboveText) {
+        // A detached droplet tapers to a point instead of ending at a flat glyph edge.
+        drop.moveTo(0, 0)
+            .cubicTo(-.16f * r, h * .34f, -1.3f * r, h * .63f, -1.3f * r, h)
+            .cubicTo(-1.3f * r, h + 1.7f * r, 1.3f * r, h + 1.7f * r, 1.3f * r, h)
+            .cubicTo(1.3f * r, h * .63f, .16f * r, h * .34f, 0, 0).close();
+    } else {
+        drop.moveTo(-1.3f * r, 0)
+            .cubicTo(-.32f * r, h * .46f, -1.12f * r, h * .68f, -r, h)
+            .cubicTo(-.93f * r, h + 1.22f * r, .93f * r, h + 1.22f * r, r, h)
+            .cubicTo(1.12f * r, h * .68f, .32f * r, h * .46f, 1.3f * r, 0);
+    }
+    outlined(canvas, drop.detach(), color, .45f * r, drip.shader);
     canvas.drawOval(SkRect::MakeXYWH(-.61f * r, h - .31f * r, .39f * r, .64f * r), tint(color, .66f));
-}
-
 }
 
 void drawRoleOrnaments(SkCanvas& canvas, const RoleEffect& fx, const SkPath& glyph, const CharacterTransformState& pose,
@@ -137,17 +168,7 @@ void drawRoleOrnaments(SkCanvas& canvas, const RoleEffect& fx, const SkPath& gly
                        int displayStartMs, int displayEndMs) {
     if (timeMs < displayStartMs || timeMs >= displayEndMs || pose.opacity <= 0.f) return;
     if (index == fx.runFirst) drawIcon(canvas, fx, pose.opacity, timeMs, displayStartMs);
-    const auto& drip = fx.drip;
-    if (timeMs <= cellStartMs || drip.size <= 0.f || drip.density <= 0.f || glyph.isEmpty()) return;
-    const auto seed = std::uint32_t(index) + std::uint32_t(cellStartMs) * 31u;
-    auto color = SkColor4f::FromColor(fxUnitHash(seed, 1) < .5f ? drip.color : drip.color2);
-    color.fA *= pose.opacity;
-    const float age = float(timeMs - cellStartMs);
-    if (drip.lifeMinMs > 0) {
-        const float life = std::lerp(float(drip.lifeMinMs), float(drip.lifeMaxMs), fxUnitHash(seed, 2));
-        if (age >= life) return;
-        color.fA *= smooth((life - age) / (.25f * life));
-    }
-    drawDrip(canvas, fx, glyph, pose, color, index, age * drip.speed, float(cellEndMs - cellStartMs));
+    if (!fx.drip.aboveText)
+        drawRoleDrop(canvas, fx, glyph, pose, index, timeMs, cellStartMs, cellEndMs, 0.f, false);
 }
 }

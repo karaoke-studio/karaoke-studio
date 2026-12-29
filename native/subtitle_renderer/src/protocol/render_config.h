@@ -160,6 +160,7 @@ struct TimingLine {
         // 唱字火焰按簇横向扫过的发射点偏移（归一化 × 字框宽；旧 IR 缺省 0）。
         double emitX = 0.0;
         int singEnergyLayer = -1;
+        bool aboveText = false;
         // 扫字线特效（kind="scanline"）的锋面发射窗口（ms）：粒子出生时刻
         // 换算成锋面横向进度；窗口尾部剩余部分是粒子寿命。0 = 整个窗口
         // 都是发射窗（旧 IR / 其余 kind 缺省，行为不变）。

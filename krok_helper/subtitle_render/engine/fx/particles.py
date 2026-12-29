@@ -3718,6 +3718,10 @@ def _plan_burst_batch(
     def _finish_batch(first: int, look: Style) -> None:
         if first < len(bursts):
             batch = bursts[first:]
+            # 同名粒子也能用于入退场。仅给当前唱字方案及其附加粒子标记位置。
+            if scope == "sing" and look.fx_particle_above_text:
+                for burst in batch:
+                    burst["above_text"] = True
             _apply_particle_speed(batch, look)
             _apply_particle_lifetime(batch, look)
 

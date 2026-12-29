@@ -154,6 +154,7 @@ def effect_style(style, kind, variant=0):
     if kind == 'scanline': return replace(style, scanline_enabled=True, scanline_color='#88CCEE',
                                           scanline_width_px=14+variant, scanline_blend_mode='add')
     if kind == 'particles': return replace(style, sing_fx='petal', fx_particle_count=5+variant,
+                                           fx_particle_above_text=variant == 0,
                                            fx_particle_color_mode='color', fx_particle_color='#5599CC')
     if kind == 'filter': return with_post_filter(style, post_filter_enabled=True, post_filter_kind='chromatic',
                                         post_filter_strength_pct=40+variant)
@@ -200,7 +201,7 @@ def test_effect_edits_reuse_layout_and_match_fresh_ir(binary, scene, monkeypatch
         changed = effect_style(style, kind)
         expected = prepare(binary, track, changed)
         if kind == 'particles':
-            assert any(line.get('fx_bursts') for line in expected['track']['lines'])
+            assert any(b.get('above_text') for line in expected['track']['lines'] for b in line.get('fx_bursts', ()))
         with monkeypatch.context() as patch:
             patch.setattr(skia_plan, 'build_track_layout_plan', lambda *a, **k: pytest.fail('paint edit rebuilt layout'))
             patch.setattr(skia_plan, 'measure_track', lambda *a, **k: pytest.fail('paint edit rebuilt text metrics'))

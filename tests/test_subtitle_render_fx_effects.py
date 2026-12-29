@@ -31,14 +31,15 @@ def test_particle_combinations_round_trip_in_all_scopes_and_follow_role_renames(
         line_animation_override_from_dict, line_animation_override_to_dict,
     )
 
-    settings = ParticleSettings(fx_particle_size_em=.28, fx_particle_color_mode="role",
+    settings = ParticleSettings(fx_particle_size_em=.28, fx_particle_color_mode="role", fx_particle_above_text=True,
                                 fx_particle_role_name="副歌", fx_particle_speed_pct=-350)
     role = RoleEffects(particle="heart", sing_fx_extra=("sprinkle",), particle_settings=settings)
-    style = Style(sing_fx="twinkle", sing_fx_extra=("note", "bubble"),
+    style = Style(sing_fx="twinkle", sing_fx_extra=("note", "bubble"), fx_particle_above_text=True,
                   custom_style_schemes={"主唱": SubtitleStyleScheme(role_effects=role)})
     line = LineAnimationOverride(sing_fx="petal", sing_fx_extra=("snow",), particle_settings=settings)
     restored = style_from_dict(style_to_dict(style))
     assert restored.sing_fx_extra == ("note", "bubble")
+    assert restored.fx_particle_above_text is True
     assert restored.custom_style_schemes["主唱"].role_effects == role
     override = line_animation_override_from_dict(line_animation_override_to_dict(line))
     assert override == line
@@ -62,6 +63,23 @@ def test_custom_singing_lifetime_covers_simple_particle_effects(kind):
     assert bursts
     assert all(burst["life_min_ms"] == burst["life_max_ms"] == 900 for burst in bursts)
     assert all(burst["nominal_life_ms"] > 0 for burst in bursts)
+
+
+def test_above_text_only_moves_singing_particles_and_preserves_burst_clocks():
+    style = Style(sing_fx="note", sing_fx_extra=("twinkle", "flame"), entry_anim="note", exit_anim="note",
+                  scanline_enabled=True, scanline_effect="star")
+    assert style_from_dict({}).fx_particle_above_text is False
+    assert style_from_dict({"fx_particle_above_text": "false"}).fx_particle_above_text is False
+
+    def plan(look):
+        return plan_line_bursts(look, 0, 0, 2800, 1900, [(700, 1400), (1400, 1900)])
+
+    regular = plan(style)
+    above = plan(replace(style, fx_particle_above_text=True))
+    assert all("above_text" not in b for b in regular)
+    assert {"twinkle", "note", "flame", "ember"} <= {b["kind"] for b in above if b.get("above_text")}
+    assert {"note", "scanline"} <= {b["kind"] for b in above if "above_text" not in b}
+    assert [{k: v for k, v in b.items() if k != "above_text"} for b in above] == regular
 
 
 def test_moon_jump_stays_above_the_ink_and_fades_on_descent():

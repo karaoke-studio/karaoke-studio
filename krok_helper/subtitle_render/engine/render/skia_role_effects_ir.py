@@ -21,6 +21,8 @@ def _drop(look, run, overrides):
         'size': style.fx_particle_size_em, 'count': style.fx_particle_count,
         'speed': particle_speed_factor(style.fx_particle_speed_pct), 'color': color,
     }
+    if style.fx_particle_above_text:
+        drop['above_text'] = True
     if style.fx_particle_color_mode == 'color':
         drop['color2'] = style.fx_particle_color2
     if paint:
@@ -108,7 +110,8 @@ def write_role_effects(final, item, measured, *, split_phases=(), height=1080):
     use_body = False
     _write_volume_motion(final, item, split_phases)
     chars = item.render_line.chars
-    for run in role_runs(item.render_line, item.layout_style, include_inherited=bool(split_phases), include_guides=True):
+    for run in role_runs(item.render_line, item.layout_style, include_inherited=bool(split_phases),
+                         include_guides=True, include_vertical_particles=True):
         fx = run.effect
         guide = chars[run.first].vector_glyph is not None
         if not guide and (ink := _role_ink(fx, look, height)):
