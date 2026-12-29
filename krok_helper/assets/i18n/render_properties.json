@@ -2165,6 +2165,8 @@
     "粒子的第二种颜色，与第一种颜色随机混合。": ["Second particle color, mixed at random with the first.", "粒子の2色目。1色目とランダムに混ざります。"],
     "使用自定义图片时，同时保留普通高亮带。找不到图片时始终显示普通高亮带。": ["Keeps the standard band together with the custom image. If the image is missing, the standard band is always shown.", "カスタム画像と一緒に通常の帯も表示します。画像が見つからないときは必ず通常の帯を表示します。"],
     "气泡从文字或注音上方升起，轻轻摇摆后消失。": ["Bubbles rise above the text or ruby, sway gently, and fade.", "本文やルビの上から気泡が浮かび、ゆっくり揺れて消えます。"],
+    "月牙跃起": ["Leaping moons", "跳ねる三日月"],
+    "月牙从歌词或注音上方跳起，向两侧散开，在落回文字前淡出。": ["Crescent moons leap above the lyrics or ruby, fan out, and fade before falling back to the text.", "歌詞やルビの上から三日月が跳ね上がり、左右に広がって文字に戻る前に消えます。"],
     "细长的糖粒向两侧散开，旋转后落下。": ["Sprinkles scatter to both sides, spin, and fall.", "細長いシュガースプレーが左右に広がり、回転して落ちます。"],
     "液滴沿字形下缘垂下，跟随文字移动。": ["Droplets hang from the bottom of the glyphs and move with the text.", "文字の下端からしずくが垂れ、文字と一緒に動きます。"],
     "附加粒子": ["Additional particles", "追加の粒子"],

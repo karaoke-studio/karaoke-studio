@@ -1916,6 +1916,13 @@ FX_SPRITES: dict[str, dict[str, object]] = {
         ["L", 170, 270], ["C", 170, 496, -170, 496, -170, 270], ["Z"],
     ]),
     "paw_stamp": _sprite_ir(_paw_commands()),
+    # 两道弧围出月牙，凹口透出背景。光晕和星点由 Skia 单独绘制。
+    "moon_jump": _sprite_ir([
+        ["M", 222, -470],
+        ["C", -114, -568, -448, -340, -448, 0],
+        ["C", -448, 340, -114, 568, 222, 470],
+        ["C", -196, 304, -196, -304, 222, -470], ["Z"],
+    ]),
     "smoke": _sprite_ir(_smoke_commands()),
     "flame": _sprite_ir(_flame_commands()),
     "flame_tall": _sprite_ir(_flame_tall_commands()),
@@ -1946,6 +1953,7 @@ _SPRITE_FOR_KIND = {
     "snow_solid": "snow_solid",
     "heart": "heart",
     "paw_stamp": "paw_stamp",
+    "moon_jump": "moon_jump",
     "bubble": "bubble",
     "sprinkle": "sprinkle",
     "flame": "flame",
@@ -2152,7 +2160,7 @@ def _apply_particle_speed(
 
 
 CUSTOM_LIFE_SING_KINDS = frozenset({
-    "twinkle", "twinkle_classic", "note", "heart", "bubble", "sprinkle",
+    "twinkle", "twinkle_classic", "note", "heart", "bubble", "sprinkle", "moon_jump",
     "petal", "feather", "snow", "snow_solid",
 })
 
@@ -3559,6 +3567,17 @@ def _plan_burst_batch(
                 "size_px": ring_px, "travel_px": 0.0, "front": False,
                 "sweep": 0,
             }, _burst_paint(char_index, ring_px, anim=False, ring=True))
+        elif kind == "moon_jump":
+            paints = ([{"color": "#FFFFFF"}] if singing_style.fx_particle_color_mode == "sakura"
+                      else _burst_paint(char_index, size, anim=False))
+            _variant_bursts({
+                "kind": kind, "anchor": "char", "char_index": char_index,
+                "start_ms": start_ms, "end_ms": start_ms + 560,
+                "count": max(1, round(count * 3 / 14)),
+                "seed": (seed_base + 97 + char_index * FALL_CHAR_SEED_SALT) & 0xFFFFFFFF,
+                "size_px": size, "travel_px": size * 1.55,
+                "front": False, "sweep": 0,
+            }, paints, variant_salt=char_index)
         elif kind in ("bubble", "sprinkle"):
             _variant_bursts({
                 "kind": kind, "anchor": "char", "char_index": char_index,
@@ -4171,6 +4190,26 @@ def burst_particles_at(
                 (u3 - 0.5) * 240.0 * eased,
                 size * (0.75 + 0.25 * (1.0 - eased)),
                 (1.0 - p) * (1.0 - p * 0.5),
+            ))
+        elif kind == "moon_jump":
+            # 锚点在整行墨迹外缘。三颗一组扇形起跳，中间稍高，回落时在字外消失。
+            index = seed + i
+            delay = 0 if i == 0 else life * (.06 + .13 * fx_unit_hash(index, 1))
+            age = (tau - delay) / particle_life(index, life - delay)
+            if not 0 < age < 1:
+                continue
+            # 双色拆成 2 + 1 颗时，第二种颜色正好占剩余的位置。
+            lane = (i + 1 + 2 * (seed // FALL_CHAR_SEED_SALT)) % 3 - 1
+            direction = lane + .32 * (fx_unit_hash(index, 2) - .5)
+            height = .90 + .24 * fx_unit_hash(index, 3) - .28 * abs(lane)
+            arc = 4 * age * (1 - age)
+            fade = min(1.0, age / .10, (1 - age) / .36)
+            diameter = size * (.97 + .20 * fx_unit_hash(index, 4)) * (.60 + .40 * fade)
+            out.append(ParticleDraw(
+                origin_x + direction * size * (.26 + 1.54 * age),
+                origin_y - .72 * size - height * travel * arc,
+                -20 + direction * (22 * age - 6) + 16 * (fx_unit_hash(index, 5) - .5),
+                diameter, fade,
             ))
         elif kind in ("bubble", "sprinkle"):
             bubble = kind == "bubble"

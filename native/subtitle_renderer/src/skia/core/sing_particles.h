@@ -44,10 +44,11 @@ struct ParticleVisibility {
 };
 
 void drawSingingEnergy(SkCanvas& canvas, const SingParticleBurst& item, int tMs, bool vertical);
+void drawMoonLight(SkCanvas& canvas, SkPoint center, float size, SkColor tint, float opacity, float phase);
 
 inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBurst>& bursts, int tMs, bool front,
                               bool vertical,
-                              std::string_view sampledKind, std::string_view quantizedKind) {
+                              std::string_view sampledKind, std::string_view quantizedKind, float layerOpacity = 1.f) {
     SkPaint paint;
     paint.setAntiAlias(true);
     for (const auto& item : bursts) {
@@ -63,18 +64,18 @@ inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBu
         const bool flameCore = item.burst.kind == "flame_alt";
         const bool sampled = item.burst.kind == sampledKind;
         const bool quantized = item.burst.kind == quantizedKind;
-        // The scanline evaluator works in local axes. A vertical column maps
-        // its along-sweep axis to screen Y and its cross-sweep axis to -X.
-        const bool verticalScanline = vertical && item.burst.kind == "scanline";
-        const float originAlong = verticalScanline ? item.originY : item.originX;
-        const float originAcross = verticalScanline ? -item.originX : item.originY;
+        // Both follow the column along Y. Moons leap left, away from the right-hand ruby.
+        const bool lateral = vertical && (item.burst.kind == "scanline" || item.burst.kind == "moon_jump");
+        const float acrossSign = item.burst.kind == "scanline" ? -1.f : 1.f;
+        const float originAlong = lateral ? item.originY : item.originX;
+        const float originAcross = lateral ? acrossSign * item.originX : item.originY;
         for (const auto& particle : krok::subtitle::native::effects::burstParticlesAt(
                  item.burst, tMs, originAlong, originAcross,
-                 verticalScanline ? item.boxH : item.boxW, verticalScanline ? item.boxW : item.boxH)) {
+                 lateral ? item.boxH : item.boxW, lateral ? item.boxW : item.boxH)) {
             if (particle.alpha <= 0.f || particle.sizePx <= 0.f) continue;
-            const float opacity = std::clamp(particle.alpha, 0.f, 1.f);
+            const float opacity = std::clamp(particle.alpha * layerOpacity, 0.f, 1.f);
             const float alpha = colorAlpha * opacity;
-            const SkPoint center = verticalScanline ? SkPoint{-particle.y, particle.x} : SkPoint{particle.x, particle.y};
+            const SkPoint center = lateral ? SkPoint{acrossSign * particle.y, particle.x} : SkPoint{particle.x, particle.y};
             if (item.ring && !sampled) {
                 auto color = item.authoredPaint
                     ? item.authoredPaint->ringColor(center.x(), particle.sizePx / std::max(item.burst.sizePx, 1.f))
@@ -91,6 +92,10 @@ inline void drawSingParticles(SkCanvas& canvas, const std::vector<SingParticleBu
             if (item.authoredPaint) {
                 item.authoredPaint->draw(canvas, item.sprite, transform, opacity);
                 continue;
+            }
+            if (item.burst.kind == "moon_jump") {
+                const float phase = .013f * (tMs - item.burst.startMs) / item.burst.timeScale + .16f * particle.rotationDeg;
+                drawMoonLight(canvas, center, particle.sizePx, item.argb, opacity, phase);
             }
             // Solid fire paints a larger translucent silhouette before each
             // tongue. Keep its overlap order with the following particles.

@@ -291,6 +291,20 @@ void embers(SkCanvas& canvas, const SingParticleBurst& item, SkPoint base, float
 }
 } // namespace
 
+void drawMoonLight(SkCanvas& canvas, SkPoint center, float size, SkColor tint, float opacity, float phase) {
+    // 白色月牙配金晕，自选彩色时沿用月牙的颜色。两颗小光点各自闪动。
+    auto light = SkColor4f::FromColor(tint);
+    if (light.fR == 1.f && light.fG == 1.f && light.fB == 1.f)
+        light = {1.f, .82f, .02f, light.fA};
+    bloom(canvas, center + SkVector{-.12f, .05f} * size, size * 1.05f, light, opacity);
+    for (int i = 0; i < 2; ++i) {
+        const float angle = phase + 2.5f * i;
+        const auto at = center + SkVector{.31f + .34f * i + .09f * std::cos(angle),
+                                          .08f + .24f * std::sin(angle * .75f)} * size;
+        bloom(canvas, at, size * (.24f - .06f * i), light, opacity * (.68f + .32f * std::sin(angle)), {0.f, 1.f});
+    }
+}
+
 void drawSingingEnergy(SkCanvas& canvas, const SingParticleBurst& item, int tMs, bool vertical) {
     const auto& b = item.burst;
     // The planner has already applied particle speed to the interval.

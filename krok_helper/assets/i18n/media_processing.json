@@ -361,6 +361,7 @@
     "Skia 字体快照文件已丢失，需要重新准备：{label}": ["The Skia font snapshot file is missing and must be prepared again: {label}", "Skia のフォントのスナップショットが見つからないため、再準備が必要です：{label}"],
     "未找到 Skia 字幕 sidecar，请先用 --qt-root 构建或设置 KROK_SUBTITLE_SKIA_RENDERER": ["Skia subtitle sidecar not found. Build with --qt-root or set KROK_SUBTITLE_SKIA_RENDERER.", "Skia 字幕 sidecar が見つかりません。--qt-root を指定してビルドするか、KROK_SUBTITLE_SKIA_RENDERER を設定してください。"],
     "Skia sidecar 的协议版本与当前程序不一致，请重新构建": ["The Skia sidecar protocol version does not match this application. Rebuild the sidecar.", "Skia sidecar のプロトコルバージョンがアプリと一致しません。sidecar を再ビルドしてください。"],
+    "Skia sidecar 不认识唱字粒子「{value}」，请重新构建 sidecar": ["The Skia sidecar does not recognize the singing particle “{value}”. Rebuild the sidecar.", "Skia sidecar が歌唱粒子「{value}」を認識できません。sidecar を再ビルドしてください。"],
     "Skia 当前绘制仅支持有矢量轮廓的字体单元": ["Skia can only render font units with vector outlines here.", "ここで Skia が描画できるのは、ベクターの輪郭を持つ文字単位のみです。"],
     "Skia 规范度量意外创建了 GPU session": ["Skia unexpectedly created a GPU session during canonical measurement.", "Skia の標準計測中に予期せず GPU セッションが作成されました。"],
     "Skia 字体度量会话已关闭": ["The Skia font metrics session is closed.", "Skia のフォント計測セッションは終了しています。"],

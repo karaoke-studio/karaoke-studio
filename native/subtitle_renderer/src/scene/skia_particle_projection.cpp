@@ -2,11 +2,19 @@
 #include "skia_ir_contract.h"
 #include "paint_projection.h"
 #include "../model/backend_caps.h"
+#include "../protocol/json_value.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace krok::subtitle::native::scene {
+namespace {
+bool singingSymbol(const QString& kind) {
+    return kind == "note" || kind == "heart" || kind == "paw_stamp" || kind == "bubble"
+        || kind == "sprinkle" || kind == "moon_jump";
+}
+}
+
 bool hasFadedScanlineSingingParticles(const protocol::RenderConfig& cfg, const protocol::TimingLine& source,
                                      const protocol::ResolvedStyle& style, const QJsonArray& features) {
     const auto fadeOrNone = [](const QString& animation) { return animation == "fade" || animation == "none"; };
@@ -18,9 +26,8 @@ bool hasFadedScanlineSingingParticles(const protocol::RenderConfig& cfg, const p
         && fadeOrNone(source.entryAnimation) && fadeOrNone(source.exitAnimation)
         && (source.entryAnimation == "fade" || source.exitAnimation == "fade") && !source.fxBursts.empty()
         && std::ranges::all_of(source.fxBursts, [](const auto& burst) {
-            return burst.kind == "twinkle" || burst.kind == "twinkle_classic" || burst.kind == "note"
-                || burst.kind == "heart" || burst.kind == "paw_stamp" || burst.kind == "snow_solid"
-                || burst.kind == "bubble" || burst.kind == "sprinkle";
+            return burst.kind == "twinkle" || burst.kind == "twinkle_classic" || burst.kind == "snow_solid"
+                || singingSymbol(burst.kind);
         });
 }
 
@@ -180,20 +187,24 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
                 && isSkiaTransitionLayer(kind, fx.kind, entering);
         };
         const bool roleLayer = role && (matches(role->entry, true) || matches(role->exit, false));
-        const bool symbol = version >= 3 && (fx.kind == "note" || fx.kind == "heart" || fx.kind == "paw_stamp"
-            || fx.kind == "bubble" || fx.kind == "sprinkle");
-        const bool ripple = version >= 4 && fx.kind == "ripple";
-        const bool star = fx.kind == "twinkle" || (version >= 2 && fx.kind == "twinkle_classic")
-            || (version >= 10 && (animated || roleLayer) && fx.kind == "sparkle");
-        const bool assemblySprite = version >= 10 && animated && (fx.kind == "assemble" || fx.kind == "dissolve");
-        // Ignition and strike impacts, and burnt-out ash, exist only as transition layers.
-        const bool impact = version >= 11 && (animated || roleLayer)
-            && (fx.kind == "fireball" || fx.kind == "flash" || fx.kind == "shockwave" || fx.kind == "ash");
-        const bool falling = version >= 5 && isSkiaFallingParticle(fx.kind);
-        const bool lightning = version >= 6 && (fx.kind == "lightning" || fx.kind == "lightning_glow");
-        const bool flame = version >= 6 && (fx.kind == "flame" || fx.kind == "flame_alt" || fx.kind == "flame_glow"
-                                            || fx.kind == "smoke" || fx.kind == "ember" || fx.kind == "spark");
-        const bool scanline = version >= 7 && fx.kind == "scanline";
+        const bool symbol = singingSymbol(fx.kind);
+        const bool ripple = fx.kind == "ripple";
+        const bool star = fx.kind == "twinkle" || fx.kind == "twinkle_classic" || fx.kind == "sparkle";
+        const bool assemblySprite = fx.kind == "assemble" || fx.kind == "dissolve";
+        const bool impact = fx.kind == "fireball" || fx.kind == "flash" || fx.kind == "shockwave" || fx.kind == "ash";
+        const bool falling = isSkiaFallingParticle(fx.kind);
+        const bool lightning = fx.kind == "lightning" || fx.kind == "lightning_glow";
+        const bool flame = fx.kind == "flame" || fx.kind == "flame_alt" || fx.kind == "flame_glow"
+            || fx.kind == "smoke" || fx.kind == "ember" || fx.kind == "spark";
+        const bool scanline = fx.kind == "scanline";
+        if (!(star || symbol || ripple || falling || lightning || flame || scanline || assemblySprite || impact))
+            protocol::rejectUnknownValue(fx.kind, "唱字粒子");
+        const bool validProfile = fx.kind == "twinkle" || (version >= 2 && fx.kind == "twinkle_classic")
+            || (version >= 3 && symbol) || (version >= 4 && ripple) || (version >= 5 && falling)
+            || (version >= 6 && (lightning || flame)) || (version >= 7 && scanline)
+            || (version >= 10 && animated && assemblySprite)
+            || (version >= 10 && (animated || roleLayer) && fx.kind == "sparkle")
+            || (version >= 11 && (animated || roleLayer) && impact);
         const bool glow = fx.decorKind == "glow" && std::isfinite(fx.decorRadius)
             && fx.decorRadius >= 0 && fx.decorRadius <= 532
             && fx.decorConcentration >= 0 && fx.decorConcentration <= 2;
@@ -215,7 +226,7 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
                 // Singing particles keep their own sweep beside the transition layers.
                 || (flame ? fx.sweep == singingFlameSweep : (!falling || fx.sweep == 0))
             : !falling || fx.sweep == 0);
-        const bool back = ripple || fx.kind == "lightning_glow" || fx.kind == "flame_glow" || fx.kind == "smoke"
+        const bool back = ripple || fx.kind == "moon_jump" || fx.kind == "lightning_glow" || fx.kind == "flame_glow" || fx.kind == "smoke"
             || (impact && fx.kind == "shockwave");
         QString defaultSprite = QStringLiteral("star4");
         if (symbol || falling || flame) defaultSprite = fx.kind;
@@ -246,7 +257,7 @@ void projectSkiaParticles(const protocol::RenderConfig& cfg, const protocol::Tim
         const bool validLifetime = (fx.nominalLifeMs == 0 && fx.lifeMinMs == 0 && fx.lifeMaxMs == 0)
             || (fx.nominalLifeMs > 0 && fx.nominalLifeMs <= 172800000
                 && fx.lifeMinMs >= 50 && fx.lifeMinMs <= fx.lifeMaxMs && fx.lifeMaxMs <= 10000);
-        if (!(star || symbol || ripple || falling || lightning || flame || scanline || assemblySprite || impact) || fx.anchor != "char"
+        if (!validProfile || fx.anchor != "char"
             || (verticalParticles && !(verticalStars && star && fx.sweep == (fx.kind == "twinkle" ? 1 : 0))
                 && !(verticalShapes && (symbol || ripple) && fx.sweep == 0)
                 && !(verticalFalling && falling && fx.sweep == 0)

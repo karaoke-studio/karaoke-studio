@@ -53,7 +53,7 @@ def test_particle_combinations_round_trip_in_all_scopes_and_follow_role_renames(
 
 
 @pytest.mark.parametrize("kind", [
-    "twinkle", "twinkle_classic", "note", "heart",
+    "twinkle", "twinkle_classic", "note", "heart", "moon_jump",
     "petal", "feather", "snow", "snow_solid",
 ])
 def test_custom_singing_lifetime_covers_simple_particle_effects(kind):
@@ -62,6 +62,40 @@ def test_custom_singing_lifetime_covers_simple_particle_effects(kind):
     assert bursts
     assert all(burst["life_min_ms"] == burst["life_max_ms"] == 900 for burst in bursts)
     assert all(burst["nominal_life_ms"] > 0 for burst in bursts)
+
+
+def test_moon_jump_stays_above_the_ink_and_fades_on_descent():
+    style = Style(sing_fx="moon_jump", entry_anim="none", exit_anim="none")
+    windows = [(100, 280), (280, 450), (450, 450), (450, 1700)]
+    first, last = plan_line_bursts(style, 0, 0, 2500, 1700, windows, char_visible=[True, False, True, True])
+    assert [(b["char_index"], b["start_ms"]) for b in (first, last)] == [(0, 100), (3, 450)]
+    assert first["count"] == 3 and not first["front"]
+    assert first["color"] == "#FFFFFF"
+    assert style_from_dict(style_to_dict(style)).sing_fx == "moon_jump"
+
+    def at(t):
+        return burst_particles_at(first, t, 80, 200, 100, 100)
+
+    assert not at(99) and not at(first["end_ms"])
+    launch, peak, fall = at(140), at(380), at(590)
+    assert launch and len(peak) == 3 and peak == at(380)
+    assert peak[0].y < min(launch[0].y, fall[0].y)
+    assert min(p.x for p in peak) < 80 < max(p.x for p in peak)
+    assert 0 < fall[0].alpha < peak[0].alpha
+    for t in range(100, first["end_ms"], 5):
+        assert all(p.y + p.size_px / 2 < 200 for p in at(t))
+
+
+def test_moon_jump_as_extra_uses_custom_colors_size_density_and_speed():
+    style = Style(entry_anim="none", exit_anim="none", sing_fx="note", sing_fx_extra=("moon_jump",),
+                  fx_particle_count=28, fx_particle_color="#125AFF", fx_particle_color2="#BADA55",
+                  fx_particle_size_em=.3, fx_particle_speed_pct=1000)
+    restored = style_from_dict(style_to_dict(style))
+    bursts = plan_line_bursts(restored, 0, 0, 2000, 1500, [(500, 1500)])
+    moons = [b for b in bursts if b["kind"] == "moon_jump"]
+    assert {b["color"] for b in moons} == {"#125AFF", "#BADA55"}
+    assert sum(b["count"] for b in moons) == 6
+    assert all(b["size_px"] == .3 * style.font_size_px and b["time_scale"] == .1 for b in moons)
 
 
 @pytest.mark.parametrize("kind", ["sakura", "feather", "snow", "snow_solid", "star", "note"])

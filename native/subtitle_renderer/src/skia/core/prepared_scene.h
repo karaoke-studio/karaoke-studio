@@ -126,6 +126,7 @@ private:
         std::optional<ShapeSignal> shapeSignal;
         std::optional<VolumeSignal> volumeSignal;
         std::vector<SingParticleBurst> particles;
+        std::vector<SingParticleBurst> underlayParticles; // Below every lyric line, including adjacent rows.
         std::vector<RoleEffect> roleEffects;
         ParticleVisibility particleVisibility;
         float starEdge = 0;
@@ -149,6 +150,7 @@ private:
     LineBandTexture lineBand_;
     std::shared_ptr<const AudioVisualizer> visualizer_;
     std::vector<Line> lines_;
+    std::vector<std::size_t> underlayLines_;
     mutable RasterFilterCache filterCache_;
 };
 }

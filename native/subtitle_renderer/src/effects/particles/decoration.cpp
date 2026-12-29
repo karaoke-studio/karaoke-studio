@@ -141,6 +141,23 @@ std::vector<FxParticle> decoration(const Frame& frame) {
                     (1.0f - p) * (1.0f - p * 0.5f),
                 });
             }
+        } else if (burst.kind == "moon_jump") {
+            // 与 Python 同步。双色变体的种子相差 0x9E37，第二色补足第三个落点。
+            const float delay = i == 0 ? 0.f : life * (.06f + .13f * fxUnitHash(index, 1u));
+            const float age = (tau - delay) / frame.particleLife(index, life - delay);
+            if (age <= 0.f || age >= 1.f) continue;
+            const float lane = (i + 1 + 2 * (seed / 0x9E37u)) % 3 - 1.f;
+            const float direction = lane + .32f * (fxUnitHash(index, 2u) - .5f);
+            const float height = .90f + .24f * fxUnitHash(index, 3u) - .28f * std::abs(lane);
+            const float arc = 4.f * age * (1.f - age);
+            const float fade = std::min({1.f, age / .10f, (1.f - age) / .36f});
+            const float diameter = size * (.97f + .20f * fxUnitHash(index, 4u)) * (.60f + .40f * fade);
+            out.push_back(FxParticle{
+                originX + direction * size * (.26f + 1.54f * age),
+                originY - .72f * size - height * travel * arc,
+                -20.f + direction * (22.f * age - 6.f) + 16.f * (fxUnitHash(index, 5u) - .5f),
+                diameter, fade,
+            });
         } else if (burst.kind == "bubble" || burst.kind == "sprinkle") {
             constexpr float pi = 3.14159265358979323846f;
             const bool bubble = burst.kind == "bubble";

@@ -70,7 +70,7 @@ def test_custom_particle_lifetime_survives_text_window_and_seek(binary, project,
 
 @pytest.mark.parametrize('target_kind,kind', [
     ('sing', kind) for kind in (
-        'twinkle', 'twinkle_classic', 'note', 'heart', 'bubble', 'sprinkle',
+        'twinkle', 'twinkle_classic', 'note', 'heart', 'bubble', 'sprinkle', 'moon_jump',
         'petal', 'feather', 'snow', 'snow_solid',
     )
 ] + [
@@ -324,7 +324,7 @@ def test_singing_particles_use_styled_cell_anchors(binary, project, content):
 
 @pytest.mark.parametrize(('kind', 'appearance'), [
     ('note', 'outlines'), ('note', 'shadow'), ('note', 'horizontal'), ('note', 'image'), ('note', 'split'),
-    ('flame', 'outlines'), ('lightning', 'outlines'),
+    ('flame', 'outlines'), ('lightning', 'outlines'), ('moon_jump', 'outlines'),
 ])
 def test_singing_sprites_use_inherited_particle_paint_layers(binary, project, tmp_path, kind, appearance):
     from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
@@ -434,6 +434,69 @@ def outlined_ruby_particles(reading, kind):
 
     return track, replace(style, sing_fx=kind, fx_particle_color='#0000FF', fx_particle_color2='#0000FF',
                           karaoke_colors=replace(ink, before=dark_outlines(ink.before), after=dark_outlines(ink.after)))
+
+
+@pytest.mark.parametrize('vertical', [False, True])
+def test_moon_jump_clears_text_and_readings_and_replays(binary, reading, vertical):
+    track, style = outlined_ruby_particles(reading, 'moon_jump')
+    style = replace(style, vertical=vertical, line_y_position='center', fx_particle_color_mode='sakura')
+    times = [299, 360, 550, 750, 880, 1100, 550]
+    plain = upper_ir(binary, (track, replace(style, sing_fx='none')), 1)
+    active = upper_ir(binary, (track, style), 1)
+    assert active['skia_layout']['lines'][0]['ruby_groups']
+    bare = render_skia(binary, plain, times)
+    gpu, raster = render_skia(binary, active, times)
+    for frames, clean in zip((gpu, raster), bare, strict=True):
+        assert np.array_equal(frames[2], frames[-1])
+        for t, frame, text in zip(times, frames, clean, strict=True):
+            changed = np.any(frame != text, axis=2)
+            if t in (299, 880):
+                assert not changed.any()
+                continue
+            assert changed.sum() > 25
+            axis = 1 if vertical else 0
+            assert np.nonzero(changed)[axis].max() < np.nonzero(text[..., 3])[axis].min()
+    assert_particle_region(gpu[2], raster[2], ('moon_jump', vertical))
+
+
+def test_moon_jump_from_second_line_never_covers_the_first(binary, project):
+    """让下行月牙的轨迹穿过上行，核对相交处始终由歌词盖住粒子。"""
+    from krok_helper.subtitle_render.domain.timing import TimingChar, TimingLine
+
+    track, style = twinkle_source(project)
+    first = TimingLine(chars=[TimingChar('字', 200)], end_ms=600, track_line_index=0,
+                       display_start_override_ms=0, display_end_override_ms=2000)
+    second = replace(first, chars=[TimingChar('字', 800)], end_ms=1700, track_line_index=1)
+    track = replace(track, lines=[first, second])
+    style = replace(style, dual_line_layout=True, line_alignments=['center', 'center'], line_gap_px=12,
+                    line_y_position='center', sing_fx='moon_jump')
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        def capture(look, generation):
+            configure(process, ir_for(binary, (track, look)))
+            return collect(process, [1060], generation=generation)[0][0]
+
+        text = capture(replace(style, sing_fx='none'), 1)
+        moons = capture(replace(style, karaoke_colors=colors('#00000000', '#00000000')), 2)
+        combined = capture(style, 3)
+    overlap = (text[..., 3] == 255) & (moons[..., 3] > 128)
+    assert overlap.sum() > 20
+    assert np.array_equal(combined[overlap], text[overlap])
+    assert np.count_nonzero(blue_coverage(combined) > 35) > 20
+
+
+def test_unknown_particle_kind_reports_an_outdated_sidecar(binary, project, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.native.skia_backend import SkiaSidecarOutdatedError
+
+    ir = ir_for(binary, twinkle_source(project))
+    ir['track']['lines'][0]['fx_bursts'][0]['kind'] = 'future_particle'
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        with pytest.raises(SkiaSidecarOutdatedError, match='不认识唱字粒子.*重新构建') as raised:
+            configure(process, ir)
+    for locale, label in [('en_US', 'singing particle'), ('ja_JP', '歌唱粒子')]:
+        monkeypatch.setattr(localization, '_catalog', localization.load_catalog(locale))
+        message = localization.localized_processing_message(raised.value)
+        assert label in message and 'future_particle' in message
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

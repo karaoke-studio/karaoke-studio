@@ -819,6 +819,8 @@ effect_styles = {
         glow_before_strength=0.5, glow_strength=1.8),
     'particle-scanline': dict(entry_anim='petal', entry_lead_ms=600, karaoke_anim='utopia_scanline',
                               sing_fx='flame', scanline_effect='star', ruby_decoration_kind='none'),
+    'moon-jump': dict(font_size_px=78, ruby_font_size_px=30, ruby_gap_px=6, ruby_decoration_kind='none',
+                      sing_fx='moon_jump', karaoke_anim='utopia'),
     'faded-scanline-particles': dict(entry_anim='fade', exit_anim='fade', entry_lead_ms=600, exit_fade_ms=600,
                                     karaoke_anim='utopia_scanline', sing_fx='twinkle', scanline_enabled=True,
                                     scanline_mode='default', decoration_kind='glow',
@@ -1129,7 +1131,7 @@ if '--compare-export' in sys.argv:
                                         'butterfly-flight', 'dandelion-drift', 'bubble-pop',
                                         *lyric_transitions,
                                         'text-scramble', 'band-motion', 'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple',
-                                        'faded-scanline-particles', 'drip-glow', 'linear-color', 'inverse-grunge',
+                                        'faded-scanline-particles', 'moon-jump', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle',
                                         'cute-slow', 'cute-fast', 'cute-pudding-slow', 'cute-pudding-fast', 'cover-shadow'}:
@@ -1174,6 +1176,9 @@ if '--compare-export' in sys.argv:
             delta = np.abs(expected.astype(np.int16) - preview.astype(np.int16))
             mean = delta[area | (preview[..., 3] > 0)].mean()
             assert overlap >= 0.97 and mean <= 5, (index, overlap, mean)
+            if effect == 'moon-jump' and index == 33:
+                for frame in (expected, preview):
+                    assert np.count_nonzero(frame[..., :3].min(axis=2) > 200) > 20
             if vertical_scanline and index == 33:
                 for frame in (expected, preview):
                     red, green, blue, alpha = np.moveaxis(frame, -1, 0)
@@ -1279,7 +1284,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
 @pytest.mark.parametrize('effects', [None, 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
                                      'butterfly-flight', 'dandelion-drift', 'bubble-pop',
                                      *LYRIC_TRANSITIONS,
-                                     'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+                                     'text-scramble', 'particle-scanline', 'moon-jump', 'shadow-motion', 'shadow-material', 'particle-pair',
                                      'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                                      'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                                      'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',
@@ -1294,7 +1299,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                          ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
                               'butterfly-flight', 'dandelion-drift', 'bubble-pop',
                               *LYRIC_TRANSITIONS,
-                              'text-scramble', 'particle-scanline', 'shadow-motion', 'shadow-material', 'particle-pair',
+                              'text-scramble', 'particle-scanline', 'moon-jump', 'shadow-motion', 'shadow-material', 'particle-pair',
                               'band-motion', 'vertical-scanline', 'vertical-palette', 'vertical-zoom',
                               'vertical-zoom-motion', 'vertical-zoom-band-motion', 'vertical-shadow-viewport',
                               'vertical-stars', 'vertical-notes', 'vertical-zoom-notes', 'vertical-petals',

@@ -145,7 +145,12 @@ def _format_launch_os_error(executable_path: Path, exc: OSError) -> str:
 
 
 def sidecar_diagnostic(message: str) -> SourceMessage:
-    """Decode the native protocol's five compound errors without parsing their details."""
+    """Separate translatable native diagnostics from their verbatim details."""
+    prefix, separator, detail = message.partition("「")
+    suffix = "」，请重新构建 sidecar"
+    if separator and prefix == "Skia sidecar 不认识唱字粒子" and detail.endswith(suffix):
+        return SourceMessage("Skia sidecar 不认识唱字粒子「{value}」，请重新构建 sidecar",
+                             value=detail.removesuffix(suffix))
     prefix, separator, detail = message.partition("：")
     if separator and prefix in {
         "Skia 共享帧创建失败", "Skia 共享帧容量分配失败", "Skia 图片导唱符几何无效",

@@ -20,9 +20,10 @@ RUBY_SYMBOL_ENTRIES = {'sparkle', 'ripple', 'note'}
 RUBY_PAIRED_PARTICLES = {'petal', 'feather', 'heart'}
 _FLAME_SINGING_SWEEPS = {'flame': 2, 'flame_alt': 2, 'flame_glow': 0, 'smoke': 0, 'ember': 0, 'spark': 0}
 _ENERGY_PARTICLES = {'lightning', 'lightning_glow'} | _FLAME_SINGING_SWEEPS.keys()
-_BACK_PARTICLES = {'ripple', 'lightning_glow', 'flame_glow', 'smoke', 'shockwave'}
+_BACK_PARTICLES = {'ripple', 'lightning_glow', 'flame_glow', 'smoke', 'shockwave', 'moon_jump'}
 _SINGING_STARS = {('twinkle', 1), ('twinkle_classic', 0)}
-_VERTICAL_SHAPES = {(kind, 0) for kind in ('note', 'heart', 'paw_stamp', 'bubble', 'sprinkle', 'ripple')}
+_SINGING_SYMBOLS = {'note', 'heart', 'paw_stamp', 'bubble', 'sprinkle', 'moon_jump'}
+_VERTICAL_SHAPES = {(kind, 0) for kind in _SINGING_SYMBOLS | {'ripple'}}
 _VERTICAL_FALLING = {(kind, 0) for kind in FALLING_PARTICLES}
 _VERTICAL_LIGHTNING = {(kind, 0) for kind in ('lightning', 'lightning_glow')}
 _VERTICAL_FLAME = set(_FLAME_SINGING_SWEEPS.items())
@@ -36,10 +37,11 @@ _VERTICAL_PARTICLE_FEATURES = (
     (_VERTICAL_SCANLINE, 'p07_vertical_scanline_particles'),
 )
 _VERTICAL_PARTICLE_MODES = set().union(*(modes for modes, _ in _VERTICAL_PARTICLE_FEATURES))
-_PARTICLES = ({'paw_stamp', 'bubble', 'sprinkle', 'twinkle', 'twinkle_classic', 'scanline', 'fireball', 'flash', 'shockwave', 'ash'}
+_PARTICLES = (_SINGING_SYMBOLS | {'twinkle', 'twinkle_classic', 'scanline', 'fireball', 'flash', 'shockwave', 'ash'}
               | set(PARTICLE_TRANSITIONS.values()) | _ENERGY_PARTICLES)
-_PAINTED_SPRITES = ({'paw_stamp', 'bubble', 'sprinkle', 'twinkle', 'twinkle_classic', 'scanline', 'note', 'heart', 'sparkle', 'assemble', 'dissolve',
-                     'fireball', 'flash', 'ash'} | FALLING_PARTICLES)
+_PAINTED_SPRITES = (_SINGING_SYMBOLS | {'twinkle', 'twinkle_classic', 'scanline', 'sparkle', 'assemble', 'dissolve',
+                                      'fireball', 'flash', 'ash'} | FALLING_PARTICLES)
+_FADED_BAND_PARTICLES = _SINGING_SYMBOLS | {'twinkle', 'twinkle_classic', 'snow_solid'}
 _SPRITE_PAINT_MODES = {'solid', 'gradient_vertical', 'material'}
 _LOCAL_SPRITE_PAINT_MODES = _SPRITE_PAINT_MODES | {'gradient_horizontal', 'gradient_radial', 'split_vertical', 'image'}
 _RIPPLE_PAINT_MODES = _LOCAL_SPRITE_PAINT_MODES
@@ -74,7 +76,7 @@ def faded_band_singing_particles(line, style):
             and style.scanline_geometry_shape == 'band' and style.scanline_mode != 'role'
             and not (style.vertical or style.right_to_left or line.get('wipe_reverse')
                      or line.get('zoom_pulse') or line.get('stroke_flash'))
-            and all(burst['kind'] in {'twinkle', 'twinkle_classic', 'note', 'heart', 'paw_stamp', 'bubble', 'sprinkle', 'snow_solid'} for burst in bursts))
+            and all(burst['kind'] in _FADED_BAND_PARTICLES for burst in bursts))
 
 
 def _sprite_layer_modes(paint):

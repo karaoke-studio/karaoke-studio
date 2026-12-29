@@ -352,6 +352,7 @@ SCANLINE_EFFECT_META: dict[str, AnimationPreviewMeta] = {
 }
 
 SING_FX_META: dict[str, AnimationPreviewMeta] = {
+    "moon_jump": AnimationPreviewMeta("月牙跃起", "月牙从歌词或注音上方跳起，向两侧散开，在落回文字前淡出。"),
     "bubble": AnimationPreviewMeta("气泡", "气泡从文字或注音上方升起，轻轻摇摆后消失。"),
     "sprinkle": AnimationPreviewMeta("糖粒", "细长的糖粒向两侧散开，旋转后落下。"),
     "drip": AnimationPreviewMeta("液滴", "液滴沿字形下缘垂下，跟随文字移动。"),

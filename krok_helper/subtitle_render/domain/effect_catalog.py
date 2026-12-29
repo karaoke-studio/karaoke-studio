@@ -167,6 +167,7 @@ FX_SING_OPTIONS = (
     ("液滴", "drip"),
     ("气泡", "bubble"),
     ("糖粒", "sprinkle"),
+    ("月牙跃起", "moon_jump"),
 )
 
 SCANLINE_EFFECT_OPTIONS = (

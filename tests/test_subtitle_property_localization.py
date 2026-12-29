@@ -218,10 +218,11 @@ def test_deferred_effects_use_latest_project_and_language(qtbot, monkeypatch):
     assert writes[-1].scanline_width_px == 50
 
 
-def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
+@pytest.mark.parametrize("particle", ["note", "moon_jump"])
+def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch, particle):
     _use_catalog(monkeypatch, "zh_CN")
     panel = PropertyPanel()
-    panel.set_style(Style(sing_fx="note", fx_particle_life_mode="range",
+    panel.set_style(Style(sing_fx=particle, fx_particle_life_mode="range",
                           fx_particle_life_min_ms=350, fx_particle_life_max_ms=950))
     panel.select_effect("sing")
     writes = []
@@ -230,6 +231,9 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch):
         for locale in ("en_US", "ja_JP", "zh_CN"):
             _use_catalog(monkeypatch, locale)
             retranslate_properties(panel)
+            assert panel._fx_sing_combo.currentData() == particle
+            if particle == "moon_jump":
+                assert panel._fx_sing_combo.currentText() == str(t("月牙跃起"))
             combo = panel._fx_life_mode_combo
             assert combo.currentData() == "range"
             assert combo.itemText(combo.findData("range")) == str(t("区间值"))

@@ -1,4 +1,5 @@
 #include "core/prepared_scene.h"
+#include "role_motion.h"
 #include "wipe_front.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
@@ -167,7 +168,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 || (burst.kind == "twinkle_classic" && burst.sweep == 0);
             const bool verticalShape = burst.sweep == 0
                 && (burst.kind == "note" || burst.kind == "heart" || burst.kind == "paw_stamp" || burst.kind == "ripple"
-                    || burst.kind == "bubble" || burst.kind == "sprinkle"
+                    || burst.kind == "bubble" || burst.kind == "sprinkle" || burst.kind == "moon_jump"
                     || burst.kind == "petal" || burst.kind == "feather" || burst.kind == "snow"
                     || burst.kind == "snow_solid" || burst.kind == "lightning" || burst.kind == "lightning_glow");
             const bool verticalFlame = (burst.sweep == 2 && (burst.kind == "flame" || burst.kind == "flame_alt"))
@@ -182,7 +183,12 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
                 || (scanline && !band.enabled && !source.noWipe) || burst.reverse != (source.wipeRightToLeft && scanline))
                 throw std::runtime_error("Skia 字幕粒子未支持此布局或方向");
         }
-        line.particles = source.particles;
+        const auto underlay = [](const auto& item) { return item.burst.kind == "moon_jump"; };
+        const auto count = std::ranges::count_if(source.particles, underlay);
+        line.underlayParticles.reserve(count);
+        line.particles.reserve(source.particles.size() - count);
+        for (const auto& item : source.particles)
+            (underlay(item) ? line.underlayParticles : line.particles).push_back(item);
         line.particleVisibility = source.particleVisibility;
         line.postFilters = source.postFilters;
         line.shapeSignal = source.shapeSignal;
@@ -415,13 +421,20 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             for (const auto& cell : line.cells) right = std::max(right, cell.pivot.layoutRight);
             line.characterMotionCenter = (left + right) * .5f;
         }
-        if (line.scanline.shape.guidingStar() || source.characterMotion.usesStar()) {
+        if (line.scanline.shape.guidingStar() || source.characterMotion.usesStar() || !line.underlayParticles.empty()) {
             // The star travels below the bottom reading or to the left of a vertical column.
             SkRect bounds = SkRect::MakeEmpty();
             for (const auto& cell : source.cells) includeGlyphInk(bounds, cell);
             for (const auto& group : source.rubyGroups)
                 for (const auto& cell : group.cells) includeGlyphInk(bounds, cell);
             line.starEdge = line.vertical ? bounds.left() : bounds.bottom();
+            // Use a common launch edge so a short glyph cannot send a moon through
+            // its taller neighbour, a spanning reading, or a second outline.
+            for (auto& item : line.underlayParticles) {
+                if (line.vertical) item.originX = bounds.left();
+                else item.originY = bounds.top();
+            }
+            if (!line.underlayParticles.empty()) underlayLines_.push_back(lines_.size());
         }
         if (source.characterMotion.active())
             line.characterMotion.emplace(source, line.starEdge);
@@ -591,7 +604,8 @@ float PreparedScene::titleOpacity(const Line& line, int tMs, float* crystalProgr
 
 int PreparedScene::bodyLevel(const Line& line, int tMs) {
     const bool textVisible = line.startMs <= tMs && tMs < line.endMs;
-    if (!textVisible && !line.particleVisibility.outside(line.particles, tMs, line.startMs)) return 0;
+    if (!textVisible && !line.particleVisibility.outside(line.particles, tMs, line.startMs)
+        && !line.particleVisibility.outside(line.underlayParticles, tMs, line.startMs)) return 0;
     // 倒放首帧完全透明，使预览与导出共享的空帧判断也符合实际像素。
     if (tMs == line.startMs && line.visualEntry.entryProgress(tMs, line.startMs) >= 1.f) return 0;
     return line.noise.levelAt(tMs, line.startMs, line.endMs);
@@ -677,10 +691,27 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
     canvas.clear(SK_ColorTRANSPARENT);
     // The visualizer is a full-frame layer: the subtitle viewport transform does not move it.
     if (visualizer_ && visualizer_->visibleAt(tMs)) visualizer_->draw(canvas, tMs, float(width_), float(height_));
-    if (lineBand_.image) {
+    if (lineBand_.image || !underlayLines_.empty()) {
         SkAutoCanvasRestore restoreBand(&canvas, !viewport_.isIdentity());
         if (!viewport_.isIdentity()) canvas.concat(viewport_);
-        drawLineBands(canvas, tMs);
+        if (lineBand_.image) drawLineBands(canvas, tMs);
+        // A lower row can leap into the row above. Paint these particles before
+        // any text, while retaining their own row's page shift and animation.
+        for (const auto index : underlayLines_) {
+            const auto& line = lines_[index];
+            if (!bodyLevel(line, tMs)) continue;
+            const auto shift = line.translationAt(tMs);
+            SkAutoCanvasRestore restore(&canvas, true);
+            canvas.translate(shift.x(), shift.y());
+            float opacity = 1.f;
+            if (line.startMs <= tMs && tMs < line.endMs) {
+                const auto motion = line.animation.at(tMs, line.startMs, line.endMs, !line.splitEntry, !line.splitExit);
+                const auto pose = lineMotionPose(motion, line.puddingInk, line.animation.puddingEm);
+                if (pose.transformed) canvas.concat(pose.matrix);
+                opacity = pose.opacity;
+            }
+            drawSingParticles(canvas, line.underlayParticles, tMs, false, line.vertical, {}, {}, opacity);
+        }
     }
     for (const auto& line : lines_) {
         if (!line.title) break;

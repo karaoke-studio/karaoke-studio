@@ -177,7 +177,7 @@ ExitFx = Literal["none", "sparkle", "ripple"]
 # 闪烁、对称铺满字框），与新版扫过+漂移运动学并存供用户选择。
 SingFx = Literal[
     "none", "twinkle", "twinkle_classic", "note", "heart", "paw_stamp", "ripple", "petal", "snow",
-    "snow_solid", "flame", "feather", "lightning", "bubble", "sprinkle", "drip"
+    "snow_solid", "flame", "feather", "lightning", "bubble", "sprinkle", "drip", "moon_jump"
 ]
 # 逐行唱字装饰粒子覆盖比全局多一档「跟随全局」，语义与 KaraokeAnimation 的 inherit 对齐。
 LineSingFx = Literal["inherit", SingFx]
