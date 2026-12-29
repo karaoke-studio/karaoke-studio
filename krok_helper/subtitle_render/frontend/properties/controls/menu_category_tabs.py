@@ -1,4 +1,4 @@
-"""动画和滤镜下拉菜单共用的固定分类按钮栏。"""
+"""字幕属性下拉菜单共用的分类按钮栏和分组标题。"""
 from __future__ import annotations
 
 from typing import Any, Optional, Sequence
@@ -11,7 +11,49 @@ from krok_helper.qt_ui_font import windows_ui_font
 from krok_helper.subtitle_render.frontend.widgets.theme import palette
 
 
-from ..text import bind
+from ..text import bind, t
+
+
+class MenuGroupHeader(QWidget):
+    """带项目数量的弹出菜单分组标题。"""
+
+    def __init__(self, title: str, count: int, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._title = t("{name} ({count})", name=t(title), count=count)
+        bind(self.setAccessibleName, title)
+        self.setFixedHeight(24)
+        self.resize(240, self.height())
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802
+        p = palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = self.font()
+        font.setPointSizeF(7.8)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(windows_ui_font(font))
+
+        # 标题沿用动画菜单的小圆点、分组数量和随主题变化的横线。
+        left = 12.0
+        cy = self.height() / 2.0 + 1.0
+        dot = QColor(p.accent_primary)
+        dot.setAlpha(185)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(dot)
+        painter.drawEllipse(QPointF(left + 2.5, cy), 2.3, 2.3)
+
+        text_x = left + 9.0
+        painter.setPen(QColor(p.text_hint))
+        painter.drawText(
+            QRectF(text_x, 0.0, self.width() - text_x - 10.0, float(self.height())),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self._title.render(),
+        )
+        line_x = text_x + painter.fontMetrics().horizontalAdvance(self._title.render()) + 8.0
+        if line_x < self.width() - 10.0:
+            painter.setPen(QPen(QColor(p.card_border), 1.0))
+            painter.drawLine(QPointF(line_x, cy), QPointF(self.width() - 10.0, cy))
+        painter.end()
 
 
 class _CategoryTabButton(QToolButton):

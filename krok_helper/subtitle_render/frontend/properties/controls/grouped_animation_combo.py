@@ -26,12 +26,11 @@ from qfluentwidgets.components.widgets.menu import MenuAnimationType
 from krok_helper.subtitle_render.frontend.properties.controls.animation_preview import (
     AnimationPreviewPopover,
     HoverPreviewComboBox,
-    MenuGroupHeader,
     animation_preview_meta,
 )
 from .effect_variants import EffectChoiceComboBox, EffectFamilyPreview
 from .inputs import GROUPED_MENU_MAX_VISIBLE_ITEMS, SearchableComboMenu
-from .menu_category_tabs import MenuCategoryTabs
+from .menu_category_tabs import MenuCategoryTabs, MenuGroupHeader
 from ..text import bind
 from krok_helper.localization import refresh_bound_text
 from krok_helper.subtitle_render.domain.effect_catalog import (

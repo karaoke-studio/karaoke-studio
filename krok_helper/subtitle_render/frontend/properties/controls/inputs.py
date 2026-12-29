@@ -25,6 +25,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication,
     QGridLayout,
+    QListWidgetItem,
     QSizePolicy,
     QStackedWidget,
     QStyle,
@@ -45,6 +46,7 @@ from qfluentwidgets.components.widgets.menu import (
     MenuAnimationType,
 )
 
+from krok_helper.localization import refresh_bound_text
 from krok_helper.subtitle_render.domain.models import (
     PARTICLE_SPEED_PCT_MAX,
     PARTICLE_SPEED_PCT_MIN,
@@ -55,7 +57,9 @@ from krok_helper.subtitle_render.n3.font_catalog import (
     n3_font_families,
 )
 from krok_helper.subtitle_render.engine.timing.timecode import format_timecode_ms, parse_timecode_ms
+from krok_helper.subtitle_render.settings.role_fonts import RoleFontHistory
 from ..text import bind, caption, t
+from .font_shortcuts import FontShortcuts
 
 
 _TIMECODE_PATTERN = QRegularExpression(
@@ -1001,7 +1005,9 @@ class _FilterableFontMenu(SearchableComboMenu):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent, placeholder="输入以筛选字体", empty_hint="未找到匹配的字体")
-        self._default_row = -1
+        self._catalog: list[QListWidgetItem] = []
+        self._default_item: QListWidgetItem | None = None
+        self.shortcuts: FontShortcuts | None = None
 
     def action_for_item(self, index: int) -> QAction:
         """Return the menu action bound to combo item ``index``."""
@@ -1027,6 +1033,7 @@ class _FilterableFontMenu(SearchableComboMenu):
         if not callable(create_item):
             for action in actions:
                 self.addAction(action)
+                self._catalog.append(self.view.item(self.view.count() - 1))
             return
         view = self.view
         view.setUpdatesEnabled(False)
@@ -1037,7 +1044,9 @@ class _FilterableFontMenu(SearchableComboMenu):
         view.adjustSize = lambda *args, **kwargs: None
         try:
             for action in actions:
-                view.addItem(create_item(action))
+                item = create_item(action)
+                view.addItem(item)
+                self._catalog.append(item)
         finally:
             del view.adjustSize
             view.setUpdatesEnabled(True)
@@ -1045,17 +1054,70 @@ class _FilterableFontMenu(SearchableComboMenu):
         if complete:
             real_adjust_size()
 
+    def set_shortcuts(self, groups: dict[str, list[str]], *, inherited_slot: bool) -> None:
+        if self.shortcuts is None:
+            if not any(groups.values()):
+                return
+            start = int(inherited_slot)
+            self.shortcuts = FontShortcuts(self.view, self._FIRST_ITEM_ROW + start, self._catalog[start:])
+            self.shortcuts.tabs.changed.connect(self._switch_shortcuts)
+        self.shortcuts.reset(groups)
+
+    def _switch_shortcuts(self, key: str) -> None:
+        self.shortcuts.select_group(key)
+        self._select_default()
+        self._fit_view()
+        self._keep_anchored()
+        # A click on an embedded tab moves focus to the list on Windows.
+        self._search.setFocus()
+
     def set_default_item(self, index: int) -> None:
-        """Highlight the row bound to combo item ``index`` on open."""
-        self._default_row = self._FIRST_ITEM_ROW + index
-        self.view.setCurrentRow(self._default_row)
+        self._default_item = self._catalog[index] if index >= 0 else None
+        self._select_default()
+
+    def _select_default(self) -> None:
+        item = self._default_item
+        if self.shortcuts and self.shortcuts.visible:
+            for shortcut in self.shortcuts.items:
+                if item is not None and shortcut.text() == item.text():
+                    item = shortcut
+                    break
+            self.view.setCurrentItem(item)
+            self.view.scrollToTop()
+        else:
+            self.view.setCurrentItem(item)
+            if item is not None:
+                self.view.scrollToItem(item)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        # Qt scrolls to the current item on show, which can hide the whole group.
+        if self.shortcuts and self.shortcuts.visible:
+            self.view.scrollToTop()
+
+    def move_selection(self, offset: int) -> None:
+        view = self.view
+        if self.shortcuts and self.shortcuts.visible and view.currentItem() is not None:
+            if not view.viewport().rect().intersects(view.visualItemRect(view.currentItem())):
+                view.setCurrentRow(-1)
+        super().move_selection(offset)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            refresh_bound_text(self)
+            if self.shortcuts:
+                self.shortcuts.resize_headers()
+            self._fit_view()
+            self._keep_anchored()
 
     def _apply_filter(self, text: str) -> None:
         view = self.view
         needle = text.strip().casefold()
+        if self.shortcuts:
+            self.shortcuts.set_filtered(bool(needle))
         matches = 0
-        for row in range(self._FIRST_ITEM_ROW, view.count()):
-            item = view.item(row)
+        for item in self._catalog:
             hidden = bool(needle) and needle not in item.text().casefold()
             item.setHidden(hidden)
             if not hidden:
@@ -1066,9 +1128,7 @@ class _FilterableFontMenu(SearchableComboMenu):
             view.scrollToTop()
             view.setCurrentRow(rows[0])
         else:
-            view.setCurrentRow(self._default_row)
-            if 0 <= self._default_row < view.count():
-                view.scrollToItem(view.item(self._default_row))
+            self._select_default()
         self._fit_view()
         self._keep_anchored()
 
@@ -1076,8 +1136,8 @@ class _FilterableFontMenu(SearchableComboMenu):
 class WheelFocusedFontComboBox(WheelFocusedComboBox):
     """Fluent font picker preserving QFontComboBox's small public contract.
 
-    Long catalogs open with a search box on top of the popup for live
-    filtering; short catalogs keep the plain combo popup.
+    Role pickers and long catalogs have a searchable popup. Other short
+    catalogs keep the plain combo popup.
     """
 
     currentFontChanged = Signal(QFont)
@@ -1099,6 +1159,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         super().__init__(parent)
         self._canonicalize_family = canonicalize_family
         self._font_families_provider = font_families_provider
+        self.font_history: RoleFontHistory | None = None
         self._font_catalog_dirty = False
         self._inheritance_label: Optional[str] = None
         self._unresolved_family: Optional[str] = None
@@ -1112,7 +1173,8 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         self._warmup_timer = QTimer(self)
         self._warmup_timer.setSingleShot(True)
         self._warmup_timer.timeout.connect(self._warm_up_font_menu)
-        self.addItems(tuple(font_families_provider()))
+        self.font_families = tuple(font_families_provider())
+        self.addItems(self.font_families)
         from PyQt6.QtGui import QGuiApplication
         application = QGuiApplication.instance()
         if application is not None:
@@ -1120,6 +1182,16 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         self.currentIndexChanged.connect(self._on_font_index_changed)
         if self.count() >= self.filter_min_items:
             bind(self.setToolTip, "展开后可在顶部输入框输入关键字筛选字体")
+
+    def enable_font_shortcuts(self, history: RoleFontHistory) -> None:
+        self.font_history = history
+        # Only explicit choices emit activated, including reselecting the same family.
+        self.activated.connect(self._remember_font)
+
+    def _remember_font(self, index: int) -> None:
+        name = self.itemText(index)
+        if self.font_history is not None and not self.is_inherited() and name in self.font_families:
+            self.font_history.remember(name)
 
     def _on_font_index_changed(self, index: int) -> None:
         if index >= 0:
@@ -1146,6 +1218,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
             self.clear()
             if self._inheritance_label is not None:
                 self.addItem(t(self._inheritance_label), userData=0)
+            self.font_families = families
             self.addItems(families)
             if unresolved is not None and not inherited:
                 canonical = self._canonicalize_family(unresolved)
@@ -1184,6 +1257,8 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
                 blocked = self.blockSignals(True)
                 try:
                     self.setItemText(0, label)
+                    if self._cached_font_menu and self._cached_font_menu._catalog:
+                        self._cached_font_menu.action_for_item(0).setText(label)
                 finally:
                     self.blockSignals(blocked)
 
@@ -1226,7 +1301,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
 
     def _createComboMenu(self):  # noqa: N802 - qfluentwidgets hook
         self._refresh_font_catalog()
-        if self.count() < self.filter_min_items:
+        if self.count() < self.filter_min_items and self.font_history is None:
             return super()._createComboMenu()
         cached = self._cached_font_menu
         # A click during warmup reuses the rows already created.
@@ -1292,6 +1367,11 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         self._warmup_timer.stop()
         menu = self._createComboMenu()
         self._ensure_menu_populated(menu)
+        if self.font_history is not None:
+            menu.set_shortcuts(
+                self.font_history.load(self.font_families),
+                inherited_slot=self._inheritance_label is not None,
+            )
 
         if menu.view.width() < self.width():
             menu.view.setMinimumWidth(self.width())
@@ -1307,11 +1387,10 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         menu.closedSignal.connect(self._onDropMenuClosed)
         self.dropMenu = menu
 
-        if 0 <= self.currentIndex() < len(self.items):
-            if isinstance(menu, _FilterableFontMenu):
-                menu.set_default_item(self.currentIndex())
-            else:
-                menu.setDefaultAction(menu.actions()[self.currentIndex()])
+        if isinstance(menu, _FilterableFontMenu):
+            menu.set_default_item(self.currentIndex())
+        elif 0 <= self.currentIndex() < len(self.items):
+            menu.setDefaultAction(menu.actions()[self.currentIndex()])
 
         # determine the animation type by choosing the maximum height of view
         x = -menu.width()//2 + menu.layout().contentsMargins().left() + self.width()//2

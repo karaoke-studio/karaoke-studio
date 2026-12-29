@@ -16,7 +16,6 @@ from qfluentwidgets import CheckBox, LineEdit, PrimaryPushButton, PushButton
 
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.n3.font_catalog import resolve_qt_font_family
-from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 
 from ..controls.widgets import PillSelector
 from ..text import bind, caption
@@ -60,7 +59,6 @@ class TypeBrowser(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.store = SubtitleRenderSettingsStore()
         self.canvas = None
         self.sample = ""
         layout = QVBoxLayout(self)
@@ -107,15 +105,13 @@ class TypeBrowser(QWidget):
     def start(self, canvas, combo):
         self.stop()
         combo._refresh_font_catalog()
-        self.names = [
-            combo.itemText(i) for i in range(int(combo._inheritance_label is not None), combo.count())
-        ]
+        self.names = combo.font_families
         self.combo = combo
         self.canvas = canvas
         self.slot = canvas.subject, canvas.script
         self.sample = canvas.texts[canvas.script][int(canvas.subject == "ruby")]
         self._supported = {}
-        self.data = self.store.load()
+        self.data = combo.font_history.load(self.names)
         self.tabs.set_current("all")
         self.search.clear()
         self._filter()
@@ -140,10 +136,7 @@ class TypeBrowser(QWidget):
         if not self.canvas:
             return
         key = self.tabs.current()
-        names = self.names
-        if key != "all":
-            available = set(names)
-            names = [n for n in self.data.get("role_fonts_" + key, []) if n in available]
+        names = self.names if key == "all" else self.data[key]
         needle = self.search.text().strip().casefold()
         self.list.clear()
         for name in names:
@@ -157,7 +150,7 @@ class TypeBrowser(QWidget):
         item = self.list.currentItem()
         self.star.setEnabled(item is not None)
         self.apply.setEnabled(item is not None)
-        self.star.setText("★" if item and item.text() in self.data.get("role_fonts_star", []) else "☆")
+        self.star.setText("★" if item and item.text() in self.data["star"] else "☆")
         self._delay.start()
 
     def _trial(self):
@@ -173,21 +166,10 @@ class TypeBrowser(QWidget):
         self.canvas._preview_style = replace(self.canvas.role_style, **changes)
         self.canvas._request()
 
-    def _remember(self, name, favorites):
-        key = "role_fonts_star" if favorites else "role_fonts_recent"
-
-        def merge(old):
-            old = old if isinstance(old, list) else []
-            names = [n for n in old if n != name]
-            if not favorites or name not in old:
-                names.insert(0, name)
-            return names if favorites else names[:20]
-
-        self.data[key] = self.store.update_field(key, merge)
-
     def _star(self):
         if item := self.list.currentItem():
-            self._remember(item.text(), True)
+            self.combo.font_history.toggle_favorite(item.text())
+            self.data = self.combo.font_history.load(self.names)
             if self.tabs.current() == "star":
                 self._filter()
             self._select()
@@ -198,9 +180,8 @@ class TypeBrowser(QWidget):
             name = item.text()
             index = self.combo.findText(name)
             if index >= 0:
-                self._remember(name, False)
                 self.finished.emit()
-                self.combo.setCurrentIndex(index)
+                self.combo._onItemClicked(index)
 
     def eventFilter(self, widget, event):
         if event.type() == QEvent.Type.KeyPress and self.canvas:

@@ -1066,6 +1066,40 @@ def test_layout_page_canvas_switches_language_without_editing(qapp, monkeypatch)
         panel.deleteLater()
 
 
+def test_role_font_menu_translation_preserves_shortcuts_and_search(qapp, qtbot, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.controls.inputs import WheelFocusedFontComboBox
+    from krok_helper.subtitle_render.settings.role_fonts import RoleFontHistory
+
+    combo = WheelFocusedFontComboBox(font_families_provider=lambda: ("收藏", "Example"))
+    qtbot.addWidget(combo)
+    combo.enable_inheritance("跟随主文字（0）")
+    combo.setInherited()
+    history = RoleFontHistory()
+    history.remember("收藏")
+    combo.enable_font_shortcuts(history)
+    combo._showComboMenu()
+    menu = combo.dropMenu
+    shortcuts = menu.shortcuts
+    shortcuts.tabs._buttons["star"].click()
+    changes = []
+    combo.currentFontChanged.connect(changes.append)
+    for locale in ("en_US", "ja_JP", "zh_CN"):
+        menu._search.setText("收藏")
+        _use_catalog(monkeypatch, locale)
+        combo.refresh_inheritance_caption()
+        qapp.sendEvent(menu, QEvent(QEvent.Type.LanguageChange))
+        assert menu._search.text() == "收藏" and menu.view.currentItem().text() == "收藏"
+        menu._search.clear()
+        assert shortcuts.tabs.current() == "star"
+        assert shortcuts.tabs._buttons["star"].text() == t("收藏")
+        assert shortcuts.tabs._buttons["recent"].text() == t("最近使用")
+        assert shortcuts.hint.text() == t("在「试用字体」中添加收藏")
+        assert shortcuts.title.accessibleName() == t("全部字体")
+        assert menu.action_for_item(0).text() == combo.itemText(0) == t("跟随主文字（0）")
+    assert not changes and combo.is_inherited()
+    menu.close()
+
+
 def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypatch):
     panel = PropertyPanel()
     qtbot.addWidget(panel)

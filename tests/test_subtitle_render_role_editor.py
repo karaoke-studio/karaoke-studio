@@ -1179,6 +1179,9 @@ def test_trial_font_cancel_and_switch_roles_never_write(panel, qtbot):
     panel.set_current_scheme_key("custom:A")
     e = panel._role_editor
     e.set_mode("font")
+    history = panel._font_combo.font_history
+    families = panel._font_combo.font_families
+    before = history.load(families)
     writes = []
     panel.styleChanged.connect(writes.append)
     e.browse.click()
@@ -1192,6 +1195,7 @@ def test_trial_font_cancel_and_switch_roles_never_write(panel, qtbot):
     panel.set_current_scheme_key("custom:B")
     assert b.canvas is None and e.canvas._preview_style is None
     assert not writes
+    assert history.load(families) == before
 
 
 def test_font_accept_and_favorites_preserve_other_settings(panel, monkeypatch):
@@ -1217,6 +1221,22 @@ def test_font_accept_and_favorites_preserve_other_settings(panel, monkeypatch):
     b.apply.click()
     assert panel.subtitle_style.font_family == name
     assert data == {"another": True, "role_fonts_star": [name], "role_fonts_recent": [name]}
+
+    # The four role slots and the trial browser see one another's choices immediately.
+    for combo, _, _ in panel._font_controls.values():
+        combo._showComboMenu()
+        menu = combo.dropMenu
+        assert [item.text() for item in menu.shortcuts.items] == [name]
+        menu.shortcuts.tabs._buttons["star"].click()
+        assert [item.text() for item in menu.shortcuts.items] == [name]
+        menu.close()
+    combo = panel._ruby_font_latin_combo
+    other = next(family for family in combo.font_families if family != name)
+    combo._onItemClicked(combo.findText(other))
+    editor.browse.click()
+    b.tabs._buttons["recent"].click()
+    assert [b.list.item(i).text() for i in range(b.list.count())] == [other, name]
+    assert data["role_fonts_star"] == [name]
 
 
 def test_phase_buttons_keep_layer_and_subject_and_show_only_its_switch(panel):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QPointF, QSize, Qt
 from PyQt6.QtGui import QFont, QKeyEvent, QMouseEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QWidget
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
@@ -17,6 +18,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedSpinBox,
     _FilterableFontMenu,
 )
+from krok_helper.subtitle_render.settings.role_fonts import RoleFontHistory
+from krok_helper.subtitle_render.settings.store import SubtitleRenderSettingsStore
 
 
 def test_growing_property_text_edit_increases_height_for_new_paragraphs(qapp) -> None:
@@ -173,6 +176,133 @@ def _visible_font_texts(menu: _FilterableFontMenu) -> list[str]:
         for row in range(menu._FIRST_ITEM_ROW, view.count())
         if not view.item(row).isHidden()
     ]
+
+
+def test_role_font_shortcuts_keep_catalog_indices_and_only_record_explicit_choices(qtbot):
+    families = [f"Font {i:03d}" for i in range(100)]
+    settings = SubtitleRenderSettingsStore()
+    saved = {
+        "role_fonts_recent": ["Missing", *families[12:15], families[12], *families[15:19]],
+        "role_fonts_star": [families[93], "Uninstalled", families[82]],
+        "other": {"keep": True},
+    }
+    settings.save(saved)
+    combo = WheelFocusedFontComboBox(
+        font_families_provider=lambda: families, canonicalize_family=lambda name: name
+    )
+    qtbot.addWidget(combo)
+    combo.enable_font_shortcuts(RoleFontHistory())
+    combo.enable_inheritance("跟随主文字（0）")
+    combo.setCurrentFont(QFont(families[-1]))
+    combo.setMaxVisibleItems(12)
+    combo._warm_up_font_menu()
+    combo._showComboMenu()
+    menu = combo.dropMenu
+    view = menu.view
+    shortcuts = menu.shortcuts
+    qtbot.waitUntil(menu._search.hasFocus)
+    assert view.verticalScrollBar().value() == 0
+    assert view.item(1).text() == combo.itemText(0)
+    assert shortcuts.tabs.current() == "recent"
+    assert [item.text() for item in shortcuts.items] == families[12:17]
+    assert combo.count() == 101 and len(menu.menuActions()) == 102
+    assert menu.action_for_item(94).text() == families[93]
+    assert settings.load() == saved
+
+    QTest.mouseClick(shortcuts.tabs._buttons["star"], Qt.MouseButton.LeftButton)
+    assert menu._search.hasFocus()
+    assert [item.text() for item in shortcuts.items] == [families[93], families[82]]
+    QTest.keyClicks(menu._search, "093")
+    assert not shortcuts.visible and _visible_font_texts(menu) == [families[93]]
+    menu._search.setText("no match")
+    assert not view.item(menu._EMPTY_HINT_ROW).isHidden()
+    menu._search.clear()
+    assert shortcuts.visible and shortcuts.tabs.current() == "star"
+    assert settings.load() == saved
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton,
+                     pos=view.visualItemRect(shortcuts.items[0]).center())
+    assert combo.currentIndex() == 94 and not menu.isVisible()
+    assert settings.load()["role_fonts_recent"][0] == families[93]
+
+    combo._showComboMenu()
+    assert combo.dropMenu is menu
+    assert shortcuts.tabs.current() == "recent"
+    assert [item.text() for item in shortcuts.items] == [families[93], *families[12:16]]
+    assert view.currentItem() is shortcuts.items[0]
+    QTest.keyClick(menu._search, Qt.Key.Key_Down)
+    QTest.keyClick(menu._search, Qt.Key.Key_Return)
+    assert combo.currentIndex() == 13
+    recent = settings.load()["role_fonts_recent"]
+    assert recent[:3] == [families[12], families[93], "Missing"]
+    assert recent.count(families[12]) == 1
+    combo._onItemClicked(0)
+    assert combo.is_inherited()
+    assert settings.load() == {**saved, "role_fonts_recent": recent}
+
+
+def test_role_font_shortcuts_refresh_with_other_pickers_and_installed_fonts(qtbot, qapp):
+    families = ["Alpha", "Beta", "Gamma"]
+    combo = WheelFocusedFontComboBox(font_families_provider=lambda: families)
+    qtbot.addWidget(combo)
+    combo.enable_font_shortcuts(RoleFontHistory())
+    combo._showComboMenu()
+    menu = combo.dropMenu
+    assert menu.shortcuts is None
+    menu.close()
+    other = RoleFontHistory()
+    other.toggle_favorite("Beta")
+    combo._showComboMenu()
+    assert menu.shortcuts.tabs.current() == "star"
+    assert [item.text() for item in menu.shortcuts.items] == ["Beta"]
+    menu.close()
+    other.toggle_favorite("Beta")
+    other.remember("Gamma")
+    combo._showComboMenu()
+    menu._search.setText("Bet")
+    QTest.keyClick(menu._search, Qt.Key.Key_Return)
+    assert combo.currentText() == "Beta"
+    families.remove("Beta")
+    qapp.fontDatabaseChanged.emit()
+    combo._showComboMenu()
+    # The old selection is preserved in the document but is no longer a shortcut.
+    assert combo.currentText() == "Beta"
+    assert [item.text() for item in combo.dropMenu.shortcuts.items] == ["Gamma"]
+    combo.dropMenu.close()
+
+
+def test_role_font_history_keeps_twenty_across_pickers_and_reselects(qtbot):
+    families = [f"Family {i}" for i in range(24)]
+    combo = WheelFocusedFontComboBox(font_families_provider=lambda: families)
+    qtbot.addWidget(combo)
+    combo.enable_font_shortcuts(RoleFontHistory())
+    for i in range(24):
+        combo._onItemClicked(i)
+    history = RoleFontHistory()
+    assert history.load(families)["recent"] == families[-1:3:-1]
+    combo.setCurrentIndex(10)
+    assert history.load(families)["recent"][0] == families[-1]
+    combo._onItemClicked(10)
+    recent = history.load(families)["recent"]
+    assert recent[:2] == [families[10], families[-1]]
+    assert len(recent) == len(set(recent)) == 20
+
+
+def test_role_font_choices_work_without_writable_preferences(qtbot, monkeypatch):
+    def unavailable(*_args):
+        raise PermissionError
+
+    store = SubtitleRenderSettingsStore()
+    monkeypatch.setattr(store, "load", unavailable)
+    monkeypatch.setattr(store, "update_field", unavailable)
+    combo = WheelFocusedFontComboBox(font_families_provider=lambda: ("Alpha", "Beta"))
+    qtbot.addWidget(combo)
+    combo.enable_font_shortcuts(RoleFontHistory(store))
+    combo._showComboMenu()
+    menu = combo.dropMenu
+    assert menu.shortcuts is None
+    menu.action_for_item(1).trigger()
+    assert combo.currentText() == "Beta"
+    menu.close()
 
 
 def test_property_font_combo_popup_filters_families_by_search_text(qapp) -> None:

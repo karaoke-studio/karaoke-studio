@@ -19,6 +19,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 )
 from krok_helper.subtitle_render.domain.models import MAX_FONT_EMBOLDEN_PX, RUBY_FONT_SIZE_PCT_MAX
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
+from krok_helper.subtitle_render.settings.role_fonts import RoleFontHistory
 from ..text import bind, caption
 
 
@@ -41,6 +42,7 @@ class RoleFontSettingsPageBuilder:
         self._spin_factory = spin_factory
         self._combo_factory = combo_factory
         self._font_combo_factory = font_combo_factory
+        self._font_history = RoleFontHistory()
 
     def make_page(
         self, subject: str, script: str, parent: QWidget
@@ -52,6 +54,7 @@ class RoleFontSettingsPageBuilder:
         layout.setSpacing(8)
 
         font_combo = self._font_combo_factory(page)
+        font_combo.enable_font_shortcuts(self._font_history)
         compact_property_control(font_combo)
         inherits_script = script == "latin"
         inheritance_label: Optional[str] = None
