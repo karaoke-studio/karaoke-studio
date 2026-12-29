@@ -1963,6 +1963,9 @@ class Style:
     line_band_offset_y_px: int = 0
     """整条带子上下微调。"""
 
+    line_band_scale_pct: int = 100
+    """含四边留白的背景带绕自身中心等比缩放，不参与歌词排版。"""
+
     line_band_opacity_pct: int = 50
     """带子整体透明度百分比。"""
 
@@ -2374,24 +2377,30 @@ PARTICLE_SPEED_STYLE_FIELDS: dict[str, str] = {
 """粒子速度目标 → Style 字段名（与 :data:`PARTICLE_COLOR_TARGETS` 同序）。"""
 
 
+LINE_BAND_SCALE_MIN = 10
+LINE_BAND_SCALE_MAX = 300
 PUDDING_STRENGTH_MAX = 400
 PUDDING_SPEED_MIN = 25
 PUDDING_SPEED_MAX = 400
 
 
-def _clamp_pudding_pct(value: object, minimum: int, maximum: int) -> int:
+def _clamp_percent(value: object, minimum: int, maximum: int) -> int:
     try:
         return max(minimum, min(maximum, round(float(value))))
     except (TypeError, ValueError, OverflowError):
         return 100
 
 
+def clamp_line_band_scale_pct(value: object) -> int:
+    return _clamp_percent(value, LINE_BAND_SCALE_MIN, LINE_BAND_SCALE_MAX)
+
+
 def clamp_pudding_strength_pct(value: object) -> int:
-    return _clamp_pudding_pct(value, 0, PUDDING_STRENGTH_MAX)
+    return _clamp_percent(value, 0, PUDDING_STRENGTH_MAX)
 
 
 def clamp_pudding_speed_pct(value: object) -> int:
-    return _clamp_pudding_pct(value, PUDDING_SPEED_MIN, PUDDING_SPEED_MAX)
+    return _clamp_percent(value, PUDDING_SPEED_MIN, PUDDING_SPEED_MAX)
 
 
 ZOOM_PULSE_PEAK_PCT_MIN = 100
@@ -3598,6 +3607,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "scanline_effect_life_min_ms", "scanline_effect_life_max_ms",
         }:
             changes[key] = max(50, min(10000, _int_value(value, 600)))
+        elif key == "line_band_scale_pct":
+            changes[key] = clamp_line_band_scale_pct(value)
         elif key == "pudding_strength_pct":
             changes[key] = clamp_pudding_strength_pct(value)
         elif key == "pudding_speed_pct":

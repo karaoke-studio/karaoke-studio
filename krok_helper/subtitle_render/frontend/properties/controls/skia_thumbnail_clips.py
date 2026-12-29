@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Optional
 
+from krok_helper.subtitle_render.domain.models import clamp_line_band_scale_pct
 from krok_helper.subtitle_render.domain.timing import (
     POST_FILTER_SAMPLING_DEFAULTS,
     PostFilterEntry, RubyAnnotation, TimingChar, TimingLine, TimingTrack, visual_direction_field,
@@ -289,12 +290,15 @@ def line_band_clip(style) -> ThumbnailClip:
     effect = max((int(getattr(style, f"line_band_{kind}_size_px", 0) or 0)
                   for kind in ("shadow", "stroke", "glow")), default=0)
     effect += abs(int(getattr(style, "line_band_shadow_distance_px", 0) or 0))
-    pad_x = int(style.line_band_pad_left_px) + int(style.line_band_pad_right_px)
-    pad_y = (int(style.line_band_pad_top_px) + int(style.line_band_pad_bottom_px)
-             + 2 * abs(int(style.line_band_offset_y_px)))
-    width = size * (len(ANIMATION_PREVIEW_LYRIC) + 2) + max(pad_x, 0) + 4 * effect
-    height = size * 4 + max(pad_y, 0) + 4 * effect
-    band_height = max(size * 1.5 + max(pad_y, 0), 1.0)
+    # Leave room for the unscaled text and for the band's off-center margins.
+    scale = max(1.0, clamp_line_band_scale_pct(style.line_band_scale_pct) / 100)
+    left, right = int(style.line_band_pad_left_px), int(style.line_band_pad_right_px)
+    top, bottom = int(style.line_band_pad_top_px), int(style.line_band_pad_bottom_px)
+    pad_x = scale * max(left + right, 0) + abs(left - right)
+    pad_y = scale * max(top + bottom, 0) + abs(top - bottom) + 2 * abs(int(style.line_band_offset_y_px))
+    width = scale * size * (len(ANIMATION_PREVIEW_LYRIC) + 2) + pad_x + 4 * effect
+    height = scale * size * 4 + pad_y + 4 * effect
+    band_height = scale * size * 1.5 + pad_y
     dpr = min(LINE_BAND_PREVIEW_MAX[0] / width, LINE_BAND_PREVIEW_MAX[1] / band_height, 2.0)
     return ThumbnailClip(track=track, style=clip_style, logical_size=(max(round(width), 1), max(round(height), 1)),
                          dpr=max(dpr, 0.02), times_ms=(LINE_BAND_TIME_MS,),

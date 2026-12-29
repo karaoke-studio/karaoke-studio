@@ -694,6 +694,7 @@ _LINE_BAND_FIELDS = {
     "line_band_pad_right_px",
     "line_band_include_ruby",
     "line_band_offset_y_px",
+    "line_band_scale_pct",
     "line_band_opacity_pct",
     "line_band_tint",
     "line_band_tint_strength_pct",
@@ -6948,6 +6949,7 @@ class PropertyPanel(ParticleControls, QWidget):
             (self._line_band_pad_left_spin, style.line_band_pad_left_px),
             (self._line_band_pad_right_spin, style.line_band_pad_right_px),
             (self._line_band_offset_y_spin, style.line_band_offset_y_px),
+            (self._line_band_scale_spin, style.line_band_scale_pct),
             (self._line_band_opacity_spin, style.line_band_opacity_pct),
             (self._line_band_tint_strength_spin, style.line_band_tint_strength_pct),
         ):
@@ -6996,6 +6998,7 @@ class PropertyPanel(ParticleControls, QWidget):
             )
         self._show_line_band_color_rows("line", has_lines)
         self._show_line_band_color_rows("clef", has_clef and clef_btn is not None)
+        self._line_band_section.groups["颜色"].setVisible(tintable or has_lines or has_clef)
         # 图层效果：胶囊选中的效果 + 各自颜色/尺寸（0 = 关闭），阴影追加偏移。
         pill = getattr(self, '_line_band_fx_pill', None)
         pages = getattr(self, '_line_band_fx_pages', {})

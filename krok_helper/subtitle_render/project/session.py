@@ -369,7 +369,11 @@ class SubtitleProjectDocument:
         )
         if self.timing_track and self.timing_track.sug_source_id:
             payload["subtitle_sug_source_id"] = list(self.timing_track.sug_source_id)
-        return _merge_preserved_project_data(self.preserved_project_data, payload)
+        merged = _merge_preserved_project_data(self.preserved_project_data, payload)
+        # Merge first, so resetting the scale cannot restore a saved non-default value.
+        if merged["style"].get("line_band_scale_pct") == 100:
+            del merged["style"]["line_band_scale_pct"]
+        return merged
 
 
 def reconcile_sug_sources(data: dict) -> tuple[dict[Path, SugSnapshot], list[str]]:

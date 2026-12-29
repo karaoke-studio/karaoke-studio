@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from .text import t
 
-from PyQt6.QtCore import QObject, QRectF, QSizeF, Qt
+from PyQt6.QtCore import QEvent, QObject, QRectF, QSizeF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import QLabel, QWidget
 
@@ -34,7 +34,7 @@ def band_placeholder_pixmap(
         + float(style.line_band_pad_bottom_px) * output_scale
     )
     band_height = max(24.0, min(band_height, float(max_height or 360)))
-    width = int(max(min(band_height * 4.5, float(max_width)), 260.0))
+    width = int(min(max(band_height * 4.5, 260.0), max_width))
     height = int(round(band_height))
     image = QPixmap(width, height)
     image.fill(QColor("#242A33"))
@@ -77,6 +77,13 @@ class LineBandRealPreview(QObject):
         self._style: Style | None = None
         self._output_height = 1080
         self._skia = SkiaThumbnailSlot(label, on_change=self._refresh)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if watched is self._label and event.type() == QEvent.Type.Resize:
+            self._refresh()
+        return super().eventFilter(watched, event)
 
     def set_style(self, style: Style, output_height: int = 1080) -> None:
         self._style = style
@@ -92,15 +99,17 @@ class LineBandRealPreview(QObject):
         style = self._style
         if style is None:
             return
+        width = max(1, min(self._label.contentsRect().width(), int(self._max.width())))
         image = self._skia.frame(LINE_BAND_TIME_MS) if self._skia.ready else None
         if image is None or image.isNull():
             self._label.setPixmap(band_placeholder_pixmap(
-                style, self._output_height, int(self._max.width()), max_height=int(self._max.height())))
+                style, self._output_height, width, max_height=int(self._max.height())))
             return
         ratio = max(self._label.devicePixelRatioF(), 1.0)
         size = QSizeF(image.size())
-        if size.width() > self._max.width() * ratio or size.height() > self._max.height() * ratio:
-            size = size.scaled(self._max * ratio, Qt.AspectRatioMode.KeepAspectRatio)
+        bounds = QSizeF(width, self._max.height()) * ratio
+        if size.width() > bounds.width() or size.height() > bounds.height():
+            size = size.scaled(bounds, Qt.AspectRatioMode.KeepAspectRatio)
         pixmap = QPixmap(max(round(size.width()), 1), max(round(size.height()), 1))
         pixmap.setDevicePixelRatio(ratio)
         painter = QPainter(pixmap)

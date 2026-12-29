@@ -505,12 +505,33 @@ def test_line_band_clip_draws_the_band_around_the_sample_lyric(binary, applicati
     assert top.alpha() > 100 and top.blue() > top.red() + 40
 
 
+def test_line_band_thumbnail_keeps_enlarged_asymmetric_band_in_frame(binary, application):
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_clips import line_band_clip
+
+    style = _band_style(line_band_pad_left_px=200, line_band_pad_right_px=10,
+                        line_band_offset_y_px=-40, line_band_pad_top_px=90, line_band_pad_bottom_px=5)
+    widths = []
+    for pct in (100, 300):
+        clip = line_band_clip(replace(style, line_band_scale_pct=pct))
+        loop = _render(clip)
+        x, y = loop.origin
+        frame = loop.images[0]
+        assert 0 < x and x + frame.width() < loop.pixel_size[0]
+        assert 0 < y and y + frame.height() < loop.pixel_size[1]
+        widths.append(frame.width() / clip.dpr)
+    assert widths[1] == pytest.approx(widths[0] * 3, rel=0.02)
+
+
 def test_line_band_preview_shows_skia_and_a_placeholder_while_pending(skia_service, application):
+    from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLabel
 
     from krok_helper.subtitle_render.frontend.properties import band_preview_dialog
 
     label = QLabel()
+    label.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    label.resize(500, 120)
+    label.show()
     driver = band_preview_dialog.LineBandRealPreview(label)
     legacy = []
     original = band_preview_dialog.band_placeholder_pixmap
@@ -521,6 +542,10 @@ def test_line_band_preview_shows_skia_and_a_placeholder_while_pending(skia_servi
         _wait(application, lambda: driver._skia.ready)
         pixmap = label.pixmap()
         assert pixmap.width() <= 420 * pixmap.devicePixelRatio() and pixmap.height() > 40
+        label.resize(260, 120)
+        application.processEvents()
+        assert label.pixmap().deviceIndependentSize().width() <= label.width()
+        assert label.pixmap().width() < pixmap.width()
         count = len(legacy)
         driver.set_style(replace(_band_style(), line_band_enabled=False))
         assert len(legacy) == count + 1 and not driver._skia.active

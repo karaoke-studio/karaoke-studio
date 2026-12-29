@@ -61,6 +61,26 @@ def line_band_fit_settings(fit):
                 line_band_cap_left_px=5, line_band_cap_right_px=9)
 
 
+@pytest.mark.parametrize('image', ['preset:plain_round', 'custom'])
+def test_line_band_scale_preserves_center_text_layout_and_timing(binary, project, tmp_path, image):
+    track, style = motion_project(project, two_lanes=True)
+    if image == 'custom':
+        image = str(static_band_image(tmp_path))
+    band = replace(style, line_band_enabled=True, line_band_image=image, line_band_offset_y_px=-13,
+                   line_band_pad_left_px=17, line_band_pad_right_px=45,
+                   line_band_pad_top_px=30, line_band_pad_bottom_px=8)
+    original = ir_for(binary, (track, band), dpr=1.5)
+    for pct in (10, 75, 135, 300):
+        scaled = ir_for(binary, (track, replace(band, line_band_scale_pct=pct)), dpr=1.5)
+        assert scaled['track']['lines'] == original['track']['lines']
+        for before, after in zip(original['skia_layout']['lines'], scaled['skia_layout']['lines'], strict=True):
+            x0, y0, x1, y1 = before['line_band_rect']
+            left, top, right, bottom = after['line_band_rect']
+            assert (left + right, top + bottom) == pytest.approx((x0 + x1, y0 + y1))
+            assert (right - left, bottom - top) == pytest.approx(((x1 - x0) * pct / 100, (y1 - y0) * pct / 100))
+            assert after == {**before, 'line_band_rect': after['line_band_rect']}
+
+
 def test_saved_line_band_edge_fields_keep_current_layers(binary, project, tmp_path):
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -91,7 +111,7 @@ def test_saved_line_band_edge_fields_keep_current_layers(binary, project, tmp_pa
 def test_static_line_bands_stay_below_active_rows_and_follow_line_motion(binary, project, tmp_path, target, fit):
     track, style = motion_project(project, two_lanes=True)
     band = replace(style, line_band_enabled=True, line_band_image=str(static_band_image(tmp_path)),
-                   line_band_opacity_pct=65, line_band_pad_top_px=25, line_band_pad_bottom_px=30,
+                   line_band_scale_pct=125, line_band_opacity_pct=65, line_band_pad_top_px=25, line_band_pad_bottom_px=30,
                    **line_band_fit_settings(fit))
     valid = ir_for(binary, (track, band), dpr=1.5)
     plain = ir_for(binary, (track, style), dpr=1.5)

@@ -223,6 +223,8 @@
     "上色": ["Tint", "着色"],
     "上色强度": ["Tint strength", "着色の強さ"],
     "上边距": ["Top margin", "上余白"],
+    "整体缩放": ["Overall scale", "全体の拡大率"],
+    "以背景带中心等比缩放，不改变歌词大小和位置。": ["Scale the band around its center without changing the size or position of the lyrics.", "歌詞のサイズや位置を変えずに、帯の中心を基準に縦横比を保って拡大・縮小します。"],
     "上边距按注音顶计算": ["Measure top margin from ruby", "ルビの上端から上余白を計算"],
     "上页 T2 占底": ["Previous T2 occupies bottom", "前ページの T2 が下段を使用"],
     "上页底行未退场（冲突）": ["Previous bottom line still visible (conflict)", "前ページの下段が残っています（競合）"],

@@ -178,6 +178,7 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "line_band_pad_right_px",
     "line_band_include_ruby",
     "line_band_offset_y_px",
+    "line_band_scale_pct",
     "line_band_opacity_pct",
     "line_band_tint",
     "line_band_tint_strength_pct",

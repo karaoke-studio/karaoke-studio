@@ -131,6 +131,7 @@ BAND_FIELDS = (
     "line_band_pad_right_px",
     "line_band_include_ruby",
     "line_band_offset_y_px",
+    "line_band_scale_pct",
     "line_band_opacity_pct",
     "line_band_tint",
     "line_band_tint_strength_pct",
@@ -205,6 +206,7 @@ def test_band_fields_survive_project_roundtrip():
         line_band_static_notes_enabled=False,
         line_band_include_ruby=True,
         line_band_offset_y_px=-7,
+        line_band_scale_pct=147,
         line_band_opacity_pct=42,
         line_band_tint="#123456",
         line_band_tint_strength_pct=61,
@@ -212,6 +214,46 @@ def test_band_fields_survive_project_roundtrip():
     restored = style_from_dict(style_to_dict(style))
     for name in BAND_FIELDS:
         assert getattr(restored, name) == getattr(style, name), name
+
+
+def test_band_scale_loads_old_projects_and_clamps_invalid_values():
+    from krok_helper.subtitle_render.domain.models import style_from_dict
+
+    assert style_from_dict({}).line_band_scale_pct == 100
+    for value, expected in [(0, 10), (380, 300), ("135", 135), ("bad", 100), (None, 100)]:
+        assert style_from_dict({"line_band_scale_pct": value}).line_band_scale_pct == expected
+
+
+def test_project_omits_reset_band_scale_without_reviving_preserved_value(tmp_path):
+    from krok_helper.subtitle_render.domain.models import style_from_dict
+    from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
+    from krok_helper.subtitle_render.project.store import load_render_project, save_render_project
+
+    path = tmp_path / "band.yurika"
+    doc = SubtitleProjectDocument(style=_style(line_band_scale_pct=165, line_band_opacity_pct=35))
+    options = dict(screen={}, selected_scheme_key="", output={})
+    save_render_project(path, doc.to_project_data(**options))
+    saved = load_render_project(path)
+    restored = style_from_dict(saved["style"])
+    assert (restored.line_band_scale_pct, restored.line_band_opacity_pct) == (165, 35)
+    doc.remember_project_data(saved)
+    doc.style = _style()
+    save_render_project(path, doc.to_project_data(**options))
+    reset = load_render_project(path)
+    assert "line_band_scale_pct" not in reset["style"]
+    assert style_from_dict(reset["style"]).line_band_scale_pct == 100
+
+
+def test_band_effect_preset_restores_scale_and_opacity():
+    from krok_helper.subtitle_render.settings.effect_presets import (
+        EffectPreset, apply_effect_blocks, capture_effect_blocks,
+    )
+
+    blocks = capture_effect_blocks(_style(line_band_scale_pct=100, line_band_opacity_pct=45), ["line_band"])
+    preset = EffectPreset(name="band", blocks=blocks)
+    changes = apply_effect_blocks(_style(line_band_scale_pct=160), preset, ["line_band"], [])
+    assert changes["line_band_scale_pct"] == 100
+    assert changes["line_band_opacity_pct"] == 45
 
 
 def test_invalid_band_enum_falls_back_to_defaults():

@@ -12937,6 +12937,28 @@ def test_zoom_pulse_peak_control_writes_and_reflects_style(qapp):
     assert panel._zoom_pulse_peak_control.value() == 125
 
 
+def test_line_band_scale_and_opacity_share_size_controls(qapp):
+    panel = PropertyPanel()
+    emitted: list[Style] = []
+    panel.styleChanged.connect(emitted.append)
+    panel.set_style(Style(line_band_enabled=True, line_band_image="preset:plain_round"))
+    group = panel._line_band_section.groups["大小与位置"]
+    scale, opacity = panel._line_band_scale_spin, panel._line_band_opacity_spin
+    assert group.isAncestorOf(scale) and group.isAncestorOf(opacity)
+    assert scale.value() == 100
+    scale.setValue(301)
+    assert emitted[-1].line_band_scale_pct == 300
+    opacity.setValue(0)
+    assert emitted[-1].line_band_opacity_pct == 0
+    assert emitted[-1].line_band_scale_pct == 300
+    scale.setValue(1)
+    assert emitted[-1].line_band_scale_pct == 10
+    panel.set_style(Style(line_band_enabled=True, line_band_image="custom.png",
+                          line_band_scale_pct=130, line_band_opacity_pct=65))
+    assert (scale.value(), opacity.value()) == (130, 65)
+    panel.deleteLater()
+
+
 def test_line_band_color_rows_hide_instead_of_disable():
     """外观 · 颜色里不适用的控件要**整行隐藏**（用户口径 2026-10-24）。
 
@@ -12958,6 +12980,7 @@ def test_line_band_color_rows_hide_instead_of_disable():
     assert all(row.isHidden() for row in tint_rows)
     assert all(row.isHidden() for row in line_rows)
     assert all(row.isHidden() for row in clef_rows)
+    assert panel._line_band_section.groups["颜色"].isHidden()
     # 不透明度与预设无关，始终显示。
     assert not panel._line_band_opacity_spin.parentWidget().isHidden()
 
@@ -12970,6 +12993,7 @@ def test_line_band_color_rows_hide_instead_of_disable():
     assert all(not row.isHidden() for row in line_rows)
     assert all(not row.isHidden() for row in clef_rows)
     assert all(row.isHidden() for row in tint_rows)
+    assert not panel._line_band_section.groups["颜色"].isHidden()
 
     # 可调色预设：上色强度/上色/用预设默认色出现，谱线/谱号行隐藏。
     panel.set_style(Style(
@@ -12985,7 +13009,7 @@ def test_line_band_color_rows_hide_instead_of_disable():
     # 布局顺序里前 N 个必须正好是可见字段，隐藏的排在它们后面，一个都不能丢。
     grid = panel._line_band_color_grid
     visible_fields = [item for item in grid._items if not item.isHidden()]
-    assert len(visible_fields) == 4
+    assert visible_fields == list(tint_rows)
     order = [grid._grid.itemAt(index).widget() for index in range(grid._grid.count())]
     assert len(order) == len(grid._items)
     assert order[: len(visible_fields)] == visible_fields

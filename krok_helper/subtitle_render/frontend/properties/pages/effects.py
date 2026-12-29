@@ -22,6 +22,8 @@ from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS, default_post_filter,
 )
 from krok_helper.subtitle_render.domain.models import (
+    LINE_BAND_SCALE_MAX,
+    LINE_BAND_SCALE_MIN,
     PUDDING_SPEED_MAX,
     PUDDING_SPEED_MIN,
     PUDDING_STRENGTH_MAX,
@@ -898,7 +900,7 @@ class EffectsPropertyPageBuilder:
         return steps if incremental else finish_construction(steps)
 
     def _make_line_band_section_steps(self):
-        """行背景带：样式（图源与端点）、颜色、大小与位置、图层效果四组。"""
+        """行背景带：样式（图源与端点）、大小与位置、颜色、图层效果四组。"""
         host = self._host
         section, _layout = self._section_factory("行背景带", switch=True)
         host._line_band_section = section
@@ -982,7 +984,7 @@ class EffectsPropertyPageBuilder:
 
         # 图片行独占一行：和预设下拉挤在同一排时路径会被压没。
         yield
-        for title in ("颜色", "大小与位置"):
+        for title in ("大小与位置", "颜色"):
             section.group(title)
         host._line_band_image_label = FluentLineEdit(section)
         compact_property_control(host._line_band_image_label)
@@ -1027,6 +1029,13 @@ class EffectsPropertyPageBuilder:
 
         yield
         add = section.groups["大小与位置"].add
+        self._add_canvas_spin(add, "_line_band_scale_spin", "整体缩放", LINE_BAND_SCALE_MIN,
+                              LINE_BAND_SCALE_MAX, "line_band_scale_pct", "hard", suffix=" %", force_global=True)
+        bind(host._line_band_scale_spin.setToolTip, "以背景带中心等比缩放，不改变歌词大小和位置。")
+        self._add_canvas_spin(add, "_line_band_opacity_spin", "不透明度", 0, 100,
+                              "line_band_opacity_pct", "hard", suffix=" %", force_global=True)
+        self._add_canvas_spin(add, "_line_band_offset_y_spin", "垂直偏移", -500, 500,
+                              "line_band_offset_y_px", "offset_y", suffix=" px", force_global=True)
         for attribute, label, field_name in (
             ("_line_band_pad_top_spin", "上边距", "line_band_pad_top_px"),
             ("_line_band_pad_bottom_spin", "下边距", "line_band_pad_bottom_px"),
@@ -1035,8 +1044,6 @@ class EffectsPropertyPageBuilder:
         ):
             self._add_canvas_spin(add, attribute, label, 0, 2000, field_name,
                                   "short_quarter", suffix=" px")
-        self._add_canvas_spin(add, "_line_band_offset_y_spin", "垂直偏移", -500, 500,
-                              "line_band_offset_y_px", "offset_y", suffix=" px", force_global=True)
         host._line_band_include_ruby_check = caption(CheckBox("上边距按注音顶计算", section))
         bind(host._line_band_include_ruby_check.setToolTip, "勾选后上边距从注音顶量起（带子会把注音一起包住）；关闭时从主文字顶量起。"
             "下缘始终跟主文字底走。")
@@ -1049,8 +1056,6 @@ class EffectsPropertyPageBuilder:
 
         color = section.groups["颜色"]
         add = color.add
-        self._add_canvas_spin(add, "_line_band_opacity_spin", "不透明度", 0, 100,
-                              "line_band_opacity_pct", "hard", suffix=" %", force_global=True)
         # 下面这几行只对部分预设成立（可调色 / 有谱线层 / 有谱号层）。不适用的
         # 时候整行隐藏，不留灰掉的色板（用户口径 2026-10-24）。宿主按 key 控制
         # 显隐，见 ``PropertyPanel._show_line_band_color_rows``。

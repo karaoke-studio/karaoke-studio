@@ -4,6 +4,7 @@ import math
 
 from krok_helper.messages import SourceMessage
 from ...domain.band_presets import band_preset, preset_id_for_image
+from ...domain.models import clamp_line_band_scale_pct
 from ..layout.line.skia_placement import legacy_ruby_allowance
 from ..ruby.style_semantics import ruby_stroke2_width, ruby_stroke_width
 from ..style.style_semantics import style_for_role_in_layout
@@ -70,6 +71,7 @@ def write_line_band(ir, style, prepared, *, width, height):
         ir['required_features'].append('p08_line_band_transition')
     if any(source.get('scanline') or source.get('fx_bursts') for source in ir['track']['lines']):
         ir['required_features'].append('p08_line_band_with_effects')
+    scale = clamp_line_band_scale_pct(style.line_band_scale_pct) / 100
     for item, final in zip(prepared.plan.lines, ir['skia_layout']['lines'], strict=True):
         at = geometry.position(item, width, height)
         local = geometry.locals[item.track_index]
@@ -108,10 +110,14 @@ def write_line_band(ir, style, prepared, *, width, height):
             # Keep legacy centering, except for artwork anchored to the main
             # text (branches, mountains, train and glow sticks).
             y -= legacy_ruby_allowance(look) / 2
-        final['line_band_rect'] = [at.offset_x + left - style.line_band_pad_left_px,
-                                   y + top - style.line_band_pad_top_px,
-                                   at.offset_x + right + style.line_band_pad_right_px,
-                                   y + bottom + style.line_band_pad_bottom_px]
+        x0 = at.offset_x + left - style.line_band_pad_left_px
+        y0 = y + top - style.line_band_pad_top_px
+        x1 = at.offset_x + right + style.line_band_pad_right_px
+        y1 = y + bottom + style.line_band_pad_bottom_px
+        # Scale the finished band about its own center, including asymmetric padding.
+        dx = (x1 - x0) * (scale - 1) / 2
+        dy = (y1 - y0) * (scale - 1) / 2
+        final['line_band_rect'] = [x0 - dx, y0 - dy, x1 + dx, y1 + dy]
     fitted = style.line_band_fill_mode in {'cover', 'repeat'}
     sliced = style.line_band_fill_mode == 'three_slice'
     ir['skia_layout']['line_band_schema'] = 3 if sliced else 2 if fitted else 1

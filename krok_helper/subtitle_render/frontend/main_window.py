@@ -900,7 +900,7 @@ _PAINT_ONLY_STYLE_FIELDS: frozenset[str] = frozenset({
     "line_band_cap_left_px", "line_band_cap_right_px", "line_band_mid_mode",
     "line_band_pad_top_px", "line_band_pad_bottom_px",
     "line_band_pad_left_px", "line_band_pad_right_px",
-    "line_band_include_ruby", "line_band_offset_y_px",
+    "line_band_include_ruby", "line_band_offset_y_px", "line_band_scale_pct",
     "line_band_opacity_pct", "line_band_tint", "line_band_tint_strength_pct",
     "line_band_line_color", "line_band_clef_color", "line_band_edge_kind",
     "line_band_edge_color",

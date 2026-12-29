@@ -161,6 +161,7 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "line_band_pad_right_px",
         "line_band_include_ruby",
         "line_band_offset_y_px",
+        "line_band_scale_pct",
         "line_band_opacity_pct",
         "line_band_tint",
         "line_band_tint_strength_pct",
