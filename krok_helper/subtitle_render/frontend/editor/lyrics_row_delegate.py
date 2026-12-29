@@ -140,6 +140,9 @@ class LyricsRowDelegate(QStyledItemDelegate):
         if selected and column == self._first_column():
             painter.fillRect(rect.left(), rect.top() + 4, 3, rect.height() - 8, QColor(p.accent_primary))
 
+        line = self._panel._presentation_row_line(row)
+        if line is not None and line.hidden:
+            painter.setOpacity(0.5)
         painter.setFont(self._table.font())
         paint_cell = {
             COL_LANE: self._paint_lane,

@@ -30,6 +30,19 @@ def fake_compile(calls, resources=()):
     return compile_scene
 
 
+@pytest.mark.parametrize("extra", [False, True])
+def test_in_place_visibility_edit_invalidates_acknowledged_scene(extra):
+    track, style = simple()
+    compiler, calls = SkiaSceneCompiler(), []
+    options = dict(full_compile=fake_compile(calls), extra_tracks=[simple()[0]] if extra else [])
+    first = compiler.prepare(track, style, **options)
+    compiler.accept(first['skia_resource_id'])
+    target = options["extra_tracks"][0] if extra else track
+    target.lines[0].hidden = True
+    assert not compiler.prepare(track, style, **options).get('skia_update')
+    assert len(calls) == 2
+
+
 def test_update_is_direct_and_requires_native_acceptance():
     track, style = simple()
     compiler, calls = SkiaSceneCompiler(), []

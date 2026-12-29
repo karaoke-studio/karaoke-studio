@@ -112,7 +112,7 @@ def _merge_if_changed(
     style: Style | None = None,
 ) -> TrackReloadMerge | None:
     merge = _merge_slot(slot, candidate, style)
-    return merge if merge.track != slot.track else None
+    return merge if merge.structure_changed or merge.track != slot.track else None
 
 
 def plan_single_axis_reload(
@@ -189,7 +189,7 @@ def plan_split_axis_reload(
             continue
         merge = _merge_slot(slot, axis.track, style)
         changed = (
-            merge.track != slot.track
+            merge.structure_changed or merge.track != slot.track
             or slot.source_id != axis.track.sug_source_id
             or (slot.name is not None and slot.name != axis.name)
             or ((slot.singer_ids is not None or old_index != -1) and slot.singer_ids != ids)

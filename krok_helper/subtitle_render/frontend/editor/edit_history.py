@@ -57,6 +57,10 @@ class EditRestorePort(Protocol):
         self, track_index: int, rows: tuple, effects: tuple
     ) -> bool: ...
 
+    def _restore_line_visibility(
+        self, track_index: int, rows: tuple, hidden: bool
+    ) -> bool: ...
+
     def _restore_wipe_reverse_rows(
         self, track_index: int, rows: object, values: object
     ) -> bool: ...
@@ -185,6 +189,11 @@ def _restore_command(
         _kind, track_index, rows, old_effects, new_effects, _control, _timestamp = command
         return restorer._restore_line_effects(
             track_index, rows, new_effects if use_new_value else old_effects
+        )
+    if len(command) == 5 and kind == "line_visibility":
+        _kind, track_index, rows, old_hidden, new_hidden = command
+        return restorer._restore_line_visibility(
+            track_index, rows, new_hidden if use_new_value else old_hidden
         )
     if len(command) == 5 and kind == "wipe_reverse":
         _kind, track_index, rows, old_values, new_values = command

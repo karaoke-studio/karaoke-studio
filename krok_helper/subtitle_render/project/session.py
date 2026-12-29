@@ -19,6 +19,7 @@ from krok_helper.subtitle_render.domain.roll import (
     roll_segment_to_dict,
 )
 from krok_helper.subtitle_render.contracts import SubtitleProjectState
+from krok_helper.subtitle_render.domain.line_visibility import hidden_line_keys
 from krok_helper.subtitle_render.serialization.compat import merge_extensible_value
 from krok_helper.subtitle_render.domain.timing import (
     GuideSymbol,
@@ -94,6 +95,7 @@ _PROJECT_OWNED_KEYS = frozenset(
         "line_animation_overrides",
         "line_post_filter_overrides",
         "line_wipe_reverse_overrides",
+        "hidden_lines",
         "line_volume_host_overrides",
         "line_volume_duration_overrides",
         "line_lit_host_overrides",
@@ -525,6 +527,7 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
             "line_animation_overrides": None,
             "line_post_filter_overrides": None,
             "line_wipe_reverse_overrides": None,
+            "hidden_lines": None,
             "line_volume_host_overrides": None,
             "line_volume_duration_overrides": None,
             "line_lit_host_overrides": None,
@@ -571,6 +574,8 @@ def _track_project_data(track: Optional[TimingTrack]) -> dict:
         ),
     }
     display_timing_data = _track_display_timing_dict(track)
+    if hidden := hidden_line_keys(track):
+        data["hidden_lines"] = hidden
     if track.source_line_group is not None:
         data["source_line_group"] = source_line_group_to_dict(track.source_line_group)
     if display_timing_data is not None:

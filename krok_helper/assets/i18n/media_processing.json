@@ -770,6 +770,7 @@
     "无法启动字幕渲染进程（[WinError 32] 文件正被其他程序占用，可能正在被安全软件扫描）：{path}（{error}）": ["Could not start the subtitle renderer (WinError 32: file in use). Security software may be scanning the file: {path} ({error})", "字幕レンダラーを起動できません（WinError 32：ファイルを使用中）。セキュリティソフトがスキャン中の可能性があります：{path}（{error}）"],
     "无法启动字幕渲染进程：{path}（{error}）": ["Could not start the subtitle renderer: {path} ({error})", "字幕レンダラーを起動できません：{path}（{error}）"],
     "Skia GPU 设备故障": ["Skia GPU device failure", "Skia GPU デバイスでエラーが発生しました"],
+    "有 {count} 句隐藏字幕无法唯一匹配，已跳过这些隐藏设置。": ["Skipped visibility settings for {count} hidden lines that could not be uniquely matched.", "非表示の字幕 {count} 行の対応先を特定できなかったため、該当する非表示設定をスキップしました。"],
     "{line}歌词重复，原有字幕设置无法唯一定位": ["Duplicate lyrics on {line}. The original subtitle settings could not be matched to a unique line.", "{line}の歌詞が重複しているため、元の字幕設定の適用先を特定できません。"],
     "{line}已被删除，原有字幕设置无法定位": ["{line} was deleted. The original subtitle settings could not be matched.", "{line}が削除されたため、元の字幕設定の適用先が見つかりません。"],
     "{line}的前缀导唱符与新歌词不匹配": ["The prefix guide symbol on {line} does not match the new lyrics.", "{line}の先頭のガイド記号が新しい歌詞と一致しません。"],

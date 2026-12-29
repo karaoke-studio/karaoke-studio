@@ -119,6 +119,8 @@
     "恢复导出设置": ["Restoring export settings", "書き出し設定を復元中"],
     "加载主字幕": ["Loading main subtitles", "主字幕を読み込み中"],
     "检查字幕文件": ["Checking subtitle files", "字幕ファイルを確認中"],
+    "部分隐藏设置未应用": ["Some visibility settings were skipped", "一部の非表示設定を適用できませんでした"],
+    "「{name}」中有 {count} 句隐藏字幕无法唯一匹配，已跳过这些设置。": ["Skipped visibility settings for {count} hidden lines in “{name}” that could not be uniquely matched.", "「{name}」の非表示の字幕 {count} 行の対応先を特定できなかったため、該当する設定をスキップしました。"],
     "部分导唱符替换未应用": ["Some guide symbols could not be replaced", "一部のガイド記号を置換できませんでした"],
     "源字幕的行首标记已经变化，以下歌词行保持原文：{rows}{suffix}": ["The source line markers have changed. These lines retain their original text: {rows}{suffix}", "元字幕の行頭記号が変更されています。次の行は原文を保持します：{rows}{suffix}"],
     "恢复字幕布局": ["Restoring subtitle layout", "字幕レイアウトを復元中"],

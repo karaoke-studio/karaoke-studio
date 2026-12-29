@@ -41,6 +41,25 @@ def window_samples(ir):
                    max((end+last)//2, end+1), last-1, last})
 
 
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_hidden_line_suppresses_band_signals_and_particle_tails(binary, project, target):
+    track, style = falling_source(project, 'petal', -150)
+    style = replace(style, line_band_enabled=True, line_band_image='preset:staff_scroll',
+                    volume_enabled=True, lit_enabled=True)
+    visible = ir_for(binary, (track, style))
+    times = window_samples(visible)
+    track.lines[0].hidden = True
+    hidden = ir_for(binary, (track, style))
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, visible)
+        before, _ = collect(process, times)
+        configure(process, hidden)
+        after, _ = collect(process, times, generation=2)
+    assert before[times.index(2100)].any()
+    assert any(frame.any() for t, frame in zip(times, before) if t >= 3050)
+    assert not np.any(after)
+
+
 @pytest.mark.parametrize('kind', ['petal', 'feather', 'snow', 'snow_solid'])
 @pytest.mark.parametrize('target', ['gpu', 'raster'])
 def test_falling_transitions_keep_prelude_and_tail_outside_text(binary, project, kind, target, tmp_path):

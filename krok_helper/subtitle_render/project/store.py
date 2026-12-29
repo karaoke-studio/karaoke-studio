@@ -355,6 +355,7 @@ def project_payload(
     line_animation_overrides: Optional[list] = None,
     line_post_filter_overrides: Optional[list] = None,
     line_wipe_reverse_overrides: Optional[list] = None,
+    hidden_lines: Optional[dict] = None,
     line_volume_host_overrides: Optional[list] = None,
     line_volume_duration_overrides: Optional[list] = None,
     line_lit_host_overrides: Optional[list] = None,
@@ -490,6 +491,8 @@ def project_payload(
         payload["line_post_filter_overrides"] = [
             dict(row) if isinstance(row, dict) else None for row in line_post_filter_overrides
         ]
+    if hidden_lines:
+        payload["hidden_lines"] = hidden_lines
     if line_wipe_reverse_overrides is not None:
         payload["line_wipe_reverse_overrides"] = [
             bool(row) if isinstance(row, bool) else None

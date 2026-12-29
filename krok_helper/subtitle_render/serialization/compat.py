@@ -11,6 +11,7 @@ AUTHORITATIVE_MAPPING_PATHS = frozenset(
         ("style", "custom_style_schemes"),
         ("style", "singer_style_overrides"),
         ("style", "default_layout_by_row_count"),
+        ("extra_subtitle_sources", "[]", "hidden_lines"),
     }
 )
 
@@ -33,7 +34,10 @@ def merge_extensible_value(
         if path == ("extra_subtitle_sources", "[]"):
             # A removed source selection is owned state, not a future extension.
             # Replacing a grouped slot with a whole file must not revive it.
-            for key in ("source_line_group", "sug_source_id", "sug_axis_singer_ids", "display_timing"):
+            for key in (
+                "source_line_group", "sug_source_id", "sug_axis_singer_ids",
+                "display_timing", "hidden_lines",
+            ):
                 merged.pop(key, None)
         if "gradient_stops" in current:
             # The editable route belongs to the current stops; a paint written

@@ -1092,6 +1092,60 @@ class _CharRoleDialog(EditorDialogLanguage, ModelessDialog):
         return self._chips.vector_symbols()
 
 
+class _VisibilityHeader(QHeaderView):
+    """Fixed gutter for the lyric eyes. Clicking here must not select or seek."""
+
+    def __init__(self, panel, table) -> None:
+        super().__init__(Qt.Orientation.Vertical, table)
+        self._panel = panel
+        self._pressed_line = None
+        self.setFixedWidth(32)
+        self.setDefaultSectionSize(ROW_HEIGHT)
+        self.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.setMouseTracking(True)
+        bind(self.setToolTip, "切换字幕显示。点击选中行的眼睛可批量切换，隐藏后保留原位。")
+
+    def paintSection(self, painter, rect, row):  # noqa: N802
+        if self._panel.row_kind(row) == "section_marker":
+            painter.fillRect(rect, QColor(palette().workflow_bar_bg))
+            return
+        line = self._panel._presentation_row_line(row)
+        if line is None or line.is_blank or not line.chars:
+            return
+        painter.save()
+        if row < len(self._panel._row_meta) and self._panel.starts_page(row):
+            painter.fillRect(rect.left(), rect.top(), rect.width(), 1, QColor(palette().card_border))
+        painter.setOpacity(0.5 if line.hidden else 0.8)
+        icon = FIF.HIDE if line.hidden else FIF.VIEW
+        icon.render(painter, QRectF(rect.center().x() - 7, rect.center().y() - 7, 15, 15).toRect())
+        painter.restore()
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        row = self.logicalIndexAt(event.pos())
+        self.viewport().setCursor(
+            Qt.CursorShape.PointingHandCursor if self._panel.row_kind(row) == "lyric"
+            else Qt.CursorShape.ArrowCursor
+        )
+
+    def mousePressEvent(self, event):  # noqa: N802
+        row = self.logicalIndexAt(event.pos())
+        self._pressed_line = (
+            self._panel._presentation_row_line(row)
+            if event.button() == Qt.MouseButton.LeftButton else None
+        )
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        # A watched SUG can reload between press and release.
+        pressed, self._pressed_line = self._pressed_line, None
+        row = self.logicalIndexAt(event.pos())
+        if (
+            pressed is not None and event.button() == Qt.MouseButton.LeftButton
+            and self.viewport().rect().contains(event.pos())
+            and self._panel._presentation_row_line(row) is pressed
+        ):
+            self._panel._toggle_line_visibility(row)
+
+
 class LyricsPanel(DropPanel):
     """左侧歌词面板（含空态拖拽 + 已加载表格两态）。"""
 
@@ -1121,6 +1175,7 @@ class LyricsPanel(DropPanel):
     lineEffectsResetRequested = Signal(list)
     """这些行的特效全部改回跟随全局。"""
     wipeReverseRequested = Signal(list, bool)
+    lineVisibilityRequested = Signal(list, bool)  # track rows, hidden
     """右键菜单批量设置/取消反向走字：(track.lines 行号列表, 目标值)。"""
     volumeHostRequested = Signal(list, object)
     """右键菜单批量设置音量柱特效挂载行：(行号列表, None/True/False)。
@@ -1236,8 +1291,10 @@ class LyricsPanel(DropPanel):
         )
         self._page_drag_indicator.hide()
 
-        self._table.verticalHeader().setVisible(False)
-        self._table.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
+        self._visibility_header = _VisibilityHeader(self, self._table)
+        self._table.setVerticalHeader(self._visibility_header)
+        self._visibility_header.hide()
+        self._table.setCornerButtonEnabled(False)
 
         # 两级宽度策略：页列按内容紧凑测量，角色 / 特效允许用户调整，内容列
         # Stretch 填满 viewport 剩余空间。这样拖宽角色 / 特效时由内容列吸收，
@@ -1298,6 +1355,12 @@ class LyricsPanel(DropPanel):
         self._source_combo = _SourceComboBox(self._source_bar)
         bind(self._source_combo.setToolTip, "切换列表显示的字幕源（预览与导出始终同时渲染全部源）")
         self._source_combo.currentIndexChanged.connect(self._on_source_combo_changed)
+        self._show_all_btn = TransparentToolButton(FIF.VIEW, self._source_bar)
+        bind(self._show_all_btn.setToolTip, "显示当前轨道的全部字幕")
+        self._show_all_btn.clicked.connect(lambda: self._set_all_lines_hidden(False))
+        self._hide_all_btn = TransparentToolButton(FIF.HIDE, self._source_bar)
+        bind(self._hide_all_btn.setToolTip, "隐藏当前轨道的全部字幕")
+        self._hide_all_btn.clicked.connect(lambda: self._set_all_lines_hidden(True))
         self._add_source_btn = TransparentToolButton(FIF.ADD, self._source_bar)
         bind(self._add_source_btn.setToolTip, "添加副字幕源（SUG、LRC 等字幕文件，与主字幕同时显示）")
         self._add_source_btn.clicked.connect(self.sourceAddRequested)
@@ -1318,6 +1381,8 @@ class LyricsPanel(DropPanel):
             lambda: self.sourceSettingsRequested.emit(self._settings_source_btn)
         )
         for button in (
+            self._show_all_btn,
+            self._hide_all_btn,
             self._add_source_btn,
             self._remove_source_btn,
             self._replace_source_btn,
@@ -1327,6 +1392,9 @@ class LyricsPanel(DropPanel):
             button.setFixedSize(26, 26)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
         source_layout.addWidget(self._source_combo, 1)
+        source_layout.addWidget(self._show_all_btn)
+        source_layout.addWidget(self._hide_all_btn)
+        source_layout.addSpacing(4)
         source_layout.addWidget(self._add_source_btn)
         source_layout.addWidget(self._remove_source_btn)
         source_layout.addWidget(self._replace_source_btn)
@@ -1987,6 +2055,7 @@ class LyricsPanel(DropPanel):
         self._table.setHorizontalHeaderLabels([t(s) for s in _COLUMN_HEADERS])
         self._table.setColumnHidden(COL_EFFECT, False)
         self._track = track
+        self.refresh_line_visibility()
         self._table.blockSignals(True)
         try:
             self._table.clearSpans()
@@ -2166,6 +2235,7 @@ class LyricsPanel(DropPanel):
         self.set_track(TimingTrack(lines=lines))
         self._title_mode = True
         self._title = title
+        self.refresh_line_visibility()
         # 标题没有时间轴，清掉按歌词算出的播放位置。
         self._playing_window = None
         self.set_time(self._time_ms)
@@ -2173,6 +2243,32 @@ class LyricsPanel(DropPanel):
         with self._frozen_lane_measurement():
             self._refresh_presentation()
         self._apply_measured_column_widths()
+
+    def refresh_line_visibility(self) -> None:
+        active = self._track is not None and not self._title_mode
+        self._visibility_header.setVisible(active)
+        self._show_all_btn.setVisible(active)
+        self._hide_all_btn.setVisible(active)
+        if active:
+            states = {line.hidden for line in self._track.lines if line.chars and not line.is_blank}
+            self._show_all_btn.setEnabled(True in states)
+            self._hide_all_btn.setEnabled(False in states)
+        self._visibility_header.viewport().update()
+        self._table.viewport().update()
+
+    def _toggle_line_visibility(self, row: int) -> None:
+        if self._title_mode or self.row_kind(row) != "lyric":
+            return
+        line = self._presentation_row_line(row)
+        if line is not None and line.chars and not line.is_blank:
+            index = self._presentation_rows[row].track_line_index
+            self.lineVisibilityRequested.emit(self._picker_target_rows(index), not line.hidden)
+
+    def _set_all_lines_hidden(self, hidden: bool) -> None:
+        if self._track is None or self._title_mode:
+            return
+        rows = [i for i, line in enumerate(self._track.lines) if line.chars and not line.is_blank]
+        self.lineVisibilityRequested.emit(rows, hidden)
 
     def refresh_row_role(self, row: int) -> None:
         """宿主改完 role_label 后刷新该行的色点（角色文本已由委托更新）。"""
@@ -2415,6 +2511,7 @@ class LyricsPanel(DropPanel):
             + self._effect_minimum_width()
             + self._column_minimum_width(COL_LAYOUT)
             + self._content_minimum_width()
+            + (0 if self._visibility_header.isHidden() else self._visibility_header.width())
             + self._table.verticalScrollBar().sizeHint().width()
             + 2 * self._table.frameWidth()
         )

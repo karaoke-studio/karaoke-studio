@@ -96,6 +96,9 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
     std::size_t totalPoints = 0, totalCells = 0, totalGroups = 0;
     auto bitmapHaloCache = std::make_shared<BitmapHaloCache>(std::size_t(256) << 20);
     for (const auto& source : input.lines) {
+        // Keep original row indices in the resolved input for incremental updates.
+        // Only omit the drawable line, including its band, signals and particle tails.
+        if (source.hidden) continue;
         if (source.endMs < source.startMs) throw std::runtime_error("Skia: invalid resolved line time");
         Line line{{}, source.startMs, source.endMs};
         line.titleWindows = source.titleWindows;

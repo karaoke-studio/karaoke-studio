@@ -664,6 +664,19 @@ def test_split_axis_reload_drops_removed_group() -> None:
     assert plan.structure_changed
 
 
+def test_sug_id_only_change_is_kept_for_the_next_visibility_edit():
+    track = sug_axis_tracks_from_project(_split_project())[0].track
+    candidate = deepcopy(track)
+    line = next(line for line in candidate.lines if line.sug_line_id)
+    line.sug_line_id = (*line.sug_line_id[:2], "replacement")
+    plan = plan_single_axis_reload(
+        primary=AxisSlotState(track=track, baseline=track),
+        candidates={None: candidate}, extra_slots=[],
+    )
+    assert plan.changed and plan.structure_changed
+    assert line.sug_line_id in [row.sug_line_id for row in plan.primary_merge.track.lines]
+
+
 def test_axis_reload_noop_when_source_unchanged() -> None:
     project = _split_project()
     axes = sug_axis_tracks_from_project(project)

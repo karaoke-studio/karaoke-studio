@@ -915,6 +915,39 @@ def collect(process, times, generation=1, pixel_format="rgba8888", *, threads=1)
             return frames, events
 
 
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_hidden_line_preserves_other_lane_pixels_and_leaves_no_residue(binary, target):
+    from test_subtitle_skia_resolved import ir_for
+
+    track, style = sample()
+    style = replace(style, dual_line_layout=True, line_y_position="center",
+                    line_gap_px=85, line_alignments=["center", "center"])
+    track.lines = [
+        TimingLine(chars=[TimingChar(text, start)], end_ms=start + 500,
+                   display_start_override_ms=0, display_end_override_ms=2000)
+        for text, start in (("A", 300), ("B", 1000))
+    ]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def render(generation):
+            process.configure(track, style, width=640, height=360, fps=60)
+            return collect(process, [200, 550, 1350], generation=generation)[0]
+
+        before = render(1)
+        layout = ir_for(binary, (track, style))['skia_layout']['lines']
+        track.lines[0].hidden = True
+        after = render(2)
+        updated = ir_for(binary, (track, style))['skia_layout']['lines']
+        assert updated == [dict(layout[0], hidden=True), layout[1]]
+        for full, partial in zip(before, after):
+            assert full[:180, :, 3].any() and full[180:, :, 3].any()
+            assert not partial[:180, :, 3].any()
+            np.testing.assert_array_equal(partial[180:], full[180:])
+        track.lines[1].hidden = True
+        assert not np.any(render(3))
+        track.lines[0].hidden = track.lines[1].hidden = False
+        np.testing.assert_array_equal(render(4), before)
+
+
 def test_selection_gpu_off_means_skia_raster(monkeypatch):
     monkeypatch.setenv("KROK_SUBTITLE_SKIA_TARGET", "gpu")
     assert SkiaSelection.from_environment(gpu_enabled=False).target == "raster"

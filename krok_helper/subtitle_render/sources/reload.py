@@ -11,6 +11,10 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from krok_helper.messages import SourceMessage
+from krok_helper.subtitle_render.domain.line_visibility import (
+    apply_hidden_line_keys,
+    hidden_line_keys,
+)
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import (
     TimingLine,
@@ -123,7 +127,7 @@ def prepare_reloaded_tracks(
     after = source_path.stat()
     if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
         raise OSError(SourceMessage("字幕文件仍在写入"))
-    if baseline == candidate:
+    if same_source_track(baseline, candidate):
         return PreparedTrackReload(digest=digest, candidate=candidate, plan=None)
 
     return PreparedTrackReload(
@@ -158,11 +162,18 @@ def apply_reloaded_tracks(
     return tuple(applied)
 
 
+def same_source_track(left: TimingTrack, right: TimingTrack) -> bool:
+    """TimingLine equality ignores SUG identity, but a reload must retain ID changes."""
+    return left == right and all(
+        a.sug_line_id == b.sug_line_id for a, b in zip(left.lines, right.lines)
+    )
+
+
 def track_structure_signature(track: TimingTrack) -> tuple:
-    """Return the source text structure, excluding all timing information."""
+    """Return the source text and sentence identities, excluding timestamps."""
 
     return tuple(
-        (line.is_blank, tuple(char.text for char in line.chars))
+        (line.is_blank, line.sug_line_id, tuple(char.text for char in line.chars))
         for line in track.lines
     )
 
@@ -245,6 +256,11 @@ def merge_reloaded_track(
     merged.loading_settings = deepcopy(current.loading_settings)
     merged.loading_settings_snapshot = deepcopy(current.loading_settings_snapshot)
     conflicts: list[str] = []
+    unmatched = apply_hidden_line_keys(merged, hidden_line_keys(current))
+    if unmatched:
+        conflicts.append(SourceMessage(
+            "有 {count} 句隐藏字幕无法唯一匹配，已跳过这些隐藏设置。", count=unmatched
+        ))
     # 冲突按当前（编辑中的）轨道结构定位：用户看到的就是这份歌词表的
     # S/P/T 与行号。没有排版样式时退化为「第 N 行」。
     ref = _conflict_ref(current, style)

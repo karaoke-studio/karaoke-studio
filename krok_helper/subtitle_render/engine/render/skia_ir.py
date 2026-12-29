@@ -1192,6 +1192,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
     for item in plan.lines:
         look = item.animation_style
         final = ir['skia_layout']['lines'][item.track_index]
+        if title is None and track.lines[item.track_index].hidden:
+            final['hidden'] = True
         layout = item.layout_style
         roles = {label: style_for_role_in_layout(layout, label) for label in _inline_role_labels(item)}
         if any(s.font_embolden_px or s.latin_font_embolden_px for s in (layout, *roles.values())):

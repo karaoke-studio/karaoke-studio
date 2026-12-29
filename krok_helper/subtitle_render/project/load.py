@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from krok_helper.subtitle_render.domain.line_visibility import apply_hidden_line_keys
 from krok_helper.subtitle_render.domain.models import (
     Style,
     TITLE_SCHEME_NAME,
@@ -69,6 +70,7 @@ class AppliedTrackProjectState:
 
     char_role_labels_changed: bool
     guide_symbol_mismatches: tuple[int, ...]
+    unmatched_hidden_lines: int = 0
 
 
 def apply_track_project_data(
@@ -120,6 +122,7 @@ def apply_track_project_data(
     return AppliedTrackProjectState(
         char_role_labels_changed=roles_changed,
         guide_symbol_mismatches=tuple(guide_mismatches),
+        unmatched_hidden_lines=apply_hidden_line_keys(track, data.get("hidden_lines")),
     )
 
 

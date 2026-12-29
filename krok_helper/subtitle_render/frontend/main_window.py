@@ -2748,6 +2748,9 @@ class SubtitleRenderWindow(QWidget):
                     self._style,
                     plan.source_data,
                 )
+                self._warn_unmatched_hidden_lines(
+                    render_text("主字幕"), applied_track_state.unmatched_hidden_lines
+                )
             else:
                 applied_track_state = None
             if (
@@ -4341,6 +4344,7 @@ class SubtitleRenderWindow(QWidget):
         self._lyrics_panel.lineSelectionChanged.connect(self._sync_effect_lines)
         self._lyrics_panel.lineEffectsRequested.connect(self._show_line_effects)
         self._lyrics_panel.lineEffectsResetRequested.connect(self._reset_line_effects)
+        self._lyrics_panel.lineVisibilityRequested.connect(self._on_line_visibility_requested)
         self._lyrics_panel.wipeReverseRequested.connect(
             self._on_wipe_reverse_requested
         )
@@ -8082,6 +8086,17 @@ class SubtitleRenderWindow(QWidget):
 
     # ------------------------------------------------------- 副字幕源（N3 多歌词文件）
 
+    def _warn_unmatched_hidden_lines(self, name: str, count: int) -> None:
+        if count:
+            fluent_warning(
+                self,
+                render_text("部分隐藏设置未应用"),
+                render_text(
+                    "「{name}」中有 {count} 句隐藏字幕无法唯一匹配，已跳过这些设置。",
+                    name=name, count=count,
+                ),
+            )
+
     def _apply_extra_subtitle_sources(
         self,
         payload: object,
@@ -8122,8 +8137,9 @@ class SubtitleRenderWindow(QWidget):
                 self._set_subtitle_source_baseline(
                     path, source_baseline if track.source_line_group is not None else track
                 )
-            apply_track_project_data(track, self._style, item)
+            applied = apply_track_project_data(track, self._style, item)
             name = str(item.get("name") or "").strip() or path.stem
+            self._warn_unmatched_hidden_lines(name, applied.unmatched_hidden_lines)
             self._extra_sources.append(
                 ExtraSubtitleSource(
                     name=name,
@@ -8930,6 +8946,36 @@ class SubtitleRenderWindow(QWidget):
         self._refresh_after_display_edit(track_index)
         if track_index == self._active_source_index:
             self._lyrics_panel.refresh_row_effect(int(line_index))
+
+    def _on_line_visibility_requested(self, rows: list, hidden: bool) -> None:
+        track_index = self._active_source_index
+        track = self._track_by_index(track_index)
+        if self._title_source_active or track is None:
+            return
+        changed = tuple(
+            row for row in dict.fromkeys(rows)
+            if 0 <= row < len(track.lines)
+            and (line := track.lines[row]).chars and not line.is_blank
+            and line.hidden != hidden
+        )
+        if not changed:
+            return
+        # Only changed rows are recorded, so even a mixed selection has one old value.
+        self._undo_stack.append(("line_visibility", track_index, changed, not hidden, hidden))
+        del self._undo_stack[:-_UNDO_STACK_LIMIT]
+        self._redo_stack.clear()
+        self._restore_line_visibility(track_index, changed, hidden)
+
+    def _restore_line_visibility(self, track_index: int, rows: tuple, hidden: bool) -> bool:
+        track = self._track_by_index(track_index)
+        if track is None or any(not 0 <= row < len(track.lines) for row in rows):
+            return False
+        for row in rows:
+            track.lines[row].hidden = hidden
+        if track_index == self._active_source_index and not self._title_source_active:
+            self._lyrics_panel.refresh_line_visibility()
+        self._refresh_after_display_edit(track_index)
+        return True
 
     def _on_wipe_reverse_requested(self, rows: list, value: bool) -> None:
         """歌词列表右键批量切换反向走字：应用、入撤销栈并立即刷新预览。"""

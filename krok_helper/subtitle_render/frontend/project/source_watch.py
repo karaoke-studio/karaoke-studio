@@ -30,6 +30,7 @@ from krok_helper.subtitle_render.sources.loader import SugReloadTracks
 from krok_helper.subtitle_render.sources.reload import (
     PreparedTrackReload,
     plan_reloaded_tracks,
+    same_source_track,
     source_file_digest,
 )
 from krok_helper.subtitle_render.sources.line_groups import SourceLineGroupChanged
@@ -462,7 +463,7 @@ class SubtitleSourceWatchRuntime(QObject):
                     digest=readout.digest, candidate=None, plan=None
                 ),
             )
-        if state.baseline == candidate:
+        if same_source_track(state.baseline, candidate):
             state.seen_digest = readout.digest
             state.digest_pending = False
             return SourceReloadPreparation(

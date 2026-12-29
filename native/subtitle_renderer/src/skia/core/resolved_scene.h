@@ -143,6 +143,7 @@ struct ResolvedLine {
     SkRect lineBand = SkRect::MakeEmpty();
     LineBandTransition lineBandTransition;
     CharacterMotionSpec characterMotion;
+    bool hidden = false;
 };
 struct ResolvedSubtitleInput {
     int width = 0, height = 0;

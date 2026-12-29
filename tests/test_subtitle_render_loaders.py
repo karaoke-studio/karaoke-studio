@@ -798,6 +798,118 @@ def test_new_session_during_group_choice_cancels_the_old_import(qapp, monkeypatc
     assert win._extra_sources == []
 
 
+def test_lyrics_eyes_batch_undo_and_track_isolation(qapp, monkeypatch, tmp_path):
+    win = _make_window(qapp, monkeypatch)
+    main, extra = tmp_path / "main.sug", tmp_path / "extra.sug"
+    for path in (main, extra):
+        _save_timing_sug(path, [("歌", 1000, 1800), ("曲", 2000, 2800), ("詞", 3000, 3800)])
+    assert win.load_from_sug(main)
+    assert win.add_sug_as_extra_source(extra)
+    win._on_source_selected(0)
+    panel = win._lyrics_panel
+    table = panel.table_widget
+    header = table.verticalHeader()
+    win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    win.show()
+    qapp.processEvents()
+    win._project_dirty = False
+    win._clear_undo_history()
+    main_lines = win._timing_track.lines
+    extra_lines = win._extra_sources[0].track.lines
+    assert not panel._show_all_btn.isEnabled()
+    assert header.isVisible() and panel.row_kind(0) == "section_marker"
+
+    def click_eye(row):
+        pos = QPoint(header.width() // 2, header.sectionViewportPosition(row) + header.sectionSize(row) // 2)
+        QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+
+    panel.select_rows([0, 2])
+    click_eye(0)
+    assert not win._undo_stack
+    click_eye(panel._display_row_for_track_line(2))
+    assert panel.selected_lyric_rows() == [0, 2]
+    assert [line.hidden for line in main_lines] == [True, False, True]
+    assert not any(line.hidden for line in extra_lines)
+    assert len(win._undo_stack) == 1 and win._project_dirty
+    click_eye(panel._display_row_for_track_line(1))
+    assert all(line.hidden for line in main_lines)
+    assert not panel._hide_all_btn.isEnabled()
+    win._undo_edit()
+    assert [line.hidden for line in main_lines] == [True, False, True]
+    panel._show_all_btn.click()
+    assert not any(line.hidden for line in main_lines)
+    win._on_source_selected(1)
+    panel._hide_all_btn.click()
+    assert all(line.hidden for line in extra_lines) and not panel._hide_all_btn.isEnabled()
+    win._undo_edit()
+    win._undo_edit()
+    assert [line.hidden for line in main_lines] == [True, False, True]
+    assert not any(line.hidden for line in extra_lines) and not panel._show_all_btn.isEnabled()
+    win._redo_edit()
+    win._redo_edit()
+    assert all(line.hidden for line in extra_lines) and not any(line.hidden for line in main_lines)
+    row = panel._display_row_for_track_line(1)
+    pos = QPoint(header.width() // 2, header.sectionViewportPosition(row) + header.sectionSize(row) // 2)
+    QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    win._on_source_selected(0)
+    QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert not any(line.hidden for line in main_lines)
+    panel.set_title(TitleOverlay(text_template="Title"))
+    assert header.isHidden() and panel._show_all_btn.isHidden() and panel._hide_all_btn.isHidden()
+    win.hide()
+
+
+def test_sug_hidden_sentence_survives_hot_reload_and_project_reopen(qapp, monkeypatch, tmp_path):
+    from krok_helper.subtitle_render.project.store import save_render_project
+
+    path = tmp_path / "lyrics.sug"
+    _save_timing_sug(path, [("歌", 1000, 1800), ("歌", 2000, 2800)])
+    project = SugProjectParser.load(str(path))
+    first, second = project.sentences
+    win = _make_window(qapp, monkeypatch)
+    monkeypatch.setattr(mw.InfoBar, "success", lambda **kwargs: None)
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: True)
+    assert win.load_from_sug(path)
+    original = path.read_bytes()
+    win._on_line_visibility_requested([1], True)
+    assert win._current_project_data()["hidden_lines"] == {
+        "sug_track": [project.id, project.active_track_id], "sentence_ids": [second.id],
+    }
+    saved = tmp_path / "lines.yurika"
+    save_render_project(saved, win._current_project_data())
+    assert path.read_bytes() == original
+
+    # Swap only the sentence IDs. Identical text and times must not mask this edit.
+    first.id, second.id = second.id, first.id
+    SugProjectParser.save(project, str(path))
+    _reload_and_wait(qapp, win, win._subtitle_source_key(path))
+    assert [line.hidden for line in win._timing_track.lines] == [True, False]
+    assert not win._undo_stack
+
+    # Reopen the saved project with another repetition inserted and the original edited.
+    project.sentences.insert(0, Sentence(singer_id="main", characters=[
+        replace(first.characters[0], timestamps=[100], sentence_end_ts=700),
+    ]))
+    first.characters[0].char = "曲"
+    first.characters[0].timestamps = [1200]
+    SugProjectParser.save(project, str(path))
+    assert win._open_project_path(saved, confirm_discard=False)
+    lines = win._timing_track.lines
+    assert [line.hidden for line in lines] == [False, True, False]
+    assert lines[1].sug_line_id[-1] == first.id and lines[1].chars[0].text == "曲"
+    win._lyrics_panel._show_all_btn.click()
+    assert "hidden_lines" not in win._current_project_data()
+
+    # A replacement with identical text and timing but a new ID must remain visible.
+    first.id = "replacement"
+    SugProjectParser.save(project, str(path))
+    warnings = []
+    monkeypatch.setattr(mw, "fluent_warning", lambda _owner, _title, body: warnings.append(body))
+    assert win._open_project_path(saved, confirm_discard=False)
+    assert not any(line.hidden for line in win._timing_track.lines)
+    assert any("隐藏" in body for body in warnings)
+
+
 def test_external_sug_timestamp_change_uses_same_hot_reload_path(
     qapp, monkeypatch, tmp_path
 ):
@@ -4806,6 +4918,7 @@ def test_sug_multitrack_handoff_reload_and_append(qapp, monkeypatch, tmp_path):
     assert [t.lines[0].chars[0].start_ms for t in win._all_tracks()] == [920]*3 + [90920]*3
     for i in (1, 4):
         win._all_tracks()[i].lines[0].chars[0].role_label = f"custom{i}"
+    win._all_tracks()[4].lines[0].hidden = True
     win._all_tracks()[4].display_timing.follow_main = False
     win._all_tracks()[4].display_timing.overrides = {"line_lead_in_ms": 550}
     saved = tmp_path / "multi.yurika"
@@ -4825,6 +4938,7 @@ def test_sug_multitrack_handoff_reload_and_append(qapp, monkeypatch, tmp_path):
     win.load_or_reload_sug(path)
     assert win._timing_track.sug_source_id == ids[4]
     assert win._timing_track.lines[0].chars[0].role_label == "custom4"
+    assert win._timing_track.lines[0].hidden
     # Real .yurika restore, including deferred loading, must use one parse across all six slots.
     reads = []
     parse = SugProjectParser.load_with_extras
@@ -4842,6 +4956,7 @@ def test_sug_multitrack_handoff_reload_and_append(qapp, monkeypatch, tmp_path):
     assert reads == [path]
     assert win._timing_track.sug_source_id == ids[4]
     assert win._project_document.subtitle_axis_name == "译文_b"
+    assert win._timing_track.lines[0].hidden
     assert win._timing_track.display_timing.overrides == {"line_lead_in_ms": 550}
     promoted = win._current_project_data()
     assert promoted["display_timing"]["follow_main"] is False
@@ -4851,6 +4966,7 @@ def test_sug_multitrack_handoff_reload_and_append(qapp, monkeypatch, tmp_path):
     assert win._timing_track.sug_source_id == ids[0]
     assert not win._timing_track.display_timing.overrides
     moved = next(t for t in win._all_tracks() if t.sug_source_id == ids[4])
+    assert moved.lines[0].hidden and not win._timing_track.lines[0].hidden
     assert moved.display_timing.overrides == {"line_lead_in_ms": 550}
     for i in (1, 4):
         track = next(t for t in win._all_tracks() if t.sug_source_id == ids[i])

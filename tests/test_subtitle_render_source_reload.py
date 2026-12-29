@@ -41,6 +41,39 @@ def _guide(*, prefix: tuple[str, ...] = ()) -> GuideSymbol:
     )
 
 
+@pytest.mark.parametrize("new_ids", [
+    [("project", "track", "other")],
+    [("project", "other", "sentence")],
+    [("other", "track", "sentence")],
+    [("project", "track", "sentence")] * 2,
+    [None],
+    [],
+])
+def test_unmatched_or_ambiguous_hidden_sug_sentence_never_hides_a_substitute(new_ids):
+    baseline = _track()
+    baseline.lines[0].sug_line_id = ("project", "track", "sentence")
+    current = deepcopy(baseline)
+    current.lines[0].hidden = True
+    candidate = TimingTrack(lines=[_track().lines[0] for _ in new_ids])
+    for line, identity in zip(candidate.lines, new_ids):
+        line.sug_line_id = identity
+    result = merge_reloaded_track(current, baseline, candidate)
+    assert not any(line.hidden for line in result.track.lines)
+    assert result.structure_changed and result.conflicts and "隐藏" in result.conflicts[0]
+
+
+def test_lrc_visibility_survives_retiming_but_does_not_guess_after_duplication():
+    baseline = _track()
+    current = deepcopy(baseline)
+    current.lines[0].hidden = True
+    retimed = _track(first_ms=3000)
+    result = merge_reloaded_track(current, baseline, retimed)
+    assert result.timing_only and result.track.lines[0].hidden and not result.conflicts
+    retimed.lines.extend(_track(first_ms=5000).lines)
+    result = merge_reloaded_track(current, baseline, retimed)
+    assert result.conflicts and not any(line.hidden for line in result.track.lines)
+
+
 def test_timestamp_only_reload_preserves_all_renderer_overlays() -> None:
     baseline = _track()
     current = deepcopy(baseline)

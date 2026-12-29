@@ -334,6 +334,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (cells.size() != int(line.chars.size()) || intervals.size() != cells.size() || (totalCells += cells.size()) > 65536)
             throw BackendError("Skia 最终布局与解析计时单元不一致或超限");
         ::subtitle::skia::ResolvedLine prepared{{}, line.displayWindows[0].startMs, line.displayWindows[0].endMs};
+        prepared.hidden = source.value("hidden").toBool(false);
         prepared.visualEntry = resolveVisualTransition(source.value("visual_entry"), style.fontSize, true,
                                                        line.startMs, prepared);
         prepared.visualExit = resolveVisualTransition(source.value("visual_exit"), style.fontSize, false,

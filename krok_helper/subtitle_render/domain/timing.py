@@ -765,6 +765,8 @@ class TimingLine:
     """
     sug_line_id: tuple[str, str, str] | None = field(default=None, compare=False, kw_only=True)
     """运行时定位用的 SUG 工程、编辑轴、原句 ID，分组过滤后仍指向原句。"""
+    hidden: bool = field(default=False, kw_only=True)
+    """工程内隐藏整句。保留原有分页、行位、时间和布局，只在绘制时跳过。"""
     layout_index: int = 0
     """该行使用的布局（N3 ``LayoutIndex``）：0 = 默认布局（``Style`` 自身字段），
     k >= 1 = ``Style.layouts[k-1]``。由 UI 按页联动写入，随项目文件持久化

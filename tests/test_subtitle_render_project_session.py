@@ -20,6 +20,41 @@ def test_guide_role_prompt_suppression_lasts_only_for_the_open_project(tmp_path)
     assert not session.suppress_guide_role_prompt
 
 
+def test_hidden_lines_are_sparse_per_track_and_cleared_after_show_all():
+    from krok_helper.subtitle_render.domain.models import TimingTrack, TimingLine, TimingChar
+    from krok_helper.subtitle_render.project.load import apply_track_project_data
+    from krok_helper.subtitle_render.project.session import ExtraSubtitleSource, SubtitleProjectDocument
+
+    def lyrics(*times):
+        return TimingTrack(lines=[TimingLine(chars=[TimingChar("同", ms)]) for ms in times])
+
+    main, extra = lyrics(1000, 2000), lyrics(1000, 2000)
+    doc = SubtitleProjectDocument(timing_track=main, subtitle_path=Path("main.lrc"),
+                                  extra_sources=[ExtraSubtitleSource("chorus", Path("chorus.lrc"), extra)])
+
+    def save():
+        return doc.to_project_data(screen={}, selected_scheme_key="", output={})
+
+    assert "hidden_lines" not in save()
+    main.lines[1].hidden = extra.lines[0].hidden = True
+    data = save()
+    side = data["extra_subtitle_sources"][0]
+    assert data["hidden_lines"] == {"lyrics": [["同", 2000]]}
+    assert side["hidden_lines"] == {"lyrics": [["同", 1000]]}
+    for item, expected in ((data, [False, False, True]), (side, [False, True, False])):
+        reopened = lyrics(500, 1000, 2000)
+        assert not apply_track_project_data(reopened, doc.style, item).unmatched_hidden_lines
+        assert [line.hidden for line in reopened.lines] == expected
+    ambiguous = lyrics(2000, 2000)
+    assert apply_track_project_data(ambiguous, doc.style, data).unmatched_hidden_lines == 1
+    assert not any(line.hidden for line in ambiguous.lines)
+    doc.remember_project_data(data)
+    main.lines[1].hidden = extra.lines[0].hidden = False
+    updated = save()
+    assert "hidden_lines" not in updated
+    assert "hidden_lines" not in updated["extra_subtitle_sources"][0]
+
+
 def test_save_does_not_resurrect_removed_inline_guide_indices() -> None:
     from krok_helper.subtitle_render.project.session import _merge_preserved_project_data
 

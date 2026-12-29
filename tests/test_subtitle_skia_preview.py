@@ -798,6 +798,7 @@ style = Style(font_family='DejaVu Sans' if sys.platform == 'linux' else 'Arial',
 track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 400), TimingChar('B', 700)],
     end_ms=1000, display_start_override_ms=0, display_end_override_ms=2000)])
 effect_styles = {
+    'hidden-lines': dict(font_size_px=80, line_y_position='bottom', line_y_margin_px=28),
     'cover-shadow': {},
     'cute-slow': {},
     'cute-fast': {},
@@ -1016,6 +1017,11 @@ if effect == 'cover-shadow':
     track = TimingTrack()
     panel.set_audio_visualizer(visualizer)
 extra_tracks = []
+if effect == 'hidden-lines':
+    from krok_helper.subtitle_render.domain.models import LyricsLayout
+    style = replace(style, layouts=[LyricsLayout(layout_id='top', line_y_position='top', line_y_margin_px=28)])
+    extra_tracks.append(replace(track, rubies=[]))
+    track = replace(track, lines=[replace(track.lines[0], layout_index=1)])
 if effect == 'vertical-multi-sweep':
     secondary = replace(track.lines[0], wipe_reverse=True)
     extra_tracks.append(replace(track, lines=[secondary], rubies=[], meta=replace(track.meta, offset_ms=250)))
@@ -1053,6 +1059,14 @@ if '--compare-export' in sys.argv:
     work = Path(sys.argv[-1])
     quick = panel.canvas._quick_preview
     binary = quick._binary
+    if effect == 'hidden-lines':
+        # Reuse the already displayed track at the paused playhead, like an eye click.
+        revisions = []
+        surface.frame_submitted.connect(lambda rev, _generation, _time: revisions.append(rev))
+        previous = quick._scene._revision
+        track.lines[0].hidden = True
+        panel.set_track(track)
+        wait_for(lambda: revisions and revisions[-1] > previous)
     indices = {
         'cute-slow': {9: 150, 21: 350, 38: 633, 58: 967, 86: 1433, 107: 1783},
         'cute-fast': {9: 150, 21: 350, 34: 567, 52: 867, 68: 1133, 107: 1783},
@@ -1137,7 +1151,8 @@ if '--compare-export' in sys.argv:
                                         'faded-scanline-particles', 'moon-jump', 'particles-above', 'drip-glow', 'linear-color', 'inverse-grunge',
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle',
-                                        'cute-slow', 'cute-fast', 'cute-pudding-slow', 'cute-pudding-fast', 'cover-shadow'}:
+                                        'cute-slow', 'cute-fast', 'cute-pudding-slow', 'cute-pudding-fast', 'cover-shadow',
+                                        'hidden-lines'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -1163,6 +1178,9 @@ if '--compare-export' in sys.argv:
             if preview_reference is not process:
                 premultiplied = premultiplied.scaled(640, 360, transformMode=Qt.TransformationMode.SmoothTransformation)
             expected, preview = pixels(premultiplied), pixels(captures[index])
+            if effect == 'hidden-lines':
+                for frame in (expected, preview):
+                    assert not frame[:180, :, 3].any() and frame[180:, :, 3].any()
             if effect == 'inverse-grunge':
                 premultiplied.save(str(work / f'expected-{index}.png'))
                 captures[index].save(str(work / f'preview-{index}.png'))
@@ -1262,10 +1280,17 @@ def run_floating_preview(qml_dir, *, require_hardware=False, compare_path=None, 
     if effects:
         args.insert(0, f'--{effects}')
     # 浮窗脚本包含完整的动画对照表。走标准输入，避免在 Windows 上超出命令行长度限制。
-    result = subprocess.run([sys.executable, '-X', 'faulthandler', '-', *args], input=FLOATING_WINDOW,
+    # The spawned layout worker cannot reopen the pseudo-file "<stdin>" on Windows.
+    command = [sys.executable, '-X', 'faulthandler', '-c', 'import sys; exec(sys.stdin.buffer.read())', *args]
+    result = subprocess.run(command, input=FLOATING_WINDOW,
                             env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
+
+
+def test_hidden_main_lyrics_leave_only_extra_track_in_preview_and_export(qml_dir, tmp_path):
+    assert 'Quick, offscreen GPU and export pipe compared' in run_floating_preview(
+        qml_dir, compare_path=tmp_path, effects='hidden-lines')
 
 
 def test_linear_color_floating_preview_matches_offscreen_and_export_pipe(qml_dir, tmp_path):
