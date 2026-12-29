@@ -36,6 +36,7 @@ from krok_helper.linux_environment import (
 )
 from krok_helper.qt_audio import follow_default_audio_output
 from krok_helper.subtitle_render.frontend.preview import preview_media
+from krok_helper.subtitle_render.frontend.preview.media_player import PreviewMediaPlayer
 
 
 _VIDEO_AUDIO_SYNC_TOLERANCE_MS = 120
@@ -74,7 +75,7 @@ class PlaybackController(QObject):
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
-        self._player = QMediaPlayer(self)
+        self._player = PreviewMediaPlayer(self)
         self._audio_out = QAudioOutput(self)
         follow_default_audio_output(self._audio_out)
         self._player.setAudioOutput(self._audio_out)
@@ -320,7 +321,7 @@ class PlaybackController(QObject):
     def _set_dual_audio(self, path: Path) -> None:
         player = self._dual_audio_player
         if player is None:
-            player = QMediaPlayer(self)
+            player = PreviewMediaPlayer(self)
             output = QAudioOutput(self)
             follow_default_audio_output(output)
             output.setVolume(self._volume)

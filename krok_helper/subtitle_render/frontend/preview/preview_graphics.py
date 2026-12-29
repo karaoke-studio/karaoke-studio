@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (
 )
 
 from krok_helper.qt_audio import follow_default_audio_output
+from krok_helper.subtitle_render.frontend.preview.media_player import PreviewMediaPlayer
 from krok_helper.subtitle_render.frontend.preview.preview_options import gpu_preview_enabled
 from krok_helper.subtitle_render.frontend.preview.preview_quality import (
     DEFAULT_PREVIEW_QUALITY,
@@ -1361,7 +1362,7 @@ class PreviewGraphicsView(QGraphicsView):
     def _ensure_video_player(self) -> QMediaPlayer:
         if self._video_player is not None:
             return self._video_player
-        self._video_player = QMediaPlayer(self)
+        self._video_player = PreviewMediaPlayer(self)
         self._video_player.setVideoOutput(self._video_item)
         self._video_audio_out = QAudioOutput(self)
         follow_default_audio_output(self._video_audio_out)
