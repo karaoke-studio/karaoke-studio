@@ -46,6 +46,7 @@ from krok_helper.subtitle_render.domain.roll import (
     RollTimelinePlan,
     roll_layer_alphas,
 )
+from krok_helper.subtitle_render.frontend.preview.media_player import PreviewMediaPlayer
 from krok_helper.subtitle_render.frontend.preview.preview_media import (
     normalize_preview_media_quality,
     prepared_qt_playback_source,
@@ -478,7 +479,7 @@ class RollSegmentFrameSource(QObject):
         if source.kind != "video":
             audio_path = segment.audio_media_path
             if audio_path is not None and audio_path.is_file():
-                audio_player = QMediaPlayer(self)
+                audio_player = PreviewMediaPlayer(self)
                 audio_output = QAudioOutput(self)
                 follow_default_audio_output(audio_output)
                 audio_output.setVolume(self._volume)
@@ -496,7 +497,7 @@ class RollSegmentFrameSource(QObject):
         if segment.video_player is not None:
             return
         segment.video_playback_path = Path(playback_path)
-        player = QMediaPlayer(self)
+        player = PreviewMediaPlayer(self)
         audio_out = QAudioOutput(self)
         follow_default_audio_output(audio_out)
         audio_out.setVolume(0.0)  # 画面静音：段音频统一走独立播放器
@@ -523,7 +524,7 @@ class RollSegmentFrameSource(QObject):
             return
         if not audio_path.is_file():
             return
-        audio_player = QMediaPlayer(self)
+        audio_player = PreviewMediaPlayer(self)
         audio_output = QAudioOutput(self)
         follow_default_audio_output(audio_output)
         audio_output.setVolume(self._volume)

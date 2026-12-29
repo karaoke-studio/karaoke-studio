@@ -49,6 +49,7 @@ from krok_helper.background_throttle import UiActivityGuard
 from krok_helper.qt_audio import follow_default_audio_output
 from krok_helper.ui_kit import workbench_ui_fonts
 from krok_helper.subtitle_render.frontend import SUBTITLE_RENDER_ASSET_DIR
+from krok_helper.subtitle_render.frontend.preview.media_player import PreviewMediaPlayer
 from krok_helper.subtitle_render.frontend.preview.preview_quality import (
     DEFAULT_PREVIEW_QUALITY,
     PREVIEW_QUALITY_OPTIONS,
@@ -1032,7 +1033,7 @@ class TransportBar(QWidget):
     def _ensure_audio_player(self) -> QMediaPlayer:
         if self._player is not None:
             return self._player
-        self._player = QMediaPlayer(self)
+        self._player = PreviewMediaPlayer(self)
         self._audio_out = QAudioOutput(self)
         follow_default_audio_output(self._audio_out)
         self._audio_out.setVolume(self._volume_slider.value() / 100.0)
