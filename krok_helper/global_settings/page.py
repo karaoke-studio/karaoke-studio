@@ -66,6 +66,7 @@ from krok_helper.pipeline import (
     DEFAULT_ON_NAME_TEMPLATE,
     OUTPUT_NAME_MODE_FIXED,
     OUTPUT_NAME_MODE_TEMPLATE,
+    strip_multi_output_extension,
     validate_output_name_template,
 )
 from krok_helper.qfluent_compat import (
@@ -756,7 +757,7 @@ class SettingsDialogs(QObject):
             style_inset_edit(multi_template_edit)
             multi_template_edit.setText(self._host.settings.multi_name_template)
             multi_template_edit.setPlaceholderText(DEFAULT_MULTI_NAME_TEMPLATE)
-            multi_help = QLabel("所有音轨写入同一个 MKV。模板只支持 {video_name}，留空恢复默认。")
+            multi_help = QLabel("多音轨 MKV 和 MP4 共用此模板，自动添加扩展名。仅支持 {video_name}，留空恢复默认。")
             multi_help.setWordWrap(True)
             _wb_th(multi_help, lambda: f'font-size: 9pt; color: {_wb_pal().text_hint};')
             multi_layout.addWidget(multi_label, 1, 0)
@@ -1650,7 +1651,8 @@ class SettingsDialogs(QObject):
             off_template = validate_output_name_template(off_template, _t("伴奏"))
         if multi_template is not None:
             self._host.settings.multi_name_template = validate_output_name_template(
-                multi_template.strip() or DEFAULT_MULTI_NAME_TEMPLATE, _t("多音轨"), {"video_name"}
+                strip_multi_output_extension(multi_template.strip() or DEFAULT_MULTI_NAME_TEMPLATE),
+                _t("多音轨"), {"video_name"},
             )
 
         self._host.output_name_mode_value = output_name_mode

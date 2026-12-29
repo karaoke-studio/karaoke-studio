@@ -126,9 +126,14 @@ def test_the_pages_load_what_was_saved(workbench, tmp_path: Path) -> None:
     assert workbench.align_page.output_dir_settings() == ("custom", str(tmp_path))
     controls = workbench.hires_page.track_controls
     assert controls.multi
+    assert controls.multi_format == "mkv"
     workbench.hires_page.add_off_vocal_paths([tmp_path / "1.wav", tmp_path / "2.wav"])
     assert controls.default_combo.currentData() == tmp_path / "2.wav"
     controls.default_combo.setCurrentIndex(0)
+    controls.mode.setCurrentIndex(controls.mode.findData("mp4"))
+    workbench._save_all_settings()
+    settings = load_app_settings()
+    assert settings.hires_multi_track and settings.hires_multi_format == "mp4"
     controls.mode.setCurrentIndex(0)
     workbench._save_all_settings()
     assert _on_disk()["hires_default_track"] == 1

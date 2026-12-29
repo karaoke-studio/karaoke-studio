@@ -40,7 +40,7 @@ def _fake_host(calls: list) -> SimpleNamespace:
         notify_handoff=lambda title, content: calls.append(("toast", title)),
         open_settings_window=lambda context: calls.append(("settings", context)),
         is_publish_module_visible=lambda: True,
-        accept_publish_videos=lambda paths: (calls.append(("publish", list(paths))), len(paths))[1],
+        accept_publish_videos=lambda paths, *, hires: (calls.append(("publish", list(paths), hires)), len(paths))[1],
     )
 
 
@@ -273,7 +273,8 @@ def test_removing_a_single_material_only_clears_its_card(page, tmp_path, zone_na
     assert not zone._remove_badge.isHidden()
 
 
-def test_multi_track_order_default_names_and_language_follow_the_sources(page, tmp_path, monkeypatch):
+@pytest.mark.parametrize("multi_format", ["mkv", "mp4"])
+def test_multi_track_order_default_names_and_language_follow_the_sources(page, tmp_path, monkeypatch, multi_format):
     from krok_helper import localization
     from krok_helper.errors import ProcessingError
 
@@ -290,7 +291,7 @@ def test_multi_track_order_default_names_and_language_follow_the_sources(page, t
     widget.set_video_path(video)
     widget.set_on_vocal_path(vocal)
     assert widget._validate_hires_inputs()["multi_tracks"] is None
-    controls.mode.setCurrentIndex(1)
+    controls.mode.setCurrentIndex(controls.mode.findData(multi_format))
     with pytest.raises(ProcessingError, match="两条音频"):
         widget._validate_hires_inputs()
     widget.accept_separated_accompaniment([inst, harmony, inst])
@@ -305,6 +306,7 @@ def test_multi_track_order_default_names_and_language_follow_the_sources(page, t
     editor.rows[harmony].name.setText("上移")
     editor.rows[harmony].up.click()
     snapshot = widget._validate_hires_inputs()
+    assert snapshot["multi_format"] == multi_format
     assert [track.path for track in snapshot["multi_tracks"]] == [vocal, harmony, inst]
     for language in ("en_US", "ja_JP", "zh_CN"):
         catalog = None if language == "zh_CN" else localization.load_catalog(language)
@@ -312,12 +314,18 @@ def test_multi_track_order_default_names_and_language_follow_the_sources(page, t
         widget.retranslate_ui()
         QApplication.processEvents()
         assert widget.minimumSizeHint().width() <= 988
+        assert controls.mode.currentData() == multi_format
+        assert multi_format.upper() in controls.mode.currentText()
+        assert ("AAC-LC" in widget.material_hint.text()) == (multi_format == "mp4")
         assert editor.rows[harmony].name.text() == "上移"
         assert editor.rows[harmony].up.toolTip() == localization.tr("HiRes", "上移")
         assert editor.rows[vocal].name.placeholderText() == localization.tr("MediaProcessing", "原唱")
         assert controls.default_combo.currentData() == harmony
         assert [track.is_default for track in controls.tracks()] == [False, True, False]
         assert [track.path for track in controls.tracks()] == [vocal, harmony, inst]
+    controls.mode.setCurrentIndex(2 if multi_format == "mkv" else 1)
+    assert controls.editor is editor and editor.rows[harmony].name.text() == "上移"
+    assert controls.default_combo.currentData() == harmony
     editor.rows[harmony].name.setText("新名称")
     assert snapshot["multi_tracks"][1].title == "上移"
     widget.off_vocal_zone._go_to(0, animate=False)
@@ -339,7 +347,8 @@ def test_multi_track_order_default_names_and_language_follow_the_sources(page, t
     assert controls.tracks()[1].title != "新名称"
 
 
-def test_multi_track_export_passes_one_frozen_job_to_the_worker(page, tmp_path, monkeypatch):
+@pytest.mark.parametrize("multi_format", ["mkv", "mp4"])
+def test_multi_track_export_passes_one_frozen_job_to_the_worker(page, tmp_path, monkeypatch, multi_format):
     from krok_helper.hires import page as hires
     widget, _ = page
     video, inst, harmony = (tmp_path / name for name in ("字幕.mp4", "伴奏.wav", "和声.wav"))
@@ -347,7 +356,8 @@ def test_multi_track_export_passes_one_frozen_job_to_the_worker(page, tmp_path, 
         path.touch()
     widget.set_video_path(video, pre_roll_ms=700, post_roll_ms=1200)
     widget.add_off_vocal_paths([inst, harmony])
-    widget.track_controls.mode.setCurrentIndex(1)
+    mode = widget.track_controls.mode
+    mode.setCurrentIndex(mode.findData(multi_format))
     widget.track_controls.default_combo.setCurrentIndex(1)
     widget._host.settings.multi_name_template = "{video_name}_双伴奏"
     monkeypatch.setattr(hires.BackgroundTask, "start", lambda task: None)
@@ -362,6 +372,7 @@ def test_multi_track_export_passes_one_frozen_job_to_the_worker(page, tmp_path, 
     assert received["off_vocal_paths"] == [inst, harmony]
     assert received["pre_roll_ms"] == 700 and received["post_roll_ms"] == 1200
     assert received["multi_name_template"] == "{video_name}_双伴奏"
+    assert received["multi_format"] == multi_format
     assert [track.path for track in received["multi_tracks"] if track.is_default] == [harmony]
 
 
@@ -440,7 +451,8 @@ def test_the_shell_still_satisfies_the_workflow_contract() -> None:
 
 
 @pytest.mark.parametrize("publish_visible", [False, True])
-def test_finishing_an_export_shows_the_completion_dialog(page, tmp_path, monkeypatch, publish_visible):
+@pytest.mark.parametrize("suffix", [".mkv", ".mp4"])
+def test_finishing_an_export_shows_the_completion_dialog(page, tmp_path, monkeypatch, publish_visible, suffix):
     """第 7 步隐藏时只给「确定」：单按钮必须走 fluent_info，fluent_choice 至少要两个按钮。"""
     from krok_helper.hires import page as hires
     from krok_helper.subtitle_render.frontend.dialogs import fluent_dialogs
@@ -449,18 +461,20 @@ def test_finishing_an_export_shows_the_completion_dialog(page, tmp_path, monkeyp
     widget._host.is_publish_module_visible = lambda: publish_visible
     monkeypatch.setattr(hires, "play_completion_sound", lambda: None)
     shown: list = []
-    monkeypatch.setattr(fluent_dialogs, "fluent_info", lambda *a, **k: shown.append(("info", a[2])))
+    monkeypatch.setattr(fluent_dialogs, "fluent_info", lambda *a, **k: shown.append(("info", a[2], a[1])))
 
     def choice(parent, title, content, buttons, **kwargs):
         assert len(buttons) >= 2
-        shown.append(("choice", content))
+        shown.append(("choice", content, title))
         return 0
 
     monkeypatch.setattr(fluent_dialogs, "fluent_choice", choice)
-    output = tmp_path / "成片.mp4"
+    output = tmp_path / f"成片{suffix}"
+    widget.track_controls.mode.setCurrentIndex(2 if suffix == ".mkv" else 0)
 
     widget._finish_hires_success([str(output)])
 
-    assert [kind for kind, _ in shown] == (["choice"] if publish_visible else ["info"])
+    assert [kind for kind, _, _ in shown] == (["choice"] if publish_visible else ["info"])
     assert str(output) in shown[0][1]
-    assert (("publish", [output]) in calls) is publish_visible
+    assert ("非 Hi-Res" in shown[0][2]) == (suffix == ".mp4")
+    assert (("publish", [output], suffix == ".mkv") in calls) is publish_visible

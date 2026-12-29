@@ -75,6 +75,27 @@ def test_audio_depth_uses_encoded_bits_not_sample_format(monkeypatch, tmp_path, 
     assert ffmpeg_mod.probe_media("ffprobe", tmp_path / "track.flac").audio_bits_per_sample == expected
 
 
+def test_probe_keeps_each_audio_tracks_own_specs_in_order(monkeypatch, tmp_path):
+    from krok_helper.models import AudioStreamInfo
+
+    _patch_ffprobe(monkeypatch, {"streams": [
+        {"codec_type": "audio", "codec_name": "flac", "sample_rate": "96000",
+         "bits_per_raw_sample": "24", "channels": 2},
+        {"codec_type": "subtitle"},
+        {"codec_type": "audio", "codec_name": "flac", "sample_rate": "44100",
+         "bits_per_sample": 16, "channels": 1},
+        {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000",
+         "bits_per_sample": 0, "sample_fmt": "fltp", "channels": 2},
+    ]})
+    info = ffmpeg_mod.probe_media("ffprobe", tmp_path / "test.mkv")
+    assert (info.audio_streams, info.sample_rate, info.audio_bits_per_sample, info.channels) == (3, 96000, 24, 2)
+    assert info.audio_tracks == (
+        AudioStreamInfo("flac", 96000, 24, 2),
+        AudioStreamInfo("flac", 44100, 16, 1),
+        AudioStreamInfo("aac", 48000, None, 2),
+    )
+
+
 @pytest.mark.parametrize("duration", ["1.25", "N/A", None])
 def test_video_duration_excludes_longer_old_audio(monkeypatch, tmp_path, duration):
     _patch_ffprobe(monkeypatch, {

@@ -10,7 +10,7 @@ from string import Formatter
 from tempfile import TemporaryDirectory
 from typing import Callable, Sequence
 
-from krok_helper.config import DURATION_WARNING_SECONDS, MIN_HIRES_SAMPLE_RATE
+from krok_helper.config import DURATION_WARNING_SECONDS, MIN_HIRES_BITS, MIN_HIRES_SAMPLE_RATE
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.messages import SourceMessage, exception_message
 from krok_helper.ffmpeg import describe_tool_source, find_tool, probe_media, run_command
@@ -24,6 +24,7 @@ OUTPUT_NAME_MODE_VIDEO_NAME = "video_name"
 DEFAULT_ON_NAME_TEMPLATE = "{video_name}_on"
 DEFAULT_OFF_NAME_TEMPLATE = "{video_name}_off"
 DEFAULT_MULTI_NAME_TEMPLATE = "{video_name}_multi"
+MULTI_FORMATS = ("mkv", "mp4")
 #: 模板可用的占位符。``audio_name`` 是这一条音频自己的文件名（不含扩展名），
 #: 放多条伴奏时用它区分各自的输出。
 SUPPORTED_TEMPLATE_FIELDS = {"video_name", "audio_name"}
@@ -48,6 +49,30 @@ def flac_track_title(name: str, info: MediaInfo) -> str:
         specs.append(f"{info.sample_rate}Hz")
     suffix = " " + "/".join(specs) if specs else ""
     return f"{name} (FLAC{suffix})"
+
+
+def validate_hires_tracks(info: MediaInfo, expected: int) -> None:
+    """校验封装后的每条音轨。无法确认规格的成片也不能作为 Hi-Res 交付。"""
+    if len(info.audio_tracks) != expected:
+        raise ProcessingError(SourceMessage(
+            "Hi-Res 音轨数量不符，应有 {expected} 条，实际检测到 {actual} 条。",
+            expected=expected, actual=len(info.audio_tracks),
+        ))
+    for index, track in enumerate(info.audio_tracks, 1):
+        if (
+            track.codec != "flac" or track.channels != 2
+            or (track.sample_rate or 0) < MIN_HIRES_SAMPLE_RATE
+            or (track.bits_per_sample or 0) < MIN_HIRES_BITS
+        ):
+            unknown = SourceMessage("未知")
+            raise ProcessingError(SourceMessage(
+                "第 {index} 条音轨未通过 Hi-Res 校验。需要立体声 FLAC，至少 {min_bits} bit、{min_rate} Hz。"
+                "检测结果为 {codec}，{channels} 声道，{bits} bit，{rate} Hz。",
+                index=index, min_bits=MIN_HIRES_BITS, min_rate=MIN_HIRES_SAMPLE_RATE,
+                codec=track.codec.upper() if track.codec else unknown,
+                channels=track.channels or unknown, bits=track.bits_per_sample or unknown,
+                rate=track.sample_rate or unknown,
+            ))
 
 
 def key_suffix(semitones: int) -> str:
@@ -271,15 +296,30 @@ def build_tracks_mux_command(
     command = [ffmpeg_path, "-y", "-hide_banner", "-i", str(video_path)]
     for track in tracks:
         command.extend(["-i", str(track.path)])
-    # 复制视频、字幕和附件。MOV 的 tmcd 时间码属于 data，Matroska 不接受。
-    command.extend(["-map", "0", "-map", "-0:a", "-map", "-0:d"])
+    mp4 = output_path.suffix.lower() == ".mp4"
+    if mp4:
+        # 只保留主画面，排除封面、独立字幕、附件和原音轨。
+        command.extend(["-map", "0:V:0"])
+    else:
+        # 复制视频、字幕和附件。MOV 的 tmcd 时间码属于 data，Matroska 不接受。
+        command.extend(["-map", "0", "-map", "-0:a", "-map", "-0:d"])
     for index in range(1, len(tracks) + 1):
         command.extend(["-map", f"{index}:a:0"])
+    if mp4:
+        command.extend([
+            "-c:v", "copy", "-c:a", "aac", "-profile:a", "aac_low",
+            "-b:a", "320k", "-ar:a", "48000", "-ac:a", "2",
+            "-movflags", "+faststart", "-write_tmcd", "0",
+        ])
+    else:
+        command.extend(["-c", "copy"])
     # 只清除容器标签。未指定范围的 -map_metadata -1 在部分 FFmpeg 版本上
     # 还会丢掉附件的 filename/mimetype，导致 Matroska 写入头部失败。
-    command.extend(["-c", "copy", "-map_metadata:g", "-1:g"])
+    command.extend(["-map_metadata:g", "-1:g"])
     for index, track in enumerate(tracks):
         command.extend([f"-metadata:s:a:{index}", f"title={track.title}"])
+        if mp4:
+            command.extend([f"-metadata:s:a:{index}", f"handler_name={track.title}"])
         if len(tracks) > 1:
             command.extend([f"-disposition:a:{index}", "default" if track.is_default else "0"])
     command.append(str(output_path))
@@ -553,6 +593,7 @@ def mux_output(
     output_path: Path,
     label: str,
     *,
+    ffprobe_path: str = "ffprobe",
     should_cancel: Callable[[], bool] | None = None,
     on_process_started: Callable[[subprocess.Popen | None], None] | None = None,
 ) -> Path:
@@ -560,18 +601,42 @@ def mux_output(
         raise ExportCancelled(SourceMessage("生成已取消。"))
     logger(SourceMessage("开始封装 {label}: 写入标准化音频流", label=label))
 
+    mp4 = output_path.suffix.lower() == ".mp4"
+    unsupported_codec = None
+
+    def log_mp4(line: str) -> None:
+        nonlocal unsupported_codec
+        # 以当前 FFmpeg 的封装能力为准，不限制可直接复制的视频编码列表。
+        match = re.search(r"Could not find tag for codec (\S+) in stream #0\b", line)
+        if match:
+            unsupported_codec = match.group(1)
+        logger(line)
+
     # 在输出目录同一文件系统中完成封装。取消、失败时丢弃临时文件，保留已有成片。
     try:
         with TemporaryDirectory(dir=output_path.parent, prefix=".krok-mux-") as staging:
-            staged = Path(staging) / "output.mkv"
+            staged = Path(staging) / f"output{output_path.suffix}"
             command = build_tracks_mux_command(ffmpeg_path, video_info.path, tracks, staged)
-            run_command(command, logger, should_cancel=should_cancel, on_process_started=on_process_started)
+            run_command(
+                command, log_mp4 if mp4 else logger,
+                should_cancel=should_cancel, on_process_started=on_process_started,
+            )
+            if not mp4:
+                if should_cancel is not None and should_cancel():
+                    raise ExportCancelled(SourceMessage("生成已取消。"))
+                validate_hires_tracks(probe_media(ffprobe_path, staged), len(tracks))
+                logger(SourceMessage("Hi-Res 校验通过，共 {count} 条音轨。", count=len(tracks)))
             if should_cancel is not None and should_cancel():
                 raise ExportCancelled(SourceMessage("生成已取消。"))
             staged.replace(output_path)
     except ExportCancelled:
         raise
     except (OSError, ProcessingError) as exc:
+        if unsupported_codec:
+            raise ProcessingError(SourceMessage(
+                "视频编码 {codec} 无法直接封装进 MP4。请改选多音轨 MKV，或使用 H.264 视频。",
+                codec=unsupported_codec,
+            )) from exc
         raise ProcessingError(SourceMessage(
             "{label} 封装失败: {name}\n{exc}",
             label=label, name=output_path.name, exc=exception_message(exc),
@@ -591,6 +656,7 @@ def prepare_audio_track(
     track: AudioTrack,
     *,
     fit_video: bool,
+    for_mp4: bool = False,
     pre_roll_ms: int,
     post_roll_ms: int,
     pre_audio_path: Path | None,
@@ -620,9 +686,11 @@ def prepare_audio_track(
     temp_audio_path.unlink()
     if should_cancel is not None and should_cancel():
         raise ExportCancelled(SourceMessage("生成已取消。"))
-    # 对齐（拼接片头片尾）会再次编码，探测这一步的产物才能得到实际位深。
-    info = probe_media(ffprobe_path, aligned)
-    title = flac_track_title(track.title if fit_video else "Hi-Res Audio", info)
+    # MP4 在封装时才编码 AAC，音轨名称不附加中间 FLAC 的规格。
+    title = track.title
+    if not for_mp4:
+        info = probe_media(ffprobe_path, aligned)
+        title = flac_track_title(track.title if fit_video else "Hi-Res Audio", info)
     logger(SourceMessage("音轨已就绪：{title}", title=title))
     return AudioTrack(aligned, title, track.is_default)
 
@@ -794,9 +862,21 @@ def suggested_track_titles(
     return titles
 
 
-def resolve_multi_output_path(video_path: Path, output_dir: Path, template: str) -> Path:
-    stem = render_name_template(template, SourceMessage("多音轨"), {"video_name": video_path.stem})
-    return output_dir / f"{stem}.mkv"
+def strip_multi_output_extension(template: str) -> str:
+    """MKV 和 MP4 共用一个多音轨模板，扩展名由导出方式决定。"""
+    template = template.strip()
+    return template[:-4].rstrip() if template.lower().endswith((".mkv", ".mp4")) else template
+
+
+def resolve_multi_output_path(
+    video_path: Path, output_dir: Path, template: str, multi_format: str = "mkv",
+) -> Path:
+    if multi_format not in MULTI_FORMATS:
+        raise ProcessingError(SourceMessage("多音轨导出格式只支持 MKV 或 MP4。"))
+    stem = render_name_template(
+        strip_multi_output_extension(template), SourceMessage("多音轨"), {"video_name": video_path.stem},
+    )
+    return output_dir / f"{stem}.{multi_format}"
 
 
 def run_pipeline(
@@ -814,17 +894,18 @@ def run_pipeline(
     *,
     off_vocal_paths: Sequence[Path] | None = None,
     multi_tracks: Sequence[AudioTrack] | None = None,
+    multi_format: str = "mkv",
     multi_name_template: str = DEFAULT_MULTI_NAME_TEMPLATE,
     pre_roll_ms: int = 0,
     post_roll_ms: int = 0,
     pre_audio_path: Path | None = None,
     post_audio_path: Path | None = None,
 ) -> list[Path]:
-    """把字幕视频和音频混流成 Hi-Res 视频。
+    """把字幕视频和音频混流成 Hi-Res MKV 或多音轨兼容播放 MP4。
 
     ``off_vocal_paths`` 可以给多条伴奏，每条各出一个视频；``off_vocal_path`` 是它的
     单条写法，两者只能给一个。原唱始终最多一条。传入 multi_tracks 时，
-    按给定顺序将全部音源写入一个 MKV，各音源仍独立做预处理。
+    按给定顺序将全部音源写入一个文件，各音源仍独立做预处理。
     """
     if off_vocal_paths is not None and off_vocal_path is not None:
         raise ProcessingError(SourceMessage("off_vocal_path 与 off_vocal_paths 只能提供一个。"))
@@ -833,6 +914,8 @@ def run_pipeline(
         if off_vocal_paths is not None
         else ([off_vocal_path] if off_vocal_path is not None else [])
     )
+    if multi_tracks is None and multi_format != "mkv":
+        raise ProcessingError(SourceMessage("分别导出只支持 MKV。"))
     if multi_tracks is not None:
         multi_tracks = tuple(multi_tracks)
         sources = ([on_vocal_path] if on_vocal_path is not None else []) + off_paths
@@ -933,10 +1016,15 @@ def run_pipeline(
     if on_vocal_info is not None:
         infos[on_vocal_info.path] = on_vocal_info
 
-    # 一个任务对应一个输出文件。两种导出方式只在音轨分组和时间轴长度上有区别。
+    # 一个任务对应一个输出文件。
     jobs: list[tuple[Path, str, tuple[AudioTrack, ...]]] = []
     if multi_tracks is not None:
-        output = resolve_multi_output_path(video_path, output_dir, multi_name_template)
+        output = resolve_multi_output_path(video_path, output_dir, multi_name_template, multi_format)
+        if multi_format == "mp4":
+            logger(SourceMessage(
+                "MP4 兼容播放模式使用 AAC-LC 立体声，每轨目标 320 kbps、48 kHz，不提供 Hi-Res。"
+                "仅复制主视频，独立字幕和附件不会保留。"
+            ))
         jobs.append((output, SourceMessage("多音轨"), multi_tracks))
         main_duration = max(0, video_info.duration - (pre_roll_ms + post_roll_ms) / 1000)
         for track in multi_tracks:
@@ -989,6 +1077,7 @@ def run_pipeline(
                     ffmpeg_path, ffprobe_path, logger, video_info, infos[track.path],
                     Path(temp_dir_raw) / f"track-{index}.flac", track,
                     fit_video=multi_tracks is not None,
+                    for_mp4=multi_format == "mp4",
                     pre_roll_ms=pre_roll_ms,
                     post_roll_ms=post_roll_ms,
                     pre_audio_path=pre_audio_path,
@@ -999,6 +1088,7 @@ def run_pipeline(
                 ))
             outputs.append(mux_output(
                 ffmpeg_path, logger, video_info, prepared, output, label,
+                ffprobe_path=ffprobe_path,
                 should_cancel=should_cancel, on_process_started=on_process_started,
             ))
 

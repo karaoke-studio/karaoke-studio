@@ -127,7 +127,7 @@
     "加入合集": ["Add to collection", "コレクションに追加"],
     "提交后自动把稿件加入所选合集": ["Adds the upload to the chosen collection after submitting", "投稿後に選択したコレクションへ自動で追加します"],
     "仅自制稿件可以设置": ["Only for original uploads", "自作の投稿のみ設定できます"],
-    "成片带无损音轨时开启，例如第 6 步 Hi-Res 混流的输出": ["Turn on when the video carries a lossless track, such as the output of step 6 Hi-Res mux", "ロスレス音声付きの動画で有効にします（例：ステップ 6 Hi-Res ミックスの出力）"],
+    "适用于第 6 步导出的无损 MKV。多音轨 MP4 使用 AAC，请关闭此项。": ["Enable for lossless MKV exports from step 6. Leave off for multi-track MP4 with AAC audio.", "ステップ6で出力したロスレス MKV に使えます。AAC を使用する複数音声の MP4 ではオフにしてください。"],
     "还没有稿件": ["No uploads yet", "投稿はまだありません"],
     "已上传的分P会保留；新加入的视频会作为新分P上传。保存后稿件重新进入审核。": ["Uploaded parts are kept; newly added videos are uploaded as new parts. Saving sends the upload back to review.", "アップロード済みのパートは保持され、追加した動画は新しいパートとしてアップロードされます。保存すると再審査になります。"],
     "个人空间封面（16:9）": ["Profile cover (16:9)", "個人スペースのカバー（16:9）"],

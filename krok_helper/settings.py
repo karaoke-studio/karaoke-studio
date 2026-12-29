@@ -104,6 +104,7 @@ class AppSettings:
     off_name_template: str = DEFAULT_OFF_NAME_TEMPLATE
     multi_name_template: str = DEFAULT_MULTI_NAME_TEMPLATE
     hires_multi_track: bool = False
+    hires_multi_format: str = "mkv"
     hires_default_track: int = 0  # 0 为原唱，1 起为按导入顺序排列的伴奏
     align_video_name_template: str = DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE
     align_audio_name_template: str = DEFAULT_ALIGNED_AUDIO_NAME_TEMPLATE
@@ -638,6 +639,7 @@ def _settings_from_payload(payload: dict) -> AppSettings:
             multi_name if isinstance(multi_name, str) and multi_name.strip() else DEFAULT_MULTI_NAME_TEMPLATE
         ),
         hires_multi_track=payload.get("hires_multi_track") is True,
+        hires_multi_format="mp4" if payload.get("hires_multi_format") == "mp4" else "mkv",
         hires_default_track=default_track,
         align_video_name_template=str(
             payload.get("align_video_name_template", DEFAULT_ALIGNED_VIDEO_NAME_TEMPLATE)

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from krok_helper.cli import parse_args
 
 
@@ -29,20 +31,27 @@ def test_cli_multi_track_is_explicit_even_if_saved_in_gui(monkeypatch):
     from krok_helper import cli
     from krok_helper.settings import AppSettings
 
-    settings = AppSettings(hires_multi_track=True, multi_name_template="{video_name}_mix")
+    settings = AppSettings(hires_multi_track=True, hires_multi_format="mp4", multi_name_template="{video_name}_mix")
     monkeypatch.setattr(cli, "load_app_settings", lambda: settings)
     calls = []
     monkeypatch.setattr(cli, "run_pipeline", lambda **kwargs: calls.append(kwargs) or [])
     args = ["--video", "video.mp4", "--on-audio", "v.flac", "--off-audio", "b.wav"]
     assert cli.run_cli(parse_args(args)) == 0
     assert calls[-1]["multi_tracks"] is None
+    assert calls[-1]["multi_format"] == "mkv"
     assert cli.run_cli(parse_args(args + [
         "--off-audio", "c.wav", "--multi-track", "--default-track", "2",
     ])) == 0
     assert calls[-1]["multi_name_template"] == "{video_name}_mix"
+    assert calls[-1]["multi_format"] == "mkv"
     assert [(track.path.name, track.is_default) for track in calls[-1]["multi_tracks"]] == [
         ("v.flac", False), ("b.wav", True), ("c.wav", False),
     ]
+    assert cli.run_cli(parse_args(args + ["--multi-track", "--multi-format", "mp4"])) == 0
+    assert calls[-1]["multi_format"] == "mp4"
+    assert len(calls[-1]["multi_tracks"]) == 2
+    with pytest.raises(SystemExit):
+        parse_args(args + ["--multi-format", "mp4"])
 
 
 def test_parse_args_accepts_hidden_package_spawn_smoke() -> None:

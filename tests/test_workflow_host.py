@@ -27,7 +27,7 @@ class _FullHost:
     def accept_source_as_on_vocal(self, path: Path) -> bool:
         return True
 
-    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+    def accept_publish_videos(self, paths: Sequence[Path], *, hires: bool = True) -> int:
         return len(paths)
 
 

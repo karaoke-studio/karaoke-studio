@@ -14,7 +14,7 @@ from qfluentwidgets import (
 from krok_helper.localization import (
     add_choice, bind_text, bound_widget, localized_processing_message, refresh_bound_text, tr,
 )
-from krok_helper.pipeline import AudioTrack, suggested_track_titles
+from krok_helper.pipeline import MULTI_FORMATS, AudioTrack, suggested_track_titles
 from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout, vertical_scroll_area
 from krok_helper.settings import AppSettings
 from krok_helper.theme_workbench import style_inset_edit, style_primary_button
@@ -41,8 +41,10 @@ class TrackControls(QWidget):
         self.mode = StyledComboBox(self)
         bind_text(self.mode.setAccessibleName, "HiRes", "导出方式")
         add_choice(self.mode, "HiRes", "分别导出", userData="separate")
-        add_choice(self.mode, "HiRes", "多音轨 MKV", userData="multi")
-        self.mode.setCurrentIndex(1 if settings.hires_multi_track else 0)
+        add_choice(self.mode, "HiRes", "多音轨 MKV", userData="mkv")
+        add_choice(self.mode, "HiRes", "多音轨 MP4", userData="mp4")
+        if settings.hires_multi_track:
+            self.mode.setCurrentIndex(self.mode.findData(settings.hires_multi_format))
         self.default_label = bound_widget(BodyLabel("默认音轨", self), "HiRes")
         self.default_combo = StyledComboBox(self)
         self.default_combo.setFixedWidth(174)
@@ -57,10 +59,15 @@ class TrackControls(QWidget):
 
     @property
     def multi(self) -> bool:
-        return self.mode.currentData() == "multi"
+        return self.mode.currentData() in MULTI_FORMATS
+
+    @property
+    def multi_format(self) -> str:
+        return self.mode.currentData() if self.multi else "mkv"
 
     def collect_settings(self, settings: AppSettings) -> None:
         settings.hires_multi_track = self.multi
+        settings.hires_multi_format = self.multi_format
         settings.hires_default_track = self._preferred_slot
 
     def _mode_changed(self) -> None:
@@ -173,7 +180,7 @@ class TrackEditor(ModelessDialog):
         bind_text(self.setWindowTitle, "HiRes", "音轨设置")
         layout = dialog_layout(self, heading=True)
         hint = bound_widget(BodyLabel(
-            "修改立即生效。名称留空时使用推荐名称，导出时自动附上实际 FLAC 规格。", self
+            "修改立即生效。留空时使用推荐名称。MKV 会附上实际 FLAC 规格，MP4 只显示音轨名称。", self
         ), "HiRes")
         hint.setWordWrap(True)
         layout.addWidget(hint)

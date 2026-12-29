@@ -15,6 +15,7 @@ from krok_helper.pipeline import (
     AudioTrack,
     DEFAULT_OFF_NAME_TEMPLATE,
     DEFAULT_ON_NAME_TEMPLATE,
+    MULTI_FORMATS,
     OUTPUT_NAME_MODE_FIXED,
     OUTPUT_NAME_MODE_TEMPLATE,
     OUTPUT_NAME_MODE_VIDEO_NAME,
@@ -43,7 +44,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--video", type=Path, help="字幕视频路径")
     parser.add_argument("--on-audio", type=Path, help="原唱无损音频路径")
     parser.add_argument("--off-audio", type=Path, action="append", help="伴奏音频路径，可重复指定")
-    parser.add_argument("--multi-track", action="store_true", help="把所有音频按原唱、伴奏的顺序封装到同一个 MKV")
+    parser.add_argument("--multi-track", action="store_true", help="把所有音频按原唱、伴奏的顺序封装到同一个视频")
+    parser.add_argument("--multi-format", choices=MULTI_FORMATS, help="多音轨格式，默认 MKV 无损，MP4 使用 AAC 兼容播放")
     parser.add_argument("--default-track", type=int, help="多音轨模式下默认播放的音轨编号，从 1 开始")
     parser.add_argument("--multi-name-template", help="多音轨文件名模板，仅支持 {video_name}")
     parser.add_argument("--output-dir", type=Path, help="输出目录，可选，默认使用字幕视频所在目录")
@@ -71,7 +73,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--youtube-login-request", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--youtube-login-mode", choices=("default", "firefox"), default="default", help=argparse.SUPPRESS)
     parser.add_argument("--youtube-login-smoke", action="store_true", help=argparse.SUPPRESS)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.multi_format and not args.multi_track:
+        parser.error("--multi-format 需要同时指定 --multi-track。")
+    return args
 
 
 def run_cli(args: argparse.Namespace) -> int:
@@ -112,6 +117,7 @@ def run_cli(args: argparse.Namespace) -> int:
         on_vocal_path=vocal,
         off_vocal_paths=backing,
         multi_tracks=multi_tracks,
+        multi_format=args.multi_format or "mkv",
         multi_name_template=args.multi_name_template or saved_settings.multi_name_template,
         output_dir=args.output_dir.expanduser() if args.output_dir else None,
         ffmpeg_dir=ffmpeg_dir,
@@ -164,6 +170,7 @@ def run_gui(args: argparse.Namespace) -> int:
     startup_settings = load_app_settings()
     if args.multi_track:
         startup_settings.hires_multi_track = True
+        startup_settings.hires_multi_format = args.multi_format or "mkv"
     if args.default_track is not None:
         startup_settings.hires_default_track = max(0, args.default_track - int(args.on_audio is not None))
     if args.multi_name_template:

@@ -282,7 +282,7 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
     monkeypatch, tmp_path: Path, publish_visible: bool
 ) -> None:
     calls: list[tuple] = []
-    output = tmp_path / "hires.mp4"
+    output = tmp_path / "hires.mkv"
 
     class ValueWidget:
         def setRange(self, minimum: int, maximum: int) -> None:
@@ -303,7 +303,7 @@ def test_hires_success_plays_sound_and_uses_fluent_dialog(
         _hires_process=object(),
         _host=SimpleNamespace(
             is_publish_module_visible=lambda: publish_visible,
-            accept_publish_videos=lambda paths: (published.append(list(paths)), len(paths))[1],
+            accept_publish_videos=lambda paths, *, hires: (published.append(list(paths)), len(paths))[1],
         ),
         hires_progress=ValueWidget(),
         hires_start_button=ValueWidget(),

@@ -1645,7 +1645,7 @@ class KrokHelperQtApp(QMainWindow):
         else:
             self._publish_account_change_pending = True
 
-    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+    def accept_publish_videos(self, paths: Sequence[Path], *, hires: bool = True) -> int:
         """第 6 步混流好的成片放进第 7 步投稿（按顺序替换为分P，已填的投稿信息保留），并切到第 7 步。"""
         if not self.is_publish_module_visible():
             return 0
@@ -1659,7 +1659,7 @@ class KrokHelperQtApp(QMainWindow):
                 title=tr("Workflow", "暂时无法新建投稿"),
             )
             return 0
-        added = self.publish_page.add_videos(paths, hires=True, new_submission=True)
+        added = self.publish_page.add_videos(paths, hires=hires, new_submission=True)
         if added:
             self._show_module(WORKFLOW_BILIBILI_PUBLISH)
             self._notify_handoff(

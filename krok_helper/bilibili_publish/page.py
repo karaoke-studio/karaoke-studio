@@ -444,9 +444,10 @@ class BilibiliPublishPage(QWidget):
         elif self._editing is not None:
             self._leave_edit_mode()
         added = self._append_videos(valid)
-        if added and hires:
-            self.lossless_switch.setChecked(True)
         if added:
+            if start_new or hires:
+                # 第 6 步的 MP4 使用 AAC，替换分 P 时也要清掉上次 MKV 留下的勾选。
+                self.lossless_switch.setChecked(hires)
             self._show_compose()
         return added
 
@@ -907,7 +908,7 @@ class BilibiliPublishPage(QWidget):
         )
         self.lossless_switch = switch()
         self.lossless_row = OptionRow(
-            FIF.MUSIC, "Hi-Res 无损音质", "成片带无损音轨时开启，例如第 6 步 Hi-Res 混流的输出", self.lossless_switch, card
+            FIF.MUSIC, "Hi-Res 无损音质", "适用于第 6 步导出的无损 MKV。多音轨 MP4 使用 AAC，请关闭此项。", self.lossless_switch, card
         )
         self.only_self_switch = switch()
         self.only_self_row = OptionRow(FIF.HIDE, "仅自己可见", "", self.only_self_switch, card)

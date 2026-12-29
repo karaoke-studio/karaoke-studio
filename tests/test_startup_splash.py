@@ -814,7 +814,7 @@ def test_media_handoffs_to_unbuilt_pages_preserve_cards_and_navigation(monkeypat
     monkeypatch.setattr(window, "_notify_handoff", lambda *a: None)
     loader = window._page_loader
     video, source, off1, off2, on, off = [
-        tmp_path / name for name in ("背景.mp4", "原唱.wav", "伴奏1.wav", "伴奏2.wav", "on.mp4", "off.mp4")
+        tmp_path / name for name in ("背景.mp4", "原唱.wav", "伴奏1.wav", "伴奏2.wav", "on.mkv", "off.mkv")
     ]
     for path in (video, source, off1, off2, on, off):
         path.touch()
@@ -864,6 +864,11 @@ def test_media_handoffs_to_unbuilt_pages_preserve_cards_and_navigation(monkeypat
         assert window.page_stack.currentWidget() is window.publish_page
         assert [part.path for part in window.publish_page._parts] == [on, off]
         assert window.publish_page.lossless_switch.isChecked()
+        window.publish_page.title_edit.setText("保留草稿标题")
+        assert window.accept_publish_videos([video], hires=False) == 1
+        assert [part.path for part in window.publish_page._parts] == [video]
+        assert not window.publish_page.lossless_switch.isChecked()
+        assert window.publish_page.title_edit.text() == "保留草稿标题"
     finally:
         window.close()
         window.deleteLater()

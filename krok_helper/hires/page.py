@@ -134,7 +134,7 @@ class HiResHost(Protocol):
         """第 7 步 B 站投稿是否已在全局设置里打开；关着时不提供送去投稿。"""
         ...
 
-    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+    def accept_publish_videos(self, paths: Sequence[Path], *, hires: bool = True) -> int:
         """把导出的成片交给第 7 步 B 站投稿（作为分P），返回实际放入的个数。"""
         ...
 
@@ -1311,10 +1311,13 @@ class HiResPage(QWidget):
     def _refresh_mode_hint(self) -> None:
         multi = self.track_controls.multi
         self.off_vocal_zone.set_multi_output(multi)
-        self.material_hint.setText(_t(
-            "至少放入两条音频，导出一个可切换音轨的 MKV。送入投稿时只占一个分 P。"
-            if multi else "至少放入一条音频；字幕视频决定输出文件名和输出目录。"
-        ))
+        if self.track_controls.multi_format == "mp4":
+            hint = "至少放入两条音频。MP4 兼容播放 · 非 Hi-Res（AAC-LC 320 kbps，48 kHz 立体声）。"
+        elif multi:
+            hint = "至少放入两条音频，导出一个可切换音轨的 MKV。送入投稿时只占一个分 P。"
+        else:
+            hint = "至少放入一条音频；字幕视频决定输出文件名和输出目录。"
+        self.material_hint.setText(_t(hint))
 
     def _choose_off_audio(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
@@ -1355,12 +1358,13 @@ class HiResPage(QWidget):
         output_dir = self._resolve_hires_output_dir(video_path)
         on_template, off_template = None, None
         multi_tracks = None
+        multi_format = self.track_controls.multi_format
         multi_template = self._host.settings.multi_name_template
         if self.track_controls.multi:
             multi_tracks = self.track_controls.tracks()
             if len(multi_tracks) < 2:
                 raise ProcessingError(_t("多音轨导出至少需要两条音频。"))
-            resolve_multi_output_path(video_path, output_dir, multi_template)
+            resolve_multi_output_path(video_path, output_dir, multi_template, multi_format)
         elif output_name_mode == OUTPUT_NAME_MODE_TEMPLATE:
             on_template, off_template = self._host.resolve_output_name_templates(require_valid=True)
 
@@ -1374,6 +1378,7 @@ class HiResPage(QWidget):
             on_name_template=on_template,
             off_name_template=off_template,
             multi_tracks=multi_tracks,
+            multi_format=multi_format,
             multi_name_template=multi_template,
             pre_roll_ms=self._roll_seconds_value(self.pre_roll_edit, "视频内前黑时长"),
             post_roll_ms=self._roll_seconds_value(self.post_roll_edit, "视频内后黑时长"),
@@ -1475,6 +1480,9 @@ class HiResPage(QWidget):
         self._set_hires_status_color("success")
         self._reset_hires_cancel_state()
         paths = [Path(path) for path in outputs] if isinstance(outputs, list) else [Path(str(outputs))]
+        # 用户可以在后台封装时切换方式。第 6 步只有通过校验的 MKV 才交接为 Hi-Res。
+        hires = all(path.suffix.lower() == ".mkv" for path in paths)
+        title = _t("Hi-Res 导出完成") if hires else _t("多音轨 MP4 导出完成（非 Hi-Res）")
         lines = "\n".join(str(path) for path in paths)
         play_completion_sound()
         from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice, fluent_info
@@ -1483,21 +1491,21 @@ class HiResPage(QWidget):
             # 只有一个按钮：fluent_choice 至少要两个，给一个会抛 ValueError。
             fluent_info(
                 self,
-                _t("Hi-Res 导出完成"),
+                title,
                 _t("文件已成功导出：\n{lines}", lines=lines),
                 copyable=True,
             )
             return
         choice = fluent_choice(
             self,
-            _t("Hi-Res 导出完成"),
+            title,
             _t("文件已成功导出：\n{lines}\n\n是否送入第 7 步 B 站投稿？将自动新建投稿并按顺序作为分P上传。", lines=lines),
             [_t("去 B 站投稿"), _t("确定")],
             default=0,
             copyable=True,
         )
         if choice == 0:
-            self._host.accept_publish_videos(paths)
+            self._host.accept_publish_videos(paths, hires=hires)
 
     def _finish_hires_failure(self, message: str) -> None:
         was_cancelled = self._hires_cancel_requested

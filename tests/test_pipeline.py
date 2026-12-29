@@ -10,11 +10,12 @@ import json
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from krok_helper.errors import ExportCancelled, ProcessingError
 from krok_helper.ffmpeg import find_tool
-from krok_helper.models import MediaInfo
+from krok_helper.models import AudioStreamInfo, MediaInfo
 from krok_helper.pipeline import (
     AudioTrack,
     OUTPUT_NAME_MODE_FIXED,
@@ -27,6 +28,7 @@ from krok_helper.pipeline import (
     mux_output,
     resolve_multi_output_path,
     run_pipeline,
+    validate_hires_tracks,
 )
 
 
@@ -66,6 +68,24 @@ class TestBuildMuxCommand:
         assert command[command.index("-metadata:s:a:1") + 1] == "title=伴奏 +2"
         assert command[command.index("-c") + 1] == "copy"
 
+    def test_mp4_encodes_only_the_new_audio_tracks(self, tmp_path):
+        command = build_tracks_mux_command(
+            "ffmpeg", tmp_path / "video.mov", [
+                AudioTrack(tmp_path / "a.flac", "原唱"),
+                AudioTrack(tmp_path / "b.flac", "伴奏 +2", True),
+            ], tmp_path / "o.mp4",
+        )
+        assert _map_args(command) == ["0:V:0", "1:a:0", "2:a:0"]
+        for flag, value in {
+            "-c:v": "copy", "-c:a": "aac", "-profile:a": "aac_low", "-b:a": "320k",
+            "-ar:a": "48000", "-ac:a": "2", "-movflags": "+faststart",
+            "-disposition:a:0": "0", "-disposition:a:1": "default",
+        }.items():
+            assert command[command.index(flag) + 1] == value
+        assert [command[i + 1] for i, arg in enumerate(command) if arg == "-metadata:s:a:1"] == [
+            "title=伴奏 +2", "handler_name=伴奏 +2",
+        ]
+
 
 def test_flac_title_omits_unknown_depth(tmp_path):
     info = MediaInfo(tmp_path / "song.flac", 1, 0, 1, 0, sample_rate=48000)
@@ -77,18 +97,28 @@ def test_flac_title_omits_unknown_depth(tmp_path):
 def test_multi_template_is_independent_of_single_track_templates(tmp_path):
     video = tmp_path / "成片.mp4"
     assert resolve_multi_output_path(video, tmp_path, "{video_name}_合并.mkv") == tmp_path / "成片_合并.mkv"
+    for suffix in ("", ".mkv", ".MP4"):
+        template = "{video_name}_合并" + suffix
+        assert resolve_multi_output_path(video, tmp_path, template, "mp4") == tmp_path / "成片_合并.mp4"
+        assert resolve_multi_output_path(video, tmp_path, template) == tmp_path / "成片_合并.mkv"
+    with pytest.raises(ProcessingError, match="分别导出"):
+        run_pipeline(video, tmp_path / "a.flac", multi_format="mp4")
+    with pytest.raises(ProcessingError, match="MKV 或 MP4"):
+        resolve_multi_output_path(video, tmp_path, "out", "mov")
     with pytest.raises(ProcessingError, match="audio_name"):
         resolve_multi_output_path(video, tmp_path, "{audio_name}")
 
 
+@pytest.mark.parametrize("suffix", [".mkv", ".mp4"])
 @pytest.mark.parametrize("cancel", [False, True])
-def test_interrupted_mux_does_not_replace_an_existing_file(monkeypatch, tmp_path, cancel):
+def test_interrupted_mux_does_not_replace_an_existing_file(monkeypatch, tmp_path, cancel, suffix):
     from krok_helper import pipeline
-    output = tmp_path / "old.mkv"
+    output = tmp_path / f"old{suffix}"
     output.write_bytes(b"finished")
     video = MediaInfo(tmp_path / "video.mp4", 1, 1, 0, 0)
 
     def interrupt(command, logger, **kwargs):
+        assert Path(command[-1]).suffix == suffix
         Path(command[-1]).write_bytes(b"incomplete")
         raise (ExportCancelled if cancel else ProcessingError)("stop")
 
@@ -100,6 +130,59 @@ def test_interrupted_mux_does_not_replace_an_existing_file(monkeypatch, tmp_path
         ], output, "multi")
     assert list(tmp_path.iterdir()) == [output]
     assert output.read_bytes() == b"finished"
+
+
+def test_mp4_incompatible_video_reports_codec_without_transcoding(tmp_path, monkeypatch):
+    from krok_helper import pipeline
+
+    def unsupported(command, logger, **kwargs):
+        assert command[command.index("-c:v") + 1] == "copy"
+        logger("[mp4] Could not find tag for codec ffv1 in stream #0, codec not currently supported in container")
+        raise ProcessingError("exit 1")
+
+    monkeypatch.setattr(pipeline, "run_command", unsupported)
+    with pytest.raises(ProcessingError, match="ffv1.*MP4.*MKV"):
+        mux_output("ffmpeg", print, MediaInfo(tmp_path / "a.mkv", 1, 1, 0, 0), [
+            AudioTrack(tmp_path / "a.flac", "A", True), AudioTrack(tmp_path / "b.flac", "B"),
+        ], tmp_path / "out.mp4", "multi")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("bad_track", [
+    AudioStreamInfo("flac", 44100, 24, 2),
+    AudioStreamInfo("flac", 96000, 16, 2),
+    AudioStreamInfo("flac", 48000, None, 2),
+    AudioStreamInfo("flac", None, 24, 2),
+    AudioStreamInfo("flac", 48000, 24, 1),
+    AudioStreamInfo("aac", 48000, 24, 2),
+])
+def test_hires_checks_every_track_before_replacing_the_file(monkeypatch, tmp_path, bad_track):
+    from krok_helper import pipeline
+
+    output = tmp_path / "out.mkv"
+    output.write_bytes(b"keep")
+    video = MediaInfo(tmp_path / "video.mp4", 1, 1, 0, 0)
+
+    def probe(tool, path):
+        assert tool == "custom-ffprobe"
+        assert path != output and path.read_bytes() == b"new"
+        return MediaInfo(path, 1, 1, 2, 0, audio_tracks=(AudioStreamInfo("flac", 48000, 24, 2), bad_track))
+
+    monkeypatch.setattr(pipeline, "probe_media", probe)
+    monkeypatch.setattr(pipeline, "run_command", lambda command, *a, **kw: Path(command[-1]).write_bytes(b"new"))
+    with pytest.raises(ProcessingError, match="第 2 条音轨未通过 Hi-Res 校验"):
+        mux_output("ffmpeg", print, video, [
+            AudioTrack(tmp_path / "a.flac", "A", True), AudioTrack(tmp_path / "b.flac", "B"),
+        ], output, "multi", ffprobe_path="custom-ffprobe")
+    assert list(tmp_path.iterdir()) == [output]
+    assert output.read_bytes() == b"keep"
+
+
+def test_hires_rejects_missing_tracks(tmp_path):
+    info = MediaInfo(tmp_path / "out.mkv", 1, 1, 1, 0, audio_tracks=(AudioStreamInfo("flac", 96000, 32, 2),))
+    validate_hires_tracks(info, 1)
+    with pytest.raises(ProcessingError, match="音轨数量不符"):
+        validate_hires_tracks(info, 2)
 
 
 class TestBuildAlignAudioCommand:
@@ -309,6 +392,18 @@ def test_original_roll_audio_exports_both_outputs_with_high_sample_rate(
     assert first[-half_second:] == second[-half_second:]
     assert first[half_second:-half_second] != second[half_second:-half_second]
 
+    playback, = run_pipeline(
+        video, on, off, multi_tracks=(AudioTrack(off, "伴奏"), AudioTrack(on, "原唱", True)),
+        multi_format="mp4", pre_roll_ms=500, post_roll_ms=500, pre_audio_path=pre, post_audio_path=post,
+    )
+    assert playback.name == "final_multi.mp4" and combined.is_file()
+    # AAC 有损，分别检测片头、主段和片尾 200 ms 内的主频，不要求 PCM 逐字节相同。
+    for i, main_hz in enumerate((220, 880)):
+        samples = np.frombuffer(_pcm(playback, i), dtype="<i4")[::2]
+        for start_ms, hz in ((100, 660), (700, main_hz), (1700, 770)):
+            segment = samples[start_ms * 48:(start_ms + 200) * 48]
+            assert np.argmax(np.abs(np.fft.rfft(segment))) * 5 == hz
+
 
 def _pcm(path: Path, index: int) -> bytes:
     return subprocess.check_output([
@@ -348,8 +443,20 @@ def test_multi_track_replace_keeps_subtitles_and_attachment_tags(tmp_path):
     assert attachment["tags"]["filename"] == "test.bin"
     assert attachment["tags"]["mimetype"] == "application/octet-stream"
 
+    logs = []
+    mp4, = run_pipeline(
+        video, None, off_vocal_paths=files, multi_format="mp4", logger=logs.append,
+        multi_tracks=[AudioTrack(files[0], "伴奏", True), AudioTrack(files[1], "伴奏+2")],
+    )
+    assert any("独立字幕和附件" in line for line in logs)
+    streams = json.loads(subprocess.check_output([
+        find_tool("ffprobe"), "-v", "error", "-show_streams", "-of", "json", str(mp4),
+    ]))["streams"]
+    assert [s["codec_name"] for s in streams] == ["h264", "aac", "aac"]
 
-def test_multi_track_mux_uses_picture_duration_and_preserves_specs_and_order(tmp_path):
+
+@pytest.mark.parametrize("multi_format", ["mkv", "mp4"])
+def test_multi_track_mux_uses_picture_duration_and_preserves_specs_and_order(tmp_path, multi_format):
     video = tmp_path / "有原声.mov"
     vocal, backing, harmony = (tmp_path / name for name in ("原唱.wav", "伴奏.wav", "和声.wav"))
     ffmpeg = find_tool("ffmpeg")
@@ -370,21 +477,33 @@ def test_multi_track_mux_uses_picture_duration_and_preserves_specs_and_order(tmp
     result, = run_pipeline(
         video, vocal, off_vocal_paths=[backing, harmony], multi_tracks=tracks, logger=logs.append,
         output_name_mode=OUTPUT_NAME_MODE_FIXED, multi_name_template="{video_name}_三轨",
+        multi_format=multi_format,
     )
-    assert result.name == "有原声_三轨.mkv"
+    assert result.name == f"有原声_三轨.{multi_format}"
     assert any("裁去末尾 1.000 秒" in line for line in logs)
     probe = json.loads(subprocess.check_output([
         find_tool("ffprobe"), "-v", "error", "-show_format", "-show_streams", "-of", "json", str(result),
     ]))
     assert float(probe["format"]["duration"]) == pytest.approx(2, abs=0.01)
-    assert [s["codec_name"] for s in probe["streams"]] == ["h264", "flac", "flac", "flac"]
-    for i, (track, rate, stream) in enumerate(zip(tracks, (48000, 96000, 48000), probe["streams"][1:])):
+    mp4 = multi_format == "mp4"
+    assert [s["codec_name"] for s in probe["streams"]] == ["h264"] + ["aac" if mp4 else "flac"] * 3
+    assert any("Hi-Res 校验通过" in line for line in logs) == (not mp4)
+    rates = (48000, 48000, 48000) if mp4 else (48000, 96000, 48000)
+    for i, (track, rate, stream) in enumerate(zip(tracks, rates, probe["streams"][1:])):
         assert int(stream["sample_rate"]) == rate
         assert stream["channels"] == 2
         assert stream["disposition"]["default"] == int(track.is_default)
-        assert stream["tags"]["title"] == f"{track.title} (FLAC {stream['bits_per_raw_sample']}bit/{rate}Hz)"
+        if mp4:
+            assert stream["tags"]["handler_name"] == track.title
+            assert stream["profile"] == "LC"
+            assert float(stream["start_time"]) == pytest.approx(0, abs=0.001)
+            assert float(stream["duration"]) == pytest.approx(2, abs=0.01)
+        else:
+            assert int(stream["bits_per_raw_sample"]) >= 24
+            assert stream["tags"]["title"] == f"{track.title} (FLAC {stream['bits_per_raw_sample']}bit/{rate}Hz)"
         data = _pcm(result, i)
-        assert len(data) == 2 * rate * 8
+        # AAC 的最后一帧可能补齐到 1024 个采样。
+        assert len(data) == pytest.approx(2 * rate * 8, abs=1024 * 8 if mp4 else 0)
         assert any(data[:rate * 8])
         assert any(data[-rate * 4:]) == (track.path != backing)
 
@@ -396,7 +515,7 @@ def test_multi_track_mux_uses_picture_duration_and_preserves_specs_and_order(tmp
     assert video_hash(video) == video_hash(result)
     with pytest.raises(ProcessingError, match="同一个文件"):
         run_pipeline(result, vocal, off_vocal_paths=[backing, harmony], multi_tracks=tracks,
-                     multi_name_template="{video_name}")
+                     multi_format=multi_format, multi_name_template="{video_name}")
 
 
 @pytest.mark.skipif(

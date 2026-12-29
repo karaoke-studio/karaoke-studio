@@ -19,7 +19,8 @@
 | `--video` | 字幕视频路径 |
 | `--on-audio` | 原唱无损音频路径 |
 | `--off-audio` | 伴奏音频路径，可重复指定 |
-| `--multi-track` | 将至少两条音频合并为一个 MKV。命令行不传此项时始终分别导出 |
+| `--multi-track` | 将至少两条音频封装为一个视频。命令行不传此项时始终分别导出 MKV |
+| `--multi-format` | 配合 `--multi-track` 选择 `mkv`（默认，FLAC）或 `mp4`（兼容播放，AAC） |
 | `--default-track` | 多音轨默认播放的音轨编号，从 1 开始。原唱在前，伴奏按参数顺序排列，默认第 1 轨 |
 | `--multi-name-template` | 多音轨文件名模板，仅支持 `{video_name}`，默认 `{video_name}_multi` |
 | `--output-dir` | 输出目录，默认用字幕视频所在目录 |
@@ -65,13 +66,13 @@ python -m krok_helper `
   --off-name-template "{video_name}_inst_master"
 ```
 
-在第一个示例的命令末尾追加 `--multi-track --default-track 2`，会得到一个默认播放伴奏的双音轨 MKV。没显式传命名参数或 FFmpeg 目录时，命令行会先读本地保存的设置，读不到再用内置默认值。
+在第一个示例的命令末尾追加 `--multi-track --default-track 2`，会得到一个默认播放伴奏的双音轨 MKV。再加上 `--multi-format mp4` 可导出双音轨 MP4。命令行不沿用界面的导出方式。没显式传命名参数或 FFmpeg 目录时，命令行会先读本地保存的设置，读不到再用内置默认值。
 
 ---
 
 ## 2. 输出命名规则
 
-实现在 [`krok_helper/pipeline.py`](../krok_helper/pipeline.py)。输出一律是 `.mkv`。
+实现在 [`krok_helper/pipeline.py`](../krok_helper/pipeline.py)。下列命名模式适用于分别导出的 MKV。
 
 | 模式 | 行为 |
 |---|---|
@@ -87,7 +88,9 @@ python -m krok_helper `
 
 **多音轨导出**使用独立模板，按画面时长补静音或裁尾，片头片尾设置应用于每条音轨。分别导出时仍保留原有时长策略，视频与音频时长相差超过 2 秒会告警但继续处理。
 
-每条音频分别处理为立体声 FLAC，最低采样率为 48 kHz。音轨标题中的位深和采样率由 FFprobe 读取对齐后的 FLAC 得到，无法确认的规格会省略。保留视频、字幕和附件，丢弃原有音轨与数据流。
+两种 MKV 均保留视频、字幕和附件，丢弃原有音轨与数据流。音轨标题中的位深和采样率取自对齐后的 FLAC。替换目标文件前，FFprobe 会检查成片的音轨数量及每轨规格，要求立体声 FLAC、至少 24 bit 和 48 kHz。无法确认规格或校验失败时保留旧文件。
+
+多音轨 MP4 与多音轨 MKV 共用模板，扩展名随格式自动切换。MP4 复制主视频，不带独立字幕和附件。对齐后的音频在封装时编码为 AAC-LC 立体声，每轨目标 320 kbps、48 kHz，不属于 Hi-Res。
 
 ---
 

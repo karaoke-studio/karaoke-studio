@@ -25,6 +25,14 @@ def square_pixel_size(width: int, height: int, sample_aspect: float | None) -> t
     return width, int(height / sample_aspect / 2 + 0.5) * 2
 
 
+@dataclass(frozen=True)
+class AudioStreamInfo:
+    codec: str | None
+    sample_rate: int | None
+    bits_per_sample: int | None
+    channels: int | None
+
+
 @dataclass
 class MediaInfo:
     path: Path
@@ -55,6 +63,8 @@ class MediaInfo:
     audio_bits_per_sample: int | None = None
     # 容器可能因旧音轨较长而超出画面时长。
     video_duration: float | None = None
+    # 按封装顺序保留每条音轨的编码规格，单轨调用方仍可直接读取上面的首轨字段。
+    audio_tracks: tuple[AudioStreamInfo, ...] = ()
 
     @property
     def display_size(self) -> tuple[int, int]:

@@ -81,7 +81,7 @@ class OnVocalSink(Protocol):
 class PublishVideoSink(Protocol):
     """能接收第 6 步混流好的成片，用于第 7 步 B 站投稿。"""
 
-    def accept_publish_videos(self, paths: Sequence[Path]) -> int:
+    def accept_publish_videos(self, paths: Sequence[Path], *, hires: bool = True) -> int:
         """把成片作为分P放进第 7 步投稿，并切到第 7 步；返回实际放入的个数。"""
         ...
 

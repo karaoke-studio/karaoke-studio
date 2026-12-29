@@ -14,7 +14,7 @@ from krok_helper.linux_environment import (
     needs_linux_library_path_cleanup,
 )
 from krok_helper.macos_environment import macos_shell_path
-from krok_helper.models import MediaInfo
+from krok_helper.models import AudioStreamInfo, MediaInfo
 from krok_helper.messages import SourceMessage
 from krok_helper.types import Logger
 
@@ -185,18 +185,23 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
     except (TypeError, ValueError):
         duration = 0.0
 
-    sample_rate = None
-    audio_bits_per_sample = None
-    channels = None
-    if audio_streams:
-        first_audio = audio_streams[0]
-        sample_rate = _to_int(first_audio.get("sample_rate"))
-        channels = _to_int(first_audio.get("channels"))
+    def _audio_track(stream: dict) -> AudioStreamInfo:
+        # sample_fmt 是解码后的存储格式，不能用它推断编码位深。
+        depth = None
         for key in ("bits_per_raw_sample", "bits_per_sample"):
-            bits = _to_int(first_audio.get(key))
+            bits = _to_int(stream.get(key))
             if bits and bits > 0:
-                audio_bits_per_sample = bits
+                depth = bits
                 break
+        return AudioStreamInfo(
+            codec=str(stream.get("codec_name") or "").strip().lower() or None,
+            sample_rate=_to_int(stream.get("sample_rate")),
+            bits_per_sample=depth,
+            channels=_to_int(stream.get("channels")),
+        )
+
+    audio_tracks = tuple(_audio_track(stream) for stream in audio_streams)
+    first_audio = audio_tracks[0] if audio_tracks else None
 
     video_duration = None
     video_width = None
@@ -254,9 +259,10 @@ def probe_media(ffprobe_path: str, media_path: Path) -> MediaInfo:
         video_streams=len(video_streams),
         audio_streams=len(audio_streams),
         subtitle_streams=len(subtitle_streams),
-        sample_rate=sample_rate,
-        channels=channels,
-        audio_bits_per_sample=audio_bits_per_sample,
+        audio_tracks=audio_tracks,
+        sample_rate=first_audio.sample_rate if first_audio else None,
+        channels=first_audio.channels if first_audio else None,
+        audio_bits_per_sample=first_audio.bits_per_sample if first_audio else None,
         video_duration=video_duration,
         video_width=video_width,
         video_height=video_height,
