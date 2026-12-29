@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import subprocess
 import time
+from functools import partial
 from pathlib import Path
 from typing import Callable, Protocol, Sequence, runtime_checkable
 
@@ -63,7 +64,7 @@ from krok_helper.config import FFMPEG_DIR_PLACEHOLDER
 from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import terminate_process
 from krok_helper.hires.tracks import TrackControls
-from krok_helper.localization import localized_processing_message, tr
+from krok_helper.localization import LocalizedText, localized_processing_message
 from krok_helper.media_formats import HIRES_AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
 from krok_helper.notifications import play_completion_sound
 from krok_helper.pipeline import (
@@ -88,9 +89,8 @@ HIRES_OUTPUT_KEY = "hires"
 __all__ = ["CardFlipOverlay", "CornerBadge", "DropZoneCard", "HiResHost", "HiResPage"]
 
 
-def _t(source: str, **values) -> str:
-    text = tr("HiRes", source)
-    return text.format(**values) if values else text
+def _t(source: str, /, **values) -> LocalizedText:
+    return LocalizedText("HiRes", source, **values)
 
 
 @runtime_checkable
@@ -1314,7 +1314,7 @@ class HiResPage(QWidget):
         if self.track_controls.multi_format == "mp4":
             hint = "至少放入两条音频。MP4 兼容播放 · 非 Hi-Res（AAC-LC 320 kbps，48 kHz 立体声）。"
         elif multi:
-            hint = "至少放入两条音频，导出一个可切换音轨的 MKV。送入投稿时只占一个分 P。"
+            hint = "至少放入两条音频，导出一个可切换音轨的 MKV。"
         else:
             hint = "至少放入一条音频；字幕视频决定输出文件名和输出目录。"
         self.material_hint.setText(_t(hint))
@@ -1441,7 +1441,9 @@ class HiResPage(QWidget):
         self.hires_start_button.setEnabled(False)
         self.hires_cancel_button.setEnabled(True)
         self.hires_progress.setRange(0, 0)
-        total = 1 if args["multi_tracks"] else len(args["off_vocal_paths"]) + int(args["on_vocal_path"] is not None)
+        # 分别导出也可能只生成一个 MKV，完成时沿用启动任务时的选择。
+        multi_format = args["multi_format"] if args["multi_tracks"] is not None else None
+        total = 1 if multi_format is not None else len(args["off_vocal_paths"]) + int(args["on_vocal_path"] is not None)
         self._set_hires_status("处理中…" if total < 2 else "处理中…（共 {total} 个输出）", total=total)
         self._set_hires_status_color("processing")
 
@@ -1455,7 +1457,7 @@ class HiResPage(QWidget):
 
         task = self._register_task(BackgroundTask(runner))
         task.log_message.connect(self._append_hires_log)
-        task.task_succeeded.connect(self._finish_hires_success)
+        task.task_succeeded.connect(partial(self._finish_hires_success, multi_format=multi_format))
         task.task_failed.connect(self._finish_hires_failure)
         task.start()
 
@@ -1463,7 +1465,7 @@ class HiResPage(QWidget):
         timestamp = time.strftime("%H:%M:%S")
         self.hires_log.appendPlainText(f"[{timestamp}] {message}")
 
-    def _finish_hires_success(self, outputs: object) -> None:
+    def _finish_hires_success(self, outputs: object, *, multi_format: str | None = None) -> None:
         was_cancelled = self._hires_cancel_requested
         self._hires_process = None
         self.hires_progress.setRange(0, 1)
@@ -1480,13 +1482,28 @@ class HiResPage(QWidget):
         self._set_hires_status_color("success")
         self._reset_hires_cancel_state()
         paths = [Path(path) for path in outputs] if isinstance(outputs, list) else [Path(str(outputs))]
-        # 用户可以在后台封装时切换方式。第 6 步只有通过校验的 MKV 才交接为 Hi-Res。
-        hires = all(path.suffix.lower() == ".mkv" for path in paths)
-        title = _t("Hi-Res 导出完成") if hires else _t("多音轨 MP4 导出完成（非 Hi-Res）")
         lines = "\n".join(str(path) for path in paths)
         play_completion_sound()
         from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import fluent_choice, fluent_info
 
+        if multi_format is not None:
+            title = (
+                _t("多音轨 MP4 导出完成（非 Hi-Res）")
+                if multi_format == "mp4" else _t("多音轨 MKV 导出完成（Hi-Res）")
+            )
+            choice = fluent_choice(
+                self,
+                title,
+                _t("文件已成功导出：\n{lines}", lines=lines),
+                [_t("打开输出目录"), _t("关闭")],
+                default=1,
+                copyable=True,
+            )
+            if choice == 0:
+                open_in_explorer(paths[0].parent)
+            return
+
+        title = _t("Hi-Res 导出完成")
         if not self._host.is_publish_module_visible():
             # 只有一个按钮：fluent_choice 至少要两个，给一个会抛 ValueError。
             fluent_info(
@@ -1505,7 +1522,7 @@ class HiResPage(QWidget):
             copyable=True,
         )
         if choice == 0:
-            self._host.accept_publish_videos(paths, hires=hires)
+            self._host.accept_publish_videos(paths, hires=True)
 
     def _finish_hires_failure(self, message: str) -> None:
         was_cancelled = self._hires_cancel_requested

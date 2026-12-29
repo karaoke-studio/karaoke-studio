@@ -1016,7 +1016,7 @@ class SettingsDialogs(QObject):
         publish_module_card = SettingCard(
             FIF.SEND,
             "显示 B 站投稿模块",
-            "开启后工作流栏显示第 7 步「B 站投稿」，Hi-Res 混流完成后也可直接送去投稿。"
+            "开启后工作流栏显示第 7 步「B 站投稿」，第 6 步「分别导出」的成片可直接送去投稿。"
             "关闭只隐藏入口，投稿设置和登录状态保留。",
             modules_group,
         )

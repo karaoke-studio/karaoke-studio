@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from PyQt6.QtCore import QMimeData, QPointF, Qt, QUrl
+from PyQt6.QtCore import QEvent, QMimeData, QPointF, Qt, QUrl
 from PyQt6.QtGui import QDropEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog
@@ -187,8 +187,7 @@ def test_mux_status_and_materials_survive_theme_switches(page):
 
 
 def test_retranslate_while_muxing_keeps_inputs_task_and_log(page, tmp_path, monkeypatch):
-    import json
-    from krok_helper.hires import page as hires
+    from krok_helper import localization
 
     widget, _ = page
     video = tmp_path / "原唱音频.mp4"
@@ -205,12 +204,12 @@ def test_retranslate_while_muxing_keeps_inputs_task_and_log(page, tmp_path, monk
     widget._set_hires_status("处理中…（共 {total} 个输出）", total=2)
     widget.hires_start_button.setEnabled(False)
     widget.hires_log.setPlainText("FFmpeg\n原始日志")
-    entries = json.loads((PAGE.parents[1] / "assets/i18n/hires.json").read_text(encoding="utf-8"))["HiRes"]
-    for index in (0, 1):
-        monkeypatch.setattr(hires, "tr", lambda ctx, source: entries[source][index])
+    for language in ("en_US", "ja_JP"):
+        catalog = localization.load_catalog(language)
+        monkeypatch.setattr(localization, "_catalog", catalog)
         widget.retranslate_ui()
-        assert widget.hires_status_label.text() == entries["处理中…（共 {total} 个输出）"][index].format(total=2)
-        assert widget.on_vocal_zone.title_label.text() == entries["原唱音频"][index]
+        assert widget.hires_status_label.text() == catalog["HiRes"]["处理中…（共 {total} 个输出）"].format(total=2)
+        assert widget.on_vocal_zone.title_label.text() == catalog["HiRes"]["原唱音频"]
         assert widget.off_vocal_zone.name_label.text() == tracks[1].name
         assert widget.video_zone.name_label.text() == video.name
         assert widget.video_zone.path_label.text() == str(tmp_path)
@@ -317,6 +316,7 @@ def test_multi_track_order_default_names_and_language_follow_the_sources(page, t
         assert controls.mode.currentData() == multi_format
         assert multi_format.upper() in controls.mode.currentText()
         assert ("AAC-LC" in widget.material_hint.text()) == (multi_format == "mp4")
+        assert "投稿" not in widget.material_hint.text() and "Bilibili" not in widget.material_hint.text()
         assert editor.rows[harmony].name.text() == "上移"
         assert editor.rows[harmony].up.toolTip() == localization.tr("HiRes", "上移")
         assert editor.rows[vocal].name.placeholderText() == localization.tr("MediaProcessing", "原唱")
@@ -451,30 +451,77 @@ def test_the_shell_still_satisfies_the_workflow_contract() -> None:
 
 
 @pytest.mark.parametrize("publish_visible", [False, True])
-@pytest.mark.parametrize("suffix", [".mkv", ".mp4"])
-def test_finishing_an_export_shows_the_completion_dialog(page, tmp_path, monkeypatch, publish_visible, suffix):
-    """第 7 步隐藏时只给「确定」：单按钮必须走 fluent_info，fluent_choice 至少要两个按钮。"""
+@pytest.mark.parametrize("mode", ["separate", "mkv", "mp4"])
+def test_export_completion_uses_the_started_mode(page, tmp_path, monkeypatch, qtbot, publish_visible, mode):
+    """三种任务都只导出一个文件，完成前切换模式也不应改变交接行为。"""
     from krok_helper.hires import page as hires
     from krok_helper.subtitle_render.frontend.dialogs import fluent_dialogs
 
     widget, calls = page
     widget._host.is_publish_module_visible = lambda: publish_visible
+    video, vocal, backing = (tmp_path / name for name in ("字幕.mp4", "原唱.wav", "伴奏.wav"))
+    for path in (video, vocal, backing):
+        path.touch()
+    widget.set_video_path(video)
+    widget.set_on_vocal_path(vocal)
+    if mode != "separate":
+        widget.set_off_vocal_path(backing)
+    combo = widget.track_controls.mode
+    combo.setCurrentIndex(combo.findData(mode))
+    output = tmp_path / "导出" / ("成片.mp4" if mode == "mp4" else "成片.mkv")
+    monkeypatch.setattr(hires, "run_pipeline", lambda **kwargs: [output])
     monkeypatch.setattr(hires, "play_completion_sound", lambda: None)
-    shown: list = []
-    monkeypatch.setattr(fluent_dialogs, "fluent_info", lambda *a, **k: shown.append(("info", a[2], a[1])))
+    opened, shown = [], []
+    monkeypatch.setattr(hires, "open_in_explorer", opened.append)
 
-    def choice(parent, title, content, buttons, **kwargs):
-        assert len(buttons) >= 2
-        shown.append(("choice", content, title))
+    def show(parent, title, content, buttons=None, **kwargs):
+        shown.append((title, content, buttons))
         return 0
 
-    monkeypatch.setattr(fluent_dialogs, "fluent_choice", choice)
-    output = tmp_path / f"成片{suffix}"
-    widget.track_controls.mode.setCurrentIndex(2 if suffix == ".mkv" else 0)
+    monkeypatch.setattr(fluent_dialogs, "fluent_info", show)
+    monkeypatch.setattr(fluent_dialogs, "fluent_choice", show)
+    widget.hires_start_button.click()
+    combo.setCurrentIndex(combo.findData("mkv" if mode == "separate" else "separate"))
+    qtbot.waitUntil(lambda: widget._task is None)
 
-    widget._finish_hires_success([str(output)])
+    assert len(shown) == 1
+    title, content, buttons = shown[0]
+    assert str(output) in content
+    if mode == "separate":
+        assert title == "Hi-Res 导出完成"
+        assert buttons == (["去 B 站投稿", "确定"] if publish_visible else None)
+        assert calls == ([("publish", [output], True)] if publish_visible else [])
+        assert not opened
+    else:
+        assert mode.upper() in title and ("非 Hi-Res" in title) == (mode == "mp4")
+        assert "投稿" not in content
+        assert buttons == ["打开输出目录", "关闭"]
+        assert opened == [output.parent]
+        assert not calls
 
-    assert [kind for kind, _, _ in shown] == (["choice"] if publish_visible else ["info"])
-    assert str(output) in shown[0][1]
-    assert ("非 Hi-Res" in shown[0][2]) == (suffix == ".mp4")
-    assert (("publish", [output], suffix == ".mkv") in calls) is publish_visible
+
+def test_multi_track_completion_can_be_retranslated_and_closed_without_opening(page, tmp_path, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.hires import page as hires
+    from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import FluentMessageDialog
+
+    widget, calls = page
+    output = tmp_path / "原唱{title}.mkv"
+    monkeypatch.setattr(hires, "play_completion_sound", lambda: None)
+    monkeypatch.setattr(hires, "open_in_explorer", calls.append)
+
+    def dismiss(dialog):
+        for language in ("en_US", "ja_JP", "zh_CN"):
+            catalog = None if language == "zh_CN" else localization.load_catalog(language)
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            QApplication.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+            assert dialog.titleLabel.text() == localization.tr("HiRes", "多音轨 MKV 导出完成（Hi-Res）")
+            assert dialog.content == localization.tr("HiRes", "文件已成功导出：\n{lines}").format(lines=output)
+            assert dialog.yesButton.text() == localization.tr("HiRes", "打开输出目录")
+            assert dialog.cancelButton.text() == localization.tr("HiRes", "关闭")
+        dialog.cancelButton.click()
+        return dialog.result()
+
+    monkeypatch.setattr(FluentMessageDialog, "exec", dismiss)
+    widget._finish_hires_success([output], multi_format="mkv")
+    assert not calls

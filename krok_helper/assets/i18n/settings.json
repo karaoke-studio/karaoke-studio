@@ -676,9 +676,9 @@
     ],
     "工作流模块": ["Workflow modules", "ワークフローのモジュール"],
     "显示 B 站投稿模块": ["Show the Bilibili upload module", "Bilibili 投稿モジュールを表示"],
-    "开启后工作流栏显示第 7 步「B 站投稿」，Hi-Res 混流完成后也可直接送去投稿。关闭只隐藏入口，投稿设置和登录状态保留。": [
-      "When on, the workflow bar shows step 7 (Bilibili upload), and finished Hi-Res mixes can be sent straight to it. Turning it off only hides the entry; your upload settings and sign-in are kept.",
-      "オンにすると、ワークフローバーにステップ7「Bilibili 投稿」が表示され、Hi-Res ミックスの完了後にそのまま投稿へ送れます。オフにしても入口が隠れるだけで、投稿の設定とログイン状態は保持されます。"
+    "开启后工作流栏显示第 7 步「B 站投稿」，第 6 步「分别导出」的成片可直接送去投稿。关闭只隐藏入口，投稿设置和登录状态保留。": [
+      "Show step 7 (Bilibili upload) in the workflow bar and send videos directly from “Separate files” in step 6. Hiding it keeps your upload settings and sign-in.",
+      "オンにすると、ワークフローバーにステップ7「Bilibili 投稿」が表示され、ステップ6の「個別に出力」で作成した動画をそのまま投稿へ送れます。オフにしても投稿設定とログイン状態は保持されます。"
     ]
   }
 }
