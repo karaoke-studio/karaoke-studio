@@ -15,6 +15,7 @@ ASSET_NAME = "KaraokeStudio-macos.zip"
 FEED_NAME = "KaraokeStudio-macos-appcast.xml"
 DELTA_ASSET_NAME = "KaraokeStudio-macos-deltas.zip"
 DELTA_NS = "urn:lin-k-lyrics:macos-deltas:1"
+# TODO: Remove parsing and generation of the legacy direct patch indexes.
 # Clients up to 5.1.0 discard the whole "deltas" index if one baseline has another major or
 # minor version, so those baselines are listed in a second index that they do not read.
 DELTA_INDEXES = (f"{{{DELTA_NS}}}deltas", f"{{{DELTA_NS}}}crossDeltas")
@@ -54,6 +55,9 @@ class MacFeed:
     archive_url: str
     deltas: tuple[MacDelta, ...] = ()
     delta_container_length: int = 0
+    # Keep signed JSON opaque until the installed public key is available.
+    chain: str = ""
+    chain_signature: str = ""
 
     @classmethod
     def from_dict(cls, value: dict) -> MacFeed:
@@ -130,7 +134,10 @@ def parse_feed(data: bytes, *, tag: str, version: str) -> MacFeed:
             # The optional optimization must not invalidate the signed full
             # enclosure understood by existing clients.
             deltas, container_length = (), 0
-    return MacFeed(version, build, length, signature, url, deltas, container_length)
+    chain = item.find(f"{{{DELTA_NS}}}chain")
+    return MacFeed(version, build, length, signature, url, deltas, container_length,
+                   (chain.text or "") if chain is not None else "",
+                   chain.get("signature", "") if chain is not None else "")
 
 
 def render_feed(feed: MacFeed, *, delta: MacDelta | None = None, delta_url: str = "", include_index: bool = True) -> bytes:
@@ -154,6 +161,9 @@ def render_feed(feed: MacFeed, *, delta: MacDelta | None = None, delta_url: str 
             f"{{{SPARKLE_NS}}}deltaFrom": macos_versions(delta.from_version)[1],
             f"{{{SPARKLE_NS}}}edSignature": delta.signature,
         })
+    if include_index and feed.chain:
+        ET.register_namespace("lk", DELTA_NS)
+        ET.SubElement(item, f"{{{DELTA_NS}}}chain", {"signature": feed.chain_signature}).text = feed.chain
     if include_index and feed.deltas:
         ET.register_namespace("lk", DELTA_NS)
         minor = feed.version.split(".")[:2]

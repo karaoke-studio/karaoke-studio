@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from PyQt6.QtWidgets import QWidget
 
 from krok_helper.updater import macos_controller
@@ -105,7 +106,6 @@ def test_delta_and_full_downloads_have_distinct_native_resources():
     assert native.resource_url(True) == native.delta_url
     assert native.resource_url(False) == native.archive_url
     native.delta_url = None
-    import pytest
     with pytest.raises(ValueError):
         native.resource_url(True)
 
@@ -138,13 +138,15 @@ def test_qt_cancellation_closes_cache_server_and_native_cycle_once(monkeypatch):
     assert errors == [""]
 
 
-def test_delta_failure_cleans_up_before_download_and_starts_full_cycle_only_when_ready(monkeypatch):
+@pytest.mark.parametrize("rebuilt", [False, True])
+def test_delta_failure_cleans_up_before_download_and_starts_full_cycle_only_when_ready(monkeypatch, rebuilt):
     monkeypatch.setattr(macos_controller, "find_host_bundle", lambda: Path("/unused/Test.app"))
     parent = QWidget()
     controller = macos_controller.MacUpdateController(parent, can_install=lambda: True, prepare_relaunch=lambda: None)
     events = []
     feed = object()
-    controller.prepared = SimpleNamespace(delta=object(), feed=feed, close=lambda: events.append("cache"))
+    controller.prepared = SimpleNamespace(delta=None if rebuilt else object(), rebuilt=object() if rebuilt else None,
+                                          feed=feed, close=lambda: events.append("cache"))
     controller.native = SimpleNamespace(retry_full=True, close=lambda: events.append("native"))
     controller.server = SimpleNamespace(close=lambda: events.append("server"))
     worker = SimpleNamespace(
@@ -164,7 +166,7 @@ def test_delta_failure_cleans_up_before_download_and_starts_full_cycle_only_when
 
     # Only completion of the independent full download may create a new native
     # session. Until then there is no Sparkle request whose timeout can expire.
-    full = SimpleNamespace(delta=None, delta_archive=None, archive=Path("/cached/full.zip"),
+    full = SimpleNamespace(delta=None, delta_archive=None, rebuilt=None, archive=Path("/cached/full.zip"),
                            feed=SimpleNamespace(build_version="4.3.7003"), close=lambda: events.append("full cache"))
     worker.prepared = full
     def serve(prepared):
