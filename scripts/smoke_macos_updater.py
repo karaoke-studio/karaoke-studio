@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.build_macos_appcast import sign_archive
+from krok_helper.updater.macos_chain import Chain, Hop
 from krok_helper.updater.macos_feed import parse_feed
 from scripts.prepare_macos_updater import configure_bundle, sign_bundle
 
@@ -221,6 +222,19 @@ def wait_for_installer(identifier: str) -> None:
     raise RuntimeError("The smoke app's Sparkle installer is still running")
 
 
+def check_chain_requests(chain: Chain, requests: list[tuple[str, str]], *, mode: str) -> None:
+    """Check each fixture's exact byte range, regardless of concurrent request order."""
+    assert len(chain.hops) == 2
+    expected = [
+        (f'/deltas/v{hop.version}', f'bytes={hop.delta.offset}-{hop.delta.offset + hop.delta.length - 1}')
+        for hop in chain.hops
+    ]
+    # A bad first patch can stop the second worker before it sends its request.
+    if mode == 'tampered' and len(requests) == 1:
+        expected = expected[:1]
+    assert sorted(requests) == sorted(expected), (requests, expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk-dir", type=Path)
@@ -295,7 +309,7 @@ def main():
             def do_GET(self):
                 if self.path in containers:
                     container = containers[self.path]
-                    delta_requests.append(self.headers.get('Range'))
+                    delta_requests.append((self.path, self.headers.get('Range', '')))
                     start, end = map(int, self.headers['Range'][6:].split('-'))
                     self.send_response(206)
                     self.send_header('Content-Length', str(end - start + 1))
@@ -390,7 +404,6 @@ def main():
         config['reject_recovery'] = False
         mode = args.delta or ('tampered' if args.cancel_fallback else 'valid' if args.container or args.chain else None)
         if args.chain:
-            from krok_helper.updater.macos_chain import Chain, Hop
             from krok_helper.updater.macos_feed import MacDelta, render_feed
             from scripts.build_macos_appcast import sign_file
             from scripts.build_macos_deltas import extend_chain, pack_deltas, sign_chain
@@ -468,6 +481,8 @@ def main():
                 assert not error.exists() and not marker.exists() and not prepared.exists()
                 assert plistlib.loads(old_plist.read_bytes())['CFBundleVersion'] == '1.0.0'
                 assert len(archive_requests) - initial_requests == 1
+                if args.chain:
+                    check_chain_requests(previous, delta_requests, mode=mode)
                 cancelled_ok = True
                 print('PASS: cancelling full fallback retained the old app, did not install or restart, and exited cleanly.', flush=True)
                 return
@@ -497,11 +512,11 @@ def main():
                 expected_requests = 0 if mode == 'valid' else 1
                 assert len(archive_requests) - initial_requests == expected_requests, archive_requests
                 if args.chain:
-                    assert len(delta_requests) == 2, delta_requests
-                    print(f"PASS: two adjacent deltas ({mode}), full downloads={expected_requests}.", flush=True)
+                    check_chain_requests(previous, delta_requests, mode=mode)
+                    print(f"PASS: chain ({mode}), patch requests={len(delta_requests)}, full downloads={expected_requests}.", flush=True)
                 else:
                     if args.container:
-                        assert len(delta_requests) == 1 and delta_requests[0].startswith('bytes='), delta_requests
+                        assert len(delta_requests) == 1 and delta_requests[0][1].startswith('bytes='), delta_requests
                     print(f"PASS: native delta {mode}; container={args.container}; full downloads={expected_requests}.", flush=True)
             print("PASS: signed cached update installed and relaunched; host prepared before termination (host exit 0).")
         finally:

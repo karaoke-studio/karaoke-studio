@@ -59,6 +59,28 @@ def test_baselines_of_another_minor_stay_out_of_the_index_older_clients_read():
     assert ET.fromstring(only_older).find(f'./channel/item/{{{DELTA_NS}}}deltas') is None
 
 
+def test_chain_smoke_allows_early_stop_only_after_requesting_the_damaged_patch():
+    from krok_helper.updater.macos_chain import Chain, Hop
+    from scripts.smoke_macos_updater import check_chain_requests
+
+    chain = Chain('1.0.1', (
+        Hop('1.0.0.1', 100, MacDelta('1.0.0', 10, 'sig', offset=30)),
+        Hop('1.0.1', 120, MacDelta('1.0.0.1', 20, 'sig', offset=40)),
+    ))
+    first = ('/deltas/v1.0.0.1', 'bytes=30-39')
+    second = ('/deltas/v1.0.1', 'bytes=40-59')
+    # The second worker can start before the first detects corruption, or be cancelled.
+    check_chain_requests(chain, [first], mode='tampered')
+    for mode in ('valid', 'baseline', 'tampered'):
+        check_chain_requests(chain, [second, first], mode=mode)
+    for mode in ('valid', 'baseline'):
+        with pytest.raises(AssertionError):
+            check_chain_requests(chain, [first], mode=mode)
+    for requests_seen in ([], [second], [first, first], [(first[0], 'bytes=0-9')]):
+        with pytest.raises(AssertionError):
+            check_chain_requests(chain, requests_seen, mode='tampered')
+
+
 @pytest.fixture
 def origin(monkeypatch):
     data = bytes(range(256)) * 1024
