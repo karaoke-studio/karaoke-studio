@@ -1034,50 +1034,44 @@ class KrokHelperQtApp(QMainWindow):
 
         self.workflow_bar = CardWidget(radius=10, padding=(12, 8, 12, 8), spacing=0)
         self.workflow_bar.setObjectName("WorkflowBar")
-        self.workflow_bar.setFixedHeight(80)
         self._workflow_bar_layout = self.workflow_bar.createHBoxLayout()
-        self._workflow_bar_layout.setContentsMargins(10, 8, 10, 8)
-        self._workflow_bar_layout.setSpacing(10)
         self._workflow_bar_layout.addWidget(self.workflow_stepper, 1)
+        self._workflow_bar_layout.addSpacing(2)
 
         from krok_helper.project_folder_ui import ProjectFolderChip
 
-        self.project_folder_chip = ProjectFolderChip(self.workflow_bar)
-        self._workflow_bar_layout.addWidget(self.project_folder_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.project_folder_chip = ProjectFolderChip(
+            self.workflow_bar, suggested_name=lambda: self.video_download_page.suggested_project_folder_name()
+        )
 
         self.workflow_reset_button = TransparentToolButton(FIF.ROTATE)
         self.workflow_reset_button.setObjectName("WorkflowResetButton")
-        self.workflow_reset_button.setFixedSize(48, 48)
-        self.workflow_reset_button.setIconSize(QSize(18, 18))
         self.workflow_reset_button.clicked.connect(self._reset_workflow)
-        self._workflow_bar_layout.addWidget(self.workflow_reset_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # 折叠/展开按钮：紧凑模式 ↔ 完整模式的开关，状态持久化到 settings.workflow_compact
         self.workflow_compact_button = TransparentToolButton(FIF.UP)
         self.workflow_compact_button.setObjectName("WorkflowCompactButton")
-        self.workflow_compact_button.setFixedSize(48, 48)
-        self.workflow_compact_button.setIconSize(QSize(16, 16))
         self.workflow_compact_button.clicked.connect(self._toggle_workflow_compact)
-        self._workflow_bar_layout.addWidget(self.workflow_compact_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.language_button = ToolButton(FIF.LANGUAGE)
         self.language_button.setObjectName("InterfaceLanguageButton")
-        self.language_button.setFixedSize(48, 48)
         self.language_button.clicked.connect(self._open_language_menu)
-        self._workflow_bar_layout.addWidget(self.language_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        # 界面语言统一在全局设置中切换，隐藏右上角快捷按钮。
-        self.language_button.hide()
 
         from krok_helper.theme_workbench import style_settings_button
 
         self.global_settings_button = TransparentToolButton(FIF.SETTING)
         self.global_settings_button.setObjectName("GlobalSettingsButton")
         style_settings_button(self.global_settings_button)
-        self._refresh_workflow_tool_labels()
-        self.global_settings_button.setFixedSize(48, 48)
-        self.global_settings_button.setIconSize(QSize(20, 20))
         self.global_settings_button.clicked.connect(self._settings_dialogs.open_global_settings)
-        self._workflow_bar_layout.addWidget(self.global_settings_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._workflow_tools = (
+            self.project_folder_chip, self.workflow_reset_button, self.workflow_compact_button,
+            self.language_button, self.global_settings_button,
+        )
+        for button in self._workflow_tools:
+            self._workflow_bar_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        # 界面语言统一在全局设置中切换，隐藏右上角快捷按钮。
+        self.language_button.hide()
+        self._apply_workflow_compact(bool(self.settings.workflow_compact))
 
         workflow_bar_container = QWidget()
         workflow_bar_shell = QVBoxLayout(workflow_bar_container)
@@ -1145,7 +1139,6 @@ class KrokHelperQtApp(QMainWindow):
             self._report_startup(92, "正在组装工作流页面")
 
         self.statusBar().hide()
-        self._apply_workflow_compact(bool(self.settings.workflow_compact))
         self._show_module(WORKFLOW_VIDEO_DOWNLOAD)
 
     def _install_page(self, module_id, page):
@@ -2264,35 +2257,19 @@ class KrokHelperQtApp(QMainWindow):
             button.setAccessibleName(label)
 
     def _apply_workflow_compact(self, compact: bool) -> None:
-        # 紧凑模式：bar 高度 80 → 44；同时收紧 bar 内边距、缩小右上角两个 48px 工具按钮，
-        # 否则 48 高的按钮会撑爆 44 高的 bar。stepper 自己负责步条内部缩小。
-        if not hasattr(self, "workflow_stepper"):
-            return
         self.workflow_stepper.setCompact(compact)
         self.workflow_bar.setFixedHeight(44 if compact else 80)
-        if hasattr(self, "_workflow_bar_layout") and self._workflow_bar_layout is not None:
-            if compact:
-                self._workflow_bar_layout.setContentsMargins(8, 4, 8, 4)
-                self._workflow_bar_layout.setSpacing(6)
-            else:
-                self._workflow_bar_layout.setContentsMargins(10, 8, 10, 8)
-                self._workflow_bar_layout.setSpacing(10)
-        button_size = 32 if compact else 48
+        margins = (8, 4, 8, 4) if compact else (10, 8, 10, 8)
+        self._workflow_bar_layout.setContentsMargins(*margins)
+        # 四个图标连同间距仍占原来三个工具的宽度（紧凑 114，展开 174）。
+        self._workflow_bar_layout.setSpacing(2 if compact else 3)
+        button_size = 26 if compact else 40
         icon_size = QSize(14, 14) if compact else QSize(18, 18)
-        if hasattr(self, "global_settings_button"):
-            self.global_settings_button.setFixedSize(button_size, button_size)
-            self.global_settings_button.setIconSize(icon_size)
-        if hasattr(self, "workflow_reset_button"):
-            self.workflow_reset_button.setFixedSize(button_size, button_size)
-            self.workflow_reset_button.setIconSize(icon_size)
-        if hasattr(self, "language_button"):
-            self.language_button.setFixedSize(button_size, button_size)
-            self.language_button.setIconSize(icon_size)
-        if hasattr(self, "workflow_compact_button"):
-            self.workflow_compact_button.setFixedSize(button_size, button_size)
-            self.workflow_compact_button.setIconSize(icon_size)
-            self.workflow_compact_button.setIcon(FIF.DOWN if compact else FIF.UP)
-            self._refresh_workflow_tool_labels()
+        for button in self._workflow_tools:
+            button.setIconSize(icon_size)
+            button.setFixedSize(button_size, button_size)
+        self.workflow_compact_button.setIcon(FIF.DOWN if compact else FIF.UP)
+        self._refresh_workflow_tool_labels()
 
     def _save_all_settings(self) -> Path:
         """把界面上的值收进 ``settings`` 并落盘。

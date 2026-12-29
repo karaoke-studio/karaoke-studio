@@ -178,6 +178,123 @@ def test_project_folder_is_not_restored_after_restart(tmp_path):
     assert restarted.recent_dirs() == [folder]
 
 
+def test_folder_button_keeps_the_seven_step_workflow_width(qapp, qtbot, tmp_path, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from qfluentwidgets import DotInfoBadge
+
+    from krok_helper.gui_qt import KrokHelperQtApp, VideoDownloadPage
+    from krok_helper.workflow import WORKFLOW_SUBTITLE_RENDER
+
+    monkeypatch.setattr(VideoDownloadPage, "_check_bilibili_login", lambda self, callback: None)
+    settings = AppSettings(show_bilibili_publish=True, project_folder={"root": str(tmp_path)})
+    window = KrokHelperQtApp(defer_pages=True, startup_settings=settings)
+    qtbot.addWidget(window)
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    window.show()
+    stepper = window.workflow_stepper
+    stepper.setStepStatus(WORKFLOW_SUBTITLE_RENDER, "Song.yurika · 未保存", dirty=True)
+    chip = window.project_folder_chip
+    badge = chip.findChild(DotInfoBadge)
+    folder = tmp_path / ("很长的作品名" * 10)
+    folder.mkdir()
+
+    # 原来不显示作品名时，三个工具按钮含间距分别占 114 / 174 px。
+    for compact, width, tools_width in ((True, 1728, 114), (False, 1180, 174), (True, 1180, 114)):
+        window.resize(width, 850)
+        window._apply_workflow_compact(compact)
+        qapp.processEvents()
+        assert stepper.width() >= window._workflow_bar_layout.contentsRect().width() - tools_width
+        assert chip.size() == window.workflow_reset_button.size()
+        layout = [item.geometry() for item in stepper._items if item.isVisible()]
+        assert len(layout) == 7
+        for active in (None, folder, None):
+            window.project_folder.set_active(active)
+            qapp.processEvents()
+            assert chip.isVisible() and not chip.text()
+            assert badge.isVisible() == (active is not None)
+            assert chip.rect().contains(badge.geometry())
+            assert [item.geometry() for item in stepper._items if item.isVisible()] == layout
+
+
+def test_folder_button_menu_opens_creates_reveals_closes_and_reopens(qapp, tmp_path, qtbot, monkeypatch):
+    from PyQt6.QtCore import QEvent
+
+    import krok_helper.project_folder_ui as ui
+    from krok_helper import localization
+
+    monkeypatch.setattr(localization, "_catalog", None)
+    folder = install_project_folder(SimpleNamespace(project_folder={"root": str(tmp_path)}), None)
+    chip = ui.ProjectFolderChip(suggested_name=lambda: "视频/标题")
+    qtbot.addWidget(chip)
+    menus = []
+
+    class CapturedMenu(ui.RoundMenu):
+        def exec(self, pos):
+            menus.append(self)
+
+    monkeypatch.setattr(ui, "RoundMenu", CapturedMenu)
+    monkeypatch.setattr(ui, "exec_modeless_dialog", lambda dialog: dialog.create_button.click())
+    monkeypatch.setattr(ui.QFileDialog, "getExistingDirectory", lambda *_args: str(tmp_path))
+    revealed = []
+    monkeypatch.setattr(ui, "open_in_explorer", revealed.append)
+
+    def actions():
+        chip.click()
+        return {a.text(): a for a in menus[-1].actions() if a.text()}
+
+    initial = actions()
+    assert set(initial) == {"新建作品文件夹…", "打开作品文件夹…"}
+    # 菜单会在点击时关闭，弹窗要等鼠标事件处理完才能进入嵌套事件循环。
+    menus[-1].close()
+    initial["新建作品文件夹…"].trigger()
+    assert folder.active_dir() is None
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    created = tmp_path / "视频／标题"
+    assert folder.active_dir() == created
+    active = actions()
+    assert menus[-1].findChild(ui.StrongBodyLabel).text() == created.name
+    assert menus[-1].findChild(ui.CaptionLabel).toolTip() == str(created)
+    active["在文件管理器中打开"].trigger()
+    assert revealed == [created]
+    active["关闭作品文件夹"].trigger()
+    assert folder.active_dir() is None
+    actions()["打开作品文件夹…"].trigger()
+    assert folder.active_dir() is None
+    qapp.processEvents()
+    assert folder.active_dir() == tmp_path
+    actions()
+    recent = menus[-1].findChild(ui.RoundMenu)
+    assert [a.toolTip() for a in recent.actions()] == [str(created)]
+    recent.actions()[0].trigger()
+    assert folder.active_dir() == created
+
+
+def test_folder_button_translates_live_without_changing_paths(qapp, qtbot, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QEvent
+
+    from krok_helper import localization
+    from krok_helper.project_folder_ui import ProjectFolderChip
+
+    folder = current_project_folder()
+    path = tmp_path / "新建 {name}"
+    path.mkdir()
+    chip = ProjectFolderChip()
+    qtbot.addWidget(chip)
+    for active in (path, None):
+        folder.set_active(active)
+        for code in ("en_US", "ja_JP", "zh_CN"):
+            catalog = None if code == "zh_CN" else localization.load_catalog(code)
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            qapp.sendEvent(chip, QEvent(QEvent.Type.LanguageChange))
+            tip = localization.tr("ProjectFolder", "新建或打开作品文件夹")
+            if active:
+                template = localization.tr("ProjectFolder", "作品文件夹：{name}\n{path}")
+                tip = template.format(name=path.name, path=path)
+            assert chip.toolTip() == chip.accessibleName() == tip
+            assert folder.active_dir() == active
+
+
 def test_output_card_keeps_own_setting_while_project_folder_shows(tmp_path, monkeypatch):
     from krok_helper.audio_processing.separation import widgets
 

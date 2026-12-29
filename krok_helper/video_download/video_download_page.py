@@ -1478,11 +1478,11 @@ class VideoDownloadPage(QWidget):
         card = PanelCard(parent, padding=(16, 16, 16, 14), spacing=10)
         layout = card.create_vbox()
         layout.addWidget(self._create_panel_title("作品文件夹"))
-        self.project_folder_panel = ProjectFolderPanel(self._suggested_project_folder_name, card)
+        self.project_folder_panel = ProjectFolderPanel(self.suggested_project_folder_name, card)
         layout.addWidget(self.project_folder_panel)
         return card
 
-    def _suggested_project_folder_name(self) -> str:
+    def suggested_project_folder_name(self) -> str:
         """新建作品文件夹时预填的名称：当前解析出的视频标题。"""
         task = self._current_task()
         return task.info.title if task is not None and task.info is not None else ""

@@ -1,4 +1,4 @@
-"""作品文件夹的界面：第 1 步左栏卡片、新建对话框与顶栏标签。
+"""作品文件夹的界面：第 1 步左栏卡片、新建对话框与顶栏按钮。
 
 状态与目录解析在 :mod:`krok_helper.project_folder`，这里只负责交互。
 """
@@ -23,13 +23,15 @@ from qfluentwidgets import (
     Action,
     BodyLabel,
     CaptionLabel,
+    DotInfoBadge,
     FluentIcon as FIF,
     LineEdit,
     PrimaryPushButton,
     PushButton,
     RoundMenu,
+    StrongBodyLabel,
     ToolButton,
-    TransparentPushButton,
+    TransparentToolButton,
 )
 
 from krok_helper.localization import LocalizedText, bind_text, refresh_bound_text
@@ -93,6 +95,7 @@ def choose_output_dir(parent: QWidget | None, key: str, title: str, current: str
 
 
 DIALOG_WIDTH = 520
+MENU_TEXT_WIDTH = 280
 
 
 class ProjectFolderCreateDialog(ModelessDialog):
@@ -230,6 +233,28 @@ def open_project_folder_interactive(parent: QWidget | None) -> Path | None:
     return folder.active_dir()
 
 
+def _folder_menu_header(menu: RoundMenu, active: Path) -> QWidget:
+    """在菜单里显示当前作品，长名称和路径保留首尾。"""
+    from krok_helper.theme_workbench import style_description
+
+    header = QWidget(menu)
+    layout = QVBoxLayout(header)
+    layout.setContentsMargins(0, 6, 0, 6)
+    layout.setSpacing(2)
+    name = StrongBodyLabel(header)
+    path = CaptionLabel(header)
+    style_description(path)
+    for label, value in ((name, active.name or str(active)), (path, str(active))):
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setText(label.fontMetrics().elidedText(value, Qt.TextElideMode.ElideMiddle, MENU_TEXT_WIDTH))
+        label.setToolTip(str(active))
+        layout.addWidget(label)
+    # RoundMenu 按控件当前大小分配菜单项，实际摆放时左右各内缩 16 px。
+    hint = header.sizeHint()
+    header.resize(hint.width() + 32, hint.height())
+    return header
+
+
 def build_project_folder_menu(
     parent: QWidget,
     *,
@@ -239,43 +264,53 @@ def build_project_folder_menu(
     """作品文件夹的操作菜单：最近使用、打开所在位置、关闭。"""
     folder = current_project_folder()
     menu = RoundMenu(parent=parent)
+    menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     active = folder.active_dir()
+    if active is not None:
+        if include_create_open:
+            menu.addWidget(_folder_menu_header(menu, active), selectable=False)
+        reveal = Action(FIF.FOLDER, _t("在文件管理器中打开"), menu)
+        reveal.triggered.connect(lambda _c=False: open_in_explorer(active))
+        menu.addAction(reveal)
+        menu.addSeparator()
+
     if include_create_open:
+        # 让菜单先处理完鼠标松开，避免弹窗的嵌套事件循环提前销毁菜单视图。
         create = Action(FIF.ADD, _t("新建作品文件夹…"), menu)
         create.triggered.connect(
-            lambda _c=False: create_project_folder_interactive(parent, suggested_name() if suggested_name else "")
+            lambda: create_project_folder_interactive(parent, suggested_name() if suggested_name else ""),
+            Qt.ConnectionType.QueuedConnection,
         )
         menu.addAction(create)
         open_action = Action(FIF.FOLDER, _t("打开作品文件夹…"), menu)
-        open_action.triggered.connect(lambda _c=False: open_project_folder_interactive(parent))
+        open_action.triggered.connect(
+            lambda: open_project_folder_interactive(parent), Qt.ConnectionType.QueuedConnection
+        )
         menu.addAction(open_action)
-        menu.addSeparator()
 
     recent = [path for path in folder.recent_dirs() if active is None or path != active]
     if recent:
         recent_menu = RoundMenu(_t("最近使用"), menu)
         recent_menu.setIcon(FIF.HISTORY.icon())
         for path in recent:
-            action = Action(FIF.FOLDER, path.name or str(path), recent_menu)
+            name = recent_menu.view.fontMetrics().elidedText(
+                path.name or str(path), Qt.TextElideMode.ElideMiddle, MENU_TEXT_WIDTH
+            )
+            action = Action(FIF.FOLDER, name, recent_menu)
             action.setToolTip(str(path))
             action.triggered.connect(lambda _c=False, p=path: folder.set_active(p))
             recent_menu.addAction(action)
         menu.addMenu(recent_menu)
-    else:
+    elif not include_create_open:
         empty = Action(FIF.HISTORY, _t("暂无最近使用的作品文件夹"), menu)
         empty.setEnabled(False)
         menu.addAction(empty)
 
-    menu.addSeparator()
-    reveal = Action(FIF.FOLDER, _t("在文件管理器中打开"), menu)
-    reveal.setEnabled(active is not None)
     if active is not None:
-        reveal.triggered.connect(lambda _c=False, p=active: open_in_explorer(p))
-    menu.addAction(reveal)
-    close = Action(FIF.CLOSE, _t("关闭作品文件夹"), menu)
-    close.setEnabled(active is not None)
-    close.triggered.connect(lambda _c=False: folder.clear())
-    menu.addAction(close)
+        menu.addSeparator()
+        close = Action(FIF.CLOSE, _t("关闭作品文件夹"), menu)
+        close.triggered.connect(folder.clear)
+        menu.addAction(close)
     return menu
 
 
@@ -373,37 +408,42 @@ class ProjectFolderPanel(QWidget):
             self.refresh()
 
 
-class ProjectFolderChip(TransparentPushButton):
-    """顶栏上的当前作品文件夹标签；没有作品文件夹时隐藏。"""
+class ProjectFolderChip(TransparentToolButton):
+    """常驻的作品文件夹入口。只用圆点标记打开状态，不让目录名挤占步条。"""
 
-    MAX_NAME_CHARS = 10
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        # qfluentwidgets 的按钮构造是重载分派，子类只能走 (parent) 这一种签名。
+    def __init__(self, parent: QWidget | None = None, *, suggested_name: Callable[[], str] | None = None) -> None:
         super().__init__(parent)
         self.setIcon(FIF.FOLDER)
         self.setObjectName("ProjectFolderChip")
+        self._suggested_name = suggested_name
         self._folder = current_project_folder()
+        self._badge = DotInfoBadge.success(self)
+        self._badge.setFixedSize(6, 6)
         self.clicked.connect(self._show_menu)
         self._folder.changed.connect(self.refresh)
         self.refresh()
 
     def refresh(self) -> None:
         active = self._folder.active_dir()
-        self.setVisible(active is not None)
+        self._badge.setVisible(active is not None)
         if active is None:
-            return
-        name = active.name or str(active)
-        if len(name) > self.MAX_NAME_CHARS:
-            name = name[: self.MAX_NAME_CHARS - 1] + "…"
-        self.setText(name)
-        tip = _t("作品文件夹：{path}", path=str(active))
+            tip = _t("新建或打开作品文件夹")
+        else:
+            tip = _t("作品文件夹：{name}\n{path}", name=active.name or str(active), path=str(active))
         self.setToolTip(tip)
         self.setAccessibleName(tip)
 
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._badge.move(
+            (self.width() + self.iconSize().width() - self._badge.width()) // 2,
+            (self.height() - self.iconSize().height() - self._badge.height()) // 2,
+        )
+
     def _show_menu(self) -> None:
-        menu = build_project_folder_menu(self, include_create_open=True)
-        menu.exec(self.mapToGlobal(QPoint(0, self.height())))
+        self.refresh()
+        menu = build_project_folder_menu(self, suggested_name=self._suggested_name, include_create_open=True)
+        menu.exec(self.mapToGlobal(QPoint(self.width() - menu.width(), self.height())))
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)

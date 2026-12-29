@@ -92,9 +92,13 @@
       "Once created or opened, every step saves its files here by default.",
       "作成または開くと、各ステップのファイルは既定でここに保存されます。"
     ],
-    "作品文件夹：{path}": [
-      "Project folder: {path}",
-      "作品フォルダー：{path}"
+    "新建或打开作品文件夹": [
+      "Create or open a project folder",
+      "作品フォルダーを新規作成または開く"
+    ],
+    "作品文件夹：{name}\n{path}": [
+      "Project folder: {name}\n{path}",
+      "作品フォルダー：{name}\n{path}"
     ],
     "只在当前作品里使用这个目录，关闭作品文件夹后恢复原设置。": [
       "This folder is used for the current project only. Your setting comes back when you close the project folder.",
