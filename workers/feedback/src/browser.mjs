@@ -1,6 +1,6 @@
 import { Batch, request, selectFiles } from './browser-upload.mjs';
 import { maxFiles, MiB } from './file-policy.mjs';
-import { parseSubmission } from './feedback.mjs';
+import { contactError, parseSubmission } from './feedback.mjs';
 import { initMarkdown, renderMarkdown } from './browser-markdown.mjs';
 
 const byId = id => document.getElementById(id);
@@ -24,12 +24,15 @@ function updateHints() {
   byId('writingGuide').textContent = t(kind + 'Guide');
   byId('fileSuggestion').textContent = t(kind + 'Files');
 }
-const nickname = send.elements.publicNickname;
-function updateConsent() {
-  send.elements.publicConsent.checked = false;
-  label(byId('consentText'), nickname.value.trim() ? 'nicknameConsent' : 'consent');
+const contact = send.elements.publicContact;
+function validateContact() {
+  const error = contactError(contact.value);
+  contact.setCustomValidity(error ? t(error) : '');
 }
-nickname.oninput = updateConsent;
+contact.oninput = () => {
+  send.elements.publicConsent.checked = false;
+  validateContact();
+};
 function translate() {
   document.documentElement.lang = language.value === 'zh' ? 'zh-CN' : language.value;
   document.title = 'Lin-K · ' + t('center');
@@ -45,6 +48,7 @@ function translate() {
   byId('preview').setAttribute('aria-label', t('previewName'));
   byId('preview').dataset.empty = t('emptyPreview');
   document.querySelector('nav').setAttribute('aria-label', t('center'));
+  validateContact();
   updateHints();
   updateCounts();
   updateRows();
@@ -380,7 +384,7 @@ cancel.onclick = () => {
 };
 addEventListener('pagehide', stop);
 
-const safeToRetry = ['invalid_fields', 'invalid_nickname', 'invalid_link', 'too_large', 'rate_limited', 'consent_required', 'attachments_incomplete'];
+const safeToRetry = ['invalid_fields', 'contact_required', 'invalid_contact', 'invalid_link', 'too_large', 'rate_limited', 'consent_required', 'attachments_incomplete'];
 const uploadMessages = new Map([
   ['upload_claimed', 'submission_uncertain'], ['invalid_attachment', 'attachment_type'],
   ['attachment_length', 'attachment_mismatch'], ['attachment_storage', 'attachment_interrupted'],
@@ -390,8 +394,7 @@ send.onsubmit = async event => {
   event.preventDefault();
   if (active || checking) return;
   const report = { publicConsent: send.elements.publicConsent.checked };
-  if (nickname.value.trim()) report.publicNickname = nickname.value.trim();
-  for (const key of ['project', 'type', 'title', 'description', 'version', 'platform', 'logs', 'attachmentUrl']) {
+  for (const key of ['project', 'type', 'title', 'publicContact', 'description', 'version', 'platform', 'logs', 'attachmentUrl']) {
     report[key] = send.elements[key].value.trim();
   }
   if (files.length && !consent.checked) return notify('privateRequired');
@@ -464,7 +467,7 @@ send.onsubmit = async event => {
   active = batch = null;
   remember(report.project + '/' + item.number);
   send.reset();
-  updateConsent();
+  validateContact();
   send.elements.project.value = report.project;
   send.querySelector('details').open = false;
   setFiles([]);

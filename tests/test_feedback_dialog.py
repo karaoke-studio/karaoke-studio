@@ -29,6 +29,7 @@ def dialog(qtbot, monkeypatch, tmp_path):
 def _fill(d):
     d.title.setText("更新后的问题")
     d.description.setPlainText("打开工程后遇到了问题。")
+    d.contact.setText("凛 K 🎵")
     d.consent.setChecked(True)
 
 
@@ -37,9 +38,9 @@ def test_feedback_guidance_tracks_type_without_editing_draft(dialog, tmp_path):
     zone = d.attachments.zone
     assert d.writing_guide.isHidden()
     assert d.description.placeholderText().count("\n") == 2
-    assert "操作步骤" in d.description.placeholderText()
-    assert "录屏" in zone.suggestion.text() and "ZIP" in zone.suggestion.text()
-    assert "公开" in d.logs.placeholderText()
+    assert "诊断包" in d.description.placeholderText() and "原文" not in d.description.placeholderText()
+    assert all(part in zone.suggestion.text() for part in ("全局设置 → 关于", "生成诊断包", "ZIP", "录屏"))
+    assert "公开" in d.logs.placeholderText() and "私有附件" in d.logs.placeholderText()
     assert not any(d._fields()[key] for key in ("title", "description", "logs"))
     bug_title = d.title.placeholderText()
     _fill(d)
@@ -52,7 +53,8 @@ def test_feedback_guidance_tracks_type_without_editing_draft(dialog, tmp_path):
     before = d._fields()
     d.kind.setCurrentIndex(d.kind.findData("feature"))
     assert d.title.placeholderText() != bug_title
-    assert "不方便" in d.description.placeholderText() and "期望效果" in d.writing_guide.text()
+    assert "打轴" in d.description.placeholderText() and "标记" in d.description.placeholderText()
+    assert "怎样更方便" in d.writing_guide.text()
     assert "草图" in zone.suggestion.text()
     assert zone.browse.accessibleDescription() == zone.suggestion.text()
     assert d._fields() == {**before, "type": "feature"}
@@ -72,13 +74,12 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
     assert isinstance(d.consent, CheckBox)
     assert d.project.currentData() == "lin-k" and d.kind.currentData() == "bug"
     assert d.submit.isVisible() and d.search.isHidden()
-    d.nickname.setText("凛 K 🎵")
     _fill(d)
     d.project.setCurrentIndex(1)
     d.kind.setCurrentIndex(1)
     hints = (d.title.placeholderText, d.description.placeholderText, d.writing_guide.text,
-             d.attachments.zone.suggestion.text, d.logs.placeholderText, d.nickname.placeholderText,
-             d.nickname.accessibleName, d.consent.text)
+             d.attachments.zone.suggestion.text, d.logs.placeholderText, d.contact.placeholderText,
+             d.contact.accessibleName, d.contact.toolTip, d.contact.accessibleDescription, d.consent.text)
     sources = [hint() for hint in hints]
     d.expand.click()
     d.platform.setText("我的系统")
@@ -101,7 +102,7 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
         assert d.description.accessibleDescription() == d.writing_guide.text()
         assert d.writing_guide.height() >= d.writing_guide.heightForWidth(d.writing_guide.width())
         assert d.title.text() == "更新后的问题"
-        assert d.nickname.text() == "凛 K 🎵"
+        assert d.contact.text() == "凛 K 🎵"
         assert d.description.toPlainText() == "打开工程后遇到了问题。"
         assert d.consent.isChecked()
         assert d.platform.text() == "我的系统"
@@ -115,31 +116,35 @@ def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
     assert d.title.text() == "更新后的问题"
 
 
-def test_public_nickname_requires_fresh_consent_and_clears_on_success(dialog, monkeypatch, tmp_path):
+@pytest.mark.parametrize("contact", ["12345678", "someone+test@example.test", "自填昵称", "+86 131-0000-0000"])
+def test_public_contact_requires_fresh_consent_and_clears_on_success(dialog, monkeypatch, tmp_path, contact):
     d = dialog
+    assert "必填" in d.contact.accessibleName() and "会公开" in d.contact.accessibleName()
+    assert "QQ 群昵称" in d.contact.placeholderText()
+    assert "联系方式" in d.consent.text() and "任何人" in d.consent.text()
     _fill(d)
-    assert "publicNickname" not in d._fields() and "会公开" in d.nickname.accessibleName()
     sent = []
     monkeypatch.setattr(d.verification, "start", lambda: d.verification.verified.emit("token"))
     monkeypatch.setattr(d.client, "request", lambda *a, **kw: sent.append(kw))
-    d.nickname.setText("自填昵称")
-    assert not d.consent.isChecked() and "群昵称" in d.consent.text()
-    d.submit.click()
-    assert not sent
-    d.consent.setChecked(True)
-    d.nickname.setText("  另一个昵称  ")
+    d.contact.clear()
     assert not d.consent.isChecked()
     d.consent.setChecked(True)
     d.submit.click()
-    assert sent[0]["report"]["publicNickname"] == "另一个昵称"
-    assert not d.nickname.isEnabled()
+    assert "请填写联系方式" in d.notice.text() and not sent
+    d.contact.setText(f"  {contact}  ")
+    assert not d.consent.isChecked()
+    d.submit.click()
+    assert not sent
+    d.consent.setChecked(True)
+    d.submit.click()
+    assert sent[0]["report"]["publicContact"] == contact
+    assert not d.contact.isEnabled()
     d.client.finished.emit({"error": "network"})
-    assert d.nickname.text().strip() == "另一个昵称"
+    assert d.contact.text().strip() == contact
     d.submit.click()
     d.client.finished.emit({"number": 27})
-    assert not d.nickname.text() and "publicNickname" not in d._fields()
-    assert "群昵称" not in d.consent.text()
-    assert b"publicNickname" not in (tmp_path / "feedback.ini").read_bytes()
+    assert not d.contact.text() and not d.consent.isChecked()
+    assert contact.encode() not in (tmp_path / "feedback.ini").read_bytes()
     assert client.receipts() == ["lin-k/27"]
 
 
@@ -148,9 +153,9 @@ def test_public_nickname_requires_fresh_consent_and_clears_on_success(dialog, mo
     ("description", "-----BEGIN RSA PRIVATE KEY-----"),
     ("attachmentUrl", "https://user:pass@files.example/demo"),
     ("attachmentUrl", "file:///tmp/video.mp4"), ("publicConsent", False),
-    ("publicNickname", "昵称\n换行"), ("publicNickname", "😀" * 17),
-    ("publicNickname", "１２３４５６７"), ("publicNickname", "+86 131-0000-0000"),
-    ("publicNickname", "someone@example.test"),
+    ("publicContact", "昵称\n换行"), ("publicContact", "😀" * 128),
+    ("publicContact", ""), ("publicContact", "　 "), ("publicContact", "\u200b"),
+    ("publicContact", "token=private"), ("publicContact", "-----BEGIN RSA PRIVATE KEY-----"),
 ])
 def test_invalid_input_never_opens_browser(dialog, key, value, monkeypatch):
     _fill(dialog)

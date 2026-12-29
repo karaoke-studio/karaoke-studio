@@ -72,12 +72,17 @@ async function open(t, intercept, options = {}) {
   });
   await page.goto(root + '/#project=sug&type=feature&title=Sample&description=Measure+the+example');
   await page.waitForFunction(() => window.turnstile);
+  await page.fill('[name=publicContact]', '小林');
   await page.check('[name=publicConsent]');
   return { page, calls };
 }
 
 test('writing and file suggestions follow the draft type and language without becoming form data', async t => {
   const { page, calls } = await open(t, null, { viewport: { width: 320, height: 710 } });
+  assert.match(strings.bugHint[0], /诊断包/);
+  assert.doesNotMatch(strings.bugHint[0], /贴出原文/);
+  assert.match(strings.bugFiles[0], /全局设置 → 关于.*生成诊断包.*ZIP/);
+  assert.match(strings.featureHint[0], /比如.*打轴[\s\S]*标记/);
   const guide = page.locator('#writingGuide');
   const editor = page.locator('#description');
   const title = page.locator('#send [name=title]');
@@ -117,44 +122,50 @@ test('writing and file suggestions follow the draft type and language without be
   assert.equal(calls.length, 0);
 });
 
-test('public nickname renews consent, stays out of upload data and clears after submission', async t => {
+test('public contact is required, renews consent and stays out of drafts, uploads and storage', async t => {
   const { page, calls } = await open(t);
-  const name = page.locator('[name=publicNickname]');
+  const contact = page.locator('[name=publicContact]');
   const consent = page.locator('[name=publicConsent]');
-  await page.goto(root + '/#project=sug&type=feature&title=Sample&description=Measure+the+example&publicNickname=ignore');
+  await page.goto(root + '/#project=sug&type=feature&title=Sample&description=Measure+the+example&publicContact=ignore&publicNickname=ignore');
   await page.reload();
   await page.waitForFunction(() => window.turnstile);
-  assert.equal(await name.inputValue(), '');
+  assert.equal(await contact.inputValue(), '');
+  assert(await contact.evaluate(el => el.required));
   await page.fill('#send [name=title]', 'Sample');
   await page.fill('#description', 'Measure the example');
-  await consent.check();
-  await name.fill('１２３４５６７８');
-  assert(!await consent.isChecked());
-  await consent.check();
-  await page.click('#publish');
-  await page.waitForSelector('#notice[data-text=invalid_nickname]');
-  assert.equal(calls.length, 0);
-  await name.fill('  复查员  ');
-  assert(!await consent.isChecked());
   await page.setInputFiles('#picker', zip);
   await page.check('#attachmentConsent');
+  for (const value of ['', '　 ', '\u200b', 'token=private']) {
+    await contact.fill(value);
+    await consent.check();
+    await page.click('#publish');
+    assert(!await contact.evaluate(el => el.checkValidity()));
+    assert.equal(calls.length, 0);
+  }
+  await contact.fill('12345678');
+  assert(await contact.evaluate(el => el.checkValidity()));
+  assert(!await consent.isChecked());
+  await consent.check();
+  const email = 'user+test@example.test';
+  await contact.fill('  ' + email + '  ');
+  assert(!await consent.isChecked());
   await consent.check();
   for (const [index, lang] of ['zh', 'en', 'ja'].entries()) {
     await page.selectOption('#language', lang);
-    assert.equal(await page.textContent('#consentText'), strings.nicknameConsent[index]);
-    assert.equal(await name.inputValue(), '  复查员  ');
+    assert.equal(await page.textContent('#consentText'), strings.consent[index]);
+    assert.equal(await contact.getAttribute('placeholder'), strings.contactHint[index]);
+    assert.equal(await contact.inputValue(), '  ' + email + '  ');
     assert(await consent.isChecked());
   }
   await page.click('#publish');
   await page.waitForSelector('#result');
-  assert(!JSON.stringify(calls.find(c => c.path === endpoint).body).includes('复查员'));
+  assert(!JSON.stringify(calls.find(c => c.path === endpoint).body).includes(email));
   const report = calls.find(c => c.path === '/v1/feedback').body;
-  assert.equal(report.publicNickname, '复查员');
+  assert.equal(report.publicContact, email);
   assert(report.publicConsent);
-  assert(!await page.evaluate(() => JSON.stringify(localStorage).includes('复查员')));
+  assert(!await page.evaluate(value => JSON.stringify(localStorage).includes(value), email));
   await page.click('#newTab');
-  assert.equal(await name.inputValue(), '');
-  assert.equal(await page.textContent('#consentText'), strings.consent[2]);
+  assert.equal(await contact.inputValue(), '');
   assert(!await consent.isChecked());
 });
 
@@ -237,7 +248,7 @@ test('rejects invalid selections as a unit, resets private consent and preserves
   await page.waitForSelector('#result');
   assert.equal(calls.length, 2);
   assert.equal(calls[0].auth, undefined);
-  assert(!Object.hasOwn(calls[0].body, 'publicNickname'));
+  assert.equal(calls[0].body.publicContact, '小林');
   assert.equal(parseSubmission(calls[0].body).turnstileToken, 'response');
   assert.equal(calls[1].path, '/v1/feedback/lin-k/17');
 });

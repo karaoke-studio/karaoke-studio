@@ -19,15 +19,20 @@ PROJECTS = {"lin-k": "karaoke-studio", "sug": "StrangeUtaGame"}
 def validate(fields: dict) -> str:
     if fields["project"] not in PROJECTS or fields["type"] not in ("bug", "feature"):
         return "invalid_fields"
-    nickname = fields.get("publicNickname", "")
-    if nickname:
-        # Catch common accidental contact details before opening the browser.
-        normalized = unicodedata.normalize("NFKC", nickname)
-        if (re.search(r"[\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", nickname)
-                or len(nickname.encode("utf-16-le")) // 2 > 32
-                or re.fullmatch(r"\+?[0-9]{5,}", re.sub(r"[\s()-]", "", normalized))
-                or re.search(r"\S+@\S+\.\S+", normalized)):
-            return "invalid_nickname"
+    contact = fields.get("publicContact", "")
+    if not isinstance(contact, str):
+        return "invalid_contact"
+    if not any(not ch.isspace() and unicodedata.category(ch) != "Cf" for ch in contact):
+        return "contact_required"
+    if (re.search(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", contact)
+            or len(contact.encode("utf-16-le")) // 2 > 254):
+        return "invalid_contact"
+    # Contacts can be email addresses. Still catch credentials before opening the browser.
+    if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{12,}"
+                 r"|\b(?:password|passwd|token|access_token|api[_-]?key|secret|cookie|authorization)\b"
+                 r"[\"']?\s*[:=]|\b(?:bearer|basic)\s+[\w.+=/-]+",
+                 unicodedata.normalize("NFKC", contact), re.IGNORECASE):
+        return "invalid_contact"
     limits = {"title": (3, 120), "description": (8, 6000), "logs": (0, 8000),
               "version": (0, 60), "platform": (0, 100), "attachmentUrl": (0, 1000)}
     for key, (minimum, maximum) in limits.items():

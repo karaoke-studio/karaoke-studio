@@ -31,7 +31,7 @@ small,.hint,footer { color:var(--muted); font-size:13px }
 form,fieldset,details[open] .extra { display:grid; gap:16px }
 .row { gap:16px; align-items:flex-start }
 .row > * { flex:1; min-width:0 }
-.subject { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr)) }
+.subject { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)) }
 label,summary { font-weight:600; font-size:14px }
 label { display:block }
 label small { font-weight:400; float:right }
@@ -175,7 +175,7 @@ footer { margin-top:16px; text-align:center }
       </div>
       <div class="row subject">
         <label><span data-text="title"></span><small id="titleCount"></small><input name="title" required minlength="3" maxlength="120"></label>
-        <label><span data-text="nickname"></span><input name="publicNickname" maxlength="32" autocomplete="off" spellcheck="false" data-hint="nicknameHint"></label>
+        <label><span data-text="contact"></span><input name="publicContact" required maxlength="254" autocomplete="off" spellcheck="false" data-hint="contactHint"></label>
       </div>
       <div class="md-details">
         <label for="description" data-text="description"></label>

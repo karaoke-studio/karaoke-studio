@@ -29,7 +29,7 @@ const sha = data => createHash('sha256').update(data).digest('hex');
 const describe = (data, type) => ({ size: data.length, type, sha256: sha(data) });
 const sample = describe(zip, 'application/zip');
 const manifest = { project: 'lin-k', attachmentConsent: true, turnstileToken: 'response', files: [sample] };
-const feedback = { project: 'lin-k', type: 'bug', title: 'Sample', description: 'Unexpected UI issue', publicConsent: true };
+const feedback = { project: 'lin-k', type: 'bug', title: 'Sample', description: 'Unexpected UI issue', publicContact: '小林', publicConsent: true };
 const good = { success: true, hostname: 'feedback.lin-k.top', action: 'feedback' };
 const limiter = { limit: async () => ({ success: true }) };
 const ok = data => Response.json(data);
@@ -202,6 +202,8 @@ test('single verification covers a batch, retries reuse the asset, only canonica
   assert.equal((await f.put(mp4, 1, { 'Content-Type': 'video/mp4' })).status, 200);
   assert.equal((await f.submit({ project: 'sug' })).status, 403);
   assert.equal((await f.submit({ publicConsent: false })).status, 400);
+  assert.equal((await f.submit({ publicContact: '  ' })).status, 400);
+  assert.equal((await f.submit({ publicContact: 'token=hidden' })).status, 400);
   assert.equal((await f.submit({ turnstileToken: 'also' })).status, 400);
   assert.equal(f.posts.length, 0);
   const result = await f.submit({ description: '**Repro**\n\n~~~txt\nunclosed' });
@@ -215,6 +217,8 @@ test('single verification covers a batch, retries reuse the asset, only canonica
     assert(body.includes('https://github.com/karaoke-studio/feedback-attachments/releases/download/' +
       f.releases[0].tag_name + '/' + name));
   }
+  assert(body.includes(feedback.publicContact));
+  assert(!JSON.stringify(f.releases[0]).includes(feedback.publicContact));
   assert(!body.includes(f.ticket) && !body.includes(sample.sha256));
   assert.doesNotMatch(body, /untrusted|token=|private-files/);
   assert.equal((await f.submit()).status, 403);

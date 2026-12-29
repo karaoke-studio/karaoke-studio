@@ -1412,7 +1412,7 @@ class SettingsDialogs(QObject):
             "打开日志目录",
             FIF.DOCUMENT,
             "诊断日志",
-            "遇到崩溃或任务失败时，请将此目录中的日志文件发给开发者。",
+            "查看本机日志。反馈问题时，请在下方「诊断信息」中生成诊断包。",
             about_group,
         )
         about_group.addSettingCard(log_card)

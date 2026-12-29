@@ -45,6 +45,7 @@ def dialog(qtbot, monkeypatch, tmp_path):
     widget.show()
     widget.title.setText("预览窗口异常")
     widget.description.setPlainText("点击导出视频按钮后预览中断。")
+    widget.contact.setText("小林")
     widget.consent.setChecked(True)
     yield widget
     widget.close()

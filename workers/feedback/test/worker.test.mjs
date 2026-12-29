@@ -14,7 +14,7 @@ const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 20
 const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
 const form = {
   project: 'lin-k', type: 'bug', title: '导出视频时闪退', description: '打开工程并开始导出视频时闪退。',
-  publicConsent: true, turnstileToken: 'test-response',
+  publicContact: '小林', publicConsent: true, turnstileToken: 'test-response',
 };
 const validated = { success: true, hostname: 'feedback.lin-k.top', action: 'feedback' };
 const issue = { number: 3, user: { login: 'test-feedback[bot]' }, body: marker, state: 'open', comments: 0 };
@@ -185,29 +185,46 @@ test('only accepts explicit public, bounded JSON for the two projects', async ()
   assert.equal(calls.length, 0);
 });
 
-test('a public nickname is optional, clearly self-reported and isolated from Markdown', async () => {
-  const original = parseSubmission(form).issue;
-  assert.deepEqual(parseSubmission({ ...form, publicNickname: '   ' }).issue, original);
-  assert(!original.body.includes('群昵称'));
-  for (const project of ['lin-k', 'sug']) {
-    const { issue } = parseSubmission({ ...form, project, publicNickname: '  小白 `K` @bot  ' });
-    assert(issue.body.startsWith(marker));
-    assert(issue.body.includes('**QQ 群昵称（自填）** `` 小白 `K` ＠bot ``\n\n' + form.description));
-    assert(!issue.body.includes('@bot') && !issue.title.includes('小白'));
-  }
+test('requires a valid public contact and explicit consent before contacting any upstream', async () => {
   const { post, calls } = setup();
-  for (const publicNickname of [true, {}, '😀'.repeat(17), 'a\nb', 'a\u2028b', 'a\u202eb',
-    '１２３４５６', '+86 180-0000-0000', 'someone@example.test', 'token=private']) {
-    const response = await post({ publicNickname });
+  for (const publicContact of [undefined, '', '　 ', '\u200b']) {
+    const response = await post({ publicContact });
     assert.equal(response.status, 400);
-    assert.deepEqual(await response.json(), { error: 'invalid_nickname' });
+    assert.deepEqual(await response.json(), { error: 'contact_required' });
   }
-  assert.equal((await post({ publicNickname: 'name', publicConsent: false })).status, 400);
+  for (const publicContact of [true, {}, null, '😀'.repeat(128), 'a\nb', 'a\u2028b', 'a\u202eb',
+    'a\ud800', 'token=private', '-----BEGIN RSA PRIVATE KEY-----']) {
+    const response = await post({ publicContact });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: 'invalid_contact' });
+  }
+  assert.equal((await post({ publicNickname: 'ambiguous' })).status, 400);
+  assert.equal((await post({ publicContact: 'person@example.test', publicConsent: false })).status, 400);
   assert.equal(calls.length, 0);
-  const response = await post({ publicNickname: '小明🎵' });
+});
+
+test('public contacts preserve addresses only in the self-reported contact line', async () => {
+  for (const project of ['lin-k', 'sug']) {
+    for (const contact of ['小明🎵', '1234567', '+86 180-0000-0000', 'user+qq@example.test']) {
+      const { issue } = parseSubmission({ ...form, project, publicContact: '  ' + contact + '  ' });
+      assert(issue.body.startsWith(marker));
+      assert(issue.body.includes('**联系方式（自填）** ` ' + contact + ' `\n\n' + form.description));
+      assert(!issue.title.includes(contact));
+    }
+  }
+  const { issue } = parseSubmission({ ...form, publicContact: '小白 `K` @bot' });
+  assert(issue.body.includes('**联系方式（自填）** `` 小白 `K` @bot ``\n\n'));
+  const { post, calls } = setup();
+  const email = 'user+qq@example.test';
+  const response = await post({ publicContact: email, description: 'Description ' + email, logs: email });
   assert.equal(response.status, 201);
-  assert(JSON.parse(calls.at(-1).body).body.includes('小明🎵'));
-  assert(!(await response.text()).includes('小明'));
+  const body = JSON.parse(calls.at(-1).body).body;
+  assert.equal(body.split(email).length, 2);
+  assert(body.includes('Description \\[邮箱\\]'));
+  assert(body.includes('### 诊断日志\n\n    [邮箱]'));
+  assert(!(await response.text()).includes(email));
+  assert.equal((await post({ publicContact: undefined, publicNickname: '旧表单' })).status, 201);
+  assert(JSON.parse(calls.at(-1).body).body.includes('旧表单'));
 });
 
 test('redacts common secrets and user paths, while keeping images and mentions inert', () => {

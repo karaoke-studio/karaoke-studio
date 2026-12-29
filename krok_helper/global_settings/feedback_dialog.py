@@ -67,11 +67,13 @@ from .feedback_verification import Verification
 from .feedback_video import VideoCompressor
 
 # These final POST errors are guaranteed to precede publication on the relay.
-_BEFORE_PUBLICATION = ("invalid_fields", "invalid_nickname", "invalid_link", "too_large", "rate_limited", "consent_required")
+_BEFORE_PUBLICATION = ("invalid_fields", "contact_required", "invalid_contact", "invalid_link",
+                       "too_large", "rate_limited", "consent_required")
 
 _ERRORS = {
     "invalid_fields": "标题需 3 至 120 字，描述需 8 至 6000 字，日志最多 8000 字。请移除密钥和异常字符。",
-    "invalid_nickname": "群昵称最多 32 字。请勿填写 QQ 号、手机号或邮箱。",
+    "contact_required": "请填写联系方式。推荐使用 QQ 群昵称，也可以填 QQ 号或邮箱。",
+    "invalid_contact": "联系方式请写在一行内，最多 254 字，请勿包含密钥或控制字符。",
     "invalid_link": "请填写有效的 HTTPS 分享链接，移除账号、密码和密钥。",
     "consent_required": "请确认同意公开提交。",
     "too_large": "内容过长，请缩短日志后再提交。",
@@ -276,10 +278,12 @@ class FeedbackDialog(ModelessDialog):
         row.addLayout(_field("反馈类型", self.kind), 6)
         form.addLayout(row)
         self.title = _edit(120)
-        self.nickname = _edit(32, "方便联系，勿填 QQ 号")
+        self.contact = _edit(254, "推荐填写 QQ 群昵称")
+        _bind(self.contact.setToolTip, _ERRORS["contact_required"])
+        _bind(self.contact.setAccessibleDescription, _ERRORS["contact_required"])
         subject = QHBoxLayout()
         subject.addLayout(_field("标题", self.title, limit=120), 7)
-        subject.addLayout(_field("QQ 群昵称（选填，会公开）", self.nickname), 6)
+        subject.addLayout(_field("联系方式（必填，会公开）", self.contact), 6)
         form.addLayout(subject)
         self.description = _edit(height=106)
         self.description.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
@@ -315,7 +319,7 @@ class FeedbackDialog(ModelessDialog):
         environment.addLayout(_field("软件版本", self.version), 1)
         environment.addLayout(_field("系统环境", self.platform), 1)
         extra.addLayout(environment)
-        self.logs = _edit(height=90, hint="日志会公开。请只粘贴相关报错，先移除姓名、路径和密钥等敏感信息。")
+        self.logs = _edit(height=90, hint="这里的内容会公开，可以留空。建议将诊断包作为私有附件上传。")
         self.logs.setMaximumHeight(120)
         extra.addLayout(_field("错误日志", self.logs, limit=8000))
         self.link = _edit(1000, "https://")
@@ -328,8 +332,8 @@ class FeedbackDialog(ModelessDialog):
         panel_layout.addWidget(self.attachment_consent)
         self.attachment_consent.hide()
         self.consent = CheckBox()
-        self.nickname.textChanged.connect(self._update_public_consent)
-        self._update_public_consent()
+        _bind(self.consent.setText, "我同意公开联系方式、反馈正文、日志和链接，任何人都能在 GitHub 查看。")
+        self.contact.textChanged.connect(lambda: self.consent.setChecked(False))
         panel_layout.addWidget(self.consent)
         self.verify_hint = _label("提交时会打开系统浏览器完成人机验证。验证通过后，应用将自动提交。", hint=True)
         panel_layout.addWidget(self.verify_hint)
@@ -418,32 +422,26 @@ class FeedbackDialog(ModelessDialog):
         if self.kind.currentData() == "bug":
             title = "例如，预览时歌词晚了半秒"
             prompts = (
-                "1. 在哪个页面？请按顺序写下操作步骤。\n"
-                "2. 原本应该怎样？实际发生了什么？\n"
-                "3. 每次都会出现吗？如有报错，请隐去个人信息后贴出原文。"
+                "问题出现前，你在哪个页面做了哪些操作？\n"
+                "你预期会怎样，实际发生了什么？每次都能重现吗？\n"
+                "请在下方上传诊断包，方便我们排查。"
             )
             guide = "操作步骤 · 预期与实际结果 · 出现频率"
-            files = "可附报错截图、操作录屏（MP4）或能复现问题的精简工程（ZIP）。"
+            files = "在 Lin-K「全局设置 → 关于」点「生成诊断包」。文件夹会自动打开，请上传刚生成的 ZIP，也可附上截图或录屏。"
         else:
             title = "例如，给需要复查的歌词加标记"
             prompts = (
-                "1. 什么情况下会用到这个功能？\n"
-                "2. 现在怎么做？哪一步最不方便？\n"
-                "3. 希望怎么操作？请举例说明想要的效果。"
+                "从一次实际操作说起，讲讲哪一步费事、希望怎么改。\n"
+                "比如，打轴时有几句听不清，我得另记时间点。\n"
+                "如果能标记这些句子，打完轴就能直接跳回来逐句复查。"
             )
-            guide = "使用场景 · 目前的不便 · 期望效果"
-            files = "可附界面草图、标注过的截图或展示期望效果的短视频（MP4）。"
+            guide = "想做什么 · 哪里费事 · 怎样更方便"
+            files = "有草图、截图或短视频的话，可以标出你想改的地方。"
         _bind(self.title.setPlaceholderText, title)
         _bind(self.description.setPlaceholderText, prompts)
         _bind(self.description.setAccessibleDescription, guide)
         _bind(self.writing_guide.setText, guide)
         self.attachments.set_suggestion(files)
-
-    def _update_public_consent(self):
-        self.consent.setChecked(False)
-        source = ("我已移除敏感信息，同意在 GitHub 公开群昵称、反馈正文、日志和链接。" if self.nickname.text().strip()
-                  else "我已移除敏感信息，同意在 GitHub 公开反馈文字、日志和分享链接。")
-        _bind(self.consent.setText, source)
 
     def _toggle_extra(self):
         opening = self.extra.isHidden()
@@ -464,16 +462,13 @@ class FeedbackDialog(ModelessDialog):
             self.platform.setText(QSysInfo.prettyProductName())
 
     def _fields(self):
-        fields = {
+        return {
             "project": self.project.currentData(), "type": self.kind.currentData(),
             "title": self.title.text().strip(), "description": self.description.toPlainText().strip(),
             "version": self.version.text().strip(), "platform": self.platform.text().strip(),
             "logs": self.logs.toPlainText().strip(), "attachmentUrl": self.link.text().strip(),
-            "publicConsent": self.consent.isChecked(),
+            "publicContact": self.contact.text().strip(), "publicConsent": self.consent.isChecked(),
         }
-        if nickname := self.nickname.text().strip():
-            fields["publicNickname"] = nickname
-        return fields
 
     def _update_notice_theme(self):
         self.notice.set_role(self.notice.role)
@@ -494,7 +489,7 @@ class FeedbackDialog(ModelessDialog):
         self.tabs.setEnabled(not phase)
         # Keep the scroll area usable while files are being sent.
         self.stack.setEnabled(phase != "read")
-        for control in (self.project, self.kind, self.title, self.nickname, self.markdown, self.expand,
+        for control in (self.project, self.kind, self.title, self.contact, self.markdown, self.expand,
                         self.fill, self.extra, self.attachment_consent, self.consent):
             control.setEnabled(not phase)
         self.attachments.set_locked(bool(phase))
@@ -545,9 +540,9 @@ class FeedbackDialog(ModelessDialog):
         error = validate(fields)
         if error:
             self._error(error)
-            if error == "invalid_nickname":
-                self.nickname.setFocus()
-                self.editor.ensureWidgetVisible(self.nickname)
+            if error in ("contact_required", "invalid_contact"):
+                self.contact.setFocus()
+                self.editor.ensureWidgetVisible(self.contact)
             return
         if self.attachments.files and not self.attachment_consent.isChecked():
             self._message("请先确认同意上传私有附件。", "error")
@@ -747,7 +742,7 @@ class FeedbackDialog(ModelessDialog):
         saved = save_receipts([key, *(item for item in receipts() if item != key)])
         self._refresh_receipts()
         self.markdown.set_editing(True)
-        for edit in (self.title, self.nickname, self.description, self.version, self.platform, self.logs, self.link):
+        for edit in (self.title, self.contact, self.description, self.version, self.platform, self.logs, self.link):
             edit.clear()
         self.consent.setChecked(False)
         self.attachments.clear()
