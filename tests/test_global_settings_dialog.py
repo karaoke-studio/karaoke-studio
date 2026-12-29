@@ -127,6 +127,30 @@ def test_settings_interface_uses_physical_text_size_for_each_role(qapp, monkeypa
         setFontFamilies(original_families)
 
 
+def test_about_feedback_opens_one_native_window_and_keeps_draft(qapp, monkeypatch, tmp_path):
+    from krok_helper.global_settings import feedback_client
+    from krok_helper.global_settings.feedback_dialog import FeedbackDialog
+
+    monkeypatch.setattr(feedback_client, "get_settings_path", lambda: tmp_path / "settings.json")
+    _, settings, host = _open_global_settings_dialog(monkeypatch)
+    stack = settings.findChild(settings_page.QStackedWidget)
+    stack.setCurrentIndex(3)
+    card = next(c for c in stack.currentWidget().findChildren(settings_page.PushSettingCard)
+                if c.titleLabel.text() == "问题与建议")
+    card.button.click()
+    feedback = host.findChild(FeedbackDialog)
+    assert feedback.isVisible() and not feedback.isModal()
+    feedback.title.setText("尚未提交")
+    feedback.close()
+    card.button.click()
+    assert host.findChildren(FeedbackDialog) == [feedback]
+    assert feedback.title.text() == "尚未提交"
+    settings.close()
+    assert feedback.isVisible()
+    feedback.close()
+    host.close()
+
+
 def test_imported_sug_settings_are_applied_without_restart(monkeypatch) -> None:
     QApplication.instance() or QApplication([])
     host = _SettingsHost()

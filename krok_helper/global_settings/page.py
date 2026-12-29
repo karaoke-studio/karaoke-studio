@@ -542,6 +542,7 @@ class SettingsDialogs(QObject):
         #: 对话框的父窗口，只用于定位与继承图标 —— 和 ``host`` 分开传，
         #: 这样 ``SettingsHost`` 不必顺带要求"你还得是个 QWidget"。
         self._parent = parent
+        self._feedback = None
         #: 诊断包按钮卡与它的后台任务；任务进行中要一直持有引用，否则
         #: QThread 可能在运行期间被回收（见 generate_diagnostics_bundle）。
         self._diagnostics_card = None
@@ -554,6 +555,16 @@ class SettingsDialogs(QObject):
 
     def flush_theme_save(self) -> None:
         self._theme_saves.flush()
+
+    def open_feedback(self) -> None:
+        from krok_helper.global_settings.feedback_dialog import FeedbackDialog
+
+        if self._feedback is None:
+            self._feedback = FeedbackDialog(self._parent)
+            self._language_changed.connect(self._feedback.retranslate_ui)
+        self._feedback.show()
+        self._feedback.raise_()
+        self._feedback.activateWindow()
 
     def _apply_media_tools_directory(self, path: Path) -> None:
         previous = self._host.settings.ffmpeg_dir
@@ -1367,6 +1378,16 @@ class SettingsDialogs(QObject):
         )
         about_group.addSettingCard(github_card)
 
+        feedback_card = PushSettingCard(
+            "打开反馈中心",
+            FIF.FEEDBACK,
+            "问题与建议",
+            "向 Lin-K 或 SUG 提交公开反馈，按编号查看进度和回复。无需 GitHub 账号。",
+            about_group,
+        )
+        about_group.addSettingCard(feedback_card)
+        feedback_card.clicked.connect(self.open_feedback)
+
         log_card = PushSettingCard(
             "打开日志目录",
             FIF.DOCUMENT,
@@ -1518,13 +1539,13 @@ class SettingsDialogs(QObject):
                         ffmpeg_setup_card, import_card,
                         timeout_card, folder_root_card, folder_unify_card,
                         proxy_mode_card, proxy_manual_card, auto_update_card, startup_check_card,
-                        interval_card, log_card, bundle_card)
+                        interval_card, feedback_card, log_card, bundle_card)
         captions = _DialogTexts(
             heading, save_button, close_button, hours_label, custom_accent,
             choose_button, system_button, nvenc_choose_button, nvenc_clear_button, folder_root_button, auto_detect_button,
             test_proxy_button, edit_order_button,
             check_now_button, import_card.button, ffmpeg_setup_card.button, log_card.button, bundle_card.button,
-            github_card.linkButton,
+            github_card.linkButton, feedback_card.button,
             *(group.titleLabel for group in groups),
             *(card.titleLabel for card in (*static_cards, check_now_card, order_card, proxy_status_card)),
             *(card.contentLabel for card in static_cards),

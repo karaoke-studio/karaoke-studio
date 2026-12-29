@@ -84,7 +84,7 @@ async function limit(binding, key) {
   if (!(await binding.limit({ key })).success) throw new Problem(429, 'rate_limited');
 }
 
-export function createWorker(page, send = fetch) {
+export function createWorker({ page, verification }, send = fetch) {
   const github = createGitHub(send);
   return {
     async fetch(request, env) {
@@ -92,9 +92,10 @@ export function createWorker(page, send = fetch) {
         const url = new URL(request.url);
         const path = url.pathname;
         if (url.origin !== 'https://' + hostname) return json({ error: 'not_found' }, 404);
-        if (path === '/' || path === '/health') {
+        if (path === '/' || path === '/verify' || path === '/health') {
           if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'method' }, 405);
-          return path === '/' ? render(page, env) : json({ service: 'lin-k-feedback', version: 1 });
+          if (path === '/health') return json({ service: 'lin-k-feedback', version: 1 });
+          return render(path === '/' ? page : verification, env);
         }
         const detail = /^\/v1\/feedback\/(lin-k|sug)\/([1-9]\d{0,8})$/.exec(path);
         if (!detail && path !== '/v1/feedback') return json({ error: 'not_found' }, 404);

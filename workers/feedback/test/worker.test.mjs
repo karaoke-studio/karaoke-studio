@@ -2,11 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { createWorker } from '../src/worker.mjs';
 import { marker, parseSubmission } from '../src/feedback.mjs';
 import { strings } from '../src/strings.mjs';
 
 const template = readFileSync(new URL('../src/form.html', import.meta.url), 'utf8');
+const verification = readFileSync(new URL('../src/verify.html', import.meta.url), 'utf8');
 const base = 'https://feedback.lin-k.top';
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
@@ -19,7 +21,8 @@ const issue = { number: 3, user: { login: 'test-feedback[bot]' }, body: marker, 
 const limiter = success => ({ limit: async () => ({ success }) });
 
 function setup({ repo = 'karaoke-studio/karaoke-studio', id = 1209503555, challenge = validated,
-                 result = issue, permissions = 'write', status = 201, failure = false, isPrivate = false } = {}) {
+                 result = issue, permissions = 'write', status = 201, readStatus = 200,
+                 failure = false, isPrivate = false } = {}) {
   const env = {
     GITHUB_APP_CLIENT_ID: 'test-client', GITHUB_APP_PRIVATE_KEY: pem,
     TURNSTILE_SITE_KEY: 'sitekey-for-unit-tests', TURNSTILE_SECRET_KEY: 'test-widget-secret',
@@ -68,9 +71,9 @@ function setup({ repo = 'karaoke-studio/karaoke-studio', id = 1209503555, challe
       assert.equal(search, '?per_page=20&page=1');
       return Response.json([{ user: { login: 'test' }, body: '已确认', author_association: 'MEMBER' }]);
     }
-    return Response.json(result);
+    return Response.json(result, { status: readStatus });
   };
-  const worker = createWorker(template, send);
+  const worker = createWorker({ page: template, verification }, send);
   const request = (path, options) => worker.fetch(new Request(new URL(path, base), {
     ...options, headers: { 'cf-connecting-ip': '192.0.2.1', ...options?.headers },
   }), env);
@@ -108,6 +111,42 @@ test('all page labels and hints have Chinese, English and Japanese translations 
       assert.deepEqual(copy.match(/\{\w+\}/g), versions[0].match(/\{\w+\}/g), key);
     }
   }
+});
+
+test('desktop verification accepts only an ephemeral loopback destination and never posts feedback', async () => {
+  const { request, calls } = setup();
+  const response = await request('/verify');
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.doesNotMatch(html, /<form|test-widget-secret|PRIVATE KEY|%%/);
+  assert.equal((await request('/verify', {method: 'POST'})).status, 405);
+  const source = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+  const state = 'a'.repeat(48);
+  for (const port of ['0', '80', '1234@example.com', '65536', '43210']) {
+    const scripts = [], targets = [];
+    const context = {
+      innerWidth: 810, URLSearchParams,
+      location: { hash: '#port=' + port + '&state=' + state + '&lang=ja&url=https://example.org',
+        replace: url => targets.push(url) },
+      document: { documentElement: {}, querySelector: () => ({}), createElement: () => ({}),
+        head: { append: script => scripts.push(script.src) } },
+      turnstile: { render(selector, options) {
+        assert.equal(options.action, 'feedback');
+        assert.equal(options.language, 'ja');
+        options.callback('local+test/response');
+      } },
+    };
+    runInNewContext(source, context);
+    if (port === '43210') {
+      assert.equal(scripts.length, 1);
+      context.ready();
+      assert.deepEqual(targets, ['http://127.0.0.1:43210/feedback/' + state + '#local%2Btest%2Fresponse']);
+    } else {
+      assert.equal(scripts.length, 0);
+    }
+  }
+  assert.equal(calls.length, 0);
 });
 
 test('only accepts explicit public, bounded JSON for the two projects', async () => {
@@ -222,6 +261,11 @@ test('does not expose upstream diagnostics or retry a potentially successful wri
 
 test('limits status and replies to this bot’s marked issues', async () => {
   const path = '/v1/feedback/lin-k/3';
+  for (const readStatus of [404, 410]) {
+    const response = await setup({ readStatus }).request(path);
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { error: 'not_found' });
+  }
   for (const result of [{ ...issue, user:{ login: 'other' } }, { ...issue, body:'not feedback' }, { ...issue, pull_request:{} }]) {
     const { request, calls } = setup({ result });
     assert.equal((await request(path)).status, 404);

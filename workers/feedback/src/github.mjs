@@ -46,10 +46,10 @@ async function github(send, path, token, data, creating = false) {
       throw new Problem(429, 'github_busy');
     }
     if (response.status === 401) throw new Problem(502, 'github_auth');
-    if (response.status === 403 || response.status === 410) throw new Problem(502, 'github_permission');
-    if (response.status === 404 && !data && path.includes('/issues/')) {
+    if ([404, 410].includes(response.status) && !data && path.includes('/issues/')) {
       throw new Problem(404, 'not_found');
     }
+    if (response.status === 403 || response.status === 410) throw new Problem(502, 'github_permission');
     if (response.status === 404) throw new Problem(502, 'github_installation');
     if (response.status === 422) throw new Problem(422, 'github_rejected');
     if (response.status !== (data ? 201 : 200)) throw new Error();

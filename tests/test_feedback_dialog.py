@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+from http.client import HTTPConnection
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QDesktopServices
+from qfluentwidgets import CheckBox, LineEdit, PlainTextEdit
+
+from krok_helper import localization
+from krok_helper.config import APP_VERSION
+from krok_helper.global_settings import feedback_client as client
+from krok_helper.global_settings.feedback_dialog import FeedbackDialog
+
+
+@pytest.fixture
+def dialog(qtbot, monkeypatch, tmp_path):
+    monkeypatch.setattr(client, "get_settings_path", lambda: tmp_path / "settings.json")
+    widget = FeedbackDialog()
+    qtbot.addWidget(widget)
+    widget.show()
+    yield widget
+    widget.verification.cancel()
+
+
+def _fill(d):
+    d.title.setText("更新后的问题")
+    d.description.setPlainText("打开工程后遇到了问题。")
+    d.consent.setChecked(True)
+
+
+def test_native_form_retranslates_preserving_values(dialog, monkeypatch, qtbot):
+    d = dialog
+    assert isinstance(d.title, LineEdit)
+    assert isinstance(d.description, PlainTextEdit)
+    assert isinstance(d.consent, CheckBox)
+    assert d.project.currentData() == "lin-k" and d.kind.currentData() == "bug"
+    assert d.submit.isVisible() and d.search.isHidden()
+    assert "操作步骤" in d.description.placeholderText()
+    _fill(d)
+    d.project.setCurrentIndex(1)
+    d.kind.setCurrentIndex(1)
+    d.expand.click()
+    d.platform.setText("我的系统")
+    d.fill.click()
+    assert APP_VERSION in d.version.text()
+    assert d.platform.text() == "我的系统"
+    assert not d.logs.toPlainText()
+    d.resize(600, 520)
+    for lang in ("en_US", "ja_JP", "zh_CN"):
+        catalog = None if lang == "zh_CN" else localization.load_catalog(lang)
+        monkeypatch.setattr(localization, "_catalog", catalog)
+        d.retranslate_ui()
+        qtbot.wait(30)
+        assert d.kind.currentText() == localization.tr("Settings", "功能建议")
+        assert d.kind.currentData() == "feature" and d.project.currentData() == "sug"
+        assert d.title.text() == "更新后的问题"
+        assert d.description.toPlainText() == "打开工程后遇到了问题。"
+        assert d.consent.isChecked()
+        assert d.platform.text() == "我的系统"
+        assert not d.extra.isHidden()
+        assert d.consent.width() >= d.consent.sizeHint().width()
+        assert d.fill.geometry().right() < d.editor.widget().width()
+        assert d.fill.text() == localization.tr("Settings", "填入版本和系统")
+    d.tabs.setCurrentItem("status")
+    assert d.number.text() == "" and d.history.isHidden()
+    d.tabs.setCurrentItem("write")
+    assert d.title.text() == "更新后的问题"
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("title", "字"), ("logs", "x" * 8001), ("description", "😀" * 3001),
+    ("description", "-----BEGIN RSA PRIVATE KEY-----"),
+    ("attachmentUrl", "https://user:pass@files.example/demo"),
+    ("attachmentUrl", "file:///tmp/video.mp4"), ("publicConsent", False),
+])
+def test_invalid_input_never_opens_browser(dialog, key, value, monkeypatch):
+    _fill(dialog)
+    fields = {**dialog._fields(), key: value}
+    monkeypatch.setattr(dialog, "_fields", lambda: fields)
+    monkeypatch.setattr(dialog.verification, "start", lambda: pytest.fail("unexpected verification"))
+    dialog.submit.click()
+    assert dialog.notice.isVisible()
+    assert dialog.submit.isEnabled()
+
+
+def _callback(parsed, token, *, origin=None, path=None):
+    host = f"127.0.0.1:{parsed['port'][0]}"
+    conn = HTTPConnection(host, timeout=3)
+    try:
+        conn.request("POST", path or "/feedback/" + parsed["state"][0], body=token,
+                     headers={"Origin": origin or "http://" + host})
+        response = conn.getresponse()
+        response.read()
+        return response.status
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(("project", "kind"), [("lin-k", "bug"), ("sug", "feature")])
+def test_once_only_loopback_native_submit_and_status(dialog, project, kind, monkeypatch, qtbot, tmp_path):
+    urls, requests = [], []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: urls.append(u.toString()) or True)
+    monkeypatch.setattr(dialog.client, "request", lambda *a, **kw: requests.append((a, kw)))
+    _fill(dialog)
+    dialog.project.setCurrentIndex(dialog.project.findData(project))
+    dialog.kind.setCurrentIndex(dialog.kind.findData(kind))
+    dialog.link.setText("https://files.example/recording.mp4")
+    dialog.logs.setPlainText("private test input")
+    dialog.submit.click()
+    dialog.submit.click()
+    assert len(urls) == 1 and not requests
+    url = urlsplit(urls[0])
+    assert url.scheme == "https" and url.netloc == "feedback.lin-k.top" and url.path == "/verify"
+    assert not url.query
+    params = parse_qs(url.fragment)
+    assert set(params) == {"state", "port", "lang"}
+    assert "private" not in urls[0] and "files.example" not in urls[0]
+    assert _callback(params, "wrong", origin="https://other.example") == 403
+    assert _callback(params, "wrong", path="/feedback/other") == 403
+    assert _callback(params, "bad token") == 400
+    assert _callback(params, "x" * 2049) == 400
+    assert _callback(params, "native-token") == 204
+    assert _callback(params, "native-token") == 409
+    qtbot.waitUntil(lambda: bool(requests))
+    assert len(requests) == 1
+    report = requests[0][1]["report"]
+    assert report == {**dialog._fields(), "turnstileToken": "native-token"}
+    assert (report["project"], report["type"]) == (project, kind)
+    dialog.client.finished.emit({"number": 23})
+    assert requests[-1] == ((project, 23, 1), {})
+    assert dialog.stack.currentIndex() == 1
+    assert dialog.number.text() == "23" and not dialog.title.text()
+    assert not dialog.consent.isChecked() and not dialog.logs.toPlainText()
+    assert client.receipts() == [f"{project}/23"]
+    stored = (tmp_path / "feedback.ini").read_bytes()
+    assert b"native-token" not in stored and b"private" not in stored
+    dialog.client.finished.emit({"error": "network"})
+    assert "提交成功" in dialog.notice.text() and "#23" in dialog.notice.text()
+    dialog.github.click()
+    assert urls[-1] == f"https://github.com/karaoke-studio/{client.PROJECTS[project]}/issues/23"
+    dialog._clear_history()
+    assert not client.receipts()
+
+
+@pytest.mark.parametrize("action", ["cancel", "close", "timeout", "browser_error"])
+def test_cancelled_verification_keeps_draft_and_ignores_late_response(dialog, action, monkeypatch):
+    urls = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: urls.append(u.toString()) or action != "browser_error")
+    monkeypatch.setattr(dialog.client, "request", lambda *a, **kw: pytest.fail("unexpected submission"))
+    _fill(dialog)
+    dialog.submit.click()
+    if action == "close":
+        dialog.close()
+    elif action == "cancel":
+        dialog.cancel.click()
+    elif action == "timeout":
+        dialog.verification._timer.timeout.emit()
+    old_state = parse_qs(urlsplit(urls[0]).fragment)["state"][0]
+    assert dialog.verification._server is None
+    dialog.verification._received.emit(old_state, "late-token")
+    assert dialog._pending is None
+    assert dialog.submit.isEnabled()
+    assert dialog.title.text() == "更新后的问题"
+
+
+def test_no_retry_after_ambiguous_write(dialog, monkeypatch):
+    _fill(dialog)
+    calls = []
+    monkeypatch.setattr(dialog.verification, "start", lambda: dialog.verification.verified.emit("token"))
+    monkeypatch.setattr(dialog.client, "request", lambda *a, **kw: calls.append(kw))
+    dialog.submit.click()
+    dialog.client.finished.emit({"error": "submission_uncertain"})
+    assert len(calls) == 1
+    assert "避免重复提交" in dialog.notice.text()
+    assert dialog.title.text() and not client.receipts()
+
+
+def test_native_lookup_pages_and_untrusted_text(dialog, monkeypatch):
+    client.save_receipts(["sug/23", "lin-k/31"])
+    dialog._refresh_receipts()
+    calls = []
+    monkeypatch.setattr(dialog.client, "request", lambda *a: calls.append(a))
+    dialog.tabs.setCurrentItem("status")
+    dialog.recent.activated.emit(0)
+    assert calls == [("sug", 23, 1)]
+    data = {"number": 23, "title": "<img src=x>", "state": "open",
+            "comments": [{"body": "<script>foo()</script>", "author": "author", "maintainer": True,
+                          "createdAt": "2026-12-29T03:04:05Z"}], "nextPage": 2}
+    dialog.client.finished.emit(data)
+    assert dialog.subject.textFormat() == Qt.TextFormat.PlainText
+    assert "<img" in dialog.subject.text()
+    assert "<script>foo()</script>" in dialog.replies.toPlainText()
+    assert dialog.more.isVisible()
+    dialog.more.click()
+    assert calls[-1] == ("sug", 23, 2)
+    dialog.client.finished.emit({**data, "state": "closed", "nextPage": None})
+    assert dialog.more.isHidden() and "已关闭" in dialog.subject.text()
+    assert dialog.replies.toPlainText().count("<script>") == 2
+    dialog.number.setText("24")
+    assert dialog.replies.isHidden() and dialog.github.isHidden()
+
+
+def test_request_encoding_and_redirects(monkeypatch):
+    import requests
+
+    calls = []
+    session = requests.Session()
+    monkeypatch.setattr(client, "requests_session_for_current_settings", lambda: (session, None))
+
+    def request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        response = requests.Response()
+        response.status_code = 201 if method.lower() == "post" else 410
+        response._content = b'{"number": 23}' if response.status_code == 201 else b'{"error":"not_found"}'
+        return response
+
+    monkeypatch.setattr(session, "request", request)
+    body = {"description": "反馈" * 2000}
+    assert client._request("lin-k", 0, 1, body)["number"] == 23
+    assert json.loads(calls[0][2]["data"]) == body
+    assert len(calls[0][2]["data"]) < 13000
+    assert client._request("sug", 23, 2, None)["error"] == "not_found"
+    assert calls[1][1] == "https://feedback.lin-k.top/v1/feedback/sug/23?page=2"
+    assert all(options["allow_redirects"] is False for _, _, options in calls)

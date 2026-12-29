@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Lin-K Lyrics</title>
+<style nonce="%%NONCE%%">
+* { box-sizing:border-box }
+body { background:#f7f7f9; color:#24242a; font:15px/1.65 system-ui,sans-serif; margin:0; display:grid; min-height:100svh; place-items:center }
+main { width:min(460px,96%); padding:clamp(12px,5vw,32px); border-radius:18px; background:white; border:1px solid #dedde2 }
+b { color:#b0364c }
+h1 { font-size:24px; margin:12px 0 4px }
+p { margin:4px 0 18px; color:#65656f }
+@media (prefers-color-scheme:dark) {
+  body { background:#19191d; color:#fafafa }
+  main { background:#25252b; border-color:#414148 }
+  b { color:#ff96a4 }
+  p { color:#c9c9d0 }
+}
+</style>
+</head>
+<body>
+<main>
+  <b>Lin-K Lyrics</b>
+  <h1></h1>
+  <p role="status"></p>
+  <div id="challenge"></div>
+  <noscript>请启用 JavaScript。Please enable JavaScript. JavaScript を有効にしてください。</noscript>
+</main>
+<script nonce="%%NONCE%%">
+'use strict';
+// Only a random callback path, loopback port and language. Never accept a return URL.
+const params = new URLSearchParams(location.hash.slice(1));
+const port = params.get('port') || '', state = params.get('state') || '';
+const language = ['zh','en','ja'].indexOf(params.get('lang'));
+const lang = language < 0 ? 0 : language;
+const statusText = document.querySelector('p');
+document.documentElement.lang = ['zh-CN','en','ja'][lang];
+document.title = document.querySelector('h1').textContent =
+    ['Lin-K 反馈验证','Verify Lin-K feedback','Lin-K フィードバックの認証'][lang];
+function failed() {
+  statusText.textContent = [
+    '请返回 Lin-K，取消本次验证后重试。',
+    'Return to Lin-K, cancel this verification and try again.',
+    'Lin-K に戻り、認証をキャンセルしてやり直してください。',
+  ][lang];
+}
+function ready() {
+  turnstile.render('#challenge', {
+    sitekey:'%%SITEKEY%%', action:'feedback', language:document.documentElement.lang,
+    size: innerWidth < 380 ? 'compact' : 'flexible',
+    'error-callback':failed, 'expired-callback':failed,
+    callback(token) {
+      location.replace('http://127.0.0.1:' + port + '/feedback/' + state + '#' + encodeURIComponent(token));
+    }
+  });
+}
+if (/^[1-9]\d{3,4}$/.test(port) && +port >= 1024 && +port <= 65535 && /^[0-9a-f]{48}$/.test(state)) {
+  statusText.textContent = [
+    '验证完成后，Lin-K 将自动提交你刚才确认的公开反馈。',
+    'Once verified, Lin-K will publish the feedback you just approved.',
+    '認証後、確認済みのフィードバックが Lin-K から自動的に公開されます。',
+  ][lang];
+  const script = document.createElement('script');
+  script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=ready&render=explicit';
+  script.onerror = failed;
+  document.head.append(script);
+} else failed();
+</script>
+</body>
+</html>
