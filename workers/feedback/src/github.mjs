@@ -9,12 +9,12 @@ const headers = {
   'X-GitHub-Api-Version': '2026-03-10',
 };
 
-function appJWT(env) {
+function appJWT(client, privateKey) {
   const now = Math.floor(Date.now() / 1000);
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   try {
-    const id = env.GITHUB_APP_CLIENT_ID.trim();
-    const key = env.GITHUB_APP_PRIVATE_KEY.replace(/\\r\\n|\\n/g, '\n').trim();
+    const id = client.trim();
+    const key = privateKey.replace(/\\r\\n|\\n/g, '\n').trim();
     // Accept the GitHub PEM as downloaded, including dashboard-normalized whitespace.
     const match = /^-----BEGIN (RSA )?PRIVATE KEY-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END \1PRIVATE KEY-----$/.exec(key);
     if (!id || !match) throw new Error();
@@ -30,29 +30,40 @@ function appJWT(env) {
   }
 }
 
-async function github(send, path, token, data, creating = false) {
+// Uploads are always directed to GitHub's uploads host. Never follow a redirect
+// with installation credentials, even if a GitHub response supplies a URL.
+export async function github(send, path, token, data, {
+  creating = false, method = data ? 'POST' : 'GET', media, missing = false, pagination,
+} = {}) {
   try {
-    const response = await send(api + path, {
-      method: data ? 'POST' : 'GET',
+    const response = await send((media ? 'https://uploads.github.com' : api) + path, {
+      method,
       headers: {
         ...headers, Authorization: 'Bearer ' + token,
-        ...(data && { 'Content-Type': 'application/json' }),
+        ...(data && { 'Content-Type': media || 'application/json' }),
       },
-      body: data && JSON.stringify(data),
-      redirect: 'error', signal: AbortSignal.timeout(10000),
+      body: media ? data : data && JSON.stringify(data),
+      redirect: 'error', signal: AbortSignal.timeout(media ? 300_000 : 10_000),
     });
     if (response.status === 429 || (response.status === 403 &&
         (response.headers.has('Retry-After') || response.headers.get('X-RateLimit-Remaining') === '0'))) {
       throw new Problem(429, 'github_busy');
     }
     if (response.status === 401) throw new Problem(502, 'github_auth');
+    if (missing && response.status === 404) return null;
     if ([404, 410].includes(response.status) && !data && path.includes('/issues/')) {
       throw new Problem(404, 'not_found');
     }
     if (response.status === 403 || response.status === 410) throw new Problem(502, 'github_permission');
     if (response.status === 404) throw new Problem(502, 'github_installation');
     if (response.status === 422) throw new Problem(422, 'github_rejected');
-    if (response.status !== (data ? 201 : 200)) throw new Error();
+    if (method === 'DELETE' && response.status === 204) return;
+    if (response.status !== (method === 'POST' ? 201 : 200)) throw new Error();
+    if (pagination) {
+      const last = response.headers.get('Link')?.match(/<([^>]+)>;\s*rel="last"/);
+      // Read the page index only. Never use a response URL as a fetch target.
+      pagination.last = last ? Number(new URL(last[1]).searchParams.get('page')) : 1;
+    }
     return await response.json();
   } catch (error) {
     if (error instanceof Problem) throw error;
@@ -61,25 +72,26 @@ async function github(send, path, token, data, creating = false) {
   }
 }
 
-export function createGitHub(send) {
+export function createConnection(send, permission) {
   // Cache only completed token exchanges. Never share pending I/O across Worker requests.
   const sessions = new Map();
 
-  async function connect(project, env) {
+  async function connect(project, client, key) {
     const cached = sessions.get(project.id);
-    if (cached?.until > Date.now() && cached.client === env.GITHUB_APP_CLIENT_ID) return cached;
-    const jwt = appJWT(env);
+    if (cached?.until > Date.now() && cached.client === client) return cached;
+    const jwt = appJWT(client, key);
     const installation = await github(send, `/repos/${project.repo}/installation`, jwt);
     if (!Number.isSafeInteger(installation.id) || !installation.app_slug ||
-        installation.account?.login !== 'karaoke-studio' || installation.permissions?.issues !== 'write') {
+        installation.account?.login !== 'karaoke-studio' || installation.permissions?.[permission] !== 'write' ||
+        (project.app && installation.app_slug !== project.app)) {
       throw new Problem(502, 'github_permission');
     }
     const grant = await github(send, `/app/installations/${installation.id}/access_tokens`, jwt, {
-      repository_ids: [project.id], permissions: { issues: 'write' },
+      repository_ids: [project.id], permissions: { [permission]: 'write' },
     });
-    if (!grant.token || grant.permissions?.issues !== 'write') throw new Problem(502, 'github_permission');
+    if (!grant.token || grant.permissions?.[permission] !== 'write') throw new Problem(502, 'github_permission');
     const session = {
-      client: env.GITHUB_APP_CLIENT_ID,
+      client,
       until: Math.min(Date.now() + 5 * 60_000, Date.parse(grant.expires_at) - 60_000),
       bot: installation.app_slug + '[bot]', token: grant.token,
     };
@@ -87,24 +99,32 @@ export function createGitHub(send) {
     return session;
   }
 
-  async function call(project, env, operation) {
-    const session = await connect(project, env);
+  return async (project, client, key, operation) => {
+    const session = await connect(project, client, key);
     try {
-      // A repository can become private while a token is still valid.
+      // Recheck identity and visibility on every request, even with a cached grant.
       const repo = await github(send, `/repos/${project.repo}`, session.token);
-      if (repo.id !== project.id || repo.full_name !== project.repo || repo.private !== false ||
-          repo.archived || !repo.has_issues) throw new Problem(502, 'github_repository');
-      return await operation(session, `/repos/${project.repo}/issues`);
+      if (repo.id !== project.id || repo.full_name !== project.repo || repo.private !== (permission === 'contents') ||
+          repo.archived || repo.disabled || (permission === 'issues' && !repo.has_issues)) {
+        throw new Problem(502, 'github_repository');
+      }
+      return await operation(session, `/repos/${project.repo}`, repo);
     } catch (error) {
       if (error.message === 'github_auth' || error.message === 'github_permission') sessions.delete(project.id);
       throw error;
     }
-  }
+  };
+}
+
+export function createGitHub(send) {
+  const connect = createConnection(send, 'issues');
+  const call = (project, env, operation) => connect(project, env.GITHUB_APP_CLIENT_ID, env.GITHUB_APP_PRIVATE_KEY,
+    (session, base) => operation(session, base + '/issues'));
 
   return {
     submit(project, env, issue) {
       return call(project, env, async ({ token, bot }, path) => {
-        const result = await github(send, path, token, issue, true);
+        const result = await github(send, path, token, issue, { creating: true });
         if (!Number.isSafeInteger(result.number) || result.number < 1 || result.user?.login !== bot) {
           throw new Problem(502, 'submission_uncertain');
         }

@@ -1,4 +1,6 @@
 import { createGitHub } from './github.mjs';
+import { parseUpload } from './attachment-files.mjs';
+import { createAttachments } from './attachments.mjs';
 import { parseSubmission, Problem, projects } from './feedback.mjs';
 import { strings } from './strings.mjs';
 
@@ -86,7 +88,11 @@ async function limit(binding, key) {
 
 export function createWorker({ page, verification }, send = fetch) {
   const github = createGitHub(send);
+  const attachments = createAttachments(send);
   return {
+    async scheduled(_event, env) {
+      await attachments.cleanup(env);
+    },
     async fetch(request, env) {
       try {
         const url = new URL(request.url);
@@ -98,8 +104,11 @@ export function createWorker({ page, verification }, send = fetch) {
           return render(path === '/' ? page : verification, env);
         }
         const detail = /^\/v1\/feedback\/(lin-k|sug)\/([1-9]\d{0,8})$/.exec(path);
-        if (!detail && path !== '/v1/feedback') return json({ error: 'not_found' }, 404);
-        if (request.method !== (detail ? 'GET' : 'POST')) return json({ error: 'method' }, 405);
+        const batch = path === '/v1/feedback/attachments';
+        const file = /^\/v1\/feedback\/attachments\/([0-4])$/.exec(path);
+        if (!detail && !batch && !file && path !== '/v1/feedback') return json({ error: 'not_found' }, 404);
+        const methods = detail ? ['GET'] : batch ? ['POST', 'DELETE'] : file ? ['PUT'] : ['POST'];
+        if (!methods.includes(request.method)) return json({ error: 'method' }, 405);
         const origin = request.headers.get('origin');
         if (origin && origin !== url.origin) throw new Problem(403, 'invalid_origin');
         const ip = request.headers.get('cf-connecting-ip');
@@ -110,9 +119,26 @@ export function createWorker({ page, verification }, send = fetch) {
           if (!/^[1-9]\d{0,3}$/.test(pageNumber)) throw new Problem(400, 'invalid_page');
           return json(await github.read(projects.get(detail[1]), env, Number(detail[2]), Number(pageNumber)));
         }
-        const { project, issue, turnstileToken } = parseSubmission(await readJSON(request));
-        await verify(send, env, turnstileToken, ip);
-        await limit(env.SUBMIT_LIMIT, ip);
+        // POST the manifest with one Turnstile challenge. Each subsequent PUT,
+        // DELETE or final feedback POST carries the same Authorization: Bearer
+        // ticket (never a query string). Legacy text submissions are unchanged.
+        if (file) return json(await attachments.put(env, request, Number(file[1])));
+        if (batch && request.method === 'DELETE') return json(await attachments.cancel(env, request));
+        const input = await readJSON(request);
+        if (batch) {
+          const upload = parseUpload(input);
+          await verify(send, env, upload.turnstileToken, ip);
+          await limit(env.SUBMIT_LIMIT, ip);
+          return json(await attachments.start(env, upload), 201);
+        }
+        const withAttachments = request.headers.has('Authorization');
+        const { project, issue, turnstileToken } = parseSubmission(input, { withAttachments });
+        if (withAttachments) {
+          issue.body += await attachments.publish(env, request, project);
+        } else {
+          await verify(send, env, turnstileToken, ip);
+          await limit(env.SUBMIT_LIMIT, ip);
+        }
         return json(await github.submit(project, env, issue), 201);
       } catch (error) {
         // Never send upstream response bodies, request contents or secrets to logs or callers.

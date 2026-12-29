@@ -38,7 +38,7 @@ function textBlock(text) {
   return text.split('\n').map(line => '    ' + line).join('\n');
 }
 
-export function parseSubmission(input) {
+export function parseSubmission(input, { withAttachments = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       Object.keys(input).some(key => !allowed.has(key))) {
     throw new Problem(400, 'invalid_fields');
@@ -62,7 +62,8 @@ export function parseSubmission(input) {
   if (title.length < 3 || description.length < 8 || [title, version, platform].some(t => /[\n\t]/.test(t))) {
     throw new Problem(400, 'invalid_fields');
   }
-  if (!turnstileToken) throw new Problem(403, 'verification_required');
+  if (!withAttachments && !turnstileToken) throw new Problem(403, 'verification_required');
+  if (withAttachments && turnstileToken) throw new Problem(400, 'invalid_fields');
   const kind = input.type === 'bug' ? '问题反馈' : '功能建议';
   const sections = [marker, '### ' + kind, textBlock(redact(description))];
   const info = [version && '软件版本  ' + version, platform && '运行环境  ' + platform].filter(Boolean);

@@ -8,6 +8,9 @@ keep_vars = true
 workers_dev = true
 preview_urls = false
 
+[triggers]
+crons = ["17 * * * *"]
+
 [observability]
 enabled = true
 
