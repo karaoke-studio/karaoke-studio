@@ -26,6 +26,7 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingTrack,
     guide_symbol_has_visual,
     guide_symbol_replacement_anchored,
+    sug_lyric_cells,
     sug_singer_guide_shift,
 )
 from krok_helper.subtitle_render.engine.layout.page.plan import (
@@ -88,20 +89,11 @@ def apply_track_project_data(
     labels = data.get("char_role_labels")
     texts = data.get("char_role_texts")
     saved_texts = _role_text_rows(labels, texts) if isinstance(labels, list) else None
-    # 先对齐行首头像，再按歌词内容匹配角色。否则同一句歌词的重复次数会变化。
-    shifts = {}
-    if saved_texts is not None and len(saved_texts) == len(track.lines):
-        labels = labels.copy()
-        for row, line in enumerate(track.lines):
-            shift = sug_singer_guide_shift(saved_texts[row], line)
-            if shift:
-                shifts[row] = shift
-                saved_texts[row] = tuple(char.text for char in line.chars)
-                if isinstance(labels[row], list):
-                    labels[row] = (
-                        [line.chars[0].role_label, *labels[row]] if shift > 0 else labels[row][1:]
-                    )
-    roles_changed = _apply_char_role_labels(track, labels, saved_texts)
+    if saved_texts is not None:
+        roles_changed, inline_rows = _apply_aligned_char_roles(track, labels, saved_texts)
+    else:
+        roles_changed = _apply_legacy_char_roles(track, labels)
+        inline_rows = None
     resolve_guide_row = _guide_symbol_row_resolver(data, track)
     guide_mismatches = _apply_guide_symbols(
         track,
@@ -112,7 +104,7 @@ def apply_track_project_data(
         track,
         data.get("line_inline_guide_symbols"),
         resolve_guide_row,
-        shifts=shifts,
+        aligned_rows=inline_rows,
     )
     _apply_display_overrides(track, data.get("line_display_overrides"))
     # Legacy reverse animation took precedence over the line animation. Restore
@@ -424,23 +416,28 @@ def _role_text_rows(payload: list, texts: object) -> Optional[list[tuple[str, ..
 _ROLE_ROW_MIN_SIMILARITY = 0.6
 
 
-def _apply_aligned_char_role_labels(
+def _apply_aligned_char_roles(
     track: TimingTrack,
     payload: list,
     saved_texts: list[tuple[str, ...]],
-) -> bool:
-    """Replay saved roles onto the lines whose lyrics they were saved with.
+) -> tuple[bool, dict[int, tuple[int, int]] | None]:
+    """Restore roles and return the same SUG row matches for inline symbols.
 
-    The source file may have gained, lost or reordered lines since the project
-    was saved (for example a SUG line moved to another axis). Rows are matched
-    by lyric text instead of by index; unmatched lines keep the roles parsed
-    from the source.
+    A matched row maps its current index to (saved index, cell shift). Missing
+    or ambiguous rows keep the symbols freshly parsed from the source.
     """
     current_texts = [tuple(char.text for char in line.chars) for line in track.lines]
-    old_counts = Counter(saved_texts)
-    new_counts = Counter(current_texts)
+    old_keys, new_keys = saved_texts, current_texts
+    inline_rows = None
+    if any(line.sug_line_id is not None for line in track.lines):
+        # 先去掉可选行首头像再对齐整行，避免开关变化干扰新增行和重复歌词的匹配。
+        old_keys = [sug_lyric_cells(cells) for cells in saved_texts]
+        new_keys = [sug_lyric_cells(cells) for cells in current_texts]
+        inline_rows = {}
+    old_counts = Counter(old_keys)
+    new_counts = Counter(new_keys)
     labels_by_text: dict[tuple[str, ...], set[tuple]] = {}
-    for text, labels in zip(saved_texts, payload):
+    for text, labels in zip(old_keys, payload):
         labels_by_text.setdefault(text, set()).add(
             tuple(labels) if isinstance(labels, list) else None
         )
@@ -454,21 +451,30 @@ def _apply_aligned_char_role_labels(
             char.role_label = new_label
             changed = True
 
-    matcher = SequenceMatcher(a=saved_texts, b=current_texts, autojunk=False)
+    matcher = SequenceMatcher(a=old_keys, b=new_keys, autojunk=False)
     for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
         if tag == "equal":
             for offset in range(old_end - old_start):
-                labels = payload[old_start + offset]
+                old, new = old_start + offset, new_start + offset
+                line = track.lines[new]
+                text = old_keys[old]
+                shift = sug_singer_guide_shift(saved_texts[old], line)
+                if not shift and saved_texts[old] != current_texts[new]:
+                    # 同一句歌词换了演唱者，不能把旧头像写回新歌手的标签。
+                    continue
+                ambiguous = old_counts[text] != new_counts[text]
+                if inline_rows is not None and not ambiguous:
+                    inline_rows[new] = (old, shift)
+                labels = payload[old]
                 if not isinstance(labels, list):
                     continue
-                text = saved_texts[old_start + offset]
                 # Adding or removing a copy of a repeated line makes the copies
                 # indistinguishable; replay only when every copy had the same roles.
-                if old_counts[text] != new_counts[text] and len(labels_by_text[text]) > 1:
+                if ambiguous and len(labels_by_text[text]) > 1:
                     continue
-                line = track.lines[new_start + offset]
                 for index, label in enumerate(labels):
-                    assign(line, index, label)
+                    if index + shift >= 0:
+                        assign(line, index + shift, label)
         elif tag == "replace":
             for offset in range(min(old_end - old_start, new_end - new_start)):
                 labels = payload[old_start + offset]
@@ -484,16 +490,12 @@ def _apply_aligned_char_role_labels(
                 for block in cell_matcher.get_matching_blocks():
                     for step in range(block.size):
                         assign(line, block.b + step, labels[block.a + step])
-    return changed
+    return changed, inline_rows
 
 
-def _apply_char_role_labels(
-    track: TimingTrack, payload: object, saved_texts: list[tuple[str, ...]] | None
-) -> bool:
+def _apply_legacy_char_roles(track: TimingTrack, payload: object) -> bool:
     if not isinstance(payload, list):
         return False
-    if saved_texts is not None:
-        return _apply_aligned_char_role_labels(track, payload, saved_texts)
     changed = False
     for line, labels in zip(track.lines, payload):
         if not isinstance(labels, list):
@@ -569,11 +571,17 @@ def _apply_inline_guide_symbols(
     payload: object,
     resolve_row: Callable[[object], object] = lambda value: value,
     *,
-    shifts: dict[int, int],
+    aligned_rows: dict[int, tuple[int, int]] | None,
 ) -> None:
     if not isinstance(payload, list):
         return
-    for row, (line, value) in enumerate(zip(track.lines, payload)):
+    for row, line in enumerate(track.lines):
+        if aligned_rows is not None and row not in aligned_rows:
+            continue
+        saved_row, shift = aligned_rows[row] if aligned_rows is not None else (row, 0)
+        if saved_row >= len(payload):
+            continue
+        value = payload[saved_row]
         parsed: list[tuple[int, GuideSymbol]] = []
         if isinstance(value, dict):
             for raw_index, raw_symbol in value.items():
@@ -585,7 +593,7 @@ def _apply_inline_guide_symbols(
                 if guide_symbol_has_visual(symbol):
                     parsed.append((index, symbol))
         # 全局开关可能在保存工程后改变。移位旧符号，保留本次加载新增的行首头像。
-        if shift := shifts.get(row):
+        if shift:
             parsed = [(i + shift, symbol) for i, symbol in parsed if i + shift >= 0]
             if shift > 0 and 0 in line.inline_guide_symbols:
                 parsed.append((0, line.inline_guide_symbols[0]))

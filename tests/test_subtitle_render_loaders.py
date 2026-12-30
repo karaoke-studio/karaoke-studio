@@ -1227,6 +1227,110 @@ def _refresh_single_source(win, index: int) -> bool:
     )
 
 
+def _sug_with_singer_guides(path: Path):
+    """A 连唱两行，第二行中途换 B，行首头像开关只影响第二行。"""
+    from PIL import Image
+
+    def sentence(text, singers, start):
+        chars = [
+            Character(char=word, singer_id=singer, check_count=1, timestamps=[start + i * 200])
+            for i, (word, singer) in enumerate(zip(text, singers))
+        ]
+        chars[-1].is_sentence_end = chars[-1].is_line_end = True
+        chars[-1].sentence_end_ts = start + len(text) * 200
+        return Sentence(singer_id=singers[0], characters=chars)
+
+    project = Project(
+        singers=[Singer(id=s, name=s, color="#123456", is_default=s == "A") for s in "AB"],
+        sentences=[sentence("甲", "A", 1000), sentence("乙丙丁", "AAB", 3000)],
+    )
+    tags = {"custom": ["@Emoji=【A】,a.png", "@Emoji=【B】,b.png"]}
+    for name in ("a.png", "b.png"):
+        Image.new("RGB", (8, 8), "red").save(path.parent / name)
+    SugProjectParser.save(project, str(path), nicokara_tags=tags)
+    return project, tags
+
+
+def _guide_cells(line):
+    from krok_helper.subtitle_render.engine.guide import render_line_with_guide_symbols
+
+    return [
+        char.vector_glyph.name if char.vector_glyph else char.text
+        for char in render_line_with_guide_symbols(line).chars
+    ]
+
+
+def test_sug_singer_guides_refresh_after_undo_and_redo(qapp, monkeypatch, tmp_path):
+    main, extra = tmp_path / "main.sug", tmp_path / "extra.sug"
+    _sug_with_singer_guides(main)
+    _sug_with_singer_guides(extra)
+    win = _make_window(qapp, monkeypatch)
+    monkeypatch.setattr(mw, "fluent_question", lambda *args, **kwargs: pytest.fail(args[2]))
+    off = replace(win._subtitle_loading_defaults, sug_singer_guide_each_line=False)
+    on = replace(off, sug_singer_guide_each_line=True)
+    win._subtitle_loading_defaults = off
+    assert win.load_from_sug(main)
+    assert win.add_sug_as_extra_source(extra)
+    win._extra_sources[0].track.lines[1].chars[0].role_label = "手动"
+
+    def refresh(settings):
+        return win._refresh_track_indices([0, 1], {i: ("custom", settings) for i in (0, 1)})
+
+    assert refresh(on)
+    win._undo_edit()
+    assert refresh(off)
+    for track in win._all_tracks():
+        assert _guide_cells(track.lines[1]) == ["乙", "丙", "N3 Emoji 【B】", "丁"]
+    assert win._extra_sources[0].track.lines[1].chars[0].role_label == "手动"
+
+    assert refresh(on)
+    win._undo_edit()
+    win._redo_edit()
+    assert refresh(on)
+    for track in win._all_tracks():
+        assert _guide_cells(track.lines[1]) == ["N3 Emoji 【A】", "乙", "丙", "N3 Emoji 【B】", "丁"]
+    assert win._extra_sources[0].track.lines[1].chars[1].role_label == "手动"
+
+
+@pytest.mark.parametrize("enable,insert_at", [(True, 2), (False, 1)])
+def test_sug_singer_guides_reopen_after_adding_line(
+    qapp, monkeypatch, tmp_path, enable, insert_at
+):
+    from krok_helper.subtitle_render.project.store import save_render_project
+
+    path, saved = tmp_path / "song.sug", tmp_path / "song.yurika"
+    project, tags = _sug_with_singer_guides(path)
+    win = _make_window(qapp, monkeypatch)
+    win._source_watcher.blockSignals(True)
+    win._subtitle_loading_defaults = replace(
+        win._subtitle_loading_defaults, sug_singer_guide_each_line=not enable
+    )
+    assert win.load_from_sug(path)
+    line = win._timing_track.lines[1]
+    first_word = next(i for i, char in enumerate(line.chars) if char.text == "乙")
+    line.chars[first_word].role_label = "手动"
+    line.inline_guide_symbols[first_word + 1] = GuideSymbol(
+        name="风车", path_commands=(("M", 0, 0), ("L", 5, -5), ("Z",))
+    )
+    save_render_project(saved, win._current_project_data())
+
+    ms = 2000 if insert_at == 1 else 5000
+    project.sentences.insert(insert_at, Sentence(singer_id="A", characters=[
+        replace(project.sentences[0].characters[0], char="新", timestamps=[ms], sentence_end_ts=ms + 200)
+    ]))
+    SugProjectParser.save(project, str(path), nicokara_tags=tags)
+    win._subtitle_loading_defaults = replace(
+        win._subtitle_loading_defaults, sug_singer_guide_each_line=enable
+    )
+    assert win._open_project_path(saved, confirm_discard=False)
+    lines = win._timing_track.lines
+    assert _guide_cells(lines[insert_at]) == (["N3 Emoji 【A】", "新"] if enable else ["新"])
+    edited = next(row for row in lines if row.sug_line_id == line.sug_line_id)
+    prefix = ["N3 Emoji 【A】"] if enable else []
+    assert _guide_cells(edited) == prefix + ["乙", "风车", "N3 Emoji 【B】", "丁"]
+    assert edited.chars[len(prefix)].role_label == "手动"
+
+
 def test_manual_refresh_axis_extra_keeps_group_filter(qapp, monkeypatch, tmp_path):
     """刷新分组副源：只重读该分组的行，不混入其他分组，轴基线正确推进。"""
     sug = tmp_path / "grouped.sug"

@@ -871,6 +871,13 @@ class TrackPagePlan:
     sections: list[TrackSection] = field(default_factory=list)
 
 
+def sug_lyric_cells(cells: tuple[str, ...]) -> tuple[str, ...]:
+    """匹配 SUG 歌词时忽略可选的行首头像，保留句中换人的标记。"""
+    if cells and cells[0].startswith("【") and cells[0].endswith("】"):
+        return cells[1:]
+    return cells
+
+
 def sug_singer_guide_shift(previous: tuple[str, ...], line: TimingLine) -> int:
     """同一句 .sug 歌词仅增删行首的【演唱者】单元时，返回原有字符的下标变化。"""
     offset = len(line.chars) - len(previous)
@@ -878,9 +885,8 @@ def sug_singer_guide_shift(previous: tuple[str, ...], line: TimingLine) -> int:
         return 0
     current = tuple(char.text for char in line.chars)
     longer, shorter = (current, previous) if offset > 0 else (previous, current)
-    if longer[1:] == shorter and longer[0].startswith("【") and longer[0].endswith("】"):
-        return offset
-    return 0
+    return offset if sug_lyric_cells(longer) == shorter else 0
+
 
 def guide_symbol_has_visual(symbol: object) -> bool:
     """是否是能真正画出东西的导唱符：SVG 轮廓，或 ``@Emoji`` 这类位图小头像。

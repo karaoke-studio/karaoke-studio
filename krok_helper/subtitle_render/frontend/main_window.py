@@ -1145,6 +1145,15 @@ def _sug_software_compensation_ms() -> int:
 
 
 @dataclass(frozen=True)
+class _TrackRefreshSnapshot:
+    """撤销加载设置时，逐字编辑必须与产生它的源解析结果一起恢复。"""
+
+    track: TimingTrack
+    source_baseline: TimingTrack | None
+    watch_baseline: TimingTrack | None
+
+
+@dataclass(frozen=True)
 class _StartupPreferences:
     data: dict
     loaded: LoadedAppPreferences
@@ -9514,19 +9523,48 @@ class SubtitleRenderWindow(QWidget):
             )
         return True
 
+    def _source_baseline_for_track_index(self, index: int) -> TimingTrack | None:
+        if index == 0:
+            return self._primary_source_baseline
+        return self._extra_sources[index - 1].source_baseline
+
+    def _track_refresh_snapshot(self, index: int) -> _TrackRefreshSnapshot:
+        track = self._track_by_index(index)
+        assert track is not None
+        path = self._source_path_for_track_index(index)
+        state = None
+        if path is not None and self._sug_axis_filter_for_track_index(index) is None:
+            state = self._source_watch_runtime.state(self._subtitle_source_key(path))
+        # 基线只整份替换，不会原地编辑。历史可以共享它们，只复制可编辑轨道。
+        return _TrackRefreshSnapshot(
+            deepcopy(track), self._source_baseline_for_track_index(index),
+            state.baseline if state is not None else None,
+        )
+
     def _restore_tracks_snapshot(self, indices: object, values: object) -> bool:
         if not isinstance(indices, tuple) or not isinstance(values, tuple):
             return False
         if len(indices) != len(values):
             return False
         if any(
-            not isinstance(index, int) or not isinstance(value, TimingTrack)
+            not isinstance(index, int) or self._track_by_index(index) is None
+            or not isinstance(value, _TrackRefreshSnapshot)
             for index, value in zip(indices, values)
         ):
             return False
         for index, value in zip(indices, values):
-            if not self._set_track_by_index(index, deepcopy(value)):
+            if not self._set_track_by_index(index, deepcopy(value.track)):
                 return False
+            if index == 0:
+                self._primary_source_baseline = value.source_baseline
+            else:
+                self._extra_sources[index - 1].source_baseline = value.source_baseline
+            path = self._source_path_for_track_index(index)
+            if path is not None and value.watch_baseline is not None:
+                state = self._source_watch_runtime.state(self._subtitle_source_key(path))
+                if state is not None:
+                    # 撤销编辑不回退磁盘文件的监视状态或已读摘要。
+                    state.baseline = value.watch_baseline
         self._refresh_after_track_structure_changed()
         return True
 
@@ -9645,11 +9683,7 @@ class SubtitleRenderWindow(QWidget):
             # 同一个 SUG 可同时被筛选源和整份源引用。与热重载一样，按槽位迁移编辑。
             baseline = None
             if path.suffix.lower() == ".sug":
-                baseline = (
-                    self._primary_source_baseline
-                    if track_index == 0
-                    else self._extra_sources[track_index - 1].source_baseline
-                )
+                baseline = self._source_baseline_for_track_index(track_index)
             if baseline is None:
                 state = self._source_watch_runtime.state(
                     self._subtitle_source_key(path)
@@ -9752,7 +9786,7 @@ class SubtitleRenderWindow(QWidget):
             ):
                 return False
 
-        before = tuple(deepcopy(track) for track in tracks if track is not None)
+        before = tuple(self._track_refresh_snapshot(index) for index in indices)
         for index, refreshed, parsed in prepared:
             self._set_track_by_index(index, refreshed)
             path = self._source_path_for_track_index(index)
@@ -9765,9 +9799,7 @@ class SubtitleRenderWindow(QWidget):
                 self._extra_sources[index - 1].source_baseline = deepcopy(parsed)
             if self._sug_axis_filter_for_track_index(index) is None:
                 self._set_subtitle_source_baseline(path, parsed)
-        after = tuple(
-            deepcopy(self._track_by_index(index)) for index in indices
-        )
+        after = tuple(self._track_refresh_snapshot(index) for index in indices)
         self._undo_stack.append(("tracks_snapshot", tuple(indices), before, after))
         del self._undo_stack[:-_UNDO_STACK_LIMIT]
         self._redo_stack.clear()
