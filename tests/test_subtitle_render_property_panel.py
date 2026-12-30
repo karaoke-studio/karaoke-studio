@@ -12127,6 +12127,23 @@ def test_background_image_adjustments_keep_canvas_and_restore_defaults(qapp, mon
     assert win._background_source.image_placement == replace(
         before, **adjustments, overlay_color="#174395", gradient_color="#a9f493", gradient_direction="left")
     assert panel.screen_size() == original_size
+    buttons = page.image_presets.buttons
+    assert not any(button.isChecked() for button in buttons.values())
+    edits = []
+    panel.imagePlacementChanged.connect(edits.append)
+    buttons["album"].click()
+    buttons["album"].click()
+    album = before.with_preset("album")
+    assert edits == [album] and buttons["album"].isChecked()
+    assert win._background_source == BackgroundSource(
+        kind="image", path="art.png", image_fit="contain", image_placement=album)
+    assert win._current_project_data()["background"]["image_placement"] == album.to_dict()
+    assert all(control.value() == getattr(album, key) for key, control in page.placement_controls.items())
+    page.placement_controls["blur_px"].setValue(32)
+    assert not any(button.isChecked() for button in buttons.values())
+    buttons["original"].click()
+    assert win._background_source.image_placement == before.with_preset("original")
+    assert win._background_source.image_fit == "contain"
     page.reset_image.click()
     assert win._background_source == BackgroundSource(kind="image", path="art.png")
     assert "image_placement" not in win._current_project_data()["background"]

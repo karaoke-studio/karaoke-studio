@@ -1015,6 +1015,82 @@ def test_background_inspector_folds_and_resets_each_group_independently(page, qa
     assert all(group.indicator.isHidden() and group.reset.isHidden() for group in (color, effects, masks))
 
 
+def test_background_preset_preview_is_temporary_and_click_commits_once(page, qtbot, qapp):
+    from PyQt6.QtGui import QEnterEvent
+    from krok_helper.subtitle_render.domain.background import BackgroundMotion, ImagePlacement
+
+    panel = page.panel
+    panel._background_views.show_view("media")
+    builder = panel._background_page_builder
+    buttons = builder.image_presets.buttons
+    initial = ImagePlacement(rotation_deg=-10, opacity_pct=80, gradient_pct=49)
+    source = BackgroundSource(kind="image_sequence", image_fit="contain", source_fps=24,
+                              image_placement=initial, media_motion=BackgroundMotion("snow"))
+    panel.set_background_state(source)
+    _settle(qapp)
+    previews, edits = [], []
+    panel.backgroundPreviewRequested.connect(previews.append)
+    panel.imagePlacementChanged.connect(edits.append)
+    panel.imagePlacementChanged.connect(lambda p: panel.set_background_state(replace(source, image_placement=p)))
+
+    def hover(key):
+        qapp.sendEvent(buttons[key], QEnterEvent(QPointF(), QPointF(), QPointF()))
+
+    def leave(key):
+        qapp.sendEvent(buttons[key], QEvent(QEvent.Type.Leave))
+
+    hover("mono")
+    leave("mono")
+    hover("album")
+    candidate = replace(source, image_placement=initial.with_preset("album"))
+    qtbot.waitUntil(lambda: bool(previews))
+    assert previews == [candidate] and not edits and builder._source == source
+    assert builder.placement_controls["gradient_pct"].value() == 49
+    leave("album")
+    assert previews == [candidate, source] and not edits
+    hover("album")
+    qtbot.waitUntil(lambda: len(previews) == 3)
+    buttons["album"].click()
+    leave("album")
+    assert previews == [candidate, source, candidate] and edits == [candidate.image_placement]
+    assert builder._source == candidate and buttons["album"].isChecked()
+    hover("original")
+    qtbot.waitUntil(lambda: len(previews) == 4)
+    assert previews[-1].image_placement == initial.with_preset("original")
+    panel._background_views.show_view("visualizer")
+    assert previews[-1] == candidate
+    panel._background_views.show_view("media")
+    hover("dream")
+    panel.set_background_state(BackgroundSource(kind="video"))
+    qtbot.wait(320)
+    assert builder.image_group.isHidden() and len(previews) == 5 and len(edits) == 1
+
+
+def test_background_preset_layout_and_selection_follow_the_settings(page, qapp, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.domain.background import IMAGE_EFFECT_PRESETS
+
+    panel = page.panel
+    panel._background_views.show_view("media")
+    buttons = panel._background_page_builder.image_presets.buttons
+    assert buttons.keys() == IMAGE_EFFECT_PRESETS.keys()
+    panel.set_background_state(BackgroundSource(kind="image", image_placement=IMAGE_EFFECT_PRESETS["cinema"]))
+    edits = []
+    panel.imagePlacementChanged.connect(edits.append)
+    for language, name, hint, width in (
+        ("en_US", "Cinema", "cool tint", 410), ("ja_JP", "シネマ", "寒色", 520), ("zh_CN", "电影感", "冷色调", 960)
+    ):
+        monkeypatch.setattr(localization, "_catalog", None if language == "zh_CN" else localization.load_catalog(language))
+        localization.refresh_bound_text(panel)
+        panel.resize(width, 900)
+        _settle(qapp)
+        assert [b.text() for b in buttons.values() if b.isChecked()] == [name]
+        assert hint in buttons["cinema"].toolTip() and hint in buttons["cinema"].accessibleDescription()
+        assert all(b.isVisibleTo(panel) and b.width() >= b.minimumSizeHint().width() for b in buttons.values())
+        assert (len({b.y() for b in buttons.values()}) == 1) == (width == 960)
+    assert not edits
+
+
 def test_background_effects_retranslate_without_editing_the_image(page, monkeypatch):
     from krok_helper import localization
     from krok_helper.subtitle_render.domain.background import ImagePlacement

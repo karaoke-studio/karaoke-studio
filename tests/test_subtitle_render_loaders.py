@@ -3015,6 +3015,15 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
     assert builder.image_colors["gradient_color"].color.lower() == "#785aba"
     assert canvas._background_source == win._background_source
     assert page.motion.currentData() == "snow" and page.speed.value() == 145
+    builder.image_presets.buttons["dream"].click()
+    styled = win._background_source
+    assert styled.is_gif and styled.active_motion == BackgroundMotion("snow", speed=145)
+    assert styled.image_placement.preset_key == "dream" and styled.image_placement.rotation_deg == -28
+    saved = win._current_project_data()["background"]
+    builder.image_presets.buttons["original"].click()
+    win._load_background_payload(saved)
+    assert win._background_source == canvas._background_source == styled
+    assert builder.image_presets.buttons["dream"].isChecked()
     win._load_background_payload(payload)
     assert controls["opacity_pct"].value() == controls["scale_pct"].value() == 100
     assert all(controls[key].value() == getattr(source.image_placement, key) for key in effects)

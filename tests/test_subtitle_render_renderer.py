@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from krok_helper.errors import ExportCancelled, ProcessingError  # noqa: E402
 from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE  # noqa: E402
-from krok_helper.subtitle_render.domain.background import ImagePlacement  # noqa: E402
+from krok_helper.subtitle_render.domain.background import IMAGE_EFFECT_PRESETS, ImagePlacement  # noqa: E402
 from krok_helper.subtitle_render.engine import renderer  # noqa: E402
 import numpy as np  # noqa: E402
 from PyQt6.QtGui import QImage  # noqa: E402
@@ -466,6 +466,7 @@ def _export_image_pair(job, source):
     ("cover", ImagePlacement(brightness_pct=-25, contrast_pct=120, saturation_pct=0)),
     ("cover", ImagePlacement(overlay_color="#65adbf", overlay_pct=100)),
     ("cover", ImagePlacement(gradient_pct=84, gradient_color="#f42065", vignette_pct=67)),
+    *(pytest.param("cover", style, id=key) for key, style in IMAGE_EFFECT_PRESETS.items() if style.has_effects),
     ("contain", ImagePlacement(90, 68, -19, 14, "#243650", 21, 8, 43, brightness_pct=14,
                                contrast_pct=95, saturation_pct=178, vignette_pct=40, vignette_range_pct=80,
                                overlay_color="#142566", overlay_pct=35, gradient_pct=75,
@@ -507,7 +508,8 @@ def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, 
     if placement.saturation_pct == 0:
         assert (first == first[..., :1]).all()
         luma = 0xCC * .2126 + 0x22 * .7152 + 0x33 * .0722
-        assert int(first[90, 50, 0]) == pytest.approx(((luma - 127.5) * 1.2 + 127.5) * .75, abs=2)
+        center = ((luma - 127.5) * placement.contrast_pct / 100 + 127.5) * (1 + placement.brightness_pct / 100)
+        assert int(first[90, 130, 0]) == pytest.approx(center, abs=2)
 
     view = PreviewGraphicsView()
     qtbot.addWidget(view)

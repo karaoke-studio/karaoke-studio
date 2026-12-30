@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import (
@@ -20,7 +20,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     CanvasSliderSpinBox, NoWheelSpinBox, WheelFocusedComboBox, WheelFocusedSpinBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
-    SideBySide, compact_property_control, property_field,
+    ResponsiveFieldGrid, SideBySide, compact_property_control, property_field,
 )
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.frontend.widgets.canvas_preset import (
@@ -104,6 +104,83 @@ class BackgroundViews(QWidget):
         self._tools.setVisible(key == self._tools_of)
         for name, page in self._pages.items():
             page.setVisible(name == key)
+
+
+class _ImagePresets(ResponsiveFieldGrid):
+    """Show a temporary look on the canvas without changing the project or sliders."""
+
+    _options = (
+        ("original", "原图", "清除调色、效果和蒙版，保留构图。"),
+        ("album", "专辑封面", "模糊并压暗背景，让封面和歌词更醒目。"),
+        ("frosted", "毛玻璃", "叠加柔和的模糊、细颗粒和浅蓝色蒙版。"),
+        ("cinema", "电影感", "降低饱和度，加入冷色调和暗角。"),
+        ("dream", "梦幻", "轻柔模糊，叠加暖色和粉色渐变。"),
+        ("mono", "黑白", "去除色彩，增强明暗对比。"),
+    )
+
+    def __init__(self, parent, change):
+        super().__init__(parent, min_column_width=76, max_columns=len(self._options))
+        self.set_spacing(6, 6)
+        self._change = change
+        self._current = None
+        self._hover = None
+        self._previewing = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._preview)
+        self.buttons = {}
+        for key, label, hint in self._options:
+            button = self.buttons[key] = small_button(label, lambda k=key: self._apply(k), self)
+            button.setCheckable(True)
+            button.setProperty("narrow", True)
+            button.setProperty("presetKey", key)
+            bind(button.setToolTip, "{hint}\n悬停预览，点击应用。", hint=t(hint))
+            bind(button.setAccessibleDescription, hint)
+            button.installEventFilter(self)
+            self.add_widget(button)
+        style_pills(self)
+
+    def _target_columns(self):
+        columns = super()._target_columns()
+        return 3 if columns in (4, 5) else columns
+
+    def sync(self, placement):
+        self._stop(restore=False)
+        self._current = placement.preset_key
+        for key, button in self.buttons.items():
+            button.setChecked(key == self._current)
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        if event.type() == QEvent.Type.Enter and not watched.isChecked():
+            self._hover = watched.property("presetKey")
+            self._timer.start(230)
+        elif event.type() == QEvent.Type.Leave:
+            self._stop(restore=True)
+        return super().eventFilter(watched, event)
+
+    def hideEvent(self, event):  # noqa: N802
+        self._stop(restore=True)
+        super().hideEvent(event)
+
+    def _preview(self):
+        self._previewing = True
+        self._change(preview=True, preset=self._hover)
+
+    def _stop(self, *, restore):
+        self._timer.stop()
+        self._hover = None
+        was_previewing = self._previewing
+        self._previewing = False
+        if restore and was_previewing:
+            self._change(preview=True)
+
+    def _apply(self, key):
+        # The host synchronizes all buttons after one committed placement change.
+        self._stop(restore=key == self._current)
+        if key == self._current:
+            self.buttons[key].setChecked(True)
+        else:
+            self._change(preset=key)
 
 
 class _ImageDetails(Disclosure):
@@ -260,6 +337,8 @@ class BackgroundPropertyPageBuilder:
         self.placement_controls = {}
         self.image_colors = {}
         basic = self.image_group
+        self.image_presets = _ImagePresets(basic, self._change_placement)
+        basic.add("一键预设", self.image_presets, wide=True)
         color = self.image_color = _ImageDetails(
             basic, "调色", "亮度、对比度、饱和度", "重置调色", self._change_placement)
         effects = self.image_effects = _ImageDetails(
@@ -328,9 +407,10 @@ class BackgroundPropertyPageBuilder:
         for name, extent in (("offset_x_px", width), ("offset_y_px", height)):
             self.placement_controls[name].set_slider_range(-extent, extent)
 
-    def _change_placement(self, *, preview=False, **changes):
+    def _change_placement(self, *, preview=False, preset=None, **changes):
         if self._source.kind in ("image", "image_sequence") and not self._host._syncing:
-            placement = replace(self._source.image_placement, **changes)
+            current = self._source.image_placement
+            placement = current.with_preset(preset) if preset else replace(current, **changes)
             if preview:
                 self._host.backgroundPreviewRequested.emit(replace(self._source, image_placement=placement))
             else:
@@ -391,6 +471,8 @@ class BackgroundPropertyPageBuilder:
 
     def set_background(self, source):
         host = self._host
+        if self._source != source:
+            self.image_presets.sync(source.image_placement)
         self._source = source
         host._background_kind_pill.set_current(source.kind)
         solid, image = source.kind == "solid", source.kind in ("image", "image_sequence")

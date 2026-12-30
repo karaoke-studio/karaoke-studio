@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from krok_helper.subtitle_render.domain.background import (
+    IMAGE_EFFECT_PRESETS,
     IMAGE_SEQUENCE_FPS_PRESETS,
     BackgroundMotion,
     BackgroundSource,
@@ -49,6 +50,23 @@ def test_background_color_defaults_and_bounds():
     assert not inactive.has_effects
     for key in ("brightness_pct", "contrast_pct", "saturation_pct", "vignette_pct", "overlay_pct", "gradient_pct"):
         assert replace(inactive, **{key: 30}).has_effects
+
+
+@pytest.mark.parametrize("key", IMAGE_EFFECT_PRESETS)
+def test_background_presets_replace_effects_but_keep_framing_and_save_as_values(key):
+    framing = dict(scale_pct=130, offset_x_px=-20, offset_y_px=15, opacity_pct=70,
+                   base_color="#123456", rotation_deg=16)
+    custom = ImagePlacement(**framing, brightness_pct=-50, frost_pct=29, gradient_pct=5,
+                            gradient_direction="left", overlay_color="#314159")
+    assert custom.preset_key is None
+    applied = custom.with_preset(key)
+    assert applied == replace(IMAGE_EFFECT_PRESETS[key], **framing)
+    assert applied.preset_key == key
+    assert applied.with_preset("original") == ImagePlacement(**framing)
+    assert applied.with_preset("dream") == custom.with_preset("dream")
+    saved = applied.to_dict()
+    assert "preset" not in saved and "preset_key" not in saved
+    assert ImagePlacement.from_dict(saved) == applied
 
 
 def test_media_options_survive_project_save_and_do_not_reappear_after_reset():

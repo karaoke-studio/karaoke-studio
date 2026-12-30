@@ -112,6 +112,20 @@ class ImagePlacement:
     def has_effects(self) -> bool:
         return bool(self.rotation_deg or self.blur_px or self.frost_pct or self.has_color_effects)
 
+    def with_preset(self, key: str) -> ImagePlacement:
+        """Replace the entire look in one edit, preserving the user's framing and matte."""
+        return replace(
+            IMAGE_EFFECT_PRESETS[key],
+            scale_pct=self.scale_pct, rotation_deg=self.rotation_deg,
+            offset_x_px=self.offset_x_px, offset_y_px=self.offset_y_px,
+            opacity_pct=self.opacity_pct, base_color=self.base_color,
+        )
+
+    @property
+    def preset_key(self) -> str | None:
+        # The values in the project are authoritative, including after a manual edit.
+        return next((key for key in IMAGE_EFFECT_PRESETS if self.with_preset(key) == self), None)
+
     @classmethod
     def from_dict(cls, value: object) -> ImagePlacement:
         if not isinstance(value, dict):
@@ -168,6 +182,31 @@ class ImagePlacement:
         w = max(1, fit(box_w, int(box_h * image_width / image_height + 0.5)))
         h = max(1, fit(box_h, int(box_w * image_height / image_width + 0.5)))
         return (width - w) // 2 + self.offset_x_px, (height - h) // 2 + self.offset_y_px, w, h
+
+
+# Only ordinary image settings are saved. Changing a recipe in a later version
+# must never restyle an existing project.
+IMAGE_EFFECT_PRESETS = {
+    "original": ImagePlacement(),
+    "album": ImagePlacement(
+        blur_px=28, brightness_pct=-28, contrast_pct=90, saturation_pct=110,
+        vignette_pct=46, vignette_range_pct=95, gradient_pct=30,
+    ),
+    "frosted": ImagePlacement(
+        blur_px=14, frost_pct=65, contrast_pct=92, saturation_pct=82,
+        overlay_color="#e8f4ff", overlay_pct=22,
+    ),
+    "cinema": ImagePlacement(
+        brightness_pct=-7, contrast_pct=118, saturation_pct=68, frost_pct=9,
+        vignette_pct=55, vignette_range_pct=90, overlay_color="#123445", overlay_pct=9,
+    ),
+    "dream": ImagePlacement(
+        blur_px=4, brightness_pct=8, contrast_pct=90, saturation_pct=115,
+        overlay_color="#ffe2bf", overlay_pct=13,
+        gradient_color="#ffc5df", gradient_pct=16, gradient_direction="up", gradient_range_pct=75,
+    ),
+    "mono": ImagePlacement(saturation_pct=0, contrast_pct=124, brightness_pct=-8, vignette_pct=24),
+}
 
 
 @dataclass
