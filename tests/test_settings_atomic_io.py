@@ -17,7 +17,7 @@ from krok_helper.settings import (
 
 @pytest.fixture(autouse=True)
 def _isolated_appdata(monkeypatch, tmp_path: Path):
-    """每个测试都获得自己的 %APPDATA%/<APP_NAME>/ 目录，避免污染真实 settings.json。"""
+    """让每个测试独立读写临时配置目录。"""
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # POSIX 兜底
     # 配置目录名也要钉住：``configure_source_debug_settings_profile`` 是产品代码里
@@ -30,8 +30,10 @@ def _isolated_appdata(monkeypatch, tmp_path: Path):
     yield
 
 
-def _settings_path(tmp_path: Path) -> Path:
-    return tmp_path / APP_NAME / "settings.json"
+def _settings_path(tmp_path: Path, name: str = APP_NAME) -> Path:
+    if os.name == "nt":
+        return tmp_path / name / "settings.json"
+    return tmp_path / "xdg" / name.lower().replace(" ", "-") / "settings.json"
 
 
 def test_read_ffmpeg_directory_tracks_preference_without_save_baseline(monkeypatch):
@@ -152,7 +154,7 @@ def test_load_does_not_emit_backup_for_missing_file(tmp_path: Path):
     """settings.json 根本不存在 → 是首次运行 / 全新安装，不该误报损坏。"""
     loaded = load_app_settings()
     assert loaded == AppSettings()
-    backups = list((tmp_path / APP_NAME).glob("settings.json.corrupt-*")) if (tmp_path / APP_NAME).exists() else []
+    backups = list(_settings_path(tmp_path).parent.glob("settings.json.corrupt-*"))
     assert backups == []
     assert consume_corruption_backup() is None
 
@@ -172,8 +174,8 @@ def test_settings_app_name_env_uses_separate_profile(tmp_path: Path, monkeypatch
 
     save_app_settings(AppSettings(ffmpeg_dir="D:/dev-ffmpeg"))
 
-    dev_settings = tmp_path / f"{APP_NAME} Dev" / "settings.json"
-    release_settings = tmp_path / APP_NAME / "settings.json"
+    dev_settings = _settings_path(tmp_path, f"{APP_NAME} Dev")
+    release_settings = _settings_path(tmp_path)
     assert dev_settings.is_file()
     assert not release_settings.exists()
     assert load_app_settings().ffmpeg_dir == "D:/dev-ffmpeg"
@@ -187,7 +189,7 @@ def test_settings_dir_env_overrides_app_name(tmp_path: Path, monkeypatch: pytest
     save_app_settings(AppSettings(ffmpeg_dir="D:/custom-ffmpeg"))
 
     assert (custom_dir / "settings.json").is_file()
-    assert not (tmp_path / f"{APP_NAME} Dev" / "settings.json").exists()
+    assert not (_settings_path(tmp_path, f"{APP_NAME} Dev")).exists()
     assert load_app_settings().ffmpeg_dir == "D:/custom-ffmpeg"
 
 
