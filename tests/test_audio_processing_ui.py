@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 from PyQt6.QtCore import QTimer, Qt
 from PyQt6.QtTest import QTest
@@ -16,7 +18,9 @@ from krok_helper.audio_processing import AudioProcessingPage, AudioSeparationPag
 from krok_helper.audio_processing.responsive import ResponsiveGrid
 from krok_helper.audio_processing.separation.backend import (
     ExternalModelCandidate,
+    FLOW_EXISTING,
     FLOW_FULL,
+    FLOW_MSST,
     FLOW_REUSE_MSST,
     FLOW_UPGRADE,
     MockSeparationBackend,
@@ -1622,7 +1626,10 @@ def test_welcome_entries_support_keyboard_activation() -> None:
     welcome.flowSelected.connect(flows.append)
     QTest.keyClick(welcome._cards[0], Qt.Key.Key_Space)
     QTest.keyClick(welcome._cards[1], Qt.Key.Key_Return)
-    assert flows == [FLOW_FULL, FLOW_REUSE_MSST]
+    if sys.platform == "darwin" or sys.platform.startswith("linux"):
+        assert flows == [FLOW_EXISTING, FLOW_MSST]
+    else:
+        assert flows == [FLOW_FULL, FLOW_REUSE_MSST]
 
 
 class TestDropZoneFollowsTheme:
