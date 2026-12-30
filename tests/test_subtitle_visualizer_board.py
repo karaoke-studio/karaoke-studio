@@ -1015,6 +1015,50 @@ def test_background_inspector_folds_and_resets_each_group_independently(page, qa
     assert all(group.indicator.isHidden() and group.reset.isHidden() for group in (color, effects, masks))
 
 
+def test_atmosphere_and_motion_are_image_only_and_reset_independently(page, qapp, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.domain.background import ImagePlacement
+
+    panel = page.panel
+    panel._background_views.show_view("media")
+    builder = panel._background_page_builder
+    groups = builder.image_atmosphere, builder.image_animation
+    for kind in ("video", "solid", "image_sequence"):
+        panel.set_background_state(BackgroundSource(kind=kind))
+        for group in groups:
+            assert group.isHidden() and group.divider.isHidden()
+    base = ImagePlacement(rotation_deg=18, brightness_pct=-25, gradient_pct=32)
+    source = BackgroundSource(kind="image", image_placement=base)
+    panel.set_background_state(source)
+    edits = []
+    panel.imagePlacementChanged.connect(edits.append)
+    panel.imagePlacementChanged.connect(lambda p: panel.set_background_state(replace(source, image_placement=p)))
+    for group in groups:
+        assert not group.isHidden() and not group.button.isChecked()
+        group.button.click()
+    values = dict(bloom_pct=50, grain_pct=20, light_leak_pct=45, breath_pct=2, drift_pct=3, light_flow_pct=55)
+    for key, value in values.items():
+        builder.placement_controls[key].setValue(value)
+    assert edits[-1] == replace(base, **values)
+    for lang, names in (
+        ("en_US", ("Atmosphere", "Image motion")),
+        ("ja_JP", ("雰囲気", "画像の動き")),
+        ("zh_CN", ("氛围效果", "动态效果")),
+    ):
+        monkeypatch.setattr(localization, "_catalog", None if lang == "zh_CN" else localization.load_catalog(lang))
+        localization.refresh_bound_text(panel)
+        _settle(qapp)
+        assert tuple(group.name.text() for group in groups) == names
+        assert all(group.button.isChecked() and not group.reset.isHidden() for group in groups)
+        assert all(builder.placement_controls[key].value() == value for key, value in values.items())
+        assert all(builder.placement_controls[key].toolTip() for key in values)
+    assert len(edits) == 6
+    builder.image_atmosphere.reset.click()
+    assert edits[-1] == replace(base, breath_pct=2, drift_pct=3, light_flow_pct=55)
+    builder.image_animation.reset.click()
+    assert edits[-1] == base and len(edits) == 8
+
+
 def test_background_preset_preview_is_temporary_and_click_commits_once(page, qtbot, qapp):
     from PyQt6.QtGui import QEnterEvent
     from krok_helper.subtitle_render.domain.background import BackgroundMotion, ImagePlacement

@@ -30,7 +30,8 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import Pil
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
 from krok_helper.ui_kit import ElidedLabel
 from ....domain.background import (
-    IMAGE_BLUR_MAX, IMAGE_OFFSET_LIMIT, IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
+    IMAGE_BLUR_MAX, IMAGE_BREATH_MAX, IMAGE_DRIFT_MAX, IMAGE_OFFSET_LIMIT,
+    IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
 )
 from ..color_controls import _select_color
 from ..controls.effect_fields import EffectGroup, EffectSection
@@ -110,7 +111,7 @@ class _ImagePresets(ResponsiveFieldGrid):
     """Show a temporary look on the canvas without changing the project or sliders."""
 
     _options = (
-        ("original", "原图", "清除调色、效果和蒙版，保留构图。"),
+        ("original", "原图", "清除图片的调色、蒙版和全部效果，保留构图。"),
         ("album", "专辑封面", "模糊并压暗背景，让封面和歌词更醒目。"),
         ("frosted", "毛玻璃", "叠加柔和的模糊、细颗粒和浅蓝色蒙版。"),
         ("cinema", "电影感", "降低饱和度，加入冷色调和暗角。"),
@@ -214,7 +215,7 @@ class _ImageDetails(Disclosure):
         self.group.title.hide()
         self.group.layout().setContentsMargins(0, 0, 0, 0)
         self.fields.addWidget(self.group)
-        line = QFrame(parent)
+        line = self.divider = QFrame(parent)
         line.setFixedHeight(1)
         themed(line, lambda: f"background: {palette().card_border}; border: none;")
         parent.add_block(line)
@@ -345,6 +346,10 @@ class BackgroundPropertyPageBuilder:
             basic, "效果", "高斯模糊、磨砂、暗角", "重置图片效果", self._change_placement)
         masks = self.image_masks = _ImageDetails(
             basic, "蒙版", "颜色蒙版、渐变蒙版", "重置蒙版", self._change_placement)
+        atmosphere = self.image_atmosphere = _ImageDetails(
+            basic, "氛围效果", "柔光辉光、胶片颗粒、漏光", "重置氛围效果", self._change_placement)
+        animation = self.image_animation = _ImageDetails(
+            basic, "动态效果", "呼吸缩放、缓慢运镜、流动光影", "重置动态效果", self._change_placement)
 
         def slider(group, key, label, low, high, suffix=" %", *, tip=None, summary=None):
             spin = WheelFocusedSpinBox(section)
@@ -400,6 +405,19 @@ class BackgroundPropertyPageBuilder:
         direction.currentIndexChanged.connect(lambda: self._change_placement(gradient_direction=direction.currentData()))
         bind(direction.setToolTip, "选择渐变颜色最深的一侧。")
         masks.add("gradient_direction", "渐变方向", direction)
+
+        slider(atmosphere, "bloom_pct", "柔光辉光", 0, 100, summary="辉光",
+               tip="让高亮区域向周围散发柔光，保留原图细节。")
+        slider(atmosphere, "grain_pct", "胶片颗粒", 0, 100, summary="颗粒",
+               tip="添加细腻的固定颗粒，不模糊图片。")
+        slider(atmosphere, "light_leak_pct", "漏光", 0, 100,
+               tip="从左侧边缘渗入暖色光晕，向画面中心渐隐。")
+        slider(animation, "breath_pct", "呼吸缩放", 0, IMAGE_BREATH_MAX, summary="呼吸",
+               tip="每 24 秒缓慢放大再缩回。建议从 2% 开始。")
+        slider(animation, "drift_pct", "缓慢运镜", 0, IMAGE_DRIFT_MAX, summary="运镜",
+               tip="每 30 秒沿斜向往返一次，自动放大以避免露边。建议从 2% 开始。")
+        slider(animation, "light_flow_pct", "流动光影", 0, 100, summary="流光",
+               tip="让一片柔和的暖光在画面中缓慢移动，每 20 秒循环一次。")
         self.set_output_size(1920, 1080)
 
     def set_output_size(self, width, height):
@@ -490,6 +508,9 @@ class BackgroundPropertyPageBuilder:
             bind(self.name.setToolTip, "{name}", name=source.path or "")
         host._image_fit_group.setVisible(image)
         self.image_group.setVisible(image)
+        for group in (self.image_atmosphere, self.image_animation):
+            group.divider.setVisible(source.kind == "image")
+            group.setVisible(source.kind == "image")
         for key, control in self.placement_controls.items():
             with QSignalBlocker(control):
                 control.setValue(getattr(source.image_placement, key))
@@ -500,7 +521,8 @@ class BackgroundPropertyPageBuilder:
         with QSignalBlocker(self.gradient_direction):
             index = self.gradient_direction.findData(source.image_placement.gradient_direction)
             self.gradient_direction.setCurrentIndex(index)
-        for details in (self.image_color, self.image_effects, self.image_masks):
+        for details in (self.image_color, self.image_effects, self.image_masks,
+                        self.image_atmosphere, self.image_animation):
             details.sync(source.image_placement)
         self.vignette_hint.setVisible(not source.image_placement.vignette_pct)
         self.placement_controls["vignette_range_pct"].setVisible(bool(source.image_placement.vignette_pct))

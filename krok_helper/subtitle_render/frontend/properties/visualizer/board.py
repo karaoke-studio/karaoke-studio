@@ -503,11 +503,12 @@ class VisualizerBoard(QWidget):
         moment = self.context.playhead_ms - self.context.lead_in_ms
         source = self._behind.source
         self.stage.canvas.set_media(source if self.stage.isVisible() else None, moment)
-        # The gallery and automatic palette use a stable still, even while the board plays a GIF.
-        shown = self._behind.at(0 if source and source.is_gif else moment, self._size)
+        # Keep the palette stable while the canvas animates the photo or GIF.
+        animated = source and (source.is_gif or source.has_image_animation)
+        shown = self._behind.at(0 if animated else moment, self._size)
         if shown is None:
             return
-        if not source or not source.is_gif or not self.stage.isVisible():
+        if not animated or not self.stage.isVisible():
             self.stage.canvas.set_background(*shown)
         if self.players.strip.isVisible():
             self.players.strip.set_backdrop(self._backdrop(*shown, whole=True))

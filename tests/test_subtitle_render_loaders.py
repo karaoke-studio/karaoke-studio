@@ -2996,6 +2996,8 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
                 QTest.qWait(10)
             assert canvas._image_item.pixmap().toImage().pixelColor(0, 0).name() == color
     effects = {"rotation_deg": -28, "blur_px": 9, "frost_pct": 40,
+               "bloom_pct": 48, "grain_pct": 26, "light_leak_pct": 40,
+               "breath_pct": 3, "drift_pct": 2, "light_flow_pct": 35,
                "brightness_pct": 12, "contrast_pct": 98, "saturation_pct": 37, "vignette_pct": 52,
                "overlay_pct": 30, "gradient_pct": 58, "gradient_range_pct": 47}
     for key, value in effects.items():

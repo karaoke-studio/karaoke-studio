@@ -298,13 +298,25 @@ def still_background_hold(job: RenderJob, kind: str) -> str:
     return f"{first}{_MP4_BT709_CONVERSION},{still_image_hold_filter()}"
 
 
-def _main_background_scale(job: RenderJob, source: BackgroundSource) -> str:
-    """Prepare the main canvas once, before still-frame hold and roll transitions."""
+def _main_background_track(job: RenderJob, source: BackgroundSource) -> str:
+    """Prepare the main canvas and put it on the project clock before roll transitions."""
+    resample = background_resample_filter(job, "gif" if source.is_gif else source.kind)
+    if source.has_image_animation:
+        # Keep RGB until the animated image is complete. Decode and process a still
+        # once, then animate the held pixels; resample GIFs without changing delays.
+        hold = still_image_hold_filter() if _is_still_image(source) else ""
+        return image_background_filter(
+            source, job.width, job.height, cadence=f",setsar=1,{hold}{resample}",
+            clock=f"(round({{frame}}*1000/({frame_rate_text(job.fps)}))/1000)",
+        )
+    hold = still_background_hold(job, source.kind) if source.kind == "solid" or _is_still_image(source) else ""
     size = f"{job.width}:{job.height}"
     if source.kind in {"image", "image_sequence"}:
-        return image_background_filter(source, job.width, job.height)
-    return (f"{_main_source_prefix(job, source)}scale={size}:force_original_aspect_ratio=decrease,"
-            f"pad={size}:(ow-iw)/2:(oh-ih)/2:color=black")
+        scale = image_background_filter(source, job.width, job.height)
+    else:
+        scale = (f"{_main_source_prefix(job, source)}scale={size}:force_original_aspect_ratio=decrease,"
+                 f"pad={size}:(ow-iw)/2:(oh-ih)/2:color=black")
+    return f"{scale},setsar=1,{hold}{resample}"
 
 
 def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
@@ -316,11 +328,9 @@ def background_scale_chain(job: RenderJob, duration_seconds: float) -> str:
     # Extend a finished video with black frames rather than repeating its last
     # frame. Trim afterwards so longer videos keep the requested duration.
     tail = "tpad=stop_mode=add:stop=-1:color=black," if source.kind == "video" else ""
-    resample = background_resample_filter(job, "gif" if source.is_gif else source.kind)
-    hold = still_background_hold(job, source.kind) if source.kind == "solid" or _is_still_image(source) else ""
     return (
-        f"[1:v:0]{_main_background_scale(job, source)},setsar=1,"
-        f"{hold}{resample},{tail}trim=duration={duration_seconds:.6f},setpts=PTS-STARTPTS[bg];"
+        f"[1:v:0]{_main_background_track(job, source)},"
+        f"{tail}trim=duration={duration_seconds:.6f},setpts=PTS-STARTPTS[bg];"
     )
 
 
@@ -543,10 +553,7 @@ def _roll_main_chain(
     """主段链：沿用主背景既有 cover/contain 语义 + 黑帧尾延长到主段长。"""
 
     source = resolved_background(job)
-    scale = _main_background_scale(job, source)
-    hold = still_background_hold(job, source.kind) if source.kind == "solid" or _is_still_image(source) else ""
-    resample = background_resample_filter(job, "gif" if source.is_gif else source.kind)
-    chain = f"{scale},setsar=1,{hold}{resample},format=yuv420p"
+    chain = f"{_main_background_track(job, source)},format=yuv420p"
     if prepend_clone_ms > 0:
         chain += f",tpad=start_mode=clone:start_duration={_seconds(prepend_clone_ms)}"
     if source.kind == "video":

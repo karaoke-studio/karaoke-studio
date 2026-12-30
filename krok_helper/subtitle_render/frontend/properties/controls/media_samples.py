@@ -1,6 +1,7 @@
 """Small previews of the actual background and sound, loaded only on the media page."""
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import QElapsedTimer, QProcess, QProcessEnvironment, QRectF, QSizeF, Qt, QTimer
@@ -57,8 +58,10 @@ class BackgroundSample(QWidget):
         self._motion = MotionSample(self)
         self._frames = BackgroundStill(self)
         self._frames.ready.connect(self._read)
+        self._source = self._ffmpeg_dir = None
         self._picture = ("black", None, False)
-        self._output = QSizeF(1920, 1080)
+        self._sample_size = 1920, 1080
+        self._output = QSizeF(*self._sample_size)
         self._moment = 0
         self._clock = QElapsedTimer()
         self._timer = QTimer(self)
@@ -70,6 +73,7 @@ class BackgroundSample(QWidget):
         if self._output == QSizeF(width, height):
             return
         self._output = QSizeF(width, height)
+        self._configure_sample()
         self._picture = ("black", None, False)
         if self.isVisible():
             self._read()
@@ -77,28 +81,47 @@ class BackgroundSample(QWidget):
 
     def set_source(self, source, ffmpeg_dir=None, duration=0):
         self._timer.stop()
-        self._frames.set_source(source, ffmpeg_dir)
+        self._source = source
+        self._ffmpeg_dir = ffmpeg_dir
+        self._configure_sample()
         self._moment = min(3000, round(duration * 100)) if source.kind == "video" else 0
         self._picture = ("black", None, False)
         if self.isVisible():
             self._read()
         self.update()
 
+    def _configure_sample(self):
+        source = self._source
+        if source is None:
+            return
+        width, height = int(self._output.width()), int(self._output.height())
+        self._sample_size = width, height
+        if source.has_image_animation and max(width, height) > 512:
+            # Only the 128 px thumbnail. Keep distances in proportion without
+            # running a second full-resolution animation alongside the player.
+            ratio = 512 / max(width, height)
+            self._sample_size = max(1, round(width * ratio)), max(1, round(height * ratio))
+            p = source.image_placement
+            source = replace(source, image_placement=replace(
+                p, blur_px=round(p.blur_px * ratio), offset_x_px=round(p.offset_x_px * ratio),
+                offset_y_px=round(p.offset_y_px * ratio)))
+        self._frames.set_source(source, self._ffmpeg_dir)
+
     def _read(self):
         if not self.isVisible():
             return
         source = self._frames.source
         self._motion.set_source(source, (self._output.width(), self._output.height()))
-        if source and (source.is_gif or source.selected_motion.kind != "none"):
+        if source and (source.is_gif or source.has_image_animation or source.selected_motion.kind != "none"):
             if not self._timer.isActive():
                 self._clock.start()
                 self._timer.start()
-            if source.is_gif:
+            if source.is_gif or source.has_image_animation:
                 self._moment = self._clock.elapsed()
             elif self._motion.ready and self._picture[1] is not None:
                 self.update()
                 return
-        picture = self._frames.at(self._moment, (int(self._output.width()), int(self._output.height())))
+        picture = self._frames.at(self._moment, self._sample_size, playing=True)
         if picture is not None:
             self._picture = picture
             self.update()

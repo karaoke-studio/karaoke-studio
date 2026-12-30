@@ -154,7 +154,7 @@ class ElementCanvas(TitlePicture):
 
     def set_media(self, source, playhead):
         self.motion.set_source(source, self.output)
-        path = source.path if source and source.is_gif else None
+        path = source.path if source and (source.is_gif or source.has_image_animation) else None
         if path != self._gif_path:
             self._gif.stop()
             self._gif_key = None
@@ -166,7 +166,7 @@ class ElementCanvas(TitlePicture):
 
     def _refresh_gif(self):
         if self._gif_path and self.isVisible():
-            shown = self._gif.at(max(0, self._gif_start + self.time_ms), self.output)
+            shown = self._gif.at(max(0, self._gif_start + self.time_ms), self.output, playing=True)
             if shown is None:
                 return
             image = shown[1]

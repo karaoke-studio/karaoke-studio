@@ -76,6 +76,8 @@ IMAGE_SCALE_MIN = 10
 IMAGE_SCALE_MAX = 300
 IMAGE_OFFSET_LIMIT = 16384
 IMAGE_BLUR_MAX = 100
+IMAGE_BREATH_MAX = 6
+IMAGE_DRIFT_MAX = 5
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,27 @@ class ImagePlacement:
     gradient_color: str = "#000000"
     gradient_direction: Literal["up", "down", "left", "right"] = "down"
     gradient_range_pct: int = 60
+    bloom_pct: int = 0
+    grain_pct: int = 0
+    light_leak_pct: int = 0
+    breath_pct: int = 0
+    drift_pct: int = 0
+    light_flow_pct: int = 0
+
+    @property
+    def animated(self) -> bool:
+        return bool(self.breath_pct or self.drift_pct or self.light_flow_pct)
+
+    @property
+    def has_atmosphere(self) -> bool:
+        return bool(self.bloom_pct or self.grain_pct or self.light_leak_pct)
+
+    def for_source(self, kind: str) -> ImagePlacement:
+        """Sequences retain their existing adjustments but never use still/GIF-only effects."""
+        if kind == "image" or not (self.animated or self.has_atmosphere):
+            return self
+        return replace(self, bloom_pct=0, grain_pct=0, light_leak_pct=0,
+                       breath_pct=0, drift_pct=0, light_flow_pct=0)
 
     @property
     def has_color_effects(self) -> bool:
@@ -110,7 +133,8 @@ class ImagePlacement:
 
     @property
     def has_effects(self) -> bool:
-        return bool(self.rotation_deg or self.blur_px or self.frost_pct or self.has_color_effects)
+        return bool(self.rotation_deg or self.blur_px or self.frost_pct or self.has_color_effects
+                    or self.has_atmosphere or self.animated)
 
     def with_preset(self, key: str) -> ImagePlacement:
         """Replace the entire look in one edit, preserving the user's framing and matte."""
@@ -160,6 +184,12 @@ class ImagePlacement:
             gradient_color=color("gradient_color"),
             gradient_direction=direction if direction in ("up", "down", "left", "right") else "down",
             gradient_range_pct=number("gradient_range_pct", 1, 100, 60),
+            bloom_pct=number("bloom_pct", 0, 100, 0),
+            grain_pct=number("grain_pct", 0, 100, 0),
+            light_leak_pct=number("light_leak_pct", 0, 100, 0),
+            breath_pct=number("breath_pct", 0, IMAGE_BREATH_MAX, 0),
+            drift_pct=number("drift_pct", 0, IMAGE_DRIFT_MAX, 0),
+            light_flow_pct=number("light_flow_pct", 0, 100, 0),
         )
 
     def to_dict(self) -> dict:
@@ -260,7 +290,15 @@ class BackgroundSource:
 
     @property
     def has_image_effects(self) -> bool:
-        return self.kind in {"image", "image_sequence"} and self.image_placement.has_effects
+        return self.kind in {"image", "image_sequence"} and self.image_placement.for_source(self.kind).has_effects
+
+    @property
+    def has_image_animation(self) -> bool:
+        return self.kind == "image" and self.image_placement.animated
+
+    @property
+    def has_timed_image(self) -> bool:
+        return self.kind == "image_sequence" or self.is_gif or self.has_image_animation
 
 
 def normalize_sequence_fps(value: object, fallback: int | float = 60) -> int | float:

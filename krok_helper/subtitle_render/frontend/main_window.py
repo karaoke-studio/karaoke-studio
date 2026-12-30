@@ -7489,7 +7489,7 @@ class SubtitleRenderWindow(QWidget):
             image_fit=raw_fit if raw_fit in {"cover", "contain"} else "cover",
             motion=BackgroundMotion.from_dict(payload.get("motion")),
             media_motion=replace(BackgroundMotion.from_dict(payload.get("media_motion")), scenery="none"),
-            image_placement=ImagePlacement.from_dict(payload.get("image_placement")),
+            image_placement=ImagePlacement.from_dict(payload.get("image_placement")).for_source(kind),
         )
         if kind == "video" and path is not None:
             if self._run_project_io(

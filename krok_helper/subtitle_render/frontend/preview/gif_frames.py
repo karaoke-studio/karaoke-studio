@@ -96,11 +96,12 @@ class GifFrames(QObject):
         self._index = -1
         self._busy = False
 
-    def at(self, path, ms):
+    def at(self, path, ms, *, exact=False):
         if not isinstance(self._decoder, _Decoder) or self._decoder.path != str(path):
             self.clear()
             self._decoder = _Decoder(str(path), self._limit)
-        return self._at(ms)
+        image = self._at(ms)
+        return None if exact and self._index != self._decoder.index(ms) else image
 
     def sequence_at(self, source, ms):
         if not isinstance(self._decoder, _SequenceDecoder) or self._decoder.source != source:

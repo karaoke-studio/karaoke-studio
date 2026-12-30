@@ -171,6 +171,65 @@ def test_filtered_loop_matches_export_after_seeks(tmp_path, qtbot, kind):
         preview.clear()
 
 
+@pytest.mark.parametrize("gif", [False, True])
+def test_animated_photo_matches_export_on_seek_and_across_gif_loops(tmp_path, qtbot, gif):
+    from dataclasses import replace
+
+    import numpy as np
+    from PyQt6.QtGui import QColor, QImage, QPainter
+    from krok_helper.subtitle_render.domain.frame_rate import frame_timestamp
+    from krok_helper.subtitle_render.engine.export.export_command import background_scale_chain
+    from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_COMPOSITED
+    from krok_helper.subtitle_render.frontend.preview.image_effects import ImageEffectFrames
+
+    if gif:
+        path = Path(__file__).parent / "data/guide_anim_3frames.gif"
+    else:
+        path = tmp_path / "cover.png"
+        image = QImage(240, 180, QImage.Format.Format_RGBA8888)
+        image.fill(QColor("#343956"))
+        painter = QPainter(image)
+        painter.fillRect(45, 0, 65, 160, QColor("#ffcf5c"))
+        painter.end()
+        assert image.save(str(path))
+    placement = ImagePlacement(bloom_pct=65, grain_pct=24, light_leak_pct=42,
+                               breath_pct=4, drift_pct=2, light_flow_pct=75, vignette_pct=30)
+    source = BackgroundSource(kind="image", path=str(path), image_placement=placement)
+    size = 240, 136
+    job = replace(_job(25), width=size[0], height=size[1], background_source=source,
+                  output_format=OUTPUT_FORMAT_PNG_COMPOSITED)
+    graph = background_scale_chain(job, 2).rstrip(";")
+    raw = subprocess.run(
+        [FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=black:s=16x16:d=2",
+         *background_input_args(source, job, 2), "-filter_complex", graph, "-map", "[bg]",
+         "-r", "25", "-fps_mode", "cfr", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+        capture_output=True, check=True, timeout=20,
+    ).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(50, size[1], size[0], 3)
+    # At 600 ms the GIF is back at the same frame, but the light has kept moving.
+    assert np.any(frames[0] != frames[15])
+    if gif:
+        assert [frames[i, 70, 120].argmax() for i in (0, 3, 5, 15)] == [0, 1, 2, 0]
+    preview = ImageEffectFrames(None)
+    try:
+        for tick in (0, 1, 2, 3, 15, 46, 5):
+            ms = frame_timestamp(tick, job.fps)
+            def read():
+                return preview.at(source, ms, size, Path(FFMPEG).parent)
+
+            qtbot.waitUntil(lambda: read() is not None, timeout=10000)
+            rgb = read().convertToFormat(QImage.Format.Format_RGB888)
+            assert not rgb.isNull()
+            pixels = np.frombuffer(rgb.constBits().asstring(rgb.sizeInBytes()), np.uint8).reshape(frames.shape[1:])
+            np.testing.assert_array_equal(pixels, frames[tick])
+            if tick == 0:
+                process = preview._process
+            if tick in (1, 2, 3):
+                assert preview._process is process
+    finally:
+        preview.clear()
+
+
 def test_fractional_sequence_switch_boundary_matches_preview(tmp_path: Path) -> None:
     """29.97@60：near 的「提前一帧换图」缺陷必须被 round=up 修正。"""
     pattern = _write_color_sequence(tmp_path)

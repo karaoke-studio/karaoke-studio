@@ -37,6 +37,7 @@ class SkiaQuickSurface:
         self._frame_provider = _FrameProvider()
         self.engine().addImageProvider('lin-k-frame', self._frame_provider)
         self._background = BackgroundSource()
+        self._background_playing = False
         self._time_ms = 0
         self._root.imageSizeChanged.connect(self._position_image)
 
@@ -92,7 +93,8 @@ class SkiaQuickSurface:
     def _refresh_image(self) -> None:
         source = self._background
         if source.has_image_effects or source.is_gif:
-            image = (self._effects.at(source, self._time_ms, self._image_output()) if source.has_image_effects
+            image = (self._effects.at(source, self._time_ms, self._image_output(), playing=self._background_playing)
+                     if source.has_image_effects
                      else self._gif.at(source.path, self._time_ms))
             if image is None:
                 return
@@ -116,7 +118,12 @@ class SkiaQuickSurface:
 
     @property
     def has_timed_background(self) -> bool:
-        return self._background.kind == 'image_sequence' or self._background.is_gif
+        return self._background.has_timed_image
+
+    def set_background_playing(self, playing: bool) -> None:
+        self._background_playing = playing
+        if not playing and self._background.has_image_animation:
+            self._refresh_image()
 
     def set_background_time(self, time_ms: int) -> None:
         if self._time_ms != time_ms:

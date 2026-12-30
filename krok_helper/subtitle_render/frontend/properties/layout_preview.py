@@ -225,7 +225,7 @@ class BackgroundStill(QObject):
         video = Path(source.path) if source is not None and source.kind == "video" and source.path else None
         self._video.set_source(LayoutSource(video=video, ffmpeg_dir=ffmpeg_dir))
 
-    def at(self, ms, output=(1920, 1080)):
+    def at(self, ms, output=(1920, 1080), *, playing=False):
         """``(color, image, cover)``, or ``None`` while the video frame is decoded."""
         source = self.source
         if source is None or ms < 0:
@@ -236,7 +236,7 @@ class BackgroundStill(QObject):
             image = self._video.frame(ms)
             return None if image is None else ("black", image, False)
         if source.has_image_effects:
-            image = self._effects.at(source, ms, output, self._video.source.ffmpeg_dir)
+            image = self._effects.at(source, ms, output, self._video.source.ffmpeg_dir, playing=playing)
             return None if image is None else (source.image_placement.base_color, image, False)
         if source.is_gif:
             image = self._gif.at(source.path, ms)

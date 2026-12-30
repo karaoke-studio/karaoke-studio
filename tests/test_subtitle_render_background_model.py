@@ -69,6 +69,23 @@ def test_background_presets_replace_effects_but_keep_framing_and_save_as_values(
     assert ImagePlacement.from_dict(saved) == applied
 
 
+def test_still_and_gif_effects_are_opt_in_and_bounded():
+    values = dict(bloom_pct=38, grain_pct=12, light_leak_pct=40, breath_pct=2, drift_pct=3, light_flow_pct=55)
+    placement = ImagePlacement.from_dict(values)
+    assert placement.animated and placement.has_atmosphere and placement.to_dict() == values
+    assert ImagePlacement.from_dict({k: -10 for k in values}) == ImagePlacement()
+    assert ImagePlacement.from_dict({k: True for k in values}) == ImagePlacement()
+    assert ImagePlacement.from_dict({k: 300 for k in values}) == ImagePlacement(
+        bloom_pct=100, grain_pct=100, light_leak_pct=100, breath_pct=6, drift_pct=5, light_flow_pct=100)
+    for path in ("bg.png", "loop.GIF"):
+        src = BackgroundSource(kind="image", path=path, image_placement=placement)
+        assert src.has_image_animation and src.has_image_effects and src.has_timed_image
+    for kind in ("video", "image_sequence", "solid"):
+        src = BackgroundSource(kind=kind, image_placement=placement)
+        assert not src.has_image_effects and not src.has_image_animation
+    assert replace(placement, blur_px=5).for_source("image_sequence") == ImagePlacement(blur_px=5)
+
+
 def test_media_options_survive_project_save_and_do_not_reappear_after_reset():
     from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
 

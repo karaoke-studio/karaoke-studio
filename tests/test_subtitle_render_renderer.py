@@ -466,6 +466,8 @@ def _export_image_pair(job, source):
     ("cover", ImagePlacement(brightness_pct=-25, contrast_pct=120, saturation_pct=0)),
     ("cover", ImagePlacement(overlay_color="#65adbf", overlay_pct=100)),
     ("cover", ImagePlacement(gradient_pct=84, gradient_color="#f42065", vignette_pct=67)),
+    ("contain", ImagePlacement(bloom_pct=65, grain_pct=33, light_leak_pct=95, base_color="#1359ac")),
+    ("cover", ImagePlacement(rotation_deg=-35, grain_pct=28, light_leak_pct=44, bloom_pct=39, blur_px=4)),
     *(pytest.param("cover", style, id=key) for key, style in IMAGE_EFFECT_PRESETS.items() if style.has_effects),
     ("contain", ImagePlacement(90, 68, -19, 14, "#243650", 21, 8, 43, brightness_pct=14,
                                contrast_pct=95, saturation_pct=178, vignette_pct=40, vignette_range_pct=80,
@@ -527,6 +529,36 @@ def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, 
         pixels = np.frombuffer(rgb.constBits().asstring(rgb.sizeInBytes()), np.uint8).reshape(first.shape)
         np.testing.assert_array_equal(first, pixels)
     sample.stop()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+def test_atmosphere_retains_edges_and_limits_light_to_visible_pixels(tmp_path):
+    from PyQt6.QtGui import QColor, QPainter
+
+    job = _image_job(tmp_path, "cover")
+    image = QImage(job.width, job.height, QImage.Format.Format_RGBA8888)
+    image.fill(QColor("#303030"))
+    painter = QPainter(image)
+    painter.fillRect(160, 60, 60, 60, QColor("#ffffff"))
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+    painter.fillRect(4, 4, 20, 20, QColor("transparent"))
+    painter.end()
+    assert image.save(job.background_source.path)
+
+    def frame(**params):
+        p = ImagePlacement(**params, base_color="#123456")
+        pixels = _export_image_pair(job, replace(job.background_source, image_placement=p))
+        assert tuple(pixels[10, 10]) == (18, 52, 86)
+        return pixels
+
+    glow = frame(bloom_pct=80)
+    assert glow[90, 157, 0] > 60 and glow[90, 80, 0] == 48
+    assert glow[90, 160, 0] == 255
+    grain = frame(grain_pct=70)
+    assert grain[30:120, 40:100, 0].std() > 6
+    assert grain[90, 160, 0] > 220 and grain[90, 159, 0] < 85  # no diffusion
+    leak = frame(light_leak_pct=90)
+    assert leak[60, 10, 0] > leak[60, 10, 2] + 50 and leak[60, -10, 0] == 48
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
@@ -617,9 +649,21 @@ def test_image_filters_do_not_affect_video_solid_or_transparent_export(tmp_path,
         job = replace(job, output_format=OUTPUT_FORMAT_PNG_TRANSPARENT)
     filtered = replace(source, image_placement=ImagePlacement(
         rotation_deg=23, blur_px=9, frost_pct=60, brightness_pct=25, contrast_pct=42,
+        bloom_pct=70, grain_pct=55, light_leak_pct=90, breath_pct=3, drift_pct=4, light_flow_pct=85,
         saturation_pct=50, vignette_pct=60, overlay_pct=85, gradient_pct=75))
     assert filtered.has_image_effects == (kind == "image")
     assert background_scale_chain(job, 1) == background_scale_chain(replace(job, background_source=filtered), 1)
+
+
+def test_sequence_ignores_still_only_effects_but_keeps_existing_filters(tmp_path):
+    source = BackgroundSource(kind="image_sequence", path=str(tmp_path / "frame_%04d.png"),
+                              image_placement=ImagePlacement(blur_px=7, rotation_deg=21))
+    job = replace(_job(tmp_path), background_video_path=None, background_source=source)
+    placement = replace(source.image_placement, bloom_pct=55, grain_pct=80, light_leak_pct=77,
+                        breath_pct=4, drift_pct=3, light_flow_pct=80)
+    updated = replace(job, background_source=replace(source, image_placement=placement))
+    assert background_scale_chain(job, 2) == background_scale_chain(updated, 2)
+    assert "gblur" in background_scale_chain(updated, 2)
 
 
 def test_build_render_command_supports_image_sequence(tmp_path):

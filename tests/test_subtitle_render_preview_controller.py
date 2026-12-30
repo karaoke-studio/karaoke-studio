@@ -406,6 +406,9 @@ def test_skia_quick_clock_uses_remaining_playback_interval(qapp, monkeypatch):
         scene_cleared = pyqtSignal()
         has_timed_background = False
 
+        def set_background_playing(self, playing):
+            self.background_playing = playing
+
         def request_frame(self, *request):
             requests.append(request)
             return True
@@ -417,6 +420,7 @@ def test_skia_quick_clock_uses_remaining_playback_interval(qapp, monkeypatch):
     clock = skia_quick_clock.SkiaQuickClock(canvas, fps=60)
     canvas.scene_prepared.emit(1, True, '')
     clock.set_playing(True)
+    assert canvas.background_playing
     clock.set_time(100)
     assert clock._timer.interval() == 0
     clock._timer.stop()

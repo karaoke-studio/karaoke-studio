@@ -658,7 +658,7 @@ class PreviewGraphicsView(QGraphicsView):
 
     def set_time(self, t_ms: int) -> None:
         self._t_ms = t_ms
-        if (self._background_source.kind == "image_sequence" or self._background_source.is_gif) and not self.uses_skia_quick_preview:
+        if self._background_source.has_timed_image and not self.uses_skia_quick_preview:
             self._refresh_background_image()
         if self._async_renderer is not None and not self._preview_pending:
             self._note_render_requested()
@@ -1227,7 +1227,8 @@ class PreviewGraphicsView(QGraphicsView):
             if self.uses_skia_quick_preview:
                 return
             start = self._roll_plan.pre_ms if self._roll_plan and self._roll_plan.active else 0
-            frame = self._effects.at(source, max(0, self._t_ms - start), (self._output_w, self._output_h))
+            frame = self._effects.at(source, max(0, self._t_ms - start), (self._output_w, self._output_h),
+                                     playing=self._video_playing)
             if frame is not None and frame.cacheKey() != self._background_frame_key:
                 self._background_frame_key = frame.cacheKey()
                 # The filter already applied the fit, offsets, opacity and matte.
@@ -1285,6 +1286,8 @@ class PreviewGraphicsView(QGraphicsView):
         self._video_playing = playing
         if self.uses_skia_quick_preview:
             self._quick_preview.clock.set_playing(playing)
+        elif not playing and self._background_source.has_image_animation:
+            self._refresh_background_image()
         if self._roll_plan is not None and self._roll_plan.active:
             self._roll_preview.set_playing(playing)
         if self._async_renderer is not None:

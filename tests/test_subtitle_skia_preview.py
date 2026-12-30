@@ -561,11 +561,11 @@ if case == 'contain':
     source = BackgroundSource(kind='image', path=str(work / 'narrow.png'), image_fit='contain')
 elif case == 'solid':
     source = BackgroundSource(kind='solid', color='#204080')
-elif case in ('placed', 'filtered'):
+elif case in ('placed', 'filtered', 'animated'):
     from krok_helper.subtitle_render.domain.background import ImagePlacement
     image = QImage(480, 360, QImage.Format.Format_RGBA8888)
     image.fill(QColor("#80b42878"))
-    if case == 'filtered':
+    if case in ('filtered', 'animated'):
         if not shutil.which("ffmpeg"):
             print("skip no-ffmpeg"); sys.exit(0)
         painter = QPainter(image)
@@ -579,6 +579,10 @@ elif case in ('placed', 'filtered'):
                                                                    vignette_pct=10, overlay_pct=10, overlay_color='#f0846a',
                                                                    gradient_pct=100, gradient_direction='right',
                                                                    gradient_color='#00ff00', gradient_range_pct=50)))
+    if case == 'animated':
+        from dataclasses import replace
+        source.image_placement = replace(source.image_placement, bloom_pct=35, grain_pct=18, light_leak_pct=52,
+                                         drift_pct=2, breath_pct=4, light_flow_pct=55)
 elif case == 'gif':
     source = BackgroundSource(kind='image', path=str(work / 'loop.GIF'))
 elif case == 'sequence':
@@ -645,7 +649,7 @@ def prepared(revision, accepted, error):
     else:
         transport.set_time(100)
         transport.set_time(1300)
-    QTimer.singleShot(1300, report)
+    QTimer.singleShot(2400 if case == 'animated' else 1300, report)
 
 def report():
     image = host.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
@@ -657,6 +661,9 @@ def report():
     print("orange", sum(1 for c in area if c.red() > 245 and 125 < c.green() < 145 and 25 < c.blue() < 45))
     print("blocker_red", sum(1 for c in reds if c.red() > 200 and c.green() < 60 and c.blue() < 60), len(reds))
     print("corner", px(3, 3).name())
+    if case == 'animated':
+        assert canvas.has_timed_background and canvas._effects._last[-1] == 1300
+        assert px(240, 40).name() == '#123456' and px(475, 45).green() > px(270, 45).green()
     if case == 'placed':
         # 312 x 234 at (217, 28). Only the image uses the combined 25% alpha.
         assert px(212, 40).name() == px(230, 24).name() == '#123456'
@@ -726,7 +733,8 @@ def run_canvas(qml_dir, tmp_path, case):
     return lines
 
 
-@pytest.mark.parametrize("case", ["image", "crop", "contain", "placed", "filtered", "solid", "sequence", "gif", "video"])
+@pytest.mark.parametrize("case", ["image", "crop", "contain", "placed", "filtered", "animated",
+                                  "solid", "sequence", "gif", "video"])
 def test_quick_canvas_composites_background_and_subtitles_under_widgets(qml_dir, tmp_path, case):
     if case == "gif":
         (tmp_path / "loop.GIF").write_bytes((Path(__file__).parent / "data/guide_anim_3frames.gif").read_bytes())
@@ -746,7 +754,7 @@ def test_quick_canvas_composites_background_and_subtitles_under_widgets(qml_dir,
         assert lines["corner"] == "#1c6834", lines
     elif case == "solid":
         assert lines["corner"] == "#204080", lines
-    elif case in {"placed", "filtered"}:
+    elif case in {"placed", "filtered", "animated"}:
         assert lines["corner"] == "#123456", lines
     elif case != "contain":
         assert lines["corner"] != "#000000", lines        # background, not a black hole, shows

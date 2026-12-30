@@ -47,6 +47,7 @@ class SkiaQuickClock(QObject):
     def set_playing(self, playing: bool) -> None:
         if self._playing != playing:
             self._playing = playing
+            self._canvas.set_background_playing(playing)
             self._next_submit_ns = None
             self._timer.stop()
             self._schedule()

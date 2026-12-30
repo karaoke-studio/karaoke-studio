@@ -384,8 +384,8 @@ def test_export_mp4_rolls_keep_picture_and_audio_timeline(binary, supported_proj
         assert abs(np.argmax(spectrum) * AUDIO_RATE / len(window) - frequency) <= 10
 
 
-@pytest.mark.parametrize("filtered", [False, True])
-def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_project, export_target, tmp_path, qtbot, filtered):
+@pytest.mark.parametrize("variant", ["plain", "filtered", "animated"])
+def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_project, export_target, tmp_path, qtbot, variant):
     from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
     from krok_helper.subtitle_render.frontend.properties.layout_preview import BackgroundStill
 
@@ -396,7 +396,7 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
     image = QImage(480, 360, QImage.Format.Format_RGBA8888)
     image.fill(QColor('#80B42878'))
     placement = ImagePlacement(65, 50, 27, -17, '#123456')
-    if filtered:
+    if variant != "plain":
         from PyQt6.QtGui import QPainter
         painter = QPainter(image)
         painter.fillRect(240, 0, 240, 360, QColor('#12c08f'))
@@ -405,6 +405,9 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
                             brightness_pct=10, contrast_pct=85, saturation_pct=160,
                             vignette_pct=85, overlay_pct=32, overlay_color="#a74861",
                             gradient_pct=95, gradient_color="#03bceb", gradient_direction="right")
+    if variant == "animated":
+        placement = replace(placement, bloom_pct=60, grain_pct=29, light_leak_pct=60,
+                            breath_pct=3, drift_pct=3, light_flow_pct=80)
     source = BackgroundSource(kind='image', path=str(tmp_path / 'picture.png'), image_fit='contain',
                               image_placement=placement,
                               motion=BackgroundMotion('rain', scenery='cosmos'),
@@ -418,7 +421,7 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
     job = RenderJob(track, style, None, tmp_path / 'motion.mp4', width=WIDTH, height=HEIGHT,
                     background_source=source, fps=60, main_audio_end_ms=1200, include_audio=False,
                     gpu_export_enabled=export_target == 'gpu', pre_roll=roll('#D12331'), post_roll=roll('#2331D1'))
-    if filtered:
+    if variant != "plain":
         # Keep H.264 from quantizing the fine grain or bleeding it into the first post-roll frame.
         job = replace(job, crf=0)
     result, count = export(job, ffmpeg, export_target)
@@ -434,12 +437,15 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
         rgba, _ = collect(process, [frame_timestamp(i, 60) for i in range(12, 84)])
     preview = BackgroundStill(None)
     preview.set_source(source, ffmpeg.parent)
-    qtbot.waitUntil(lambda: preview.at(0, (WIDTH, HEIGHT)) is not None, timeout=10000)
-    _, background, _ = preview.at(0, (WIDTH, HEIGHT))
-    preview.stop()
-    background = background.convertToFormat(QImage.Format.Format_RGB888)
-    rgb = np.frombuffer(background.constBits().asstring(background.sizeInBytes()), np.uint8).reshape(HEIGHT, WIDTH, 3)
-    for actual, overlay in zip(frames[12:84], rgba, strict=True):
+    for index, (actual, overlay) in enumerate(zip(frames[12:84], rgba, strict=True)):
+        if placement.animated and index not in (0, 23, 53, 71):
+            continue
+        if index == 0 or placement.animated:
+            ms = frame_timestamp(index, 60)
+            qtbot.waitUntil(lambda: preview.at(ms, (WIDTH, HEIGHT)) is not None, timeout=10000)
+            _, background, _ = preview.at(ms, (WIDTH, HEIGHT))
+            background = background.convertToFormat(QImage.Format.Format_RGB888)
+            rgb = np.frombuffer(background.constBits().asstring(background.sizeInBytes()), np.uint8).reshape(HEIGHT, WIDTH, 3)
         alpha = overlay[..., 3:4] / 255
         reference = overlay[..., :3] * alpha + rgb * (1 - alpha)
         error = np.abs(actual[..., :3] - reference)
@@ -448,6 +454,7 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
         luma = (actual[..., :3] - reference) @ [0.2126, 0.7152, 0.0722]
         assert petals.any() and np.abs(luma[:HEIGHT // 3][petals]).mean() < 12
         assert error.mean() < 5
+    preview.stop()
 
 
 def test_parallel_export_workers_match_one_worker_byte_for_byte(binary, supported_project, export_target, monkeypatch):
