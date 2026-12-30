@@ -8,7 +8,9 @@ import pytest
 
 from krok_helper.subtitle_render.domain.background import (
     IMAGE_EFFECT_PRESETS,
+    IMAGE_MOTION_PRESETS,
     IMAGE_SEQUENCE_FPS_PRESETS,
+    IMAGE_SEQUENCE_PRESETS,
     BackgroundMotion,
     BackgroundSource,
     ImagePlacement,
@@ -76,7 +78,7 @@ def test_still_and_gif_effects_are_opt_in_and_bounded():
     assert ImagePlacement.from_dict({k: -10 for k in values}) == ImagePlacement()
     assert ImagePlacement.from_dict({k: True for k in values}) == ImagePlacement()
     assert ImagePlacement.from_dict({k: 300 for k in values}) == ImagePlacement(
-        bloom_pct=100, grain_pct=100, light_leak_pct=100, breath_pct=6, drift_pct=5, light_flow_pct=100)
+        bloom_pct=100, grain_pct=100, light_leak_pct=100, breath_pct=12, drift_pct=10, light_flow_pct=160)
     for path in ("bg.png", "loop.GIF"):
         src = BackgroundSource(kind="image", path=path, image_placement=placement)
         assert src.has_image_animation and src.has_image_effects and src.has_timed_image
@@ -84,6 +86,34 @@ def test_still_and_gif_effects_are_opt_in_and_bounded():
         src = BackgroundSource(kind=kind, image_placement=placement)
         assert not src.has_image_effects and not src.has_image_animation
     assert replace(placement, blur_px=5).for_source("image_sequence") == ImagePlacement(blur_px=5)
+
+
+def test_photo_styles_and_camera_presets_combine_without_restyling_existing_projects():
+    framing = ImagePlacement(scale_pct=128, offset_y_px=-20, rotation_deg=12, opacity_pct=84, base_color="#224467")
+    assert IMAGE_SEQUENCE_PRESETS.keys() == IMAGE_EFFECT_PRESETS.keys()
+    assert IMAGE_SEQUENCE_PRESETS.keys().isdisjoint(IMAGE_MOTION_PRESETS)
+    for name, classic in IMAGE_SEQUENCE_PRESETS.items():
+        original_data = classic.to_dict()
+        assert ImagePlacement.from_dict(original_data).to_dict() == original_data
+        sequence = framing.with_preset(name, kind="image_sequence")
+        assert sequence.preset_for_source("image_sequence") == name
+        assert not sequence.has_atmosphere and not sequence.animated
+        assert sequence.with_preset("wander", kind="image_sequence") == sequence
+        if name == "original":
+            continue
+        style = framing.with_preset(name)
+        assert style.has_atmosphere and not style.animated
+        for motion in IMAGE_MOTION_PRESETS:
+            mixed = style.with_preset(motion)
+            assert mixed == framing.with_preset(motion).with_preset(name)
+            assert (mixed.preset_key, mixed.motion_preset_key) == (name, motion)
+            assert ImagePlacement.from_dict(mixed.to_dict()) == mixed
+            assert mixed.with_preset("still") == style
+            assert mixed.with_preset("original") == framing
+    manual = replace(framing, breath_pct=12, drift_pct=10, light_flow_pct=160)
+    assert manual.motion_preset_key is None
+    assert manual.with_preset("dream").with_preset("mono") == manual.with_preset("mono")
+    assert manual.with_preset("mono").light_flow_pct == 160
 
 
 def test_media_options_survive_project_save_and_do_not_reappear_after_reset():

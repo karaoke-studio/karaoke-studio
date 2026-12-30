@@ -1086,7 +1086,8 @@ def test_background_preset_preview_is_temporary_and_click_commits_once(page, qtb
     hover("mono")
     leave("mono")
     hover("album")
-    candidate = replace(source, image_placement=initial.with_preset("album"))
+    candidate = replace(source, image_placement=initial.with_preset("album", kind="image_sequence"))
+    assert not candidate.image_placement.has_atmosphere and not candidate.image_placement.animated
     qtbot.waitUntil(lambda: bool(previews))
     assert previews == [candidate] and not edits and builder._source == source
     assert builder.placement_controls["gradient_pct"].value() == 49
@@ -1110,28 +1111,80 @@ def test_background_preset_preview_is_temporary_and_click_commits_once(page, qtb
     assert builder.image_group.isHidden() and len(previews) == 5 and len(edits) == 1
 
 
+def test_motion_presets_preview_and_edit_only_camera_controls(page, qtbot, qapp):
+    from PyQt6.QtGui import QEnterEvent
+    from krok_helper.subtitle_render.domain.background import IMAGE_MOTION_PRESETS, ImagePlacement
+
+    panel = page.panel
+    panel._background_views.show_view("media")
+    builder = panel._background_page_builder
+    buttons = builder.motion_presets.buttons
+    assert buttons.keys() == IMAGE_MOTION_PRESETS.keys()
+    style = ImagePlacement(scale_pct=127, offset_x_px=18).with_preset("cinema")
+    source = BackgroundSource(kind="image", image_fit="contain", image_placement=style)
+    panel.set_background_state(source)
+    builder.image_animation.button.click()
+    _settle(qapp)
+    assert buttons["still"].isChecked() and builder.image_presets.buttons["cinema"].isChecked()
+    previews, edits = [], []
+    panel.backgroundPreviewRequested.connect(previews.append)
+    panel.imagePlacementChanged.connect(edits.append)
+    panel.imagePlacementChanged.connect(lambda p: panel.set_background_state(replace(source, image_placement=p)))
+    qapp.sendEvent(buttons["wander"], QEnterEvent(QPointF(), QPointF(), QPointF()))
+    qtbot.waitUntil(lambda: bool(previews))
+    assert previews[-1] == replace(source, image_placement=style.with_preset("wander"))
+    assert not edits and buttons["still"].isChecked()
+    qapp.sendEvent(buttons["wander"], QEvent(QEvent.Type.Leave))
+    assert previews[-1] == source
+    buttons["wander"].click()
+    buttons["wander"].click()
+    assert edits == [style.with_preset("wander")] and buttons["wander"].isChecked()
+    assert builder.image_presets.buttons["cinema"].isChecked()
+    builder.image_presets.buttons["dream"].click()
+    assert buttons["wander"].isChecked() and edits[-1] == style.with_preset("dream").with_preset("wander")
+    for key, high in (("breath_pct", 12), ("drift_pct", 10), ("light_flow_pct", 160)):
+        control = builder.placement_controls[key]
+        assert control.maximum() == high
+        control.setValue(high)
+        assert getattr(edits[-1], key) == high
+    assert not any(button.isChecked() for button in buttons.values())
+    assert builder.image_presets.buttons["dream"].isChecked()
+    buttons["still"].click()
+    assert edits[-1] == style.with_preset("dream")
+    panel.set_background_state(BackgroundSource(kind="image_sequence"))
+    assert not builder.motion_presets.isVisibleTo(panel)
+
+
 def test_background_preset_layout_and_selection_follow_the_settings(page, qapp, monkeypatch):
     from krok_helper import localization
     from krok_helper.subtitle_render.domain.background import IMAGE_EFFECT_PRESETS
 
     panel = page.panel
     panel._background_views.show_view("media")
-    buttons = panel._background_page_builder.image_presets.buttons
+    builder = panel._background_page_builder
+    buttons = builder.image_presets.buttons
+    motion = builder.motion_presets.buttons
     assert buttons.keys() == IMAGE_EFFECT_PRESETS.keys()
-    panel.set_background_state(BackgroundSource(kind="image", image_placement=IMAGE_EFFECT_PRESETS["cinema"]))
+    placement = IMAGE_EFFECT_PRESETS["cinema"].with_preset("wander")
+    panel.set_background_state(BackgroundSource(kind="image", image_placement=placement))
+    builder.image_animation.button.click()
     edits = []
     panel.imagePlacementChanged.connect(edits.append)
-    for language, name, hint, width in (
-        ("en_US", "Cinema", "cool tint", 410), ("ja_JP", "シネマ", "寒色", 520), ("zh_CN", "电影感", "冷色调", 960)
+    for language, name, hint, selected, width in (
+        ("en_US", "Cinema", "cool tint", "Wander", 410),
+        ("ja_JP", "シネマ", "寒色", "光と動き", 520),
+        ("zh_CN", "电影感", "冷色调", "光影漫游", 960),
     ):
         monkeypatch.setattr(localization, "_catalog", None if language == "zh_CN" else localization.load_catalog(language))
         localization.refresh_bound_text(panel)
         panel.resize(width, 900)
         _settle(qapp)
         assert [b.text() for b in buttons.values() if b.isChecked()] == [name]
+        assert [b.text() for b in motion.values() if b.isChecked()] == [selected]
         assert hint in buttons["cinema"].toolTip() and hint in buttons["cinema"].accessibleDescription()
-        assert all(b.isVisibleTo(panel) and b.width() >= b.minimumSizeHint().width() for b in buttons.values())
-        assert (len({b.y() for b in buttons.values()}) == 1) == (width == 960)
+        for row in (buttons, motion):
+            assert all(b.isVisibleTo(panel) and b.width() >= b.minimumSizeHint().width() for b in row.values())
+            assert (len({b.y() for b in row.values()}) == 1) == (width == 960)
     assert not edits
 
 

@@ -511,7 +511,9 @@ def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, 
         assert (first == first[..., :1]).all()
         luma = 0xCC * .2126 + 0x22 * .7152 + 0x33 * .0722
         center = ((luma - 127.5) * placement.contrast_pct / 100 + 127.5) * (1 + placement.brightness_pct / 100)
-        assert int(first[90, 130, 0]) == pytest.approx(center, abs=2)
+        # The monochrome preset adds grain. Measure the tone over a flat patch.
+        sample = first[82:98, 122:138, 0].mean() if placement.grain_pct else first[90, 130, 0]
+        assert float(sample) == pytest.approx(center, abs=2)
 
     view = PreviewGraphicsView()
     qtbot.addWidget(view)

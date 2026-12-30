@@ -172,7 +172,8 @@ def test_filtered_loop_matches_export_after_seeks(tmp_path, qtbot, kind):
 
 
 @pytest.mark.parametrize("gif", [False, True])
-def test_animated_photo_matches_export_on_seek_and_across_gif_loops(tmp_path, qtbot, gif):
+@pytest.mark.parametrize("breath,drift,light", [(4, 2, 75), (12, 10, 160)])
+def test_animated_photo_matches_export_on_seek_and_across_gif_loops(tmp_path, qtbot, gif, breath, drift, light):
     from dataclasses import replace
 
     import numpy as np
@@ -193,7 +194,7 @@ def test_animated_photo_matches_export_on_seek_and_across_gif_loops(tmp_path, qt
         painter.end()
         assert image.save(str(path))
     placement = ImagePlacement(bloom_pct=65, grain_pct=24, light_leak_pct=42,
-                               breath_pct=4, drift_pct=2, light_flow_pct=75, vignette_pct=30)
+                               breath_pct=breath, drift_pct=drift, light_flow_pct=light, vignette_pct=30)
     source = BackgroundSource(kind="image", path=str(path), image_placement=placement)
     size = 240, 136
     job = replace(_job(25), width=size[0], height=size[1], background_source=source,

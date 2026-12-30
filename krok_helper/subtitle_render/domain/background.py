@@ -76,8 +76,10 @@ IMAGE_SCALE_MIN = 10
 IMAGE_SCALE_MAX = 300
 IMAGE_OFFSET_LIMIT = 16384
 IMAGE_BLUR_MAX = 100
-IMAGE_BREATH_MAX = 6
-IMAGE_DRIFT_MAX = 5
+IMAGE_BREATH_MAX = 12
+IMAGE_DRIFT_MAX = 10
+# 100% retains the existing light intensity. At 160% the peak alpha is still only 35%.
+IMAGE_LIGHT_FLOW_MAX = 160
 
 
 @dataclass(frozen=True)
@@ -136,19 +138,37 @@ class ImagePlacement:
         return bool(self.rotation_deg or self.blur_px or self.frost_pct or self.has_color_effects
                     or self.has_atmosphere or self.animated)
 
-    def with_preset(self, key: str) -> ImagePlacement:
-        """Replace the entire look in one edit, preserving the user's framing and matte."""
-        return replace(
-            IMAGE_EFFECT_PRESETS[key],
+    def with_preset(self, key: str, *, kind: str = "image") -> ImagePlacement:
+        """Style and motion can be mixed in either order. Original resets both."""
+        if key in IMAGE_MOTION_PRESETS:
+            return self.with_animation_from(IMAGE_MOTION_PRESETS[key]) if kind == "image" else self
+        styles = IMAGE_EFFECT_PRESETS if kind == "image" else IMAGE_SEQUENCE_PRESETS
+        styled = replace(
+            styles[key],
             scale_pct=self.scale_pct, rotation_deg=self.rotation_deg,
             offset_x_px=self.offset_x_px, offset_y_px=self.offset_y_px,
             opacity_pct=self.opacity_pct, base_color=self.base_color,
         )
+        if kind == "image" and key != "original":
+            return styled.with_animation_from(self)
+        return styled
+
+    def with_animation_from(self, other: ImagePlacement) -> ImagePlacement:
+        return replace(self, breath_pct=other.breath_pct, drift_pct=other.drift_pct,
+                       light_flow_pct=other.light_flow_pct)
+
+    @property
+    def motion_preset_key(self) -> str | None:
+        motion = ImagePlacement().with_animation_from(self)
+        return next((key for key, value in IMAGE_MOTION_PRESETS.items() if value == motion), None)
+
+    def preset_for_source(self, kind: str) -> str | None:
+        # The saved values are authoritative, including after a manual edit.
+        return next((key for key in IMAGE_EFFECT_PRESETS if self.with_preset(key, kind=kind) == self), None)
 
     @property
     def preset_key(self) -> str | None:
-        # The values in the project are authoritative, including after a manual edit.
-        return next((key for key in IMAGE_EFFECT_PRESETS if self.with_preset(key) == self), None)
+        return self.preset_for_source("image")
 
     @classmethod
     def from_dict(cls, value: object) -> ImagePlacement:
@@ -189,7 +209,7 @@ class ImagePlacement:
             light_leak_pct=number("light_leak_pct", 0, 100, 0),
             breath_pct=number("breath_pct", 0, IMAGE_BREATH_MAX, 0),
             drift_pct=number("drift_pct", 0, IMAGE_DRIFT_MAX, 0),
-            light_flow_pct=number("light_flow_pct", 0, 100, 0),
+            light_flow_pct=number("light_flow_pct", 0, IMAGE_LIGHT_FLOW_MAX, 0),
         )
 
     def to_dict(self) -> dict:
@@ -216,7 +236,7 @@ class ImagePlacement:
 
 # Only ordinary image settings are saved. Changing a recipe in a later version
 # must never restyle an existing project.
-IMAGE_EFFECT_PRESETS = {
+IMAGE_SEQUENCE_PRESETS = {
     "original": ImagePlacement(),
     "album": ImagePlacement(
         blur_px=28, brightness_pct=-28, contrast_pct=90, saturation_pct=110,
@@ -236,6 +256,26 @@ IMAGE_EFFECT_PRESETS = {
         gradient_color="#ffc5df", gradient_pct=16, gradient_direction="up", gradient_range_pct=75,
     ),
     "mono": ImagePlacement(saturation_pct=0, contrast_pct=124, brightness_pct=-8, vignette_pct=24),
+}
+
+# The image/GIF inspector also has atmosphere and camera controls. Numbered
+# sequences keep their original recipes, with no hidden effect parameters.
+IMAGE_EFFECT_PRESETS = {
+    "original": IMAGE_SEQUENCE_PRESETS["original"],
+    "album": replace(IMAGE_SEQUENCE_PRESETS["album"], bloom_pct=22, gradient_pct=36),
+    "frosted": replace(IMAGE_SEQUENCE_PRESETS["frosted"], bloom_pct=28, frost_pct=52, overlay_pct=18),
+    "cinema": replace(IMAGE_SEQUENCE_PRESETS["cinema"], frost_pct=0, grain_pct=23),
+    "dream": replace(IMAGE_SEQUENCE_PRESETS["dream"], blur_px=2, bloom_pct=55, light_leak_pct=26),
+    "mono": replace(IMAGE_SEQUENCE_PRESETS["mono"], grain_pct=28),
+}
+
+IMAGE_MOTION_PRESETS = {
+    "still": ImagePlacement(),
+    "breathe": ImagePlacement(breath_pct=3),
+    "zoom": ImagePlacement(breath_pct=9),
+    "pan": ImagePlacement(drift_pct=7),
+    "warm_light": ImagePlacement(light_flow_pct=115),
+    "wander": ImagePlacement(breath_pct=5, drift_pct=4, light_flow_pct=70),
 }
 
 

@@ -2997,7 +2997,7 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
             assert canvas._image_item.pixmap().toImage().pixelColor(0, 0).name() == color
     effects = {"rotation_deg": -28, "blur_px": 9, "frost_pct": 40,
                "bloom_pct": 48, "grain_pct": 26, "light_leak_pct": 40,
-               "breath_pct": 3, "drift_pct": 2, "light_flow_pct": 35,
+               "breath_pct": 12, "drift_pct": 10, "light_flow_pct": 160,
                "brightness_pct": 12, "contrast_pct": 98, "saturation_pct": 37, "vignette_pct": 52,
                "overlay_pct": 30, "gradient_pct": 58, "gradient_range_pct": 47}
     for key, value in effects.items():
@@ -3021,6 +3021,7 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
     styled = win._background_source
     assert styled.is_gif and styled.active_motion == BackgroundMotion("snow", speed=145)
     assert styled.image_placement.preset_key == "dream" and styled.image_placement.rotation_deg == -28
+    assert styled.image_placement.light_flow_pct == 160 and styled.image_placement.bloom_pct > 0
     saved = win._current_project_data()["background"]
     builder.image_presets.buttons["original"].click()
     win._load_background_payload(saved)

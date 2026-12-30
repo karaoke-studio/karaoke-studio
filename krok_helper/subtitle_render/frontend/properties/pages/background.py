@@ -30,7 +30,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import Pil
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
 from krok_helper.ui_kit import ElidedLabel
 from ....domain.background import (
-    IMAGE_BLUR_MAX, IMAGE_BREATH_MAX, IMAGE_DRIFT_MAX, IMAGE_OFFSET_LIMIT,
+    IMAGE_BLUR_MAX, IMAGE_BREATH_MAX, IMAGE_DRIFT_MAX, IMAGE_LIGHT_FLOW_MAX, IMAGE_OFFSET_LIMIT,
     IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
 )
 from ..color_controls import _select_color
@@ -110,7 +110,7 @@ class BackgroundViews(QWidget):
 class _ImagePresets(ResponsiveFieldGrid):
     """Show a temporary look on the canvas without changing the project or sliders."""
 
-    _options = (
+    STYLES = (
         ("original", "原图", "清除图片的调色、蒙版和全部效果，保留构图。"),
         ("album", "专辑封面", "模糊并压暗背景，让封面和歌词更醒目。"),
         ("frosted", "毛玻璃", "叠加柔和的模糊、细颗粒和浅蓝色蒙版。"),
@@ -118,9 +118,17 @@ class _ImagePresets(ResponsiveFieldGrid):
         ("dream", "梦幻", "轻柔模糊，叠加暖色和粉色渐变。"),
         ("mono", "黑白", "去除色彩，增强明暗对比。"),
     )
+    MOTIONS = (
+        ("still", "静态", "关闭图片动效，保留画面风格和 GIF 原有动画。"),
+        ("breathe", "轻呼吸", "小幅度缓慢缩放，适合人像和专辑封面。"),
+        ("zoom", "慢推拉", "加大缩放幅度，让画面缓慢推近再拉远。"),
+        ("pan", "斜向运镜", "沿对角线缓慢往返，适合风景和宽幅插画。"),
+        ("warm_light", "暖光", "保持构图不动，只让暖光在画面中流动。"),
+        ("wander", "光影漫游", "让缩放、斜向运镜和暖光以不同的节奏缓慢循环。"),
+    )
 
-    def __init__(self, parent, change):
-        super().__init__(parent, min_column_width=76, max_columns=len(self._options))
+    def __init__(self, parent, change, options):
+        super().__init__(parent, min_column_width=76, max_columns=len(options))
         self.set_spacing(6, 6)
         self._change = change
         self._current = None
@@ -130,7 +138,7 @@ class _ImagePresets(ResponsiveFieldGrid):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._preview)
         self.buttons = {}
-        for key, label, hint in self._options:
+        for key, label, hint in options:
             button = self.buttons[key] = small_button(label, lambda k=key: self._apply(k), self)
             button.setCheckable(True)
             button.setProperty("narrow", True)
@@ -145,9 +153,9 @@ class _ImagePresets(ResponsiveFieldGrid):
         columns = super()._target_columns()
         return 3 if columns in (4, 5) else columns
 
-    def sync(self, placement):
+    def sync(self, current):
         self._stop(restore=False)
-        self._current = placement.preset_key
+        self._current = current
         for key, button in self.buttons.items():
             button.setChecked(key == self._current)
 
@@ -338,7 +346,7 @@ class BackgroundPropertyPageBuilder:
         self.placement_controls = {}
         self.image_colors = {}
         basic = self.image_group
-        self.image_presets = _ImagePresets(basic, self._change_placement)
+        self.image_presets = _ImagePresets(basic, self._change_placement, _ImagePresets.STYLES)
         basic.add("一键预设", self.image_presets, wide=True)
         color = self.image_color = _ImageDetails(
             basic, "调色", "亮度、对比度、饱和度", "重置调色", self._change_placement)
@@ -349,7 +357,7 @@ class BackgroundPropertyPageBuilder:
         atmosphere = self.image_atmosphere = _ImageDetails(
             basic, "氛围效果", "柔光辉光、胶片颗粒、漏光", "重置氛围效果", self._change_placement)
         animation = self.image_animation = _ImageDetails(
-            basic, "动态效果", "呼吸缩放、缓慢运镜、流动光影", "重置动态效果", self._change_placement)
+            basic, "动态效果", "动效预设、呼吸缩放、缓慢运镜、流动光影", "重置动态效果", self._change_placement)
 
         def slider(group, key, label, low, high, suffix=" %", *, tip=None, summary=None):
             spin = WheelFocusedSpinBox(section)
@@ -412,12 +420,14 @@ class BackgroundPropertyPageBuilder:
                tip="添加细腻的固定颗粒，不模糊图片。")
         slider(atmosphere, "light_leak_pct", "漏光", 0, 100,
                tip="从左侧边缘渗入暖色光晕，向画面中心渐隐。")
+        self.motion_presets = _ImagePresets(animation.group, self._change_placement, _ImagePresets.MOTIONS)
+        animation.group.add("动效预设", self.motion_presets, wide=True)
         slider(animation, "breath_pct", "呼吸缩放", 0, IMAGE_BREATH_MAX, summary="呼吸",
                tip="每 24 秒缓慢放大再缩回。建议从 2% 开始。")
         slider(animation, "drift_pct", "缓慢运镜", 0, IMAGE_DRIFT_MAX, summary="运镜",
                tip="每 30 秒沿斜向往返一次，自动放大以避免露边。建议从 2% 开始。")
-        slider(animation, "light_flow_pct", "流动光影", 0, 100, summary="流光",
-               tip="让一片柔和的暖光在画面中缓慢移动，每 20 秒循环一次。")
+        slider(animation, "light_flow_pct", "流动光影", 0, IMAGE_LIGHT_FLOW_MAX, summary="流光",
+               tip="暖光每 20 秒循环一次。超过 100% 可进一步增强亮度。")
         self.set_output_size(1920, 1080)
 
     def set_output_size(self, width, height):
@@ -428,7 +438,7 @@ class BackgroundPropertyPageBuilder:
     def _change_placement(self, *, preview=False, preset=None, **changes):
         if self._source.kind in ("image", "image_sequence") and not self._host._syncing:
             current = self._source.image_placement
-            placement = current.with_preset(preset) if preset else replace(current, **changes)
+            placement = current.with_preset(preset, kind=self._source.kind) if preset else replace(current, **changes)
             if preview:
                 self._host.backgroundPreviewRequested.emit(replace(self._source, image_placement=placement))
             else:
@@ -490,7 +500,8 @@ class BackgroundPropertyPageBuilder:
     def set_background(self, source):
         host = self._host
         if self._source != source:
-            self.image_presets.sync(source.image_placement)
+            self.image_presets.sync(source.image_placement.preset_for_source(source.kind))
+            self.motion_presets.sync(source.image_placement.motion_preset_key)
         self._source = source
         host._background_kind_pill.set_current(source.kind)
         solid, image = source.kind == "solid", source.kind in ("image", "image_sequence")
