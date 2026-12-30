@@ -549,12 +549,12 @@ def test_classify_lock_entries_uses_image_name_and_protects_critical(
     import os
 
     fake_images = {
-        111: r"C:\Windows\explorer.exe",
-        222: r"C:\Windows\System32\svchost.exe",
-        333: r"C:\Program Files\Safe\MsMpEng.exe",
-        444: r"G:\nicokara\Karaoke Studio\Karaoke Studio.exe",
+        111: "explorer.exe",
+        222: "svchost.exe",
+        333: "MsMpEng.exe",
+        444: "Karaoke Studio.exe",
         445: "Lin-K Lyrics.exe",
-        os.getpid(): r"C:\Temp\Updater.exe",
+        os.getpid(): "Updater.exe",
     }
     monkeypatch.setattr(
         workbench_updater.lock_diag,
@@ -593,6 +593,7 @@ def test_classify_lock_entries_falls_back_to_friendly_name(
     assert [pid for pid, _n, _i in blocked] == [555]
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_stops_when_old_backup_cannot_be_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -641,6 +642,7 @@ def test_full_update_stops_when_old_backup_cannot_be_removed(
     assert called is False
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_removes_stale_backups_before_generic_apply(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -686,6 +688,7 @@ def test_full_update_removes_stale_backups_before_generic_apply(
     assert (app_dir / "krok_subtitle_renderer.exe").read_bytes() == b"new"
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_accepts_package_without_legacy_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -732,6 +735,7 @@ def test_full_update_accepts_package_without_legacy_copy(
     assert (app_dir / "Karaoke Studio.exe").read_bytes() == b"old"
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_rejects_legacy_session_when_package_lacks_legacy(
     tmp_path: Path,
 ) -> None:
@@ -767,6 +771,7 @@ def test_full_update_rejects_legacy_session_when_package_lacks_legacy(
     assert (app_dir / "Karaoke Studio.exe").read_bytes() == b"old"
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_uses_neutral_rename_error_wording(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -946,6 +951,7 @@ def test_lock_dialog_construction_and_retry_flag() -> None:
 # ───────────────── 全量回退路径的根目录负载回写 ─────────────────
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_replaces_sidecar_and_dual_named_exes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1021,6 +1027,7 @@ def test_full_update_replaces_sidecar_and_dual_named_exes(
     ["Lin-K Lyrics.exe", "krok_skia_subtitle_renderer.exe", "icudtl.dat",
      "msvcp140.dll", "vcruntime140_1.dll"],
 )
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_rejects_package_missing_required_root_exe(
     tmp_path: Path, missing_name: str
 ) -> None:
@@ -1125,6 +1132,7 @@ def test_full_update_renames_retired_sidecar_it_cannot_delete(
     assert (app_dir / "krok_subtitle_renderer.exe.old").read_bytes() == b"old-sidecar"
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_full_update_sidecar_copy_blocked_reports_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1198,6 +1206,7 @@ def _mock_shortcut_migration(monkeypatch: pytest.MonkeyPatch, result: bool) -> l
     return calls
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_cleanup_legacy_exe_runs_only_for_new_name_sessions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1225,6 +1234,7 @@ def test_cleanup_legacy_exe_runs_only_for_new_name_sessions(
     assert migration_calls == [new_name_dir]
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_cleanup_keeps_legacy_when_new_entry_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1254,6 +1264,7 @@ def test_cleanup_keeps_legacy_when_new_entry_is_missing(
     assert (app_dir / "Karaoke Studio.exe").read_bytes() == b"legacy-only"
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_cleanup_deletes_legacy_even_if_shortcut_migration_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1274,6 +1285,7 @@ def test_cleanup_deletes_legacy_even_if_shortcut_migration_fails(
     assert (app_dir / "Lin-K Lyrics.exe").read_bytes() == b"primary"
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_incremental_success_defers_cleanup_to_relaunch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1302,6 +1314,7 @@ def test_incremental_success_defers_cleanup_to_relaunch(
     assert (app_dir / "Karaoke Studio.exe").read_bytes() == b"legacy"
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_launch_hook_cleans_legacy_exe_after_relaunch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1372,6 +1385,7 @@ def test_migrate_legacy_shortcuts_invokes_powershell_with_paths(
     )
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_cleanup_falls_back_to_rename_when_delete_is_denied(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1488,6 +1502,7 @@ def test_cleanup_backup_residue_retries_then_leaves_residue_on_failure(
     assert any("下次更新会话重试" in message for message in caplog.messages)
 
 
+@pytest.mark.usefixtures("windows_update_package")
 def test_launch_hook_sweeps_part_backup_residue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

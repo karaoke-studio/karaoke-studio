@@ -15,6 +15,7 @@ from tests.updater_v2_fixtures import (
     keypair,
     make_app,
     make_full_zip,
+    parse_release_manifest,
     write_legacy_manifest,
 )
 
@@ -41,7 +42,7 @@ def test_first_v2_release_builds_delta_from_legacy_full_zip(tmp_path, monkeypatc
 
     raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
-    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    parsed = parse_release_manifest(raw, signature=sig, public_key=public)
     assert parsed.chain_versions() == ("4.5.1", "4.5.2")
     assert parsed.delta is not None
     delta_path = dist / parsed.delta.asset
@@ -80,7 +81,7 @@ def test_chain_carries_previous_deltas(tmp_path, monkeypatch):
 
     raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
-    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    parsed = parse_release_manifest(raw, signature=sig, public_key=public)
     assert parsed.chain_versions() == ("4.5.1", "4.5.2", "4.5.3")
     assert parsed.chain[0].manifest_sha256 is None  # legacy base had no v2 manifest
     assert parsed.chain[1].manifest_sha256 is not None
@@ -169,7 +170,7 @@ def test_first_v2_release_without_previous_v2_forces_full(tmp_path, monkeypatch)
                          allow_legacy_base=False) == 0
     raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
-    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    parsed = parse_release_manifest(raw, signature=sig, public_key=public)
     assert parsed.chain_versions() == ("4.5.2",)
     assert parsed.delta is None
     assert parsed.min_supported == "4.5.2"
@@ -227,5 +228,5 @@ def test_unverified_previous_chain_is_dropped_without_required_signature(tmp_pat
                          monkeypatch=monkeypatch, require_signature=False) == 0
     raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
-    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    parsed = parse_release_manifest(raw, signature=sig, public_key=public)
     assert "4.5.1" not in parsed.chain_versions()

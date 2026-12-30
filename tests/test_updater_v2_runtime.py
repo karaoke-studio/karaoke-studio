@@ -16,6 +16,7 @@ from tests.updater_v2_fixtures import (
     keypair,
     make_app,
     make_full_zip,
+    parse_release_manifest,
     write_legacy_manifest,
 )
 
@@ -37,11 +38,10 @@ def test_unified_delta_includes_runtime_files(tmp_path, monkeypatch):
     make_full_zip(new, dist / "KaraokeStudio-windows.zip")
     assert build_release(dist=dist, prev_dir=prev, app=new, version="4.5.2",
                          prev_tag="v4.5.1", monkeypatch=monkeypatch) == 0
-    from krok_helper.updater_v2 import manifest as M
 
     raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
-    target = M.parse_manifest(raw, signature=sig, public_key=public)
+    target = parse_release_manifest(raw, signature=sig, public_key=public)
     with zipfile.ZipFile(dist / target.delta.asset) as archive:
         index = json.loads(archive.read("index.json"))
     changed = {item["path"] for item in index["files"]}

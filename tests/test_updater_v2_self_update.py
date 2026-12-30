@@ -15,12 +15,14 @@ from krok_helper.updater_app.version import UPDATER_VERSION
 from krok_helper.updater_v2 import manifest as M
 from krok_helper.updater_v2 import self_update
 from tests.updater_v2_fixtures import (
+    RELEASE_PLATFORM,
     build_release,
     key_env,
     keypair,
     load_build_delta,
     make_app,
     make_full_zip,
+    parse_release_manifest,
     write_legacy_manifest,
 )
 
@@ -45,7 +47,7 @@ def handoff_env(tmp_path, monkeypatch):
     build_delta = load_build_delta()
     monkeypatch.setattr(build_delta, "UPDATER_VERSION", UPDATER_VERSION + 1)
     assert build_release(dist=dist, prev_dir=prev, app=app_new, version="1.0.1", prev_tag="v1.0.0") == 0
-    manifest = M.parse_manifest(
+    manifest = parse_release_manifest(
         (dist / "KaraokeStudio-windows-v2.json").read_bytes(), verify=False
     )
     installed = make_app(tmp_path / "installed", "old")
@@ -179,6 +181,7 @@ def test_handed_off_child_installs_through_the_delta_chain(handoff_env, tmp_path
     # The child re-reads the signed manifest from the handed-over cache.
     monkeypatch.setenv(self_update.SELF_UPDATED_ENV, "1")
     monkeypatch.setenv(D.MANIFEST_CACHE_ENV, str(spawns[0]["cache_dir"]))
+    monkeypatch.setattr(D, "platform_key", lambda: RELEASE_PLATFORM)
     child_found = D.discover(args, LOG)
     rc = runner.run_v2_update(args, v2_bridge.legacy_stub(child_found), work_dir, LOG)
 

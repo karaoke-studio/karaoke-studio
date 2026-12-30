@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import scripts.build_parts as build_parts
 from krok_helper.updater.installer import DEFAULT_APP_EXE_NAME, LEGACY_APP_EXE_NAME
 from krok_helper.updater.worker import current_asset_name
@@ -117,7 +119,7 @@ def test_onedir_layout_names_are_unchanged() -> None:
         UPDATER_EXE_NAME,
     )
 
-    assert UPDATER_EXE_NAME == "Updater.exe"
+    assert UPDATER_EXE_NAME == ("Updater.exe" if sys.platform == "win32" else "Updater")
     assert LOCAL_MANIFEST_FILENAME == ".installed_manifest.json"
     # 三份副本（installer / updater_app / separation.runtime 的目的地校验）必须一致
     assert TMP_DIR_NAME == "KaraokeStudioUpdater"
@@ -196,8 +198,6 @@ def test_updater_sessions_always_use_the_canonical_exe_name(
     回写/重启，并触发旧名副本清理（docs/auto_update.md §8.1）。回到「传实际
     启动名」的旧逻辑会让旧名安装永远收敛不到新名，停发旧名副本时全部断更。
     """
-    import sys
-
     from krok_helper.updater import installer
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)

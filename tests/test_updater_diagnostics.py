@@ -153,8 +153,9 @@ def test_process_tree_excludes_updater_lineage_and_keeps_nested_children() -> No
 
 
 def test_failure_bundle_contains_all_artifacts_and_redacts_secrets(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     app_dir = tmp_path / "install"
     source = app_dir / "_internal"
     destination = app_dir / "_internal.old"
@@ -170,6 +171,9 @@ def test_failure_bundle_contains_all_artifacts_and_redacts_secrets(
 
     started_ns = time.monotonic_ns()
     exc = PermissionError(5, "拒绝访问", str(source), 5, str(destination))
+    if os.name != "nt":
+        # 非 Windows 的 OSError 构造函数忽略第四个参数。
+        exc.winerror = 5
     diagnostics.record_attempt(
         "备份 _internal",
         phase="regular",
@@ -369,8 +373,13 @@ def test_session_metadata_identifies_source_and_actual_updater(
     assert report["session"]["updater_product_version"]
     assert report["session"]["updater_bootstrap_result"] == "updated_or_current"
     assert len(report["session"]["updater_executable"]["sha256"]) == 64
-    assert report["session"]["app_filesystem"]["available"] is True
-    assert report["session"]["app_filesystem"]["filesystem"]
+    filesystem = report["session"]["app_filesystem"]
+    if os.name == "nt":
+        assert filesystem["available"] is True
+        assert filesystem["filesystem"]
+    else:
+        assert filesystem["available"] is False
+        assert filesystem["reason"] == "non_windows"
 
 
 def test_bundle_falls_back_to_temp_when_local_root_is_unusable(

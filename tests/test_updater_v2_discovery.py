@@ -11,6 +11,7 @@ import pytest
 
 from krok_helper.updater_v2 import discovery as D
 from tests.updater_v2_fixtures import (
+    RELEASE_PLATFORM,
     build_release,
     key_env,
     keypair,
@@ -27,6 +28,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
 @pytest.fixture()
 def served(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "platform_key", lambda: RELEASE_PLATFORM)
     seed, public = keypair()
     key_env(seed, monkeypatch)
     dist = tmp_path / "dist"

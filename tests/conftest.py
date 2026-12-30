@@ -324,3 +324,25 @@ def _isolated_app_settings(request, tmp_path_factory, monkeypatch):
         SETTINGS_DIR_ENV, str(tmp_path_factory.mktemp("app-settings"))
     )
     yield
+
+
+@pytest.fixture
+def windows_update_package(monkeypatch):
+    """全量安装和旧版迁移用例使用 Windows x64 包，在其他平台也按该包的布局验证。"""
+    from krok_helper.updater_app import main as updater
+    from scripts import build_parts
+
+    if updater._IS_WINDOWS and updater.process_arch() == "x64":
+        return
+
+    monkeypatch.setattr(updater, "_IS_WINDOWS", True)
+    monkeypatch.setattr(updater, "_IS_LINUX", False)
+    monkeypatch.setattr(updater, "PRIMARY_APP_EXE_NAME", build_parts.APP_EXE_NAME)
+    monkeypatch.setattr(updater, "REQUIRED_ROOT_PAYLOAD", (
+        build_parts.APP_EXE_NAME, build_parts.SKIA_RENDERER_EXE_NAME,
+        build_parts.SKIA_ICU_DATA_NAME, *build_parts.ROOT_VC_RUNTIME_NAMES,
+    ))
+    # 启动入口会把安装函数写入 SUG 模块，结束后恢复宿主平台的安装入口。
+    monkeypatch.setattr(updater.updater_main, "apply_update", updater._apply_workbench_update)
+    monkeypatch.setattr(updater.updater_main, "UPDATER_EXE_NAME", "Updater.exe")
+    monkeypatch.setattr(updater.updater_main, "UPDATER_EX_NAME", "UpdaterEx.exe")
