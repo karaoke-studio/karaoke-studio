@@ -520,9 +520,9 @@
       "Subtitle loading settings",
       "字幕の読み込み設定"
     ],
-    "这些设置控制字幕如何分段、分页，以及读取 .sug 项目时是否应用打轴模块的软件导出补偿；与渲染样式隔离。括号和声识别的入口也在这里（「自动识别和声…」），并可在其弹窗里开启导入时自动应用。": [
-      "Control sections, page breaks and the timing editor’s export offset when reading .sug projects. Rendering styles are independent. Backing-vocal detection can also be configured here and applied on import.",
-      "段落・ページ分けと、.sug の読み込み時にタイミング編集の書き出し補正を使うかを設定します。表示スタイルには影響しません。「コーラスを自動認識」では読み込み時の自動適用も設定できます。"
+    "在这里设置分段、分页、打轴补偿和演唱者标记。要在导入时识别括号里的和声，请打开「自动识别和声…」。": [
+      "Set section and page breaks, timing offsets and singer markers. Open “Detect backing vocals…” to identify backing vocals in brackets on import.",
+      "段落やページの区切り、タイミング補正、歌手の表示を設定します。括弧内の歌詞を読み込み時に検出するには「コーラスを自動認識…」を開きます。"
     ],
     "使用全局加载设置": [
       "Use global loading settings",
@@ -532,9 +532,9 @@
       "Customize this subtitle source",
       "この字幕ソースだけ設定"
     ],
-    "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的字幕源；“为此字幕源单独设置”只保存和刷新当前主字幕或副字幕源。两种模式都只影响分段、分页，不改变字体、颜色和画面布局参数。": [
-      "Global changes refresh every source using the defaults. Custom settings affect only the current primary or secondary source. These settings change sections and pages without altering fonts, colors or layout parameters.",
-      "全体設定を変更すると、その設定を使う各ソースも更新します。個別設定では現在の主字幕または副字幕だけを更新します。変更するのは段落・ページ分けで、フォントや色、画面配置は保持します。"
+    "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的字幕源。“为此字幕源单独设置”只保存和刷新当前主字幕或副字幕源。": [
+      "Global changes refresh every source using the defaults. Custom settings affect only the current primary or secondary source.",
+      "全体設定を変更すると、その設定を使う各ソースも更新します。個別設定では現在の主字幕または副字幕だけを更新します。"
     ],
     "设置范围": [
       "Scope",
@@ -595,6 +595,14 @@
     "「软件导出补偿」是打轴模块「设置 → 导出」里的项目，SUG 只在导出（除 .sug 外的所有格式）时把它叠加到时间戳上，.sug 本体不含此补偿。启用后读取 .sug 会按打轴模块当前的补偿值平移时间轴，与 SUG 导出 LRC 的结果一致（负值=提前，正值=延后，不早于 0 秒）。补偿叠加在 .sug 记录的导出偏移之上，且不影响 LRC 的 @Offset 标签和渲染属性里时间轴的「偏移」字段。保存后会重新读取字幕文件并刷新段落和页面；对 .lrc、.kra 字幕源无影响。": [
       "The timing editor’s software export offset is stored outside .sug files. Apply it on top of the project’s own export offset to match SUG’s LRC export. Negative values move lyrics earlier, never before zero. This leaves LRC @Offset and the render timeline offset independent. Saving reloads the source and refreshes sections and pages. Only .sug sources are affected.",
       "タイミング編集の「設定 → 書き出し」のソフトウェア補正は .sug に含まれません。オンにするとプロジェクトの書き出し補正に加算して、SUG の LRC 書き出しと同じ時刻にします。負で早く、正で遅くなり、0秒より前にはなりません。LRC の @Offset と表示タイムラインのオフセットは独立です。保存すると .sug を再読込して段落とページを更新します。.lrc と .kra には影響しません。"
+    ],
+    "每行行首都插入演唱者导唱符（.sug）": [
+      "Show singer icons on every line (.sug)",
+      "各行の先頭に歌手アイコンを表示（.sug）"
+    ],
+    "使用 .sug 中为演唱者配置的 @Emoji 图片。默认只在首次演唱和换人时插入。开启后，同一人连唱多行时，每行开头也会显示导唱符。行内换人时仍会插入新演唱者的导唱符。": [
+      "Uses each singer’s @Emoji image from the .sug file. By default, icons appear at the start of the song and when the singer changes. Enable this to repeat the icon on consecutive lines by the same singer. Singer changes within a line still show the new icon.",
+      ".sug で歌手ごとに設定した @Emoji 画像を使います。通常は歌い始めと歌手が交代するときに表示します。オンにすると、同じ歌手が続けて歌う場合も各行の先頭に表示します。行の途中で歌手が交代したときも、新しい歌手のアイコンが表示されます。"
     ],
     "保留歌词中【xxx】演唱者名": [
       "Keep 【singer】 labels in lyrics",

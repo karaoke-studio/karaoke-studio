@@ -2737,6 +2737,9 @@ class SubtitleRenderWindow(QWidget):
                 sug_axis_name=plan.subtitle_sug_axis_name,
                 sug_source_id=plan.subtitle_sug_source_id,
                 sug_snapshot=sug_snapshots.get(plan.subtitle_path),
+                sug_singer_guide_each_line=self._saved_loading_settings(
+                    plan.source_data
+                ).sug_singer_guide_each_line,
                 source_line_group=source_line_group_from_dict(
                     plan.source_data.get("source_line_group")
                 ),
@@ -5765,6 +5768,7 @@ class SubtitleRenderWindow(QWidget):
         sug_axis_name: Optional[str] = None,
         sug_source_id: tuple[str, str, str | None] | None = None,
         sug_snapshot: SugSnapshot | None = None,
+        sug_singer_guide_each_line: bool | None = None,
         source_line_group: Optional[SourceLineGroup] = None,
         generation: Optional[int] = None,
         refresh_lyrics_panel: bool = True,
@@ -5785,6 +5789,7 @@ class SubtitleRenderWindow(QWidget):
                 axis_name=sug_axis_name,
                 source_id=sug_source_id,
                 snapshot=sug_snapshot,
+                singer_guide_each_line=sug_singer_guide_each_line,
                 generation=generation,
                 refresh_lyrics_panel=refresh_lyrics_panel,
             )
@@ -5965,6 +5970,7 @@ class SubtitleRenderWindow(QWidget):
         axis_name: Optional[str] = None,
         source_id: tuple[str, str, str | None] | None = None,
         snapshot: SugSnapshot | None = None,
+        singer_guide_each_line: bool | None = None,
         new_project: bool = False,
         generation: Optional[int] = None,
         refresh_lyrics_panel: bool = True,
@@ -5977,17 +5983,20 @@ class SubtitleRenderWindow(QWidget):
         initial_generation = self._project_generation
         axes: Optional[list[SugAxisTrack]] = None
         persisted_filter: Optional[frozenset[str]] = None
+        if singer_guide_each_line is None:
+            singer_guide_each_line = self._subtitle_loading_defaults.sug_singer_guide_each_line
+        compensation = self._sug_compensation_value()
         try:
             if self._loading_project:
                 if axis_singer_ids is not None:
                     persisted_filter = frozenset(
                         str(value) for value in axis_singer_ids
                     )
-                compensation = self._sug_compensation_value()
                 track = self._run_project_io(
                     lambda: self._subtitle_source_loader.load_sug(
                         path,
                         software_compensation_ms=compensation,
+                        singer_guide_each_line=singer_guide_each_line,
                         singer_filter=persisted_filter,
                         snapshot=snapshot,
                         source_id=source_id,
@@ -5996,11 +6005,11 @@ class SubtitleRenderWindow(QWidget):
                 )
             else:
                 # 解析与分组拆分都不碰 Qt，放到工作线程；用户可取消。
-                compensation = self._sug_compensation_value()
                 axes = self._run_cancelable_io(
                     lambda: self._subtitle_source_loader.load_sug_axes(
                         path,
                         software_compensation_ms=compensation,
+                        singer_guide_each_line=singer_guide_each_line,
                     ),
                     label=render_text("解析 SUG 字幕"),
                     owner="subtitle-import",
@@ -6212,10 +6221,13 @@ class SubtitleRenderWindow(QWidget):
             )
         generation = self._project_generation
         compensation = self._sug_compensation_value()
+        each_line = self._subtitle_loading_defaults.sug_singer_guide_each_line
         try:
             axes = self._run_cancelable_io(
                 lambda: self._subtitle_source_loader.load_sug_axes(
-                    path, software_compensation_ms=compensation
+                    path,
+                    software_compensation_ms=compensation,
+                    singer_guide_each_line=each_line,
                 ),
                 label=render_text("解析字幕文件"),
                 owner="subtitle-import",
@@ -6248,6 +6260,7 @@ class SubtitleRenderWindow(QWidget):
         # 纯内存对象转换，但大工程也要秒级：与文件路径同口径离线程执行。
         generation = self._project_generation
         compensation = self._sug_compensation_value()
+        each_line = self._subtitle_loading_defaults.sug_singer_guide_each_line
         base_dir = source_path.parent if source_path is not None else None
         try:
             track = self._run_cancelable_io(
@@ -6256,6 +6269,7 @@ class SubtitleRenderWindow(QWidget):
                     nicokara_tags=nicokara_tags,
                     software_compensation_ms=compensation,
                     base_dir=base_dir,
+                    singer_guide_each_line=each_line,
                     expand_axes=True,
                 ),
                 label=render_text("读取打轴项目"),
@@ -6856,9 +6870,16 @@ class SubtitleRenderWindow(QWidget):
         seen_digest = state.seen_digest
         force_parse = state.digest_pending or not seen_digest
         loader = self._subtitle_source_loader
-        # 旧工程没有 SUG 输出 ID，保存的是每个字幕源的歌手筛选条件。
-        # None 表示整份字幕，空集合仍然是有效的筛选条件。
-        singer_filters = {slot.singer_ids for slot in slots.values() if slot.source_id is None}
+        # 分轴可分别设置导唱符。新轴使用全局值，旧工程用歌手筛选条件标识字幕源。
+        each_line = self._subtitle_loading_defaults.sug_singer_guide_each_line
+        guide_overrides = {}
+        guides_by_filter = {}
+        for slot in slots.values():
+            enabled = self._effective_loading_settings(slot.track).sug_singer_guide_each_line
+            if slot.source_id is None:
+                guides_by_filter[slot.singer_ids] = enabled
+            elif enabled != each_line:
+                guide_overrides[slot.source_id] = enabled
         generation = self._project_generation
         self._source_reload_inflight.add(key)
 
@@ -6869,7 +6890,9 @@ class SubtitleRenderWindow(QWidget):
                 lambda source_path: loader.load_sug_reload_tracks(
                     source_path,
                     software_compensation_ms=compensation_ms,
-                    singer_filters=singer_filters,
+                    singer_guide_each_line=each_line,
+                    guide_overrides=guide_overrides,
+                    guides_by_filter=guides_by_filter,
                 ),
                 force_parse=force_parse,
             )
@@ -8194,24 +8217,13 @@ class SubtitleRenderWindow(QWidget):
         specs: list[dict] = []
         if not isinstance(payload, list):
             return specs
-        apply_compensation = (
-            self._subtitle_loading_defaults.apply_sug_export_compensation
-        )
-        keep_singer_label = self._subtitle_loading_defaults.keep_singer_label_text
         for item in payload:
             if not isinstance(item, dict):
                 continue
             path_text = str(item.get("path") or "").strip()
             if not path_text:
                 continue
-            item_compensation = apply_compensation
-            item_keep_labels = keep_singer_label
-            if str(item.get("loading_settings_mode") or "") == "custom":
-                saved_settings = subtitle_loading_settings_from_dict(
-                    item.get("loading_settings")
-                )
-                item_compensation = saved_settings.apply_sug_export_compensation
-                item_keep_labels = saved_settings.keep_singer_label_text
+            settings = self._saved_loading_settings(item)
             axis_ids_raw = item.get("sug_axis_singer_ids")
             axis_singer_ids = (
                 frozenset(
@@ -8226,9 +8238,10 @@ class SubtitleRenderWindow(QWidget):
                 {
                     "path": Path(path_text),
                     "item": item,
-                    "apply_compensation": bool(item_compensation),
-                    "software_compensation_ms": _resolve_compensation_ms(item_compensation),
-                    "keep_singer_label": bool(item_keep_labels),
+                    "settings": settings,
+                    "software_compensation_ms": _resolve_compensation_ms(
+                        settings.apply_sug_export_compensation
+                    ),
                     "axis_singer_ids": axis_singer_ids,
                 }
             )
@@ -8251,6 +8264,7 @@ class SubtitleRenderWindow(QWidget):
                         path,
                         software_compensation_ms=spec["software_compensation_ms"],
                         singer_filter=spec["axis_singer_ids"],
+                        singer_guide_each_line=spec["settings"].sug_singer_guide_each_line,
                         source_id=tuple(source_id) if source_id is not None else None,
                         snapshot=snapshot,
                     )
@@ -8258,7 +8272,7 @@ class SubtitleRenderWindow(QWidget):
                     track = self._subtitle_source_loader.load_file(
                         path,
                         software_compensation_ms=spec["software_compensation_ms"],
-                        keep_singer_label_text=spec["keep_singer_label"],
+                        keep_singer_label_text=spec["settings"].keep_singer_label_text,
                     )
             except Exception:  # noqa: BLE001 — 单个副源坏了不阻塞项目打开
                 continue
@@ -9447,6 +9461,12 @@ class SubtitleRenderWindow(QWidget):
             return 0
         return _sug_software_compensation_ms()
 
+    def _saved_loading_settings(self, data: dict) -> SubtitleLoadingSettings:
+        """加载工程时先确定各字幕源的解析方式，再按字符位置恢复本地编辑。"""
+        if data.get("loading_settings_mode") == "custom":
+            return subtitle_loading_settings_from_dict(data.get("loading_settings"))
+        return self._subtitle_loading_defaults
+
     def _source_path_for_track_index(self, track_index: int) -> Optional[Path]:
         if track_index == 0:
             return self._subtitle_path
@@ -9614,6 +9634,7 @@ class SubtitleRenderWindow(QWidget):
                     path,
                     software_compensation_ms=compensation_ms,
                     keep_singer_label_text=settings.keep_singer_label_text,
+                    sug_singer_guide_each_line=settings.sug_singer_guide_each_line,
                     singer_filter=singer_filter,
                     source_id=current.sug_source_id,
                 ),
@@ -9957,15 +9978,17 @@ class SubtitleRenderWindow(QWidget):
         *,
         software_compensation_ms: int,
         keep_singer_label_text: bool,
+        sug_singer_guide_each_line: bool = False,
         singer_filter: Optional[frozenset[str]] = None,
         source_id: tuple[str, str, str | None] | None = None,
     ) -> TimingTrack:
         """Pure parse used from worker threads (no window state is touched)."""
-        if (source_id or singer_filter is not None) and Path(path).suffix.lower() == ".sug":
+        if Path(path).suffix.lower() == ".sug":
             return self._subtitle_source_loader.load_sug(
                 Path(path),
                 software_compensation_ms=int(software_compensation_ms),
                 singer_filter=singer_filter,
+                singer_guide_each_line=sug_singer_guide_each_line,
                 source_id=source_id,
             )
         return self._load_timing_track_file(

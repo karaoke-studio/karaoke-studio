@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
@@ -38,6 +38,7 @@ class SubtitleSourceLoader:
         software_compensation_ms: int = 0,
         singer_filter: Collection[str] | None = None,
         keep_singer_label_text: bool = False,
+        sug_singer_guide_each_line: bool = False,
     ) -> TimingTrack:
         """Load SUG/KRA explicitly, retaining the legacy Nicokara LRC fallback."""
         path = Path(path)
@@ -46,6 +47,7 @@ class SubtitleSourceLoader:
                 path,
                 software_compensation_ms=int(software_compensation_ms),
                 singer_filter=singer_filter,
+                singer_guide_each_line=sug_singer_guide_each_line,
             )
         if path.suffix.lower() == ".kra":
             return load_kra_timing_track(path, keep_singer_label_text=keep_singer_label_text)
@@ -59,11 +61,13 @@ class SubtitleSourceLoader:
         singer_filter: Collection[str] | None = None,
         source_id: tuple[str, str, str | None] | None = None,
         snapshot: SugSnapshot | None = None,
+        singer_guide_each_line: bool = False,
     ) -> TimingTrack:
         return load_sug_timing_track(
             Path(path),
             source_id=source_id,
             snapshot=snapshot,
+            singer_guide_each_line=singer_guide_each_line,
             software_compensation_ms=int(software_compensation_ms),
             singer_filter=singer_filter,
         )
@@ -73,11 +77,13 @@ class SubtitleSourceLoader:
         path: Path,
         *,
         software_compensation_ms: int = 0,
+        singer_guide_each_line: bool = False,
     ) -> list[SugAxisTrack]:
         """Parse a ``.sug`` into one track per axis group (single axis if none)."""
         return load_sug_axis_tracks(
             Path(path),
             software_compensation_ms=int(software_compensation_ms),
+            singer_guide_each_line=singer_guide_each_line,
         )
 
     def load_sug_reload_tracks(
@@ -85,18 +91,30 @@ class SubtitleSourceLoader:
         path: Path,
         *,
         software_compensation_ms: int,
-        singer_filters: Collection[frozenset[str] | None],
+        singer_guide_each_line: bool,
+        guide_overrides: Mapping[tuple[str, str, str | None], bool],
+        guides_by_filter: Mapping[frozenset[str] | None, bool],
     ) -> SugReloadTracks:
-        """所有字幕源共用一次文件解析。未分组的单轴按旧工程的歌手筛选条件拆分。"""
-        if not singer_filters:
-            axes = self.load_sug_axes(path, software_compensation_ms=software_compensation_ms)
+        """同一份 SUG 只读一次。各轴按输出 ID 取导唱符设置，旧工程按歌手筛选条件取。"""
+        if not guides_by_filter and not guide_overrides:
+            axes = self.load_sug_axes(
+                path,
+                software_compensation_ms=software_compensation_ms,
+                singer_guide_each_line=singer_guide_each_line,
+            )
             return SugReloadTracks(axes, {})
 
         snapshot = SugSnapshot.read(path)
-        axes = snapshot.axes(software_compensation_ms=software_compensation_ms, base_dir=path.parent)
+        axes = snapshot.axes(
+            software_compensation_ms=software_compensation_ms,
+            base_dir=path.parent,
+            singer_guide_each_line=singer_guide_each_line,
+            guide_overrides=guide_overrides,
+        )
         by_filter = {}
-        for ids in singer_filters:
-            if ids is None and not axes[0].is_split:
+        primary_guide = guide_overrides.get(axes[0].track.sug_source_id, singer_guide_each_line)
+        for ids, each_line in guides_by_filter.items():
+            if ids is None and not axes[0].is_split and each_line == primary_guide:
                 # 整份引用与主轴内容相同，但不绑定 SUG 输出 ID。
                 by_filter[None] = replace(axes[0].track, sug_source_id=None)
             elif ids is None or not axes[0].is_split:
@@ -104,6 +122,7 @@ class SubtitleSourceLoader:
                     path,
                     software_compensation_ms=software_compensation_ms,
                     singer_filter=ids,
+                    singer_guide_each_line=each_line,
                     snapshot=snapshot,
                 )
         return SugReloadTracks(axes, by_filter)
@@ -116,6 +135,7 @@ class SubtitleSourceLoader:
         software_compensation_ms: int = 0,
         base_dir: Optional[Path] = None,
         expand_axes: bool = False,
+        singer_guide_each_line: bool = False,
     ) -> TimingTrack | list[SugAxisTrack]:
         convert = sug_axis_tracks_from_project if expand_axes else timing_track_from_sug_project
         return convert(
@@ -123,4 +143,5 @@ class SubtitleSourceLoader:
             nicokara_tags=nicokara_tags,
             software_compensation_ms=int(software_compensation_ms),
             base_dir=base_dir,
+            singer_guide_each_line=singer_guide_each_line,
         )

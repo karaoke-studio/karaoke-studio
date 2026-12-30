@@ -26,6 +26,7 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingTrack,
     guide_symbol_has_visual,
     guide_symbol_replacement_anchored,
+    sug_singer_guide_shift,
 )
 from krok_helper.subtitle_render.engine.layout.page.plan import (
     build_legacy_page_plan,
@@ -84,9 +85,23 @@ def apply_track_project_data(
     _apply_line_breaks(track, data.get("line_breaks_before"))
     _apply_layout_indices(track, style, data.get("line_layout_indices"))
     _restore_page_state(track, style, data)
-    roles_changed = _apply_char_role_labels(
-        track, data.get("char_role_labels"), data.get("char_role_texts")
-    )
+    labels = data.get("char_role_labels")
+    texts = data.get("char_role_texts")
+    saved_texts = _role_text_rows(labels, texts) if isinstance(labels, list) else None
+    # 先对齐行首头像，再按歌词内容匹配角色。否则同一句歌词的重复次数会变化。
+    shifts = {}
+    if saved_texts is not None and len(saved_texts) == len(track.lines):
+        labels = labels.copy()
+        for row, line in enumerate(track.lines):
+            shift = sug_singer_guide_shift(saved_texts[row], line)
+            if shift:
+                shifts[row] = shift
+                saved_texts[row] = tuple(char.text for char in line.chars)
+                if isinstance(labels[row], list):
+                    labels[row] = (
+                        [line.chars[0].role_label, *labels[row]] if shift > 0 else labels[row][1:]
+                    )
+    roles_changed = _apply_char_role_labels(track, labels, saved_texts)
     resolve_guide_row = _guide_symbol_row_resolver(data, track)
     guide_mismatches = _apply_guide_symbols(
         track,
@@ -97,6 +112,7 @@ def apply_track_project_data(
         track,
         data.get("line_inline_guide_symbols"),
         resolve_guide_row,
+        shifts=shifts,
     )
     _apply_display_overrides(track, data.get("line_display_overrides"))
     # Legacy reverse animation took precedence over the line animation. Restore
@@ -472,11 +488,10 @@ def _apply_aligned_char_role_labels(
 
 
 def _apply_char_role_labels(
-    track: TimingTrack, payload: object, texts: object = None
+    track: TimingTrack, payload: object, saved_texts: list[tuple[str, ...]] | None
 ) -> bool:
     if not isinstance(payload, list):
         return False
-    saved_texts = _role_text_rows(payload, texts)
     if saved_texts is not None:
         return _apply_aligned_char_role_labels(track, payload, saved_texts)
     changed = False
@@ -553,10 +568,12 @@ def _apply_inline_guide_symbols(
     track: TimingTrack,
     payload: object,
     resolve_row: Callable[[object], object] = lambda value: value,
+    *,
+    shifts: dict[int, int],
 ) -> None:
     if not isinstance(payload, list):
         return
-    for line, value in zip(track.lines, payload):
+    for row, (line, value) in enumerate(zip(track.lines, payload)):
         parsed: list[tuple[int, GuideSymbol]] = []
         if isinstance(value, dict):
             for raw_index, raw_symbol in value.items():
@@ -567,6 +584,11 @@ def _apply_inline_guide_symbols(
                 symbol = guide_symbol_from_dict(resolve_row(raw_symbol))
                 if guide_symbol_has_visual(symbol):
                     parsed.append((index, symbol))
+        # 全局开关可能在保存工程后改变。移位旧符号，保留本次加载新增的行首头像。
+        if shift := shifts.get(row):
+            parsed = [(i + shift, symbol) for i, symbol in parsed if i + shift >= 0]
+            if shift > 0 and 0 in line.inline_guide_symbols:
+                parsed.append((0, line.inline_guide_symbols[0]))
         emoji_positions = _emoji_label_positions(line)
         payload_has_emoji = any(
             str(symbol.name).startswith(_EMOJI_SYMBOL_NAME_PREFIX)

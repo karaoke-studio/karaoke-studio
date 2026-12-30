@@ -44,6 +44,7 @@ def subtitle_loading_settings_to_dict(
         ),
         "apply_sug_export_compensation": bool(settings.apply_sug_export_compensation),
         "keep_singer_label_text": bool(settings.keep_singer_label_text),
+        "sug_singer_guide_each_line": bool(settings.sug_singer_guide_each_line),
     }
 
 
@@ -85,6 +86,9 @@ def subtitle_loading_settings_from_dict(value: object) -> SubtitleLoadingSetting
         ),
         keep_singer_label_text=bool(
             value.get("keep_singer_label_text", defaults.keep_singer_label_text)
+        ),
+        sug_singer_guide_each_line=bool(
+            value.get("sug_singer_guide_each_line", defaults.sug_singer_guide_each_line)
         ),
     )
 
