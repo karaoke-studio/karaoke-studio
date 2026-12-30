@@ -15,6 +15,7 @@ from krok_helper.subtitle_render.domain.models import (
 )
 from krok_helper.subtitle_render.domain.timing import extra_singing_particles
 from krok_helper.subtitle_render.engine.fx.particles import CUSTOM_LIFE_SING_KINDS
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..color_controls import ColorButton, _select_color, editing_color, selected_color_value
 from ..controls.effect_fields import EffectGroup
 from ..controls.inputs import CanvasSliderSpinBox, ParticleSpeedSpinBox, WheelFocusedComboBox
@@ -105,8 +106,14 @@ class ParticleExtras(PushButton):
     def _open(self):
         if self._popup is None:
             self._popup = PropertyPopover(self, Qt.WindowType.Popup)
-            self._popup.setFrameShape(PropertyPopover.Shape.StyledPanel)
+            # 独立弹窗不能沿用属性卡片给子控件设置的透明背景。
+            self._popup.setObjectName("ParticleExtrasPopup")
+            themed(self._popup, lambda: (
+                f"QFrame#ParticleExtrasPopup {{ background: {palette().card_bg}; "
+                f"border: 1px solid {palette().input_border}; }}"
+            ))
             grid = QGridLayout(self._popup)
+            grid.setSizeConstraint(QGridLayout.SizeConstraint.SetFixedSize)
             for label, kind in effect_options("sing_fx"):
                 if kind == "none":
                     continue

@@ -2,6 +2,7 @@
 
 import pytest
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QSignalSpy, QTest
 
 from krok_helper.subtitle_render.domain.models import Style, style_from_dict, style_to_dict
@@ -121,6 +122,63 @@ def test_particle_settings_follow_the_selected_effect(panel):
     assert not group.isVisible()
     panel._scanline_effect_combo.setCurrentIndex(panel._scanline_effect_combo.findData("snow"))
     assert board.sections["scanline"].isAncestorOf(group) and group.isVisible()
+
+
+def test_particle_extras_popup_follows_theme_without_changing_selection(panel, qtbot):
+    from krok_helper.theme_workbench import ThemeMode, _sync_fluent_theme, palette, theme
+
+    panel.set_style(Style(sing_fx="twinkle", sing_fx_extra=("note",)))
+    click_tile(panel, "sing")
+    extras = panel._fx_particle_extras
+    writes = QSignalSpy(panel.styleChanged)
+
+    def check_popup():
+        assert extras._popup.isVisible()
+        assert extras._popup.grab().toImage().pixelColor(5, 5) == QColor(palette().card_bg)
+        note = extras._checks["note"]
+        assert (note.palette().windowText().color().lightness() > 128) == theme.is_dark
+        assert note.isChecked() and not extras._checks["twinkle"].isEnabled()
+
+    original = theme.mode
+    try:
+        theme.mode = ThemeMode.LIGHT
+        _sync_fluent_theme(False)
+        extras.click()
+        check_popup()
+        theme.mode = ThemeMode.DARK
+        qtbot.waitUntil(check_popup)
+        extras._popup.hide()
+        theme.mode = ThemeMode.LIGHT
+        extras.click()
+        qtbot.waitUntil(check_popup)
+        assert len(writes) == 0
+    finally:
+        if extras._popup is not None:
+            extras._popup.hide()
+        theme.mode = original
+        _sync_fluent_theme(theme.is_dark)
+
+
+def test_open_particle_extras_popup_fits_translated_options(panel, qapp, qtbot, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.text import t
+
+    panel.set_style(Style(sing_fx="twinkle"))
+    click_tile(panel, "sing")
+    extras = panel._fx_particle_extras
+    extras.click()
+    popup = extras._popup
+    try:
+        for code in ("en_US", "ja_JP", "zh_CN"):
+            catalog = None if code == "zh_CN" else localization.load_catalog(code)
+            monkeypatch.setattr(localization, "_catalog", catalog)
+            qapp.sendEvent(popup, QEvent(QEvent.Type.LanguageChange))
+            assert extras._checks["note"].text() == t("符号飘出 · 音符")
+            qtbot.waitUntil(lambda: all(
+                box.width() >= box.sizeHint().width() for box in extras._checks.values()
+            ))
+    finally:
+        popup.hide()
 
 
 def test_above_text_switch_only_edits_singing_particles(panel):
