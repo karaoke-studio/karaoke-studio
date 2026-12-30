@@ -95,7 +95,7 @@ class SubtitleSourceLoader:
         guide_overrides: Mapping[tuple[str, str, str | None], bool],
         guides_by_filter: Mapping[frozenset[str] | None, bool],
     ) -> SugReloadTracks:
-        """同一份 SUG 只读一次。各轴按输出 ID 取导唱符设置，旧工程按歌手筛选条件取。"""
+        """所有字幕源共用一次文件解析。未分组的单轴按旧工程的歌手筛选条件拆分。"""
         if not guides_by_filter and not guide_overrides:
             axes = self.load_sug_axes(
                 path,

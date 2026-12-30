@@ -520,9 +520,9 @@
       "Subtitle loading settings",
       "字幕の読み込み設定"
     ],
-    "在这里设置分段、分页、打轴补偿和演唱者标记。要在导入时识别括号里的和声，请打开「自动识别和声…」。": [
-      "Set section and page breaks, timing offsets and singer markers. Open “Detect backing vocals…” to identify backing vocals in brackets on import.",
-      "段落やページの区切り、タイミング補正、歌手の表示を設定します。括弧内の歌詞を読み込み時に検出するには「コーラスを自動認識…」を開きます。"
+    "这些设置控制字幕如何分段、分页，以及读取 .sug 项目时是否应用打轴模块的软件导出补偿；与渲染样式隔离。括号和声识别的入口也在这里（「自动识别和声…」），并可在其弹窗里开启导入时自动应用。": [
+      "Control sections, page breaks and the timing editor’s export offset when reading .sug projects. Rendering styles are independent. Backing-vocal detection can also be configured here and applied on import.",
+      "段落・ページ分けと、.sug の読み込み時にタイミング編集の書き出し補正を使うかを設定します。表示スタイルには影響しません。「コーラスを自動認識」では読み込み時の自動適用も設定できます。"
     ],
     "使用全局加载设置": [
       "Use global loading settings",
@@ -532,9 +532,9 @@
       "Customize this subtitle source",
       "この字幕ソースだけ設定"
     ],
-    "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的字幕源。“为此字幕源单独设置”只保存和刷新当前主字幕或副字幕源。": [
-      "Global changes refresh every source using the defaults. Custom settings affect only the current primary or secondary source.",
-      "全体設定を変更すると、その設定を使う各ソースも更新します。個別設定では現在の主字幕または副字幕だけを更新します。"
+    "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的字幕源；“为此字幕源单独设置”只保存和刷新当前主字幕或副字幕源。两种模式都不改变字体、颜色和画面布局参数。": [
+      "Global changes refresh every source using the defaults. Custom settings affect only the current primary or secondary source. These settings do not alter fonts, colors or layout parameters.",
+      "全体設定を変更すると、その設定を使う各ソースも更新します。個別設定では現在の主字幕または副字幕だけを更新します。フォントや色、画面配置は保持します。"
     ],
     "设置范围": [
       "Scope",
@@ -600,9 +600,9 @@
       "Show singer icons on every line (.sug)",
       "各行の先頭に歌手アイコンを表示（.sug）"
     ],
-    "使用 .sug 中为演唱者配置的 @Emoji 图片。默认只在首次演唱和换人时插入。开启后，同一人连唱多行时，每行开头也会显示导唱符。行内换人时仍会插入新演唱者的导唱符。": [
-      "Uses each singer’s @Emoji image from the .sug file. By default, icons appear at the start of the song and when the singer changes. Enable this to repeat the icon on consecutive lines by the same singer. Singer changes within a line still show the new icon.",
-      ".sug で歌手ごとに設定した @Emoji 画像を使います。通常は歌い始めと歌手が交代するときに表示します。オンにすると、同じ歌手が続けて歌う場合も各行の先頭に表示します。行の途中で歌手が交代したときも、新しい歌手のアイコンが表示されます。"
+    "使用 .sug 中为演唱者配置的 @Emoji 图片。默认只在首次演唱和换人时插入。开启后，同一人连唱多行时，每行开头也会显示导唱符。": [
+      "Uses each singer’s @Emoji image from the .sug file. By default, icons appear at the start of the song and when the singer changes. Enable this to repeat the icon on consecutive lines by the same singer.",
+      ".sug で歌手ごとに設定した @Emoji 画像を使います。通常は歌い始めと歌手が交代するときに表示します。オンにすると、同じ歌手が続けて歌う場合も各行の先頭に表示します。"
     ],
     "保留歌词中【xxx】演唱者名": [
       "Keep 【singer】 labels in lyrics",

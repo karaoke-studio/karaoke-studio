@@ -5985,13 +5985,13 @@ class SubtitleRenderWindow(QWidget):
         persisted_filter: Optional[frozenset[str]] = None
         if singer_guide_each_line is None:
             singer_guide_each_line = self._subtitle_loading_defaults.sug_singer_guide_each_line
-        compensation = self._sug_compensation_value()
         try:
             if self._loading_project:
                 if axis_singer_ids is not None:
                     persisted_filter = frozenset(
                         str(value) for value in axis_singer_ids
                     )
+                compensation = self._sug_compensation_value()
                 track = self._run_project_io(
                     lambda: self._subtitle_source_loader.load_sug(
                         path,
@@ -6005,6 +6005,7 @@ class SubtitleRenderWindow(QWidget):
                 )
             else:
                 # 解析与分组拆分都不碰 Qt，放到工作线程；用户可取消。
+                compensation = self._sug_compensation_value()
                 axes = self._run_cancelable_io(
                     lambda: self._subtitle_source_loader.load_sug_axes(
                         path,
@@ -6870,7 +6871,8 @@ class SubtitleRenderWindow(QWidget):
         seen_digest = state.seen_digest
         force_parse = state.digest_pending or not seen_digest
         loader = self._subtitle_source_loader
-        # 分轴可分别设置导唱符。新轴使用全局值，旧工程用歌手筛选条件标识字幕源。
+        # 旧工程没有 SUG 输出 ID，保存的是每个字幕源的歌手筛选条件。
+        # None 表示整份字幕，空集合仍然是有效的筛选条件。
         each_line = self._subtitle_loading_defaults.sug_singer_guide_each_line
         guide_overrides = {}
         guides_by_filter = {}

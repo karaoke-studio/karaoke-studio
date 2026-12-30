@@ -821,7 +821,7 @@ class TimingLine:
 
 @dataclass(frozen=True)
 class SubtitleLoadingSettings:
-    """How to read a subtitle source and divide it into sections and pages."""
+    """Rules used to turn one subtitle source into explicit sections and pages."""
 
     time_gap_section_enabled: bool = True
     section_gap_ms: int = 3100
