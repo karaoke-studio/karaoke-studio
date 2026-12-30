@@ -8,10 +8,11 @@ from typing import Any, Callable, Iterable
 
 from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import (
     ComboBox as FluentComboBox,
     DoubleSpinBox as FluentDoubleSpinBox,
+    FluentIcon,
     RadioButton,
 )
 
@@ -32,11 +33,11 @@ from ....domain.background import (
     IMAGE_BLUR_MAX, IMAGE_OFFSET_LIMIT, IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
 )
 from ..color_controls import _select_color
-from ..controls.effect_fields import EffectSection
+from ..controls.effect_fields import EffectGroup, EffectSection
 from ..controls.media_samples import AudioSample, BackgroundSample, duration_label, source_details
-from ..controls.widgets import style_pills
+from ..controls.widgets import Disclosure, style_pills
 from ..text import add_choice, bind, caption, t
-from ..titles.settings import small_button
+from ..titles.settings import small_button, tool_button
 
 
 BACKGROUND_KIND_PAGES = (
@@ -103,6 +104,63 @@ class BackgroundViews(QWidget):
         self._tools.setVisible(key == self._tools_of)
         for name, page in self._pages.items():
             page.setVisible(name == key)
+
+
+class _ImageDetails(Disclosure):
+    """A foldable part of the image inspector. Only the values belong to the project."""
+
+    def __init__(self, parent, title, hint, reset_tip, change):
+        reset = tool_button(FluentIcon.SYNC, reset_tip, lambda: change(**self.defaults), parent)
+        super().__init__(title, parent, action=reset)
+        self.reset = reset
+        self.hint = hint
+        self.defaults = {}
+        self.captions = {}
+        font = self.name.font()
+        font.setBold(True)
+        self.name.setFont(font)
+        # Only mark effects that actually change the picture. A saved colour
+        # or range can still be reset while its strength is zero.
+        self.indicator = QFrame(self.button)
+        self.indicator.setFixedSize(6, 6)
+        self.indicator.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        themed(self.indicator, lambda: f"background: {palette().accent_primary}; border: none; border-radius: 3px;")
+        self.button.layout().setSpacing(8)
+        self.button.layout().insertWidget(1, self.indicator, 0, Qt.AlignmentFlag.AlignVCenter)
+        policy = self.summary.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.summary.setSizePolicy(policy)
+        self.button.setFixedHeight(32)
+        self.button.toggled.connect(self.summary.setHidden)
+        self.fields.setContentsMargins(0, 0, 0, 6)
+        self.group = EffectGroup("", self.body)
+        self.group.title.hide()
+        self.group.layout().setContentsMargins(0, 0, 0, 0)
+        self.fields.addWidget(self.group)
+        line = QFrame(parent)
+        line.setFixedHeight(1)
+        themed(line, lambda: f"background: {palette().card_border}; border: none;")
+        parent.add_block(line)
+        parent.add_block(self)
+
+    def add(self, key, label, control, *, summary=None):
+        self.defaults[key] = getattr(ImagePlacement, key)
+        if summary:
+            self.captions[key] = summary
+        self.group.add(label, control)
+
+    def sync(self, placement):
+        changed = {key for key, default in self.defaults.items() if getattr(placement, key) != default}
+        self.reset.setVisible(bool(changed))
+        summary = None
+        for key, label in self.captions.items():
+            if key not in changed:
+                continue
+            pattern = "{name} {value} px" if key.endswith("_px") else "{name} {value}%"
+            item = t(pattern, name=t(label), value=getattr(placement, key))
+            summary = t("{first}  ·  {next}", first=summary, next=item) if summary else item
+        self.indicator.setVisible(bool(summary))
+        bind(self.set_summary, summary or self.hint)
 
 
 class BackgroundPropertyPageBuilder:
@@ -183,6 +241,10 @@ class BackgroundPropertyPageBuilder:
             radio.toggled.connect(lambda on, fit=mode: on and not host._syncing and host.imageFitChanged.emit(fit))
             fits.addWidget(radio)
         fits.addStretch(1)
+        self.reset_image = small_button("重置图片设置", self._reset_image, host._image_fit_group)
+        bind(self.reset_image.setToolTip, "恢复图片的适配方式、位置和全部效果。")
+        fits.addWidget(self.reset_image)
+        style_pills(host._image_fit_group)
         detail.addStretch(1)
         row.addLayout(detail, 1)
         section.content_layout.addLayout(row)
@@ -197,23 +259,15 @@ class BackgroundPropertyPageBuilder:
         self.image_group = section.group("图片设置")
         self.placement_controls = {}
         self.image_colors = {}
-        for key, label, low, high, suffix in (
-            ("scale_pct", "整体缩放", IMAGE_SCALE_MIN, IMAGE_SCALE_MAX, " %"),
-            ("opacity_pct", "不透明度", 0, 100, " %"),
-            ("offset_x_px", "水平偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px"),
-            ("offset_y_px", "垂直偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px"),
-            ("rotation_deg", "旋转", -180, 180, "°"),
-            ("blur_px", "高斯模糊", 0, IMAGE_BLUR_MAX, " px"),
-            ("frost_pct", "磨砂效果", 0, 100, " %"),
-            ("brightness_pct", "亮度", -100, 100, " %"),
-            ("contrast_pct", "对比度", 0, 200, " %"),
-            ("saturation_pct", "饱和度", 0, 200, " %"),
-            ("vignette_pct", "暗角", 0, 100, " %"),
-            ("vignette_range_pct", "暗角范围", 1, 100, " %"),
-            ("overlay_pct", "颜色蒙版", 0, 100, " %"),
-            ("gradient_pct", "渐变蒙版", 0, 100, " %"),
-            ("gradient_range_pct", "渐变范围", 1, 100, " %"),
-        ):
+        basic = self.image_group
+        color = self.image_color = _ImageDetails(
+            basic, "调色", "亮度、对比度、饱和度", "重置调色", self._change_placement)
+        effects = self.image_effects = _ImageDetails(
+            basic, "效果", "高斯模糊、磨砂、暗角", "重置图片效果", self._change_placement)
+        masks = self.image_masks = _ImageDetails(
+            basic, "蒙版", "颜色蒙版、渐变蒙版", "重置蒙版", self._change_placement)
+
+        def slider(group, key, label, low, high, suffix=" %", *, tip=None, summary=None):
             spin = WheelFocusedSpinBox(section)
             spin.setRange(low, high)
             spin.setSuffix(suffix)
@@ -221,34 +275,52 @@ class BackgroundPropertyPageBuilder:
             compact_property_control(spin)
             control = CanvasSliderSpinBox(spin)
             control.set_slider_range(low, high)
-            control.dragged.connect(lambda value, name=key: self._change_placement(preview=True, **{name: value}))
-            control.valueChanged.connect(lambda value, name=key: self._change_placement(**{name: value}))
+            control.dragged.connect(lambda value: self._change_placement(preview=True, **{key: value}))
+            control.valueChanged.connect(lambda value: self._change_placement(**{key: value}))
             self.placement_controls[key] = control
-            self.image_group.add(label, control)
-            if key == "overlay_pct":
-                self._add_image_color("overlay_color", "蒙版颜色")
-            elif key == "gradient_pct":
-                self._add_image_color("gradient_color", "渐变颜色")
-        bind(self.placement_controls["rotation_deg"].setToolTip, "绕图片中心旋转，正值为顺时针。")
-        bind(self.placement_controls["blur_px"].setToolTip, "按输出画面的像素设置模糊强度，只模糊背景图片。")
-        bind(self.placement_controls["frost_pct"].setToolTip, "柔化背景图片并添加细腻的固定颗粒，可与高斯模糊叠加。")
-        bind(self.placement_controls["brightness_pct"].setToolTip, "负值调暗，正值提亮，0% 保持原亮度。")
-        bind(self.placement_controls["contrast_pct"].setToolTip, "100% 保持原对比度，调高后明暗差异更明显。")
-        bind(self.placement_controls["saturation_pct"].setToolTip, "100% 保持原饱和度，0% 变为黑白。")
-        bind(self.placement_controls["vignette_pct"].setToolTip, "从画面中心向四角逐渐压暗图片。")
-        bind(self.placement_controls["vignette_range_pct"].setToolTip, "范围越大，暗角越靠近画面中心。")
-        bind(self.placement_controls["overlay_pct"].setToolTip, "调整纯色蒙版的不透明度，0% 关闭蒙版。")
-        bind(self.placement_controls["gradient_pct"].setToolTip, "设置渐变最深处的不透明度。")
-        bind(self.placement_controls["gradient_range_pct"].setToolTip, "从所选边缘向内渐隐，占画面宽度或高度的比例。")
+            if tip:
+                bind(control.setToolTip, tip)
+            if group is basic:
+                basic.add(label, control)
+            else:
+                group.add(key, label, control, summary=label if summary is None else summary)
+
+        slider(basic, "scale_pct", "整体缩放", IMAGE_SCALE_MIN, IMAGE_SCALE_MAX)
+        slider(basic, "rotation_deg", "旋转", -180, 180, "°", tip="绕图片中心旋转，正值为顺时针。")
+        slider(basic, "offset_x_px", "水平偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px")
+        slider(basic, "offset_y_px", "垂直偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px")
+        slider(basic, "opacity_pct", "不透明度", 0, 100)
+        host._image_base_color_btn = self._add_image_color(basic, "base_color", "背景底色")
+
+        slider(color, "brightness_pct", "亮度", -100, 100, tip="负值调暗，正值提亮，0% 保持原亮度。")
+        slider(color, "contrast_pct", "对比度", 0, 200, tip="100% 保持原对比度，调高后明暗差异更明显。")
+        slider(color, "saturation_pct", "饱和度", 0, 200, tip="100% 保持原饱和度，0% 变为黑白。")
+
+        slider(effects, "blur_px", "高斯模糊", 0, IMAGE_BLUR_MAX, " px", summary="模糊",
+               tip="按输出画面的像素设置模糊强度，只模糊背景图片。")
+        slider(effects, "frost_pct", "磨砂效果", 0, 100, summary="磨砂",
+               tip="柔化背景图片并添加细腻的固定颗粒，可与高斯模糊叠加。")
+        slider(effects, "vignette_pct", "暗角强度", 0, 100, summary="暗角", tip="从画面中心向四角逐渐压暗图片。")
+        slider(effects, "vignette_range_pct", "暗角范围", 1, 100, summary="",
+               tip="范围越大，暗角越靠近画面中心。")
+        self.vignette_hint = caption(QLabel("调高暗角强度可压暗四角，中心亮度不变。", section))
+        self.vignette_hint.setWordWrap(True)
+        self.vignette_hint.setMinimumHeight(32)
+        themed(self.vignette_hint, lambda: f"color: {palette().text_secondary}; font-size: 9pt;")
+        effects.group.add_widget(self.vignette_hint)
+
+        slider(masks, "overlay_pct", "颜色蒙版", 0, 100, summary="颜色", tip="调整纯色蒙版的不透明度，0% 关闭蒙版。")
+        self._add_image_color(masks, "overlay_color", "蒙版颜色")
+        slider(masks, "gradient_pct", "渐变蒙版", 0, 100, summary="渐变", tip="设置渐变最深处的不透明度。")
+        self._add_image_color(masks, "gradient_color", "渐变颜色")
+        slider(masks, "gradient_range_pct", "渐变范围", 1, 100, summary="",
+               tip="从所选边缘向内渐隐，占画面宽度或高度的比例。")
         direction = self.gradient_direction = WheelFocusedComboBox(section)
         for key, label in (("down", "向下"), ("up", "向上"), ("left", "向左"), ("right", "向右")):
             add_choice(direction, label, userData=key)
         direction.currentIndexChanged.connect(lambda: self._change_placement(gradient_direction=direction.currentData()))
         bind(direction.setToolTip, "选择渐变颜色最深的一侧。")
-        self.image_group.add("渐变方向", direction)
-        host._image_base_color_btn = self._add_image_color("base_color", "背景底色")
-        self.reset_image = small_button("恢复默认", self._reset_image, section)
-        self.image_group.add(None, self.reset_image)
+        masks.add("gradient_direction", "渐变方向", direction)
         self.set_output_size(1920, 1080)
 
     def set_output_size(self, width, height):
@@ -264,7 +336,7 @@ class BackgroundPropertyPageBuilder:
             else:
                 self._host.imagePlacementChanged.emit(placement)
 
-    def _add_image_color(self, key, label):
+    def _add_image_color(self, group, key, label):
         button = self.image_colors[key] = self._color_button_factory("#000000", self.image_group)
 
         def apply(color):
@@ -281,7 +353,10 @@ class BackgroundPropertyPageBuilder:
         button.clicked.connect(choose)
         button.screenPickRequested.connect(lambda: self._host._begin_screen_color_pick(button, apply))
         button.colorEntered.connect(apply)
-        self.image_group.add(label, button)
+        if group is self.image_group:
+            group.add(label, button)
+        else:
+            group.add(key, label, button)
         return button
 
     def _reset_image(self):
@@ -343,6 +418,12 @@ class BackgroundPropertyPageBuilder:
         with QSignalBlocker(self.gradient_direction):
             index = self.gradient_direction.findData(source.image_placement.gradient_direction)
             self.gradient_direction.setCurrentIndex(index)
+        for details in (self.image_color, self.image_effects, self.image_masks):
+            details.sync(source.image_placement)
+        self.vignette_hint.setVisible(not source.image_placement.vignette_pct)
+        self.placement_controls["vignette_range_pct"].setVisible(bool(source.image_placement.vignette_pct))
+        self.placement_controls["gradient_range_pct"].setVisible(bool(source.image_placement.gradient_pct))
+        self.gradient_direction.setVisible(bool(source.image_placement.gradient_pct))
         first, second = host._image_fit_cover_radio, host._image_fit_contain_radio
         first.setEnabled(image)
         second.setEnabled(image)

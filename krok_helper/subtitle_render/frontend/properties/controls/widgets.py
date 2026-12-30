@@ -538,7 +538,7 @@ class _DisclosureButton(QToolButton):
 class Disclosure(QWidget):
     """收展仅影响界面状态，工程里的效果开关位于展开内容中。"""
 
-    def __init__(self, title: str, parent: QWidget) -> None:
+    def __init__(self, title: str, parent: QWidget, *, action: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -559,15 +559,23 @@ class Disclosure(QWidget):
         heading = QHBoxLayout(self.button)
         heading.setContentsMargins(21, 0, 6, 0)
         heading.setSpacing(12)
-        name = caption(QLabel(title, self.button))
-        themed(name, lambda: f"color: {palette().text_primary};")
-        heading.addWidget(name)
+        self.name = caption(QLabel(title, self.button))
+        themed(self.name, lambda: f"color: {palette().text_primary};")
+        heading.addWidget(self.name)
         self.summary = _SummaryLabel(self.button)
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         heading.addWidget(self.summary, 1)
-        for label in (name, self.summary):
+        for label in (self.name, self.summary):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        layout.addWidget(self.button)
+        if action is None:
+            layout.addWidget(self.button)
+        else:
+            # Keep the action outside the toggle's hit area and keyboard focus.
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            row.addWidget(self.button, 1)
+            row.addWidget(action)
+            layout.addLayout(row)
         self.body = QWidget(self)
         self.fields = QVBoxLayout(self.body)
         self.fields.setContentsMargins(14, 0, 0, 4)

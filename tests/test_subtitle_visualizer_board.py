@@ -960,6 +960,61 @@ def test_media_page_uses_the_actual_source_and_keeps_names_when_translated(page,
     assert page.edits == []
 
 
+def test_background_inspector_folds_and_resets_each_group_independently(page, qapp):
+    from krok_helper.subtitle_render.domain.background import ImagePlacement
+
+    panel = page.panel
+    panel._background_views.show_view("media")
+    builder = panel._background_page_builder
+    color, effects, masks = builder.image_color, builder.image_effects, builder.image_masks
+    controls = builder.placement_controls
+    source = BackgroundSource(kind="image", image_fit="contain", image_placement=ImagePlacement(
+        scale_pct=115, offset_x_px=-24, base_color="#312123", vignette_range_pct=100))
+    changes = []
+    panel.imagePlacementChanged.connect(changes.append)
+    panel.imagePlacementChanged.connect(lambda p: panel.set_background_state(replace(source, image_placement=p)))
+    panel.set_background_state(source)
+    qapp.processEvents()
+    assert {key for key, control in controls.items() if control.isVisibleTo(panel)} == {
+        "scale_pct", "rotation_deg", "offset_x_px", "offset_y_px", "opacity_pct"}
+    assert all(not group.button.isChecked() for group in (color, effects, masks))
+    assert not effects.indicator.isVisibleTo(panel) and "暗角" in effects.summary.text()
+    QTest.keyClick(effects.button, Qt.Key.Key_Space)
+    masks.button.click()
+    assert builder.vignette_hint.isVisibleTo(panel) and not controls["vignette_range_pct"].isVisibleTo(panel)
+    assert not builder.gradient_direction.isVisibleTo(panel) and not controls["gradient_range_pct"].isVisibleTo(panel)
+    assert not changes
+
+    controls["vignette_pct"].setValue(85)
+    controls["gradient_pct"].setValue(47)
+    assert not builder.vignette_hint.isVisibleTo(panel) and controls["vignette_range_pct"].isVisibleTo(panel)
+    assert controls["vignette_range_pct"].value() == 100
+    assert builder.gradient_direction.isVisibleTo(panel) and controls["gradient_range_pct"].isVisibleTo(panel)
+    effects.button.click()
+    assert effects.indicator.isVisibleTo(panel) and "85%" in effects.summary.text()
+    assert masks.button.isChecked() and len(changes) == 2
+
+    color.button.click()
+    controls["brightness_pct"].setValue(-31)
+    controls["saturation_pct"].setValue(0)
+    builder.image_colors["overlay_color"].colorEntered.emit("#123456")
+    builder.gradient_direction.setCurrentIndex(builder.gradient_direction.findData("left"))
+    assert len(changes) == 6
+    effects.reset.click()
+    assert not effects.button.isChecked() and effects.reset.isHidden()
+    assert changes[-1] == replace(source.image_placement, brightness_pct=-31, saturation_pct=0,
+                                  vignette_range_pct=70, overlay_color="#123456",
+                                  gradient_pct=47, gradient_direction="left")
+    color.reset.click()
+    assert changes[-1].brightness_pct == 0 and changes[-1].saturation_pct == 100
+    assert changes[-1].gradient_direction == "left" and masks.button.isChecked()
+    masks.reset.click()
+    assert len(changes) == 9 and changes[-1] == replace(source.image_placement, vignette_range_pct=70)
+    assert builder._source.image_fit == "contain" and masks.button.isChecked()
+    assert not builder.gradient_direction.isVisibleTo(panel)
+    assert all(group.indicator.isHidden() and group.reset.isHidden() for group in (color, effects, masks))
+
+
 def test_background_effects_retranslate_without_editing_the_image(page, monkeypatch):
     from krok_helper import localization
     from krok_helper.subtitle_render.domain.background import ImagePlacement
@@ -975,14 +1030,15 @@ def test_background_effects_retranslate_without_editing_the_image(page, monkeypa
         saturation_pct=67, vignette_pct=43, overlay_pct=30, gradient_pct=80, gradient_direction="up",
         overlay_color="#057abb", gradient_color="#4534ed")
     panel.set_background_state(BackgroundSource(kind="image", image_placement=settings))
+    builder.image_effects.button.click()
     controls = [fields[key] for key in ("rotation_deg", "blur_px", "frost_pct", "brightness_pct",
                                         "contrast_pct", "saturation_pct", "vignette_pct", "overlay_pct", "gradient_pct")]
     for language, direction, labels in (
         ("en_US", "Up", ["Rotation", "Gaussian blur", "Frosted glass", "Brightness", "Contrast", "Saturation",
-                         "Vignette", "Color overlay", "Gradient overlay"]),
+                         "Vignette level", "Color overlay", "Gradient overlay"]),
         ("ja_JP", "上", ["回転", "ガウスぼかし", "すりガラス効果", "明るさ", "コントラスト", "彩度",
-                         "周辺減光", "単色マスク", "グラデーション"]),
-        ("zh_CN", "向上", ["旋转", "高斯模糊", "磨砂效果", "亮度", "对比度", "饱和度", "暗角", "颜色蒙版", "渐变蒙版"]),
+                         "周辺減光の強さ", "単色マスク", "グラデーション"]),
+        ("zh_CN", "向上", ["旋转", "高斯模糊", "磨砂效果", "亮度", "对比度", "饱和度", "暗角强度", "颜色蒙版", "渐变蒙版"]),
     ):
         monkeypatch.setattr(localization, "_catalog", None if language == "zh_CN" else localization.load_catalog(language))
         localization.refresh_bound_text(panel)
@@ -991,6 +1047,11 @@ def test_background_effects_retranslate_without_editing_the_image(page, monkeypa
         assert all(button.color.lower() == getattr(settings, key) for key, button in builder.image_colors.items())
         assert builder.gradient_direction.currentData() == "up"
         assert builder.gradient_direction.currentText() == direction
+        assert builder.image_effects.button.isChecked() and not builder.image_masks.button.isChecked()
+        assert labels[3] in builder.image_color.summary.text() and "-27%" in builder.image_color.summary.text()
+        assert "43%" in builder.image_effects.button.accessibleDescription()
+        assert "80%" in builder.image_masks.summary.text()
+        assert builder.image_masks.reset.toolTip() == builder.image_masks.reset.accessibleName()
         assert all(control.toolTip() for control in controls)
     assert edits == []
 
