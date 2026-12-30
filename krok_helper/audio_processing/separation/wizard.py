@@ -602,7 +602,7 @@ class MsstMappingStep(WizardStep):
     def _toggle_detail(self, label: CaptionLabel, button: ToolButton) -> None:
         show = not label.isVisible()
         label.setVisible(show)
-        button.setIcon(FIF.CARE_UP_SOLID.icon() if show else FIF.CARE_DOWN_SOLID.icon())
+        button.setIcon(FIF.CARE_UP_SOLID if show else FIF.CARE_DOWN_SOLID)
 
     def _browse(self) -> None:
         directory = QFileDialog.getExistingDirectory(self, t("选择 MSST-WebUI 根目录"))
@@ -985,7 +985,7 @@ class CapabilityStep(WizardStep):
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(8)
-            icon = IconWidget((FIF.COMPLETED if ok else FIF.CLOSE).icon(), self)
+            icon = IconWidget(FIF.COMPLETED if ok else FIF.CLOSE, self)
             icon.setFixedSize(16, 16)
             row.addWidget(icon)
             name_label = BodyLabel("", self)
@@ -1003,7 +1003,7 @@ class CapabilityStep(WizardStep):
         self._clear_rows()
         self._all_ok = False
         row = QHBoxLayout()
-        row.addWidget(IconWidget(FIF.CLOSE.icon(), self))
+        row.addWidget(IconWidget(FIF.CLOSE, self))
         label = BodyLabel("", self)
         bind(label.setText, service_error(message) if message else "能力检测失败")
         label.setWordWrap(True)
@@ -1032,7 +1032,7 @@ class DoneStep(WizardStep):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 8, 0, 0)
         layout.setSpacing(8)
-        icon = IconWidget(FIF.COMPLETED.icon(), self)
+        icon = IconWidget(FIF.COMPLETED, self)
         icon.setFixedSize(40, 40)
         layout.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
         self._text = BodyLabel("", self)

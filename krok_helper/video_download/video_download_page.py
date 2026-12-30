@@ -791,16 +791,15 @@ class VideoDownloadPage(QWidget):
         splitter.setChildrenCollapsible(False)
         splitter.setHandleWidth(12)
         splitter.setOpaqueResize(True)
-        splitter.setStyleSheet(
-            "QSplitter::handle { background: transparent; }"
-            "QSplitter::handle:hover { background: rgba(244, 63, 94, 0.18); border-radius: 4px; }"
-            "QSplitter::handle:pressed { background: rgba(244, 63, 94, 0.30); border-radius: 4px; }"
-        )
 
     @staticmethod
     def _page_qss(selector: str, p) -> str:
         scope = f"VideoDownloadPage{selector}"
+        r, g, b, _ = QColor(p.accent_primary).getRgb()
         return f"""
+            {scope} QSplitter::handle {{ background: transparent; border-radius: 4px; }}
+            {scope} QSplitter::handle:hover {{ background: rgba({r}, {g}, {b}, 0.18); }}
+            {scope} QSplitter::handle:pressed {{ background: rgba({r}, {g}, {b}, 0.30); }}
             {scope} QLabel[panelTitle="true"] {{
                 background: transparent;
                 border: 0;

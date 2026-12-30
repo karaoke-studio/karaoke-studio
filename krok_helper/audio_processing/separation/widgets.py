@@ -75,7 +75,7 @@ def _level_colors(level: StateLevel) -> tuple[str, str]:
     if level == StateLevel.SUCCESS:
         return p.success_text, p.success_bg
     if level == StateLevel.WARNING:
-        return ("#FFD18D", "#413324") if p.is_dark else ("#83500A", "#FFF1D8")
+        return p.warning_text, p.warning_bg
     if level == StateLevel.ERROR:
         return p.error_text, p.error_bg
     return p.processing_text, p.processing_bg
@@ -1471,7 +1471,7 @@ class ResultsPanel(CardWidget):
         self._player.play()
         self._playing_button = button
         bind(button.setText, "停止")
-        button.setIcon(FIF.PAUSE.icon())
+        button.setIcon(FIF.PAUSE)
 
     def _on_playback_state(self, state) -> None:
         from PyQt6.QtMultimedia import QMediaPlayer
@@ -1487,5 +1487,5 @@ class ResultsPanel(CardWidget):
     def _reset_play_button(self) -> None:
         if self._playing_button is not None:
             bind(self._playing_button.setText, "试听")
-            self._playing_button.setIcon(FIF.PLAY.icon())
+            self._playing_button.setIcon(FIF.PLAY)
             self._playing_button = None

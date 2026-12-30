@@ -38,7 +38,12 @@ from krok_helper.audio_loudness import (
     plan_gain,
     reference_track,
 )
-from krok_helper.theme_workbench import palette as wb_palette, themed as wb_themed
+from krok_helper.theme_workbench import (
+    detach_fluent_qss,
+    palette as wb_palette,
+    style_description,
+    themed as wb_themed,
+)
 from krok_helper.ui_kit import CardWidget
 from krok_helper.ui_motion import ActionButton, RevealSection, SegmentButton, SegmentGroup
 
@@ -126,11 +131,12 @@ class LoudnessCard(CardWidget):
         layout.addWidget(self._details, 2, 0, 1, 4)
         self.direction_label = CaptionLabel()
         self.direction_label.setWordWrap(True)
-        wb_themed(self.direction_label, lambda: f"color: {wb_palette().text_secondary};")
+        style_description(self.direction_label)
         details_layout.addWidget(self.direction_label, 0, 0)
 
         self.gain_label = StrongBodyLabel()
         self.note_label = CaptionLabel()
+        detach_fluent_qss(self.note_label)
         self.note_label.setWordWrap(True)
         self._note_warn = False
         wb_themed(self.note_label, self._note_style)
@@ -402,5 +408,5 @@ class LoudnessCard(CardWidget):
         self._manual.set_expanded(mode == LOUDNESS_MANUAL, animate=animate)
 
     def _note_style(self) -> str:
-        color = "#D97706" if self._note_warn else wb_palette().text_secondary
+        color = wb_palette().warning_text if self._note_warn else wb_palette().text_secondary
         return f"color: {color}; background: transparent; border: 0;"

@@ -291,7 +291,7 @@ def build_project_folder_menu(
     recent = [path for path in folder.recent_dirs() if active is None or path != active]
     if recent:
         recent_menu = RoundMenu(_t("最近使用"), menu)
-        recent_menu.setIcon(FIF.HISTORY.icon())
+        recent_menu.setIcon(FIF.HISTORY)
         for path in recent:
             name = recent_menu.view.fontMetrics().elidedText(
                 path.name or str(path), Qt.TextElideMode.ElideMiddle, MENU_TEXT_WIDTH

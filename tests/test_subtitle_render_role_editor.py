@@ -658,6 +658,8 @@ def test_keyboard_picker_cancel_and_subject_sync(panel, qtbot):
 
 
 def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
+    from PyQt6.QtGui import QColor
+
     from krok_helper.theme_workbench import (
         ThemeMode,
         _sync_fluent_theme,
@@ -682,6 +684,11 @@ def test_role_theme_switch_keeps_edits_and_manual_background(panel, qtbot):
             assert canvas.style() is not None
             image = canvas.grab().toImage()
             assert (image.pixelColor(20, 20).lightness() < 128) == theme.is_dark
+            # The card makes ordinary descendants transparent. Its menu needs its own surface.
+            canvas.menu.ensurePolished()
+            canvas.menu.adjustSize()
+            qtbot.waitUntil(lambda: canvas.menu.grab().toImage().pixelColor(3, 3) == QColor(palette().card_bg))
+            assert canvas.menu.palette().windowText().color() == QColor(palette().text_primary)
             assert editor.buttons["stroke"].isChecked() and editor.slot == ("ruby", "latin")
             assert panel._ruby_latin_stroke_width_spin.text() == "↳ 10"
             assert panel._ruby_latin_stroke_width_spin.toolTip() == "随日文 10 px"

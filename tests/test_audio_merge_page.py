@@ -141,8 +141,9 @@ class TestMergePageBasics:
         assert len(page._clips) == 1
 
     def test_theme_change_keeps_rows_playback_and_uncommitted_trim(self, page, tmp_path, monkeypatch):
+        from PyQt6.QtGui import QColor
         from krok_helper.theme_workbench import theme, ThemeMode
-        from qfluentwidgets import FluentIcon, ToolButton
+        from qfluentwidgets import CaptionLabel, FluentIcon, ToolButton
 
         monkeypatch.setattr(merge_page_module, "analyze_clip", lambda *a, **k: _analysis())
         page._on_files_dropped([str(_fake_wav(tmp_path, "clip.wav"))])
@@ -165,6 +166,10 @@ class TestMergePageBasics:
             assert row._play_button.sizeHint() == ToolButton(FluentIcon.PLAY, page).sizeHint()
             assert row._status_label.styleSheet() == row._status_qss()
             assert merge_page_module._palette().success_text in row._status_label.styleSheet()
+            p = merge_page_module._palette()
+            assert page._threshold_row.findChild(CaptionLabel).palette().windowText().color() == QColor(p.warning_text)
+            splice = page._gap_row if page._gap_row.isVisible() else page._fade_row
+            assert splice.findChild(CaptionLabel).palette().windowText().color() == QColor(p.processing_text)
         finally:
             theme.mode = original
 

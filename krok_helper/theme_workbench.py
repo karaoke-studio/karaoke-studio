@@ -619,6 +619,14 @@ class WorkbenchPalette:
         return "#203830" if self._d else "#E3F5EB"
 
     @property
+    def warning_text(self) -> str:
+        return "#FFD18D" if self._d else "#83500A"
+
+    @property
+    def warning_bg(self) -> str:
+        return "#413324" if self._d else "#FFF1D8"
+
+    @property
     def error_text(self) -> str:
         return "#FFA0A4" if self._d else "#B32637"
 

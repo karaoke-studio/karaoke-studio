@@ -384,10 +384,12 @@ def build_lyrics_ui_font(*, point_size: float = 10.5, bold: bool = False) -> QFo
 
 class WhiteComboBoxMenu(ComboBoxMenu):
     def __init__(self, parent=None):
+        from krok_helper.theme_workbench import themed
+
         super().__init__(parent)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.NoDropShadowWindowHint)
         # 保留 qfluentwidgets 默认的透明顶层窗口，不要关闭 WA_TranslucentBackground
-        self.view.setStyleSheet(combo_box_view_qss())
+        themed(self.view, combo_box_view_qss)
         self.view.setFrameShape(QFrame.Shape.NoFrame)
         self.hBoxLayout.setContentsMargins(0, 0, 0, 0)
         self.hBoxLayout.setSpacing(0)

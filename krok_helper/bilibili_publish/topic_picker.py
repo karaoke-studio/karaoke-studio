@@ -22,16 +22,20 @@ from qfluentwidgets import (
 from krok_helper.qfluent_compat import ModelessDialog, dialog_actions, dialog_layout
 
 from .api import Topic
-from .widgets import _t, caption, palette, picker_list, themed, tint
+from .widgets import _t, caption, palette, picker_list, themed
 
-ACTIVITY_COLOR = "#F07D3C"
-STAFF_COLOR = "#2E9E6A"
 SEARCH_DELAY_MS = 350
 
 
-def _badge(text: str, color: str, parent: QWidget) -> CaptionLabel:
+def _badge(text: str, parent: QWidget, *, activity: bool) -> CaptionLabel:
     badge = CaptionLabel(text, parent)
-    badge.setStyleSheet(f"color: {color}; background: {tint(color, 0.12)}; border-radius: 4px; padding: 1px 6px;")
+
+    def rules() -> str:
+        p = palette()
+        fg, bg = (p.warning_text, p.warning_bg) if activity else (p.success_text, p.success_bg)
+        return f"color: {fg}; background: {bg}; border-radius: 4px; padding: 1px 6px;"
+
+    themed(badge, rules)
     return badge
 
 
@@ -47,10 +51,10 @@ class _TopicRow(QWidget):
         themed(name, lambda: f"color: {palette().text_primary}; background: transparent; font-weight: 600;")
         head.addWidget(name)
         if topic.is_activity:
-            head.addWidget(_badge(topic.activity or _t("活动"), ACTIVITY_COLOR, self))
+            head.addWidget(_badge(topic.activity or _t("活动"), self, activity=True))
         self.staff_badge: CaptionLabel | None = None
         if unlocks_staff:
-            self.staff_badge = _badge(_t("可联合投稿"), STAFF_COLOR, self)
+            self.staff_badge = _badge(_t("可联合投稿"), self, activity=False)
             head.addWidget(self.staff_badge)
         head.addStretch(1)
         layout.addLayout(head)

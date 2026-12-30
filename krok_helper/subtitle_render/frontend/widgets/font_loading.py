@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from krok_helper.subtitle_render.frontend.widgets.text import caption
-
 import contextlib
 from collections.abc import Iterator
 from typing import Optional
@@ -12,6 +10,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QFrame, QVBoxLayout, QWidget
 from qfluentwidgets import IndeterminateProgressBar, StrongBodyLabel
 
+from krok_helper.subtitle_render.frontend.widgets.text import caption
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.n3.font_catalog import is_n3_font_catalog_ready
 
 
@@ -21,12 +21,11 @@ class FontListLoadingOverlay(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(
+        themed(self, lambda: (
             "FontListLoadingOverlay { background: rgba(0, 0, 0, 110); }"
-            "QFrame#fontListLoadingCard { background: rgba(255, 255, 255, 240);"
-            " border-radius: 8px; }"
-            "StrongBodyLabel { color: rgba(0, 0, 0, 210); }"
-        )
+            f"QFrame#fontListLoadingCard {{ background: {palette().card_bg};"
+            f" border: 1px solid {palette().card_border}; border-radius: 8px; }}"
+        ))
         root = QVBoxLayout(self)
         root.addStretch(1)
         card = QFrame(self)

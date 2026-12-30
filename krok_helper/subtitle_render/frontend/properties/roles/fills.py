@@ -730,9 +730,12 @@ class _GradientStopsPasteDialog(PropertyDialog):
         self.text_edit.setPlainText(text)
         layout.addWidget(self.text_edit, 1)
 
+        from krok_helper.theme_workbench import color_scheme
+
         self.error_label = CaptionLabel("", self)
         self.error_label.setWordWrap(True)
-        themed(self.error_label, lambda: "color: #D13438;")
+        colors = color_scheme()
+        self.error_label.setTextColor(colors.light_palette.error_text, colors.dark_palette.error_text)
         layout.addWidget(self.error_label)
 
         button_row, self.apply_button, _cancel_button = fluent_button_row(
@@ -917,7 +920,7 @@ class RadialGradientPad(QWidget):
         self.rotation_deg = 0.0
         self._rotation_offset = 0.0
         self._rotation_pointer = QPointF()
-        self._rotation_cursor = QCursor(FIF.ROTATE.icon().pixmap(22, 22))
+        self._rotation_cursors: dict[bool, QCursor] = {}
         self._lock_aspect = True
         self._drag_handle: Optional[str] = None
         self._drag_box: Optional[QRectF] = None
@@ -1146,7 +1149,10 @@ class RadialGradientPad(QWidget):
     def _update_cursor(self, handle: Optional[str]) -> None:
         handle = self._drag_handle or handle
         if handle == "rotate":
-            self.setCursor(self._rotation_cursor)
+            dark = palette().is_dark
+            if dark not in self._rotation_cursors:
+                self._rotation_cursors[dark] = QCursor(FIF.ROTATE.icon().pixmap(22, 22))
+            self.setCursor(self._rotation_cursors[dark])
         elif self._drag_handle == "center":
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
         elif handle in {"rx", "ry"}:
@@ -1511,12 +1517,11 @@ class _GradientSpaceComboBox(WheelFocusedComboBox):
 
     def _createComboMenu(self):  # noqa: N802 - Fluent 的菜单创建入口
         menu = super()._createComboMenu()
-        colors = palette()
         # 弹层有自己的 Fluent 样式表，选中行的颜色需要设在列表上。
-        menu.view.setStyleSheet(
+        themed(menu.view, lambda: (
             "QListWidget#comboListWidget::item:selected {"
-            f" background: {colors.preview_selection_bg}; color: {_scope_text_color(colors)}; }}"
-        )
+            f" background: {palette().preview_selection_bg}; color: {_scope_text_color(palette())}; }}"
+        ))
         return menu
 
 

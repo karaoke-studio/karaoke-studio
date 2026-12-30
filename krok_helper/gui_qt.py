@@ -2151,13 +2151,12 @@ class KrokHelperQtApp(QMainWindow):
     def _open_language_menu(self) -> None:
         from qfluentwidgets import Action, CheckableMenu
 
-        from krok_helper.theme_workbench import palette
+        from krok_helper.theme_workbench import palette, themed
 
         menu = CheckableMenu(parent=self.language_button)
-        p = palette()
-        menu.view.setStyleSheet(
-            f"#checkableListWidget {{ background: {p.card_bg}; color: {p.text_primary}; }}"
-        )
+        themed(menu.view, lambda: (
+            f"#checkableListWidget {{ background: {palette().card_bg}; color: {palette().text_primary}; }}"
+        ))
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         for code, label in language_options():
             action = Action(label, menu)

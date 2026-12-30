@@ -17,7 +17,7 @@ from ....domain.roll import roll_transition_interval
 from ...widgets.theme import palette, themed
 from ..layout_preview import LayoutSource, VideoStill
 from ..text import bind, caption, icon_tip
-from .widgets import ToggleSwitch
+from .widgets import IconLabel, ToggleSwitch
 
 
 def clock(ms: float) -> str:
@@ -118,8 +118,7 @@ class RollTile(QFrame):
         row = QHBoxLayout(area)
         row.setContentsMargins(7, 1, 1, 1)
         row.setSpacing(8)
-        self.thumb = QLabel(area)
-        self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.thumb = IconLabel(FIF.FOLDER.qicon(), 20, area)
         self.thumb.setFixedSize(56, 34)
         row.addWidget(self.thumb)
         labels = QVBoxLayout()
@@ -252,7 +251,7 @@ class RollTile(QFrame):
                 Qt.TransformationMode.SmoothTransformation,
             ))
         else:
-            self.thumb.setPixmap(FIF.FOLDER.icon().pixmap(20, 20))
+            self.thumb.clear()
 
     def _video_ready(self, ok):
         if ok:

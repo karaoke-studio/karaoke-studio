@@ -115,6 +115,12 @@ class RoleCanvas(QWidget):
     def _phase_style():
         pal = palette()
         return f"""
+            QMenu {{
+                background: {pal.card_bg}; color: {pal.text_primary};
+                border: 1px solid {pal.input_border}; padding: 4px;
+            }}
+            QMenu::item {{ padding: 6px 14px 6px 28px; border-radius: 4px; }}
+            QMenu::item:selected {{ background: {pal.preview_selection_bg}; color: {pal.preview_selection_text}; }}
             QPushButton {{
                 background: {pal.card_bg}; color: {pal.text_secondary};
                 border: 1px solid {pal.input_border}; border-radius: 11px; padding: 0 10px;

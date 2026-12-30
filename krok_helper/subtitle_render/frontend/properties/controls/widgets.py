@@ -35,6 +35,24 @@ from ..text import bind, caption, t
 _COMPACT_CONTROL_HEIGHT = 32
 
 
+class IconLabel(QLabel):
+    """Draw a theme-aware icon at paint time unless a thumbnail is available."""
+
+    def __init__(self, icon: QIcon, size: int, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._icon = icon
+        self._size = QSize(size, size)
+        self.setMinimumSize(self._size)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self.pixmap().isNull():
+            rect = QStyle.alignedRect(self.layoutDirection(), self.alignment(), self._size, self.rect())
+            with QPainter(self) as painter:
+                self._icon.paint(painter, rect)
+
+
 class ToggleSwitch(QAbstractButton):
     """A compact iOS-style on/off switch used in place of a checkbox."""
 

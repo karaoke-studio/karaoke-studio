@@ -69,14 +69,6 @@ COLOR_INFO = "#7C5CFF"
 COLOR_DESC = "#2e9e5b"
 COLOR_SETTINGS = "#c07f1a"
 _PART_BADGE_COLORS = ("#2F6BFF", "#F04452", "#2e9e5b", "#c07f1a", "#7C5CFF")
-KIND_COLORS = {
-    ARCHIVE_KIND_PUBLISHED: "#2e9e5b",
-    ARCHIVE_KIND_SCHEDULED: "#2F6BFF",
-    ARCHIVE_KIND_REVIEWING: "#c07f1a",
-    ARCHIVE_KIND_REJECTED: "#d64545",
-    ARCHIVE_KIND_PRIVATE: "#7a8599",
-}
-JOINT_COLOR = "#7C5CFF"
 TAG_SEPARATORS = ("，", "、", ";", "；", "\n", ",")
 
 
@@ -476,7 +468,7 @@ class PartRow(QFrame):
         column.addWidget(self.title_edit)
         info = QHBoxLayout()
         info.setSpacing(6)
-        icon = IconWidget((FIF.CLOUD if uploaded else FIF.VIDEO).icon(), self)
+        icon = IconWidget(FIF.CLOUD if uploaded else FIF.VIDEO, self)
         icon.setFixedSize(14, 14)
         info.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
         self.detail_label = CaptionLabel(detail, self)
@@ -491,7 +483,8 @@ class PartRow(QFrame):
         self.progress = TaskProgressBar(self.progress_host)
         self.progress.setRange(0, 1000)
         progress_row.addWidget(self.progress, 1, Qt.AlignmentFlag.AlignVCenter)
-        self.progress_label = CaptionLabel(self.progress_host)  # coloured by set_progress
+        self.progress_label = CaptionLabel(self.progress_host)
+        detach_fluent(self.progress_label)
         progress_row.addWidget(self.progress_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.retry_button = TransparentToolButton(FIF.SYNC, self.progress_host)
         self.retry_button.setFixedSize(24, 24)
@@ -598,7 +591,7 @@ class PartRow(QFrame):
         self.progress.setError(failed)
         self.progress_label.setText(text)
         self.progress_label.setToolTip(detail)
-        color = "#d64545" if failed else palette().text_secondary
+        color = palette().error_text if failed else palette().text_secondary
         self.progress_label.setStyleSheet(f"color: {color}; background: transparent;")
         self.retry_button.setVisible(failed)
 
@@ -869,7 +862,7 @@ class _SelectedTagPill(QFrame):
             f"#PublishSelectedTagPill {{ background: {p.accent_primary}; border: none; border-radius: 5px; }}"
             f"#PublishSelectedTagPill QLabel {{ color: {p.on_accent}; background: transparent; font-size: 12px; }}"
             "#PublishSelectedTagClose { background: transparent; border: none; border-radius: 8px; padding: 0; }"
-            "#PublishSelectedTagClose:hover { background: rgba(255, 255, 255, 0.24); }"
+            f"#PublishSelectedTagClose:hover {{ background: {tint(p.on_accent, 0.18)}; }}"
         )
 
     def restyle(self) -> None:
@@ -994,14 +987,17 @@ class _PinToggleButton(QAbstractButton):
         center = QPointF(self.width() / 2.0, self.height() / 2.0)
 
         if pinned:
-            badge_bg = QColor("#FFFFFF") if self._chip_selected else QColor(accent)
+            badge_bg = QColor(p.on_accent) if self._chip_selected else QColor(accent)
             if self._hovered:
-                badge_bg = QColor(255, 255, 255, 235) if self._chip_selected else QColor(p.accent_hover)
+                if self._chip_selected:
+                    badge_bg.setAlpha(235)
+                else:
+                    badge_bg = QColor(p.accent_hover)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(badge_bg)
             painter.drawEllipse(center, 9.0, 9.0)
 
-            pin_color = accent if self._chip_selected else QColor("#FFFFFF")
+            pin_color = accent if self._chip_selected else QColor(p.on_accent)
             painter.translate(center)
             # Upright filled thumbtack: cap + waist + flare + needle
             head = QPainterPath()
@@ -1024,15 +1020,15 @@ class _PinToggleButton(QAbstractButton):
             painter.drawLine(QPointF(0.0, 1.2), QPointF(0.0, 5.2))
         else:
             if self._hovered:
-                hover_bg = QColor(255, 255, 255, 45) if self._chip_selected else QColor(accent.red(), accent.green(), accent.blue(), 26)
+                hover_bg = QColor(p.on_accent if self._chip_selected else p.accent_primary)
+                hover_bg.setAlpha(45 if self._chip_selected else 26)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(hover_bg)
                 painter.drawEllipse(center, 9.0, 9.0)
-            outline = (
-                QColor(255, 255, 255, 220 if self._hovered else 155)
-                if self._chip_selected
-                else (accent if self._hovered else QColor(p.text_hint))
-            )
+            outline = accent if self._hovered else QColor(p.text_hint)
+            if self._chip_selected:
+                outline = QColor(p.on_accent)
+                outline.setAlpha(220 if self._hovered else 155)
             painter.translate(center)
             painter.rotate(38.0)
             pen = QPen(outline, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
@@ -1746,14 +1742,28 @@ class StatusBadge(QLabel):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._color = KIND_COLORS[ARCHIVE_KIND_PUBLISHED]
+        self._kind = ARCHIVE_KIND_PUBLISHED
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        themed(self, self._qss)
 
-    def set_badge(self, text: str, color: str) -> None:
-        self._color = color
+    def set_badge(self, text: str, kind: str) -> None:
         self.setText(text)
-        self.setStyleSheet(
-            f"background: {tint(color, 0.12)}; color: {color}; border-radius: 9px;"
+        if self._kind != kind:
+            self._kind = kind
+            self.setStyleSheet(self._qss())
+
+    def _qss(self) -> str:
+        p = palette()
+        fg, bg = {
+            ARCHIVE_KIND_PUBLISHED: (p.success_text, p.success_bg),
+            ARCHIVE_KIND_SCHEDULED: (p.processing_text, p.processing_bg),
+            ARCHIVE_KIND_REVIEWING: (p.warning_text, p.warning_bg),
+            ARCHIVE_KIND_REJECTED: (p.error_text, p.error_bg),
+            ARCHIVE_KIND_PRIVATE: (p.text_secondary, p.progress_bg),
+            "joint": ("#CEBAFF", "#382D52") if p.is_dark else ("#6036AC", "#F1EBFF"),
+        }[self._kind]
+        return (
+            f"background: {bg}; color: {fg}; border-radius: 9px;"
             " padding: 1px 8px; font-size: 8.5pt; font-weight: 600;"
         )
 
@@ -1935,7 +1945,7 @@ class ArchiveRow(QFrame):
 
         self.reason_label = CaptionLabel(archive.reject_reason, self)
         self.reason_label.setWordWrap(True)
-        self.reason_label.setStyleSheet(f"color: {KIND_COLORS[ARCHIVE_KIND_REJECTED]}; background: transparent;")
+        themed(self.reason_label, lambda: f"color: {palette().error_text}; background: transparent;")
         self.reason_label.setVisible(bool(archive.reject_reason))
         column.addWidget(self.reason_label)
         column.addStretch(1)  # and the numbers line up with the bottom of the cover
@@ -2005,8 +2015,8 @@ class ArchiveRow(QFrame):
             ARCHIVE_KIND_REVIEWING: _t("审核中"),
             ARCHIVE_KIND_REJECTED: _t("未通过"),
         }[archive.kind]
-        self.status_badge.set_badge(state, KIND_COLORS[archive.kind])
-        self.joint_badge.set_badge(_t("联合投稿"), JOINT_COLOR)
+        self.status_badge.set_badge(state, archive.kind)
+        self.joint_badge.set_badge(_t("联合投稿"), "joint")
         if archive.kind == ARCHIVE_KIND_SCHEDULED and archive.dtime:
             when = _t("定时 {time}", time=format_time(archive.dtime))
         elif archive.ptime:
@@ -2225,11 +2235,11 @@ class CollectionCard(QFrame):
         self.meta_label.setText(_t("{count} 个视频", count=collection.episode_count))
         if collection.state < 0:
             self.state_badge.set_badge(_t("未通过") if collection.reject_reason else _t("审核中"),
-                                       KIND_COLORS[ARCHIVE_KIND_REJECTED if collection.reject_reason else ARCHIVE_KIND_REVIEWING])
+                                       ARCHIVE_KIND_REJECTED if collection.reject_reason else ARCHIVE_KIND_REVIEWING)
         elif collection.is_end:
-            self.state_badge.set_badge(_t("已完结"), KIND_COLORS[ARCHIVE_KIND_PRIVATE])
+            self.state_badge.set_badge(_t("已完结"), ARCHIVE_KIND_PRIVATE)
         else:
-            self.state_badge.set_badge(_t("连载中"), KIND_COLORS[ARCHIVE_KIND_PUBLISHED])
+            self.state_badge.set_badge(_t("连载中"), ARCHIVE_KIND_PUBLISHED)
 
     def set_selected(self, selected: bool) -> None:
         self._selected = selected

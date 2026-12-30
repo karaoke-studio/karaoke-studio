@@ -1524,6 +1524,50 @@ def test_turbulence_preset_switch_in_property_panel(qapp) -> None:
         qapp.processEvents()
 
 
+def test_filter_rows_and_category_tabs_follow_theme_without_editing(qtbot):
+    from PyQt6.QtGui import QColor
+    from krok_helper.subtitle_render.frontend.properties.controls.menu_category_tabs import _CategoryTabButton
+    from krok_helper.subtitle_render.frontend.properties.pages.post_filter_stack import PostFilterStackEditor
+    from krok_helper.theme_workbench import ThemeMode, palette, theme
+
+    def has_ink(widget, color):
+        image = widget.grab().toImage()
+        ink = QColor(color).lightness()
+        # Skip the rounded edges and allow for antialiasing on the 14px grip.
+        for y in range(image.height() // 4, 3 * image.height() // 4):
+            for x in range(image.width() // 4, 3 * image.width() // 4):
+                pixel = image.pixelColor(x, y)
+                if pixel.alpha() > 128 and abs(pixel.lightness() - ink) < 64:
+                    return True
+        return False
+
+    editor = PostFilterStackEditor()
+    qtbot.addWidget(editor)
+    editor.add_kind("bloom")
+    editor.add_kind("line_boil")
+    editor._rows[0].enabled_box.click()
+    editor.show()
+    tab = _CategoryTabButton("all", "全部", editor)
+    tab.resize(80, 25)
+    tab.setChecked(True)
+    tab.show()
+    edits = []
+    editor.filtersChanged.connect(edits.append)
+    original = theme.mode
+    try:
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
+            theme.mode = mode
+            p = palette()
+            qtbot.waitUntil(lambda: editor._pin_note.palette().windowText().color() == QColor(p.text_secondary))
+            for row, color in zip(editor._rows, (p.text_disabled, p.text_secondary), strict=True):
+                assert row.summary_label.palette().windowText().color() == QColor(color)
+                assert has_ink(row.handle, "white" if p.is_dark else "black")
+            assert has_ink(tab, p.on_accent)
+        assert not edits
+    finally:
+        theme.mode = original
+
+
 def test_post_filter_stack_adds_reorders_and_edits_the_selected_filter(qapp) -> None:
     """列表按建议位置添加、拖动排序、移除；参数区只改选中的滤镜，换类型保留强度与触发时机。"""
     from krok_helper.subtitle_render.domain.timing import POST_FILTER_LABELS

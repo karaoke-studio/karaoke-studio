@@ -184,12 +184,6 @@ STATUS_FILTERS = (
     ("审核中", ARCHIVE_STATUS_IN_REVIEW, "is_pubing", "#c07f1a"),
     ("未通过", ARCHIVE_STATUS_REJECTED, "not_pubed", "#d64545"),
 )
-_STATUS_TONES = {
-    "info": (FIF.INFO, None),
-    "busy": (FIF.SYNC, None),
-    "done": (FIF.COMPLETED, "#2e9e5b"),
-    "error": (FIF.CLOSE, "#d64545"),
-}
 
 
 def _t(source: str, **values) -> str:
@@ -1238,7 +1232,7 @@ class BilibiliPublishPage(QWidget):
             self.avatar.set_avatar(metadata.account.name, metadata.avatar)
             self.account_name.setText(metadata.account.name)
             self.account_status.setText(_t("已登录 · 与第 1 步共用") if download else _t("已登录 · 投稿专用"))
-            color = "#2e9e5b"
+            color = palette().success_text
         elif self._metadata_loading:
             self.avatar.set_avatar("")
             self.account_name.setText(_t("B 站账号"))
@@ -1253,7 +1247,7 @@ class BilibiliPublishPage(QWidget):
                 self.account_status.setText(_t("第 1 步尚未登录 B 站"))
             else:
                 self.account_status.setText(_t("扫码登录后即可投稿"))
-            color = "#d64545"
+            color = palette().error_text
         self.account_status.setStyleSheet(f"color: {color}; background: transparent;")
         self.account_status.setToolTip(self._metadata_error)
         self.login_button.setText(_t("去第 1 步登录") if download else _t("扫码登录"))
@@ -1653,7 +1647,7 @@ class BilibiliPublishPage(QWidget):
     def _refresh_desc_counter(self) -> None:
         length = len(self.desc_edit.toPlainText())
         self.desc_counter.setText(f"{length}/{DESC_MAX_LENGTH}")
-        color = "#d64545" if length > DESC_MAX_LENGTH else palette().text_hint
+        color = palette().error_text if length > DESC_MAX_LENGTH else palette().text_hint
         self.desc_counter.setStyleSheet(f"color: {color}; background: transparent;")
 
     def _refresh_schedule_fields(self, *_args) -> None:
@@ -2394,9 +2388,13 @@ class BilibiliPublishPage(QWidget):
             else:
                 text = _t("添加视频并填写稿件信息后即可投稿。")
             tone = "info"
-        icon, color = _STATUS_TONES[tone]
-        if color is None:
-            color = palette().accent_primary if tone == "busy" else palette().text_hint
+        p = palette()
+        icon, color = {
+            "info": (FIF.INFO, p.text_hint),
+            "busy": (FIF.SYNC, p.accent_primary),
+            "done": (FIF.COMPLETED, p.success_text),
+            "error": (FIF.CLOSE, p.error_text),
+        }[tone]
         self.status_icon.setIcon(icon.icon(color=QColor(color)))
         self.status_label.setText(text)
 

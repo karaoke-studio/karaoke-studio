@@ -50,10 +50,16 @@ class _QrLabel(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setWordWrap(True)
         self.login_url = ""
-        themed(self, lambda: (
-            f"QLabel {{ background: #ffffff; border: 1px solid {palette().card_border}; border-radius: 14px;"
-            " color: #64748b; padding: 10px; }"
-        ))
+        themed(self, self._qss)
+
+    def _qss(self) -> str:
+        p = palette()
+        # Only a scannable code needs a white quiet zone.
+        background = p.input_bg if self.pixmap().isNull() else "#FFFFFF"
+        return (
+            f"QLabel {{ background: {background}; border: 1px solid {p.card_border}; border-radius: 14px;"
+            f" color: {p.text_secondary}; padding: 10px; }}"
+        )
 
     def show_ticket(self, ticket: QrLoginTicket) -> None:
         self.login_url = ticket.login_url
@@ -63,11 +69,13 @@ class _QrLabel(QLabel):
                                          Qt.TransformationMode.SmoothTransformation))
         else:
             self.setText(_t("二维码生成失败，点击在浏览器中打开"))
+        self.setStyleSheet(self._qss())
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def clear_ticket(self) -> None:
+    def clear_ticket(self, message: str = "") -> None:
         self.login_url = ""
-        self.clear()
+        self.setText(message)
+        self.setStyleSheet(self._qss())
         self.unsetCursor()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -107,8 +115,7 @@ class PublishLoginDialog(ModelessDialog):
         from krok_helper.video_download.video_download_page import BilibiliQrLoginWorker
 
         self._stop()
-        self.qr_label.clear_ticket()
-        self.qr_label.setText(_t("正在生成二维码…"))
+        self.qr_label.clear_ticket(_t("正在生成二维码…"))
         self.status_label.setText("")
         self._worker = BilibiliQrLoginWorker(self._cookie_manager, self)
         self._worker.resultReady.connect(self._on_result, Qt.ConnectionType.QueuedConnection)
@@ -138,7 +145,7 @@ class PublishLoginDialog(ModelessDialog):
                 self._stop()
                 self.accept()
         elif isinstance(result, str):
-            self.qr_label.setText(_t("二维码加载失败，请刷新二维码"))
+            self.qr_label.clear_ticket(_t("二维码加载失败，请刷新二维码"))
             self.status_label.setText(result)
         elif result is None:
             self._stop()
@@ -147,8 +154,7 @@ class PublishLoginDialog(ModelessDialog):
         if status.code == QR_SCANNED:
             self.status_label.setText(_t("已扫码，请在手机上确认登录"))
         elif status.code == QR_EXPIRED:
-            self.qr_label.clear_ticket()
-            self.qr_label.setText(_t("二维码已过期，请刷新二维码"))
+            self.qr_label.clear_ticket(_t("二维码已过期，请刷新二维码"))
             self.status_label.setText("")
         elif status.code == QR_WAITING:
             self.status_label.setText(_t("请使用哔哩哔哩 App 扫码"))

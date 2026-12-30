@@ -110,7 +110,7 @@ class _CategoryTabButton(QToolButton):
         if self.isChecked():
             bg = QColor(p.accent_primary)
             border = QColor(p.accent_primary)
-            fg = QColor("#FFFFFF")
+            fg = QColor(p.on_accent)
         elif self.underMouse():
             bg = QColor(p.secondary_button_hover_bg)
             border = QColor(p.secondary_button_hover_border)

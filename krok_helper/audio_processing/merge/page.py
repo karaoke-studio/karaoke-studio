@@ -153,10 +153,12 @@ class _SliderParamRow(QWidget):
         step: int,
         unit: str,
         scale: float,
-        color: str,
+        splice: bool = False,
         label_width: int = 96,
         parent: QWidget | None = None,
     ) -> None:
+        from krok_helper.theme_workbench import color_scheme
+
         super().__init__(parent)
         self._scale = float(scale)
 
@@ -165,7 +167,11 @@ class _SliderParamRow(QWidget):
         row.setSpacing(10)
         label = bound_widget(CaptionLabel(label_text, self), "Merge")
         label.setMinimumWidth(label_width)
-        label.setStyleSheet(f"color: {color}; background: transparent;")
+        colors = color_scheme()
+        if splice:
+            label.setTextColor(colors.light_palette.processing_text, colors.dark_palette.processing_text)
+        else:
+            label.setTextColor(colors.light_palette.warning_text, colors.dark_palette.warning_text)
         row.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         spin = WheelFocusedSpinBox(self)
@@ -935,7 +941,7 @@ class MergePage(QWidget):
             step=5,
             unit=" ms",
             scale=0.001,
-            color=COLOR_SPLICE,
+            splice=True,
             parent=card,
         )
         self._fade_row.valueChanged.connect(lambda _v: self._on_splice_param_changed())
@@ -947,7 +953,7 @@ class MergePage(QWidget):
             step=50,
             unit=" ms",
             scale=0.001,
-            color=COLOR_SPLICE,
+            splice=True,
             parent=card,
         )
         self._gap_row.valueChanged.connect(lambda _v: self._on_splice_param_changed())
@@ -981,7 +987,6 @@ class MergePage(QWidget):
             step=1,
             unit=" dB",
             scale=1.0,
-            color=COLOR_DETECT,
             parent=card,
         )
         self._threshold_row.valueChanged.connect(lambda _v: self._persist_settings())
@@ -993,7 +998,6 @@ class MergePage(QWidget):
             step=10,
             unit=" ms",
             scale=0.001,
-            color=COLOR_DETECT,
             parent=card,
         )
         self._min_silence_row.valueChanged.connect(lambda _v: self._persist_settings())
@@ -1005,7 +1009,6 @@ class MergePage(QWidget):
             step=5,
             unit=" ms",
             scale=0.001,
-            color=COLOR_DETECT,
             parent=card,
         )
         self._margin_row.valueChanged.connect(lambda _v: self._persist_settings())

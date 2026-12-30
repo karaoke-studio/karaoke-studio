@@ -13,7 +13,7 @@ from krok_helper.ui_kit import ElidedLabel
 
 from ....domain.visualizer_elements import ImageElement
 from ...widgets.theme import palette, themed
-from ..controls.widgets import ToggleSwitch, style_pills, subgroup_label
+from ..controls.widgets import IconLabel, ToggleSwitch, style_pills, subgroup_label
 from ..text import bind, caption, icon_tip
 from ..titles.settings import MODES, small_button, tool_button
 from .canvas import ElementCanvas
@@ -113,8 +113,8 @@ class ElementTab(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(8, 0, 8, 0)
         row.setSpacing(4)
-        self.handle = QLabel(self)
-        self.handle.setPixmap(FIF.MENU.icon().pixmap(14, 14))
+        self.handle = IconLabel(FIF.MENU.qicon(), 14, self)
+        self.handle.setFixedWidth(14)
         self.handle.setCursor(Qt.CursorShape.SizeVerCursor)
         icon_tip(self.handle, "拖动排序，也可按 Alt+↑/↓ 移动图层")
         row.addWidget(self.handle)
@@ -122,9 +122,8 @@ class ElementTab(QWidget):
             self.label = caption(QLabel(ELEMENT_NAMES[name], self))
             bind(self.setAccessibleName, ELEMENT_NAMES[name])
         else:
-            self.icon = QLabel(self)
+            self.icon = IconLabel(FIF.PHOTO.qicon(), 18, self)
             self.icon.setFixedSize(26, 26)
-            self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             row.addWidget(self.icon)
             self.label = ElidedLabel(parent=self)
             self.label.setTextFormat(Qt.TextFormat.PlainText)
@@ -133,8 +132,9 @@ class ElementTab(QWidget):
         themed(self.label, self._label_qss)
         row.addWidget(self.label, 1)
         self.timing = small_button("全程显示", lambda: parent.timingRequested.emit(name), self)
-        self.timing.setIcon(FIF.STOP_WATCH.icon())
+        self.timing.setIcon(FIF.STOP_WATCH.qicon())
         self.timing.setCheckable(True)
+        self.timing.toggled.connect(lambda checked: self.timing.setIcon(FIF.STOP_WATCH.qicon(reverse=checked)))
         icon_tip(self.timing, "时间设置")
         style_pills(self.timing)
         row.addWidget(self.timing)
@@ -162,13 +162,12 @@ class ElementTab(QWidget):
             reader = QImageReader(part.path)
             reader.setAutoTransform(True)
             size = reader.size()
-            pixmap = FIF.PHOTO.icon().pixmap(18, 18)
+            self.icon.clear()
             if not size.isEmpty() and max(size.width(), size.height()) <= 16384:
                 reader.setScaledSize(size.scaled(QSize(26, 26), Qt.AspectRatioMode.KeepAspectRatio))
                 image = reader.read()
                 if not image.isNull():
-                    pixmap = QPixmap.fromImage(image)
-            self.icon.setPixmap(pixmap)
+                    self.icon.setPixmap(QPixmap.fromImage(image))
 
     def _label_qss(self) -> str:
         p = palette()

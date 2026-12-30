@@ -70,6 +70,48 @@ def test_handoff_from_hires_adds_parts_once_and_marks_lossless(page, tmp_path) -
     assert widget._part_rows[0].title_edit.text() == "伴奏"
 
 
+def test_login_placeholder_and_archive_badges_follow_theme(qtbot):
+    from PyQt6.QtCore import QBuffer, QIODevice
+    from PyQt6.QtGui import QColor, QImage
+    from PyQt6.QtWidgets import QVBoxLayout
+    from krok_helper.bilibili_publish.account import _QrLabel, QrLoginTicket
+    from krok_helper.bilibili_publish.models import ARCHIVE_KIND_REJECTED, ARCHIVE_KIND_REVIEWING
+    from krok_helper.bilibili_publish.widgets import StatusBadge
+    from krok_helper.theme_workbench import ThemeMode, palette, theme
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    layout = QVBoxLayout(parent)
+    qr = _QrLabel(parent)
+    layout.addWidget(qr)
+    badge = StatusBadge(parent)
+    layout.addWidget(badge)
+    parent.show()
+    image = QImage(16, 16, QImage.Format.Format_RGB32)
+    image.fill(QColor("black"))
+    data = QBuffer()
+    data.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(data, "PNG")
+    ticket = QrLoginTicket("https://example.org", "key", bytes(data.data()))
+    original = theme.mode
+    try:
+        badge.set_badge("审核中", ARCHIVE_KIND_REVIEWING)
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK):
+            theme.mode = mode
+            p = palette()
+            qtbot.waitUntil(lambda: badge.palette().windowText().color() == QColor(p.warning_text))
+            assert badge.palette().window().color() == QColor(p.warning_bg)
+            assert qr.palette().window().color() == QColor(p.input_bg)
+        qr.show_ticket(ticket)
+        assert qr.palette().window().color() == QColor("white")
+        badge.set_badge("未通过", ARCHIVE_KIND_REJECTED)
+        assert badge.palette().windowText().color() == QColor(palette().error_text)
+        qr.clear_ticket("已过期")
+        assert qr.pixmap().isNull() and qr.palette().window().color() == QColor(palette().input_bg)
+    finally:
+        theme.mode = original
+
+
 def test_metadata_fills_choices_and_enables_submit(page) -> None:
     widget, calls = page
     assert not widget.submit_button.isEnabled()

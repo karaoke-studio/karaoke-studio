@@ -1345,7 +1345,7 @@ class EffectsPropertyPageBuilder:
         group.add("扫字线图片", image_row, wide=True)
 
         host._scanline_image_missing_label = QLabel(group)
-        host._scanline_image_missing_label.setStyleSheet("color: #d64545;")
+        themed(host._scanline_image_missing_label, lambda: f"color: {palette().error_text};")
         host._scanline_image_missing_label.setWordWrap(True)
         bind(host._scanline_image_missing_label.setToolTip, "仅提示，不改变设置：渲染会回退普通高亮扫字线；"
             "把素材放回原路径或放到工程（.yurika）所在目录即可恢复")
@@ -1455,7 +1455,7 @@ class EffectsPropertyPageBuilder:
             "每一帧轮廓变化", group
         ))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: rgba(128, 128, 128, 200);")
+        themed(hint, lambda: f"color: {palette().text_secondary};")
         group.add_block(hint)
 
         host._scanline_image_group = group

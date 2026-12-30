@@ -53,7 +53,9 @@ from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import compact_property_control
 from krok_helper.subtitle_render.frontend.properties.controls.page_navigation import PropertyPageNavigation
+from krok_helper.subtitle_render.frontend.properties.controls.widgets import IconLabel
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
+from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from ..color_controls import _ColorSwatchButton, _select_color
 from ..text import add_choice, bind, icon_tip, t
 
@@ -176,10 +178,8 @@ class _FilterRow(QFrame):
         layout.setContentsMargins(6, 3, 2, 3)
         layout.setSpacing(6)
         pinned = entry.kind == PINNED_POST_FILTER
-        self.handle = QLabel(self)
-        self.handle.setPixmap((FIF.PIN if pinned else FIF.MENU).icon().pixmap(14, 14))
+        self.handle = IconLabel((FIF.PIN if pinned else FIF.MENU).qicon(), 14, self)
         self.handle.setFixedWidth(18)
-        self.handle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if pinned:
             icon_tip(self.handle, "手绘跳线为正文和音量柱描边，固定最先处理，不参与排序")
         else:
@@ -194,6 +194,10 @@ class _FilterRow(QFrame):
         self.name_label = QLabel(self)
         self.summary_label = QLabel(self)
         self.summary_label.setObjectName("PostFilterStackSummary")
+        themed(self.summary_label, lambda: (
+            f"QLabel {{ color: {palette().text_secondary}; }}"
+            f"QLabel:disabled {{ color: {palette().text_disabled}; }}"
+        ))
         self.delete_button = TransparentToolButton(FIF.DELETE, self)
         self.delete_button.setFixedSize(26, 26)
         icon_tip(self.delete_button, "移除滤镜")
@@ -215,8 +219,7 @@ class _FilterRow(QFrame):
         bind(self.name_label.setText, post_filter_entry_name(entry))
         bind(self.summary_label.setText, "{trigger} · {strength}%",
              trigger=t(_TRIGGER_LABELS.get(entry.trigger, "全程")), strength=entry.strength_pct)
-        color = "#8A8A8A" if entry.enabled else "#6E6E6E"
-        self.summary_label.setStyleSheet(f"color: {color};")
+        self.summary_label.setEnabled(entry.enabled)
         self.name_label.setEnabled(entry.enabled)
 
     def set_selected(self, selected: bool) -> None:
@@ -319,13 +322,11 @@ class PostFilterStackEditor(QWidget):
 
         self._empty_label = QLabel(self)
         bind(self._empty_label.setText, "还没有滤镜。添加后，上面的滤镜先处理。")
-        self._empty_label.setStyleSheet("color: #8A8A8A;")
         self._empty_label.setWordWrap(True)
         root.addWidget(self._empty_label)
 
         self._pin_note = QLabel(self)
         bind(self._pin_note.setText, "手绘跳线为正文和音量柱描边，固定最先处理，不参与排序。")
-        self._pin_note.setStyleSheet("color: #8A8A8A;")
         self._pin_note.setWordWrap(True)
         root.addWidget(self._pin_note)
 
@@ -336,7 +337,6 @@ class PostFilterStackEditor(QWidget):
         bind(self.add_button.setText, "添加滤镜")
         self.add_button.clicked.connect(self._show_add_menu)
         self._count_label = QLabel(self)
-        self._count_label.setStyleSheet("color: #8A8A8A;")
         add_row.addWidget(self.add_button)
         add_row.addWidget(self._count_label)
         add_row.addStretch(1)
@@ -344,9 +344,10 @@ class PostFilterStackEditor(QWidget):
 
         self._performance_note = QLabel(self)
         bind(self._performance_note.setText, "同时启用多个滤镜可能让预览卡顿、导出变慢。")
-        self._performance_note.setStyleSheet("color: #8A8A8A;")
         self._performance_note.setWordWrap(True)
         root.addWidget(self._performance_note)
+        for label in (self._empty_label, self._pin_note, self._count_label, self._performance_note):
+            themed(label, lambda: f"color: {palette().text_secondary};")
 
         # 「添加滤镜」沿用分组目录与悬停样片；选择框本身不显示，只用来生成菜单。
         self._picker = make_post_filter_combo(self, self._picker_style)
