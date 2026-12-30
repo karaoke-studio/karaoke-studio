@@ -888,6 +888,9 @@
     "Skia 音频可视化特征文件与描述不一致": ["Skia: The audio visualizer feature file does not match its description.", "Skia：オーディオビジュアライザーの特徴ファイルが記述と一致しません。"],
     "Skia 音频可视化形态与预设不符": ["Skia: The audio visualizer shape does not belong to its preset.", "Skia：オーディオビジュアライザーの形がプリセットに合っていません。"],
     "音频可视化的封面图片不存在：{path}": ["The audio visualizer cover image does not exist: {path}", "オーディオビジュアライザーのカバー画像が見つかりません：{path}"],
+    "可视化图层图片不存在：{path}": ["Visualizer layer image not found: {path}", "ビジュアライザーのレイヤー画像が見つかりません：{path}"],
+    "Skia 无法读取可视化图层图片": ["Skia could not read the visualizer layer image.", "Skia でビジュアライザーのレイヤー画像を読み込めませんでした。"],
+    "Skia 可视化图层图片过大": ["The visualizer layer image is too large for Skia.", "ビジュアライザーのレイヤー画像が大きすぎます。"],
     "Skia 无法读取音频可视化封面图片": ["Skia: Could not read the audio visualizer cover image.", "Skia：オーディオビジュアライザーのカバー画像を読み込めませんでした。"],
     "Skia 音频可视化封面图片过大": ["Skia: The audio visualizer cover image is too large.", "Skia：オーディオビジュアライザーのカバー画像が大きすぎます。"]
   }

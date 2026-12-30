@@ -181,41 +181,48 @@ std::shared_ptr<const VisualizerFeatures> loadFeatures(const QString& path, cons
 constexpr int kCoverMaxSide = 1024;
 constexpr int kCoverMaxSourceSide = 16384;
 
-sk_sp<SkImage> decodeCover(const QString& path) {
+sk_sp<SkImage> decodeArtwork(const QString& path, bool cover) {
+    const char* failure = cover ? "Skia 无法读取音频可视化封面图片" : "Skia 无法读取可视化图层图片";
     QImageReader reader(path);
     reader.setAutoTransform(true);
     const QSize size = reader.size();
     if (size.isValid() && (size.width() > kCoverMaxSourceSide || size.height() > kCoverMaxSourceSide))
-        throw BackendError("Skia 音频可视化封面图片过大");
+        throw BackendError(cover ? "Skia 音频可视化封面图片过大" : "Skia 可视化图层图片过大");
     QImage image = reader.read();
-    if (image.isNull()) throw BackendError("Skia 无法读取音频可视化封面图片");
-    if (std::max(image.width(), image.height()) > kCoverMaxSide)
+    if (image.isNull()) throw BackendError(failure);
+    if (cover && std::max(image.width(), image.height()) > kCoverMaxSide)
         image = image.scaled(kCoverMaxSide, kCoverMaxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     // Format_ARGB32_Premultiplied is native-endian 0xAARRGGBB, i.e. BGRA bytes.
     static_assert(Q_BYTE_ORDER == Q_LITTLE_ENDIAN, "the cover copy assumes little-endian ARGB32");
     const auto info = SkImageInfo::Make(image.width(), image.height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType);
     auto result = SkImages::RasterFromPixmapCopy(SkPixmap(info, image.constBits(), std::size_t(image.bytesPerLine())));
-    if (!result) throw BackendError("Skia 无法读取音频可视化封面图片");
+    if (!result) throw BackendError(failure);
     return result;
 }
 
-// Preview reconfigures on every edit; the decoded cover is reused while the file is unchanged.
-sk_sp<SkImage> loadCover(const QString& path) {
+// Reuse decoded images across edits. A full-frame overlay must retain its source resolution.
+sk_sp<SkImage> loadArtwork(const QString& path, bool cover) {
     const QFileInfo info(path);
-    if (!info.isFile()) throw BackendError("Skia 无法读取音频可视化封面图片");
-    using Key = std::tuple<QString, qint64, qint64>;
-    const Key key{info.absoluteFilePath(), info.lastModified().toMSecsSinceEpoch(), info.size()};
+    if (!info.isFile()) throw BackendError(cover ? "Skia 无法读取音频可视化封面图片" : "Skia 无法读取可视化图层图片");
+    using Key = std::tuple<QString, qint64, qint64, bool>;
+    const Key key{info.absoluteFilePath(), info.lastModified().toMSecsSinceEpoch(), info.size(), cover};
     static std::mutex mutex;
     static std::map<Key, sk_sp<SkImage>> cache;
     {
         std::lock_guard lock(mutex);
         if (const auto found = cache.find(key); found != cache.end()) return found->second;
     }
-    auto image = decodeCover(path);
+    auto image = decodeArtwork(path, cover);
     std::lock_guard lock(mutex);
-    if (cache.size() >= 4) cache.clear();
-    cache[key] = image;
+    constexpr qint64 budget = 128 * 1024 * 1024;
+    const qint64 bytes = qint64(image->width()) * image->height() * 4;
+    if (bytes <= budget) {
+        qint64 used = 0;
+        for (const auto& [_, item] : cache) used += qint64(item->width()) * item->height() * 4;
+        if (cache.size() >= 64 || used + bytes > budget) cache.clear();
+        cache[key] = image;
+    }
     return image;
 }
 
@@ -394,6 +401,30 @@ std::shared_ptr<const VisualizerElements> visualizerElements(const QJsonObject& 
         title.opacity = decimal(from, "opacity", 1.0, 0.0, 1.0);
         result->title = title;
     }
+    for (const auto& value : object.value("layers").toArray()) {
+        const auto from = value.toObject();
+        VisualizerLayer layer;
+        layer.kind = choice<VisualizerLayer::Kind>(from, "kind", {"cover", "title", "progress", "spectrum", "image"},
+                                                   "可视化图层");
+        for (const auto& window : from.value("windows").toArray()) {
+            const auto times = window.toObject();
+            const int start = integer(times, "start_ms", 0, 86'400'000);
+            layer.windows.push_back({start, integer(times, "end_ms", start + 1, 86'400'000),
+                                     integer(times, "fade_in_ms", 0, 10'000), integer(times, "fade_out_ms", 0, 10'000)});
+        }
+        if (layer.kind == VisualizerLayer::Kind::Image && !layer.windows.empty()) {
+            auto& picture = layer.picture.emplace();
+            picture.box = elementBox(from);
+            picture.rotation = decimal(from, "rotation", 0., -180., 180.);
+            picture.opacity = decimal(from, "opacity", 1., 0., 1.);
+            picture.brightness = decimal(from, "brightness", 1., 0., 2.);
+            picture.shadowStrength = decimal(from, "shadow_strength", 0., 0., 1.);
+            picture.shadowBlur = decimal(from, "shadow_blur", 25., 0., 100.);
+            picture.shadowOffset = decimal(from, "shadow_offset", 8., 0., 100.);
+            picture.image = loadArtwork(from.value("path").toString(), false);
+        }
+        result->layers.push_back(std::move(layer));
+    }
     return result;
 }
 
@@ -466,7 +497,7 @@ std::shared_ptr<const AudioVisualizer> resolveAudioVisualizer(const QJsonValue& 
     result->decor = object.value("show_decor").toBool(true);
     result->background = object.value("show_background").toBool(true);
     result->progress = object.value("show_progress").toBool(true);
-    if (const auto cover = object.value("cover_image").toString(); !cover.isEmpty()) result->cover = loadCover(cover);
+    if (const auto cover = object.value("cover_image").toString(); !cover.isEmpty()) result->cover = loadArtwork(cover, true);
     if (object.contains("song_info")) {
         const auto described = object.value("song_info").toObject();
         auto info = std::make_shared<SongInfo>(*songInfo(described, fontFiles));

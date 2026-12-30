@@ -147,6 +147,7 @@ std::vector<::subtitle::skia::ResolvedLine::TitleWindow> titleWindows(const QJso
                 return float(values.at(slot).toDouble(std::numeric_limits<double>::quiet_NaN()));
             };
             placement = {number(0), number(1), number(2), number(3)};
+            placement.visualizerLayer = title.value("visualizer_layer").toBool();
             if (!(placement.scale > 0 && placement.scale <= 8192)
                 || !(std::abs(placement.x) <= 1.e8f && std::abs(placement.y) <= 1.e8f)
                 || !(placement.opacity >= 0 && placement.opacity <= 1))

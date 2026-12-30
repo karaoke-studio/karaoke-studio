@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -92,6 +93,7 @@ struct BackgroundMotion {
 };
 
 struct AudioVisualizer {
+    using DrawSong = std::function<void(float)>; // Prepared title rows keep their roles and fonts.
     BackgroundMotion motion;
     VisualizerPreset preset = VisualizerPreset::NeonRing;
     VisualizerVariant variant = VisualizerVariant::Default;
@@ -122,7 +124,7 @@ struct AudioVisualizer {
         return motion.visibleAt(tMs) || (features && tMs >= startMs && tMs < endMs);
     }
     // Draws over the whole frame in physical pixels; the subtitle viewport does not apply.
-    void draw(SkCanvas& canvas, int tMs, float width, float height) const;
+    void draw(SkCanvas& canvas, int tMs, float width, float height, const DrawSong& song = {}) const;
 };
 
 // One frame of features, linearly interpolated between analysis frames.

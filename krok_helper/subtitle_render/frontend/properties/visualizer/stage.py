@@ -1,19 +1,21 @@
-"""画面和它的几个按钮；四个元件的标签。"""
+"""示例画面和可拖动的图层列表。"""
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QImageReader, QPainter, QPen, QPixmap
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon as FIF
 
-from ....domain.visualizer_elements import VISUALIZER_ELEMENTS
+from krok_helper.ui_kit import ElidedLabel
+
+from ....domain.visualizer_elements import ImageElement
 from ...widgets.theme import palette, themed
-from ..controls.layout import ResponsiveFieldGrid
-from ..controls.widgets import ToggleSwitch
+from ..controls.widgets import ToggleSwitch, style_pills, subgroup_label
 from ..text import bind, caption, icon_tip
-from ..titles.settings import tool_button
+from ..titles.settings import MODES, small_button, tool_button
 from .canvas import ElementCanvas
 from .clips import FRAME_MS, LOOP_START_MS, STILL_MS
 from .settings import ELEMENT_NAMES
@@ -96,26 +98,77 @@ class VisualizerStage(QWidget):
 
 class ElementTab(QWidget):
     clicked = pyqtSignal()
+    dragging = pyqtSignal(str, object)
+    dropped = pyqtSignal(str, int)
 
     def __init__(self, name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.name = name
+        self._press = None
+        self._path = None
         self._chosen = False
-        self.setFixedHeight(36)
+        self.setFixedHeight(38)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        bind(self.setAccessibleName, ELEMENT_NAMES[name])
         row = QHBoxLayout(self)
-        row.setContentsMargins(11, 0, 8, 0)
-        row.setSpacing(6)
-        self.label = caption(QLabel(ELEMENT_NAMES[name], self))
+        row.setContentsMargins(8, 0, 8, 0)
+        row.setSpacing(4)
+        self.handle = QLabel(self)
+        self.handle.setPixmap(FIF.MENU.icon().pixmap(14, 14))
+        self.handle.setCursor(Qt.CursorShape.SizeVerCursor)
+        icon_tip(self.handle, "拖动排序，也可按 Alt+↑/↓ 移动图层")
+        row.addWidget(self.handle)
+        if name in ELEMENT_NAMES:
+            self.label = caption(QLabel(ELEMENT_NAMES[name], self))
+            bind(self.setAccessibleName, ELEMENT_NAMES[name])
+        else:
+            self.icon = QLabel(self)
+            self.icon.setFixedSize(26, 26)
+            self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            row.addWidget(self.icon)
+            self.label = ElidedLabel(parent=self)
+            self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         themed(self.label, self._label_qss)
         row.addWidget(self.label, 1)
+        self.timing = small_button("全程显示", lambda: parent.timingRequested.emit(name), self)
+        self.timing.setIcon(FIF.STOP_WATCH.icon())
+        self.timing.setCheckable(True)
+        icon_tip(self.timing, "时间设置")
+        style_pills(self.timing)
+        row.addWidget(self.timing)
+        if name not in ELEMENT_NAMES:
+            self.delete = tool_button(FIF.DELETE, "删除图片图层", lambda: parent.deleteRequested.emit(name), self)
+            row.addWidget(self.delete)
         self.switch = ToggleSwitch(self)
         bind(self.switch.setToolTip, "在画面上显示")
-        bind(self.switch.setAccessibleName, ELEMENT_NAMES[name])
+        if name in ELEMENT_NAMES:
+            bind(self.switch.setAccessibleName, ELEMENT_NAMES[name])
         row.addWidget(self.switch)
+
+    def show_part(self, part, mode, editing):
+        with QSignalBlocker(self.switch):
+            self.switch.setChecked(part.enabled)
+        bind(self.timing.setText, next(text for text, key in MODES if key == mode))
+        self.timing.setChecked(editing)
+        if isinstance(part, ImageElement) and part.path != self._path:
+            self._path = part.path
+            filename = Path(part.path).name
+            self.setAccessibleName(filename)
+            self.switch.setAccessibleName(filename)
+            self.label.setText(filename)
+            self.setToolTip(part.path)
+            reader = QImageReader(part.path)
+            reader.setAutoTransform(True)
+            size = reader.size()
+            pixmap = FIF.PHOTO.icon().pixmap(18, 18)
+            if not size.isEmpty() and max(size.width(), size.height()) <= 16384:
+                reader.setScaledSize(size.scaled(QSize(26, 26), Qt.AspectRatioMode.KeepAspectRatio))
+                image = reader.read()
+                if not image.isNull():
+                    pixmap = QPixmap.fromImage(image)
+            self.icon.setPixmap(pixmap)
 
     def _label_qss(self) -> str:
         p = palette()
@@ -130,11 +183,27 @@ class ElementTab(QWidget):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
+            self._press = event.globalPosition().toPoint()
+            self._grab_offset = event.position().toPoint().y() - self.rect().center().y()
+            self.setFocus()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._press is not None:
+            point = event.globalPosition().toPoint()
+            if (point - self._press).manhattanLength() >= QApplication.startDragDistance():
+                point.setY(point.y() - self._grab_offset)
+                self.dragging.emit(self.name, point)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._press is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._press = None
+            self.dropped.emit(self.name, 0)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.clicked.emit()
+        elif event.modifiers() & Qt.KeyboardModifier.AltModifier and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.dropped.emit(self.name, -1 if event.key() == Qt.Key.Key_Up else 1)
         else:
             super().keyPressEvent(event)
 
@@ -154,39 +223,79 @@ class ElementTab(QWidget):
         painter.end()
 
 
-class ElementTabs(ResponsiveFieldGrid):
+class ElementTabs(QWidget):
     picked = pyqtSignal(str)
     toggled = pyqtSignal(str, bool)
+    moved = pyqtSignal(str, int)
+    timingRequested = pyqtSignal(str)
+    deleteRequested = pyqtSignal(str)
+    insertRequested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, min_column_width=118, max_columns=4)
+        super().__init__(parent)
         self.tabs: dict[str, ElementTab] = {}
-        self._syncing = False
-        for name in VISUALIZER_ELEMENTS:
-            tab = self.tabs[name] = ElementTab(name, self)
-            tab.clicked.connect(lambda key=name: self.picked.emit(key))
-            tab.switch.toggled.connect(lambda on, key=name: self._syncing or self.toggled.emit(key, bool(on)))
-            self.add_widget(tab)
+        self._order = ()
+        self._target = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        layout.addWidget(subgroup_label("图层顺序（上层在前）"))
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(4)
+        layout.addLayout(self.rows)
+        self.insert = small_button("＋ 插入图片", self.insertRequested.emit, self)
+        style_pills(self.insert)
+        layout.addWidget(self.insert)
+        self._line = QWidget(self)
+        self._line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        themed(self._line, lambda: f"background: {palette().accent_primary};")
+        self._line.hide()
 
-    def _target_columns(self) -> int:
-        # With four switches a two-by-two grid leaves room for long translations.
-        fit = super()._target_columns()
-        if fit == 4 and any(tab.label.fontMetrics().horizontalAdvance(tab.label.text()) + 65
-                            > (self.width() - 24) / 4 for tab in self.tabs.values()):
-            return 2
-        return 2 if fit == 3 else fit
+    def _drag(self, name, point):
+        y = self.mapFromGlobal(point).y()
+        area = self.parentWidget()
+        while area and not isinstance(area, QScrollArea):
+            area = area.parentWidget()
+        if area and area.viewport().rect().contains(area.viewport().mapFromGlobal(point)):
+            area.ensureVisible(0, area.widget().mapFromGlobal(point).y(), 0, 32)
+        # Swap when the dragged row's center crosses halfway into its neighbor's position.
+        target = min(self._order, key=lambda k: abs(self.tabs[k].geometry().center().y() - y))
+        self._target = self._order.index(target)
+        box = self.tabs[target].geometry()
+        top = box.bottom() + 2 if self._target > self._order.index(name) else box.top() - 3
+        self._line.setGeometry(4, top, self.width() - 8, 2)
+        self._line.raise_()
+        self._line.show()
 
-    def changeEvent(self, event) -> None:  # noqa: N802
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.LanguageChange:
-            QTimer.singleShot(0, self.refresh_layout)
+    def _drop(self, name, step):
+        index = self._order.index(name)
+        target = index + step if step else self._target
+        self._target = None
+        self._line.hide()
+        if target is None or target == index or not 0 <= target < len(self._order):
+            self.picked.emit(name)
+        else:
+            self.moved.emit(name, target)
 
-    def show_elements(self, current: str, elements) -> None:
-        self._syncing = True
-        for name, tab in self.tabs.items():
+    def show_elements(self, current: str, elements, editing=False) -> None:
+        for name in self.tabs.keys() - set(elements.order):
+            tab = self.tabs.pop(name)
+            self.rows.removeWidget(tab)
+            tab.hide()
+            tab.deleteLater()
+        for index, name in enumerate(elements.order):
+            if name not in self.tabs:
+                tab = self.tabs[name] = ElementTab(name, self)
+                tab.clicked.connect(lambda key=name: self.picked.emit(key))
+                tab.switch.toggled.connect(lambda on, key=name: self.toggled.emit(key, bool(on)))
+                tab.dragging.connect(self._drag)
+                tab.dropped.connect(self._drop)
+            tab = self.tabs[name]
+            if self.rows.indexOf(tab) != index:
+                self.rows.insertWidget(index, tab)
             tab.set_chosen(name == current)
-            tab.switch.setChecked(getattr(elements, name).enabled)
-        self._syncing = False
+            tab.show_part(elements.part(name), elements.timing(name).show_mode, editing and name == current)
+        self._order = elements.order
 
 
 __all__ = ["ElementTab", "ElementTabs", "VisualizerStage"]

@@ -31,6 +31,10 @@ def _resource_fields(data: dict) -> list[tuple[dict, str, int | None]]:
     visualizer = data.get("audio_visualizer")
     if isinstance(visualizer, dict):
         fields.append((visualizer, "cover_image", None))
+        elements = visualizer.get("elements")
+        images = elements.get("images") if isinstance(elements, dict) else None
+        if isinstance(images, list):
+            fields.extend((image, "path", None) for image in images if isinstance(image, dict))
     style = data.get("style")
     if isinstance(style, dict):
         fields.append((style, "image_path", None))

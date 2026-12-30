@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QSizePolicy
 from krok_helper.qt_cursor import move_cursor
 
 from ....domain.visualizer_elements import (
-    ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, PLAYER_COVERS, number_range,
+    ELEMENT_COVER, ELEMENT_SPECTRUM, PLAYER_COVERS, ImageElement, number_range,
 )
 from ..controls.media_samples import MotionSample
 from ..layout_preview import BackgroundStill
@@ -21,8 +21,6 @@ from ..titles import placement
 from ..titles.canvas import SNAP, TitlePicture
 from .clips import LOOP_MS, LOOP_START_MS, cover_period, loop_time, shadow_margin
 
-DRAWN = ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE
-"""先画的在下面，与成片相同。"""
 _CORNERS = (-1, -1), (1, -1), (1, 1), (-1, 1)
 _GRIP = 11
 
@@ -67,10 +65,23 @@ class Picture:
     loop: Any
     frame: Frame
 
+    def opaque_at(self, point: QPointF, current: Frame, output_width: int) -> bool:
+        """Undo the placement in _paint_picture so holes in a PNG can be clicked through."""
+        local = current.local(point)
+        drawn = self.frame
+        sample = drawn.center + drawn.turned(local.x() * drawn.width / current.width,
+                                              local.y() * drawn.height / current.height)
+        ratio = self.loop.pixel_size[0] / output_width
+        x = sample.x() * ratio - self.loop.origin[0]
+        y = sample.y() * ratio - self.loop.origin[1]
+        image = self.loop.images[0]
+        return (0 <= x < image.width() and 0 <= y < image.height()
+                and image.pixelColor(int(x), int(y)).alpha() > 0)
+
 
 def keeps_shape(part: Any) -> bool:
     """改大小时长宽比不变：圆环、拱形和封面压扁后只会变小，不会变形。"""
-    return getattr(part, "layout", "line") != "line" or hasattr(part, "spin")
+    return getattr(part, "lock_aspect", False) or getattr(part, "layout", "line") != "line" or hasattr(part, "spin")
 
 
 class ElementCanvas(TitlePicture):
@@ -108,7 +119,7 @@ class ElementCanvas(TitlePicture):
         if current != self.current:
             self.cancel_drag()
         self.current = current
-        self.parts = {name: getattr(elements, name) for name in DRAWN}
+        self.parts = {name: elements.part(name) for name in elements.order}
         self.update()
 
     def set_picture(self, name: str, picture: Picture | None) -> None:
@@ -207,7 +218,7 @@ class ElementCanvas(TitlePicture):
 
     def _paint_titles(self, painter):
         rect, scale = self.screen()
-        for name in DRAWN:
+        for name in reversed(self.parts):
             shown = self._on(name)
             if not shown and name != self.current:
                 continue
@@ -296,9 +307,16 @@ class ElementCanvas(TitlePicture):
                 away = (frame.corner(*corner) - at) * scale
                 if abs(away.x()) <= _GRIP and abs(away.y()) <= _GRIP:
                     return corner
-        for name in (self.current, *reversed(DRAWN)):
-            if self._on(name) and self.frame(name).contains(at, 5 / scale):
-                return name
+        for name in self.parts:
+            if not self._on(name):
+                continue
+            frame = self.frame(name)
+            if not frame.contains(at, 5 / scale):
+                continue
+            picture = self.pictures.get(name)
+            if isinstance(self.parts[name], ImageElement) and picture and not picture.opaque_at(at, frame, self.output[0]):
+                continue
+            return name
         return None
 
     def _cursor_for(self, hit) -> Qt.CursorShape:
@@ -363,7 +381,7 @@ class ElementCanvas(TitlePicture):
         dx, dy = self._limited(delta, box, modifiers)
         self._guides = (None, None)
         if not modifiers & Qt.KeyboardModifier.AltModifier:
-            others = [self.frame(name).bounds() for name in DRAWN if name != self.current and self._on(name)]
+            others = [self.frame(name).bounds() for name in self.parts if name != self.current and self._on(name)]
             dx, dy, *guides = snap(box, dx, dy, self.output, others, SNAP / self.screen()[1])
             self._guides = tuple(guides)
         self._set_draft(frame.center + QPointF(round(dx), round(dy)), frame.width, frame.height)
@@ -450,4 +468,4 @@ def snap(box: QRectF, dx: float, dy: float, size, others, threshold: float):
     return result[0][0], result[1][0], result[0][1], result[1][1]
 
 
-__all__ = ["DRAWN", "ElementCanvas", "Frame", "Picture", "keeps_shape", "snap"]
+__all__ = ["ElementCanvas", "Frame", "Picture", "keeps_shape", "snap"]

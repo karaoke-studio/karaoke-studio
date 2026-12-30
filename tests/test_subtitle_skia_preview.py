@@ -839,6 +839,7 @@ track = TimingTrack(lines=[TimingLine(chars=[TimingChar('A', 400), TimingChar('B
 effect_styles = {
     'hidden-lines': dict(font_size_px=80, line_y_position='bottom', line_y_margin_px=28),
     'cover-shadow': {},
+    'layered-player': {},
     'cute-slow': {},
     'cute-fast': {},
     'cute-pudding-slow': {},
@@ -1041,7 +1042,7 @@ if effect:
     else:
         track.rubies.append(RubyAnnotation(kanji='AB', reading='ab', pos_start_ms=400, pos_end_ms=1000))
 visualizer = None
-if effect == 'cover-shadow':
+if effect in ('cover-shadow', 'layered-player'):
     from krok_helper.subtitle_render.domain.audio_visualizer import new_visualizer_config
     from krok_helper.subtitle_render.engine.visualizer.preview_sample import preview_features
     from krok_helper.subtitle_render.engine.visualizer.scene import VisualizerScene
@@ -1052,6 +1053,25 @@ if effect == 'cover-shadow':
     parts = replace(parts, cover=cover, spectrum=replace(parts.spectrum, enabled=False),
                     progress=replace(parts.progress, enabled=False), title=replace(parts.title, enabled=False))
     config = replace(config, enabled=True, elements=parts)
+    if effect == 'layered-player':
+        from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+        from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+        path = Path(sys.argv[-1]) / '图层.png'
+        art = QImage(128, 48, QImage.Format.Format_ARGB32)
+        art.fill(0xff33b899)
+        assert art.save(str(path))
+        plate = ImageElement(path=str(path), x=.5, y=.65, width=.75, height=.24, rotation=-4.,
+                             brightness=.8, opacity=.75, shadow_strength=.7)
+        logo = replace(plate.copied(), width=.12, height=.12, y=.3, rotation=20.)
+        parts = replace(parts, cover=replace(cover, enabled=False),
+                        spectrum=replace(parts.spectrum, enabled=True, x=.5, y=.65, width=.7),
+                        progress=replace(parts.progress, enabled=True, x=.5, y=.65, width=.7),
+                        title=replace(parts.title, enabled=True, x=.5, y=.3),
+                        order=("progress", "title", "spectrum", "cover"))
+        parts = parts.insert(plate, 2).insert(logo)
+        parts = parts.with_timing(logo.key, LayerTiming(show_mode="custom", custom_windows=((400, 1200, 300, 0),)))
+        parts = parts.with_timing("progress", LayerTiming(show_mode="tail", duration_ms=1450, fade_in_ms=0))
+        config = replace(config, elements=parts, song_title="Song", song_artist="Artist")
     features = preview_features(config, cache_dir=Path(sys.argv[-1]))
     visualizer = VisualizerScene(config, features, 0, 2000).to_ir()
     track = TimingTrack()
@@ -1192,7 +1212,7 @@ if '--compare-export' in sys.argv:
                                         'inverse-grunge-custom', 'shadow-material', 'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers',
                                         'water_surface', 'directional_blur', 'starburst', 'starburst-twinkle',
                                         'cute-slow', 'cute-fast', 'cute-pudding-slow', 'cute-pudding-fast', 'cover-shadow',
-                                        'hidden-lines'}:
+                                        'hidden-lines', 'layered-player'}:
             # Compare device-pixel strokes and feathering at the preview's actual
             # rendering scale and keep the export reference at 1x.
             preview_reference = stack.enter_context(SkiaRendererProcess(binary, selection=selection))
@@ -1228,7 +1248,7 @@ if '--compare-export' in sys.argv:
             translucent = ((effect == 'faded-scanline-particles' and index == 105)
                            or (effect == 'mist-dust' and index == 105)
                            or (effect == 'dust-mist' and index == 10))
-            alpha = 32 if translucent or effect == 'cover-shadow' else 128
+            alpha = 32 if translucent or effect in ('cover-shadow', 'layered-player') else 128
             left, right = expected[..., 3] >= alpha, preview[..., 3] >= alpha
             area = expected[..., 3] > 0
             union = left | right
@@ -1363,7 +1383,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                                      'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                                      'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                                      'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
-                                     'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'],
+                                     'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow', 'layered-player'],
                          ids=['plain', 'mist-dust', 'dust-mist', 'iridescent-dust', 'feather-burst', 'petal-burst',
                               'butterfly-flight', 'dandelion-drift', 'bubble-pop',
                               *LYRIC_TRANSITIONS,
@@ -1378,7 +1398,7 @@ def test_cute_lyrics_match_preview_and_export(qml_dir, tmp_path, speed):
                               'colored-flash', 'particle-image-band', 'petal-sparkle', 'petal-ripple', 'faded-scanline-particles',
                               'drip-glow', 'inverse-grunge', 'inverse-grunge-custom',
                               'crumpled_foil', 'satin', 'flowing_ice', 'lava_embers', 'water_surface',
-                              'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow'])
+                              'directional_blur', 'starburst', 'starburst-twinkle', 'cover-shadow', 'layered-player'])
 def test_floating_preview_matches_offscreen_and_export_pipe(qml_dir, tmp_path, effects):
     if effects and effects.startswith('vertical-'):
         from skia_text_fixture import make_font

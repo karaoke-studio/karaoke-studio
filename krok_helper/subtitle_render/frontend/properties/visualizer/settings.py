@@ -1,4 +1,4 @@
-"""四个元件各自的设置。只报告用户改了什么，不保存状态。"""
+"""可视化图层的设置。只报告用户改了什么，不保存状态。"""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 from qfluentwidgets import LineEdit as FluentLineEdit
@@ -17,7 +17,7 @@ from ....domain.audio_visualizer import SONG_TEXT_LIMIT, AudioVisualizerConfig
 from ....domain.models import TITLE_SCHEME_NAME, normalize_title_char_role_labels, title_line_units
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, FREQUENCY_RANGES, VisualizerElements,
-    PLAYER_COVERS, SPINNING_COVERS, frequency_range_of, number_range,
+    PLAYER_COVERS, SPINNING_COVERS, ImageElement, frequency_range_of, number_range,
 )
 from ...widgets.theme import palette, themed
 from ..color_controls import ColorButton, _select_color, display_color, editing_color, selected_color_value
@@ -30,7 +30,8 @@ from ..text import add_choice, bind, t
 from ..titles.settings import small_button
 from .glyphs import GlyphPills
 
-ELEMENT_NAMES = {ELEMENT_SPECTRUM: "频谱", ELEMENT_PROGRESS: "进度条", ELEMENT_COVER: "封面", ELEMENT_TITLE: "歌名歌手"}
+ELEMENT_NAMES = {ELEMENT_SPECTRUM: "频谱", ELEMENT_PROGRESS: "进度条", ELEMENT_COVER: "封面", ELEMENT_TITLE: "歌名歌手",
+                 "image": "自定义图片"}
 _TYPING_MS = 400
 _PLACE = ("x", "水平中心"), ("y", "垂直中心"), ("width", "宽"), ("height", "高")
 
@@ -44,7 +45,7 @@ class ElementSettings(EffectSection):
     def __init__(self, name: str, host: Any, parent: QWidget | None = None) -> None:
         super().__init__(ELEMENT_NAMES[name], parent)
         self.element = name
-        self.kind = type(getattr(VisualizerElements(), name))
+        self.kind = ImageElement if name == "image" else type(getattr(VisualizerElements(), name))
         self._host = host
         self._size = 1920, 1080
         self._part = self.kind()
@@ -164,7 +165,11 @@ class ElementSettings(EffectSection):
             values = {name: value / self._size[axis]}
             if name in ("width", "height") and keeps_shape(self._part):
                 other = "height" if name == "width" else "width"
-                values[other] = getattr(self._part, other) * values[name] / max(getattr(self._part, name), 1e-6)
+                ratio = values[name] / max(getattr(self._part, name), 1e-6)
+                for field in (name, other):
+                    low, high = number_range(kind, field)
+                    ratio = max(low / getattr(self._part, field), min(high / getattr(self._part, field), ratio))
+                values = {field: getattr(self._part, field) * ratio for field in (name, other)}
             return values
 
         def show(part) -> None:
@@ -357,6 +362,40 @@ class CoverSettings(ElementSettings):
         self.file.setToolTip(path)
 
 
+class ImageSettings(ElementSettings):
+    browseRequested = pyqtSignal()
+    duplicateRequested = pyqtSignal()
+
+    def __init__(self, host, parent=None):
+        super().__init__("image", host, parent)
+        picture = self.group("图片")
+        box = QWidget(self)
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.browse = small_button("替换图片…", self.browseRequested.emit, box)
+        self.duplicate = small_button("复制图层", self.duplicateRequested.emit, box)
+        row.addWidget(self.browse)
+        row.addWidget(self.duplicate)
+        self.file = ElidedLabel(parent=box)
+        self.file.setTextFormat(Qt.TextFormat.PlainText)
+        row.addWidget(self.file, 1)
+        style_pills(box)
+        picture.add(None, box, wide=True)
+        self._switch(picture, "锁定宽高比", "lock_aspect")
+        self._slider(picture, "图片明度", "brightness")
+        self._slider(picture, "不透明度", "opacity")
+        self._slider(picture, "阴影强度", "shadow_strength")
+        details = self.more_group("外框阴影")
+        self._slider(details, "阴影模糊", "shadow_blur", unit=1, suffix="")
+        self._slider(details, "阴影偏移", "shadow_offset", unit=1, suffix="")
+        self._placement()
+
+    def show_part(self, part, *, follow, size):
+        super().show_part(part, follow=follow, size=size)
+        self.file.setText(Path(part.path).name)
+        self.file.setToolTip(part.path)
+
+
 class TitleSettings(ElementSettings):
     def __init__(self, host: Any, parent: QWidget | None = None) -> None:
         super().__init__(ELEMENT_TITLE, host, parent)
@@ -447,4 +486,5 @@ class TitleSettings(ElementSettings):
         super().hideEvent(event)
 
 
-__all__ = ["CoverSettings", "ELEMENT_NAMES", "ElementSettings", "ProgressSettings", "SpectrumSettings", "TitleSettings"]
+__all__ = ["CoverSettings", "ELEMENT_NAMES", "ElementSettings", "ImageSettings", "ProgressSettings",
+           "SpectrumSettings", "TitleSettings"]

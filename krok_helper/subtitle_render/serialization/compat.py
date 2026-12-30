@@ -15,6 +15,7 @@ AUTHORITATIVE_MAPPING_PATHS = frozenset(
         ("style", "singer_style_overrides"),
         ("style", "default_layout_by_row_count"),
         ("extra_subtitle_sources", "[]", "hidden_lines"),
+        ("audio_visualizer", "elements", "timings"),
     }
 )
 
@@ -34,6 +35,10 @@ def merge_extensible_value(
             merged: dict[Any, Any] = {}
         else:
             merged = deepcopy(source)
+        if path == ("audio_visualizer", "elements"):
+            for key in ("images", "order", "timings"):
+                if key not in current:
+                    merged.pop(key, None)
         if path == ("background",):
             # Omitted defaults are resets, including switching an effect off.
             for key in ("motion", "media_motion", "image_placement"):
@@ -116,6 +121,8 @@ def _matching_source_list_index(
         identity_key = "path"
     elif path == ("style_presets",):
         identity_key = "id"
+    elif path == ("audio_visualizer", "elements", "images"):
+        identity_key = "key"
     if identity_key and isinstance(current_value, dict):
         identity = str(current_value.get(identity_key) or "").strip()
         if identity:
@@ -129,6 +136,8 @@ def _matching_source_list_index(
                     ):
                         continue
                     return index
+    if path == ("audio_visualizer", "elements", "images"):
+        return None  # A new layer can occupy the old index after a deletion.
     if 0 <= fallback < len(source) and fallback not in used:
         if path == ("extra_subtitle_sources",) and any(
             isinstance(item, dict) and item.get("sug_source_id") is not None

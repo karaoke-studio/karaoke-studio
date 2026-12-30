@@ -625,6 +625,141 @@ def test_each_element_has_its_own_switch_and_settings(page) -> None:
     assert board.settings["spectrum"].isVisible() and board.elements.cover.enabled
 
 
+def test_transparent_areas_of_overlay_leave_underlying_layers_editable(canvas):
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+    from krok_helper.subtitle_render.frontend.properties.visualizer.canvas import Picture
+
+    widget, _ = canvas
+    image = ImageElement(path="logo.png", width=.5, height=.5, rotation=180.)
+    widget.show_elements(image.key, VisualizerElements().insert(image))
+    frame = QImage(40, 20, QImage.Format.Format_ARGB32)
+    frame.fill(QColor("transparent"))
+    frame.setPixelColor(20, 10, QColor("red"))
+    loop = SimpleNamespace(images=(frame,), pixel_size=(128, 72), origin=(44, 26))
+    widget.set_picture(image.key, Picture(loop, widget.frame(image.key)))
+    at = _at(widget, "spectrum")
+    assert widget._hit(at) == image.key
+    assert widget._hit(at + QPointF(32, 0)) == "spectrum"
+
+
+def test_layer_list_drag_and_keyboard_update_stacking_and_hit_order(page, qapp):
+    board = page.board
+    board.set_config(AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS))
+    board._edit_element("progress", {"y": .5})
+    qapp.processEvents()
+    canvas, tabs = board.stage.canvas, board.tabs.tabs
+    page.edits.clear()
+    at = _at(canvas, "spectrum")
+    assert canvas._hit(at) == "spectrum"
+    row = tabs["progress"]
+    start = QPointF(row.handle.geometry().center())
+    _pull(row, start, start - QPointF(0, tabs["spectrum"].height()))
+    assert len(page.edits) == 1
+    assert board.elements.order == ("title", "progress", "spectrum", "cover")
+    assert canvas._hit(at) == "progress"
+    QTest.keyClick(row, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+    assert canvas._hit(at) == "spectrum" and len(page.edits) == 2
+
+
+def test_image_layers_and_timing_are_independent_and_localized(page, tmp_path, qapp, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.frontend.properties.visualizer.board import QFileDialog
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+
+    board = page.board
+    board.enabled.click()
+    files = [str(tmp_path / name) for name in ("上移.png", "Logo.png")]
+    image = QImage(200, 100, QImage.Format.Format_ARGB32)
+    image.fill(QColor("#80335577"))
+    for path in files:
+        assert image.save(path)
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: (files, ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (files[1], ""))
+    page.edits.clear()
+    board.tabs.insert.click()
+    qapp.processEvents()
+    first, second = board.elements.order[:2]
+    assert len(page.edits) == 1 and board.current == first
+    a, b = map(board.elements.part, (first, second))
+    assert [a.path, b.path] == files
+    assert a.width * 1920 == pytest.approx(a.height * 1080 * 2, abs=.03)
+    assert board.settings["image"].isVisible()
+    board.tabs.tabs[first].timing.click()
+    time = board.time
+    assert time.isVisible() and time.layer == first
+    time.mode.setCurrentIndex(time.mode.findData("custom"))
+    time.begin.setValue(2_000)
+    time.end.setValue(6_000)
+    time.entry.setValue(650)
+    time.exit.setValue(300)
+    assert board.elements.timing(first).custom_windows == ((2000, 6000, 650, 300),)
+    time.add.click()
+    assert len(board.elements.timing(first).custom_windows) == 2
+    time.remove.click()
+    assert len(board.elements.timing(first).custom_windows) == 1
+    board.settings["image"].changed.emit({"brightness": .55, "shadow_strength": .7, "rotation": 35.}, True)
+    board.settings["image"].duplicate.click()
+    copy = board.current
+    assert copy not in (first, second) and board.elements.timing(copy) == board.elements.timing(first)
+    board.settings["image"].browse.click()
+    assert board.elements.part(copy).path == files[1] and board.elements.part(first).path == files[0]
+    assert board.elements.part(copy).brightness == .55 and board.elements.part(second) == b
+    board.tabs.tabs[copy].delete.click()
+    assert copy not in board.elements.order and copy not in board._slots
+    assert board.current == first and time.layer == first and time.entry.value() == 650
+    saved = PlayerStyle.capture("Layers", board.config, 16 / 9)
+    path = tmp_path / "scene.json"
+    path.write_bytes(saved.encode())
+    assert str(tmp_path) not in path.read_text("utf8")
+    assert PlayerStyle.load_file(path).elements == saved.elements
+    page.edits.clear()
+    before = board.config
+    for locale, label in (("en_US", "＋ Add images"), ("ja_JP", "＋ 画像を追加"), ("zh_CN", "＋ 插入图片")):
+        monkeypatch.setattr(localization, "_catalog", None if locale == "zh_CN" else localization.load_catalog(locale))
+        localization.refresh_bound_text(page.panel)
+        qapp.processEvents()
+        assert board.tabs.insert.text() == label
+        assert board.tabs.tabs[first].accessibleName() == "上移.png"
+        assert board.config == before and not page.edits
+
+
+def test_player_export_copies_layer_art_once_and_protects_names(page, tmp_path, monkeypatch):
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+    from krok_helper.subtitle_render.frontend.properties.visualizer import library
+    from krok_helper.subtitle_render.settings.player_styles import PlayerStyle
+
+    paths = []
+    for color in ("#ff0000", "#0000ff"):
+        source = tmp_path / color / "logo.png"
+        source.parent.mkdir()
+        image = QImage(20, 10, QImage.Format.Format_ARGB32)
+        image.fill(QColor(color))
+        assert image.save(str(source))
+        paths.append(str(source))
+    dest = tmp_path / "player.json"
+    neighbor = tmp_path / "logo.png"
+    neighbor.write_bytes(b"original")
+    board = page.board
+    parts = board.elements
+    for path in [*paths, paths[0]]:
+        parts = parts.insert(ImageElement(path=path))
+    board._edit(elements=parts)
+    monkeypatch.setattr(library.QFileDialog, "getSaveFileName", lambda *_: (str(dest), ""))
+    errors = []
+    monkeypatch.setattr(library, "fluent_error", lambda *args: errors.append(args))
+    for _ in range(2):
+        board.player_library.export_current()
+        assert not errors
+        saved = PlayerStyle.load_file(dest)
+        a, b, c = saved.elements.images
+        assert a.path == c.path != b.path
+        assert saved.elements.order == parts.order
+        assert QImage(a.path).pixelColor(0, 0) == QColor("red")
+        assert QImage(b.path).pixelColor(0, 0) == QColor("blue")
+        assert neighbor.read_bytes() == b"original" and len(list(tmp_path.glob("*.png"))) == 3
+        assert board.elements == parts
+
+
 def test_a_drag_on_the_canvas_is_one_edit_and_updates_the_numbers(page, qapp) -> None:
     board = page.board
     board.enabled.click()
@@ -895,6 +1030,29 @@ def test_visualizer_edits_can_be_undone() -> None:
     redo_edit(host._undo_stack, host._redo_stack, host)
     redo_edit(host._undo_stack, host._redo_stack, host)
     assert host._project_document.audio_visualizer == moved[-1]
+
+
+def test_image_insertion_reordering_and_removal_undo_as_separate_steps():
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+    from krok_helper.subtitle_render.frontend.editor.edit_history import redo_edit, undo_edit
+
+    base = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS)
+    host = _history_host(base)
+    image = ImageElement(path="plate.png")
+    added = base.elements.insert(image)
+    timed = added.with_timing(image.key, LayerTiming(show_mode="tail"))
+    moved = replace(timed, order=(*timed.order[1:], image.key))
+    again = replace(moved, order=(*moved.order[:1], image.key, *moved.order[1:-1]))
+    states = [base.elements, added, timed, moved, again, again.remove_image(image.key)]
+    for elements in states[1:]:
+        host._on_panel_audio_visualizer_changed(replace(base, elements=elements))
+    for elements in reversed(states[:-1]):
+        undo_edit(host._undo_stack, host._redo_stack, host)
+        assert host._project_document.audio_visualizer.elements == elements
+    for elements in states[1:]:
+        redo_edit(host._undo_stack, host._redo_stack, host)
+        assert host._project_document.audio_visualizer.elements == elements
 
 
 def test_song_name_uses_the_project_roles_even_without_lyrics(page, monkeypatch):

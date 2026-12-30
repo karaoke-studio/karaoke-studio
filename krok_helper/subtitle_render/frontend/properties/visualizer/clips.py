@@ -12,7 +12,7 @@ from ....domain.models import Style
 from ....domain.timing import TimingTrack
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, VISUALIZER_ELEMENTS, SpectrumElement, VisualizerElements,
-    CoverElement, SPINNING_COVERS, with_spectrum_style,
+    CoverElement, ImageElement, SPINNING_COVERS, with_spectrum_style,
 )
 from ....engine.value_signature import value_signature
 from ....native.skia_thumbnails import ThumbnailClip, thumbnail_style
@@ -41,7 +41,7 @@ def cover_period(part) -> int:
     return LOOP_MS
 
 
-def shadow_margin(cover: CoverElement, height: float) -> float:
+def shadow_margin(cover: CoverElement | ImageElement, height: float) -> float:
     """Allow four blur sigmas plus the downward shift in the artwork's 400-unit coordinates."""
     if not cover.shadow_strength:
         return 0.
@@ -63,7 +63,7 @@ def centered(part, size):
     angle = radians(getattr(part, "rotation", 0))
     across = abs(width * cos(angle)) + abs(height * sin(angle))
     down = abs(width * sin(angle)) + abs(height * cos(angle))
-    if isinstance(part, CoverElement):
+    if isinstance(part, (CoverElement, ImageElement)):
         # A clipped shadow cannot be recovered when the canvas moves the cached picture.
         margin = shadow_margin(part, height)
         across += 2 * margin
@@ -82,8 +82,8 @@ def _clip(config, style, size, pixels, times, end_ms):
 
 def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, pixels: int, song_ms: int):
     """``(key, build)`` of one element on an empty picture."""
-    part = centered(replace(getattr(config.elements, name), enabled=True), size)
-    texts = name not in (ELEMENT_SPECTRUM, ELEMENT_COVER)
+    part = centered(replace(config.elements.part(name), enabled=True), size)
+    texts = name not in (ELEMENT_SPECTRUM, ELEMENT_COVER) and not isinstance(part, ImageElement)
     look = thumbnail_style(style if texts else Style())
     if name == ELEMENT_SPECTRUM:
         times, end = tuple(range(LOOP_START_MS, LOOP_START_MS + LOOP_MS, FRAME_MS)), LOOP_START_MS + LOOP_MS
@@ -99,7 +99,8 @@ def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, p
         times = (round(end * _PROGRESS_SHARE),)
     else:
         times, end = (STILL_MS,), LOOP_START_MS + LOOP_MS  # Everything fades in at the start.
-    shown = replace(config, enabled=True, elements=replace(_NOTHING, **{name: part}),
+    single = _NOTHING.insert(part) if isinstance(part, ImageElement) else replace(_NOTHING, **{name: part})
+    shown = replace(config, enabled=True, elements=single,
                     cover_image=config.cover_image if name == ELEMENT_COVER else "")
     words = (config.song_title, config.song_artist, config.info_font, config.info_bold) if texts else ()
     key = ("visualizer element", name, value_signature(part), shown.cover_image, words,
@@ -110,7 +111,8 @@ def element_clip(config: AudioVisualizerConfig, name: str, style: Style, size, p
 def player_clip(config: AudioVisualizerConfig, style: Style, size, source=None):
     """A single frame on the project's canvas. Example text stays out of the project."""
     look = thumbnail_style(style)
-    shown = replace(config, enabled=True)
+    # A preset thumbnail is for arranging all layers, including those only visible at the end.
+    shown = replace(config, enabled=True, elements=replace(config.elements, timings=()))
     if not shown.song_title and not shown.song_artist:
         shown = replace(shown, song_title=t("歌名"), song_artist=t("歌手"))
     motion = source.active_motion if source else None
@@ -167,7 +169,12 @@ class PictureLine(QObject):
         self._next()
 
     def forget(self) -> None:
-        self._waiting, self._asked = [], None
+        self._waiting, self._asked, self._shown = [], None, None
+
+    def discard(self, slot: SkiaThumbnailSlot) -> None:
+        self._waiting = [item for item in self._waiting if item[0] is not slot]
+        if self._asked is slot:
+            self._asked = self._shown = None
 
     def _settled(self, slot) -> None:
         if slot is self._asked:

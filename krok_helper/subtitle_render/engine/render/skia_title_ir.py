@@ -327,6 +327,8 @@ def build_title_sources(titles, project, build_source, *, row_view=None, **kwarg
         item = {'windows': windows, 'source': source}
         if sizes:
             item['placement'] = _fit_title(title, sizes, kwargs['width'], kwargs['height'], kwargs.get('dpr', 1))
+            if title['fit_box'].get('visualizer_layer'):
+                item['visualizer_layer'] = True
         # 两端共享标题显示窗口；未启用冰晶的方向仍使用普通淡变。
         for field in ('entry_effect', 'exit_effect'):
             if title.get(field) == 'crystal_shatter':

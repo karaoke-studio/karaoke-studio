@@ -60,16 +60,16 @@ std::vector<float> spectrumAt(const LinearSpectrum& source, double audioMs) {
     return values;
 }
 
-void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height) const {
+void AudioVisualizer::draw(SkCanvas& canvas, int tMs, float width, float height, const DrawSong& song) const {
     if (!visibleAt(tMs) || width < 1.f || height < 1.f) return;
     if (motion.visibleAt(tMs)) motion.draw(canvas, tMs, width, height);
     if (!features || tMs < startMs || tMs >= endMs) return;
     const float alpha = std::clamp(std::min(float(tMs - startMs), float(endMs - tMs)) / float(kFadeMs), 0.f, 1.f);
-    if (alpha <= 0.f) return;
     if (preset == VisualizerPreset::Elements) {
-        if (elements) viz::drawElements(canvas, *this, tMs, width, height, alpha);
+        if (elements) viz::drawElements(canvas, *this, tMs, width, height, alpha, song);
         return;
     }
+    if (alpha <= 0.f) return;
     const auto frame = sampleVisualizerFrame(*features, double(tMs - startMs));
     switch (preset) {
     case VisualizerPreset::NeonRing:

@@ -169,6 +169,34 @@ def test_project_round_trip_and_omitted_key(tmp_path: Path) -> None:
     assert ProjectLoadPlan.from_data(data).audio_visualizer == config
 
 
+def test_project_moves_layer_files_and_does_not_restore_removed_settings(tmp_path):
+    from krok_helper.subtitle_render.domain.audio_visualizer import new_visualizer_config
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+
+    options = dict(screen={}, selected_scheme_key="", output={})
+    plain = replace(new_visualizer_config(), enabled=True)
+    picture = ImageElement(path=str(tmp_path / "图.png"))
+    Path(picture.path).write_bytes(b"art")
+    parts = plain.elements.insert(picture, 2).with_timing("spectrum", LayerTiming(show_mode="tail"))
+    config = replace(plain, elements=parts)
+    document = SubtitleProjectDocument(audio_visualizer=config)
+    path = tmp_path / "图层.yurika"
+    save_render_project(path, document.to_project_data(**options))
+    assert ProjectLoadPlan.from_data(load_render_project(path)).audio_visualizer == config
+    dest = tmp_path / "moved"
+    dest.mkdir()
+    Path(picture.path).rename(dest / "图.png")
+    moved = path.rename(dest / path.name)
+    loaded = load_render_project(moved)
+    restored = ProjectLoadPlan.from_data(loaded).audio_visualizer
+    assert restored.elements.part(picture.key).path == str(dest / "图.png")
+    document.preserved_project_data = loaded
+    document.audio_visualizer = plain
+    save_render_project(moved, document.to_project_data(**options))
+    assert ProjectLoadPlan.from_data(load_render_project(moved)).audio_visualizer == plain
+
+
 def test_project_save_preserves_future_visualizer_fields() -> None:
     options = dict(screen={}, selected_scheme_key="", output={})
     document = SubtitleProjectDocument(audio_visualizer=AudioVisualizerConfig(enabled=True))
@@ -724,6 +752,43 @@ def test_export_without_subtitles_needs_an_enabled_visualizer(tmp_path, monkeypa
     validate_render_job(job)
     with pytest.raises(ProcessingError, match="有效的字幕文件"):
         validate_render_job(replace(job, audio_visualizer=None))
+
+
+@pytest.mark.parametrize("roll", [False, True])
+def test_layer_windows_match_in_preview_worker_and_export_job(tmp_path, monkeypatch, roll):
+    from types import SimpleNamespace
+    from krok_helper import ffmpeg
+    from krok_helper.subtitle_render.domain.audio_visualizer import MODE_ELEMENTS
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement, VisualizerElements
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+    from krok_helper.subtitle_render.engine.renderer import _prepare_visualizer_ir
+    from krok_helper.subtitle_render.engine.visualizer import scene
+    from krok_helper.subtitle_render.frontend.main_window import _AudioVisualizerPrepareWorker
+
+    features = SimpleNamespace(duration_ms=7000, rate=60, path=tmp_path / "cache", sha256="0" * 64,
+                               frame_count=420, band_count=24)
+    monkeypatch.setattr(scene, "load_or_analyze", lambda *args, **kwargs: features)
+    monkeypatch.setattr(ffmpeg, "find_tool", lambda *_: "ffmpeg")
+    (tmp_path / "song.wav").write_bytes(b"audio")
+    picture = ImageElement(path=str(tmp_path / "removed.png"), enabled=False)
+    parts = VisualizerElements().insert(picture).with_timing(
+        "progress", LayerTiming(show_mode="tail", duration_ms=800))
+    config = AudioVisualizerConfig(enabled=True, mode=MODE_ELEMENTS, elements=parts)
+    job = ExportJobController.build(_export_inputs(tmp_path, audio_visualizer=config)).job
+    plan = SimpleNamespace(active=roll, pre_ms=500, main_end_ms=4500)
+    start, end = (500, 4500) if roll else (0, 5000)
+    worker = _AudioVisualizerPrepareWorker(1, config=config, audio_path=job.audio_path, start_ms=start, end_ms=end)
+    results = []
+    worker.done.connect(lambda *args: results.append(args))
+    worker.run()
+    exported = _prepare_visualizer_ir(job, "ffmpeg", 5000, plan, lambda _: None)
+    assert results == [(1, exported, None)]
+    progress, spectrum = exported["elements"]["layers"]
+    assert progress["windows"][0]["start_ms"] == end - 800
+    assert spectrum["windows"][0]["start_ms"] == start
+    enabled = parts.with_part(picture.key, replace(picture, enabled=True))
+    with pytest.raises(ProcessingError, match="removed.png"):
+        scene.prepare_visualizer_scene(replace(config, elements=enabled), job.audio_path, start_ms=start)
 
 
 def test_disabled_visualizer_is_not_sent_with_the_export(tmp_path) -> None:

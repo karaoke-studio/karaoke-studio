@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from filecmp import cmp
+from itertools import count
 from pathlib import Path
 
-from PyQt6.QtCore import QIODevice, QSaveFile, QTimer
+from PyQt6.QtCore import QFile, QIODevice, QSaveFile, QTimer
+from PyQt6.QtGui import QImageReader
 from PyQt6.QtWidgets import QFileDialog
 from qfluentwidgets import Action, FluentIcon as FIF, RoundMenu
 
@@ -13,7 +16,7 @@ from ....domain.visualizer_elements import COLOR_FIELDS, spectrum_style_of
 from ....settings.player_styles import PlayerStyle, PlayerStyles
 from ....settings.spectrum_styles import SpectrumStyle, SpectrumStyles
 from ...dialogs.fluent_dialogs import fluent_error, fluent_get_text, fluent_question
-from ..text import t
+from ..text import bind, t
 from ..titles.settings import tool_button
 from .colors import FOLLOWING
 from .styles import BUILT_IN, StyleEntry
@@ -23,6 +26,35 @@ def _menu_action(text, callback):
     # RoundMenu closes before it triggers the action. Let its mouse event finish
     # before a modal dialog starts a nested event loop and deletes the menu.
     return Action(t(text), triggered=lambda: QTimer.singleShot(0, callback))
+
+
+def _copy_artwork(source: Path, folder: Path) -> Path:
+    """Share only picture files. Never overwrite a neighbor with the same name."""
+    if (source.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") or
+            not source.is_file() or not QImageReader(str(source)).canRead()):
+        raise OSError(str(source))
+    for index in count(1):
+        name = source.name if index == 1 else f"{source.stem} ({index}){source.suffix}"
+        target = folder / name
+        if target.is_symlink():
+            continue
+        if target.exists():
+            if target.is_file() and (target.samefile(source) or cmp(target, source, shallow=False)):
+                return target
+            continue
+        if not QFile.copy(str(source), str(target)):
+            raise OSError(str(target))
+        return target
+
+
+def _shared_player(item: PlayerStyle, folder: Path) -> PlayerStyle:
+    files = {}
+    images = []
+    for image in item.elements.images:
+        if image.path not in files:
+            files[image.path] = str(_copy_artwork(Path(image.path), folder))
+        images.append(replace(image, path=files[image.path]))
+    return replace(item, elements=replace(item.elements, images=tuple(images)))
 
 
 class _Library:
@@ -113,6 +145,12 @@ class _Library:
         if not path:
             return
         file = QSaveFile(path)
+        if isinstance(item, PlayerStyle) and item.elements.images:
+            try:
+                item = _shared_player(item, Path(path).parent)
+            except (OSError, ValueError) as exc:
+                fluent_error(self.board, self.message("导出{kind}失败"), t("无法复制图层图片：{path}", path=str(exc)))
+                return
         data = item.encode()
         if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(data) != len(data) or not file.commit():
             fluent_error(self.board, self.message("导出{kind}失败"), t("无法写入文件「{path}」。", path=path))
@@ -166,6 +204,7 @@ class PlayerLibrary(_Library):
         board.players.removeRequested.connect(self.remove)
         board.players.restoreRequested.connect(lambda: self._hide(None))
         self._tools(board.players, "保存播放器场景", "导入播放器场景", "导出播放器场景", before_toggle=True)
+        bind(self.export_button.setToolTip, "导出播放器场景。图层图片会复制到 JSON 所在目录，分享时请一起发送。")
 
     def capture(self, name):
         return PlayerStyle.capture(name, self.board.config, self.board._aspect(), self.board._host._style)

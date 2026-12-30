@@ -287,7 +287,9 @@ def _build_skia_render_ir(track, style, *, measure, resolve_font, extra_tracks=N
             look = player_title_style(style, info["role_title"].get("scene_style"))
             song = title_to_ir(song_track, look, overlay=overlay)
             if song is not None:
-                song["windows"] = [[visualizer["start_ms"], visualizer["end_ms"], 250, 250]]
+                # Ordered layers apply their own fades, keeping the role-shaped text unchanged.
+                fade = 0 if info["role_title"].get("visualizer_layer") else 250
+                song["windows"] = [[visualizer["start_ms"], visualizer["end_ms"], fade, fade]]
                 song["fit_box"] = info["role_title"]
                 titles.append(song)
         if not sources and not titles:

@@ -478,8 +478,9 @@ class TimeGroup(Group):
     exitChanged = pyqtSignal(str, int)
     directionPicked = pyqtSignal(str, object)  # "entry" or "exit"
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, fades_only=False):
         super().__init__("时间", parent)
+        self._fades_only = fades_only
         self.mode = WheelFocusedComboBox(self)
         self.source = WheelFocusedComboBox(self)
         for combo in (self.mode, self.source):
@@ -524,12 +525,6 @@ class TimeGroup(Group):
             edit.setMinimumWidth(96)
             edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             edit.editingFinished.connect(self._show_times)
-        self.entry = TransitionField("entry", "入场", self)
-        self.exit = TransitionField("exit", "退场", self)
-        self.entry.changed.connect(self.entryChanged)
-        self.exit.changed.connect(self.exitChanged)
-        for field in (self.entry, self.exit):
-            field.directionPicked.connect(lambda way, side=field.scope: self.directionPicked.emit(side, way))
         self.fields = ResponsiveFieldGrid(self, min_column_width=110, max_columns=2)
         self.begin_field = property_field("开始", self.begin, parent=self.fields)
         self.end_field = property_field("结束", self.end, parent=self.fields)
@@ -538,8 +533,22 @@ class TimeGroup(Group):
         self._begin_label = self.begin_field.findChild(QLabel)
         self._end_label = self.end_field.findChild(QLabel)
         self.body.addWidget(self.fields)
-        self.body.addWidget(self.entry)
-        self.body.addWidget(self.exit)
+        if fades_only:
+            fades = ResponsiveFieldGrid(self, min_column_width=110, max_columns=2)
+            self.entry, self.exit = (_spin(0, FADE_MAX_MS, " ms", 50) for _ in range(2))
+            for field, label, signal in ((self.entry, "淡入时长", self.entryChanged), (self.exit, "淡出时长", self.exitChanged)):
+                field.valueChanged.connect(lambda ms, changed=signal: changed.emit("fade", ms))
+                bind(field.setAccessibleName, label)
+                fades.add_field(label, field)
+            self.body.addWidget(fades)
+        else:
+            self.entry = TransitionField("entry", "入场", self)
+            self.exit = TransitionField("exit", "退场", self)
+            self.entry.changed.connect(self.entryChanged)
+            self.exit.changed.connect(self.exitChanged)
+            for field in (self.entry, self.exit):
+                field.directionPicked.connect(lambda way, side=field.scope: self.directionPicked.emit(side, way))
+                self.body.addWidget(field)
         self.add = small_button("＋ 添加时间段", self.segmentAdded.emit, self)
         style_pills(self.add)
         self.body.addWidget(self.add, 0, Qt.AlignmentFlag.AlignLeft)
@@ -605,8 +614,12 @@ class TimeGroup(Group):
         self._show_times()
         for edit in (self.begin, self.end):
             edit.setEnabled(not locked)
-        self.entry.sync(title.entry_effect, segment.fade_in, locked, title.entry_direction, directions)
-        self.exit.sync(title.exit_effect, segment.fade_out, locked, title.exit_direction, directions)
+        if self._fades_only:
+            _put(self.entry, segment.fade_in)
+            _put(self.exit, segment.fade_out)
+        else:
+            self.entry.sync(title.entry_effect, segment.fade_in, locked, title.entry_direction, directions)
+            self.exit.sync(title.exit_effect, segment.fade_out, locked, title.exit_direction, directions)
 
     @staticmethod
     def _tail_length(title):

@@ -6,7 +6,7 @@ Skia sidecar 在字幕之下按预设枚举绘制可视化；这里决定用哪�
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -20,7 +20,9 @@ from krok_helper.subtitle_render.domain.audio_visualizer import (
     AudioVisualizerConfig,
     follows_meter,
 )
-from krok_helper.subtitle_render.domain.visualizer_elements import VISUALIZER_ELEMENTS, elements_to_dict
+from krok_helper.subtitle_render.domain.visualizer_elements import (
+    DEFAULT_ORDER, VISUALIZER_ELEMENTS, ImageElement, elements_to_dict,
+)
 from krok_helper.subtitle_render.domain.background import BackgroundSource
 from krok_helper.subtitle_render.engine.visualizer.cache import (
     VisualizerFeatureFile,
@@ -78,7 +80,7 @@ class VisualizerScene:
             },
         }
         if config.mode == MODE_ELEMENTS:
-            return {**window, **_elements_ir(config)}
+            return {**window, **_elements_ir(config, self.start_ms, self.end_ms)}
         ir = {
             **window,
             "preset": config.preset,
@@ -108,7 +110,22 @@ class VisualizerScene:
         return ir
 
 
-def _elements_ir(config: AudioVisualizerConfig) -> dict[str, Any]:
+def _layer_windows(timing, start: int, end: int) -> list[dict[str, int]]:
+    """Resolve relative head/tail and custom intervals once, against the audio span."""
+    from ...domain.timing import TimingTrack
+    from ..style.title_semantics import title_show_specs
+
+    duration = end - start
+    if duration <= 0:
+        return []
+    if timing.show_mode == "whole":
+        return [dict(start_ms=start, end_ms=end, fade_in_ms=timing.fade_in_ms, fade_out_ms=timing.fade_out_ms)]
+    specs = title_show_specs(timing.as_title(), TimingTrack(), duration_ms=duration)
+    return [dict(start_ms=start + begin, end_ms=min(end, start + finish), fade_in_ms=fade_in, fade_out_ms=fade_out)
+            for begin, finish, fade_in, fade_out in specs if begin < min(duration, finish)]
+
+
+def _elements_ir(config: AudioVisualizerConfig, start: int, end: int) -> dict[str, Any]:
     """只列出打开的元件；关闭的不占用绘制，也不会因为缺封面而报错。"""
     saved = elements_to_dict(config.elements)
     shown = {name: {key: value for key, value in saved[name].items() if key != "enabled"}
@@ -118,6 +135,25 @@ def _elements_ir(config: AudioVisualizerConfig) -> dict[str, Any]:
         ir["cover_image"] = config.cover_image
     if info := song_info(config):
         ir["song_info"] = info
+    parts = config.elements
+    if parts.order != DEFAULT_ORDER or parts.timings:
+        layers = []
+        for key in reversed(parts.order):
+            part = parts.part(key)
+            if not part.enabled:
+                continue
+            layer = {"kind": key, "windows": _layer_windows(parts.timing(key), start, end)}
+            if isinstance(part, ImageElement):
+                layer.update({k: v for k, v in asdict(part).items() if k not in ("key", "enabled", "lock_aspect")})
+                layer["kind"] = "image"
+            elif key == "title":
+                if not info or "role_title" not in info:
+                    continue
+                # This flag is also part of the incremental compiler's title signature.
+                info["role_title"]["visualizer_layer"] = True
+            layers.append(layer)
+        if layers:
+            shown["layers"] = layers
     return ir
 
 
@@ -225,6 +261,10 @@ def prepare_visualizer_scene(
         raise ProcessingError(SourceMessage("音频可视化需要音频：请使用带音轨的视频背景，或加载独立音频。"))
     if uses_cover(config) and not Path(config.cover_image).is_file():
         raise ProcessingError(SourceMessage("音频可视化的封面图片不存在：{path}", path=config.cover_image))
+    if config.mode == MODE_ELEMENTS:
+        for image in config.elements.images:
+            if image.enabled and not Path(image.path).is_file():
+                raise ProcessingError(SourceMessage("可视化图层图片不存在：{path}", path=image.path))
     if decoder is None:
         if ffmpeg_path is None:
             from krok_helper.ffmpeg import find_tool

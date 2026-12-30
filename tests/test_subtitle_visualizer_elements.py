@@ -234,6 +234,45 @@ def _ir(tmp_path: Path, elements: VisualizerElements, *, frequency: float = 220.
     return VisualizerScene(_config(elements, **changes), features, 0, end_ms or features.duration_ms).to_ir()
 
 
+def test_layer_settings_roundtrip_and_old_defaults(tmp_path):
+    from krok_helper.subtitle_render.domain.visualizer_elements import DEFAULT_ORDER, ImageElement
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+
+    old = audio_visualizer_to_dict(_config(VisualizerElements()))
+    assert not {"images", "timings", "order"}.intersection(old["elements"])
+    restored = audio_visualizer_from_dict(old).elements
+    assert restored.order == DEFAULT_ORDER == ("title", "spectrum", "progress", "cover")
+    assert restored.timing("title").fade_in_ms == 250
+    assert restored.timing("progress").fade_out_ms == 350
+    picture = ImageElement(path=str(tmp_path / "图.png"), rotation=-42., opacity=.5, shadow_strength=.8)
+    copy = picture.copied()
+    parts = restored.insert(picture, 2).insert(copy)
+    parts = parts.with_timing(copy.key, LayerTiming(show_mode="custom", custom_windows=((0, 400, 0, 10),)))
+    saved = audio_visualizer_to_dict(_config(parts))
+    assert audio_visualizer_from_dict(saved).elements == parts
+    assert parts.remove_image(copy.key) == restored.insert(picture, 2)
+    saved["elements"]["order"] = ["removed", None, "progress", "progress", [], picture.key]
+    saved["elements"]["images"].append(saved["elements"]["images"][0])
+    fixed = audio_visualizer_from_dict(saved).elements
+    assert fixed.order == ("progress", picture.key, "title", "spectrum", "cover", copy.key)
+    assert len(fixed.images) == 2
+
+
+def test_layer_times_follow_audio_zero_with_roll_and_clip_at_audio_end(tmp_path):
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+
+    parts = VisualizerElements().with_timing("progress", LayerTiming(
+        show_mode="head_tail", head_offset_ms=100, duration_ms=500, tail_duration_ms=800, tail_offset_ms=50,
+        fade_in_ms=25, tail_fade_in_ms=40))
+    parts = parts.with_timing("spectrum", LayerTiming(
+        show_mode="custom", custom_windows=((0, 600, 0, 0), (3000, 5000, 80, 0), (5100, 5300, 0, 0))))
+    ir = VisualizerScene(_config(parts), _features(tmp_path), 900, 4900).to_ir()
+    assert (ir["start_ms"], ir["end_ms"]) == (900, 4900)
+    progress, spectrum = ir["elements"]["layers"]
+    assert [list(w.values()) for w in progress["windows"]] == [[1000, 1500, 25, 350], [4050, 4850, 40, 350]]
+    assert [list(w.values()) for w in spectrum["windows"]] == [[900, 1500, 0, 0], [3900, 4900, 80, 0]]
+
+
 def test_no_spectrum_setting_needs_a_new_analysis() -> None:
     plain = _config(VisualizerElements()).analysis_params()
     changed = _config(replace(NOTHING, spectrum=SpectrumElement(
@@ -583,8 +622,11 @@ def test_shadow_follows_the_rendered_cover_silhouette(render, tmp_path, cover_fi
 
 @pytest.mark.real_skia
 @pytest.mark.parametrize("target", ["raster", "gpu"])
-def test_shadow_uses_image_alpha_and_fades_with_the_cover(render, tmp_path, qapp, target):
+@pytest.mark.parametrize("layer", ["cover", "image"])
+def test_shadow_uses_image_alpha_and_fades_with_the_cover(render, tmp_path, qapp, target, layer):
     from PyQt6.QtGui import QColor, QImage
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
 
     # A transparent gap through the middle of the picture must remain open.
     image = QImage(120, 120, QImage.Format.Format_RGBA8888)
@@ -594,16 +636,23 @@ def test_shadow_uses_image_alpha_and_fades_with_the_cover(render, tmp_path, qapp
             image.setPixelColor(x, y, QColor("transparent"))
     path = tmp_path / "gap.png"
     assert image.save(str(path))
-    cover = CoverElement(enabled=True, x=.5, y=.5, width=120 / WIDTH, height=120 / HEIGHT, shape="square",
-                         brightness=1.5, shadow_strength=.8, shadow_blur=20, shadow_offset=40)
-    ir = _ir(tmp_path, replace(NOTHING, cover=cover), cover_image=str(path))
+    art = dict(width=120 / WIDTH, height=120 / HEIGHT,
+               brightness=1.5, shadow_strength=.8, shadow_blur=20, shadow_offset=40)
+    if layer == "cover":
+        cover = CoverElement(enabled=True, x=.5, y=.5, shape="square", **art)
+        ir = _ir(tmp_path, replace(NOTHING, cover=cover), cover_image=str(path))
+        description = ir["elements"]["cover"]
+    else:
+        picture = ImageElement(path=str(path), **art)
+        ir = _ir(tmp_path, NOTHING.insert(picture).with_timing(picture.key, LayerTiming()))
+        description = ir["elements"]["layers"][0]
     fading, full = render(ir, [175, 1600], target)
     assert tuple(full[135, 200]) == pytest.approx((96, 168, 216, 255), abs=1)
     assert _alpha(full)[:, 240].max() <= 1
     assert 180 < _alpha(full)[201, 200] <= 205
     assert 5 < _alpha(full)[211, 200] < 60
     assert np.abs(_alpha(fading) - .5 * _alpha(full)).max() <= 1
-    ir["elements"]["cover"]["opacity"] = .5
+    description["opacity"] = .5
     half = render(ir, [1600], target)[0]
     assert np.array_equal(half, fading)
 
@@ -647,7 +696,56 @@ def test_sidecar_reports_values_it_does_not_know(render, tmp_path, element, key,
 
 
 @pytest.mark.real_skia
+@pytest.mark.parametrize("target", ["raster", "gpu"])
+def test_ordered_layers_occlude_role_text_and_obey_half_open_windows(render, tmp_path, cover_file, target):
+    from krok_helper.subtitle_render.domain.models import SubtitleStyleScheme
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+
+    title = TitleElement(y=.5, width=.4, height=.3, scheme_name="red")
+    style = Style(custom_style_schemes={"red": SubtitleStyleScheme(
+        base_color="#FF0000", stroke_width_px=0, font_family="Arial", font_size_px=50)})
+    background = ImageElement(path=cover_file, width=1., height=1., brightness=.5)
+    overlay = replace(background.copied(), width=.8, height=.8, brightness=1., rotation=180.)
+    base = replace(NOTHING, title=title).insert(background, 1).insert(overlay)
+    parts = base.with_timing(overlay.key, LayerTiming(
+        show_mode="custom", custom_windows=((1000, 1500, 0, 0), (2000, 3000, 400, 0))))
+    ir = _ir(tmp_path, parts, song_title="HH")
+    before, over, end, halfway, again = render(ir, [999, 1000, 1500, 2200, 1000], target, style)
+    assert (before[..., 0] > 200).any() and (end[..., 0] > 200).any()
+    assert not (over[..., 0] > 30).any()  # The title is behind the image, never drawn twice.
+    x, y = WIDTH // 4, HEIGHT // 2
+    assert before[y, x, 2] == pytest.approx(128, abs=2) and over[y, x, 1] >= 250
+    assert halfway[y, x, 1] == pytest.approx(128, abs=2)
+    assert halfway[y, x, 2] == pytest.approx(64, abs=2)
+    assert np.array_equal(again, over)
+
+
+@pytest.mark.real_skia
+def test_progress_can_cover_spectrum_without_restarting_its_clock(render, tmp_path):
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
+
+    progress = ProgressElement(y=.5, height=.2, width=.8, thickness=1., time="none", marker="none",
+                               color_played="#FF0000", color_rest="#0000FF")
+    spectrum = SpectrumElement(y=.5, width=.8, shape="bar", thickness=1., minimum=.5, paint="solid",
+                               color_a="#00FF00", color_b="#00FF00")
+    base = replace(NOTHING, progress=progress, spectrum=spectrum)
+    ordered = replace(base, order=("progress", "spectrum", "cover", "title"))
+    timed = ordered.with_timing("progress", LayerTiming(show_mode="head", head_offset_ms=2000, duration_ms=1000,
+                                                      fade_in_ms=0, fade_out_ms=0))
+    legacy = render(_ir(tmp_path, base), [2500])[0]
+    frames = render(_ir(tmp_path, timed), [1999, 2000, 2500, 3000])
+    x, y = WIDTH // 3, HEIGHT // 2
+    for image in [legacy, frames[0], frames[-1]]:
+        assert image[y, x, 1] > 230
+    for image in frames[1:3]:
+        assert image[y, x, 0] > 230
+    assert np.array_equal(render(_ir(tmp_path, ordered), [2500])[0], frames[2])
+
+
+@pytest.mark.real_skia
 def test_preview_moves_an_element_without_compiling_the_words_again(render, tmp_path) -> None:
+    from krok_helper.subtitle_render.domain.visualizer_timing import LayerTiming
     from krok_helper.subtitle_render.native.skia_incremental import _visualizer_update
 
     class Base:
@@ -659,6 +757,27 @@ def test_preview_moves_an_element_without_compiling_the_words_again(render, tmp_
     assert reusable and description["song_info"]["compiled"] and description["elements"]["spectrum"]["x"] == 0.2
     renamed = _ir(tmp_path, VisualizerElements(), song_title="Other")
     assert _visualizer_update(Base, renamed) == (False, None)
+    layered = VisualizerElements().with_timing("title", LayerTiming(show_mode="tail"))
+    placed = _ir(tmp_path, layered, song_title="Song")
+    assert _visualizer_update(Base, placed) == (False, None)  # Move the compiled title into the layer stack.
+    Base.visualizer = placed
+    timed = _ir(tmp_path, layered.with_timing("title", LayerTiming(show_mode="head")), song_title="Song")
+    reusable, description = _visualizer_update(Base, timed)
+    assert reusable and description["elements"]["layers"] == timed["elements"]["layers"]
+    assert _visualizer_update(Base, moved) == (False, None)  # Undo restores the original title placement.
+
+
+@pytest.mark.real_skia
+def test_disabling_the_added_picture_keeps_the_same_render_as_a_legacy_project(render, tmp_path):
+    from krok_helper.subtitle_render.domain.visualizer_elements import ImageElement
+
+    parts = VisualizerElements()
+    layered = parts.insert(ImageElement(enabled=False, path="unavailable.png"))
+    for times in ([0, 125, 250, 350, 1200], [3690, 3875, 3999]):
+        legacy = render(_ir(tmp_path, parts, song_title="Song"), times)
+        current = render(_ir(tmp_path, layered, song_title="Song"), times)
+        for before, after in zip(legacy, current, strict=True):
+            assert np.array_equal(before, after)
 
 
 @pytest.mark.real_skia

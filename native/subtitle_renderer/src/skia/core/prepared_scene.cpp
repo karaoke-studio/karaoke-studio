@@ -716,7 +716,9 @@ bool PreparedScene::hasContent(int tMs) const {
 void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
     canvas.clear(SK_ColorTRANSPARENT);
     // The visualizer is a full-frame layer: the subtitle viewport transform does not move it.
-    if (visualizer_ && visualizer_->visibleAt(tMs)) visualizer_->draw(canvas, tMs, float(width_), float(height_));
+    if (visualizer_ && visualizer_->visibleAt(tMs))
+        visualizer_->draw(canvas, tMs, float(width_), float(height_),
+                          [&](float alpha) { drawTitles(canvas, tMs, true, alpha); });
     if (lineBand_.image || !underlayLines_.empty()) {
         SkAutoCanvasRestore restoreBand(&canvas, !viewport_.isIdentity());
         if (!viewport_.isIdentity()) canvas.concat(viewport_);
@@ -756,15 +758,24 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
                 drawSingParticles(canvas, line.underlayParticles, tMs, front, line.vertical, {}, {}, opacity);
         }
     }
+    drawTitles(canvas, tMs, false, 1.f);
+    SkAutoCanvasRestore restore(&canvas, !viewport_.isIdentity());
+    if (!viewport_.isIdentity()) canvas.concat(viewport_);
+    for (const auto& line : lines_)
+        if (!line.title) drawTimedLine(canvas, line, tMs);
+}
+
+void PreparedScene::drawTitles(SkCanvas& canvas, int tMs, bool song, float alpha) const {
     for (const auto& line : lines_) {
         if (!line.title) break;
+        if (line.titlePlacement.visualizerLayer != song) continue;
         if (line.titleWindows.empty()) {
             drawTimedLine(canvas, line, tMs);
             continue;
         }
         float crystalProgress = 0.f;
         const auto& place = line.titlePlacement;
-        const float opacity = titleOpacity(line, tMs, &crystalProgress) * place.opacity;
+        const float opacity = titleOpacity(line, tMs, &crystalProgress) * place.opacity * alpha;
         const bool positioned = place.scale != 1.f || place.x != 0.f || place.y != 0.f;
         SkAutoCanvasRestore restoreTitle(&canvas, positioned);
         if (positioned) {
@@ -778,10 +789,6 @@ void PreparedScene::draw(SkCanvas& canvas, int tMs) const {
         }
         else drawLine(canvas, line, 0, true, opacity, tMs);
     }
-    SkAutoCanvasRestore restore(&canvas, !viewport_.isIdentity());
-    if (!viewport_.isIdentity()) canvas.concat(viewport_);
-    for (const auto& line : lines_)
-        if (!line.title) drawTimedLine(canvas, line, tMs);
 }
 
 void PreparedScene::drawTimedLine(SkCanvas& canvas, const Line& line, int tMs) const {

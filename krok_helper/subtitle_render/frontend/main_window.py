@@ -4424,7 +4424,7 @@ class SubtitleRenderWindow(QWidget):
         self._property_panel.set_spectrum_styles(SpectrumStyles(self._settings_store))
         self._property_panel.set_player_styles(PlayerStyles(self._settings_store))
         self._property_panel.trackTimingChanged.connect(self._on_track_timing_changed)
-        self._property_panel.set_visualizer_context_provider(lambda: self._title_context(include_lyrics=False))
+        self._property_panel.set_visualizer_context_provider(self._visualizer_context)
         self._property_panel.set_title_providers(
             context_provider=self._title_context,
             blank_provider=self._new_title_entry_defaults,
@@ -5668,10 +5668,20 @@ class SubtitleRenderWindow(QWidget):
             self._property_panel.follow_visualizer_background()
 
     def _record_visualizer_undo(self, previous, current) -> None:
-        changed = frozenset(self._style_diff_paths(*(asdict(value) if value else {} for value in (previous, current))))
+        def snapshot(config):
+            if not config:
+                return {}
+            data = asdict(config)
+            # Keep consecutive adjustments to different layers separate in the undo stack.
+            parts = data["elements"]
+            parts["images"] = {p["key"]: p for p in parts["images"]}
+            parts["timings"] = dict(parts["timings"])
+            return data
+
+        changed = frozenset(self._style_diff_paths(snapshot(previous), snapshot(current), depth=5))
         now = time.monotonic()
         top = self._undo_stack[-1] if self._undo_stack else None
-        if (top is not None and top[0] == "visualizer" and top[3] == changed
+        if ("elements.order" not in changed and top is not None and top[0] == "visualizer" and top[3] == changed
                 and now - top[4] <= self._STYLE_UNDO_MERGE_WINDOW_S):
             # 长按方向键、连点数值是同一步。
             if top[1] == current:
@@ -7709,7 +7719,8 @@ class SubtitleRenderWindow(QWidget):
             return
         roll_plan = self._current_roll_plan()
         start_ms = roll_plan.pre_ms if roll_plan.active else 0
-        end_ms = roll_plan.main_end_ms if roll_plan.active else None
+        # Use the same ceiling as export, including when the decoder reports a longer tail.
+        end_ms = roll_plan.main_end_ms if roll_plan.active else self._current_export_duration_ms() or None
         request = (config.normalized(), str(audio), start_ms, end_ms)
         if request == getattr(self, "_audio_visualizer_request", None):
             return
@@ -8331,6 +8342,14 @@ class SubtitleRenderWindow(QWidget):
         if index is None or not 0 <= index < len(overlays):
             return None
         return overlays[index]
+
+    def _visualizer_context(self) -> TitleContext:
+        context = self._title_context(include_lyrics=False)
+        if self._audio_info is not None and self._audio_info.duration > 0:
+            # Video or lyrics can outlive the song. Layer intervals use the audio clock.
+            end = context.lead_in_ms + round(self._audio_info.duration * 1000)
+            return replace(context, duration_ms=min(context.duration_ms or end, end))
+        return context
 
     def _title_context(self, *, include_lyrics: bool = True) -> TitleContext:
         """标题页显示的歌词、时长和背景；时间都换到标题的时间轴上。"""

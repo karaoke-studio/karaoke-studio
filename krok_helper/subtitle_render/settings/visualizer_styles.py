@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 _VERSION = 1
-_MAX_BYTES = 64 * 1024
 
 
 def style_name(name: str) -> str:
@@ -19,6 +18,7 @@ def style_name(name: str) -> str:
 
 class NamedStyle:
     format_id: str
+    max_bytes = 64 * 1024
 
     def encode(self) -> bytes:
         payload = {"format": self.format_id, "version": _VERSION, **self.row()}
@@ -27,8 +27,8 @@ class NamedStyle:
     @classmethod
     def load_file(cls, path: Path):
         with path.open("rb") as file:
-            data = file.read(_MAX_BYTES + 1)
-        if len(data) > _MAX_BYTES:
+            data = file.read(cls.max_bytes + 1)
+        if len(data) > cls.max_bytes:
             raise ValueError("size")
         row = json.loads(data.decode("utf-8-sig"))
         if (not isinstance(row, dict) or row.get("format") != cls.format_id

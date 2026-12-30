@@ -3,8 +3,10 @@
 // name, each in a box of its own on the project's background. Colours are painted as they are
 // rather than added as light, so they read on bright pictures as well as on dark ones.
 #include "include/core/SkColor.h"
+#include "include/core/SkImage.h"
 
 #include <optional>
+#include <vector>
 
 namespace subtitle::skia {
 // Centre and size, in shares of the frame.
@@ -70,10 +72,26 @@ struct TitleElement {
     float opacity = 1.f;
 };
 
+struct ImageElement {
+    ElementBox box;
+    sk_sp<SkImage> image;
+    float rotation = 0.f, opacity = 1.f, brightness = 1.f;
+    float shadowStrength = 0.f, shadowBlur = 25.f, shadowOffset = 8.f;
+};
+
+struct VisualizerLayer {
+    enum class Kind { Cover, Title, Progress, Spectrum, Image };
+    struct Window { int startMs, endMs, fadeInMs, fadeOutMs; };
+    Kind kind;
+    std::vector<Window> windows;
+    std::optional<ImageElement> picture;
+};
+
 struct VisualizerElements {
     std::optional<SpectrumElement> spectrum;
     std::optional<ProgressElement> progress;
     std::optional<CoverElement> cover;
     std::optional<TitleElement> title;
+    std::vector<VisualizerLayer> layers; // Back to front. Empty for the original fixed composition.
 };
 } // namespace subtitle::skia

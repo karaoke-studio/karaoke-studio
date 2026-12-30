@@ -321,7 +321,8 @@ void drawPlayerCover(SkCanvas& canvas, const CoverElement& cover, const AudioVis
                      int tMs, const SkRect& box, float scale);
 
 // The spectrum, progress bar, cover and song name the user has placed on the picture.
-void drawElements(SkCanvas& canvas, const AudioVisualizer& visualizer, int tMs, float width, float height, float alpha);
+void drawElements(SkCanvas& canvas, const AudioVisualizer& visualizer, int tMs, float width, float height, float alpha,
+                  const AudioVisualizer::DrawSong& song);
 
 void drawNeonRing(SkCanvas& canvas, const AudioVisualizer& visualizer, const VisualizerFrame& frame, int tMs,
                   float width, float height, float alpha);

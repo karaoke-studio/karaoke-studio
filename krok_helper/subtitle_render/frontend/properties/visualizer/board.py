@@ -1,15 +1,16 @@
-"""音频可视化视图：画面在左，四个元件的设置在右，窄了就上下排；也可以换成整屏动画。"""
+"""音频可视化视图：画面在左，图层和设置在右，窄了就上下排；也可以换成整屏动画。"""
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPixmap
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtGui import QColor, QImageReader, QPainter, QPixmap
+from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from ....domain.audio_visualizer import (
     MODE_ELEMENTS, MODE_SCENE, AudioVisualizerConfig, new_visualizer_config, with_edited_song,
@@ -18,9 +19,10 @@ from ....domain.models import Style
 from ....domain.player_scenes import PLAYER_THEMES, player_elements
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, VISUALIZER_ELEMENTS, VisualizerElements,
-    PLAYER_COVERS, cover_aspect, fitted, with_spectrum_style,
+    ImageElement, PLAYER_COVERS, cover_aspect, fitted, with_spectrum_style,
 )
 from ....engine.value_signature import value_signature
+from ...dialogs.fluent_dialogs import fluent_error
 from ...widgets.theme import palette, themed
 from ..controls.effect_fields import EffectSection
 from ..controls.layout import SideBySide, plain_property_card
@@ -28,16 +30,17 @@ from ..controls.skia_thumbnail_service import SkiaThumbnailSlot
 from ..controls.widgets import PillSelector, ToggleSwitch, style_pills
 from ..layout_preview import BackgroundStill
 from ..pages.background import TWO_COLUMNS
-from ..text import bind
+from ..text import bind, t
 from ..titles.board import TitleContext
 from ..titles.settings import small_button
 from .backdrop import BackdropControls
 from .canvas import Frame, Picture
 from .clips import THUMB_SIZE, PictureLine, centered, element_clip, picture_width, player_clip, style_clip
 from .colors import FOLLOWING, follow_background, frame_pixels, scene_inks
+from .layer_time import LayerTime
 from .library import PlayerLibrary, SpectrumLibrary
 from .players import PlayerGallery
-from .settings import CoverSettings, ProgressSettings, SpectrumSettings, TitleSettings
+from .settings import CoverSettings, ImageSettings, ProgressSettings, SpectrumSettings, TitleSettings
 from .stage import ElementTabs, VisualizerStage
 from .styles import StyleEntry, StyleStrip
 
@@ -94,11 +97,8 @@ class VisualizerBoard(QWidget):
         self._stage_slot.installEventFilter(self)
         self._behind = BackgroundStill(self)
         self._behind.ready.connect(self._background_ready)
-        canvas = self.stage.canvas
-        self._slots = {name: SkiaThumbnailSlot(canvas) for name in VISUALIZER_ELEMENTS}
+        self._slots: dict[str, SkiaThumbnailSlot] = {}
         self.line = PictureLine(self)
-        for slot in self._slots.values():
-            self.line.serve(slot)
         self._connect()
         self._show()
 
@@ -151,9 +151,13 @@ class VisualizerBoard(QWidget):
         column.setSpacing(10)
         self.tabs = ElementTabs(view)
         column.addWidget(self.tabs)
+        self.time = LayerTime(view)
+        self.time.hide()
+        column.addWidget(self.time)
         self.settings = {
             ELEMENT_SPECTRUM: SpectrumSettings(self._host, view), ELEMENT_PROGRESS: ProgressSettings(self._host, view),
             ELEMENT_COVER: CoverSettings(self._host, view), ELEMENT_TITLE: TitleSettings(self._host, view),
+            "image": ImageSettings(self._host, view),
         }
         self.style_card = EffectSection("频谱样式", view)
         self.styles = StyleStrip(self.style_card)
@@ -173,15 +177,23 @@ class VisualizerBoard(QWidget):
         self.mode.changed.connect(self._change_mode)
         self.tabs.picked.connect(self.select)
         self.tabs.toggled.connect(self._toggle_element)
+        self.tabs.moved.connect(self._move_layer)
+        self.tabs.timingRequested.connect(self._toggle_time)
+        self.tabs.insertRequested.connect(self._browse_images)
+        self.tabs.deleteRequested.connect(self._delete_image)
+        self.time.changed.connect(lambda key, time: self._edit(elements=self.elements.with_timing(key, time)))
         self.players.picked.connect(self._pick_player)
         self.players.opened.connect(self._redraw.start)
         self.styles.picked.connect(self._pick_style)
         for name, section in self.settings.items():
-            section.changed.connect(lambda values, final, key=name: self._change(key, values, final))
+            section.changed.connect(lambda values, final, key=name: self._change(
+                self.current if key == "image" else key, values, final))
             section.songChanged.connect(lambda values: self._edit(**values))
             section.followToggled.connect(self._set_follow)
             section.sizeReset.connect(self._reset_size)
         self.settings[ELEMENT_COVER].browseRequested.connect(self.coverBrowseRequested)
+        self.settings["image"].browseRequested.connect(lambda: self._browse_images(self.current))
+        self.settings["image"].duplicateRequested.connect(self._duplicate_image)
         canvas = self.stage.canvas
         canvas.picked.connect(self.select)
         canvas.changed.connect(self._drag)
@@ -251,13 +263,13 @@ class VisualizerBoard(QWidget):
             self._trial = None
             self._edit_element(name, values)
         else:
-            self._trial = replace(self.elements, **{name: replace(getattr(self.elements, name), **values)})
+            self._trial = self.elements.with_part(name, replace(self.elements.part(name), **values))
         self.stage.canvas.show_elements(self.current, self._trial or self.elements)
         if not self._redraw.isActive():
             self._redraw.start()
 
     def _edit_element(self, name: str, values: dict[str, Any]) -> None:
-        before = getattr(self.elements, name)
+        before = self.elements.part(name)
         part = replace(before, **values)
         if name == ELEMENT_SPECTRUM and part.layout != before.layout:
             part = fitted(part, self._aspect())
@@ -269,7 +281,7 @@ class VisualizerBoard(QWidget):
             width = part.height * cover_aspect(part.shape) / self._aspect()
             scale = min(1., max(.9, before.width) / width)
             part = replace(part, width=width * scale, height=part.height * scale)
-        elements = replace(self.elements, **{name: part})
+        elements = self.elements.with_part(name, part)
         if any(field in values for field in FOLLOWING.get(name, ())):
             elements = replace(elements, follow_background=False)
         self._edit(elements=elements)
@@ -278,9 +290,75 @@ class VisualizerBoard(QWidget):
         return self._size[0] / max(self._size[1], 1)
 
     def _toggle_element(self, name: str, on: bool) -> None:
+        self.flush()
         self.current = name
         self._edit_element(name, {"enabled": on})
+
+    def _move_layer(self, name, index):
+        self.flush()
+        order = list(self.elements.order)
+        order.remove(name)
+        order.insert(index, name)
+        self.current = name
+        self._edit(elements=replace(self.elements, order=tuple(order)))
+
+    def _toggle_time(self, name):
+        opening = name != self.current or self.time.isHidden()
+        self.select(name)
+        self.time.setVisible(opening)
         self._show()
+
+    def _image_size(self, path, width=None):
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if not reader.canRead() or size.isEmpty() or max(size.width(), size.height()) > 16384:
+            return None
+        if reader.transformation().value & 4:  # A quarter turn in the image metadata.
+            size.transpose()
+        w, h = size.width() / self._size[0], size.height() / self._size[1]
+        scale = min(1., 1. / max(w, h)) if width is None else min(width / w, 4. / max(w, h))
+        return dict(width=w * scale, height=h * scale)
+
+    def _browse_images(self, key=None):
+        self.flush()
+        types = t("图片 (*.png *.jpg *.jpeg *.webp)")
+        if key:
+            old = self.elements.part(key)
+            path, _ = QFileDialog.getOpenFileName(self, t("替换图片…"), str(Path(old.path).parent), types)
+            paths = [path] if path else []
+        else:
+            paths, _ = QFileDialog.getOpenFileNames(self, t("插入图片"), "", types)
+        if not paths:
+            return
+        parts = self.elements
+        for path in reversed(paths):
+            size = self._image_size(path, old.width if key else None)
+            if not size:
+                fluent_error(self, t("插入图片"), t("无法读取图片或图片过大：{path}", path=path))
+                return
+            if key:
+                self._edit_element(key, dict(path=path, **(size if old.lock_aspect else {})))
+                return
+            image = ImageElement(path=path, **size)
+            parts = parts.insert(image)
+        self.current = parts.order[0]
+        self._edit(elements=parts)
+
+    def _duplicate_image(self):
+        self.flush()
+        key = self.current
+        copy = self.elements.part(key).copied()
+        elements = self.elements.insert(copy, self.elements.order.index(key))
+        self.current = copy.key
+        self._edit(elements=elements.with_timing(copy.key, elements.timing(key)))
+
+    def _delete_image(self, key):
+        self.flush()
+        elements = self.elements.remove_image(key)
+        if self.current == key:
+            self.current = elements.order[min(self.elements.order.index(key), len(elements.order) - 1)]
+        self._edit(elements=elements)
 
     def _pick_player(self, scene: str) -> None:
         self.flush()
@@ -288,7 +366,7 @@ class VisualizerBoard(QWidget):
             return
         self.player_library.last_choice = scene
         config = self._player_config(scene)
-        if not getattr(config.elements, self.current).enabled:
+        if self.current not in config.elements.order or not config.elements.part(self.current).enabled:
             self.current = next((name for name in VISUALIZER_ELEMENTS if getattr(config.elements, name).enabled),
                                 ELEMENT_SPECTRUM)
         self._edit(enabled=True, mode=MODE_ELEMENTS, elements=config.elements,
@@ -316,7 +394,11 @@ class VisualizerBoard(QWidget):
         self.styles.set_chosen(self._chosen_style())
 
     def _reset_size(self) -> None:
-        part = getattr(self.elements, self.current)
+        part = self.elements.part(self.current)
+        if isinstance(part, ImageElement):
+            if size := self._image_size(part.path):
+                self._edit_element(self.current, size)
+            return
         if self.current == ELEMENT_SPECTRUM:
             wanted = fitted(part, self._aspect())
         else:
@@ -350,17 +432,23 @@ class VisualizerBoard(QWidget):
             self.coverBrowseRequested.emit()
         elif name == ELEMENT_TITLE:
             self.settings[ELEMENT_TITLE].edit_text()
+        elif name not in VISUALIZER_ELEMENTS:
+            self._browse_images(name)
 
     def _drag(self, name: str, values: dict[str, float], final: bool) -> None:
         if final:
             self._edit_element(name, values)
         else:
-            self._show_settings(replace(getattr(self.elements, name), **values))
+            if name in self.elements.order:
+                self._show_settings(replace(self.elements.part(name), **values))
 
     # ------------------------------------------------------------------ showing
 
     def _show(self) -> None:
         config, free = self.config, self.config.mode == MODE_ELEMENTS
+        if self.current not in self.elements.order:
+            self.current = self.elements.order[0]
+        self._sync_slots()
         self.enabled.blockSignals(True)
         self.enabled.setChecked(config.enabled)
         self.enabled.blockSignals(False)
@@ -371,16 +459,19 @@ class VisualizerBoard(QWidget):
         for widget in (self._stage_slot, self.stage, self.tabs):
             widget.setVisible(shown)
         for name, section in self.settings.items():
-            section.setVisible(shown and name == self.current)
+            section.setVisible(shown and name == self._section_key())
         self.style_card.setVisible(not config.enabled or self.current == ELEMENT_SPECTRUM)
         self.library.save_button.setEnabled(shown)
         self.library.export_button.setEnabled(shown)
         self._show_scene(not free)
         self.player_library.sync()
-        self.tabs.show_elements(self.current, config.elements)
+        if not shown:
+            self.time.hide()
+        self.tabs.show_elements(self.current, config.elements, not self.time.isHidden())
+        self._sync_time()
         self.stage.canvas.show_elements(self.current, config.elements)
         self.styles.set_chosen(self._chosen_style())
-        self._show_settings(getattr(config.elements, self.current))
+        self._show_settings(config.elements.part(self.current))
         self._place_stage()
         self._redraw.start()
         if not shown:
@@ -389,8 +480,16 @@ class VisualizerBoard(QWidget):
     def _chosen_style(self) -> str:
         return self.library.chosen() if self.config.enabled else ""
 
+    def _section_key(self):
+        return self.current if self.current in VISUALIZER_ELEMENTS else "image"
+
+    def _sync_time(self):
+        if not self.time.isHidden():
+            self.time.show_layer(self.current, self.elements.timing(self.current),
+                                 self.context.duration_ms - self.context.lead_in_ms)
+
     def _show_settings(self, part) -> None:
-        section = self.settings[self.current]
+        section = self.settings[self._section_key()]
         section.show_part(part, follow=self.elements.follow_background, size=self._size)
         section.show_song(self.config)
 
@@ -441,10 +540,25 @@ class VisualizerBoard(QWidget):
         if self.context_provider is None:
             return
         self.context = self.context_provider()
+        self._sync_time()
         source = self.context.background
         if source != self._behind.source:
             self._pixels = None
         self._behind.set_source(source, self.context.ffmpeg_dir)
+
+    def _sync_slots(self):
+        canvas = self.stage.canvas
+        removed = self._slots.keys() - set(self.elements.order)
+        for name in removed:
+            slot = self._slots.pop(name)
+            self.line.discard(slot)
+            slot.clear()
+            slot.deleteLater()
+            canvas.set_picture(name, None)
+        for name in self.elements.order:
+            if name not in self._slots:
+                self._slots[name] = SkiaThumbnailSlot(canvas)
+                self.line.serve(self._slots[name])
 
     def _draw(self) -> None:
         if not self.isVisible():
@@ -470,8 +584,8 @@ class VisualizerBoard(QWidget):
         pixels = canvas.screen()[0].width() * canvas.devicePixelRatioF()
         wanted = []
         config = replace(self.config, elements=self._trial or self.elements)
-        for name in sorted(VISUALIZER_ELEMENTS, key=lambda name: name != self.current):
-            part = getattr(config.elements, name)
+        for name in sorted(config.elements.order, key=lambda name: name != self.current):
+            part = config.elements.part(name)
             visible = name != ELEMENT_COVER or self.config.cover_image or part.shape in PLAYER_COVERS
             needed = (part.enabled or name == self.current) and visible
             if not needed:

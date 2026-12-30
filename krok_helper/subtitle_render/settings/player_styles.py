@@ -1,8 +1,9 @@
-"""A player template stores appearance, never song text, per-letter assignments or file paths."""
+"""Player templates retain overlay artwork, never the song text, cover or per-letter assignments."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from math import isfinite
+from pathlib import Path, PureWindowsPath
 
 from ..domain.audio_visualizer import AudioVisualizerConfig
 from ..domain.models import TITLE_SCHEME_NAME, before_stroke_style
@@ -33,6 +34,7 @@ def _same_values(saved, clean):
 @dataclass(frozen=True)
 class PlayerStyle(NamedStyle):
     format_id = "lin-k.player"
+    max_bytes = 4 * 1024 * 1024  # Multiple pictures and per-layer time intervals.
     name: str
     elements: VisualizerElements
     aspect: float
@@ -56,6 +58,23 @@ class PlayerStyle(NamedStyle):
         del parts["title"]["char_role_labels"]
         return {"name": self.name, "aspect": self.aspect, "elements": parts,
                 "info_font": self.info_font, "info_bold": self.info_bold}
+
+    def encode(self) -> bytes:
+        # Local library entries retain their artwork. Shared JSON refers only to adjacent files.
+        images = tuple(replace(p, path=Path(p.path).name) for p in self.elements.images)
+        return NamedStyle.encode(replace(self, elements=replace(self.elements, images=images)))
+
+    @classmethod
+    def load_file(cls, path: Path):
+        item = super().load_file(path)
+        images = []
+        for image in item.elements.images:
+            name = image.path
+            if (name != PureWindowsPath(name).name or ":" in name or
+                    Path(name).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp")):
+                raise ValueError("image")
+            images.append(replace(image, path=str(path.parent / name)))
+        return replace(item, elements=replace(item.elements, images=tuple(images)))
 
     @classmethod
     def parse(cls, row):
@@ -81,10 +100,6 @@ class PlayerStyle(NamedStyle):
         parts = self.elements
         if self.aspect == aspect:
             return parts
-        scene = player_scene_of(parts, self.aspect)
-        if scene:
-            return player_elements(scene, aspect, parts)
-
         def fit(part):
             width = part.width * self.aspect / aspect
             # A side-aligned jacket must not be cut off when a wide layout is
@@ -93,11 +108,23 @@ class PlayerStyle(NamedStyle):
             scale = min(1., max(min(.9, room), part.width) / width)
             return replace(part, width=width * scale, height=part.height * scale)
 
+        parts = replace(parts, images=tuple(fit(p) if p.lock_aspect else p for p in parts.images))
+        scene = player_scene_of(parts, self.aspect)
+        if scene:
+            return player_elements(scene, aspect, parts)
         spectrum = parts.spectrum if parts.spectrum.layout == "line" else fit(parts.spectrum)
         return replace(parts, spectrum=spectrum, cover=fit(parts.cover)).normalized()
 
     def apply(self, current: AudioVisualizerConfig, aspect: float, style) -> AudioVisualizerConfig:
         parts = self.placed(aspect)
+        if not parts.images and current.elements.images:
+            # Applying an older template must not discard project-specific artwork.
+            builtin = iter(parts.order)
+            keys = {p.key for p in current.elements.images}
+            order = tuple(k if k in keys else next(builtin) for k in current.elements.order)
+            times = tuple(pair for pair in current.elements.timings if pair[0] in keys)
+            parts = replace(parts, order=order, images=current.elements.images,
+                            timings=tuple(sorted(parts.timings + times)))
         song = current.elements.title
         scheme = parts.title.scheme_name
         look = parts.title.scene_style

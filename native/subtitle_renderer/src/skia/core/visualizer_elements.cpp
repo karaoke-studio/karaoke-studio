@@ -483,6 +483,39 @@ void drawProgress(SkCanvas& canvas, const ProgressElement& progress, const Audio
 
 // ------------------------------------------------------------------ cover and title
 
+// Apply the shadow to the finished alpha silhouette, in screen space even for rotated images.
+template <class Artwork>
+void saveArtwork(SkCanvas& canvas, const Artwork& art, float unit, float alpha, const SkRect* bounds) {
+    SkPaint layer;
+    if (art.shadowStrength > 0.f) {
+        const float sigma = .5f * art.shadowBlur * unit;
+        layer.setImageFilter(SkImageFilters::DropShadow(0.f, art.shadowOffset * unit, sigma, sigma,
+                                                        SkColor4f{0, 0, 0, art.shadowStrength}, nullptr, nullptr));
+    }
+    if (art.brightness != 1.f) {
+        SkColorMatrix gain;
+        gain.setScale(art.brightness, art.brightness, art.brightness);
+        layer.setColorFilter(SkColorFilters::Matrix(gain));
+    }
+    layer.setAlphaf(alpha);
+    canvas.saveLayer(bounds, &layer);
+}
+
+void drawPicture(SkCanvas& canvas, const ImageElement& art, float width, float height, float alpha) {
+    const SkRect box = frameRect(art.box, width, height);
+    SkAutoCanvasRestore restore(&canvas, true);
+    if (art.shadowStrength > 0.f || art.brightness != 1.f) {
+        const auto bounds = SkMatrix::RotateDeg(art.rotation, box.center()).mapRect(box).makeOutset(2.f, 2.f);
+        saveArtwork(canvas, art, box.height() / 400.f, alpha, &bounds);
+        alpha = 1.f;
+    }
+    canvas.rotate(art.rotation, box.centerX(), box.centerY());
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setAlphaf(alpha);
+    canvas.drawImageRect(art.image.get(), box, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear), &paint);
+}
+
 void drawCoverElement(SkCanvas& canvas, const CoverElement& cover, const AudioVisualizer& visualizer, int tMs,
                       float width, float height, float alpha) {
     const SkRect box = frameRect(cover.box, width, height);
@@ -494,24 +527,11 @@ void drawCoverElement(SkCanvas& canvas, const CoverElement& cover, const AudioVi
 
     SkAutoCanvasRestore restore(&canvas, true);
     if (cover.shadowStrength > 0.f || cover.brightness != 1.f) {
-        // The finished artwork (including the rim, cutouts and moving parts) casts one shadow.
-        // Keep the layer outside local rotations so the shadow always falls down the screen.
-        SkPaint layer;
-        if (cover.shadowStrength > 0.f) {
-            const float sigma = .5f * cover.shadowBlur * unit;
-            layer.setImageFilter(SkImageFilters::DropShadow(0.f, cover.shadowOffset * unit, sigma, sigma,
-                                                            SkColor4f{0, 0, 0, cover.shadowStrength}, nullptr, nullptr));
-        }
-        if (cover.brightness != 1.f) {
-            SkColorMatrix gain;
-            gain.setScale(cover.brightness, cover.brightness, cover.brightness);
-            layer.setColorFilter(SkColorFilters::Matrix(gain));
-        }
-        layer.setAlphaf(alpha);
         // Edge strokes, e.g. the fan's outer arc, can extend past the nominal artwork box.
         // Only bound the input. Skia expands the output for the offset and blur.
         const float pad = 4.f * unit + 2.f;
-        canvas.saveLayer(box.makeOutset(pad, pad), &layer);
+        const auto bounds = box.makeOutset(pad, pad);
+        saveArtwork(canvas, cover, unit, alpha, &bounds);
         alpha = 1.f;
     } else if (alpha < 1.f && (playerArt || cover.border > 0.f)) {
         canvas.saveLayerAlphaf(playerArt ? &box : nullptr, alpha);
@@ -574,16 +594,50 @@ void drawTitle(SkCanvas& canvas, const TitleElement& title, const SongInfo& info
 }
 } // namespace
 
-void drawElements(SkCanvas& canvas, const AudioVisualizer& visualizer, int tMs, float width, float height, float alpha) {
+void drawElements(SkCanvas& canvas, const AudioVisualizer& visualizer, int tMs, float width, float height,
+                  float originalAlpha, const AudioVisualizer::DrawSong& song) {
     const VisualizerElements& elements = *visualizer.elements;
-    if (elements.cover)
-        drawCoverElement(canvas, *elements.cover, visualizer, tMs, width, height, alpha * elements.cover->opacity);
-    if (elements.title && visualizer.info)
-        drawTitle(canvas, *elements.title, *visualizer.info, width, height, alpha * elements.title->opacity);
-    if (elements.progress)
-        drawProgress(canvas, *elements.progress, visualizer, tMs, width, height, alpha * elements.progress->opacity);
-    if (elements.spectrum)
-        drawSpectrum(canvas, *elements.spectrum, *visualizer.features, double(tMs - visualizer.startMs), width, height,
-                     alpha * elements.spectrum->opacity);
+    using Kind = VisualizerLayer::Kind;
+    const auto draw = [&](Kind kind, float alpha, const ImageElement* picture = nullptr) {
+        if (alpha <= 0.f) return;
+        switch (kind) {
+        case Kind::Cover:
+            if (elements.cover)
+                drawCoverElement(canvas, *elements.cover, visualizer, tMs, width, height, alpha * elements.cover->opacity);
+            break;
+        case Kind::Title:
+            if (elements.title && visualizer.info)
+                drawTitle(canvas, *elements.title, *visualizer.info, width, height, alpha * elements.title->opacity);
+            else if (song) song(alpha);
+            break;
+        case Kind::Progress:
+            if (elements.progress)
+                drawProgress(canvas, *elements.progress, visualizer, tMs, width, height, alpha * elements.progress->opacity);
+            break;
+        case Kind::Spectrum:
+            if (elements.spectrum)
+                drawSpectrum(canvas, *elements.spectrum, *visualizer.features, double(tMs - visualizer.startMs),
+                             width, height, alpha * elements.spectrum->opacity);
+            break;
+        case Kind::Image:
+            if (picture) drawPicture(canvas, *picture, width, height, alpha * picture->opacity);
+            break;
+        }
+    };
+    if (elements.layers.empty()) {
+        for (const auto kind : {Kind::Cover, Kind::Title, Kind::Progress, Kind::Spectrum})
+            draw(kind, originalAlpha);
+        return;
+    }
+    for (const auto& layer : elements.layers) {
+        float alpha = 0.f;
+        for (const auto& window : layer.windows) {
+            if (tMs < window.startMs || tMs >= window.endMs) continue;
+            const float head = window.fadeInMs ? float(tMs - window.startMs) / window.fadeInMs : 1.f;
+            const float tail = window.fadeOutMs ? float(window.endMs - tMs) / window.fadeOutMs : 1.f;
+            alpha = std::max(alpha, std::min({1.f, head, tail}));
+        }
+        draw(layer.kind, alpha, layer.picture ? &*layer.picture : nullptr);
+    }
 }
 } // namespace subtitle::skia::viz

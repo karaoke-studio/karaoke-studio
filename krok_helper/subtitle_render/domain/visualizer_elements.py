@@ -1,4 +1,4 @@
-"""可以自由摆放的可视化元件：频谱、进度条、封面、歌名歌手。
+"""可以自由摆放的可视化元件：频谱、进度条、封面、歌名歌手和图片。
 
 整屏动画（``audio_visualizer`` 里的预设）自带构图；这里的元件各有自己的位置和大小，
 画在工程背景上，不带底图。位置与大小都是占画面宽、高的比例，换分辨率不必重排。
@@ -12,6 +12,9 @@ import re
 from dataclasses import asdict, dataclass, field, fields, replace
 from math import isfinite
 from typing import Any, Callable, Mapping, TypeVar
+from uuid import uuid4
+
+from .visualizer_timing import LayerTiming
 
 _WIDESCREEN = 16 / 9
 MIN_FREQ_RATIO = 2.0
@@ -21,6 +24,8 @@ ELEMENT_PROGRESS = "progress"
 ELEMENT_COVER = "cover"
 ELEMENT_TITLE = "title"
 VISUALIZER_ELEMENTS = (ELEMENT_SPECTRUM, ELEMENT_PROGRESS, ELEMENT_COVER, ELEMENT_TITLE)
+DEFAULT_ORDER = (ELEMENT_TITLE, ELEMENT_SPECTRUM, ELEMENT_PROGRESS, ELEMENT_COVER)
+"""从上到下。旧工程的歌名由标题管线叠在其余三个元件上方。"""
 
 SPECTRUM_SHAPES = ("pill", "bar", "segment", "dot", "line", "area")
 SPECTRUM_LAYOUTS = ("line", "arch", "ring")
@@ -62,6 +67,8 @@ def _color(default: str) -> Any:
 
 def _clean(spec: Any, value: object) -> Any:
     default = spec.default
+    if spec.name in ("key", "path"):
+        return value if isinstance(value, str) and "\0" not in value else ""
     if isinstance(default, bool):
         return value if isinstance(value, bool) else default
     if "options" in spec.metadata:
@@ -195,6 +202,27 @@ class TitleElement:
 
 
 @dataclass(frozen=True)
+class ImageElement:
+    key: str = field(default_factory=lambda: "image_" + uuid4().hex)
+    path: str = ""
+    enabled: bool = True
+    x: float = _number(.5, 0., 1.)
+    y: float = _number(.5, 0., 1.)
+    width: float = _number(.25, .001, 4.)
+    height: float = _number(.25, .001, 4.)
+    rotation: float = _number(0., -180., 180.)
+    lock_aspect: bool = True
+    opacity: float = _number(1., 0., 1.)
+    brightness: float = _number(1., 0., 2.)
+    shadow_strength: float = _number(0., 0., 1.)
+    shadow_blur: int = _number(25, 0, 100)
+    shadow_offset: int = _number(8, 0, 100)
+
+    def copied(self) -> ImageElement:
+        return replace(self, key="image_" + uuid4().hex)
+
+
+@dataclass(frozen=True)
 class VisualizerElements:
     spectrum: SpectrumElement = SpectrumElement()
     progress: ProgressElement = ProgressElement()
@@ -202,6 +230,39 @@ class VisualizerElements:
     title: TitleElement = TitleElement()
     follow_background: bool = True
     """颜色由背景推出；用户自己选过颜色后关闭。"""
+    images: tuple[ImageElement, ...] = ()
+    order: tuple[str, ...] = DEFAULT_ORDER
+    timings: tuple[tuple[str, LayerTiming], ...] = ()
+
+    def part(self, key: str):
+        if key in VISUALIZER_ELEMENTS:
+            return getattr(self, key)
+        return next(image for image in self.images if image.key == key)
+
+    def with_part(self, key: str, part) -> VisualizerElements:
+        if key in VISUALIZER_ELEMENTS:
+            return replace(self, **{key: part})
+        return replace(self, images=tuple(part if p.key == key else p for p in self.images))
+
+    def timing(self, key: str) -> LayerTiming:
+        return dict(self.timings).get(key, LayerTiming.default(key))
+
+    def with_timing(self, key: str, timing: LayerTiming) -> VisualizerElements:
+        saved = dict(self.timings)
+        if timing == LayerTiming.default(key):
+            saved.pop(key, None)
+        else:
+            saved[key] = timing
+        return replace(self, timings=tuple(sorted(saved.items())))
+
+    def insert(self, image: ImageElement, index: int = 0) -> VisualizerElements:
+        order = self.order[:index] + (image.key,) + self.order[index:]
+        return replace(self, images=(*self.images, image), order=order)
+
+    def remove_image(self, key: str) -> VisualizerElements:
+        return replace(self, images=tuple(p for p in self.images if p.key != key),
+                       order=tuple(k for k in self.order if k != key),
+                       timings=tuple(pair for pair in self.timings if pair[0] != key))
 
     def normalized(self) -> "VisualizerElements":
         parts = {}
@@ -212,7 +273,17 @@ class VisualizerElements:
         spectrum = parts[ELEMENT_SPECTRUM]
         parts[ELEMENT_SPECTRUM] = replace(
             spectrum, high_hz=max(spectrum.high_hz, spectrum.low_hz * MIN_FREQ_RATIO))
-        return VisualizerElements(**parts, follow_background=self.follow_background is not False)
+        images = {}
+        for image in self.images:
+            part = _read(ImageElement, lambda k: getattr(image, k, None))
+            if re.fullmatch(r"image_[a-zA-Z0-9_-]{1,64}", part.key) and part.path:
+                images.setdefault(part.key, part)
+        keys = (*DEFAULT_ORDER, *images)
+        order = tuple(dict.fromkeys(key for key in (*self.order, *keys) if isinstance(key, str) and key in keys))
+        timings = tuple(sorted((k, v) for k, v in dict(self.timings).items()
+                               if k in keys and v != LayerTiming.default(k)))
+        return VisualizerElements(**parts, follow_background=self.follow_background is not False,
+                                  images=tuple(images.values()), order=order, timings=timings)
 
 
 _DEFAULTS: dict[str, Any] = {
@@ -224,7 +295,15 @@ _DEFAULTS: dict[str, Any] = {
 
 
 def elements_to_dict(elements: VisualizerElements) -> dict[str, Any]:
-    data = asdict(elements.normalized())
+    elements = elements.normalized()
+    data = {name: asdict(elements.part(name)) for name in VISUALIZER_ELEMENTS}
+    data["follow_background"] = elements.follow_background
+    if elements.images:
+        data["images"] = [asdict(image) for image in elements.images]
+    if elements.order != DEFAULT_ORDER:
+        data["order"] = list(elements.order)
+    if elements.timings:
+        data["timings"] = {key: timing.to_dict() for key, timing in elements.timings}
     if data["title"]["scene_style"] is None:
         del data["title"]["scene_style"]
     return data
@@ -243,6 +322,13 @@ def elements_from_dict(payload: object) -> VisualizerElements:
 
         title = parts[ELEMENT_TITLE]
         parts[ELEMENT_TITLE] = replace(title, scene_style=clean_player_title(title.scene_style))
+    images, order, timings = (payload.get(key) for key in ("images", "order", "timings"))
+    if isinstance(images, (list, tuple)):
+        parts["images"] = tuple(_read(ImageElement, row.get) for row in images if isinstance(row, Mapping))
+    if isinstance(order, (list, tuple)):
+        parts["order"] = tuple(order)
+    if isinstance(timings, Mapping):
+        parts["timings"] = tuple((k, LayerTiming.read(v)) for k, v in timings.items() if isinstance(v, Mapping))
     return VisualizerElements(**parts, follow_background=payload.get("follow_background") is not False).normalized()
 
 
@@ -311,6 +397,8 @@ def frequency_range_of(spectrum: SpectrumElement) -> str:
 
 
 __all__ = [
+    "DEFAULT_ORDER",
+    "ImageElement",
     "COLOR_FIELDS",
     "COVER_SHAPES",
     "CoverElement",
