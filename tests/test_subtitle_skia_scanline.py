@@ -2128,40 +2128,43 @@ def test_skia_wipe_feather_smooth_transition_and_alpha_conservation(binary, read
     from test_subtitle_skia_outline_ruby import render_skia
 
     track, style = reading
+    # Sample each voice alone and both together, with the same feather setting.
+    line, = track.lines
+    first, second = line.chars
+    first = replace(first, pause_release_ms=1500, explicit_end=True)
+    track = replace(track, lines=[replace(line, chars=[first, second])])
+    intervals = [(first.start_ms, first.pause_release_ms), (second.start_ms, line.end_ms)]
     colors = replace(
         style.karaoke_colors,
         before=replace(style.karaoke_colors.before, text=PaintFill(color='#FFFF0000')),
         after=replace(style.karaoke_colors.after, text=PaintFill(color='#FF0000FF')),
     )
     base_style = replace(style, karaoke_colors=colors, karaoke_anim='none', scanline_enabled=False, stroke_width_px=0)
-    times = (650, 1100)
+    times = (650, 1100, 1700)
 
     hard_gpu, hard_raster = render_skia(binary, upper_ir(binary, (track, replace(base_style, wipe_feather_px=0)), 1), times)
     soft_gpu, soft_raster = render_skia(binary, upper_ir(binary, (track, replace(base_style, wipe_feather_px=40)), 1), times)
 
-    for idx in range(len(times)):
+    for idx, time in enumerate(times):
         # GPU / Raster parity.
         mask = (soft_gpu[idx][..., 3] > 16) | (soft_raster[idx][..., 3] > 16)
         assert mask.any()
         diff = np.abs(soft_gpu[idx][mask].astype(np.int16) - soft_raster[idx][mask].astype(np.int16))
         assert diff.mean() <= 2.5
 
-        # Alpha conservation: feathered wipe must not introduce a semi-transparent seam
-        # inside opaque glyph interiors compared to hard wipe.
-        hard_opaque = hard_gpu[idx][..., 3] >= 252
-        assert hard_opaque.any()
-        assert int(soft_gpu[idx][hard_opaque, 3].min()) >= 250
+        # In the test font each main glyph is an opaque rectangle. The reading
+        # is translucent. Locate the glyphs from visible ink, independent of layout.
+        for hard, soft in ((hard_gpu[idx], soft_gpu[idx]), (hard_raster[idx], soft_raster[idx])):
+            assert not np.array_equal(hard, soft)
+            opaque = hard[..., 3] >= 252
+            assert opaque.any()
+            assert soft[..., 3][opaque].min() >= 250
 
-    assert any(not np.array_equal(h, s) for h, s in zip(hard_gpu, soft_gpu, strict=True))
-    # Verify smooth intermediate red+blue blended pixels exist across the feathered wipe edge.
-    has_blended = False
-    for frame in soft_gpu:
-        opaque = frame[..., 3] > 240
-        r = frame[opaque, 2].astype(np.int16)
-        b = frame[opaque, 0].astype(np.int16)
-        if ((r > 30) & (r < 225) & (b > 30) & (b < 225)).any():
-            has_blended = True
-    assert has_blended, 'Expected smooth intermediate blended pixels in feathered wipe band'
+            columns = np.flatnonzero(opaque.any(axis=0))
+            glyphs = np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1)
+            blended = opaque & (soft[..., 0] > 30) & (soft[..., 2] > 30)
+            for xs, (start, end) in zip(glyphs, intervals, strict=True):
+                assert blended[:, xs].any() == (start < time < end), (time, start, end)
 
 
 @pytest.mark.parametrize('dpr', [1, 4])
