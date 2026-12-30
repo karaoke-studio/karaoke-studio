@@ -273,6 +273,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     // Vertical columns retain the local half-plane when the viewport rotates.
     const float wipeViewportHeight = line.vertical || viewport_.rectStaysRect() ? 0.f : float(height_);
     enum class Phase { Before, After, Wiping };
+    struct WipeFront {
+        float edge = 0.f;
+        float featherLimit = 0.f;
+        std::optional<float> shineCenter;
+    };
     struct State {
         float progress, edge;
         Phase phase;
@@ -280,6 +285,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         std::optional<SkPath> animatedInk;
         bool rolePose;
         const SingingScale* rolePudding;
+        WipeFront wipe;
     };
     const auto puddingPose = [&](const CharacterTransformState& pose, int time, bool singing) {
         return pudding && pose.transformed && singing && !pose.utopiaExit
@@ -384,7 +390,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             edge = transform.matrix.mapPoint({0, edge}).y();
         }
         return State{progress, edge, wiping ? Phase::Wiping : (time <= start ? Phase::Before : Phase::After),
-                     transform, {}, rolePose, rolePudding};
+                     transform, {}, rolePose, rolePudding, {}};
     };
     std::vector<State> states;
     states.reserve(line.cells.size());
@@ -550,53 +556,47 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
             draw(sung);
         }
     };
-    // A single cursor carries the trailing stripe across adjacent sung letters.
     const bool hasShine = hasRoles && std::ranges::any_of(line.roleEffects,
         [](const auto& fx) { return fx.shine > 0.f; });
-    std::optional<float> shineCenter;
-    float featherFront = 0.f;
-    float featherLimit = 0.f;
-    std::size_t featherSegFirst = 0;
-    std::size_t featherSegLast = 0;
-    if ((line.wipeFeather > 0.f || hasShine) && !line.cells.empty()) {
-        // Follow the cell whose own clock covers the sample. The Wiping phase
-        // above keeps a finished cell "wiping" until its follower ends (paint
-        // order only); a timed blank follower (a sung pause before a space)
-        // would then extrapolate the finished cell's front into the next glyph
-        // and snap it back when that glyph starts.
-        std::optional<std::size_t> activeIdx;
-        for (std::size_t i = 0; i < line.cells.size(); ++i) {
-            if (wipeStart(line.cells[i]) <= tMs && tMs < wipeEnd(line.cells[i])) {
-                activeIdx = i;
-                break;
-            }
-        }
-        if (activeIdx && !line.cells[*activeIdx].roleNoWipe.value_or(line.noWipe)) {
-            const std::size_t w = *activeIdx;
-            const bool animFront = !line.vertical
-                && (utopia || (line.transformedWipe && states[w].transform.transformed));
-            featherFront = animFront ? transformedEdge(w) : states[w].edge;
-            if (hasShine && !line.cells[w].path.isEmpty()) {
-                const auto center = line.cells[w].path.getBounds().center();
-                shineCenter = line.vertical ? center.x() : center.y();
-            }
-            featherSegFirst = w;
-            while (featherSegFirst > 0
-                   && wipeEnd(line.cells[featherSegFirst - 1]) >= wipeStart(line.cells[featherSegFirst]) - 1)
-                --featherSegFirst;
-            featherSegLast = w;
-            while (featherSegLast + 1 < line.cells.size()
-                   && wipeEnd(line.cells[featherSegLast]) >= wipeStart(line.cells[featherSegLast + 1]) - 1)
-                ++featherSegLast;
-            float segMin = low(line.cells[featherSegFirst]);
-            float segMax = high(line.cells[featherSegFirst]);
-            for (std::size_t i = featherSegFirst + 1; i <= featherSegLast; ++i) {
+    if (line.wipeFeather > 0.f || hasShine) {
+        // Adjacent clocks share a soft edge across glyphs, allowing a 1 ms rounding gap.
+        // An overlap starts an independent wipe, even when it starts with a singer's guide.
+        const auto continuous = [&](std::size_t next) {
+            const int gap = wipeStart(line.cells[next]) - wipeEnd(line.cells[next - 1]);
+            return gap >= 0 && gap <= 1;
+        };
+        for (std::size_t w = 0; w < line.cells.size(); ++w) {
+            const auto& cell = line.cells[w];
+            // Paint order can keep a finished cell in Phase::Wiping. Only the
+            // cell's own clock drives the front, including during timed blanks.
+            if (tMs < wipeStart(cell) || tMs >= wipeEnd(cell) || cell.roleNoWipe.value_or(line.noWipe))
+                continue;
+
+            std::size_t first = w, last = w;
+            while (first > 0 && continuous(first)) --first;
+            while (last + 1 < line.cells.size() && continuous(last + 1)) ++last;
+            float segMin = low(cell), segMax = high(cell);
+            for (std::size_t i = first; i <= last; ++i) {
                 segMin = std::min(segMin, low(line.cells[i]));
                 segMax = std::max(segMax, high(line.cells[i]));
             }
-            const float distStart = line.wipeRightToLeft ? (segMax - featherFront) : (featherFront - segMin);
-            const float distEnd = line.wipeRightToLeft ? (featherFront - segMin) : (segMax - featherFront);
-            featherLimit = std::max(0.f, std::min(distStart, distEnd));
+            const bool animFront = !line.vertical
+                && (utopia || (line.transformedWipe && states[w].transform.transformed));
+            WipeFront wipe;
+            wipe.edge = animFront ? transformedEdge(w) : states[w].edge;
+            // Limit the width in layout coordinates. A zoomed edge can already
+            // be outside the static box while its glyph is still being sung.
+            const float layoutEdge = front(cell, states[w].progress);
+            wipe.featherLimit = std::max(0.f, std::min(layoutEdge - segMin, segMax - layoutEdge));
+            if (hasShine && !cell.path.isEmpty()) {
+                const auto center = cell.path.getBounds().center();
+                wipe.shineCenter = line.vertical ? center.x() : center.y();
+            }
+            for (std::size_t i = first; i <= last; ++i) {
+                // Instantaneous guides keep their exact clock boundary.
+                if (wipeStart(line.cells[i]) != wipeEnd(line.cells[i])) states[i].wipe = wipe;
+            }
+            w = last;
         }
     }
     using PhaseFlags = std::array<bool, 2>;
@@ -614,7 +614,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const bool drawOutline = layer != Layer::Body;
         if (drawOutline && !stroke) return;
         const auto& path = drawOutline ? stroke->path : cell.path;
-        const auto& [progress, edge, phase, transform, animatedInk, rolePose, rolePudding] = states[index];
+        const auto& [progress, edge, phase, transform, animatedInk, rolePose, rolePudding, wipe] = states[index];
+        const auto& [featherFront, featherLimit, shineCenter] = wipe;
         const float opacity = transform.opacity * titleOpacity;
         if (opacity <= 0) return;
         // The outline can reach beyond the integer wipe padding, just as
@@ -631,8 +632,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const auto phasePaint = [&](bool sung) {
             auto shader = animatedInk ? poseGlyphShader(shaders[sung], glyph[sung], &transform.matrix)
                                       : shaders[sung];
-            if (!sung || drawOutline || !shineCenter || index < featherSegFirst || index > featherSegLast
-                || cell.roleNoWipe.value_or(line.noWipe))
+            if (!sung || drawOutline || !shineCenter || cell.roleNoWipe.value_or(line.noWipe))
                 return shader;
             const auto& fx = line.roleEffects[index];
             if (fx.shine <= 0.f) return shader;
@@ -721,8 +721,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         // Only the front is shared. Adjacent glyphs keep their own soft edge
         // even where their outlines overlap at a role boundary.
         const float featherHalf = std::min(featherLimit, cell.wipeFeather * .5f);
-        const bool feather = !whole && featherHalf > 0.25f
-            && index >= featherSegFirst && index <= featherSegLast;
+        const bool feather = !whole && featherHalf > 0.25f;
         if (hasRoles && !whole && line.roleEffects[index].wave > 0.f && progress > 0.f && progress < 1.f) {
             const auto& role = line.roleEffects[index];
             // The next cell has its own clip. Flatten the wave at both edges
