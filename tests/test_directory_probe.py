@@ -23,9 +23,8 @@ def test_denied_probe_attempts_once_and_falls_back(tmp_path, monkeypatch):
         return real_open(path, flags, mode)
 
     monkeypatch.setattr(directory_probe.os, "open", guarded_open)
-    monkeypatch.setattr(app_dirs, "program_dir", lambda: denied)
     monkeypatch.setattr(app_dirs, "_FALLBACK_ROOT", fallback)
-    monkeypatch.delenv("SUG_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("SUG_CONFIG_DIR", str(denied))
     assert app_dirs.config_dir() == fallback
     assert attempts == [denied, fallback]
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from krok_helper.audio_processing.separation import service
 
@@ -75,14 +76,11 @@ def test_managed_service_sets_private_registry_and_stops_owned_process(tmp_path,
 
     assert handle.running
     assert handle.client.waited
-    assert captured["env"]["PYMSS_MODEL_DIR"].endswith("pymss\\models")
-    assert captured["env"]["PYMSS_USER_MODELS"].endswith(
-        "pymss\\manifests\\external-models.json"
-    )
-    assert captured["env"]["KARAOKE_STUDIO_PYMSS_PROGRESS"].endswith(
-        "pymss\\logs\\separation-progress.json"
-    )
-    bridge = tmp_path / "pymss" / "manifests" / "karaoke_studio_server.py"
+    root = tmp_path / "pymss"
+    assert Path(captured["env"]["PYMSS_MODEL_DIR"]) == root / "models"
+    assert Path(captured["env"]["PYMSS_USER_MODELS"]) == root / "manifests" / "external-models.json"
+    assert Path(captured["env"]["KARAOKE_STUDIO_PYMSS_PROGRESS"]) == root / "logs" / "separation-progress.json"
+    bridge = root / "manifests" / "karaoke_studio_server.py"
     assert captured["command"][1] == str(bridge)
     bridge_source = bridge.read_text(encoding="utf-8")
     assert "progress_callback" in bridge_source

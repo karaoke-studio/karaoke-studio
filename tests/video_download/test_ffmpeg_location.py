@@ -17,6 +17,8 @@ def _configured_service(tmp_path: Path) -> tuple[YtDlpService, Path]:
     ffmpeg_path = ffmpeg_dir / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     ffmpeg_path.parent.mkdir(parents=True)
     ffmpeg_path.write_text("", encoding="utf-8")
+    if os.name != "nt":
+        ffmpeg_path.chmod(0o755)
     return YtDlpService(app_settings=AppSettings(ffmpeg_dir=str(ffmpeg_dir))), ffmpeg_path
 
 

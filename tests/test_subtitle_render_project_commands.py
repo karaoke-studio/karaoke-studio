@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -158,14 +159,20 @@ def test_save_as_escape_a_deleted_project_directory(tmp_path: Path) -> None:
     assert calls[0][2] == str(tmp_path / "song.yurika")
 
 
-def test_project_file_presence_skips_network_locations(tmp_path: Path) -> None:
+def test_project_file_presence_skips_network_locations(tmp_path: Path, monkeypatch) -> None:
     """本地路径按实际存在判定；网络位置不探测（SMB 断开时会卡住）。"""
     existing = tmp_path / "saved.yurika"
     existing.write_text("{}", encoding="utf-8")
 
     assert project_file_is_present(existing) is True
     assert project_file_is_present(tmp_path / "removed.yurika") is False
-    assert project_file_is_present(Path(r"\\server\share\song.yurika")) is True
+    remote = Path(r"\\server\share\song.yurika")
+    if sys.platform != "win32":
+        # 非 Windows 平台不解析 UNC 路径，单独模拟网络位置判定。
+        from krok_helper.subtitle_render.frontend.project import project_commands
+
+        monkeypatch.setattr(project_commands, "is_remote_path", lambda path: path == remote)
+    assert project_file_is_present(remote) is True
 
 
 def test_project_save_preflight_skips_inspection_for_a_new_path(tmp_path: Path) -> None:
