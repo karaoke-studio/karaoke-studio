@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from dataclasses import asdict, replace
 
 import pytest
@@ -220,7 +219,7 @@ def test_reset_restores_every_memory_category(
     assert "render_workers" not in output
     assert output["output_format"] == "mp4"
     assert output["preview_quality"] == "high"
-    assert output["gpu_export_enabled"] is (sys.platform == "win32")
+    assert output["gpu_export_enabled"] is True
     assert last_bitmap_settings() == {}
     assert window._app_default_style.title_overlays[0].fade_in_ms == (
         TitleOverlay().fade_in_ms
