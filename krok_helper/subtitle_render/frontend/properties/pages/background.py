@@ -16,7 +16,7 @@ from qfluentwidgets import (
 )
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
-    CanvasSliderSpinBox, NoWheelSpinBox, WheelFocusedSpinBox,
+    CanvasSliderSpinBox, NoWheelSpinBox, WheelFocusedComboBox, WheelFocusedSpinBox,
 )
 from krok_helper.subtitle_render.frontend.properties.controls.layout import (
     SideBySide, compact_property_control, property_field,
@@ -31,10 +31,11 @@ from krok_helper.ui_kit import ElidedLabel
 from ....domain.background import (
     IMAGE_BLUR_MAX, IMAGE_OFFSET_LIMIT, IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
 )
+from ..color_controls import _select_color
 from ..controls.effect_fields import EffectSection
 from ..controls.media_samples import AudioSample, BackgroundSample, duration_label, source_details
 from ..controls.widgets import style_pills
-from ..text import add_choice, bind, caption
+from ..text import add_choice, bind, caption, t
 from ..titles.settings import small_button
 
 
@@ -195,6 +196,7 @@ class BackgroundPropertyPageBuilder:
         host = self._host
         self.image_group = section.group("图片设置")
         self.placement_controls = {}
+        self.image_colors = {}
         for key, label, low, high, suffix in (
             ("scale_pct", "整体缩放", IMAGE_SCALE_MIN, IMAGE_SCALE_MAX, " %"),
             ("opacity_pct", "不透明度", 0, 100, " %"),
@@ -203,6 +205,14 @@ class BackgroundPropertyPageBuilder:
             ("rotation_deg", "旋转", -180, 180, "°"),
             ("blur_px", "高斯模糊", 0, IMAGE_BLUR_MAX, " px"),
             ("frost_pct", "磨砂效果", 0, 100, " %"),
+            ("brightness_pct", "亮度", -100, 100, " %"),
+            ("contrast_pct", "对比度", 0, 200, " %"),
+            ("saturation_pct", "饱和度", 0, 200, " %"),
+            ("vignette_pct", "暗角", 0, 100, " %"),
+            ("vignette_range_pct", "暗角范围", 1, 100, " %"),
+            ("overlay_pct", "颜色蒙版", 0, 100, " %"),
+            ("gradient_pct", "渐变蒙版", 0, 100, " %"),
+            ("gradient_range_pct", "渐变范围", 1, 100, " %"),
         ):
             spin = WheelFocusedSpinBox(section)
             spin.setRange(low, high)
@@ -215,14 +225,28 @@ class BackgroundPropertyPageBuilder:
             control.valueChanged.connect(lambda value, name=key: self._change_placement(**{name: value}))
             self.placement_controls[key] = control
             self.image_group.add(label, control)
+            if key == "overlay_pct":
+                self._add_image_color("overlay_color", "蒙版颜色")
+            elif key == "gradient_pct":
+                self._add_image_color("gradient_color", "渐变颜色")
         bind(self.placement_controls["rotation_deg"].setToolTip, "绕图片中心旋转，正值为顺时针。")
         bind(self.placement_controls["blur_px"].setToolTip, "按输出画面的像素设置模糊强度，只模糊背景图片。")
         bind(self.placement_controls["frost_pct"].setToolTip, "柔化背景图片并添加细腻的固定颗粒，可与高斯模糊叠加。")
-        button = host._image_base_color_btn = self._color_button_factory("#000000", section)
-        button.clicked.connect(lambda: host._choose_image_base_color())
-        button.screenPickRequested.connect(lambda: host._begin_screen_color_pick(button, self.apply_image_color))
-        button.colorEntered.connect(self.apply_image_color)
-        self.image_group.add("背景底色", button)
+        bind(self.placement_controls["brightness_pct"].setToolTip, "负值调暗，正值提亮，0% 保持原亮度。")
+        bind(self.placement_controls["contrast_pct"].setToolTip, "100% 保持原对比度，调高后明暗差异更明显。")
+        bind(self.placement_controls["saturation_pct"].setToolTip, "100% 保持原饱和度，0% 变为黑白。")
+        bind(self.placement_controls["vignette_pct"].setToolTip, "从画面中心向四角逐渐压暗图片。")
+        bind(self.placement_controls["vignette_range_pct"].setToolTip, "范围越大，暗角越靠近画面中心。")
+        bind(self.placement_controls["overlay_pct"].setToolTip, "调整纯色蒙版的不透明度，0% 关闭蒙版。")
+        bind(self.placement_controls["gradient_pct"].setToolTip, "设置渐变最深处的不透明度。")
+        bind(self.placement_controls["gradient_range_pct"].setToolTip, "从所选边缘向内渐隐，占画面宽度或高度的比例。")
+        direction = self.gradient_direction = WheelFocusedComboBox(section)
+        for key, label in (("down", "向下"), ("up", "向上"), ("left", "向左"), ("right", "向右")):
+            add_choice(direction, label, userData=key)
+        direction.currentIndexChanged.connect(lambda: self._change_placement(gradient_direction=direction.currentData()))
+        bind(direction.setToolTip, "选择渐变颜色最深的一侧。")
+        self.image_group.add("渐变方向", direction)
+        host._image_base_color_btn = self._add_image_color("base_color", "背景底色")
         self.reset_image = small_button("恢复默认", self._reset_image, section)
         self.image_group.add(None, self.reset_image)
         self.set_output_size(1920, 1080)
@@ -240,10 +264,25 @@ class BackgroundPropertyPageBuilder:
             else:
                 self._host.imagePlacementChanged.emit(placement)
 
-    def apply_image_color(self, color):
-        value = QColor(color)
-        if value.isValid():
-            self._change_placement(base_color=value.name())
+    def _add_image_color(self, key, label):
+        button = self.image_colors[key] = self._color_button_factory("#000000", self.image_group)
+
+        def apply(color):
+            value = QColor(color)
+            if value.isValid():
+                # Opacity is controlled separately, including for pasted ARGB values.
+                button.set_color(value.name())
+                self._change_placement(**{key: value.name()})
+
+        def choose():
+            title = t("选择背景底色") if key == "base_color" else t("选择颜色")
+            apply(_select_color(QColor(button.color), self._host, title, rgb_only=True))
+
+        button.clicked.connect(choose)
+        button.screenPickRequested.connect(lambda: self._host._begin_screen_color_pick(button, apply))
+        button.colorEntered.connect(apply)
+        self.image_group.add(label, button)
+        return button
 
     def _reset_image(self):
         self._host._image_fit_cover_radio.setChecked(True)
@@ -297,8 +336,13 @@ class BackgroundPropertyPageBuilder:
         for key, control in self.placement_controls.items():
             with QSignalBlocker(control):
                 control.setValue(getattr(source.image_placement, key))
-        if host._image_base_color_btn.color != source.image_placement.base_color:
-            host._image_base_color_btn.set_color(source.image_placement.base_color)
+        for key, button in self.image_colors.items():
+            color = getattr(source.image_placement, key)
+            if button.color != color:
+                button.set_color(color)
+        with QSignalBlocker(self.gradient_direction):
+            index = self.gradient_direction.findData(source.image_placement.gradient_direction)
+            self.gradient_direction.setCurrentIndex(index)
         first, second = host._image_fit_cover_radio, host._image_fit_contain_radio
         first.setEnabled(image)
         second.setEnabled(image)

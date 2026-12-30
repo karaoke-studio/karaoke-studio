@@ -90,10 +90,27 @@ class ImagePlacement:
     rotation_deg: int = 0
     blur_px: int = 0
     frost_pct: int = 0
+    brightness_pct: int = 0
+    contrast_pct: int = 100
+    saturation_pct: int = 100
+    vignette_pct: int = 0
+    vignette_range_pct: int = 70
+    overlay_pct: int = 0
+    overlay_color: str = "#000000"
+    gradient_pct: int = 0
+    gradient_color: str = "#000000"
+    gradient_direction: Literal["up", "down", "left", "right"] = "down"
+    gradient_range_pct: int = 60
+
+    @property
+    def has_color_effects(self) -> bool:
+        # Choosing a colour, range or direction alone must not alter the picture.
+        return bool(self.brightness_pct or self.contrast_pct != 100 or self.saturation_pct != 100
+                    or self.vignette_pct or self.overlay_pct or self.gradient_pct)
 
     @property
     def has_effects(self) -> bool:
-        return bool(self.rotation_deg or self.blur_px or self.frost_pct)
+        return bool(self.rotation_deg or self.blur_px or self.frost_pct or self.has_color_effects)
 
     @classmethod
     def from_dict(cls, value: object) -> ImagePlacement:
@@ -104,16 +121,31 @@ class ImagePlacement:
             raw = value.get(key)
             return max(low, min(high, raw)) if type(raw) is int else default
 
-        color = value.get("base_color")
+        def color(key):
+            raw = value.get(key)
+            return raw if isinstance(raw, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", raw) else "#000000"
+
+        direction = value.get("gradient_direction")
         return cls(
             scale_pct=number("scale_pct", IMAGE_SCALE_MIN, IMAGE_SCALE_MAX, 100),
             opacity_pct=number("opacity_pct", 0, 100, 100),
             offset_x_px=number("offset_x_px", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, 0),
             offset_y_px=number("offset_y_px", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, 0),
-            base_color=color if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#000000",
+            base_color=color("base_color"),
             rotation_deg=number("rotation_deg", -180, 180, 0),
             blur_px=number("blur_px", 0, IMAGE_BLUR_MAX, 0),
             frost_pct=number("frost_pct", 0, 100, 0),
+            brightness_pct=number("brightness_pct", -100, 100, 0),
+            contrast_pct=number("contrast_pct", 0, 200, 100),
+            saturation_pct=number("saturation_pct", 0, 200, 100),
+            vignette_pct=number("vignette_pct", 0, 100, 0),
+            vignette_range_pct=number("vignette_range_pct", 1, 100, 70),
+            overlay_pct=number("overlay_pct", 0, 100, 0),
+            overlay_color=color("overlay_color"),
+            gradient_pct=number("gradient_pct", 0, 100, 0),
+            gradient_color=color("gradient_color"),
+            gradient_direction=direction if direction in ("up", "down", "left", "right") else "down",
+            gradient_range_pct=number("gradient_range_pct", 1, 100, 60),
         )
 
     def to_dict(self) -> dict:

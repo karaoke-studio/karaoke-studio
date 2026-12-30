@@ -12113,12 +12113,27 @@ def test_background_image_adjustments_keep_canvas_and_restore_defaults(qapp, mon
         page.placement_controls[key].setValue(value)
     panel._image_base_color_btn.colorEntered.emit("#125488")
     assert win._background_source.image_placement == ImagePlacement(133, 0, 17, -11, "#125488", -37, 14, 56)
+    before = win._background_source.image_placement
+    adjustments = dict(brightness_pct=-26, contrast_pct=133, saturation_pct=0, vignette_pct=70,
+                       vignette_range_pct=60, overlay_pct=45, gradient_pct=75, gradient_range_pct=38)
+    for key, value in adjustments.items():
+        page.placement_controls[key].dragged.emit(value)
+        assert getattr(previews[-1].image_placement, key) == value
+        assert getattr(win._background_source.image_placement, key) == getattr(before, key)
+        page.placement_controls[key].setValue(value)
+    page.image_colors["overlay_color"].colorEntered.emit("#80174395")
+    page.image_colors["gradient_color"].colorEntered.emit("#a9f493")
+    page.gradient_direction.setCurrentIndex(page.gradient_direction.findData("left"))
+    assert win._background_source.image_placement == replace(
+        before, **adjustments, overlay_color="#174395", gradient_color="#a9f493", gradient_direction="left")
     assert panel.screen_size() == original_size
     page.reset_image.click()
     assert win._background_source == BackgroundSource(kind="image", path="art.png")
     assert "image_placement" not in win._current_project_data()["background"]
-    for key in ("rotation_deg", "blur_px", "frost_pct"):
-        assert page.placement_controls[key].value() == 0
+    for key, control in page.placement_controls.items():
+        assert control.value() == getattr(ImagePlacement(), key)
+    assert page.gradient_direction.currentData() == "down"
+    assert all(button.color == "#000000" for button in page.image_colors.values())
     panel.set_background_state(BackgroundSource(kind="video", path="movie.mp4"))
     assert page.image_group.isHidden()
     assert not page.edit_motion.isHidden()

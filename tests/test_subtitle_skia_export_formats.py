@@ -401,7 +401,10 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
         painter = QPainter(image)
         painter.fillRect(240, 0, 240, 360, QColor('#12c08f'))
         painter.end()
-        placement = replace(placement, rotation_deg=-27, blur_px=6, frost_pct=70)
+        placement = replace(placement, rotation_deg=-27, blur_px=6, frost_pct=70,
+                            brightness_pct=10, contrast_pct=85, saturation_pct=160,
+                            vignette_pct=85, overlay_pct=32, overlay_color="#a74861",
+                            gradient_pct=95, gradient_color="#03bceb", gradient_direction="right")
     source = BackgroundSource(kind='image', path=str(tmp_path / 'picture.png'), image_fit='contain',
                               image_placement=placement,
                               motion=BackgroundMotion('rain', scenery='cosmos'),

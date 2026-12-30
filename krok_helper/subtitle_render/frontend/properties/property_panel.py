@@ -3326,11 +3326,6 @@ class PropertyPanel(ParticleControls, QWidget):
         if color.isValid():
             self._apply_solid_color(color)
 
-    def _choose_image_base_color(self) -> None:
-        color = _select_color(QColor(self._image_base_color_btn.color), self, t("选择背景底色"))
-        if color.isValid():
-            self._background_page_builder.apply_image_color(color)
-
     def _apply_solid_color(self, color: object) -> None:
         text = color if isinstance(color, str) else None
         if text is None:

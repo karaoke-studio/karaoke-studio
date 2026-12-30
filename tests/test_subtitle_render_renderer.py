@@ -437,30 +437,10 @@ def test_adjusted_image_preview_matches_ffmpeg_composite(tmp_path, fit, placemen
     assert np.abs(actual - expected).max() <= 2
 
 
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
-@pytest.mark.parametrize("fit,placement", [
-    ("contain", ImagePlacement(rotation_deg=90)),
-    ("cover", ImagePlacement(rotation_deg=-90)),
-    ("cover", ImagePlacement(rotation_deg=33, blur_px=12, frost_pct=80)),
-    ("contain", ImagePlacement(83, 65, 23, -11, "#293d5e", -23, 7, 43)),
-    ("cover", ImagePlacement(107, 100, 7, 0, "#3255a8", 180, 12, 0)),
-    ("cover", ImagePlacement(100, 0, 0, 0, "#3255a8", -18, 20, 100)),
-])
-def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, placement):
+def _export_image_pair(job, source):
     import subprocess
-    from PyQt6.QtGui import QColor, QPainter
     from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_COMPOSITED
-    from krok_helper.subtitle_render.frontend.preview.preview_graphics import PreviewGraphicsView
-    from krok_helper.subtitle_render.frontend.properties.layout_preview import BackgroundStill
 
-    job = _image_job(tmp_path, fit)
-    image = QImage(240, 120, QImage.Format.Format_RGBA8888)
-    image.fill(QColor("#cc2233"))
-    painter = QPainter(image)
-    painter.fillRect(120, 0, 120, 120, QColor("#3a5aba"))
-    painter.end()
-    assert image.save(job.background_source.path)
-    source = replace(job.background_source, image_placement=placement)
     job = replace(job, background_source=source, output_format=OUTPUT_FORMAT_PNG_COMPOSITED)
     graph = background_scale_chain(job, 0.1).rstrip(";")
     assert graph.index("overlay=") < graph.index("loop=loop=-1")
@@ -472,6 +452,39 @@ def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, 
     ).stdout
     first, second = np.frombuffer(raw, np.uint8).reshape(2, job.height, job.width, 3)
     np.testing.assert_array_equal(first, second)
+    return first
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+@pytest.mark.parametrize("fit,placement", [
+    ("contain", ImagePlacement(rotation_deg=90)),
+    ("cover", ImagePlacement(rotation_deg=-90)),
+    ("cover", ImagePlacement(rotation_deg=33, blur_px=12, frost_pct=80)),
+    ("contain", ImagePlacement(83, 65, 23, -11, "#293d5e", -23, 7, 43)),
+    ("cover", ImagePlacement(107, 100, 7, 0, "#3255a8", 180, 12, 0)),
+    ("cover", ImagePlacement(100, 0, 0, 0, "#3255a8", -18, 20, 100)),
+    ("cover", ImagePlacement(brightness_pct=-25, contrast_pct=120, saturation_pct=0)),
+    ("cover", ImagePlacement(overlay_color="#65adbf", overlay_pct=100)),
+    ("cover", ImagePlacement(gradient_pct=84, gradient_color="#f42065", vignette_pct=67)),
+    ("contain", ImagePlacement(90, 68, -19, 14, "#243650", 21, 8, 43, brightness_pct=14,
+                               contrast_pct=95, saturation_pct=178, vignette_pct=40, vignette_range_pct=80,
+                               overlay_color="#142566", overlay_pct=35, gradient_pct=75,
+                               gradient_direction="left", gradient_color="#ab4537", gradient_range_pct=52)),
+])
+def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, placement):
+    from PyQt6.QtGui import QColor, QPainter
+    from krok_helper.subtitle_render.frontend.preview.preview_graphics import PreviewGraphicsView
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import BackgroundStill
+
+    job = _image_job(tmp_path, fit)
+    image = QImage(240, 120, QImage.Format.Format_RGBA8888)
+    image.fill(QColor("#cc2233"))
+    painter = QPainter(image)
+    painter.fillRect(120, 0, 120, 120, QColor("#3a5aba"))
+    painter.end()
+    assert image.save(job.background_source.path)
+    source = replace(job.background_source, image_placement=placement)
+    first = _export_image_pair(job, source)
     base = QColor(placement.base_color).getRgb()[:3]
     if placement.opacity_pct == 0:
         assert (first == base).all()
@@ -489,6 +502,12 @@ def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, 
     elif placement.rotation_deg == 180:
         # The centred blue/red boundary at x=167 is soft and wider than a bilinear sample.
         assert 75 < first[90, 162, 0] < first[90, 172, 0] < 190
+    if placement.overlay_pct == 100:
+        assert (first == (0x65, 0xad, 0xbf)).all()
+    if placement.saturation_pct == 0:
+        assert (first == first[..., :1]).all()
+        luma = 0xCC * .2126 + 0x22 * .7152 + 0x33 * .0722
+        assert int(first[90, 50, 0]) == pytest.approx(((luma - 127.5) * 1.2 + 127.5) * .75, abs=2)
 
     view = PreviewGraphicsView()
     qtbot.addWidget(view)
@@ -506,6 +525,55 @@ def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, 
         pixels = np.frombuffer(rgb.constBits().asstring(rgb.sizeInBytes()), np.uint8).reshape(first.shape)
         np.testing.assert_array_equal(first, pixels)
     sample.stop()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+@pytest.mark.parametrize("direction", ["up", "down", "left", "right"])
+def test_image_gradient_uses_canvas_edges_and_keeps_alpha(tmp_path, direction):
+    from PyQt6.QtGui import QColor, QPainter
+
+    job = _image_job(tmp_path, "cover")
+    image = QImage(401, 251, QImage.Format.Format_RGBA8888)
+    image.fill(QColor("#80ffffff"))
+    painter = QPainter(image)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+    painter.fillRect(165, 90, 70, 70, QColor("transparent"))
+    painter.end()
+    assert image.save(job.background_source.path)
+    settings = ImagePlacement(scale_pct=133, offset_x_px=13, offset_y_px=-5, base_color="#163250",
+                              gradient_color="#ff0000", gradient_pct=100, gradient_range_pct=40,
+                              gradient_direction=direction)
+    frame = _export_image_pair(job, replace(job.background_source, image_placement=settings))
+    np.testing.assert_array_equal(frame[job.height // 2, job.width // 2], [22, 50, 80])
+    # At 50% source alpha the strongest edge is half red, the opposite edge half white.
+    line = frame[:, 9] if direction in ("up", "down") else frame[9]
+    if direction in ("up", "left"):
+        line = line[::-1]
+    np.testing.assert_allclose(line[0], [139, 153, 168], atol=2)
+    np.testing.assert_array_equal(line[0], line[len(line) // 2])
+    assert 80 < line[4 * len(line) // 5, 1] < 100
+    np.testing.assert_allclose(line[-1], [139, 25, 40], atol=2)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+def test_image_vignette_strength_and_range(tmp_path):
+    from PyQt6.QtGui import QColor
+
+    job = _image_job(tmp_path, "cover")
+    image = QImage(32, 32, QImage.Format.Format_RGB32)
+    image.fill(QColor("#cccccc"))
+    assert image.save(job.background_source.path)
+
+    def render(strength, extent):
+        placement = ImagePlacement(vignette_pct=strength, vignette_range_pct=extent)
+        return _export_image_pair(job, replace(job.background_source, image_placement=placement))[..., 0]
+
+    narrow, wide, strong = render(50, 20), render(50, 100), render(100, 100)
+    assert int(narrow[0, 0]) == pytest.approx(102, abs=6)
+    assert strong[0, 0] <= 4
+    assert strong[0, 160] < wide[0, 160] < narrow[0, 160] == 204
+    assert strong[90, 160] == wide[90, 160] == narrow[90, 160] == 204
+    np.testing.assert_allclose(strong, strong[::-1, ::-1], atol=1)
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
@@ -545,7 +613,9 @@ def test_image_filters_do_not_affect_video_solid_or_transparent_export(tmp_path,
     job = replace(job, background_source=source, background_video_path=None)
     if kind == "image":
         job = replace(job, output_format=OUTPUT_FORMAT_PNG_TRANSPARENT)
-    filtered = replace(source, image_placement=ImagePlacement(rotation_deg=23, blur_px=9, frost_pct=60))
+    filtered = replace(source, image_placement=ImagePlacement(
+        rotation_deg=23, blur_px=9, frost_pct=60, brightness_pct=25, contrast_pct=42,
+        saturation_pct=50, vignette_pct=60, overlay_pct=85, gradient_pct=75))
     assert filtered.has_image_effects == (kind == "image")
     assert background_scale_chain(job, 1) == background_scale_chain(replace(job, background_source=filtered), 1)
 

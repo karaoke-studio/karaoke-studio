@@ -140,7 +140,9 @@ def test_filtered_loop_matches_export_after_seeks(tmp_path, qtbot, kind):
     else:
         source = BackgroundSource(kind=kind, path=str(_write_color_sequence(tmp_path)),
                                   source_fps=10, sequence_frame_count=3)
-    source = replace(source, image_placement=ImagePlacement(rotation_deg=31, blur_px=4, frost_pct=45))
+    source = replace(source, image_placement=ImagePlacement(
+        rotation_deg=31, blur_px=4, frost_pct=45, brightness_pct=-18, contrast_pct=110, saturation_pct=75,
+        vignette_pct=57, gradient_pct=75, gradient_color="#ac70ff", overlay_pct=26, overlay_color="#735a31"))
     size = 160, 90
     job = replace(_job(60), width=size[0], height=size[1], background_source=source,
                   output_format=OUTPUT_FORMAT_PNG_COMPOSITED)

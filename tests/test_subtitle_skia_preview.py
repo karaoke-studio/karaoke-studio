@@ -574,7 +574,11 @@ elif case in ('placed', 'filtered'):
     assert image.save(str(work / 'photo.png'))
     source = BackgroundSource(kind='image', path=str(work / 'photo.png'), image_fit='contain',
                               image_placement=(ImagePlacement(65, 50, 53, -35, '#123456') if case == 'placed'
-                                               else ImagePlacement(90, 80, 53, 0, '#123456', 90, 8, 50)))
+                                               else ImagePlacement(90, 80, 53, 0, '#123456', 90, 8, 50,
+                                                                   brightness_pct=8, contrast_pct=110, saturation_pct=80,
+                                                                   vignette_pct=10, overlay_pct=10, overlay_color='#f0846a',
+                                                                   gradient_pct=100, gradient_direction='right',
+                                                                   gradient_color='#00ff00', gradient_range_pct=50)))
 elif case == 'gif':
     source = BackgroundSource(kind='image', path=str(work / 'loop.GIF'))
 elif case == 'sequence':
@@ -662,7 +666,7 @@ def report():
         # not get a second offset, scale, or opacity in the Quick scene.
         assert px(240, 40).name() == px(510, 40).name() == '#123456'
         assert px(270, 45).red() > 65
-        assert px(475, 45).red() > 65
+        assert px(475, 45).green() > px(270, 45).green() + 25
         assert len({px(x, 45).red() for x in range(275, 300)}) > 2
     hit = QApplication.widgetAt(host.mapToGlobal(QPoint(W // 2, int(H * 0.25))))
     print("mouse_reaches_canvas", hit is canvas)

@@ -966,19 +966,31 @@ def test_background_effects_retranslate_without_editing_the_image(page, monkeypa
 
     panel = page.panel
     panel._background_views.show_view("media")
-    fields = panel._background_page_builder.placement_controls
+    builder = panel._background_page_builder
+    fields = builder.placement_controls
     edits = []
     panel.imagePlacementChanged.connect(edits.append)
-    panel.set_background_state(BackgroundSource(kind="image", image_placement=ImagePlacement(
-        rotation_deg=-51, blur_px=21, frost_pct=74)))
-    controls = [fields[key] for key in ("rotation_deg", "blur_px", "frost_pct")]
-    for language, labels in (("en_US", ["Rotation", "Gaussian blur", "Frosted glass"]),
-                             ("ja_JP", ["回転", "ガウスぼかし", "すりガラス効果"]),
-                             ("zh_CN", ["旋转", "高斯模糊", "磨砂效果"])):
+    settings = ImagePlacement(
+        rotation_deg=-51, blur_px=21, frost_pct=74, brightness_pct=-27, contrast_pct=125,
+        saturation_pct=67, vignette_pct=43, overlay_pct=30, gradient_pct=80, gradient_direction="up",
+        overlay_color="#057abb", gradient_color="#4534ed")
+    panel.set_background_state(BackgroundSource(kind="image", image_placement=settings))
+    controls = [fields[key] for key in ("rotation_deg", "blur_px", "frost_pct", "brightness_pct",
+                                        "contrast_pct", "saturation_pct", "vignette_pct", "overlay_pct", "gradient_pct")]
+    for language, direction, labels in (
+        ("en_US", "Up", ["Rotation", "Gaussian blur", "Frosted glass", "Brightness", "Contrast", "Saturation",
+                         "Vignette", "Color overlay", "Gradient overlay"]),
+        ("ja_JP", "上", ["回転", "ガウスぼかし", "すりガラス効果", "明るさ", "コントラスト", "彩度",
+                         "周辺減光", "単色マスク", "グラデーション"]),
+        ("zh_CN", "向上", ["旋转", "高斯模糊", "磨砂效果", "亮度", "对比度", "饱和度", "暗角", "颜色蒙版", "渐变蒙版"]),
+    ):
         monkeypatch.setattr(localization, "_catalog", None if language == "zh_CN" else localization.load_catalog(language))
         localization.refresh_bound_text(panel)
         assert [control.accessibleName() for control in controls] == labels
-        assert [control.value() for control in controls] == [-51, 21, 74]
+        assert all(control.value() == getattr(settings, key) for key, control in fields.items())
+        assert all(button.color.lower() == getattr(settings, key) for key, button in builder.image_colors.items())
+        assert builder.gradient_direction.currentData() == "up"
+        assert builder.gradient_direction.currentText() == direction
         assert all(control.toolTip() for control in controls)
     assert edits == []
 

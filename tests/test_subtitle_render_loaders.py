@@ -2995,9 +2995,14 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
                     break
                 QTest.qWait(10)
             assert canvas._image_item.pixmap().toImage().pixelColor(0, 0).name() == color
-    effects = {"rotation_deg": -28, "blur_px": 9, "frost_pct": 40}
+    effects = {"rotation_deg": -28, "blur_px": 9, "frost_pct": 40,
+               "brightness_pct": 12, "contrast_pct": 98, "saturation_pct": 37, "vignette_pct": 52,
+               "overlay_pct": 30, "gradient_pct": 58, "gradient_range_pct": 47}
     for key, value in effects.items():
         controls[key].setValue(value)
+    builder = win._property_panel._background_page_builder
+    builder.image_colors["gradient_color"].colorEntered.emit("#785aba")
+    builder.gradient_direction.setCurrentIndex(builder.gradient_direction.findData("up"))
     edited = win._current_project_data()["background"]
     payload = background_payload(kind="image", path=path, motion=source.motion, color=source.color)
     win._property_panel._background_page_builder.clear.click()
@@ -3006,11 +3011,15 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
     assert win._background_source.active_motion == BackgroundMotion("snow", speed=145)
     assert controls["opacity_pct"].value() == 45 and controls["scale_pct"].value() == 80
     assert {key: controls[key].value() for key in effects} == effects
+    assert builder.gradient_direction.currentData() == "up"
+    assert builder.image_colors["gradient_color"].color.lower() == "#785aba"
     assert canvas._background_source == win._background_source
     assert page.motion.currentData() == "snow" and page.speed.value() == 145
     win._load_background_payload(payload)
     assert controls["opacity_pct"].value() == controls["scale_pct"].value() == 100
-    assert all(controls[key].value() == 0 for key in effects)
+    assert all(controls[key].value() == getattr(source.image_placement, key) for key in effects)
+    assert builder.gradient_direction.currentData() == "down"
+    assert builder.image_colors["gradient_color"].color == "#000000"
     assert win._background_source.motion == source.motion and page.scenery.currentData() == "hanami"
     assert page.motion.currentData() == "none"
     assert canvas._scene_visualizer() is None

@@ -32,6 +32,25 @@ def test_image_placement_fits_before_zoom_and_offset():
     assert ImagePlacement.from_dict({"rotation_deg": True, "blur_px": "3", "frost_pct": -1}) == ImagePlacement()
 
 
+def test_background_color_defaults_and_bounds():
+    assert ImagePlacement.from_dict({
+        "brightness_pct": True, "contrast_pct": "0", "saturation_pct": None,
+        "overlay_color": "#12345678", "gradient_color": "red", "gradient_direction": ["up"],
+    }) == ImagePlacement()
+    assert ImagePlacement.from_dict({
+        "brightness_pct": -300, "contrast_pct": -5, "saturation_pct": 270,
+        "vignette_pct": 120, "vignette_range_pct": 0, "overlay_pct": -10,
+        "gradient_pct": 107, "gradient_range_pct": 500,
+    }) == ImagePlacement(brightness_pct=-100, contrast_pct=0, saturation_pct=200,
+                         vignette_pct=100, vignette_range_pct=1, gradient_pct=100, gradient_range_pct=100)
+    inactive = ImagePlacement(gradient_direction="left", gradient_color="#1428ca", overlay_color="#ffeebb",
+                              gradient_range_pct=25, vignette_range_pct=15)
+    assert ImagePlacement.from_dict(inactive.to_dict()) == inactive
+    assert not inactive.has_effects
+    for key in ("brightness_pct", "contrast_pct", "saturation_pct", "vignette_pct", "overlay_pct", "gradient_pct"):
+        assert replace(inactive, **{key: 30}).has_effects
+
+
 def test_media_options_survive_project_save_and_do_not_reappear_after_reset():
     from krok_helper.subtitle_render.project.session import SubtitleProjectDocument
 
@@ -45,7 +64,11 @@ def test_media_options_survive_project_save_and_do_not_reappear_after_reset():
     design = image.with_motion(BackgroundMotion("maple", 70, 125, "cosmos"))
     assert design.active_motion == BackgroundMotion("maple", 70, 125)
     assert replace(design, kind="solid").active_motion == solid
-    doc.background_source = replace(design, image_placement=ImagePlacement(165, 0, -20, 10, "#132435", -33, 14, 50))
+    doc.background_source = replace(design, image_placement=ImagePlacement(
+        165, 0, -20, 10, "#132435", -33, 14, 50, brightness_pct=-20, contrast_pct=112,
+        saturation_pct=50, vignette_pct=75, vignette_range_pct=60, overlay_pct=28,
+        overlay_color="#3456af", gradient_pct=45, gradient_color="#4567ba",
+        gradient_direction="up", gradient_range_pct=40))
     saved = doc.to_project_data(**options)
     assert BackgroundMotion.from_dict(saved["background"]["media_motion"]) == design.active_motion
     assert ImagePlacement.from_dict(saved["background"]["image_placement"]) == doc.background_source.image_placement
