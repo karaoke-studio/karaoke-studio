@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from PyQt6.QtCore import QPoint, Qt, pyqtSignal as Signal
+from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal as Signal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QFormLayout,
@@ -312,7 +312,7 @@ class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         add_choice(self._mode_combo, "为此字幕源单独设置", userData="custom")
         bind(self._mode_combo.setToolTip, "“使用全局加载设置”会修改应用级默认值，并自动刷新所有跟随全局设置的"
             "字幕源；“为此字幕源单独设置”只保存和刷新当前主字幕或副字幕源。"
-            "两种模式都只影响分段、分页，不改变字体、颜色和画面布局参数。")
+            "两种模式都不改变字体、颜色和画面布局参数。")
         self._mode_combo.setCurrentIndex(0 if mode == "global" else 1)
         form.addRow(caption(BodyLabel("设置范围")), self._mode_combo)
 
@@ -360,6 +360,10 @@ class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
             "里时间轴的「偏移」字段。保存后会重新读取字幕文件并刷新段落和页面；"
             "对 .lrc、.kra 字幕源无影响。")
         form.addRow("", self._sug_offset_check)
+        self._sug_singer_guide_check = caption(CheckBox("每行行首都插入演唱者导唱符（.sug）", self))
+        bind(self._sug_singer_guide_check.setToolTip, "使用 .sug 中为演唱者配置的 @Emoji 图片。"
+            "默认只在首次演唱和换人时插入。开启后，同一人连唱多行时，每行开头也会显示导唱符。")
+        form.addRow("", self._sug_singer_guide_check)
         self._keep_singer_label_check = caption(CheckBox("保留歌词中【xxx】演唱者名", self))
         bind(self._keep_singer_label_check.setToolTip, "加载 .lrc 时【xxx】标签始终用于角色/配色切换；没有对应 @Emoji 头像的"
             "标签默认就保留原文显示在歌词里。开启后，带 @Emoji 触发的【xxx】标签"
@@ -390,6 +394,11 @@ class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
             point = anchor.mapToGlobal(QPoint(anchor.width() + 8, 0))
             self.move(point)
 
+    def retranslate_ui(self) -> None:
+        super().retranslate_ui()
+        # 等字体和表单列宽随语言更新，再按新文案调整窗口。
+        QTimer.singleShot(0, self.adjustSize)
+
     def _set_values(self, settings: SubtitleLoadingSettings) -> None:
         self._gap_enabled.setChecked(settings.time_gap_section_enabled)
         self._gap_spin.setValue(settings.section_gap_ms)
@@ -401,6 +410,7 @@ class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
         self._rows_spin.setValue(settings.rows_per_page)
         self._actual_rows_layout.setChecked(settings.allocate_layout_by_actual_rows)
         self._sug_offset_check.setChecked(settings.apply_sug_export_compensation)
+        self._sug_singer_guide_check.setChecked(settings.sug_singer_guide_each_line)
         self._keep_singer_label_check.setChecked(settings.keep_singer_label_text)
 
     def _current_values(self) -> SubtitleLoadingSettings:
@@ -412,6 +422,7 @@ class SubtitleLoadingSettingsDialog(WorkflowLanguageMixin, ModelessDialog):
             rows_per_page=self._rows_spin.value(),
             allocate_layout_by_actual_rows=self._actual_rows_layout.isChecked(),
             apply_sug_export_compensation=self._sug_offset_check.isChecked(),
+            sug_singer_guide_each_line=self._sug_singer_guide_check.isChecked(),
             keep_singer_label_text=self._keep_singer_label_check.isChecked(),
         )
 

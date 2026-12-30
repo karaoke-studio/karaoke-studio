@@ -845,6 +845,9 @@ class SubtitleLoadingSettings:
     保留原文，头像不再替换该标签。对 ``.sug`` 无影响（其歌手是逐字数据，
     本就没有 ``【…】`` 文本）。"""
 
+    sug_singer_guide_each_line: bool = False
+    """读取 .sug 时，同一演唱者连唱多行也在每行开头插入对应的 @Emoji 导唱符。"""
+
 
 @dataclass
 class TrackPage:
@@ -866,6 +869,23 @@ class TrackSection:
 @dataclass
 class TrackPagePlan:
     sections: list[TrackSection] = field(default_factory=list)
+
+
+def sug_lyric_cells(cells: tuple[str, ...]) -> tuple[str, ...]:
+    """匹配 SUG 歌词时忽略可选的行首头像，保留句中换人的标记。"""
+    if cells and cells[0].startswith("【") and cells[0].endswith("】"):
+        return cells[1:]
+    return cells
+
+
+def sug_singer_guide_shift(previous: tuple[str, ...], line: TimingLine) -> int:
+    """同一句 .sug 歌词仅增删行首的【演唱者】单元时，返回原有字符的下标变化。"""
+    offset = len(line.chars) - len(previous)
+    if line.sug_line_id is None or abs(offset) != 1 or not previous or not line.chars:
+        return 0
+    current = tuple(char.text for char in line.chars)
+    longer, shorter = (current, previous) if offset > 0 else (previous, current)
+    return offset if sug_lyric_cells(longer) == shorter else 0
 
 
 def guide_symbol_has_visual(symbol: object) -> bool:

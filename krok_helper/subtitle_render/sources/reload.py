@@ -20,6 +20,7 @@ from krok_helper.subtitle_render.domain.timing import (
     TimingLine,
     TimingTrack,
     guide_symbol_replacement_anchored,
+    sug_singer_guide_shift,
 )
 from krok_helper.subtitle_render.engine.layout.line_locator import line_locators
 from krok_helper.subtitle_render.sources.line_groups import select_source_line_group
@@ -315,8 +316,15 @@ def _match_lines(
 ) -> list[tuple[int, int, bool, bool]]:
     old_texts = [_line_text(line) for line in old_track.lines]
     new_texts = [_line_text(line) for line in new_track.lines]
-    if old_texts == new_texts:
-        return [(index, index, True, True) for index in range(len(old_texts))]
+    # 开关行首导唱符会改变重复歌词的相同文本计数，原句 ID 和顺序仍然不变。
+    if len(old_texts) == len(new_texts) and all(
+        old == new or (
+            old_track.lines[i].sug_line_id == new_track.lines[i].sug_line_id
+            and sug_singer_guide_shift(old, new_track.lines[i])
+        )
+        for i, (old, new) in enumerate(zip(old_texts, new_texts))
+    ):
+        return [(i, i, old == new, True) for i, (old, new) in enumerate(zip(old_texts, new_texts))]
     old_counts = {text: old_texts.count(text) for text in set(old_texts)}
     new_counts = {text: new_texts.count(text) for text in set(new_texts)}
     matcher = SequenceMatcher(a=old_texts, b=new_texts, autojunk=False)
@@ -393,13 +401,12 @@ def _merge_line_overlays(
         or baseline.inline_guide_symbols.get(index) != symbol
     }
     if local_inline_symbols:
-        if exact_text:
-            merged = dict(target.inline_guide_symbols)
-            merged.update(
-                (index, deepcopy(symbol))
+        shift = sug_singer_guide_shift(_line_text(baseline), target)
+        if exact_text or (shift and min(local_inline_symbols) + shift >= 0):
+            target.inline_guide_symbols.update(
+                (index + shift, deepcopy(symbol))
                 for index, symbol in local_inline_symbols.items()
             )
-            target.inline_guide_symbols = merged
         else:
             conflicts.append(SourceMessage("{line}的行内导唱符无法可靠定位", line=ref(old_index)))
 

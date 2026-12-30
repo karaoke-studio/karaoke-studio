@@ -906,6 +906,33 @@ def test_post_emoji_project_replay_still_replaces_wholesale() -> None:
     assert [ch.role_label for ch in line.chars] == ["主唱"] * 4
 
 
+@pytest.mark.parametrize("copies", [1, 2, 3])
+def test_sug_repeated_lyrics_only_restore_unambiguous_inline_edits(copies):
+    from krok_helper.subtitle_render.serialization.timing import guide_symbol_to_dict
+
+    # 保存时第二句没有行首头像，重开时每句都有。增删了重复句就不能猜哪份被编辑过。
+    track = TimingTrack(lines=[
+        replace(_line_with_synthetic_label(), sug_line_id=("song", "main", str(i)))
+        for i in range(copies)
+    ])
+    apply_track_project_data(track, Style(), {
+        "char_role_texts": [["【主唱】", "甲", "乙", "丙"], ["甲", "乙", "丙"]],
+        "char_role_labels": [["主唱", "主唱", "主唱", "副唱"], ["手动", "主唱", "副唱"]],
+        "line_inline_guide_symbols": [
+            {"0": guide_symbol_to_dict(_emoji_label_avatar())},
+            {"1": guide_symbol_to_dict(_user_vector_symbol())},
+        ],
+    })
+
+    for index, line in enumerate(track.lines):
+        edited = copies == 2 and index == 1
+        assert line.chars[1].role_label == ("手动" if edited else "主唱")
+        expected = {0: _emoji_label_avatar()}
+        if edited:
+            expected[2] = _user_vector_symbol()
+        assert line.inline_guide_symbols == expected
+
+
 def test_stale_label_avatar_does_not_replace_lyric_or_hide_ruby() -> None:
     from krok_helper.subtitle_render.serialization.timing import guide_symbol_to_dict
     from krok_helper.subtitle_render.engine.guide import render_line_with_guide_symbols

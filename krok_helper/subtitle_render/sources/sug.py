@@ -102,6 +102,7 @@ class SugSnapshot:
         *,
         software_compensation_ms: int,
         base_dir: Path | None,
+        singer_guide_each_line: bool = False,
     ) -> TimingTrack:
         spec = self.outputs.get(source_id)
         if spec is None:
@@ -112,16 +113,28 @@ class SugSnapshot:
             software_compensation_ms=software_compensation_ms,
             base_dir=base_dir,
             singer_filter=spec.singer_ids if source_id[2] is not None else None,
+            singer_guide_each_line=singer_guide_each_line,
         )
         track.sug_source_id = source_id
         return track
 
-    def axes(self, *, software_compensation_ms: int, base_dir: Path | None) -> list[SugAxisTrack]:
+    def axes(
+        self,
+        *,
+        software_compensation_ms: int,
+        base_dir: Path | None,
+        singer_guide_each_line: bool = False,
+        guide_overrides: Mapping[tuple[str, str, str | None], bool] | None = None,
+    ) -> list[SugAxisTrack]:
+        overrides = guide_overrides or {}
         return [
             SugAxisTrack(
                 spec=spec,
                 track=self.track(
-                    source_id, software_compensation_ms=software_compensation_ms, base_dir=base_dir
+                    source_id,
+                    software_compensation_ms=software_compensation_ms,
+                    base_dir=base_dir,
+                    singer_guide_each_line=overrides.get(source_id, singer_guide_each_line),
                 ),
                 is_split=len(self.outputs) > 1 or source_id[2] is not None,
             )
@@ -134,6 +147,7 @@ def load_sug_timing_track(
     *,
     software_compensation_ms: int = 0,
     singer_filter: Collection[str] | None = None,
+    singer_guide_each_line: bool = False,
     source_id: tuple[str, str, str | None] | None = None,
     snapshot: SugSnapshot | None = None,
 ) -> TimingTrack:
@@ -152,7 +166,10 @@ def load_sug_timing_track(
     snapshot = snapshot or SugSnapshot.read(source_path)
     if source_id is not None:
         return snapshot.track(
-            source_id, software_compensation_ms=software_compensation_ms, base_dir=source_path.parent
+            source_id,
+            software_compensation_ms=software_compensation_ms,
+            base_dir=source_path.parent,
+            singer_guide_each_line=singer_guide_each_line,
         )
     project = snapshot.project
     return timing_track_from_sug_project(
@@ -161,17 +178,20 @@ def load_sug_timing_track(
         software_compensation_ms=software_compensation_ms,
         base_dir=source_path.parent,
         singer_filter=singer_filter,
+        singer_guide_each_line=singer_guide_each_line,
     )
 
 
 def load_sug_axis_tracks(
-    path: str | Path, *, software_compensation_ms: int = 0
+    path: str | Path, *, software_compensation_ms: int = 0, singer_guide_each_line: bool = False
 ) -> list[SugAxisTrack]:
     """Load every editing track and its groups, primary output first."""
 
     source_path = Path(path)
     return SugSnapshot.read(source_path).axes(
-        software_compensation_ms=software_compensation_ms, base_dir=source_path.parent
+        software_compensation_ms=software_compensation_ms,
+        base_dir=source_path.parent,
+        singer_guide_each_line=singer_guide_each_line,
     )
 
 
@@ -186,6 +206,7 @@ def sug_axis_tracks_from_project(
     nicokara_tags: Mapping[str, Any] | None = None,
     software_compensation_ms: int = 0,
     base_dir: Path | None = None,
+    singer_guide_each_line: bool = False,
 ) -> list[SugAxisTrack]:
     """Convert one SUG ``Project`` into per-axis :class:`TimingTrack`s.
 
@@ -195,7 +216,9 @@ def sug_axis_tracks_from_project(
     """
 
     return SugSnapshot(project, nicokara_tags, _sug_outputs(project)).axes(
-        software_compensation_ms=software_compensation_ms, base_dir=base_dir
+        software_compensation_ms=software_compensation_ms,
+        base_dir=base_dir,
+        singer_guide_each_line=singer_guide_each_line,
     )
 
 
@@ -265,6 +288,7 @@ def timing_track_from_sug_project(
     software_compensation_ms: int = 0,
     base_dir: Path | None = None,
     singer_filter: Collection[str] | None = None,
+    singer_guide_each_line: bool = False,
 ) -> TimingTrack:
     """Convert a StrangeUtaGame ``Project`` object to :class:`TimingTrack`.
 
@@ -491,17 +515,18 @@ def timing_track_from_sug_project(
     # 会独立成格、逐字排版撑出大片空隙（issue #14）。注音目标下标与
     # @Emoji 行内符号键随合并平移，注音文本同轮 NFC。
     normalize_combining_chars(track)
-    _apply_sug_emoji_guides(track, base_dir)
-    # 整行时间戳严格逆序的行在此理顺为顺序并打 wipe_reverse 标记：
-    # 下游一切时间计算按普通行处理，仅走字反向。
+    # 先判断原始时间是否严格逆序。头像和首字同刻，提前插入会打断严格递减。
     normalize_reversed_wipe_lines(track)
+    _apply_sug_emoji_guides(track, base_dir, singer_guide_each_line=singer_guide_each_line)
     # @HeadOffset 在逆序理顺之后烘焙，逆序行镜像出的「行首字」才是正确目标。
     apply_head_offset(track)
     return track
 
 
-def _apply_sug_emoji_guides(track: TimingTrack, base_dir: Path | None) -> None:
-    """按歌手切换点原位插入 ``@Emoji`` 头像（仅当 ``.sug`` 自带 @Emoji 配置）。
+def _apply_sug_emoji_guides(
+    track: TimingTrack, base_dir: Path | None, *, singer_guide_each_line: bool
+) -> None:
+    """在歌手切换处插入 ``@Emoji`` 头像，可选在每行开头重复显示。
 
     ``.sug`` 没有 ``【歌手名】`` 文本标签——歌手是逐字数据，SUG 导出 LRC
     时才写成标签。这里复刻导出器的默认插入规则（演唱者变化处插标签、纯空白
@@ -527,6 +552,8 @@ def _apply_sug_emoji_guides(track: TimingTrack, base_dir: Path | None) -> None:
     for row, line in enumerate(track.lines):
         if line.is_blank or not line.chars:
             continue
+        if singer_guide_each_line:
+            prev_label = None
         # 普通触发字符：正文里与触发串整字相等的字符原位换成头像（不插字符、
         # 不改下标）；后续标签插入的键位平移会把它们一并挪到正确位置。
         for trigger, spec in specs_by_trigger.items():
