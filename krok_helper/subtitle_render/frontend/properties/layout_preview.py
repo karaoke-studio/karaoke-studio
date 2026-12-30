@@ -174,7 +174,7 @@ class VideoStill(QObject):
 
 
 def image_sample(source, image, output):
-    """A bounded preview of the same picture rectangle used for the main canvas."""
+    """Fast path for placement alone. BackgroundStill handles filtered images asynchronously."""
     placement = source.image_placement
     cover = source.image_fit == "cover"
     if image is None or image.isNull():
@@ -203,17 +203,24 @@ class BackgroundStill(QObject):
         super().__init__(parent)
         self.source = None
         from ..preview.gif_frames import GifFrames
+        from ..preview.image_effects import ImageEffectFrames
 
         self._gif = GifFrames(self, limit=1280)
         self._gif.ready.connect(self.ready)
+        self._effects = ImageEffectFrames(self, limit=1280)
+        self._effects.ready.connect(self.ready)
         self._video = VideoStill(LayoutSource(), self, keep=5)
         self._video.finished.connect(lambda ok: ok and self.ready.emit())
         self._images = {}
         self._sample = None
 
     def set_source(self, source, ffmpeg_dir=None):
-        if self.source is None or source is None or (self.source.kind, self.source.path) != (source.kind, source.path):
+        changed_media = (self.source is None or source is None
+                         or (self.source.kind, self.source.path) != (source.kind, source.path))
+        if changed_media or source.has_image_effects != self.source.has_image_effects:
             self._gif.clear()
+        if changed_media or not source.has_image_effects:
+            self._effects.clear()
         self.source = source
         video = Path(source.path) if source is not None and source.kind == "video" and source.path else None
         self._video.set_source(LayoutSource(video=video, ffmpeg_dir=ffmpeg_dir))
@@ -228,6 +235,9 @@ class BackgroundStill(QObject):
         if source.kind == "video":
             image = self._video.frame(ms)
             return None if image is None else ("black", image, False)
+        if source.has_image_effects:
+            image = self._effects.at(source, ms, output, self._video.source.ffmpeg_dir)
+            return None if image is None else (source.image_placement.base_color, image, False)
         if source.is_gif:
             image = self._gif.at(source.path, ms)
             if image is None:
@@ -258,4 +268,5 @@ class BackgroundStill(QObject):
 
     def stop(self):
         self._gif.clear()
+        self._effects.clear()
         self._video.stop()

@@ -8,6 +8,7 @@ from itertools import accumulate
 from PyQt6.QtCore import QObject, QThreadPool, Qt, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader
 
+from ...domain.background import background_sequence_frame_path
 from ...engine.gif_timing import gif_frame_delays_ms
 
 
@@ -58,11 +59,28 @@ class _Decoder:
         return index, self._cache[index]
 
 
+class _SequenceDecoder:
+    """Read numbered frames off the GUI thread for the image filter's raw input."""
+
+    def __init__(self, source):
+        self.source = source
+        self.cancelled = False
+
+    def index(self, ms):
+        return background_sequence_frame_path(self.source, ms)
+
+    def read(self, ms):
+        path = self.index(ms)
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        return path, reader.read()
+
+
 class GifFrames(QObject):
     """At most one decode in flight per view. Re-read the latest time when the frame arrives."""
 
     ready = pyqtSignal()
-    _finished = pyqtSignal(object, int, QImage)
+    _finished = pyqtSignal(object, object, QImage)
 
     def __init__(self, parent, *, limit=0):
         super().__init__(parent)
@@ -79,9 +97,23 @@ class GifFrames(QObject):
         self._busy = False
 
     def at(self, path, ms):
-        if self._decoder is None or self._decoder.path != str(path):
+        if not isinstance(self._decoder, _Decoder) or self._decoder.path != str(path):
             self.clear()
             self._decoder = _Decoder(str(path), self._limit)
+        return self._at(ms)
+
+    def sequence_at(self, source, ms):
+        if not isinstance(self._decoder, _SequenceDecoder) or self._decoder.source != source:
+            self.clear()
+            self._decoder = _SequenceDecoder(source)
+        return self._at(ms)
+
+    @property
+    def frame_id(self):
+        """The returned frame's GIF index or sequence path, even during a seek."""
+        return self._index
+
+    def _at(self, ms):
         decoder = self._decoder
         if not self._busy and self._index != decoder.index(ms):
             self._busy = True

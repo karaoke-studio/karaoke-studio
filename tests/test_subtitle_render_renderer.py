@@ -437,6 +437,119 @@ def test_adjusted_image_preview_matches_ffmpeg_composite(tmp_path, fit, placemen
     assert np.abs(actual - expected).max() <= 2
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+@pytest.mark.parametrize("fit,placement", [
+    ("contain", ImagePlacement(rotation_deg=90)),
+    ("cover", ImagePlacement(rotation_deg=-90)),
+    ("cover", ImagePlacement(rotation_deg=33, blur_px=12, frost_pct=80)),
+    ("contain", ImagePlacement(83, 65, 23, -11, "#293d5e", -23, 7, 43)),
+    ("cover", ImagePlacement(107, 100, 7, 0, "#3255a8", 180, 12, 0)),
+    ("cover", ImagePlacement(100, 0, 0, 0, "#3255a8", -18, 20, 100)),
+])
+def test_image_effects_match_export_and_leave_matte_clear(tmp_path, qtbot, fit, placement):
+    import subprocess
+    from PyQt6.QtGui import QColor, QPainter
+    from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_COMPOSITED
+    from krok_helper.subtitle_render.frontend.preview.preview_graphics import PreviewGraphicsView
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import BackgroundStill
+
+    job = _image_job(tmp_path, fit)
+    image = QImage(240, 120, QImage.Format.Format_RGBA8888)
+    image.fill(QColor("#cc2233"))
+    painter = QPainter(image)
+    painter.fillRect(120, 0, 120, 120, QColor("#3a5aba"))
+    painter.end()
+    assert image.save(job.background_source.path)
+    source = replace(job.background_source, image_placement=placement)
+    job = replace(job, background_source=source, output_format=OUTPUT_FORMAT_PNG_COMPOSITED)
+    graph = background_scale_chain(job, 0.1).rstrip(";")
+    assert graph.index("overlay=") < graph.index("loop=loop=-1")
+    raw = subprocess.run(
+        [shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=black:s=16x16:d=1",
+         *background_input_args(source, job, 0.1), "-filter_complex", graph, "-map", "[bg]",
+         "-frames:v", "2", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+        capture_output=True, check=True, timeout=15,
+    ).stdout
+    first, second = np.frombuffer(raw, np.uint8).reshape(2, job.height, job.width, 3)
+    np.testing.assert_array_equal(first, second)
+    base = QColor(placement.base_color).getRgb()[:3]
+    if placement.opacity_pct == 0:
+        assert (first == base).all()
+    elif fit == "contain":
+        assert (first[0, 0] == base).all()
+    else:
+        assert not (first == base).all(axis=2).any()
+    if abs(placement.rotation_deg) == 90:
+        top, bottom = first[50, 160], first[130, 160]
+        if placement.rotation_deg < 0:
+            top, bottom = bottom, top
+        assert top[0] > top[2] and bottom[0] < bottom[2]
+    if placement.rotation_deg == 33:
+        assert first[10:40, 10:40, 0].std() > 4  # Fine grain on the flat half.
+    elif placement.rotation_deg == 180:
+        # The centred blue/red boundary at x=167 is soft and wider than a bilinear sample.
+        assert 75 < first[90, 162, 0] < first[90, 172, 0] < 190
+
+    view = PreviewGraphicsView()
+    qtbot.addWidget(view)
+    view.set_output_size(job.width, job.height)
+    view.set_background_source(source)
+    qtbot.waitUntil(lambda: not view._image_item.pixmap().isNull(), timeout=10000)
+    assert view._image_item.pos().isNull() and view._image_item.opacity() == 1
+    assert view._image_item.transform().isIdentity()
+    sample = BackgroundStill(view)
+    sample.set_source(source)
+    size = job.width, job.height
+    qtbot.waitUntil(lambda: sample.at(0, size) is not None, timeout=10000)
+    for preview in (view._image_item.pixmap().toImage(), sample.at(0, size)[1]):
+        rgb = preview.convertToFormat(QImage.Format.Format_RGB888)
+        pixels = np.frombuffer(rgb.constBits().asstring(rgb.sizeInBytes()), np.uint8).reshape(first.shape)
+        np.testing.assert_array_equal(first, pixels)
+    sample.stop()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
+def test_filtered_preview_uses_latest_edit_and_discarded_results_cannot_replace_reset(tmp_path, qtbot):
+    from PyQt6.QtGui import QColor
+    from krok_helper.subtitle_render.frontend.preview.preview_graphics import PreviewGraphicsView
+
+    source = _image_job(tmp_path, "cover").background_source
+    image = QImage(320, 180, QImage.Format.Format_RGB32)
+    image.fill(QColor("#159a51"))
+    assert image.save(source.path)
+    view = PreviewGraphicsView()
+    qtbot.addWidget(view)
+    view.set_output_size(320, 180)
+    for angle in (10, 35, 50):
+        view.set_background_source(replace(source, image_placement=ImagePlacement(
+            rotation_deg=angle, opacity_pct=0, base_color=f"#{angle:02x}3355")))
+    view.set_output_size(400, 200)
+
+    def latest():
+        result = view._image_item.pixmap().toImage()
+        return result.width() == 400 and result.pixelColor(5, 5).name() == "#323355"
+
+    qtbot.waitUntil(latest, timeout=10000)
+    view.set_background_source(replace(source, image_placement=ImagePlacement(blur_px=30, opacity_pct=0)))
+    view.set_background_source(source)
+    qtbot.wait(200)
+    assert view._image_item.pixmap().toImage().pixelColor(5, 5).name() == "#159a51"
+
+
+@pytest.mark.parametrize("kind", ["video", "solid", "image"])
+def test_image_filters_do_not_affect_video_solid_or_transparent_export(tmp_path, kind):
+    from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_TRANSPARENT
+
+    job = _job(tmp_path, include_audio=False)
+    source = BackgroundSource(kind=kind, path=str(job.background_video_path))
+    job = replace(job, background_source=source, background_video_path=None)
+    if kind == "image":
+        job = replace(job, output_format=OUTPUT_FORMAT_PNG_TRANSPARENT)
+    filtered = replace(source, image_placement=ImagePlacement(rotation_deg=23, blur_px=9, frost_pct=60))
+    assert filtered.has_image_effects == (kind == "image")
+    assert background_scale_chain(job, 1) == background_scale_chain(replace(job, background_source=filtered), 1)
+
+
 def test_build_render_command_supports_image_sequence(tmp_path):
     first = tmp_path / "frame_%04d.png"
     job = replace(

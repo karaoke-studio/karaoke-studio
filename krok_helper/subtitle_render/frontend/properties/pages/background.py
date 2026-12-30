@@ -29,7 +29,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.widgets import Pil
 from krok_helper.subtitle_render.settings.screen import SCREEN_FPS_OPTIONS
 from krok_helper.ui_kit import ElidedLabel
 from ....domain.background import (
-    IMAGE_OFFSET_LIMIT, IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
+    IMAGE_BLUR_MAX, IMAGE_OFFSET_LIMIT, IMAGE_SCALE_MAX, IMAGE_SCALE_MIN, BackgroundSource, ImagePlacement,
 )
 from ..controls.effect_fields import EffectSection
 from ..controls.media_samples import AudioSample, BackgroundSample, duration_label, source_details
@@ -200,6 +200,9 @@ class BackgroundPropertyPageBuilder:
             ("opacity_pct", "不透明度", 0, 100, " %"),
             ("offset_x_px", "水平偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px"),
             ("offset_y_px", "垂直偏移", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, " px"),
+            ("rotation_deg", "旋转", -180, 180, "°"),
+            ("blur_px", "高斯模糊", 0, IMAGE_BLUR_MAX, " px"),
+            ("frost_pct", "磨砂效果", 0, 100, " %"),
         ):
             spin = WheelFocusedSpinBox(section)
             spin.setRange(low, high)
@@ -212,6 +215,9 @@ class BackgroundPropertyPageBuilder:
             control.valueChanged.connect(lambda value, name=key: self._change_placement(**{name: value}))
             self.placement_controls[key] = control
             self.image_group.add(label, control)
+        bind(self.placement_controls["rotation_deg"].setToolTip, "绕图片中心旋转，正值为顺时针。")
+        bind(self.placement_controls["blur_px"].setToolTip, "按输出画面的像素设置模糊强度，只模糊背景图片。")
+        bind(self.placement_controls["frost_pct"].setToolTip, "柔化背景图片并添加细腻的固定颗粒，可与高斯模糊叠加。")
         button = host._image_base_color_btn = self._color_button_factory("#000000", section)
         button.clicked.connect(lambda: host._choose_image_base_color())
         button.screenPickRequested.connect(lambda: host._begin_screen_color_pick(button, self.apply_image_color))

@@ -75,17 +75,25 @@ class BackgroundMotion:
 IMAGE_SCALE_MIN = 10
 IMAGE_SCALE_MAX = 300
 IMAGE_OFFSET_LIMIT = 16384
+IMAGE_BLUR_MAX = 100
 
 
 @dataclass(frozen=True)
 class ImagePlacement:
-    """Position a fitted image on the output canvas. Offsets are output pixels."""
+    """Image-only adjustments. Offsets and Gaussian sigma are in output pixels."""
 
     scale_pct: int = 100
     opacity_pct: int = 100
     offset_x_px: int = 0
     offset_y_px: int = 0
     base_color: str = "#000000"
+    rotation_deg: int = 0
+    blur_px: int = 0
+    frost_pct: int = 0
+
+    @property
+    def has_effects(self) -> bool:
+        return bool(self.rotation_deg or self.blur_px or self.frost_pct)
 
     @classmethod
     def from_dict(cls, value: object) -> ImagePlacement:
@@ -103,6 +111,9 @@ class ImagePlacement:
             offset_x_px=number("offset_x_px", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, 0),
             offset_y_px=number("offset_y_px", -IMAGE_OFFSET_LIMIT, IMAGE_OFFSET_LIMIT, 0),
             base_color=color if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#000000",
+            rotation_deg=number("rotation_deg", -180, 180, 0),
+            blur_px=number("blur_px", 0, IMAGE_BLUR_MAX, 0),
+            frost_pct=number("frost_pct", 0, 100, 0),
         )
 
     def to_dict(self) -> dict:
@@ -175,6 +186,10 @@ class BackgroundSource:
     @property
     def is_gif(self) -> bool:
         return self.kind == "image" and bool(self.path) and Path(self.path).suffix.lower() == ".gif"
+
+    @property
+    def has_image_effects(self) -> bool:
+        return self.kind in {"image", "image_sequence"} and self.image_placement.has_effects
 
 
 def normalize_sequence_fps(value: object, fallback: int | float = 60) -> int | float:

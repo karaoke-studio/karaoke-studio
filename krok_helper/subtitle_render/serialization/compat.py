@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import fields
 from typing import Any, Optional
+
+from ..domain.background import ImagePlacement
 
 
 AUTHORITATIVE_MAPPING_PATHS = frozenset(
@@ -37,8 +40,8 @@ def merge_extensible_value(
                 if key not in current:
                     merged.pop(key, None)
         if path == ("background", "image_placement"):
-            for key in ("scale_pct", "opacity_pct", "offset_x_px", "offset_y_px", "base_color"):
-                merged.pop(key, None)
+            for field in fields(ImagePlacement):
+                merged.pop(field.name, None)
         if path == ("extra_subtitle_sources", "[]"):
             # A removed source selection is owned state, not a future extension.
             # Replacing a grouped slot with a whole file must not revive it.

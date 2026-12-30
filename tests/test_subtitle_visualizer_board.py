@@ -960,6 +960,29 @@ def test_media_page_uses_the_actual_source_and_keeps_names_when_translated(page,
     assert page.edits == []
 
 
+def test_background_effects_retranslate_without_editing_the_image(page, monkeypatch):
+    from krok_helper import localization
+    from krok_helper.subtitle_render.domain.background import ImagePlacement
+
+    panel = page.panel
+    panel._background_views.show_view("media")
+    fields = panel._background_page_builder.placement_controls
+    edits = []
+    panel.imagePlacementChanged.connect(edits.append)
+    panel.set_background_state(BackgroundSource(kind="image", image_placement=ImagePlacement(
+        rotation_deg=-51, blur_px=21, frost_pct=74)))
+    controls = [fields[key] for key in ("rotation_deg", "blur_px", "frost_pct")]
+    for language, labels in (("en_US", ["Rotation", "Gaussian blur", "Frosted glass"]),
+                             ("ja_JP", ["回転", "ガウスぼかし", "すりガラス効果"]),
+                             ("zh_CN", ["旋转", "高斯模糊", "磨砂效果"])):
+        monkeypatch.setattr(localization, "_catalog", None if language == "zh_CN" else localization.load_catalog(language))
+        localization.refresh_bound_text(panel)
+        assert [control.accessibleName() for control in controls] == labels
+        assert [control.value() for control in controls] == [-51, 21, 74]
+        assert all(control.toolTip() for control in controls)
+    assert edits == []
+
+
 def test_style_library_saves_imports_and_exports_only_spectrum_settings(page, monkeypatch, tmp_path):
     from krok_helper.subtitle_render.frontend.properties.visualizer import library
     from krok_helper.subtitle_render.settings.spectrum_styles import SpectrumStyle

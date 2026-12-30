@@ -18,6 +18,7 @@ import pytest
 
 from krok_helper.subtitle_render.domain.background import (
     BackgroundSource,
+    ImagePlacement,
     background_sequence_frame_index,
 )
 from krok_helper.subtitle_render.domain.models import Style
@@ -121,6 +122,51 @@ def test_gif_export_and_preview_share_variable_delays_and_repeat(tmp_path, qapp)
         index, image = decoder.read(ms)
         assert actual[tick] == index == (0 if ms % 400 < 60 else 1 if ms % 400 < 190 else 2)
         assert image.pixelColor(1, 1).name() == ("#ff0000", "#00ff00", "#0000ff")[index]
+
+
+@pytest.mark.parametrize("kind", ["gif", "image_sequence"])
+def test_filtered_loop_matches_export_after_seeks(tmp_path, qtbot, kind):
+    from dataclasses import replace
+
+    import numpy as np
+    from PyQt6.QtGui import QImage
+    from krok_helper.subtitle_render.engine.export.export_command import background_scale_chain
+    from krok_helper.subtitle_render.engine.export.render_job import OUTPUT_FORMAT_PNG_COMPOSITED
+    from krok_helper.subtitle_render.frontend.preview.image_effects import ImageEffectFrames
+
+    if kind == "gif":
+        path = Path(__file__).parent / "data/guide_anim_3frames.gif"
+        source = BackgroundSource(kind="image", path=str(path))
+    else:
+        source = BackgroundSource(kind=kind, path=str(_write_color_sequence(tmp_path)),
+                                  source_fps=10, sequence_frame_count=3)
+    source = replace(source, image_placement=ImagePlacement(rotation_deg=31, blur_px=4, frost_pct=45))
+    size = 160, 90
+    job = replace(_job(60), width=size[0], height=size[1], background_source=source,
+                  output_format=OUTPUT_FORMAT_PNG_COMPOSITED)
+    graph = background_scale_chain(job, 0.6).rstrip(";")
+    raw = subprocess.run(
+        [FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=black:s=16x16:d=1",
+         *background_input_args(source, job, 0.6), "-filter_complex", graph, "-map", "[bg]",
+         "-r", "60", "-fps_mode", "cfr", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+        capture_output=True, check=True, timeout=20,
+    ).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(36, size[1], size[0], 3)
+    preview = ImageEffectFrames(None)
+    try:
+        for tick in (1, 10, 16, 19, 7, 32):
+            ms = tick * 1000 // 60
+            def matching_frame():
+                image = preview.at(source, ms, size, Path(FFMPEG).parent)
+                if image is None or image.isNull():
+                    return False
+                rgb = image.convertToFormat(QImage.Format.Format_RGB888)
+                sample = np.frombuffer(rgb.constBits().asstring(rgb.sizeInBytes()), np.uint8).reshape(frames.shape[1:])
+                return bool(np.abs(sample.astype(int) - frames[tick]).max() <= 2)
+
+            qtbot.waitUntil(matching_frame, timeout=5000)
+    finally:
+        preview.clear()
 
 
 def test_fractional_sequence_switch_boundary_matches_preview(tmp_path: Path) -> None:

@@ -8,9 +8,10 @@ from PyQt6.QtQuick import QQuickImageProvider, QQuickItem
 from krok_helper.subtitle_render.domain.background import BackgroundSource, background_sequence_frame_path
 
 from .gif_frames import GifFrames
+from .image_effects import ImageEffectFrames
 
 
-class _GifProvider(QQuickImageProvider):
+class _FrameProvider(QQuickImageProvider):
     """The worker already decoded this frame. QML only needs to upload it."""
 
     def __init__(self):
@@ -31,8 +32,10 @@ class SkiaQuickSurface:
         self.video_output = self._root.findChild(QQuickItem, 'videoOutput')
         self._gif = GifFrames(self)
         self._gif.ready.connect(self._refresh_image)
-        self._gif_provider = _GifProvider()
-        self.engine().addImageProvider('lin-k-gif', self._gif_provider)
+        self._effects = ImageEffectFrames(self)
+        self._effects.ready.connect(self._refresh_image)
+        self._frame_provider = _FrameProvider()
+        self.engine().addImageProvider('lin-k-frame', self._frame_provider)
         self._background = BackgroundSource()
         self._time_ms = 0
         self._root.imageSizeChanged.connect(self._position_image)
@@ -40,6 +43,8 @@ class SkiaQuickSurface:
     def set_output_size(self, width: int, height: int) -> None:
         self._root.setProperty('outputWidth', max(1, width))
         self._root.setProperty('outputHeight', max(1, height))
+        if self._background.has_image_effects:
+            self._refresh_image()
         self._position_image()
 
     def _position_image(self):
@@ -47,11 +52,17 @@ class SkiaQuickSurface:
         if size.isEmpty():
             return
         source = self._background
-        rect = source.image_placement.rect(
-            self._root.property('outputWidth'), self._root.property('outputHeight'),
-            size.width(), size.height(), cover=source.image_fit == 'cover',
-        )
+        if source.has_image_effects:
+            # Hold the unfiltered picture in place until the first processed frame arrives.
+            if not self._frame_provider.frame.isNull():
+                self._root.setProperty('imageRect', QRectF(0, 0, *self._image_output()))
+            return
+        rect = source.image_placement.rect(*self._image_output(), size.width(), size.height(),
+                                           cover=source.image_fit == 'cover')
         self._root.setProperty('imageRect', QRectF(*rect))
+
+    def _image_output(self):
+        return self._root.property('outputWidth'), self._root.property('outputHeight')
 
     def set_subtitle_texture_size(self, width: int, height: int, dpr: float = 1.0) -> None:
         # 与 RenderConfig::physicalWidth/Height 的 std::lround 一致。半像素若取偶数，
@@ -60,26 +71,40 @@ class SkiaQuickSurface:
         self.renderer.setProperty('fixedColorBufferHeight', max(1, int(height * dpr + 0.5)))
 
     def set_background_source(self, source: BackgroundSource) -> None:
-        if (source.kind, source.path) != (self._background.kind, self._background.path):
+        changed_media = (source.kind, source.path) != (self._background.kind, self._background.path)
+        if changed_media or not source.has_image_effects:
+            self._effects.clear()
+        if changed_media or source.has_image_effects != self._background.has_image_effects:
             self._gif.clear()
-            self._gif_provider.frame = QImage()
+            self._frame_provider.frame = QImage()
+        if changed_media:
+            self._root.setProperty('backgroundImage', QUrl())
         self._background = source
-        self._root.setProperty('backgroundKind', 'gif' if source.is_gif else source.kind)
+        prepared = source.is_gif or source.has_image_effects
+        self._root.setProperty('backgroundKind', 'frame' if prepared else source.kind)
         color = QColor(source.color if source.kind == 'solid' else source.image_placement.base_color)
         self._root.setProperty('backgroundColor', color if color.isValid() else QColor(Qt.GlobalColor.black))
-        self._root.setProperty('imageOpacity', source.image_placement.opacity)
+        if not source.has_image_effects:
+            self._root.setProperty('imageOpacity', source.image_placement.opacity)
         self._refresh_image()
         self._position_image()
 
     def _refresh_image(self) -> None:
         source = self._background
-        if source.is_gif:
-            image = self._gif.at(source.path, self._time_ms)
-            if image is None or image.isNull():
+        if source.has_image_effects or source.is_gif:
+            image = (self._effects.at(source, self._time_ms, self._image_output()) if source.has_image_effects
+                     else self._gif.at(source.path, self._time_ms))
+            if image is None:
+                return
+            if image.isNull():
+                self._frame_provider.frame = QImage()
                 self._root.setProperty('backgroundImage', QUrl())
-            elif self._gif_provider.frame.cacheKey() != image.cacheKey():
-                self._gif_provider.frame = image
-                self._root.setProperty('backgroundImage', QUrl(f'image://lin-k-gif/{image.cacheKey()}'))
+            elif self._frame_provider.frame.cacheKey() != image.cacheKey():
+                if source.has_image_effects and self._frame_provider.frame.isNull():
+                    self._root.setProperty('imageOpacity', 1.0)
+                    self._root.setProperty('imageRect', QRectF(0, 0, *self._image_output()))
+                self._frame_provider.frame = image
+                self._root.setProperty('backgroundImage', QUrl(f'image://lin-k-frame/{image.cacheKey()}'))
             return
         if source.kind == 'image_sequence':
             path = background_sequence_frame_path(source, self._time_ms)

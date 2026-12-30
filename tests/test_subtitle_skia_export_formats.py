@@ -384,9 +384,10 @@ def test_export_mp4_rolls_keep_picture_and_audio_timeline(binary, supported_proj
         assert abs(np.argmax(spectrum) * AUDIO_RATE / len(window) - frequency) <= 10
 
 
-def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_project, export_target, tmp_path):
+@pytest.mark.parametrize("filtered", [False, True])
+def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_project, export_target, tmp_path, qtbot, filtered):
     from krok_helper.subtitle_render.engine.visualizer.scene import with_background_motion
-    from krok_helper.subtitle_render.frontend.properties.layout_preview import image_sample
+    from krok_helper.subtitle_render.frontend.properties.layout_preview import BackgroundStill
 
     ffmpeg = export_ffmpeg(tmp_path)
     track, style = supported_project
@@ -394,8 +395,15 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
                                   for line in track.lines])
     image = QImage(480, 360, QImage.Format.Format_RGBA8888)
     image.fill(QColor('#80B42878'))
+    placement = ImagePlacement(65, 50, 27, -17, '#123456')
+    if filtered:
+        from PyQt6.QtGui import QPainter
+        painter = QPainter(image)
+        painter.fillRect(240, 0, 240, 360, QColor('#12c08f'))
+        painter.end()
+        placement = replace(placement, rotation_deg=-27, blur_px=6, frost_pct=70)
     source = BackgroundSource(kind='image', path=str(tmp_path / 'picture.png'), image_fit='contain',
-                              image_placement=ImagePlacement(65, 50, 27, -17, '#123456'),
+                              image_placement=placement,
                               motion=BackgroundMotion('rain', scenery='cosmos'),
                               media_motion=BackgroundMotion('sakura', 180, 125))
     assert image.save(source.path)
@@ -407,6 +415,9 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
     job = RenderJob(track, style, None, tmp_path / 'motion.mp4', width=WIDTH, height=HEIGHT,
                     background_source=source, fps=60, main_audio_end_ms=1200, include_audio=False,
                     gpu_export_enabled=export_target == 'gpu', pre_roll=roll('#D12331'), post_roll=roll('#2331D1'))
+    if filtered:
+        # Keep H.264 from quantizing the fine grain or bleeding it into the first post-roll frame.
+        job = replace(job, crf=0)
     result, count = export(job, ffmpeg, export_target)
     frames = decode_frames(ffmpeg, result)
     assert len(frames) == count == 96
@@ -418,7 +429,11 @@ def test_mp4_image_and_motion_match_preview_between_rolls(binary, supported_proj
     with SkiaRendererProcess(binary, selection=selection(export_target)) as process:
         process.configure(track, style, width=WIDTH, height=HEIGHT, fps=60, duration_ms=1600, audio_visualizer=scene)
         rgba, _ = collect(process, [frame_timestamp(i, 60) for i in range(12, 84)])
-    _, background, _ = image_sample(source, image, (WIDTH, HEIGHT))
+    preview = BackgroundStill(None)
+    preview.set_source(source, ffmpeg.parent)
+    qtbot.waitUntil(lambda: preview.at(0, (WIDTH, HEIGHT)) is not None, timeout=10000)
+    _, background, _ = preview.at(0, (WIDTH, HEIGHT))
+    preview.stop()
     background = background.convertToFormat(QImage.Format.Format_RGB888)
     rgb = np.frombuffer(background.constBits().asstring(background.sizeInBytes()), np.uint8).reshape(HEIGHT, WIDTH, 3)
     for actual, overlay in zip(frames[12:84], rgba, strict=True):

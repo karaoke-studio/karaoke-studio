@@ -12108,14 +12108,17 @@ def test_background_image_adjustments_keep_canvas_and_restore_defaults(qapp, mon
     page.placement_controls["scale_pct"].dragged.emit(120)
     assert previews[-1].image_placement.scale_pct == 120
     assert win._background_source.image_placement == ImagePlacement()
-    for key, value in (("scale_pct", 133), ("opacity_pct", 0), ("offset_x_px", 17), ("offset_y_px", -11)):
+    for key, value in (("scale_pct", 133), ("opacity_pct", 0), ("offset_x_px", 17), ("offset_y_px", -11),
+                       ("rotation_deg", -37), ("blur_px", 14), ("frost_pct", 56)):
         page.placement_controls[key].setValue(value)
     panel._image_base_color_btn.colorEntered.emit("#125488")
-    assert win._background_source.image_placement == ImagePlacement(133, 0, 17, -11, "#125488")
+    assert win._background_source.image_placement == ImagePlacement(133, 0, 17, -11, "#125488", -37, 14, 56)
     assert panel.screen_size() == original_size
     page.reset_image.click()
     assert win._background_source == BackgroundSource(kind="image", path="art.png")
     assert "image_placement" not in win._current_project_data()["background"]
+    for key in ("rotation_deg", "blur_px", "frost_pct"):
+        assert page.placement_controls[key].value() == 0
     panel.set_background_state(BackgroundSource(kind="video", path="movie.mp4"))
     assert page.image_group.isHidden()
     assert not page.edit_motion.isHidden()

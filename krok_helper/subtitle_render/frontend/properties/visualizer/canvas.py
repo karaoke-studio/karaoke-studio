@@ -14,9 +14,8 @@ from krok_helper.qt_cursor import move_cursor
 from ....domain.visualizer_elements import (
     ELEMENT_COVER, ELEMENT_PROGRESS, ELEMENT_SPECTRUM, ELEMENT_TITLE, PLAYER_COVERS, number_range,
 )
-from ...preview.gif_frames import GifFrames
 from ..controls.media_samples import MotionSample
-from ..layout_preview import image_sample
+from ..layout_preview import BackgroundStill
 from ..text import bind, t
 from ..titles import placement
 from ..titles.canvas import SNAP, TitlePicture
@@ -89,7 +88,7 @@ class ElementCanvas(TitlePicture):
         self.pictures: dict[str, Picture] = {}
         self.time_ms = 0.0
         self.motion = MotionSample(self)
-        self._gif = GifFrames(self, limit=800)
+        self._gif = BackgroundStill(self)
         self._gif.ready.connect(self._refresh_gif)
         self._gif_path = None
         self._gif_key = None
@@ -157,24 +156,24 @@ class ElementCanvas(TitlePicture):
         self.motion.set_source(source, self.output)
         path = source.path if source and source.is_gif else None
         if path != self._gif_path:
-            self._gif.clear()
+            self._gif.stop()
             self._gif_key = None
             self._gif_path = path
         if path:
-            self._gif_source = source
+            self._gif.set_source(source)
             self._gif_start = max(0, playhead) - LOOP_START_MS
             self._refresh_gif()
 
     def _refresh_gif(self):
         if self._gif_path and self.isVisible():
-            image = self._gif.at(self._gif_path, self._gif_start + self.time_ms)
-            if image is None:
+            shown = self._gif.at(max(0, self._gif_start + self.time_ms), self.output)
+            if shown is None:
                 return
-            source = self._gif_source
-            key = image.cacheKey(), source.image_fit, source.image_placement, self.output
+            image = shown[1]
+            key = image.cacheKey() if image is not None else None
             if self._gif_key != key:
                 self._gif_key = key
-                self.set_background(*image_sample(source, image, self.output))
+                self.set_background(*shown)
 
     def set_background(self, color, image=None, cover=False) -> None:
         self._scaled = None

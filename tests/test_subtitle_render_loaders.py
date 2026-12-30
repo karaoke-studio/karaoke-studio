@@ -2987,7 +2987,6 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
     controls = win._property_panel._background_page_builder.placement_controls
     controls["opacity_pct"].setValue(45)
     controls["scale_pct"].setValue(80)
-    edited = win._current_project_data()["background"]
     if not canvas.uses_skia_quick_preview:
         for ms, color in [(299, "#0000ff"), (300, "#ff0000"), (100, "#00ff00")]:
             canvas.set_time(ms)
@@ -2996,16 +2995,22 @@ def test_gif_and_motion_survive_seek_source_changes_and_project_reload(qapp, mon
                     break
                 QTest.qWait(10)
             assert canvas._image_item.pixmap().toImage().pixelColor(0, 0).name() == color
+    effects = {"rotation_deg": -28, "blur_px": 9, "frost_pct": 40}
+    for key, value in effects.items():
+        controls[key].setValue(value)
+    edited = win._current_project_data()["background"]
     payload = background_payload(kind="image", path=path, motion=source.motion, color=source.color)
     win._property_panel._background_page_builder.clear.click()
     assert win._background_source.motion.kind == "none"
     win._load_background_payload(edited)
     assert win._background_source.active_motion == BackgroundMotion("snow", speed=145)
     assert controls["opacity_pct"].value() == 45 and controls["scale_pct"].value() == 80
+    assert {key: controls[key].value() for key in effects} == effects
     assert canvas._background_source == win._background_source
     assert page.motion.currentData() == "snow" and page.speed.value() == 145
     win._load_background_payload(payload)
     assert controls["opacity_pct"].value() == controls["scale_pct"].value() == 100
+    assert all(controls[key].value() == 0 for key in effects)
     assert win._background_source.motion == source.motion and page.scenery.currentData() == "hanami"
     assert page.motion.currentData() == "none"
     assert canvas._scene_visualizer() is None

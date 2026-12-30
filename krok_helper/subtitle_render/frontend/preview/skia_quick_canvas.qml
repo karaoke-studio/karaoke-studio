@@ -54,11 +54,11 @@ Rectangle {
             width: root.imageRect.width
             height: root.imageRect.height
             opacity: root.imageOpacity
-            visible: root.backgroundKind === "image" || root.backgroundKind === "image_sequence" || root.backgroundKind === "gif"
+            visible: root.backgroundKind === "image" || root.backgroundKind === "image_sequence" || root.backgroundKind === "frame"
             source: root.backgroundImage
             fillMode: Image.Stretch
             autoTransform: true
-            asynchronous: root.backgroundKind !== "gif"
+            asynchronous: root.backgroundKind !== "frame"
             cache: root.backgroundKind === "image"
         }
 

@@ -26,6 +26,10 @@ def test_image_placement_fits_before_zoom_and_offset():
     assert ImagePlacement.from_dict({"scale_pct": 0, "opacity_pct": -2, "offset_x_px": "invalid",
                                      "base_color": "not-a-color"}) == ImagePlacement(10, 0)
     assert ImagePlacement.from_dict({"scale_pct": 400}).scale_pct == 300
+    assert ImagePlacement.from_dict({"rotation_deg": -400, "blur_px": 500, "frost_pct": 101}) == (
+        ImagePlacement(rotation_deg=-180, blur_px=100, frost_pct=100)
+    )
+    assert ImagePlacement.from_dict({"rotation_deg": True, "blur_px": "3", "frost_pct": -1}) == ImagePlacement()
 
 
 def test_media_options_survive_project_save_and_do_not_reappear_after_reset():
@@ -41,7 +45,7 @@ def test_media_options_survive_project_save_and_do_not_reappear_after_reset():
     design = image.with_motion(BackgroundMotion("maple", 70, 125, "cosmos"))
     assert design.active_motion == BackgroundMotion("maple", 70, 125)
     assert replace(design, kind="solid").active_motion == solid
-    doc.background_source = replace(design, image_placement=ImagePlacement(165, 0, -20, 10, "#132435"))
+    doc.background_source = replace(design, image_placement=ImagePlacement(165, 0, -20, 10, "#132435", -33, 14, 50))
     saved = doc.to_project_data(**options)
     assert BackgroundMotion.from_dict(saved["background"]["media_motion"]) == design.active_motion
     assert ImagePlacement.from_dict(saved["background"]["image_placement"]) == doc.background_source.image_placement

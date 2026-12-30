@@ -11,6 +11,7 @@ from PyQt6.QtGui import QColor
 from krok_helper.messages import SourceMessage
 from krok_helper.errors import ProcessingError
 from krok_helper.ffmpeg import SQUARE_PIXEL_SCALE
+from krok_helper.subtitle_render.engine.background_image import image_background_filter
 from krok_helper.subtitle_render.engine.export.export_range import resolve_export_range
 from krok_helper.subtitle_render.domain.background import (
     BackgroundSource,
@@ -301,24 +302,7 @@ def _main_background_scale(job: RenderJob, source: BackgroundSource) -> str:
     """Prepare the main canvas once, before still-frame hold and roll transitions."""
     size = f"{job.width}:{job.height}"
     if source.kind in {"image", "image_sequence"}:
-        placement = source.image_placement
-        box_w, box_h = placement.fit_size(job.width, job.height)
-        fit = "increase" if source.image_fit == "cover" else "decrease"
-        color = QColor(placement.base_color).name()
-        alpha = f"colorchannelmixer=aa={placement.opacity}," if placement.opacity_pct != 100 else ""
-        # Derive the matte from the same timestamps as the foreground, even
-        # for variable-delay GIFs. RGB overlay keeps odd-pixel offsets exact.
-        # Premultiply before resampling, like Qt. Even at 100% opacity, RGB from
-        # transparent pixels must not bleed into adjacent nontransparent pixels.
-        return (
-            "split[matte_src][picture_src];"
-            f"[matte_src]scale={size}:flags=neighbor,format=rgb24,setsar=1,"
-            f"drawbox=color={color}:t=fill[matte];"
-            f"[picture_src]format=gbrap,{alpha}premultiply=inplace=1,"
-            f"scale={box_w}:{box_h}:force_original_aspect_ratio={fit}:flags=bilinear,format=gbrap,setsar=1[picture];"
-            f"[matte][picture]overlay=x=floor((W-w)/2)+{placement.offset_x_px}:"
-            f"y=floor((H-h)/2)+{placement.offset_y_px}:format=rgb:alpha=premultiplied:shortest=1,format=rgb24"
-        )
+        return image_background_filter(source, job.width, job.height)
     return (f"{_main_source_prefix(job, source)}scale={size}:force_original_aspect_ratio=decrease,"
             f"pad={size}:(ow-iw)/2:(oh-ih)/2:color=black")
 

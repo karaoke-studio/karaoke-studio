@@ -328,10 +328,13 @@ class PreviewGraphicsView(QGraphicsView):
 
         self._video_path: Optional[Path] = None
         from .gif_frames import GifFrames
+        from .image_effects import ImageEffectFrames
 
-        self._gif_key = None
+        self._background_frame_key = None
         self._gif = GifFrames(self)
         self._gif.ready.connect(self._refresh_background_image)
+        self._effects = ImageEffectFrames(self)
+        self._effects.ready.connect(self._refresh_background_image)
         self._background_pixmap_cache: dict[Path, QPixmap] = {}
         # 背景图解码走注入的后台加载器（QImage 可在工作线程解码，QPixmap 只在
         # GUI 线程由 QImage 转换）。未注入时退回同步解码。
@@ -420,6 +423,7 @@ class PreviewGraphicsView(QGraphicsView):
         self._resize_render_timer.stop()
 
     def closeEvent(self, event):  # noqa: N802
+        self._effects.clear()
         if self.uses_skia_quick_preview:
             self._quick_preview.deactivate()
         self._stop_async_renderer()
@@ -1049,6 +1053,7 @@ class PreviewGraphicsView(QGraphicsView):
         if active == quick.active:
             return False
         if active:
+            self._effects.clear()
             self._subtitle_item.clear_async_image()
             quick.activate(self._external_player, self._background_source, require_hardware=selection.require_hardware)
             quick.clock.set_playing(self._video_playing)
@@ -1116,13 +1121,18 @@ class PreviewGraphicsView(QGraphicsView):
             self._subtitle_changed()
             return
         changed_media = (source.kind, source.path) != (old.kind, old.path)
-        if changed_media:
+        if changed_media or not source.has_image_effects:
+            self._effects.clear()
+            self._background_frame_key = None
+        if changed_media or source.has_image_effects != old.has_image_effects:
             self._gif.clear()
+        if changed_media:
+            if source.has_image_effects or old.has_image_effects:
+                self._image_item.setPixmap(QPixmap())
             # Slider drags can arrive faster than a single decode. Keep a pending
             # frame for the same file and apply the latest placement when it lands.
             self._background_image_generation += 1
             self._background_image_inflight = None
-        self._gif_key = None
         self._background_source = source
         if self.uses_skia_quick_preview:
             self._quick_preview.set_background(source)
@@ -1213,6 +1223,20 @@ class PreviewGraphicsView(QGraphicsView):
         if source.kind not in {"image", "image_sequence"} or not source.path:
             self._image_item.setPixmap(QPixmap())
             return
+        if source.has_image_effects:
+            if self.uses_skia_quick_preview:
+                return
+            start = self._roll_plan.pre_ms if self._roll_plan and self._roll_plan.active else 0
+            frame = self._effects.at(source, max(0, self._t_ms - start), (self._output_w, self._output_h))
+            if frame is not None and frame.cacheKey() != self._background_frame_key:
+                self._background_frame_key = frame.cacheKey()
+                # The filter already applied the fit, offsets, opacity and matte.
+                self._image_item.setTransform(QTransform())
+                self._image_item.setPos(0, 0)
+                self._image_item.setOpacity(1)
+                self._image_item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+                self._image_item.setPixmap(QPixmap.fromImage(frame))
+            return
         path = self._current_background_path()
         if source.is_gif:
             if self.uses_skia_quick_preview:
@@ -1220,9 +1244,9 @@ class PreviewGraphicsView(QGraphicsView):
             start = self._roll_plan.pre_ms if self._roll_plan and self._roll_plan.active else 0
             image = self._gif.at(path, self._t_ms - start)
             key = (image.cacheKey() if image is not None else None, self._output_w, self._output_h, source.image_fit)
-            if key == self._gif_key:
+            if key == self._background_frame_key:
                 return
-            self._gif_key = key
+            self._background_frame_key = key
             pixmap = QPixmap.fromImage(image) if image is not None else self._background_pixmap_cache.get(path, QPixmap())
         else:
             pixmap = self._request_background_image(path)
