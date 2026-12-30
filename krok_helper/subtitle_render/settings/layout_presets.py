@@ -383,8 +383,9 @@ def style_for_new_project(
         )
     style = replace(
         app_default_style,
-        # 这两个注音开关均由当前工程主动开启。
+        # 行宽选项和下层注音均由当前工程主动开启。
         include_ruby_in_line_width=False,
+        include_band_in_line_width=False,
         lower_ruby_enabled=False,
         layouts=loaded,
         hidden_builtin_layout_ids=hidden,

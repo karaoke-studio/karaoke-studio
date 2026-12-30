@@ -51,6 +51,20 @@ def test_margin_box_is_the_edge_skia_aligns(editor, grid):
     assert warnings[0].right - warnings[0].left > W
 
 
+def test_margin_warnings_follow_band_width_edits(editor, project):
+    track, style = project
+    style = replace(style, line_band_enabled=True, line_band_image='preset:blossom',
+                    line_band_pad_left_px=260, line_band_pad_right_px=260, horizontal_margin_px=20)
+    _prepared(editor, track, style)
+    layout = SkiaEditorLayout(editor)
+    assert not layout.margin_warnings(track, style, W, H)
+    reserved = replace(style, include_band_in_line_width=True)
+    warning, = layout.margin_warnings(track, reserved, W, H)
+    assert warning.level == 'overflow' and warning.left < 0 and warning.right > W
+    assert not layout.margin_warnings(track, replace(reserved, line_band_scale_pct=60), W, H)
+    assert not layout.margin_warnings(track, replace(reserved, line_band_enabled=False), W, H)
+
+
 def test_timing_diagnostics_report_skia_collision_squeezes(editor, collisions):
     track, style = collisions
     style = replace(style, overlap_fallback_mode='displace')

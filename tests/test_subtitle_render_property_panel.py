@@ -5100,6 +5100,7 @@ def test_layout_ruby_and_direction_controls_are_single_row(qapp):
     assert panel._vertical_check.isHidden()
     direction_controls = [
         panel._include_ruby_in_line_width_check,
+        panel._include_band_in_line_width_check,
         panel._rtl_check,
     ]
     assert len({control.geometry().bottom() for control in direction_controls}) == 1

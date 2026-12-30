@@ -96,7 +96,8 @@ def test_project_card_is_collapsed_and_holds_every_shared_setting(qapp) -> None:
     assert section.header.text() == "整个工程"
     assert not section.is_expanded()
     for control in (
-        host._include_ruby_in_line_width_check, host._rtl_check, host._vertical_check,
+        host._include_ruby_in_line_width_check, host._include_band_in_line_width_check,
+        host._rtl_check, host._vertical_check,
         host._lower_ruby_enabled_check, host._lower_ruby_follow_check, host._lower_ruby_gap_spin,
         host._lower_ruby_interval_spin, host._lower_ruby_style_button, host._viewport_align_combo,
         host._viewport_x_spin, host._viewport_y_spin, host._viewport_scale_spin, host._viewport_rotation_spin,

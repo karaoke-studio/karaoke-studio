@@ -1031,7 +1031,7 @@ class EffectsPropertyPageBuilder:
         add = section.groups["大小与位置"].add
         self._add_canvas_spin(add, "_line_band_scale_spin", "整体缩放", LINE_BAND_SCALE_MIN,
                               LINE_BAND_SCALE_MAX, "line_band_scale_pct", "hard", suffix=" %", force_global=True)
-        bind(host._line_band_scale_spin.setToolTip, "以背景带中心等比缩放，不改变歌词大小和位置。")
+        bind(host._line_band_scale_spin.setToolTip, "以背景带中心等比缩放。勾选「行宽包含背景带」后，整行会随缩放重新对齐。")
         self._add_canvas_spin(add, "_line_band_opacity_spin", "不透明度", 0, 100,
                               "line_band_opacity_pct", "hard", suffix=" %", force_global=True)
         self._add_canvas_spin(add, "_line_band_offset_y_spin", "垂直偏移", -500, 500,

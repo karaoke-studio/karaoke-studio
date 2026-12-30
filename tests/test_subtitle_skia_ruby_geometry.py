@@ -11,11 +11,12 @@ from test_subtitle_skia_font_slots import application, binary, project, mixed
 from krok_helper.subtitle_render.domain.models import TimingChar, TimingLine, TimingTrack, Style, SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line
 from krok_helper.subtitle_render.engine.layout.line.style import style_for_line
 from krok_helper.subtitle_render.engine.text.cell_positions import char_left_positions
 from krok_helper.subtitle_render.engine.ruby.selection import active_rubies_for_line
 from krok_helper.subtitle_render.engine.ruby.interference import RubySpacingSpan, resolve_ruby_spacing
-from krok_helper.subtitle_render.engine.ruby.skia_geometry import prepare_ruby_geometry, ruby_line_position
+from krok_helper.subtitle_render.engine.ruby.skia_geometry import prepare_ruby_geometry
 from krok_helper.subtitle_render.engine.text.skia_metrics import measure_track
 from krok_helper.subtitle_render.native.skia_fonts import resolve_skia_font
 from krok_helper.subtitle_render.native.skia_text import SkiaTextMetricsProcess
@@ -326,7 +327,8 @@ def _assert_gpu_bounds(binary,track,style):
     main,prepared=prepare(binary,track,style)
     local=prepared.lines[0]
     item=SimpleNamespace(line=track.lines[0],layout_style=style,lane=0,page_line_count=1,center_override=False)
-    position=ruby_line_position(item,main.lines[0],local,640,360)
+    position=place_horizontal_line(item,main.lines[0].baseline_metrics,width=640,height=360,
+                                   anchor=local.anchor,row_frame=main.lines[0].row_frame)
     boxes=[local.main.ink]
     for ruby in local.rubies:
         for cell in ruby.cells:
@@ -407,6 +409,33 @@ def test_outlined_ink_sets_horizontal_edges_and_smart_page_width(binary, annotat
         aligned = replace(item, layout_style=replace(item.layout_style, line_alignments=[alignment]),
                           center_override=False)
         assert geometry.position(aligned, 640, 360).offset_x == pytest.approx(expected)
+
+
+def test_line_width_unions_ruby_and_band_on_each_side_independently(binary, annotated):
+    from test_subtitle_skia_resolved import ir_for
+
+    track, style = annotated
+    track = replace(track, rubies=track.rubies[:1])
+    style = replace(style, layout_semantics='legacy', line_horizontal_layout='center',
+                    line_band_enabled=True, line_band_image='preset:blossom',
+                    line_band_pad_left_px=4, line_band_pad_right_px=80,
+                    ruby_stroke_width_px=10, ruby_stroke2_enabled=False)
+    for ruby, band in ((False, False), (True, False), (False, True), (True, True)):
+        look = replace(style, include_ruby_in_line_width=ruby, include_band_in_line_width=band)
+        plans = []
+        ir = ir_for(binary, (track, look), on_layout=plans.append)
+        line, = ir['skia_layout']['lines']
+        left, _, right, _ = line['line_band_rect']
+        first, last = line['cells'][0], line['cells'][-1]
+        main_left = first['origin_x'] + first['metrics']['ink'][0]
+        main_right = last['origin_x'] + last['metrics']['ink'][2]
+        unit = line['ruby_groups'][0]['units'][0]
+        ruby_left = unit['origin_x'] + unit['metrics']['ink'][0] - 5
+        assert ruby_left < left < main_left < main_right < right
+        start = ruby_left if ruby else left if band else main_left
+        end = right if band else main_right
+        assert (start + end) / 2 == pytest.approx(320)
+        assert plans[0].geometry.smart.anchor_width(0) == pytest.approx(end - start)
 
 
 def test_partial_cell_target_pushes_from_its_drawn_span(binary,annotated):

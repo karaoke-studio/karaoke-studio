@@ -1,6 +1,7 @@
 """Page-wide SmartHorizon from canonical widths, independent of visibility."""
 from dataclasses import replace
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -94,6 +95,31 @@ def test_page_wide_shift_uses_invisible_siblings_and_preserves_timing(binary,sma
     if semantics=='n3_1074' and mode=='equal_margins':
         (tmp_path/'smart-layout.json').write_text(json.dumps({'cells':[l['cells'] for l in a['skia_layout']['lines']],
             'intervals':[l['resolved_intervals'] for l in a['track']['lines']]},sort_keys=True),encoding='utf-8')
+
+
+@pytest.mark.parametrize('mode', ['none', 'center_position', 'equal_margins'])
+def test_asymmetric_bands_align_and_size_the_whole_page(binary, smart, mode):
+    track, style = smart
+    style = replace(style, smart_horizontal=mode, line_band_enabled=True, line_band_image='preset:blossom',
+                    line_band_pad_left_px=25, line_band_pad_right_px=35, include_band_in_line_width=True)
+    plans = []
+    ir = ir_for(binary, (track, style), on_layout=plans.append)
+    bands = [line['line_band_rect'][::2] for line in ir['skia_layout']['lines']]
+    widths = [right - left for left, right in bands]
+    geometry = plans[0].geometry
+    assert [geometry.smart.anchor_width(i) for i in range(3)] == pytest.approx(widths)
+    left, center, right = bands
+    offsets = style.line_offsets_x
+    margin = style.horizontal_margin_px
+    head_font = style.custom_style_schemes['lead'].font_size_px
+    assert sum(center) / 2 == pytest.approx(320 + offsets[1])
+    if mode == 'center_position':
+        assert left[0] == pytest.approx(math.floor(320 + head_font / 2 - widths[0]) + offsets[0])
+        assert right[0] == pytest.approx(math.floor(320 - style.font_size_px / 2) + offsets[2])
+    else:
+        shift = (640 - 2 * margin - sum(widths) + head_font) // 2 if mode == 'equal_margins' else 0
+        assert left[0] == pytest.approx(margin + shift + offsets[0])
+        assert right[1] == pytest.approx(640 - margin - shift + offsets[2])
 
 
 def test_first_character_main_slot_controls_smart_font_not_latin_size(binary,smart):

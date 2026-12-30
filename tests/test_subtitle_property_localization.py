@@ -714,7 +714,7 @@ def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypa
     panel.close()
 
 
-def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, monkeypatch):
+def test_line_width_checkboxes_apply_to_all_layouts_and_retranslate(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.models import LyricsLayout
 
     _use_catalog(monkeypatch, "zh_CN")
@@ -727,13 +727,19 @@ def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, 
         panel._layout_project_section.set_expanded(True)
         panel.set_style(Style(layouts=[LyricsLayout(name="A"), LyricsLayout(name="B")]))
         panel.select_layout_index(1)
-        switch = panel._include_ruby_in_line_width_check
-        assert not switch.isChecked()
+        ruby = panel._include_ruby_in_line_width_check
+        band = panel._include_band_in_line_width_check
+        assert not ruby.isChecked() and not band.isChecked()
+        band_tip = band.toolTip()
         layouts = panel.subtitle_style.layouts
         writes = []
         panel.styleChanged.connect(writes.append)
-        switch.setChecked(True)
-        assert len(writes) == 1 and writes[0].include_ruby_in_line_width
+        band.setChecked(True)
+        assert len(writes) == 1 and writes[0].include_band_in_line_width
+        assert not writes[0].include_ruby_in_line_width
+        ruby.setChecked(True)
+        assert len(writes) == 2 and writes[1].include_ruby_in_line_width
+        assert writes[1].include_band_in_line_width
         assert panel.subtitle_style.layouts == layouts
         writes.clear()
         for index, language in enumerate(("en_US", "ja_JP", "zh_CN")):
@@ -741,16 +747,22 @@ def test_ruby_line_width_checkbox_applies_to_all_layouts_and_retranslates(qapp, 
             _use_catalog(monkeypatch, language)
             retranslate_properties(panel)
             qapp.processEvents()
-            assert switch.isChecked() and switch.text() == t("行宽包含注音")
-            assert language == "zh_CN" or switch.text() != "行宽包含注音"
-            assert switch.width() >= switch.sizeHint().width()
+            for switch, label in ((ruby, "行宽包含注音"), (band, "行宽包含背景带")):
+                assert switch.isChecked() and switch.text() == t(label)
+                assert language == "zh_CN" or switch.text() != label
+                assert switch.width() >= switch.sizeHint().width()
+            assert band.toolTip() == t(band_tip)
+            assert language == "zh_CN" or band.toolTip() != band_tip
         assert not writes
         panel._vertical_check.setChecked(True)
-        assert not switch.isEnabled()
+        assert not ruby.isEnabled() and not band.isEnabled()
         panel._vertical_check.setChecked(False)
-        assert switch.isEnabled() and switch.isChecked()
-        switch.setChecked(False)
+        assert all(s.isEnabled() and s.isChecked() for s in (ruby, band))
+        ruby.setChecked(False)
         assert not panel.subtitle_style.include_ruby_in_line_width
+        assert panel.subtitle_style.include_band_in_line_width
+        panel.set_style(Style())
+        assert not band.isChecked()
     finally:
         panel.close()
 

@@ -11,7 +11,6 @@ from krok_helper.messages import SourceMessage
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.domain.timing import RubyAnnotation
 from krok_helper.subtitle_render.engine.layout.line.skia_geometry import LocalLineGeometry, local_line_geometry, outlined_cell_x
-from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line
 from krok_helper.subtitle_render.engine.text.cell_positions import char_left_positions
 from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role_in_layout
 from krok_helper.subtitle_render.engine.text.font_slots import font_style_for_cell
@@ -275,15 +274,3 @@ def prepare_ruby_geometry(track, style, line_styles, measured, *, resolve_font, 
     identities = tuple(reference.identity for reference in references)
     identity = ruby_geometry_identity(measured, ruby_metrics, track, line_styles, identities)
     return RubyTrackGeometry(ruby_metrics, tuple(lines), identity, measured.identity, identities)
-
-
-def ruby_line_position(item, main_metrics, prepared, width, height, *, inline_width=0):
-    """Place an entire prepared line using its semantic anchor, including ruby.
-
-    Page/smart policies consume this same anchor width; applying a ruby-only
-    shift would detach the main text and its wipe clips.
-    """
-    left, right = prepared.anchor
-    return place_horizontal_line(item, main_metrics.baseline_metrics, width=width, height=height,
-                                 ink_left=left, ink_right=right, layout_width=right-left,
-                                 row_frame=main_metrics.row_frame, inline_width=inline_width, anchor=prepared.anchor)

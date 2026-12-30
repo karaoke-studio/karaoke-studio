@@ -48,8 +48,7 @@ def horizontal_frame(style, metrics, row_frame=None):
     return ascent, descent, extra
 
 
-def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, layout_width, row_frame=None,
-                          inline_width=0, anchor=None):
+def place_horizontal_line(item, metrics, *, width, height, anchor, row_frame=None):
     style = item.layout_style
     mode = style.line_horizontal_layout
     if mode not in {'center', 'asymmetric', 'per_row'}:
@@ -60,11 +59,7 @@ def place_horizontal_line(item, metrics, *, width, height, ink_left, ink_right, 
     if style.line_y_position not in {'top', 'center', 'bottom'}:
         raise ValueError(SourceMessage('Skia 行纵向位置无效'))
     ascent, descent, extra = horizontal_frame(style, metrics, row_frame)
-    left, right = (ink_left, ink_right) if style.layout_semantics == 'legacy' else (0, max(layout_width, 1))
-    if anchor is not None:
-        left, right = anchor
-    if inline_width:
-        left, right = min(left, -inline_width), max(right, 0)
+    left, right = anchor
     row_align, row_x, row_y = row_layout_params(style, item.lane)
     margin = style.horizontal_margin_px
     x_extra, y_extra = 0, 0

@@ -15,6 +15,7 @@ from test_subtitle_skia_font_slots import (
 from test_subtitle_skia_protocol import collect, selection
 from test_subtitle_skia_resolved import ir_for
 from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TimingChar, TimingLine
+from krok_helper.subtitle_render.engine.layout.line.skia_geometry import LocalLineGeometry
 from krok_helper.subtitle_render.engine.layout.line.skia_placement import place_horizontal_line as place_single_line
 from krok_helper.subtitle_render.engine.render.skia_ir import build_skia_render_ir
 from skia_reference import SkiaRasterReference
@@ -34,26 +35,25 @@ def test_baseline_box_semantics_are_content_independent(semantics, expected):
         style=Style(layout_semantics=semantics,dual_line_layout=False,line_horizontal_layout='center',
                     font_size_px=50,line_y_position=position,line_y_margin_px=60,ruby_font_size_px=45,
                     stroke_width_px=0,stroke2_width_px=0,ruby_gap_px=0,ruby_stroke_width_px=10)
-        result=place_single_line(item(style),{'ascent':80,'descent':20},width=640,height=360,
-                                 ink_left=10,ink_right=110,layout_width=150)
+        result=place_single_line(item(style),{'ascent':80,'descent':20},width=640,height=360,anchor=(10,110))
         assert result.baseline_y==baseline
 
 
 @pytest.mark.parametrize('semantics,expected', [('legacy',(20,267,514)),('n3_1074',(30,252,474))])
 def test_horizontal_ink_and_cell_grid_are_distinct(semantics, expected):
+    local = LocalLineGeometry(cells=(), ink=(10, -40, 110, 10), layout_width=150)
     for align,x in zip(('left','center','right'),expected):
         style=Style(layout_semantics=semantics,dual_line_layout=False,line_horizontal_layout='asymmetric',
                     line_alignments=[align],horizontal_margin_px=23,line_offsets_x=[7])
         result=place_single_line(item(style),{'ascent':40,'descent':10},width=640,height=360,
-                                 ink_left=10,ink_right=110,layout_width=150)
+                                 anchor=local.horizontal_anchor(style))
         assert result.offset_x==x
 
 
 def test_bottom_tail_alignment_does_not_change_single_lane_offset_slot():
     style=Style(dual_line_layout=False,line_horizontal_layout='asymmetric',line_y_position='bottom',
                 line_alignments=['left','right'],line_offsets_x=[7,99],horizontal_margin_px=23)
-    result=place_single_line(item(style),{'ascent':40,'descent':10},width=640,height=360,
-                             ink_left=10,ink_right=110,layout_width=150)
+    result=place_single_line(item(style),{'ascent':40,'descent':10},width=640,height=360,anchor=(10,110))
     assert result.offset_x==514
 
 

@@ -337,6 +337,14 @@ class LayoutPropertyPageBuilder:
         )
         grid.add_widget(host._include_ruby_in_line_width_check)
 
+        host._include_band_in_line_width_check = caption(CheckBox("行宽包含背景带", grid))
+        bind(host._include_band_in_line_width_check.setToolTip,
+             "横排时，将背景带的左右边距和缩放计入行宽，按整行最外侧的边缘对齐。此设置适用于工程内的所有布局。")
+        host._include_band_in_line_width_check.toggled.connect(
+            lambda checked: host._update_style(_force_global=True, include_band_in_line_width=checked)
+        )
+        grid.add_widget(host._include_band_in_line_width_check)
+
         host._rtl_check = caption(CheckBox("从右到左", grid))
         bind(host._rtl_check.setToolTip, "整行文字从右向左书写；与「竖排」叠加时为日式竖排（列从右向左推进）。")
         host._rtl_check.toggled.connect(lambda checked: host._update_style(right_to_left=checked))

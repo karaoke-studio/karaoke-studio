@@ -4177,7 +4177,7 @@ class PropertyPanel(ParticleControls, QWidget):
     def _sync_layout_editor_controls(self) -> None:
         if "layout" in self._pending_pages:
             return
-        self._sync_project_ruby_controls()
+        self._sync_project_layout_controls()
         values = self._current_layout_values()
         was_syncing = self._syncing
         self._syncing = True
@@ -7272,7 +7272,7 @@ class PropertyPanel(ParticleControls, QWidget):
             groups.add("color")
         return groups or None
 
-    def _sync_project_ruby_controls(self) -> None:
+    def _sync_project_layout_controls(self) -> None:
         if "layout" in self._pending_pages or not hasattr(self, "_lower_ruby_enabled_check"):
             return
         syncing = self._syncing
@@ -7280,6 +7280,8 @@ class PropertyPanel(ParticleControls, QWidget):
         try:
             self._include_ruby_in_line_width_check.setChecked(self._style.include_ruby_in_line_width)
             self._include_ruby_in_line_width_check.setEnabled(not self._style.vertical)
+            self._include_band_in_line_width_check.setChecked(self._style.include_band_in_line_width)
+            self._include_band_in_line_width_check.setEnabled(not self._style.vertical)
             enabled = self._style.lower_ruby_enabled and not self._style.vertical
             follows = self._style.lower_ruby_follow_upper
             self._lower_ruby_enabled_check.setChecked(enabled)
@@ -7534,10 +7536,10 @@ class PropertyPanel(ParticleControls, QWidget):
         if "vertical" in changes and "effects" not in self._pending_pages:
             # “沿书写方向”的入退场样片需要随横竖排即时切换。
             self._sync_animation_directions()
-        if {"vertical", "include_ruby_in_line_width"} & changes or any(
+        if {"vertical", "include_ruby_in_line_width", "include_band_in_line_width"} & changes or any(
             field.startswith("lower_ruby_") for field in changes
         ):
-            self._sync_project_ruby_controls()
+            self._sync_project_layout_controls()
         scheme_names_changed = previous_scheme_names != set(
             self._style.custom_style_schemes
         )

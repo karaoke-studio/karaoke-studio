@@ -162,8 +162,7 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "anim_fx_role_name",
     # 编辑器 UI 开关（不影响渲染/排版）。
     "decoration_before_sync",
-    # 2026-10 行背景带：纯装饰层，几何由行文本框 + 四边留白在渲染期求值，
-    # 不参与显示窗口 / 分页 / 排版任何输入（带子永远跟着行盒走）。
+    # 背景带默认只参与绘制。计入行宽时由 line_band_layout_fields 补回水平几何字段。
     "line_band_enabled",
     "line_band_image",
     "line_band_dynamic_notes_enabled",
@@ -258,6 +257,26 @@ _LYRIC_LAYOUT_EXCLUDED_SCHEME_FIELDS = frozenset({
 顶层颜色虽被忽略，嵌套的 ``SubtitleStyleScheme`` 仍会使整轨缓存失效。
 剔除清单必须保守：字体、字号、描边宽和 ruby 尺寸等几何字段仍参与签名。
 """
+
+
+_BAND_WIDTH_FIELDS = frozenset({
+    "line_band_enabled", "line_band_image", "line_band_pad_left_px", "line_band_pad_right_px",
+    "line_band_scale_pct",
+})
+_BAND_VOLUME_FIELDS = frozenset({
+    "lit_style", "lit_stroke_width", "volume_offset_x", "volume_column_width",
+    "volume_column_count", "volume_column_spacing", "volume_stroke_width",
+    "volume_appearance_mode", "volume_auto_size_ratio_pct", "volume_auto_column_ratio_pct",
+})
+
+
+def line_band_layout_fields(style) -> frozenset[str]:
+    """Fields that move the horizontal band edges, including inline columns."""
+    if not style.reserves_band_width:
+        return frozenset()
+    if style.volume_enabled or (style.lit_enabled and style.lit_style == "volume"):
+        return _BAND_WIDTH_FIELDS | _BAND_VOLUME_FIELDS
+    return _BAND_WIDTH_FIELDS
 
 
 def track_signature_for_windows(track) -> Hashable:
@@ -454,6 +473,8 @@ def _lyric_layout_value_signature(
                 if value_type.__name__ == "SubtitleStyleScheme"
                 else frozenset()
             )
+            if root and (band_fields := line_band_layout_fields(value)):
+                excluded = excluded - band_fields
         cache_key = (value_type, excluded)
         names = _SIG_EXCLUDED_NAMES_BY_TYPE.get(cache_key)
         if names is None:
@@ -473,6 +494,7 @@ def _lyric_layout_value_signature(
 
 
 __all__ = [
+    "line_band_layout_fields",
     "lyric_layout_style_signature",
     "value_signature",
 ]

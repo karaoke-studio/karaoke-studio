@@ -565,6 +565,7 @@ def test_app_style_preferences_do_not_leak_project_only_content():
     project = Style(
         font_size_px=140,
         include_ruby_in_line_width=True,
+        include_band_in_line_width=True,
         line_lead_in_ms=2600,
         custom_style_schemes={
             TITLE_SCHEME_NAME: SubtitleStyleScheme(fill_color="#445566"),
@@ -578,6 +579,7 @@ def test_app_style_preferences_do_not_leak_project_only_content():
 
     assert merged.line_lead_in_ms == 2600
     assert merged.include_ruby_in_line_width is False
+    assert merged.include_band_in_line_width is False
     assert merged.font_size_px == 80
     assert merged.custom_style_schemes == {TITLE_SCHEME_NAME: app_title_scheme}
     assert merged.singer_style_overrides == {}
@@ -1173,16 +1175,17 @@ def test_inter_page_overlap_setting_defaults_off_and_round_trips():
     assert style_from_dict(payload).allow_inter_page_line_overlap is True
 
 
-def test_ruby_line_width_defaults_off_and_reopens_explicit_choice(tmp_path):
+@pytest.mark.parametrize("option", ["include_ruby_in_line_width", "include_band_in_line_width"])
+def test_line_width_defaults_off_and_reopens_explicit_choice(tmp_path, option):
     from krok_helper.subtitle_render.project.load import ProjectLoadPlan
 
     path = tmp_path / "line-width.yurika"
-    assert Style().include_ruby_in_line_width is False
-    for source_style, expected in (({}, False), ({"include_ruby_in_line_width": True}, True)):
+    assert getattr(Style(), option) is False
+    for source_style, expected in (({}, False), ({option: True}, True)):
         save_render_project(path, {"style": source_style})
         restored = ProjectLoadPlan.from_data(load_render_project(path)).style
-        assert restored.include_ruby_in_line_width is expected
-        assert style_to_dict(restored)["include_ruby_in_line_width"] is expected
+        assert getattr(restored, option) is expected
+        assert style_to_dict(restored)[option] is expected
 
 
 def test_ruby_horizontal_gradient_alignment_setting_round_trips():

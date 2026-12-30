@@ -91,6 +91,7 @@ PROJECT_ONLY_STYLE_FIELDS = frozenset(
         # 软件预设布局的删除标记只属于当前工程，不能污染新项目的出厂布局。
         "hidden_builtin_layout_ids",
         "include_ruby_in_line_width",
+        "include_band_in_line_width",
     }
 )
 SIGNAL_MODULE_STYLE_FIELDS: frozenset[str] = frozenset(

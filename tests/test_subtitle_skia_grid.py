@@ -178,8 +178,7 @@ def test_fixed_grid_is_independent_of_line_contents(semantics,top,center):
             ruby_font_size_px=45,ruby_stroke_width_px=0)
         for lane in range(3):
             item=SimpleNamespace(layout_style=style,lane=lane,page_line_count=3,center_override=False)
-            result=place_horizontal_line(item,{'ascent':40,'descent':10},width=640,height=480,
-                ink_left=0,ink_right=100,layout_width=120)
+            result=place_horizontal_line(item,{'ascent':40,'descent':10},width=640,height=480,anchor=(0,100))
             assert result.baseline_y==first+70*lane
 
 

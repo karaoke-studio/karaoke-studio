@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -222,6 +223,24 @@ def test_band_scale_loads_old_projects_and_clamps_invalid_values():
     assert style_from_dict({}).line_band_scale_pct == 100
     for value, expected in [(0, 10), (380, 300), ("135", 135), ("bad", 100), (None, 100)]:
         assert style_from_dict({"line_band_scale_pct": value}).line_band_scale_pct == expected
+
+
+def test_band_width_edits_only_invalidate_layout_when_reserved():
+    from krok_helper.subtitle_render.engine.value_signature import lyric_layout_style_signature
+    from krok_helper.subtitle_render.frontend.main_window import _paint_only_style_delta
+
+    for reserve in (False, True):
+        style = _style(include_band_in_line_width=reserve)
+        for changes in (dict(line_band_enabled=False), dict(line_band_image=""),
+                        dict(line_band_scale_pct=157), dict(line_band_pad_left_px=17),
+                        dict(line_band_pad_right_px=110)):
+            edited = replace(style, **changes)
+            assert _paint_only_style_delta(style, edited) is not reserve
+            assert _paint_only_style_delta(edited, style) is not reserve
+            assert (lyric_layout_style_signature(style) != lyric_layout_style_signature(edited)) is reserve
+        paint = replace(style, line_band_opacity_pct=31, line_band_pad_top_px=28, line_band_offset_y_px=5)
+        assert _paint_only_style_delta(style, paint)
+        assert lyric_layout_style_signature(style) == lyric_layout_style_signature(paint)
 
 
 def test_project_omits_reset_band_scale_without_reviving_preserved_value(tmp_path):

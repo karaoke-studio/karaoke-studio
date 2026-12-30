@@ -1,13 +1,9 @@
 """Project line-band rectangles from measured text and display placement."""
 
-import math
-
 from krok_helper.messages import SourceMessage
 from ...domain.band_presets import band_preset, preset_id_for_image
-from ...domain.models import clamp_line_band_scale_pct
 from ..layout.line.skia_placement import legacy_ruby_allowance
 from ..ruby.style_semantics import ruby_stroke2_width, ruby_stroke_width
-from ..style.style_semantics import style_for_role_in_layout
 from .skia_line_animation_ir import ordinary_line_animation
 
 
@@ -16,31 +12,6 @@ def _reading_ink_top(group, ink_top):
     edge2 = int(ruby_stroke2_width(group.target.style))
     # The final horizontal fill bounds use the placed ink and both pens.
     return group.baseline_offset + ink_top - (edge + edge2 + 1) // 2
-
-
-def _text_bounds(item, local, measured):
-    # Avatars advance the row but do not contribute visual ink or font height.
-    boxes, runs = [], []
-    pads = {}
-    for char, cell, run in zip(item.render_line.chars, local.cells, measured.slot_metrics, strict=True):
-        if cell['metrics'].get('bitmap_guide'):
-            continue
-        runs.append(run)
-        if char.role_label not in pads:
-            look = style_for_role_in_layout(item.layout_style, char.role_label)
-            primary = max(look.stroke_width_px, 0)
-            secondary = max(look.stroke2_width_px, 0) if look.stroke2_enabled else 0
-            pads[char.role_label] = math.ceil((primary + secondary) / 2)
-        left, top, right, bottom = cell['metrics']['ink']
-        if left < right and top < bottom:
-            x = cell['origin_x']
-            boxes.append((x + left, top, x + right, bottom))
-    reference = runs or (measured.baseline_metrics,)
-    top = -max(float(run['ascent']) for run in reference)
-    bottom = max(float(run['descent']) for run in reference)
-    ink = (min(b[0] for b in boxes), min(b[1] for b in boxes),
-           max(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else None
-    return top, bottom, ink, max(pads.values(), default=0)
 
 
 def write_line_band(ir, style, prepared, *, width, height):
@@ -71,25 +42,18 @@ def write_line_band(ir, style, prepared, *, width, height):
         ir['required_features'].append('p08_line_band_transition')
     if any(source.get('scanline') or source.get('fx_bursts') for source in ir['track']['lines']):
         ir['required_features'].append('p08_line_band_with_effects')
-    scale = clamp_line_band_scale_pct(style.line_band_scale_pct) / 100
     for item, final in zip(prepared.plan.lines, ir['skia_layout']['lines'], strict=True):
         at = geometry.position(item, width, height)
-        local = geometry.locals[item.track_index]
+        band = geometry.line_bands[item.track_index]
         measured = prepared.measured.lines[item.track_index]
-        top, bottom, ink, pad = _text_bounds(item, local, measured)
-        left, right = 0, max(local.layout_width, 1)
+        top, bottom = band.text_top, band.text_bottom
         look = item.layout_style
-        volume_width = geometry.volume_widths[item.track_index]
-        if volume_width:
+        if geometry.volume_widths[item.track_index]:
             volume = geometry.volume_styles[item.track_index]
             volume_stroke = volume.volume_stroke_width if volume.volume_enabled else volume.lit_stroke_width
-            left = min(left, volume.volume_offset_x - volume_width)
-            right = max(right, volume.volume_offset_x)
             center = final['volume_signal_anchor'][1] - at.baseline_y + volume.volume_offset_y
             half_height = max(volume.volume_size, 1) / 2 + max(volume_stroke, 0)
             top, bottom = min(top, center - half_height), max(bottom, center + half_height)
-        elif ink and ink[3] - ink[1] + 2 * pad >= (bottom - top) / 2:
-            left, top, right, bottom = ink[0] - pad, ink[1] - pad, ink[2] + pad, ink[3] + pad
         readings = ruby.lines[item.track_index].rubies if ruby is not None else ()
         if style.line_band_include_ruby:
             for group in readings:
@@ -110,14 +74,10 @@ def write_line_band(ir, style, prepared, *, width, height):
             # Keep legacy centering, except for artwork anchored to the main
             # text (branches, mountains, train and glow sticks).
             y -= legacy_ruby_allowance(look) / 2
-        x0 = at.offset_x + left - style.line_band_pad_left_px
         y0 = y + top - style.line_band_pad_top_px
-        x1 = at.offset_x + right + style.line_band_pad_right_px
         y1 = y + bottom + style.line_band_pad_bottom_px
-        # Scale the finished band about its own center, including asymmetric padding.
-        dx = (x1 - x0) * (scale - 1) / 2
-        dy = (y1 - y0) * (scale - 1) / 2
-        final['line_band_rect'] = [x0 - dx, y0 - dy, x1 + dx, y1 + dy]
+        dy = (y1 - y0) * (geometry.band_scale - 1) / 2
+        final['line_band_rect'] = [at.offset_x + band.left, y0 - dy, at.offset_x + band.right, y1 + dy]
     fitted = style.line_band_fill_mode in {'cover', 'repeat'}
     sliced = style.line_band_fill_mode == 'three_slice'
     ir['skia_layout']['line_band_schema'] = 3 if sliced else 2 if fitted else 1

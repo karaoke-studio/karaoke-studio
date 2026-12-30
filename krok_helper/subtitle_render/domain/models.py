@@ -1330,9 +1330,13 @@ class Style:
     阴影偏移按比例重算；字体族、字重、颜色等非像素参数保持不变。
     """
 
-    # ふりがな / ruby（B1）
+    # 横排行宽（工程级）
     include_ruby_in_line_width: bool = False
     """横排整行按正文与上下方注音的可见边界对齐，含描边。"""
+    include_band_in_line_width: bool = False
+    """将缩放后的行背景带左右边缘计入整行对齐和智能水平布局。"""
+
+    # ふりがな / ruby（B1）
     lower_ruby_enabled: bool = False
     lower_ruby_follow_upper: bool = True
     lower_ruby_gap_px: int = 0
@@ -1916,7 +1920,7 @@ class Style:
     """段边缘页替换用的退场动画。"""
 
     # 行背景带（三段式背景条）：每条歌词行背后铺一条随行宽的图片带。
-    # 只参与绘制，不参与排版 —— 不加进行宽、行网格与防重叠包络。
+    # 默认只参与绘制。可选计入横排行宽，始终不扩展行网格与防重叠包络。
     line_band_enabled: bool = False
     """行背景带总开关。"""
 
@@ -1964,7 +1968,7 @@ class Style:
     """整条带子上下微调。"""
 
     line_band_scale_pct: int = 100
-    """含四边留白的背景带绕自身中心等比缩放，不参与歌词排版。"""
+    """含四边留白的背景带绕自身中心等比缩放。"""
 
     line_band_opacity_pct: int = 50
     """带子整体透明度百分比。"""
@@ -2124,6 +2128,12 @@ class Style:
     # 用户显式删除的软件预设布局 id（``title-default`` / ``builtin-N``）：
     # ``ensure_page_layout_defaults`` 不再自动补回这些预设，删除才能持久。
     hidden_builtin_layout_ids: list[str] = field(default_factory=list)
+
+    @property
+    def reserves_band_width(self) -> bool:
+        """横排行宽仅在启用背景带并选中图源时预留空间。"""
+        return (self.include_band_in_line_width and not self.vertical
+                and self.line_band_enabled and bool(self.line_band_image))
 
     @property
     def scanline_geometry_shape(self) -> str:
@@ -3390,6 +3400,7 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
             "allow_biting",
             "allow_inter_page_line_overlap",
             "include_ruby_in_line_width",
+            "include_band_in_line_width",
             "force_top_bottom_n3",
             "stroke2_enabled",
             "ruby_font_follow_main",

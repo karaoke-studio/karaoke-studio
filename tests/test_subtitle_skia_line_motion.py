@@ -81,6 +81,48 @@ def test_line_band_scale_preserves_center_text_layout_and_timing(binary, project
             assert after == {**before, 'line_band_rect': after['line_band_rect']}
 
 
+@pytest.mark.parametrize('semantics', ['legacy', 'n3_1074'])
+def test_line_width_reserves_scaled_band_edges_and_keeps_wipe_timing(binary, project, tmp_path, semantics):
+    track, style = project
+    style = replace(solid_line_band(style, tmp_path), layout_semantics=semantics,
+                    line_horizontal_layout='asymmetric', line_alignments=['right'], horizontal_margin_px=12,
+                    line_band_pad_left_px=23, line_band_pad_right_px=81, line_band_scale_pct=125)
+    plain = ir_for(binary, (track, style))
+    before, = plain['skia_layout']['lines']
+    assert before['line_band_rect'][2] > 640
+    plans = []
+    reserved = ir_for(binary, (track, replace(style, include_band_in_line_width=True)), on_layout=plans.append)
+    after, = reserved['skia_layout']['lines']
+    x0, y0, x1, y1 = after['line_band_rect']
+    assert x1 == pytest.approx(628)
+    assert (y0, y1) == pytest.approx(before['line_band_rect'][1::2])
+    assert plans[0].geometry.horizontal_extent(plans[0].plan.lines[0], 640, 360) == pytest.approx((x0, x1))
+    assert reserved['track']['lines'][0]['resolved_intervals'] == plain['track']['lines'][0]['resolved_intervals']
+    dx = x1 - before['line_band_rect'][2]
+    for a, b in zip(before['cells'], after['cells'], strict=True):
+        assert b['baseline_y'] == a['baseline_y']
+        for key in ('origin_x', 'wipe_left', 'wipe_right'):
+            assert b[key] == pytest.approx(a[key] + dx)
+    for target in ('gpu', 'raster'):
+        with SkiaRendererProcess(binary, selection=selection(target)) as process:
+            configure(process, reserved)
+            frames, _ = collect(process, [600])
+        assert solid_band_box(frames[0])[1, 1] == 627
+
+
+def test_line_width_ignores_absent_or_narrower_band(binary, project, tmp_path):
+    track, style = project
+    style = replace(style, line_horizontal_layout='asymmetric', line_alignments=['left'], horizontal_margin_px=18)
+    plain = ir_for(binary, (track, style))['skia_layout']['lines'][0]
+    band = replace(style, include_band_in_line_width=True, line_band_enabled=True, line_band_image='preset:blossom')
+    for absent in (replace(band, line_band_enabled=False), replace(band, line_band_image=''),
+                   replace(band, line_band_image=str(tmp_path / 'missing.png'))):
+        assert ir_for(binary, (track, absent))['skia_layout']['lines'][0] == plain
+    small = ir_for(binary, (track, replace(band, line_band_scale_pct=10)))['skia_layout']['lines'][0]
+    assert small['line_band_rect'][0] > 18
+    assert small['cells'] == plain['cells']
+
+
 def test_saved_line_band_edge_fields_keep_current_layers(binary, project, tmp_path):
     from test_subtitle_skia_outline_ruby import render_skia
     from test_subtitle_skia_static_glow import assert_glow_parity
@@ -1230,7 +1272,8 @@ def solid_band_box(frame):
     return np.array([points.min(axis=0), points.max(axis=0)])
 
 
-def test_line_band_covers_inline_volume_geometry(binary, project, tmp_path):
+@pytest.mark.parametrize('reserve', [False, True])
+def test_line_band_covers_inline_volume_geometry(binary, project, tmp_path, reserve):
     track, style = project
     style = replace(solid_line_band(style, tmp_path),
                     volume_enabled=True, volume_appearance_mode='custom', volume_size=84,
@@ -1238,6 +1281,9 @@ def test_line_band_covers_inline_volume_geometry(binary, project, tmp_path):
                     volume_fill_color='#FF00FF', volume_overlay_fill_color='#FF00FF',
                     volume_stroke_color='#FF00FF', volume_overlay_stroke_color='#FF00FF',
                     volume_flash_times=0, volume_column_count=3, volume_duration_ms=1200, volume_time_offset_ms=800)
+    if reserve:
+        style = replace(style, include_band_in_line_width=True, line_horizontal_layout='asymmetric',
+                        line_alignments=['left'], horizontal_margin_px=16)
     times = (250, 650)
     results = []
     from skia_reference import render_raster_reference
@@ -1249,6 +1295,8 @@ def test_line_band_covers_inline_volume_geometry(binary, project, tmp_path):
     ir = ir_for(binary, (track, style))
     line, = ir['skia_layout']['lines']
     assert 'volume_signal_anchor' in line and 'line_band_rect' in line
+    if reserve:
+        assert line['line_band_rect'][0] == pytest.approx(16)
     for target in ('gpu', 'raster'):
         with SkiaRendererProcess(binary, selection=selection(target)) as process:
             configure(process, ir)

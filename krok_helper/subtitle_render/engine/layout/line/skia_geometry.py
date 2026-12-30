@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import math
 from krok_helper.messages import SourceMessage
-from .skia_placement import place_horizontal_line
+from ...style.style_semantics import style_for_role_in_layout
 from ...text.cell_positions import char_left_positions
 
 
@@ -12,6 +12,13 @@ class LocalLineGeometry:
     ink: tuple | None
     layout_width: float
     visual_anchor: tuple[float, float] | None = None
+
+    def horizontal_anchor(self, style):
+        if self.visual_anchor is not None:
+            return self.visual_anchor
+        if style.layout_semantics == 'n3_1074' or self.ink is None:
+            return 0, max(self.layout_width, 1)
+        return self.ink[0], self.ink[2]
 
 
 def outlined_cell_x(cell, radius):
@@ -92,11 +99,53 @@ def local_line_geometry(measured, style, *, char_gaps=None, letter_spacings=None
     return LocalLineGeometry(tuple(cells), ink, cursor, visual_anchor)
 
 
-def line_position(item, measured, local, width, height, *, inline_width=0):
-    return place_horizontal_line(item, measured.baseline_metrics, width=width, height=height,
-        ink_left=local.ink[0] if local.ink else 0,
-        ink_right=local.ink[2] if local.ink else max(local.layout_width, 1), layout_width=local.layout_width,
-        row_frame=measured.row_frame, inline_width=inline_width, anchor=local.visual_anchor)
+@dataclass(frozen=True)
+class LineBandGeometry:
+    """Final local X span and the text edges used for vertical placement."""
+    left: float
+    right: float
+    text_top: float
+    text_bottom: float
+
+
+def local_line_band_geometry(line, style, local, measured, *, volume, volume_width, scale):
+    # Avatars advance the row but do not contribute visual ink or font height.
+    boxes, runs = [], []
+    pads = {}
+    for char, cell, run in zip(line.chars, local.cells, measured.slot_metrics, strict=True):
+        if cell['metrics'].get('bitmap_guide'):
+            continue
+        runs.append(run)
+        if char.role_label not in pads:
+            look = style_for_role_in_layout(style, char.role_label)
+            primary = max(look.stroke_width_px, 0)
+            secondary = max(look.stroke2_width_px, 0) if look.stroke2_enabled else 0
+            pads[char.role_label] = math.ceil((primary + secondary) / 2)
+        left, top, right, bottom = cell['metrics']['ink']
+        if left < right and top < bottom:
+            x = cell['origin_x']
+            boxes.append((x + left, top, x + right, bottom))
+    reference = runs or (measured.baseline_metrics,)
+    top = -max(float(run['ascent']) for run in reference)
+    bottom = max(float(run['descent']) for run in reference)
+    left, right = 0, max(local.layout_width, 1)
+    if volume_width:
+        left = min(left, volume.volume_offset_x - volume_width)
+        right = max(right, volume.volume_offset_x)
+    elif boxes:
+        # A flat line (e.g. a dash) keeps the font box and full advance.
+        pad = max(pads.values())
+        ink_top = min(b[1] for b in boxes) - pad
+        ink_bottom = max(b[3] for b in boxes) + pad
+        if ink_bottom - ink_top >= (bottom - top) / 2:
+            left = min(b[0] for b in boxes) - pad
+            right = max(b[2] for b in boxes) + pad
+            top, bottom = ink_top, ink_bottom
+    # Scale around the center of the padded band, not the text center.
+    left -= style.line_band_pad_left_px
+    right += style.line_band_pad_right_px
+    dx = (right - left) * (scale - 1) / 2
+    return LineBandGeometry(left - dx, right + dx, top, bottom)
 
 
 def positioned_cells(local, position):

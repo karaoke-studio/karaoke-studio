@@ -164,6 +164,7 @@ from krok_helper.subtitle_render.engine.render_progress import (
     yield_to_gui,
 )
 from krok_helper.subtitle_render.engine.value_signature import (
+    line_band_layout_fields,
     lyric_layout_style_signature,
     value_signature,
 )
@@ -895,7 +896,7 @@ _PAINT_ONLY_STYLE_FIELDS: frozenset[str] = frozenset({
     "volume_column_spacing", "volume_align", "volume_ratio", "volume_stroke_width",
     "volume_opacity_pct", "volume_flash_times", "volume_flash_duration_ratio",
     "volume_transition_ratio_pct",
-    # 行背景带：纯装饰层，几何取自文字包围盒，完全不参与排版计算。
+    # 行背景带默认只参与绘制。计入行宽时还要比较 line_band_layout_fields。
     "line_band_enabled", "line_band_image", "line_band_fill_mode",
     "line_band_dynamic_notes_enabled",
     "line_band_static_notes_enabled",
@@ -958,6 +959,9 @@ _NON_PAINT_SCHEME_FIELDS = tuple(
 def _paint_only_style_delta(previous: Style, current: Style) -> bool:
     """Compare all non-paint fields without cloning both complete role libraries."""
     if any(getattr(previous, name) != getattr(current, name) for name in _NON_PAINT_STYLE_FIELDS):
+        return False
+    band_fields = line_band_layout_fields(previous) | line_band_layout_fields(current)
+    if any(getattr(previous, name) != getattr(current, name) for name in band_fields):
         return False
     before, after = previous.custom_style_schemes, current.custom_style_schemes
     if before is after:

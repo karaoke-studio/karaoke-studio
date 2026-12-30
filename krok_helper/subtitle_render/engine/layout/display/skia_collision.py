@@ -1,11 +1,15 @@
 """Configuration-scoped canonical geometry adapter for shared page policies."""
 from types import SimpleNamespace
 from dataclasses import replace
+from functools import cached_property
 from krok_helper.messages import SourceMessage
 from .resolver import CollisionLineGeometry, build_measured_collision_bands
 from .schedule import collision_time_window_name, display_line_collision_time_window
 from .signal import volume_signal_head_context
-from ..line.skia_geometry import local_line_geometry, line_position, collision_bounds, role_image_rect
+from ..line.skia_geometry import (
+    local_line_geometry, local_line_band_geometry, collision_bounds, role_image_rect,
+)
+from ..line.skia_placement import place_horizontal_line
 from ..line.skia_vertical import vertical_line_box
 from ..page.pagination import line_center_override
 from ..page.skia_smart_horizontal import SmartHorizontalPages
@@ -13,9 +17,9 @@ from ..plan.page_offsets import MeasuredPageLine
 from ...role_effects import role_runs
 from ...render_progress import report_display_measure_progress, report_render_progress
 from ...guide.semantics import render_line_with_guide_symbols
-from ...ruby.skia_geometry import ruby_line_position
 from ...style.style_semantics import auto_appearance_basis
-from ....domain.models import resolve_volume_appearance
+from ....domain.band_presets import resolve_band_render_image
+from ....domain.models import clamp_line_band_scale_pct, resolve_volume_appearance
 
 
 class SkiaCollisionGeometry:
@@ -55,16 +59,25 @@ class SkiaCollisionGeometry:
             else 0
             for i, s in enumerate(self.volume_styles)
         )
-        anchors = None
-        if any(self.volume_widths) or any(local.visual_anchor for local in self.locals):
-            anchors = tuple(self._horizontal_anchor(i) for i in range(len(self.locals)))
-        elif self.ruby is not None:
-            anchors = tuple(line.anchor for line in self.ruby.lines)
+        self.band_scale = clamp_line_band_scale_pct(style.line_band_scale_pct) / 100
+        # Missing custom artwork is skipped by the renderer and takes no space.
+        include_band = style.reserves_band_width and resolve_band_render_image(
+            style.line_band_image, dynamic_notes_enabled=style.line_band_dynamic_notes_enabled,
+            static_notes_enabled=style.line_band_static_notes_enabled,
+        ) is not None
+        self.anchors = tuple(self._horizontal_anchor(i, include_band) for i in range(len(self.locals)))
         if any(self.volume_widths):
             self.identity += (self.volume_widths,)
-        self.smart = SmartHorizontalPages(track, style, styles, self.locals,
-            anchors=anchors)
+        self.smart = SmartHorizontalPages(track, style, styles, self.anchors)
         self.cache = {}
+
+    @cached_property
+    def line_bands(self):
+        """Use the same padded, scaled rectangles for page layout and drawing."""
+        return tuple(local_line_band_geometry(
+            render_line_with_guide_symbols(line), self.styles[i], self.locals[i], self.measured.lines[i],
+            volume=self.volume_styles[i], volume_width=self.volume_widths[i], scale=self.band_scale,
+        ) for i, line in enumerate(self.track.lines))
 
     @staticmethod
     def _volume_width(style, *, duration_override_ms=None):
@@ -86,18 +99,18 @@ class SkiaCollisionGeometry:
         pitch = max(int(style.volume_column_width), 1) + spacing + 2 * max(stroke, 0)
         return count * pitch - spacing
 
-    def _horizontal_anchor(self, index):
-        local = self.locals[index]
+    def _horizontal_anchor(self, index, include_band):
         if self.ruby is not None:
             left, right = self.ruby.lines[index].anchor
-        elif local.visual_anchor is not None:
-            left, right = local.visual_anchor
-        elif self.styles[index].layout_semantics == 'n3_1074' or local.ink is None:
-            left, right = 0, max(local.layout_width, 1)
         else:
-            left, _, right, _ = local.ink
+            left, right = self.locals[index].horizontal_anchor(self.styles[index])
         width = self.volume_widths[index]
-        return (min(left, -width), max(right, 0)) if width else (left, right)
+        if width:
+            left, right = min(left, -width), max(right, 0)
+        if include_band:
+            band = self.line_bands[index]
+            left, right = min(left, band.left), max(right, band.right)
+        return left, right
 
     def set_lanes(self, items):
         if self.smart.set_lanes(items):
@@ -105,10 +118,9 @@ class SkiaCollisionGeometry:
 
     def position(self, item, width, height):
         i = self.indices[id(item.line)]
-        position = (ruby_line_position(item, self.measured.lines[i], self.ruby.lines[i], width, height,
-                                      inline_width=self.volume_widths[i])
-                    if self.ruby is not None else line_position(item, self.measured.lines[i], self.locals[i], width,
-                                                               height, inline_width=self.volume_widths[i]))
+        measured = self.measured.lines[i]
+        position = place_horizontal_line(item, measured.baseline_metrics, width=width, height=height,
+                                         row_frame=measured.row_frame, anchor=self.anchors[i])
         return replace(position, offset_x=position.offset_x + self.smart.shift(item, width))
 
     def _placement(self, item):
@@ -117,10 +129,10 @@ class SkiaCollisionGeometry:
             center_override=line_center_override(self.track, item.line, style, respect_page_plan=True))
 
     def horizontal_extent(self, item, width, height):
-        """Canvas x-range of the box placement aligns: legacy ink, N3 cell grid, ruby or inline signal anchors."""
+        """Canvas x-range used by alignment, SmartHorizon and margin diagnostics."""
         i = self.indices[id(item.line)]
         position = self.position(self._placement(item), width, height)
-        left, right = self._horizontal_anchor(i)
+        left, right = self.anchors[i]
         return position.offset_x + left, position.offset_x + right
 
     def _image_rects(self, index, local):
