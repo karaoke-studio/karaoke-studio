@@ -20,6 +20,9 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# 导入更新器后，SUG 自带的 tests 包会遮住这里的测试辅助模块。
+from tests.qt_offscreen import isolate_macos_window_effects
+
 # 先把 Qt/qfluentwidgets 的导入链预热好，再让 pytest 去导入测试模块。
 # 直接在 pytest 的导入环境里首次加载 PyQt6.QtSvg 会报
 # ``DLL load failed: 找不到指定的程序``（同一个解释器 ``python -c`` 正常），
@@ -67,7 +70,9 @@ def _pinned_qapp():
 
     _PINNED_QAPP = QApplication.instance() or QApplication([])
     _load_offscreen_fonts()
-    yield _PINNED_QAPP
+    with pytest.MonkeyPatch.context() as patch:
+        isolate_macos_window_effects(_PINNED_QAPP, patch)
+        yield _PINNED_QAPP
 
 
 # 这些模块专门测设置文件的路径解析 / 原子写，会自行用 APPDATA 等做隔离；

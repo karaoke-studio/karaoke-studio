@@ -1,6 +1,7 @@
 """Color editor interactions, RGBA fidelity and shared-dialog lifecycle."""
 
 import math
+import os
 import subprocess
 import sys
 
@@ -545,14 +546,18 @@ def test_picker_mode_survives_a_new_application_process(dialog):
     child = subprocess.run([sys.executable, "-c", """
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QColor
+from pytest import MonkeyPatch
+from tests.qt_offscreen import isolate_macos_window_effects
 app = QApplication([])
 from krok_helper.subtitle_render.frontend.properties.color_controls import _ColorDialog
-dialog = _ColorDialog(QColor('#123456'))
-print('picker_mode=' + dialog._picker_mode_switch.currentRouteKey())
-print('detail_mode=' + dialog._detail_mode_switch.currentRouteKey())
-dialog.close()
-dialog.deleteLater()
-app.processEvents()
+with MonkeyPatch.context() as patch:
+    isolate_macos_window_effects(app, patch)
+    dialog = _ColorDialog(QColor('#123456'))
+    print('picker_mode=' + dialog._picker_mode_switch.currentRouteKey())
+    print('detail_mode=' + dialog._detail_mode_switch.currentRouteKey())
+    dialog.close()
+    dialog.deleteLater()
+    app.processEvents()
 """], capture_output=True, text=True, timeout=30)
     assert child.returncode == 0, child.stderr
     assert "picker_mode=palette" in child.stdout
@@ -620,6 +625,25 @@ def test_dialog_uses_painted_surfaces_and_chinese_fluent_controls(dialog):
         assert dialog.rect().contains(widget.mapTo(dialog, widget.rect().bottomRight()))
 
 
+def _assert_custom_title_bar(dialog):
+    assert dialog.titleBar.isVisible()
+    if sys.platform != "darwin":
+        assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or os.environ.get("QT_QPA_PLATFORM") != "cocoa",
+    reason="macOS 原生标题栏需要显式设置 QT_QPA_PLATFORM=cocoa",
+)
+def test_color_dialog_hides_native_macos_buttons_on_reopen(dialog, qapp):
+    assert qapp.platformName() == "cocoa"
+    assert not dialog.isSystemButtonVisible()
+    dialog.close()
+    dialog.show()
+    qapp.processEvents()
+    assert not dialog.isSystemButtonVisible()
+
+
 def test_color_dialog_has_a_real_fluent_window_without_a_mask(dialog):
     from qfluentwidgets import FluentTitleBar, MaskDialogBase
     from qframelesswindow import FramelessDialog
@@ -628,8 +652,7 @@ def test_color_dialog_has_a_real_fluent_window_without_a_mask(dialog):
     assert isinstance(dialog.titleBar, FluentTitleBar)
     assert not isinstance(dialog, MaskDialogBase)
     assert dialog.isWindow()
-    assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
-    assert dialog.titleBar.isVisible()
+    _assert_custom_title_bar(dialog)
     assert not dialog.titleBar.minBtn.isVisible()
     assert not dialog.titleBar.maxBtn.isVisible()
     assert dialog._color_wheel.mapTo(dialog, QPoint()).y() >= dialog.titleBar.height()
@@ -708,12 +731,16 @@ def test_shared_fluent_dialog_can_be_reowned_and_reopened(qapp):
         for host in (first, second):
             def close_dialog():
                 dialog = colors._shared_color_dialog
-                assert dialog.parentWidget() is None
-                assert dialog.windowHandle().transientParent() is host.windowHandle()
-                assert dialog.titleBar.isVisible()
-                assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
-                assert dialog.titleBar.canDrag(QPoint(180, 16))
-                QTest.mouseClick(dialog.titleBar.closeBtn, Qt.MouseButton.LeftButton)
+                try:
+                    assert dialog.parentWidget() is None
+                    assert dialog.windowHandle().transientParent() is host.windowHandle()
+                    _assert_custom_title_bar(dialog)
+                    assert dialog.titleBar.canDrag(QPoint(180, 16))
+                    QTest.mouseClick(dialog.titleBar.closeBtn, Qt.MouseButton.LeftButton)
+                    assert not dialog.isVisible()
+                finally:
+                    if dialog.isVisible():
+                        dialog.reject()
 
             QTimer.singleShot(20, close_dialog)
             result = colors._select_color(QColor("#804093E9"), host, "选择颜色")
