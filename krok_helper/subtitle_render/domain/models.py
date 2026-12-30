@@ -3999,66 +3999,41 @@ def _migrate_title_references(changes: dict) -> None:
         )
         changes["custom_style_schemes"] = schemes
     else:
-        # 8c3b9b5 之前的标题方案没有英数独立字段。英数轨加入后，这些 None
-        # 会被解释成继承全局歌词方案，导致英文曲名/歌手名突然换字体和描边。
-        # 只补缺失字段，保留用户或 N3 项目显式保存的英数标题设置。
         title_scheme = schemes[TITLE_SCHEME_NAME]
-        title_family = title_scheme.font_family or TitleOverlay().font_family
-        title_size = title_scheme.font_size_px or TitleOverlay().font_size_px
-        title_weight = title_scheme.font_weight or TitleOverlay().font_weight
-        title_stroke = (
-            title_scheme.stroke_width_px
-            if title_scheme.stroke_width_px is not None
-            else TitleOverlay().stroke_width_px
-        )
-        title_stroke2_enabled = (
-            title_scheme.stroke2_enabled
-            if title_scheme.stroke2_enabled is not None
-            else TitleOverlay().stroke2_width_px > 0
-        )
-        title_stroke2 = (
-            title_scheme.stroke2_width_px
-            if title_scheme.stroke2_width_px is not None
-            else TitleOverlay().stroke2_width_px
-        )
-        completed = replace(
-            title_scheme,
-            font_family_latin=title_scheme.font_family_latin or title_family,
-            latin_font_size_px=(
-                title_scheme.latin_font_size_px
-                if title_scheme.latin_font_size_px is not None
-                else title_size
-            ),
-            latin_font_weight=(
-                title_scheme.latin_font_weight
-                if title_scheme.latin_font_weight is not None
-                else title_weight
-            ),
-            latin_font_stretch_pct=(
-                title_scheme.latin_font_stretch_pct
-                if title_scheme.latin_font_stretch_pct is not None
-                else 100
-            ),
-            latin_stroke_width_px=(
-                title_scheme.latin_stroke_width_px
-                if title_scheme.latin_stroke_width_px is not None
-                else title_stroke
-            ),
-            latin_stroke2_enabled=(
-                title_scheme.latin_stroke2_enabled
-                if title_scheme.latin_stroke2_enabled is not None
-                else title_stroke2_enabled
-            ),
-            latin_stroke2_width_px=(
-                title_scheme.latin_stroke2_width_px
-                if title_scheme.latin_stroke2_width_px is not None
-                else title_stroke2
-            ),
-        )
-        if completed != title_scheme:
-            schemes = dict(schemes)
-            schemes[TITLE_SCHEME_NAME] = completed
-            changes["custom_style_schemes"] = schemes
+        # 英数字形宽度独立设置，缺省时用 100%。
+        defaults: dict[str, object] = {"latin_font_stretch_pct": 100}
+        if not title_scheme.n3_font_inheritance:
+            # 旧标题缺少英数设置，按标题日文补齐，避免套用全局歌词样式。
+            # 开启方案内继承后，空值表示持续跟随标题日文，恢复快照时必须保留。
+            overlay = TitleOverlay()
+            defaults.update(
+                font_family_latin=title_scheme.font_family or overlay.font_family,
+                latin_font_size_px=title_scheme.font_size_px or overlay.font_size_px,
+                latin_font_weight=title_scheme.font_weight or overlay.font_weight,
+                latin_stroke_width_px=(
+                    title_scheme.stroke_width_px
+                    if title_scheme.stroke_width_px is not None
+                    else overlay.stroke_width_px
+                ),
+                latin_stroke2_enabled=(
+                    title_scheme.stroke2_enabled
+                    if title_scheme.stroke2_enabled is not None
+                    else overlay.stroke2_width_px > 0
+                ),
+                latin_stroke2_width_px=(
+                    title_scheme.stroke2_width_px
+                    if title_scheme.stroke2_width_px is not None
+                    else overlay.stroke2_width_px
+                ),
+            )
+        missing = {
+            key: value for key, value in defaults.items() if getattr(title_scheme, key) is None
+        }
+        if missing:
+            changes["custom_style_schemes"] = {
+                **schemes,
+                TITLE_SCHEME_NAME: replace(title_scheme, **missing),
+            }
     migrated_titles: list[TitleOverlay] = []
     titles_changed = False
     layouts = list(changes.get("layouts") or [])
