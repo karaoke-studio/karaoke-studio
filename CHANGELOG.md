@@ -14,6 +14,55 @@
 
 ---
 
+## [5.1.1.1] — 2026-12-31
+
+<span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
+
+本版可以把原唱和伴奏放进同一个视频，给背景图片添加运镜，也可以直接在应用内反馈问题。打轴模块 StrangeUtaGame 已同步至 `52c1ac96`。
+
+### 混流与工作台
+
+- **原唱和伴奏可以在播放器里切换了**。在「Hi-Res 混流」中添加至少两份音频，选择多音轨 MKV（无损 FLAC）或多音轨 MP4（有损 AAC）。可以给音轨改名、排序和指定默认音轨。两种格式都复用原画面，无需重新渲染字幕。[@凛夜](https://github.com/Myosotis11037)
+- MKV 导出后会逐轨检查位深和采样率。多音轨导出完成后可打开输出目录。要将原唱和伴奏直接送到 B 站分 P 投稿，请选「分别导出」。[@凛夜](https://github.com/Myosotis11037)
+- **新增反馈中心**。从「全局设置 → 关于」提交 Lin-K 或 SUG 的问题和建议，无需 GitHub 账号。可用 Markdown 编辑并预览，按编号查看进度和回复。联系方式、正文、填写的日志和分享链接会公开在 GitHub 上。[@凛夜](https://github.com/Myosotis11037)
+- 诊断包、截图和录屏可以作为私有附件上传，仅授权维护者可查看，保留 30 天。超限的 MP4 会先在本机压缩，保留原视频。上传支持取消和重试。[@凛夜](https://github.com/Myosotis11037)
+- 作品文件夹入口常驻工作台，随时可以新建或打开作品，悬停可查看当前路径。[@凛夜](https://github.com/Myosotis11037)
+
+### 字幕与画面
+
+- **背景图片和 GIF 支持一键套用风格和动效**。悬停预览「毛玻璃」「电影感」等风格，再搭配呼吸缩放、缓慢运镜或流动光影。也可单独调整大小、位置、旋转、透明度、调色、模糊、暗角和蒙版。[@凛夜](https://github.com/Myosotis11037)
+- 自己导入的图片、GIF、图片序列和视频都能叠加背景动效，动效显示在歌词和音频可视化下方。[@凛夜](https://github.com/Myosotis11037)
+- **音频可视化支持多张图片和图层排序**。拖动图层调整前后顺序，分别设置每层的显示时段、淡入和淡出时长。[@凛夜](https://github.com/Myosotis11037)
+- 点击歌词列表中的眼睛图标，可逐句或批量切换字幕显示，也能隐藏整条轨道。预览和导出都会给隐藏的歌词留出原位，其他句子不会移位。[@凛夜](https://github.com/Myosotis11037)
+- 行背景带可以居中等比缩放和调整不透明度。横排时勾选「行宽包含背景带」，歌词会按背景带和文字的最外侧边缘对齐。[@凛夜](https://github.com/Myosotis11037)
+- 角色字体下拉框会列出最近使用的 5 款字体和在「试用字体」中收藏的字体。[@凛夜](https://github.com/Myosotis11037)
+- 唱字粒子新增「月牙跃起」。唱字粒子和附加粒子可从歌词或注音上方出现，竖排时从左侧出现。[@凛夜](https://github.com/Myosotis11037)
+- 加载 `.sug` 时可勾选「每行行首都插入演唱者导唱符」。同一人连唱多行时，每行都会显示对应的演唱者图片。[@StarFreedomX](https://github.com/StarFreedomX)
+
+### 歌词打轴
+
+- 新增「插入演唱者装饰文本」工具，可以调整时间、连续插入，下次打开时会记住窗口状态。[@Xuan-cc](https://github.com/Xuan-cc)
+- 分轴栏旁新增演唱者显示开关，各条歌词轴可分别显示或隐藏演唱者标签，切换时保留未完成的歌词编辑。[@Xuan-cc](https://github.com/Xuan-cc)
+- 按住 Shift 点击、拖动或用方向键选段。剪切、复制可一次取出多个选段，同一工程内粘贴保留注音和毫秒时间戳。选中多个字时粘贴会替换选区，右键首字选「在此前粘贴」即可插到行首。[@StarFreedomX](https://github.com/StarFreedomX)
+- 撤销粘贴、剪切或删除后会恢复原选区。拖选歌词松手后画面不再跳动，演唱者色点和文字描边也能完整显示。[@StarFreedomX](https://github.com/StarFreedomX)
+- Nicokara 导出标签随工程保存，新建工程不会再带入上一首歌的信息。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复 Windows 下使用微软雅黑 Light 等注音字体时，国际音标重音符号 `ˈ`、`ˌ` 与后面字母重叠的问题。[@Xuan-cc](https://github.com/Xuan-cc)
+
+### 更新与修复
+
+- macOS 跨多个版本更新时，可以依次下载相邻版本的补丁，一次安装并重启。补丁不可用时会改为下载完整包。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复字幕预览跳转播放位置时可能卡死的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复重叠演唱时歌词走字羽化互相干扰、行内图标回闪的问题。[@StarFreedomX](https://github.com/StarFreedomX)
+- 撤销样式调整或重新打开工程后，标题的英数字体样式仍能跟随日文设置。[@StarFreedomX](https://github.com/StarFreedomX)
+- 按演唱者拆分同一份 SUG 后，自动重载会保留各字幕源的演唱者范围和手动指定的角色。[@StarFreedomX](https://github.com/StarFreedomX)
+- 修复手动刷新后再次自动重载时副字幕丢失手动角色，以及撤销刷新或重开工程时演唱者导唱符错位的问题。[@凛夜](https://github.com/Myosotis11037)
+- 「乱码重组」会跳过空格，使用单字渐变时不再混入纯色符号。[@凛夜](https://github.com/Myosotis11037)
+- 修复切换浅色和深色主题后菜单、提示和图标配色不一致，以及附加粒子窗口在浅色主题下出现黑底、切换语言后选项被截断的问题。[@凛夜](https://github.com/Myosotis11037)
+
+本版贡献者：凛夜（@Myosotis11037）、@StarFreedomX、@Xuan-cc
+
+---
+
 ## [5.1.1] — 2026-12-29
 
 <span style="color:#d64545"><b>Lin-K/SUG 反馈交流群 QQ 1108437280</b></span>
