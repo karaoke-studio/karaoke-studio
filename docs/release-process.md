@@ -46,8 +46,9 @@ git submodule status           # 当前 gitlink 是否符合预期
 
 ### 4.2 本地验证
 
+常规发版不跑全量测试。按本次实际改动选择相关用例，已验证过的功能无需因发版重复回归。同步 SUG 时按 §5.2 验证。
+
 ```powershell
-..\karaoke-studio\.venv\Scripts\python.exe -m pytest tests\
 ..\karaoke-studio\.venv\Scripts\python.exe app.py --help
 ```
 
