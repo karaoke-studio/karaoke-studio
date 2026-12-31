@@ -40,6 +40,31 @@ def test_old_title_scheme_backfills_own_latin_settings():
     assert title.latin_stroke2_width_px == 5
 
 
+def test_title_round_trip_keeps_latin_follow_and_explicit_overrides():
+    from krok_helper.subtitle_render.domain.models import Style, SubtitleStyleScheme, style_to_dict
+
+    title = SubtitleStyleScheme(
+        n3_font_inheritance=True,
+        font_family="游明朝",
+        font_size_px=20,
+        font_weight=700,
+        latin_font_weight=700,  # 与日文字重相同，仍是独立设置。
+        stroke_width_px=3,
+        stroke2_enabled=True,
+        stroke2_width_px=1,
+    )
+    style = Style(custom_style_schemes={"标题": title}, latin_font_stretch_pct=80)
+    restored = style_from_dict(style_to_dict(style)).custom_style_schemes["标题"]
+
+    assert restored.n3_font_inheritance
+    assert restored.font_family_latin is None
+    assert restored.latin_font_size_px is None
+    assert restored.latin_font_weight == 700
+    assert restored.latin_stroke_width_px is None
+    assert restored.latin_stroke2_enabled is None
+    assert restored.latin_stroke2_width_px is None
+    assert restored.latin_font_stretch_pct == 100
+
 def test_application_legacy_builtin_title_migrates_to_information_small():
     legacy = style_from_dict(
         {
