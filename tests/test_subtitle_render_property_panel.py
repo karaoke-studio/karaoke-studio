@@ -10865,10 +10865,10 @@ def _preview_video_mouse_move(qapp, preview: QWidget, offset: int) -> QPoint:
     return global_pos
 
 
-def test_preview_player_mouse_move_over_video_reshows_controls(qapp):
-    # 回归（2026-10 用户实测）：空闲强制隐藏（G6 修复 e52eb49e）之后，
-    # G5/CPU 形态下悬停视频区弹不出进度条——mouse move 被 viewport 吃掉、
-    # 不冒泡到窗口层；必须由 eventFilter 唤出。
+@pytest.fixture
+def widget_preview(qapp, monkeypatch):
+    """这些交互测试检查 QWidget 控制栏，启用 QML 直画时控制栏由 QML 接管。"""
+    monkeypatch.setenv("KROK_SUBTITLE_SKIA_DIRECT_PREVIEW", "0")
     win = mw.SubtitleRenderWindow(embedded=False)
     win.resize(1600, 900)
     preview = win._preview_window
@@ -10876,8 +10876,16 @@ def test_preview_player_mouse_move_over_video_reshows_controls(qapp):
     preview.show()
     preview.apply_workspace_geometry()
     qapp.processEvents()
-
     preview.show_controls()
+    yield preview
+    win.close()
+
+
+def test_preview_player_mouse_move_over_video_reshows_controls(qapp, widget_preview):
+    # 回归（2026-10 用户实测）：空闲强制隐藏（G6 修复 e52eb49e）之后，
+    # G5/CPU 形态下悬停视频区弹不出进度条——mouse move 被 viewport 吃掉、
+    # 不冒泡到窗口层；必须由 eventFilter 唤出。
+    preview = widget_preview
     preview.hide_controls(force=True)
     qapp.processEvents()
     assert preview._bottom_controls.isVisible() is False
@@ -10888,18 +10896,11 @@ def test_preview_player_mouse_move_over_video_reshows_controls(qapp):
     assert preview._hide_controls_timer.isActive() is True
 
 
-def test_preview_player_mouse_move_reshow_requires_position_change(qapp):
+def test_preview_player_mouse_move_reshow_requires_position_change(qapp, widget_preview):
     # G6 直画时呈现中的 DComp 子窗口会让系统对停住的光标持续重发
     # mouse move（空闲超时改 force=True 的根因）——唤出去重按全局坐标：
     # 坐标不变的重复事件不唤出，真实移动才唤出，两条诉求同时成立。
-    win = mw.SubtitleRenderWindow(embedded=False)
-    win.resize(1600, 900)
-    preview = win._preview_window
-    preview._preview_panel.set_populated(True)
-    preview.show()
-    preview.apply_workspace_geometry()
-    qapp.processEvents()
-    preview.show_controls()
+    preview = widget_preview
     preview.hide_controls(force=True)
 
     first = _preview_video_mouse_move(qapp, preview, 0)
@@ -10916,15 +10917,8 @@ def test_preview_player_mouse_move_reshow_requires_position_change(qapp):
     assert preview._bottom_controls.isVisible() is True
 
 
-def test_preview_player_idle_timeout_keeps_controls_under_cursor_on_bars(qapp, monkeypatch):
-    win = mw.SubtitleRenderWindow(embedded=False)
-    win.resize(1600, 900)
-    preview = win._preview_window
-    preview._preview_panel.set_populated(True)
-    preview.show()
-    preview.apply_workspace_geometry()
-    qapp.processEvents()
-    preview.show_controls()
+def test_preview_player_idle_timeout_keeps_controls_under_cursor_on_bars(widget_preview, monkeypatch):
+    preview = widget_preview
 
     # 光标停在底部传输条上：空闲不隐藏（用户在瞄准按钮/拖进度条）
     bar_point = preview.mapToGlobal(
