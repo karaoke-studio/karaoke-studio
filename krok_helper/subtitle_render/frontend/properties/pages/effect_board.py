@@ -15,6 +15,7 @@ from krok_helper.subtitle_render.domain.models import TITLE_SCHEME_NAME
 from krok_helper.subtitle_render.domain.timing import (
     ENTRY_PARTICLE_ANIMS, EXIT_PARTICLE_ANIMS, TimingTrack, visual_direction_field,
 )
+from krok_helper.subtitle_render.engine.layout.display.section_edges import apply_section_edge_animation
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.settings.preferences import EffectViewPreferences
 from ..controls.effect_fields import EffectSection
@@ -87,6 +88,7 @@ class EffectBoard(QWidget):
         self._last_choice: dict[str, str] = {}
         for key, combo in self._choices.items():
             sections[key].header_switch.toggled.connect(lambda on, name=key: self._switch_choice(name, on))
+            sections[key].more.button.toggled.connect(self._sync_stage)
             combo.currentIndexChanged.connect(self.refresh)
         for combo in (
             host._karaoke_anim_combo, host._reverse_karaoke_anim_combo, host._fx_sing_combo,
@@ -229,6 +231,7 @@ class EffectBoard(QWidget):
             self._refresh_roles()
         else:
             self._sync_cell_fields()
+            self._place_edges()
             self.track.set_states(self.lines.states() if self._editing_lines() else self._states())
             self.jump.sync()
             self._sync_stage()
@@ -348,7 +351,12 @@ class EffectBoard(QWidget):
         if self._editing_lines():  # 选中的都是空行
             return sample_lyric(self.lines.style(), reverse=self.lines.effects[0].wipe_reverse), height
         role = self.roles.name if self.scope() == "role" else self._sample_role
-        return sample_lyric(self._host._style, role), height
+        style = self._host._style
+        # 样句没有分页。展开段首尾设置时模拟正在编辑的页，收起后仍看全局。
+        if (self.scope() == "all" and self._current in self._choices
+                and self.sections[self._current].more.button.isChecked()):
+            style = apply_section_edge_animation(style, self._current == "entry", self._current == "exit")
+        return sample_lyric(style, role), height
 
     def _on_stage_picked(self, choice) -> None:
         if self._editing_lines():
@@ -558,13 +566,22 @@ class EffectBoard(QWidget):
         if self._current in ("entry", "exit"):
             self._move(host._section_edge_group, host._edge_slots[self._current])
         separate = host._section_edge_check.isChecked()
-        for key, field, combo in (("entry", host._section_head_field, host._section_head_anim_combo),
-                                  ("exit", host._section_tail_field, host._section_tail_anim_combo)):
+        style = host._style
+        for key, field, combo, duration, value, default in (
+            ("entry", host._section_head_field, host._section_head_anim_combo,
+             host._section_head_duration, style.section_head_duration_ms, style.entry_lead_ms),
+            ("exit", host._section_tail_field, host._section_tail_anim_combo,
+             host._section_tail_duration, style.section_tail_duration_ms, style.exit_fade_ms),
+        ):
             shown = separate and self._current == key
             field.setVisible(shown)
             combo.variant_field.setVisible(shown and combo.variant_field.has_choices())
-            self.sections[key].more.set_summary(
-                f"{field.label.text()} · {combo.currentText()}" if separate else "")
+            duration.refresh(value, default)
+            duration.field.setVisible(shown and combo.currentData() not in _NONE)
+            summary = f"{field.label.text()} · {combo.currentText()}"
+            if value is not None and combo.currentData() not in _NONE:
+                summary += f" · {value} ms"
+            self.sections[key].more.set_summary(summary if separate else "")
         host._section_edge_both_check.setVisible(separate)
 
     def _place_directions(self) -> None:

@@ -30,7 +30,7 @@ from ..controls.inputs import CanvasSliderSpinBox, WheelFocusedComboBox
 from ..controls.layout import compact_property_control
 from ..text import add_choice, bind, caption, t
 from .cell_effects import (
-    MOTION_OPTIONS, ImageFields, MotionFields, ParticleFields, RoleParameter, override_mode,
+    MOTION_OPTIONS, ImageFields, InheritableParameter, MotionFields, ParticleFields, override_mode,
     wipe_overrides, zoom_curve_combo,
 )
 from .sing_particles import effect_color_button
@@ -65,7 +65,7 @@ class RoleEffectEditor(QWidget):
         self.modes = {}
         self.combos = {}
         self.motion = {}
-        self.parameters: dict[str, RoleParameter] = {}
+        self.parameters: dict[str, InheritableParameter] = {}
         self.duration_groups = {}
         self._details = {}
         self._syncing = False
@@ -116,7 +116,7 @@ class RoleEffectEditor(QWidget):
         if key == "flash":
             color = effect_color_button(self._host, details, self._host._style.stroke_flash_color,
                                         lambda value: self._edit(stroke_flash_color=value))
-            self.parameters["stroke_flash_color"] = RoleParameter(
+            self.parameters["stroke_flash_color"] = InheritableParameter(
                 details, "闪光颜色", color, lambda value: self._edit(stroke_flash_color=value), color.set_color)
             self._percent(details, "闪光强度", "stroke_flash_strength_pct", 0, 100)
             return
@@ -148,7 +148,7 @@ class RoleEffectEditor(QWidget):
                 time = self.duration_groups[key] = section.group("时间")
                 field = f"{key}_duration_ms"
                 spin = timing_spin(0, 10_000, suffix=" ms")
-                self.parameters[field] = RoleParameter(
+                self.parameters[field] = InheritableParameter(
                     time, "入场时长" if key == "entry" else "退场时长", spin,
                     lambda value: self._edit(**{field: value}))
 
@@ -164,7 +164,7 @@ class RoleEffectEditor(QWidget):
     def _percent(self, group: EffectGroup, title: str, field: str, minimum: int, maximum: int) -> None:
         slider = CanvasSliderSpinBox(timing_spin(minimum, maximum, suffix=" %"), group)
         slider.set_slider_range(minimum, maximum)
-        self.parameters[field] = RoleParameter(group, title, slider, lambda value: self._edit(**{field: value}))
+        self.parameters[field] = InheritableParameter(group, title, slider, lambda value: self._edit(**{field: value}))
 
     def _build_singing_parameters(self, section: EffectSection) -> None:
         zoom = self.zoom = section.group("整字放大")
@@ -173,7 +173,7 @@ class RoleEffectEditor(QWidget):
         curve.set_peak_pct_provider(self.parameters["zoom_pulse_peak_pct"].control.value)
         curve.set_style_provider(self._sample_style)
         curve.currentIndexChanged.connect(lambda _index: self._edit(zoom_pulse_curve_level=curve.currentData()))
-        self.parameters["zoom_pulse_curve_level"] = RoleParameter(
+        self.parameters["zoom_pulse_curve_level"] = InheritableParameter(
             zoom, "速度等级", curve, lambda value: self._edit(zoom_pulse_curve_level=value),
             lambda value: curve.setCurrentIndex(curve.findData(value)))
         pudding = self.pudding = section.group("布丁弹字")
@@ -183,7 +183,7 @@ class RoleEffectEditor(QWidget):
         self.feather_spin = timing_spin(0, 120, suffix=" px")
         feather = CanvasSliderSpinBox(self.feather_spin, wipe)
         feather.valueChanged.connect(lambda px: self._edit(wipe_feather_px=self._host._scanline_base_px(px)))
-        self.parameters["wipe_feather_px"] = RoleParameter(
+        self.parameters["wipe_feather_px"] = InheritableParameter(
             wipe, "走字边界羽化", feather, lambda value: self._edit(wipe_feather_px=value),
             self._set_feather_value)
         self.wave, self.shine = wipe_overrides(wipe, self._edit)

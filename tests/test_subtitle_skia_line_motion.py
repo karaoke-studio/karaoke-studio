@@ -35,6 +35,33 @@ def motion_project(project, entry='slide_in', exit='slide_out', *, two_lanes=Fal
     return track, style
 
 
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+def test_section_durations_reach_the_visual_effects_without_retiming_lyrics(binary, project, target):
+    track, style = fade_project(project)
+    line = track.lines[0]
+    line = replace(line, chars=[replace(c, start_ms=c.start_ms + 1200) for c in line.chars],
+                   end_ms=3000, display_end_override_ms=4200)
+    track = replace(track, lines=[line])
+    style = replace(style, entry_lead_ms=250, exit_fade_ms=300,
+                    section_head_anim='stardust', section_head_duration_ms=1200,
+                    section_tail_anim='water_mist', section_tail_duration_ms=800)
+    plain = ir_for(binary, (track, style))['track']['lines'][0]
+    ir = ir_for(binary, (track, replace(style, section_edge_anim_enabled=True)))
+    source, = ir['track']['lines']
+    assert (plain['entry_duration_ms'], plain['exit_duration_ms']) == (250, 300)
+    assert source['resolved_intervals'] == plain['resolved_intervals']
+    # 独立求值的动画在布局中携带时长，通用的整行淡入淡出已清空。
+    layout, = ir['skia_layout']['lines']
+    assert layout['visual_entry'] == {'kind': 'stardust', 'duration_ms': 1200}
+    assert layout['visual_exit'] == {'kind': 'water_mist', 'duration_ms': 800}
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, ir)
+        frames, _ = collect(process, [600, 1300, 3200, 3800])
+    assert all(frame[..., 3].any() for frame in frames)
+    assert not np.array_equal(frames[0][..., 3], frames[1][..., 3])
+    assert not np.array_equal(frames[2][..., 3], frames[3][..., 3])
+
+
 def bounds(frame):
     alpha = frame[..., 3]
     y, x = np.nonzero(alpha > alpha.max() // 2)

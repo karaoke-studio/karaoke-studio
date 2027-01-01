@@ -1039,6 +1039,25 @@ def test_handle_hover_shows_effective_animation_name_and_duration(
     assert all("本句" not in text and "全局" not in text for text in shown)
 
 
+def test_handle_tooltips_apply_section_durations_before_line_overrides(qapp):
+    track = _make_track()
+    track.lines = track.lines[:1]
+    view = TrackTimelineView()
+    view.set_tracks([("主字幕", track)])
+    view.set_style(Style(
+        section_edge_anim_enabled=True, section_head_anim="stardust", section_head_duration_ms=750,
+        section_tail_anim="fade", section_tail_duration_ms=800, entry_lead_ms=250,
+    ))
+    view.set_timing_display_offset(1000)
+    view.set_display_windows([{0: (100, 3200)}])
+    block = view._lanes[0].blocks[0]
+    assert view._animation_tooltip(0, block, entry=True).endswith("星尘消散（750 ms）")
+    assert view._animation_tooltip(0, block, entry=False).endswith("淡出（600 ms）")
+    track.lines[0].animation_override = LineAnimationOverride(entry_anim="inherit", exit_anim="fade", exit_duration_ms=200)
+    assert view._animation_tooltip(0, block, entry=True).endswith("星尘消散（750 ms）")
+    assert view._animation_tooltip(0, block, entry=False).endswith("淡出（200 ms）")
+
+
 def test_block_hover_shows_start_and_end_with_milliseconds(qapp, monkeypatch) -> None:
     widget = TrackTimelineView()
     widget.resize(800, 180)

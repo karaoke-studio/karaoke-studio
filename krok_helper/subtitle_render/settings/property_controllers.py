@@ -42,6 +42,7 @@ from krok_helper.subtitle_render.domain.models import (
     normalize_glow_concentration_level,
     normalize_glow_strength,
     normalize_scanline_image_layers,
+    normalize_section_duration_ms,
     rescale_scheme_font_sizes,
     resolve_lit_bpm_timing,
     with_title_rows,
@@ -607,6 +608,9 @@ def normalize_style_changes(changes: dict[str, object]) -> dict[str, object]:
         normalized["section_edge_both_animations"] = bool(
             normalized["section_edge_both_animations"]
         )
+    for name in ("section_head_duration_ms", "section_tail_duration_ms"):
+        if name in normalized:
+            normalized[name] = normalize_section_duration_ms(normalized[name])
     if "section_head_anim" in normalized:
         normalized["section_head_anim"] = normalize_entry_animation(
             normalized["section_head_anim"]

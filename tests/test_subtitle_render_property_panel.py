@@ -7144,18 +7144,25 @@ def test_section_edge_animation_style_round_trips():
         section_edge_both_animations=True,
         section_head_anim="utopia",
         section_tail_anim="slide_out",
+        section_head_duration_ms=1200,
+        section_tail_duration_ms=0,
     )
     restored = style_from_dict(style_to_dict(style))
     assert restored.section_edge_anim_enabled is True
     assert restored.section_edge_both_animations is True
     assert restored.section_head_anim == "utopia"
     assert restored.section_tail_anim == "slide_out"
+    assert restored.timing.section_head_duration_ms == 1200
+    assert restored.timing.section_tail_duration_ms == 0
     # 旧工程没有这些键：关闭、默认动画。
     fresh = style_from_dict({})
     assert fresh.section_edge_anim_enabled is False
     assert fresh.section_edge_both_animations is False
     assert fresh.section_head_anim == "fade"
     assert fresh.section_tail_anim == "fade"
+    assert fresh.section_head_duration_ms is fresh.section_tail_duration_ms is None
+    assert style_from_dict({"section_head_duration_ms": "?"}).section_head_duration_ms is None
+    assert style_from_dict({"section_tail_duration_ms": 9999}).section_tail_duration_ms == 3000
     assert style_from_dict({"section_head_anim": "unknown"}).section_head_anim == "fade"
     assert style_from_dict({"section_tail_anim": "utopia"}).section_tail_anim == "utopia"
 

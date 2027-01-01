@@ -1092,6 +1092,19 @@ def migrate_legacy_app_title_default(style: "Style") -> "Style":
     return replace(style, custom_style_schemes=schemes)
 
 
+GLOBAL_ANIMATION_MAX_MS = 3000
+
+
+def normalize_section_duration_ms(value: object) -> int | None:
+    """未设置或无效时跟随全局。显式的 0 表示不留动画时间。"""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return max(0, min(int(value), GLOBAL_ANIMATION_MAX_MS))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 @dataclass(frozen=True)
 class StyleTimingConfig:
     """Nested timing/animation view over the legacy flat :class:`Style`."""
@@ -1123,6 +1136,8 @@ class StyleTimingConfig:
     section_edge_both_animations: bool
     section_head_anim: EntryAnimation
     section_tail_anim: ExitAnimation
+    section_head_duration_ms: int | None = field(default=None, kw_only=True)
+    section_tail_duration_ms: int | None = field(default=None, kw_only=True)
     # 时间配置和行覆盖使用同一组方向，旧工程缺失的字段读取各自历史默认值。
     wind_exit_direction: str = VISUAL_DIRECTION_DEFAULTS["wind_exit_direction"]
     wind_entry_direction: str = VISUAL_DIRECTION_DEFAULTS["wind_entry_direction"]
@@ -1918,6 +1933,12 @@ class Style:
 
     section_tail_anim: ExitAnimation = "fade"
     """段边缘页替换用的退场动画。"""
+
+    section_head_duration_ms: int | None = field(default=None, kw_only=True)
+    """段首入场时长。None 跟随全局入场时长，仅替换动画时使用。"""
+
+    section_tail_duration_ms: int | None = field(default=None, kw_only=True)
+    """段尾退场时长。None 跟随全局退场时长，仅替换动画时使用。"""
 
     # 行背景带（三段式背景条）：每条歌词行背后铺一条随行宽的图片带。
     # 默认只参与绘制。可选计入横排行宽，始终不扩展行网格与防重叠包络。
@@ -3704,6 +3725,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
         elif key in {"lit_role_name", "volume_role_name"}:
             parsed_role_name = str(value).strip() if value else ""
             changes[key] = parsed_role_name or None
+        elif key in {"section_head_duration_ms", "section_tail_duration_ms"}:
+            changes[key] = normalize_section_duration_ms(value)
         elif key == "section_head_anim":
             changes[key] = (
                 value

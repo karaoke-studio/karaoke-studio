@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import Callable
 
 from PyQt6.QtCore import QSignalBlocker
-from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QWidget
+from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QSizePolicy, QWidget
 from qfluentwidgets import CheckBox, InfoBar, LineEdit, PushButton
 
 from krok_helper.localization import localized_processing_message
@@ -137,29 +137,43 @@ def wipe_overrides(group: EffectGroup, change: Callable) -> tuple[WipePercentFie
     return wave, shine
 
 
-class RoleParameter:
-    """角色可逐项跟随全局；取消跟随时保留当前值，包括显式的零。"""
+class InheritableParameter:
+    """角色和段首尾参数可逐项跟随全局，取消跟随时保留当前值，包括显式的零。"""
 
-    def __init__(self, group, title, control, on_change, write_value=None) -> None:
+    def __init__(self, group, title, control, on_change, write_value=None, *, inline=False) -> None:
         self.follow = CheckBox(group)
         bind(self.follow.setText, "跟随全局")
-        group.add(title, self.follow)
         self.control = control
         bind(control.setAccessibleName, title)
-        group.add(None, control)
+        if inline:
+            # 窄面板会把字段名移到上方，数值和跟随开关仍在同一行。
+            row = QWidget(group)
+            row.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
+            control.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(8)
+            layout.addWidget(control, 1)
+            layout.addWidget(self.follow)
+            self.field = group.add(title, row)
+        else:
+            self.field = group.add(title, self.follow)
+            group.add(None, control)
         self._value = None
         self.follow.toggled.connect(lambda checked: on_change(None if checked else self._value))
+        self._write = write_value
         if write_value is None:
-            self._write = control.setValue
             control.valueChanged.connect(on_change)
-        else:
-            self._write = write_value
 
     def refresh(self, value, default) -> None:
         self._value = default if value is None else value
         with QSignalBlocker(self.follow), QSignalBlocker(self.control):
             self.follow.setChecked(value is None)
-            self._write(self._value)
+            if self._write is not None:
+                self._write(self._value)
+            elif self.control.value() != self._value:
+                # 切换语言等仅刷新显示的操作不能覆盖输入框中尚未提交的文字。
+                self.control.setValue(self._value)
         self.control.setEnabled(value is not None)
 
 

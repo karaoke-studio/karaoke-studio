@@ -64,6 +64,10 @@ from qfluentwidgets import (
 
 from krok_helper.qfluent_compat import hide_fluent_tooltip, show_fluent_tooltip
 from krok_helper.qt_ui_font import windows_ui_font
+from krok_helper.subtitle_render.engine.layout.display.section_edges import (
+    apply_section_edge_animation,
+    section_edge_line_flags,
+)
 from krok_helper.subtitle_render.engine.layout.display.signal import (
     volume_prefix_ms as _resolve_volume_prefix_ms,
     volume_prefixes,
@@ -75,6 +79,7 @@ from krok_helper.subtitle_render.engine.layout.display.timeline_display import (
     TimelineRow,
     TimelineWipeWarning,
 )
+from krok_helper.subtitle_render.engine.layout.line.style import clamp_line_animation_durations
 # Legacy fallback while Skia has not measured the track; goes with the old renderers.
 from krok_helper.subtitle_render.engine.timing.timeline import source_char_intervals
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
@@ -183,6 +188,9 @@ class Lane:
 
     name: str
     blocks: tuple[LineBlock, ...]
+    # 随轨道块一起更新，悬停时无需反复解析整条轨道的分页。
+    section_heads: frozenset[int] = frozenset()
+    section_tails: frozenset[int] = frozenset()
 
     def block_for_line(self, line_index: int) -> LineBlock | None:
         """句块按源行号递增，跳过空行。播放重绘和拖动时无需逐轨扫描全部歌词。"""
@@ -320,7 +328,9 @@ def build_lanes(
             )
             if block is not None:
                 blocks.append(block)
-        lanes.append(Lane(name=name, blocks=tuple(blocks)))
+        edges = section_edge_line_flags(track, track_style) if track_style is not None else None
+        heads, tails = edges or (frozenset(), frozenset())
+        lanes.append(Lane(name=name, blocks=tuple(blocks), section_heads=heads, section_tails=tails))
     return tuple(lanes)
 
 
@@ -2277,25 +2287,33 @@ class TrackTimelineView(QWidget):
     def _animation_tooltip(
         self, lane_index: int, block: LineBlock, *, entry: bool
     ) -> str:
-        line = self._track_refs[lane_index].lines[block.line_index]
-        effective = style_with_line_animation(self._style, line)
+        track = self._track_refs[lane_index]
+        line = track.lines[block.line_index]
+        lane = self._lanes[lane_index]
+        style = apply_section_edge_animation(
+            style_for_track(self._style, track),
+            block.line_index in lane.section_heads, block.line_index in lane.section_tails,
+        )
         show_ms, hide_ms = self._selected_window(lane_index, block)
+        offset = self._timing_display_offset_ms
+        volume = block.volume_cell
+        effective = clamp_line_animation_durations(
+            style_with_line_animation(style, line), line, show_ms - offset, hide_ms - offset,
+            volume_prefix_ms=volume.end_ms - volume.start_ms if volume else 0,
+        )
         if entry:
             animation = effective.entry_anim
             label = property_text(effect_label("entry", animation))
             # 余量 = 把手框本身的宽度（上屏 → 开始走字），与特效时长各算各的
             margin_ms = max(block.start_ms - show_ms, 0)
-            available_ms = margin_ms
-            if line.display_start_override_ms is not None and block.volume_cell:
-                available_ms = max(block.volume_cell.end_ms - show_ms, 0)
-            duration_ms = min(max(int(effective.entry_lead_ms), 0), available_ms)
+            duration_ms = effective.entry_lead_ms
             phase = t("入场")
             range_start, range_end = show_ms, max(show_ms, block.start_ms)
         else:
             animation = effective.exit_anim
             label = property_text(effect_label("exit", animation))
             margin_ms = max(hide_ms - block.end_ms, 0)
-            duration_ms = min(max(int(effective.exit_fade_ms), 0), margin_ms)
+            duration_ms = effective.exit_fade_ms
             phase = t("退场")
             range_start, range_end = block.end_ms, hide_ms
         head = (

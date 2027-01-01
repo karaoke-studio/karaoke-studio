@@ -2261,6 +2261,8 @@ class PropertyPanel(ParticleControls, QWidget):
         enabled = self._style.section_edge_anim_enabled
         self._section_head_anim_combo.setEnabled(enabled)
         self._section_tail_anim_combo.setEnabled(enabled)
+        self._section_head_duration.field.setEnabled(enabled)
+        self._section_tail_duration.field.setEnabled(enabled)
         self._section_edge_both_check.setEnabled(enabled)
 
     def _sync_scanline_controls(self) -> None:

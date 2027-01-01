@@ -229,6 +229,52 @@ def test_section_edges_and_direction_stay_with_their_effect(panel):
     assert panel._section_edge_check.isVisible() and not panel._entry_section.more.button.toolTip()
 
 
+def test_section_duration_controls_and_sample_follow_the_edited_page(panel):
+    board = panel._effect_board
+    panel.set_style(Style(entry_lead_ms=250, section_edge_anim_enabled=True,
+                          section_head_anim="stardust", section_tail_anim="slide_out"))
+    head, tail = panel._section_head_duration, panel._section_tail_duration
+    writes = QSignalSpy(panel.styleChanged)
+
+    def sample():
+        style = board.stage_lyric()[0].style
+        return style.entry_anim, style.entry_lead_ms, style.exit_anim, style.exit_fade_ms
+
+    assert sample() == ("fade", 250, "fade", 300)
+    panel._entry_section.more.button.setChecked(True)
+    assert not writes and sample() == ("stardust", 250, "fade", 300)
+    assert head.control.isVisible() and not tail.control.isVisible()
+    assert head.follow.isChecked() and not head.control.isEnabled()
+    panel._entry_lead_spin.setValue(400)
+    assert head.control.value() == 400 and panel.subtitle_style.section_head_duration_ms is None
+    head.follow.click()
+    assert head.control.isEnabled() and panel.subtitle_style.section_head_duration_ms == 400
+    head.control.setValue(1200)
+    panel._entry_lead_spin.setValue(250)
+    assert sample() == ("stardust", 1200, "fade", 300)
+    assert "1200 ms" in panel._entry_section.more.button.toolTip()
+    panel._entry_section.more.button.setChecked(False)
+    assert sample() == ("fade", 250, "fade", 300)
+
+    click_tile(panel, "exit")
+    panel._exit_section.more.button.setChecked(True)
+    assert not head.control.isVisible() and tail.control.isVisible()
+    tail.follow.click()
+    tail.control.setValue(800)
+    assert sample() == ("fade", 250, "slide_out", 800)
+    panel._section_edge_both_check.click()
+    assert sample() == ("stardust", 1200, "slide_out", 800)
+    panel._section_edge_check.setChecked(False)
+    assert not tail.control.isVisible() and sample() == ("fade", 250, "fade", 300)
+    panel._section_edge_check.setChecked(True)
+    assert sample() == ("stardust", 1200, "slide_out", 800)
+    tail.control.setValue(0)
+    assert sample()[-1] == 0
+    tail.follow.click()
+    assert tail.control.value() == 300 and panel.subtitle_style.section_tail_duration_ms is None
+    assert sample() == ("stardust", 1200, "slide_out", 300)
+
+
 def test_zoom_settings_show_when_either_direction_uses_them(panel):
     click_tile(panel, "sing")
     assert not panel._zoom_pulse_peak_control.isVisible()
@@ -350,11 +396,19 @@ def test_track_follows_language(panel, monkeypatch, qtbot):
     from krok_helper import localization
     from krok_helper.subtitle_render.frontend.properties.text import t
 
-    panel.resize(480, 760)
-    panel.set_style(Style(entry_anim="petal", karaoke_stroke_flash=True, stroke_flash_strength_pct=70))
+    panel.resize(320, 760)
+    panel.set_style(Style(entry_anim="petal", karaoke_stroke_flash=True, stroke_flash_strength_pct=70,
+                          section_edge_anim_enabled=True, section_head_duration_ms=1200))
+    panel._entry_section.more.button.setChecked(True)
     board = panel._effect_board
     snapshot = style_to_dict(panel.subtitle_style)
     writes = QSignalSpy(panel.styleChanged)
+    duration = panel._section_head_duration
+    editor = duration.control.lineEdit()
+    editor.setFocus()
+    editor.selectAll()
+    QTest.keyClick(editor, Qt.Key.Key_Delete)
+    assert editor.text() == " ms"
     names = {}
     for code in ("en_US", "ja_JP", "zh_CN"):
         translator = None
@@ -366,7 +420,13 @@ def test_track_follows_language(panel, monkeypatch, qtbot):
         tile = board.track.tiles["entry"]
         assert tile.accessibleName() == tile.toolTip()
         assert t("入场") in tile.toolTip() and tile.value() == panel._entry_anim_combo.currentText()
+        assert duration.field.label.text() == duration.control.accessibleName() == t("段首入场时长")
+        assert duration.follow.text() == t("跟随全局")
+        assert not duration.follow.isChecked() and duration.control.value() == 1200
+        assert editor.text() == " ms"
         qtbot.wait(20)
+        assert duration.follow.width() >= duration.follow.sizeHint().width()
+        assert duration.control.geometry().right() < duration.follow.geometry().left()
         assert panel.widget(3).widget().minimumSizeHint().width() <= panel.widget(3).viewport().width()
     assert len(set(names.values())) == 3
     assert board.current() == "entry"

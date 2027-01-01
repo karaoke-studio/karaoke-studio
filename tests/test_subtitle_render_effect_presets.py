@@ -218,6 +218,20 @@ def test_apply_changes_only_selected_blocks_and_turns_saved_off_blocks_off():
     assert ep.apply_effect_blocks(target, preset, ["volume"], []) == {}
 
 
+def test_animation_preset_remembers_section_durations_and_restores_legacy_inheritance():
+    source = Style(section_edge_anim_enabled=True, section_head_anim="stardust",
+                   section_head_duration_ms=1200, section_tail_duration_ms=0)
+    preset = _preset(**ep.capture_effect_blocks(source, ["animation"]))
+    restored, = ep.effect_presets_from_rows(ep.effect_presets_to_rows([preset]))
+    changes = ep.apply_effect_blocks(Style(), restored, ["animation"], [])
+    assert changes["section_head_duration_ms"] == 1200
+    assert changes["section_tail_duration_ms"] == 0
+    legacy = _preset(animation={"section_head_anim": "stardust", "section_tail_anim": "fade"})
+    assert ep.apply_effect_blocks(source, legacy, ["animation"], []) == {
+        "section_head_duration_ms": None, "section_tail_duration_ms": None,
+    }
+
+
 def test_effect_preset_keeps_all_filter_types_in_custom_order():
     from krok_helper.subtitle_render.domain.timing import POST_FILTER_LABELS, PostFilterEntry
 

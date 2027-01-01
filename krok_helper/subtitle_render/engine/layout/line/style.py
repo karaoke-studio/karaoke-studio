@@ -237,7 +237,19 @@ def style_for_line_display_window(
     *, volume_prefix_ms: int = 0,
 ) -> Style:
     """Clamp line animation durations to its resolved display margins."""
-    line_style = style_for_line(style, line)
+    return clamp_line_animation_durations(
+        style_for_line(style, line), line, display_start_ms, display_end_ms, volume_prefix_ms=volume_prefix_ms
+    )
+
+
+def clamp_line_animation_durations(
+    line_style: Style,
+    line: TimingLine,
+    display_start_ms: int | None,
+    display_end_ms: int | None,
+    *, volume_prefix_ms: int = 0,
+) -> Style:
+    """渲染和时间轴提示共用有效时长，输入为已应用段首尾及逐行覆盖的样式。"""
     start = line_start_ms(line) if display_start_ms is None else int(display_start_ms)
     end = line_end_ms(line) if display_end_ms is None else int(display_end_ms)
     # Keep the authored entry animation anchored to singing whenever the
@@ -272,6 +284,7 @@ __all__ = [
     "auto_exit_reserve_ms",
     "auto_exit_reserve_resolver",
     "bottom_align_resolver",
+    "clamp_line_animation_durations",
     "entry_animation_ms",
     "entry_animation_resolver",
     "exit_animation_ms",

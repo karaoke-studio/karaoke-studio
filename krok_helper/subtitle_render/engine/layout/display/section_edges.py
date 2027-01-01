@@ -39,6 +39,10 @@ def apply_section_edge_animation(
     开启后，任何段边缘页都两侧一起换。
     """
 
+    # 比较修改前后的显示窗口时，新旧样式共享同一轮排版的页标记。
+    # 标记只说明行的位置，是否替换仍取决于各自的开关。
+    if not style.section_edge_anim_enabled:
+        return style
     both = bool(style.section_edge_both_animations)
     replace_entry = on_head_page or (both and on_tail_page)
     replace_exit = on_tail_page or (both and on_head_page)
@@ -47,8 +51,12 @@ def apply_section_edge_animation(
     changes: dict[str, object] = {}
     if replace_entry:
         changes["entry_anim"] = style.section_head_anim
+        if style.section_head_duration_ms is not None:
+            changes["entry_lead_ms"] = style.section_head_duration_ms
     if replace_exit:
         changes["exit_anim"] = style.section_tail_anim
+        if style.section_tail_duration_ms is not None:
+            changes["exit_fade_ms"] = style.section_tail_duration_ms
     return style.with_timing(**changes)
 
 

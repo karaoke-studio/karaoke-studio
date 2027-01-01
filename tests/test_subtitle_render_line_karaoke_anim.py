@@ -454,6 +454,47 @@ class TestSectionEdgeAnimation:
             (s.entry_anim, s.exit_anim) == ("fade", "fade") for s in resolved
         )
 
+    def test_toggling_section_edges_rechecks_the_previous_and_current_windows(self) -> None:
+        from dataclasses import replace
+        from krok_helper.subtitle_render.frontend.main_window import _animation_windows_unchanged
+
+        tracks = (_section_edge_track(),)
+        off = Style(entry_lead_ms=250, section_head_anim="none")
+        on = replace(off, section_edge_anim_enabled=True)
+        assert not _animation_windows_unchanged(off, on, tracks)
+        assert not _animation_windows_unchanged(on, off, tracks)
+        # 动画类型变化但时长相同，仍可复用显示窗口。
+        off = replace(off, section_head_anim="stardust")
+        assert _animation_windows_unchanged(off, replace(off, section_edge_anim_enabled=True), tracks)
+        off = replace(off, section_head_duration_ms=1200)
+        assert not _animation_windows_unchanged(off, replace(off, section_edge_anim_enabled=True), tracks)
+
+    @pytest.mark.parametrize("both", [False, True])
+    def test_section_durations_follow_the_replaced_sides(self, both) -> None:
+        from krok_helper.subtitle_render.engine.layout.display.section_edges import section_edge_context
+        from krok_helper.subtitle_render.engine.layout.layout_context import layout_pass
+        from krok_helper.subtitle_render.engine.layout.line.style import style_for_line, style_for_line_display_window
+
+        style = self._style(
+            section_edge_both_animations=both, entry_lead_ms=250, exit_fade_ms=300,
+            section_head_duration_ms=1200, section_tail_duration_ms=800,
+        )
+        track = _section_edge_track()
+        track.lines[7].animation_override = LineAnimationOverride(
+            entry_anim="inherit", exit_anim="rise", exit_duration_ms=500,
+        )
+        with layout_pass():
+            section_edge_context(track, style)
+            looks = [style_for_line(style, line) for line in track.lines]
+            limited = style_for_line_display_window(style, track.lines[1], 2550, 4000)
+        durations = [(s.entry_lead_ms, s.exit_fade_ms) for s in looks]
+        assert durations[:2] == [(1200, 800 if both else 300)] * 2
+        assert durations[2:4] == [(250, 300)] * 2
+        assert durations[4:6] == [(1200 if both else 250, 800)] * 2
+        assert durations[6:] == [(1200, 800), (1200, 500)]
+        assert limited.entry_lead_ms == 450
+        assert style.entry_lead_ms == 250
+
     def test_a_manual_override_wins_on_edge_lines(self) -> None:
         from krok_helper.subtitle_render.engine.layout.display.section_edges import (
             section_edge_context,

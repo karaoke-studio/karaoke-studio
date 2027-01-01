@@ -87,7 +87,9 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "section_edge_anim_enabled",
         "section_edge_both_animations",
         "section_head_anim",
+        "section_head_duration_ms",
         "section_tail_anim",
+        "section_tail_duration_ms",
     ),
     "scanline": (
         "scanline_enabled",
@@ -534,6 +536,10 @@ def apply_effect_blocks(
         values = preset.blocks[block]
         if "sing_fx" in values and "sing_fx_extra" not in values:
             data["sing_fx_extra"] = ()
+        # 旧预设只保存段首尾动画，套用时按原语义跟随全局时长。
+        for side in ("section_head", "section_tail"):
+            if f"{side}_anim" in values and f"{side}_duration_ms" not in values:
+                data[f"{side}_duration_ms"] = None
         moved = [name for name in _MOVED_BLOCK_FIELDS.get(block, ()) if name in values]
         names = (*EFFECT_BLOCK_FIELDS[block], *moved)
         owned.extend(names)

@@ -99,6 +99,8 @@ class EffectField(QWidget):
         """由整块设置统一决定名称宽度，以及名称放在控件左边还是上面。"""
         direction = QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight
         if self.label is not None:
+            if stacked:
+                label_width = column_width
             if self.label.minimumWidth() != label_width or self.label.maximumWidth() != label_width:
                 self.label.setFixedWidth(label_width)
             if self._row.direction() != direction:

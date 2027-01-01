@@ -22,6 +22,7 @@ from krok_helper.subtitle_render.domain.timing import (
     VISUAL_DIRECTION_DEFAULTS, WIND_DIRECTION_LABELS, default_post_filter,
 )
 from krok_helper.subtitle_render.domain.models import (
+    GLOBAL_ANIMATION_MAX_MS,
     LINE_BAND_SCALE_MAX,
     LINE_BAND_SCALE_MIN,
     PUDDING_SPEED_MAX,
@@ -31,7 +32,7 @@ from krok_helper.subtitle_render.domain.models import (
     ZOOM_PULSE_PEAK_PCT_MAX,
     ZOOM_PULSE_PEAK_PCT_MIN,
 )
-from .cell_effects import zoom_curve_combo
+from .cell_effects import InheritableParameter, zoom_curve_combo
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
     directional_blur_angle_label,
     install_scanline_blend_hover,
@@ -396,7 +397,7 @@ class EffectsPropertyPageBuilder:
             "entry_anim",
             groups=ENTRY_ANIMATION_GROUPS,
         )
-        host._entry_lead_spin = self._spin_factory(0, 3000, suffix=" ms")
+        host._entry_lead_spin = self._spin_factory(0, GLOBAL_ANIMATION_MAX_MS, suffix=" ms")
         host._entry_lead_spin.valueChanged.connect(
             lambda value: host._update_style(entry_lead_ms=value)
         )
@@ -414,7 +415,7 @@ class EffectsPropertyPageBuilder:
             "exit_anim",
             groups=EXIT_ANIMATION_GROUPS,
         )
-        host._exit_fade_spin = self._spin_factory(0, 3000, suffix=" ms")
+        host._exit_fade_spin = self._spin_factory(0, GLOBAL_ANIMATION_MAX_MS, suffix=" ms")
         host._exit_fade_spin.valueChanged.connect(
             lambda value: host._update_style(exit_fade_ms=value)
         )
@@ -680,7 +681,7 @@ class EffectsPropertyPageBuilder:
 
         yield
         host._section_edge_check = ToggleSwitch(section)
-        bind(host._section_edge_check.setToolTip, "每段第一页的入场、最后一页的退场换成另外的动画")
+        bind(host._section_edge_check.setToolTip, "单独设置每段首页的入场和末页的退场。展开「更多」时，舞台预览对应页面的效果。")
         host._section_edge_check.toggled.connect(host._on_section_edge_toggled)
         host._section_head_anim_combo = self._animation_combo(
             section,
@@ -697,7 +698,7 @@ class EffectsPropertyPageBuilder:
         )
         bind(host._section_tail_anim_combo.setToolTip, "段尾页各行替换全局退场动画；单页段两侧都替换")
         host._section_edge_both_check = caption(CheckBox("同时设置出入场", section))
-        bind(host._section_edge_both_check.setToolTip, "开启后段首页与段尾页同时替换入场和退场动画；默认各页只替换自己一侧")
+        bind(host._section_edge_both_check.setToolTip, "在段首页和段尾页都使用这里设置的入场和退场动画及其时长。")
         host._section_edge_both_check.toggled.connect(
             host._on_section_edge_both_toggled
         )
@@ -738,8 +739,16 @@ class EffectsPropertyPageBuilder:
         edges.add("单独设置", host._section_edge_check, wide=True)
         host._section_head_field = edges.add("段首入场", host._section_head_anim_combo)
         edges.add_widget(make_variant_field(host._section_head_anim_combo, "entry"))
+        host._section_head_duration = InheritableParameter(
+            edges, "段首入场时长", self._spin_factory(0, GLOBAL_ANIMATION_MAX_MS, suffix=" ms"),
+            lambda value: host._update_style(section_head_duration_ms=value), inline=True,
+        )
         host._section_tail_field = edges.add("段尾退场", host._section_tail_anim_combo)
         edges.add_widget(make_variant_field(host._section_tail_anim_combo, "exit"))
+        host._section_tail_duration = InheritableParameter(
+            edges, "段尾退场时长", self._spin_factory(0, GLOBAL_ANIMATION_MAX_MS, suffix=" ms"),
+            lambda value: host._update_style(section_tail_duration_ms=value), inline=True,
+        )
         edges.add(None, host._section_edge_both_check, wide=True)
         host._edge_slots["entry"].addWidget(edges)
 
