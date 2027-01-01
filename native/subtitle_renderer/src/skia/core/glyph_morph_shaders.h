@@ -288,13 +288,13 @@ inline constexpr char glass[] = R"(
                 float3 hue = mix(ice, float3(1.0,.63,.84), smoothstep(.1,.58,q.x));
                 return tint(ink, mix(hue,pearl,shine), .87, fill(d)*(.19+.77*shine));
             }
-            float thread = 1.0-smoothstep(.038,.11,abs(q.x));
+            float cordMask = 1.0-smoothstep(.038,.11,abs(q.x));
             float bead = fill(ellipse(q,float2(0.0,-.74),float2(.47,.13)));
             float paper = fill(max(abs(q.x),abs(q.y-.385)*1.65));
             float stripe = smoothstep(.44,.55,cos(q.y*17.0+q.x*1.7));
             float3 dye = mix(float3(.11,.54,.82),float3(.57,.97,1.0),stripe);
             float3 color = mix(float3(1.0,.76,.34),dye,paper);
-            return tint(ink,color,.91,max(max(thread,bead),paper*.86));
+            return tint(ink,color,.91,max(max(cordMask,bead),paper*.86));
         }
         float2 u = float2(q.x/.92,(q.y-.04)/.95);
         float radius = length(u);
