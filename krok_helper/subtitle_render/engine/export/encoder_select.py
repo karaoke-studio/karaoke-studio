@@ -71,11 +71,6 @@ def normalize_encoding_parallelism(value: object) -> int:
     """0 keeps the selected encoder's own concurrency defaults."""
     return value if type(value) is int and 0 <= value <= MAX_ENCODING_PARALLELISM else 0
 
-# Termux VAAPI 的质量→码率映射端点（Mbps）。UI 仍沿用 1-51 的 CRF 刻度，
-# 但在该模式下反向映射：crf 1 → 100 Mbps，crf 51 → 1 Mbps。
-_TERMUXVA_MAX_BITRATE_MBPS = 100
-_TERMUXVA_MIN_BITRATE_MBPS = 1
-
 # (codec, mode) → ffmpeg 编码器名。auto 解析成具体硬编模式后再查表。
 _CODEC_ENCODER_NAMES: dict[str, dict[str, str]] = {
     CODEC_H264: {
@@ -256,22 +251,6 @@ def encoder_pixel_format(mode: str) -> str:
     return "nv12" if normalize_encoder_mode(mode) == ENCODER_MEDIAFOUNDATION else "yuv420p"
 
 
-def termuxva_bitrate_mbps(crf: float) -> int:
-    """Map the UI quality slider (CRF 1-51) to VAAPI average bitrate.
-
-    The scale is inverted: lower CRF = higher quality = higher bitrate.
-    crf=1 → 100 Mbps, crf=51 → 1 Mbps, linear in between. The 0 endpoint
-    (which the UI normally never reaches for CRF) is clamped to 1.
-    """
-    normalized = max(1.0, min(51.0, float(crf)))
-    return round(
-        _TERMUXVA_MAX_BITRATE_MBPS
-        - (normalized - 1)
-        * (_TERMUXVA_MAX_BITRATE_MBPS - _TERMUXVA_MIN_BITRATE_MBPS)
-        / 50
-    )
-
-
 def video_encoder_options(
     ffmpeg_path: str,
     mode: str,
@@ -292,10 +271,15 @@ def video_encoder_options(
     crf_text = format_quality(crf)
     crf_whole = whole_quality(crf)
     # MP4 里 HEVC 打 hvc1 tag（默认 hev1 在 Apple 系播放器上不识别）
-    hevc_tag = ["-tag:v", "hvc1"] if codec == CODEC_HEVC else []
-    if selected == ENCODER_VIDEOTOOLBOX:
+    if selected in (
+        ENCODER_VIDEOTOOLBOX,
+        ENCODER_ADRENO_TERMUXVA,
+        ENCODER_MAIL_TERMUXVA,
+    ):
+        # VideoToolbox 要 -allow_sw 0 防止悄悄退回软编；VAAPI 不需要。
+        extra = ["-allow_sw", "0"] if selected == ENCODER_VIDEOTOOLBOX else []
         return [
-            "-c:v", names[ENCODER_VIDEOTOOLBOX], "-allow_sw", "0",
+            "-c:v", names[selected], *extra,
             "-b:v", str(normalize_video_bitrate_mbps(bitrate_mbps) * 1_000_000),
             *hevc_tag,
         ]
