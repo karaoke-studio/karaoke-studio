@@ -255,6 +255,37 @@ def test_isolated_preview_discards_font_generation_changed_during_prepare(applic
     owner._timer.stop()
 
 
+def test_quick_preview_reprepares_visible_scene_after_font_refresh(application):
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from krok_helper.subtitle_render.frontend.preview.skia_quick_scene import SkiaQuickScene
+
+    class Canvas(QObject):
+        scene_prepared = pyqtSignal(object, bool, str)
+
+        def reserve_scene(self, revision):
+            return True
+
+        def clear_scene(self, revision):
+            return True
+
+    canvas = Canvas()
+    owner = SkiaQuickScene(canvas)
+    track, style = simple()
+    revision = owner.set_scene(track, style, width=640)
+    owner._timer.stop()
+    owner._active_source, owner._pending = owner._pending, None
+    owner._finish_request()
+    application.fontDatabaseChanged.emit()
+    application.fontDatabaseChanged.emit()
+    application.processEvents()
+    assert owner._pending == (revision + 1, track, style, {"width": 640})
+    assert owner._timer.isActive()
+    owner.clear()
+    application.fontDatabaseChanged.emit()
+    application.processEvents()
+    assert owner._pending is None and not owner._timer.isActive()
+
+
 def test_quick_preview_waits_for_current_ack_and_recovers_lost_geometry(application, monkeypatch):
     import json
     from PyQt6.QtCore import QCoreApplication, QObject, QThreadPool, pyqtSignal

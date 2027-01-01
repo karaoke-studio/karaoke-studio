@@ -1205,19 +1205,26 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
     def reload_families(self) -> None:
         """Rebuild the list now, keeping the selection and emitting no change."""
         self._font_catalog_dirty = True
-        self._refresh_font_catalog()
+        self._refresh_font_catalog(keep_unlisted=False)
 
-    def _refresh_font_catalog(self) -> None:
+    def _refresh_font_catalog(self, *, keep_unlisted: bool = True) -> None:
         if not self._font_catalog_dirty:
             return
         families = tuple(self._font_families_provider())
         selected = self.currentText()
         inherited = self.is_inherited()
         unresolved = self._unresolved_family
+        # An explicit reload must not offer an unloaded font as a menu item.
+        # Keep its name as a missing selection until it becomes available again.
+        if not keep_unlisted and not inherited and selected and selected not in families:
+            unresolved = unresolved or selected
         previous = self.blockSignals(True)
         try:
             if self._cached_font_menu is not None:
-                self._cached_font_menu.close()
+                if self._cached_font_menu.isVisible():
+                    self._cached_font_menu.close()
+                if self.dropMenu is self._cached_font_menu:
+                    self.dropMenu = None
                 self._cached_font_menu.deleteLater()
                 self._cached_font_menu = None
             self.clear()
@@ -1233,6 +1240,7 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
                     self._placeholderText = ""
                     self.setCurrentIndex(index)
                 else:
+                    self._unresolved_family = unresolved
                     self.setCurrentIndex(-1)
                     self.setPlaceholderText(t("{family}（未安装）", family=unresolved))
             elif not inherited:

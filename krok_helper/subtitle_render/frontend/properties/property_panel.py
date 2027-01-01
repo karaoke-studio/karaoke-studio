@@ -2650,6 +2650,25 @@ class PropertyPanel(ParticleControls, QWidget):
         return selected_weight
 
     def _reload_system_fonts(self) -> None:
+        if QApplication.platformName() != "windows":
+            self._reload_system_fonts_now()
+            return
+
+        # DirectWrite 在加载器返回后还要几百毫秒才能枚举到本次装卸。
+        # 让事件循环继续运行，合并连点，面板销毁时一并取消刷新。
+        from krok_helper.subtitle_render.frontend.widgets.font_loading import FontListLoadingOverlay
+
+        if self.findChild(FontListLoadingOverlay) is not None:
+            return
+        overlay = FontListLoadingOverlay(self)
+        overlay.show()
+        timer = QTimer(overlay)
+        timer.setSingleShot(True)
+        timer.timeout.connect(self._reload_system_fonts_now)
+        timer.timeout.connect(overlay.deleteLater)
+        timer.start(500)
+
+    def _reload_system_fonts_now(self) -> None:
         """重新枚举系统字体并刷新字体下拉；不改动工程里的字体选择。"""
         from krok_helper.subtitle_render.n3.system_font_inventory import (
             reload_system_fonts,

@@ -1358,7 +1358,7 @@ def test_font_combo_retains_chinese_inheritance_entry(monkeypatch, qapp):
     assert combo.itemText(1) == "游明朝"
 
 
-def test_reload_button_adds_new_families_without_changing_the_style(monkeypatch, qapp):
+def test_reload_button_adds_new_families_without_changing_the_style(monkeypatch, qapp, qtbot):
     from krok_helper.subtitle_render.n3 import system_font_inventory
 
     families = ["Alpha", "Beta"]
@@ -1379,7 +1379,10 @@ def test_reload_button_adds_new_families_without_changing_the_style(monkeypatch,
 
     def reload():
         reloads.append(1)
-        families.append("Late")
+        if len(reloads) == 1:
+            families.append("Late")
+        else:
+            families.remove("Late")
         return True
 
     monkeypatch.setattr(system_font_inventory, "reload_system_fonts", reload)
@@ -1391,18 +1394,32 @@ def test_reload_button_adds_new_families_without_changing_the_style(monkeypatch,
     assert len(buttons) == 4
 
     buttons[0].click()
+    if QApplication.platformName() == "windows":
+        # DirectWrite may still be publishing the session fonts. Coalesce clicks.
+        assert not reloads
+        buttons[0].click()
+    qtbot.waitUntil(lambda: len(reloads) == 1)
 
     assert reloads == [1]
     assert panel._font_combo.currentText() == "Late"
     assert panel._font_latin_combo.currentText() == "Beta"
     assert panel._ruby_font_combo.findText("Late") >= 0
     assert panel._ruby_font_combo.is_inherited()
+    previous_menu = panel._font_combo._createComboMenu()
+    buttons[0].click()
+    qtbot.waitUntil(lambda: len(reloads) == 2)
+    assert panel._font_combo._createComboMenu() is not previous_menu
+    assert panel._font_combo.currentIndex() == -1
+    assert panel._font_combo.currentFont().family() == "Late"
+    assert panel._font_combo.findText("Late") == -1
+    assert panel.subtitle_style.font_family == "Late"
+    assert panel._font_latin_combo.currentText() == "Beta"
     assert emitted == []
     assert QApplication.overrideCursor() is None
     panel.deleteLater()
 
 
-def test_reload_refreshes_visible_samples_and_follow_caption(monkeypatch, qapp):
+def test_reload_refreshes_visible_samples_and_follow_caption(monkeypatch, qapp, qtbot):
     from krok_helper.subtitle_render.engine.text.font_capabilities import clear_capabilities_cache
     from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
         SkiaThumbnailSlot,
@@ -1442,7 +1459,7 @@ def test_reload_refreshes_visible_samples_and_follow_caption(monkeypatch, qapp):
         panel.styleChanged.connect(emitted.append)
 
         panel._reload_system_fonts()
-        QTest.qWait(80)
+        qtbot.waitUntil(lambda: all(slot in requests for slot in slots))
 
         assert panel._font_latin_combo.text() == caption
         assert all(requests[slot] != before[slot] for slot in slots)

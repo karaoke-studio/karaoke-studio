@@ -10,6 +10,7 @@ from itertools import chain
 from time import monotonic
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
+from PyQt6.QtGui import QGuiApplication
 
 from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
 from krok_helper.subtitle_render.engine.visualizer.song_info import iter_prepare_song_info
@@ -150,6 +151,17 @@ class SkiaQuickScene(QObject):
         self._timer.setInterval(1)
         self._timer.timeout.connect(self._prepare_fonts)
         canvas.scene_prepared.connect(self._native_prepared)
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.fontDatabaseChanged.connect(self._font_database_changed, Qt.ConnectionType.QueuedConnection)
+
+    def _font_database_changed(self) -> None:
+        # A new revision supersedes the old scene even when the project is
+        # unchanged. Further notifications before preparation share it.
+        if self._active_source is not None:
+            self._prepare_again()
+        elif self._pending is not None:
+            self._font_steps = None
 
     def set_scene(self, track, style, **options) -> int:
         inputs = (track, style, options)

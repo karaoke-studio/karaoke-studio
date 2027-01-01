@@ -1209,6 +1209,8 @@ def test_role_font_menu_translation_preserves_shortcuts_and_search(qapp, qtbot, 
 
 
 def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypatch):
+    from qfluentwidgets import ToolButton
+
     panel = PropertyPanel()
     qtbot.addWidget(panel)
     panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -1217,6 +1219,8 @@ def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypat
     editor = panel._role_editor
     editor.set_mode("font")
     editor._pick(1, "ruby", "text")
+    reload_button = panel._ruby_font_latin_combo.parentWidget().findChild(ToolButton)
+    assert reload_button.isVisible()
     editor.browse.click()
     editor.browser.search.setText("a")
     writes = []
@@ -1228,6 +1232,7 @@ def test_role_editor_language_switch_preserves_target_and_trial(qtbot, monkeypat
         assert editor.font_target.text() == " · ".join((t("英数"), t("注音")))
         assert editor.color_target.text() == " · ".join((t("走字后"), t("主文字"), t("文字")))
         assert editor.font_target.toolTip() == t("选择字体对象")
+        assert reload_button.toolTip() == reload_button.accessibleName() == t("重新载入系统字体")
         assert editor.browser.search.text() == "a"
         assert editor.inspector.currentWidget() is editor.browser
         assert editor.slot == ("ruby", "latin")
