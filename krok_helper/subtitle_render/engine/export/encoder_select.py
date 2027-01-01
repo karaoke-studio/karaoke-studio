@@ -271,6 +271,7 @@ def video_encoder_options(
     crf_text = format_quality(crf)
     crf_whole = whole_quality(crf)
     # MP4 里 HEVC 打 hvc1 tag（默认 hev1 在 Apple 系播放器上不识别）
+    hevc_tag = ["-tag:v", "hvc1"] if codec == CODEC_HEVC else []
     if selected in (
         ENCODER_VIDEOTOOLBOX,
         ENCODER_ADRENO_TERMUXVA,
