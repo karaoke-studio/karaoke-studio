@@ -23,6 +23,7 @@ from krok_helper.subtitle_render.domain.paint import (
 from krok_helper.subtitle_render.engine.ruby.style_semantics import (
     linked_outline_switches,
 )
+from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
 from krok_helper.subtitle_render.engine.value_signature import value_signature
 
 from ..controls.skia_thumbnail_clips import font_sample_clip
@@ -140,7 +141,9 @@ class RoleSample:
             logical_size=size,
             times_ms=(BEFORE, AFTER),
         )
-        key = ("role_sample", script, sample, size, scale, value_signature(clip.style), fonts, wipe, self.image_revision)
+        # 字体替换不改变样式值，但样字和命中蒙版都需要重新渲染。
+        geometry = (script, sample, size, scale, capabilities_generation())
+        key = ("role_sample", geometry, value_signature(clip.style), fonts, wipe, self.image_revision)
         if key == self.key and self.picture.active:
             return
         self.key = key
@@ -177,7 +180,7 @@ class RoleSample:
         while self.pending:
             self.part = self.pending.pop(0)
             marked = replace(self.clip, style=marked_style(self.clip.style, self.part))
-            key = ("role_mask", self.part, *self.key[1:5], value_signature(marked.style))
+            key = ("role_mask", self.part, self.key[1], value_signature(marked.style))
             self.index.show(key, lambda clip=marked: clip)
             if self.index.loading:
                 break

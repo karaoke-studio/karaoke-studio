@@ -904,7 +904,7 @@ class RoleEditor(QWidget):
         if script_changed:
             self._refresh_sample_window()
 
-    def refresh(self):
+    def refresh(self, *, fonts_changed=False):
         if self._busy:
             return
         style = self.host._merged_scheme_style()
@@ -919,7 +919,7 @@ class RoleEditor(QWidget):
             if self.browser is not None and self.browser.canvas:
                 self._close_browser()
         self.sync_selection()
-        if changed:
+        if changed or fonts_changed:
             self._refresh_sample_window()
 
     def reload_image(self):

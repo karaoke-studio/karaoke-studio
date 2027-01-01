@@ -34,6 +34,7 @@ from qframelesswindow.titlebar.title_bar_buttons import TitleBarButtonState
 
 from krok_helper.subtitle_render.domain.models import Style
 from krok_helper.subtitle_render.engine.style.style_semantics import style_for_role
+from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
 from krok_helper.subtitle_render.frontend.widgets.theme import palette, themed
 from krok_helper.subtitle_render.n3.font_catalog import resolve_qt_font_family
 
@@ -108,7 +109,7 @@ class _FontSampleCanvas(QWidget):
         from krok_helper.subtitle_render.engine.value_signature import value_signature
 
         scale = self._skia_sample_scale(style)
-        key = ("font_sample", script, round(scale, 3), value_signature(style))
+        key = ("font_sample", script, round(scale, 3), value_signature(style), capabilities_generation())
         self._skia.show(key, lambda: font_sample_clip(style, script, scale))
         self._skia_scale = scale
         self.set_rendering(self._skia.active and not self._skia.ready)

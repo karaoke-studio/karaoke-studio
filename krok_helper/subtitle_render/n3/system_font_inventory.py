@@ -53,6 +53,7 @@ import unicodedata
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
@@ -801,7 +802,138 @@ __all__ = [
     "parse_registry_value_name",
     "qt_visible_families",
     "register_missing_system_fonts",
+    "reload_system_fonts",
     "registry_font_entries",
     "repaired_font_bytes",
     "reset_registration_state",
 ]
+
+
+_RELOAD_PROBE_FAMILY = "Lin-K Font Reload Probe"
+
+
+@lru_cache(maxsize=1)
+def _reload_probe_font() -> bytes:
+    """一份只有一个字形的合法 TrueType，用来驱动 Qt 重建字体库。"""
+
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    pen = TTGlyphPen(None)
+    pen.moveTo((0, 0))
+    pen.lineTo((0, 500))
+    pen.lineTo((500, 500))
+    pen.lineTo((500, 0))
+    pen.closePath()
+    glyph = pen.glyph()
+    builder = FontBuilder(1000, isTTF=True)
+    builder.setupGlyphOrder([".notdef", "A"])
+    builder.setupCharacterMap({0x41: "A"})
+    builder.setupGlyf({".notdef": glyph, "A": glyph})
+    builder.setupHorizontalMetrics({".notdef": (600, 0), "A": (600, 0)})
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable(
+        {"familyName": _RELOAD_PROBE_FAMILY, "styleName": "Regular"}
+    )
+    builder.setupOS2(
+        sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200
+    )
+    builder.setupPost()
+    buffer = io.BytesIO()
+    with _quiet_fonttools():
+        builder.save(buffer)
+    return buffer.getvalue()
+
+
+def _rescan_fontconfig() -> bool:
+    """强制重读用户可写的字体目录，再让 Qt 所用的 fontconfig 加载新目录。"""
+    if not sys.platform.startswith("linux"):
+        return True
+    import ctypes
+
+    try:
+        fc = ctypes.CDLL("libfontconfig.so.1")
+        # 单独调用 FcInitReinitialize 仍可能命中同一秒内建立的目录缓存。
+        # 用 fontconfig 自己的目录清单（含 XDG、自定义路径和子目录），
+        # 只强制扫描可写目录，避免每次点击都重建整套系统字体的缓存。
+        ptr = ctypes.c_void_p
+        fc.FcInitReinitialize.argtypes = []
+        fc.FcInitReinitialize.restype = ctypes.c_int
+        fc.FcConfigGetFontDirs.argtypes = [ptr]
+        fc.FcConfigGetFontDirs.restype = ptr
+        fc.FcStrListNext.argtypes = [ptr]
+        fc.FcStrListNext.restype = ctypes.c_char_p
+        fc.FcStrListDone.argtypes = [ptr]
+        fc.FcStrListDone.restype = None
+        fc.FcDirCacheRead.argtypes = [ctypes.c_char_p, ctypes.c_int, ptr]
+        fc.FcDirCacheRead.restype = ptr
+        fc.FcDirCacheUnload.argtypes = [ptr]
+        fc.FcDirCacheUnload.restype = None
+
+        directories = fc.FcConfigGetFontDirs(None)
+        if not directories:
+            log.warning("无法取得 fontconfig 字体目录")
+            return False
+        try:
+            while directory := fc.FcStrListNext(directories):
+                if not os.path.isdir(directory) or not os.access(directory, os.W_OK):
+                    continue
+                cache = fc.FcDirCacheRead(directory, 1, None)
+                if not cache:
+                    log.warning("fontconfig 重扫目录失败：%s", os.fsdecode(directory))
+                    return False
+                fc.FcDirCacheUnload(cache)
+        finally:
+            fc.FcStrListDone(directories)
+        if not fc.FcInitReinitialize():
+            log.warning("fontconfig 重新初始化失败")
+            return False
+    except (OSError, AttributeError):
+        log.warning("无法调用 fontconfig 重新扫描字体", exc_info=True)
+        return False
+    return True
+
+
+def reload_system_fonts() -> bool:
+    """重新枚举系统字体（GUI 线程调用），用于运行期间装入新字体之后。
+
+    Qt 没有公开的「重新加载系统字体」接口：字体库只在首次使用时枚举一次。
+    ``removeApplicationFont`` 会让整个字体库失效并发 ``fontDatabaseChanged``，
+    下次访问时重新枚举系统字体（仍登记着的应用字体会被保留），所以这里
+    注册再撤销一份探针字体来触发它，之后补注册 Qt 看不见的字体并清空各层缓存。
+
+    返回 ``False`` 表示没能让 Qt 重建字体库（没有应用实例、不在 GUI 线程、
+    系统扫描失败或 Qt 拒绝探针字体）。
+    """
+
+    from PyQt6.QtCore import QThread
+    from PyQt6.QtGui import QFontDatabase
+
+    application = _gui_application()
+    if application is None or QThread.currentThread() is not application.thread():
+        return False
+
+    if not _rescan_fontconfig():
+        return False
+    font_id = QFontDatabase.addApplicationFontFromData(_reload_probe_font())
+    if font_id < 0:
+        log.warning("Qt 拒绝字体重载探针，无法重新枚举系统字体")
+        return False
+    if not QFontDatabase.removeApplicationFont(font_id):
+        log.warning("撤销字体重载探针失败，无法重新枚举系统字体")
+        return False
+
+    # Windows 补注册的是字体字节的副本。先撤销本模块的旧副本，否则已卸载
+    # 或同名替换的族仍会被判为可见；保留其他模块注册的应用字体。
+    if _APP_FONT_IDS:
+        reset_registration_state()
+    register_missing_system_fonts()
+    _invalidate_font_caches()
+    try:
+        from strange_uta_game.frontend import font_cache
+
+        # 新装的字体可能带来新的本地化族名，磁盘扫描结果也要重做。
+        font_cache.invalidate(clear_alias_map=True)
+    except Exception:  # noqa: BLE001
+        log.debug("字体名称缓存失效失败", exc_info=True)
+    return True

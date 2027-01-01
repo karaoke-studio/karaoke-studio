@@ -40,6 +40,7 @@ from PyQt6.QtGui import (
     QPixmap,
 )
 from PyQt6.QtWidgets import (
+    QApplication,
     QBoxLayout,
     QDialog,
     QFileDialog,
@@ -2625,6 +2626,47 @@ class PropertyPanel(ParticleControls, QWidget):
             weight_combo.blockSignals(was_blocked)
         self._weight_combo_families[slot] = cache_key
         return selected_weight
+
+    def _reload_system_fonts(self) -> None:
+        """重新枚举系统字体并刷新字体下拉；不改动工程里的字体选择。"""
+        from krok_helper.subtitle_render.n3.system_font_inventory import (
+            reload_system_fonts,
+        )
+
+        previous = set(n3_font_families())
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            reloaded = reload_system_fonts()
+            if reloaded:
+                added = len(set(n3_font_families()) - previous)
+                for combo in self.window().findChildren(WheelFocusedFontComboBox):
+                    combo.reload_families()
+                self._sync_subtitle_scheme_controls({"font"})
+                if hasattr(self, "_role_editor"):
+                    self._role_editor.refresh(fonts_changed=True)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not reloaded:
+            InfoBar.warning(
+                title=t("字体列表未能刷新"),
+                content=t("没能重新读取系统字体，重启软件后可以看到新安装的字体。"),
+                parent=self,
+                duration=3500,
+            )
+        elif added:
+            InfoBar.success(
+                title=t("字体列表已刷新"),
+                content=t("新增 {count} 个字体。", count=added),
+                parent=self,
+                duration=2500,
+            )
+        else:
+            InfoBar.success(
+                title=t("字体列表已刷新"),
+                content=t("没有发现新字体。"),
+                parent=self,
+                duration=2500,
+            )
 
     def _refresh_font_weight_combos(
         self,
