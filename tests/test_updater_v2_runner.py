@@ -18,13 +18,14 @@ from types import SimpleNamespace
 import pytest
 
 from krok_helper.updater_app import v2_bridge
-from krok_helper.updater_v2 import discovery as D, install, manifest as M, runner
+from krok_helper.updater_v2 import discovery as D, install, runner
 from tests.updater_v2_fixtures import (
     build_release,
     key_env,
     keypair,
     make_app,
     make_full_zip,
+    parse_release_manifest,
     write_legacy_manifest,
 )
 
@@ -52,7 +53,7 @@ def release(tmp_path, monkeypatch):
                          prev_tag="v4.5.1", monkeypatch=monkeypatch) == 0
     raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
-    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    parsed = parse_release_manifest(raw, signature=sig, public_key=public)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Handler, directory=str(dist)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -456,7 +457,7 @@ def test_multi_hop_chain_verifies_pinned_intermediate_manifest(tmp_path, monkeyp
                          prev_tag="v4.5.2", monkeypatch=monkeypatch) == 0
     raw = (dist / "KaraokeStudio-windows-v2.json").read_bytes()
     sig = (dist / "KaraokeStudio-windows-v2.json.sig").read_text()
-    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    parsed = parse_release_manifest(raw, signature=sig, public_key=public)
 
     # Lay the release assets out like GitHub's tag-scoped download URLs.
     (dist / "download" / "v4.5.2").mkdir(parents=True)

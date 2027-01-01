@@ -77,8 +77,12 @@ def test_static_layer_tracks_view_changes_but_not_playback(view, monkeypatch) ->
     view.grab()
     view.set_target_track(ALIGN_TARGET_AUDIO)
     view.grab()
+    # macOS 手动缩放后暂停跟随播放头，等跟随恢复再检查滚动重绘。
+    clock = [100.0]
+    monkeypatch.setattr(waveform_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     view.set_zoom(90.0)
     view.grab()
+    clock[0] += 7
     view.set_playhead(23.0, keep_visible=True)
     view.grab()
     assert len(draws) == 5

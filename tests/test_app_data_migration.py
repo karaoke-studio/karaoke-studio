@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -22,10 +23,10 @@ from krok_helper.config import APP_NAME
 
 @pytest.fixture(autouse=True)
 def _isolated_appdata(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    """把 %APPDATA% 指到 tmp_path，并清掉两个会短路迁移的环境变量。"""
+    """隔离各平台的用户配置，保留目录迁移行为。"""
 
     monkeypatch.setenv("APPDATA", str(tmp_path))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.delenv(app_paths.SETTINGS_DIR_ENV, raising=False)
     monkeypatch.setenv(app_paths.SETTINGS_APP_NAME_ENV, APP_NAME)
     # 惰性触发的「只跑一次」标记是进程级的，用例之间必须归零，否则第二个用例开始
@@ -35,6 +36,10 @@ def _isolated_appdata(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     consume_migration_notes()
     yield
     consume_migration_notes()
+
+
+def _app_dir(root: Path, name: str) -> Path:
+    return root / (name if os.name == "nt" else name.lower().replace(" ", "-"))
 
 
 def _seed(root: Path, marker: str) -> Path:
@@ -52,11 +57,11 @@ def _seed(root: Path, marker: str) -> Path:
 
 
 def test_migrates_whole_directory_not_just_settings_json(tmp_path: Path) -> None:
-    old = _seed(tmp_path / "Karaoke Studio", "OLD")
+    old = _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
 
     moved = migrate_app_data_dir()
 
-    new = tmp_path / APP_NAME
+    new = _app_dir(tmp_path, APP_NAME)
     assert moved == old
     assert not old.exists()
     # 关键点：未保存工程、AI 模型、Cookie 都必须跟着走，不能只搬 settings.json
@@ -67,7 +72,7 @@ def test_migrates_whole_directory_not_just_settings_json(tmp_path: Path) -> None
 
 
 def test_migration_is_idempotent(tmp_path: Path) -> None:
-    _seed(tmp_path / "Karaoke Studio", "OLD")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
     assert migrate_app_data_dir() is not None
     # 第二次没有旧目录可搬，必须安静地什么都不做
     assert migrate_app_data_dir() is None
@@ -76,13 +81,13 @@ def test_migration_is_idempotent(tmp_path: Path) -> None:
 def test_existing_new_directory_is_never_clobbered(tmp_path: Path) -> None:
     """新目录已存在 → 里面的东西一律不动（补空缺是另一条用例的事）。"""
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
-    _seed(tmp_path / APP_NAME, "CURRENT")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
+    _seed(_app_dir(tmp_path, APP_NAME), "CURRENT")
 
     assert migrate_app_data_dir() is None
-    assert (tmp_path / APP_NAME / "settings.json").read_text(encoding="utf-8") == '{"marker": "CURRENT"}'
-    assert (tmp_path / "Karaoke Studio" / "settings.json").read_text(encoding="utf-8") == '{"marker": "OLD"}'
-    assert (tmp_path / APP_NAME / "ai_models" / "model.bin").stat().st_size == 512
+    assert (_app_dir(tmp_path, APP_NAME) / "settings.json").read_text(encoding="utf-8") == '{"marker": "CURRENT"}'
+    assert (_app_dir(tmp_path, "Karaoke Studio") / "settings.json").read_text(encoding="utf-8") == '{"marker": "OLD"}'
+    assert (_app_dir(tmp_path, APP_NAME) / "ai_models" / "model.bin").stat().st_size == 512
 
 
 def test_directory_created_by_logging_does_not_strand_the_old_data(tmp_path: Path) -> None:
@@ -93,12 +98,12 @@ def test_directory_created_by_logging_does_not_strand_the_old_data(tmp_path: Pat
     再没人看。现在这种情况下要把旧目录的内容接回来。
     """
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
-    (tmp_path / APP_NAME / "logs").mkdir(parents=True)  # 日志抢先建目录
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
+    (_app_dir(tmp_path, APP_NAME) / "logs").mkdir(parents=True)  # 日志抢先建目录
 
     migrate_app_data_dir()
 
-    new = tmp_path / APP_NAME
+    new = _app_dir(tmp_path, APP_NAME)
     assert (new / "settings.json").read_text(encoding="utf-8") == '{"marker": "OLD"}'
     assert (new / "video_download" / "bilibili_cookies.txt").read_text(encoding="utf-8") == "OLD"
     assert (new / "ai_models" / "model.bin").stat().st_size == 512
@@ -110,8 +115,8 @@ def test_directory_created_by_logging_does_not_strand_the_old_data(tmp_path: Pat
 def test_adoption_never_overwrites_what_the_new_directory_already_has(tmp_path: Path) -> None:
     """只补不覆盖：用户在新版里已经存过的配置绝不能被旧的盖回去。"""
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
-    new = tmp_path / APP_NAME
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
+    new = _app_dir(tmp_path, APP_NAME)
     new.mkdir()
     (new / "settings.json").write_text('{"marker": "CURRENT"}', encoding="utf-8")
 
@@ -122,14 +127,14 @@ def test_adoption_never_overwrites_what_the_new_directory_already_has(tmp_path: 
     assert (new / "video_download" / "bilibili_cookies.txt").read_text(encoding="utf-8") == "OLD"
     assert (new / "ai_models" / "model.bin").stat().st_size == 512
     # 没被接走的那份留在旧目录，不删
-    assert (tmp_path / "Karaoke Studio" / "settings.json").is_file()
+    assert (_app_dir(tmp_path, "Karaoke Studio") / "settings.json").is_file()
 
 
 def test_no_note_when_the_new_directory_was_already_complete(tmp_path: Path) -> None:
     """正常启动（新旧目录条目一致）不该每次都往日志里灌同一段话。"""
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
-    _seed(tmp_path / APP_NAME, "CURRENT")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
+    _seed(_app_dir(tmp_path, APP_NAME), "CURRENT")
 
     migrate_app_data_dir()
 
@@ -139,13 +144,13 @@ def test_no_note_when_the_new_directory_was_already_complete(tmp_path: Path) -> 
 def test_settings_path_triggers_migration_without_an_entry_point(tmp_path: Path) -> None:
     """迁移不再押在「谁先跑」上：解析设置路径这一下自己就会把它带起来。"""
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
 
     path = app_paths.get_settings_path()
 
-    assert path == tmp_path / APP_NAME / "settings.json"
+    assert path == _app_dir(tmp_path, APP_NAME) / "settings.json"
     assert path.read_text(encoding="utf-8") == '{"marker": "OLD"}'
-    assert not (tmp_path / "Karaoke Studio").exists()
+    assert not _app_dir(tmp_path, "Karaoke Studio").exists()
 
 
 def test_lazy_migration_runs_only_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,7 +172,7 @@ def test_migration_notes_also_land_in_the_startup_trace(
 
     trace = tmp_path / "startup-trace.log"
     monkeypatch.setenv("KARAOKE_STUDIO_STARTUP_TRACE", str(trace))
-    _seed(tmp_path / "Karaoke Studio", "OLD")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
 
     migrate_app_data_dir()
 
@@ -182,7 +187,7 @@ def test_rename_that_lands_nowhere_is_reported(tmp_path: Path, monkeypatch: pyte
     到别处，应用下次以正常身份启动就什么都找不到 —— 这种「静默成功」必须留下话。
     """
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
     monkeypatch.setattr(app_paths.os, "rename", lambda *a, **k: None)  # 假装成功、其实没动
 
     assert migrate_app_data_dir() is None
@@ -194,18 +199,18 @@ def test_settings_dir_env_override_skips_migration(
 ) -> None:
     """显式指定了设置目录 → 用户自己管，绝不去动 %APPDATA%。"""
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
     monkeypatch.setenv(app_paths.SETTINGS_DIR_ENV, str(tmp_path / "custom"))
 
     assert migrate_app_data_dir() is None
-    assert (tmp_path / "Karaoke Studio").is_dir()
-    assert not (tmp_path / APP_NAME).exists()
+    assert _app_dir(tmp_path, "Karaoke Studio").is_dir()
+    assert not _app_dir(tmp_path, APP_NAME).exists()
 
 
 def test_rename_failure_is_not_fatal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """目录被占用 / 跨盘时不能崩，settings.json 仍有读取兜底。"""
 
-    _seed(tmp_path / "Karaoke Studio", "OLD")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "OLD")
 
     def boom(*args, **kwargs):
         raise OSError("directory in use")
@@ -213,7 +218,7 @@ def test_rename_failure_is_not_fatal(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(app_paths.os, "rename", boom)
 
     assert migrate_app_data_dir() is None
-    assert (tmp_path / "Karaoke Studio").is_dir()
+    assert _app_dir(tmp_path, "Karaoke Studio").is_dir()
     notes = consume_migration_notes()
     assert any("迁移失败" in note for note in notes)
 
@@ -227,14 +232,14 @@ def test_newest_legacy_name_wins(tmp_path: Path) -> None:
 
     assert LEGACY_APP_NAMES.index("Karaoke Studio") < LEGACY_APP_NAMES.index("Karaoke Helper")
 
-    _seed(tmp_path / "Karaoke Helper", "ANCIENT")
-    _seed(tmp_path / "Karaoke Studio", "RECENT")
+    _seed(_app_dir(tmp_path, "Karaoke Helper"), "ANCIENT")
+    _seed(_app_dir(tmp_path, "Karaoke Studio"), "RECENT")
 
     migrate_app_data_dir()
 
-    assert (tmp_path / APP_NAME / "settings.json").read_text(encoding="utf-8") == '{"marker": "RECENT"}'
+    assert (_app_dir(tmp_path, APP_NAME) / "settings.json").read_text(encoding="utf-8") == '{"marker": "RECENT"}'
     # 更古老的那个原样留着，不合并也不删
-    assert (tmp_path / "Karaoke Helper" / "settings.json").read_text(encoding="utf-8") == '{"marker": "ANCIENT"}'
+    assert (_app_dir(tmp_path, "Karaoke Helper") / "settings.json").read_text(encoding="utf-8") == '{"marker": "ANCIENT"}'
 
 
 def test_dev_profile_migrates_from_dev_legacy_name(
@@ -243,11 +248,11 @@ def test_dev_profile_migrates_from_dev_legacy_name(
     """源码调试档的旧名同样带 " Dev" 后缀，按后缀推导而不是写死两张表。"""
 
     monkeypatch.setenv(app_paths.SETTINGS_APP_NAME_ENV, f"{APP_NAME} Dev")
-    _seed(tmp_path / "Karaoke Studio Dev", "DEV")
+    _seed(_app_dir(tmp_path, "Karaoke Studio Dev"), "DEV")
 
     migrate_app_data_dir()
 
-    assert (tmp_path / f"{APP_NAME} Dev" / "settings.json").read_text(encoding="utf-8") == '{"marker": "DEV"}'
+    assert (_app_dir(tmp_path, f"{APP_NAME} Dev") / "settings.json").read_text(encoding="utf-8") == '{"marker": "DEV"}'
 
 
 def test_legacy_settings_read_fallback_still_covers_settings_json(
@@ -257,8 +262,9 @@ def test_legacy_settings_read_fallback_still_covers_settings_json(
 
     from krok_helper.settings import load_app_settings
 
-    (tmp_path / "Karaoke Studio").mkdir()
-    (tmp_path / "Karaoke Studio" / "settings.json").write_text(
+    legacy = _app_dir(tmp_path, "Karaoke Studio")
+    legacy.mkdir()
+    (legacy / "settings.json").write_text(
         '{"ffmpeg_dir": "D:/legacy-ffmpeg"}', encoding="utf-8"
     )
 
@@ -284,7 +290,7 @@ def test_settings_dir_override_disables_the_legacy_read_fallback(
     from krok_helper.settings import load_app_settings
 
     # %APPDATA% 下摆一份「真实」配置
-    legacy = tmp_path / "Karaoke Studio"
+    legacy = _app_dir(tmp_path, "Karaoke Studio")
     legacy.mkdir()
     (legacy / "settings.json").write_text('{"ffmpeg_dir": "D:/REAL"}', encoding="utf-8")
 
@@ -305,7 +311,7 @@ def test_legacy_paths_are_offered_when_no_override_is_set(
     monkeypatch.delenv(app_paths.SETTINGS_DIR_ENV, raising=False)
     paths = app_paths.get_legacy_settings_paths()
 
-    assert [p.parent.name for p in paths] == list(LEGACY_APP_NAMES)
+    assert [p.parent for p in paths] == [_app_dir(tmp_path, name) for name in LEGACY_APP_NAMES]
 
 
 # ── 临时目录原语 ────────────────────────────────────────────────────────────

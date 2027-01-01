@@ -9,9 +9,15 @@ import json
 import shutil
 import sys
 import zipfile
+from functools import partial
 from pathlib import Path
 
 from krok_helper.updater_v2 import ed25519
+from krok_helper.updater_v2.manifest import parse_manifest
+
+# The fixture builds Windows x64 releases even when pytest runs on another platform.
+RELEASE_PLATFORM = "windows-x64"
+parse_release_manifest = partial(parse_manifest, expected_platform=RELEASE_PLATFORM)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -98,7 +104,7 @@ def build_release(
             "Args",
             (),
             {
-                "platform": "windows-x64",
+                "platform": RELEASE_PLATFORM,
                 "asset_base": asset_base,
                 "dist_root": dist,
                 "prev_dir": prev_dir,

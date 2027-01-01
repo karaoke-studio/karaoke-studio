@@ -14,6 +14,7 @@ from tests.updater_v2_fixtures import (
     keypair,
     make_app,
     make_full_zip,
+    parse_release_manifest,
     write_legacy_manifest,
 )
 
@@ -39,7 +40,7 @@ def release_env(tmp_path, monkeypatch):
 
 def test_signed_manifest_parses_and_plans_one_hop(release_env):
     _dist, _prev, _app1, _app2, raw, sig, public = release_env
-    parsed = M.parse_manifest(raw, signature=sig, public_key=public)
+    parsed = parse_release_manifest(raw, signature=sig, public_key=public)
     assert parsed.version == "4.5.2"
     assert parsed.min_supported == "4.5.1"
     assert parsed.delta is not None
@@ -54,9 +55,9 @@ def test_signature_tamper_is_rejected(release_env):
     _dist, _prev, _app1, _app2, raw, sig, _public = release_env
     tampered = raw.replace(b'"4.5.2"', b'"4.5.3"', 1)
     with pytest.raises((M.ManifestError, signing.SignatureError)):
-        M.parse_manifest(tampered, signature=sig)
+        parse_release_manifest(tampered, signature=sig)
     with pytest.raises(signing.SignatureError):
-        M.parse_manifest(raw, signature=sig[:-4] + "AAAA")
+        parse_release_manifest(raw, signature=sig[:-4] + "AAAA")
 
 
 def test_manifest_rejects_unsafe_and_duplicate_paths(release_env):
@@ -64,17 +65,17 @@ def test_manifest_rejects_unsafe_and_duplicate_paths(release_env):
     payload = json.loads(raw)
     payload["files"]["../evil"] = {"sha256": "0" * 64, "size": 1}
     with pytest.raises(M.ManifestError):
-        M.parse_manifest(json.dumps(payload).encode(), verify=False)
+        parse_release_manifest(json.dumps(payload).encode(), verify=False)
     payload = json.loads(raw)
     payload["files"]["A.TXT"] = {"sha256": "0" * 64, "size": 1}
     payload["files"]["a.txt"] = {"sha256": "0" * 64, "size": 1}
     with pytest.raises(M.ManifestError, match="大小写重复"):
-        M.parse_manifest(json.dumps(payload).encode(), verify=False)
+        parse_release_manifest(json.dumps(payload).encode(), verify=False)
 
 
 def test_chain_rejects_missing_local_and_excess_length(release_env):
     _dist, _prev, _app1, _app2, raw, _sig, _public = release_env
-    parsed = M.parse_manifest(raw, verify=False)
+    parsed = parse_release_manifest(raw, verify=False)
     with pytest.raises(M.ChainError, match="不在链上"):
         M.plan_chain(parsed, "4.5.1.1")
     with pytest.raises(M.ChainError, match="min_supported"):
@@ -95,7 +96,7 @@ def test_chain_rejects_missing_local_and_excess_length(release_env):
         })
     payload["chain"] = chain
     with pytest.raises(M.ManifestError, match=str(M.MAX_CHAIN_VERSIONS)):
-        M.parse_manifest(json.dumps(payload).encode(), verify=False)
+        parse_release_manifest(json.dumps(payload).encode(), verify=False)
 
 
 def test_chain_at_max_length_plans_every_hop(release_env):
@@ -121,7 +122,7 @@ def test_chain_at_max_length_plans_every_hop(release_env):
     payload["min_supported"] = chain[0]["version"]
     payload["delta"] = chain[-1]["delta"]
     payload["chain"] = chain
-    parsed = M.parse_manifest(json.dumps(payload).encode(), verify=False)
+    parsed = parse_release_manifest(json.dumps(payload).encode(), verify=False)
     assert len(M.plan_chain(parsed, "4.6.3")) == M.MAX_CHAIN_VERSIONS - 4
     assert len(M.plan_chain(parsed, "4.6.0")) == M.MAX_CHAIN_VERSIONS - 1
     with pytest.raises(M.ChainError):
@@ -133,22 +134,22 @@ def test_runtime_files_must_be_declared_in_files(release_env):
     payload = json.loads(raw)
     payload["runtime_files"] = ["_internal/missing.dll"]
     with pytest.raises(M.ManifestError, match="runtime_files"):
-        M.parse_manifest(json.dumps(payload).encode(), verify=False)
+        parse_release_manifest(json.dumps(payload).encode(), verify=False)
 
 
 def test_updater_version_is_optional_and_validated(release_env):
     _dist, _prev, _app1, _app2, raw, _sig, _public = release_env
     payload = json.loads(raw)
     assert payload["updater"]["version"] == UPDATER_VERSION
-    assert M.parse_manifest(json.dumps(payload).encode(), verify=False).updater_version == UPDATER_VERSION
+    assert parse_release_manifest(json.dumps(payload).encode(), verify=False).updater_version == UPDATER_VERSION
 
     payload["updater"].pop("version")
-    assert M.parse_manifest(json.dumps(payload).encode(), verify=False).updater_version == 0
+    assert parse_release_manifest(json.dumps(payload).encode(), verify=False).updater_version == 0
 
     for bad in ("1", -1, 1.5):
         payload["updater"]["version"] = bad
         with pytest.raises(M.ManifestError, match="updater.version"):
-            M.parse_manifest(json.dumps(payload).encode(), verify=False)
+            parse_release_manifest(json.dumps(payload).encode(), verify=False)
 
 
 def test_updater_version_is_read_from_the_updater_object(release_env):
@@ -158,4 +159,4 @@ def test_updater_version_is_read_from_the_updater_object(release_env):
     # 旧顶层字段不再参与解析。
     payload["updater_version"] = 9
 
-    assert M.parse_manifest(json.dumps(payload).encode(), verify=False).updater_version == 7
+    assert parse_release_manifest(json.dumps(payload).encode(), verify=False).updater_version == 7

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import (
@@ -1563,9 +1564,8 @@ def test_prefix_replace_dialog_accept_remembers_full_batch_settings():
 
         dialog.done(QDialog.DialogCode.Accepted)
         remembered = guide_replacement_module.last_bitmap_settings()
-        # before_path() 过一道 Path，Windows 下分隔符归一成反斜杠。
-        assert remembered["before_path"] == "D:\\lead.svg"
-        assert remembered["after_path"] == "D:\\after.png"
+        assert remembered["before_path"] == str(Path("D:/lead.svg"))
+        assert remembered["after_path"] == str(Path("D:/after.png"))
         assert remembered["marker"] == "h"
         assert remembered["non_prefix"] is True
         assert remembered["zoom_mode"] == "Zoom"

@@ -8,6 +8,9 @@ import threading
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
 
 from krok_helper.updater_app import main as workbench_updater
 
@@ -105,7 +108,23 @@ def test_full_download_falls_back_when_the_cached_zip_is_wrong(tmp_path, monkeyp
     assert len(calls) == 1
 
 
-def test_full_only_child_reuses_the_prefetched_zip_without_http(tmp_path, monkeypatch) -> None:
+@pytest.fixture
+def full_update_work_dir(tmp_path, monkeypatch, windows_update_package) -> Path:
+    updater = workbench_updater.updater_main
+    updater_temp = tmp_path / "temp"
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(updater_temp))
+    monkeypatch.setattr(updater, "resolve_fallback_proxy", lambda *_: "")
+
+    # 测试没有宿主进程。传入的 PID 0 在 Windows 上会匹配真实的系统进程树。
+    monkeypatch.setattr(workbench_updater.lock_diag, "snapshot_processes", lambda: [])
+    monkeypatch.delenv("KROK_UPDATE_DESCENDANTS", raising=False)
+    # 跳过文件句柄释放宽限和 Windows 控制台倒计时，保留其他模块的真实计时。
+    monkeypatch.setattr(updater, "time", Mock(wraps=updater.time, sleep=lambda _: None))
+    return updater_temp / "KaraokeStudioUpdater"
+
+def test_full_only_child_reuses_the_prefetched_zip_without_http(
+    tmp_path, monkeypatch, full_update_work_dir
+) -> None:
     """full-only handoff: the child must consume the prefetched zip without HTTP."""
     app_dir = tmp_path / "installed" / "Karaoke Studio"
     internal_dir = app_dir / "_internal"
@@ -119,17 +138,12 @@ def test_full_only_child_reuses_the_prefetched_zip_without_http(tmp_path, monkey
     asset_name = "KaraokeStudio-windows.zip"
     digest = _write_release_zip(release_dir / asset_name)
 
-    updater_temp = tmp_path / "temp"
-    work_dir = updater_temp / "KaraokeStudioUpdater"
-    download_dir = work_dir / "download"
+    download_dir = full_update_work_dir / "download"
     download_dir.mkdir(parents=True)
     (download_dir / asset_name).write_bytes((release_dir / asset_name).read_bytes())
     (download_dir / ".reuse-full-3.0.1").write_text("", encoding="utf-8")
 
     monkeypatch.setenv("KROK_UPDATE_FULL_ONLY_TAG", "v3.0.1")
-    monkeypatch.setattr(workbench_updater.updater_main.tempfile, "gettempdir", lambda: str(updater_temp))
-    monkeypatch.setattr(workbench_updater.updater_main, "POST_EXIT_GRACE_SECONDS", 0.0)
-    monkeypatch.setattr(workbench_updater.updater_main.sys, "platform", "linux")
 
     def fail_download(*args, **kwargs):
         raise AssertionError("the prefetched full package must not be downloaded again")
@@ -191,7 +205,8 @@ def test_full_download_falls_back_when_the_cached_zip_cannot_be_hashed(tmp_path,
     assert len(calls) == 1
 
 
-def test_old_install_applies_renamed_full_zip_from_local_http(tmp_path, monkeypatch) -> None:
+@pytest.mark.usefixtures("full_update_work_dir")
+def test_old_install_applies_renamed_full_zip_from_local_http(tmp_path) -> None:
     app_dir = tmp_path / "installed" / "Karaoke Studio"
     internal_dir = app_dir / "_internal"
     internal_dir.mkdir(parents=True)
@@ -209,11 +224,6 @@ def test_old_install_applies_renamed_full_zip_from_local_http(tmp_path, monkeypa
     asset_name = "KaraokeStudio-windows.zip"
     digest = _write_release_zip(release_dir / asset_name)
     (release_dir / f"{asset_name}.sha256").write_text(f"{digest}  {asset_name}\n", encoding="ascii")
-
-    updater_temp = tmp_path / "temp"
-    monkeypatch.setattr(workbench_updater.updater_main.tempfile, "gettempdir", lambda: str(updater_temp))
-    monkeypatch.setattr(workbench_updater.updater_main, "POST_EXIT_GRACE_SECONDS", 0.0)
-    monkeypatch.setattr(workbench_updater.updater_main.sys, "platform", "linux")
 
     server, base_url = _serve_directory(release_dir)
     try:

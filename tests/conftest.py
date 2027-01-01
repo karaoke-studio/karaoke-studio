@@ -20,6 +20,9 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# 导入更新器后，SUG 自带的 tests 包会遮住这里的测试辅助模块。
+from tests.qt_offscreen import isolate_macos_window_effects
+
 # 先把 Qt/qfluentwidgets 的导入链预热好，再让 pytest 去导入测试模块。
 # 直接在 pytest 的导入环境里首次加载 PyQt6.QtSvg 会报
 # ``DLL load failed: 找不到指定的程序``（同一个解释器 ``python -c`` 正常），
@@ -67,7 +70,9 @@ def _pinned_qapp():
 
     _PINNED_QAPP = QApplication.instance() or QApplication([])
     _load_offscreen_fonts()
-    yield _PINNED_QAPP
+    with pytest.MonkeyPatch.context() as patch:
+        isolate_macos_window_effects(_PINNED_QAPP, patch)
+        yield _PINNED_QAPP
 
 
 # 这些模块专门测设置文件的路径解析 / 原子写，会自行用 APPDATA 等做隔离；
@@ -319,3 +324,25 @@ def _isolated_app_settings(request, tmp_path_factory, monkeypatch):
         SETTINGS_DIR_ENV, str(tmp_path_factory.mktemp("app-settings"))
     )
     yield
+
+
+@pytest.fixture
+def windows_update_package(monkeypatch):
+    """全量安装和旧版迁移用例使用 Windows x64 包，在其他平台也按该包的布局验证。"""
+    from krok_helper.updater_app import main as updater
+    from scripts import build_parts
+
+    if updater._IS_WINDOWS and updater.process_arch() == "x64":
+        return
+
+    monkeypatch.setattr(updater, "_IS_WINDOWS", True)
+    monkeypatch.setattr(updater, "_IS_LINUX", False)
+    monkeypatch.setattr(updater, "PRIMARY_APP_EXE_NAME", build_parts.APP_EXE_NAME)
+    monkeypatch.setattr(updater, "REQUIRED_ROOT_PAYLOAD", (
+        build_parts.APP_EXE_NAME, build_parts.SKIA_RENDERER_EXE_NAME,
+        build_parts.SKIA_ICU_DATA_NAME, *build_parts.ROOT_VC_RUNTIME_NAMES,
+    ))
+    # 启动入口会把安装函数写入 SUG 模块，结束后恢复宿主平台的安装入口。
+    monkeypatch.setattr(updater.updater_main, "apply_update", updater._apply_workbench_update)
+    monkeypatch.setattr(updater.updater_main, "UPDATER_EXE_NAME", "Updater.exe")
+    monkeypatch.setattr(updater.updater_main, "UPDATER_EX_NAME", "UpdaterEx.exe")

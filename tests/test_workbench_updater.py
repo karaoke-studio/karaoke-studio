@@ -93,7 +93,7 @@ def test_workbench_updater_launcher_is_workbench_scoped(tmp_path) -> None:
     # 更新器临时目录名刻意保持改名前的写法：三处副本（installer / updater_app /
     # separation.runtime 的目的地校验）必须一致，且它是存量客户端的既定行为。
     assert TMP_DIR_NAME == "KaraokeStudioUpdater"
-    assert DEFAULT_APP_EXE_NAME == "Lin-K Lyrics.exe"
+    assert DEFAULT_APP_EXE_NAME == ("Lin-K Lyrics.exe" if sys.platform == "win32" else "Lin-K Lyrics")
     # 改名前的 EXE 名必须继续存在：存量客户端会把它当 --app-exe 传进来。
     assert LEGACY_APP_EXE_NAME == "Karaoke Studio.exe"
     assert "--app-exe" in args

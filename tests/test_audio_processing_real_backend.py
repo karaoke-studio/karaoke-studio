@@ -915,7 +915,7 @@ def test_external_environment_uses_capabilities_instead_of_version_allowlist(
             services.append(service)
             return service
 
-    monkeypatch.setattr(real_backend_module.sys, "platform", platform)
+    monkeypatch.setattr(real_backend_module, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(
         real_backend_module.subprocess, "run",
         lambda *_args, **_kwargs: SimpleNamespace(stdout=version, stderr="", returncode=0),
