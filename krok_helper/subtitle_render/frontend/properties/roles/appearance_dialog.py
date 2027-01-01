@@ -16,7 +16,7 @@ class RoleAppearanceDialog(FluentMultiChoiceDialog):
     def __init__(self, parent, source, roles, icons, *, font_mode: bool):
         super().__init__(
             t("应用到其他角色"), t("从「{target}」复制样式", target=source), roles,
-            parent=parent, icons=icons, clear_text=t("取消全选"),
+            parent=parent, checked=[False] * len(roles), icons=icons, clear_text=t("取消全选"),
         )
         options = QVBoxLayout()
         options.setSpacing(8)

@@ -8558,6 +8558,8 @@ def test_apply_font_to_roles_button_applies_four_slot_cards_to_selected_roles(qa
     assert panel._role_navigation.isAncestorOf(panel._apply_to_roles_button)
     panel._apply_to_roles_button.click()
     dialog = panel._appearance_dialog
+    assert dialog.value() == [] and not dialog.ok_button.isEnabled()
+    dialog._select_all_button.click()
     assert dialog.value() == ["B", "C"]
     assert all(not dialog._list.item(i).icon().isNull() for i in range(2))
     assert dialog.groups["font"].isChecked() and dialog.groups["size"].isChecked()
@@ -8599,6 +8601,7 @@ def test_apply_font_to_roles_carries_follow_states_not_global_values(qapp):
     panel._apply_to_roles_button.click()
     dialog = panel._appearance_dialog
     dialog.presets["size"].click()
+    dialog.set_checked_names(["B"])
     dialog.ok_button.click()
 
     scheme_b = panel.subtitle_style.custom_style_schemes["B"]
@@ -8647,6 +8650,7 @@ def test_apply_font_to_roles_cancel_keeps_target_schemes(qapp):
     panel.set_current_scheme_key("custom:A")
     before = panel.subtitle_style.custom_style_schemes["B"]
     panel._apply_to_roles_button.click()
+    panel._appearance_dialog.set_checked_names(["B"])
     panel._appearance_dialog.reject()
 
     assert panel.subtitle_style.custom_style_schemes["B"] is before
@@ -8670,6 +8674,9 @@ def test_apply_to_roles_palette_keeps_fonts_and_copies_independent_paints(qapp):
     panel._apply_to_roles_button.click()
     dialog = panel._appearance_dialog
     assert dialog.groups["colors"].isChecked() and not dialog.scripts["latin"].isEnabled()
+    assert dialog.value() == [] and not dialog.ok_button.isEnabled()
+    dialog._select_all_button.click()
+    assert dialog.ok_button.isEnabled()
     dialog._clear_button.click()
     assert not dialog.ok_button.isEnabled()
     dialog.set_checked_names(["B", "C"])
@@ -8697,6 +8704,7 @@ def test_apply_to_roles_scopes_and_project_change(qapp):
     panel._apply_to_roles_button.click()
     dialog = panel._appearance_dialog
     dialog.presets["size"].click()
+    dialog.set_checked_names(["B"])
     dialog.subjects["main"].click()
     dialog.subjects["ruby"].click()
     assert not dialog.ok_button.isEnabled()
@@ -8711,6 +8719,8 @@ def test_apply_to_roles_scopes_and_project_change(qapp):
         before, ruby_latin_font_size_px=31, ruby_latin_font_size_pct=59)
     panel._apply_to_roles_button.click()
     panel._appearance_dialog.presets["all"].click()
+    assert panel._appearance_dialog.value() == [] and not panel._appearance_dialog.ok_button.isEnabled()
+    panel._appearance_dialog._select_all_button.click()
     edits = []
     panel.styleChanged.connect(edits.append)
     panel.set_project_generation(1)
@@ -8736,6 +8746,7 @@ def test_apply_to_roles_all_undoes_together_and_preserves_layout_and_effects(qap
     panel._apply_to_roles_button.click()
     dialog = panel._appearance_dialog
     dialog.presets["all"].click()
+    dialog._select_all_button.click()
     dialog.ok_button.click()
     after = style_to_dict(win._style)
     assert before["layouts"] == after["layouts"]
