@@ -756,9 +756,9 @@
       "Choose output folder",
       "出力フォルダーを選択"
     ],
-    "PNG 序列输出到以导出名命名的独立子文件夹（名称_000001.png 起）；透明视频两种编码均带 alpha 通道：ProRes 4444 体积大但剪辑软件兼容性最好（推荐），QuickTime 动画无损且体积小——注意多数播放器不合成透明视频的 alpha（显示为黑底），属正常现象，导入剪辑软件即为透明。": [
-      "PNG frames are saved in a subfolder named after the export, starting at name_000001.png. Both transparent video codecs include alpha. ProRes 4444 is larger and broadly supported by editors. QuickTime Animation is lossless and smaller. Many players display alpha over black. Import the clip into an editor to see its transparency.",
-      "PNG 連番は書き出し名のサブフォルダーに「名前_000001.png」から保存します。透明動画はどちらもアルファ付きです。ProRes 4444 は容量が大きく、多くの編集ソフトに対応します。QuickTime Animation は可逆圧縮で容量を抑えられます。再生ソフトでは透明部分が黒く表示されることがあります。編集ソフトに読み込むと透過します。"
+    "PNG 序列输出到以导出名命名的独立子文件夹（名称_000001.png 起）；<br>透明视频两种编码均带 alpha 通道：ProRes 4444 体积大但剪辑软件兼容性最好（推荐），<br>QuickTime 动画无损且体积小——注意多数播放器不合成透明视频的 alpha（显示为黑底），<br>属正常现象，导入剪辑软件即为透明。": [
+      "PNG frames are saved in a subfolder named after the export, starting at name_000001.png. <br>Both transparent video codecs include alpha. ProRes 4444 is larger and broadly supported by editors.<br> QuickTime Animation is lossless and smaller. Many players display alpha over black. Import the clip into an editor to see its transparency.",
+      "PNG 連番は書き出し名のサブフォルダーに「名前_000001.png」から保存します。<br>透明動画はどちらもアルファ付きです。ProRes 4444 は容量が大きく、多くの編集ソフトに対応します。<br>QuickTime Animation は可逆圧縮で容量を抑えられます。再生ソフトでは透明部分が黒く表示されることがあります。編集ソフトに読み込むと透過します。"
     ],
     "文件名（默认：视频文件名_yurika出力）": [
       "Filename (leave blank to use the video name and default suffix)",
@@ -824,9 +824,9 @@
       "Other TermuxVA",
       "その他の TermuxVA"
     ],
-    "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；CQP 与 NicoKaraMaker3 相同，质量值直接作为固定量化参数，画质上限更高，但数值越小文件越大，0 接近无损、体积会非常大。TermuxVA两个档位仅限 安卓termux+任意容器linux+termux:X11前端。高通可用骁龙选项，天玑等mail gpu可尝试其他": [
-      "On AMD, QVBR maps quality to a level for more predictable file sizes. CQP uses the value as a fixed quantizer, like NicoKaraMaker3. Lower values produce larger files, and 0 approaches lossless. TermuxVA requires Android Termux, a Linux container and Termux:X11. Use Snapdragon for Qualcomm or try Other for GPUs such as Mali.",
-      "AMD の QVBR は品質をレベルに換算して容量を調整します。CQP は NicoKaraMaker3 と同じ固定量子化値を使い、値を下げるほど高画質・大容量になります。0 はほぼ可逆です。TermuxVA は Android の Termux、Linux コンテナ、Termux:X11 の環境向けです。Qualcomm は Snapdragon、Mali などは「その他」を選びます。"
+    "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；<br>CQP 与 NicoKaraMaker3 相同，质量值直接作为固定量化参数，<br>画质上限更高，但数值越小文件越大，0 接近无损、体积会非常大。<br>TermuxVA 两个档位仅限 安卓termux+任意容器linux+termux:X11前端。<br>高通可用骁龙选项，天玑等mali gpu可尝试其他": [
+      "On AMD, QVBR maps quality to a level for more predictable file sizes. <br>CQP uses the value as a fixed quantizer, like NicoKaraMaker3. Lower values produce larger files, and 0 approaches lossless. <br>TermuxVA requires Android Termux, a Linux container and Termux:X11. <br>Use Snapdragon for Qualcomm or try Other for GPUs such as Mali.",
+      "AMD の QVBR は品質をレベルに換算して容量を調整します。<br>CQP は NicoKaraMaker3 と同じ固定量子化値を使い、値を下げるほど高画質・大容量になります。0 はほぼ可逆です。<br>TermuxVA は Android の Termux、Linux コンテナ、Termux:X11 の環境向けです。<br>Qualcomm は Snapdragon、Mali などは「その他」を選びます。"
     ],
     "H.265 同画质体积更小，但编码更慢、老设备兼容性略差。": [
       "H.265 gives smaller files at similar quality, but takes longer to encode and has less support on older devices.",
@@ -836,9 +836,9 @@
       "Encoder",
       "エンコーダー"
     ],
-    "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接作为固定量化参数直通；骁龙 Media Foundation 会在后台换算为 0-100 的质量等级；实际画质和文件大小会因显卡型号、编码器与画面内容而异。Termux-va不支持质量控制，1-51映射为码率控制100M-1M": [
-      "Lower values increase quality and file size. On CPU, 18 is often visually lossless. NVIDIA NVENC adds 5.5 internally to roughly match CPU quality. AMD QVBR maps the value to a quality level. AMD CQP passes it directly as a quantizer. Snapdragon Media Foundation maps it to a 0–100 quality level. Hardware, encoder and content affect the result. TermuxVA maps values 1–51 to bitrates of 100–1 Mbps.",
-      "値が小さいほど高画質・大容量になります。CPU では18程度が目視上ほぼ無劣化です。NVIDIA NVENC は内部で 5.5 を加え、CPU とほぼ同じ画質にします。AMD QVBR は品質レベルに換算し、CQP は固定量子化値として使います。Snapdragon Media Foundation は 0～100 の品質レベルに換算します。結果は GPU、エンコーダー、映像によって変わります。TermuxVA は1～51を100～1 Mbps のビットレートに換算します。"
+    "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。<br>NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；<br>AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接作为固定量化参数直通；<br>骁龙 Media Foundation 会在后台换算为 0-100 的质量等级；<br>实际画质和文件大小会因显卡型号、编码器与画面内容而异。": [
+      "Lower values increase quality and file size. On CPU, 18 is often visually lossless. <br>NVIDIA NVENC adds 5.5 internally to roughly match CPU quality. <br>AMD QVBR maps the value to a quality level. AMD CQP passes it directly as a quantizer. <br>Snapdragon Media Foundation maps it to a 0–100 quality level. <br>Hardware, encoder and content affect the result. ",
+      "値が小さいほど高画質・大容量になります。CPU では18程度が目視上ほぼ無劣化です。<br>NVIDIA NVENC は内部で 5.5 を加え、CPU とほぼ同じ画質にします。<br>AMD QVBR は品質レベルに換算し、CQP は固定量子化値として使います。<br>Snapdragon Media Foundation は 0～100 の品質レベルに換算します。<br>結果は GPU、エンコーダー、映像によって変わります。"
     ],
     "使用 GPU 渲染字幕预览": [
       "GPU subtitle preview",

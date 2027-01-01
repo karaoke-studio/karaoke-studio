@@ -626,7 +626,11 @@ class ExportWorkspaceControls:
 
 def sync_export_quality_controls(controls: ExportWorkspaceControls, encoder_mode: str) -> None:
     """Show the encoder's input while retaining both independent values."""
-    uses_bitrate = encoder_mode == ENCODER_VIDEOTOOLBOX
+    uses_bitrate = encoder_mode in (
+        ENCODER_VIDEOTOOLBOX,
+        ENCODER_ADRENO_TERMUXVA,
+        ENCODER_MAIL_TERMUXVA,
+    )
     bind(controls.quality_label.setText, "平均码率（Mbps）" if uses_bitrate else "质量值")
     controls.crf_spin.setVisible(not uses_bitrate)
     controls.bitrate_spin.setVisible(uses_bitrate)
@@ -756,11 +760,10 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         format_combo.setMinimumHeight(32)
         for format_value, format_text in EXPORT_FORMAT_CHOICES:
             add_choice(format_combo, format_text, userData=format_value)
-        bind(format_combo.setToolTip, "PNG 序列输出到以导出名命名的独立子文件夹（名称_000001.png 起）；"
-            "透明视频两种编码均带 alpha 通道：ProRes 4444 体积大但剪辑软件"
-            "兼容性最好（推荐），QuickTime 动画无损且体积小——注意多数播放器"
-            "不合成透明视频的 alpha（显示为黑底），属正常现象，导入剪辑软件"
-            "即为透明。")
+        bind(format_combo.setToolTip, "PNG 序列输出到以导出名命名的独立子文件夹（名称_000001.png 起）；<br>"
+            "透明视频两种编码均带 alpha 通道：ProRes 4444 体积大但剪辑软件兼容性最好（推荐），<br>"
+            "QuickTime 动画无损且体积小——注意多数播放器不合成透明视频的 alpha（显示为黑底），<br>"
+            "属正常现象，导入剪辑软件即为透明。")
         format_combo.currentIndexChanged.connect(
             lambda _index: self.formatChanged.emit()
         )
@@ -870,11 +873,11 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
         add_choice(encoder_combo, "骁龙 Media Foundation", userData=ENCODER_MEDIAFOUNDATION)
         add_choice(encoder_combo, "骁龙TermuxVA", userData=ENCODER_ADRENO_TERMUXVA)
         add_choice(encoder_combo, "其他TermuxVA", userData=ENCODER_MAIL_TERMUXVA)
-        bind(encoder_combo.setToolTip, "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；"
-            "CQP 与 NicoKaraMaker3 相同，质量值直接作为固定量化参数，"
-            "画质上限更高，但数值越小文件越大，0 接近无损、体积会非常大。"
-            "TermuxVA两个档位仅限 安卓termux+任意容器linux+termux:X11前端。"
-            "高通可用骁龙选项，天玑等mail gpu可尝试其他")
+        bind(encoder_combo.setToolTip, "AMD 显卡的两个档位：QVBR 把质量值换算成质量等级，体积更可控；<br>"
+            "CQP 与 NicoKaraMaker3 相同，质量值直接作为固定量化参数，<br>"
+            "画质上限更高，但数值越小文件越大，0 接近无损、体积会非常大。<br>"
+            "TermuxVA 两个档位仅限 安卓termux+任意容器linux+termux:X11前端。<br>"
+            "高通可用骁龙选项，天玑等mali gpu可尝试其他")
         encoder_combo.currentIndexChanged.connect(
             lambda _index: self.encoderChanged.emit()
         )
@@ -923,13 +926,11 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
                 preset_combo.addItem(preset, userData=preset)
         preset_combo.setCurrentIndex(max(preset_combo.findData(DEFAULT_CPU_PRESET), 0))
         crf_spin = QualitySpinBox(DEFAULT_QUALITY)
-        bind(crf_spin.setToolTip, "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。"
-            "NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；"
-            "AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接"
-            "作为固定量化参数直通；"
-            "骁龙 Media Foundation 会在后台换算为 0-100 的质量等级；"
-            "实际画质和文件大小会因显卡型号、编码器与画面内容而异。"
-            "Termux-va不支持质量控制，1-51映射为码率控制100M-1M")
+        bind(crf_spin.setToolTip, "统一质量值：数值越小画质越高、文件越大；CPU 编码时，18 通常接近视觉无损。<br>"
+            "NVIDIA NVENC 会在后台加 5.5，使画质与 CPU 编码大致相当；<br>"
+            "AMD AMF (QVBR) 会在后台换算为对应质量等级，AMD AMF (CQP) 则直接作为固定量化参数直通；<br>"
+            "骁龙 Media Foundation 会在后台换算为 0-100 的质量等级；<br>"
+            "实际画质和文件大小会因显卡型号、编码器与画面内容而异。")
         bitrate_spin = make_export_spin(1, 2000, DEFAULT_VIDEO_BITRATE_MBPS, "")
         bitrate_spin.hide()
         quality_row.addWidget(
