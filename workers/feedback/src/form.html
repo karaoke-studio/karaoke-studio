@@ -58,13 +58,15 @@ form > *,fieldset > * { min-width:0 }
 #fill,#clear { font-weight:550; font-size:13px; padding:5px 10px; color:var(--red); justify-self:start }
 #drop { border:1px dashed #a7a5b0; border-radius:10px; padding:14px; background:var(--back) }
 #drop,.bar,.file,.actions { display:flex; align-items:center; gap:12px }
-#drop.active { border-color:var(--red); background:var(--tint); outline:2px solid var(--red) }
+#drop.active,#drop:focus-within { border-color:var(--red); background:var(--tint); outline:2px solid var(--red) }
 #drop svg { flex:none; color:var(--red); width:24px; height:24px }
 #drop strong { font-size:14px; font-weight:600 }
 #drop small { display:block; margin-top:2px; line-height:1.5 }
+#pasteHint { color:var(--red); font-weight:550 }
 #browse { padding:7px 13px; font-size:14px; white-space:nowrap; margin-left:auto; color:var(--red) }
 #files { margin:0; padding:0; list-style:none }
 .file { margin-top:5px; padding:5px 6px 5px 12px; background:var(--back); border-radius:8px; font-size:14px }
+.file canvas { flex:none; width:64px; height:40px; border-radius:4px; background:var(--surface) }
 .file bdi { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .file button { padding:0; width:32px; height:32px; background:transparent; border-color:transparent; font-size:20px; line-height:1; color:var(--muted) }
 .file button:hover { background:var(--tint); color:var(--red) }
@@ -144,6 +146,7 @@ footer { margin-top:16px; text-align:center }
   #browse { width:100% }
   .file { gap:6px; flex-wrap:wrap }
   .file bdi { flex-basis:100% }
+  .file canvas + bdi { flex-basis:calc(100% - 70px) }
   .file button { margin-left:auto }
   .actions { flex-wrap:wrap }
   .actions button { padding:9px 12px }
@@ -216,17 +219,18 @@ footer { margin-top:16px; text-align:center }
         </div>
       </details>
       <div>
-        <div id="drop">
+        <div id="drop" tabindex="0" role="group" aria-labelledby="fileHeading" aria-describedby="pasteHint fileSuggestion fileLimits">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 10 11 19a5.5 5.5 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 1 1-3-3l8-8"/>
           </svg>
           <div>
-            <strong data-text="privateFiles"></strong><strong id="summary"></strong>
+            <strong id="fileHeading" data-text="privateFiles"></strong><strong id="summary"></strong>
+            <small id="pasteHint"></small>
             <small id="fileSuggestion"></small>
             <small id="fileLimits" data-text="limits"></small>
           </div>
           <input hidden type="file" multiple id="picker" accept=".png,.jpg,.jpeg,.gif,.webp,.zip,.mp4">
-          <button type="button" id="browse" data-text="browse" aria-describedby="fileSuggestion fileLimits"></button>
+          <button type="button" id="browse" data-text="browse" aria-describedby="pasteHint fileSuggestion fileLimits"></button>
         </div>
         <ul id="files"></ul>
         <div id="fileError" role="alert"></div>

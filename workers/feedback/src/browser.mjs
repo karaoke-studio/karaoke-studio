@@ -1,5 +1,5 @@
 import { Batch, request, selectFiles } from './browser-upload.mjs';
-import { maxFiles, MiB } from './file-policy.mjs';
+import { formats, maxFiles, MiB } from './file-policy.mjs';
 import { contactError, parseSubmission } from './feedback.mjs';
 import { initMarkdown, renderMarkdown } from './browser-markdown.mjs';
 
@@ -206,6 +206,10 @@ query.onsubmit = event => {
 };
 
 let files = [], batch = null, active = null, checking = false;
+let screenshotNumber = 0;
+const drop = byId('drop');
+const apple = /^(Mac|iPhone|iPad|iPod)/i.test(navigator.userAgentData?.platform || navigator.platform);
+label(byId('pasteHint'), 'pasteHint', apple ? '⌘V' : 'Ctrl+V');
 const picker = byId('picker'), consent = byId('attachmentConsent');
 const cancel = byId('cancel'), publish = byId('publish');
 const sizeText = n => n < 1024 ? n + ' B' : n < MiB ? (n / 1024).toFixed(1) + ' KiB' : (n / MiB).toFixed(1) + ' MiB';
@@ -236,31 +240,61 @@ function rowStates(failed = -1) {
   }
 }
 
+// Keep only a small first frame, without object URLs or any network access.
+async function drawThumbnail(canvas, file) {
+  let image;
+  try {
+    image = await createImageBitmap(file);
+    if (!canvas.isConnected) return;
+    canvas.width = 128;
+    canvas.height = 80;
+    const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
+    const w = image.width * scale, h = image.height * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  } catch {
+    canvas.remove(); // Preview support does not determine whether a file can be uploaded.
+  } finally {
+    image?.close();
+  }
+}
+
+function fileRow(entry) {
+  const row = document.createElement('li'), name = document.createElement('bdi');
+  row.className = 'file';
+  if (entry.type.startsWith('image/')) {
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-hidden', 'true');
+    row.append(canvas);
+    drawThumbnail(canvas, entry.file);
+  }
+  name.textContent = name.title = entry.file.name;
+  const size = document.createElement('small'), status = document.createElement('small');
+  size.className = 'size';
+  status.className = 'status';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = '×';
+  remove.onclick = () => setFiles(files.filter(f => f !== entry));
+  row.append(name, size, status, remove);
+  return row;
+}
+
 function setFiles(selection) {
   batch?.discard();
   batch = null;
+  const list = byId('files');
+  const rows = new Map(files.map((entry, index) => [entry, list.children[index]]));
   files = selection;
+  if (!files.length) screenshotNumber = 0;
   consent.checked = false;
   consent.required = files.length > 0;
   byId('private').hidden = !files.length;
   byId('browse').disabled = files.length >= maxFiles;
   label(byId('fileError'), '');
   notify('');
-  byId('files').replaceChildren();
-  for (const entry of files) {
-    const row = document.createElement('li'), name = document.createElement('bdi');
-    row.className = 'file';
-    name.textContent = name.title = entry.file.name;
-    const size = document.createElement('small'), status = document.createElement('small');
-    size.className = 'size';
-    status.className = 'status';
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.textContent = '×';
-    remove.onclick = () => setFiles(files.filter(f => f !== entry));
-    row.append(name, size, status, remove);
-    byId('files').append(row);
-  }
+  list.replaceChildren(...files.map(entry => rows.get(entry) ?? fileRow(entry)));
   idle();
 }
 
@@ -270,14 +304,30 @@ async function addFiles(additions) {
   byId('fields').disabled = publish.disabled = true;
   try {
     setFiles(await selectFiles(files, additions));
+    return true;
   } catch (error) {
     label(byId('fileError'), error.message);
   } finally {
     checking = false;
     byId('fields').disabled = publish.disabled = false;
-    byId('drop').scrollIntoView({ block: 'nearest' });
+    drop.scrollIntoView({ block: 'nearest' });
   }
 }
+drop.addEventListener('paste', async event => {
+  if (active || checking || byId('compose').hidden) return;
+  const images = [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith('image/'));
+  if (!images.length) return;
+  event.preventDefault();
+  // The browse button is temporarily disabled during validation. Keep subsequent pastes here.
+  drop.focus({ preventScroll: true });
+  if (images.some(file => !formats.has(file.type))) return label(byId('fileError'), 'attachment_type');
+  const additions = images.map((file, index) => {
+    const number = String(screenshotNumber + index + 1).padStart(3, '0');
+    const name = t('screenshot').replace('{n}', number) + '.' + formats.get(file.type).ext;
+    return new File([file], name, { type: file.type });
+  });
+  if (await addFiles(additions)) screenshotNumber += additions.length;
+});
 byId('browse').onclick = () => picker.click();
 picker.onchange = () => {
   const additions = [...picker.files];
@@ -288,15 +338,15 @@ send.elements.project.onchange = () => setFiles(files);
 document.addEventListener('dragover', event => {
   if (!event.dataTransfer.types.includes('Files')) return;
   event.preventDefault();
-  if (!active && !checking) byId('drop').classList.add('active');
+  if (!active && !checking) drop.classList.add('active');
 });
 document.addEventListener('dragleave', event => {
-  if (!event.relatedTarget) byId('drop').classList.remove('active');
+  if (!event.relatedTarget) drop.classList.remove('active');
 });
 document.addEventListener('drop', event => {
   if (!event.dataTransfer.types.includes('Files')) return;
   event.preventDefault();
-  byId('drop').classList.remove('active');
+  drop.classList.remove('active');
   addFiles([...event.dataTransfer.files]);
 });
 

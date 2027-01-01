@@ -4,16 +4,20 @@ import hashlib
 import json
 import threading
 import time
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
 import requests
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
-from PyQt6.QtGui import QDragEnterEvent, QDropEvent
+from PyQt6.QtGui import QColor, QDragEnterEvent, QDropEvent, QImage, QKeySequence
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
 from krok_helper import localization
+from krok_helper.global_settings import feedback_attachments as attachments
 from krok_helper.global_settings import feedback_client as client
 from krok_helper.global_settings import feedback_video as video
 from krok_helper.global_settings.feedback_dialog import FeedbackDialog
@@ -162,6 +166,107 @@ def test_drop_picker_consent_and_languages(dialog, files, qtbot, monkeypatch):
 
 
 @pytest.fixture
+def screenshot(monkeypatch, tmp_path):
+    image = QImage(240, 120, QImage.Format.Format_RGB32)
+    image.fill(QColor("#357951"))
+    clipboard = SimpleNamespace(image=lambda: image)
+    monkeypatch.setattr(QApplication, "clipboard", staticmethod(lambda: clipboard))
+    monkeypatch.setattr(attachments, "TemporaryDirectory", partial(TemporaryDirectory, dir=tmp_path))
+    return image
+
+
+def test_paste_is_scoped_to_drop_zone_and_preserves_the_private_draft(dialog, screenshot, qtbot, monkeypatch):
+    d, picker = dialog, dialog.attachments
+    zone = picker.zone
+    paste = QKeySequence(QKeySequence.StandardKey.Paste)
+    d.activateWindow()
+    qtbot.waitUntil(d.isActiveWindow)
+    fields = d._fields()
+    d.submit.setFocus()
+    QTest.keySequence(d.submit, paste)
+    assert not picker.files
+    qtbot.mouseClick(zone.paste_hint, Qt.MouseButton.LeftButton)
+    assert zone.hasFocus()
+    QTest.keySequence(zone, paste)
+    first, = picker.files
+    assert first.path.name == "截图_001.png" and first.mime == "image/png"
+    assert QImage(str(first.path)) == screenshot
+    preview = picker.rows[0].icon.pixmap()
+    assert not preview.isNull() and preview.width() == preview.height() * 2
+    assert d.attachment_consent.isVisible() and not d.attachment_consent.isChecked()
+    d.attachment_consent.setChecked(True)
+    zone.browse.setFocus()
+    QTest.keySequence(zone.browse, paste)
+    assert len(picker.files) == 2 and not d.attachment_consent.isChecked()
+    second = picker.files[1]
+    assert second.path.name == "截图_002.png" and d._fields() == fields
+    d.attachment_consent.setChecked(True)
+    d.resize(600, 520)
+    for code in ("en_US", "ja_JP", "zh_CN"):
+        monkeypatch.setattr(localization, "_catalog", None if code == "zh_CN" else localization.load_catalog(code))
+        d.retranslate_ui()
+        qtbot.wait(20)
+        hint = localization.tr("Settings", "点击此处，按 {shortcut} 粘贴截图").format(
+            shortcut=paste.toString(QKeySequence.SequenceFormat.NativeText))
+        assert zone.paste_hint.text() == zone.accessibleDescription() == hint
+        assert zone.paste_hint.height() >= zone.paste_hint.heightForWidth(zone.paste_hint.width())
+        assert d.attachment_consent.isChecked() and picker.files == (first, second)
+    monkeypatch.setattr(d.verification, "start", lambda: None)
+    d.submit.click()
+    assert d._phase == "verify" and not zone.isEnabled()
+    QTest.keySequence(d, paste)
+    d.cancel.click()
+    d.close()
+    d.show()
+    assert picker.files == (first, second) and second.path.is_file()
+    picker.rows[0].remove.click()
+    assert not first.path.parent.exists() and second.path.is_file()
+    picker.clear()
+    assert not second.path.parent.exists()
+
+
+def test_dropped_photo_thumbnail_fits_after_exif_rotation(dialog, tmp_path):
+    from PIL import Image
+
+    original = tmp_path / "photo.jpg"
+    exif = Image.Exif()
+    exif[274] = 6  # Rotate 90 degrees clockwise.
+    Image.new("RGB", (240, 120), "green").save(original, exif=exif)
+    assert _drop(dialog, [QUrl.fromLocalFile(str(original))])
+    icon = dialog.attachments.rows[0].icon
+    size = icon.pixmap().deviceIndependentSize()
+    assert 0 < size.width() < size.height() <= icon.height()
+    dialog.attachments.clear()
+    assert original.is_file()
+
+
+def test_rejected_clipboard_images_leave_no_files_and_preserve_consent(
+    dialog, screenshot, files, tmp_path, monkeypatch,
+):
+    picker = dialog.attachments
+    picker.add_files(files[:1])
+    dialog.attachment_consent.setChecked(True)
+    before = picker.files
+    errors = []
+    picker.rejected.connect(errors.append)
+    with monkeypatch.context() as patch:
+        patch.setattr(attachments, "MAX_BYTES", before[0].size)
+        picker.zone.paste.activated.emit()
+    with monkeypatch.context() as patch:
+        patch.setattr(QImage, "save", lambda *args: False)
+        picker.zone.paste.activated.emit()
+    assert errors == ["attachment_too_large", "screenshot_failed"]
+    assert not list(tmp_path.glob("lin-k-screenshot-*"))
+    assert dialog.attachment_consent.isChecked() and picker.files == before
+    for _ in range(5):
+        picker.zone.paste.activated.emit()
+    assert errors[-1] == "attachment_count" and len(picker.files) == 5
+    assert picker.files[1].path.name == "截图_001.png"
+    picker.clear()
+    assert not list(tmp_path.glob("lin-k-screenshot-*"))
+
+
+@pytest.fixture
 def relay(monkeypatch):
     """Exercise actual HTTP streaming, including Content-Length and retry boundaries."""
     calls = []
@@ -217,6 +322,30 @@ def _start(dialog, files, monkeypatch):
     dialog.attachment_consent.setChecked(True)
     dialog.submit.click()
     return checks
+
+
+def test_screenshot_upload_retries_the_same_png_and_clears_it_on_success(dialog, screenshot, relay, qtbot, monkeypatch):
+    calls, replies = relay
+    replies.extend([
+        (201, _ticket()), (502, {"error": "attachment_interrupted"}),
+        (200, {"index": 0, "uploaded": True}), (201, {"number": 31}),
+        (200, {"number": 31, "title": "预览窗口异常", "state": "open", "comments": []}),
+    ])
+    dialog.attachments.zone.paste.activated.emit()
+    path = dialog.attachments.files[0].path
+    png = path.read_bytes()
+    checks = _start(dialog, [], monkeypatch)
+    qtbot.waitUntil(lambda: not dialog._phase)
+    assert path.is_file() and dialog.attachments.files
+    dialog.submit.click()
+    qtbot.waitUntil(lambda: not dialog._phase)
+    assert len(checks) == 1 and not path.parent.exists()
+    assert calls[1][3] == calls[2][3] == png
+    assert calls[1][2]["Content-Type"] == "image/png"
+    assert json.loads(calls[0][3])["files"] == [
+        {"type": "image/png", "size": len(png), "sha256": hashlib.sha256(png).hexdigest()}
+    ]
+    assert path.name not in str(json.loads(calls[3][3]))
 
 
 @pytest.mark.parametrize("project", ["lin-k", "sug"])

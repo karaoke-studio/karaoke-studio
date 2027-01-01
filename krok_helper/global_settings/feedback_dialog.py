@@ -94,6 +94,7 @@ _ERRORS = {
     "attachment_type": "请选择有效的 PNG、JPEG、GIF、WebP、ZIP 或 MP4 文件。",
     "attachment_too_large": "图片每张最多 10 MiB，ZIP 每个最多 50 MiB。含压缩后的视频共限 80 MiB。",
     "attachment_unreadable": "无法读取附件，请检查文件是否存在并可访问。",
+    "screenshot_failed": "无法暂存截图，请检查临时目录权限和剩余磁盘空间。",
     "attachment_changed": "附件已更改，请移除后重新添加。",
     "attachment_mismatch": "附件校验失败，请移除后重新添加。",
     "attachment_conflict": "服务器仍在处理上一次上传，请稍后重试。",

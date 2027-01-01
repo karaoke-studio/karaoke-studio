@@ -122,6 +122,89 @@ test('writing and file suggestions follow the draft type and language without be
   assert.equal(calls.length, 0);
 });
 
+// Dispatch the browser's paste payload without reading or replacing the OS clipboard.
+async function paste(page, count = 1) {
+  return page.evaluate(async n => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'clipboard text');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#357951';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    for (let i = 0; i < n; i++) data.items.add(new File([blob], 'image.png', { type: 'image/png' }));
+    const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    document.activeElement.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, count);
+}
+
+test('only the focused attachment zone pastes images and the thumbnail stays private', async t => {
+  const { page, calls } = await open(t, null, { viewport: { width: 320, height: 710 }, colorScheme: 'dark' });
+  await page.focus('#description');
+  assert(!await paste(page));
+  await page.click('#pasteHint');
+  assert(await page.locator('#drop').evaluate(el => el === document.activeElement));
+  assert(!await paste(page, 0));
+  assert.equal(await page.locator('.file').count(), 0);
+  assert(await paste(page));
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('.file canvas');
+    return canvas?.getContext('2d').getImageData(32, 20, 1, 1).data[1] === 121;
+  });
+  assert.equal(await page.textContent('.file bdi'), '截图_001.png');
+  await page.check('#attachmentConsent');
+  await page.focus('#browse');
+  assert(await paste(page));
+  await page.waitForSelector('.file:nth-child(2) canvas');
+  assert(!await page.isChecked('#attachmentConsent'));
+  assert(await paste(page, 4));
+  await page.waitForSelector('#fileError[data-text="attachment_count"]');
+  assert.equal(await page.locator('.file').count(), 2);
+  assert(await paste(page, 2));
+  await page.waitForSelector('.file:nth-child(4) canvas');
+  assert.deepEqual(await page.locator('.file bdi').allTextContents(),
+    ['截图_001.png', '截图_002.png', '截图_003.png', '截图_004.png']);
+  for (const [index, lang] of ['zh', 'en', 'ja'].entries()) {
+    await page.selectOption('#language', lang);
+    const shortcut = await page.evaluate(() => navigator.platform.startsWith('Mac') ? '⌘V' : 'Ctrl+V');
+    assert.equal(await page.textContent('#pasteHint'), strings.pasteHint[index].replace('{n}', shortcut));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  for (let i = 0; i < 3; i++) await page.locator('.file button').first().click();
+  assert.equal(await page.locator('.file canvas').count(), 1);
+  assert.equal(await page.textContent('.file bdi'), '截图_004.png');
+  assert.equal(await page.inputValue('#description'), 'Measure the example');
+  assert.equal(calls.length, 0);
+  await page.check('#attachmentConsent');
+  await page.click('#publish');
+  await page.waitForSelector('#result');
+  assert.equal(calls[1].type, 'image/png');
+  assert.equal(calls[1].body.readUInt32BE(16), 300); // Original width, not the preview.
+  assert(!JSON.stringify(calls[2].body).includes('截图'));
+  assert.equal(await page.locator('.file').count(), 0);
+});
+
+test('browsed images also get previews and removing one keeps other files intact', async t => {
+  const { page, calls } = await open(t);
+  const data = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
+  await page.setInputFiles('#picker', [zip, { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') }]);
+  await page.waitForSelector('.file:nth-child(2) canvas[width="128"]');
+  assert.equal(await page.locator('.file canvas').count(), 1);
+  await page.click('.file:nth-child(2) button');
+  assert.equal(await page.locator('.file canvas').count(), 0);
+  assert.equal(await page.textContent('.file bdi'), zip.name);
+  assert.equal(calls.length, 0);
+});
+
+test('the attachment hint uses Command on macOS', async t => {
+  const { page } = await open(t);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' } }));
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('pasteHint').textContent);
+  assert.match(await page.textContent('#pasteHint'), /⌘V/);
+});
+
 test('public contact is required, renews consent and stays out of drafts, uploads and storage', async t => {
   const { page, calls } = await open(t);
   const contact = page.locator('[name=publicContact]');

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from html import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtGui import QImageIOHandler, QImageReader, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
     IconWidget,
@@ -35,6 +37,9 @@ class _DropZone(DropHighlight, QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName("FeedbackDropZone")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.paste = QShortcut(QKeySequence.StandardKey.Paste, self)
+        self.paste.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 10, 12, 10)
         row.setSpacing(12)
@@ -45,6 +50,13 @@ class _DropZone(DropHighlight, QFrame):
         captions.setSpacing(3)
         self.heading = StrongBodyLabel()
         captions.addWidget(self.heading)
+        self.paste_hint = CaptionLabel()
+        self.paste_hint.setWordWrap(True)
+        shortcut = self.paste.key().toString(QKeySequence.SequenceFormat.NativeText)
+        bind_text(self.setAccessibleName, "Settings", "添加附件")
+        for setter in (self.paste_hint.setText, self.setAccessibleDescription):
+            bind_text(setter, "Settings", "点击此处，按 {shortcut} 粘贴截图", shortcut=shortcut)
+        captions.addWidget(self.paste_hint)
         self.suggestion = CaptionLabel()
         self.hint = CaptionLabel()
         for label in (self.suggestion, self.hint):
@@ -64,7 +76,37 @@ class _DropZone(DropHighlight, QFrame):
         self.setStyleSheet(
             f"#FeedbackDropZone {{ border: 1px dashed {p.input_border_hover}; "
             f"border-radius: 8px; background: {p.input_bg}; }}"
+            f"#FeedbackDropZone:focus {{ border: 1px solid {p.accent_primary}; }}"
         )
+
+
+def _file_icon(file, parent):
+    if file.mime.startswith("image/"):
+        reader = QImageReader(str(file.path))
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if not size.isEmpty():
+            box = QSize(64, 40)
+            ratio = parent.devicePixelRatioF()
+            bounds = box * ratio
+            # Qt scales before applying the EXIF orientation.
+            if reader.transformation() & QImageIOHandler.Transformation.TransformationRotate90:
+                bounds.transpose()
+            target = size.scaled(bounds, Qt.AspectRatioMode.KeepAspectRatio)
+            reader.setScaledSize(target.expandedTo(QSize(1, 1)))
+            image = reader.read()
+            if not image.isNull():
+                preview = QLabel(parent)
+                preview.setFixedSize(box)
+                preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                pixmap = QPixmap.fromImage(image)
+                pixmap.setDevicePixelRatio(ratio)
+                preview.setPixmap(pixmap)
+                return preview
+    icon = {"video/mp4": FIF.VIDEO, "application/zip": FIF.ZIP_FOLDER}.get(file.mime, FIF.PHOTO)
+    glyph = IconWidget(icon, parent)
+    glyph.setFixedSize(16, 16)
+    return glyph
 
 
 class _FileRow(QWidget):
@@ -73,10 +115,8 @@ class _FileRow(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 0, 6, 0)
         layout.setSpacing(10)
-        icon = {"video/mp4": FIF.VIDEO, "application/zip": FIF.ZIP_FOLDER}.get(file.mime, FIF.PHOTO)
-        glyph = IconWidget(icon, self)
-        glyph.setFixedSize(16, 16)
-        layout.addWidget(glyph)
+        self.icon = _file_icon(file, self)
+        layout.addWidget(self.icon)
         name = ElidedLabel()
         name.setTextFormat(Qt.TextFormat.PlainText)
         name.setText(file.path.name)
@@ -106,11 +146,16 @@ class AttachmentPicker(QWidget):
         self.prepared: tuple[Attachment, ...] = ()
         self.rows: list[_FileRow] = []
         self._locked = False
+        self._screenshot_number = 0
+        # Screenshots belong to the draft, independent of cancellable upload batches.
+        self._screenshots: dict[Path, TemporaryDirectory] = {}
+        QApplication.instance().aboutToQuit.connect(self._clear_screenshots)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         self.zone = _DropZone()
         self.zone.browse.clicked.connect(self._browse)
+        self.zone.paste.activated.connect(self._paste_image)
         layout.addWidget(self.zone)
         self._refresh_heading()
         theme.changed.connect(self._refresh_status_colors)
@@ -155,9 +200,41 @@ class AttachmentPicker(QWidget):
         files, _ = QFileDialog.getOpenFileNames(self, title, "", title + " (*.png *.jpg *.jpeg *.gif *.webp *.zip *.mp4)")
         self.add_files(files)
 
-    def add_files(self, paths):
-        if self._locked or not paths:
+    def _paste_image(self):
+        if self._locked:
             return
+        if len(self.files) >= MAX_FILES:
+            self.rejected.emit("attachment_count")
+            return
+        image = QApplication.clipboard().image()
+        if image.isNull():
+            return
+        try:
+            folder = TemporaryDirectory(prefix="lin-k-screenshot-", ignore_cleanup_errors=True)
+        except OSError:
+            self.rejected.emit("screenshot_failed")
+            return
+        number = self._screenshot_number + 1
+        name = tr("Settings", "截图_{number:03d}.png").format(number=number)
+        path = Path(folder.name) / name
+        if not image.save(str(path), "PNG"):
+            folder.cleanup()
+            self.rejected.emit("screenshot_failed")
+            return
+        if self.add_files([path]):
+            self._screenshots[path] = folder
+            self._screenshot_number = number
+        else:
+            folder.cleanup()
+
+    def _clear_screenshots(self):
+        for folder in self._screenshots.values():
+            folder.cleanup()
+        self._screenshots.clear()
+
+    def add_files(self, paths) -> bool:
+        if self._locked or not paths:
+            return False
         # Validate the whole selection before changing an existing draft.
         files = list(self.files)
         try:
@@ -174,8 +251,9 @@ class AttachmentPicker(QWidget):
                 raise UploadError("attachment_too_large")
         except UploadError as error:
             self.rejected.emit(str(error))
-            return
+            return False
         self._replace(tuple(files))
+        return True
 
     def _remove(self, file):
         if not self._locked:
@@ -186,20 +264,27 @@ class AttachmentPicker(QWidget):
             self._replace(())
 
     def _replace(self, files):
-        for row in self.rows:
-            self.layout().removeWidget(row)
-            row.hide()
-            row.deleteLater()
-        self.rows.clear()
+        # Adding and removing files preserves order. Keep existing thumbnails decoded.
+        rows = dict(zip(self.files, self.rows))
+        for file in self.files:
+            if file not in files:
+                row = rows.pop(file)
+                self.layout().removeWidget(row)
+                row.hide()
+                row.deleteLater()
+                if folder := self._screenshots.pop(file.path, None):
+                    folder.cleanup()
         self.files = files
-        self.prepared = ()
+        if not files:
+            self._screenshot_number = 0
         for file in files:
-            row = _FileRow(file)
-            row.remove.clicked.connect(lambda _, f=file: self._remove(f))
-            self.layout().addWidget(row)
-            self.rows.append(row)
-        self._refresh_heading()
-        self.show_status()
+            if file not in rows:
+                row = _FileRow(file)
+                row.remove.clicked.connect(lambda _, f=file: self._remove(f))
+                self.layout().addWidget(row)
+                rows[file] = row
+        self.rows = [rows[file] for file in files]
+        self.set_prepared()
         self.changed.emit()
 
     def set_prepared(self, files=()):

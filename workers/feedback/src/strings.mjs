@@ -114,6 +114,12 @@ export const strings = {
   linkHelp: ['分享链接会在 Issue 中公开。', 'Anyone reading the issue can see this link.', '共有リンクは Issue に公開されます。'],
   fill: ['填入当前系统', 'Fill in current OS', '現在の OS を入力'],
   privateFiles: ['私有附件', 'Private files', '非公開の添付ファイル'],
+  pasteHint: [
+    '点击此处，按 {n} 粘贴截图',
+    'Click here and press {n} to paste a screenshot',
+    'ここをクリックし、{n} でスクリーンショットを貼り付け',
+  ],
+  screenshot: ['截图_{n}', 'Screenshot_{n}', 'スクリーンショット_{n}'],
   limits: [
     '拖入或选择文件，最多 5 个，共 80 MiB。图片每张限 10 MiB，ZIP 限 50 MiB。超过 50 MiB 的 MP4 会在本机压缩。',
     'Drop or select up to 5 files, 80 MiB total. Images up to 10 MiB each, ZIP up to 50 MiB. Larger MP4s are compressed on this device.',
