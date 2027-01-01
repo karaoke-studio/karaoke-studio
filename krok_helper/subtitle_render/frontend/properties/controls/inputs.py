@@ -1202,6 +1202,11 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
     def _mark_font_catalog_dirty(self) -> None:
         self._font_catalog_dirty = True
 
+    def reload_families(self) -> None:
+        """Rebuild the list now, keeping the selection and emitting no change."""
+        self._font_catalog_dirty = True
+        self._refresh_font_catalog()
+
     def _refresh_font_catalog(self) -> None:
         if not self._font_catalog_dirty:
             return

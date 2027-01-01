@@ -49,6 +49,7 @@ from qfluentwidgets import (  # noqa: E402
     SegmentedWidget,
     SpinBox,
     SubtitleLabel,
+    ToolButton,
     TransparentToolButton,
 )
 
@@ -1355,6 +1356,101 @@ def test_font_combo_retains_chinese_inheritance_entry(monkeypatch, qapp):
 
     assert combo.itemText(0) == "跟随主文字（0）"
     assert combo.itemText(1) == "游明朝"
+
+
+def test_reload_button_adds_new_families_without_changing_the_style(monkeypatch, qapp):
+    from krok_helper.subtitle_render.n3 import system_font_inventory
+
+    families = ["Alpha", "Beta"]
+    monkeypatch.setattr(pp, "n3_font_families", lambda: tuple(families), raising=False)
+    monkeypatch.setattr(
+        pp,
+        "canonicalize_n3_font_family",
+        lambda name: name if name in families else None,
+        raising=False,
+    )
+    panel = PropertyPanel()
+    panel.set_style(replace(panel._style, font_family="Late", font_family_latin="Beta"))
+    assert panel._font_combo.currentIndex() == -1
+    assert panel._font_latin_combo.currentText() == "Beta"
+    emitted = []
+    panel.styleChanged.connect(emitted.append)
+    reloads = []
+
+    def reload():
+        reloads.append(1)
+        families.append("Late")
+        return True
+
+    monkeypatch.setattr(system_font_inventory, "reload_system_fonts", reload)
+    buttons = [
+        button
+        for button in panel.findChildren(ToolButton)
+        if button.accessibleName() == "重新载入系统字体"
+    ]
+    assert len(buttons) == 4
+
+    buttons[0].click()
+
+    assert reloads == [1]
+    assert panel._font_combo.currentText() == "Late"
+    assert panel._font_latin_combo.currentText() == "Beta"
+    assert panel._ruby_font_combo.findText("Late") >= 0
+    assert panel._ruby_font_combo.is_inherited()
+    assert emitted == []
+    assert QApplication.overrideCursor() is None
+    panel.deleteLater()
+
+
+def test_reload_refreshes_visible_samples_and_follow_caption(monkeypatch, qapp):
+    from krok_helper.subtitle_render.engine.text.font_capabilities import clear_capabilities_cache
+    from krok_helper.subtitle_render.frontend.properties.controls.skia_thumbnail_service import (
+        SkiaThumbnailSlot,
+    )
+    from krok_helper.subtitle_render.n3 import system_font_inventory
+
+    def reload():
+        clear_capabilities_cache()
+        return True
+
+    monkeypatch.setattr(system_font_inventory, "reload_system_fonts", reload)
+    requests = {}
+
+    def record(slot, key, build_clip):
+        requests[slot] = key
+
+    monkeypatch.setattr(SkiaThumbnailSlot, "show", record)
+    panel = PropertyPanel()
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.resize(950, 740)
+    panel.set_style(replace(panel._style, font_family_latin=None))
+    panel.show()
+    editor = panel._role_editor
+    editor.set_mode("font")
+    editor._pick(1, "main", "text")
+    editor.open_sample_window()
+    window = editor._sample_window
+    try:
+        QTest.qWait(80)
+        slots = [sample.picture for sample in editor.canvas.samples.values()]
+        slots.append(window.canvas._skia)
+        before = {slot: requests[slot] for slot in slots}
+        requests.clear()
+        caption = panel._font_latin_combo.text()
+        assert caption.startswith("跟随 · ")
+        emitted = []
+        panel.styleChanged.connect(emitted.append)
+
+        panel._reload_system_fonts()
+        QTest.qWait(80)
+
+        assert panel._font_latin_combo.text() == caption
+        assert all(requests[slot] != before[slot] for slot in slots)
+        assert not emitted
+    finally:
+        window.close()
+        panel.close()
+        panel.deleteLater()
 
 
 class _FontMigrationSettingsProvider:

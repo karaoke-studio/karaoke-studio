@@ -6,7 +6,8 @@ from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import CheckBox
+from qfluentwidgets import CheckBox, ToolButton
+from qfluentwidgets import FluentIcon as FIF
 
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
     WheelFocusedComboBox,
@@ -20,7 +21,7 @@ from krok_helper.subtitle_render.frontend.properties.controls.layout import (
 from krok_helper.subtitle_render.domain.models import MAX_FONT_EMBOLDEN_PX, RUBY_FONT_SIZE_PCT_MAX
 from krok_helper.subtitle_render.frontend.properties.pages.timing import timing_spin
 from krok_helper.subtitle_render.settings.role_fonts import RoleFontHistory
-from ..text import bind, caption
+from ..text import bind, caption, icon_tip
 
 
 FONT_SIZE_MAX_PX = 4096
@@ -252,7 +253,19 @@ class RoleFontSettingsPageBuilder:
             )
             host._italic_check = italic_check
 
-        layout.addWidget(property_field("字体", font_combo))
+        # 运行期间装入的字体（例如用字体加载器临时挂载）不会自动出现在列表里。
+        font_row = QWidget(page)
+        font_row.setFixedHeight(_COMPACT_CONTROL_HEIGHT)
+        font_row_layout = QHBoxLayout(font_row)
+        font_row_layout.setContentsMargins(0, 0, 0, 0)
+        font_row_layout.setSpacing(4)
+        reload_button = ToolButton(FIF.SYNC, font_row)
+        reload_button.setFixedSize(_COMPACT_CONTROL_HEIGHT, _COMPACT_CONTROL_HEIGHT)
+        icon_tip(reload_button, "重新载入系统字体")
+        reload_button.clicked.connect(lambda _checked=False: host._reload_system_fonts())
+        font_row_layout.addWidget(font_combo, 1)
+        font_row_layout.addWidget(reload_button)
+        layout.addWidget(property_field("字体", font_row))
         row = QWidget(page)
         row_layout = QGridLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
