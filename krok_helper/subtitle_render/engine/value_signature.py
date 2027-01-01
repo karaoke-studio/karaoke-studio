@@ -7,6 +7,7 @@ from threading import get_ident, main_thread
 from typing import Hashable
 
 from krok_helper.subtitle_render.domain.models import (
+    SCANLINE_SHAPE_FIELDS,
     SHADOW_BEFORE_FIELDS, STROKE_BLUR_FIELDS, STROKE_BEFORE_BLUR_FIELDS,
 )
 from krok_helper.subtitle_render.domain.timing import GuideSymbol
@@ -115,6 +116,7 @@ _LYRIC_LAYOUT_EXCLUDED_STYLE_FIELDS = _LYRIC_LAYOUT_TITLE_ONLY_EXCLUDED_STYLE_FI
     "scanline_effect_count",
     "scanline_effect_speed_pct",
     "scanline_shape",
+    *SCANLINE_SHAPE_FIELDS,
     "scanline_image_path",
     "scanline_image_band_enabled",
     "scanline_image_offset_x_px",

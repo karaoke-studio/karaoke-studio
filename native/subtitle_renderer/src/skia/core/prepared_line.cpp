@@ -394,10 +394,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     };
     std::vector<State> states;
     states.reserve(line.cells.size());
-    // Slow rebounds can overlap. Limit ruby lookups to moving cells and
-    // attach the custom scanline only to the cell that is still wiping.
+    // Slow rebounds can overlap. Limit ruby lookups to moving cells.
     std::size_t puddingBegin = line.cells.size(), puddingEnd = 0;
-    std::optional<std::size_t> posedFront;
     bool movingRoleFront = false;
     SkRect posedGlowInk = SkRect::MakeEmpty();
 
@@ -405,16 +403,11 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         const auto& cell = paintCells[index];
         auto& state = states.emplace_back(cellAt(index, tMs, utopia, characterFrame));
         const auto& transform = state.transform;
-        if (state.rolePose && transform.transformed) {
-            if (tMs >= wipeStart(cell) && tMs < wipeEnd(cell)) {
-                movingRoleFront = true;
-                if (!posedFront) posedFront = index;
-            }
-        }
+        if (state.rolePose && transform.transformed && tMs >= wipeStart(cell) && tMs < wipeEnd(cell))
+            movingRoleFront = true;
         if ((state.rolePudding && transform.transformed) || (!state.rolePose && puddingPose(transform, tMs, utopia))) {
             puddingBegin = std::min(puddingBegin, index);
             puddingEnd = index + 1;
-            if (tMs < wipeEnd(cell) && !posedFront) posedFront = index;
         }
         if (!cell.bitmap && transform.transformed && transform.opacity > 0
             && (state.rolePose || (hasRoles && (line.roleEffects[index].wave > 0.f || line.roleEffects[index].shine > 0.f))
@@ -1312,14 +1305,17 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                 }
             });
     }
+    const auto scanlineFronts = line.scanline.frontsAt(line.cells, tMs, line.inkStart);
     std::optional<SkAutoCanvasRestore> pulseLayer;
-    if (line.scanline.energyPulse && !line.bodyInk.isEmpty() && std::ranges::any_of(line.cells,
-        [&](const auto& cell) { return line.scanline.sweeping(cell, tMs); })) {
-        if (const auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
-            // 只让当前正文锋面鼓起。上方注音保留自己的高亮与位置，换字间隙不残留波峰。
+    if (line.scanline.energyPulse && !line.bodyInk.isEmpty()) {
+        std::vector<float> peaks;
+        for (const auto& front : scanlineFronts)
+            if (line.scanline.sweeping(line.cells[front.cell], tMs)) peaks.push_back(front.edge);
+        if (!peaks.empty()) {
+            // 只让正在走字的正文鼓起，停顿时不保留波峰。
             pulseLayer.emplace(&canvas, false);
             SkPaint paint;
-            paint.setImageFilter(energyPulseFilter(*front, line.scanline.halfWidth, line.bodyInk, line.vertical));
+            paint.setImageFilter(energyPulseFilter(peaks, line.scanline.halfWidth, line.bodyInk, line.vertical));
             canvas.saveLayer(nullptr, &paint);
         }
     }
@@ -1360,43 +1356,50 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     if ((!characterFrame.active() || (characterFrame.leaving() && passToExit)) && line.scanline.shape.guidingStar()
         && !line.bodyInk.isEmpty() && !line.cells.empty()) {
         const auto& star = line.scanline.shape;
-        const int start = wipeStart(line.cells.front()), end = wipeEnd(line.cells.back());
-        const auto sample = [&](int time) -> std::optional<ScanlineShape::StarSample> {
-            if (time < start || time < line.startMs) return std::nullopt;
-            if (time >= end) {
-                if (passToExit && time < line.characterMotion->exitStart())
-                    return ScanlineShape::StarSample{line.characterMotion->guideRest(), 1.f, line.scanline.guideEndpoint(true)};
-                return std::nullopt;
-            }
-            const float attack = line.characterMotion && line.characterMotion->handoff() ? 1.f : float(time - start) / 65.f;
-            const float release = passToExit ? 1.f : float(end - time) / 95.f;
-            const float alpha = std::clamp(std::min(attack, release), 0.f, 1.f);
-            std::size_t restingCell = 0;
-            for (std::size_t i = 0; i < line.cells.size(); ++i) {
-                const auto& cell = line.cells[i];
-                if (cell.path.isEmpty() || time < wipeStart(cell)) continue;
-                restingCell = i;
-                if (time >= wipeEnd(cell)) continue;
-                const bool singing = usesUtopia(time, line.characterFade.side(time, line.startMs, line.endMs));
-                const auto state = cellAt(i, time, singing, {});
-                const float edge = animatedWipe(state, singing)
-                    ? posedEdge(cell, state.transform, time, singing) : state.edge;
-                const float cross = line.characterMotion ? line.characterMotion->guideEdge(line.starEdge, state.progress) : line.starEdge;
-                return ScanlineShape::StarSample{star.starCenter(edge, cross, state.progress, line.vertical),
-                                                 alpha * state.transform.opacity, line.scanline.guideColor(i)};
-            }
-            // Gaps and timed spaces share the flame's resting front, without a bounce.
-            const auto edge = line.scanline.frontAt(line.cells, time, line.inkStart, false);
-            if (!edge) return std::nullopt;
-            return ScanlineShape::StarSample{star.starCenter(*edge, line.starEdge, 0.f, line.vertical), alpha,
-                                             line.scanline.guideColor(restingCell)};
-        };
-        // Once the exit owns the head, let the guide's actual trail fade behind it.
-        if (characterFrame.leaving())
-            star.drawGuide(canvas, line.characterMotion->exitStart() - 1, line.vertical, line.wipeRightToLeft,
-                           sample, characterFrame.exit / CharacterMotion::returnTrailSpan);
-        else
-            star.drawGuide(canvas, tMs, line.vertical, line.wipeRightToLeft, sample);
+        // A separate sampler per run keeps smoothing, colours and trailing
+        // samples on their own clock, even when seeking into an overlap.
+        for (const auto& run : line.scanline.runs) {
+            const int start = run.start, end = run.end;
+            const bool takeEntry = run.first == 0 && line.characterMotion && line.characterMotion->handoff();
+            const bool giveExit = passToExit && run.limit == line.cells.size();
+            if (characterFrame.leaving() && !giveExit) continue;
+            const auto sample = [&](int time) -> std::optional<ScanlineShape::StarSample> {
+                if (time < start || time < line.startMs) return std::nullopt;
+                if (time >= end) {
+                    if (giveExit && time < line.characterMotion->exitStart())
+                        return ScanlineShape::StarSample{line.characterMotion->guideRest(), 1.f, line.scanline.guideEndpoint(true)};
+                    return std::nullopt;
+                }
+                const float attack = takeEntry ? 1.f : float(time - start) / 65.f;
+                const float release = giveExit ? 1.f : float(end - time) / 95.f;
+                const float alpha = std::clamp(std::min(attack, release), 0.f, 1.f);
+                std::size_t restingCell = run.first;
+                for (std::size_t i = run.first; i < run.limit; ++i) {
+                    const auto& cell = line.cells[i];
+                    if (cell.path.isEmpty() || time < wipeStart(cell)) continue;
+                    restingCell = i;
+                    if (time >= wipeEnd(cell)) continue;
+                    const bool singing = usesUtopia(time, line.characterFade.side(time, line.startMs, line.endMs));
+                    const auto state = cellAt(i, time, singing, {});
+                    const float edge = animatedWipe(state, singing)
+                        ? posedEdge(cell, state.transform, time, singing) : state.edge;
+                    const float cross = line.characterMotion ? line.characterMotion->guideEdge(line.starEdge, state.progress) : line.starEdge;
+                    return ScanlineShape::StarSample{star.starCenter(edge, cross, state.progress, line.vertical),
+                                                     alpha * state.transform.opacity, line.scanline.guideColor(i)};
+                }
+                // Gaps and timed spaces share the flame's resting front, without a bounce.
+                const auto edge = line.scanline.frontAt(line.cells, run, time, line.inkStart);
+                if (!edge) return std::nullopt;
+                return ScanlineShape::StarSample{star.starCenter(edge->edge, line.starEdge, 0.f, line.vertical), alpha,
+                                                 line.scanline.guideColor(restingCell)};
+            };
+            // Once the exit owns the head, let the guide's actual trail fade behind it.
+            if (characterFrame.leaving())
+                star.drawGuide(canvas, line.characterMotion->exitStart() - 1, line.vertical, line.wipeRightToLeft,
+                               sample, characterFrame.exit / CharacterMotion::returnTrailSpan);
+            else
+                star.drawGuide(canvas, tMs, line.vertical, line.wipeRightToLeft, sample);
+        }
     }
     drawGlyphPaint();
     // The GPU repaints the sweeping cells after the body.
@@ -1411,10 +1414,8 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
         return poseGlyphShader(paint.scanlineGradients[layer][after], paint.glyphScanline[layer][after],
                                state.animatedInk ? &state.transform.matrix : nullptr);
     };
-    if (utopia || movingRoleFront) {
-        line.scanline.drawPosed(canvas, line.cells, tMs, line.inkStart,
-            [&](std::size_t index) { return line.vertical ? states[index].edge : transformedEdge(index); },
-            [&](std::size_t index) { return states[index].transform.opacity * scanlineAlpha; },
+    if (line.scanline.repaintsGlyphs() && !scanlineFronts.empty() && (utopia || movingRoleFront)) {
+        const auto paintLayer =
             [&](SkCanvas& target, std::size_t index, int layer, bool after, float slice) {
                 const auto& cell = paintCells[index];
                 const auto& state = states[index];
@@ -1446,54 +1447,61 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
                     drawPosedGlyphPath(target, layer < 2 ? stroke->phasePath(after) : cell.path, paint);
                 } else target.drawPath(layer < 2 ? stroke->phasePath(after) : cell.path, paint);
                 paint.setBlender(nullptr);
-            });
-    } else line.scanline.draw(canvas, line.cells, tMs, line.inkStart, line.inkTop,
-                              [&](SkCanvas& target, std::size_t index, bool sung) {
-        const auto& cell = paintCells[index];
-        const auto& state = states[index];
-        const float opacity = state.transform.opacity * scanlineAlpha;
-        if (opacity <= 0) return;
-        // A fading cell composes its outline/body stack before its opacity applies.
-        const int restoreTo = target.getSaveCount();
-        if (opacity < 1.f) target.saveLayerAlphaf(nullptr, opacity);
-        if (state.transform.transformed) {
-            const float pad = line.scanline.solidPad;
-            // The line-wide scanline mask stays within the unposed ink band.
-            target.clipRect(SkRect::MakeLTRB(-1e6f, line.bodyInk.top() - pad, 1e6f, line.bodyInk.bottom() + pad),
-                            SkClipOp::kIntersect, true);
-            if (!state.animatedInk) target.concat(state.transform.matrix);
-        }
-        const auto& body = state.animatedInk ? *state.animatedInk : cell.path;
-        const auto setPaint = [&](int layer, std::uint32_t before, std::uint32_t after) {
-            const auto shader = scanlineShader(cell, state, layer, sung);
-            paint.setShader(shader);
-            paint.setColor(shader ? SK_ColorWHITE : line.scanline.paint.shade(before, after, sung));
-        };
-        for (const bool outer : {true, false}) {
-            const auto& stroke = outer ? cell.outerOutline : cell.outline;
-            if (!stroke || stroke->phaseWidth(sung) <= 0) continue;
-            SkAutoCanvasRestore keep(&target, true);
-            if (stroke->protectBody) {
-                target.clipPath(body, SkClipOp::kDifference, true);
-                if (outer && cell.outline) {
-                    const auto inner = state.animatedInk ? cell.outline->phasePath(sung).makeTransform(state.transform.matrix)
-                                                         : cell.outline->phasePath(sung);
-                    target.clipPath(inner, SkClipOp::kDifference, true);
-                }
+            };
+        for (const auto& front : scanlineFronts)
+            line.scanline.drawPosed(canvas, line.cells, tMs, front.run,
+                [&](std::size_t i) { return line.vertical ? states[i].edge : transformedEdge(i); },
+                [&](std::size_t i) { return states[i].transform.opacity * scanlineAlpha; }, paintLayer);
+    } else if (line.scanline.repaintsGlyphs() && !scanlineFronts.empty()) {
+        const auto paintCell = [&](SkCanvas& target, std::size_t index, bool sung) {
+            const auto& cell = paintCells[index];
+            const auto& state = states[index];
+            const float opacity = state.transform.opacity * scanlineAlpha;
+            if (opacity <= 0) return;
+            // A fading cell composes its outline/body stack before its opacity applies.
+            const int restoreTo = target.getSaveCount();
+            if (opacity < 1.f) target.saveLayerAlphaf(nullptr, opacity);
+            if (state.transform.transformed) {
+                const float pad = line.scanline.solidPad;
+                // The line-wide scanline mask stays within the unposed ink band.
+                target.clipRect(SkRect::MakeLTRB(-1e6f, line.bodyInk.top() - pad, 1e6f, line.bodyInk.bottom() + pad),
+                                SkClipOp::kIntersect, true);
+                if (!state.animatedInk) target.concat(state.transform.matrix);
             }
-            paint.setMaskFilter(stroke->blur[sung]);
-            setPaint(outer ? 0 : 1, stroke->before, stroke->after);
-            if (!state.animatedInk) target.drawPath(stroke->phasePath(sung), paint);
-            else if (stroke->protectBody) target.drawPath(stroke->phasePath(sung).makeTransform(state.transform.matrix), paint);
-            else drawFixedOutline(target, body, paint, stroke->phaseWidth(sung));
-        }
-        paint.setMaskFilter(nullptr);
-        setPaint(2, cell.before, cell.after);
-        if (state.transform.transformed) drawPosedGlyphPath(target, body, paint);
-        else target.drawPath(body, paint);
-        paint.setShader(nullptr);
-        target.restoreToCount(restoreTo);
-    });
+            const auto& body = state.animatedInk ? *state.animatedInk : cell.path;
+            const auto setPaint = [&](int layer, std::uint32_t before, std::uint32_t after) {
+                const auto shader = scanlineShader(cell, state, layer, sung);
+                paint.setShader(shader);
+                paint.setColor(shader ? SK_ColorWHITE : line.scanline.paint.shade(before, after, sung));
+            };
+            for (const bool outer : {true, false}) {
+                const auto& stroke = outer ? cell.outerOutline : cell.outline;
+                if (!stroke || stroke->phaseWidth(sung) <= 0) continue;
+                SkAutoCanvasRestore keep(&target, true);
+                if (stroke->protectBody) {
+                    target.clipPath(body, SkClipOp::kDifference, true);
+                    if (outer && cell.outline) {
+                        const auto inner = state.animatedInk ? cell.outline->phasePath(sung).makeTransform(state.transform.matrix)
+                                                             : cell.outline->phasePath(sung);
+                        target.clipPath(inner, SkClipOp::kDifference, true);
+                    }
+                }
+                paint.setMaskFilter(stroke->blur[sung]);
+                setPaint(outer ? 0 : 1, stroke->before, stroke->after);
+                if (!state.animatedInk) target.drawPath(stroke->phasePath(sung), paint);
+                else if (stroke->protectBody) target.drawPath(stroke->phasePath(sung).makeTransform(state.transform.matrix), paint);
+                else drawFixedOutline(target, body, paint, stroke->phaseWidth(sung));
+            }
+            paint.setMaskFilter(nullptr);
+            setPaint(2, cell.before, cell.after);
+            if (state.transform.transformed) drawPosedGlyphPath(target, body, paint);
+            else target.drawPath(body, paint);
+            paint.setShader(nullptr);
+            target.restoreToCount(restoreTo);
+        };
+        for (const auto& front : scanlineFronts)
+            line.scanline.draw(canvas, line.cells, tMs, front, line.inkTop, paintCell);
+    }
     if (line.hasStrokeFlash)
         for (std::size_t index = 0; index < line.cells.size(); ++index) {
             const auto& cell = paintCells[index];
@@ -1530,7 +1538,7 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     const bool filtered = postFilterRestore || accumulate || historySample;
     const auto drawReadingScanlines = [&] {
         if (!line.scanline.rubyHighlight || !line.scanline.repaintsGlyphs()
-            || !line.scanline.frontAt(line.cells, tMs, line.inkStart)) return;
+            || scanlineFronts.empty()) return;
         for (const auto& group : line.rubyGroups) {
             if (auto role = readingRole(group)) {
                 const float opacity = rubyOpacity(group);
@@ -1577,13 +1585,16 @@ void PreparedScene::drawLine(SkCanvas& canvas, const Line& line, int tMs, bool t
     }
     if (!filtered) drawReadingScanlines();
     if (line.scanline.shape && !line.scanline.shape.guidingStar() && !line.bodyInk.isEmpty()) {
-        if (auto front = line.scanline.frontAt(line.cells, tMs, line.inkStart, false)) {
-            if (posedFront)
-                front = line.vertical ? states[*posedFront].edge : transformedEdge(*posedFront);
+        for (const auto& front : scanlineFronts) {
+            const auto& state = states[front.cell];
+            const bool posed = state.rolePose ? state.transform.transformed : puddingPose(state.transform, tMs, utopia);
+            const float edge = posed && line.scanline.sweeping(line.cells[front.cell], tMs)
+                ? (line.vertical ? state.edge : transformedEdge(front.cell)) : front.edge;
             if (line.scanline.image)
-                line.scanline.image->draw(canvas, tMs, *front, line.bodyInk.centerY(), scanlineAlpha);
+                line.scanline.image->draw(canvas, tMs, edge, line.bodyInk.centerY(), scanlineAlpha);
             else
-                line.scanline.shape.draw(canvas, tMs, *front, line.bodyInk, line.rubyInkTop);
+                line.scanline.shape.withColor(line.scanline.guideColor(front.cell))
+                    .draw(canvas, tMs, edge, line.bodyInk, line.rubyInkTop);
         }
     }
     if (!paintVolumeWithText && line.volumeSignal) drawVolume();

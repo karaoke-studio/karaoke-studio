@@ -124,8 +124,8 @@ def scanline_features(track, style, lines, particle_band_tracks, vertical_singin
         role_motion = (look.scanline_mode == 'role' and look.scanline_geometry_shape == 'band'
                        and (role_fill is None or role_fill.mode in {'solid', 'material'})
                        and line.get('karaoke_anim') == 'none' and not look.lower_ruby_enabled)
-        # Like the GPU, every horizontal line draws its chosen shape in place of
-        # the band, whatever its colour mode, animation, particles or direction.
+        # A horizontal shape can be drawn with or without its text highlight.
+        # Its capability is independent of the selected bar colour and particles.
         solid_shape = look.scanline_geometry_shape != 'band'
         image_during_transition = particle_entry and look.scanline_geometry_shape == 'image'
         shape_with_singing = (solid_shape and has_readings and bool(bursts)

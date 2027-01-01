@@ -320,11 +320,12 @@ struct TextStyle {
     bool postFilterEnabled = false;
     // 画面后期叠加链，按处理顺序排列；只含已启用且强度大于 0 的滤镜。
     std::vector<PostFilterSpec> postFilters;
-    // Scan-line shape: "band" draws the highlight band; "flame" / "bubble"
-    // replace it with a procedural fire / bubble column at the wipe front;
-    // "image" overlays a user image asset (see scanlineImage* below).
+    // Procedural shape settings are independent of the glyph highlight.
     std::string scanlineShape = "band";
     bool scanlineEnergyPulse = false;
+    std::string scanlineShapeColorMode = "inherit";
+    PaintStyle scanlineShapePaint;
+    bool scanlineShapeBandEnabled = true;
     // 自定义图片形态（scanlineShape == "image"）：素材绝对路径（Python 侧
     // 已做「绝对路径 → 工程目录回退」解析，解析不到发空串=素材缺失，
     // 渲染端回退普通高亮带）。(mtime, size) 失效签名同 litImage* 口径，

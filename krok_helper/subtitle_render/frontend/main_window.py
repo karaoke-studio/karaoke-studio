@@ -389,6 +389,7 @@ from krok_helper.subtitle_render.serialization.timing import (
     subtitle_loading_settings_to_dict,
 )
 from krok_helper.subtitle_render.domain.models import (
+    SCANLINE_SHAPE_FIELDS,
     SHADOW_BEFORE_FIELDS, STROKE_BLUR_FIELDS, STROKE_BEFORE_BLUR_FIELDS,
     assign_role_to_title_rows,
     DEFAULT_EXPORT_NAME_TEMPLATE,
@@ -1005,6 +1006,7 @@ _RENDER_ONLY_ANIM_STYLE_FIELDS: frozenset[str] = frozenset({
     "scanline_effect_life_min_ms",
     "scanline_effect_life_max_ms",
     "scanline_shape",
+    *SCANLINE_SHAPE_FIELDS,
     "scanline_effect_color_mode",
     "scanline_effect_color",
     "scanline_effect_color2",

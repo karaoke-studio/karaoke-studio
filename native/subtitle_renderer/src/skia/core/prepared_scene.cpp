@@ -416,6 +416,7 @@ PreparedScene::PreparedScene(const ResolvedSubtitleInput& input)
             const float end = line.vertical ? ink.bottom() : ink.right();
             line.bitmapLineFrontOrigin = line.wipeRightToLeft ? end : start;
         }
+        line.scanline.prepareRuns(line.cells);
         const bool radialBlur = std::ranges::any_of(line.postFilters.filters, [](const auto& filter) {
             return filter.kind == PostFilterKind::RadialBlur && filter.active();
         });

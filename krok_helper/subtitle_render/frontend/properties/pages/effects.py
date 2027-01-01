@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
@@ -23,6 +23,7 @@ from krok_helper.subtitle_render.domain.timing import (
 )
 from krok_helper.subtitle_render.domain.models import (
     GLOBAL_ANIMATION_MAX_MS,
+    SCANLINE_COLOR_SHAPES,
     LINE_BAND_SCALE_MAX,
     LINE_BAND_SCALE_MIN,
     PUDDING_SPEED_MAX,
@@ -33,6 +34,7 @@ from krok_helper.subtitle_render.domain.models import (
     ZOOM_PULSE_PEAK_PCT_MIN,
 )
 from .cell_effects import InheritableParameter, zoom_curve_combo
+from krok_helper.subtitle_render.frontend.properties.color_controls import ColorButton
 from krok_helper.subtitle_render.frontend.properties.controls.effect_preview import (
     directional_blur_angle_label,
     install_scanline_blend_hover,
@@ -95,6 +97,15 @@ SCANLINE_SHAPE_OPTIONS = (
     ("引路星", "guiding_star"),
     ("自定义图片", "image"),
 )
+
+
+class ScanlineShapeControls(NamedTuple):
+    group: EffectGroup
+    mode: WheelFocusedComboBox
+    color: ColorButton
+    role: WheelFocusedComboBox
+    band: CheckBox
+
 
 class EffectsPropertyPageBuilder:
     """Build effect controls while leaving style transitions with the host."""
@@ -522,7 +533,7 @@ class EffectsPropertyPageBuilder:
             ("借用角色颜色", "role"),
         ):
             add_choice(host._scanline_mode_combo, label, value)
-        bind(host._scanline_mode_combo.setToolTip, "自带颜色：当前形态原本的颜色；自选颜色：用旁边选的颜色，烈焰棒、水泡和引路星的内层会自动提亮；"
+        bind(host._scanline_mode_combo.setToolTip, "自带颜色使用白色高亮带，自选颜色使用旁边选的颜色。"
             "跟随歌词：提亮锋面两侧的颜色，或整条使用本行唱前、唱后的颜色；"
             "借用角色颜色：使用所选角色唱后的颜色，渐变取首尾两色，图片取平均色。")
         host._scanline_mode_combo.currentIndexChanged.connect(
@@ -560,7 +571,7 @@ class EffectsPropertyPageBuilder:
         host._scanline_color_btn = host._color_button(
             "scanline_color", getattr(host._style, "scanline_color", "#FFFFFF")
         )
-        bind(host._scanline_color_btn.setToolTip, "扫字线的颜色。烈焰棒、水泡和引路星用它画外沿，内层会自动提亮。")
+        bind(host._scanline_color_btn.setToolTip, "文字高亮带的颜色。选择「跟随扫字线」的形态也会使用这个颜色。")
         host._scanline_shape_combo = self._combo(
             host._scanline_section,
             SCANLINE_SHAPE_OPTIONS,
@@ -779,8 +790,12 @@ class EffectsPropertyPageBuilder:
         style.add("扫字线形态", host._scanline_shape_combo)
         style.add("应用范围", host._scanline_scope_row)
         style.add("混合模式", host._scanline_blend_row)
+        host._scanline_shape_controls = {
+            key: self._make_scanline_shape_controls(scanline.group(label), key)
+            for label, key in SCANLINE_SHAPE_OPTIONS if key in SCANLINE_COLOR_SHAPES
+        }
         self._fill_scanline_image_group(scanline.group("图片"))
-        color = scanline.group("颜色")
+        color = scanline.group("扫字线颜色")
         color.add("颜色来源", host._scanline_mode_combo)
         color.add("颜色", host._scanline_color_btn)
         color.add("亮度", host._scanline_brightness_spin)
@@ -1323,6 +1338,30 @@ class EffectsPropertyPageBuilder:
         button = factory(model_field, getattr(host._style, model_field))
         setattr(host, attribute, button)
         return add(label, button)
+
+    def _make_scanline_shape_controls(self, group: EffectGroup, shape: str) -> ScanlineShapeControls:
+        host = self._host
+        prefix = f"scanline_{shape}_"
+        mode = self._combo(group, (
+            ("跟随扫字线", "inherit"),
+            ("自带颜色", "default"),
+            ("自选颜色", "color"),
+            ("跟随歌词 · 唱前颜色", "follow_before"),
+            ("跟随歌词 · 唱后颜色", "follow_after"),
+            ("借用角色颜色", "role"),
+        ), prefix + "color_mode", force_global=True)
+        group.add("颜色来源", mode)
+        bind(mode.setToolTip, "跟随扫字线时沿用下方的配色。其他选项只改变当前形态的颜色。")
+        color = host._global_color_button(prefix + "color", getattr(host._style, prefix + "color"))
+        group.add("颜色", color)
+        role = self._combo(group, (), prefix + "role_name", force_global=True)
+        group.add("角色", role)
+        band = caption(CheckBox("同时绘制文字高亮扫字线", group))
+        bind(band.setToolTip, "关闭后保留当前形态和锋面粒子，隐藏歌词和注音上的高亮带。")
+        band.toggled.connect(lambda checked: host._update_style(_force_global=True, **{prefix + "band_enabled": checked}))
+        group.add(None, band, wide=True)
+        group.hide()
+        return ScanlineShapeControls(group, mode, color, role, band)
 
     def _fill_scanline_image_group(self, group: EffectGroup) -> None:
         """自定义图片形态的专属配置组：仅形态选「自定义图片」时显示。

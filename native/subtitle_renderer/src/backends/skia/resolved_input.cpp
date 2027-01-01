@@ -87,11 +87,37 @@ std::uint32_t argb(const RgbaColor& c) {
 
 // Reuse the body paint resolved for the active role, including its gradient
 // domain. A borrowed role keeps its own fill across the entire line.
-void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const TextLine& source, const PaintStyle* borrowed,
-                        const sk_sp<SkShader>& roleShader, float pad, const SkRect& canvasBounds) {
+void prepareShapeColors(::subtitle::skia::ResolvedLine& line, const TextLine& source, const TextStyle& style,
+                        const sk_sp<SkShader>& roleShader, float pad, const SkRect& canvasBounds,
+                        SkiaImageFillCache& imageCache) {
     auto& band = line.scanline;
+    if (!band.shape) return;
+    const auto& mode = style.scanlineShapeColorMode;
+    const bool inherit = mode == "inherit";
+    const bool follow = mode == "follow_before" || mode == "follow_after";
     const auto& paint = band.paint;
-    if (!band.shape.guidingStar() || (!borrowed && paint.mode == ::subtitle::skia::ScanlineColorMode::Color)) return;
+    const PaintStyle* borrowed = nullptr;
+    if (inherit) {
+        // Keep the original shape palettes, including automatic guide-star colour changes.
+        if (!band.shape.guidingStar()) return;
+        if (style.scanlineMode == "role" && isGradientMode(style.scanlineRolePaint.mode))
+            borrowed = &style.scanlineRolePaint;
+        else if (paint.mode == ::subtitle::skia::ScanlineColorMode::Color) return;
+    } else if (mode == "role") {
+        borrowed = &style.scanlineShapePaint;
+    } else if (!follow) return;
+
+    auto borrowedShader = roleShader;
+    if (!inherit && borrowed) {
+        if (borrowed->mode == "image")
+            borrowedShader = imageCache.fill(*borrowed, 1.f).shaderAt(SkMatrix::I());
+        else if (isGradientMode(borrowed->mode)) {
+            SkRect ink = SkRect::MakeEmpty();
+            for (const auto& cell : line.cells) ink.join(cell.path.computeTightBounds());
+            if (!ink.isEmpty())
+                borrowedShader = ::subtitle::skia::lineGradient(*borrowed, ink, pad, canvasBounds);
+        } else return;  // Solid roles already set the shape palette.
+    }
     auto& colors = band.guideColors;
     colors.reserve(line.cells.size());
     const auto roleAt = [&](std::size_t index) {
@@ -104,9 +130,15 @@ void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const TextLine& so
         const auto* role = cell.bodyPaintIndex < 0 ? nullptr : &line.roleBodyPaints.at(cell.bodyPaintIndex);
         const auto shader = [&](bool sung) -> sk_sp<SkShader> {
             if (borrowed) {
-                if (borrowed->gradientSpace == "glyph")
+                if (borrowed->gradientSpace == "glyph" && isGradientMode(borrowed->mode))
                     return ::subtitle::skia::lineGradient(*borrowed, ink, pad, canvasBounds);
-                return roleShader;
+                return borrowedShader;
+            }
+            if (follow) {
+                const bool after = mode == "follow_after";
+                const auto& image = (role ? role->images : line.images).body[after];
+                if (image) return image.shaderAt(SkMatrix::I());
+                return role ? role->gradients[after] : (after ? line.afterGradient : line.beforeGradient);
             }
             const auto& image = (role ? role->images : line.images).body[paint.sourceAfter(sung)];
             if (image) return image.shaderAt(SkMatrix::I());
@@ -115,10 +147,14 @@ void prepareGuideColors(::subtitle::skia::ResolvedLine& line, const TextLine& so
         const auto brush = [&](bool sung) {
             SkPaint fill;
             fill.setShader(shader(sung));
-            if (!fill.getShader()) fill.setColor(paint.shade(cell.before, cell.after, sung));
+            if (!fill.getShader()) {
+                if (follow) fill.setColor(mode == "follow_after" ? cell.after : cell.before);
+                else if (borrowed && !inherit) fill.setColor(argb(borrowed->color));
+                else fill.setColor(paint.shade(cell.before, cell.after, sung));
+            }
             return fill;
         };
-        average.addGlyph(ink, line.vertical, brush(true), paint.splitAtFront() ? std::optional{brush(false)} : std::nullopt);
+        average.addGlyph(ink, line.vertical, brush(true), inherit && paint.splitAtFront() ? std::optional{brush(false)} : std::nullopt);
     };
     for (std::size_t first = 0; first < line.cells.size();) {
         std::size_t last = first + 1;
@@ -658,15 +694,19 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 for (const auto& cell : line.chars) lastCharEnd = std::max(lastCharEnd, cell.endMs);
                 const auto color = prepared.scanline.paint.shade(argb(style.beforeFillPaint.color),
                                                                 argb(style.afterFillPaint.color), true);
-                const RgbaColor base{std::uint8_t(color >> 16), std::uint8_t(color >> 8),
-                                     std::uint8_t(color), std::uint8_t(color >> 24)};
+                const auto& shapeMode = style.scanlineShapeColorMode;
+                const bool builtin = shapeMode == "default" || (shapeMode == "inherit" && style.scanlineMode == "default");
+                RgbaColor base{std::uint8_t(color >> 16), std::uint8_t(color >> 8),
+                               std::uint8_t(color), std::uint8_t(color >> 24)};
+                if (shapeMode == "color" || shapeMode == "role") base = style.scanlineShapePaint.color;
+                prepared.scanline.showBand = style.scanlineShapeBandEnabled;
                 prepared.scanline.shape = ::subtitle::skia::ScanlineShape::make(
                     style.scanlineShape, base, style.scanlineWidth, style.fontSize,
                     line.displayWindows[0].startMs, line.displayWindows[0].endMs, lastCharEnd);
-                if (style.scanlineMode == "default" && prepared.scanline.shape.guidingStar()) {
+                if (builtin && prepared.scanline.shape.guidingStar()) {
                     prepared.scanline.shape.outer = {255, 161, 39, 255};
                     prepared.scanline.shape.inner = {255, 226, 131, 255};
-                } else if (style.scanlineMode == "default") {
+                } else if (builtin) {
                     const bool flame = style.scanlineShape == "flame";
                     prepared.scanline.shape.outer = flame ? RgbaColor{232, 58, 18, 255} : RgbaColor{143, 211, 255, 255};
                     prepared.scanline.shape.inner = flame ? RgbaColor{255, 176, 46, 255} : RgbaColor{242, 248, 255, 255};
@@ -1200,8 +1240,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                     !scene::skiaParticleKindForTransition(QString::fromStdString(role.exit.effect), false).isEmpty();
         }
         attachGlassShapes(prepared);
-        prepareGuideColors(prepared, line, gradientScanlineRole ? &style.scanlineRolePaint : nullptr,
-                           roleGradient, rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds);
+        prepareShapeColors(prepared, line, style, roleGradient,
+                           rolePaintBounds ? rolePaintBounds->outlinePad : 0.f, canvasBounds, imageCache);
         out.lines.push_back(std::move(prepared));
     }
     return out;

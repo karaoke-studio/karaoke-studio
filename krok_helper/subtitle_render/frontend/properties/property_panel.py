@@ -237,6 +237,8 @@ from krok_helper.subtitle_render.domain.models import (
     Style,
     StyleTimingConfig,
     SCANLINE_GLOBAL_ROLE_KEY,
+    SCANLINE_SHAPE_FIELDS,
+    SCANLINE_SHAPE_ROLES,
     scanline_base_px_from_output,
     scanline_px_for_output,
     signal_offset_base_px_from_output,
@@ -1359,6 +1361,8 @@ class PropertyPanel(ParticleControls, QWidget):
         等输入控件，避免切页瞬间改写用户正在编辑的数值。
         """
         self._scanline_color_btn.set_color(self._style.scanline_color)
+        for key, controls in self._scanline_shape_controls.items():
+            controls.color.set_color(getattr(self._style, f"scanline_{key}_color"))
         self._stroke_flash_color_btn.set_color(self._style.stroke_flash_color)
         fields = PARTICLE_TARGET_FIELDS.get(self._fx_target, {})
         self._fx_color_btn.set_color(
@@ -2280,6 +2284,21 @@ class PropertyPanel(ParticleControls, QWidget):
         self._scanline_effect_combo.setCurrentIndex(
             max(0, self._scanline_effect_combo.findData(effect))
         )
+        for key, controls in self._scanline_shape_controls.items():
+            controls.group.setVisible(key == shape)
+            if key != shape:
+                continue
+            controls.group.setEnabled(enabled)
+            prefix = f"scanline_{key}_"
+            source = getattr(self._style, prefix + "color_mode")
+            with QSignalBlocker(controls.mode), QSignalBlocker(controls.band):
+                controls.mode.setCurrentIndex(max(0, controls.mode.findData(source)))
+                controls.band.setChecked(getattr(self._style, prefix + "band_enabled"))
+            controls.color.setVisible(source == "color")
+            controls.color.set_color(getattr(self._style, prefix + "color"))
+            controls.role.setVisible(source == "role")
+            if source == "role":
+                self._refresh_role_source_combo(controls.role, getattr(self._style, prefix + "role_name") or "")
         self._sync_scanline_image_controls(enabled)
 
     def _sync_scanline_image_controls(self, enabled: bool) -> None:
@@ -2404,6 +2423,9 @@ class PropertyPanel(ParticleControls, QWidget):
                     getattr(self, attribute),
                     str(getattr(self._style, field, None) or ""),
                 )
+        for key, controls in getattr(self, "_scanline_shape_controls", {}).items():
+            if controls.mode.currentData() == "role":
+                self._refresh_role_source_combo(controls.role, getattr(self._style, f"scanline_{key}_role_name") or "")
         self._refresh_fx_particle_role_combo()
 
     def _refresh_role_source_combo(
@@ -7323,6 +7345,7 @@ class PropertyPanel(ParticleControls, QWidget):
             "scanline_effect_size_pct",
             "scanline_effect_count",
             "scanline_shape",
+            *SCANLINE_SHAPE_FIELDS,
             "scanline_image_path",
             "scanline_image_band_enabled",
             "scanline_image_offset_x_px",
@@ -7408,29 +7431,16 @@ class PropertyPanel(ParticleControls, QWidget):
             changes["lower_ruby_style"] = lower_style_snapshot(self._style)
         if self._route_timing_scope_changes(changes):
             return
-        # 切到「复用配色方案」时补一个默认来源：优先第一个角色（多数项目
-        # 的直觉选择），没有角色的项目落到恒在的「全局默认」；避免模式已
-        # 切而名字仍悬空（渲染回退白色）。
-        if (
-            changes.get("scanline_mode") == "role"
-            and "scanline_role_name" not in changes
-            and not getattr(self._style, "scanline_role_name", None)
-        ):
-            role_names = [
-                name
-                for name in self._role_controller.names
-                if name not in {TITLE_SCHEME_NAME, SCANLINE_GLOBAL_ROLE_KEY}
-            ]
-            changes["scanline_role_name"] = (
-                role_names[0] if role_names else SCANLINE_GLOBAL_ROLE_KEY
-            )
-        # 三类粒子颜色「复用配色方案」同理补默认来源（悬空时渲染端回退
-        # 备用颜色，但 UI 不留空选择）。
+        # 扫字线、形态和粒子切到角色颜色时，优先选择第一个角色，没有则使用全局默认。
         role_names = [
             name
             for name in self._role_controller.names
             if name not in {TITLE_SCHEME_NAME, SCANLINE_GLOBAL_ROLE_KEY}
         ]
+        for name_field, mode_field in (("scanline_role_name", "scanline_mode"), *SCANLINE_SHAPE_ROLES.items()):
+            if (changes.get(mode_field) == "role" and name_field not in changes
+                    and not getattr(self._style, name_field)):
+                changes[name_field] = role_names[0] if role_names else SCANLINE_GLOBAL_ROLE_KEY
         for target_fields in PARTICLE_TARGET_FIELDS.values():
             mode_field = target_fields.get("mode")
             name_field = target_fields.get("role")

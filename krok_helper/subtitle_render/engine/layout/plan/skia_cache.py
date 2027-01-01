@@ -3,6 +3,7 @@ from collections import OrderedDict
 from dataclasses import fields, replace
 
 from krok_helper.subtitle_render.domain.models import (
+    SCANLINE_SHAPE_FIELDS,
     FONT_EMBOLDEN_FIELDS, LYRICS_LAYOUT_FIELDS, STROKE_BEFORE_FIELDS, STROKE_BEFORE_BLUR_FIELDS,
     SHADOW_BEFORE_FIELDS, STROKE_BLUR_FIELDS, Style, SubtitleStyleScheme,
 )
@@ -24,6 +25,7 @@ from .orchestrator import _rebind_plan_line_styles
 # In particular, stroke widths, font slots, ruby spacing and signal dimensions
 # remain inputs (inline volume columns reserve space in the Skia layout).
 _DRAW_FIELDS = frozenset((
+    *SCANLINE_SHAPE_FIELDS,
     *FONT_EMBOLDEN_FIELDS, *STROKE_BLUR_FIELDS, *STROKE_BEFORE_BLUR_FIELDS, *SHADOW_BEFORE_FIELDS,
 )) | frozenset('''
     base_color fill_color fill_gradient_enabled fill_gradient_start_color

@@ -217,17 +217,18 @@ SCANLINE_EFFECT_KINDS: frozenset[str] = frozenset(
     {"none", "sakura", "feather", "snow", "snow_solid", "star", "note"}
 )
 ScanlineShape = Literal["band", "energy_pulse", "flame", "bubble", "guiding_star", "image"]
-"""扫字线形态：``band`` 普通高亮带；``flame`` 烈焰棒；``bubble`` 水泡；``guiding_star`` 引路星；
-``image`` 自定义图片（2026-10 新增，见 ``scanline_image_*`` 字段组）。
-
-烈焰棒/水泡是**独立形态**，不是普通高亮带的颜色变体：烈焰棒把扫字线本体
-变成一根发光火棒并向两侧喷火舌；水泡从锋面底部发射镂空水泡、围绕扫字线
-上浮。两者都会替换普通高亮带；烈焰棒颜色取扫字线本身的颜色方案，水泡
-固定水蓝/白水感。
-"""
-SCANLINE_SHAPE_KINDS: frozenset[str] = frozenset(
-    {"band", "energy_pulse", "flame", "bubble", "guiding_star", "image"}
+"""普通高亮、能量脉冲、烈焰棒、水泡、引路星和自定义图片。"""
+SCANLINE_COLOR_SHAPES = ("flame", "bubble", "guiding_star")
+SCANLINE_SHAPE_KINDS = frozenset({"band", "energy_pulse", "image", *SCANLINE_COLOR_SHAPES})
+SCANLINE_SHAPE_FIELDS = tuple(
+    f"scanline_{shape}_{setting}"
+    for shape in SCANLINE_COLOR_SHAPES
+    for setting in ("color_mode", "color", "role_name", "band_enabled")
 )
+SCANLINE_SHAPE_ROLES = {
+    f"scanline_{shape}_role_name": f"scanline_{shape}_color_mode"
+    for shape in SCANLINE_COLOR_SHAPES
+}
 LitAppearanceMode = Literal["custom", "auto", "role"]
 """指示灯外观模式：``custom`` 手动逐项设置；``auto`` 大小自动跟随主文字
 字号，矢量灯走主文字装饰管线（见 :func:`resolve_lit_appearance`）；
@@ -1747,13 +1748,21 @@ class Style:
     """扫字线粒子的取色层级（仅来源配色四档生效）。"""
 
     scanline_shape: ScanlineShape = "band"
-    """扫字线形态：普通高亮带 / 烈焰棒 / 水泡 / 自定义图片（见
-    :data:`SCANLINE_SHAPE_KINDS`）。
+    """形态只参与绘制。每种程序化形态分别记住颜色来源、色值、角色和文字高亮开关。"""
 
-    烈焰棒/水泡是独立形态并**替换**普通高亮带；烈焰棒颜色沿用扫字线颜色
-    方案，水泡从锋面底部发射、固定水蓝白水感。纯绘制参数，不参与布局推导。
-    自定义图片在走字锋面上叠加用户图片（动图逐帧播放），叠加层不参与
-    utopia/整字放大变换与布局防重叠统计。"""
+    # inherit 保留旧工程的取色行为（包括角色渐变与引路星换色）。
+    scanline_flame_color_mode: str = field(default="inherit", kw_only=True)
+    scanline_flame_color: str = field(default="#E83A12", kw_only=True)
+    scanline_flame_role_name: Optional[str] = field(default=None, kw_only=True)
+    scanline_flame_band_enabled: bool = field(default=True, kw_only=True)
+    scanline_bubble_color_mode: str = field(default="inherit", kw_only=True)
+    scanline_bubble_color: str = field(default="#8FD3FF", kw_only=True)
+    scanline_bubble_role_name: Optional[str] = field(default=None, kw_only=True)
+    scanline_bubble_band_enabled: bool = field(default=True, kw_only=True)
+    scanline_guiding_star_color_mode: str = field(default="inherit", kw_only=True)
+    scanline_guiding_star_color: str = field(default="#FFA127", kw_only=True)
+    scanline_guiding_star_role_name: Optional[str] = field(default=None, kw_only=True)
+    scanline_guiding_star_band_enabled: bool = field(default=True, kw_only=True)
 
     scanline_image_path: str = ""
     """自定义图片形态的素材**绝对路径**（支持 png/gif/apng/webp 等含
@@ -3211,6 +3220,25 @@ def legacy_post_filter_mirror(enabled: bool, entries) -> dict:
     }
 
 
+def scanline_shape_setting(key: str, value: object) -> object:
+    """Normalize the same shape options for project loads, presets and live edits."""
+    if key.endswith("_color_mode"):
+        return value if value in ("inherit", "default", "color", "follow_before", "follow_after", "role") else "inherit"
+    if key.endswith("_band_enabled"):
+        return value if isinstance(value, bool) else True
+    if key.endswith("_role_name"):
+        return (value.strip() or None) if isinstance(value, str) else None
+    if isinstance(value, str) and value.startswith(("#", "linear(")):
+        from .color import rgba_float
+
+        try:
+            rgba_float(value)
+            return value
+        except ValueError:
+            pass
+    return Style.__dataclass_fields__[key].default
+
+
 def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
     """Build ``Style`` from a dict, ignoring unknown or invalid fields.
 
@@ -3703,6 +3731,8 @@ def style_from_dict(payload: object, *, legacy_project: bool = False) -> Style:
                     if isinstance(value, str) and value in SCANLINE_EFFECT_KINDS
                     else defaults.scanline_effect
                 )
+        elif key in SCANLINE_SHAPE_FIELDS:
+            changes[key] = scanline_shape_setting(key, value)
         elif key == "scanline_shape":
             changes[key] = (
                 value
@@ -5141,18 +5171,17 @@ def title_uniform_role_label(
 def remap_scanline_role_reference(
     style: "Style", mapping: dict[str, Optional[str]]
 ) -> Optional["Style"]:
-    """Rename or clear the scan-line role reference (``scanline_role_name``).
+    """Maintain role references for the bar, each shape and the particles.
 
-    Deleting the referenced role also resets ``scanline_mode`` to ``color``：
-    不留一个引用悬空的 role 模式（渲染端虽会回退白色，但 UI 下拉会假装
-    选中第一项）。Returns ``None`` when the reference is absent or untouched,
-    so callers can skip the style write.
+    Clear deleted references even when dormant, but only change an active
+    role source to its fallback.
     """
 
     changes: dict[str, object] = {}
     for name_field, mode_field, fallback_mode in (
         ("scanline_role_name", "scanline_mode", "color"),
         ("scanline_effect_role_name", "scanline_effect_color_mode", "theme"),
+        *((name, mode, "color") for name, mode in SCANLINE_SHAPE_ROLES.items()),
     ):
         name = getattr(style, name_field, None)
         if name is None or name not in mapping:
@@ -5160,7 +5189,8 @@ def remap_scanline_role_reference(
         target = mapping.get(name)
         if target is None:
             changes[name_field] = None
-            changes[mode_field] = fallback_mode
+            if getattr(style, mode_field) == "role":
+                changes[mode_field] = fallback_mode
         else:
             changes[name_field] = target
     if not changes:

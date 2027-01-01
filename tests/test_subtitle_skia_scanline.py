@@ -29,7 +29,7 @@ from test_subtitle_skia_outline_ruby import (
 )
 from krok_helper.subtitle_render.domain.models import LyricsLayout, SubtitleStyleScheme
 from krok_helper.subtitle_render.domain.paint import PaintFill
-from krok_helper.subtitle_render.domain.timing import LineAnimationOverride
+from krok_helper.subtitle_render.domain.timing import LineAnimationOverride, TimingChar
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
@@ -2012,6 +2012,147 @@ def test_guiding_star_leaves_the_lyrics_clear_and_waits_during_a_pause(binary, p
         assert xs.size
         centers.append(xs.mean())
     assert centers[0] < centers[1] < centers[2]
+
+
+def overlapping_scanline(project):
+    track, style = scanline_source(project)
+    chars = [TimingChar('字', start, pause_release_ms=end, explicit_end=end is not None)
+             for start, end in [(200, 1200), (400, 1400), (600, None)]]
+    track = replace(track, lines=[replace(track.lines[0], chars=chars, end_ms=1600)])
+    return track, replace(style, letter_spacing_px=60, font_size_px=60, scanline_width_px=24)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_all_scanline_shapes_follow_each_overlapping_clock(binary, project, target, reverse, tmp_path):
+    """Three voices enter and leave in turn. A single band, pulse, or star cannot pass."""
+    from PyQt6.QtGui import QColor, QImage
+
+    track, style = overlapping_scanline(project)
+    if reverse:
+        track, style = reverse_band(track, style)
+    marker = QImage(48, 48, QImage.Format.Format_ARGB32)
+    marker.fill(QColor('#FE27AB'))
+    path = tmp_path / 'marker.png'
+    assert marker.save(str(path))
+    times = [100, 320, 500, 830, 1020, 1300, 1520, 1800, 830]
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def render(look, generation):
+            ir = ir_for(binary, (track, look))
+            configure(process, ir)
+            frames, _ = collect(process, times, generation=generation)
+            assert np.array_equal(frames[-1], frames[3]), (look.scanline_shape, 'seek')
+            return frames
+
+        bare = render(replace(style, scanline_enabled=False), 1)
+        # Locate each synthetic glyph from its ink, independent of margins or bearings.
+        xs = np.flatnonzero((bare[0][..., 3] > 0).any(axis=0))
+        glyphs = np.split(xs, np.flatnonzero(np.diff(xs) > 1) + 1)
+        assert len(glyphs) == 3
+        if reverse:
+            glyphs.reverse()
+        for generation, shape in enumerate(('band', 'energy_pulse', 'flame', 'bubble', 'guiding_star', 'image'), 2):
+            options = {}
+            if shape == 'image':
+                options = dict(scanline_image_path=str(path), scanline_image_band_enabled=False)
+            elif shape in ('flame', 'bubble', 'guiding_star'):
+                options = {f'scanline_{shape}_color_mode': 'color', f'scanline_{shape}_color': '#0950FF',
+                           f'scanline_{shape}_band_enabled': False}
+            lit = render(replace(style, scanline_shape=shape, **options), generation)
+            if shape == 'band':
+                bands_only = lit
+            # Compare the displacement itself, not the ordinary bar underneath it.
+            reference = bands_only if shape == 'energy_pulse' else bare
+            centers = [[], [], []]
+            for t, frame, plain in zip(times, lit, reference, strict=True):
+                diff = np.abs(frame.astype(np.int16) - plain).max(axis=2) > 16
+                for index, glyph in enumerate(glyphs):
+                    lo, hi = glyph[0] - 17, glyph[-1] + 18
+                    moved = np.where(diff[:, lo:hi])[1]
+                    expected = 200 + 200 * index < t < 1200 + 200 * index
+                    assert bool(moved.size) == expected, (shape, t, index)
+                    if t in (830, 1020):
+                        centers[index].append(moved.mean())
+            for x0, x1, _ in centers:
+                assert (x1 - x0) * (-1 if reverse else 1) > 3, (shape, x0, x1)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('vertical', [False, True])
+def test_five_simultaneous_peaks_and_guides(binary, project, target, vertical):
+    track, style = overlapping_scanline(project)
+    chars = [TimingChar('字', 200, pause_release_ms=1200, explicit_end=True) for _ in range(5)]
+    track = replace(track, lines=[replace(track.lines[0], chars=chars, end_ms=1200)])
+    style = replace(style, vertical=vertical, font_size_px=38, line_y_position='center',
+                    letter_spacing_px=24, scanline_width_px=20)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def render(shape, generation):
+            look = replace(style, scanline_shape=shape or 'band', scanline_enabled=bool(shape),
+                           scanline_guiding_star_band_enabled=False)
+            configure(process, ir_for(binary, (track, look)))
+            return collect(process, [700], generation=generation)[0][0]
+
+        bare = render(None, 1)
+        band_only = render('band', 2)
+        pulse = render('energy_pulse', 3)
+        stars = render('guiding_star', 4)
+    along = 1 if vertical else 0
+    ink = np.flatnonzero((bare[..., 3] > 0).any(axis=along))
+    glyphs = np.split(ink, np.flatnonzero(np.diff(ink) > 1) + 1)
+    assert len(glyphs) == 5
+    for front, reference in ((band_only, bare), (pulse, band_only), (stars, bare)):
+        diff = np.abs(front.astype(np.int16) - reference).max(axis=(along, 2))
+        assert all(diff[glyph].max() > 20 for glyph in glyphs)
+
+
+@pytest.mark.parametrize('target', ['gpu', 'raster'])
+@pytest.mark.parametrize('shape', ['flame', 'bubble', 'guiding_star'])
+def test_shape_color_and_body_and_ruby_highlights_are_independent(binary, reading, target, shape):
+    track, style = reading
+    style = replace(band(style), scanline_shape=shape, karaoke_anim='none', stroke_width_px=0,
+                    karaoke_colors=colors('#202020', '#404040'), scanline_color='#FFFF00',
+                    **{f'scanline_{shape}_color_mode': 'color', f'scanline_{shape}_color': '#0080FF'})
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        def render(gen, **overrides):
+            look = replace(style, **overrides)
+            configure(process, upper_ir(binary, (track, look), 1))
+            return collect(process, [600], generation=gen)[0][0]
+
+        plain = render(1, scanline_enabled=False)
+        both = render(2)
+        off = {f'scanline_{shape}_band_enabled': False}
+        shape_only = render(3, **off)
+        other_bar = render(4, scanline_color='#FF00FF', **off)
+        other_shape = render(5, **off, **{f'scanline_{shape}_color': '#FF5000'})
+        assert np.array_equal(shape_only, other_bar)
+        assert not np.array_equal(shape_only, plain)
+        ink = plain[..., 3] > 0
+        assert np.array_equal(both[~ink], shape_only[~ink])
+        assert not np.array_equal(shape_only[~ink], other_shape[~ink])
+        # Changing the switch must affect both the reading and the main letters.
+        boxes = bands(plain)
+        assert len(boxes) == 2
+        for x0, y0, x1, y1 in boxes:
+            assert not np.array_equal(both[y0:y1+1, x0:x1+1], shape_only[y0:y1+1, x0:x1+1])
+
+
+@pytest.mark.parametrize('shape', ['flame', 'bubble', 'guiding_star'])
+def test_shape_samples_its_own_palette_even_with_the_bar_hidden(binary, project, shape):
+    track, style = paint_band(project, 'color')
+    prefix = f'scanline_{shape}_'
+    style = replace(style, scanline_shape=shape, **{prefix + 'band_enabled': False,
+                                                   prefix + 'role_name': 'spotlight'})
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        def render(mode, color, generation):
+            look = replace(style, **{prefix + 'color_mode': mode, prefix + 'color': color})
+            configure(process, ir_for(binary, (track, look)))
+            return collect(process, [420, 760], generation=generation)[0]
+
+        for i, (mode, expected) in enumerate((('follow_before', '#401020'), ('follow_after', '#103060'),
+                                              ('role', '#DEBB83'))):
+            actual = render(mode, '#FF00FF', i * 2 + 1)
+            solid = render('color', expected, i * 2 + 2)
+            assert np.array_equal(actual, solid), mode
 
 
 @pytest.mark.parametrize('target', ['gpu', 'raster'])

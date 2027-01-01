@@ -23,6 +23,8 @@ from krok_helper.subtitle_render.domain.models import (
     N3_FONT_INHERITANCE_FIELDS,
     RUBY_DECORATION_OVERRIDE_FIELDS,
     SCANLINE_SHAPE_KINDS,
+    SCANLINE_SHAPE_FIELDS,
+    scanline_shape_setting,
     Style,
     StylePreset,
     SubtitleStyleScheme,
@@ -503,6 +505,9 @@ def normalize_style_changes(changes: dict[str, object]) -> dict[str, object]:
         normalized["scanline_effect"] = normalize_scanline_effect(
             normalized["scanline_effect"]
         )
+    for key in SCANLINE_SHAPE_FIELDS:
+        if key in normalized:
+            normalized[key] = scanline_shape_setting(key, normalized[key])
     if "scanline_shape" in normalized:
         normalized["scanline_shape"] = normalize_scanline_shape(
             normalized["scanline_shape"]

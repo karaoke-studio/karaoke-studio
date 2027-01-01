@@ -474,11 +474,12 @@ struct ResolvedStyle {
     bool postFilterEnabled = false;
     // 画面后期叠加链（处理顺序）；样式里没有 post_filters 时继承上一层。
     std::vector<PostFilterConfig> postFilters;
-    // 扫字线形态（"band" / "flame" / "bubble" / "image"）：烈焰棒/水泡替换
-    // 普通高亮带，由渲染端生成程序化柱状图样；自定义图片在锋面叠加用户
-    // 素材（见下方 scanline_image_* 字段组）；缺省 band 兼容旧 IR。
+    // 形态配色与字内高亮带分别解析。只投影当前形态，旧工程沿用高亮带配色。
     QString scanlineShape = QStringLiteral("band");
     bool scanlineEnergyPulse = false;
+    QString scanlineShapeColorMode = QStringLiteral("inherit");
+    PaintFillSpec scanlineShapePaint;
+    bool scanlineShapeBandEnabled = true;
     // 自定义图片形态：素材绝对路径（Python 侧已做「绝对路径 → 工程目录
     // 回退」解析，解析不到发空串 = 素材缺失，渲染端回退普通高亮带）。
     QString scanlineImagePath;

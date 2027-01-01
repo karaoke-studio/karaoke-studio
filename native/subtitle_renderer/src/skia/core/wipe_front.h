@@ -3,6 +3,7 @@
 #include "../../effects/wipe_clock.h"
 #include <algorithm>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace subtitle::skia {
@@ -36,10 +37,16 @@ template <class Cell> float wipeCoordinate(const Cell& cell, int time, bool righ
     return rightToLeft ? high - width * position : low + width * position;
 }
 
-// The global clip follows the active cell and rests between strokes in a gap.
-template <class Cell> float lineWipeFront(const std::vector<Cell>& cells, int time, float inkStart,
-                                        float restingPad, bool rightToLeft, bool vertical = false, bool noWipe = false) {
+// Index is relative to the supplied span, in singing order.
+struct WipeSample {
+    float edge;
+    std::size_t index;
+};
+
+template <class Cell> WipeSample sampleWipe(std::span<const Cell> cells, int time, float inkStart,
+                                            float restingPad, bool rightToLeft, bool vertical, bool noWipe = false) {
     float edge = inkStart;
+    std::size_t current = 0;
     for (std::size_t index = 0; index < cells.size(); ++index) {
         const auto& cell = cells[index];
         if (time < wipeStart(cell)) {
@@ -49,9 +56,15 @@ template <class Cell> float lineWipeFront(const std::vector<Cell>& cells, int ti
             }
             break;
         }
+        current = index;
         edge = wipeCoordinate(cell, time, rightToLeft, vertical, noWipe);
         if (time <= wipeEnd(cell)) break;
     }
-    return edge;
+    return {edge, current};
+}
+
+template <class Cell> float lineWipeFront(const std::vector<Cell>& cells, int time, float inkStart,
+                                        float restingPad, bool rightToLeft, bool vertical = false, bool noWipe = false) {
+    return sampleWipe(std::span(cells), time, inkStart, restingPad, rightToLeft, vertical, noWipe).edge;
 }
 }

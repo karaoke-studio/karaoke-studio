@@ -142,17 +142,19 @@ void drawBubbles(SkCanvas& canvas, const ScanlineShape& shape, int timeMs, float
 }
 }
 
-sk_sp<SkImageFilter> energyPulseFilter(float front, float halfWidth, const SkRect& ink, bool vertical) {
+sk_sp<SkImageFilter> energyPulseFilter(std::span<const float> fronts, float halfWidth, const SkRect& ink, bool vertical) {
     // 平滑波峰在带宽外严格回到原图；用逆向采样一并保留笔画的颜色和覆盖率。
     static const auto compiled = SkRuntimeEffect::MakeForShader(SkString(R"(
         uniform shader u_content;
         uniform float2 u_axis;
-        uniform float u_front;
+        uniform float4 u_fronts;
         uniform float u_center;
         uniform float u_radius;
         uniform float u_maxCross;
         half4 main(float2 p) {
-            float v = clamp(1.0 - abs(dot(p, u_axis) - u_front) / u_radius, 0.0, 1.0);
+            float4 d = abs(float4(dot(p, u_axis)) - u_fronts);
+            float nearest = min(min(d.x, d.y), min(d.z, d.w));
+            float v = clamp(1.0 - nearest / u_radius, 0.0, 1.0);
             float swell = 0.30 * v * v * (3.0 - 2.0 * v);
             float2 crossAxis = u_axis.yx;
             float crossOffset = clamp(dot(p, crossAxis) - u_center, -u_maxCross, u_maxCross);
@@ -166,11 +168,21 @@ sk_sp<SkImageFilter> energyPulseFilter(float front, float halfWidth, const SkRec
     const float maxCross = std::max(1.f, thickness * .7f);
     SkRuntimeShaderBuilder builder(compiled.effect);
     builder.uniform("u_axis") = vertical ? SkV2{0.f, 1.f} : SkV2{1.f, 0.f};
-    builder.uniform("u_front") = front;
     builder.uniform("u_center") = vertical ? ink.centerX() : ink.centerY();
     builder.uniform("u_radius") = std::max({1.f, halfWidth * 2.f, thickness * .24f});
     builder.uniform("u_maxCross") = maxCross;
-    return SkImageFilters::RuntimeShader(builder, std::ceil(maxCross * .30f) + 1.f, "u_content", nullptr);
+    // One pass for up to four simultaneous waves. Nearby waves share the
+    // nearest peak instead of adding their displacements.
+    sk_sp<SkImageFilter> filter;
+    while (!fronts.empty()) {
+        const auto count = std::min<std::size_t>(fronts.size(), 4);
+        SkV4 peaks;
+        for (std::size_t i = 0; i < 4; ++i) peaks[i] = fronts[std::min(i, count - 1)];
+        builder.uniform("u_fronts") = peaks;
+        filter = SkImageFilters::RuntimeShader(builder, std::ceil(maxCross * .30f) + 1.f, "u_content", std::move(filter));
+        fronts = fronts.subspan(count);
+    }
+    return filter;
 }
 
 ScanlineShape ScanlineShape::make(const std::string& name, RgbaColor base, float bandWidth, float fontPx,
@@ -286,11 +298,12 @@ void ScanlineShape::GuideColorAverage::addGlyph(const SkRect& ink, bool vertical
         add(SkColor4f::FromColor(strip.getColor(vertical ? 0 : i, vertical ? i : 0)));
 }
 
-ScanlineShape ScanlineShape::withStarColor(std::optional<SkColor> color) const {
+ScanlineShape ScanlineShape::withColor(std::optional<SkColor> color) const {
     auto shape = *this;
     if (color) {
         shape.outer = starColor(*color);
-        shape.inner = lighten(shape.outer, innerLightening);
+        shape.inner = lighten(shape.outer, kind == Kind::Flame ? .40f : innerLightening);
+        if (kind == Kind::Flame) shape.core = lighten(shape.outer, .80f);
     }
     return shape;
 }
@@ -372,7 +385,7 @@ void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool 
         if (!path[i]) break;
         const auto past = smoothed(i);
         // Each trail point keeps the blended color from its own timestamp.
-        const auto trail = withStarColor(past.color);
+        const auto trail = withColor(past.color);
         const auto delta = past.center - previous.center;
         const float distance = delta.length();
         while (next < length + distance && next < reach) {
@@ -393,7 +406,7 @@ void ScanlineShape::drawGuide(SkCanvas& canvas, int timeMs, bool vertical, bool 
         length += distance;
         previous = past;
     }
-    if (!trailProgress) withStarColor(head.color).drawStar(canvas, timeMs, head.center, head.opacity, vertical, reverse);
+    if (!trailProgress) withColor(head.color).drawStar(canvas, timeMs, head.center, head.opacity, vertical, reverse);
 }
 
 void ScanlineShape::drawStar(SkCanvas& canvas, int timeMs, SkPoint center, float opacity,

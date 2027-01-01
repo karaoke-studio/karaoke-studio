@@ -7,12 +7,13 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 
 class SkCanvas;
 namespace subtitle::skia {
 // 将当前走字锋面内的笔画沿垂直于扫色的方向鼓起。正文、描边与高亮共用一次采样。
-sk_sp<SkImageFilter> energyPulseFilter(float front, float halfWidth, const SkRect& ink, bool vertical);
+sk_sp<SkImageFilter> energyPulseFilter(std::span<const float> fronts, float halfWidth, const SkRect& ink, bool vertical);
 
 // scanline_shape_schema=1: the existing GPU's procedural flame column and
 // rising bubbles at the line's scanline front, in the solid `color` mode.
@@ -49,7 +50,7 @@ struct ScanlineShape {
         float opacity;
         std::optional<SkColor> color;
     };
-    ScanlineShape withStarColor(std::optional<SkColor>) const;
+    ScanlineShape withColor(std::optional<SkColor>) const;
     SkPoint starCenter(float front, float crossEdge, float progress, bool vertical) const;
     void drawGuide(SkCanvas&, int timeMs, bool vertical, bool reverse,
                    const std::function<std::optional<StarSample>(int)>& sample,

@@ -464,6 +464,55 @@ def test_post_filter_sampling_mode_and_live_translation(qapp, monkeypatch):
         panel.deleteLater()
 
 
+def test_scanline_shapes_keep_separate_settings_across_languages(qapp, qtbot, monkeypatch):
+    from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
+
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    panel.resize(980, 840)
+    panel.set_style(Style(scanline_enabled=True, scanline_color="#AABBCC"))
+    panel.setCurrentIndex(property_page_index("effects"))
+    panel.select_effect("scanline")
+    panel.show()
+    qapp.processEvents()
+    shape = panel._scanline_shape_combo
+    controls = panel._scanline_shape_controls
+    writes = []
+    panel.styleChanged.connect(writes.append)
+
+    for key, color in (("flame", "#AA3311"), ("bubble", "#1133AA"), ("guiding_star", "#22AA33")):
+        shape.setCurrentIndex(shape.findData(key))
+        assert [name for name, item in controls.items() if not item.group.isHidden()] == [key]
+        item = controls[key]
+        assert item.mode.currentData() == "inherit" and item.band.isChecked()
+        item.mode.setCurrentIndex(item.mode.findData("color"))
+        assert not item.color.isHidden() and item.role.isHidden()
+        item.color.colorEntered.emit(color)
+        item.band.setChecked(key == "bubble")
+        assert getattr(writes[-1], f"scanline_{key}_color") == color
+        assert getattr(writes[-1], f"scanline_{key}_band_enabled") == (key == "bubble")
+
+    shape.setCurrentIndex(shape.findData("flame"))
+    flame = controls["flame"]
+    assert flame.color.color == "#AA3311" and not flame.band.isChecked()
+    assert panel.subtitle_style.scanline_color == "#AABBCC"
+    flame.mode.setCurrentIndex(flame.mode.findData("role"))
+    assert flame.color.isHidden() and not flame.role.isHidden()
+    assert panel.subtitle_style.scanline_flame_role_name == "__global__"
+    writes.clear()
+    for locale, label in (("en_US", "Match highlight bar"), ("ja_JP", "バーに合わせる"), ("zh_CN", "跟随扫字线")):
+        _use_catalog(monkeypatch, locale)
+        retranslate_properties(panel)
+        qapp.processEvents()
+        assert flame.band.isVisible() and flame.band.width() >= flame.band.minimumSizeHint().width()
+        assert flame.mode.itemText(flame.mode.findData("inherit")) == label
+        assert flame.band.text() == t("同时绘制文字高亮扫字线")
+        assert flame.mode.currentData() == "role" and not flame.band.isChecked()
+        assert shape.currentData() == "flame"
+    assert not writes
+
+
 def test_starburst_mode_switch_and_live_translation(qapp, monkeypatch):
     from krok_helper.subtitle_render.domain.timing import LinePostFilterOverride
     from krok_helper.subtitle_render.domain.line_effects import LineEffects

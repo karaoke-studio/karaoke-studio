@@ -29,6 +29,8 @@ from krok_helper.subtitle_render.domain.timing import (
 )
 from krok_helper.subtitle_render.domain.models import (
     SCANLINE_GLOBAL_ROLE_KEY,
+    SCANLINE_SHAPE_FIELDS,
+    SCANLINE_SHAPE_ROLES,
     Style,
     legacy_post_filter_payload,
     style_from_dict,
@@ -103,6 +105,7 @@ EFFECT_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
         "scanline_glow_px",
         "scanline_blend_mode",
         "scanline_shape",
+        *SCANLINE_SHAPE_FIELDS,
         "scanline_effect",
         "scanline_image_path",
         "scanline_image_band_enabled",
@@ -262,6 +265,7 @@ EFFECT_BLOCK_SWITCH: dict[str, Optional[str]] = {
 
 EFFECT_ROLE_FIELDS: dict[str, tuple[str, str]] = {
     "scanline_role_name": ("scanline_mode", "role"),
+    **{name: (mode, "role") for name, mode in SCANLINE_SHAPE_ROLES.items()},
     "fx_particle_role_name": ("fx_particle_color_mode", "role"),
     "anim_fx_role_name": ("anim_fx_color_mode", "role"),
     "scanline_effect_role_name": ("scanline_effect_color_mode", "role"),

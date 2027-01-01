@@ -608,6 +608,9 @@ def test_render_only_anim_fields_leave_layout_signature_intact() -> None:
             scanline_color="#123456",
             scanline_brightness_pct=20,
             scanline_glow_px=30,
+            scanline_flame_color_mode="color",
+            scanline_flame_color="#012345",
+            scanline_guiding_star_band_enabled=False,
         )
     )
     # 出入场类型仍参与签名（跨 none 会移动显示窗口，必须重建计划）。
@@ -823,6 +826,43 @@ def test_scanline_role_mode_round_trip() -> None:
         ).scanline_role_name
         == "__global__"
     )
+
+
+def test_scanline_shape_settings_round_trip_with_presets_and_role_changes() -> None:
+    from krok_helper.subtitle_render.settings.effect_presets import (
+        EffectPreset, apply_effect_blocks, capture_effect_blocks,
+    )
+
+    legacy = style_from_dict({"scanline_shape": "flame", "scanline_mode": "follow_before"})
+    for key in ("flame", "bubble", "guiding_star"):
+        assert getattr(legacy, f"scanline_{key}_color_mode") == "inherit"
+        assert getattr(legacy, f"scanline_{key}_band_enabled")
+    options = dict(
+        scanline_flame_color_mode="color", scanline_flame_color="#EF7320", scanline_flame_band_enabled=False,
+        scanline_bubble_color_mode="follow_after", scanline_bubble_band_enabled=True,
+        scanline_bubble_role_name="锋面",
+        scanline_guiding_star_color_mode="role", scanline_guiding_star_role_name="锋面",
+        scanline_guiding_star_band_enabled=False,
+    )
+    style = _scanline_style(**options)
+    restored = style_from_dict(style_to_dict(style))
+    preset = EffectPreset(name="三种形态", blocks=capture_effect_blocks(restored, ["scanline"]))
+    applied = replace(Style(), **apply_effect_blocks(Style(), preset, ["scanline"], ["锋面"]))
+    for key, value in options.items():
+        assert getattr(restored, key) == getattr(applied, key) == value
+    renamed = remap_scanline_role_reference(restored, {"锋面": "新名"})
+    assert renamed.scanline_guiding_star_role_name == "新名"
+    deleted = remap_scanline_role_reference(renamed, {"新名": None})
+    assert deleted.scanline_guiding_star_role_name is None
+    assert deleted.scanline_guiding_star_color_mode == "color"
+    assert deleted.scanline_flame_color == "#EF7320"
+    assert deleted.scanline_bubble_role_name is None
+    assert deleted.scanline_bubble_color_mode == "follow_after"
+    invalid = style_from_dict({"scanline_flame_band_enabled": "bad", "scanline_flame_color": "#zzzzzz",
+                               "scanline_guiding_star_color_mode": "unknown"})
+    assert invalid.scanline_flame_band_enabled
+    assert invalid.scanline_flame_color == Style().scanline_flame_color
+    assert invalid.scanline_guiding_star_color_mode == "inherit"
 
 
 def test_remap_scanline_role_reference_follows_rename_and_delete() -> None:

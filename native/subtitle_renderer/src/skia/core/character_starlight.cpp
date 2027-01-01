@@ -249,7 +249,7 @@ void CharacterMotion::drawStar(SkCanvas& canvas, Frame frame) const {
     }
     // Freeze the resting star at the singing clock's first sample.
     const int phase = singMs_ + int(std::min(0.f, time - phaseEnd) * 930.f);
-    star_.withStarColor(color).drawStar(canvas, phase, head, opacity * (lower_ ? 1.f - .22f * crossing : 1.f),
+    star_.withColor(color).drawStar(canvas, phase, head, opacity * (lower_ ? 1.f - .22f * crossing : 1.f),
                                         false, false);
 }
 
@@ -461,7 +461,7 @@ void CharacterMotion::drawReturn(SkCanvas& canvas, float t) const {
     const float scale = (1.f + .35f * charge + .48f * flash) * alpha;
     canvas.translate(head.x(), head.y());
     canvas.scale(scale, scale);
-    star_.withStarColor(color).drawStar(canvas, exitStart() + int(timing_.exitMs * t), {0, 0}, alpha, false, false);
+    star_.withColor(color).drawStar(canvas, exitStart() + int(timing_.exitMs * t), {0, 0}, alpha, false, false);
     sparkle(canvas, {0, 0}, em_ * (.185f * strength + .087f * flash), alpha * .73f, color);
 }
 } // namespace subtitle::skia

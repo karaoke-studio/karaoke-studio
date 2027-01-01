@@ -2068,34 +2068,32 @@ void applyStyleSection(RenderConfig &cfg, const QJsonObject &style) {
     // （历史项目/手工 JSON）时归一回 color 模式，渲染端因此只见有效
     // role 填充，与 Painter 的悬空回退同口径。方案 karaoke_colors 缺失时
     // 按 refreshLegacyMainFills 的口径回落纯色 fill_color。
-    if (base.scanlineMode == QStringLiteral("role")) {
-        if (base.scanlineRoleName == QStringLiteral("__global__")) {
-            base.scanlineRolePaint = base.afterFill;
-        } else {
-            const QJsonObject roleScheme = base.scanlineRoleName.isEmpty()
-                ? QJsonObject()
-                : cfg.customStyleSchemes.value(base.scanlineRoleName).toObject();
-            if (roleScheme.isEmpty()) {
-                base.scanlineMode = QStringLiteral("color");
-            } else {
-                const QJsonObject roleColors = roleScheme.value(
-                    QStringLiteral("karaoke_colors")
-                ).toObject();
-                if (roleColors.contains(QStringLiteral("after"))) {
-                    base.scanlineRolePaint = karaokeLayerFillFromColors(
-                        roleColors, QStringLiteral("after"),
-                        QStringLiteral("text"), base.scanlineColor
-                    );
-                } else {
-                    base.scanlineRolePaint = solidPaintFill(
-                        stringValue(
-                            roleScheme, QStringLiteral("fill_color"),
-                            base.scanlineColor
-                        )
-                    );
-                }
-            }
+    const auto resolveRole = [&](QString& mode, const QString& name, const QString& fallback) {
+        if (name == QStringLiteral("__global__")) return base.afterFill;
+        const auto scheme = cfg.customStyleSchemes.value(name).toObject();
+        if (name.isEmpty() || scheme.isEmpty()) {
+            mode = QStringLiteral("color");
+            return solidPaintFill(fallback);
         }
+        const auto colors = scheme.value(QStringLiteral("karaoke_colors")).toObject();
+        if (colors.contains(QStringLiteral("after")))
+            return karaokeLayerFillFromColors(colors, QStringLiteral("after"), QStringLiteral("text"), fallback);
+        return solidPaintFill(stringValue(scheme, QStringLiteral("fill_color"), fallback));
+    };
+    if (base.scanlineMode == QStringLiteral("role"))
+        base.scanlineRolePaint = resolveRole(base.scanlineMode, base.scanlineRoleName, base.scanlineColor);
+
+    if (scanlineShape == QStringLiteral("flame") || scanlineShape == QStringLiteral("bubble")
+        || scanlineShape == QStringLiteral("guiding_star")) {
+        const auto prefix = QStringLiteral("scanline_") + scanlineShape + QStringLiteral("_");
+        auto& mode = base.scanlineShapeColorMode;
+        mode = knownStringValue(style, prefix + QStringLiteral("color_mode"), QStringLiteral("inherit"),
+                                {"inherit", "default", "color", "follow_before", "follow_after", "role"}, "扫字线形态颜色");
+        const auto color = stringValue(style, prefix + QStringLiteral("color"), QStringLiteral("#FFFFFF"));
+        base.scanlineShapePaint = mode == QStringLiteral("role")
+            ? resolveRole(mode, stringValue(style, prefix + QStringLiteral("role_name")).trimmed(), color)
+            : solidPaintFill(color);
+        base.scanlineShapeBandEnabled = style.value(prefix + QStringLiteral("band_enabled")).toBool(true);
     }
 
     if (hasRubyKaraokeColors) {

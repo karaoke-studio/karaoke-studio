@@ -160,6 +160,10 @@ void applyResolvedStyle(
         });
     }
     target.scanlineEnergyPulse = source.scanlineEnergyPulse;
+    target.scanlineShapeColorMode = source.scanlineShapeColorMode.toStdString();
+    target.scanlineShapeBandEnabled = source.scanlineShapeBandEnabled;
+    if (target.scanlineShapeColorMode == "color" || target.scanlineShapeColorMode == "role")
+        target.scanlineShapePaint = projectPaint(source.scanlineShapePaint, QStringLiteral("#FFFFFF"));
     target.scanlineShape = (
         source.scanlineShape == QStringLiteral("flame")
         || source.scanlineShape == QStringLiteral("bubble")
