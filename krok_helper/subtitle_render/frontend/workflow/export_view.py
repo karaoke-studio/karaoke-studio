@@ -877,7 +877,7 @@ class ExportWorkspaceView(WorkflowLanguageMixin, QWidget):
             "CQP 与 NicoKaraMaker3 相同，质量值直接作为固定量化参数，<br>"
             "画质上限更高，但数值越小文件越大，0 接近无损、体积会非常大。<br>"
             "TermuxVA 两个档位仅限 安卓termux+任意容器linux+termux:X11前端。<br>"
-            "需在宿主端提前安装运行termux-va进程，高通可选用骁龙，天玑等mali gpu可尝试其他")
+            "高通可用骁龙选项，天玑等mali gpu可尝试其他")
         encoder_combo.currentIndexChanged.connect(
             lambda _index: self.encoderChanged.emit()
         )
