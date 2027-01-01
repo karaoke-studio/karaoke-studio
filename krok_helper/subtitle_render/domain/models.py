@@ -273,6 +273,9 @@ TITLE_SCHEME_NAME = "标题"
 ``custom_style_schemes[TITLE_SCHEME_NAME]`` 描述（在字体页与其他角色方案一起编辑），
 ``TitleOverlay`` 只保留文字内容、布局引用与显示时段。"""
 
+TITLE_GLOBAL_SCHEME = "\0global"
+"""标题实时引用全局默认。保留空字符前缀，避免与已有角色名（含「全局默认」）冲突。"""
+
 TITLE_LAYOUT_NAME = "タイトル左上"
 """默认标题布局名（对齐 N3 出厂布局预设 index 4）。"""
 
@@ -411,7 +414,8 @@ class TitleOverlay:
 
     scheme_name: Optional[str] = None
     """标题基础外观引用的配色方案名；``None`` 表示内置「标题」方案。
-    引用的方案被删除时回落内置方案（逐字角色标签不受影响）。"""
+    ``TITLE_GLOBAL_SCHEME`` 实时跟随全局默认，具名方案被删除时回落内置方案。
+    逐字角色标签不受影响。"""
 
     layout_index: Optional[int] = 1
     """标题引用的布局方案（同 ``TimingLine.layout_index``：0 = 默认布局，

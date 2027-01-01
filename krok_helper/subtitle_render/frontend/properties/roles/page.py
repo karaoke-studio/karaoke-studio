@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QSizePolicy, QWidget
-from qfluentwidgets import CheckBox, PushButton
+from qfluentwidgets import CheckBox
 
 from krok_helper.subtitle_render.frontend.properties.pages.registry import finish_construction, section_steps
 from krok_helper.subtitle_render.frontend.properties.controls.inputs import (
@@ -174,25 +174,10 @@ class RolePropertyPageBuilder:
         host._ruby_anchor_check.toggled.connect(
             lambda checked: host._update_style(affects_ruby_anchor=checked)
         )
-        # 按钮独占一行、右对齐（卡片右下角）。不能塞进上面的复选框行：
-        # ResponsivePropertyPair 按两张卡片 sizeHint 宽度之和判定是否并排，
-        # 文字按钮的最小宽度会显著抬高字体卡的横向宽度，非最大化窗口下
-        # 会把颜色卡和字体卡提前挤成上下堆叠。
-        host._apply_font_to_roles_button = caption(PushButton("应用到其他角色", section))
-        bind(host._apply_font_to_roles_button.setToolTip, "把当前方案的字体设置（主文字/注音 × 日文/英数）应用到其他角色。")
-        host._apply_font_to_roles_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        host._apply_font_to_roles_button.clicked.connect(
-            lambda _checked=False: host._on_apply_font_to_roles_requested()
-        )
         flags_row = QHBoxLayout()
         flags_row.setContentsMargins(0, 0, 0, 0)
         flags_row.setSpacing(12)
         flags_row.addWidget(host._ruby_anchor_check)
         flags_row.addStretch(1)
         layout.addLayout(flags_row)
-        apply_row = QHBoxLayout()
-        apply_row.setContentsMargins(0, 0, 0, 0)
-        apply_row.addStretch(1)
-        apply_row.addWidget(host._apply_font_to_roles_button)
-        layout.addLayout(apply_row)
         return section

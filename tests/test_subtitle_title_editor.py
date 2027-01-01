@@ -483,6 +483,37 @@ def test_letter_spacing_belongs_to_the_selected_rows(open_editor):
     assert not board.title.row_styles
 
 
+def test_global_title_choice_and_edit_link_with_similarly_named_role(qapp):
+    from krok_helper.subtitle_render.domain.models import TITLE_GLOBAL_SCHEME
+
+    panel = PropertyPanel()
+    panel.set_style(Style(title_overlays=[_title("A")]))
+    panel.set_roles(["全局默认"])
+    panel.set_current_scheme_key("custom:标题")
+    board = panel._title_board
+    combo = board.look.scheme
+    assert combo.findData("全局默认") >= 0
+    assert combo.findData(TITLE_GLOBAL_SCHEME) >= 0
+    assert combo.findData("全局默认") != combo.findData(TITLE_GLOBAL_SCHEME)
+    combo.setCurrentIndex(combo.findData(TITLE_GLOBAL_SCHEME))
+    assert panel.subtitle_style.title_overlays[0].scheme_name == TITLE_GLOBAL_SCHEME
+    board.look.schemeEditRequested.emit()
+    assert panel.current_scheme_key() == "global"
+    assert panel._color_state_combo.currentData() == "before"
+
+
+def test_large_editor_can_switch_between_global_and_builtin(open_editor):
+    from krok_helper.subtitle_render.domain.models import TITLE_GLOBAL_SCHEME
+
+    board, editor = open_editor()
+    editor.pick({0, 1, 2, 3})
+    combo = editor.settings.scheme
+    combo.setCurrentIndex(combo.findData(TITLE_GLOBAL_SCHEME))
+    assert board.title.scheme_name == board.look.scheme.currentData() == TITLE_GLOBAL_SCHEME
+    combo.setCurrentIndex(0)
+    assert board.title.scheme_name is None
+
+
 def test_a_row_takes_the_colors_of_a_scheme(open_editor):
     board, editor = open_editor(custom_style_schemes={"主唱": SubtitleStyleScheme()})
     combo = editor.settings.scheme

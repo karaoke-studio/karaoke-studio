@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBox
 from qfluentwidgets import FlowLayout, FluentIcon as FIF, TransparentToolButton
 
 from ....domain.effect_catalog import ENTRY_ANIMATION_OPTIONS, EXIT_ANIMATION_OPTIONS
-from ....domain.models import TITLE_SCALE_RANGE
+from ....domain.models import TITLE_GLOBAL_SCHEME, TITLE_SCALE_RANGE
 from ....domain.timing import WIND_DIRECTION_LABELS, visual_direction_field
 from ...widgets.theme import palette, themed
 from ..controls.effect_fields import EffectField
@@ -318,6 +318,11 @@ class PlaceGroup(Group):
 # ---------------------------------------------------------------------- look
 
 
+def add_title_schemes(combo) -> None:
+    add_choice(combo, "内置「标题」", None)
+    add_choice(combo, "跟随全局默认", TITLE_GLOBAL_SCHEME)
+
+
 class LookGroup(Group):
     schemePicked = pyqtSignal(object)
     schemeEditRequested = pyqtSignal()
@@ -348,7 +353,7 @@ class LookGroup(Group):
         """``rows`` holds ``(text, role)`` of every row; a role of ``None`` means mixed."""
         with QSignalBlocker(self.scheme):
             self.scheme.clear()
-            add_choice(self.scheme, "内置「标题」", None)
+            add_title_schemes(self.scheme)
             for name in names:
                 self.scheme.addItem(name, name)
             # A scheme that is gone is drawn with the built-in one.

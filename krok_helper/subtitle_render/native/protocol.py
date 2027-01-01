@@ -459,9 +459,9 @@ def collect_referenced_font_families(*roots: Any) -> list[str]:
 
 def title_overlay_to_ir(
     title: TitleOverlay,
-    scheme: SubtitleStyleScheme | None,
+    scheme: SubtitleStyleScheme | Style | None,
 ) -> dict[str, Any]:
-    """Serialize a resolved title without inheriting Latin metrics from lyrics."""
+    """Only titles explicitly following global defaults use the lyrics' Latin metrics."""
     payload = title_overlay_to_dict(title)
     if scheme is not None:
         for field in ("font_embolden_px", "latin_font_embolden_px"):

@@ -27,6 +27,7 @@ from ....engine.style.title_semantics import (
     resolve_title_timing,
     title_available_tags,
     title_place,
+    title_scheme_name,
 )
 from ....engine.value_signature import value_signature
 from ....settings.property_controllers import TitleOverlaysController
@@ -220,7 +221,7 @@ class TitleBoard(QWidget):
         self.place.layoutPicked.connect(self._pick_layout)
         self.look.schemePicked.connect(self._pick_scheme)
         self.look.schemeEditRequested.connect(
-            lambda: self.schemeRequested.emit(self._scheme_name(self.title)))
+            lambda: self.schemeRequested.emit(title_scheme_name(self.style_, self.title)))
         self.look.rolePicked.connect(self._pick_role)
         self.look.rowMenuRequested.connect(self._row_menu)
         self.time.modePicked.connect(lambda mode: self._set_time(
@@ -260,10 +261,6 @@ class TitleBoard(QWidget):
 
     def _place(self):
         return title_place(self.style_, self.title)
-
-    def _scheme_name(self, title) -> str:
-        name = title.scheme_name
-        return name if name and name in self.style_.custom_style_schemes else TITLE_SCHEME_NAME
 
     def set_style(self, style: Style) -> None:
         """Show the project's titles and keep the selected one selected."""

@@ -162,6 +162,42 @@ def test_title_layout_none_keeps_legacy_explicit_anchor_semantics():
     assert title_layout_source(Style(), None) is None
 
 
+def test_title_follows_global_in_project_template_and_scaled_rows():
+    from krok_helper.subtitle_render.domain.models import (
+        TITLE_GLOBAL_SCHEME, Style, SubtitleStyleScheme, TimingTrack, TitleOverlay, style_to_dict,
+    )
+    from krok_helper.subtitle_render.domain.title_rows import TitleRowStyle
+    from krok_helper.subtitle_render.engine.render.render_ir import title_to_ir
+    from krok_helper.subtitle_render.project.load import ProjectLoadPlan
+    from krok_helper.subtitle_render.settings.title_templates import capture_title, apply_template
+
+    title = TitleOverlay(
+        enabled=True, text_template="A\nB", scheme_name=TITLE_GLOBAL_SCHEME, scale_pct=150,
+        row_styles={0: TitleRowStyle(scale_pct=50)}, char_role_labels=[[None], ["solo"]],
+    )
+    original = Style(font_size_px=80, latin_font_size_px=40, title_overlays=[title])
+    original.custom_style_schemes["solo"] = SubtitleStyleScheme(font_size_px=60)
+    reopened = ProjectLoadPlan.from_data({"style": style_to_dict(original)}).style
+    assert reopened.title_overlays[0].scheme_name == TITLE_GLOBAL_SCHEME
+    assert title_to_ir(TimingTrack(), reopened)["font_size_px"] == 120
+    changed = replace(reopened, font_size_px=100, latin_font_size_px=64, latin_font_weight=700,
+                      font_embolden_px=2, stroke_before_width_px=6, base_color="#00AA11")
+    payload = title_to_ir(TimingTrack(), changed)
+    assert payload["font_size_px"] == 150
+    assert payload["latin_font_size_px"] == 96
+    assert payload["latin_font_weight"] == 700
+    assert payload["font_embolden_px"] == 3
+    assert payload["stroke_width_px"] == 9
+    assert payload["fill"]["color"] == "#00AA11"
+    assert payload["role_styles"]["solo"]["font_size_px"] == 90
+    row = payload["role_styles"][payload["resolved_role_labels"][0][0]]
+    assert row["latin_font_size_px"] == 48
+    template = capture_title(original, title, "A", 0)
+    target, restored = apply_template(changed, template, 0)
+    assert restored.scheme_name == TITLE_GLOBAL_SCHEME
+    assert title_to_ir(TimingTrack(), target, overlay=restored)["font_size_px"] == 150
+
+
 def test_named_title_scheme_and_layout_stop_following_global_edits():
     from krok_helper.subtitle_render.domain.models import (
         Style, TimingTrack, TitleOverlay, style_from_dict, style_to_dict,

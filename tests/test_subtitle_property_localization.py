@@ -681,6 +681,38 @@ def test_role_sample_window_keeps_geometry_custom_name_and_render_on_language_ch
         panel.close()
 
 
+def test_apply_to_roles_keeps_choices_and_label_widths_on_language_change(qapp, monkeypatch):
+    from krok_helper.subtitle_render.domain.models import TITLE_GLOBAL_SCHEME
+
+    _use_catalog(monkeypatch, "zh_CN")
+    panel = PropertyPanel()
+    panel.set_style(Style(title_overlays=[TitleOverlay(text_template="A", scheme_name=TITLE_GLOBAL_SCHEME)]))
+    panel.set_roles(["A", "上移", "B"])
+    panel.set_current_scheme_key("custom:A")
+    panel._apply_to_roles_button.click()
+    dialog = panel._appearance_dialog
+    dialog.presets["size"].click()
+    dialog.subjects["ruby"].click()
+    dialog.scripts["latin"].click()
+    dialog.set_checked_names(["上移"])
+    edits = []
+    panel.styleChanged.connect(edits.append)
+    for language in ("en_US", "ja_JP", "zh_CN"):
+        _use_catalog(monkeypatch, language)
+        retranslate_properties(panel)
+        qapp.sendEvent(dialog, QEvent(QEvent.Type.LanguageChange))
+        qapp.processEvents()
+        assert dialog.value() == ["上移"]
+        assert dialog.fields() == {"font_size_px"}
+        assert dialog.presets["font"].text() == t("字体和字号")
+        assert all(b.width() >= b.minimumSizeHint().width() for b in dialog.presets.values())
+        assert panel._apply_to_roles_button.text() == t("批量应用")
+        assert panel._title_board.look.scheme.currentText() == t("跟随全局默认")
+    assert not edits
+    dialog.reject()
+    panel.close()
+
+
 def test_property_language_switch_keeps_role_title_and_navigation(qapp, monkeypatch):
     _use_catalog(monkeypatch, "zh_CN")
     panel = PropertyPanel()

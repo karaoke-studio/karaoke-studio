@@ -77,6 +77,23 @@ def test_solid_title_space_width_follows_referenced_layout():
     assert built.allow_biting is True
 
 
+@pytest.mark.parametrize("target", ["gpu", "raster"])
+def test_title_follow_global_renders_updated_unsung_paint(binary, target):
+    from krok_helper.subtitle_render.domain.models import TITLE_GLOBAL_SCHEME
+
+    track, style = sample()
+    track = replace(track, meta=replace(track.meta, offset_ms=5000))
+    title = replace(solid_title(style), text_template="Title", scheme_name=TITLE_GLOBAL_SCHEME)
+    style = replace(style, title_overlays=[title], latin_font_size_px=64, stroke2_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        for generation, color in enumerate(("#61BEF8", "#F78E32"), 1):
+            colors = KaraokeColors(before=KaraokeColorState(text=PaintFill(color=color)))
+            process.configure(track, replace(style, karaoke_colors=colors), width=640, height=360, fps=60)
+            frames, _ = collect(process, [500], generation=generation)
+            pixels = frames[0][frames[0][..., 3] == 255, :3]
+            assert len(pixels) and np.all(pixels == list(bytes.fromhex(color[1:])))
+
+
 def test_scene_prewarm_includes_title_slots_and_extra_tracks():
     from krok_helper.subtitle_render.native.skia_font_preparation import scene_fallback_requests
 

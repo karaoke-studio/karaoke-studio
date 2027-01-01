@@ -23,6 +23,7 @@ from krok_helper.subtitle_render.engine.style.title_semantics import (
     title_layout,
     title_row_alignments,
     title_row_offsets,
+    title_scheme_name,
     title_show_specs,
     title_space_width_percent,
 )
@@ -46,7 +47,7 @@ from krok_helper.subtitle_render.engine.fx.signal import (
     signal_auto_basis,
 )
 from krok_helper.subtitle_render.domain.models import (
-    TITLE_SCHEME_NAME,
+    TITLE_GLOBAL_SCHEME,
     Style,
     TitleOverlay,
     normalize_title_char_role_labels,
@@ -139,10 +140,7 @@ def title_to_ir(
     text = resolve_title_text(title, track)
     if not any(line.strip() for line in text.split("\n")):
         return None
-    payload = title_overlay_to_ir(
-        title,
-        style.custom_style_schemes.get(_title_scheme_name(style, title)),
-    )
+    payload = title_overlay_to_ir(title, _title_font_source(style, title))
     payload["text"] = text
     # 空格宽度 / 允许咬合与字间距同属布局域（v3）：标题引用布局时以布局
     # 显式值为准、None 继承全局，CPU 与 GPU（D2D / Skia）必须消费同一个值。
@@ -228,7 +226,7 @@ def _add_title_rows(payload: dict, style: Style, overlay: TitleOverlay, title: T
             guide_labels += [None] * (guide["count"] - len(guide_labels))
         for label in {own, *labels, *guide_labels}:
             look = scaled_title_row(title, item, title_row_overlay(style, base, item, label))
-            ir = title_overlay_to_ir(look, style.custom_style_schemes.get(label or _title_scheme_name(style, title)))
+            ir = title_overlay_to_ir(look, _title_font_source(style, title, label))
             payload["role_styles"][_row_label(row, label)] = {**ir, **spacing}
             if label == own:
                 payload["row_boxes"][row] = [look.font_size_px, look.stroke_width_px]
@@ -242,9 +240,10 @@ def _row_label(row: int, label: str | None) -> str:
     return f"{row}\n{label or ''}"
 
 
-def _title_scheme_name(style: Style, title: TitleOverlay) -> str:
-    name = title.scheme_name
-    return name if name and name in style.custom_style_schemes else TITLE_SCHEME_NAME
+def _title_font_source(style: Style, title: TitleOverlay, label: str | None = None):
+    """Latin metrics and emboldening are read from the unscaled source."""
+    name = label or title_scheme_name(style, title)
+    return style if name == TITLE_GLOBAL_SCHEME else style.custom_style_schemes.get(name)
 
 
 # 标题动图以轨道时间零点为锚点，与 Python 标题层保持同步。

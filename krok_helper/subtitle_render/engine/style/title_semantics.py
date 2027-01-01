@@ -16,6 +16,7 @@ from krok_helper.subtitle_render.domain.timing import TimingTrack
 from krok_helper.subtitle_render.domain.models import (
     LYRICS_LAYOUT_FIELDS,
     LYRICS_LAYOUT_GEOMETRY_FIELDS,
+    TITLE_GLOBAL_SCHEME,
     TITLE_SCHEME_NAME,
     TITLE_TIMING_FIELDS,
     LyricsLayout,
@@ -141,6 +142,14 @@ def resolve_title_timing(style: Style, title: TitleOverlay) -> TitleOverlay:
     return replace(title, **changes) if changes else title
 
 
+def title_scheme_name(style: Style, title: TitleOverlay) -> str:
+    """The title editor, preview and renderer must agree on missing references."""
+    name = title.scheme_name
+    if name == TITLE_GLOBAL_SCHEME or (name and name in style.custom_style_schemes):
+        return name
+    return TITLE_SCHEME_NAME
+
+
 def resolve_title_overlay(
     style: Style, overlay: Optional[TitleOverlay] = None
 ) -> Optional[TitleOverlay]:
@@ -155,12 +164,11 @@ def resolve_title_overlay(
             return None
         overlay = overlays[0]
     title = overlay
-    scheme_name = title.scheme_name
-    if not scheme_name or scheme_name not in style.custom_style_schemes:
-        scheme_name = TITLE_SCHEME_NAME
+    scheme_name = title_scheme_name(style, title)
     changes: dict[str, object] = title_timing_changes(style, title)
-    if scheme_name in style.custom_style_schemes:
-        merged = before_stroke_style(style_for_role(style, scheme_name))
+    if scheme_name == TITLE_GLOBAL_SCHEME or scheme_name in style.custom_style_schemes:
+        source = style if scheme_name == TITLE_GLOBAL_SCHEME else style_for_role(style, scheme_name)
+        merged = before_stroke_style(source)
         colors = effective_karaoke_colors(merged).before
         changes.update(
             font_family=merged.font_family,

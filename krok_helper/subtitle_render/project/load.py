@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional
 from krok_helper.subtitle_render.domain.line_visibility import apply_hidden_line_keys
 from krok_helper.subtitle_render.domain.models import (
     Style,
+    TITLE_GLOBAL_SCHEME,
     TITLE_SCHEME_NAME,
     TitleOverlay,
     TRACK_TIMING_FIELDS,
@@ -715,7 +716,7 @@ def _repair_title_scheme_references(style: Style) -> Style:
     changed = False
     for title in style.title_overlays:
         target = title.scheme_name
-        if target is not None and target not in style.custom_style_schemes:
+        if target not in (None, TITLE_GLOBAL_SCHEME) and target not in style.custom_style_schemes:
             target = None
         label = title_uniform_role_label(
             title.text_template, title.char_role_labels

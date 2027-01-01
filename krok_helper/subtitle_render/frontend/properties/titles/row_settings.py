@@ -17,7 +17,7 @@ from ..layout_edit import LIMIT
 from ..text import add_choice, bind, caption, t
 from . import placement
 from .rows import ROW_SCALE_RANGE, TitleRows
-from .settings import CornerPicker, Group, small_button
+from .settings import CornerPicker, Group, add_title_schemes, small_button
 
 
 def _common(values):
@@ -239,7 +239,7 @@ class RowSettings(QWidget):
         with QSignalBlocker(self.scheme):
             self.scheme.clear()
             if every:
-                add_choice(self.scheme, "内置「标题」", None)
+                add_title_schemes(self.scheme)
             else:
                 add_choice(self.scheme, "和标题一致", "")
             for name in names:

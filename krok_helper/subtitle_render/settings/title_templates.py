@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 
 from krok_helper.subtitle_render.domain.models import (
+    TITLE_GLOBAL_SCHEME,
     TITLE_SCHEME_NAME,
     Style,
     SubtitleStyleScheme,
@@ -64,7 +65,7 @@ def apply_template(style: Style, template: TitleTemplate, total_ms: int) -> tupl
     if title.show_mode == "custom":
         title = replace(title, custom_windows=_fit_windows(title.custom_windows, template.total_ms, total_ms))
     name = title.scheme_name
-    if name and name != TITLE_SCHEME_NAME and name not in style.custom_style_schemes:
+    if name and name not in (TITLE_SCHEME_NAME, TITLE_GLOBAL_SCHEME) and name not in style.custom_style_schemes:
         if template.scheme is None:
             title = replace(title, scheme_name=None)
         else:

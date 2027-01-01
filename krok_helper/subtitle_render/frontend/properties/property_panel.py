@@ -116,7 +116,6 @@ from krok_helper.subtitle_render.frontend.dialogs.fluent_dialogs import (
     fluent_choice,
     fluent_confirm_dont_ask,
     fluent_get_editable_choice,
-    fluent_get_multiple,
     fluent_get_text,
     fluent_question,
     fluent_role_delete_dialog,
@@ -221,8 +220,6 @@ from krok_helper.subtitle_render.engine.ruby.style_semantics import (
 )
 from krok_helper.subtitle_render.domain.models import (
     FONT_EMBOLDEN_FIELDS,
-    STROKE_BEFORE_FIELDS,
-    STROKE_BLUR_FIELDS,
     LAYER_SYNC_SLOTS,
     SHADOW_SYNC_SLOTS,
     glow_level_for_phase,
@@ -244,6 +241,7 @@ from krok_helper.subtitle_render.domain.models import (
     scanline_px_for_output,
     signal_offset_base_px_from_output,
     signal_offset_px_for_output,
+    TITLE_GLOBAL_SCHEME,
     TITLE_SCHEME_NAME,
     TRACK_TIMING_FIELDS,
     ZOOM_PULSE_PEAK_PCT_DEFAULT,
@@ -299,6 +297,7 @@ from krok_helper.subtitle_render.settings.property_controllers import (
     normalize_lit_transition_mode as _normalize_lit_transition_mode,
     normalize_viewport_align as _normalize_viewport_align,
 )
+from krok_helper.subtitle_render.settings.role_appearance import OUTLINE_FIELDS, copy_appearance
 from krok_helper.subtitle_render.settings.screen import (
     PAR_OPTIONS,
     SCREEN_FPS_OPTIONS,
@@ -399,53 +398,6 @@ _FONT_WEIGHT_LABELS = {
     800: "特粗",
     900: "黑体",
 }
-_FONT_CARD_FIELDS: tuple[str, ...] = (
-    *FONT_EMBOLDEN_FIELDS,
-    *STROKE_BEFORE_FIELDS,
-    *STROKE_BLUR_FIELDS,
-    # 主文字·日文
-    "font_family",
-    "font_size_px",
-    "font_weight",
-    "italic",
-    "stroke_width_px",
-    "stroke2_enabled",
-    "stroke2_width_px",
-    # 主文字·英数
-    "font_family_latin",
-    "latin_font_size_px",
-    "latin_font_weight",
-    "latin_font_stretch_pct",
-    "latin_italic",
-    "latin_stroke_width_px",
-    "latin_stroke2_enabled",
-    "latin_stroke2_width_px",
-    # 注音·日文
-    "ruby_font_family",
-    "ruby_font_size_px",
-    "ruby_font_size_pct",
-    "ruby_font_weight",
-    "ruby_italic",
-    "ruby_stroke_width_px",
-    "ruby_stroke2_enabled",
-    "ruby_stroke2_width_px",
-    # 注音·英数
-    "ruby_font_family_latin",
-    "ruby_latin_font_size_px",
-    "ruby_latin_font_size_pct",
-    "ruby_latin_font_weight",
-    "ruby_latin_font_stretch_pct",
-    "ruby_latin_italic",
-    "ruby_latin_stroke_width_px",
-    "ruby_latin_stroke2_enabled",
-    "ruby_latin_stroke2_width_px",
-)
-"""字体卡四个槽页面（主文字/注音 × 日文/英数）内的全部属性字段。
-
-「应用到其他角色」只搬这些；斜体已按槽纳入各页面一起搬，参与注音高度
-计算与配色等卡外项不动。
-"""
-
 # ── 方案控件分组同步的字段分类（批次1 局部减负）────────────────────────
 # _sync_subtitle_scheme_controls 按这三组拆分；_update_style 只同步实际
 # 受影响的组，改字号不再连带刷配色/填充，改颜色不再连带刷字体下拉。
@@ -463,10 +415,6 @@ _FONT_SYNC_FIELDS = frozenset({
     "italic", "latin_italic", "ruby_italic", "ruby_latin_italic",
     "affects_ruby_anchor",
     "ruby_font_follow_main",
-})
-_STROKE_SYNC_FIELDS = frozenset({
-    field for field in _FONT_CARD_FIELDS
-    if "stroke" in field
 })
 # 排版参数与注音间距：不在字体/描边/配色任何一组的同步范围内，也没有
 # 归入配色组的依据——按保守规则全量同步，不做无依据的分组。
@@ -1002,6 +950,7 @@ class PropertyPanel(ParticleControls, QWidget):
         #: 当前面板编辑的工程代号（宿主每次切换工程 +1）。非模态确认框打开
         #: 期间用户可以换工程，回到删除流程前必须核对代号与删除目标。
         self._project_generation = 0
+        self._appearance_dialog: QDialog | None = None
         self._layout_controller = LayoutCatalogController()
         self._style_controller = PropertyStyleController()
         self._title_board: Optional[TitleBoard] = None
@@ -1479,7 +1428,7 @@ class PropertyPanel(ParticleControls, QWidget):
     def set_project_generation(self, generation: int) -> None:
         """记录当前编辑的工程代号（宿主切换工程时推进）。"""
         if self._project_generation != generation:
-            for editor in (self._layout_editor, self._title_editor, self._visualizer_editor):
+            for editor in (self._layout_editor, self._title_editor, self._visualizer_editor, self._appearance_dialog):
                 if editor is not None:
                     editor.reject()
             self._singer_combo.close_stale_menu()
@@ -3192,6 +3141,11 @@ class PropertyPanel(ParticleControls, QWidget):
         save_group.setFixedSize(save_group_layout.sizeHint())
         row_layout.addWidget(save_group)
 
+        self._apply_to_roles_button = caption(FluentPushButton(FIF.COPY, "批量应用", nav))
+        icon_tip(self._apply_to_roles_button, "应用到其他角色")
+        self._apply_to_roles_button.clicked.connect(self._open_apply_to_roles)
+        row_layout.addWidget(self._apply_to_roles_button)
+
         themed(
             nav,
             lambda: (
@@ -3603,7 +3557,7 @@ class PropertyPanel(ParticleControls, QWidget):
         """
         self.setCurrentIndex(0)
         self.set_current_scheme_key(
-            f"{_CUSTOM_SCHEME_PREFIX}{scheme}",
+            _GLOBAL_SCHEME_KEY if scheme == TITLE_GLOBAL_SCHEME else f"{_CUSTOM_SCHEME_PREFIX}{scheme}",
             announce=True,
             prefer_before_state=True,
         )
@@ -5757,6 +5711,7 @@ class PropertyPanel(ParticleControls, QWidget):
     def _fit_role_navigation(self) -> None:
         if not hasattr(self, "_save_scheme_menu_button"):
             return
+        self._apply_to_roles_button.setFixedSize(self._apply_to_roles_button.sizeHint().width(), 30)
         layout = self._role_navigation_layout
         margins = layout.contentsMargins()
         buttons = [layout.itemAt(index).widget() for index in range(layout.count())]
@@ -6328,84 +6283,70 @@ class PropertyPanel(ParticleControls, QWidget):
         if changes:
             self._update_style(**changes)
 
-    def _on_apply_font_to_roles_requested(self) -> None:
-        """字体卡右下角「应用到其他角色」按钮的入口。"""
+    def _open_apply_to_roles(self) -> None:
+        from krok_helper.qfluent_compat import show_modeless_dialog
+        from .roles.appearance_dialog import RoleAppearanceDialog
+
+        if self._appearance_dialog is not None:
+            self._appearance_dialog.raise_()
+            self._appearance_dialog.activateWindow()
+            return
         self._ensure_role_schemes()
         source = self._current_custom_scheme_name()
         candidates = [name for name in self._role_controller.names if name != source]
         if not candidates:
-            InfoBar.warning(
-                title=t("没有可应用的角色"),
-                content=t("当前项目中没有其他角色。"),
-                parent=self,
-                duration=2500,
-            )
+            self._warn_no_role_targets()
             return
         schemes = self._style.custom_style_schemes
-        icons = [
-            _scheme_icon(schemes[name]) if name in schemes else None
-            for name in candidates
-        ]
-        selected, ok = fluent_get_multiple(
-            self,
-            t("应用到其他角色"),
-            (
-                t("将“{target}”的字体设置（主文字/注音 × 日文/英数）应用到所选角色：", target=self._current_target_label())
-            ),
-            candidates,
-            icons=icons,
-            hint=t("应用字体、字号、字重、斜体与描边；配色等设置保持不变。"),
+        dialog = self._appearance_dialog = RoleAppearanceDialog(
+            self, self._current_target_label(), candidates,
+            [_scheme_icon(schemes[name]) for name in candidates],
+            font_mode=self._role_editor.fonts,
         )
-        if not ok or not selected:
-            return
-        self._apply_font_card_to_roles(source, selected)
+        generation = self._project_generation
 
-    def _apply_font_card_to_roles(
-        self, source: Optional[str], target_names: list[str]
-    ) -> None:
-        """Copy the four font-card slots from one scheme onto other roles."""
-        schemes = dict(self._style.custom_style_schemes)
-        # 弹窗期间工作台仍可交互（modeless），源方案可能已被删除。
-        if source is not None and source not in schemes:
-            InfoBar.warning(
-                title=t("无法应用"),
-                content=t("方案“{source}”已不存在。", source=source),
-                parent=self,
-                duration=2500,
-            )
-            return
-        source_scheme = schemes.get(source) if source is not None else None
-        # 复制方案**自己存储**的值而不是解析后的生效值：``None`` 表示该槽
-        # 「跟随上一级」，原样带走后目标角色保留同样的跟随关系（卡片里显示
-        # 的“（0）”状态也一致）。``n3_font_inheritance`` 决定空槽是在方案内
-        # 还是回全局解析，必须连同字段一起复制，否则同样的空槽在目标角色
-        # 上可能解析出不同的结果。
-        font_changes = {
-            field: deepcopy(
-                self._style_controller.own_value(self._style, source, field)
-            )
-            for field in _FONT_CARD_FIELDS
-        }
-        inheritance = (
-            source_scheme.n3_font_inheritance if source_scheme is not None else False
+        def finished(result: int) -> None:
+            self._appearance_dialog = None
+            if result == QDialog.DialogCode.Accepted and generation == self._project_generation:
+                self._apply_to_roles(source, dialog.value(), dialog.fields())
+
+        dialog.finished.connect(finished)
+        show_modeless_dialog(dialog)
+
+    def _warn_no_role_targets(self) -> None:
+        InfoBar.warning(
+            title=t("没有可应用的角色"), content=t("当前项目中没有其他角色。"),
+            parent=self, duration=2500,
         )
-        applied: list[str] = []
-        for name in target_names:
-            scheme = schemes.get(name)
-            if scheme is None:
-                continue
-            schemes[name] = replace(
-                scheme, n3_font_inheritance=inheritance, **font_changes
+
+    def _apply_to_roles(self, source: str | None, targets: list[str], fields: set[str]) -> None:
+        # The modeless dialog can outlive a role. Never recreate a deleted
+        # target or use the currently selected role in place of the source.
+        schemes = dict(self._style.custom_style_schemes)
+        origin = self._style if source is None else schemes.get(source)
+        if origin is None:
+            InfoBar.warning(
+                title=t("无法应用"), content=t("方案“{source}”已不存在。", source=source),
+                parent=self, duration=2500,
             )
-            applied.append(name)
-        if not applied:
             return
-        self._update_style(custom_style_schemes=schemes)
+        if not fields or not targets:
+            return
+        names = [name for name in targets if name in schemes and name not in (source, TITLE_SCHEME_NAME)]
+        if not names:
+            self._warn_no_role_targets()
+            return
+        for name in names:
+            schemes[name] = copy_appearance(self._style, origin, name, fields)
+        if schemes != self._style.custom_style_schemes:
+            self.styleEditBoundary.emit()
+            self._update_style(custom_style_schemes=schemes)
+            self.styleEditBoundary.emit()
+            if self._title_board is not None and (self._title_board.isVisible() or self._title_editor is not None):
+                self._title_board.pull_style()
         InfoBar.success(
-            title=t("已应用字体设置"),
-            content=t("已应用到 {count} 个角色。", count=len(applied)),
-            parent=self,
-            duration=2500,
+            title=t("已应用样式"), content=t("已应用到 {count} 个角色。", count=len(names)),
+            parent=self, duration=2500,
         )
 
     def _current_scheme_key(self) -> Optional[str]:
@@ -7267,9 +7208,9 @@ class PropertyPanel(ParticleControls, QWidget):
         if scheme_hit & {"font_size_px", "ruby_font_size_px", "ruby_font_size_pct"}:
             # 左侧面板的注音阴影/发光在跟随时按 注音÷主字号 换算显示。
             groups.add("color")
-        if scheme_hit & _STROKE_SYNC_FIELDS or "ruby_colors_follow_main" in scheme_hit:
+        if scheme_hit & OUTLINE_FIELDS or "ruby_colors_follow_main" in scheme_hit:
             groups.add("stroke")
-        remaining = scheme_hit - _FONT_SYNC_FIELDS - _STROKE_SYNC_FIELDS
+        remaining = scheme_hit - _FONT_SYNC_FIELDS - OUTLINE_FIELDS
         if remaining:
             groups.add("color")
         return groups or None
@@ -7320,7 +7261,6 @@ class PropertyPanel(ParticleControls, QWidget):
         section = editor._font_color_section
         section.setParent(dialog)
         editor._ruby_anchor_check.hide()
-        editor._apply_font_to_roles_button.hide()
         editor._font_tab_panel.set_right("ruby")
         editor._font_tab_panel.set_left("latin")
         editor._sync_font_settings_page()

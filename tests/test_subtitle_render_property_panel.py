@@ -8536,9 +8536,7 @@ def test_property_panel_ruby_anchor_toggle_is_saved_per_role(qapp):
     assert panel._ruby_anchor_check.isChecked()
 
 
-def test_apply_font_to_roles_button_applies_four_slot_cards_to_selected_roles(
-    qapp, monkeypatch
-):
+def test_apply_font_to_roles_button_applies_four_slot_cards_to_selected_roles(qapp):
     """「应用到其他角色」搬字体卡四个槽（含按槽斜体）；卡外的配色、注音锚点不动。"""
     panel = PropertyPanel()
     panel.set_roles(["A", "B", "C"])
@@ -8554,25 +8552,19 @@ def test_apply_font_to_roles_button_applies_four_slot_cards_to_selected_roles(
         affects_ruby_anchor=False,
     )
     panel._set_color("fill_color", "#00AAEE")
-    calls: list[tuple[str, list[str]]] = []
-    icon_specs: list[object] = []
-
-    def fake_get_multiple(parent, title, label, choices, *, icons=None, **kwargs):
-        calls.append((title, list(choices)))
-        icon_specs.append(list(icons or []))
-        return ["B", "C"], True
-
-    monkeypatch.setattr(pp, "fluent_get_multiple", fake_get_multiple)
     emitted: list[Style] = []
     panel.styleChanged.connect(emitted.append)
-
-    panel._apply_font_to_roles_button.click()
-
-    # 弹窗拿到的候选不含当前角色 A；标题与全局默认也不在角色列表里
-    assert calls == [("应用到其他角色", ["B", "C"])]
-    # 每个候选角色带一个「未唱/已唱」双色预览图标
-    assert len(icon_specs[0]) == 2
-    assert all(not icon.isNull() for icon in icon_specs[0])
+    panel._role_editor.set_mode("font")
+    assert panel._role_navigation.isAncestorOf(panel._apply_to_roles_button)
+    panel._apply_to_roles_button.click()
+    dialog = panel._appearance_dialog
+    assert dialog.value() == ["B", "C"]
+    assert all(not dialog._list.item(i).icon().isNull() for i in range(2))
+    assert dialog.groups["font"].isChecked() and dialog.groups["size"].isChecked()
+    dialog.groups["weight"].click()
+    dialog.groups["stroke"].click()
+    dialog.ok_button.click()
+    assert len(emitted) == 1
     style = emitted[-1]
     for name in ("B", "C"):
         scheme = style.custom_style_schemes[name]
@@ -8594,7 +8586,7 @@ def test_apply_font_to_roles_button_applies_four_slot_cards_to_selected_roles(
     assert style.custom_style_schemes["A"].fill_color == "#00AAEE"
 
 
-def test_apply_font_to_roles_carries_follow_states_not_global_values(qapp, monkeypatch):
+def test_apply_font_to_roles_carries_follow_states_not_global_values(qapp):
     """源角色的「跟随」槽复制后仍是跟随，不被固化成全局/源的实际生效值。"""
     panel = _role_panel(global_latin=72)
     panel.set_roles(["A", "B"])
@@ -8604,7 +8596,10 @@ def test_apply_font_to_roles_carries_follow_states_not_global_values(qapp, monke
     assert scheme_a.latin_font_size_px is None
     assert scheme_a.n3_font_inheritance is True
 
-    panel._apply_font_card_to_roles("A", ["B"])
+    panel._apply_to_roles_button.click()
+    dialog = panel._appearance_dialog
+    dialog.presets["size"].click()
+    dialog.ok_button.click()
 
     scheme_b = panel.subtitle_style.custom_style_schemes["B"]
     assert scheme_b.latin_font_size_px is None
@@ -8620,32 +8615,143 @@ def test_apply_font_to_roles_without_other_roles_shows_warning(qapp, monkeypatch
     panel.set_roles(["独唱"])
     panel.set_current_scheme_key("custom:独唱")
 
-    def fail_if_dialog_opens(*args, **kwargs):
-        raise AssertionError("没有其他角色时不应弹出选择框")
-
-    monkeypatch.setattr(pp, "fluent_get_multiple", fail_if_dialog_opens)
     warnings: list[str] = []
     monkeypatch.setattr(
         pp.InfoBar, "warning", staticmethod(lambda **kwargs: warnings.append(kwargs))
     )
 
-    panel._on_apply_font_to_roles_requested()
+    panel._apply_to_roles_button.click()
+    assert panel._appearance_dialog is None
 
     assert warnings and warnings[0]["title"] == "没有可应用的角色"
 
 
-def test_apply_font_to_roles_cancel_keeps_target_schemes(qapp, monkeypatch):
+def test_apply_to_roles_partial_follow_preserves_unselected_legacy_slots():
+    from krok_helper.subtitle_render.settings.role_appearance import appearance_fields, copy_appearance
+
+    old = SubtitleStyleScheme(font_size_px=90, latin_font_size_px=75)
+    style = Style(latin_font_weight=700, latin_font_size_px=64, custom_style_schemes={"B": old})
+    source = SubtitleStyleScheme(n3_font_inheritance=True, font_size_px=100)
+    fields = appearance_fields({"size"}, {"main"}, {"latin"})
+    updated = copy_appearance(style, source, "B", fields)
+    assert updated.n3_font_inheritance and updated.latin_font_size_px is None
+    assert updated.font_size_px == 90 and updated.latin_font_weight == 700
+    legacy = SubtitleStyleScheme(latin_font_size_px=None)
+    restored = copy_appearance(replace(style, custom_style_schemes={"B": updated}), legacy, "B", fields)
+    assert restored == replace(updated, latin_font_size_px=64)
+
+
+def test_apply_font_to_roles_cancel_keeps_target_schemes(qapp):
     panel = PropertyPanel()
     panel.set_roles(["A", "B"])
     panel.set_current_scheme_key("custom:A")
     before = panel.subtitle_style.custom_style_schemes["B"]
-    monkeypatch.setattr(
-        pp, "fluent_get_multiple", lambda *args, **kwargs: ([], False)
-    )
-
-    panel._apply_font_to_roles_button.click()
+    panel._apply_to_roles_button.click()
+    panel._appearance_dialog.reject()
 
     assert panel.subtitle_style.custom_style_schemes["B"] is before
+
+
+def test_apply_to_roles_palette_keeps_fonts_and_copies_independent_paints(qapp):
+    panel = PropertyPanel()
+    panel.set_roles(["A", "B", "C", "D"])
+    panel.set_current_scheme_key("custom:B")
+    panel._update_style(ruby_colors_follow_main=True, stroke2_enabled=False, ruby_stroke2_enabled=True)
+    panel.set_current_scheme_key("custom:A")
+    colors = KaraokeColors()
+    colors.before.text.color = "#00AAEE"
+    colors.after.stroke.color = "#AA00EE"
+    ruby = KaraokeColors()
+    ruby.after.text.color = "#AAEE00"
+    panel._update_style(karaoke_colors=colors, ruby_karaoke_colors=ruby, ruby_colors_follow_main=False,
+                        font_size_px=141, stroke_width_px=23, glow_before_radius_px=22)
+    before = panel.subtitle_style.custom_style_schemes
+    panel._role_editor.set_mode("color")
+    panel._apply_to_roles_button.click()
+    dialog = panel._appearance_dialog
+    assert dialog.groups["colors"].isChecked() and not dialog.scripts["latin"].isEnabled()
+    dialog._clear_button.click()
+    assert not dialog.ok_button.isEnabled()
+    dialog.set_checked_names(["B", "C"])
+    dialog.ok_button.click()
+    after = panel.subtitle_style.custom_style_schemes
+    assert after["D"] == before["D"]
+    for name in ("B", "C"):
+        scheme = after[name]
+        assert scheme.karaoke_colors == colors and scheme.ruby_karaoke_colors == ruby
+        assert scheme.font_size_px == before[name].font_size_px
+        assert scheme.stroke_width_px == before[name].stroke_width_px
+        assert scheme.glow_before_radius_px == before[name].glow_before_radius_px
+    assert after["B"].karaoke_colors.after.text is not after["C"].karaoke_colors.after.text
+    assert after["B"].ruby_karaoke_colors.before is not after["A"].ruby_karaoke_colors.before
+    # Detaching colors should keep B's visible second outline off.
+    assert after["B"].ruby_colors_follow_main is False and after["B"].ruby_stroke2_enabled is False
+
+
+def test_apply_to_roles_scopes_and_project_change(qapp):
+    panel = PropertyPanel()
+    panel.set_roles(["A", "B"])
+    panel.set_current_scheme_key("global")
+    panel._update_style(ruby_latin_font_size_px=31, ruby_latin_font_size_pct=59, font_size_px=185)
+    before = panel.subtitle_style.custom_style_schemes["B"]
+    panel._apply_to_roles_button.click()
+    dialog = panel._appearance_dialog
+    dialog.presets["size"].click()
+    dialog.subjects["main"].click()
+    dialog.subjects["ruby"].click()
+    assert not dialog.ok_button.isEnabled()
+    dialog.subjects["ruby"].click()
+    dialog.scripts["japanese"].click()
+    dialog.scripts["latin"].click()
+    assert not dialog.ok_button.isEnabled()
+    dialog.scripts["latin"].click()
+    assert dialog.fields() == {"ruby_latin_font_size_px", "ruby_latin_font_size_pct"}
+    dialog.ok_button.click()
+    assert panel.subtitle_style.custom_style_schemes["B"] == replace(
+        before, ruby_latin_font_size_px=31, ruby_latin_font_size_pct=59)
+    panel._apply_to_roles_button.click()
+    panel._appearance_dialog.presets["all"].click()
+    edits = []
+    panel.styleChanged.connect(edits.append)
+    panel.set_project_generation(1)
+    assert panel._appearance_dialog is None and not edits
+
+
+def test_apply_to_roles_all_undoes_together_and_preserves_layout_and_effects(qapp, tmp_path, qtbot):
+    from krok_helper.subtitle_render.domain.role_effects import RoleEffects
+
+    win, *_ = _role_reference_window(_FontMigrationSettingsProvider, tmp_path, "A")
+    qtbot.addWidget(win)
+    panel = win._property_panel
+    panel.merge_roles(["B", "C"])
+    schemes = panel.subtitle_style.custom_style_schemes
+    panel._update_style(custom_style_schemes={
+        **schemes, "B": replace(schemes["B"], role_effects=RoleEffects(entry="none"), affects_ruby_anchor=False),
+    })
+    panel.set_current_scheme_key("custom:A")
+    panel._update_style(font_size_px=139, ruby_font_size_pct=61, stroke_before_width_px=2,
+                        decoration_kind="glow", glow_after_radius_px=23, ruby_colors_follow_main=True)
+    before = style_to_dict(win._style)
+    win._undo_stack.clear()
+    panel._apply_to_roles_button.click()
+    dialog = panel._appearance_dialog
+    dialog.presets["all"].click()
+    dialog.ok_button.click()
+    after = style_to_dict(win._style)
+    assert before["layouts"] == after["layouts"]
+    assert len(win._undo_stack) == 1
+    for name in ("B", "C"):
+        scheme = win._style.custom_style_schemes[name]
+        assert (scheme.font_size_px, scheme.ruby_font_size_pct) == (139, 61)
+        assert (scheme.stroke_before_width_px, scheme.glow_after_radius_px) == (2, 23)
+        assert scheme.ruby_colors_follow_main is True
+    assert win._style.custom_style_schemes["B"].role_effects.entry == "none"
+    assert win._style.custom_style_schemes["B"].affects_ruby_anchor is False
+    # History reloads each snapshot, filling in empty gradient and split stops.
+    win._undo_edit()
+    assert win._style == style_from_dict(before)
+    win._redo_edit()
+    assert win._style == style_from_dict(after)
 
 
 def _hover_style_preset(dialog, row, monkeypatch):
