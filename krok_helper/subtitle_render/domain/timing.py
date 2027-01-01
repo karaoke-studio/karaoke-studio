@@ -10,7 +10,12 @@ from typing import Literal, Optional, get_args
 
 
 LineBreakKind = Literal["none", "page", "paragraph"]
+SwordAnimation = Literal[
+    "iai_slash", "swallow_return", "crescent_slash", "sword_rain", "rift_slash",
+    "ink_slash", "lightning_cut", "piercing_arrow", "blade_storm", "snow_moon_flower",
+]
 EntryAnimation = Literal[
+    SwordAnimation,
     "drop", "float", "pop",
     "none", "fade", "slide_in", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "tracking_in", "wave_in", "stretch_in", "glow_in", "assemble_in", "star_drop",
@@ -27,6 +32,7 @@ EntryAnimation = Literal[
     "flame", "feather", "lightning", "random_zoom",
 ]
 ExitAnimation = Literal[
+    SwordAnimation,
     "drop", "float", "pop",
     "none", "fade", "slide_out", "rise", "pudding_bounce", "char_fade", "char_drip", "spin_flip", "utopia", "noise",
     "scatter_out", "converge_out", "stretch_out", "glow_out", "dissolve_out", "candle_out", "star_return",
@@ -95,6 +101,16 @@ VISUAL_EXIT_LABELS = {
     "string_pluck": "琴弦拨动",
     "split_flap": "车站翻牌",
     "tape_warp": "磁带失真",
+    "iai_slash": "居合斩",
+    "swallow_return": "燕返",
+    "crescent_slash": "弦月斩",
+    "sword_rain": "剑雨",
+    "rift_slash": "断空斩",
+    "ink_slash": "墨斩",
+    "lightning_cut": "雷切",
+    "piercing_arrow": "穿云箭",
+    "blade_storm": "剑刃风暴",
+    "snow_moon_flower": "雪月花",
 }
 WIND_DIRECTION_LABELS = {
     "writing": "沿书写方向", "left": "向左", "right": "向右", "up": "向上", "down": "向下",

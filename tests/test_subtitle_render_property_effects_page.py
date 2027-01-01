@@ -132,7 +132,7 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
         assert len(keys) == len(set(keys))
         assert set(keys) == {combo.itemData(i) for i in range(combo.count())} - {"none"}
         char_count = 8 if expected_groups == ENTRY_ANIMATION_GROUPS else 9
-        counts = {"basic": 8, "char": char_count, "shape": 8, "dissolve": 9,
+        counts = {"basic": 8, "char": char_count, "shape": 7, "sword": 11, "dissolve": 9,
                   "morph": 11, "signal": 10, "light": 11, "particle": 8}
         assert [group.key for group in expected_groups] == list(counts)
         expected_count = sum(counts.values()) + 1
@@ -157,7 +157,12 @@ def test_grouped_animation_combos_categorize_and_filter_all_options(qapp) -> Non
             if group.key == "char":
                 assert {"风铃轻摇", "潮汐起落", "琴弦拨动"} <= visible
             if group.key == "shape":
-                assert {"随机缩放", "次元斩", "黑洞引力", "空间折叠", "水面折射", "镜面翻转"} <= visible
+                assert {"随机缩放", "黑洞引力", "空间折叠", "水面折射", "镜面翻转"} <= visible
+            if group.key == "sword":
+                assert visible == {
+                    "次元斩", "居合斩", "燕返", "弦月斩", "剑雨", "断空斩",
+                    "墨斩", "雷切", "穿云箭", "剑刃风暴", "雪月花",
+                }
             if group.key == "dissolve":
                 assert {"噪点溶解", "风化消散", "燃烧侵蚀", "冰晶破碎", "墨水晕染", "撕纸", "水波凝聚", "水中墨流"} <= visible
             if group.key == "morph":
@@ -567,6 +572,8 @@ def test_effects_animation_builder_preserves_options_and_layout(qapp) -> None:
             "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
             "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
             "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
+            "iai_slash", "swallow_return", "crescent_slash", "sword_rain", "rift_slash",
+            "ink_slash", "lightning_cut", "piercing_arrow", "blade_storm", "snow_moon_flower",
             *(("star_drop",) if slide == "slide_in" else ("candle_out", "star_return")),
             "drop", "float", "pop",
         ]

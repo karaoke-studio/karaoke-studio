@@ -2,6 +2,7 @@
 from base64 import b64decode
 from dataclasses import replace
 from pathlib import Path
+from typing import get_args
 import copy
 import json
 
@@ -17,7 +18,7 @@ from test_subtitle_skia_outline_ruby import (
     assert_annotated_parity,
 )
 from krok_helper.subtitle_render.domain.models import LyricsLayout
-from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
+from krok_helper.subtitle_render.domain.timing import SwordAnimation, VISUAL_EXIT_LABELS
 from krok_helper.subtitle_render.native.sidecar import NativeRendererError
 from skia_reference import SkiaRasterReference
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
@@ -625,6 +626,7 @@ def test_line_band_uses_caption_visual_transition(binary, project, tmp_path, tar
         'firefly_dance', 'paper_crane', 'gold_leaf', 'light_threads',
         'komorebi', 'train_windows', 'moonbeam', 'senko_hanabi', 'sumi_flow', 'glass_chime',
         'chime_sway', 'tidal_wave', 'string_pluck', 'split_flap', 'tape_warp',
+        *get_args(SwordAnimation),
     ) else 50
     track, style = motion_project(project, entry=kind if phase == 'entry' else 'none',
                                   exit=kind if phase == 'exit' else 'none', font_size=font_size)

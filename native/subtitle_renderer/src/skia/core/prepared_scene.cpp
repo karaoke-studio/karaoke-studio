@@ -656,7 +656,7 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
         || line.characterGeometry.inWindow(time, line.startMs, line.endMs)
         || line.characterFade.side(time, line.startMs, line.endMs) != 0;
     const SkRect frame = SkRect::MakeWH(float(width_), float(height_));
-    const float reach = (effect.usesBurstSeeds() ? 4.5f : 2.f) * em;
+    const float reach = (effect.usesBurstSeeds() || effect.usesSwordMotion() ? 4.5f : 2.f) * em;
     const SkRect visible = canvas.getLocalClipBounds().makeOutset(reach, reach);
     // 变换视口下可见的原始文字可能位于标准画布以外；取逆映射后的视口，给飞入的碎片留边。
     SkRect region = fullLine ? (viewport_.isIdentity() || noiseLevel < 64 ? frame : visible) : ink;
@@ -665,8 +665,9 @@ void PreparedScene::drawVisualTransition(SkCanvas& canvas, const Line& line, con
         const int chained = std::max(line.postFilters.chainedCount(), line.postFilters.active() ? 1 : 0);
         const float pad = chained ? 128.f * float(chained) * std::max(.25f, line.postFilters.layoutScale()) : 2.f;
         region.outset(pad, pad);
-        // 向行中心收缩时，原本在视口外的字也会进入画面，不能提前裁掉。
-        const bool contracts = effect.kind == VisualExitKind::BlackHole || effect.kind == VisualExitKind::SpaceFold;
+        // 向行中心收缩或绕行中心旋转时，原本在视口外的字也会进入画面，不能提前裁掉。
+        const bool contracts = effect.kind == VisualExitKind::BlackHole || effect.kind == VisualExitKind::SpaceFold
+            || effect.kind == VisualExitKind::RiftSlash || effect.kind == VisualExitKind::BladeStorm;
         if (!contracts && !region.intersect(visible)) return;
     }
     // 预算跟随原始行/文档分辨率，视口平移或裁剪不会改变随机网格密度。

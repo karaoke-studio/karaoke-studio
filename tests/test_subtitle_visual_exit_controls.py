@@ -118,14 +118,18 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
             widget.deleteLater()
 
 
-@pytest.mark.parametrize("effect", (
+@pytest.mark.parametrize(("effect", "suggested_ms"), [(name, 1000) for name in (
     "text_scramble", "feather_burst", "petal_burst",
     "butterfly_flight", "dandelion_drift", "bubble_pop",
     "firefly_dance", "paper_crane", "gold_leaf", "light_threads",
     "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
     "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
-))
-def test_animation_selection_and_saved_duration(qapp, effect):
+)] + [
+    ("iai_slash", 300), ("swallow_return", 450), ("crescent_slash", 600), ("sword_rain", 700),
+    ("rift_slash", 650), ("ink_slash", 550), ("lightning_cut", 400), ("piercing_arrow", 550),
+    ("blade_storm", 750), ("snow_moon_flower", 1000),
+])
+def test_animation_selection_and_saved_duration(qapp, effect, suggested_ms):
     panel = PropertyPanel()
     try:
         panel.set_style(Style(exit_fade_ms=745))
@@ -133,7 +137,7 @@ def test_animation_selection_and_saved_duration(qapp, effect):
             combo.setCurrentIndex(combo.findData(effect))
         restored = style_from_dict(style_to_dict(panel.subtitle_style))
         assert restored.entry_anim == restored.exit_anim == effect
-        assert restored.entry_lead_ms == panel._entry_lead_spin.value() == 1000
+        assert restored.entry_lead_ms == panel._entry_lead_spin.value() == suggested_ms
         assert restored.exit_fade_ms == panel._exit_fade_spin.value() == 745
         panel.set_style(replace(restored, entry_lead_ms=300))
         assert panel._entry_lead_spin.value() == panel.subtitle_style.entry_lead_ms == 300
@@ -149,7 +153,7 @@ def test_animation_selection_and_saved_duration(qapp, effect):
             combo.setCurrentIndex(combo.findData(effect))
         saved = line_animation_override_from_dict(line_animation_override_to_dict(own()))
         assert saved.entry_anim == saved.exit_anim == effect
-        assert (saved.entry_duration_ms, saved.exit_duration_ms) == (1000, 680)
+        assert (saved.entry_duration_ms, saved.exit_duration_ms) == (suggested_ms, 680)
     finally:
         panel.close()
         panel.deleteLater()

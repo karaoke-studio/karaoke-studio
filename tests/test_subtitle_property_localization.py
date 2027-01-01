@@ -256,6 +256,16 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch, 
     ("data_decode", "数据解码", "数据解码"), ("text_scramble", "乱码重组", "乱码重组"),
     ("pixel_rebuild", "像素重构", "像素重构"),
     ("dimension_slash", "次元斩", "次元斩"),
+    ("iai_slash", "居合斩", "居合斩"),
+    ("swallow_return", "燕返", "燕返"),
+    ("crescent_slash", "弦月斩", "弦月斩"),
+    ("sword_rain", "剑雨", "剑雨"),
+    ("rift_slash", "断空斩", "断空斩"),
+    ("ink_slash", "墨斩", "墨斩"),
+    ("lightning_cut", "雷切", "雷切"),
+    ("piercing_arrow", "穿云箭", "穿云箭"),
+    ("blade_storm", "剑刃风暴", "剑刃风暴"),
+    ("snow_moon_flower", "雪月花", "雪月花"),
     ("black_hole", "黑洞引力", "黑洞引力"),
     ("space_fold", "空间折叠", "空间折叠"),
     ("water_refraction", "水面折射", "水面折射"),
@@ -337,6 +347,8 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
                 if key == "eclipse":
                     # 「月食」在中文和日文中同形。
                     assert label == {"zh_CN": "月食", "ja_JP": "月食", "en_US": "Eclipse"}[locale]
+                elif key == "snow_moon_flower":
+                    assert label == {"zh_CN": "雪月花", "ja_JP": "雪月花", "en_US": "Snow, moon and blossoms"}[locale]
                 elif key == "komorebi":
                     assert label == {"zh_CN": "树隙光", "ja_JP": "木漏れ日", "en_US": "Dappled sunlight"}[locale]
                 else:

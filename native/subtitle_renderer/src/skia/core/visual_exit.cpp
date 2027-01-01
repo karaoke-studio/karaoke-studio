@@ -459,6 +459,16 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "text_scramble") return VisualExitKind::Scramble;
     if (id == "pixel_rebuild") return VisualExitKind::Pixelate;
     if (id == "dimension_slash") return VisualExitKind::DimensionSlash;
+    if (id == "iai_slash") return VisualExitKind::IaiSlash;
+    if (id == "swallow_return") return VisualExitKind::SwallowReturn;
+    if (id == "crescent_slash") return VisualExitKind::CrescentSlash;
+    if (id == "sword_rain") return VisualExitKind::SwordRain;
+    if (id == "rift_slash") return VisualExitKind::RiftSlash;
+    if (id == "ink_slash") return VisualExitKind::InkSlash;
+    if (id == "lightning_cut") return VisualExitKind::LightningCut;
+    if (id == "piercing_arrow") return VisualExitKind::PiercingArrow;
+    if (id == "blade_storm") return VisualExitKind::BladeStorm;
+    if (id == "snow_moon_flower") return VisualExitKind::SnowMoonFlower;
     if (id == "black_hole") return VisualExitKind::BlackHole;
     if (id == "space_fold") return VisualExitKind::SpaceFold;
     if (id == "water_refraction") return VisualExitKind::WaterRefraction;
@@ -520,6 +530,18 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
                            std::span<const SkRect> cells, std::span<const BurstSeed> seeds) const {
     const float em = std::max(4.f, fontPx);
     switch (kind) {
+    case VisualExitKind::IaiSlash:
+    case VisualExitKind::SwallowReturn:
+    case VisualExitKind::CrescentSlash:
+    case VisualExitKind::SwordRain:
+    case VisualExitKind::RiftSlash:
+    case VisualExitKind::InkSlash:
+    case VisualExitKind::LightningCut:
+    case VisualExitKind::PiercingArrow:
+    case VisualExitKind::BladeStorm:
+    case VisualExitKind::SnowMoonFlower:
+        drawSwordMotion(canvas, source, ink, progress, em, vertical, reverse, cells);
+        break;
     case VisualExitKind::ButterflyFlight:
     case VisualExitKind::DandelionDrift:
     case VisualExitKind::BubblePop:

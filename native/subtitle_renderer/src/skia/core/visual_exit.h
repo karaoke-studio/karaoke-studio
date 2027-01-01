@@ -25,7 +25,9 @@ enum class VisualExitKind {
     ButterflyFlight, DandelionDrift, BubblePop,
     FireflyDance, PaperCrane, GoldLeaf, LightThreads,
     Komorebi, TrainWindows, Moonbeam, SenkoHanabi, SumiFlow, GlassChime,
-    ChimeSway, TidalWave, StringPluck, SplitFlap, TapeWarp
+    ChimeSway, TidalWave, StringPluck, SplitFlap, TapeWarp,
+    IaiSlash, SwallowReturn, CrescentSlash, SwordRain, RiftSlash,
+    InkSlash, LightningCut, PiercingArrow, BladeStorm, SnowMoonFlower
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };
 
@@ -61,8 +63,11 @@ struct VisualExit {
             || kind == VisualExitKind::IridescentDust || kind == VisualExitKind::BellEcho
             || usesAtmosphere() || usesBurstSeeds();
     }
+    bool usesSwordMotion() const {
+        return kind >= VisualExitKind::IaiSlash && kind <= VisualExitKind::SnowMoonFlower;
+    }
     bool usesCellBounds() const {
-        return kind == VisualExitKind::Decode || kind == VisualExitKind::NeonTube
+        return usesSwordMotion() || kind == VisualExitKind::Decode || kind == VisualExitKind::NeonTube
             || kind == VisualExitKind::ChimeSway || kind == VisualExitKind::TidalWave
             || kind == VisualExitKind::StringPluck || kind == VisualExitKind::SplitFlap;
     }
@@ -87,6 +92,8 @@ struct VisualExit {
                    std::span<const SkRect> cells = {}, std::span<const BurstSeed> seeds = {}) const;
 
 private:
+    void drawSwordMotion(SkCanvas&, const SkImage&, const SkRect&, float progress, float em,
+                         bool vertical, bool reverse, std::span<const SkRect> cells) const;
     void drawSparklers(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,
                        std::span<const BurstSeed>) const;
     void drawKineticCells(SkCanvas&, const SkImage&, const SkRect& ink, float progress, float em,

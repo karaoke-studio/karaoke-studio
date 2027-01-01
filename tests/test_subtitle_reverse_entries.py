@@ -1,12 +1,14 @@
 """对照真实歌词入场与倒放退场，覆盖整行画面、唱字时钟和压缩时间窗。"""
 from dataclasses import replace
+from typing import get_args
 
 import numpy as np
 import pytest
 
-from krok_helper.subtitle_render.domain.timing import VISUAL_EXIT_LABELS
+from krok_helper.subtitle_render.domain.timing import SwordAnimation, VISUAL_EXIT_LABELS
 from krok_helper.subtitle_render.domain.paint import PaintFill
 from krok_helper.subtitle_render.native.skia_backend import SkiaRendererProcess
+from test_subtitle_skia_line_fade import premultiplied
 from test_subtitle_skia_outline_ruby import upper_ir
 from test_subtitle_skia_print_filters import binary
 from test_subtitle_skia_protocol import collect, sample, selection
@@ -475,6 +477,7 @@ def test_japanese_transitions_preserve_readings_and_live_wipe(binary, target):
     kinds = (
         "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
         "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
+        *get_args(SwordAnimation),
     )
     held = (400, 750, 1100, 1400)
     with SkiaRendererProcess(binary, selection=selection(target)) as process:
@@ -644,6 +647,63 @@ def test_black_hole_bends_inner_strokes_and_collapses_to_line_center(binary, tar
     assert radii[-1] < .05 * np.ptp(fx)
     assert np.array_equal(frames[1][..., 3], frames[8][..., 3])
     assert np.array_equal(frames[2][..., 3], frames[7][..., 3])
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_iai_cuts_through_main_ink_and_carries_readings_with_top_half(binary, target):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHH", [(0, "hi"), (2, "hi")])
+    style = replace(style, font_size_px=70, ruby_font_size_px=26, ruby_gap_px=3,
+                    exit_anim="iai_slash", exit_fade_ms=100, scanline_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        frames, _ = collect(process, (4400, 4420, 4464, 4500, 4420))
+    full, flash, split, end, replay = frames
+    assert not end.any() and np.array_equal(flash, replay)
+
+    # 单道刀光横贯正文，不能因上方有注音而抬高切线。
+    gap = ruby_split(full)
+    ys, xs = np.nonzero(full[gap:, :, 3] > 128)
+    middle = gap + (ys.min() + ys.max()) // 2
+    r, _, b, a = flash.astype(int).transpose(2, 0, 1)
+    y, x = np.nonzero((b > 170) & (b > r + 25) & (a > 100))
+    assert x.min() < xs.min() and x.max() > xs.max()
+    assert np.max(np.abs(y - middle)) < 6
+    # 额外经过一层字幕图像时半透明边缘会取整一次，注音轮廓仍须完全相同。
+    assert np.array_equal(full[:gap, :, 3], flash[:gap, :, 3])
+    np.testing.assert_allclose(np.rint(premultiplied(full[:gap])), np.rint(premultiplied(flash[:gap])), atol=1)
+    assert full[middle, :, 3].max() > 128 and split[middle, :, 3].max() < 20
+
+    def shift(rows):
+        return (np.nonzero(split[rows, :, 3] > 128)[1].mean()
+                - np.nonzero(full[rows, :, 3] > 128)[1].mean())
+
+    top = shift(slice(gap, middle))
+    assert top > 5 and shift(slice(middle, None)) < -5
+    assert abs(shift(slice(None, gap)) - top) < 3
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
+@pytest.mark.parametrize("vertical", (False, True), ids=("rtl", "vertical"))
+def test_sword_motion_in_short_windows_and_nondefault_layouts(binary, target, vertical):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHH", [(0, "hi")])
+    style = replace(style, font_size_px=56, scanline_enabled=False, exit_fade_ms=100,
+                    vertical=vertical, right_to_left=not vertical, viewport_offset_x=-180 if vertical else 0)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, replace(style, exit_anim="none")), 1))
+        plain, _ = collect(process, (1500, 4400))
+        for generation, kind in enumerate(get_args(SwordAnimation), 2):
+            configure(process, upper_ir(binary, (track, replace(style, exit_anim=kind)), 1))
+            frames, _ = collect(process, (1500, 4400, 4430, 4455, 4500, 4430), generation=generation)
+            singing, full, first, second, empty, replay = frames
+            assert np.array_equal(plain[0], singing) and np.array_equal(plain[1], full), kind
+            assert not empty.any() and np.array_equal(first, replay), kind
+            assert first.any() and second.any() and not np.array_equal(first, second), kind
+            if kind in ("crescent_slash", "ink_slash", "piercing_arrow", "sword_rain"):
+                # 先经过阅读起点，尚未扫到的笔画应当保留原色。
+                remaining = np.all(first == full, axis=2)
+                assert_sweep(first * remaining[..., None], full, "down" if vertical else "left", entering=False)
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))

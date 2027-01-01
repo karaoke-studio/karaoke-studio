@@ -1,4 +1,5 @@
 #include "visual_exit.h"
+#include "sword_motion.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
@@ -180,6 +181,34 @@ void drawBlade(SkCanvas& canvas, const Cut& cut, float time, float em, bool viol
     canvas.drawRect(SkRect::MakeLTRB(-pad, -pad, length + pad, pad), paint);
 }
 } // namespace
+
+void sword::Motion::iaiSlash() const {
+    const float mid = std::round(ink.centerY());
+    const float pad = .62f * em;
+    const Cut swipe{{ink.left() - pad, mid}, {ink.right() + pad, mid}, 0.f};
+    // 刀光先横贯整行，停顿后沿同一切线错开，再让下半截加速掉落。
+    if (p <= .34f) {
+        body();
+    } else {
+        const float kick = ramp(.34f, .515f, p);
+        const float fall = sat((p - .46f) / .54f);
+        const float slip = sat((p - .34f) / .66f);
+        const float dx = em * (.145f * kick + .34f * slip);
+        const float lift = em * (.024f * kick + .050f * slip);
+        const float drop = em * (.032f * kick + .55f * fall * fall);
+        for (bool lower : {false, true}) {
+            SkAutoCanvasRestore layer(&canvas, true);
+            canvas.translate(lower ? -.79f * dx : dx, lower ? drop : -lift);
+            auto rect = frame;
+            if (lower) rect.fTop = mid;
+            else rect.fBottom = mid;
+            canvas.clipRect(rect, SkClipOp::kIntersect, true);
+            body(1.f - ramp(lower ? .62f : .55f, 1.f, p));
+        }
+    }
+    const float age = p < .18f ? p * (.08f / .18f) : .08f + (p - .18f) * 1.03f;
+    drawBlade(canvas, swipe, age, em * .84f, false, true);
+}
 
 void VisualExit::drawSlashes(SkCanvas& canvas, const SkImage& source, const SkRect& ink,
                              float progress, float em, bool vertical) const {

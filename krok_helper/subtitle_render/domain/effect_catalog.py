@@ -23,12 +23,27 @@ _LONG_ANIMATIONS = frozenset((
     "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
 ))
 
+_SWORD_DURATIONS_MS = {
+    "iai_slash": 300,
+    "swallow_return": 450,
+    "crescent_slash": 600,
+    "sword_rain": 700,
+    "rift_slash": 650,
+    "ink_slash": 550,
+    "lightning_cut": 400,
+    "piercing_arrow": 550,
+    "blade_storm": 750,
+    "snow_moon_flower": 1000,
+}
+
 
 def animation_selection(field: str, value: str, duration_field: str, current_ms: int) -> dict[str, str | int]:
     """手动选中时为需要完整动作的动画留出时间。加载工程时不改写时长。"""
     changes: dict[str, str | int] = {field: value}
-    if value in _LONG_ANIMATIONS and current_ms == 300:
-        changes[duration_field] = 1000
+    if current_ms == 300:
+        suggested = _SWORD_DURATIONS_MS.get(value, 1000 if value in _LONG_ANIMATIONS else current_ms)
+        if suggested != current_ms:
+            changes[duration_field] = suggested
     return changes
 
 
@@ -57,8 +72,9 @@ def _animation_groups(entering: bool) -> tuple[AnimationGroupSpec, ...]:
         )),
         AnimationGroupSpec("shape", "变形", "几何变形", (
             "spin_flip", "stretch_in" if entering else "stretch_out", "random_zoom",
-            "dimension_slash", "black_hole", "space_fold", "water_refraction", "mirror_flip",
+            "black_hole", "space_fold", "water_refraction", "mirror_flip",
         )),
+        AnimationGroupSpec("sword", "剑技", "剑技", ("dimension_slash", *_SWORD_DURATIONS_MS)),
         AnimationGroupSpec("dissolve", "消散", "消散破碎", (
             "noise", "assemble_in" if entering else "dissolve_out", "wind_dissolve", "burn_erosion",
             "crystal_shatter", "paper_tear", "ink_bleed", "sumi_flow", "water_mist",

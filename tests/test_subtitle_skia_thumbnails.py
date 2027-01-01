@@ -1,5 +1,6 @@
 """Property-panel thumbnails rendered with Skia Raster."""
 from dataclasses import replace
+from typing import get_args
 import threading
 import time
 
@@ -8,7 +9,7 @@ from PyQt6.QtGui import QImage, QPainter
 
 from test_subtitle_skia_protocol import application, binary  # noqa: F401 - fixtures
 from krok_helper.subtitle_render.domain.models import Style
-from krok_helper.subtitle_render.domain.timing import PostFilterEntry
+from krok_helper.subtitle_render.domain.timing import PostFilterEntry, SwordAnimation
 from krok_helper.subtitle_render.frontend.properties.controls import skia_thumbnail_service as service_module
 from krok_helper.subtitle_render.frontend.properties.controls.preview_samples import (
     ANIMATION_PREVIEW_SING_CHARS, sample_lyric_track,
@@ -283,6 +284,15 @@ def test_animation_clip_draws_the_line_appearing_and_leaving(binary, application
         assert ink(0.62) == ink(0.85)
     else:
         assert ink(0.1) == ink(0.24) > ink(0.6) > ink(0.78)
+
+
+@pytest.mark.parametrize("kind", get_args(SwordAnimation))
+def test_sword_thumbnail_plays_through_to_transparency(binary, application, kind):
+    loop = animation_loop("exit", 2000)
+    frames = _render(animation_clip(Style(), loop, kind, SIZE))
+    full, first, second, end = (frames.frame_at(loop.time_at(p)) for p in (0.12, 0.36, 0.52, 0.79))
+    assert _ink(full) > 0 and _ink(first) > 0 and _ink(second) > 0
+    assert full != first and first != second and _ink(end) == 0
 
 
 @pytest.mark.parametrize("gpu", [False, True])
