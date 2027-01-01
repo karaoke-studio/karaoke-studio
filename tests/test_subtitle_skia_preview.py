@@ -764,7 +764,7 @@ LYRIC_TRANSITIONS = (
     'firefly-dance', 'paper-crane', 'gold-leaf', 'light-threads', 'komorebi',
     'train-windows', 'moonbeam', 'senko-hanabi', 'sumi-flow', 'glass-chime',
     'chime-sway', 'tidal-wave', 'string-pluck', 'split-flap', 'tape-warp',
-    'iai-slash', 'swallow-return', 'crescent-slash', 'sword-rain', 'rift-slash',
+    'iai-slash', 'swallow-return', 'twin-blades', 'crescent-slash', 'sword-rain', 'rift-slash',
     'ink-slash', 'lightning-cut', 'piercing-arrow', 'blade-storm', 'snow-moon-flower',
 )
 

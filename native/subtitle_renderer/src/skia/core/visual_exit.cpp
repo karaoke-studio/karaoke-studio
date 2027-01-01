@@ -461,6 +461,7 @@ VisualExitKind VisualExit::fromId(std::string_view id) {
     if (id == "dimension_slash") return VisualExitKind::DimensionSlash;
     if (id == "iai_slash") return VisualExitKind::IaiSlash;
     if (id == "swallow_return") return VisualExitKind::SwallowReturn;
+    if (id == "twin_blades") return VisualExitKind::TwinBlades;
     if (id == "crescent_slash") return VisualExitKind::CrescentSlash;
     if (id == "sword_rain") return VisualExitKind::SwordRain;
     if (id == "rift_slash") return VisualExitKind::RiftSlash;
@@ -532,6 +533,7 @@ void VisualExit::composite(SkCanvas& canvas, const SkImage& source, const SkRect
     switch (kind) {
     case VisualExitKind::IaiSlash:
     case VisualExitKind::SwallowReturn:
+    case VisualExitKind::TwinBlades:
     case VisualExitKind::CrescentSlash:
     case VisualExitKind::SwordRain:
     case VisualExitKind::RiftSlash:

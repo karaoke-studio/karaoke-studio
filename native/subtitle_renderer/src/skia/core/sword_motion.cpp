@@ -145,6 +145,9 @@ void VisualExit::drawSwordMotion(SkCanvas& canvas, const SkImage& source, const 
     case VisualExitKind::SwallowReturn:
         motion.swallowReturn();
         break;
+    case VisualExitKind::TwinBlades:
+        motion.twinBlades();
+        break;
     case VisualExitKind::CrescentSlash:
         motion.crescentSlash();
         break;

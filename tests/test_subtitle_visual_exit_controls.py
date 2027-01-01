@@ -125,7 +125,7 @@ def test_visual_entries_are_available_globally_for_section_heads_and_per_line(qa
     "komorebi", "train_windows", "moonbeam", "senko_hanabi", "sumi_flow", "glass_chime",
     "chime_sway", "tidal_wave", "string_pluck", "split_flap", "tape_warp",
 )] + [
-    ("iai_slash", 300), ("swallow_return", 450), ("crescent_slash", 600), ("sword_rain", 700),
+    ("iai_slash", 300), ("swallow_return", 450), ("twin_blades", 500), ("crescent_slash", 600), ("sword_rain", 700),
     ("rift_slash", 650), ("ink_slash", 550), ("lightning_cut", 400), ("piercing_arrow", 550),
     ("blade_storm", 750), ("snow_moon_flower", 1000),
 ])

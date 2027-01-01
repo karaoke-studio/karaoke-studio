@@ -26,7 +26,7 @@ enum class VisualExitKind {
     FireflyDance, PaperCrane, GoldLeaf, LightThreads,
     Komorebi, TrainWindows, Moonbeam, SenkoHanabi, SumiFlow, GlassChime,
     ChimeSway, TidalWave, StringPluck, SplitFlap, TapeWarp,
-    IaiSlash, SwallowReturn, CrescentSlash, SwordRain, RiftSlash,
+    IaiSlash, SwallowReturn, TwinBlades, CrescentSlash, SwordRain, RiftSlash,
     InkSlash, LightningCut, PiercingArrow, BladeStorm, SnowMoonFlower
 };
 enum class VisualSweepDirection { Writing, Left, Right, Up, Down };

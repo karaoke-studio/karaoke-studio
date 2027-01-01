@@ -258,6 +258,7 @@ def test_particle_lifetime_mode_keeps_value_across_languages(qapp, monkeypatch, 
     ("dimension_slash", "次元斩", "次元斩"),
     ("iai_slash", "居合斩", "居合斩"),
     ("swallow_return", "燕返", "燕返"),
+    ("twin_blades", "二刀流", "二刀流"),
     ("crescent_slash", "弦月斩", "弦月斩"),
     ("sword_rain", "剑雨", "剑雨"),
     ("rift_slash", "断空斩", "断空斩"),
@@ -349,6 +350,8 @@ def test_cute_effects_keep_selections_across_languages(qapp, monkeypatch, other,
                     assert label == {"zh_CN": "月食", "ja_JP": "月食", "en_US": "Eclipse"}[locale]
                 elif key == "snow_moon_flower":
                     assert label == {"zh_CN": "雪月花", "ja_JP": "雪月花", "en_US": "Snow, moon and blossoms"}[locale]
+                elif key == "twin_blades":
+                    assert label == {"zh_CN": "二刀流", "ja_JP": "二刀流", "en_US": "Twin blades"}[locale]
                 elif key == "komorebi":
                     assert label == {"zh_CN": "树隙光", "ja_JP": "木漏れ日", "en_US": "Dappled sunlight"}[locale]
                 else:

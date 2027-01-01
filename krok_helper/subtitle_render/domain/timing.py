@@ -11,7 +11,7 @@ from typing import Literal, Optional, get_args
 
 LineBreakKind = Literal["none", "page", "paragraph"]
 SwordAnimation = Literal[
-    "iai_slash", "swallow_return", "crescent_slash", "sword_rain", "rift_slash",
+    "iai_slash", "swallow_return", "twin_blades", "crescent_slash", "sword_rain", "rift_slash",
     "ink_slash", "lightning_cut", "piercing_arrow", "blade_storm", "snow_moon_flower",
 ]
 EntryAnimation = Literal[
@@ -103,6 +103,7 @@ VISUAL_EXIT_LABELS = {
     "tape_warp": "磁带失真",
     "iai_slash": "居合斩",
     "swallow_return": "燕返",
+    "twin_blades": "二刀流",
     "crescent_slash": "弦月斩",
     "sword_rain": "剑雨",
     "rift_slash": "断空斩",

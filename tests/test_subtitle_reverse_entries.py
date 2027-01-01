@@ -684,6 +684,42 @@ def test_iai_cuts_through_main_ink_and_carries_readings_with_top_half(binary, ta
 
 
 @pytest.mark.parametrize("target", ("raster", "gpu"))
+def test_twin_blades_strike_together_at_25_degrees(binary, target):
+    _, base = sample()
+    track, style = annotated_lyric(base.font_family, "HHHHHHH", [])
+    style = replace(style, font_size_px=56, exit_anim="twin_blades", exit_fade_ms=500, scanline_enabled=False)
+    with SkiaRendererProcess(binary, selection=selection(target)) as process:
+        configure(process, upper_ir(binary, (track, style), 1))
+        frames, _ = collect(process, (4000, 4040, 4150, 4400))
+    full, start, crossed, split = frames
+    ys, xs = np.nonzero(full[..., 3] > 128)
+    cx, cy = round((xs.min() + xs.max()) / 2), round((ys.min() + ys.max()) / 2)
+    distance = 3 * style.font_size_px // 2
+
+    # 在字面上下各取一条横线，测量刀痕中心与书写轴的夹角，并验证两道刀光交叉换边。
+    def check_pair(frame, dy):
+        row = frame[cy + dy].astype(int)
+        lit = np.flatnonzero(row[:, 3] > 128)
+        for side in (-1, 1):
+            cols = lit[(lit - cx) * side > 0]
+            assert cols.size
+            angle = np.degrees(np.arctan2(abs(dy), abs(np.median(cols) - cx)))
+            assert angle == pytest.approx(25, abs=1)
+            blue_minus_red = (row[cols, 2] - row[cols, 0]).mean()
+            assert blue_minus_red > 40 if side * dy > 0 else blue_minus_red < -40
+
+    check_pair(start, -distance)
+    assert not start[cy + distance, :, 3].any()
+    check_pair(crossed, -distance)
+    check_pair(crossed, distance)
+    # 余光熄灭后，中心留空，四块笔画分别移到原字面四边以外。
+    y, x = np.nonzero(split[..., 3] > 65)
+    assert np.hypot(x - cx, y - cy).min() > style.font_size_px / 3
+    assert x.min() < xs.min() and x.max() > xs.max()
+    assert y.min() < ys.min() and y.max() > ys.max()
+
+
+@pytest.mark.parametrize("target", ("raster", "gpu"))
 @pytest.mark.parametrize("vertical", (False, True), ids=("rtl", "vertical"))
 def test_sword_motion_in_short_windows_and_nondefault_layouts(binary, target, vertical):
     _, base = sample()

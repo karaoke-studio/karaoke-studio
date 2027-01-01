@@ -26,6 +26,7 @@ _LONG_ANIMATIONS = frozenset((
 _SWORD_DURATIONS_MS = {
     "iai_slash": 300,
     "swallow_return": 450,
+    "twin_blades": 500,
     "crescent_slash": 600,
     "sword_rain": 700,
     "rift_slash": 650,

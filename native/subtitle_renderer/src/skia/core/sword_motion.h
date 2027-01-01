@@ -78,6 +78,7 @@ struct Motion {
     void body(float opacity = 1.f, SkColor tint = SK_ColorWHITE, float mix = 0.f) const;
     void iaiSlash() const;
     void swallowReturn() const;
+    void twinBlades() const;
     void crescentSlash() const;
     void swordRain() const;
     void riftSlash() const;

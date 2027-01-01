@@ -57,6 +57,84 @@ void Motion::swallowReturn() const {
     star(canvas, m, em * .72f, red, hit, pi * .49f);
 }
 
+// 双刀同一时刻从左右上方落下，刀光和切片共用相对书写轴的 25° 斜率。
+void Motion::twinBlades() const {
+    const Pt m = center();
+    constexpr float angle = 25.f * pi / 180.f;
+    const float ry = 1.94f * em;
+    const float rx = ry / std::tan(angle);
+    const float sweep = sat((p - .014f) / .235f);
+    const float head = std::lerp(sweep, smooth(0, 1, sweep), .34f);
+    const float strike = smooth(.10f, .139f, p) * (1.f - smooth(.145f, .295f, p));
+
+    // 刀尖交错、整道刀痕亮起后，再沿两个切面弹开。注音随所在的切片移动。
+    constexpr float release = .322f;
+    if (p <= release) {
+        body(1.f, 0xffffedcf, .20f * strike);
+    } else {
+        const float kick = smooth(release, .485f, p);
+        const float flight = sat((p - release) / .678f);
+        const float drift = em * (.175f * kick + .24f * flight + .925f * sq(flight));
+        const float fade = 1.f - smooth(.49f, 1.f, p);
+        const Pt corners[] = {{-rx, -ry}, {rx, -ry}, {rx, ry}, {-rx, ry}};
+        const Pt directions[] = {{.075f, -.965f}, {.93f, .20f}, {-.085f, 1.11f}, {-.93f, -.20f}};
+        const float far = std::max(frame.width() / rx, frame.height() / ry) + 2.f;
+        for (int i = 0; i < 4; ++i) {
+            SkAutoCanvasRestore save(&canvas, true);
+            const auto shift = directions[i] * drift;
+            canvas.translate(shift.x(), shift.y() + .23f * em * sq(flight));
+            canvas.rotate((i % 2 ? 1 : -1) * 5.4f * sq(flight), m.x(), m.y());
+            const Pt tri[] = {m, m + corners[i] * far, m + corners[(i + 1) % 4] * far};
+            canvas.clipPath(SkPath::Polygon(tri, true), SkClipOp::kIntersect, true);
+            body(fade, (i == 3 || i == 0) ? 0xffbce6ff : 0xffffd5ad, .18f * kick);
+        }
+    }
+
+    const float glow = smooth(.005f, .041f, p) * (1.f - smooth(.32f, .731f, p));
+    if (glow > .001f) {
+        const float edge = 1.f - .29f * smooth(.37f, .7f, p);
+        const float energy = glow * (1.f - smooth(.42f, .71f, p) * .45f);
+        const float core = em * (.030f + .008f * strike) * (.44f + .56f * energy);
+        const float tip = smooth(0, .044f, p) * (1.f - smooth(.205f, .274f, p));
+        const float length = std::hypot(ry, rx);
+        const auto slim = [](float u) { return sat(4.f * u * (1 - u)); };
+        const auto taper = [&](float u) { return std::sqrt(slim(u)); };
+        for (float side : {-1.f, 1.f}) {
+            const SkColor hue = side > 0 ? 0xff128cff : 0xffff641a;
+            const SkColor rim = side > 0 ? 0xff84eaff : 0xffffc264;
+            const auto at = [&](float u) { return m + Pt{side * rx, ry} * ((2 * u - 1) * edge); };
+            const Pt normal = {side * ry / length, -rx / length};
+            const auto flank = [&](float u) { return at(u) + normal * (em * .050f * sq(taper(u))); };
+            const auto rimline = [&](float u) {
+                return at(u) + normal * (em * (.106f + .036f * u) * sq(taper(u)));
+            };
+            ribbon(canvas, flank, slim, 0, head, em * .074f, hue, .58f * energy);
+            ribbon(canvas, rimline, slim, 0, head, em * .008f, rim, .87f * energy);
+            beam(canvas, at, taper, 0, head, core, hue, glow);
+            gleam(canvas, at(head), em * .58f, rim, tip);
+            needle(canvas, at(std::max(0.f, head - .20f)), at(head), em * .033f, 0xfffaffff, tip * .96f);
+        }
+    }
+    gleam(canvas, m, em * 1.47f, 0xfffff2ca, .85f * strike);
+    gleam(canvas, m, em * .62f, 0xfffff7d5, .56f * glow * smooth(.10f, .14f, p));
+
+    // 从交锋点向外溅出蓝金火花，回拖到同一帧时轨迹保持一致。
+    for (int j = 0; j < 61; ++j) {
+        const int k = 11 * j;
+        const float t = (p - .131f - .049f * rnd(k)) / (.25f + .50f * rnd(k + 1));
+        if (t <= 0 || t >= 1) continue;
+        const float theta = 2 * pi * rnd(k + 2);
+        const Pt dir = {std::cos(theta), std::sin(theta)};
+        const float speed = .34f + sq(rnd(k + 3)) * 1.89f;
+        const Pt pos = m + dir * (speed * em * (1.f - sq(1 - t))) + Pt{0, em * .39f * t * t};
+        const SkColor tint = j % 2 ? 0xffffbc69 : 0xff80dfff;
+        const float alpha = (1.f - smooth(.15f, 1.f, t)) * .94f;
+        needle(canvas, pos - dir * (em * (.055f + .22f * rnd(k + 4)) * (1 - t)), pos,
+               em * (.006f + .010f * rnd(k + 5)), tint, alpha);
+        if (j % 8 == 0) gleam(canvas, pos, .066f * em, tint, .64f * alpha);
+    }
+}
+
 // 字面沿弧线的切向压扁，再由刀尾从起点逐渐收光。
 void Motion::crescentSlash() const {
     const auto m = center();
