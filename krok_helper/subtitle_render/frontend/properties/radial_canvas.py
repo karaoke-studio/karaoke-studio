@@ -451,12 +451,14 @@ class RadialCanvas(RadialGradientPad):
             self._move_color(self._pointer)
         else:
             kind, _ = self._color_hit(self._pointer, self.axis())
-            self.setCursor({
-                "marker": Qt.CursorShape.OpenHandCursor,
-                "ring": Qt.CursorShape.OpenHandCursor,
-                "direction": self._rotation_cursor,
-                "outside": Qt.CursorShape.PointingHandCursor,
-            }.get(kind, Qt.CursorShape.CrossCursor))
+            if kind == "direction":
+                self._update_cursor("rotate")
+            elif kind in ("marker", "ring"):
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+            elif kind == "outside":
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+            else:
+                self.setCursor(Qt.CursorShape.CrossCursor)
         self.update()
 
     def _insert_at(self, point):

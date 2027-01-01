@@ -66,6 +66,38 @@ def test_rotated_canvas_projection_selection_and_strip(editor):
     assert pad.geometry_values() == geometry and pad.rotation_deg == 87.2
 
 
+def test_color_hover_cursors_follow_theme_without_editing(editor):
+    from krok_helper.theme_workbench import ThemeMode, _sync_fluent_theme, theme
+
+    _, pad, strip, edits = editor
+    strip.select_stop(1)
+    fraction = strip.selected_stop[0] / 100
+
+    def hover(point):
+        QTest.mouseMove(pad, point.toPoint())
+        return pad.cursor()
+
+    original = theme.mode
+    rotations = []
+    try:
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK):
+            theme.mode = mode
+            _sync_fluent_theme(theme.is_dark)
+            axis = pad.axis()
+            assert hover(axis.center).shape() == Qt.CursorShape.OpenHandCursor
+            assert hover(axis.center + axis.vector * .25).shape() == Qt.CursorShape.CrossCursor
+            assert hover(axis.center - axis.vector * fraction).shape() == Qt.CursorShape.OpenHandCursor
+            assert hover(QPointF(4, 4)).shape() == Qt.CursorShape.PointingHandCursor
+            icon = hover(axis.handle).pixmap().toImage()
+            assert not icon.isNull()
+            rotations.append(icon)
+        assert rotations[0] != rotations[1]
+        assert strip.stops == STOPS and not edits
+    finally:
+        theme.mode = original
+        _sync_fluent_theme(theme.is_dark)
+
+
 def test_drag_marker_ring_and_direction_are_separate_edits(editor):
     dialog, pad, strip, edits = editor
     axis = pad.axis()
@@ -75,6 +107,8 @@ def test_drag_marker_ring_and_direction_are_separate_edits(editor):
     assert len(edits) == 1
     point = axis.center - axis.vector * .7
     assert pad._color_hit(point, axis) == ("ring", 1)
+    QTest.mouseMove(pad, point.toPoint())
+    assert pad.cursor().shape() == Qt.CursorShape.OpenHandCursor
     drag(pad, point, axis.center - axis.vector * .36)
     assert strip.selected_stop[0] == pytest.approx(36., abs=1.5)
     assert len(edits) == 2
