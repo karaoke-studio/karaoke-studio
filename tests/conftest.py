@@ -20,8 +20,8 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-# 导入更新器后，SUG 自带的 tests 包会遮住这里的测试辅助模块。
-from tests.qt_offscreen import isolate_macos_window_effects
+# pytest 会把本目录放入 sys.path。直接导入同目录模块，避免命中 SUG 的 tests 包。
+from qt_offscreen import isolate_macos_window_effects
 
 # 先把 Qt/qfluentwidgets 的导入链预热好，再让 pytest 去导入测试模块。
 # 直接在 pytest 的导入环境里首次加载 PyQt6.QtSvg 会报

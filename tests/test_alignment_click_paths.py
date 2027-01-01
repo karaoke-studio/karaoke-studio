@@ -25,8 +25,8 @@ from krok_helper.alignment import page as align_page
 from krok_helper.alignment.page import AlignmentPage
 from krok_helper.audio_alignment import WaveformData
 from krok_helper.background import BackgroundTask
-from tests.page_fakes import alignment_host, media_files
-from tests.ui_sweep import block_modals, clickable, crash_collector, fake_popen
+from page_fakes import alignment_host, media_files
+from ui_sweep import block_modals, clickable, crash_collector, fake_popen
 
 #: 点了会走到"选文件/打开资源管理器"这类外部交互的，扫描时跳过。
 SKIP = {"align_material_settings_button"}

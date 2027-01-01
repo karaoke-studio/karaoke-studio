@@ -22,7 +22,7 @@ from krok_helper.audio_alignment import (
 )
 from krok_helper.errors import ProcessingError
 from krok_helper.settings import ALIGN_TARGET_AUDIO, ALIGN_TARGET_VIDEO
-from tests.page_fakes import alignment_host
+from page_fakes import alignment_host
 
 
 def _waveform(name: str, duration: float) -> WaveformData:

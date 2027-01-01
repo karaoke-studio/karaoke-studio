@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QApplication
 from krok_helper.alignment.page import AlignmentPage
 from krok_helper.hires.page import HiResPage
 from krok_helper.lyrics_search.page import LyricsSearchPage
-from tests.page_fakes import alignment_host, hires_host, lyrics_host
+from page_fakes import alignment_host, hires_host, lyrics_host
 
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "krok_helper"
 

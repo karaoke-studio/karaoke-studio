@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import zipfile
 
-from tests.updater_v2_fixtures import (
+from updater_v2_fixtures import (
     build_release,
     key_env,
     keypair,

@@ -1103,7 +1103,7 @@ def test_review_animation_export_prepares_clocked_frames(qapp, tmp_path, monkeyp
     from PIL import Image
     import importlib
     renderer = importlib.import_module("krok_helper.subtitle_render.engine.renderer")
-    from tests.test_subtitle_render_roll_export import _job
+    from test_subtitle_render_roll_export import _job
     path = tmp_path / "animation.webp"
     Image.new("RGB", (8, 8), "red").save(path, save_all=True,
         append_images=[Image.new("RGB", (8, 8), "blue")], duration=[100, 200], loop=0)
@@ -2339,7 +2339,7 @@ def test_review_roll_render_surface_matches_viewport(qapp, tmp_path):
 
 def test_real_roll_video_primes_paused_first_frame(qapp, tmp_path, monkeypatch):
     import subprocess
-    from tests.test_subtitle_render_roll_export import _ffmpeg_path
+    from test_subtitle_render_roll_export import _ffmpeg_path
     from krok_helper.subtitle_render.frontend.preview.roll_preview import RollSegmentFrameSource
     import krok_helper.subtitle_render.frontend.preview.roll_preview as module
     ffmpeg = _ffmpeg_path()

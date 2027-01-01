@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from krok_helper.updater_v2 import manifest as M
-from tests.updater_v2_fixtures import (
+from updater_v2_fixtures import (
     build_release,
     copy_previous,
     key_env,
@@ -110,7 +110,7 @@ def test_unsigned_build_removes_stale_v2_assets(tmp_path, monkeypatch):
 def test_chain_truncation_clears_new_base_delta(tmp_path):
     from types import SimpleNamespace
 
-    from tests.updater_v2_fixtures import load_build_delta
+    from updater_v2_fixtures import load_build_delta
 
     build_delta = load_build_delta()
 

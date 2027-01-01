@@ -132,7 +132,7 @@ def test_high_quality_ignores_legacy_unversioned_proxy(monkeypatch, tmp_path):
 
 @pytest.fixture(scope="module")
 def timestamp_media(tmp_path_factory):
-    from tests.test_subtitle_render_roll_export import _ffmpeg_path
+    from test_subtitle_render_roll_export import _ffmpeg_path
 
     ffmpeg = _ffmpeg_path()
     if not ffmpeg:
@@ -372,7 +372,7 @@ def test_concurrent_roll_preparation_reuses_one_ffmpeg(monkeypatch, tmp_path):
 
 def test_real_remux_reports_progress(monkeypatch, tmp_path):
     import pytest
-    from tests.test_subtitle_render_roll_export import _ffmpeg_path
+    from test_subtitle_render_roll_export import _ffmpeg_path
     ffmpeg = _ffmpeg_path()
     if not ffmpeg:
         pytest.skip("需要 ffmpeg")

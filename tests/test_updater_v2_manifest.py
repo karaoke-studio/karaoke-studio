@@ -8,7 +8,7 @@ import pytest
 
 from krok_helper.updater_app.version import UPDATER_VERSION
 from krok_helper.updater_v2 import manifest as M, signing
-from tests.updater_v2_fixtures import (
+from updater_v2_fixtures import (
     build_release,
     key_env,
     keypair,

@@ -17,8 +17,8 @@ from krok_helper.hires import page as hires_page
 from krok_helper.hires.page import HiResPage
 from krok_helper.lyrics_search import page as lyrics_page
 from krok_helper.lyrics_search.page import LyricsSearchPage
-from tests.page_fakes import hires_host, lyrics_host
-from tests.ui_sweep import block_modals, clickable, crash_collector, fake_popen
+from page_fakes import hires_host, lyrics_host
+from ui_sweep import block_modals, clickable, crash_collector, fake_popen
 
 
 @pytest.fixture(autouse=True)

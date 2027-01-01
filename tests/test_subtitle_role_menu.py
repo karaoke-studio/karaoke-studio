@@ -269,7 +269,7 @@ def test_drag_near_bottom_scrolls_to_roles_below_initial_view(panel, qtbot):
 
 def test_two_menu_drags_save_and_reopen_with_same_lyrics(qapp, monkeypatch, tmp_path):
     """同一个菜单连续向上拖两次，真实写盘并用另一个窗口打开工程。"""
-    from tests.test_subtitle_render_project_store import _make_window, _write_demo_lrc
+    from test_subtitle_render_project_store import _make_window, _write_demo_lrc
 
     monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
     path = tmp_path / "角色顺序.yurika"
@@ -322,7 +322,7 @@ def test_layout_drag_keeps_selection_references_and_original_edit_target(panel, 
     from krok_helper.subtitle_render.domain.models import LyricsLayout, Style, TitleOverlay
     from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
     from krok_helper.subtitle_render.frontend.properties.property_panel import retranslate_properties
-    from tests.test_subtitle_property_localization import _use_catalog
+    from test_subtitle_property_localization import _use_catalog
 
     layouts = [LyricsLayout(name=name, layout_id=key, line_gap_px=gap)
                for name, key, gap in [("上移", "a", 51), ("B", "b", 52), ("C", "c", 53)]]
@@ -365,7 +365,7 @@ def test_layout_drag_keeps_selection_references_and_original_edit_target(panel, 
 
 def test_layout_drag_is_global_without_saving_the_project(qapp, monkeypatch, tmp_path):
     from krok_helper.subtitle_render.frontend.properties.pages.registry import property_page_index
-    from tests.test_subtitle_render_project_store import _make_window, _write_demo_lrc
+    from test_subtitle_render_project_store import _make_window, _write_demo_lrc
 
     monkeypatch.setenv("KARAOKE_STUDIO_SETTINGS_DIR", str(tmp_path / "settings"))
     path = tmp_path / "before.yurika"

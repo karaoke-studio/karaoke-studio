@@ -16,7 +16,7 @@ from krok_helper.alignment.page import AlignmentPage
 from krok_helper.alignment.settings_fragment import AlignmentSettingsFragment
 from krok_helper.errors import ProcessingError
 from krok_helper.settings import ALIGN_OUTPUT_DIR_CUSTOM, ALIGN_OUTPUT_DIR_SOURCE_VIDEO
-from tests.page_fakes import alignment_host, media_files
+from page_fakes import alignment_host, media_files
 
 
 @pytest.fixture

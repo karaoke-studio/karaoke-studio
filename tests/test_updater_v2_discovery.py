@@ -10,7 +10,7 @@ import threading
 import pytest
 
 from krok_helper.updater_v2 import discovery as D
-from tests.updater_v2_fixtures import (
+from updater_v2_fixtures import (
     RELEASE_PLATFORM,
     build_release,
     key_env,

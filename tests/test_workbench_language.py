@@ -243,7 +243,7 @@ def _exercise_editor(tmp_path, monkeypatch):
     from strange_uta_game.frontend.editor.line_detail_dialog import LineDetailDialog
     from strange_uta_game.frontend.editor.timing.guide_bpm import GuideBpmControl
 
-    from tests.qt_offscreen import isolate_macos_window_effects
+    from qt_offscreen import isolate_macos_window_effects
 
     app = QApplication.instance() or QApplication([])
     isolate_macos_window_effects(app, monkeypatch)

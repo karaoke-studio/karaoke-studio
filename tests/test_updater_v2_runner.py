@@ -19,7 +19,7 @@ import pytest
 
 from krok_helper.updater_app import v2_bridge
 from krok_helper.updater_v2 import discovery as D, install, runner
-from tests.updater_v2_fixtures import (
+from updater_v2_fixtures import (
     build_release,
     key_env,
     keypair,
@@ -432,7 +432,7 @@ def test_local_version_not_in_chain_is_refused(release, tmp_path, monkeypatch):
 
 
 def test_multi_hop_chain_verifies_pinned_intermediate_manifest(tmp_path, monkeypatch):
-    from tests.updater_v2_fixtures import build_release, copy_previous, key_env, keypair, make_app, make_full_zip, write_legacy_manifest
+    from updater_v2_fixtures import build_release, copy_previous, key_env, keypair, make_app, make_full_zip, write_legacy_manifest
 
     seed, public = keypair()
     key_env(seed, monkeypatch)

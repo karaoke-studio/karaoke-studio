@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from krok_helper.updater_v2 import patch
-from tests.updater_v2_fixtures import load_build_delta, make_app
+from updater_v2_fixtures import load_build_delta, make_app
 
 
 def test_verifier_reads_each_file_once_with_bounded_concurrency(tmp_path, monkeypatch):

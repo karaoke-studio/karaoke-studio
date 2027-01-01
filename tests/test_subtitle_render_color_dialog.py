@@ -4,6 +4,7 @@ import math
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, pyqtSignal
@@ -540,14 +541,17 @@ def test_picker_mode_is_saved_immediately_and_restored_after_cancel_and_reopen(d
         fresh.deleteLater()
 
 
-def test_picker_mode_survives_a_new_application_process(dialog):
+def test_picker_mode_survives_a_new_application_process(dialog, monkeypatch):
     switch_picker(dialog, "palette")
     dialog._detail_mode_switch.setCurrentItem("pro")
+    # python -c doesn't inherit the tests directory that pytest adds to sys.path.
+    tests_dir = Path(__file__).resolve().parent
+    monkeypatch.setenv("PYTHONPATH", str(tests_dir), prepend=os.pathsep)
     child = subprocess.run([sys.executable, "-c", """
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QColor
 from pytest import MonkeyPatch
-from tests.qt_offscreen import isolate_macos_window_effects
+from qt_offscreen import isolate_macos_window_effects
 app = QApplication([])
 from krok_helper.subtitle_render.frontend.properties.color_controls import _ColorDialog
 with MonkeyPatch.context() as patch:
@@ -558,7 +562,7 @@ with MonkeyPatch.context() as patch:
     dialog.close()
     dialog.deleteLater()
     app.processEvents()
-"""], capture_output=True, text=True, timeout=30)
+"""], cwd=tests_dir.parent, capture_output=True, text=True, timeout=30)
     assert child.returncode == 0, child.stderr
     assert "picker_mode=palette" in child.stdout
     assert "detail_mode=pro" in child.stdout

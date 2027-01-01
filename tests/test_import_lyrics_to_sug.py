@@ -603,7 +603,7 @@ def _exercise_handoff(folder, monkeypatch):
     from strange_uta_game.backend.domain import Singer
     from strange_uta_game.backend.infrastructure.persistence.sug_io import SugProjectParser
 
-    from tests.qt_offscreen import isolate_macos_window_effects
+    from qt_offscreen import isolate_macos_window_effects
 
     select_quick_graphics_api()
     app = QApplication.instance() or QApplication([])

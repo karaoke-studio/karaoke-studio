@@ -2071,7 +2071,7 @@ def test_n3_import_with_missing_lyrics_rebuilds_sug_end_to_end(
 ):
     """字幕文件丢失时 N3 导入重建 .sug；GUI 应用后轨道与行级数据完整落地。"""
     from krok_helper.subtitle_render.n3.project_import import load_n3proj
-    from tests.test_subtitle_render_n3proj_import import (
+    from test_subtitle_render_n3proj_import import (
         _project_payload,
         _write_n3proj,
     )
@@ -5896,7 +5896,7 @@ def test_missing_resources_reuse_the_worker_snapshot(qapp, monkeypatch, tmp_path
 
 
 def test_yurika_sug_ipa_roundtrip_keeps_graphemes_and_checkpoints(qapp, monkeypatch, tmp_path):
-    from tests.test_subtitle_render_sug_project import _sample_sug_project
+    from test_subtitle_render_sug_project import _sample_sug_project
     from strange_uta_game.backend.domain import Ruby, RubyPart
     from strange_uta_game.backend.infrastructure.persistence.sug_io import SugProjectParser
     from krok_helper.subtitle_render.native.protocol import track_to_ir

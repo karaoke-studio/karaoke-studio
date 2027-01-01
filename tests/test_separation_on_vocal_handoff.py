@@ -20,7 +20,7 @@ from krok_helper.audio_processing.separation import handoff as handoff_module
 from krok_helper.audio_processing.separation import page as page_module
 from krok_helper.hires.page import HiResPage
 from krok_helper.workflow_host import OnVocalSink
-from tests.page_fakes import hires_host
+from page_fakes import hires_host
 
 
 @pytest.fixture
