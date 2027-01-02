@@ -1295,7 +1295,8 @@ class WheelFocusedFontComboBox(WheelFocusedComboBox):
         family = self._canonicalize_family(raw_family)
         index = self.findText(family) if family is not None else -1
         if index < 0:
-            if self._inheritance_label is not None:
+            # A named but unavailable font must remain distinct from the follow item.
+            if not raw_family and self._inheritance_label is not None:
                 self.setInherited()
                 return
             # 未在已安装字体目录中找到时，不再静默保留上一次选中的字体文本

@@ -14,6 +14,7 @@ from krok_helper.subtitle_render.n3.font_catalog import (
     _build_catalog,
     get_n3_font_catalog,
     normalize_scheme_font_families,
+    missing_style_font_references,
     normalize_style_font_families,
     resolve_qt_font_family,
 )
@@ -285,6 +286,78 @@ def test_normalize_style_canonicalizes_aliases_and_clears_missing_optional_fonts
     assert normalized.title_overlays
     assert normalized.title_overlays[0].font_family == "UD デジタル 教科書体 N-B"
     assert normalized.title_overlays[0].font_family_latin is None
+
+
+def test_project_load_keeps_missing_fonts_under_their_saved_names():
+    """打开工程时，本机没有的字体保留原名（别名仍规范化），装上字体后可恢复。"""
+    style = Style(
+        font_family="Missing Main",
+        font_family_latin="Missing Latin",
+        ruby_font_family="UD Digi Kyokasho N-B",
+        title_overlays=[TitleOverlay(font_family="Missing Title", font_family_latin="Missing Title Latin")],
+        custom_style_schemes={"N3": SubtitleStyleScheme(font_family="Missing Root", n3_font_inheritance=True)},
+        singer_style_overrides={0: SubtitleStyleScheme(font_family="Missing Root", ruby_font_family="Missing Ruby")},
+    )
+
+    kept, changed = normalize_style_font_families(style, _normalization_catalog(), keep_missing=True)
+
+    assert changed is True  # 只有已安装字体的别名被规范化
+    assert kept.font_family == "Missing Main"
+    assert kept.font_family_latin == "Missing Latin"
+    assert kept.ruby_font_family == "UD デジタル 教科書体 N-B"
+    assert kept.title_overlays[0].font_family == "Missing Title"
+    assert kept.title_overlays[0].font_family_latin == "Missing Title Latin"
+    assert kept.custom_style_schemes["N3"].font_family == "Missing Root"
+    assert kept.singer_style_overrides[0].font_family == "Missing Root"
+    assert kept.singer_style_overrides[0].ruby_font_family == "Missing Ruby"
+    # 空字体名仍落到本机默认字体。
+    blank, _ = normalize_style_font_families(Style(font_family=" "), _normalization_catalog(), keep_missing=True)
+    assert blank.font_family == "游明朝"
+
+
+def test_missing_font_references_walk_every_saved_font_field():
+    """只遍历样式里保存的字体引用：已安装（含别名）不报，缺失的按所在样式列出。"""
+    style = Style(
+        font_family="Missing Main",
+        ruby_font_family="UD Digi Kyokasho N-B",
+        ruby_font_family_latin="Missing Main",
+        title_overlays=[TitleOverlay(name="曲名", font_family="游明朝", font_family_latin="Missing Title Latin")],
+        custom_style_schemes={"合唱": SubtitleStyleScheme(font_family="游明朝", font_family_latin="Missing Role")},
+        singer_style_overrides={2: SubtitleStyleScheme(font_family="Missing Role")},
+    )
+
+    missing = missing_style_font_references(style, _normalization_catalog())
+
+    assert missing == {
+        "Missing Main": (("default", None, "main", False), ("default", None, "ruby", True)),
+        "Missing Role": (("role", "合唱", "main", True), ("singer", 2, "main", False)),
+        "Missing Title Latin": (("title", "曲名", "title", True),),
+    }
+    assert missing_style_font_references(
+        Style(font_family="游明朝"), _normalization_catalog(), saved_style={"font_family": "游明朝"},
+    ) == {}
+
+
+def test_saved_font_names_are_checked_even_when_also_used_by_factory_defaults():
+    from krok_helper.subtitle_render.domain.models import style_from_dict
+
+    catalog = N3FontCatalog(families=("Installed",), aliases={"installed": "Installed"}, authoritative=True)
+    main, latin = Style().font_family, TitleOverlay().font_family_latin
+    saved = {
+        "font_family": main,
+        "custom_style_schemes": {"Choir": {"font_family": main, "font_family_latin": latin}},
+        "title_overlay": {"name": "Legacy", "font_family_latin": latin},
+        "lower_ruby_style": {"ruby_font_family": "Lower", "ruby_font_family_latin": "Lower Latin"},
+    }
+    missing = missing_style_font_references(style_from_dict(saved), catalog, saved_style=saved)
+    assert missing == {
+        main: (("default", None, "main", False), ("role", "Choir", "main", False)),
+        latin: (("role", "Choir", "main", True), ("title", "Legacy", "title", True)),
+        "Lower": (("lower", None, "ruby", False),),
+        "Lower Latin": (("lower", None, "ruby", True),),
+    }
+    # No fonts were specified. The loader still synthesizes a default title and role.
+    assert not missing_style_font_references(style_from_dict({}), catalog, saved_style={})
 
 
 def test_normalize_style_resolves_physical_family_from_n3_face_weight():

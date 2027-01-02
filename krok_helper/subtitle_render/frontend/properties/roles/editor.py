@@ -772,10 +772,12 @@ class RoleEditor(QWidget):
             # Keep the N3 inheritance entries (data=0) in the menu. Outside
             # the menu show the font and weight actually used for this slot.
             combo, weight, _ = h._font_controls[self.slot]
+            # Fluent supports placeholder styling on the first item. Keep the
+            # follow choice clickable and let explicit selections restore normal text.
             if combo.is_inherited():
-                combo.setText(t("跟随 · {value}", value=font.font_family))
+                combo.setPlaceholderText(t("跟随 · {value}", value=font.font_family))
             if weight.currentData() == 0:
-                weight.setText(t("跟随 · {value}", value=font.font_weight))
+                weight.setPlaceholderText(t("跟随 · {value}", value=font.font_weight))
             self.size_label.setToolTip(f"{font.font_family} · {font.font_weight}")
             self.font_info.setText(f"{font.font_family}  ·  {font.font_weight}")
             self.font_info.setToolTip(self.font_info.text())

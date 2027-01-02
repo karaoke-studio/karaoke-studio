@@ -2172,7 +2172,7 @@ def test_open_project_summarizes_all_missing_resources_once(
             "extra_subtitle_sources": [
                 {"name": "和声", "path": str(chorus)},
             ],
-            "style": style_to_dict(Style()),
+            "style": {},  # No explicit font dependencies in this missing-media fixture.
         },
     )
     monkeypatch.setattr(
@@ -2197,6 +2197,59 @@ def test_open_project_summarizes_all_missing_resources_once(
     assert "独立音频" in args[2] and str(audio) in args[2]
     assert "副字幕「和声」" in args[2] and str(chorus) in args[2]
     assert kwargs == {"copyable": True}
+
+
+def test_open_project_lists_missing_fonts_and_keeps_their_names(
+    qapp, monkeypatch, tmp_path
+):
+    """打开工程时遍历样式里的字体引用：缺失的保留原名，并一次列出用在哪些样式。"""
+    from krok_helper.subtitle_render.domain.audio_visualizer import audio_visualizer_to_dict, new_visualizer_config
+
+    win = _make_window(qapp, monkeypatch)
+    installed = "Installed Gothic"
+    catalog = type(mw.get_n3_font_catalog())(
+        families=(installed,), aliases={installed.casefold(): installed}, authoritative=True,
+    )
+    monkeypatch.setattr(mw, "get_n3_font_catalog", lambda: catalog)
+    style = replace(
+        Style(),
+        font_family="Missing Mincho",
+        font_family_latin=installed,
+        custom_style_schemes={"合唱": SubtitleStyleScheme(font_family=installed, ruby_font_family="Missing Mincho")},
+        title_overlays=[TitleOverlay(name="曲名", font_family=installed, font_family_latin="Missing Latin")],
+    )
+    av = new_visualizer_config()
+    title = replace(av.elements.title, scene_style={
+        "font_family": "Missing Player", "font_family_latin": "Missing Latin", "paints": {},
+    })
+    av = replace(av, enabled=True, info_font="Missing Song", elements=replace(av.elements, title=title))
+    project_path = tmp_path / "missing-fonts.yurika"
+    save_render_project(
+        project_path, {"style": style_to_dict(style), "audio_visualizer": audio_visualizer_to_dict(av)}
+    )
+    monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", lambda *a, **k: (str(project_path), ""))
+    warnings: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(mw, "fluent_warning", lambda *a, **k: warnings.append((a, k)))
+
+    win._open_project()
+
+    assert win._style.font_family == "Missing Mincho"
+    assert win._style.title_overlays[0].font_family_latin == "Missing Latin"
+    assert len(warnings) == 1
+    args, kwargs = warnings[0]
+    assert args[1] == "项目已打开，但部分字体未安装"
+    assert "• 「Missing Mincho」" in args[2] and "• 「Missing Latin」" in args[2]
+    assert "默认样式的主文字（日文）、角色「合唱」的注音（日文）" in args[2]
+    assert "标题「曲名」的标题（英数）" in args[2]
+    assert args[2].count("• 「Missing Latin」") == 1
+    assert "播放器场景的标题（英数）" in args[2]
+    assert "• 「Missing Player」" in args[2] and "播放器场景的标题（日文）" in args[2]
+    assert "• 「Missing Song」" in args[2] and "音频可视化的歌曲信息" in args[2]
+    assert installed not in args[2]
+    assert kwargs == {"copyable": True}
+    # 同一次打开只提示一次。
+    win._report_missing_project_fonts()
+    assert len(warnings) == 1
 
 
 def test_missing_resource_scan_tolerates_invalid_image_sequence_metadata(

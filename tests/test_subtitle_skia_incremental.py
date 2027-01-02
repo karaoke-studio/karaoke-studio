@@ -228,6 +228,14 @@ def test_font_discovery_does_not_commit_inputs_changed_between_gui_ticks():
     assert len(calls) == 2
 
 
+def _dispose_preview_canvas(canvas):
+    # The scene and its fake Qt parent retain one another. Dispose them on the
+    # GUI thread before the next test starts a worker or destroys a widget.
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    canvas.deleteLater()
+    QCoreApplication.sendPostedEvents(canvas, QEvent.Type.DeferredDelete)
+
+
 def test_isolated_preview_discards_font_generation_changed_during_prepare(application):
     from types import SimpleNamespace
     from PyQt6.QtCore import QObject, pyqtSignal
@@ -253,6 +261,129 @@ def test_isolated_preview_discards_font_generation_changed_during_prepare(applic
     assert owner._pending is owner._active_source
     assert owner._timer.isActive()
     owner._timer.stop()
+    _dispose_preview_canvas(canvas)
+
+
+def test_quick_preview_refreshes_accepted_scene_once_after_font_reload(application, monkeypatch):
+    from PyQt6.QtCore import QObject, QThreadPool, pyqtSignal
+    from PyQt6.QtWidgets import QApplication
+    from krok_helper.subtitle_render.frontend.preview import skia_quick_scene as quick
+
+    class Canvas(QObject):
+        scene_prepared = pyqtSignal(object, bool, str)
+
+        def reserve_scene(self, revision):
+            return True
+
+        def configure_scene(self, data, revision):
+            submitted.append(revision)
+            return True
+
+        def clear_scene(self, revision):
+            pass
+
+    app = QApplication.instance()
+    submitted, calls = [], []
+    monkeypatch.setattr(quick, "iter_prepare_fonts", lambda *a: iter(()))
+    monkeypatch.setattr(quick, "prepare_skia_scene_ir", fake_compile(calls))
+    canvas = Canvas()
+    scene = quick.SkiaQuickScene(canvas)
+
+    def finish():
+        scene._prepare_fonts()
+        assert QThreadPool.globalInstance().waitForDone(5000)
+        app.processEvents()
+        canvas.scene_prepared.emit(submitted[-1], True, "")
+
+    try:
+        scene.set_scene(*simple())
+        finish()
+        assert submitted == [1]
+        for _ in range(3):
+            app.fontDatabaseChanged.emit()
+        app.processEvents()
+        finish()
+        assert submitted == [1, 2]
+        assert len(calls) == 2
+        app.fontDatabaseChanged.emit()
+        scene.clear()
+        app.processEvents()
+        assert not scene._timer.isActive()
+        assert scene._pending is None
+    finally:
+        scene.clear()
+        QThreadPool.globalInstance().waitForDone(5000)
+        _dispose_preview_canvas(canvas)
+
+
+def test_quick_preview_drops_result_prepared_across_font_reload(application, monkeypatch):
+    """A font reload supersedes both worker results and outstanding native replies."""
+    from PyQt6.QtCore import QObject, QThreadPool, pyqtSignal
+    from PyQt6.QtWidgets import QApplication
+    from krok_helper.subtitle_render.frontend.preview import skia_quick_scene as quick
+
+    class Canvas(QObject):
+        scene_prepared = pyqtSignal(object, bool, str)
+
+        def reserve_scene(self, revision):
+            return True
+
+        def configure_scene(self, data, revision):
+            submitted.append(revision)
+            return True
+
+        def clear_scene(self, revision):
+            pass
+
+    app = QApplication.instance()
+    submitted, calls, failures = [], [], []
+    compile_scene = fake_compile(calls)
+
+    def compile_once_stale(track, style, **options):
+        if not calls:
+            calls.append(style)
+            raise RuntimeError("font is no longer prepared")
+        return compile_scene(track, style, **options)
+
+    monkeypatch.setattr(quick, "iter_prepare_fonts", lambda *a: iter(()))
+    monkeypatch.setattr(quick, "prepare_skia_scene_ir", compile_once_stale)
+    canvas = Canvas()
+    scene = quick.SkiaQuickScene(canvas)
+    scene.preparation_failed.connect(failures.append)
+    pool = QThreadPool.globalInstance()
+    try:
+        scene.set_scene(*simple())
+        scene._prepare_fonts()
+        assert pool.waitForDone(5000)
+        app.fontDatabaseChanged.emit()
+        scene._timer.stop()  # Deliver the worker's result before the re-preparation.
+        app.sendPostedEvents()
+        assert scene._running is None
+        assert failures == [] and submitted == []
+        assert scene._timer.isActive()
+
+        scene._prepare_fonts()
+        assert pool.waitForDone(5000)
+        app.processEvents()
+        assert failures == [] and submitted == [2]
+
+        # This time the old scene is already in the native renderer.
+        error = "Skia P04: cannot read supplied font snapshot"
+        app.fontDatabaseChanged.emit()
+        canvas.scene_prepared.emit(2, False, error)
+        assert failures == [] and scene._timer.isActive()
+        scene._prepare_fonts()
+        assert pool.waitForDone(5000)
+        app.sendPostedEvents()
+        assert submitted == [2, 3]
+
+        # The same failure from the current revision must still reach the host.
+        canvas.scene_prepared.emit(3, False, error)
+        assert failures == [error]
+    finally:
+        scene.clear()
+        pool.waitForDone(5000)
+        _dispose_preview_canvas(canvas)
 
 
 def test_quick_preview_reprepares_visible_scene_after_font_refresh(application):
@@ -277,13 +408,18 @@ def test_quick_preview_reprepares_visible_scene_after_font_refresh(application):
     owner._finish_request()
     application.fontDatabaseChanged.emit()
     application.fontDatabaseChanged.emit()
-    application.processEvents()
-    assert owner._pending == (revision + 1, track, style, {"width": 640})
     assert owner._timer.isActive()
+    # Run the coalesced timer tick with a busy worker so the new request
+    # stays observable without starting a real renderer.
+    owner._running = object()
+    owner._prepare_fonts()
+    assert owner._pending == (revision + 1, track, style, {"width": 640})
+    owner._running = None
     owner.clear()
     application.fontDatabaseChanged.emit()
     application.processEvents()
     assert owner._pending is None and not owner._timer.isActive()
+    _dispose_preview_canvas(canvas)
 
 
 def test_quick_preview_waits_for_current_ack_and_recovers_lost_geometry(application, monkeypatch):
@@ -347,6 +483,7 @@ def test_quick_preview_waits_for_current_ack_and_recovers_lost_geometry(applicat
     finally:
         owner.clear()
         pool.waitForDone(5000)
+        _dispose_preview_canvas(canvas)
 
 
 def new_rgb(style, color):

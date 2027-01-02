@@ -157,7 +157,15 @@ def test_property_font_combo_uses_injected_catalog_and_canonicalizer(qapp) -> No
     assert combo.currentText() == "Canonical Font"
 
     combo.setCurrentFont(QFont("Missing Font"))
-    assert combo.is_inherited() is True
+    assert combo.currentIndex() == -1
+    assert combo.currentFont().family() == "Missing Font"
+    assert combo.text() == "Missing Font（未安装）"
+    assert not combo.is_inherited()
+    changes = []
+    combo.currentFontChanged.connect(changes.append)
+    combo._onItemClicked(0)
+    assert combo.is_inherited()
+    assert len(changes) == 1
 
 
 def _popup_font_combo(current_index: int = 0) -> WheelFocusedFontComboBox:
