@@ -847,7 +847,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
         };
         const auto makeRubyMat = [&](const PaintStyle& p, const SkRect& ownInk, const SkRect* sharedMain) {
             return ::subtitle::skia::surfaceMaterial(p, rubyMaterialBounds(p, ownInk, sharedMain),
-                                                     scene.layoutReferenceScale);
+                                                     scene.materialPixelScale);
         };
         if (beforeShadowMaterial) shadow.before.material = makeRubyMat(*beforeShadowPaint, ink, roleMain);
         if (afterShadowMaterial) shadow.after.material = makeRubyMat(*afterShadowPaint, ink, roleMain);
@@ -872,7 +872,7 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                 const auto setGlyphShadow = [&](auto& state, const PaintStyle& paint) {
                     if (!state.glyphShader) return;
                     if (isMaterialMode(paint.mode))
-                        state.material = ::subtitle::skia::surfaceMaterial(paint, cellInk, scene.layoutReferenceScale);
+                        state.material = ::subtitle::skia::surfaceMaterial(paint, cellInk, scene.materialPixelScale);
                     else
                         state.shader = gradient(paint);
                 };
@@ -931,9 +931,9 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                         }
                         if (materialFill) {
                             if (isGlyphMat(beforeFill))
-                                cellPaint.materials.body[0] = ::subtitle::skia::surfaceMaterial(beforeFill, cellInk, scene.layoutReferenceScale);
+                                cellPaint.materials.body[0] = ::subtitle::skia::surfaceMaterial(beforeFill, cellInk, scene.materialPixelScale);
                             if (isGlyphMat(afterFill))
-                                cellPaint.materials.body[1] = ::subtitle::skia::surfaceMaterial(afterFill, cellInk, scene.layoutReferenceScale);
+                                cellPaint.materials.body[1] = ::subtitle::skia::surfaceMaterial(afterFill, cellInk, scene.materialPixelScale);
                         }
                         if (gradientOutlines && primary.width) {
                             if (isGlyphGrad(*strokePaints[0]))
@@ -943,9 +943,9 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                         }
                         if (materialOutlines && primary.width) {
                             if (isGlyphMat(*strokePaints[0]))
-                                cellPaint.materials.outline[0] = ::subtitle::skia::surfaceMaterial(*strokePaints[0], cellInk, scene.layoutReferenceScale);
+                                cellPaint.materials.outline[0] = ::subtitle::skia::surfaceMaterial(*strokePaints[0], cellInk, scene.materialPixelScale);
                             if (isGlyphMat(*strokePaints[1]))
-                                cellPaint.materials.outline[1] = ::subtitle::skia::surfaceMaterial(*strokePaints[1], cellInk, scene.layoutReferenceScale);
+                                cellPaint.materials.outline[1] = ::subtitle::skia::surfaceMaterial(*strokePaints[1], cellInk, scene.materialPixelScale);
                         }
                         if (gradientOutlines && secondary.width) {
                             if (isGlyphGrad(*stroke2Paints[0]))
@@ -955,9 +955,9 @@ std::vector<::subtitle::skia::ResolvedRubyGroup> resolvedSkiaRubyGroups(
                         }
                         if (materialOutlines && secondary.width) {
                             if (isGlyphMat(*stroke2Paints[0]))
-                                cellPaint.materials.outer[0] = ::subtitle::skia::surfaceMaterial(*stroke2Paints[0], cellInk, scene.layoutReferenceScale);
+                                cellPaint.materials.outer[0] = ::subtitle::skia::surfaceMaterial(*stroke2Paints[0], cellInk, scene.materialPixelScale);
                             if (isGlyphMat(*stroke2Paints[1]))
-                                cellPaint.materials.outer[1] = ::subtitle::skia::surfaceMaterial(*stroke2Paints[1], cellInk, scene.layoutReferenceScale);
+                                cellPaint.materials.outer[1] = ::subtitle::skia::surfaceMaterial(*stroke2Paints[1], cellInk, scene.materialPixelScale);
                         }
                         // Every slot set above is laid out over this unit's own ink.
                         const auto glyphSlot = [](const sk_sp<SkShader>& gradient,

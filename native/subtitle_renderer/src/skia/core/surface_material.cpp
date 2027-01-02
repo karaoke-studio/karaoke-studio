@@ -26,7 +26,7 @@ SkV4 baseColorVec(std::uint32_t argb) {
 }
 
 // Stable polynomial noise avoids sin-based hashes drifting between Raster and GPU.
-// The physical grain uses DPR; larger folds use isotropic, ink-height coordinates.
+// Grain uses 1080p coordinates; larger folds already follow the ink height.
 sk_sp<SkRuntimeEffect> texturedEffect(const char* body) {
     SkString source(R"(
         uniform float4 u_bounds;
@@ -337,9 +337,9 @@ const sk_sp<SkRuntimeEffect>& halftoneEffect() {
 
             half4 main(float2 p) {
                 float2 uv = clamp((p - u_bounds.xy) / max(u_bounds.zw, float2(1.0)), 0.0, 1.0);
-                float stepPx = max(4.0, (12.0 / max(u_scale, 0.25)) * u_pxScale);
-                float2 drift = float2(u_time * 18.0 * u_speed, 0.0);
-                // Rotated 45 deg screen grid in layout pixel space.
+                float stepPx = (12.0 / u_scale) * u_pxScale;
+                float2 drift = float2(u_time * 18.0 * u_speed * u_pxScale, 0.0);
+                // Rotate the grid in the same space as its motion.
                 float c = 0.70710678;
                 float2 gp = p + drift;
                 float2 rot = float2(gp.x * c - gp.y * c, gp.x * c + gp.y * c) / stepPx;
@@ -377,7 +377,8 @@ const sk_sp<SkRuntimeEffect>& sparkleEffect() {
 
             half4 main(float2 p) {
                 float2 uv = clamp((p - u_bounds.xy) / max(u_bounds.zw, float2(1.0)), 0.0, 1.0);
-                float cellPx = max(5.0, (14.0 / max(u_scale, 0.25)) * u_pxScale);
+                // The minimum size belongs to the 1080p pattern, even in a reduced preview.
+                float cellPx = max(5.0, 14.0 / u_scale) * u_pxScale;
                 float2 grid = p / cellPx;
                 float2 id = floor(grid);
                 float2 gv = fract(grid) - 0.5;
@@ -548,7 +549,7 @@ const sk_sp<SkRuntimeEffect>& glassEffect() {
                 // Thin dark refraction edge inside the silhouette keeps letters readable.
                 float rim = smoothstep(0.62, 0.30, h) * smoothstep(0.02, 0.18, h);
                 col = col * (1.0 - 0.45 * rim) + float3(spec + caustic);
-                float grainPx = max(1.0, 1.5 * u_pxScale / u_scale);
+                float grainPx = max(1.0, 1.5 / u_scale) * u_pxScale;
                 col += (hash21(floor(p / grainPx)) - 0.5) * 0.10 * u_frost;
                 col = clamp(col, 0.0, 1.0);
 
@@ -584,7 +585,7 @@ sk_sp<SkShader> shapedMaterialShader(const MaterialPaint& material, int timeMs) 
     builder.uniform("u_time") = float(timeMs) * 0.001f;
     builder.uniform("u_speed") = material.speed;
     builder.uniform("u_scale") = material.scale;
-    builder.uniform("u_pxScale") = std::max(material.layoutScale, 0.25f);
+    builder.uniform("u_pxScale") = material.pixelScale;
     builder.uniform("u_step") = step;
     if (material.isGlass()) builder.uniform("u_frost") = material.kind == MaterialKind::FrostedGlass ? 1.f : 0.f;
     return builder.makeShader();
@@ -663,11 +664,11 @@ sk_sp<SkShader> MaterialPaint::shaderAt(int timeMs) const {
     } else builder.uniform("u_scale") = scale;
     if (kind == MaterialKind::Halftone || kind == MaterialKind::Sparkle || kind == MaterialKind::InverseGrunge
         || kind == MaterialKind::CrumpledFoil || kind == MaterialKind::Satin || kind == MaterialKind::LavaEmbers)
-        builder.uniform("u_pxScale") = std::max(layoutScale, 0.25f);
+        builder.uniform("u_pxScale") = pixelScale;
     return builder.makeShader();
 }
 
-MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, const SkRect& ink, float layoutScale) {
+MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, const SkRect& ink, float pixelScale) {
     if (!krok::subtitle::native::isMaterialMode(paint.mode) || ink.isEmpty()) return {};
     const auto kind = paint.materialKind == "iridescent" ? MaterialKind::Iridescent
         : paint.materialKind == "halftone" ? MaterialKind::Halftone
@@ -685,7 +686,7 @@ MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, c
         | (std::uint32_t(c.green) << 8) | c.blue;
     const float speed = std::clamp(float(paint.materialSpeedPct) / 100.f, 0.f, 2.f);
     const float scale = std::clamp(float(paint.materialScalePct) / 100.f, 0.25f, 3.f);
-    MaterialPaint material{kind, argb, speed, scale, ink, std::max(layoutScale, 0.25f), {}};
+    MaterialPaint material{kind, argb, speed, scale, ink, pixelScale, {}};
     material.size = std::clamp(float(paint.materialSizePct) / 100.f, 0.25f, 3.f);
     if (paint.materialSpotColor) {
         const auto& spot = *paint.materialSpotColor;

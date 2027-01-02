@@ -13,6 +13,8 @@ struct RenderScene {
     // integer semantics and scales the finished metrics by this factor; export
     // remains on the existing 1.0 path.
     float layoutReferenceScale = 1.0f;
+    // Physical pixels per material pixel authored at 1080p, including preview scaling.
+    float materialPixelScale = 1.0f;
     int exportCropTop = 0;
     int exportCropHeight = 0;
     std::vector<std::pair<int, int>> exportBands;

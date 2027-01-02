@@ -332,7 +332,7 @@ def _signal_font_box(item, measured):
 
 
 def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_cache=None, on_layout=None,
-                     on_title_rows=None, **kwargs):
+                     on_title_rows=None, material_height=None, **kwargs):
     if style.vertical:
         track = use_vertical_line_styles(track)
         if style.lower_ruby_enabled or style.right_to_left:
@@ -372,6 +372,8 @@ def _build_source_ir(track, style, *, measure, resolve_font, title=None, layout_
 
     ir = build_render_ir(track, style, layout_plan_builder=build_plan,
                          vertical_scanline_particles=True, **kwargs)
+    if material_height is not None:
+        ir['screen']['material_height'] = max(1, int(material_height))
     # 剥离独立求值的入退场效果，保留布局已分配的显示窗口和唱字时钟。
     visual_transitions = {}
     scramble_lines = set()

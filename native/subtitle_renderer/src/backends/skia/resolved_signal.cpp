@@ -222,7 +222,7 @@ std::optional<::subtitle::skia::VolumeSignal> resolveVolumeSignal(
                 image = context.images.fill(paint, context.layoutScale);
             } else if (isMaterialMode(paint.mode)) {
                 material = surfaceMaterial(paint, paint.gradientSpace == "glyph" ? bounds : materialBounds,
-                                           context.layoutScale);
+                                           context.materialPixelScale);
                 if (material.usesShape()) shapedMaterials.push_back(&material);
             } else {
                 gradient = lineGradient(paint, paint.mode == "gradient_horizontal" ? horizontalBounds : bounds, 0,
