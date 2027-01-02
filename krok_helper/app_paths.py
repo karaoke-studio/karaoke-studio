@@ -36,16 +36,18 @@ SETTINGS_DIR_ENV = "KARAOKE_STUDIO_SETTINGS_DIR"
 SETTINGS_APP_NAME_ENV = "KARAOKE_STUDIO_SETTINGS_APP_NAME"
 
 
+def _xdg_dir_name(app_name: str) -> str:
+    return app_name.lower().replace(" ", "-")
+
+
 def settings_path_for_app_name(app_name: str) -> Path:
     appdata = os.getenv("APPDATA")
     if os.name == "nt" and appdata:
         return Path(appdata) / app_name / SETTINGS_FILE_NAME
 
     config_home = os.getenv("XDG_CONFIG_HOME")
-    if config_home:
-        return Path(config_home) / app_name.lower().replace(" ", "-") / SETTINGS_FILE_NAME
-
-    return Path.home() / ".config" / app_name.lower().replace(" ", "-") / SETTINGS_FILE_NAME
+    root = Path(config_home) if config_home else Path.home() / ".config"
+    return root / _xdg_dir_name(app_name) / SETTINGS_FILE_NAME
 
 
 def effective_app_name() -> str:
@@ -131,7 +133,10 @@ def settings_text_needs_legacy_repair(text: str) -> bool:
     if not text:
         return False
     lowered = text.lower()
-    return any(name.lower() in lowered for name in _known_app_dir_names())
+    return any(
+        name.lower() in lowered or _xdg_dir_name(name) in lowered
+        for name in _known_app_dir_names()
+    )
 
 
 def repair_legacy_appdata_path(raw: str) -> str | None:
