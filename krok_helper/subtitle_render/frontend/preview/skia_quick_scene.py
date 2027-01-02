@@ -9,7 +9,7 @@ from functools import partial
 from itertools import chain
 from time import monotonic
 
-from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QGuiApplication
 
 from krok_helper.subtitle_render.engine.text.font_preparation import iter_prepare_fonts
@@ -151,17 +151,17 @@ class SkiaQuickScene(QObject):
         self._timer.setInterval(1)
         self._timer.timeout.connect(self._prepare_fonts)
         canvas.scene_prepared.connect(self._native_prepared)
+        self._font_change_pending = False
         app = QGuiApplication.instance()
-        if app is not None:
-            app.fontDatabaseChanged.connect(self._font_database_changed, Qt.ConnectionType.QueuedConnection)
+        if isinstance(app, QGuiApplication):
+            app.fontDatabaseChanged.connect(self._font_database_changed)
 
+    @pyqtSlot()
     def _font_database_changed(self) -> None:
-        # A new revision supersedes the old scene even when the project is
-        # unchanged. Further notifications before preparation share it.
-        if self._active_source is not None:
-            self._prepare_again()
-        elif self._pending is not None:
-            self._font_steps = None
+        # Re-enumerating fonts can emit hundreds of changes in one GUI turn.
+        if self._active_source is not None or self._requested is not None:
+            self._font_change_pending = True
+            self._timer.start()
 
     def set_scene(self, track, style, **options) -> int:
         inputs = (track, style, options)
@@ -170,6 +170,8 @@ class SkiaQuickScene(QObject):
             # prepared, which would freeze the picture: finish that one, then show the latest.
             self._held = inputs
             return self._revision
+        # A newly requested scene already prepares against the current font database.
+        self._font_change_pending = False
         self._requested = self._held = None
         self._revision += 1
         if not self._canvas.reserve_scene(self._revision):
@@ -183,7 +185,7 @@ class SkiaQuickScene(QObject):
 
     def _prepare_again(self) -> None:
         """The latest inputs once more, under a new revision."""
-        track, style, options = self._held or self._active_source[1:]
+        track, style, options = self._held or self._requested or self._active_source[1:]
         self._requested = None
         self.set_scene(track, style, **options)
 
@@ -194,6 +196,7 @@ class SkiaQuickScene(QObject):
             self.set_scene(track, style, **options)
 
     def clear(self) -> None:
+        self._font_change_pending = False
         self._requested = self._held = None
         self._revision += 1
         self._pending = None
@@ -208,6 +211,13 @@ class SkiaQuickScene(QObject):
         self._canvas.clear_scene(self._revision)
 
     def _prepare_fonts(self) -> None:
+        if self._font_change_pending:
+            # An accepted scene still holds the previous font resources. Rebuild
+            # the most recent inputs, including any held visualizer edits.
+            self._fonts.clear()
+            self._compiler.clear()
+            self._accepted = None
+            self._prepare_again()
         if self._pending is None or self._running is not None:
             self._timer.stop()
             return
@@ -264,6 +274,11 @@ class SkiaQuickScene(QObject):
             self._timer.start()
         if revision != self._revision:
             return
+        if self._font_change_pending:
+            # Prepared across a font database change: the queued re-preparation
+            # supersedes this result, so its failure must not reach the host.
+            self._timer.start()
+            return
         fonts = getattr(task, 'fonts', None)
         if fonts is not None and self._active_source is not None:
             from krok_helper.subtitle_render.engine.text.font_capabilities import capabilities_generation
@@ -302,7 +317,8 @@ class SkiaQuickScene(QObject):
                 self._finish_request()
 
     def _native_prepared(self, revision, accepted: bool, error: str) -> None:
-        if revision != self._revision:
+        # A queued font refresh supersedes this reply even before the revision advances.
+        if revision != self._revision or self._font_change_pending:
             return
         submitted = self._submitted
         if accepted:

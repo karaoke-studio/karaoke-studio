@@ -606,6 +606,35 @@ def test_plain_color_label_and_canvas_keyboard_selection(panel):
     assert not editor.canvas.hover and not writes
 
 
+def test_follow_captions_are_muted_but_can_be_overridden(panel):
+    panel.set_style(Style(font_family="Arial", font_weight=400))
+    editor = panel._role_editor
+    editor.set_mode("font")
+    writes = []
+    panel.styleChanged.connect(writes.append)
+    for column, subject in ((1, "main"), (1, "ruby"), (0, "ruby")):
+        editor._pick(column, subject, "text")
+        family, weight, _ = panel._font_controls[editor.slot]
+        assert family.isEnabled() and family.is_inherited()
+        assert weight.currentData() == 0
+        assert weight.isEnabled() == (column == 0)
+        for combo in (family, weight):
+            assert combo.property("isPlaceholderText")
+            assert combo.text().startswith("跟随 · ")
+            assert combo.currentText() == combo.itemText(0) != combo.text()
+    assert not writes
+
+    for combo in (family, weight):
+        combo._onItemClicked(1)
+        assert not combo.property("isPlaceholderText")
+        assert combo.text() == combo.itemText(1)
+        combo._onItemClicked(0)
+        assert combo.property("isPlaceholderText")
+        assert combo.text().startswith("跟随 · ")
+    assert panel.subtitle_style.ruby_font_family is None
+    assert panel.subtitle_style.ruby_font_weight is None
+
+
 def test_font_picker_routes_all_slots_without_writes(panel):
     editor = panel._role_editor
     editor.set_mode("font")

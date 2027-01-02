@@ -1358,6 +1358,21 @@ def test_font_combo_retains_chinese_inheritance_entry(monkeypatch, qapp):
     assert combo.itemText(1) == "游明朝"
 
 
+def test_missing_optional_font_can_be_reset_to_follow_in_one_click(qtbot):
+    panel = PropertyPanel()
+    qtbot.addWidget(panel)
+    panel.set_style(Style(font_family_latin="Missing Project Latin"))
+    combo = panel._font_latin_combo
+    assert not combo.is_inherited()
+    assert combo.text() == "Missing Project Latin（未安装）"
+    emitted = []
+    panel.styleChanged.connect(emitted.append)
+    combo._onItemClicked(0)
+    assert combo.is_inherited()
+    assert panel.subtitle_style.font_family_latin is None
+    assert len(emitted) == 1
+
+
 def test_reload_button_adds_new_families_without_changing_the_style(monkeypatch, qapp, qtbot):
     from krok_helper.subtitle_render.n3 import system_font_inventory
 

@@ -23,7 +23,7 @@ from ctypes import wintypes
 from dataclasses import dataclass, field, replace
 from functools import cmp_to_key, lru_cache
 from types import MappingProxyType
-from typing import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Callable, Mapping, Sequence
 
 from PyQt6.QtCore import QThread
 from PyQt6.QtGui import QFont, QFontDatabase, QFontInfo, QGuiApplication, QRawFont
@@ -32,7 +32,11 @@ from krok_helper.subtitle_render.domain.models import (
     Style,
     SubtitleStyleScheme,
     TitleOverlay,
+    subtitle_style_scheme_from_dict,
 )
+
+if TYPE_CHECKING:
+    from krok_helper.subtitle_render.domain.audio_visualizer import AudioVisualizerConfig
 
 
 log = logging.getLogger(__name__)
@@ -890,11 +894,99 @@ def _canonicalize_family_with_weight(
     return catalog.canonicalize(f"{requested}{suffix}")
 
 
+def _is_named(value: object) -> bool:
+    return bool(str(value or "").strip())
+
+
+_FONT_REFERENCE_PARTS = (
+    ("font_family", "font_weight", "main", False),
+    ("font_family_latin", "latin_font_weight", "main", True),
+    ("ruby_font_family", "ruby_font_weight", "ruby", False),
+    ("ruby_font_family_latin", "ruby_latin_font_weight", "ruby", True),
+)
+
+
+def missing_style_font_references(
+    style: Style,
+    catalog: N3FontCatalog | None = None,
+    *,
+    saved_style: Mapping | None = None,
+    audio_visualizer: AudioVisualizerConfig | None = None,
+) -> dict[str, tuple[tuple[str, object, str, bool], ...]]:
+    """Collect named project fonts without consulting the active preview.
+
+    Use the decoded style for weights and names. When the original fields are
+    available, skip defaults synthesized while loading older projects.
+    """
+    catalog = catalog or get_n3_font_catalog()
+    found: dict[str, list[tuple[str, object, str, bool]]] = {}
+
+    def visit(owner: str, name: object, part: str, latin: bool, family: object, weight: int | None) -> None:
+        if not isinstance(family, str) or not (family := family.strip()):
+            return
+        if _canonicalize_family_with_weight(catalog, family, weight) is not None:
+            return
+        if not catalog.authoritative and resolve_localized_qt_alias(family):
+            return
+        found.setdefault(family, []).append((owner, name, part, latin))
+
+    def visit_scheme(
+        owner: str, name: object, scheme: Style | SubtitleStyleScheme, saved: Mapping | None,
+    ) -> None:
+        for field, weight_field, part, latin in _FONT_REFERENCE_PARTS:
+            if saved is not None and not _is_named(saved.get(field)):
+                continue
+            visit(owner, name, part, latin, getattr(scheme, field), getattr(scheme, weight_field))
+
+    visit_scheme("default", None, style, saved_style)
+    # The loader may synthesize the title role or fill its empty slots.
+    roles = saved_style.get("custom_style_schemes") if saved_style is not None else None
+    for name, scheme in style.custom_style_schemes.items():
+        saved = roles.get(name) if isinstance(roles, Mapping) else None
+        if saved_style is not None and not isinstance(saved, Mapping):
+            continue
+        visit_scheme("role", name, scheme, saved)
+    for singer, scheme in style.singer_style_overrides.items():
+        visit_scheme("singer", singer, scheme, None)
+
+    # Match the loader's list / legacy single-title precedence and skip invalid rows.
+    saved_titles = None
+    if saved_style is not None:
+        titles = saved_style.get("title_overlays")
+        if not isinstance(titles, list):
+            titles = [saved_style.get("title_overlay")]
+        saved_titles = (entry for entry in titles if isinstance(entry, Mapping))
+    for title in style.title_overlays:
+        saved = next(saved_titles, {}) if saved_titles is not None else None
+        for field, latin in (("font_family", False), ("font_family_latin", True)):
+            if saved is not None and not _is_named(saved.get(field)):
+                continue
+            visit("title", title.name, "title", latin, getattr(title, field), title.font_weight)
+
+    lower = style.lower_ruby_style
+    if lower:
+        scheme = subtitle_style_scheme_from_dict(lower)
+        visit("lower", None, "ruby", False, scheme.ruby_font_family, scheme.ruby_font_weight)
+        visit("lower", None, "ruby", True, scheme.ruby_font_family_latin, scheme.ruby_latin_font_weight)
+    if audio_visualizer is not None:
+        visit("info", None, "main", False, audio_visualizer.info_font, 700 if audio_visualizer.info_bold else 400)
+        scene = audio_visualizer.elements.title.scene_style or {}
+        visit("player", None, "title", False, scene.get("font_family"), scene.get("font_weight"))
+        visit("player", None, "title", True, scene.get("font_family_latin"), scene.get("latin_font_weight"))
+    return {family: tuple(uses) for family, uses in found.items()}
+
+
 def normalize_scheme_font_families(
     scheme: SubtitleStyleScheme,
     catalog: N3FontCatalog | None = None,
+    *,
+    keep_missing: bool = False,
 ) -> tuple[SubtitleStyleScheme, bool]:
-    """Canonicalize one saved scheme without mutating the source object."""
+    """Canonicalize one saved scheme without mutating the source object.
+
+    ``keep_missing`` leaves a family this computer lacks under its saved name
+    instead of replacing it, so a project keeps its fonts across computers.
+    """
 
     catalog = catalog or get_n3_font_catalog()
     if not catalog.authoritative:
@@ -905,11 +997,14 @@ def normalize_scheme_font_families(
         canonical = _canonicalize_family_with_weight(
             catalog, scheme.font_family, scheme.font_weight
         )
-        normalized_root = canonical or (
-            _n3_default_family(catalog, scheme.font_family)
-            if scheme.n3_font_inheritance
-            else None
-        )
+        if canonical is None and keep_missing and _is_named(scheme.font_family):
+            normalized_root = scheme.font_family
+        else:
+            normalized_root = canonical or (
+                _n3_default_family(catalog, scheme.font_family)
+                if scheme.n3_font_inheritance
+                else None
+            )
         if normalized_root != scheme.font_family:
             changes["font_family"] = normalized_root
     for field in _OPTIONAL_FONT_FIELDS:
@@ -918,6 +1013,8 @@ def normalize_scheme_font_families(
             canonical = _canonicalize_family_with_weight(
                 catalog, value, getattr(scheme, _OPTIONAL_FONT_WEIGHT_FIELDS[field])
             )
+            if canonical is None and keep_missing and _is_named(value):
+                continue
             if canonical != value:
                 changes[field] = canonical
 
@@ -929,8 +1026,15 @@ def normalize_scheme_font_families(
 def normalize_style_font_families(
     style: Style,
     catalog: N3FontCatalog | None = None,
+    *,
+    keep_missing: bool = False,
 ) -> tuple[Style, bool]:
-    """Canonicalize every font-family field reachable from a ``Style``."""
+    """Canonicalize every font-family field reachable from a ``Style``.
+
+    ``keep_missing`` (project loading) keeps families this computer lacks under
+    their saved names: the renderer substitutes them visibly, and installing
+    the font restores the project without editing it.
+    """
 
     catalog = catalog or get_n3_font_catalog()
     if not catalog.authoritative:
@@ -939,8 +1043,9 @@ def normalize_style_font_families(
     changes: dict[str, object] = {}
     root = _canonicalize_family_with_weight(
         catalog, style.font_family, style.font_weight
-    ) or _n3_default_family(
-        catalog, style.font_family
+    ) or (
+        style.font_family if keep_missing and _is_named(style.font_family)
+        else _n3_default_family(catalog, style.font_family)
     )
     if root != style.font_family:
         changes["font_family"] = root
@@ -950,13 +1055,15 @@ def normalize_style_font_families(
             canonical = _canonicalize_family_with_weight(
                 catalog, value, getattr(style, _OPTIONAL_FONT_WEIGHT_FIELDS[field])
             )
+            if canonical is None and keep_missing and _is_named(value):
+                continue
             if canonical != value:
                 changes[field] = canonical
 
     singer_schemes: dict[int, SubtitleStyleScheme] = {}
     singer_changed = False
     for key, scheme in style.singer_style_overrides.items():
-        normalized, changed = normalize_scheme_font_families(scheme, catalog)
+        normalized, changed = normalize_scheme_font_families(scheme, catalog, keep_missing=keep_missing)
         singer_schemes[key] = normalized
         singer_changed |= changed
     if singer_changed:
@@ -965,7 +1072,7 @@ def normalize_style_font_families(
     custom_schemes: dict[str, SubtitleStyleScheme] = {}
     custom_changed = False
     for name, scheme in style.custom_style_schemes.items():
-        normalized, changed = normalize_scheme_font_families(scheme, catalog)
+        normalized, changed = normalize_scheme_font_families(scheme, catalog, keep_missing=keep_missing)
         custom_schemes[name] = normalized
         custom_changed |= changed
     if custom_changed:
@@ -977,8 +1084,9 @@ def normalize_style_font_families(
         title_changes: dict[str, str | None] = {}
         title_root = _canonicalize_family_with_weight(
             catalog, title.font_family, title.font_weight
-        ) or _n3_default_family(
-            catalog, title.font_family
+        ) or (
+            title.font_family if keep_missing and _is_named(title.font_family)
+            else _n3_default_family(catalog, title.font_family)
         )
         if title_root != title.font_family:
             title_changes["font_family"] = title_root
@@ -986,6 +1094,8 @@ def normalize_style_font_families(
             title_latin = _canonicalize_family_with_weight(
                 catalog, title.font_family_latin, title.font_weight
             )
+            if title_latin is None and keep_missing and _is_named(title.font_family_latin):
+                title_latin = title.font_family_latin
             if title_latin != title.font_family_latin:
                 title_changes["font_family_latin"] = title_latin
         if title_changes:

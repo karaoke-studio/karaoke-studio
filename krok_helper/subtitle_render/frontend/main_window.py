@@ -423,6 +423,7 @@ from krok_helper.subtitle_render.domain.models import (
 )
 from krok_helper.subtitle_render.n3.font_catalog import (
     get_n3_font_catalog,
+    missing_style_font_references,
     normalize_style_font_families,
 )
 from krok_helper.subtitle_render.settings.factory_style import factory_style
@@ -2405,6 +2406,7 @@ class SubtitleRenderWindow(QWidget):
         if hasattr(self, "_roll_audition"):
             self._roll_audition.stop()
         self._project_session.begin_generation()
+        self._project_missing_fonts = {}
         if hasattr(self, "_property_panel"):
             self._property_panel.set_project_generation(self._project_generation)
         self._project_deferred_loads = []
@@ -2711,8 +2713,16 @@ class SubtitleRenderWindow(QWidget):
             catalog = get_n3_font_catalog()
         # overlay 内部会 processEvents：挂载完成后重新校验代际再写样式。
         self._assert_project_generation(generation)
+        # 本机没有的字体保留工程里的原名：渲染时临时替代，装上字体即可恢复，
+        # 不把替代字体写进工程。缺了哪些在工程装配完成后一次提示。
         self._style, _font_names_changed = normalize_style_font_families(
-            plan.style, catalog
+            plan.style, catalog, keep_missing=True
+        )
+        saved_style = plan.source_data.get("style")
+        self._project_missing_fonts = missing_style_font_references(
+            self._style, catalog,
+            saved_style=saved_style if isinstance(saved_style, dict) else {},
+            audio_visualizer=plan.audio_visualizer,
         )
         # 布局目录随工程自包含：打开 .yurika / N3 导入不再自动把工程里的
         # 布局积累进布局预设库（2026-10 口径，入库只经手动「保存到布局库」）。
@@ -3816,6 +3826,7 @@ class SubtitleRenderWindow(QWidget):
                 ),
                 copyable=True,
             )
+        self._report_missing_project_fonts()
         return True
 
     @staticmethod
@@ -4142,6 +4153,7 @@ class SubtitleRenderWindow(QWidget):
                 position=InfoBarPosition.BOTTOM_RIGHT,
                 duration=2500,
             )
+        self._report_missing_project_fonts()
 
     def _save_project(self) -> bool:
         if self._project_path is None:
@@ -11182,6 +11194,49 @@ class SubtitleRenderWindow(QWidget):
             duration=8000,
         )
 
+    _FONT_USE_PARTS = {
+        ("main", False): "主文字（日文）", ("main", True): "主文字（英数）",
+        ("ruby", False): "注音（日文）", ("ruby", True): "注音（英数）",
+        ("title", False): "标题（日文）", ("title", True): "标题（英数）",
+    }
+
+    def _font_use_text(self, use: tuple) -> str:
+        owner, name, part, latin = use
+        where = render_text(self._FONT_USE_PARTS[part, bool(latin)])
+        if owner == "info":
+            return render_text("音频可视化的歌曲信息")
+        if owner == "player":
+            return render_text("播放器场景的{part}", part=where)
+        if owner == "lower":
+            return render_text("下层{part}", part=where)
+        if owner == "role":
+            return render_text("角色「{role}」的{part}", role=name, part=where)
+        if owner == "singer":
+            return render_text("演唱者 {index} 的{part}", index=name, part=where)
+        if owner == "title":
+            return render_text("标题「{title}」的{part}", title=name, part=where)
+        return render_text("默认样式的{part}", part=where)
+
+    def _report_missing_project_fonts(self) -> None:
+        """工程装配完成后，一次列出样式里引用了、本机却没有的字体及其所在样式。"""
+        missing, self._project_missing_fonts = getattr(self, "_project_missing_fonts", None), {}
+        if not missing:
+            return
+        rows = []
+        for family, uses in sorted(missing.items()):
+            rows.append(render_text("• 「{src}」", src=family))
+            shown = "、".join(self._font_use_text(use) for use in uses[:6])
+            rows.append(
+                render_text("└ 用于：{uses} 等 {count} 处", uses=shown, count=len(uses)) if len(uses) > 6
+                else render_text("└ 用于：{uses}", uses=shown)
+            )
+        message = render_text(
+            "以下工程字体本机未安装，已改用系统字体显示：\n{rows}\n"
+            "安装后点字体栏的「重新载入系统字体」恢复。", rows="\n".join(rows),
+        )
+        logging.getLogger(__name__).warning("界面提示[工程字体缺失]: %s", message)
+        fluent_warning(self, render_text("项目已打开，但部分字体未安装"), message, copyable=True)
+
     def _on_gpu_preview_fallback(self, message: str) -> None:
         self._preview_preference_controller.report_gpu_fallback(message)
 
@@ -14771,6 +14826,7 @@ class SubtitleRenderWindow(QWidget):
                         ),
                         copyable=True,
                     )
+                self._report_missing_project_fonts()
                 InfoBar.success(
                     title=render_text("字幕项目已恢复"),
                     content=render_text("恢复内容尚未写入正式项目，请及时保存。"),
