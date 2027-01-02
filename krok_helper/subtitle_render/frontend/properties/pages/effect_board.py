@@ -424,6 +424,9 @@ class EffectBoard(QWidget):
 
     def _reveal_later(self) -> None:
         """换特效后设置区长短变了，等排好再滚到它的开头。"""
+        # 先停掉回顶动画，避免下一帧覆盖新选中特效的滚动位置。
+        if self._scroll_motion is not None:
+            self._scroll_motion.stop()
         area = self._scroll_area()
         if area is not None and area.verticalScrollBar().value() > 0:
             QTimer.singleShot(0, self._reveal_section)
