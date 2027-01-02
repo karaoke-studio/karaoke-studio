@@ -166,6 +166,7 @@ def run_gui(args: argparse.Namespace) -> int:
     install_font_diagnostics(qt_app)
     trace("gui.qapplication_ready")
     from krok_helper.localization import apply_language
+    from krok_helper.macos_file_dialog import install_file_dialog_edit_menu
     from krok_helper.ui_kit import workbench_ui_fonts
     startup_settings = load_app_settings()
     if args.multi_track:
@@ -176,6 +177,7 @@ def run_gui(args: argparse.Namespace) -> int:
     if args.multi_name_template:
         startup_settings.multi_name_template = args.multi_name_template
     apply_language(startup_settings.ui_language)
+    install_file_dialog_edit_menu(qt_app)
     workbench_ui_fonts().set_family(startup_settings.ui_font_family)
     from krok_helper.startup_splash import StartupSplashWindow
 

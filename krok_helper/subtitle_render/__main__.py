@@ -13,6 +13,7 @@ from strange_uta_game.frontend.dialog_policy import install_frameless_native_sib
 
 from krok_helper.config import APP_TITLE
 from krok_helper.localization import apply_language, tr
+from krok_helper.macos_file_dialog import install_file_dialog_edit_menu
 from krok_helper.settings import load_app_settings
 from krok_helper.subtitle_render.frontend.main_window import SubtitleRenderWindow
 from krok_helper.subtitle_render.n3.system_font_inventory import (
@@ -26,6 +27,7 @@ def main() -> int:
     install_frameless_native_sibling_guard(app)
     settings = load_app_settings()
     apply_language(settings.ui_language)
+    install_file_dialog_edit_menu(app)
 
     # 与工作台入口同一套字体补注册：Qt 字体库漏掉的已安装字体（名字表只有
     # 非当前 locale 的旧字体）在 standalone 运行时也要能被列表/CPU/GPU 用上。
