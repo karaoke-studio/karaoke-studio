@@ -38,7 +38,7 @@ struct MaterialPaint {
     float speed = 0.4f;       // Normalized speed multiplier (0.0..2.0)
     float scale = 1.0f;       // Pattern density/scale (0.25..3.0)
     SkRect bounds = SkRect::MakeEmpty();
-    float layoutScale = 1.f;  // Render DPR (layoutReferenceScale)
+    float pixelScale = 1.f;   // Rendered pixels per 1080p texture pixel.
     GlassShape glass;         // Shared glyph height map for shaped materials.
     std::optional<std::uint32_t> spotColor; // Empty keeps inverse-grunge marks automatic.
     float size = 1.f;         // Inverse-grunge mark size; scale independently controls mark count.
@@ -53,6 +53,6 @@ struct LineMaterialFills {
     MaterialPaint body[2], outline[2], outer[2];
 };
 
-MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, const SkRect& ink, float layoutScale);
+MaterialPaint surfaceMaterial(const krok::subtitle::native::PaintStyle& paint, const SkRect& ink, float pixelScale);
 
 } // namespace subtitle::skia

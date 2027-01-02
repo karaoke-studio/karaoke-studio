@@ -812,3 +812,32 @@ def test_material_follows_singing_scale(binary, project, target, effect, peak_ms
     assert scaled_height > height * 1.1
     assert original[..., 2].std() > 15
     assert np.abs(original - enlarged).mean() < 6
+
+@pytest.mark.parametrize('kind', ['sparkle', 'halftone', 'inverse_grunge'])
+def test_material_pattern_keeps_its_scale_in_preview_and_export(binary, project, kind):
+    from krok_helper.subtitle_render.domain.models import rescale_font_sizes, rescale_layout_sizes
+
+    fill = PaintFill(mode='material', material_kind=kind, color='#17325F')
+    track, style = _style_with_text_fill(project, fill)
+    track = replace(track, lines=[replace(track.lines[0], chars=[TimingChar('字', 200)])])
+    style = replace(style, font_size_px=240, line_y_position='center', line_y_margin_px=0, letter_spacing_px=0)
+
+    with SkiaRendererProcess(binary, selection=selection('raster')) as process:
+        def render(height, dpr, generation):
+            scaled = rescale_font_sizes(rescale_layout_sizes(style, height), height)
+            process.configure(track, scaled, width=height * 16 // 9, height=height, fps=60, dpr=dpr)
+            (frame,), _ = collect(process, [750], generation=generation)
+            return frame
+
+        small = render(540, 1, 1)
+        preview = render(1080, .5, 2)
+        full = render(1080, 1, 3)
+
+    # Compare the pattern at the same display size, allowing for subpixel glyph
+    # placement and the different sampling of the full-resolution texture.
+    ink = (small[..., 3] == 255) & (preview[..., 3] == 255)
+    reduced = full[..., 0].reshape(540, 2, 960, 2).mean(axis=(1, 3))
+    reference = small[ink, 0]
+    assert reference.std() > 5
+    for pixels in (preview[ink, 0], reduced[ink]):
+        assert np.corrcoef(reference, pixels)[0, 1] > .9

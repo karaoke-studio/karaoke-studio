@@ -138,8 +138,10 @@ void joinRubyPaintBounds(RolePaintBounds& bounds, const QJsonObject& source, con
 }
 
 void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine& source, const TextStyle& base,
-                         std::span<const TextStyle> styles, RolePaintBounds& bounds, SkiaImageFillCache& images, float scale,
-                         bool outlineGradients, bool outlinePaints, const SkRect& canvasBounds) {
+                          const RenderScene& scene, RolePaintBounds& bounds, SkiaImageFillCache& images,
+                          bool outlineGradients, bool outlinePaints, const SkRect& canvasBounds) {
+    const auto& styles = scene.charStyles;
+    const float scale = scene.layoutReferenceScale;
     const auto isGlyphGradient = [](const PaintStyle& paint) {
         return isGradientMode(paint.mode) && paint.gradientSpace == "glyph";
     };
@@ -187,7 +189,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
             }
             if (paint.gradientSpace == "glyph") return sk_sp<SkShader>{};
             if (isMaterialMode(paint.mode)) {
-                material = ::subtitle::skia::surfaceMaterial(paint, roleInk, scale);
+                material = ::subtitle::skia::surfaceMaterial(paint, roleInk, scene.materialPixelScale);
                 return sk_sp<SkShader>{};
             }
             return ::subtitle::skia::lineGradient(paint, roleInk, bounds.outlinePad, canvasBounds);
@@ -226,7 +228,7 @@ void resolveRoleBodyPaints(::subtitle::skia::ResolvedLine& line, const TextLine&
                 if (isGlyphGradient(paint))
                     target = ::subtitle::skia::lineGradient(paint, cellInk, pad, canvasBounds);
                 else if (isGlyphMaterial(paint))
-                    material = ::subtitle::skia::surfaceMaterial(paint, cellInk, scale);
+                    material = ::subtitle::skia::surfaceMaterial(paint, cellInk, scene.materialPixelScale);
                 else
                     return;
                 glyph = true;
@@ -331,9 +333,10 @@ void resolveRoleGlows(::subtitle::skia::ResolvedLine& line, const TextLine& sour
 }
 
 void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& source, const TextStyle& base,
-                       std::span<const TextStyle> styles,
-                       const RolePaintBounds* bounds, SkiaImageFillCache& images, float layoutScale,
-                       const SkRect& canvasBounds) {
+                        const RenderScene& scene, const RolePaintBounds* bounds, SkiaImageFillCache& images,
+                        const SkRect& canvasBounds) {
+    const auto& styles = scene.charStyles;
+    const float layoutScale = scene.layoutReferenceScale;
     std::map<int, ::subtitle::skia::StaticShadow> roles;
     line.cellShadows.reserve(source.chars.size());
     for (std::size_t index = 0; index < source.chars.size(); ++index) {
@@ -353,7 +356,7 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
                         state.image = images.fill(paint, layoutScale);
                         state.color = SkColorSetARGB(paint.color.alpha, paint.color.red, paint.color.green, paint.color.blue);
                     } else if (isMaterialMode(paint.mode)) {
-                        state.material = ::subtitle::skia::surfaceMaterial(paint, bounds->forBodyPaint(role), layoutScale);
+                        state.material = ::subtitle::skia::surfaceMaterial(paint, bounds->forBodyPaint(role), scene.materialPixelScale);
                     } else if (hasVisibleGradientStops(paint)) {
                         const auto& ink = bounds->forBodyPaint(role);
                         if (!ink.isEmpty())
@@ -371,7 +374,7 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
                 auto& state = guide->shadow[after];
                 state = after ? shadow.after : shadow.before;
                 if (state.enabled && isMaterialMode(paint.mode) && (!state.material || paint.gradientSpace == "glyph"))
-                    state.material = ::subtitle::skia::surfaceMaterial(paint, guide->box, layoutScale);
+                    state.material = ::subtitle::skia::surfaceMaterial(paint, guide->box, scene.materialPixelScale);
             };
             prepareGuide(false, look.beforeDecorPaint, base.beforeDecorPaint);
             prepareGuide(true, look.afterDecorPaint, base.afterDecorPaint);
@@ -383,7 +386,7 @@ void resolveRoleShadows(::subtitle::skia::ResolvedLine& line, const TextLine& so
                 const auto overrideGlyph = [&](auto& state, const PaintStyle& paint) {
                     if (!state.enabled || paint.gradientSpace != "glyph") return;
                     if (isMaterialMode(paint.mode)) {
-                        state.material = ::subtitle::skia::surfaceMaterial(paint, cellInk, layoutScale);
+                        state.material = ::subtitle::skia::surfaceMaterial(paint, cellInk, scene.materialPixelScale);
                         state.glyphShader = true;
                     } else if (hasVisibleGradientStops(paint)) {
                         state.shader = ::subtitle::skia::lineGradient(paint, cellInk, pad, canvasBounds);

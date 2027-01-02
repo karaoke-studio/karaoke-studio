@@ -199,6 +199,9 @@ RenderScene skiaSceneFromIr(const QJsonObject& ir, bool staticTitle) {
     out.width = cfg.physicalWidth();
     out.height = cfg.physicalHeight();
     out.layoutReferenceScale = float(cfg.dpr);
+    // A thumbnail draws just a sample of the project at its own DPR.
+    const int materialHeight = ir.value("screen").toObject().value("material_height").toInt(cfg.height);
+    out.materialPixelScale = float(std::max(materialHeight, 1) * cfg.dpr / 1080.0);
     const auto projectSignalRole = [&](std::optional<TextStyle>& output, const QString& roleName) {
         const auto role = roleName.trimmed();
         if (role == "__global__" || !cfg.customStyleSchemes.value(role).toObject().isEmpty()) {

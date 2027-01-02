@@ -327,7 +327,8 @@ class SkiaThumbnailRenderer:
     def open(self, clip: ThumbnailClip, sizes: list | None = None) -> tuple[ThumbnailRow, ...]:
         """Compile ``clip`` and return its measured rows; ``frames_at`` then draws any of its timestamps."""
         width, height = clip.logical_size
-        options = {}
+        # The sample canvas crops the project. Its height must not set the texture density.
+        options = {"material_height": clip.style.font_reference_height}
         rows = []
         if clip.measure_rows:
             def capture(prepared):

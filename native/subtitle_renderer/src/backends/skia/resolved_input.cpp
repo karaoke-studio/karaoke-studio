@@ -341,6 +341,9 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
     }
     glyphs.dpr = ir.value("screen").toObject().value("dpr").toDouble(1);
     const auto particleSprites = resolveSkiaParticleSprites(projected);
+    const SkRect canvasBounds = SkRect::MakeWH(float(projected.width), float(projected.height));
+    const SignalPaintContext signalPaintContext{imageCache, glyphs.dpr, projected.layoutReferenceScale,
+                                                projected.materialPixelScale, canvasBounds};
     ::subtitle::skia::ResolvedSubtitleInput out{projected.width, projected.height, {}};
     out.viewport = skiaViewport(projected);
     if (projected.lineBand.enabled) {
@@ -861,8 +864,6 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             ? &*projected.litDecorStyle : firstVisiblePaint;
         const auto* volumePaint = style.volumeAppearanceMode == "role" && projected.volumeDecorStyle
             ? &*projected.volumeDecorStyle : firstVisiblePaint;
-        const SkRect canvasBounds = SkRect::MakeWH(float(projected.width), float(projected.height));
-        const SignalPaintContext signalPaintContext{imageCache, glyphs.dpr, projected.layoutReferenceScale, canvasBounds};
         prepared.shapeSignal = resolveShapeSignal(source, line, style, signalPaintContext, lampPaint);
         SkRect volumeTextInk = SkRect::MakeEmpty();
         std::optional<int> leftmostVolumeRole;
@@ -937,9 +938,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
         if (roleBodyPaints) {
             if (source.contains("body_gradient_bounds"))
                 throw BackendError("Skia 角色画笔不能携带整行画笔范围");
-            resolveRoleBodyPaints(prepared, line, style, projected.charStyles, *rolePaintBounds, imageCache,
-                                  projected.layoutReferenceScale, roleOutlineGradients, roleOutlinePaints,
-                                  canvasBounds);
+            resolveRoleBodyPaints(prepared, line, style, projected, *rolePaintBounds, imageCache,
+                                  roleOutlineGradients, roleOutlinePaints, canvasBounds);
         }
         prepared.rubyGroups = resolvedSkiaRubyGroups(source, ir, glyphs, projected, index, timingOffset,
             rubyTransition, imageCache, glowPaints, rolePaintBounds ? &*rolePaintBounds : nullptr,
@@ -990,7 +990,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                 }
                 if (ink.isEmpty()) return;
                 if (isMaterialMode(paint.mode))
-                    state.material = ::subtitle::skia::surfaceMaterial(paint, ink, projected.layoutReferenceScale);
+                    state.material = ::subtitle::skia::surfaceMaterial(paint, ink, projected.materialPixelScale);
                 else
                     state.shader = ::subtitle::skia::lineGradient(paint, ink, rolePaintBounds->outlinePad, canvasBounds);
             }
@@ -1001,7 +1001,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                     bitmapShadow = state;
                     if (state.material && paint.gradientSpace == "glyph")
                         bitmapShadow.material = ::subtitle::skia::surfaceMaterial(
-                            paint, cell.bitmap->box, projected.layoutReferenceScale);
+                            paint, cell.bitmap->box, projected.materialPixelScale);
                     else if (!imagePaint && paint.gradientSpace == "glyph" && hasVisibleGradientStops(paint))
                         bitmapShadow.shader = ::subtitle::skia::lineGradient(
                             paint, cell.bitmap->box, rolePaintBounds->outlinePad, canvasBounds);
@@ -1060,9 +1060,8 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
             (usesGlyphShadow(prepared.shadow.before, style.beforeDecorPaint)
              || usesGlyphShadow(prepared.shadow.after, style.afterDecorPaint));
         if ((roleGuideShadow && hasInlineRoles) || inlineShadow || baseGlyphShadow)
-            resolveRoleShadows(prepared, line, style, projected.charStyles,
-                               rolePaintBounds ? &*rolePaintBounds : nullptr,
-                               imageCache, projected.layoutReferenceScale, canvasBounds);
+            resolveRoleShadows(prepared, line, style, projected, rolePaintBounds ? &*rolePaintBounds : nullptr,
+                               imageCache, canvasBounds);
         const bool hasShadow = prepared.shadow.before.enabled || prepared.shadow.after.enabled || !prepared.cellShadows.empty();
         const bool hasDecoration = hasGlow || hasShadow;
         // The band repaints the glyph stack above its existing static glow.
@@ -1111,7 +1110,7 @@ void solidUndecodableDecorationImages(RenderScene& scene) {
                         pad, canvasBounds);
                 };
                 const auto materialFor = [&](const PaintStyle& paint, const SkRect& rect) {
-                    return ::subtitle::skia::surfaceMaterial(paint, rect, projected.layoutReferenceScale);
+                    return ::subtitle::skia::surfaceMaterial(paint, rect, projected.materialPixelScale);
                 };
                 // Joined volume columns share the line's surface, so a line-wide material spans them too.
                 auto materialInk = ink;

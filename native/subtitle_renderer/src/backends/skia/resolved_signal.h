@@ -12,6 +12,7 @@ struct SignalPaintContext {
     SkiaImageFillCache& images;
     double dpr;
     float layoutScale;
+    float materialPixelScale;
     SkRect canvasBounds = SkRect::MakeEmpty();
 };
 
