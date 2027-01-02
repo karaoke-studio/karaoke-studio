@@ -553,14 +553,18 @@ def test_atmosphere_retains_edges_and_limits_light_to_visible_pixels(tmp_path):
         assert tuple(pixels[10, 10]) == (18, 52, 86)
         return pixels
 
+    # FFmpeg can round an opaque channel down by one even without effects.
+    # Check unchanged pixels against the same image exported without filters.
+    plain = frame()
+    np.testing.assert_allclose(plain[90, [80, 160], 0], [48, 255], atol=1)
     glow = frame(bloom_pct=80)
-    assert glow[90, 157, 0] > 60 and glow[90, 80, 0] == 48
-    assert glow[90, 160, 0] == 255
+    assert glow[90, 157, 0] > 60 and glow[90, 80, 0] == plain[90, 80, 0]
+    assert glow[90, 160, 0] == plain[90, 160, 0]
     grain = frame(grain_pct=70)
     assert grain[30:120, 40:100, 0].std() > 6
     assert grain[90, 160, 0] > 220 and grain[90, 159, 0] < 85  # no diffusion
     leak = frame(light_leak_pct=90)
-    assert leak[60, 10, 0] > leak[60, 10, 2] + 50 and leak[60, -10, 0] == 48
+    assert leak[60, 10, 0] > leak[60, 10, 2] + 50 and leak[60, -10, 0] == plain[60, -10, 0]
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="需要 PATH 上的真实 ffmpeg")
@@ -604,11 +608,13 @@ def test_image_vignette_strength_and_range(tmp_path):
         placement = ImagePlacement(vignette_pct=strength, vignette_range_pct=extent)
         return _export_image_pair(job, replace(job.background_source, image_placement=placement))[..., 0]
 
+    plain = render(0, 100)
+    np.testing.assert_allclose(plain, 204, atol=1)
     narrow, wide, strong = render(50, 20), render(50, 100), render(100, 100)
     assert int(narrow[0, 0]) == pytest.approx(102, abs=6)
     assert strong[0, 0] <= 4
-    assert strong[0, 160] < wide[0, 160] < narrow[0, 160] == 204
-    assert strong[90, 160] == wide[90, 160] == narrow[90, 160] == 204
+    assert strong[0, 160] < wide[0, 160] < narrow[0, 160] == plain[0, 160]
+    assert strong[90, 160] == wide[90, 160] == narrow[90, 160] == plain[90, 160]
     np.testing.assert_allclose(strong, strong[::-1, ::-1], atol=1)
 
 
