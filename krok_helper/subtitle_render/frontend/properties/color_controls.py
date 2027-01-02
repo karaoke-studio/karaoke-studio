@@ -1086,10 +1086,12 @@ class _ProColorChannels(QWidget):
         # Use the spare fourth HSV row so the range choice does not reduce
         # the color surface's height on smaller screens.
         layout.addLayout(mode_row, 3, 1)
+        channel_labels = []
         for index, (channel, label, maximum, decimals) in enumerate(self._SPECS):
             row = QHBoxLayout()
             row.setSpacing(4)
             channel_label = CaptionLabel(label, self)
+            channel_labels.append(channel_label)
             row.addWidget(channel_label)
             slider = ColorChannelSlider(channel, self)
             slider.setMinimumWidth(40)
@@ -1111,6 +1113,10 @@ class _ProColorChannels(QWidget):
             self.sliders[channel], self.spins[channel] = slider, spin
             if channel == "pro_alpha":
                 self._alpha_widgets = (channel_label, slider, spin)
+        # Reserve the same space for each letter so the slider tracks align.
+        label_width = max(label.sizeHint().width() for label in channel_labels)
+        for channel_label in channel_labels:
+            channel_label.setMinimumWidth(label_width)
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
 
