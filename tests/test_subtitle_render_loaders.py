@@ -587,6 +587,7 @@ def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_
         win._timing_track.lines[0].chars[0].role_label = "主唱配色"
         win._extra_sources[0].track.lines[0].chars[1].role_label = "和声配色"
         win._extra_sources[0].track.lines[0].display_start_override_ms = 3500
+        win._extra_sources[0].track.lines[0].hidden = True
         save_render_project(project, win._current_project_data())
         win.close()
 
@@ -609,6 +610,7 @@ def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_
         assert [char.text for char in source.track.lines[0].chars] == ["x", "y"]
         assert source.track.lines[0].chars[1].role_label == "和声配色"
         assert source.track.lines[0].display_start_override_ms == 3500
+        assert source.track.lines[0].hidden
 
         extra.write_text(content(4.5, "xy"), encoding="utf-8")
         _reload_and_wait(qapp, reopened, reopened._subtitle_source_key(extra))
@@ -617,6 +619,7 @@ def test_kra_main_and_extra_sources_roundtrip_and_reload(qapp, monkeypatch, tmp_
         assert line.end_ms == 6500
         assert line.chars[1].role_label == "和声配色"
         assert line.display_start_override_ms == 3500
+        assert line.hidden
 
         reopened._on_source_selected(1)
         reopened._load_dropped_subtitle(replacement)
