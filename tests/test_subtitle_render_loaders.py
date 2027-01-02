@@ -978,6 +978,14 @@ def _save_timing_sug(path: Path, lines: list[tuple[str, int, int]]) -> None:
     SugProjectParser.save(project, str(path))
 
 
+def _shift_sug_timing(path: Path, delta_ms: int) -> None:
+    """在原项目上平移时间轴，保留每句歌词的 ID。"""
+    project = SugProjectParser.load(str(path))
+    for sentence in project.sentences:
+        sentence.shift_times(delta_ms)
+    SugProjectParser.save(project, str(path))
+
+
 @pytest.mark.parametrize("emptied", ["primary", "extra"])
 def test_emptied_sug_keeps_lyrics_panel_and_source_bar(
     qapp, monkeypatch, tmp_path, emptied
@@ -1175,11 +1183,7 @@ def test_workflow_handoff_same_groups_reload_updates_all_axes(
         lambda *args, **kwargs: pytest.fail("纯时间变化不应要求确认"),
     )
 
-    _save_grouped_sug(
-        sug,
-        [("a", "君", 1300, 1700), ("b", "酱", 2300, 2700)],
-        [("主轴", ["a"], True), ("副轴", ["b"], False)],
-    )
+    _shift_sug_timing(sug, delta_ms=300)
     win.load_or_reload_sug(sug)
 
     assert win._timing_track.lines[0].chars[0].start_ms == 1300
@@ -1992,7 +1996,7 @@ def test_workflow_handoff_same_path_merges_preserving_overlays(
         lambda *args, **kwargs: pytest.fail("纯时间变化不应要求确认"),
     )
 
-    _save_timing_sug(sug, [("歌", 2300, 3100)])
+    _shift_sug_timing(sug, delta_ms=1300)
     returned = win.load_or_reload_sug(sug)
 
     assert returned is win._timing_track
